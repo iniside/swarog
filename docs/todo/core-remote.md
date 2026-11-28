@@ -27,3 +27,12 @@ _None._
   2026-11-28: ship it, then study whether a different shape fits better, for example
   readiness that degrades one capability instead of the whole process, or a boot order
   that is not gated on every peer.
+- [ ] **Optional stub still runs boot hooks**
+  `Stub::optional` (`core/remote/src/lib.rs:1463-1472`) runs the provider's `RemoteBoot` hooks in
+  `start` like `Stub::new`, so a factory set that registers one (only `api/config/rpc` today) would
+  fail startup on a down peer despite the stub being a soft dependency. Reject boot hooks on an optional
+  stub or document the limit (lore-token-exchange step 1 review, 2026-11-28).
+- [ ] **Dead-peer test does not prove a dial**
+  `optional_stub_call_to_dead_peer_is_unavailable` (`core/remote/src/tests.rs:739-763`) would also
+  pass on an `Error::Ca`, which maps to `Unavailable`; assert the message names the connect failure
+  (lore-token-exchange step 1 review, 2026-11-28).
