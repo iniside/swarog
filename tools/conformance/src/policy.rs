@@ -315,6 +315,7 @@ fn accounts() -> Entry {
                         cap: 320,
                         exact: false,
                         writer: None,
+                        proves: &[("accounts.login", "email"), ("accounts.register", "email")],
                         probe: Arc::new(accounts::conformance::conformance_email_rejected),
                     },
                     CapCase {
@@ -322,6 +323,10 @@ fn accounts() -> Entry {
                         cap: 1024,
                         exact: false,
                         writer: None,
+                        proves: &[
+                            ("accounts.login", "password"),
+                            ("accounts.register", "password"),
+                        ],
                         probe: Arc::new(accounts::conformance::conformance_password_rejected),
                     },
                     CapCase {
@@ -329,6 +334,7 @@ fn accounts() -> Entry {
                         cap: 128,
                         exact: false,
                         writer: None,
+                        proves: &[("accounts.register", "displayName")],
                         probe: Arc::new(accounts::conformance::conformance_display_name_rejected),
                     },
                     CapCase {
@@ -336,6 +342,7 @@ fn accounts() -> Entry {
                         cap: accounts::conformance::MAX_OIDC_CREDENTIAL_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(
                             accounts::conformance::conformance_epic_credential_rejected,
                         ),
@@ -345,6 +352,7 @@ fn accounts() -> Entry {
                         cap: accounts::conformance::MAX_OIDC_CREDENTIAL_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(
                             accounts::conformance::conformance_google_credential_rejected,
                         ),
@@ -354,6 +362,7 @@ fn accounts() -> Entry {
                         cap: accounts::conformance::MAX_GUEST_CREDENTIAL_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(
                             accounts::conformance::conformance_guest_credential_rejected,
                         ),
@@ -363,6 +372,7 @@ fn accounts() -> Entry {
                         cap: accounts::conformance::MAX_PROVIDER_NAME_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("accounts.loginFederated", "provider")],
                         probe: Arc::new(accounts::conformance::conformance_provider_name_rejected),
                     },
                     CapCase {
@@ -370,6 +380,7 @@ fn accounts() -> Entry {
                         cap: accounts::conformance::MAX_PROVIDER_NAME_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("accounts.link", "provider")],
                         probe: Arc::new(accounts::conformance::conformance_link_provider_rejected),
                     },
                     CapCase {
@@ -377,6 +388,7 @@ fn accounts() -> Entry {
                         cap: accounts::conformance::MAX_GUEST_CREDENTIAL_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(
                             accounts::conformance::conformance_link_credential_rejected,
                         ),
@@ -386,6 +398,7 @@ fn accounts() -> Entry {
                         cap: accounts::conformance::MAX_DELETE_TICKET_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("accounts.deleteAccount", "ticket")],
                         probe: Arc::new(accounts::conformance::conformance_delete_ticket_rejected),
                     },
                     CapCase {
@@ -393,6 +406,7 @@ fn accounts() -> Entry {
                         cap: accountsapi::MAX_HANDLE_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("accounts.findByHandle", "handle")],
                         probe: Arc::new(accounts::conformance::conformance_find_by_handle_rejected),
                     },
                     CapCase {
@@ -400,6 +414,7 @@ fn accounts() -> Entry {
                         cap: accountsapi::MAX_LOOKUP_IDS,
                         exact: false,
                         writer: None,
+                        proves: &[("accounts.playersById", "ids")],
                         probe: Arc::new(accounts::conformance::conformance_players_by_id_rejected),
                     },
                     CapCase {
@@ -407,6 +422,7 @@ fn accounts() -> Entry {
                         cap: accountsapi::MAX_OPAQUE_TOKEN_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("accounts.refresh", "refresh_token")],
                         probe: Arc::new(accounts::conformance::conformance_refresh_token_rejected),
                     },
                     CapCase {
@@ -414,6 +430,7 @@ fn accounts() -> Entry {
                         cap: accountsapi::MAX_CLIENT_ID_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("accounts.register", "clientId")],
                         probe: Arc::new(accounts::conformance::conformance_register_client_id_rejected),
                     },
                     CapCase {
@@ -421,6 +438,7 @@ fn accounts() -> Entry {
                         cap: accountsapi::MAX_CLIENT_ID_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("accounts.login", "clientId")],
                         probe: Arc::new(accounts::conformance::conformance_login_client_id_rejected),
                     },
                     CapCase {
@@ -428,6 +446,7 @@ fn accounts() -> Entry {
                         cap: accountsapi::MAX_CLIENT_ID_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("accounts.loginFederated", "clientId")],
                         probe: Arc::new(accounts::conformance::conformance_login_federated_client_id_rejected),
                     },
                     CapCase {
@@ -435,6 +454,7 @@ fn accounts() -> Entry {
                         cap: accountsapi::MAX_CLIENT_ID_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("accounts.createGuest", "clientId")],
                         probe: Arc::new(accounts::conformance::conformance_create_guest_client_id_rejected),
                     },
                     CapCase {
@@ -442,6 +462,7 @@ fn accounts() -> Entry {
                         cap: accountsapi::MAX_OPAQUE_TOKEN_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(accounts::conformance::conformance_opaque_token_rejected),
                     },
                     CapCase {
@@ -449,6 +470,7 @@ fn accounts() -> Entry {
                         cap: accounts::conformance::CP_INVOKE_INPUT_VALUE_BYTES,
                         exact: false,
                         writer: Some("accounts"),
+                        proves: &[],
                         probe: Arc::new(accounts::conformance::conformance_cp_invoke_input_rejected),
                     },
                     CapCase {
@@ -456,6 +478,7 @@ fn accounts() -> Entry {
                         cap: accounts::conformance::UUID_SHAPE_BYTES,
                         exact: true,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(accounts::conformance::conformance_admin_player_rejected),
                     },
                     CapCase {
@@ -463,6 +486,7 @@ fn accounts() -> Entry {
                         cap: accounts::conformance::UUID_SHAPE_BYTES,
                         exact: true,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(accounts::conformance::conformance_admin_family_rejected),
                     },
                     CapCase {
@@ -470,6 +494,7 @@ fn accounts() -> Entry {
                         cap: 320,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(accounts::conformance::conformance_admin_create_email_rejected),
                     },
                     CapCase {
@@ -477,6 +502,7 @@ fn accounts() -> Entry {
                         cap: 128,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(
                             accounts::conformance::conformance_admin_create_display_name_rejected,
                         ),
@@ -532,6 +558,7 @@ fn admin() -> Entry {
                         cap: 128,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(admin::conformance::conformance_username_rejected),
                     },
                     CapCase {
@@ -539,6 +566,7 @@ fn admin() -> Entry {
                         cap: 1024,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(admin::conformance::conformance_password_rejected),
                     },
                     CapCase {
@@ -546,6 +574,7 @@ fn admin() -> Entry {
                         cap: admin::conformance::CORE_EVENTS_INPUT_VALUE_BYTES,
                         exact: false,
                         writer: Some(controlplane::EVENT_LOG_PAGE_MODULE),
+                        proves: &[],
                         probe: Arc::new(admin::conformance::conformance_core_events_input_rejected),
                     },
                 ])),
@@ -578,6 +607,7 @@ fn apikeys() -> Entry {
                         cap: apikeys::conformance::MAX_POLICY_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(apikeys::conformance::conformance_policy_rejected),
                     },
                     CapCase {
@@ -585,6 +615,7 @@ fn apikeys() -> Entry {
                         cap: apikeys::conformance::MAX_NAME_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(apikeys::conformance::conformance_name_rejected),
                     },
                     CapCase {
@@ -592,6 +623,7 @@ fn apikeys() -> Entry {
                         cap: apikeys::conformance::CP_INVOKE_INPUT_VALUE_BYTES,
                         exact: false,
                         writer: Some("apikeys"),
+                        proves: &[],
                         probe: Arc::new(apikeys::conformance::conformance_cp_invoke_input_rejected),
                     },
                 ])),
@@ -659,6 +691,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_NAME_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.declareKind", "kind")],
                         probe: Arc::new(authz::conformance::conformance_declare_kind_kind_rejected),
                     },
                     CapCase {
@@ -666,6 +699,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_NAME_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.declareKind", "owner")],
                         probe: Arc::new(authz::conformance::conformance_declare_kind_owner_rejected),
                     },
                     CapCase {
@@ -673,6 +707,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_NAME_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.declareKind", "actions")],
                         probe: Arc::new(authz::conformance::conformance_declare_kind_action_rejected),
                     },
                     CapCase {
@@ -680,6 +715,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_ACTIONS,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(authz::conformance::conformance_declare_kind_action_count_rejected),
                     },
                     CapCase {
@@ -687,6 +723,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_NAME_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.grant", "kind")],
                         probe: Arc::new(authz::conformance::conformance_grant_kind_rejected),
                     },
                     CapCase {
@@ -694,6 +731,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_RESOURCE_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.grant", "resource")],
                         probe: Arc::new(authz::conformance::conformance_grant_resource_rejected),
                     },
                     CapCase {
@@ -701,6 +739,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_NAME_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.grant", "role")],
                         probe: Arc::new(authz::conformance::conformance_grant_role_rejected),
                     },
                     CapCase {
@@ -708,6 +747,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_PRINCIPAL_ID_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.grant", "principal.id")],
                         probe: Arc::new(authz::conformance::conformance_grant_principal_id_rejected),
                     },
                     CapCase {
@@ -715,6 +755,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_NAME_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.grantCreator", "kind")],
                         probe: Arc::new(authz::conformance::conformance_grant_creator_kind_rejected),
                     },
                     CapCase {
@@ -722,6 +763,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_RESOURCE_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.grantCreator", "resource")],
                         probe: Arc::new(authz::conformance::conformance_grant_creator_resource_rejected),
                     },
                     CapCase {
@@ -729,6 +771,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_PRINCIPAL_ID_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.grantCreator", "principal.id")],
                         probe: Arc::new(authz::conformance::conformance_grant_creator_principal_id_rejected),
                     },
                     CapCase {
@@ -736,6 +779,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_NAME_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.revoke", "kind")],
                         probe: Arc::new(authz::conformance::conformance_revoke_kind_rejected),
                     },
                     CapCase {
@@ -743,6 +787,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_RESOURCE_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.revoke", "resource")],
                         probe: Arc::new(authz::conformance::conformance_revoke_resource_rejected),
                     },
                     CapCase {
@@ -750,6 +795,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_PRINCIPAL_ID_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.revoke", "principal.id")],
                         probe: Arc::new(authz::conformance::conformance_revoke_principal_id_rejected),
                     },
                     CapCase {
@@ -757,6 +803,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_NAME_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.dropResource", "kind")],
                         probe: Arc::new(authz::conformance::conformance_drop_resource_kind_rejected),
                     },
                     CapCase {
@@ -764,6 +811,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_RESOURCE_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.dropResource", "resource")],
                         probe: Arc::new(authz::conformance::conformance_drop_resource_resource_rejected),
                     },
                     CapCase {
@@ -771,6 +819,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_NAME_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.actions", "kind")],
                         probe: Arc::new(authz::conformance::conformance_actions_kind_rejected),
                     },
                     CapCase {
@@ -778,6 +827,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_PRINCIPAL_ID_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.actions", "principal.id")],
                         probe: Arc::new(authz::conformance::conformance_actions_principal_id_rejected),
                     },
                     CapCase {
@@ -785,6 +835,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_RESOURCE_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.actions", "resource")],
                         probe: Arc::new(authz::conformance::conformance_actions_resource_rejected),
                     },
                     CapCase {
@@ -792,6 +843,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_CURSOR_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.holders", "cursor")],
                         probe: Arc::new(authz::conformance::conformance_holders_cursor_rejected),
                     },
                     CapCase {
@@ -799,6 +851,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_NAME_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.holders", "kind")],
                         probe: Arc::new(authz::conformance::conformance_holders_kind_rejected),
                     },
                     CapCase {
@@ -806,6 +859,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_RESOURCE_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.holders", "resource")],
                         probe: Arc::new(authz::conformance::conformance_holders_resource_rejected),
                     },
                     CapCase {
@@ -813,6 +867,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_CURSOR_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.holdersOfKind", "cursor")],
                         probe: Arc::new(authz::conformance::conformance_holders_of_kind_cursor_rejected),
                     },
                     CapCase {
@@ -820,6 +875,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_NAME_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.holdersOfKind", "kind")],
                         probe: Arc::new(authz::conformance::conformance_holders_of_kind_kind_rejected),
                     },
                     CapCase {
@@ -827,6 +883,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_NAME_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.resourcesFor", "action")],
                         probe: Arc::new(authz::conformance::conformance_resources_for_action_rejected),
                     },
                     CapCase {
@@ -834,6 +891,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_CURSOR_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.resourcesFor", "cursor")],
                         probe: Arc::new(authz::conformance::conformance_resources_for_cursor_rejected),
                     },
                     CapCase {
@@ -841,6 +899,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_NAME_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.resourcesFor", "kind")],
                         probe: Arc::new(authz::conformance::conformance_resources_for_kind_rejected),
                     },
                     CapCase {
@@ -848,6 +907,7 @@ fn authz() -> Entry {
                         cap: authzapi::MAX_PRINCIPAL_ID_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("authz.resourcesFor", "principal.id")],
                         probe: Arc::new(authz::conformance::conformance_resources_for_principal_id_rejected),
                     },
                 ])),
@@ -880,6 +940,7 @@ fn characters() -> Entry {
                         cap: 128,
                         exact: false,
                         writer: None,
+                        proves: &[("characters.create", "name")],
                         probe: Arc::new(characters::conformance::conformance_name_rejected),
                     },
                     CapCase {
@@ -887,6 +948,7 @@ fn characters() -> Entry {
                         cap: 64,
                         exact: false,
                         writer: None,
+                        proves: &[("characters.create", "class")],
                         probe: Arc::new(characters::conformance::conformance_class_rejected),
                     },
                 ])),
@@ -915,6 +977,7 @@ fn config() -> Entry {
                     cap: config::conformance::CP_INVOKE_INPUT_VALUE_BYTES,
                     exact: false,
                     writer: Some("config"),
+                    proves: &[],
                     probe: Arc::new(config::conformance::conformance_cp_invoke_input_rejected),
                 }])),
             ),
@@ -948,6 +1011,7 @@ fn friends() -> Entry {
                         cap: accountsapi::MAX_HANDLE_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("friends.request", "target_handle")],
                         probe: Arc::new(friends::conformance::conformance_target_handle_rejected),
                     },
                     CapCase {
@@ -955,6 +1019,7 @@ fn friends() -> Entry {
                         cap: friendsapi::MAX_CURSOR_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("friends.list", "cursor")],
                         probe: Arc::new(friends::conformance::conformance_cursor_rejected),
                     },
                     CapCase {
@@ -962,6 +1027,7 @@ fn friends() -> Entry {
                         cap: friendsapi::MAX_CURSOR_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("friends.pending", "cursor")],
                         probe: Arc::new(friends::conformance::conformance_pending_cursor_rejected),
                     },
                     CapCase {
@@ -969,6 +1035,7 @@ fn friends() -> Entry {
                         cap: friends::conformance::CP_INVOKE_INPUT_VALUE_BYTES,
                         exact: false,
                         writer: Some("friends"),
+                        proves: &[],
                         probe: Arc::new(friends::conformance::conformance_cp_invoke_input_rejected),
                     },
                 ])),
@@ -1049,6 +1116,7 @@ fn groups() -> Entry {
                         cap: groupsapi::MAX_NAME_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("groups.create", "name")],
                         probe: Arc::new(groups::conformance::conformance_name_rejected),
                     },
                     CapCase {
@@ -1056,6 +1124,7 @@ fn groups() -> Entry {
                         cap: groupsapi::MAX_CURSOR_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("groups.listMine", "cursor")],
                         probe: Arc::new(groups::conformance::conformance_cursor_rejected),
                     },
                     CapCase {
@@ -1063,6 +1132,7 @@ fn groups() -> Entry {
                         cap: groupsapi::MAX_CURSOR_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("groups.members", "cursor")],
                         probe: Arc::new(groups::conformance::conformance_members_cursor_rejected),
                     },
                     CapCase {
@@ -1070,6 +1140,7 @@ fn groups() -> Entry {
                         cap: groupsapi::MAX_CURSOR_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("groups.pending", "cursor")],
                         probe: Arc::new(groups::conformance::conformance_pending_cursor_rejected),
                     },
                     CapCase {
@@ -1077,6 +1148,7 @@ fn groups() -> Entry {
                         cap: accountsapi::MAX_HANDLE_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("groups.invite", "target_handle")],
                         probe: Arc::new(groups::conformance::conformance_target_handle_rejected),
                     },
                     CapCase {
@@ -1084,6 +1156,7 @@ fn groups() -> Entry {
                         cap: groups::conformance::CP_INVOKE_INPUT_VALUE_BYTES,
                         exact: false,
                         writer: Some("groups"),
+                        proves: &[],
                         probe: Arc::new(groups::conformance::conformance_cp_invoke_input_rejected),
                     },
                     CapCase {
@@ -1091,6 +1164,7 @@ fn groups() -> Entry {
                         cap: groups::conformance::UUID_SHAPE_BYTES,
                         exact: true,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(groups::conformance::conformance_admin_group_rejected),
                     },
                     CapCase {
@@ -1098,6 +1172,7 @@ fn groups() -> Entry {
                         cap: groups::conformance::UUID_SHAPE_BYTES,
                         exact: true,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(groups::conformance::conformance_admin_player_rejected),
                     },
                 ])),
@@ -1163,6 +1238,7 @@ fn gateway() -> Entry {
                         cap: accountsapi::MAX_ACCESS_TOKEN_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(gateway::conformance::conformance_session_token_rejected),
                     },
                     CapCase {
@@ -1170,6 +1246,7 @@ fn gateway() -> Entry {
                         cap: apikeysapi::MAX_KEY_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("apikeys.lookupKey", "key")],
                         probe: Arc::new(gateway::conformance::conformance_api_key_rejected),
                     },
                     // The field the gateway both NAMES and BOUNDS itself: an
@@ -1180,6 +1257,7 @@ fn gateway() -> Entry {
                         cap: gateway::conformance::MAX_GROUP_NAME_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(gateway::conformance::conformance_group_name_rejected),
                     },
                     // The method string of a `/push` invoke frame: the front both names and
@@ -1189,6 +1267,7 @@ fn gateway() -> Entry {
                         cap: gateway::conformance::MAX_INVOKE_METHOD_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(gateway::conformance::conformance_invoke_method_rejected),
                     },
                 ])),
@@ -1253,6 +1332,7 @@ fn inventory() -> Entry {
                         cap: inventory::conformance::CP_INVOKE_INPUT_VALUE_BYTES,
                         exact: false,
                         writer: Some("inventory"),
+                        proves: &[],
                         probe: Arc::new(inventory::conformance::conformance_cp_invoke_input_rejected),
                     },
                     CapCase {
@@ -1260,6 +1340,7 @@ fn inventory() -> Entry {
                         cap: inventory::conformance::GRANT_REQUEST_ID_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(inventory::conformance::conformance_grant_request_id_rejected),
                     },
                 ])),
@@ -1404,6 +1485,7 @@ fn mail() -> Entry {
                         cap: mailevents::MAX_IDEMPOTENCY_KEY_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(mail::conformance::conformance_idempotency_key_rejected),
                     },
                     CapCase {
@@ -1411,6 +1493,7 @@ fn mail() -> Entry {
                         cap: mailevents::MAX_ADDRESS_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(mail::conformance::conformance_recipient_rejected),
                     },
                     CapCase {
@@ -1418,6 +1501,7 @@ fn mail() -> Entry {
                         cap: mailevents::MAX_SUBJECT_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(mail::conformance::conformance_subject_rejected),
                     },
                     CapCase {
@@ -1425,6 +1509,7 @@ fn mail() -> Entry {
                         cap: mailevents::MAX_BODY_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(mail::conformance::conformance_body_rejected),
                     },
                     CapCase {
@@ -1432,6 +1517,7 @@ fn mail() -> Entry {
                         cap: mailevents::MAX_KIND_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(mail::conformance::conformance_kind_rejected),
                     },
                     CapCase {
@@ -1439,6 +1525,7 @@ fn mail() -> Entry {
                         cap: mail::conformance::CP_INVOKE_INPUT_VALUE_BYTES,
                         exact: false,
                         writer: Some("mail"),
+                        proves: &[],
                         probe: Arc::new(mail::conformance::conformance_cp_invoke_input_rejected),
                     },
                     CapCase {
@@ -1446,6 +1533,7 @@ fn mail() -> Entry {
                         cap: mail::conformance::TEST_KEY_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(mail::conformance::conformance_test_key_rejected),
                     },
                     CapCase {
@@ -1453,6 +1541,7 @@ fn mail() -> Entry {
                         cap: mail::conformance::OUTBOX_ID_SHAPE_BYTES,
                         exact: true,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(mail::conformance::conformance_outbox_id_rejected),
                     },
                 ])),
@@ -1485,6 +1574,7 @@ fn match_module() -> Entry {
                         cap: 128,
                         exact: false,
                         writer: None,
+                        proves: &[("match.report", "ReportId")],
                         probe: Arc::new(match_module::conformance::conformance_report_id_rejected),
                     },
                     CapCase {
@@ -1492,6 +1582,7 @@ fn match_module() -> Entry {
                         cap: 128,
                         exact: false,
                         writer: None,
+                        proves: &[("match.report", "Winner")],
                         probe: Arc::new(match_module::conformance::conformance_winner_rejected),
                     },
                     CapCase {
@@ -1499,6 +1590,7 @@ fn match_module() -> Entry {
                         cap: 128,
                         exact: false,
                         writer: None,
+                        proves: &[("match.report", "Loser")],
                         probe: Arc::new(match_module::conformance::conformance_loser_rejected),
                     },
                 ])),
@@ -1560,6 +1652,7 @@ fn notifications() -> Entry {
                         cap: notificationsapi::MAX_TITLE_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(notifications::conformance::conformance_title_rejected),
                     },
                     CapCase {
@@ -1567,6 +1660,7 @@ fn notifications() -> Entry {
                         cap: notificationsapi::MAX_BODY_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(notifications::conformance::conformance_body_rejected),
                     },
                     CapCase {
@@ -1574,6 +1668,7 @@ fn notifications() -> Entry {
                         cap: notificationsapi::MAX_KIND_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(notifications::conformance::conformance_kind_rejected),
                     },
                     CapCase {
@@ -1581,6 +1676,7 @@ fn notifications() -> Entry {
                         cap: notifications::conformance::MAX_DEDUP_KEY_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(notifications::conformance::conformance_dedup_key_rejected),
                     },
                     CapCase {
@@ -1588,6 +1684,7 @@ fn notifications() -> Entry {
                         cap: notificationsapi::MAX_CURSOR_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("notifications.list", "cursor")],
                         probe: Arc::new(notifications::conformance::conformance_cursor_rejected),
                     },
                     CapCase {
@@ -1595,6 +1692,7 @@ fn notifications() -> Entry {
                         cap: notifications::conformance::CP_INVOKE_INPUT_VALUE_BYTES,
                         exact: false,
                         writer: Some("notifications"),
+                        proves: &[],
                         probe: Arc::new(notifications::conformance::conformance_cp_invoke_input_rejected),
                     },
                 ])),
@@ -1635,6 +1733,7 @@ fn scheduler() -> Entry {
                     cap: scheduler::conformance::CP_INVOKE_INPUT_VALUE_BYTES,
                     exact: false,
                     writer: Some("scheduler"),
+                    proves: &[],
                     probe: Arc::new(scheduler::conformance::conformance_cp_invoke_input_rejected),
                 }])),
             ),
@@ -1685,6 +1784,7 @@ fn party() -> Entry {
                     cap: accountsapi::MAX_HANDLE_BYTES,
                     exact: false,
                     writer: None,
+                    proves: &[("party.invite", "target_handle")],
                     probe: Arc::new(party::conformance::conformance_target_handle_rejected),
                 }])),
             ),
@@ -1742,6 +1842,7 @@ fn storage() -> Entry {
                         cap: storageapi::MAX_COLLECTION_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("storage.put", "collection")],
                         probe: Arc::new(storage::conformance::conformance_collection_rejected),
                     },
                     CapCase {
@@ -1749,6 +1850,7 @@ fn storage() -> Entry {
                         cap: storageapi::MAX_KEY_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("storage.put", "key")],
                         probe: Arc::new(storage::conformance::conformance_key_rejected),
                     },
                     CapCase {
@@ -1756,6 +1858,7 @@ fn storage() -> Entry {
                         cap: storageapi::MAX_VALUE_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("storage.put", "value")],
                         probe: Arc::new(storage::conformance::conformance_value_rejected),
                     },
                     CapCase {
@@ -1763,6 +1866,7 @@ fn storage() -> Entry {
                         cap: storageapi::MAX_COLLECTION_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("storage.get", "collection")],
                         probe: Arc::new(storage::conformance::conformance_get_collection_rejected),
                     },
                     CapCase {
@@ -1770,6 +1874,7 @@ fn storage() -> Entry {
                         cap: storageapi::MAX_KEY_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("storage.get", "key")],
                         probe: Arc::new(storage::conformance::conformance_get_key_rejected),
                     },
                     CapCase {
@@ -1777,6 +1882,7 @@ fn storage() -> Entry {
                         cap: storageapi::MAX_COLLECTION_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("storage.delete", "collection")],
                         probe: Arc::new(storage::conformance::conformance_delete_collection_rejected),
                     },
                     CapCase {
@@ -1784,6 +1890,7 @@ fn storage() -> Entry {
                         cap: storageapi::MAX_KEY_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("storage.delete", "key")],
                         probe: Arc::new(storage::conformance::conformance_delete_key_rejected),
                     },
                     CapCase {
@@ -1791,6 +1898,7 @@ fn storage() -> Entry {
                         cap: storageapi::MAX_COLLECTION_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("storage.list", "collection")],
                         probe: Arc::new(storage::conformance::conformance_list_collection_rejected),
                     },
                     CapCase {
@@ -1798,6 +1906,7 @@ fn storage() -> Entry {
                         cap: storageapi::MAX_CURSOR_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[("storage.list", "cursor")],
                         probe: Arc::new(storage::conformance::conformance_cursor_rejected),
                     },
                 ])),
@@ -1834,6 +1943,10 @@ fn wallet() -> Entry {
                         cap: walletapi::MAX_IDEMPOTENCY_KEY_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[
+                            ("wallet.credit", "movement.idempotency_key"),
+                            ("wallet.debit", "movement.idempotency_key"),
+                        ],
                         probe: Arc::new(wallet::conformance::conformance_idempotency_key_rejected),
                     },
                     CapCase {
@@ -1841,6 +1954,10 @@ fn wallet() -> Entry {
                         cap: walletapi::MAX_CURRENCY_CODE_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[
+                            ("wallet.credit", "movement.currency"),
+                            ("wallet.debit", "movement.currency"),
+                        ],
                         probe: Arc::new(wallet::conformance::conformance_currency_code_rejected),
                     },
                     CapCase {
@@ -1848,6 +1965,10 @@ fn wallet() -> Entry {
                         cap: walletapi::MAX_REASON_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[
+                            ("wallet.credit", "movement.reason"),
+                            ("wallet.debit", "movement.reason"),
+                        ],
                         probe: Arc::new(wallet::conformance::conformance_reason_rejected),
                     },
                     CapCase {
@@ -1855,6 +1976,7 @@ fn wallet() -> Entry {
                         cap: wallet::conformance::CP_INVOKE_INPUT_VALUE_BYTES,
                         exact: false,
                         writer: Some("wallet"),
+                        proves: &[],
                         probe: Arc::new(wallet::conformance::conformance_cp_invoke_input_rejected),
                     },
                     CapCase {
@@ -1862,6 +1984,7 @@ fn wallet() -> Entry {
                         cap: walletapi::MAX_IDEMPOTENCY_KEY_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(wallet::conformance::conformance_admin_key_rejected),
                     },
                     CapCase {
@@ -1869,6 +1992,7 @@ fn wallet() -> Entry {
                         cap: walletapi::MAX_CURRENCY_CODE_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(wallet::conformance::conformance_create_code_rejected),
                     },
                     CapCase {
@@ -1876,6 +2000,7 @@ fn wallet() -> Entry {
                         cap: wallet::conformance::CREATE_NAME_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(wallet::conformance::conformance_create_name_rejected),
                     },
                     CapCase {
@@ -1883,6 +2008,7 @@ fn wallet() -> Entry {
                         cap: wallet::conformance::CREATE_KIND_BYTES,
                         exact: false,
                         writer: None,
+                        proves: &[],
                         probe: Arc::new(wallet::conformance::conformance_create_kind_rejected),
                     },
                 ])),

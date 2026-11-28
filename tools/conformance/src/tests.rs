@@ -13,8 +13,8 @@ use crate::model::{
 use crate::checks::{
     argon_parity_findings, completeness_findings, control_plane_cap_findings,
     credential_cap_findings, drift_findings, eval_cap_probe, eval_exact_floor_probe,
-    input_policy_prose_findings,
-    CORE_INFRA_MODULES,
+    input_policy_case_findings, input_policy_prose_findings,
+    CORE_INFRA_MODULES, PROVEN_ELSEWHERE,
 };
 use crate::input_inventory::{Exposure, InputKey};
 
@@ -131,7 +131,14 @@ fn na(why: &'static str) -> Stance {
 // or deliberately diverge from — that fixed table rather than a synthetic one.
 
 fn cap_case(name: &'static str, cap: usize) -> CapCase {
-    CapCase { name, cap, probe: Arc::new(move |len| len > cap), exact: false, writer: None }
+    CapCase {
+        name,
+        cap,
+        probe: Arc::new(move |len| len > cap),
+        exact: false,
+        writer: None,
+        proves: &[],
+    }
 }
 
 /// A `cp.invoke` input-value case marked as the proof of `writer`'s cap.
@@ -594,6 +601,7 @@ fn cap_case_probe_plumbing_smoke() {
         probe: Arc::new(|len| len > 8),
         exact: false,
         writer: None,
+        proves: &[],
     };
     assert!(!(case.probe)(case.cap));
     assert!((case.probe)(case.cap + 1));
@@ -766,4 +774,144 @@ fn real_control_plane_writer_caps_match_the_invoke_row() {
         &crate::policy::input_policies(),
     );
     assert!(findings.is_empty(), "control-plane writer cap findings: {findings:?}");
+}
+
+// ---- Phase 1b (input policy): every Validated row bound to the case that proves it ------
+//
+// `input_policy_case_findings` reads the production `checks::PROVEN_ELSEWHERE` carve-outs
+// directly, so every fixture policy carries those rows (`carved_rows`) and only the rows
+// under test vary.
+
+/// A case proving `proves` at `cap`.
+fn proving_case(
+    name: &'static str,
+    cap: usize,
+    proves: &'static [(&'static str, &'static str)],
+) -> CapCase {
+    CapCase { proves, ..cap_case(name, cap) }
+}
+
+fn policy_row(method: &str, field: &str, policy: InputPolicy) -> (InputKey, InputPolicy) {
+    (
+        InputKey {
+            wire_method: method.into(),
+            wire_field_name: field.into(),
+            exposure: Exposure::Wire,
+        },
+        policy,
+    )
+}
+
+fn validated(method: &str, field: &str, cap: usize) -> (InputKey, InputPolicy) {
+    policy_row(method, field, InputPolicy::Validated { cap, basis: "fixture" })
+}
+
+/// The carved-out rows, Validated, plus `rows`.
+fn carved_rows(rows: Vec<(InputKey, InputPolicy)>) -> Vec<(InputKey, InputPolicy)> {
+    let mut policies: Vec<_> =
+        PROVEN_ELSEWHERE.iter().map(|(method, field, _)| validated(method, field, 4096)).collect();
+    policies.extend(rows);
+    policies
+}
+
+#[test]
+fn a_validated_row_proven_by_a_case_at_its_cap_is_clean() {
+    let entries =
+        [caps_entry("storage", vec![proving_case("renamed", 64, &[("storage.put", "key")])])];
+    let policies = carved_rows(vec![validated("storage.put", "key", 64)]);
+    let findings = input_policy_case_findings(&entries, &policies);
+    assert!(findings.is_empty(), "{findings:?}");
+}
+
+/// The row is bound by `proves`, not by the case's name: a case NAMED for the row that
+/// does not list it leaves the row unproven.
+#[test]
+fn a_validated_row_with_no_proving_case_is_a_finding() {
+    let entries = [caps_entry("storage", vec![cap_case("storage put key", 64)])];
+    let policies = carved_rows(vec![validated("storage.put", "key", 64)]);
+    let findings = input_policy_case_findings(&entries, &policies);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert!(findings[0].starts_with("storage.put\tkey\twire: Validated at 64"), "{findings:?}");
+    assert!(findings[0].contains("nothing executes this row"), "{findings:?}");
+}
+
+/// A case listing the row at a cap other than the row's: a finding for the case, and the
+/// row stays unproven.
+#[test]
+fn a_case_at_the_wrong_cap_is_a_finding_and_proves_nothing() {
+    let entries = [caps_entry("storage", vec![proving_case("k", 128, &[("storage.put", "key")])])];
+    let policies = carved_rows(vec![validated("storage.put", "key", 64)]);
+    let findings = input_policy_case_findings(&entries, &policies);
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    assert!(findings[0].contains("at cap 128, but the row is Validated at 64"), "{findings:?}");
+    assert!(findings[1].contains("nothing executes this row"), "{findings:?}");
+}
+
+/// A pair naming no row (a renamed wire field) is a stale key.
+#[test]
+fn a_stale_key_is_a_finding() {
+    let entries = [caps_entry("storage", vec![proving_case("k", 64, &[("storage.put", "gone")])])];
+    let findings = input_policy_case_findings(&entries, &carved_rows(vec![]));
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert!(findings[0].contains("proves storage.put gone"), "{findings:?}");
+    assert!(findings[0].contains("a stale key"), "{findings:?}");
+}
+
+/// An Opaque (or KnownGap) row has no byte cap for a case to prove.
+#[test]
+fn a_key_naming_an_opaque_row_is_a_finding() {
+    let entries =
+        [caps_entry("storage", vec![proving_case("k", 64, &[("storage.get", "owner_id")])])];
+    let opaque = InputPolicy::Opaque { rationale: "fixture" };
+    let policies = carved_rows(vec![policy_row("storage.get", "owner_id", opaque)]);
+    let findings = input_policy_case_findings(&entries, &policies);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert!(findings[0].contains("that row is not Validated"), "{findings:?}");
+}
+
+/// Two rows sharing one `(method, field)` pair (two exposures) make the pair ambiguous.
+#[test]
+fn a_pair_two_rows_share_is_a_finding() {
+    let entries = [caps_entry("storage", vec![proving_case("k", 64, &[("storage.put", "key")])])];
+    let (mut external, policy) = validated("storage.put", "key", 64);
+    external.exposure = Exposure::External;
+    let policies = carved_rows(vec![validated("storage.put", "key", 64), (external, policy)]);
+    let findings = input_policy_case_findings(&entries, &policies);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert!(findings[0].contains("names 2 input-policy rows"), "{findings:?}");
+}
+
+/// The credential rows are carved out by method and field: unproven they are clean,
+/// listed by a case they are a finding, and the carve-out reaches no other row — a
+/// Validated row at the same cap on another field of the same method still needs a case.
+#[test]
+fn the_credential_carve_out_is_by_key_and_not_blanket() {
+    let policies = carved_rows(vec![validated("accounts.link", "provider", 4096)]);
+    let findings = input_policy_case_findings(&[], &policies);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert!(findings[0].starts_with("accounts.link\tprovider\twire"), "{findings:?}");
+
+    let entries = [caps_entry(
+        "accounts",
+        vec![proving_case("guest", 4096, &[("accounts.link", "credential")])],
+    )];
+    let findings = input_policy_case_findings(&entries, &carved_rows(vec![]));
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert!(findings[0].contains("a row proven elsewhere (credential_cap_findings"), "{findings:?}");
+}
+
+/// A carve-out whose row is gone or not Validated is stale, not silently satisfied.
+#[test]
+fn a_stale_carve_out_is_a_finding() {
+    let findings = input_policy_case_findings(&[], &[]);
+    assert_eq!(findings.len(), PROVEN_ELSEWHERE.len(), "{findings:?}");
+    assert!(findings.iter().all(|f| f.contains("remove the stale carve-out")), "{findings:?}");
+}
+
+/// The real entries and the real input policies — the same phase the binary runs.
+#[test]
+fn real_input_policy_rows_are_each_proven_by_a_case() {
+    let findings =
+        input_policy_case_findings(&crate::policy::entries(), &crate::policy::input_policies());
+    assert!(findings.is_empty(), "input policy case findings: {findings:?}");
 }

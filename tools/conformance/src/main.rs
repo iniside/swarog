@@ -52,7 +52,7 @@ mod tests;
 use checks::{
     argon_parity_findings, completeness_findings, control_plane_cap_findings, conv_label,
     coverage_boundary_findings, credential_cap_findings, drift_findings, eval_cap_probe, eval_exact_floor_probe,
-    input_policy_prose_findings, COVERAGE_BOUNDARIES,
+    input_policy_case_findings, input_policy_prose_findings, COVERAGE_BOUNDARIES,
 };
 use model::{ArgonParams, Convention, EnvCase, Fixture, InputPolicy, OutageClass, Stance};
 
@@ -303,6 +303,10 @@ fn main() {
     let writer_caps = control_plane_cap_findings(&writers, &entries, &input_policies);
     if !writer_caps.is_empty() {
         fail_phase("control-plane writer caps", &writer_caps);
+    }
+    let policy_cases = input_policy_case_findings(&entries, &input_policies);
+    if !policy_cases.is_empty() {
+        fail_phase("input policy cases", &policy_cases);
     }
     let credential_caps = credential_cap_findings(
         &accounts::conformance::credential_caps(),

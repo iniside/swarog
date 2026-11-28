@@ -329,6 +329,125 @@ pub fn control_plane_cap_findings(
     findings
 }
 
+/// The Validated input-policy rows no [`CapCase::proves`] pair may carry, each matched by
+/// its wire method and field (never by cap or module) and named with the phase that proves
+/// it instead. Every carve-out must still name one Validated row: a stale one is a finding.
+pub const PROVEN_ELSEWHERE: &[(&str, &str, &str)] = &[
+    (
+        CONTROL_PLANE_INVOKE_METHOD,
+        "req.input.<value>",
+        "control_plane_cap_findings: every writer's CapCase::writer case runs at this row's cap",
+    ),
+    (
+        "accounts.link",
+        "credential",
+        "credential_cap_findings: the row states the widest provider cap, and each provider's \
+         own cap is executed by its CREDENTIAL_CAPS case",
+    ),
+    (
+        "accounts.loginFederated",
+        "credential",
+        "credential_cap_findings: the row states the widest provider cap, and each provider's \
+         own cap is executed by its CREDENTIAL_CAPS case",
+    ),
+];
+
+/// Phase 1b (input policy) — every Validated input-policy row must be named by the
+/// [`CapCase::proves`] of an input-byte-caps case running at the row's own cap, so deleting
+/// or renaming the case that executes a row turns the gate red instead of leaving the row's
+/// `basis` quoting a case nobody runs. The link is the typed field, never the case name.
+/// Each pair must name exactly one row (a `(method, field)` pair two rows share is a
+/// finding), and a pair naming a missing, unvalidated or carved-out row is a finding too.
+pub fn input_policy_case_findings(
+    entries: &[Entry],
+    policies: &[(InputKey, InputPolicy)],
+) -> Vec<String> {
+    let mut findings = Vec::new();
+    let mut rows: BTreeMap<(&str, &str), Vec<(&InputKey, &InputPolicy)>> = BTreeMap::new();
+    for (key, policy) in policies {
+        rows.entry((key.wire_method.as_str(), key.wire_field_name.as_str()))
+            .or_default()
+            .push((key, policy));
+    }
+    for ((method, field), named) in &rows {
+        if named.len() > 1 {
+            findings.push(format!(
+                "{method} {field} names {} input-policy rows — a CapCase::proves pair must \
+                 resolve to exactly one row",
+                named.len()
+            ));
+        }
+    }
+    let carved = |method: &str, field: &str| {
+        PROVEN_ELSEWHERE.iter().find(|(m, f, _)| *m == method && *f == field)
+    };
+    for (method, field, _) in PROVEN_ELSEWHERE {
+        let row = rows.get(&(*method, *field)).map(Vec::as_slice);
+        if !matches!(row, Some([(_, InputPolicy::Validated { .. })])) {
+            findings.push(format!(
+                "checks::PROVEN_ELSEWHERE carves out {method} {field}, which is not exactly one \
+                 Validated input-policy row — remove the stale carve-out"
+            ));
+        }
+    }
+
+    let mut proven: BTreeSet<(&str, &str)> = BTreeSet::new();
+    for entry in entries {
+        let cases = match entry.stance(Convention::InputByteCaps) {
+            Some(Stance::Applies(Fixture::InputByteCaps(cases))) => cases.as_slice(),
+            _ => &[],
+        };
+        for case in cases {
+            for (method, field) in case.proves {
+                let named = format!(
+                    "entry {}: CapCase \"{}\" proves {method} {field}",
+                    entry.module, case.name
+                );
+                if let Some((_, _, phase)) = carved(method, field) {
+                    findings.push(format!(
+                        "{named}, a row proven elsewhere ({phase}) — drop it from proves"
+                    ));
+                    continue;
+                }
+                match rows.get(&(*method, *field)).map(Vec::as_slice) {
+                    None | Some([]) => findings.push(format!(
+                        "{named}, but input_policies() has no row for it — a stale key"
+                    )),
+                    Some([(_, InputPolicy::Validated { cap, .. })]) if *cap != case.cap => {
+                        findings.push(format!(
+                            "{named} at cap {}, but the row is Validated at {cap}",
+                            case.cap
+                        ))
+                    }
+                    Some([(_, InputPolicy::Validated { .. })]) => {
+                        proven.insert((*method, *field));
+                    }
+                    Some([(_, _)]) => findings.push(format!(
+                        "{named}, but that row is not Validated — a cap case proves only a \
+                         Validated byte cap"
+                    )),
+                    // Ambiguous: already a finding above.
+                    Some(_) => {}
+                }
+            }
+        }
+    }
+
+    for ((method, field), named) in &rows {
+        let [(key, InputPolicy::Validated { cap, .. })] = named.as_slice() else {
+            continue;
+        };
+        if carved(method, field).is_none() && !proven.contains(&(*method, *field)) {
+            findings.push(format!(
+                "{}: Validated at {cap}, but no input-byte-caps CapCase lists \
+                 (\"{method}\", \"{field}\") in its proves at cap {cap} — nothing executes this row",
+                render_key(key)
+            ));
+        }
+    }
+    findings
+}
+
 /// Declared coverage boundaries: what an EXECUTED convention's fixture provably cannot
 /// reach, per (module, convention). A `Stance::KnownGap` is the wrong shape for this — it
 /// replaces the fixture, so declaring one would trade fourteen executing cases for a label

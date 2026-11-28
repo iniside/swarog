@@ -83,6 +83,13 @@ pub struct CapCase {
     /// this case proves, or `None` for every other case. The writer check matches on this
     /// field alone, never on `name`.
     pub writer: Option<&'static str>,
+    /// The input-policy rows this case proves, as `(InputKey::wire_method,
+    /// InputKey::wire_field_name)` pairs, or `&[]` for a case that proves none (an admin
+    /// form, a writer's `cp.invoke` value, a per-provider credential). Each pair names
+    /// exactly one row of `policy::input_policies()`, and the case's `cap` must equal that
+    /// row's Validated cap. The input-policy case check matches on this field alone, never
+    /// on `name`.
+    pub proves: &'static [(&'static str, &'static str)],
 }
 
 #[derive(Clone, Debug)]
