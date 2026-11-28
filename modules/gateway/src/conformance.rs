@@ -128,8 +128,8 @@ pub fn conformance_session_token_rejected(len: usize) -> bool {
 /// Same construction as the bearer case above and for the same reason: `Ok(None)` is also
 /// what an unknown key produces. The unavailable `Keys` fake removes that second producer,
 /// so at the cap the lookup reaches the fake and sheds (`Err`, false) while over the cap
-/// the guard answers `Ok(None)` (true). `apikeys`' own `Keys::lookup_key` checks no length,
-/// so this is the one case for `apikeys.lookupKey`'s key cap.
+/// the guard answers `Ok(None)` (true). It proves the FRONT's check, which spares the
+/// apikeys round-trip; `apikeys.lookupKey`'s own cap is apikeys' case.
 #[doc(hidden)]
 pub fn conformance_api_key_rejected(len: usize) -> bool {
     let rt = probe_runtime();

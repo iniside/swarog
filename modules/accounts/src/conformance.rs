@@ -16,10 +16,7 @@ use crate::admin::{AccountsAdmin, CREATE_ACCOUNT, FIELD_DISPLAY_NAME, FIELD_EMAI
 use crate::password::ArgonVerifier;
 use crate::providers::{Providers, Resolution, EPIC, GOOGLE, GUEST};
 use crate::store::Store;
-use crate::{
-    credential_within_cap, display_name_within_cap, email_within_cap,
-    password_within_cap, provider_name_within_cap, opaque_token_within_cap, Service,
-};
+use crate::{credential_within_cap, opaque_token_within_cap, Service};
 
 /// Re-exported so `tools/conformance` states these caps by reference instead of a
 /// second literal — the definition sites (`providers.rs`, `guest.rs`, `lib.rs`) stay
@@ -223,19 +220,89 @@ pub fn conformance_link_credential_rejected(len: usize) -> bool {
     )
 }
 
-#[doc(hidden)]
-pub fn conformance_email_rejected(len: usize) -> bool {
-    !email_within_cap(&"a".repeat(len))
+/// Runs `op` on a service with registration open over [`dead_pool`], answering its result.
+/// The service is built inside the runtime context (`PgPool::connect_lazy` registers an idle
+/// reaper) and dropped with the op's future, before the runtime.
+fn on_dead_service<T, F, Fut>(op: F) -> Result<T, opsapi::Error>
+where
+    F: FnOnce(Service) -> Fut,
+    Fut: std::future::Future<Output = Result<T, opsapi::Error>>,
+{
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime");
+    let svc = {
+        let _guard = rt.enter();
+        Service { open_registration: true, ..service_on(dead_pool()) }
+    };
+    rt.block_on(op(svc))
 }
 
-#[doc(hidden)]
-pub fn conformance_password_rejected(len: usize) -> bool {
-    !password_within_cap(&"a".repeat(len))
+/// Drives `accountsapi::Auth::login` itself; true iff it answers the 401 `invalid
+/// credentials`. `Service::verify_password` reads the store only for input within the caps,
+/// so an over-cap email or password meets the decoy verify and that 401, while an at-cap one
+/// reaches the dead store and answers `Internal`. Delete a cap from the login path and the
+/// over-cap value reaches the store too, turning its case red.
+fn login_refused(email: String, password: String) -> bool {
+    let outcome = on_dead_service(|svc| async move {
+        svc.login(email, password, "c".to_string()).await.map(drop)
+    });
+    matches!(
+        outcome,
+        Err(error) if error.status == opsapi::Status::Unauthorized && error.msg == "invalid credentials"
+    )
 }
 
+/// Drives `accountsapi::Auth::register` itself with registration open; true iff it answers
+/// `Invalid(msg)`. Every other input is valid, so an at-cap value passes every guard, is
+/// hashed and reaches the dead store as `Internal`: only the cap under test answers `msg`.
+fn register_refused(email: String, password: String, display_name: String, msg: &str) -> bool {
+    let outcome = on_dead_service(|svc| async move {
+        svc.register(email, password, display_name, "c".to_string()).await.map(drop)
+    });
+    matches!(outcome, Err(error) if error.status == opsapi::Status::Invalid && error.msg == msg)
+}
+
+/// `accounts.login`'s email cap, executed through the op.
 #[doc(hidden)]
-pub fn conformance_display_name_rejected(len: usize) -> bool {
-    !display_name_within_cap(&"a".repeat(len))
+pub fn conformance_login_email_rejected(len: usize) -> bool {
+    login_refused("a".repeat(len), "pw".to_string())
+}
+
+/// `accounts.login`'s password cap, executed through the op.
+#[doc(hidden)]
+pub fn conformance_login_password_rejected(len: usize) -> bool {
+    login_refused("cap@test.local".to_string(), "a".repeat(len))
+}
+
+/// `accounts.register`'s email cap, executed through the op.
+#[doc(hidden)]
+pub fn conformance_register_email_rejected(len: usize) -> bool {
+    register_refused("a".repeat(len), "pw".to_string(), "Cap".to_string(), "email or password too long")
+}
+
+/// `accounts.register`'s password cap, executed through the op.
+#[doc(hidden)]
+pub fn conformance_register_password_rejected(len: usize) -> bool {
+    register_refused(
+        "cap@test.local".to_string(),
+        "a".repeat(len),
+        "Cap".to_string(),
+        "email or password too long",
+    )
+}
+
+/// `accounts.register`'s display-name cap, executed through the op with an explicit name
+/// (the defaulted one is the email, which its own cap already bounds).
+#[doc(hidden)]
+pub fn conformance_register_display_name_rejected(len: usize) -> bool {
+    register_refused(
+        "cap@test.local".to_string(),
+        "pw".to_string(),
+        "a".repeat(len),
+        "display name too long",
+    )
 }
 
 /// Epic's credential cap, executed through the verifier the production registry
@@ -535,9 +602,21 @@ pub fn conformance_players_by_id_rejected(count: usize) -> bool {
     directory_rejected(|svc| async move { svc.players_by_id(ids).await })
 }
 
+/// `accounts.loginFederated`'s provider-name cap, executed through `Auth::login_federated`
+/// itself. An at-cap name passes the guard and is an unknown registry key (`unknown
+/// provider`); only the cap answers `provider too long`. No case reaches a store call.
 #[doc(hidden)]
-pub fn conformance_provider_name_rejected(len: usize) -> bool {
-    !provider_name_within_cap(&"a".repeat(len))
+pub fn conformance_login_federated_provider_rejected(len: usize) -> bool {
+    let provider = "a".repeat(len);
+    let outcome = on_dead_service(|svc| async move {
+        svc.login_federated(provider, "conformance.probe.ticket".to_string(), "c".to_string())
+            .await
+            .map(drop)
+    });
+    matches!(
+        outcome,
+        Err(error) if error.status == opsapi::Status::Invalid && error.msg == "provider too long"
+    )
 }
 
 #[doc(hidden)]

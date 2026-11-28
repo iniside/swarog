@@ -1,11 +1,12 @@
-//! Minimal factual probes consumed by `tools/conformance` — each answers "does the
-//! module's own validator reject a movement carrying this many bytes in this field?".
+//! Minimal factual probes consumed by `tools/conformance` — each answers "does this op
+//! reject a movement carrying this many bytes in this field?".
 //!
-//! Every probe routes through [`crate::validate_movement`], the ENFORCEMENT POINT every
-//! `credit`/`debit` runs before ledger SQL, rather than the leaf `*_within_cap` predicate
-//! underneath it: a probe on the leaf stays green when the `if !…` branch that consults it
-//! is deleted from the validator, which is exactly the shape `e3ddfef` closed for apikeys.
-//! Only the field under test is oversized, so the rejection can come from no other branch.
+//! The movement probes drive `walletapi::Wallet::credit` or `debit` ITSELF against a pool
+//! that cannot connect, one probe per op and field: a movement within the caps passes
+//! [`crate::validate_movement`] and the op's transaction cannot open, answering `Internal`,
+//! so `Invalid` can only come from the field under test. A probe on the validator alone
+//! would stay green with the op's call to it deleted. Only the field under test is
+//! oversized, so the rejection can come from no other branch.
 //!
 //! The portal writer's probes run through `WalletAdmin::invoke` itself against a store that
 //! cannot connect, the way mail's do: a value the writer admits reaches the pool and answers
@@ -20,7 +21,7 @@ use bus::Bus;
 use controlplane::{InvokeCall, InvokeOutcome, Provider};
 use opsapi::Error;
 use sqlx::PgPool;
-use walletapi::Movement;
+use walletapi::{Movement, Wallet as _};
 
 use crate::admin::{
     WalletAdmin, ADMIN_KEY_PREFIX, CURRENCY_CREATE, FIELD_AMOUNT, FIELD_CODE, FIELD_DECIMALS, FIELD_KIND, FIELD_NAME,
@@ -54,23 +55,62 @@ fn movement_with(field: fn(&mut Movement, String), len: usize) -> Movement {
     m
 }
 
-fn rejected(field: fn(&mut Movement, String), len: usize) -> bool {
-    crate::validate_movement(&movement_with(field, len)).is_err()
+/// The two movement ops, each probed on its own.
+#[derive(Clone, Copy)]
+enum MovementOp {
+    Credit,
+    Debit,
+}
+
+/// Drives `op` on a service over [`dead_pool`] with a movement whose `field` is `len`
+/// bytes; true iff it answers `Invalid`.
+fn rejected(op: MovementOp, field: fn(&mut Movement, String), len: usize) -> bool {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime");
+    let svc = {
+        let _guard = rt.enter();
+        Service::new(dead_pool(), Arc::new(Bus::new()), false)
+    };
+    let movement = movement_with(field, len);
+    let outcome = rt.block_on(async {
+        match op {
+            MovementOp::Credit => svc.credit(movement).await,
+            MovementOp::Debit => svc.debit(movement).await,
+        }
+    });
+    matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid)
 }
 
 #[doc(hidden)]
-pub fn conformance_idempotency_key_rejected(len: usize) -> bool {
-    rejected(|m, v| m.idempotency_key = v, len)
+pub fn conformance_credit_idempotency_key_rejected(len: usize) -> bool {
+    rejected(MovementOp::Credit, |m, v| m.idempotency_key = v, len)
 }
 
 #[doc(hidden)]
-pub fn conformance_currency_code_rejected(len: usize) -> bool {
-    rejected(|m, v| m.currency = v, len)
+pub fn conformance_debit_idempotency_key_rejected(len: usize) -> bool {
+    rejected(MovementOp::Debit, |m, v| m.idempotency_key = v, len)
 }
 
 #[doc(hidden)]
-pub fn conformance_reason_rejected(len: usize) -> bool {
-    rejected(|m, v| m.reason = v, len)
+pub fn conformance_credit_currency_code_rejected(len: usize) -> bool {
+    rejected(MovementOp::Credit, |m, v| m.currency = v, len)
+}
+
+#[doc(hidden)]
+pub fn conformance_debit_currency_code_rejected(len: usize) -> bool {
+    rejected(MovementOp::Debit, |m, v| m.currency = v, len)
+}
+
+#[doc(hidden)]
+pub fn conformance_credit_reason_rejected(len: usize) -> bool {
+    rejected(MovementOp::Credit, |m, v| m.reason = v, len)
+}
+
+#[doc(hidden)]
+pub fn conformance_debit_reason_rejected(len: usize) -> bool {
+    rejected(MovementOp::Debit, |m, v| m.reason = v, len)
 }
 
 /// The provider's own first check on every `cp.invoke`, executed through

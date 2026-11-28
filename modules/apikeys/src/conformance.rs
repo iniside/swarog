@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use apikeysapi::Keys as _;
 use controlplane::{InvokeCall, Provider};
 use sqlx::PgPool;
 
@@ -32,6 +33,24 @@ pub fn conformance_policy_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_name_rejected(len: usize) -> bool {
     crate::store::validate_name(&crate::store::ROLE_NAME, &"a".repeat(len)).is_err()
+}
+
+/// `apikeys.lookupKey`'s key cap, executed through `Keys::lookup_key` itself against a pool
+/// that cannot connect. `Ok(None)` is also what an unknown key answers, so the dead pool is
+/// what makes the cap executable: at the cap the key reaches the store and answers `Err`
+/// (false); over it the guard answers `Ok(None)` (true). Delete the guard and the over-cap key
+/// reaches the store too, turning the case red.
+#[doc(hidden)]
+pub fn conformance_lookup_key_rejected(len: usize) -> bool {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime");
+    let svc = {
+        let _guard = rt.enter();
+        Service { store: Store { pool: dead_pool() } }
+    };
+    matches!(rt.block_on(svc.lookup_key("a".repeat(len))), Ok(None))
 }
 
 /// The byte cap the provider applies to every `cp.invoke` input value.
