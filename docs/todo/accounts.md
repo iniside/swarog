@@ -165,6 +165,34 @@ _None._
   UPDATE; the UPDATE's own expiry guard is pinned only at store level (tests/device_codes.rs:465-467).
   Source: review of e86554d8 (2026-11-28).
 
+### Known limits (oidc-device-grant step 5)
+
+- [ ] **The discovery document is copied by hand in two tests**
+  The splitproof discovery fields (`d10_fields`) and the JSON in modules/accounts/tests/revoke.rs each
+  repeat the document, and `[SK5]` does not fail on an extra field. A field added to discovery.rs is
+  caught by neither. Source: review of 86ac953a (2026-11-28).
+- [ ] **The init-router test does not probe `device_authorization`**
+  modules/accounts/tests/init_router.rs probes the other OIDC routes but not the device endpoint.
+  Source: review of 86ac953a (2026-11-28).
+
+### Known limits (oidc-device-grant step 6)
+
+- [ ] **No split proof of a forged-csrf `/device/deny`**
+  Only approve is proved; deny shares `decide` with approve today, so a split of the two paths would go
+  unproved. Source: test-author of 9489f278 (2026-11-28).
+- [ ] **The Clients-page "Device code lifetime" action is not in the split proof**
+  The D2 per-client lifetime is pinned by accounts tests only. Source: test-author of 9489f278
+  (2026-11-28).
+
+### Known limits (oidc-device-grant step 7)
+
+- [ ] **Docs name the device-code deletion on Reset and Revoke all only by function**
+  docs/reference/accounts-oidc.md says Reset and Revoke all delete the player's device codes, naming the
+  function; the call path was not traced while writing. Source: af773187 (2026-11-28).
+- [ ] **"No consent screen" in the domain-modules rule reads against the device confirm screen**
+  .claude/rules/domain-modules.md says the OIDC flow has no consent screen; the device grant has a confirm
+  screen. The sentence should say it is about `/authorize`. Source: af773187 (2026-11-28).
+
 ### Deferred
 
 - [ ] **A consent screen on `/authorize`**

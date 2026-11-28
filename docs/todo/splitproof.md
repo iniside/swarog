@@ -1,6 +1,6 @@
 # Splitproof
 
-Last updated: 2026-11-26
+Last updated: 2026-11-28
 
 ## In progress
 
@@ -87,6 +87,13 @@ _None._
   sites as a workaround; the next group of inline checks can hit it again. A fix runs
   `run` on a thread with a larger stack or boxes the check groups. Owner 2026-11-22:
   deferred.
+
+### Known limits (oidc-device-grant step 6)
+
+- [ ] **A check group dropped from `main.rs` vanishes without a red**
+  The expected-red list sorts only checks that failed. Deleting a call such as
+  `oidc_device_checks::assertions` removes all its checks and the run stays green. Fix: a committed list
+  of required check ids that every run compares against. Source: test-author of 9489f278 (2026-11-28).
 
 ### Known limits (admin-control-plane-redesign step 16)
 
