@@ -37,6 +37,7 @@ pub fn entries() -> Vec<Entry> {
         admin(),
         apikeys(),
         audit(),
+        authz(),
         characters(),
         config(),
         friends(),
@@ -85,6 +86,9 @@ const CONTROL_PLANE_PANEL_REFS_RATIONALE: &str = concat!(
 const CONTROL_PLANE_PREPARE_ITEM_RATIONALE: &str =
     concat!(control_plane_read_rationale!(), control_plane_item_bound!());
 
+const AUTHZ_PRINCIPAL_KIND_RATIONALE: &str = "a closed vocabulary, not free text: authzapi::PrincipalKind is a two-variant enum (User, Client), so the edge decode refuses any other value and authz stores the compiled literal \"user\", never the caller's bytes";
+const AUTHZ_QUERY_UNSERVED_RATIONALE: &str = "authz.* query ops (authzapi::AuthzQuery) have no provider: Authz::register provides only AuthzCatalog and AuthzWrite and Authz::init registers only their edge faces, so no process serves this method and the value reaches no statement";
+
 pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     use Exposure::{External, Wire};
     use InputPolicy::{Opaque, Validated};
@@ -113,6 +117,38 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("accounts.register", "email", External), Validated { cap: 320, basis: "accounts::email_within_cap is called by the production register path" }),
         (key("accounts.register", "password", External), Validated { cap: 1024, basis: "accounts::password_within_cap is called by the production register path" }),
         (key("apikeys.lookupKey", "key", Wire), Validated { cap: apikeysapi::MAX_KEY_BYTES, basis: "gateway::RealKeyVerifier::lookup rejects a presented key over apikeysapi::MAX_KEY_BYTES before any store round-trip; secrets are server-generated, so there is no caller-supplied creation path to cap" }),
+        (key("authz.actions", "kind", Wire), Opaque { rationale: AUTHZ_QUERY_UNSERVED_RATIONALE }),
+        (key("authz.actions", "principal.id", Wire), Opaque { rationale: AUTHZ_QUERY_UNSERVED_RATIONALE }),
+        (key("authz.actions", "principal.kind", Wire), Opaque { rationale: AUTHZ_PRINCIPAL_KIND_RATIONALE }),
+        (key("authz.actions", "resource", Wire), Opaque { rationale: AUTHZ_QUERY_UNSERVED_RATIONALE }),
+        (key("authz.declareKind", "actions", Wire), Validated { cap: authzapi::MAX_NAME_BYTES, basis: "authz::service::check_actions refuses more than MAX_ACTIONS actions or a repeated one and runs authz::service::check_name on each, before AuthzCatalog::declare_kind reaches a statement; the \"authz declare kind action\" and \"authz declare kind action count\" CapCases drive declare_kind itself against a pool that cannot connect" }),
+        (key("authz.declareKind", "kind", Wire), Validated { cap: authzapi::MAX_NAME_BYTES, basis: "authz::service::check_name (1 to MAX_NAME_BYTES of ASCII [a-z0-9][a-z0-9._-]*) runs on this field in AuthzCatalog::declare_kind before any statement or directory call; the \"authz declare kind kind\" CapCase drives declare_kind itself against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("authz.declareKind", "owner", Wire), Validated { cap: authzapi::MAX_NAME_BYTES, basis: "authz::service::check_name (1 to MAX_NAME_BYTES of ASCII [a-z0-9][a-z0-9._-]*) runs on this field in AuthzCatalog::declare_kind before any statement or directory call; the \"authz declare kind owner\" CapCase drives declare_kind itself against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("authz.dropResource", "kind", Wire), Validated { cap: authzapi::MAX_NAME_BYTES, basis: "authz::service::check_name (1 to MAX_NAME_BYTES of ASCII [a-z0-9][a-z0-9._-]*) runs on this field in AuthzWrite::drop_resource before any statement or directory call; the \"authz drop resource kind\" CapCase drives drop_resource itself against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("authz.dropResource", "resource", Wire), Validated { cap: authzapi::MAX_RESOURCE_BYTES, basis: "authz::service::check_resource (non-empty, at most MAX_RESOURCE_BYTES, no control characters) runs on this field in AuthzWrite::drop_resource before any statement or directory call; the \"authz drop resource resource\" CapCase drives drop_resource itself against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("authz.grant", "kind", Wire), Validated { cap: authzapi::MAX_NAME_BYTES, basis: "authz::service::check_name (1 to MAX_NAME_BYTES of ASCII [a-z0-9][a-z0-9._-]*) runs on this field in AuthzWrite::grant before any statement or directory call; the \"authz grant kind\" CapCase drives grant itself against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("authz.grant", "principal.id", Wire), Validated { cap: authzapi::MAX_PRINCIPAL_ID_BYTES, basis: "authz::service::write_principal checks MAX_PRINCIPAL_ID_BYTES first, then refuses a Client principal and accepts only a uuid spelling, stored canonical (lowercase, hyphenated), before AuthzWrite::grant reaches a statement or the directory" }),
+        (key("authz.grant", "principal.kind", Wire), Opaque { rationale: AUTHZ_PRINCIPAL_KIND_RATIONALE }),
+        (key("authz.grant", "resource", Wire), Validated { cap: authzapi::MAX_RESOURCE_BYTES, basis: "authz::service::check_resource (non-empty, at most MAX_RESOURCE_BYTES, no control characters) runs on this field in AuthzWrite::grant before any statement or directory call; the \"authz grant resource\" CapCase drives grant itself against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("authz.grant", "role", Wire), Validated { cap: authzapi::MAX_NAME_BYTES, basis: "authz::service::check_name (1 to MAX_NAME_BYTES of ASCII [a-z0-9][a-z0-9._-]*) runs on this field in AuthzWrite::grant before any statement or directory call; the \"authz grant role\" CapCase drives grant itself against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("authz.grantCreator", "kind", Wire), Validated { cap: authzapi::MAX_NAME_BYTES, basis: "authz::service::check_name (1 to MAX_NAME_BYTES of ASCII [a-z0-9][a-z0-9._-]*) runs on this field in AuthzWrite::grant_creator before any statement or directory call; the \"authz grant creator kind\" CapCase drives grant_creator itself against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("authz.grantCreator", "principal.id", Wire), Validated { cap: authzapi::MAX_PRINCIPAL_ID_BYTES, basis: "authz::service::write_principal checks MAX_PRINCIPAL_ID_BYTES first, then refuses a Client principal and accepts only a uuid spelling, stored canonical (lowercase, hyphenated), before AuthzWrite::grant_creator reaches a statement or the directory" }),
+        (key("authz.grantCreator", "principal.kind", Wire), Opaque { rationale: AUTHZ_PRINCIPAL_KIND_RATIONALE }),
+        (key("authz.grantCreator", "resource", Wire), Validated { cap: authzapi::MAX_RESOURCE_BYTES, basis: "authz::service::check_resource (non-empty, at most MAX_RESOURCE_BYTES, no control characters) runs on this field in AuthzWrite::grant_creator before any statement or directory call; the \"authz grant creator resource\" CapCase drives grant_creator itself against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("authz.holders", "cursor", Wire), Opaque { rationale: AUTHZ_QUERY_UNSERVED_RATIONALE }),
+        (key("authz.holders", "kind", Wire), Opaque { rationale: AUTHZ_QUERY_UNSERVED_RATIONALE }),
+        (key("authz.holders", "resource", Wire), Opaque { rationale: AUTHZ_QUERY_UNSERVED_RATIONALE }),
+        (key("authz.holdersOfKind", "cursor", Wire), Opaque { rationale: AUTHZ_QUERY_UNSERVED_RATIONALE }),
+        (key("authz.holdersOfKind", "kind", Wire), Opaque { rationale: AUTHZ_QUERY_UNSERVED_RATIONALE }),
+        (key("authz.resourcesFor", "action", Wire), Opaque { rationale: AUTHZ_QUERY_UNSERVED_RATIONALE }),
+        (key("authz.resourcesFor", "cursor", Wire), Opaque { rationale: AUTHZ_QUERY_UNSERVED_RATIONALE }),
+        (key("authz.resourcesFor", "kind", Wire), Opaque { rationale: AUTHZ_QUERY_UNSERVED_RATIONALE }),
+        (key("authz.resourcesFor", "principal.id", Wire), Opaque { rationale: AUTHZ_QUERY_UNSERVED_RATIONALE }),
+        (key("authz.resourcesFor", "principal.kind", Wire), Opaque { rationale: AUTHZ_PRINCIPAL_KIND_RATIONALE }),
+        (key("authz.revoke", "kind", Wire), Validated { cap: authzapi::MAX_NAME_BYTES, basis: "authz::service::check_name (1 to MAX_NAME_BYTES of ASCII [a-z0-9][a-z0-9._-]*) runs on this field in AuthzWrite::revoke before any statement or directory call; the \"authz revoke kind\" CapCase drives revoke itself against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
+        (key("authz.revoke", "principal.id", Wire), Validated { cap: authzapi::MAX_PRINCIPAL_ID_BYTES, basis: "authz::service::write_principal checks MAX_PRINCIPAL_ID_BYTES first, then refuses a Client principal and accepts only a uuid spelling, stored canonical (lowercase, hyphenated), before AuthzWrite::revoke reaches a statement or the directory" }),
+        (key("authz.revoke", "principal.kind", Wire), Opaque { rationale: AUTHZ_PRINCIPAL_KIND_RATIONALE }),
+        (key("authz.revoke", "resource", Wire), Validated { cap: authzapi::MAX_RESOURCE_BYTES, basis: "authz::service::check_resource (non-empty, at most MAX_RESOURCE_BYTES, no control characters) runs on this field in AuthzWrite::revoke before any statement or directory call; the \"authz revoke resource\" CapCase drives revoke itself against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
         (key("characters.create", "class", External), Validated { cap: 64, basis: "characters::class_within_cap validates the defaulted persisted class before SQL" }),
         (key("characters.create", "name", External), Validated { cap: 128, basis: "characters::name_within_cap validates the persisted name before SQL" }),
         (key("characters.delete", "character_id", External), Opaque { rationale: "opaque character UUID resolved by the characters store, not player-authored free text" }),
@@ -596,6 +632,122 @@ fn audit() -> Entry {
             (
                 Convention::ArgonParity,
                 na("audit has no credential material and performs no password hashing"),
+            ),
+        ],
+    }
+}
+
+fn authz() -> Entry {
+    Entry {
+        module: "authz",
+        stances: vec![
+            (Convention::EnvValidation, na("authz parses no process environment")),
+            (
+                Convention::InputByteCaps,
+                // Each case runs the trait op itself on authz::Service against a pool that
+                // cannot connect: within the cap the op answers Internal off the pool, over it
+                // the field's own check answers Invalid first.
+                Stance::Applies(Fixture::InputByteCaps(vec![
+                    CapCase {
+                        name: "authz declare kind kind",
+                        cap: authzapi::MAX_NAME_BYTES,
+                        exact: false,
+                        writer: None,
+                        probe: Arc::new(authz::conformance::conformance_declare_kind_kind_rejected),
+                    },
+                    CapCase {
+                        name: "authz declare kind owner",
+                        cap: authzapi::MAX_NAME_BYTES,
+                        exact: false,
+                        writer: None,
+                        probe: Arc::new(authz::conformance::conformance_declare_kind_owner_rejected),
+                    },
+                    CapCase {
+                        name: "authz declare kind action",
+                        cap: authzapi::MAX_NAME_BYTES,
+                        exact: false,
+                        writer: None,
+                        probe: Arc::new(authz::conformance::conformance_declare_kind_action_rejected),
+                    },
+                    CapCase {
+                        name: "authz declare kind action count",
+                        cap: authzapi::MAX_ACTIONS,
+                        exact: false,
+                        writer: None,
+                        probe: Arc::new(authz::conformance::conformance_declare_kind_action_count_rejected),
+                    },
+                    CapCase {
+                        name: "authz grant kind",
+                        cap: authzapi::MAX_NAME_BYTES,
+                        exact: false,
+                        writer: None,
+                        probe: Arc::new(authz::conformance::conformance_grant_kind_rejected),
+                    },
+                    CapCase {
+                        name: "authz grant resource",
+                        cap: authzapi::MAX_RESOURCE_BYTES,
+                        exact: false,
+                        writer: None,
+                        probe: Arc::new(authz::conformance::conformance_grant_resource_rejected),
+                    },
+                    CapCase {
+                        name: "authz grant role",
+                        cap: authzapi::MAX_NAME_BYTES,
+                        exact: false,
+                        writer: None,
+                        probe: Arc::new(authz::conformance::conformance_grant_role_rejected),
+                    },
+                    CapCase {
+                        name: "authz grant creator kind",
+                        cap: authzapi::MAX_NAME_BYTES,
+                        exact: false,
+                        writer: None,
+                        probe: Arc::new(authz::conformance::conformance_grant_creator_kind_rejected),
+                    },
+                    CapCase {
+                        name: "authz grant creator resource",
+                        cap: authzapi::MAX_RESOURCE_BYTES,
+                        exact: false,
+                        writer: None,
+                        probe: Arc::new(authz::conformance::conformance_grant_creator_resource_rejected),
+                    },
+                    CapCase {
+                        name: "authz revoke kind",
+                        cap: authzapi::MAX_NAME_BYTES,
+                        exact: false,
+                        writer: None,
+                        probe: Arc::new(authz::conformance::conformance_revoke_kind_rejected),
+                    },
+                    CapCase {
+                        name: "authz revoke resource",
+                        cap: authzapi::MAX_RESOURCE_BYTES,
+                        exact: false,
+                        writer: None,
+                        probe: Arc::new(authz::conformance::conformance_revoke_resource_rejected),
+                    },
+                    CapCase {
+                        name: "authz drop resource kind",
+                        cap: authzapi::MAX_NAME_BYTES,
+                        exact: false,
+                        writer: None,
+                        probe: Arc::new(authz::conformance::conformance_drop_resource_kind_rejected),
+                    },
+                    CapCase {
+                        name: "authz drop resource resource",
+                        cap: authzapi::MAX_RESOURCE_BYTES,
+                        exact: false,
+                        writer: None,
+                        probe: Arc::new(authz::conformance::conformance_drop_resource_resource_rejected),
+                    },
+                ])),
+            ),
+            (
+                Convention::InfraOutage503,
+                na("authz has no external credential verifier"),
+            ),
+            (
+                Convention::ArgonParity,
+                na("this module performs no password hashing"),
             ),
         ],
     }

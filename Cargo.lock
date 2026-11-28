@@ -526,6 +526,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "authz"
+version = "0.1.0"
+dependencies = [
+ "accountsapi",
+ "anyhow",
+ "async-trait",
+ "authzapi",
+ "authzrpc",
+ "edge",
+ "lifecycle",
+ "opsapi",
+ "registry",
+ "sqlx",
+ "testdb",
+ "tokio",
+]
+
+[[package]]
+name = "authz-svc"
+version = "0.1.0"
+dependencies = [
+ "accountsrpc",
+ "anyhow",
+ "app",
+ "authz",
+ "edge",
+ "lifecycle",
+ "metrics",
+ "remote",
+ "tokio",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "authzapi"
 version = "0.1.0"
 dependencies = [
@@ -888,6 +922,7 @@ dependencies = [
  "apikeys-svc",
  "async-trait",
  "audit-svc",
+ "authz-svc",
  "bus",
  "characters-svc",
  "config-svc",
@@ -1030,6 +1065,8 @@ dependencies = [
  "apikeys",
  "apikeysapi",
  "async-trait",
+ "authz",
+ "authzapi",
  "bus",
  "characters",
  "checkmodules",
@@ -4229,6 +4266,7 @@ dependencies = [
  "apikeys",
  "app",
  "audit",
+ "authz",
  "characters",
  "config",
  "edge",

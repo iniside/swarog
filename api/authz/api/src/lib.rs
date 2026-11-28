@@ -137,14 +137,17 @@ pub trait AuthzCatalog: Send + Sync {
 
 /// Grant writes. Each op is an idempotent upsert or delete: a replay gives the same answer and
 /// leaves the same state. A write naming a `Client` principal is Invalid
-/// [`CLIENT_PRINCIPALS_NOT_YET`]. `grant` and `grant_creator` on a `User` principal check the
-/// player through the Directory first: unknown is NotFound [`UNKNOWN_PLAYER`], deleted is
-/// Conflict [`PLAYER_DELETED`], an outage is Unavailable.
+/// [`CLIENT_PRINCIPALS_NOT_YET`]. An undeclared kind is NotFound [`UNKNOWN_KIND`]. `grant` and
+/// `grant_creator` on a `User` principal ask the Directory for the player first: a player it
+/// does not know is NotFound [`UNKNOWN_PLAYER`], an outage is Unavailable. A player authz has
+/// recorded as deleted is Conflict [`PLAYER_DELETED`], checked inside the write's transaction.
 #[rpc(prefix = "authz")]
 #[async_trait]
 pub trait AuthzWrite: Send + Sync {
-    /// Gives `principal` the role `role` on `resource`, replacing the role it held there. A
-    /// role the kind lacks is NotFound [`UNKNOWN_ROLE`]. A dropped resource is Conflict
+    /// Gives `principal` the role `role` on `resource`, replacing the role it held there. An
+    /// undeclared kind is NotFound [`UNKNOWN_KIND`]; a role the kind lacks is NotFound
+    /// [`UNKNOWN_ROLE`]. A player the Directory does not know is NotFound [`UNKNOWN_PLAYER`]; a
+    /// deleted player is Conflict [`PLAYER_DELETED`]. A dropped resource is Conflict
     /// [`RESOURCE_DROPPED`]: a resource id is never reusable, so a consumer that re-creates a
     /// resource gives it a new id.
     #[retry_safe]
@@ -156,7 +159,8 @@ pub trait AuthzWrite: Send + Sync {
         role: String,
     ) -> Result<(), Error>;
 
-    /// Removes `principal`'s role on `resource`; removing an absent grant is Ok.
+    /// Removes `principal`'s role on `resource`; removing an absent grant is Ok. An undeclared
+    /// kind is NotFound [`UNKNOWN_KIND`]. It asks the Directory nothing.
     #[retry_safe]
     async fn revoke(
         &self,
@@ -166,7 +170,7 @@ pub trait AuthzWrite: Send + Sync {
     ) -> Result<(), Error>;
 
     /// Gives `principal` the kind's creator role on `resource`, as [`AuthzWrite::grant`] does
-    /// with that role.
+    /// with that role, with the same answers. An undeclared kind is NotFound [`UNKNOWN_KIND`].
     #[retry_safe]
     async fn grant_creator(
         &self,
@@ -178,7 +182,7 @@ pub trait AuthzWrite: Send + Sync {
     /// Deletes every grant on `resource` and marks it dropped, in one transaction, under the
     /// lock a grant on it takes, so no grant on it survives or follows the drop. The id is
     /// never reusable: a later grant on it is Conflict [`RESOURCE_DROPPED`]. Dropping it again
-    /// is Ok.
+    /// is Ok. An undeclared kind is NotFound [`UNKNOWN_KIND`].
     #[retry_safe]
     async fn drop_resource(&self, kind: String, resource: String) -> Result<(), Error>;
 }

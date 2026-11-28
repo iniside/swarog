@@ -1,0 +1,28 @@
+[package]
+name = "authz-svc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The authz fortress process. Hosts authz and stands up one shared QUIC edge server serving
+# the wire-only `authz.*` faces. It fills authz's `accounts` dependency
+# (`accountsapi::Directory`, a grant's player check) with a `remote::Stub` dialing
+# accounts-svc, with `accountsrpc` glue. It hosts NO gateway: authz fronts no player op.
+[[bin]]
+name = "authz-svc"
+path = "src/main.rs"
+
+[dependencies]
+app = { workspace = true }
+edge = { workspace = true }
+lifecycle = { workspace = true }
+metrics = { workspace = true }
+authz = { workspace = true }
+remote = { workspace = true }
+# The accounts glue: this cmd/ root passes accounts' `remote_factories()` into the generic
+# `remote::Stub`; it never names the accounts IMPL crate.
+accountsrpc = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync"] }
+anyhow = { workspace = true }
+tracing-subscriber = { workspace = true }

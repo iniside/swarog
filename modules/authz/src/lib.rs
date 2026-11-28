@@ -1,0 +1,194 @@
+//! `authz` — owns who may do what on whose resources. A consumer module declares its
+//! resource kinds and their actions ([`authzapi::AuthzCatalog`]) and writes grants as its
+//! own resources come and go ([`authzapi::AuthzWrite`]); the roles that bundle actions are
+//! edited through [`Service`]'s methods, which are not on the wire.
+//!
+//! Every op is wire-only: authz answers trusted peers over the internal edge, never a player.
+
+pub mod conformance;
+
+mod service;
+mod store;
+
+pub use service::{Service, ROLE_EXISTS, ROLE_IN_USE, STALE_REVISION};
+
+use std::sync::{Arc, OnceLock};
+
+use async_trait::async_trait;
+use authzapi::{AuthzCatalog, AuthzWrite};
+use lifecycle::{Context, Ddl, Module};
+use registry::key;
+
+/// `kinds` is created after `roles` so its creator-role foreign key can reference it. That
+/// key is DEFERRABLE INITIALLY DEFERRED: the first declaration inserts a kind and its creator
+/// role in one transaction, and the creator role can never be deleted. `roles` carries no key
+/// back to `kinds` (a create-only schema cannot hold a cycle of immediate keys); every role
+/// insert checks its kind first, and a kind is never deleted.
+///
+/// A `principal_id` of a user is the canonical uuid spelling, written by the service only.
+const SCHEMA_DDL: &str = r#"
+CREATE SCHEMA IF NOT EXISTS authz;
+
+CREATE TABLE IF NOT EXISTS authz.roles (
+	kind         text    NOT NULL,
+	name         text    NOT NULL,
+	actions      text[]  NOT NULL DEFAULT '{}',
+	full_catalog boolean NOT NULL DEFAULT false,
+	revision     bigint  NOT NULL DEFAULT 1,
+	CONSTRAINT roles_pkey PRIMARY KEY (kind, name)
+);
+
+CREATE TABLE IF NOT EXISTS authz.kinds (
+	kind         text   CONSTRAINT kinds_pkey PRIMARY KEY,
+	owner        text   NOT NULL,
+	actions      text[] NOT NULL,
+	creator_role text   NOT NULL,
+	revision     bigint NOT NULL DEFAULT 1,
+	CONSTRAINT kinds_creator_role_fkey FOREIGN KEY (kind, creator_role)
+	    REFERENCES authz.roles (kind, name) DEFERRABLE INITIALLY DEFERRED
+);
+
+CREATE TABLE IF NOT EXISTS authz.global_roles (
+	kind           text NOT NULL,
+	principal_kind text NOT NULL,
+	principal_id   text NOT NULL,
+	role           text NOT NULL,
+	CONSTRAINT global_roles_pkey PRIMARY KEY (kind, principal_kind, principal_id),
+	CONSTRAINT global_roles_role_fkey FOREIGN KEY (kind, role) REFERENCES authz.roles (kind, name)
+);
+
+CREATE TABLE IF NOT EXISTS authz.grants (
+	kind           text NOT NULL,
+	resource       text NOT NULL,
+	principal_kind text NOT NULL,
+	principal_id   text NOT NULL,
+	role           text NOT NULL,
+	CONSTRAINT grants_pkey PRIMARY KEY (kind, resource, principal_kind, principal_id),
+	CONSTRAINT grants_role_fkey FOREIGN KEY (kind, role) REFERENCES authz.roles (kind, name)
+);
+
+CREATE TABLE IF NOT EXISTS authz.dropped_resources (
+	kind       text        NOT NULL,
+	resource   text        NOT NULL,
+	dropped_at timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT dropped_resources_pkey PRIMARY KEY (kind, resource)
+);
+
+CREATE TABLE IF NOT EXISTS authz.purged_players (
+	player_id  uuid        CONSTRAINT purged_players_pkey PRIMARY KEY,
+	deleted_at timestamptz NOT NULL DEFAULT now(),
+	swept_at   timestamptz
+);"#;
+
+/// The authz module. Edge exposure is topology-blind: `init` contributes the generated RPC
+/// faces to `edge::EDGE_SLOT` unconditionally, and `app::run` installs them iff this
+/// process serves an internal QUIC edge.
+pub struct Authz {
+    svc: OnceLock<Arc<Service>>,
+}
+
+impl Default for Authz {
+    fn default() -> Self {
+        Authz::new()
+    }
+}
+
+impl Authz {
+    pub fn new() -> Authz {
+        Authz { svc: OnceLock::new() }
+    }
+
+    fn svc(&self) -> Arc<Service> {
+        self.svc
+            .get()
+            .expect("authz.register must run before init")
+            .clone()
+    }
+}
+
+#[async_trait]
+impl Module for Authz {
+    fn name(&self) -> &str {
+        "authz"
+    }
+
+    /// `accounts`: a grant on a user asks its `Directory` whether the player exists.
+    fn requires(&self) -> Vec<String> {
+        vec!["accounts".into()]
+    }
+
+    fn register(&self, ctx: &Context) -> anyhow::Result<()> {
+        let pool = ctx
+            .db()
+            .ok_or_else(|| anyhow::anyhow!("authz requires a DB pool"))?
+            .clone();
+        let svc = Arc::new(Service::new(pool));
+        self.svc
+            .set(svc.clone())
+            .map_err(|_| anyhow::anyhow!("authz.register ran twice"))?;
+        ctx.registry()
+            .provide::<dyn AuthzCatalog>(key("authz", "authz_catalog"), svc.clone());
+        ctx.registry()
+            .provide::<dyn AuthzWrite>(key("authz", "authz_write"), svc);
+        Ok(())
+    }
+
+    async fn migrate(&self, ctx: &Context) -> anyhow::Result<()> {
+        let pool = ctx
+            .db()
+            .ok_or_else(|| anyhow::anyhow!("authz requires a DB pool"))?;
+        Ddl::new(pool)
+            .sql(SCHEMA_DDL)
+            .index(
+                "authz.grants_principal_idx",
+                "CREATE INDEX grants_principal_idx \
+                 ON authz.grants (principal_kind, principal_id, kind)",
+            )
+            // `delete_role`'s held check and the `grants_role_fkey` check behind it look grants
+            // up by role; without this they scan the table.
+            .index(
+                "authz.grants_role_idx",
+                "CREATE INDEX grants_role_idx ON authz.grants (kind, role)",
+            )
+            .index(
+                "authz.global_roles_principal_idx",
+                "CREATE INDEX global_roles_principal_idx \
+                 ON authz.global_roles (principal_kind, principal_id)",
+            )
+            .run()
+            .await?;
+        Ok(())
+    }
+
+    fn init(&self, ctx: &Context) -> anyhow::Result<()> {
+        let svc = self.svc();
+
+        // Resolved in `init`, never lazily: `requirecheck` observes `register` + `init` only.
+        // In the split a `remote::Stub` swaps an edge-backed client under the same key.
+        let directory = ctx
+            .registry()
+            .require::<dyn accountsapi::Directory>(&key("accounts", "directory"));
+        let _ = svc.directory.set(directory);
+
+        ctx.contribute(
+            edge::EDGE_SLOT,
+            edge::EdgeReg::new(move |server| {
+                authzrpc::authz_catalog_rpc::register_server(server, svc.clone());
+                authzrpc::authz_write_rpc::register_server(server, svc);
+            }),
+        );
+
+        // Every authz op is wire-only, so the manifest is empty.
+        ctx.contribute(
+            opsapi::DESCRIBE_SLOT,
+            opsapi::DescribeManifest::concat([
+                authzrpc::authz_catalog_rpc::describe(),
+                authzrpc::authz_write_rpc::describe(),
+            ]),
+        );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;
