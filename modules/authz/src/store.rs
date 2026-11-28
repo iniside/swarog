@@ -74,6 +74,7 @@ pub(crate) struct KindEntry {
 /// A role as the operator page shows it. `holders` counts every grant and global role row
 /// naming it, a deleted player's not yet swept included, as `role_held_tx` does.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(test), expect(dead_code, reason = "an operator page read no panel calls yet"))]
 pub(crate) struct RoleEntry {
     pub(crate) name: String,
     pub(crate) actions: Vec<String>,
@@ -670,6 +671,7 @@ impl Store {
     }
 
     /// The kind's roles by name, bytewise.
+    #[cfg_attr(not(test), expect(dead_code, reason = "an operator page read no panel calls yet"))]
     pub(crate) async fn roles_of_kind(&self, kind: &str) -> Result<Vec<RoleEntry>, sqlx::Error> {
         let sql = format!(
             "SELECT r.name, {ROLE_ANSWER}, r.full_catalog, r.revision, \
@@ -694,6 +696,7 @@ impl Store {
 
     /// Up to `limit` global roles of the kind as (principal_kind, principal_id, role), after
     /// `after` in (principal_kind, principal_id) order, bytewise, without deleted players.
+    #[cfg_attr(not(test), expect(dead_code, reason = "an operator page read no panel calls yet"))]
     pub(crate) async fn global_holders_page(
         &self,
         kind: &str,
@@ -719,6 +722,7 @@ impl Store {
     /// Up to `limit` grants of the kind as (resource, principal_kind, principal_id, role), on
     /// `resource` and of `principal` when given, after `after` in (resource, principal_kind,
     /// principal_id) order, bytewise, without deleted players.
+    #[cfg_attr(not(test), expect(dead_code, reason = "an operator page read no panel calls yet"))]
     pub(crate) async fn grants_page(
         &self,
         kind: &str,

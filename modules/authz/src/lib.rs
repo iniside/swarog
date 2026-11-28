@@ -6,14 +6,14 @@
 //!
 //! Every op is wire-only: authz answers trusted peers over the internal edge, never a player.
 //! A deleted player's grants and global roles are purged on the `player-purge` schedule
-//! (`projection`).
+//! (`projection`). The operator page is a `controlplane::Provider` (`admin`) calling
+//! [`Service`] in-process, served over the `cp.*` face in both topologies.
 
 pub mod conformance;
 
+mod admin;
 mod projection;
-#[cfg_attr(not(test), expect(dead_code, reason = "the operator page's reads, until the admin provider calls them"))]
 mod service;
-#[cfg_attr(not(test), expect(dead_code, reason = "the operator page's reads, until the admin provider calls them"))]
 mod store;
 
 pub use service::{Service, ROLE_EXISTS, ROLE_IN_USE, STALE_REVISION};
@@ -223,6 +223,10 @@ impl Module for Authz {
 
         let sweeper: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler { svc: self.svc() });
         ctx.bus().on_tx_raw(projection::PURGE_SWEEP_SUB, schedulerevents::FIRED.topic(), sweeper);
+
+        // No topology condition: the `cp.*` face serves it wherever authz runs.
+        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::AuthzAdmin::new(self.svc()));
+        ctx.contribute(controlplane::PROVIDER_SLOT, provider);
         Ok(())
     }
 }

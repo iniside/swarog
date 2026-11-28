@@ -538,6 +538,7 @@ dependencies = [
  "authzrpc",
  "base64 0.22.1",
  "bus",
+ "controlplane",
  "edge",
  "futures",
  "lifecycle",

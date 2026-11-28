@@ -211,6 +211,7 @@ pub mod controlplane::order::platform_nav
 pub const controlplane::order::platform_nav::ACCOUNTS_CLIENTS: i32
 pub const controlplane::order::platform_nav::APIKEYS: i32
 pub const controlplane::order::platform_nav::AUDIT: i32
+pub const controlplane::order::platform_nav::AUTHZ: i32
 pub const controlplane::order::platform_nav::CONFIG: i32
 pub const controlplane::order::platform_nav::EVENTS: i32
 pub const controlplane::order::platform_nav::MAIL: i32

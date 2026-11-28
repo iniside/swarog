@@ -17,6 +17,8 @@ opsapi = { workspace = true }
 edge = { workspace = true }
 authzapi = { workspace = true }
 authzrpc = { workspace = true }
+# The admin page: a `controlplane::Provider` contributed to `controlplane::PROVIDER_SLOT`.
+controlplane = { workspace = true }
 # The accounts CONTRACT trait only (never `accountsrpc` glue): a grant on a user asks
 # `Directory` whether its player exists. In the split a `remote::Stub` provides an
 # edge-backed client under the same registry key.

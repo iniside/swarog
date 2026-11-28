@@ -3,6 +3,7 @@ nav players | accounts | players | 10
 nav economy | wallet | economy | 10
 nav platform | apikeys | apikeys | 10
 nav platform | accounts | clients | 15
+nav platform | authz | authz | 17
 nav platform | mail | outbox | 20
 nav platform | scheduler | scheduler | 30
 nav platform | config | config | 40
@@ -24,6 +25,7 @@ dashboard_tile | mail | tile.queue | 50
 dashboard_tile | core.events | tile.paused | 60
 dashboard_tile | wallet | tile.spent | 70
 dashboard_wide | portal | health | 100
+entity_header authzkind | authz | authzkind.header | 0
 entity_header group | groups | group.header | 0
 entity_header player | accounts | header | 0
 entity_header subscription | core.events | subscription.header | 0

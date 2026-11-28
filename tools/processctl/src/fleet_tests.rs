@@ -215,7 +215,7 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
         ("storage-svc", "storage-svc", 8097, Some(9016), None, vec![]),
         ("party-svc", "party-svc", 8098, Some(9017), None, vec!["accounts-svc"]),
         ("gateway-svc", "gateway-svc", 8082, Some(9013), Some(9100), vec!["characters-svc", "inventory-svc", "accounts-svc", "match-svc", "leaderboard-svc", "apikeys-svc", "wallet-svc", "notifications-svc", "friends-svc", "groups-svc", "storage-svc", "party-svc"]),
-        ("admin-svc", "admin-svc", 8085, None, None, vec!["characters-svc", "inventory-svc", "config-svc", "accounts-svc", "audit-svc", "scheduler-svc", "apikeys-svc", "wallet-svc", "notifications-svc", "mail-svc", "friends-svc", "groups-svc", "storage-svc"]),
+        ("admin-svc", "admin-svc", 8085, None, None, vec!["characters-svc", "inventory-svc", "config-svc", "accounts-svc", "audit-svc", "scheduler-svc", "apikeys-svc", "wallet-svc", "notifications-svc", "mail-svc", "friends-svc", "groups-svc", "storage-svc", "authz-svc"]),
     ];
 
     // Per-service diff, the shape `FleetSpec::validate_names` reports drift in: a reader
