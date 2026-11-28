@@ -126,6 +126,20 @@ _None._
   `modules/authz/src/conformance.rs` `conformance_cp_invoke_input_rejected` proves the input refusal on one
   action of eight. Source: proof audit of f2473f53 (2026-11-28).
 
+### Known limits (authz-admin-page step 4b)
+
+- [ ] **No test catches the check-then-write race**
+  `a_row_changed_after_prepare_keeps_the_other_operators_role` changes the role before the invoke, so the
+  removed `still_shown` re-read passes it too; atomicity rests on the SQL text. Hold an uncommitted row
+  update, start the invoke, wait for its lock in `pg_stat_activity`, commit, then require `ROW_CHANGED`;
+  one case per write. Source: review and proof audit of de7234c8 (2026-11-28).
+- [ ] **Changing a cleared global row is untested**
+  Only Clear runs against a gone row; a Change that became an upsert would recreate a role another
+  operator cleared and stay green. Source: proof audit of de7234c8 (2026-11-28).
+- [ ] **No route test accepts an item of exactly `MAX_ITEM_BYTES`**
+  `core/admin/src/tests.rs` checks only one over on the modal GET and the token-less click; the at-cap
+  case is proven only by the `validate_item` unit test. Source: proof audit of de7234c8 (2026-11-28).
+
 ### Deferred
 
 - [ ] **Kind ownership is self-declared**

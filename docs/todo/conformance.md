@@ -35,6 +35,13 @@ _None._
   expected set from the module manifests' form fields.
   Source: docs/plans/2026-11-24-2128-accounts-browser-login-plan.md, owner decision 11 (2026-11-26).
 
+### Known limits (authz-admin-page step 4b)
+
+- [ ] **The control-plane item stance quotes 256 bytes**
+  `tools/conformance/src/policy.rs` `control_plane_item_bound!` says "at most 256 bytes" for the
+  `cp.invoke`/`cp.prepare` `req.item` Opaque stances; the cap is now `controlplane::MAX_ITEM_BYTES` (512).
+  Name the constant instead of a number. Source: proof audit of de7234c8 (2026-11-28).
+
 ### Known limits (authz-module step 3)
 
 - [ ] **The credential carve-out check has no fixture test**

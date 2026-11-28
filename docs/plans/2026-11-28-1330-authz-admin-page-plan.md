@@ -3,7 +3,7 @@
 Date: 2026-11-28
 Parent: docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md, Phase B, Step 5a; follows
 docs/plans/2026-11-28-1015-authz-module-plan.md (part 1: module, contract, split proof).
-Status: approved by the owner 2026-11-28; Steps 1-4 done, 4b-7 open
+Status: approved by the owner 2026-11-28; Steps 1-4b done, 5-7 open
 
 ## Context
 
