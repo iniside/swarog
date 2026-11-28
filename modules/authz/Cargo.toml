@@ -10,6 +10,7 @@ publish = false
 # `AuthzWrite` and `AuthzQuery` capabilities. An impl crate: no OTHER module imports it; consumers use
 # `authzapi` (the traits); `authzrpc` is its OWN glue (the edge register_server faces).
 [dependencies]
+bus = { workspace = true }
 lifecycle = { workspace = true }
 registry = { workspace = true }
 opsapi = { workspace = true }
@@ -20,10 +21,19 @@ authzrpc = { workspace = true }
 # `Directory` whether its player exists. In the split a `remote::Stub` provides an
 # edge-backed client under the same registry key.
 accountsapi = { workspace = true }
+# The accounts and scheduler EVENT contracts: the purge tombstone reacts to `player.deleted`,
+# the sweep is a raw sink on `scheduler.fired` guarding on `schedule_names::PLAYER_PURGE`.
+accountsevents = { workspace = true }
+schedulerevents = { workspace = true }
 sqlx = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
+tracing = { workspace = true }
+# `bus::TxHandler` returns a `futures::future::BoxFuture`, which `bus` does not re-export.
+futures = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 # The opaque paging cursor is base64url-no-pad over the last row of a page.
 base64 = { workspace = true }
 

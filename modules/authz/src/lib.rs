@@ -5,9 +5,12 @@
 //! methods, which are not on the wire.
 //!
 //! Every op is wire-only: authz answers trusted peers over the internal edge, never a player.
+//! A deleted player's grants and global roles are purged on the `player-purge` schedule
+//! ([`projection`]).
 
 pub mod conformance;
 
+mod projection;
 mod service;
 mod store;
 
@@ -158,6 +161,11 @@ impl Module for Authz {
                 "CREATE INDEX global_roles_principal_idx \
                  ON authz.global_roles (principal_kind, principal_id)",
             )
+            .index(
+                "authz.purged_players_pending_idx",
+                "CREATE INDEX purged_players_pending_idx \
+                 ON authz.purged_players (player_id) WHERE swept_at IS NULL",
+            )
             .run()
             .await?;
         Ok(())
@@ -191,6 +199,28 @@ impl Module for Authz {
                 authzrpc::authz_query_rpc::describe(),
             ]),
         );
+
+        // The tombstone is planted on the handed delivery connection, so it commits with the
+        // checkpoint; the deleting is the sweep's, which resumes across fires.
+        let planter = self.svc();
+        ctx.bus().on_tx(
+            projection::TOMBSTONE_SUB,
+            &accountsevents::PLAYER_DELETED,
+            move |mut delivery, e: accountsevents::PlayerDeleted| {
+                let planter = planter.clone();
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    planter
+                        .store
+                        .plant_purged_player_tx(conn, &e.player_id)
+                        .await
+                        .map_err(bus::Error::transport)
+                })
+            },
+        );
+
+        let sweeper: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler { svc: self.svc() });
+        ctx.bus().on_tx_raw(projection::PURGE_SWEEP_SUB, schedulerevents::FIRED.topic(), sweeper);
         Ok(())
     }
 }

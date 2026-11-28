@@ -299,6 +299,62 @@ impl Store {
             .await
     }
 
+    /// Records the player as deleted. A redelivery changes nothing, `swept_at` included.
+    pub(crate) async fn plant_purged_player_tx(
+        &self,
+        conn: &mut PgConnection,
+        player_id: &str,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query("INSERT INTO authz.purged_players (player_id) VALUES ($1::uuid) ON CONFLICT DO NOTHING")
+            .bind(player_id)
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
+    }
+
+    /// Up to `limit` unswept deleted players, lowest id first, row-locked so a concurrent sweep
+    /// skips them.
+    pub(crate) async fn claim_purged_players_tx(
+        &self,
+        conn: &mut PgConnection,
+        limit: i64,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        // Qualified: a bare `player_id` names the text output column, which the pending index
+        // cannot order.
+        sqlx::query_scalar(
+            "SELECT player_id::text FROM authz.purged_players \
+              WHERE swept_at IS NULL \
+              ORDER BY authz.purged_players.player_id \
+              LIMIT $1 FOR UPDATE SKIP LOCKED",
+        )
+        .bind(limit)
+        .fetch_all(&mut *conn)
+        .await
+    }
+
+    /// Deletes the principal's grants and global roles and stamps the player swept.
+    pub(crate) async fn sweep_player_tx(
+        &self,
+        conn: &mut PgConnection,
+        principal_kind: &str,
+        player_id: &str,
+    ) -> Result<(), sqlx::Error> {
+        for table in ["grants", "global_roles"] {
+            sqlx::query(&format!(
+                "DELETE FROM authz.{table} WHERE principal_kind = $1 AND principal_id = $2"
+            ))
+            .bind(principal_kind)
+            .bind(player_id)
+            .execute(&mut *conn)
+            .await?;
+        }
+        sqlx::query("UPDATE authz.purged_players SET swept_at = now() WHERE player_id = $1::uuid")
+            .bind(player_id)
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
+    }
+
     pub(crate) async fn upsert_grant_tx(
         &self,
         conn: &mut PgConnection,

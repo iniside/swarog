@@ -37,7 +37,7 @@ pub const STALE_REVISION: &str = "authz: stale revision";
 pub(crate) const MALFORMED_CURSOR: &str = "authz: malformed cursor";
 
 /// The stored `principal_kind` of a [`PrincipalKind::User`].
-const USER: &str = "user";
+pub(crate) const USER: &str = "user";
 /// The stored `principal_kind` of a [`PrincipalKind::Client`].
 const CLIENT: &str = "client";
 
@@ -260,7 +260,7 @@ fn unknown_kind() -> Error {
 /// The authz rules: [`AuthzCatalog`], [`AuthzWrite`] and [`AuthzQuery`] on the wire, the role
 /// edits as inherent methods.
 pub struct Service {
-    store: Store,
+    pub(crate) store: Store,
     /// Set once by `Authz::init`; every grant on a user reads it.
     pub(crate) directory: OnceLock<Arc<dyn Directory>>,
 }

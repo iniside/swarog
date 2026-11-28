@@ -530,18 +530,25 @@ name = "authz"
 version = "0.1.0"
 dependencies = [
  "accountsapi",
+ "accountsevents",
  "anyhow",
  "async-trait",
  "authzapi",
  "authzrpc",
  "base64 0.22.1",
+ "bus",
  "edge",
+ "futures",
  "lifecycle",
  "opsapi",
  "registry",
+ "schedulerevents",
+ "serde",
+ "serde_json",
  "sqlx",
  "testdb",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

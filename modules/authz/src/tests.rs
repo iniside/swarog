@@ -9,6 +9,7 @@ use crate::service::{
     page_limit, HOLDERS_CURSOR, HOLDERS_OF_KIND_CURSOR, MALFORMED_CURSOR, RESOURCES_CURSOR,
 };
 use crate::store::{resource_lock_key, Lock, Store};
+use bus::{AnyTx, Delivery, TxHandler};
 use authzapi::{
     Actions, Holder, HoldersPage, Principal, PrincipalKind, Resources, CLIENT_PRINCIPALS_NOT_YET,
     CREATOR_ROLE, FULL_CATALOG_ROLE, KIND_OWNED_ELSEWHERE, MALFORMED_PLAYER_ID, MAX_ACTIONS,
@@ -173,7 +174,7 @@ async fn is_dropped(pool: &PgPool, kind: &str, resource: &str) -> bool {
     .unwrap()
 }
 
-/// Records the player as deleted, as the purge subscription will.
+/// Records the player as deleted, as the tombstone subscription does.
 async fn plant_purged(pool: &PgPool, player: &str) {
     sqlx::query("INSERT INTO authz.purged_players (player_id) VALUES ($1::uuid)")
         .bind(player)
@@ -607,6 +608,7 @@ async fn drop_resource_deletes_its_grants_and_refuses_later_ones() {
 #[tokio::test]
 async fn a_deleted_player_is_refused() {
     let Some(pool) = test_pool().await else { return };
+    let _purge = PURGE_LOCK.lock().await;
     let (gone, alive) = (unique_player(&pool).await, unique_player(&pool).await);
     let (_ctx, svc) = wired(&pool, Some(&[&gone, &alive])).await;
     let kind = unique_kind(&pool, "purged").await;
@@ -630,6 +632,7 @@ async fn a_deleted_player_is_refused() {
 #[tokio::test]
 async fn grant_answers_its_refusals_in_order() {
     let Some(pool) = test_pool().await else { return };
+    let _purge = PURGE_LOCK.lock().await;
     let player = unique_player(&pool).await;
     let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
     let kind = unique_kind(&pool, "order").await;
@@ -1067,6 +1070,7 @@ async fn resources_for_is_all_for_a_global_full_catalog_role_after_a_redeclare()
 #[tokio::test]
 async fn holders_page_by_principal_and_leave_out_a_deleted_player() {
     let Some(pool) = test_pool().await else { return };
+    let _purge = PURGE_LOCK.lock().await;
     let players = [unique_player(&pool).await, unique_player(&pool).await, unique_player(&pool).await];
     let ids: Vec<&str> = players.iter().map(String::as_str).collect();
     let (_ctx, svc) = wired(&pool, Some(&ids)).await;
@@ -1102,6 +1106,7 @@ const B64_GARBAGE: &str = "bm90LWEtY3Vyc29y";
 #[tokio::test]
 async fn holders_of_kind_has_a_row_per_principal_role_and_scope() {
     let Some(pool) = test_pool().await else { return };
+    let _purge = PURGE_LOCK.lock().await;
     let players = [unique_player(&pool).await, unique_player(&pool).await, unique_player(&pool).await];
     let ids: Vec<&str> = players.iter().map(String::as_str).collect();
     let (_ctx, svc) = wired(&pool, Some(&ids)).await;
@@ -1227,3 +1232,303 @@ fn cursors_round_trip_and_refuse_what_this_module_did_not_mint() {
     expect_invalid(page_limit(0));
 }
 
+// ---- the purge ----------------------------------------------------------------------------
+
+/// Serializes the tests that plant or sweep `authz.purged_players`: a sweep claims every
+/// unswept tombstone in the table, not only its own test's. Taken after [`HOLDER_LOCK`].
+static PURGE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// A fixed player id sorting below every random one, so the next fire claims it first.
+fn fixed_player(n: u64) -> String {
+    format!("00000000-0000-0000-0000-{n:012x}")
+}
+
+/// Deletes every tombstone and principal row in the fixed-id range, which only the purge tests
+/// use, so a red earlier run cannot starve this one's fire.
+async fn clear_fixed_players(pool: &PgPool) {
+    for table in ["grants", "global_roles"] {
+        sqlx::query(&format!(
+            "DELETE FROM authz.{table} WHERE principal_id LIKE '00000000-0000-0000-0000-%'"
+        ))
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query("DELETE FROM authz.purged_players WHERE player_id < '00000000-0000-0000-0001-000000000000'")
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// `Some(swept)` for a planted player, `None` for one never planted.
+async fn tombstone(pool: &PgPool, player: &str) -> Option<bool> {
+    sqlx::query_scalar("SELECT swept_at IS NOT NULL FROM authz.purged_players WHERE player_id = $1::uuid")
+        .bind(player)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+}
+
+async fn plant_tombstone(svc: &Service, pool: &PgPool, player: &str) {
+    let mut tx = pool.begin().await.unwrap();
+    svc.store.plant_purged_player_tx(&mut tx, player).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn sweep(svc: &Service, pool: &PgPool) {
+    let mut tx = pool.begin().await.unwrap();
+    svc.sweep_purged_players(&mut tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// Rows of every principal kind whose id is `id`, over grants and global roles of `kind`.
+async fn principal_rows(pool: &PgPool, kind: &str, principal_kind: &str, id: &str) -> i64 {
+    sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM authz.grants \
+                  WHERE kind = $1 AND principal_kind = $2 AND principal_id = $3) \
+              + (SELECT count(*) FROM authz.global_roles \
+                  WHERE kind = $1 AND principal_kind = $2 AND principal_id = $3)",
+    )
+    .bind(kind)
+    .bind(principal_kind)
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+fn fired(name: &str) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({ "name": name })).unwrap()
+}
+
+/// Planting deletes nothing, and a redelivery, in any spelling, never resets `swept_at`.
+#[tokio::test]
+async fn the_tombstone_only_plants_and_never_resets_swept_at() {
+    let Some(pool) = test_pool().await else { return };
+    let _purge = PURGE_LOCK.lock().await;
+    clear_fixed_players(&pool).await;
+    let player = fixed_player(0x10);
+    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let kind = unique_kind(&pool, "plant").await;
+    declare(&svc, &kind, &["read"]).await;
+    grant(&svc, &kind, "r", &player, CREATOR_ROLE).await.unwrap();
+    svc.set_global_role(&kind, &user(&player), CREATOR_ROLE).await.unwrap();
+
+    plant_tombstone(&svc, &pool, &player).await;
+    assert_eq!(tombstone(&pool, &player).await, Some(false));
+    assert_eq!(principal_rows(&pool, &kind, "user", &player).await, 2, "planting deletes nothing");
+
+    sweep(&svc, &pool).await;
+    assert_eq!(tombstone(&pool, &player).await, Some(true));
+    plant_tombstone(&svc, &pool, &player.to_uppercase()).await;
+    assert_eq!(tombstone(&pool, &player).await, Some(true), "a redelivery must not reset swept_at");
+    cleanup(&pool, &[&kind], &[&player]).await;
+}
+
+/// The sweep deletes the deleted user's grants and global role, and leaves another user's and a
+/// client's under the same id; a second fire changes nothing.
+#[tokio::test]
+async fn the_sweep_deletes_the_users_rows_and_leaves_the_rest() {
+    let Some(pool) = test_pool().await else { return };
+    let _purge = PURGE_LOCK.lock().await;
+    clear_fixed_players(&pool).await;
+    let (gone, kept) = (fixed_player(0x20), fixed_player(0x21));
+    let (_ctx, svc) = wired(&pool, Some(&[&gone, &kept])).await;
+    let kind = unique_kind(&pool, "sweep").await;
+    declare(&svc, &kind, &["read"]).await;
+    for player in [&gone, &kept] {
+        grant(&svc, &kind, "r1", player, CREATOR_ROLE).await.unwrap();
+        grant(&svc, &kind, "r2", player, CREATOR_ROLE).await.unwrap();
+        svc.set_global_role(&kind, &user(player), CREATOR_ROLE).await.unwrap();
+    }
+    plant_client_grant(&pool, &kind, "r1", &gone, CREATOR_ROLE).await;
+    sqlx::query(
+        "INSERT INTO authz.global_roles (kind, principal_kind, principal_id, role) \
+         VALUES ($1, 'client', $2, $3)",
+    )
+    .bind(&kind)
+    .bind(&gone)
+    .bind(CREATOR_ROLE)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    plant_tombstone(&svc, &pool, &gone).await;
+    sweep(&svc, &pool).await;
+    assert_eq!(principal_rows(&pool, &kind, "user", &gone).await, 0);
+    assert_eq!(tombstone(&pool, &gone).await, Some(true));
+    assert_eq!(principal_rows(&pool, &kind, "user", &kept).await, 3);
+    assert_eq!(tombstone(&pool, &kept).await, None);
+    assert_eq!(principal_rows(&pool, &kind, "client", &gone).await, 2, "client rows are not a player's");
+
+    sweep(&svc, &pool).await;
+    assert_eq!(principal_rows(&pool, &kind, "user", &kept).await, 3);
+    assert_eq!(principal_rows(&pool, &kind, "client", &gone).await, 2);
+    cleanup(&pool, &[&kind], &[&gone]).await;
+}
+
+/// Every write stores a user's canonical spelling, so the sweep's delete by the tombstone's
+/// canonical id finds every row a variant spelling wrote.
+#[tokio::test]
+async fn a_variant_spelling_is_stored_canonical_and_swept() {
+    let Some(pool) = test_pool().await else { return };
+    let _purge = PURGE_LOCK.lock().await;
+    clear_fixed_players(&pool).await;
+    let player = fixed_player(0x5abc);
+    let (upper, bare) = (player.to_uppercase(), player.replace('-', "").to_uppercase());
+    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let kind = unique_kind(&pool, "spelling").await;
+    declare(&svc, &kind, &["read"]).await;
+    grant(&svc, &kind, "r1", &upper, CREATOR_ROLE).await.unwrap();
+    grant(&svc, &kind, "r2", &bare, CREATOR_ROLE).await.unwrap();
+    svc.set_global_role(&kind, &user(&bare), CREATOR_ROLE).await.unwrap();
+    let stored: Vec<String> = sqlx::query_scalar(
+        "SELECT principal_id FROM authz.grants WHERE kind = $1 \
+         UNION SELECT principal_id FROM authz.global_roles WHERE kind = $1",
+    )
+    .bind(&kind)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, vec![player.clone()]);
+
+    plant_tombstone(&svc, &pool, &upper).await;
+    sweep(&svc, &pool).await;
+    assert_eq!(principal_rows(&pool, &kind, "user", &player).await, 0);
+    cleanup(&pool, &[&kind], &[&player]).await;
+}
+
+/// A fire for another schedule sweeps nothing; the purge schedule's sweeps the same tombstone.
+#[tokio::test]
+async fn the_sweep_handler_ignores_a_foreign_schedule_name() {
+    let Some(pool) = test_pool().await else { return };
+    let _purge = PURGE_LOCK.lock().await;
+    clear_fixed_players(&pool).await;
+    let player = fixed_player(0x30);
+    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let kind = unique_kind(&pool, "fired").await;
+    declare(&svc, &kind, &["read"]).await;
+    grant(&svc, &kind, "r", &player, CREATOR_ROLE).await.unwrap();
+    plant_tombstone(&svc, &pool, &player).await;
+    let handler = projection::PurgeSweepHandler { svc: svc.clone() };
+
+    for (name, rows, swept) in [("some-other-job", 1, false), (projection::PURGE_SCHEDULE_NAME, 0, true)] {
+        let mut tx = pool.begin().await.unwrap();
+        let delivery = Delivery { event_id: "authz:test", tx: AnyTx::new(&mut *tx) };
+        handler.call(delivery, fired(name)).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(principal_rows(&pool, &kind, "user", &player).await, rows, "after a {name} fire");
+        assert_eq!(tombstone(&pool, &player).await, Some(swept), "after a {name} fire");
+    }
+    cleanup(&pool, &[&kind], &[&player]).await;
+}
+
+/// One fire sweeps the lowest [`projection::PLAYERS_PER_FIRE`] of 65 tombstones; the next
+/// fire sweeps the last.
+#[tokio::test]
+async fn one_fire_sweeps_at_most_64_players() {
+    let Some(pool) = test_pool().await else { return };
+    let _purge = PURGE_LOCK.lock().await;
+    clear_fixed_players(&pool).await;
+    let ids: Vec<String> = (0x100..0x100 + 65).map(fixed_player).collect();
+    let (_ctx, svc) = wired(&pool, None).await;
+    for id in &ids {
+        plant_tombstone(&svc, &pool, id).await;
+    }
+    let unswept = || async {
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT player_id::text FROM authz.purged_players \
+              WHERE player_id = ANY($1::uuid[]) AND swept_at IS NULL ORDER BY player_id",
+        )
+        .bind(&ids)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        rows
+    };
+
+    sweep(&svc, &pool).await;
+    assert_eq!(unswept().await, vec![ids[64].clone()]);
+    sweep(&svc, &pool).await;
+    assert!(unswept().await.is_empty());
+    clear_fixed_players(&pool).await;
+}
+
+/// A grant arriving while a sweep that swept its player is open waits on the player lock, then
+/// finds the tombstone: Conflict and no row.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_grant_behind_an_open_sweep_is_player_deleted() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = HOLDER_LOCK.lock().await;
+    let _purge = PURGE_LOCK.lock().await;
+    clear_fixed_players(&pool).await;
+    let player = fixed_player(0x40);
+    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let kind = unique_kind(&pool, "behind").await;
+    declare(&svc, &kind, &["read"]).await;
+    plant_tombstone(&svc, &pool, &player).await;
+
+    let mut sweep_tx = pool.begin().await.unwrap();
+    let holder = backend_pid(&mut sweep_tx).await;
+    svc.sweep_purged_players(&mut sweep_tx).await.unwrap();
+    let racer = spawn_grant(&svc, &kind, "r", &player);
+    let waiting = blocked_query(&pool, holder).await;
+    assert!(
+        waiting.as_deref().is_some_and(|q| q.contains("pg_advisory_xact_lock")),
+        "the grant must wait on the player lock the open sweep holds, saw {waiting:?}"
+    );
+    sweep_tx.commit().await.unwrap();
+
+    expect_err(racer.await.unwrap(), Status::Conflict, PLAYER_DELETED);
+    assert_eq!(grant_of(&pool, &kind, "r", &player).await, None);
+    cleanup(&pool, &[&kind], &[&player]).await;
+}
+
+/// A grant past its tombstone check when the player is deleted holds the player lock, so the
+/// sweep waits for it to commit and then deletes its row.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_grant_in_flight_when_the_sweep_starts_is_swept() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = HOLDER_LOCK.lock().await;
+    let _purge = PURGE_LOCK.lock().await;
+    clear_fixed_players(&pool).await;
+    let player = fixed_player(0x50);
+    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let kind = unique_kind(&pool, "inflight").await;
+    declare(&svc, &kind, &["read"]).await;
+
+    // An uncommitted row of the same key parks the grant at its upsert, after its checks.
+    let mut row_tx = pool.begin().await.unwrap();
+    let holder = backend_pid(&mut row_tx).await;
+    sqlx::query(
+        "INSERT INTO authz.grants (kind, resource, principal_kind, principal_id, role) \
+         VALUES ($1, 'r', 'user', $2, $3)",
+    )
+    .bind(&kind)
+    .bind(&player)
+    .bind(CREATOR_ROLE)
+    .execute(&mut *row_tx)
+    .await
+    .unwrap();
+    let racer = spawn_grant(&svc, &kind, "r", &player);
+    let granter = blocked_pid(&pool, holder).await.expect("the grant must park on the uncommitted row");
+
+    plant_tombstone(&svc, &pool, &player).await;
+    let sweeper = tokio::spawn({
+        let (svc, pool) = (svc.clone(), pool.clone());
+        async move { sweep(&svc, &pool).await }
+    });
+    let waiting = blocked_query(&pool, granter).await;
+    assert!(
+        waiting.as_deref().is_some_and(|q| q.contains("pg_advisory_xact_lock")),
+        "the sweep must wait on the player lock the in-flight grant holds, saw {waiting:?}"
+    );
+    row_tx.rollback().await.unwrap();
+
+    racer.await.unwrap().unwrap();
+    sweeper.await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, "r", &player).await, None);
+    assert_eq!(tombstone(&pool, &player).await, Some(true));
+    expect_err(grant(&svc, &kind, "r", &player, CREATOR_ROLE).await, Status::Conflict, PLAYER_DELETED);
+    cleanup(&pool, &[&kind], &[&player]).await;
+}
