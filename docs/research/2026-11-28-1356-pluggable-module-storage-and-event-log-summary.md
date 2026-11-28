@@ -152,7 +152,7 @@ Every log guarantee stays (xid8 frontier, generation fencing, retention,
 subscriptions, poison/pause, admin, metrics); appends now run in the relay's
 transaction. Only the module-to-log boundary changes.
 
-### Own storage engine
+### Own storage engine (own broker)
 
 xid8 and the snapshot frontier are a Postgres mechanism and do not carry over,
 and they are not needed: they solve "assignment order ≠ commit order" for
@@ -169,11 +169,53 @@ high watermark. No skipping by construction (Kafka's model).
 | append dedup by `(source, seq)` | small |
 | epoch fencing after restore (`generation` analogue) | medium |
 | network protocol over our edge (QUIC), admin, metrics | medium, mostly wiring |
-| **replication and HA** (consensus, leader failover) | **large: the multi-year part of Kafka/Redpanda/NATS** |
+| one-way replication to a standby (see below) | medium |
+| automatic failover with consensus (Raft) | **large: the multi-year part of Kafka/Redpanda/NATS; not needed, see below** |
 | backup/restore consistent with module stores | medium; needed in every variant |
 
-A middle option: single node plus a warm replica by segment shipping (like
-WAL shipping), no automatic failover.
+Throughput is not the reason for replication: a single node on NVMe with
+batching and group commit is bounded by fsync latency (tens of microseconds on
+drives with power-loss protection, milliseconds without), comfortably above
+our needs. Replication costs throughput; brokers scale by partitions, not
+replicas.
+
+#### Replication (starting design, owner direction 2026-11-28)
+
+Three different goals that "redundancy" mixes up:
+
+| Goal | Protects against | Needs |
+| --- | --- | --- |
+| durability | a dead disk or machine losing acknowledged events | a copy on another machine (before the ack, or accept losing the lag) |
+| availability | downtime when a node dies | failover; automatic failover without split-brain needs consensus |
+| backup | operator error, bugs, corruption | point-in-time copies (snapshots, archived segments); a replica copies the bad write too |
+
+Rule: **the broker's HA matches Postgres's HA.** The whole backend already
+stops when the one Postgres box stops, so broker availability above that buys
+nothing. With Postgres on one box plus a standby and manual switchover, the
+broker gets the same: no Raft.
+
+Starting design:
+
+- **One-way replication**: one master, one or more standbys receiving shipped
+  segments (like WAL shipping). The standby is the backup copy and a
+  promotion target.
+- **Configurable ack mode**, default **async** (optimistic): the master acks
+  after its own fsync and the standby may lag. Options: `async` (default),
+  `sync` (ack after the standby confirms its fsync). RPO in async = the lag.
+- **Async loss is recoverable through producer outboxes**: relays re-send from
+  the outbox after the last position present in the log, and append dedup
+  stops duplicates. Requirement: outbox rows are kept for a window after a
+  successful append, not deleted at once; the window must exceed the worst
+  expected replication lag.
+- **Manual promotion** with an **epoch bump** (the `generation` analogue):
+  the promoted standby writes under a new epoch; the old master's epoch is
+  fenced, so relays and consumers reject it if it comes back.
+- Consumer checkpoints that point past the promoted log's end (they advanced on
+  the lost tail) must be detected on the epoch change and rewound to the new
+  end; the re-sent events then arrive again under idempotent handling.
+- Metrics: standby lag in bytes and seconds, alert on threshold.
+- Backups stay separate: periodic snapshots / segment archive, because a
+  replica does not protect against a bad write.
 
 Gains: no MVCC bloat, no xmin pinning by foreign sessions, cheap retention,
 throughput bounded by disk rather than OLTP, a separate blast radius.
