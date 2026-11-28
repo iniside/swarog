@@ -2,7 +2,7 @@
 
 Date: 2026-11-28
 Parent: docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md, Phase B, Step 5a.
-Status: approved (owner, 2026-11-28, "tak mozesz go robic"); Step 1 done (204611f6, review PASS); Step 2 done (173391da, 3791b7c6, 4800c4e7, review fix 6a192f42); Step 3 done (dadb02c7, test fix a350bcf9, review and proof audit PASS)
+Status: done (2026-11-28). Step 1 (204611f6); Step 2 (173391da, 3791b7c6, 4800c4e7, review fix 6a192f42); Step 3 (dadb02c7, a350bcf9; conformance cap-case follow-ups 489b8b3b, 0091814c, f551e6bf, 3e9f9349, 703fe2d4); Step 4 (3e575991, review fix 16481301); Step 5 (93310af6, 83f69df8); Step 6 (c1be418a, c90038a0). Plan end: cargo test --workspace on 2026-11-28 green except admindiff's real-mockup menu tests (red from the admin-second-pass mockup commits, outside this plan) and one shared-database flake in admin that passed on rerun.
 Erratum (2026-11-28, Step 1): the `tools/conformance/src/policy.rs` rows and the `input-fields.golden.tsv` re-bless
 move to Step 2, because conformance scans an `api/<name>` crate only once `modules/<name>` exists
 (`rpc_contract_model::served_domains`). Step 2 also documents and tests that every catalog/write op naming an
