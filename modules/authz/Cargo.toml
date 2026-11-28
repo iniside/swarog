@@ -39,4 +39,7 @@ base64 = { workspace = true }
 
 [dev-dependencies]
 testdb = { workspace = true }
+# `asyncevents::testing::failing_transport`: `wire_tests` runs the real `init`, whose durable
+# subscriptions need a transport to register on; no delivery runs in that test.
+asyncevents = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }

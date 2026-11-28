@@ -1591,3 +1591,7 @@ async fn a_drop_racing_a_sweep_waits_and_never_deadlocks() {
     assert_eq!(tombstone(&pool, &b).await, Some(true));
     cleanup(&pool, &[&kind], &[&a, &b]).await;
 }
+
+// The wire path through the generated glue: a child module, so it shares these fixtures.
+#[path = "wire_tests.rs"]
+mod wire_tests;

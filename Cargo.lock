@@ -533,6 +533,7 @@ dependencies = [
  "accountsevents",
  "anyhow",
  "async-trait",
+ "asyncevents",
  "authzapi",
  "authzrpc",
  "base64 0.22.1",
