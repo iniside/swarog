@@ -11,11 +11,14 @@
 //! same declaration by SQL (`authz_checks::seed_purge`'s shape) and proves the page with no
 //! transport in between.
 //!
-//! Break runs (a full splitproof run each, then reverted):
-//! - admin-svc without its `authz` peer (`cmd/admin-svc/src/lib.rs`): the split's AZA checks red,
-//!   the monolith's AZA*m green.
+//! Break runs (2026-11-28, a full splitproof run each, then reverted; observed):
+//! - admin-svc without its `authz` peer (`cmd/admin-svc/src/lib.rs`): AZA1-AZA8 red (the page,
+//!   the kinds panel and the entity page 404, no tab offers its tool, no `admin.action` row), every
+//!   AZA*m green; 8 new reds, nothing else changed.
 //! - `AuthzAdmin::edit_role` answering a stale revision as the plain error instead of
-//!   `stale(..)`'s `Conflict{current_revision}`: AZA3 and AZA3m red, the rest green.
+//!   `stale(..)`'s `Conflict{current_revision}`: AZA3 and AZA3m red (still a 409, but the modal no
+//!   longer names "now revision 2"), the rest green; 2 new reds. AZA8 stays green there: it reads
+//!   only the `conflict` outcome, which the plain error also records.
 
 use std::net::SocketAddr;
 
@@ -122,7 +125,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, s: &Pass<'_>, edge: Opt
     let want_cells = [s.kind.as_str(), OWNER, "2", CREATOR_ROLE];
     let row_ok = kind_cells.as_ref().is_some_and(|c| c.len() == 5 && c[..4] == want_cells);
     let (ent_code, ent) = s.get(&entity_url).await?;
-    let hrefs = attr_values(&ent, "href");
+    let hrefs = attr_values(&ent, "data-href");
     let tabs_ok = ["roles", "global", "grants", "effective"].iter().all(|t| hrefs.contains(&format!("{entity_url}?tab={t}")));
     let ent_hx = attr_values(&ent, "hx-get");
     let slots_ok = ent_hx.contains(&s.panel(HEADER, &[])) && ent_hx.contains(&s.panel(ROLES, &[]));
