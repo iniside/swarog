@@ -21,6 +21,24 @@ _None._
   `delete_role_refuses_a_held_or_creator_role` does not check the `keeper` row is gone.
   Source: review of 3791b7c6 (2026-11-28).
 
+### Known limits (authz-module step 3)
+
+- [ ] **Holder pages sort the whole kind on every page**
+  `store.rs:holders_of_kind_page` (and `holders_page`, `resources_page`) order with `COLLATE "C"`, which no
+  index serves, so each page costs O(rows in the kind). Needs indexes declared with `COLLATE "C"` once a
+  kind is large. Source: review of dadb02c7 (2026-11-28).
+- [ ] **`NOT_PURGED` cannot use the `purged_players` key**
+  It compares `p.player_id::text = h.principal_id`; comparing `p.player_id = h.principal_id::uuid` for user
+  rows would let the primary key serve it. Source: review of dadb02c7 (2026-11-28).
+- [ ] **The page-limit rule sits in the cursor rows' basis text**
+  `tools/conformance/src/policy.rs`: "(a limit of 0 is Invalid, one over MAX_PAGE_LIMIT is clamped)" is on
+  the three cursor rows, which the byte-cap gate does not check; no op-level test shows the clamp. Drop the
+  clause or name the test that proves it. Source: proof audit of dadb02c7 (2026-11-28).
+- [ ] **Unproved query details**
+  The redeclare race between `action_scope` and `resources_page` (the second `$2 = ANY(k.actions)`), the
+  "catalog order" of `actions` (every fixture's orders agree), `COLLATE "C"` order (no mixed-case id) and the
+  empty-id / over-cap-id branches of `cursor_principal` have no test. Source: proof audit of dadb02c7 (2026-11-28).
+
 ### Deferred
 
 - [ ] **Kind ownership is self-declared**
