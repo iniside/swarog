@@ -12,11 +12,14 @@ use std::sync::{Arc, OnceLock};
 use accountsapi::Directory;
 use async_trait::async_trait;
 use authzapi::{
-    AuthzCatalog, AuthzWrite, Principal, PrincipalKind, CLIENT_PRINCIPALS_NOT_YET, CREATOR_ROLE,
-    FULL_CATALOG_ROLE, KIND_OWNED_ELSEWHERE, MALFORMED_PLAYER_ID, MAX_ACTIONS, MAX_NAME_BYTES,
+    Actions, AuthzCatalog, AuthzQuery, AuthzWrite, Holder, HoldersPage, Principal, PrincipalKind,
+    Resources, CLIENT_PRINCIPALS_NOT_YET, CREATOR_ROLE, FULL_CATALOG_ROLE, KIND_OWNED_ELSEWHERE,
+    MALFORMED_PLAYER_ID, MAX_ACTIONS, MAX_CURSOR_BYTES, MAX_NAME_BYTES, MAX_PAGE_LIMIT,
     MAX_PRINCIPAL_ID_BYTES, MAX_RESOURCE_BYTES, PLAYER_DELETED, RESOURCE_DROPPED, UNKNOWN_ACTION,
     UNKNOWN_KIND, UNKNOWN_PLAYER, UNKNOWN_ROLE,
 };
+use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+use base64::Engine as _;
 use opsapi::Error;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
@@ -29,8 +32,14 @@ pub const ROLE_IN_USE: &str = "authz: role in use";
 /// Conflict: the edit names a revision that is no longer current.
 pub const STALE_REVISION: &str = "authz: stale revision";
 
+/// Invalid: a cursor this module did not mint for the op it was given to. A cursor over
+/// [`MAX_CURSOR_BYTES`] answers its own message, ahead of the decode.
+pub(crate) const MALFORMED_CURSOR: &str = "authz: malformed cursor";
+
 /// The stored `principal_kind` of a [`PrincipalKind::User`].
 const USER: &str = "user";
+/// The stored `principal_kind` of a [`PrincipalKind::Client`].
+const CLIENT: &str = "client";
 
 fn internal(e: impl Display) -> Error {
     Error::internal(e.to_string())
@@ -85,12 +94,133 @@ pub(crate) fn check_actions(actions: Vec<String>) -> Result<Vec<String>, Error> 
 /// The stored id of a principal a write names: a `User`'s canonical uuid. The byte cap runs
 /// first, so no later rule reads an oversized id.
 pub(crate) fn write_principal(p: &Principal) -> Result<String, Error> {
+    check_principal_id_len(p)?;
+    match p.kind {
+        PrincipalKind::Client => Err(Error::invalid(CLIENT_PRINCIPALS_NOT_YET)),
+        PrincipalKind::User => player_id(p),
+    }
+}
+
+/// The stored (`principal_kind`, `principal_id`) a query names: a `User`'s canonical uuid,
+/// parsed as a write parses it, or a `Client`'s id as given, which matches only its own
+/// rows. A query asks the directory nothing.
+pub(crate) fn query_principal(p: &Principal) -> Result<(&'static str, String), Error> {
+    check_principal_id_len(p)?;
+    match p.kind {
+        PrincipalKind::Client => Ok((CLIENT, p.id.clone())),
+        PrincipalKind::User => Ok((USER, player_id(p)?)),
+    }
+}
+
+fn check_principal_id_len(p: &Principal) -> Result<(), Error> {
     if p.id.len() > MAX_PRINCIPAL_ID_BYTES {
         return Err(Error::invalid(format!("principal.id: at most {MAX_PRINCIPAL_ID_BYTES} bytes")));
     }
-    match p.kind {
-        PrincipalKind::Client => Err(Error::invalid(CLIENT_PRINCIPALS_NOT_YET)),
-        PrincipalKind::User => canonical_player_id(&p.id).ok_or_else(|| Error::invalid(MALFORMED_PLAYER_ID)),
+    Ok(())
+}
+
+fn player_id(p: &Principal) -> Result<String, Error> {
+    canonical_player_id(&p.id).ok_or_else(|| Error::invalid(MALFORMED_PLAYER_ID))
+}
+
+/// A page size: 0 is Invalid, over [`MAX_PAGE_LIMIT`] is clamped to it.
+pub(crate) fn page_limit(limit: u32) -> Result<usize, Error> {
+    if limit == 0 {
+        return Err(Error::invalid("limit: at least 1"));
+    }
+    Ok(limit.min(MAX_PAGE_LIMIT) as usize)
+}
+
+/// Cursor tags: a cursor names the op that minted it, so a cursor from another op is
+/// malformed rather than read as a position in the wrong order.
+pub(crate) const RESOURCES_CURSOR: &str = "r";
+pub(crate) const HOLDERS_CURSOR: &str = "h";
+pub(crate) const HOLDERS_OF_KIND_CURSOR: &str = "k";
+
+/// The opaque cursor: base64url-no-pad over `tag|field|...`, the last row of a page. Every
+/// cursor minted here is far below [`MAX_CURSOR_BYTES`].
+pub(crate) fn encode_cursor(tag: &str, fields: &[&str]) -> String {
+    let mut text = tag.to_string();
+    for f in fields {
+        text.push('|');
+        text.push_str(f);
+    }
+    B64.encode(text)
+}
+
+/// The fields after `tag` of a cursor minted by [`encode_cursor`] with `tag`; anything else
+/// is Invalid [`MALFORMED_CURSOR`], never read as the first page.
+fn decode_cursor(tag: &str, cursor: &str) -> Result<String, Error> {
+    if cursor.len() > MAX_CURSOR_BYTES {
+        return Err(Error::invalid(format!("cursor: at most {MAX_CURSOR_BYTES} bytes")));
+    }
+    let malformed = || Error::invalid(MALFORMED_CURSOR);
+    let text = String::from_utf8(B64.decode(cursor).map_err(|_| malformed())?).map_err(|_| malformed())?;
+    let rest = text.strip_prefix(tag).and_then(|r| r.strip_prefix('|')).ok_or_else(malformed)?;
+    Ok(rest.to_string())
+}
+
+/// A stored principal of a cursor: a known `principal_kind` and a non-empty id within the cap.
+fn cursor_principal(kind: &str, id: &str) -> Result<(), Error> {
+    if !matches!(kind, USER | CLIENT) || id.is_empty() || id.len() > MAX_PRINCIPAL_ID_BYTES {
+        return Err(Error::invalid(MALFORMED_CURSOR));
+    }
+    Ok(())
+}
+
+/// `resources_for`'s cursor: the last resource of the page.
+pub(crate) fn decode_resources_cursor(cursor: &str) -> Result<String, Error> {
+    let resource = decode_cursor(RESOURCES_CURSOR, cursor)?;
+    check_resource(&resource).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
+    Ok(resource)
+}
+
+/// `holders`' cursor: the last (principal_kind, principal_id) of the page.
+pub(crate) fn decode_holders_cursor(cursor: &str) -> Result<(String, String), Error> {
+    let rest = decode_cursor(HOLDERS_CURSOR, cursor)?;
+    let (kind, id) = rest.split_once('|').ok_or_else(|| Error::invalid(MALFORMED_CURSOR))?;
+    cursor_principal(kind, id)?;
+    Ok((kind.to_string(), id.to_string()))
+}
+
+/// `holders_of_kind`'s cursor: the last (principal_kind, principal_id, global, role) of the
+/// page. The id goes last, so a client id holding `|` stays one field.
+pub(crate) fn decode_holders_of_kind_cursor(cursor: &str) -> Result<(String, String, bool, String), Error> {
+    let rest = decode_cursor(HOLDERS_OF_KIND_CURSOR, cursor)?;
+    let malformed = || Error::invalid(MALFORMED_CURSOR);
+    let mut parts = rest.splitn(4, '|');
+    let (Some(kind), Some(global), Some(role), Some(id)) = (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(malformed());
+    };
+    let global = match global {
+        "g" => true,
+        "r" => false,
+        _ => return Err(malformed()),
+    };
+    check_name("role", role).map_err(|_| malformed())?;
+    cursor_principal(kind, id)?;
+    Ok((kind.to_string(), id.to_string(), global, role.to_string()))
+}
+
+/// A stored principal as the contract's.
+fn principal_of(kind: &str, id: String) -> Result<Principal, Error> {
+    let kind = match kind {
+        USER => PrincipalKind::User,
+        CLIENT => PrincipalKind::Client,
+        other => return Err(Error::internal(format!("authz: stored principal kind {other:?}"))),
+    };
+    Ok(Principal { kind, id })
+}
+
+/// Cuts the `limit + 1` rows a page query read to `limit`; the last kept row when a next page
+/// exists.
+fn cut_page<T>(rows: &mut Vec<T>, limit: usize) -> Option<&T> {
+    if rows.len() > limit {
+        rows.truncate(limit);
+        rows.last()
+    } else {
+        None
     }
 }
 
@@ -127,8 +257,8 @@ fn unknown_kind() -> Error {
     Error::not_found(UNKNOWN_KIND)
 }
 
-/// The authz rules: [`AuthzCatalog`] and [`AuthzWrite`] on the wire, the role edits as inherent
-/// methods.
+/// The authz rules: [`AuthzCatalog`], [`AuthzWrite`] and [`AuthzQuery`] on the wire, the role
+/// edits as inherent methods.
 pub struct Service {
     store: Store,
     /// Set once by `Authz::init`; every grant on a user reads it.
@@ -433,5 +563,109 @@ impl AuthzWrite for Service {
         self.kind_in(&mut tx, &kind, Lock::None).await?;
         self.store.drop_resource_tx(&mut tx, &kind, &resource).await.map_err(internal)?;
         tx.commit().await.map_err(internal)
+    }
+}
+
+/// Every query validates its whole input before its first statement. Holder answers leave out
+/// a user authz has recorded as deleted; every action list is filtered by the kind's current
+/// catalog in SQL (`store::ROLE_ANSWER`).
+#[async_trait]
+impl AuthzQuery for Service {
+    async fn actions(&self, principal: Principal, kind: String, resource: Option<String>) -> Result<Actions, Error> {
+        let (principal_kind, principal_id) = query_principal(&principal)?;
+        check_name("kind", &kind)?;
+        if let Some(resource) = &resource {
+            check_resource(resource)?;
+        }
+        let (global, on_resource) = self
+            .store
+            .actions(&kind, principal_kind, &principal_id, resource.as_deref())
+            .await
+            .map_err(internal)?
+            .ok_or_else(unknown_kind)?;
+        Ok(Actions { global: global.unwrap_or_default(), resource: on_resource.unwrap_or_default() })
+    }
+
+    async fn resources_for(
+        &self,
+        principal: Principal,
+        kind: String,
+        action: String,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> Result<Resources, Error> {
+        let (principal_kind, principal_id) = query_principal(&principal)?;
+        check_name("kind", &kind)?;
+        check_name("action", &action)?;
+        let after = cursor.as_deref().map(decode_resources_cursor).transpose()?;
+        let limit = page_limit(limit)?;
+        let (in_catalog, global) = self
+            .store
+            .action_scope(&kind, &action, principal_kind, &principal_id)
+            .await
+            .map_err(internal)?
+            .ok_or_else(unknown_kind)?;
+        if !in_catalog {
+            return Err(Error::invalid(UNKNOWN_ACTION));
+        }
+        if global {
+            return Ok(Resources::All);
+        }
+        let mut resources = self
+            .store
+            .resources_page(&kind, &action, principal_kind, &principal_id, after.as_deref(), limit as i64 + 1)
+            .await
+            .map_err(internal)?;
+        let next = cut_page(&mut resources, limit).map(|r| encode_cursor(RESOURCES_CURSOR, &[r.as_str()]));
+        Ok(Resources::Only { resources, next })
+    }
+
+    async fn holders(
+        &self,
+        kind: String,
+        resource: String,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> Result<HoldersPage, Error> {
+        check_name("kind", &kind)?;
+        check_resource(&resource)?;
+        let after = cursor.as_deref().map(decode_holders_cursor).transpose()?;
+        let limit = page_limit(limit)?;
+        self.kind_now(&kind).await?;
+        let mut rows = self
+            .store
+            .holders_page(&kind, &resource, after.as_ref().map(|(k, id)| (k.as_str(), id.as_str())), limit as i64 + 1)
+            .await
+            .map_err(internal)?;
+        let next = cut_page(&mut rows, limit).map(|(k, id, _)| encode_cursor(HOLDERS_CURSOR, &[k.as_str(), id.as_str()]));
+        let holders = rows
+            .into_iter()
+            .map(|(k, id, role)| Ok(Holder { principal: principal_of(&k, id)?, role, global: false }))
+            .collect::<Result<_, Error>>()?;
+        Ok(HoldersPage { holders, next })
+    }
+
+    async fn holders_of_kind(&self, kind: String, cursor: Option<String>, limit: u32) -> Result<HoldersPage, Error> {
+        check_name("kind", &kind)?;
+        let after = cursor.as_deref().map(decode_holders_of_kind_cursor).transpose()?;
+        let limit = page_limit(limit)?;
+        self.kind_now(&kind).await?;
+        let mut rows = self
+            .store
+            .holders_of_kind_page(
+                &kind,
+                after.as_ref().map(|(k, id, g, role)| (k.as_str(), id.as_str(), *g, role.as_str())),
+                limit as i64 + 1,
+            )
+            .await
+            .map_err(internal)?;
+        let next = cut_page(&mut rows, limit).map(|(k, id, global, role)| {
+            encode_cursor(HOLDERS_OF_KIND_CURSOR, &[k.as_str(), if *global { "g" } else { "r" }, role.as_str(), id.as_str()])
+        });
+        let holders = rows
+            .into_iter()
+            .map(|(k, id, global, role)| Ok(Holder { principal: principal_of(&k, id)?, role, global }))
+            .collect::<Result<_, Error>>()?;
+        Ok(HoldersPage { holders, next })
     }
 }

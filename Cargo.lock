@@ -534,6 +534,7 @@ dependencies = [
  "async-trait",
  "authzapi",
  "authzrpc",
+ "base64 0.22.1",
  "edge",
  "lifecycle",
  "opsapi",

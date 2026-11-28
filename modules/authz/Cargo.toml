@@ -6,8 +6,8 @@ license.workspace = true
 publish = false
 
 # The authz impl module: owns schema `authz` (resource kinds, roles, grants, global roles,
-# dropped resources and deleted players) and provides the wire-only `AuthzCatalog` and
-# `AuthzWrite` capabilities. An impl crate: no OTHER module imports it; consumers use
+# dropped resources and deleted players) and provides the wire-only `AuthzCatalog`,
+# `AuthzWrite` and `AuthzQuery` capabilities. An impl crate: no OTHER module imports it; consumers use
 # `authzapi` (the traits); `authzrpc` is its OWN glue (the edge register_server faces).
 [dependencies]
 lifecycle = { workspace = true }
@@ -24,6 +24,8 @@ sqlx = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
+# The opaque paging cursor is base64url-no-pad over the last row of a page.
+base64 = { workspace = true }
 
 [dev-dependencies]
 testdb = { workspace = true }

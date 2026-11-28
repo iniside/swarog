@@ -1,7 +1,8 @@
 //! `authz` — owns who may do what on whose resources. A consumer module declares its
 //! resource kinds and their actions ([`authzapi::AuthzCatalog`]) and writes grants as its
-//! own resources come and go ([`authzapi::AuthzWrite`]); the roles that bundle actions are
-//! edited through [`Service`]'s methods, which are not on the wire.
+//! own resources come and go ([`authzapi::AuthzWrite`]), and asks what a principal may do
+//! ([`authzapi::AuthzQuery`]); the roles that bundle actions are edited through [`Service`]'s
+//! methods, which are not on the wire.
 //!
 //! Every op is wire-only: authz answers trusted peers over the internal edge, never a player.
 
@@ -15,7 +16,7 @@ pub use service::{Service, ROLE_EXISTS, ROLE_IN_USE, STALE_REVISION};
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
-use authzapi::{AuthzCatalog, AuthzWrite};
+use authzapi::{AuthzCatalog, AuthzQuery, AuthzWrite};
 use lifecycle::{Context, Ddl, Module};
 use registry::key;
 
@@ -129,7 +130,9 @@ impl Module for Authz {
         ctx.registry()
             .provide::<dyn AuthzCatalog>(key("authz", "authz_catalog"), svc.clone());
         ctx.registry()
-            .provide::<dyn AuthzWrite>(key("authz", "authz_write"), svc);
+            .provide::<dyn AuthzWrite>(key("authz", "authz_write"), svc.clone());
+        ctx.registry()
+            .provide::<dyn AuthzQuery>(key("authz", "authz_query"), svc);
         Ok(())
     }
 
@@ -174,7 +177,8 @@ impl Module for Authz {
             edge::EDGE_SLOT,
             edge::EdgeReg::new(move |server| {
                 authzrpc::authz_catalog_rpc::register_server(server, svc.clone());
-                authzrpc::authz_write_rpc::register_server(server, svc);
+                authzrpc::authz_write_rpc::register_server(server, svc.clone());
+                authzrpc::authz_query_rpc::register_server(server, svc);
             }),
         );
 
@@ -184,6 +188,7 @@ impl Module for Authz {
             opsapi::DescribeManifest::concat([
                 authzrpc::authz_catalog_rpc::describe(),
                 authzrpc::authz_write_rpc::describe(),
+                authzrpc::authz_query_rpc::describe(),
             ]),
         );
         Ok(())

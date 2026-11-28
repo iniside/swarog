@@ -5,22 +5,25 @@
 //! directory that knows every player. Only the field under test varies, and every other input
 //! is valid, so within the cap the op reaches the pool and answers `Internal`; past it
 //! `Invalid` can come only from that field's own check. Deleting the check sends the long
-//! value to the pool too, and the case goes red.
+//! value to the pool too, and the case goes red. The cursor probes are the exception, see
+//! [`cursor_rejected`].
 
 use std::future::Future;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use authzapi::{AuthzCatalog, AuthzWrite, Principal, PrincipalKind};
+use authzapi::{AuthzCatalog, AuthzQuery, AuthzWrite, Principal, PrincipalKind};
 use opsapi::Error;
 use sqlx::PgPool;
 
+use crate::service::MALFORMED_CURSOR;
 use crate::Service;
 
 const PROBE_KIND: &str = "conformance";
 const PROBE_OWNER: &str = "conformance";
 const PROBE_RESOURCE: &str = "conformance";
 const PROBE_ROLE: &str = "conformance";
+const PROBE_ACTION: &str = "read";
 /// A canonical uuid the stand-in directory answers as an existing player.
 const PROBE_PLAYER: &str = "00000000-0000-4000-8000-000000000001";
 
@@ -30,6 +33,12 @@ fn long(len: usize) -> String {
 
 fn player() -> Principal {
     Principal { kind: PrincipalKind::User, id: PROBE_PLAYER.to_string() }
+}
+
+/// A query principal whose id is `len` bytes: a `Client`, whose id a query takes as given, so
+/// only the byte cap can refuse it (a `User` id of any length but a uuid's is malformed).
+fn client_of(len: usize) -> Principal {
+    Principal { kind: PrincipalKind::Client, id: long(len) }
 }
 
 fn probe_actions() -> Vec<String> {
@@ -103,6 +112,70 @@ pub fn conformance_drop_resource_resource_rejected(len: usize) -> bool {
     rejected(|s| async move { s.drop_resource(PROBE_KIND.into(), long(len)).await })
 }
 
+#[doc(hidden)]
+pub fn conformance_actions_kind_rejected(len: usize) -> bool {
+    rejected(|s| async move { s.actions(player(), long(len), Some(PROBE_RESOURCE.into())).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_actions_resource_rejected(len: usize) -> bool {
+    rejected(|s| async move { s.actions(player(), PROBE_KIND.into(), Some(long(len))).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_actions_principal_id_rejected(len: usize) -> bool {
+    rejected(|s| async move { s.actions(client_of(len), PROBE_KIND.into(), None).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_resources_for_kind_rejected(len: usize) -> bool {
+    rejected(|s| async move { s.resources_for(player(), long(len), PROBE_ACTION.into(), None, 1).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_resources_for_action_rejected(len: usize) -> bool {
+    rejected(|s| async move { s.resources_for(player(), PROBE_KIND.into(), long(len), None, 1).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_resources_for_principal_id_rejected(len: usize) -> bool {
+    rejected(|s| async move {
+        s.resources_for(client_of(len), PROBE_KIND.into(), PROBE_ACTION.into(), None, 1).await
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_resources_for_cursor_rejected(len: usize) -> bool {
+    cursor_rejected(|s| async move {
+        s.resources_for(player(), PROBE_KIND.into(), PROBE_ACTION.into(), Some(long(len)), 1).await
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_holders_kind_rejected(len: usize) -> bool {
+    rejected(|s| async move { s.holders(long(len), PROBE_RESOURCE.into(), None, 1).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_holders_resource_rejected(len: usize) -> bool {
+    rejected(|s| async move { s.holders(PROBE_KIND.into(), long(len), None, 1).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_holders_cursor_rejected(len: usize) -> bool {
+    cursor_rejected(|s| async move { s.holders(PROBE_KIND.into(), PROBE_RESOURCE.into(), Some(long(len)), 1).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_holders_of_kind_kind_rejected(len: usize) -> bool {
+    rejected(|s| async move { s.holders_of_kind(long(len), None, 1).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_holders_of_kind_cursor_rejected(len: usize) -> bool {
+    cursor_rejected(|s| async move { s.holders_of_kind(PROBE_KIND.into(), Some(long(len)), 1).await })
+}
+
 /// The accounts `Directory` stand-in: every id names a player, so the directory check never
 /// decides a probe.
 struct EveryPlayer;
@@ -122,10 +195,32 @@ impl accountsapi::Directory for EveryPlayer {
 }
 
 /// Runs `op` on a fresh service; true iff it answers `Invalid`.
-fn rejected<F, Fut>(op: F) -> bool
+fn rejected<T, F, Fut>(op: F) -> bool
 where
     F: FnOnce(Arc<Service>) -> Fut,
-    Fut: Future<Output = Result<(), Error>>,
+    Fut: Future<Output = Result<T, Error>>,
+{
+    matches!(answer(op), Err(e) if e.status == opsapi::Status::Invalid)
+}
+
+/// True iff `op` answers the cursor cap's own Invalid. A cursor of `a`s is no cursor this
+/// module mints, so within the cap it is Invalid [`MALFORMED_CURSOR`] off the decode, never a
+/// pool answer; past the cap only the cap check answers another Invalid first. Deleting the
+/// cap sends the long cursor to the decode too, which answers `MALFORMED_CURSOR`, and the case
+/// goes red.
+fn cursor_rejected<T, F, Fut>(op: F) -> bool
+where
+    F: FnOnce(Arc<Service>) -> Fut,
+    Fut: Future<Output = Result<T, Error>>,
+{
+    matches!(answer(op), Err(e) if e.status == opsapi::Status::Invalid && e.msg != MALFORMED_CURSOR)
+}
+
+/// Runs `op` on a fresh service against [`dead_pool`].
+fn answer<T, F, Fut>(op: F) -> Result<T, Error>
+where
+    F: FnOnce(Arc<Service>) -> Fut,
+    Fut: Future<Output = Result<T, Error>>,
 {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -139,7 +234,7 @@ where
             .unwrap_or_else(|_| panic!("a fresh service has no directory"));
         Arc::new(svc)
     };
-    matches!(rt.block_on(op(svc)), Err(e) if e.status == opsapi::Status::Invalid)
+    rt.block_on(op(svc))
 }
 
 /// A pool pointed at a port nothing listens on, with the acquire wait bounded so a probe
