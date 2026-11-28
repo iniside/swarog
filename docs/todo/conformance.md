@@ -8,6 +8,16 @@ _None._
 
 ## Open
 
+- [ ] **Count CapCases are not linked to the rows that cite them**
+  `proves: &[]` cases (`accounts declare resource server action count`, `authz declare kind action
+  count`, `tools/conformance/src/policy.rs`) are named in a row's basis, but deleting one leaves every gate
+  green; the inventory has no list-length dimension (lore-token-exchange step 2 proof audit, 2026-11-28).
+- [ ] **topiccheck rpc_modules() self-check compares labels only**
+  `self_check_rpc_list` (`tools/topiccheck/src/golden.rs:672-673`) matches each entry's label against the
+  `#[rpc(` traits, not the functions in the tuple, so a copy-paste entry labelled `resource_servers_rpc` with
+  `directory_rpc` functions passes; build each tuple with a macro using `stringify!` (lore-token-exchange
+  step 2 proof audit, 2026-11-28).
+
 - [ ] **A CapCase label is not tied to the probe it runs**
   CONFORMANCE-03. A case's `writer` field (tools/conformance/src/model.rs CapCase) and the
   `CREDENTIAL_CAPS` case names (tools/conformance/src/checks.rs:118-200) are labels. Nothing ties a

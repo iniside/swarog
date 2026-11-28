@@ -8,6 +8,17 @@ _None._
 
 ## Open
 
+- [ ] **Resource template URL check uses one sample id**
+  `ResourceServer::validate` (`api/accounts/api/src/resource_server.rs:26`) checks `resource_template` as
+  a URL only with id `0`, so `{id}` in the port or an all-digit host label passes and yields non-URL
+  resources for most ids; a `#fragment` is accepted though RFC 8707 forbids it in `resource`
+  (lore-token-exchange step 2 review, 2026-11-28).
+- [ ] **A resource server audience may equal a client audience**
+  Nothing stops a declared audience from matching an OIDC client's `audience`; `verify_signed(…,
+  client.audience)` in `/revoke` (`modules/accounts/src/web/revoke.rs:67`) would then accept a minted
+  token. X5's no-`resources`-subject rule covers the exchange only (lore-token-exchange step 2 review,
+  2026-11-28).
+
 - [ ] **Link more identities to one player**
   A signed-in player can attach further identities (Google, Epic, others) from the hosted page
   whenever they want. Today Google is sign-in only and Link is Epic's JSON flow.
