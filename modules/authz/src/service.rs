@@ -224,7 +224,9 @@ fn cut_page<T>(rows: &mut Vec<T>, limit: usize) -> Option<&T> {
     }
 }
 
-/// The lowercase hyphenated spelling of a 36-char hyphenated or 32-hex uuid, in any case.
+/// The lowercase hyphenated spelling of a uuid written hyphenated (36 chars) or as 32 hex
+/// digits, in any case. The braced and `urn:uuid:` spellings are `None`, which the callers
+/// answer as `MALFORMED_PLAYER_ID`.
 fn canonical_player_id(id: &str) -> Option<String> {
     let b = id.as_bytes();
     let hex: String = match b.len() {
@@ -409,7 +411,8 @@ impl Service {
     }
 
     /// Deletes a role nothing holds. A `full_catalog` role, the default creator role among
-    /// them, is Invalid [`FULL_CATALOG_ROLE`], checked first. A held role, or a creator role
+    /// them, is Invalid [`FULL_CATALOG_ROLE`], checked after the kind and the role are found (NotFound
+    /// [`UNKNOWN_KIND`], [`UNKNOWN_ROLE`]). A held role, or a creator role
     /// [`Service::set_creator_role`] set, is Conflict [`ROLE_IN_USE`], checked under the role's
     /// `FOR UPDATE`; the foreign keys back the check, and their violation answers the same.
     pub async fn delete_role(&self, kind: &str, name: &str) -> Result<(), Error> {

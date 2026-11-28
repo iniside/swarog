@@ -123,3 +123,12 @@ centralized conformance policy; every `require` has a stub in every process wher
 a consumer runs without the provider. The verifyctl fortress stage derives its
 build set from `cmd/*-svc`; do not add another manual build or port list. If any
 list disagrees with the code, fix the list in the same change.
+
+Also check the lists a gate reads, each of which fails or rots silently when missed:
+`weles/fleet.split.toml` and the weles env golden in
+`weles/master/src/manifest_tests.rs`; the proof fleet snapshot in
+`tools/processctl/src/fleet_tests.rs`; `tools/topiccheck/src/golden.rs` and its
+`ALLOW_UNSUBSCRIBED`; the rpc module list in `tools/opscatalog-gen/src/main.rs`; the
+contract golden (`docs/reference/contract-golden/contracts.txt`) and public-API
+baseline (`docs/reference/public-api-baseline/<crate>.txt`); and the conformance input
+golden (`tools/conformance/input-fields.golden.tsv`).

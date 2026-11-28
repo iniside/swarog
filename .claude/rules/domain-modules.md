@@ -52,13 +52,18 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   unknown/expired/foreign ticket is `NotFound`, never `Forbidden`. `#[retry_safe]` on
   `delete_account` covers only the gateway→accounts internal-edge replay (the receipt
   answers it); a client re-POST is a 401 only once the gateway's next `token_state` pull
-  carries the player revocation. Seven modules
+  carries the player revocation. Eight modules
   (`characters`, `inventory`, `friends`, `groups`, `notifications`, `wallet`,
-  `storage`) subscribe to `player.deleted`, tombstone the player in a per-module
+  `storage`, `authz`) subscribe to `player.deleted`, tombstone the player in a per-module
   `purged_players` table and drain it via a five-minute `player-purge` sweep (`party`
   purges in the delivery tx and keeps a permanent tombstone). Tracker row and open gaps:
   `docs/roadmap/feature-tracker.md` (`accounts` self-delete),
   `docs/todo/account-deletion.md`, `docs/todo/accounts.md`.
+- **authz** — wire-only: `AuthzCatalog` (a module declares a kind and its actions),
+  `AuthzWrite` (grant/revoke/creator grant/drop resource) and `AuthzQuery` (actions,
+  resources, holders) over `authz-svc`'s internal edge; role editing is `Service`
+  methods, not on the wire. A deleted player's grants and global roles are purged on
+  the `player-purge` schedule (`modules/authz/src/lib.rs` header).
 - **characters / inventory** — the modularity reference case: plain-id relations,
   sync `Ownership` authz over the wire, starter-grant/wipe via durable
   `character.created/deleted`. `INVENTORY_DEV_GRANT` (explicit-only, default

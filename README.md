@@ -37,7 +37,7 @@ cost figures have been measured yet.
 
 ## Highlights
 
-- 18 domain modules plus a gateway — 12 general-purpose platform modules and 6
+- 19 domain modules plus a gateway — 13 general-purpose platform modules and 6
   game modules — each a "fortress" that never imports another module's
   implementation and boots as its own service.
 - Three extensibility seams: a module registry, a synchronous capability registry
@@ -122,7 +122,7 @@ durable events.
 
 ## Modules
 
-The 18 domain modules form two sets: 12 general-purpose platform modules and 6
+The 19 domain modules form two sets: 13 general-purpose platform modules and 6
 game modules. Dependencies point one way. Several game modules use platform
 contracts (accounts, config, scheduler, admin); no platform module depends on a
 game module's crates in its production build, though some name game concepts as
@@ -136,10 +136,14 @@ the game modules is defined or tested today.
 - **accounts** — player identity: one player id, many provider identities; opaque
   sessions with short-lived access tokens and rotating refresh-token families;
   federated login (Epic, Google, guest), account linking, and self-service account
-  deletion. Deletion emits durable `player.deleted`; seven modules purge the
+  deletion. Deletion emits durable `player.deleted`; eight modules purge the
   player's data on a five-minute sweep, `party` removes the player directly, and `audit`
   records it. `leaderboard`, `rating`, `match`, and `mail` cannot purge yet; the
   open gaps are in [docs/todo/account-deletion.md](docs/todo/account-deletion.md).
+- **authz** — who may do what on whose resources: modules declare resource kinds and
+  their actions, write grants as resources come and go, and query what a principal may
+  do. Every op is wire-only (internal edge); roles are edited through the module's
+  service, not the wire.
 - **config** — database-backed settings with a monotonic revision, live reload
   through the invalidation plane, and a durable `config.changed` event.
 - **admin** — the GameOps portal at `/admin`: session authentication with CSRF
