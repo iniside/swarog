@@ -27,6 +27,7 @@ window.REG = (() => {
     { module: "wallet", section: "economy", id: "economy", label: "Currencies & ledger", icon: "coins", href: "economy.html", down: true },
     { module: "inventory", section: "economy", id: "items", label: "Item catalog", icon: "box", href: "items.html" },
     { module: "apikeys", section: "platform", id: "apikeys", label: "API keys", icon: "key", href: "apikeys.html" },
+    { module: "authz", section: "platform", id: "authz", label: "Access control", icon: "shield", href: "authz.html" },
     { module: "mail", section: "platform", id: "mail", label: "Mail outbox", icon: "mail", href: "mail.html", count: "312", countTone: "warn" },
     { module: "scheduler", section: "platform", id: "scheduler", label: "Scheduler", icon: "clock", href: "scheduler.html" },
     { module: "config", section: "platform", id: "config", label: "Config & flags", icon: "sliders", href: "config.html" },

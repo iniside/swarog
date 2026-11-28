@@ -293,5 +293,32 @@ window.DATA = (() => {
     members.forEach(([h, state, role, d], mi) => memberships.push({ group_id: id, player_id: byHandle[h].id, state, role, created_at: h === creator ? stamp(day, gi) : stamp(d, gi + mi + 1) }));
   });
 
-  return { users, byHandle, byId, characters, items, holdings, groups, memberships, repos, locks, branches, roles, actions, overrides, loreEvents, services, apiRoles, apiKeys, mail, subs, audit, ledger, currencies, schedules, fires, config, billing };
+  // authz: resource kinds modules declare, their roles, global roles and grants (the built Access control page).
+  const authz = [
+    { kind: "group", owner: "groups", creator: "admin", revision: 4, actions: ["view", "invite", "kick", "edit", "delete"],
+      roles: [
+        { name: "owner", actions: ["view", "invite", "kick", "edit", "delete"], full: true, holders: 3 },
+        { name: "admin", actions: ["view", "invite", "kick", "edit"], holders: 3 },
+        { name: "member", actions: ["view"], holders: 5 },
+      ],
+      global: [{ player: "aiko.tanaka", role: "owner" }, { player: "marta.k", role: "admin" }, { client: "svc-moderation", role: "admin" }],
+      grants: [
+        { resource: "2c9e41d0-weekend-raiders", player: "diego.r", role: "admin" },
+        { resource: "2c9e41d0-weekend-raiders", player: "kestrel", role: "member" },
+        { resource: "8a07b6f3-polish-players", player: "tomasz.w", role: "admin" },
+      ] },
+    { kind: "repo", owner: "lore", creator: "maintainer", revision: 1, actions: ["read", "write", "lock", "admin"],
+      roles: [
+        { name: "maintainer", actions: ["read", "write", "lock", "admin"], full: true, holders: 2 },
+        { name: "writer", actions: ["read", "write", "lock"], holders: 4 },
+        { name: "reader", actions: ["read"], holders: 6 },
+      ],
+      global: [{ player: "aiko.tanaka", role: "maintainer" }],
+      grants: [
+        { resource: "emberline-main", player: "diego.r", role: "writer" },
+        { resource: "emberline-main", player: "marta.k", role: "reader" },
+      ] },
+  ];
+
+  return { authz, users, byHandle, byId, characters, items, holdings, groups, memberships, repos, locks, branches, roles, actions, overrides, loreEvents, services, apiRoles, apiKeys, mail, subs, audit, ledger, currencies, schedules, fires, config, billing };
 })();
