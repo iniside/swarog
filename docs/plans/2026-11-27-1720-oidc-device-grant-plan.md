@@ -258,7 +258,7 @@ the monolith front.
 (c) Checks: device_authorization → poll pending → sign in and approve through the hosted pages (the
 confirm screen shows the forwarded client IP) → poll gives tokens the gateway accepts; deny →
 `access_denied`; a fast second poll on its own device_code → `slow_down`; replayed device_code →
-`invalid_grant` and the first family's bearer refused within one `token_state` pull. Prove each red with
+`invalid_grant` and the first family's bearer refused within `REFUSAL_BOUND` (two `token_state` pull periods, the bound the other revoke checks use; owner, 2026-11-28). Prove each red with
 a hand-injected fault (skip the status check, skip the interval check, skip the replay revoke, approve
 without CSRF), then green. Then a proof-auditor (opus, high) review.
 
