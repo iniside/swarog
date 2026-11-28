@@ -36,6 +36,7 @@ mod accounts_browser_checks;
 mod accounts_token_checks;
 mod apikeys_admin_checks;
 mod audit_admin_checks;
+mod authz_admin_checks;
 mod authz_checks;
 mod characters_admin_checks;
 mod expected_red;
@@ -539,6 +540,8 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> 
     // Boxed inside `assertions`, out of line: see its doc.
     notifications_admin_checks::assertions(ctx, pool, p, &m, &jar, "m").await?;
     apikeys_admin_checks::assertions(ctx, pool, p, &m, &jar, "m").await?;
+    // [AZA1m]-[AZA8m] the authz admin page; the kind is declared by SQL (no internal edge here).
+    Box::pin(authz_admin_checks::assertions(ctx, pool, p, &m, &jar, None, "m")).await?;
     // Boxed: `run`'s future sits on the main thread's stack under `block_on`.
     Box::pin(scheduler_admin_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
     Box::pin(audit_admin_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
@@ -6000,6 +6003,27 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> Resul
         .context("authz edge address")?,
     )
     .await;
+
+    // --- [AZA1]-[AZA8] the authz admin page through admin-svc's `authz` peer into authz-svc,
+    // its player cells labelled through admin-svc's `accounts` peer; the kind is declared over
+    // authz-svc's internal edge.
+    Box::pin(authz_admin_checks::assertions(
+        ctx,
+        pool,
+        p,
+        &g,
+        &cfg,
+        Some(
+            format!(
+                "127.0.0.1:{}",
+                ctx.service("authz-svc").edge_port.context("authz edge port")?
+            )
+            .parse()
+            .context("authz edge address")?,
+        ),
+        "",
+    ))
+    .await?;
 
     // --- The control-plane face's panel-refs cap, refused by accounts-svc's `LocalFace` on
     // its internal edge. Split-only: the monolith hosts no internal edge.
