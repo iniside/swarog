@@ -3,7 +3,7 @@
 Date: 2026-11-28
 Parent: docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md, Phase B, Step 5b; consumes the authz module
 (docs/plans/2026-11-28-1015-authz-module-plan.md).
-Status: approved by the owner 2026-11-28 ("ok, zaakcpetowane"); Steps 1-2 done, 2b-4 open
+Status: approved by the owner 2026-11-28 ("ok, zaakcpetowane"); Steps 1-2b done, 3-4 open
 Plan review: core-reviewer (opus, high), REJECT with 3 findings and 6 smaller items; all applied below (L1, L3, L5,
 Steps 1-4).
 
