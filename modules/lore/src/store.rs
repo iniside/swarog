@@ -6,6 +6,14 @@ use sqlx::PgPool;
 /// A repository id: Lore's 16-byte `Partition`.
 pub(crate) type RepositoryId = [u8; 16];
 
+/// One registered repository. `granted` is set once `registered_by` holds the creator grant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Registration {
+    pub(crate) name: String,
+    pub(crate) registered_by: String,
+    pub(crate) granted: bool,
+}
+
 #[derive(Clone)]
 pub(crate) struct Store {
     pub(crate) pool: PgPool,
@@ -16,33 +24,59 @@ impl Store {
         Store { pool }
     }
 
-    /// Inserts the repository unless its id is registered; true when this call inserted it.
-    pub(crate) async fn insert(&self, id: &RepositoryId, name: &str) -> Result<bool, sqlx::Error> {
+    /// Inserts the repository, not yet granted, unless its id is registered; true when this call
+    /// inserted it.
+    pub(crate) async fn insert(&self, id: &RepositoryId, name: &str, registered_by: &str) -> Result<bool, sqlx::Error> {
         let inserted: Option<Vec<u8>> = sqlx::query_scalar(
-            "INSERT INTO lore.repositories (id, name) VALUES ($1, $2)
+            "INSERT INTO lore.repositories (id, name, registered_by) VALUES ($1, $2, $3)
              ON CONFLICT (id) DO NOTHING RETURNING id",
         )
         .bind(&id[..])
         .bind(name)
+        .bind(registered_by)
         .fetch_optional(&self.pool)
         .await?;
         Ok(inserted.is_some())
     }
 
-    /// The name `id` is registered under, `None` when it is not registered.
-    pub(crate) async fn name_of(&self, id: &RepositoryId) -> Result<Option<String>, sqlx::Error> {
-        sqlx::query_scalar("SELECT name FROM lore.repositories WHERE id = $1")
-            .bind(&id[..])
-            .fetch_optional(&self.pool)
-            .await
+    /// The registration of `id`, `None` when it is not registered.
+    pub(crate) async fn registration(&self, id: &RepositoryId) -> Result<Option<Registration>, sqlx::Error> {
+        let row: Option<(String, String, bool)> =
+            sqlx::query_as("SELECT name, registered_by, granted FROM lore.repositories WHERE id = $1")
+                .bind(&id[..])
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(row.map(|(name, registered_by, granted)| Registration {
+            name,
+            registered_by,
+            granted,
+        }))
     }
 
-    /// Deletes the repository; true when a row was deleted. With `name`, only a row registered
-    /// under that name.
-    pub(crate) async fn delete(&self, id: &RepositoryId, name: Option<&str>) -> Result<bool, sqlx::Error> {
-        let done = sqlx::query("DELETE FROM lore.repositories WHERE id = $1 AND ($2::text IS NULL OR name = $2)")
+    /// Marks the repository granted; true when `registered_by` inserted a row that is still there.
+    pub(crate) async fn mark_granted(&self, id: &RepositoryId, registered_by: &str) -> Result<bool, sqlx::Error> {
+        let done = sqlx::query("UPDATE lore.repositories SET granted = true WHERE id = $1 AND registered_by = $2")
             .bind(&id[..])
-            .bind(name)
+            .bind(registered_by)
+            .execute(&self.pool)
+            .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
+    /// Deletes the row `registered_by` inserted while it is not granted; true when it was deleted.
+    pub(crate) async fn delete_pending(&self, id: &RepositoryId, registered_by: &str) -> Result<bool, sqlx::Error> {
+        let done = sqlx::query("DELETE FROM lore.repositories WHERE id = $1 AND registered_by = $2 AND NOT granted")
+            .bind(&id[..])
+            .bind(registered_by)
+            .execute(&self.pool)
+            .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
+    /// Deletes the repository while it is granted; true when it was deleted.
+    pub(crate) async fn delete_granted(&self, id: &RepositoryId) -> Result<bool, sqlx::Error> {
+        let done = sqlx::query("DELETE FROM lore.repositories WHERE id = $1 AND granted")
+            .bind(&id[..])
             .execute(&self.pool)
             .await?;
         Ok(done.rows_affected() > 0)

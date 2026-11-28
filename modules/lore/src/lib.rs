@@ -7,6 +7,10 @@
 //!
 //! The registry (`service.rs`) registers, unregisters and lists repositories, each checked
 //! with authz; an unreachable authz answers Unavailable, never allow.
+//!
+//! `migrate` refuses a `lore.repositories` without the `registered_by` and `granted` columns
+//! (`CREATE TABLE IF NOT EXISTS` keeps an older table): the remedy is `DROP SCHEMA lore
+//! CASCADE` and a fresh boot, no data migration.
 
 mod catalog;
 #[cfg_attr(
@@ -37,6 +41,8 @@ CREATE TABLE IF NOT EXISTS lore.repositories (
 	id            bytea       CONSTRAINT repositories_pkey PRIMARY KEY
 	                          CONSTRAINT repositories_id_check CHECK (octet_length(id) = 16),
 	name          text        NOT NULL,
+	registered_by text        NOT NULL,
+	granted       boolean     NOT NULL DEFAULT false,
 	registered_at timestamptz NOT NULL DEFAULT now()
 );"#;
 
@@ -87,6 +93,7 @@ impl Module for Lore {
         let pool = ctx
             .db()
             .ok_or_else(|| anyhow::anyhow!("lore requires a DB pool"))?;
+        refuse_stale_repositories(pool, "lore").await?;
         Ddl::new(pool).sql(SCHEMA_DDL).run().await?;
         Ok(())
     }
@@ -130,6 +137,31 @@ impl Module for Lore {
         }
         Ok(())
     }
+}
+
+/// Refuses an existing `{schema}.repositories` without a column the registry writes:
+/// `CREATE TABLE IF NOT EXISTS` keeps an older table. An absent table passes; the DDL creates it.
+async fn refuse_stale_repositories(pool: &sqlx::PgPool, schema: &str) -> anyhow::Result<()> {
+    for column in ["registered_by", "granted"] {
+        let stale: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM information_schema.tables \
+                             WHERE table_schema = $1 AND table_name = 'repositories') \
+                AND NOT EXISTS (SELECT 1 FROM information_schema.columns \
+                                 WHERE table_schema = $1 AND table_name = 'repositories' \
+                                   AND column_name = $2)",
+        )
+        .bind(schema)
+        .bind(column)
+        .fetch_one(pool)
+        .await?;
+        if stale {
+            anyhow::bail!(
+                "lore: {schema}.repositories has no {column} column. \
+                 Remedy: DROP SCHEMA {schema} CASCADE; and reboot."
+            );
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

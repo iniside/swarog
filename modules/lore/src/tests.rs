@@ -8,7 +8,8 @@ use catalog::{ACTIONS, FIRST_BACKOFF, KIND, MAX_BACKOFF, OWNER, READY_CHECK};
 use opsapi::{Error, Status};
 use service::{
     from_hex, to_hex, Listed, CLIENT_PRINCIPALS_NOT_YET, CREATE_REPO, MALFORMED_CURSOR, MALFORMED_ID, MALFORMED_NAME,
-    MAX_PAGE_LIMIT, MAY_NOT_REGISTER, MAY_NOT_UNREGISTER, REGISTERED_ELSEWHERE, ZERO_LIMIT,
+    MAX_PAGE_LIMIT, MAY_NOT_REGISTER, MAY_NOT_UNREGISTER, REGISTERED_ELSEWHERE, REGISTER_RACED, REGISTRATION_PENDING,
+    ZERO_LIMIT,
 };
 use sqlx::PgPool;
 use std::collections::{HashMap, VecDeque};
@@ -233,12 +234,18 @@ async fn the_schema_runs_twice_and_holds_16_byte_ids() {
         .await
         .unwrap();
     assert_eq!(id.len(), 16);
-    sqlx::query("INSERT INTO lore.repositories (id, name) VALUES ($1, 'repo')")
+    sqlx::query("INSERT INTO lore.repositories (id, name, registered_by) VALUES ($1, 'repo', 'p1')")
         .bind(&id)
         .execute(&mut *tx)
         .await
         .unwrap();
-    let short = sqlx::query("INSERT INTO lore.repositories (id, name) VALUES ($1, 'short')")
+    let granted: bool = sqlx::query_scalar("SELECT granted FROM lore.repositories WHERE id = $1")
+        .bind(&id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert!(!granted, "a row starts ungranted");
+    let short = sqlx::query("INSERT INTO lore.repositories (id, name, registered_by) VALUES ($1, 'short', 'p1')")
         .bind(&id[..15])
         .execute(&mut *tx)
         .await
@@ -246,6 +253,31 @@ async fn the_schema_runs_twice_and_holds_16_byte_ids() {
     let code = short.as_database_error().and_then(|e| e.code()).map(|c| c.to_string());
     assert_eq!(code.as_deref(), Some("23514"), "a 15-byte id breaks the length check: {short}");
     tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn migrate_refuses_a_repositories_table_without_the_grant_columns() {
+    let Some(pool) = test_pool().await else { return };
+    let schema: String = sqlx::query_scalar("SELECT 'lore_stale_' || replace(gen_random_uuid()::text, '-', '')")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let run = |sql: String| {
+        let pool = pool.clone();
+        async move { sqlx::query(&sql).execute(&pool).await.unwrap() }
+    };
+    refuse_stale_repositories(&pool, &schema).await.expect("an absent table passes");
+    run(format!("CREATE SCHEMA {schema}")).await;
+    run(format!("CREATE TABLE {schema}.repositories (id bytea PRIMARY KEY, name text NOT NULL)")).await;
+    let refused = refuse_stale_repositories(&pool, &schema).await.unwrap_err().to_string();
+    let remedy = format!("DROP SCHEMA {schema} CASCADE");
+    assert!(refused.contains("no registered_by column") && refused.contains(&remedy), "{refused}");
+    run(format!("ALTER TABLE {schema}.repositories ADD COLUMN registered_by text NOT NULL")).await;
+    let refused = refuse_stale_repositories(&pool, &schema).await.unwrap_err().to_string();
+    assert!(refused.contains("no granted column") && refused.contains(&remedy), "{refused}");
+    run(format!("ALTER TABLE {schema}.repositories ADD COLUMN granted boolean NOT NULL DEFAULT false")).await;
+    refuse_stale_repositories(&pool, &schema).await.expect("a current table passes");
+    run(format!("DROP SCHEMA {schema} CASCADE")).await;
 }
 
 // The registry.
@@ -271,8 +303,9 @@ struct FakeAuthz {
     grant_fails: Mutex<Option<Error>>,
     drop_fails: Mutex<Option<Error>>,
     down: AtomicBool,
-    /// Set: `grant_creator` notifies the first and waits for the second.
-    gate: Option<(Arc<Notify>, Arc<Notify>)>,
+    /// Set: the first `grant_creator` notifies the first and waits for the second; later ones
+    /// pass.
+    gate: Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
     calls: Mutex<Vec<Call>>,
 }
 
@@ -286,7 +319,7 @@ impl FakeAuthz {
             grant_fails: Mutex::new(None),
             drop_fails: Mutex::new(None),
             down: AtomicBool::new(false),
-            gate: None,
+            gate: Mutex::new(None),
             calls: Mutex::new(Vec::new()),
         }
     }
@@ -339,7 +372,8 @@ impl AuthzWrite for FakeAuthz {
 
     async fn grant_creator(&self, kind: String, resource: String, principal: Principal) -> Result<(), Error> {
         assert_eq!(kind, KIND);
-        if let Some((entered, release)) = &self.gate {
+        let gate = self.gate.lock().unwrap().take();
+        if let Some((entered, release)) = gate {
             entered.notify_one();
             release.notified().await;
         }
@@ -422,7 +456,7 @@ async fn registry(gate: Option<(Arc<Notify>, Arc<Notify>)>) -> Option<(PgPool, A
     let pool = test_pool().await?;
     Lore::new().migrate(&Context::with_db(pool.clone())).await.unwrap();
     let mut fake = FakeAuthz::new(&pool);
-    fake.gate = gate;
+    fake.gate = Mutex::new(gate);
     let fake = Arc::new(fake);
     let svc = Service::new(pool.clone(), fake.clone(), fake.clone());
     Some((pool, fake, svc))
@@ -445,12 +479,32 @@ async fn stored_name(pool: &PgPool, id: &RepositoryId) -> Option<String> {
         .unwrap()
 }
 
+/// A granted repository named `repo`.
 async fn insert_row(pool: &PgPool, id: &RepositoryId) {
-    sqlx::query("INSERT INTO lore.repositories (id, name) VALUES ($1, 'repo')")
+    sqlx::query("INSERT INTO lore.repositories (id, name, registered_by, granted) VALUES ($1, 'repo', 'p0', true)")
         .bind(&id[..])
         .execute(pool)
         .await
         .unwrap();
+}
+
+/// A repository named `alpha` that `registered_by` inserted and never marked granted, as a
+/// register that stopped between the insert and the mark leaves it.
+async fn insert_pending(pool: &PgPool, id: &RepositoryId, registered_by: &str) {
+    sqlx::query("INSERT INTO lore.repositories (id, name, registered_by) VALUES ($1, 'alpha', $2)")
+        .bind(&id[..])
+        .bind(registered_by)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+async fn granted(pool: &PgPool, id: &RepositoryId) -> Option<bool> {
+    sqlx::query_scalar("SELECT granted FROM lore.repositories WHERE id = $1")
+        .bind(&id[..])
+        .fetch_optional(pool)
+        .await
+        .unwrap()
 }
 
 async fn forget(pool: &PgPool, ids: &[RepositoryId]) {
@@ -491,6 +545,7 @@ async fn register_inserts_then_grants_and_a_repeat_grants_nothing() {
 
     svc.register(player("p1"), id.to_vec(), "alpha".into()).await.unwrap();
     assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("alpha"));
+    assert_eq!(granted(&pool, &id).await, Some(true), "marked granted after the grant");
     let granted = vec![Call::GrantCreator(to_hex(&id), "p1".into(), true)];
     assert_eq!(fake.grants(), granted, "one creator grant, made after the insert");
 
@@ -544,6 +599,115 @@ async fn a_register_whose_caller_goes_away_still_grants() {
     forget(&pool, &[id]).await;
 }
 
+/// Starts `register` and returns it once its first creator grant is held at the gate.
+async fn held_at_the_grant<'a>(
+    svc: &'a Service,
+    entered: &Notify,
+    caller: &str,
+    id: &RepositoryId,
+) -> Pin<Box<dyn Future<Output = Result<(), Error>> + 'a>> {
+    let mut register = Box::pin(svc.register(player(caller), id.to_vec(), "alpha".into()));
+    tokio::select! {
+        _ = &mut register => panic!("the grant is held"),
+        _ = entered.notified() => {}
+    }
+    register
+}
+
+#[tokio::test]
+async fn another_callers_repeat_waits_for_the_grant_and_a_failed_grant_leaves_no_row() {
+    let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let Some((pool, fake, svc)) = registry(Some((entered.clone(), release.clone()))).await else { return };
+    fake.holds_globally("p1", &[CREATE_REPO, "owner"]);
+    fake.holds_globally("p2", &[CREATE_REPO]);
+    let id = fresh_id(&pool).await;
+
+    let first = held_at_the_grant(&svc, &entered, "p1", &id).await;
+    let repeat = svc.register(player("p2"), id.to_vec(), "alpha".into()).await;
+    assert_error(repeat, Status::Unavailable, REGISTRATION_PENDING);
+    assert_error(svc.unregister(player("p1"), id.to_vec()).await, Status::Unavailable, REGISTRATION_PENDING);
+    assert!(fake.drops().is_empty(), "a pending row drops nothing");
+    assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("alpha"), "a pending row stays");
+
+    *fake.grant_fails.lock().unwrap() = Some(Error::unavailable("authz unreachable"));
+    release.notify_one();
+    assert_error(first.await, Status::Unavailable, "authz unreachable");
+    assert_eq!(stored_name(&pool, &id).await, None, "the winner's failed grant leaves no row");
+    assert_eq!(fake.grants(), vec![Call::GrantCreator(to_hex(&id), "p1".into(), true)], "only the winner asked for a grant");
+}
+
+#[tokio::test]
+async fn the_inserting_callers_repeat_settles_a_failed_or_interrupted_grant() {
+    let Some((pool, fake, svc)) = registry(None).await else { return };
+    fake.holds_globally("p1", &[CREATE_REPO]);
+    fake.holds_globally("p2", &[CREATE_REPO]);
+    let grants_on = |id: &RepositoryId| {
+        let resource = to_hex(id);
+        fake.grants().into_iter().filter(|call| matches!(call, Call::GrantCreator(on, ..) if *on == resource)).count()
+    };
+
+    // Interrupted: the row is in, its grant never marked.
+    let id = fresh_id(&pool).await;
+    insert_pending(&pool, &id, "p1").await;
+    let other = svc.register(player("p2"), id.to_vec(), "alpha".into()).await;
+    assert_error(other, Status::Unavailable, REGISTRATION_PENDING);
+    *fake.grant_fails.lock().unwrap() = Some(Error::unavailable("authz unreachable"));
+    let failed = svc.register(player("p1"), id.to_vec(), "alpha".into()).await;
+    assert_error(failed, Status::Unavailable, "authz unreachable");
+    assert_eq!(granted(&pool, &id).await, Some(false), "a repeat's failed grant leaves the row pending");
+    *fake.grant_fails.lock().unwrap() = None;
+    svc.register(player("p1"), id.to_vec(), "alpha".into()).await.unwrap();
+    assert_eq!(granted(&pool, &id).await, Some(true), "the repeat granted and marked the row");
+    svc.register(player("p1"), id.to_vec(), "alpha".into()).await.unwrap();
+    svc.register(player("p2"), id.to_vec(), "alpha".into()).await.unwrap();
+    assert_eq!(grants_on(&id), 2, "the failed grant and the one that held, none after the mark");
+    assert!(fake.grants().iter().all(|call| matches!(call, Call::GrantCreator(_, by, _) if by == "p1")), "p2 is never granted");
+
+    // Failed: the row went with the grant, so the repeat inserts and grants again.
+    let id2 = fresh_id(&pool).await;
+    *fake.grant_fails.lock().unwrap() = Some(Error::unavailable("authz unreachable"));
+    let failed = svc.register(player("p1"), id2.to_vec(), "alpha".into()).await;
+    assert_error(failed, Status::Unavailable, "authz unreachable");
+    *fake.grant_fails.lock().unwrap() = None;
+    svc.register(player("p1"), id2.to_vec(), "alpha".into()).await.unwrap();
+    assert_eq!(granted(&pool, &id2).await, Some(true));
+    assert_eq!(grants_on(&id2), 2, "the failed grant and the one that held");
+    forget(&pool, &[id, id2]).await;
+}
+
+#[tokio::test]
+async fn the_winners_undo_keeps_a_row_its_repeat_marked_granted() {
+    let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let Some((pool, fake, svc)) = registry(Some((entered.clone(), release.clone()))).await else { return };
+    fake.holds_globally("p1", &[CREATE_REPO]);
+    let id = fresh_id(&pool).await;
+
+    let first = held_at_the_grant(&svc, &entered, "p1", &id).await;
+    svc.register(player("p1"), id.to_vec(), "alpha".into()).await.unwrap();
+    assert_eq!(granted(&pool, &id).await, Some(true), "the repeat granted and marked the row");
+
+    *fake.grant_fails.lock().unwrap() = Some(Error::unavailable("authz unreachable"));
+    release.notify_one();
+    assert_error(first.await, Status::Unavailable, "authz unreachable");
+    assert_eq!(granted(&pool, &id).await, Some(true), "the winner's undo keeps a granted row");
+    forget(&pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn a_repeat_whose_row_goes_before_the_mark_is_unavailable() {
+    let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let Some((pool, fake, svc)) = registry(Some((entered.clone(), release.clone()))).await else { return };
+    fake.holds_globally("p1", &[CREATE_REPO]);
+    let id = fresh_id(&pool).await;
+    insert_pending(&pool, &id, "p1").await;
+
+    let repeat = held_at_the_grant(&svc, &entered, "p1", &id).await;
+    forget(&pool, &[id]).await;
+    release.notify_one();
+    assert_error(repeat.await, Status::Unavailable, REGISTER_RACED);
+    assert_eq!(stored_name(&pool, &id).await, None);
+}
+
 #[tokio::test]
 async fn unregister_refuses_without_owner_then_deletes_and_drops() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
@@ -569,11 +733,16 @@ async fn unregister_refuses_without_owner_then_deletes_and_drops() {
 }
 
 #[tokio::test]
-async fn unregister_of_an_absent_row_drops_and_a_failed_drop_is_retried() {
+async fn unregister_of_an_absent_row_needs_a_global_owner_and_a_failed_drop_is_retried() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
     let absent = fresh_id(&pool).await;
+    fake.holds_globally("p2", &["read", "write", "admin"]);
+    assert_error(svc.unregister(player("p2"), absent.to_vec()).await, Status::Forbidden, MAY_NOT_UNREGISTER);
+    assert_eq!(fake.calls(), vec![Call::Actions("p2".into(), None)], "the global role asked, nothing dropped");
+
+    fake.holds_globally("p2", &["owner"]);
     svc.unregister(player("p2"), absent.to_vec()).await.unwrap();
-    assert_eq!(fake.calls(), vec![Call::Drop(to_hex(&absent), false)], "only the drop, no permission asked");
+    assert_eq!(fake.drops(), vec![Call::Drop(to_hex(&absent), false)], "a global owner drops");
 
     fake.holds_globally("p1", &[CREATE_REPO]);
     let id = fresh_id(&pool).await;
@@ -583,7 +752,10 @@ async fn unregister_of_an_absent_row_drops_and_a_failed_drop_is_retried() {
     assert_eq!(stored_name(&pool, &id).await, None, "the row went before the drop");
 
     *fake.drop_fails.lock().unwrap() = None;
-    svc.unregister(player("p1"), id.to_vec()).await.unwrap();
+    // With the row gone only a global owner drops: the creator's grant on the resource is not asked.
+    assert_error(svc.unregister(player("p1"), id.to_vec()).await, Status::Forbidden, MAY_NOT_UNREGISTER);
+    fake.holds_globally("p3", &["owner"]);
+    svc.unregister(player("p3"), id.to_vec()).await.unwrap();
     let dropped = Call::Drop(to_hex(&id), false);
     assert_eq!(fake.drops().iter().filter(|call| **call == dropped).count(), 2, "the retry drops again");
 }
