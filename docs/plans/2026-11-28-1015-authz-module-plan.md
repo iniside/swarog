@@ -2,7 +2,7 @@
 
 Date: 2026-11-28
 Parent: docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md, Phase B, Step 5a.
-Status: approved (owner, 2026-11-28, "tak mozesz go robic"); Step 1 done (204611f6, review PASS)
+Status: approved (owner, 2026-11-28, "tak mozesz go robic"); Step 1 done (204611f6, review PASS); Step 2 done (173391da, 3791b7c6, 4800c4e7, review fix 6a192f42); Step 3 done (dadb02c7, test fix a350bcf9, review and proof audit PASS)
 Erratum (2026-11-28, Step 1): the `tools/conformance/src/policy.rs` rows and the `input-fields.golden.tsv` re-bless
 move to Step 2, because conformance scans an `api/<name>` crate only once `modules/<name>` exists
 (`rpc_contract_model::served_domains`). Step 2 also documents and tests that every catalog/write op naming an
