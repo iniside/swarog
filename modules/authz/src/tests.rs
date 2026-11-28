@@ -1,1 +1,912 @@
-//! The authz module's tests against the local Postgres.
+//! The authz module's tests against the local Postgres. Each test declares kinds of its own,
+//! named with a random suffix, so parallel tests and repeated runs share the schema but no
+//! rows. A race holds the lock under test in a test transaction and waits, through
+//! `pg_stat_activity`, until the op under test queues behind it; no test races a clock.
+
+use super::*;
+use crate::store::{resource_lock_key, Lock, Store};
+use authzapi::{
+    Principal, PrincipalKind, CLIENT_PRINCIPALS_NOT_YET, CREATOR_ROLE, FULL_CATALOG_ROLE,
+    KIND_OWNED_ELSEWHERE, MALFORMED_PLAYER_ID, MAX_ACTIONS, MAX_NAME_BYTES, MAX_PRINCIPAL_ID_BYTES,
+    MAX_RESOURCE_BYTES, PLAYER_DELETED, RESOURCE_DROPPED, UNKNOWN_ACTION, UNKNOWN_KIND,
+    UNKNOWN_PLAYER, UNKNOWN_ROLE,
+};
+use opsapi::{Error, Status};
+use sqlx::{PgConnection, PgPool};
+use testdb::test_pool;
+use tokio::task::JoinHandle;
+
+const OWNER: &str = "owner-a";
+
+/// Serializes the tests that hold a transaction open while an op waits behind it, and the
+/// test that adds foreign keys onto `authz.roles`: that DDL queues behind an open holder and
+/// every later op on the table queues behind the DDL, so a waiter would never show as
+/// blocked by the holder.
+static HOLDER_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The accounts `Directory` stand-in: it knows exactly `known` (canonical spellings), and
+/// `None` fails every call the way an unreachable accounts peer does.
+struct FakeDirectory(Option<Vec<String>>);
+
+#[async_trait]
+impl accountsapi::Directory for FakeDirectory {
+    async fn players_by_id(&self, ids: Vec<String>) -> Result<Vec<accountsapi::PlayerSummary>, Error> {
+        let known = self.0.as_ref().ok_or_else(|| Error::internal("directory offline"))?;
+        Ok(ids
+            .into_iter()
+            .filter(|id| known.contains(id))
+            .map(|player_id| accountsapi::PlayerSummary { player_id, ..Default::default() })
+            .collect())
+    }
+
+    async fn find_by_handle(&self, _handle: String) -> Result<Option<accountsapi::PlayerSummary>, Error> {
+        self.0.as_ref().map(|_| None).ok_or_else(|| Error::internal("directory offline"))
+    }
+}
+
+/// Registers and migrates `Authz` on `pool` and sets its directory to a [`FakeDirectory`]
+/// knowing `known` (`None`: an outage), as `init` would from the registry.
+async fn wired(pool: &PgPool, known: Option<&[&str]>) -> (Context, Arc<Service>) {
+    let ctx = Context::with_db(pool.clone());
+    let module = Authz::new();
+    module.register(&ctx).unwrap();
+    module.migrate(&ctx).await.unwrap();
+    let svc = module.svc();
+    let fake = FakeDirectory(known.map(|ids| ids.iter().map(|id| id.to_string()).collect()));
+    svc.directory
+        .set(Arc::new(fake) as Arc<dyn accountsapi::Directory>)
+        .unwrap_or_else(|_| panic!("directory OnceLock set once"));
+    (ctx, svc)
+}
+
+async fn random_suffix(pool: &PgPool) -> String {
+    sqlx::query_scalar("SELECT substr(md5(random()::text), 1, 12)").fetch_one(pool).await.unwrap()
+}
+
+/// A kind no other test or run declares.
+async fn unique_kind(pool: &PgPool, tag: &str) -> String {
+    format!("t-{tag}-{}", random_suffix(pool).await)
+}
+
+/// A fresh canonical player id.
+async fn unique_player(pool: &PgPool) -> String {
+    sqlx::query_scalar("SELECT gen_random_uuid()::text").fetch_one(pool).await.unwrap()
+}
+
+fn user(id: &str) -> Principal {
+    Principal { kind: PrincipalKind::User, id: id.to_string() }
+}
+
+fn client(id: &str) -> Principal {
+    Principal { kind: PrincipalKind::Client, id: id.to_string() }
+}
+
+fn strings(v: &[&str]) -> Vec<String> {
+    v.iter().map(|s| s.to_string()).collect()
+}
+
+#[track_caller]
+fn expect_err<T: std::fmt::Debug>(r: Result<T, Error>, status: Status, msg: &str) {
+    let e = r.expect_err("expected an error");
+    assert_eq!((e.status, e.msg.as_str()), (status, msg));
+}
+
+#[track_caller]
+fn expect_invalid<T: std::fmt::Debug>(r: Result<T, Error>) {
+    let e = r.expect_err("expected Invalid");
+    assert_eq!(e.status, Status::Invalid, "{}", e.msg);
+}
+
+async fn declare(svc: &Service, kind: &str, actions: &[&str]) {
+    svc.declare_kind(kind.into(), OWNER.into(), strings(actions)).await.unwrap();
+}
+
+async fn grant(svc: &Service, kind: &str, resource: &str, player: &str, role: &str) -> Result<(), Error> {
+    svc.grant(kind.into(), resource.into(), user(player), role.into()).await
+}
+
+/// The kind's (owner, actions, creator_role, revision).
+async fn kind_state(pool: &PgPool, kind: &str) -> Option<(String, Vec<String>, String, i64)> {
+    sqlx::query_as("SELECT owner, actions, creator_role, revision FROM authz.kinds WHERE kind = $1")
+        .bind(kind)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+}
+
+/// The role's (actions, full_catalog, revision).
+async fn role_state(pool: &PgPool, kind: &str, name: &str) -> Option<(Vec<String>, bool, i64)> {
+    sqlx::query_as("SELECT actions, full_catalog, revision FROM authz.roles WHERE kind = $1 AND name = $2")
+        .bind(kind)
+        .bind(name)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+}
+
+async fn grant_of(pool: &PgPool, kind: &str, resource: &str, player: &str) -> Option<String> {
+    sqlx::query_scalar(
+        "SELECT role FROM authz.grants \
+         WHERE kind = $1 AND resource = $2 AND principal_kind = 'user' AND principal_id = $3",
+    )
+    .bind(kind)
+    .bind(resource)
+    .bind(player)
+    .fetch_optional(pool)
+    .await
+    .unwrap()
+}
+
+async fn grants_on(pool: &PgPool, kind: &str, resource: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM authz.grants WHERE kind = $1 AND resource = $2")
+        .bind(kind)
+        .bind(resource)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn global_of(pool: &PgPool, kind: &str, player: &str) -> Option<String> {
+    sqlx::query_scalar(
+        "SELECT role FROM authz.global_roles \
+         WHERE kind = $1 AND principal_kind = 'user' AND principal_id = $2",
+    )
+    .bind(kind)
+    .bind(player)
+    .fetch_optional(pool)
+    .await
+    .unwrap()
+}
+
+async fn is_dropped(pool: &PgPool, kind: &str, resource: &str) -> bool {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM authz.dropped_resources WHERE kind = $1 AND resource = $2)",
+    )
+    .bind(kind)
+    .bind(resource)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// Records the player as deleted, as the purge subscription will.
+async fn plant_purged(pool: &PgPool, player: &str) {
+    sqlx::query("INSERT INTO authz.purged_players (player_id) VALUES ($1::uuid)")
+        .bind(player)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// The kind's row versions: `xmin` of its `kinds` row and of its creator role row.
+async fn row_versions(pool: &PgPool, kind: &str) -> (String, String) {
+    sqlx::query_as(
+        "SELECT k.xmin::text, r.xmin::text FROM authz.kinds k \
+         JOIN authz.roles r ON r.kind = k.kind AND r.name = k.creator_role WHERE k.kind = $1",
+    )
+    .bind(kind)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// Deletes every row of `kinds` and the players' deletion records; kinds are never deleted
+/// through the service.
+async fn cleanup(pool: &PgPool, kinds: &[&str], players: &[&str]) {
+    for kind in kinds {
+        for table in ["grants", "global_roles", "dropped_resources", "kinds", "roles"] {
+            let _ = sqlx::query(&format!("DELETE FROM authz.{table} WHERE kind = $1"))
+                .bind(kind)
+                .execute(pool)
+                .await;
+        }
+    }
+    for player in players {
+        let _ = sqlx::query("DELETE FROM authz.purged_players WHERE player_id = $1::uuid")
+            .bind(player)
+            .execute(pool)
+            .await;
+    }
+}
+
+async fn backend_pid(conn: &mut PgConnection) -> i32 {
+    sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *conn).await.unwrap()
+}
+
+/// Polls until a backend waits on a lock held by `holder` and answers the query it runs;
+/// `None` when none does within about twenty seconds.
+async fn blocked_query(pool: &PgPool, holder: i32) -> Option<String> {
+    for _ in 0..4000 {
+        let query: Option<String> = sqlx::query_scalar(
+            "SELECT query FROM pg_stat_activity \
+              WHERE datname = current_database() AND wait_event_type = 'Lock' \
+                AND $1::int = ANY(pg_blocking_pids(pid)) \
+              LIMIT 1",
+        )
+        .bind(holder)
+        .fetch_optional(pool)
+        .await
+        .unwrap();
+        if query.is_some() {
+            return query;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    None
+}
+
+/// As [`blocked_query`], answering the waiting backend's pid.
+async fn blocked_pid(pool: &PgPool, holder: i32) -> Option<i32> {
+    for _ in 0..4000 {
+        let pid: Option<i32> = sqlx::query_scalar(
+            "SELECT pid FROM pg_stat_activity \
+              WHERE datname = current_database() AND wait_event_type = 'Lock' \
+                AND $1::int = ANY(pg_blocking_pids(pid)) \
+              LIMIT 1",
+        )
+        .bind(holder)
+        .fetch_optional(pool)
+        .await
+        .unwrap();
+        if pid.is_some() {
+            return pid;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    None
+}
+
+/// Polls until `n` backends wait behind `holder`. A lock's waiters queue in arrival order, and
+/// a waiter behind another conflicting one counts it as a blocker too, so the backends wait
+/// on `holder` in the order they arrived.
+async fn waiters(pool: &PgPool, holder: i32, n: i64) -> bool {
+    for _ in 0..4000 {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+              WHERE datname = current_database() AND wait_event_type = 'Lock' \
+                AND $1::int = ANY(pg_blocking_pids(pid))",
+        )
+        .bind(holder)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if count >= n {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    false
+}
+
+// ---- the catalog --------------------------------------------------------------------------
+
+/// The first declaration creates the kind with its sorted action set and its `creator` role, a
+/// `full_catalog` role storing no actions of its own, set as the creator role.
+#[tokio::test]
+async fn the_first_declaration_creates_the_creator_role_with_the_full_catalog() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool, Some(&[])).await;
+    let kind = unique_kind(&pool, "first").await;
+
+    declare(&svc, &kind, &["write", "read"]).await;
+    assert_eq!(
+        kind_state(&pool, &kind).await,
+        Some((OWNER.to_string(), strings(&["read", "write"]), CREATOR_ROLE.to_string(), 1))
+    );
+    assert_eq!(role_state(&pool, &kind, CREATOR_ROLE).await, Some((vec![], true, 1)));
+    let roles: i64 = sqlx::query_scalar("SELECT count(*) FROM authz.roles WHERE kind = $1")
+        .bind(&kind)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(roles, 1, "the first declaration creates only the creator role");
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+/// The boot-time redeclaration of an unchanged set, in any order, writes no row version.
+#[tokio::test]
+async fn an_unchanged_redeclare_writes_nothing() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool, Some(&[])).await;
+    let kind = unique_kind(&pool, "same").await;
+
+    declare(&svc, &kind, &["read", "write"]).await;
+    let before = row_versions(&pool, &kind).await;
+    declare(&svc, &kind, &["write", "read"]).await;
+    declare(&svc, &kind, &["read", "write"]).await;
+    assert_eq!(row_versions(&pool, &kind).await, before, "an unchanged redeclare wrote a row");
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+/// A changed set replaces the catalog; the kind's revision, which guards the creator role,
+/// stays, and a role keeps its stored actions.
+#[tokio::test]
+async fn a_changed_redeclare_replaces_the_set_and_keeps_the_revision() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool, Some(&[])).await;
+    let kind = unique_kind(&pool, "change").await;
+
+    declare(&svc, &kind, &["read", "write"]).await;
+    svc.create_role(&kind, "viewer", strings(&["read"])).await.unwrap();
+    declare(&svc, &kind, &["delete", "write"]).await;
+    assert_eq!(
+        kind_state(&pool, &kind).await,
+        Some((OWNER.to_string(), strings(&["delete", "write"]), CREATOR_ROLE.to_string(), 1))
+    );
+    assert_eq!(role_state(&pool, &kind, "viewer").await, Some((strings(&["read"]), false, 1)));
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+/// Another owner is Conflict whether or not it changes the set, and changes nothing.
+#[tokio::test]
+async fn another_owner_is_conflict() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool, Some(&[])).await;
+    let kind = unique_kind(&pool, "owner").await;
+
+    declare(&svc, &kind, &["read"]).await;
+    for actions in [&["read"][..], &["read", "write"][..]] {
+        let r = svc.declare_kind(kind.clone(), "owner-b".into(), strings(actions)).await;
+        expect_err(r, Status::Conflict, KIND_OWNED_ELSEWHERE);
+    }
+    assert_eq!(
+        kind_state(&pool, &kind).await,
+        Some((OWNER.to_string(), strings(&["read"]), CREATOR_ROLE.to_string(), 1))
+    );
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+/// Names outside the vocabulary or over the cap, too many actions and a repeated action are
+/// Invalid and write nothing; the caps themselves are accepted.
+#[tokio::test]
+async fn declare_kind_refuses_bad_names_and_caps() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool, Some(&[])).await;
+    let kind = unique_kind(&pool, "caps").await;
+    let long_name = "a".repeat(MAX_NAME_BYTES + 1);
+
+    for bad in ["", "Upper", "-lead", "a/b", "a b", long_name.as_str()] {
+        expect_invalid(svc.declare_kind(bad.into(), OWNER.into(), strings(&["read"])).await);
+        expect_invalid(svc.declare_kind(kind.clone(), bad.into(), strings(&["read"])).await);
+        expect_invalid(svc.declare_kind(kind.clone(), OWNER.into(), vec![bad.to_string()]).await);
+    }
+    let too_many: Vec<String> = (0..=MAX_ACTIONS).map(|i| format!("a{i}")).collect();
+    expect_invalid(svc.declare_kind(kind.clone(), OWNER.into(), too_many.clone()).await);
+    expect_invalid(svc.declare_kind(kind.clone(), OWNER.into(), strings(&["read", "read"])).await);
+    assert_eq!(kind_state(&pool, &kind).await, None, "an Invalid declaration wrote the kind");
+
+    let at_cap = format!("{kind}{}", "x".repeat(MAX_NAME_BYTES - kind.len()));
+    svc.declare_kind(at_cap.clone(), OWNER.into(), too_many[..MAX_ACTIONS].to_vec()).await.unwrap();
+    assert_eq!(kind_state(&pool, &at_cap).await.unwrap().1.len(), MAX_ACTIONS);
+    cleanup(&pool, &[&at_cap], &[]).await;
+}
+
+/// Two first declarations of one kind, the second queued behind the first's kind insert: the
+/// loser reads the winner's row and answers as a redeclaration would, an unchanged set or
+/// Conflict, never the creator-role foreign key. A test transaction holding an uncommitted
+/// creator role row parks the winner between its kind insert and its role insert; it rolls
+/// back, so the winner then inserts its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn racing_first_declarations_leave_one_kind() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = HOLDER_LOCK.lock().await;
+    let (_ctx, svc) = wired(&pool, Some(&[])).await;
+    let store = Store { pool: pool.clone() };
+
+    for (tag, loser_owner) in [("race-same", OWNER), ("race-other", "owner-b")] {
+        let kind = unique_kind(&pool, tag).await;
+        let mut holder = pool.begin().await.unwrap();
+        let holder_pid = backend_pid(&mut holder).await;
+        store.insert_role_tx(&mut holder, &kind, CREATOR_ROLE, &[], true).await.unwrap().unwrap();
+
+        let winner = tokio::spawn({
+            let (svc, kind) = (svc.clone(), kind.clone());
+            async move { svc.declare_kind(kind, OWNER.into(), strings(&["read"])).await }
+        });
+        let winner_pid = blocked_pid(&pool, holder_pid).await.expect("the winner never waited on the role row");
+        let loser = tokio::spawn({
+            let (svc, kind) = (svc.clone(), kind.clone());
+            let owner = loser_owner.to_string();
+            async move { svc.declare_kind(kind, owner, strings(&["read"])).await }
+        });
+        let queued = blocked_query(&pool, winner_pid).await;
+        assert!(queued.is_some(), "the loser never waited on the winner's kind insert");
+        holder.rollback().await.unwrap();
+
+        winner.await.unwrap().unwrap();
+        let lost = loser.await.unwrap();
+        if loser_owner == OWNER {
+            lost.unwrap();
+        } else {
+            expect_err(lost, Status::Conflict, KIND_OWNED_ELSEWHERE);
+        }
+        assert_eq!(
+            kind_state(&pool, &kind).await,
+            Some((OWNER.to_string(), strings(&["read"]), CREATOR_ROLE.to_string(), 1))
+        );
+        assert_eq!(role_state(&pool, &kind, CREATOR_ROLE).await, Some((vec![], true, 1)));
+        cleanup(&pool, &[&kind], &[]).await;
+    }
+}
+
+// ---- grants -------------------------------------------------------------------------------
+
+/// Every write op and every role edit on an undeclared kind is NotFound [`UNKNOWN_KIND`] and
+/// writes nothing. `grant`, `grant_creator` and `set_global_role` ask the Directory before the
+/// kind, so the player is one it knows.
+#[tokio::test]
+async fn every_op_on_an_undeclared_kind_is_unknown_kind() {
+    let Some(pool) = test_pool().await else { return };
+    let player = unique_player(&pool).await;
+    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let kind = unique_kind(&pool, "nokind").await;
+    let (k, r, p) = (|| kind.clone(), || "res".to_string(), || user(&player));
+    let nf = |e: Result<(), Error>| expect_err(e, Status::NotFound, UNKNOWN_KIND);
+
+    nf(svc.grant(k(), r(), p(), "viewer".into()).await);
+    nf(svc.revoke(k(), r(), p()).await);
+    nf(svc.grant_creator(k(), r(), p()).await);
+    nf(svc.drop_resource(k(), r()).await);
+    expect_err(svc.create_role(&kind, "viewer", strings(&["read"])).await, Status::NotFound, UNKNOWN_KIND);
+    expect_err(svc.update_role(&kind, "viewer", strings(&["read"]), 1).await, Status::NotFound, UNKNOWN_KIND);
+    nf(svc.delete_role(&kind, "viewer").await);
+    nf(svc.set_global_role(&kind, &p(), "viewer").await);
+    nf(svc.clear_global_role(&kind, &p()).await);
+    expect_err(svc.set_creator_role(&kind, "viewer", 1).await, Status::NotFound, UNKNOWN_KIND);
+
+    assert_eq!(kind_state(&pool, &kind).await, None);
+    assert_eq!(role_state(&pool, &kind, "viewer").await, None);
+    assert!(!is_dropped(&pool, &kind, "res").await, "drop_resource marked a resource of an undeclared kind");
+}
+
+/// A grant's principal: an unknown player, a malformed id, a `Client` and an id over the cap
+/// are refused; any spelling of a known uuid is one principal, stored canonical; a Directory
+/// outage is Unavailable.
+#[tokio::test]
+async fn grant_checks_its_principal() {
+    let Some(pool) = test_pool().await else { return };
+    let (player, stranger) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let (_down_ctx, down) = wired(&pool, None).await;
+    let kind = unique_kind(&pool, "principal").await;
+    declare(&svc, &kind, &["read"]).await;
+    svc.create_role(&kind, "viewer", strings(&["read"])).await.unwrap();
+
+    expect_err(grant(&svc, &kind, "r", &stranger, CREATOR_ROLE).await, Status::NotFound, UNKNOWN_PLAYER);
+    let moved_hyphen = format!("{}-{}{}", &player[..7], &player[7..8], &player[9..]);
+    let too_long = format!("{player}0");
+    for bad in ["not-a-uuid", "", moved_hyphen.as_str(), too_long.as_str()] {
+        expect_err(grant(&svc, &kind, "r", bad, CREATOR_ROLE).await, Status::Invalid, MALFORMED_PLAYER_ID);
+        expect_err(svc.revoke(kind.clone(), "r".into(), user(bad)).await, Status::Invalid, MALFORMED_PLAYER_ID);
+    }
+    let oversized = "a".repeat(MAX_PRINCIPAL_ID_BYTES + 1);
+    let e = grant(&svc, &kind, "r", &oversized, CREATOR_ROLE).await.unwrap_err();
+    assert_eq!(e.status, Status::Invalid);
+    assert_ne!(e.msg, MALFORMED_PLAYER_ID, "the byte cap runs before the uuid parse");
+
+    let bot = || client("svc-a");
+    let not_yet = |e: Result<(), Error>| expect_err(e, Status::Invalid, CLIENT_PRINCIPALS_NOT_YET);
+    not_yet(svc.grant(kind.clone(), "r".into(), bot(), CREATOR_ROLE.into()).await);
+    not_yet(svc.grant_creator(kind.clone(), "r".into(), bot()).await);
+    not_yet(svc.revoke(kind.clone(), "r".into(), bot()).await);
+    not_yet(svc.set_global_role(&kind, &bot(), CREATOR_ROLE).await);
+    assert_eq!(grants_on(&pool, &kind, "r").await, 0);
+
+    grant(&svc, &kind, "r", &player.to_uppercase(), CREATOR_ROLE).await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, "r", &player).await.as_deref(), Some(CREATOR_ROLE));
+    grant(&svc, &kind, "r", &player.replace('-', ""), "viewer").await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, "r", &player).await.as_deref(), Some("viewer"));
+    assert_eq!(grants_on(&pool, &kind, "r").await, 1, "two spellings of one uuid made two principals");
+
+    let r = down.grant(kind.clone(), "r2".into(), user(&player), CREATOR_ROLE.into()).await;
+    assert_eq!(r.unwrap_err().status, Status::Unavailable);
+    let r = down.grant_creator(kind.clone(), "r2".into(), user(&player)).await;
+    assert_eq!(r.unwrap_err().status, Status::Unavailable);
+    assert_eq!(grants_on(&pool, &kind, "r2").await, 0);
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+/// A grant's own fields: a resource empty, over the cap or holding a control character and a
+/// role name outside the vocabulary are Invalid; a resource at the cap is accepted.
+#[tokio::test]
+async fn grant_refuses_bad_resources_and_role_names() {
+    let Some(pool) = test_pool().await else { return };
+    let player = unique_player(&pool).await;
+    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let kind = unique_kind(&pool, "resource").await;
+    declare(&svc, &kind, &["read"]).await;
+
+    let over = "r".repeat(MAX_RESOURCE_BYTES + 1);
+    for bad in ["", "a\nb", "a\u{7f}b", over.as_str()] {
+        expect_invalid(grant(&svc, &kind, bad, &player, CREATOR_ROLE).await);
+        expect_invalid(svc.drop_resource(kind.clone(), bad.into()).await);
+    }
+    expect_invalid(grant(&svc, &kind, "r", &player, "Viewer").await);
+    let at_cap = "r".repeat(MAX_RESOURCE_BYTES);
+    grant(&svc, &kind, &at_cap, &player, CREATOR_ROLE).await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, &at_cap, &player).await.as_deref(), Some(CREATOR_ROLE));
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+/// A second grant replaces the principal's role on the resource; `grant_creator` grants the
+/// kind's creator role; a role the kind lacks is NotFound.
+#[tokio::test]
+async fn grant_replaces_the_role() {
+    let Some(pool) = test_pool().await else { return };
+    let player = unique_player(&pool).await;
+    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let kind = unique_kind(&pool, "replace").await;
+    declare(&svc, &kind, &["read", "write"]).await;
+    svc.create_role(&kind, "viewer", strings(&["read"])).await.unwrap();
+
+    svc.grant_creator(kind.clone(), "r".into(), user(&player)).await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, "r", &player).await.as_deref(), Some(CREATOR_ROLE));
+    grant(&svc, &kind, "r", &player, "viewer").await.unwrap();
+    grant(&svc, &kind, "r", &player, "viewer").await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, "r", &player).await.as_deref(), Some("viewer"));
+    assert_eq!(grants_on(&pool, &kind, "r").await, 1);
+    expect_err(grant(&svc, &kind, "r", &player, "editor").await, Status::NotFound, UNKNOWN_ROLE);
+    assert_eq!(grant_of(&pool, &kind, "r", &player).await.as_deref(), Some("viewer"));
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+/// Revoking removes the grant; revoking an absent one is Ok; revoke asks the Directory
+/// nothing, so an outage does not stop it.
+#[tokio::test]
+async fn revoke_is_idempotent() {
+    let Some(pool) = test_pool().await else { return };
+    let player = unique_player(&pool).await;
+    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let (_down_ctx, down) = wired(&pool, None).await;
+    let kind = unique_kind(&pool, "revoke").await;
+    declare(&svc, &kind, &["read"]).await;
+
+    svc.revoke(kind.clone(), "r".into(), user(&player)).await.unwrap();
+    grant(&svc, &kind, "r", &player, CREATOR_ROLE).await.unwrap();
+    grant(&svc, &kind, "r2", &player, CREATOR_ROLE).await.unwrap();
+    down.revoke(kind.clone(), "r".into(), user(&player.to_uppercase())).await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, "r", &player).await, None);
+    svc.revoke(kind.clone(), "r".into(), user(&player)).await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, "r2", &player).await.as_deref(), Some(CREATOR_ROLE));
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+/// `drop_resource` deletes every grant on the resource and only there, marks it dropped, and a
+/// later grant on it is Conflict; dropping it again is Ok.
+#[tokio::test]
+async fn drop_resource_deletes_its_grants_and_refuses_later_ones() {
+    let Some(pool) = test_pool().await else { return };
+    let (a, b) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (_ctx, svc) = wired(&pool, Some(&[&a, &b])).await;
+    let kind = unique_kind(&pool, "drop").await;
+    declare(&svc, &kind, &["read"]).await;
+
+    for player in [&a, &b] {
+        grant(&svc, &kind, "r", player, CREATOR_ROLE).await.unwrap();
+    }
+    grant(&svc, &kind, "kept", &a, CREATOR_ROLE).await.unwrap();
+    svc.drop_resource(kind.clone(), "r".into()).await.unwrap();
+    assert_eq!(grants_on(&pool, &kind, "r").await, 0);
+    assert!(is_dropped(&pool, &kind, "r").await, "the drop planted no tombstone");
+    assert_eq!(grants_on(&pool, &kind, "kept").await, 1);
+
+    expect_err(grant(&svc, &kind, "r", &a, CREATOR_ROLE).await, Status::Conflict, RESOURCE_DROPPED);
+    let r = svc.grant_creator(kind.clone(), "r".into(), user(&b)).await;
+    expect_err(r, Status::Conflict, RESOURCE_DROPPED);
+    svc.drop_resource(kind.clone(), "r".into()).await.unwrap();
+    assert_eq!(grants_on(&pool, &kind, "r").await, 0);
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+/// A player authz has recorded as deleted is Conflict on every write that names it, in any
+/// spelling, and gets nothing; another player is unaffected.
+#[tokio::test]
+async fn a_deleted_player_is_refused() {
+    let Some(pool) = test_pool().await else { return };
+    let (gone, alive) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (_ctx, svc) = wired(&pool, Some(&[&gone, &alive])).await;
+    let kind = unique_kind(&pool, "purged").await;
+    declare(&svc, &kind, &["read"]).await;
+    plant_purged(&pool, &gone).await;
+
+    let deleted = |e: Result<(), Error>| expect_err(e, Status::Conflict, PLAYER_DELETED);
+    deleted(grant(&svc, &kind, "r", &gone, CREATOR_ROLE).await);
+    deleted(grant(&svc, &kind, "r", &gone.to_uppercase(), CREATOR_ROLE).await);
+    deleted(svc.grant_creator(kind.clone(), "r".into(), user(&gone)).await);
+    deleted(svc.set_global_role(&kind, &user(&gone), CREATOR_ROLE).await);
+    assert_eq!(grants_on(&pool, &kind, "r").await, 0);
+    assert_eq!(global_of(&pool, &kind, &gone).await, None);
+
+    grant(&svc, &kind, "r", &alive, CREATOR_ROLE).await.unwrap();
+    cleanup(&pool, &[&kind], &[&gone]).await;
+}
+
+/// With every refusal true at once, a grant answers them in order: the kind, the role, the
+/// dropped resource, the deleted player.
+#[tokio::test]
+async fn grant_answers_its_refusals_in_order() {
+    let Some(pool) = test_pool().await else { return };
+    let player = unique_player(&pool).await;
+    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let kind = unique_kind(&pool, "order").await;
+    sqlx::query("INSERT INTO authz.dropped_resources (kind, resource) VALUES ($1, 'r')")
+        .bind(&kind)
+        .execute(&pool)
+        .await
+        .unwrap();
+    plant_purged(&pool, &player).await;
+
+    expect_err(grant(&svc, &kind, "r", &player, "ghost").await, Status::NotFound, UNKNOWN_KIND);
+    declare(&svc, &kind, &["read"]).await;
+    expect_err(grant(&svc, &kind, "r", &player, "ghost").await, Status::NotFound, UNKNOWN_ROLE);
+    expect_err(grant(&svc, &kind, "r", &player, CREATOR_ROLE).await, Status::Conflict, RESOURCE_DROPPED);
+    expect_err(grant(&svc, &kind, "r2", &player, CREATOR_ROLE).await, Status::Conflict, PLAYER_DELETED);
+    cleanup(&pool, &[&kind], &[&player]).await;
+}
+
+fn spawn_drop(svc: &Arc<Service>, kind: &str, resource: &str) -> JoinHandle<Result<(), Error>> {
+    let (svc, kind, resource) = (svc.clone(), kind.to_string(), resource.to_string());
+    tokio::spawn(async move { svc.drop_resource(kind, resource).await })
+}
+
+fn spawn_grant(svc: &Arc<Service>, kind: &str, resource: &str, player: &str) -> JoinHandle<Result<(), Error>> {
+    let (svc, kind, resource, player) = (svc.clone(), kind.to_string(), resource.to_string(), user(player));
+    tokio::spawn(async move { svc.grant(kind, resource, player, CREATOR_ROLE.into()).await })
+}
+
+/// Both orders of a grant and a drop of its resource, queued in that order behind a test
+/// transaction holding the resource lock both take. Drop first: the grant then finds the
+/// tombstone and is Conflict. Grant first: the drop then deletes it. No grant survives.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_grant_racing_drop_resource_leaves_no_grant() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = HOLDER_LOCK.lock().await;
+    let player = unique_player(&pool).await;
+    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let kind = unique_kind(&pool, "race-drop").await;
+    declare(&svc, &kind, &["read"]).await;
+    let store = Store { pool: pool.clone() };
+
+    for (resource, drop_first) in [("drop-first", true), ("grant-first", false)] {
+        let mut holder = pool.begin().await.unwrap();
+        let holder_pid = backend_pid(&mut holder).await;
+        store.lock_tx(&mut holder, resource_lock_key(&kind, resource)).await.unwrap();
+        let spawn = |drop: bool| {
+            if drop { spawn_drop(&svc, &kind, resource) } else { spawn_grant(&svc, &kind, resource, &player) }
+        };
+        let first = spawn(drop_first);
+        assert!(waiters(&pool, holder_pid, 1).await, "{resource}: the first op never waited on the lock");
+        let second = spawn(!drop_first);
+        assert!(waiters(&pool, holder_pid, 2).await, "{resource}: the second op never queued behind it");
+        holder.commit().await.unwrap();
+
+        let (first, second) = (first.await.unwrap(), second.await.unwrap());
+        let (dropped, granted) = if drop_first { (first, second) } else { (second, first) };
+        dropped.unwrap();
+        if drop_first {
+            expect_err(granted, Status::Conflict, RESOURCE_DROPPED);
+        } else {
+            granted.unwrap();
+        }
+        assert_eq!(grants_on(&pool, &kind, resource).await, 0, "{resource}: a grant survived the drop");
+        assert!(is_dropped(&pool, &kind, resource).await);
+    }
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+// ---- role edits ---------------------------------------------------------------------------
+
+/// `create_role` refuses a taken name and actions outside the catalog; `update_role` swaps on
+/// the role's revision, checks the catalog before the revision, and refuses the `full_catalog`
+/// creator role. A narrowed catalog refuses the actions it dropped.
+#[tokio::test]
+async fn role_edits_check_the_catalog_and_compare_the_revision() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool, Some(&[])).await;
+    let kind = unique_kind(&pool, "roles").await;
+    declare(&svc, &kind, &["read", "write"]).await;
+
+    assert_eq!(svc.create_role(&kind, "viewer", strings(&["read"])).await.unwrap(), 1);
+    expect_err(svc.create_role(&kind, "viewer", strings(&["write"])).await, Status::Conflict, ROLE_EXISTS);
+    expect_err(svc.create_role(&kind, CREATOR_ROLE, vec![]).await, Status::Conflict, ROLE_EXISTS);
+    let r = svc.create_role(&kind, "editor", strings(&["read", "admin"])).await;
+    expect_err(r, Status::Invalid, UNKNOWN_ACTION);
+    assert_eq!(role_state(&pool, &kind, "editor").await, None);
+    expect_invalid(svc.create_role(&kind, "Editor", strings(&["read"])).await);
+    expect_invalid(svc.create_role(&kind, "editor", strings(&["read", "read"])).await);
+
+    assert_eq!(svc.update_role(&kind, "viewer", strings(&["write", "read"]), 1).await.unwrap(), 2);
+    let r = svc.update_role(&kind, "viewer", strings(&["read"]), 1).await;
+    expect_err(r, Status::Conflict, STALE_REVISION);
+    let r = svc.update_role(&kind, "viewer", strings(&["admin"]), 1).await;
+    expect_err(r, Status::Invalid, UNKNOWN_ACTION);
+    assert_eq!(role_state(&pool, &kind, "viewer").await, Some((strings(&["read", "write"]), false, 2)));
+    expect_err(svc.update_role(&kind, "ghost", strings(&["read"]), 1).await, Status::NotFound, UNKNOWN_ROLE);
+
+    let r = svc.update_role(&kind, CREATOR_ROLE, strings(&["read"]), 1).await;
+    expect_err(r, Status::Invalid, FULL_CATALOG_ROLE);
+    assert_eq!(role_state(&pool, &kind, CREATOR_ROLE).await, Some((vec![], true, 1)));
+
+    declare(&svc, &kind, &["write"]).await;
+    let r = svc.update_role(&kind, "viewer", strings(&["read"]), 2).await;
+    expect_err(r, Status::Invalid, UNKNOWN_ACTION);
+    assert_eq!(svc.update_role(&kind, "viewer", strings(&["write"]), 2).await.unwrap(), 3);
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+/// `set_creator_role` swaps on the kind's revision; `grant_creator` then grants the new role.
+#[tokio::test]
+async fn set_creator_role_compares_the_kind_revision() {
+    let Some(pool) = test_pool().await else { return };
+    let player = unique_player(&pool).await;
+    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let kind = unique_kind(&pool, "creator").await;
+    declare(&svc, &kind, &["read"]).await;
+    svc.create_role(&kind, "editor", strings(&["read"])).await.unwrap();
+
+    expect_err(svc.set_creator_role(&kind, "ghost", 1).await, Status::NotFound, UNKNOWN_ROLE);
+    assert_eq!(svc.set_creator_role(&kind, "editor", 1).await.unwrap(), 2);
+    expect_err(svc.set_creator_role(&kind, CREATOR_ROLE, 1).await, Status::Conflict, STALE_REVISION);
+    assert_eq!(
+        kind_state(&pool, &kind).await,
+        Some((OWNER.to_string(), strings(&["read"]), "editor".to_string(), 2))
+    );
+    svc.grant_creator(kind.clone(), "r".into(), user(&player)).await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, "r", &player).await.as_deref(), Some("editor"));
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+/// `delete_role` refuses a role a grant or a global role holds and the kind's creator role,
+/// and deletes it once nothing holds it. The default creator role is a `full_catalog` role,
+/// refused as one.
+#[tokio::test]
+async fn delete_role_refuses_a_held_or_creator_role() {
+    let Some(pool) = test_pool().await else { return };
+    let player = unique_player(&pool).await;
+    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let kind = unique_kind(&pool, "delete").await;
+    declare(&svc, &kind, &["read"]).await;
+    for role in ["viewer", "keeper", "editor"] {
+        svc.create_role(&kind, role, strings(&["read"])).await.unwrap();
+    }
+
+    grant(&svc, &kind, "r", &player, "viewer").await.unwrap();
+    expect_err(svc.delete_role(&kind, "viewer").await, Status::Conflict, ROLE_IN_USE);
+    svc.revoke(kind.clone(), "r".into(), user(&player)).await.unwrap();
+    svc.delete_role(&kind, "viewer").await.unwrap();
+    assert_eq!(role_state(&pool, &kind, "viewer").await, None);
+
+    svc.set_global_role(&kind, &user(&player), "keeper").await.unwrap();
+    expect_err(svc.delete_role(&kind, "keeper").await, Status::Conflict, ROLE_IN_USE);
+    svc.clear_global_role(&kind, &user(&player)).await.unwrap();
+    svc.delete_role(&kind, "keeper").await.unwrap();
+
+    expect_err(svc.delete_role(&kind, CREATOR_ROLE).await, Status::Invalid, FULL_CATALOG_ROLE);
+    svc.set_creator_role(&kind, "editor", 1).await.unwrap();
+    expect_err(svc.delete_role(&kind, "editor").await, Status::Conflict, ROLE_IN_USE);
+    assert!(role_state(&pool, &kind, "editor").await.is_some());
+    assert!(role_state(&pool, &kind, CREATOR_ROLE).await.is_some());
+    expect_err(svc.delete_role(&kind, "ghost").await, Status::NotFound, UNKNOWN_ROLE);
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+/// `set_global_role` checks as a grant does and replaces the principal's global role;
+/// `clear_global_role` of an absent one is Ok.
+#[tokio::test]
+async fn set_global_role_replaces_and_clear_is_idempotent() {
+    let Some(pool) = test_pool().await else { return };
+    let (player, stranger) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let (_down_ctx, down) = wired(&pool, None).await;
+    let kind = unique_kind(&pool, "global").await;
+    declare(&svc, &kind, &["read"]).await;
+    svc.create_role(&kind, "viewer", strings(&["read"])).await.unwrap();
+
+    svc.set_global_role(&kind, &user(&player), "viewer").await.unwrap();
+    svc.set_global_role(&kind, &user(&player.to_uppercase()), CREATOR_ROLE).await.unwrap();
+    assert_eq!(global_of(&pool, &kind, &player).await.as_deref(), Some(CREATOR_ROLE));
+    let r = svc.set_global_role(&kind, &user(&player), "ghost").await;
+    expect_err(r, Status::NotFound, UNKNOWN_ROLE);
+    let r = svc.set_global_role(&kind, &user(&stranger), "viewer").await;
+    expect_err(r, Status::NotFound, UNKNOWN_PLAYER);
+    let r = down.set_global_role(&kind, &user(&player), "viewer").await;
+    assert_eq!(r.unwrap_err().status, Status::Unavailable);
+    assert_eq!(global_of(&pool, &kind, &player).await.as_deref(), Some(CREATOR_ROLE));
+
+    svc.clear_global_role(&kind, &user(&player)).await.unwrap();
+    svc.clear_global_role(&kind, &user(&player)).await.unwrap();
+    assert_eq!(global_of(&pool, &kind, &player).await, None);
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+/// Both orders of a `delete_role` and a `set_creator_role` naming the same role, each run as
+/// the holder's transaction with the store's own steps. Creator change first: the delete waits
+/// on its key-share lock on the role, then re-reads the kind and is Conflict. Delete first:
+/// the creator change waits on the deleted row, then finds no role and changes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn delete_role_racing_set_creator_role_never_deletes_the_creator() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = HOLDER_LOCK.lock().await;
+    let (_ctx, svc) = wired(&pool, Some(&[])).await;
+    let kind = unique_kind(&pool, "race-creator").await;
+    declare(&svc, &kind, &["read"]).await;
+    for role in ["editor", "writer"] {
+        svc.create_role(&kind, role, strings(&["read"])).await.unwrap();
+    }
+    let store = Store { pool: pool.clone() };
+
+    let mut holder = pool.begin().await.unwrap();
+    let holder_pid = backend_pid(&mut holder).await;
+    store.kind_tx(&mut holder, &kind, Lock::Update).await.unwrap().unwrap();
+    store.role_tx(&mut holder, &kind, "editor", Lock::KeyShare).await.unwrap().unwrap();
+    assert_eq!(store.set_creator_role_tx(&mut holder, &kind, "editor", 1).await.unwrap(), Some(2));
+    let delete = tokio::spawn({
+        let (svc, kind) = (svc.clone(), kind.clone());
+        async move { svc.delete_role(&kind, "editor").await }
+    });
+    assert!(blocked_query(&pool, holder_pid).await.is_some(), "the delete never waited on the creator change");
+    holder.commit().await.unwrap();
+    expect_err(delete.await.unwrap(), Status::Conflict, ROLE_IN_USE);
+    assert!(role_state(&pool, &kind, "editor").await.is_some(), "the creator role was deleted");
+
+    let mut holder = pool.begin().await.unwrap();
+    let holder_pid = backend_pid(&mut holder).await;
+    store.role_tx(&mut holder, &kind, "writer", Lock::Update).await.unwrap().unwrap();
+    store.kind_tx(&mut holder, &kind, Lock::None).await.unwrap().unwrap();
+    assert!(!store.role_held_tx(&mut holder, &kind, "writer").await.unwrap());
+    store.delete_role_tx(&mut holder, &kind, "writer").await.unwrap();
+    let change = tokio::spawn({
+        let (svc, kind) = (svc.clone(), kind.clone());
+        async move { svc.set_creator_role(&kind, "writer", 2).await }
+    });
+    assert!(blocked_query(&pool, holder_pid).await.is_some(), "the creator change never waited on the delete");
+    holder.commit().await.unwrap();
+    expect_err(change.await.unwrap(), Status::NotFound, UNKNOWN_ROLE);
+    assert_eq!(
+        kind_state(&pool, &kind).await,
+        Some((OWNER.to_string(), strings(&["read"]), "editor".to_string(), 2))
+    );
+    assert_eq!(role_state(&pool, &kind, "writer").await, None);
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+/// A foreign key onto a role that `delete_role`'s held check does not read stands in for a
+/// reference that check missed: its violation, raised by the delete statement or by a
+/// deferred key at commit, answers Conflict [`ROLE_IN_USE`], never Internal.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_foreign_key_violation_on_delete_role_is_role_in_use() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = HOLDER_LOCK.lock().await;
+    let (_ctx, svc) = wired(&pool, Some(&[])).await;
+    let kind = unique_kind(&pool, "fk").await;
+    declare(&svc, &kind, &["read"]).await;
+    for role in ["now", "later"] {
+        svc.create_role(&kind, role, strings(&["read"])).await.unwrap();
+    }
+    let schema = format!("authz_fk_{}", random_suffix(&pool).await);
+    let refs = "(kind text, role text, FOREIGN KEY (kind, role) REFERENCES authz.roles (kind, name)";
+    for sql in [
+        format!("CREATE SCHEMA {schema}"),
+        format!("CREATE TABLE {schema}.now_refs {refs})"),
+        format!("CREATE TABLE {schema}.later_refs {refs} DEFERRABLE INITIALLY DEFERRED)"),
+    ] {
+        sqlx::query(&sql).execute(&pool).await.unwrap();
+    }
+    for table in ["now", "later"] {
+        sqlx::query(&format!("INSERT INTO {schema}.{table}_refs VALUES ($1, $2)"))
+            .bind(&kind)
+            .bind(table)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    let now = svc.delete_role(&kind, "now").await;
+    let later = svc.delete_role(&kind, "later").await;
+    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE")).execute(&pool).await.unwrap();
+    expect_err(now, Status::Conflict, ROLE_IN_USE);
+    expect_err(later, Status::Conflict, ROLE_IN_USE);
+    assert!(role_state(&pool, &kind, "now").await.is_some());
+    assert!(role_state(&pool, &kind, "later").await.is_some());
+    cleanup(&pool, &[&kind], &[]).await;
+}
