@@ -6,8 +6,8 @@ license.workspace = true
 publish = false
 
 # The accounts module's PURE, transport-free capability contract (port of Go's
-# api/accounts/accountsapi): the TokenState / Auth / Admin traits + the Session /
-# IdentityRef / MeView wire types. `#[rpc]` generates the transport-FREE surface
+# api/accounts/accountsapi): the TokenState / Auth / Directory / ResourceServers traits +
+# their wire types. `#[rpc]` generates the transport-FREE surface
 # (wire envelopes, METHOD_* consts, operations()/route_bindings()) into child
 # `*_rpc` modules, plus metadata-callback macros the sibling `accountsrpc` glue
 # crate expands into the edge-dependent glue. NO `edge` dependency — a consumer
@@ -20,3 +20,6 @@ rpc-macro = { workspace = true }
 async-trait = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# The authz name and action-count bounds a resource server's kind and actions meet.
+authzapi = { workspace = true }
+url = { workspace = true }

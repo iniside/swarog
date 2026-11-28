@@ -6,8 +6,8 @@
 //! child `*_rpc` modules. The edge-dependent glue (`Client`, `register_server`,
 //! `provide_remote`) lives in the sibling `accountsrpc` crate, which expands this
 //! crate's metadata-callback macros (`accounts_token_state_meta!` /
-//! `accounts_auth_meta!` / `accounts_directory_meta!`) — so THIS crate never depends
-//! on `edge`.
+//! `accounts_auth_meta!` / `accounts_directory_meta!` /
+//! `accounts_resource_servers_meta!`) — so THIS crate never depends on `edge`.
 //!
 //! The gateway's verifier imports this crate ONLY to name `dyn TokenState` for
 //! `registry::require` (rule 4); it never imports the `accounts` impl crate.
@@ -16,6 +16,9 @@ use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
+
+mod resource_server;
+pub use resource_server::resource_templates_overlap;
 
 /// Maximum accepted opaque token size in bytes: the refresh token [`Auth::refresh`] rotates
 /// and the hosted pages' browser cookie (43-byte base64url). The wider cap leaves format
@@ -81,6 +84,10 @@ pub const MAX_ACCESS_TOKEN_BYTES: usize = 4096;
 /// key is never taken for an access token.
 pub const ACCESS_TOKEN_TYP: &str = "at+jwt";
 
+/// The token type URN (RFC 8693) of an access token, as a token exchange's subject and issued
+/// token.
+pub const TOKEN_TYPE_ACCESS: &str = "urn:ietf:params:oauth:token-type:access_token";
+
 /// An access token's lifetime: `exp - iat`.
 pub const ACCESS_TTL_MINUTES: u64 = 15;
 
@@ -109,8 +116,11 @@ pub mod grant_types {
     pub const REFRESH_TOKEN: &str = "refresh_token";
     /// The OAuth device authorization grant (RFC 8628), for a public client only.
     pub const DEVICE_CODE: &str = "urn:ietf:params:oauth:grant-type:device_code";
+    /// The OAuth token exchange (RFC 8693), for a public client only: an access token for one
+    /// resource of a declared [`ResourceServer`](crate::ResourceServer).
+    pub const TOKEN_EXCHANGE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
     /// Every grant type, in the order a client stores and the portal offers them.
-    pub const ALL: [&str; 5] = [PASSWORD, GUEST, AUTHORIZATION_CODE, REFRESH_TOKEN, DEVICE_CODE];
+    pub const ALL: [&str; 6] = [PASSWORD, GUEST, AUTHORIZATION_CODE, REFRESH_TOKEN, DEVICE_CODE, TOKEN_EXCHANGE];
 }
 
 /// The OIDC scopes a client may list and an authorization request may ask for.
@@ -268,6 +278,58 @@ pub trait Directory: Send + Sync {
     /// [`MAX_HANDLE_BYTES`] is `Invalid` (400).
     #[retry_safe]
     async fn find_by_handle(&self, handle: String) -> Result<Option<PlayerSummary>, Error>;
+}
+
+/// Bytes of a resource server's `audience` or `resource_template`.
+pub const MAX_RESOURCE_SERVER_URL_BYTES: usize = 256;
+
+/// Bytes of a resource server's `resource_id_template`.
+pub const MAX_RESOURCE_ID_TEMPLATE_BYTES: usize = 128;
+
+/// The most digits of the id that replaces [`RESOURCE_ID_PLACEHOLDER`]: an id is 1 to this
+/// many lowercase hex digits, for every resource server.
+pub const MAX_RESOURCE_ID_BYTES: usize = 64;
+
+/// The placeholder a resource server's `resource_template` and `resource_id_template` each
+/// hold exactly once.
+pub const RESOURCE_ID_PLACEHOLDER: &str = "{id}";
+
+/// A resource server (RFC 8707) a module declares, so a public client can exchange a login
+/// access token for a token to one of its resources. [`ResourceServer::validate`] holds every
+/// field rule.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResourceServer {
+    /// The declaring module. It has one row, which its next declaration replaces.
+    pub owner: String,
+    /// The minted token's `aud`: an `http` or `https` URL with a host, so never
+    /// [`SWAROG_AUDIENCE`].
+    pub audience: String,
+    /// The `resource` a client sends, with the id in place of the placeholder: an `http` or
+    /// `https` URL with a host.
+    pub resource_template: String,
+    /// The minted claim's `resource_id`, with the id in place of the placeholder.
+    pub resource_id_template: String,
+    /// The authz kind the actions are asked on.
+    pub kind: String,
+    /// The action a caller must hold for a token to be minted; one of `actions`.
+    pub required_action: String,
+    /// The actions a minted token may carry, in the order it carries them.
+    pub actions: Vec<String>,
+}
+
+/// The registry of resource servers a token exchange mints for. WIRE-ONLY: no `#[http]`, so
+/// only a module on the internal edge declares.
+#[rpc(prefix = "accounts")]
+#[async_trait]
+pub trait ResourceServers: Send + Sync {
+    /// Stores `server` as its owner's row, replacing that owner's earlier row whatever its
+    /// audience or template. A field [`ResourceServer::validate`] refuses, or a declaration
+    /// whose largest minted token would exceed [`MAX_ACCESS_TOKEN_BYTES`], is Invalid. Another
+    /// owner's row with the same audience or a template whose resources overlap
+    /// ([`resource_templates_overlap`]) is Conflict. Accounts without an authz handle answers
+    /// Unavailable. A repeat stores the same row, so a module redeclares on every boot.
+    #[retry_safe]
+    async fn declare_resource_server(&self, server: ResourceServer) -> Result<(), Error>;
 }
 
 /// The public half of an ES256 signing key as a JWK (RFC 7517); it has no member a private
@@ -431,3 +493,5 @@ pub trait Auth: Send + Sync {
     async fn delete_account(&self, identity: Identity, ticket: String) -> Result<DeleteReceipt, Error>;
 }
 
+#[cfg(test)]
+mod tests;
