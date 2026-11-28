@@ -58,6 +58,9 @@ controlplane = { workspace = true }
 # `accountsapi::LOGIN_LIMIT_PER_SEC`/`LOGIN_LIMIT_BURST` time the [BR*] sign-in bursts: the rate
 # accounts builds its limiter from, so a change to it moves the proof's budget with it.
 accountsapi = { workspace = true }
+# `[AZ*e]`/`[DL15]` take authz's message constants and answer types from the contract crate, so
+# a renamed refusal or a reshaped answer breaks the proof instead of a restated literal drifting.
+authzapi = { workspace = true }
 
 # The fleet-liveness tests drive processctl's production spawn path, which on unix
 # re-execs `current_exe --__processctl-guardian-v1`; only a `harness = false`

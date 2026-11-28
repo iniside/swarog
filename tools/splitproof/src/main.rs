@@ -36,6 +36,7 @@ mod accounts_browser_checks;
 mod accounts_token_checks;
 mod apikeys_admin_checks;
 mod audit_admin_checks;
+mod authz_checks;
 mod characters_admin_checks;
 mod expected_red;
 mod friends_admin_checks;
@@ -523,7 +524,7 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> 
     // resolved through `LocalSink` with no backplane in between.
     party_assertions(ctx, pool, p, &m, &jar, "m").await?;
 
-    // --- Account deletion parity: the same eleven assertions with accounts, all seven
+    // --- Account deletion parity: the same eleven assertions with accounts, all eight
     // `player.deleted` consumers, the scheduler and the front door in ONE process. The event
     // still travels the durable log and each consumer still owns two checkpoints — the
     // topology is the only difference. `edge` is `None` because the monolith hosts no internal
@@ -2657,7 +2658,7 @@ async fn cursor_at_or_past(pool: &PgPool, subscription_id: &str, event_id: &str)
 }
 
 /// The EARLIEST `scheduler.fired{player-purge}` appended after `event_id` — the anchor the
-/// seven sweep cursors are measured against, since a sweep subscription rides
+/// eight sweep cursors are measured against, since a sweep subscription rides
 /// `scheduler.fired`, not `player.deleted`. Any fire that could have done this pass's work
 /// was appended after the tombstone committed, hence after `player.deleted`; the cursor is
 /// monotone and equals the delivered position, so `>=` this earliest one is exactly the
@@ -2682,7 +2683,7 @@ async fn first_purge_fire_after(pool: &PgPool, event_id: &str) -> Option<String>
 
 /// Polls a POSITIVE count predicate while re-forcing the shared `player-purge` schedule due
 /// on every attempt. One fire sweeps a bounded slice — `groups` caps at 64 groups per fire
-/// and all seven sweeps carry a 5s budget — so a backlog left by an earlier run would defer
+/// and all eight sweeps carry a 5s budget — so a backlog left by an earlier run would defer
 /// this pass's player to the next scheduled fire, beyond what the poll waits. The UPDATE is the
 /// `[GR6]`/`[SP2]` force, idempotent, and an extra fire is a committed no-op for every
 /// module with nothing left to sweep.
@@ -2707,7 +2708,7 @@ async fn poll_swept(pool: &PgPool, sql: &str, id: &str, want: i64) -> bool {
 ///
 /// F5 of the deletion plan is why every per-module check below joins THREE predicates rather
 /// than one: `topiccheck`'s unsubscribed check is keyed on `(topic, version)` — existence,
-/// not consumer — so seven of the eight `player.deleted` consumers can be deleted with both
+/// not consumer — so eight of the nine `player.deleted` consumers can be deleted with both
 /// deployment profiles green, and contract-golden carries definition lines only. This pass is
 /// the only instrument that names a consumer. The three are: the subject's rows gone from an
 /// EXACT asserted pre-count (a `= 0` alone passes when the fixture never seeded), a survivor
@@ -2856,6 +2857,7 @@ async fn deletion_checks(
         .await;
 
     let storage_before = storage_checks::seed_purge(ctx, pool, front, &s, &t).await?;
+    let authz_kind = authz_checks::seed_purge(pool, &s, &t, tag).await?;
 
     // ---- the exact pre-counts, captured BEFORE the delete ------------------------------
     let before_chars = count_of(
@@ -3090,12 +3092,12 @@ async fn deletion_checks(
         format!("handle={} reserved={reserved:?} sqlstate={sqlstate:?} players_holding={still_held}", s.handle),
     );
 
-    // ---- the seven tombstones, then the sweeps -----------------------------------------
+    // ---- the eight tombstones, then the sweeps -----------------------------------------
     // The tombstone plants are polled FIRST, before any fire is forced: the sweep reads
     // `purged_players`, so a fire that arrives before the plant does nothing and the next
     // one is a full cadence (300s) away.
     let mut planted: BTreeMap<&str, bool> = BTreeMap::new();
-    for schema in ["characters", "inventory", "wallet", "notifications", "friends", "groups", "storage"] {
+    for schema in ["characters", "inventory", "wallet", "notifications", "friends", "groups", "storage", "authz"] {
         planted.insert(
             schema,
             poll_count(
@@ -3107,11 +3109,11 @@ async fn deletion_checks(
             .await,
         );
     }
-    // Each sweep gets its OWN poll, and therefore its own full budget: seven sweeps each
+    // Each sweep gets its OWN poll, and therefore its own full budget: eight sweeps each
     // holding a 5s budget can serialize behind one fire, and a single shared poll would go
     // red on timing rather than on correctness.
     let mut swept: BTreeMap<&str, bool> = BTreeMap::new();
-    for schema in ["characters", "inventory", "wallet", "notifications", "friends", "groups", "storage"] {
+    for schema in ["characters", "inventory", "wallet", "notifications", "friends", "groups", "storage", "authz"] {
         swept.insert(
             schema,
             poll_swept(
@@ -3390,6 +3392,12 @@ async fn deletion_checks(
         (&deleted_event_id, &fire), tag,
     ).await?;
 
+    // ---- [DL15] authz: SQL-seeded, so the same in both topologies ----------------------------
+    authz_checks::check_purge(
+        pool, p, (&s, &t), &authz_kind, (planted["authz"], swept["authz"]),
+        (&deleted_event_id, &fire), tag,
+    ).await?;
+
     // ---- [DL10] audit, the eighth consumer ---------------------------------------------------
     let audit_row = poll_count(
         pool,
@@ -3411,7 +3419,7 @@ async fn deletion_checks(
     // waits for it), so the guard is reached the only way it can
     // be: a `player.deleted` appended straight onto the plane through `asyncevents.append_event`
     // for a player still LIVE in accounts (the `[ML1]` producer shape). That synthetic event
-    // fires all seven sweeps against a live player, so `w` is dedicated, consumed once, and never
+    // fires all eight sweeps against a live player, so `w` is dedicated, consumed once, and never
     // used again. The assertion is that NOTHING was written — a guard that answers 409 after
     // inserting is exactly the failure this check exists for.
     let w = friends_player(ctx, front, &format!("dl-w-{nonce}@test.local"), &format!("DlW{nonce}")).await?;
@@ -5954,7 +5962,7 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> Resul
     party_assertions(ctx, pool, p, &g, &cfg, "").await?;
 
     // --- Account deletion and the purge fan-out. The op is Remote-dispatched to accounts-svc,
-    // its `player.deleted` fans out over the durable log to SEVEN other processes, the sweeps
+    // its `player.deleted` fans out over the durable log to EIGHT other processes, the sweeps
     // are driven by scheduler-svc's fire, and `[DL2e]` dials accounts-svc's internal edge
     // directly. `[DL4c]`'s cascade crosses two more processes (characters-svc emits,
     // inventory-svc consumes).
@@ -5975,6 +5983,23 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> Resul
     )
     .await?;
     party_checks::deletion_assertion(ctx, pool, p, &g, "").await?;
+
+    // --- [AZ1e]-[AZ4e] the authz wire ops over authz-svc's internal edge. Split-only: every
+    // authz op is wire-only and the monolith hosts no internal edge; its half is the generated
+    // glue over an in-process edge in `modules/authz/src/wire_tests.rs`.
+    authz_checks::edge_assertions(
+        ctx,
+        pool,
+        p,
+        &g,
+        format!(
+            "127.0.0.1:{}",
+            ctx.service("authz-svc").edge_port.context("authz edge port")?
+        )
+        .parse()
+        .context("authz edge address")?,
+    )
+    .await;
 
     // --- The control-plane face's panel-refs cap, refused by accounts-svc's `LocalFace` on
     // its internal edge. Split-only: the monolith hosts no internal edge.
