@@ -90,12 +90,26 @@ _None._
   `AuthzAdmin::roles` and `effective` read `kind_now` and then the roles or the answer; a redeclare
   between the two draws one render from two catalogs. Fixes itself on reload. Source: review of 0b22f7ab (2026-11-28).
 - [ ] **A player id in the filter is not looked up**
-  A mistyped uuid draws an all-dash Effective table and "No matching grants" instead of "No such player";
-  the unknown-player message names a handle even for a malformed id; an undeclared kind with an unknown
-  handle answers "No such player" rather than not-found. Source: review of 0b22f7ab (2026-11-28).
+  A mistyped uuid draws an all-dash Effective table and an empty Grants table instead of the unknown-player
+  answer; that answer names a handle even for a malformed id; an undeclared kind with an unknown handle
+  answers unknown-player rather than not-found. Source: review of 0b22f7ab (2026-11-28).
 - [ ] **Grants and Effective disagree on a purge-pending player**
   Grants leaves the deleted player out (P3) while Effective shows its roles with the banner; the page does
   not say why. Source: review of 0b22f7ab (2026-11-28).
+
+### Known limits (authz-admin-page step 3b)
+
+- [ ] **The Effective hint is hidden at tablet width**
+  The narrowed answers' message ("Set the player filter…", the unknown-player text) lives in the panel-head
+  note, which is `hide-tablet`; on a tablet the empty Effective tab shows only "Nothing here yet".
+  Source: review of the step 3b commits (2026-11-28).
+- [ ] **Each Text filter is its own form**
+  Enter in one input submits only that filter; an unsubmitted edit in the other Grants/Effective input is
+  lost. Source: review of the step 3b commits (2026-11-28).
+- [ ] **No database-free proof of the Table Text input**
+  `core/admin/src/golden_tests/build.rs` `table_filter_kinds` has no Text filter, so the Table input and the
+  "No matching rows" branch are proven only by the Postgres-backed route test. Add a Text filter to that case.
+  Source: proof audit of the step 3b commits (2026-11-28).
 
 ### Deferred
 

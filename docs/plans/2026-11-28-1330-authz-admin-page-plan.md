@@ -3,7 +3,7 @@
 Date: 2026-11-28
 Parent: docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md, Phase B, Step 5a; follows
 docs/plans/2026-11-28-1015-authz-module-plan.md (part 1: module, contract, split proof).
-Status: approved by the owner 2026-11-28; Steps 1-3 done, 3b-7 open
+Status: approved by the owner 2026-11-28; Steps 1-3b done, 4-7 open
 
 ## Context
 
@@ -152,6 +152,8 @@ Review of Step 3 found the Grants and Effective filters cannot be set from the p
 - (b) `modules/authz/src/admin.rs`: the no-player, unknown-player and no-match answers of Grants and Effective become an empty `DataTable` that carries its filters (with the empty message), not `Primitive::Empty`, so the control survives an empty result.
 - (c) Tests: a core/admin render test that a Text filter draws an input bound to the panel URL with the value; authz admin tests that the empty answers carry the filters. Goldens re-blessed per docs/reference/testing.md, diffed before and after.
 - Verification: `cargo test -p admin -p authz -p admincheck`, `cargo run -p admincheck -- --strict`.
+
+Step 3b erratum (2026-11-28): a `DataTable` has no empty-message field, so the narrowed answers carry their message in `PanelBody.note` (hidden at tablet width); the unfiltered "No grants" stays `Primitive::Empty`; an empty table whose filters hold a value says "No matching rows".
 
 ### Step 4 [core-implementer, opus, high]: the writes
 (a) `modules/authz/src/{admin.rs,admin_tests.rs,conformance.rs}`, `tools/conformance/src/policy.rs` (a writer
