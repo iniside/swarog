@@ -58,6 +58,34 @@ _None._
   that lost its `principal_kind` filter still passes. Seed a client whose id equals the subject's uuid text
   and require it kept. Source: proof audit of 83f69df8 (2026-11-28).
 
+### Known limits (authz-admin-page step 1)
+
+- [ ] **The operator pages sort and filter like the holder pages**
+  `store.rs:global_holders_page` and `grants_page` order with `COLLATE "C"` and filter with
+  `NOT_PURGED`, so they share the two step 3 items above (whole-kind sort, no `purged_players` key).
+  Source: review of b608607b (2026-11-28).
+- [ ] **Fixed test ids 0x70 and 0x71**
+  The step 1 tests plant tombstones at fixed ids, the same exposure as "A live fleet sweeps the tests'
+  fixed-id tombstones". Source: review of 76b83cf3 (2026-11-28).
+- [ ] **The longest-cursor test does not see every minting site**
+  Only the grants cursor has a minting helper; the r/h/k/g cursors are minted at their call sites, so the
+  test that checks all five at their longest does not follow a change there. The 470-byte figure in the
+  `encode_cursor` doc is a hand number. Source: review of 76b83cf3 (2026-11-28).
+- [ ] **`explain` reads in two steps**
+  It reads the answer and the purged flag separately, so a purge between them can mix states.
+  Source: review of b608607b (2026-11-28).
+- [ ] **A stale-layout `t` cursor is not refused as malformed**
+  The grants cursor kept its tag when the layout changed, so an old-layout cursor fails decoding with a
+  field error rather than MALFORMED. Source: review of 76b83cf3 (2026-11-28).
+
+### Known limits (authz-admin-page step 2)
+
+- [ ] **`AuthzAdmin::header` repeats `Service::kind_now`'s error mapping**
+  modules/authz/src/admin.rs maps the same errors by hand. Source: review of 9bb46941 (2026-11-28).
+- [ ] **`admin_tests` cannot see the provider slot entry removed**
+  Removing the PROVIDER_SLOT contribution keeps `modules/authz/src/admin_tests.rs` green; only
+  admincheck catches it. Source: proof audit of 9bb46941 (2026-11-28).
+
 ### Deferred
 
 - [ ] **Kind ownership is self-declared**

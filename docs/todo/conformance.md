@@ -1,6 +1,6 @@
 # Conformance
 
-Last updated: 2026-11-26
+Last updated: 2026-11-28
 
 ## In progress
 
@@ -34,6 +34,32 @@ _None._
   without a domain cap passes. Fix: derive the
   expected set from the module manifests' form fields.
   Source: docs/plans/2026-11-24-2128-accounts-browser-login-plan.md, owner decision 11 (2026-11-26).
+
+### Known limits (authz-module step 3)
+
+- [ ] **The credential carve-out check has no fixture test**
+  `credential_cap_findings` (tools/conformance/src/checks.rs) reads `CREDENTIAL_METHODS` and
+  `PROVEN_ELSEWHERE` as globals, so its two carve-out agreement branches have no fixture test, and
+  `credential_methods_and_their_carve_outs_agree` repeats the rule instead of driving it. Fix: pass both
+  lists in as parameters, add one fixture test per branch, delete the mirror test.
+  Source: proof audit of 703fe2d4 (2026-11-28); owner chose TODO.
+- [ ] **`CapCase::credential` can be set by hand**
+  Any case literal can set `credential: Some((method, provider))`; only `credential_case` builds the
+  binding and the probe from the same values. Make the field settable only through `credential_case`.
+  Source: proof audit of 703fe2d4 (2026-11-28).
+- [ ] **`CREDENTIAL_METHODS` is a hand list**
+  It is not derived from the callers of `verify_credential`, so a third credential op is not caught.
+  The carve-out pairing also matches by reason text (the "credential_cap_findings" prefix), and the
+  `CredentialOp` mapping panics on an unknown op instead of reporting a finding.
+  Source: proof audit of 703fe2d4 (2026-11-28).
+- [ ] **`proves` is a declaration nothing observes**
+  `CapCase::proves` names the input rows a case proves, but nothing checks the probe reaches that op.
+  Partial fix: require the case's module to match the row's method prefix.
+  Source: proof audit of 3e9f9349 (2026-11-28).
+- [ ] **Two rows are proven only through their helper**
+  `match.report` Winner/Loser: participants are checked after the replay lookup reads the store, so
+  the probe proves the helper, not the op path. The wallet probes prove `apply`'s check, not
+  `apply_on`'s. Source: proof audit of 3e9f9349 (2026-11-28).
 
 ### Known limits (admin-control-plane-redesign step 25)
 

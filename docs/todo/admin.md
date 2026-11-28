@@ -1,6 +1,6 @@
 # Admin
 
-Last updated: 2026-11-27
+Last updated: 2026-11-28
 
 ## In progress
 
@@ -39,6 +39,15 @@ _None._
   from the handle (`modules/accounts/src/admin.rs:560`) and swaps the header in place
   (`primitives.html.tmpl:416`, `hx-swap-oob`), so the first-render colour can differ from the
   swapped one, and a mixed-case id gives another colour (review of 2fdcfd93).
+
+### Known limits (authz-admin-page step 2)
+
+- [ ] **admin-svc's peer list is kept by hand in six places**
+  cmd/admin-svc/src/lib.rs, cmd/admin-svc/src/main.rs (`.with_peer`), tools/processctl/src/fleet.rs
+  (deps and env), weles/fleet.split.toml and the weles manifest golden each list the peers; only lib.rs
+  is checked against the providers (admincheck `dialled_peers`). Fix: derive the expected set from
+  `admin_svc::modules`' SOURCE_SLOT in a processctl or weles test.
+  Source: review of 9bb46941 (2026-11-28).
 
 ### Known limits (admin-second-pass step 5b)
 

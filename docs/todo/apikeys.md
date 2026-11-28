@@ -1,6 +1,6 @@
 # Apikeys
 
-Last updated: 2026-11-23
+Last updated: 2026-11-28
 
 ## In progress
 
@@ -22,3 +22,10 @@ _None._
   Expires offers only "Never" (owner decision D4,
   docs/plans/2026-11-23-step21-apikeys-checklist.md:407). Replaced by: a stored expiry the
   verifier enforces, and real Expires options.
+
+### Known limits (authz-module step 3)
+
+- [ ] **Docs do not mention the over-cap lookup**
+  `apikeysapi::MAX_KEY_BYTES`'s doc ("only the gateway lookup side remains") and the `Keys` trait's doc
+  on `Ok(None)` do not say that `lookup_key` answers `Ok(None)` for a key over the cap before the store.
+  Source: review of f551e6bf (2026-11-28).
