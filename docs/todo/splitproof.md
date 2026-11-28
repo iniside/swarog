@@ -18,6 +18,14 @@ _None._
 
 ## Open
 
+- [ ] **A missing edge port drops the rest of the split pass**
+  The edge-check address is resolved with `?` outside `edge_assertions` in `tools/splitproof/src/main.rs`,
+  so a missing port ends the remaining split assertions behind one error instead of one red `[AZ0e]`.
+  Resolve it inside `edge_assertions`. Source: proof audit of 83f69df8 (2026-11-28).
+- [ ] **The deletion section's consumer arrays are a hand list**
+  The tombstone and sweep schema arrays and subscription ids are literals; a ninth `player.deleted`
+  purge module would not be noticed. Source: proof audit of 83f69df8 (2026-11-28).
+
 - [ ] **A respawn erases the restarted service's earlier log**
   `Ctx::spawn` reuses `run_dir/<name>.{out,err}.log`, and both platforms truncate it on open
   (`File::create`, tools/processctl/src/process.rs:26; `CREATE_ALWAYS`, tools/processctl/src/platform/windows.rs:404).

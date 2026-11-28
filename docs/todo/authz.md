@@ -39,6 +39,25 @@ _None._
   "catalog order" of `actions` (every fixture's orders agree), `COLLATE "C"` order (no mixed-case id) and the
   empty-id / over-cap-id branches of `cursor_principal` have no test. Source: proof audit of dadb02c7 (2026-11-28).
 
+### Known limits (authz-module step 4)
+
+- [ ] **A live fleet sweeps the tests' fixed-id tombstones**
+  A devctl fleet on the same database fires `player-purge` and can sweep the fixed-id tombstones the
+  `modules/authz` purge tests plant while they run. Source: review of 3e575991 (2026-11-28).
+- [ ] **A malformed `player.deleted` id pauses the tombstone subscription**
+  `plant_purged_player_tx` casts the event's id with `::uuid`; a non-uuid id fails on every redelivery and
+  pauses `authz.player-deleted.v1`. accounts emits only canonical uuids. Source: review of 3e575991 (2026-11-28).
+
+### Known limits (authz-module step 5)
+
+- [ ] **The wire parity test lists the ops by hand**
+  `modules/authz/src/wire_tests.rs` calls the nine ops it knows; a tenth op on any authz trait would not
+  fail it. Source: proof audit of 83f69df8 (2026-11-28).
+- [ ] **No proof that the sweep keeps a client row with the user's id**
+  `[DL15]` and the unit purge test seed only user principals (or a client id unlike any uuid), so a sweep
+  that lost its `principal_kind` filter still passes. Seed a client whose id equals the subject's uuid text
+  and require it kept. Source: proof audit of 83f69df8 (2026-11-28).
+
 ### Deferred
 
 - [ ] **Kind ownership is self-declared**
