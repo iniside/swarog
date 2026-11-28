@@ -6,7 +6,7 @@
 //!
 //! Every op is wire-only: authz answers trusted peers over the internal edge, never a player.
 //! A deleted player's grants and global roles are purged on the `player-purge` schedule
-//! ([`projection`]).
+//! (`projection`).
 
 pub mod conformance;
 

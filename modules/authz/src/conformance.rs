@@ -6,7 +6,7 @@
 //! is valid, so within the cap the op reaches the pool and answers `Internal`; past it
 //! `Invalid` can come only from that field's own check. Deleting the check sends the long
 //! value to the pool too, and the case goes red. The cursor probes are the exception, see
-//! [`cursor_rejected`].
+//! `cursor_rejected`.
 
 use std::future::Future;
 use std::sync::Arc;

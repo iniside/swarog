@@ -2708,7 +2708,7 @@ async fn poll_swept(pool: &PgPool, sql: &str, id: &str, want: i64) -> bool {
 ///
 /// F5 of the deletion plan is why every per-module check below joins THREE predicates rather
 /// than one: `topiccheck`'s unsubscribed check is keyed on `(topic, version)` — existence,
-/// not consumer — so eight of the nine `player.deleted` consumers can be deleted with both
+/// not consumer — so any one `player.deleted` consumer can be deleted with both
 /// deployment profiles green, and contract-golden carries definition lines only. This pass is
 /// the only instrument that names a consumer. The three are: the subject's rows gone from an
 /// EXACT asserted pre-count (a `= 0` alone passes when the fixture never seeded), a survivor
@@ -5962,8 +5962,8 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> Resul
     party_assertions(ctx, pool, p, &g, &cfg, "").await?;
 
     // --- Account deletion and the purge fan-out. The op is Remote-dispatched to accounts-svc,
-    // its `player.deleted` fans out over the durable log to EIGHT other processes, the sweeps
-    // are driven by scheduler-svc's fire, and `[DL2e]` dials accounts-svc's internal edge
+    // its `player.deleted` fans out over the durable log to every other consuming process, the
+    // sweeps are driven by scheduler-svc's fire, and `[DL2e]` dials accounts-svc's internal edge
     // directly. `[DL4c]`'s cascade crosses two more processes (characters-svc emits,
     // inventory-svc consumes).
     deletion_assertions(
