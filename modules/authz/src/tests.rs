@@ -903,7 +903,12 @@ async fn a_foreign_key_violation_on_delete_role_is_role_in_use() {
 
     let now = svc.delete_role(&kind, "now").await;
     let later = svc.delete_role(&kind, "later").await;
-    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE")).execute(&pool).await.unwrap();
+    // The roles lock first: a parallel delete of roles rows locks roles, then these fk tables,
+    // so a drop that locked the tables first could deadlock with it.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE authz.roles IN ACCESS EXCLUSIVE MODE").execute(&mut *tx).await.unwrap();
+    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE")).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
     expect_err(now, Status::Conflict, ROLE_IN_USE);
     expect_err(later, Status::Conflict, ROLE_IN_USE);
     assert!(role_state(&pool, &kind, "now").await.is_some());
