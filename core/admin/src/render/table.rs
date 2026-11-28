@@ -40,8 +40,16 @@ pub(crate) struct FilterView {
     pub(crate) label: String,
     /// The filter's current value; `None` when it narrows nothing.
     pub(crate) value: Option<String>,
-    /// A `FilterKind::Select` draws a select; every other kind a chip.
+    /// A `FilterKind::Select` draws a select, a `FilterKind::Text` an input; every other kind a chip.
     pub(crate) select: Option<SelectView>,
+    pub(crate) input: Option<InputView>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct InputView {
+    pub(crate) key: String,
+    /// The panel URL without this filter's key; the input sends its own value.
+    pub(crate) url: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -101,7 +109,8 @@ pub(super) fn filter_views(filters: &[controlplane::FilterDef], ctx: &Ctx<'_>) -
         .map(|f| {
             seen::record(&f.kind);
             let current = ctx.param(&f.key);
-            let select = match &f.kind {
+            let url = || with_param(ctx.path, ctx.query, &f.key, None);
+            let (select, input) = match &f.kind {
                 FilterKind::Select(options) => {
                     let mut views: Vec<OptionView> = options
                         .iter()
@@ -110,15 +119,12 @@ pub(super) fn filter_views(filters: &[controlplane::FilterDef], ctx: &Ctx<'_>) -
                     if let Some(value) = current.filter(|v| !options.iter().any(|o| o == v)) {
                         views.push(OptionView { value: value.to_string(), selected: true });
                     }
-                    Some(SelectView {
-                        key: f.key.clone(),
-                        url: with_param(ctx.path, ctx.query, &f.key, None),
-                        options: views,
-                    })
+                    (Some(SelectView { key: f.key.clone(), url: url(), options: views }), None)
                 }
-                FilterKind::Enum(_) | FilterKind::Text | FilterKind::Range | FilterKind::Bool | FilterKind::Ref(_) => None,
+                FilterKind::Text => (None, Some(InputView { key: f.key.clone(), url: url() })),
+                FilterKind::Enum(_) | FilterKind::Range | FilterKind::Bool | FilterKind::Ref(_) => (None, None),
             };
-            FilterView { label: f.label.clone(), value: current.map(str::to_string), select }
+            FilterView { label: f.label.clone(), value: current.map(str::to_string), select, input }
         })
         .collect()
 }

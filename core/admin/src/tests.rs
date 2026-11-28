@@ -3145,6 +3145,62 @@ async fn a_select_filter_reads_empty_as_no_filter() {
     cleanup_user(&pool, &user).await;
 }
 
+/// The `list` panel of page `queue`, declaring `owner` and `region`, answering `table` with
+/// an `owner` Text filter.
+async fn owner_text_engine(mut table: Primitive) -> Arc<Engine> {
+    let page = controlplane::PageDecl {
+        id: "queue".to_string(),
+        title: "Queue".to_string(),
+        subtitle: String::new(),
+        head_actions: Vec::new(),
+        tiles: Vec::new(),
+        layout: controlplane::Layout::Stack(vec!["list".to_string()]),
+        params: vec!["owner".to_string(), "region".to_string()],
+    };
+    let list = contribution("list", Point::Page("queue".to_string()), Role::Viewer);
+    let manifest = Manifest { pages: vec![page], ..module("support", vec![list], Vec::new(), false) };
+    if let Primitive::DataTable(t) = &mut table {
+        let kind = controlplane::FilterKind::Text;
+        t.filters = vec![controlplane::FilterDef { key: "owner".to_string(), label: "Owner".to_string(), kind }];
+    }
+    let recording = Recording::new(manifest, &[("list", answer(table))]);
+    Arc::new(sourced(vec![recording as Arc<dyn controlplane::Provider>]).await)
+}
+
+/// A Text filter draws an input named by its key, holding the current value, in a form that
+/// submits to the panel URL without that key or the cursor and with the other keys. An empty
+/// table keeps the input, so a filter that matched nothing can be changed or cleared.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_text_filter_draws_an_input_bound_to_the_panel_url() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, st) = wired(&pool, false, true).await;
+    let user = uniq("t-text-filter");
+    let cookie = operator_cookie(&pool, &user).await;
+    let form = r#"<form class="input-icon" hx-get="&#x2f;admin&#x2f;_panel&#x2f;support&#x2f;list?region=eu" hx-target="closest .slot" hx-swap="outerHTML">"#;
+    let input = |value: &str| {
+        format!(r#"<input class="input" name="owner" style="width:160px" placeholder="Owner" aria-label="Owner" value="{value}">"#)
+    };
+
+    for (rows, state) in [(vec![table_row(None, "Anna")], "ok"), (Vec::new(), "empty")] {
+        let engine = owner_text_engine(players_table(rows)).await;
+        let uri = "/admin/_panel/support/list?region=eu&owner=anna&cursor=c";
+        let (status, raw) = portal_get(&engine, &st, &cookie, uri).await;
+        assert_eq!(status, StatusCode::OK, "{raw}");
+        assert!(raw.contains(&format!(r#"data-state="{state}""#)), "{state}: {raw}");
+        assert!(raw.contains(form), "{state}: the form submits to the panel URL minus owner and cursor: {raw}");
+        assert!(raw.contains(&input("anna")), "{state}: the input holds the current value: {raw}");
+        assert!(!raw.contains("filter-chip\">Owner"), "{state}: no inert chip: {raw}");
+        let narrowed = raw.contains("No matching rows");
+        assert_eq!(narrowed, state == "empty", "{state}: an empty filtered table says so: {raw}");
+
+        let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/_panel/support/list?region=eu&owner=").await;
+        assert_eq!(status, StatusCode::OK, "{raw}");
+        assert!(raw.contains(form) && raw.contains(&input("")), "{state}: an empty value is no filter: {raw}");
+    }
+
+    cleanup_user(&pool, &user).await;
+}
+
 /// A page passes to its panels, and the panel route to its provider, only the URL keys a
 /// page placing the contribution declares in `PageDecl::params`; an undeclared key is
 /// dropped while the portal's own keys keep their typed fields. An empty or `any` value of a

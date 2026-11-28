@@ -35,13 +35,12 @@
 </svg>
 <input class="input" name="q" style="width:220px" placeholder="Recipient, template or message id" value="">
 </form>
-<span class="filter-chip">Template: <b>welcome</b>
-<span class="x">
+<form class="input-icon" hx-get="&#x2f;admin&#x2f;_panel&#x2f;golden&#x2f;panel" hx-target="closest .slot" hx-swap="outerHTML">
 <svg class="i " viewBox="0 0 24 24" aria-hidden="true">
-<path d="M6 6l12 12M18 6 6 18"/>
+<path d="M4 5h16l-6 7.5V19l-4 1.5v-8z"/>
 </svg>
-</span>
-</span>
+<input class="input" name="template" style="width:160px" placeholder="Template" aria-label="Template" value="welcome">
+</form>
 <span class="filter-chip add">
 <svg class="i " viewBox="0 0 24 24" aria-hidden="true">
 <path d="M12 5v14M5 12h14"/>
