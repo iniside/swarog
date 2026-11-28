@@ -18,6 +18,7 @@ opsapi = { workspace = true }
 # The authz CONTRACT traits only (never `authzrpc` glue): in the split a `remote::Stub`
 # provides edge-backed clients under the same registry keys.
 authzapi = { workspace = true }
+sqlx = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
@@ -25,5 +26,4 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 testdb = { workspace = true }
-sqlx = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }

@@ -4,8 +4,21 @@
 //!
 //! `start` declares the kind in the background and retries until authz accepts it; the
 //! `/readyz` check `lore-catalog` is red until then. `start` never waits for it.
+//!
+//! The registry (`service.rs`) registers, unregisters and lists repositories, each checked
+//! with authz; an unreachable authz answers Unavailable, never allow.
 
 mod catalog;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no op serves the registry yet; lore-skeleton Step 6 mounts it behind lore.user.v1")
+)]
+mod service;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no op serves the registry yet; lore-skeleton Step 6 mounts it behind lore.user.v1")
+)]
+mod store;
 
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -14,6 +27,7 @@ use authzapi::{AuthzCatalog, AuthzQuery, AuthzWrite};
 use catalog::CatalogState;
 use lifecycle::{Context, Ddl, Module};
 use registry::key;
+use service::Service;
 use tokio::task::JoinHandle;
 
 const SCHEMA_DDL: &str = r#"
@@ -26,16 +40,10 @@ CREATE TABLE IF NOT EXISTS lore.repositories (
 	registered_at timestamptz NOT NULL DEFAULT now()
 );"#;
 
-#[expect(dead_code, reason = "init resolves every authz handle lore depends on; only the catalog loop reads one")]
-struct AuthzHandles {
-    catalog: Arc<dyn AuthzCatalog>,
-    write: Arc<dyn AuthzWrite>,
-    query: Arc<dyn AuthzQuery>,
-}
-
 /// The lore module. It serves no edge face and no HTTP op.
 pub struct Lore {
-    authz: OnceLock<AuthzHandles>,
+    catalog: OnceLock<Arc<dyn AuthzCatalog>>,
+    svc: OnceLock<Arc<Service>>,
     catalog_state: Arc<CatalogState>,
     declaring: Mutex<Option<JoinHandle<()>>>,
 }
@@ -49,15 +57,17 @@ impl Default for Lore {
 impl Lore {
     pub fn new() -> Lore {
         Lore {
-            authz: OnceLock::new(),
+            catalog: OnceLock::new(),
+            svc: OnceLock::new(),
             catalog_state: Arc::new(CatalogState::new()),
             declaring: Mutex::new(None),
         }
     }
 
-    fn authz(&self) -> anyhow::Result<&AuthzHandles> {
-        self.authz
+    fn catalog(&self) -> anyhow::Result<Arc<dyn AuthzCatalog>> {
+        self.catalog
             .get()
+            .cloned()
             .ok_or_else(|| anyhow::anyhow!("lore.init must run before start"))
     }
 }
@@ -83,15 +93,18 @@ impl Module for Lore {
 
     fn init(&self, ctx: &Context) -> anyhow::Result<()> {
         // Resolved in `init`, never lazily: `requirecheck` observes `register` + `init` only.
+        let pool = ctx
+            .db()
+            .ok_or_else(|| anyhow::anyhow!("lore requires a DB pool"))?
+            .clone();
         let registry = ctx.registry();
-        let handles = AuthzHandles {
-            catalog: registry.require::<dyn AuthzCatalog>(&key("authz", "authz_catalog")),
-            write: registry.require::<dyn AuthzWrite>(&key("authz", "authz_write")),
-            query: registry.require::<dyn AuthzQuery>(&key("authz", "authz_query")),
-        };
-        self.authz
-            .set(handles)
+        let catalog = registry.require::<dyn AuthzCatalog>(&key("authz", "authz_catalog"));
+        let write = registry.require::<dyn AuthzWrite>(&key("authz", "authz_write"));
+        let query = registry.require::<dyn AuthzQuery>(&key("authz", "authz_query"));
+        self.catalog
+            .set(catalog)
             .map_err(|_| anyhow::anyhow!("lore.init ran twice"))?;
+        let _ = self.svc.set(Arc::new(Service::new(pool, write, query)));
         ctx.contribute(
             httpmw::READINESS_SLOT,
             catalog::readiness_check(self.catalog_state.clone()),
@@ -100,7 +113,7 @@ impl Module for Lore {
     }
 
     async fn start(&self, _ctx: &Context) -> anyhow::Result<()> {
-        let catalog = self.authz()?.catalog.clone();
+        let catalog = self.catalog()?;
         let state = self.catalog_state.clone();
         let task = tokio::spawn(async move {
             catalog::declare_until_done(&*catalog, &state, tokio::time::sleep).await;

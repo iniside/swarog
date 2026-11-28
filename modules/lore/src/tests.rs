@@ -1,15 +1,24 @@
 //! The kind loop runs against fake authz traits and a test sleep that never waits on a clock;
-//! the schema runs against the local Postgres.
+//! the schema and the registry run against the local Postgres, the registry with an in-memory
+//! authz double.
 
 use super::*;
-use authzapi::{Actions, HoldersPage, Principal, Resources, KIND_OWNED_ELSEWHERE};
+use authzapi::{Actions, HoldersPage, Principal, PrincipalKind, Resources, KIND_OWNED_ELSEWHERE, RESOURCE_DROPPED};
 use catalog::{ACTIONS, FIRST_BACKOFF, KIND, MAX_BACKOFF, OWNER, READY_CHECK};
-use opsapi::Error;
-use std::collections::VecDeque;
+use opsapi::{Error, Status};
+use service::{
+    from_hex, to_hex, Listed, CLIENT_PRINCIPALS_NOT_YET, CREATE_REPO, MALFORMED_CURSOR, MALFORMED_ID, MALFORMED_NAME,
+    MAX_PAGE_LIMIT, MAY_NOT_REGISTER, MAY_NOT_UNREGISTER, REGISTERED_ELSEWHERE, ZERO_LIMIT,
+};
+use sqlx::PgPool;
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
+use store::RepositoryId;
 use testdb::test_pool;
+use tokio::sync::Notify;
 
 /// An `AuthzCatalog` answering `declare_kind` from `answers` (empty: Ok) and recording each
 /// call with the lore readiness verdict at the time of the call.
@@ -105,7 +114,9 @@ impl AuthzQuery for Unused {
 /// Runs `register` + `init` with `catalog` under authz's catalog key and answers the
 /// readiness check `init` contributed.
 fn wired(catalog: Arc<dyn AuthzCatalog>) -> (Context, Lore, httpmw::ReadyCheck) {
-    let ctx = Context::new();
+    // `init` needs a pool; the kind loop never uses it, so it never connects.
+    let lazy = sqlx::postgres::PgPoolOptions::new().connect_lazy("postgres://unused@127.0.0.1:1/unused").unwrap();
+    let ctx = Context::with_db(lazy);
     let registry = ctx.registry();
     registry.provide::<dyn AuthzCatalog>(key("authz", "authz_catalog"), catalog);
     registry.provide::<dyn AuthzWrite>(key("authz", "authz_write"), Arc::new(Unused));
@@ -235,4 +246,487 @@ async fn the_schema_runs_twice_and_holds_16_byte_ids() {
     let code = short.as_database_error().and_then(|e| e.code()).map(|c| c.to_string());
     assert_eq!(code.as_deref(), Some("23514"), "a 15-byte id breaks the length check: {short}");
     tx.rollback().await.unwrap();
+}
+
+// The registry.
+
+/// One call the registry made to authz. A grant or drop records whether the repository's row
+/// existed when authz was called.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Call {
+    Actions(String, Option<String>),
+    ResourcesFor(Option<String>, u32),
+    GrantCreator(String, String, bool),
+    Drop(String, bool),
+}
+
+/// `AuthzWrite` + `AuthzQuery` over in-memory grants: `global` per player, `on` per player
+/// and resource. `resources_for` answers `All` when the player's global actions hold the
+/// action, else pages `only` with the index as the cursor.
+struct FakeAuthz {
+    pool: PgPool,
+    global: Mutex<HashMap<String, Vec<String>>>,
+    on: Mutex<HashMap<(String, String), Vec<String>>>,
+    only: Mutex<Vec<String>>,
+    grant_fails: Mutex<Option<Error>>,
+    drop_fails: Mutex<Option<Error>>,
+    down: AtomicBool,
+    /// Set: `grant_creator` notifies the first and waits for the second.
+    gate: Option<(Arc<Notify>, Arc<Notify>)>,
+    calls: Mutex<Vec<Call>>,
+}
+
+impl FakeAuthz {
+    fn new(pool: &PgPool) -> FakeAuthz {
+        FakeAuthz {
+            pool: pool.clone(),
+            global: Mutex::new(HashMap::new()),
+            on: Mutex::new(HashMap::new()),
+            only: Mutex::new(Vec::new()),
+            grant_fails: Mutex::new(None),
+            drop_fails: Mutex::new(None),
+            down: AtomicBool::new(false),
+            gate: None,
+            calls: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn holds_globally(&self, player: &str, actions: &[&str]) {
+        let actions = actions.iter().map(|action| action.to_string()).collect();
+        self.global.lock().unwrap().insert(player.into(), actions);
+    }
+
+    fn holds_on(&self, player: &str, id: &RepositoryId, actions: &[&str]) {
+        let actions = actions.iter().map(|action| action.to_string()).collect();
+        self.on.lock().unwrap().insert((player.into(), to_hex(id)), actions);
+    }
+
+    fn calls(&self) -> Vec<Call> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    fn grants(&self) -> Vec<Call> {
+        self.calls().into_iter().filter(|call| matches!(call, Call::GrantCreator(..))).collect()
+    }
+
+    fn drops(&self) -> Vec<Call> {
+        self.calls().into_iter().filter(|call| matches!(call, Call::Drop(..))).collect()
+    }
+
+    fn record(&self, call: Call) -> Result<(), Error> {
+        self.calls.lock().unwrap().push(call);
+        if self.down.load(Ordering::SeqCst) {
+            return Err(Error::unavailable("authz unreachable"));
+        }
+        Ok(())
+    }
+
+    async fn has_row(&self, resource: &str) -> bool {
+        let Some(id) = from_hex(resource) else { return false };
+        stored_name(&self.pool, &id).await.is_some()
+    }
+}
+
+#[async_trait]
+impl AuthzWrite for FakeAuthz {
+    async fn grant(&self, _: String, _: String, _: Principal, _: String) -> Result<(), Error> {
+        unreachable!("the registry grants only the creator role")
+    }
+
+    async fn revoke(&self, _: String, _: String, _: Principal) -> Result<(), Error> {
+        unreachable!("the registry revokes nothing")
+    }
+
+    async fn grant_creator(&self, kind: String, resource: String, principal: Principal) -> Result<(), Error> {
+        assert_eq!(kind, KIND);
+        if let Some((entered, release)) = &self.gate {
+            entered.notify_one();
+            release.notified().await;
+        }
+        let row = self.has_row(&resource).await;
+        self.record(Call::GrantCreator(resource.clone(), principal.id.clone(), row))?;
+        if let Some(e) = self.grant_fails.lock().unwrap().clone() {
+            return Err(e);
+        }
+        self.on.lock().unwrap().insert((principal.id, resource), lore_actions());
+        Ok(())
+    }
+
+    async fn drop_resource(&self, kind: String, resource: String) -> Result<(), Error> {
+        assert_eq!(kind, KIND);
+        let row = self.has_row(&resource).await;
+        self.record(Call::Drop(resource.clone(), row))?;
+        if let Some(e) = self.drop_fails.lock().unwrap().clone() {
+            return Err(e);
+        }
+        self.on.lock().unwrap().retain(|(_, held), _| *held != resource);
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl AuthzQuery for FakeAuthz {
+    async fn actions(&self, principal: Principal, kind: String, resource: Option<String>) -> Result<Actions, Error> {
+        assert_eq!(kind, KIND);
+        self.record(Call::Actions(principal.id.clone(), resource.clone()))?;
+        let global = self.global.lock().unwrap().get(&principal.id).cloned().unwrap_or_default();
+        let on = match resource {
+            Some(resource) => self.on.lock().unwrap().get(&(principal.id, resource)).cloned().unwrap_or_default(),
+            None => Vec::new(),
+        };
+        Ok(Actions { global, resource: on })
+    }
+
+    async fn resources_for(
+        &self,
+        principal: Principal,
+        kind: String,
+        action: String,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> Result<Resources, Error> {
+        assert_eq!((kind.as_str(), action.as_str()), (KIND, "read"));
+        self.record(Call::ResourcesFor(cursor.clone(), limit))?;
+        let global = self.global.lock().unwrap().get(&principal.id).cloned().unwrap_or_default();
+        if global.iter().any(|held| *held == action) {
+            return Ok(Resources::All);
+        }
+        let only = self.only.lock().unwrap().clone();
+        let start: usize = cursor.map(|c| c.parse().unwrap()).unwrap_or(0);
+        let end = (start + limit as usize).min(only.len());
+        Ok(Resources::Only {
+            resources: only[start..end].to_vec(),
+            next: (end < only.len()).then(|| end.to_string()),
+        })
+    }
+
+    async fn holders(&self, _: String, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+        unreachable!("the registry asks for no holders")
+    }
+
+    async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+        unreachable!("the registry asks for no holders")
+    }
+}
+
+fn player(id: &str) -> Principal {
+    Principal {
+        kind: PrincipalKind::User,
+        id: id.into(),
+    }
+}
+
+/// A migrated pool, the authz double and the registry over both; `None` without a local
+/// Postgres.
+async fn registry(gate: Option<(Arc<Notify>, Arc<Notify>)>) -> Option<(PgPool, Arc<FakeAuthz>, Service)> {
+    let pool = test_pool().await?;
+    Lore::new().migrate(&Context::with_db(pool.clone())).await.unwrap();
+    let mut fake = FakeAuthz::new(&pool);
+    fake.gate = gate;
+    let fake = Arc::new(fake);
+    let svc = Service::new(pool.clone(), fake.clone(), fake.clone());
+    Some((pool, fake, svc))
+}
+
+/// A random repository id, never registered before.
+async fn fresh_id(pool: &PgPool) -> RepositoryId {
+    let id: Vec<u8> = sqlx::query_scalar("SELECT decode(md5(random()::text || clock_timestamp()::text), 'hex')")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    id.try_into().unwrap()
+}
+
+async fn stored_name(pool: &PgPool, id: &RepositoryId) -> Option<String> {
+    sqlx::query_scalar("SELECT name FROM lore.repositories WHERE id = $1")
+        .bind(&id[..])
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+}
+
+async fn insert_row(pool: &PgPool, id: &RepositoryId) {
+    sqlx::query("INSERT INTO lore.repositories (id, name) VALUES ($1, 'repo')")
+        .bind(&id[..])
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+async fn forget(pool: &PgPool, ids: &[RepositoryId]) {
+    let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
+    sqlx::query("DELETE FROM lore.repositories WHERE id = ANY($1)")
+        .bind(ids)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+fn assert_error(result: Result<impl std::fmt::Debug, Error>, status: Status, msg: &str) {
+    let e = result.expect_err("an error");
+    assert_eq!((e.status, e.msg.as_str()), (status, msg));
+}
+
+fn names(actions: &[&str]) -> Vec<String> {
+    actions.iter().map(|action| action.to_string()).collect()
+}
+
+#[tokio::test]
+async fn register_refuses_without_create_repo() {
+    let Some((pool, fake, svc)) = registry(None).await else { return };
+    fake.holds_globally("p1", &["read", "owner"]);
+    let id = fresh_id(&pool).await;
+
+    assert_error(svc.register(player("p1"), id.to_vec(), "alpha".into()).await, Status::Forbidden, MAY_NOT_REGISTER);
+    assert_eq!(stored_name(&pool, &id).await, None, "no row");
+    assert_eq!(fake.calls(), vec![Call::Actions("p1".into(), None)], "no grant");
+}
+
+#[tokio::test]
+async fn register_inserts_then_grants_and_a_repeat_grants_nothing() {
+    let Some((pool, fake, svc)) = registry(None).await else { return };
+    fake.holds_globally("p1", &[CREATE_REPO]);
+    fake.holds_globally("p2", &[CREATE_REPO]);
+    let id = fresh_id(&pool).await;
+
+    svc.register(player("p1"), id.to_vec(), "alpha".into()).await.unwrap();
+    assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("alpha"));
+    let granted = vec![Call::GrantCreator(to_hex(&id), "p1".into(), true)];
+    assert_eq!(fake.grants(), granted, "one creator grant, made after the insert");
+
+    svc.register(player("p1"), id.to_vec(), "alpha".into()).await.unwrap();
+    svc.register(player("p2"), id.to_vec(), "alpha".into()).await.unwrap();
+    assert_eq!(fake.grants(), granted, "a same-name repeat grants nothing, whoever asks");
+
+    let other = svc.register(player("p2"), id.to_vec(), "beta".into()).await;
+    assert_error(other, Status::Conflict, REGISTERED_ELSEWHERE);
+    assert_eq!(fake.grants(), granted, "another name grants nothing");
+    assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("alpha"));
+    forget(&pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn a_failed_grant_deletes_the_row_and_answers_its_error() {
+    let Some((pool, fake, svc)) = registry(None).await else { return };
+    fake.holds_globally("p1", &[CREATE_REPO]);
+    for failure in [Error::unavailable("authz unreachable"), Error::conflict(RESOURCE_DROPPED)] {
+        let id = fresh_id(&pool).await;
+        *fake.grant_fails.lock().unwrap() = Some(failure.clone());
+
+        let answer = svc.register(player("p1"), id.to_vec(), "alpha".into()).await;
+        assert_error(answer, failure.status, &failure.msg);
+        assert!(fake.grants().contains(&Call::GrantCreator(to_hex(&id), "p1".into(), true)), "the grant ran after the insert");
+        assert_eq!(stored_name(&pool, &id).await, None, "the row this call inserted is gone");
+    }
+}
+
+#[tokio::test]
+async fn a_register_whose_caller_goes_away_still_grants() {
+    let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let Some((pool, fake, svc)) = registry(Some((entered.clone(), release.clone()))).await else { return };
+    fake.holds_globally("p1", &[CREATE_REPO]);
+    let id = fresh_id(&pool).await;
+
+    tokio::select! {
+        _ = svc.register(player("p1"), id.to_vec(), "alpha".into()) => panic!("the grant is held"),
+        _ = entered.notified() => {}
+    }
+    // The register future is dropped here, between the insert and the grant.
+    release.notify_one();
+    for _ in 0..1000 {
+        if !fake.grants().is_empty() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(fake.grants(), vec![Call::GrantCreator(to_hex(&id), "p1".into(), true)]);
+    assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("alpha"));
+    forget(&pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn unregister_refuses_without_owner_then_deletes_and_drops() {
+    let Some((pool, fake, svc)) = registry(None).await else { return };
+    fake.holds_globally("p1", &[CREATE_REPO]);
+    let id = fresh_id(&pool).await;
+    svc.register(player("p1"), id.to_vec(), "alpha".into()).await.unwrap();
+    fake.holds_on("p2", &id, &["read", "write", "admin"]);
+
+    assert_error(svc.unregister(player("p2"), id.to_vec()).await, Status::Forbidden, MAY_NOT_UNREGISTER);
+    assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("alpha"), "the row stays");
+    assert!(fake.drops().is_empty(), "nothing dropped");
+
+    svc.unregister(player("p1"), id.to_vec()).await.unwrap();
+    assert_eq!(stored_name(&pool, &id).await, None);
+    assert_eq!(fake.drops(), vec![Call::Drop(to_hex(&id), false)], "dropped after the row went");
+
+    // A global owner unregisters a repository it holds nothing on.
+    let id = fresh_id(&pool).await;
+    insert_row(&pool, &id).await;
+    fake.holds_globally("p3", &["owner"]);
+    svc.unregister(player("p3"), id.to_vec()).await.unwrap();
+    assert_eq!(stored_name(&pool, &id).await, None);
+}
+
+#[tokio::test]
+async fn unregister_of_an_absent_row_drops_and_a_failed_drop_is_retried() {
+    let Some((pool, fake, svc)) = registry(None).await else { return };
+    let absent = fresh_id(&pool).await;
+    svc.unregister(player("p2"), absent.to_vec()).await.unwrap();
+    assert_eq!(fake.calls(), vec![Call::Drop(to_hex(&absent), false)], "only the drop, no permission asked");
+
+    fake.holds_globally("p1", &[CREATE_REPO]);
+    let id = fresh_id(&pool).await;
+    svc.register(player("p1"), id.to_vec(), "alpha".into()).await.unwrap();
+    *fake.drop_fails.lock().unwrap() = Some(Error::unavailable("authz unreachable"));
+    assert_error(svc.unregister(player("p1"), id.to_vec()).await, Status::Unavailable, "authz unreachable");
+    assert_eq!(stored_name(&pool, &id).await, None, "the row went before the drop");
+
+    *fake.drop_fails.lock().unwrap() = None;
+    svc.unregister(player("p1"), id.to_vec()).await.unwrap();
+    let dropped = Call::Drop(to_hex(&id), false);
+    assert_eq!(fake.drops().iter().filter(|call| **call == dropped).count(), 2, "the retry drops again");
+}
+
+#[tokio::test]
+async fn list_pages_every_repository_for_a_global_reader() {
+    let Some((pool, fake, svc)) = registry(None).await else { return };
+    fake.holds_globally("p1", &["read", CREATE_REPO, "presign"]);
+    let base = fresh_id(&pool).await;
+    let at = |last: u8| -> RepositoryId {
+        let mut id = base;
+        id[15] = last;
+        id
+    };
+    let ids = [at(1), at(2), at(3)];
+    for id in &ids {
+        insert_row(&pool, id).await;
+    }
+    fake.holds_on("p1", &ids[1], &["owner", "write"]);
+
+    let first = svc.list(player("p1"), Some(format!("a:{}", to_hex(&at(0)))), 2).await.unwrap();
+    assert_eq!(
+        first.repositories,
+        vec![
+            Listed { id: ids[0], permissions: names(&["read", "presign"]) },
+            Listed { id: ids[1], permissions: names(&["read", "write", "owner", "presign"]) },
+        ],
+    );
+    assert_eq!(first.next, Some(format!("a:{}", to_hex(&ids[1]))));
+
+    let second = svc.list(player("p1"), first.next, 2).await.unwrap();
+    assert_eq!(second.repositories[0], Listed { id: ids[2], permissions: names(&["read", "presign"]) });
+
+    let foreign = svc.list(player("p1"), Some("o:0".into()), 2).await;
+    assert_error(foreign, Status::Invalid, MALFORMED_CURSOR);
+    forget(&pool, &ids).await;
+}
+
+#[tokio::test]
+async fn list_pages_the_resources_authz_lists_and_skips_the_rest() {
+    let Some((pool, fake, svc)) = registry(None).await else { return };
+    fake.holds_globally("p1", &[CREATE_REPO, "presign"]);
+    let (a, b, c, rowless) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
+    for id in [&a, &b, &c] {
+        insert_row(&pool, id).await;
+    }
+    fake.holds_on("p1", &a, &["read"]);
+    fake.holds_on("p1", &b, &["read", "admin"]);
+    fake.holds_on("p1", &c, &["read"]);
+    *fake.only.lock().unwrap() = vec![
+        to_hex(&a),
+        "not-a-repository".into(),
+        to_hex(&b),
+        to_hex(&a).to_uppercase(),
+        to_hex(&rowless),
+        to_hex(&c),
+    ];
+
+    let first = svc.list(player("p1"), None, 3).await.unwrap();
+    assert_eq!(
+        first.repositories,
+        vec![
+            Listed { id: a, permissions: names(&["read", "presign"]) },
+            Listed { id: b, permissions: names(&["read", "admin", "presign"]) },
+        ],
+        "a resource that is not lowercase hex is skipped",
+    );
+    assert_eq!(first.next.as_deref(), Some("o:3"));
+
+    let second = svc.list(player("p1"), first.next, 3).await.unwrap();
+    assert_eq!(
+        second.repositories,
+        vec![Listed { id: c, permissions: names(&["read", "presign"]) }],
+        "an uppercase or row-less resource is skipped",
+    );
+    assert_eq!(second.next, None);
+
+    let foreign = svc.list(player("p1"), Some(format!("a:{}", to_hex(&a))), 3).await;
+    assert_error(foreign, Status::Invalid, MALFORMED_CURSOR);
+
+    svc.list(player("p1"), None, 1000).await.unwrap();
+    let asked = fake.calls().into_iter().rev().find(|call| matches!(call, Call::ResourcesFor(..)));
+    assert_eq!(asked, Some(Call::ResourcesFor(None, MAX_PAGE_LIMIT)), "a larger limit is clamped");
+    forget(&pool, &[a, b, c]).await;
+}
+
+#[tokio::test]
+async fn a_malformed_cursor_or_a_zero_limit_is_invalid_before_authz() {
+    let Some((_pool, fake, svc)) = registry(None).await else { return };
+    let upper = format!("a:{}", "AB".repeat(16));
+    let short = format!("a:{}", "ab".repeat(15));
+    for cursor in ["", "x", "b:0", "a:", "a:zz", short.as_str(), upper.as_str(), "o:"] {
+        let answer = svc.list(player("p1"), Some(cursor.into()), 10).await;
+        assert_error(answer, Status::Invalid, MALFORMED_CURSOR);
+    }
+    assert_error(svc.list(player("p1"), None, 0).await, Status::Invalid, ZERO_LIMIT);
+    assert!(fake.calls().is_empty(), "no authz call: {:?}", fake.calls());
+}
+
+#[tokio::test]
+async fn an_unreachable_authz_answers_unavailable_everywhere() {
+    let Some((pool, fake, svc)) = registry(None).await else { return };
+    fake.holds_globally("p1", &[CREATE_REPO, "read", "owner"]);
+    fake.down.store(true, Ordering::SeqCst);
+    let (id, registered) = (fresh_id(&pool).await, fresh_id(&pool).await);
+    insert_row(&pool, &registered).await;
+
+    let is_unreachable = |result: Result<(), Error>| assert_error(result, Status::Unavailable, "authz unreachable");
+    is_unreachable(svc.register(player("p1"), id.to_vec(), "alpha".into()).await);
+    assert_eq!(stored_name(&pool, &id).await, None, "no row without the permission check");
+    is_unreachable(svc.unregister(player("p1"), id.to_vec()).await);
+    is_unreachable(svc.unregister(player("p1"), registered.to_vec()).await);
+    assert!(stored_name(&pool, &registered).await.is_some(), "the row stays without the permission check");
+    assert_error(svc.list(player("p1"), None, 10).await, Status::Unavailable, "authz unreachable");
+    forget(&pool, &[registered]).await;
+}
+
+#[tokio::test]
+async fn malformed_input_and_client_principals_are_invalid_before_authz() {
+    let Some((pool, fake, svc)) = registry(None).await else { return };
+    fake.holds_globally("p1", &[CREATE_REPO, "read", "owner"]);
+    let client = Principal {
+        kind: PrincipalKind::Client,
+        id: "p1".into(),
+    };
+    let malformed = [
+        (player("p1"), vec![7; 15], "alpha".to_string(), MALFORMED_ID),
+        (player("p1"), vec![7; 17], "alpha".to_string(), MALFORMED_ID),
+        (player("p1"), vec![7; 16], String::new(), MALFORMED_NAME),
+        (player("p1"), vec![7; 16], "n".repeat(256), MALFORMED_NAME),
+        (player("p1"), vec![7; 16], "al\npha".to_string(), MALFORMED_NAME),
+        (client.clone(), vec![7; 16], "alpha".to_string(), CLIENT_PRINCIPALS_NOT_YET),
+    ];
+    for (caller, id, name, msg) in malformed {
+        assert_error(svc.register(caller, id, name).await, Status::Invalid, msg);
+    }
+    assert_error(svc.unregister(player("p1"), vec![7; 15]).await, Status::Invalid, MALFORMED_ID);
+    assert_error(svc.unregister(client.clone(), vec![7; 16]).await, Status::Invalid, CLIENT_PRINCIPALS_NOT_YET);
+    assert_error(svc.list(client, None, 10).await, Status::Invalid, CLIENT_PRINCIPALS_NOT_YET);
+    assert!(fake.calls().is_empty(), "no authz call: {:?}", fake.calls());
+
+    let id = fresh_id(&pool).await;
+    svc.register(player("p1"), id.to_vec(), "n".repeat(255)).await.unwrap();
+    assert_eq!(stored_name(&pool, &id).await.map(|name| name.len()), Some(255), "a 255-byte name registers");
+    forget(&pool, &[id]).await;
 }

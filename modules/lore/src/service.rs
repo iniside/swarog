@@ -1,0 +1,279 @@
+//! The repository registry: register, unregister and list, each checked with authz.
+//!
+//! A repository id is Lore's 16-byte id; its authz resource is the id as 32 lowercase hex
+//! characters. Only the caller whose insert created the row is granted the creator role, and no
+//! lore-side lock is held across an authz call. Every authz error passes through unchanged, so
+//! an unreachable authz answers Unavailable: nothing is allowed without an authz answer.
+
+use std::fmt::Display;
+use std::sync::Arc;
+
+use authzapi::{Actions, AuthzQuery, AuthzWrite, Principal, PrincipalKind, Resources, MAX_CURSOR_BYTES};
+use opsapi::Error;
+use sqlx::PgPool;
+
+use crate::catalog::{ACTIONS, KIND};
+use crate::store::{RepositoryId, Store};
+
+/// The global action that allows registering a repository. Swarog's own: never listed to Lore.
+pub(crate) const CREATE_REPO: &str = "create-repo";
+/// The action that allows unregistering a repository.
+pub(crate) const OWNER_ACTION: &str = "owner";
+/// The action a repository is listed for.
+pub(crate) const READ: &str = "read";
+/// Bytes of a repository name.
+pub(crate) const MAX_NAME_BYTES: usize = 255;
+/// The largest page `list` answers; a larger `limit` is clamped to it, 0 is Invalid.
+pub(crate) const MAX_PAGE_LIMIT: u32 = 100;
+/// Inserts `register` tries when the row its insert lost to is gone before it is read.
+const INSERT_ATTEMPTS: usize = 3;
+
+/// The tag of a cursor paging every repository (the caller's global role holds `read`).
+const ALL_TAG: &str = "a:";
+/// The tag of a cursor paging the repositories authz lists for the caller.
+const ONLY_TAG: &str = "o:";
+
+/// Invalid: a `Client` principal; service-client principals are not accepted yet.
+pub(crate) const CLIENT_PRINCIPALS_NOT_YET: &str = "lore: client principals not yet";
+/// Invalid: the repository id is not 16 bytes.
+pub(crate) const MALFORMED_ID: &str = "lore: malformed repository id";
+/// Invalid: the name is empty, over [`MAX_NAME_BYTES`] or holds a control character.
+pub(crate) const MALFORMED_NAME: &str = "lore: malformed repository name";
+/// Invalid: a `limit` of 0.
+pub(crate) const ZERO_LIMIT: &str = "lore: zero limit";
+/// Invalid: a cursor that is malformed or does not match the current answer.
+pub(crate) const MALFORMED_CURSOR: &str = "lore: malformed cursor";
+/// Forbidden: the caller's global role lacks [`CREATE_REPO`].
+pub(crate) const MAY_NOT_REGISTER: &str = "lore: may not register a repository";
+/// Forbidden: the caller lacks [`OWNER_ACTION`] on the repository.
+pub(crate) const MAY_NOT_UNREGISTER: &str = "lore: may not unregister the repository";
+/// Conflict: the id is registered under another name.
+pub(crate) const REGISTERED_ELSEWHERE: &str = "lore: repository id registered under another name";
+/// Unavailable: the id was registered and unregistered under the call each time it looked.
+pub(crate) const REGISTER_RACED: &str = "lore: repository id changed during register";
+
+/// One listed repository and the actions the caller holds on it, in catalog order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Listed {
+    pub(crate) id: RepositoryId,
+    pub(crate) permissions: Vec<String>,
+}
+
+/// One page of `list`; `next` is the cursor of the following page, `None` on the last one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Page {
+    pub(crate) repositories: Vec<Listed>,
+    pub(crate) next: Option<String>,
+}
+
+enum Cursor {
+    All(RepositoryId),
+    Only(String),
+}
+
+pub(crate) struct Service {
+    store: Store,
+    write: Arc<dyn AuthzWrite>,
+    query: Arc<dyn AuthzQuery>,
+}
+
+impl Service {
+    pub(crate) fn new(pool: PgPool, write: Arc<dyn AuthzWrite>, query: Arc<dyn AuthzQuery>) -> Service {
+        Service {
+            store: Store::new(pool),
+            write,
+            query,
+        }
+    }
+
+    /// Registers `id` under `name` for `caller`, whose global role must hold [`CREATE_REPO`],
+    /// and grants `caller` the creator role on it. A repeat under the same name is Ok and grants
+    /// nothing; another name is Conflict [`REGISTERED_ELSEWHERE`]. A failed grant unregisters
+    /// the id again and answers the grant's error (Conflict `RESOURCE_DROPPED` for the id of an
+    /// unregistered repository: an id is never reused).
+    pub(crate) async fn register(&self, caller: Principal, id: Vec<u8>, name: String) -> Result<(), Error> {
+        let caller = user(caller)?;
+        let id = repository_id(&id)?;
+        check_name(&name)?;
+        let held = self.query.actions(caller.clone(), KIND.into(), None).await?;
+        if !held.global.iter().any(|action| action == CREATE_REPO) {
+            return Err(Error::forbidden(MAY_NOT_REGISTER));
+        }
+        // Spawned so a caller that goes away after the insert cannot strand the row without
+        // its grant: the insert, the grant and its undo run to the end.
+        let (store, write) = (self.store.clone(), self.write.clone());
+        tokio::spawn(async move { insert_and_grant(&store, &*write, caller, id, name).await })
+            .await
+            .map_err(internal)?
+    }
+
+    /// Unregisters `id`; the caller must hold [`OWNER_ACTION`] on it, globally or on the repository.
+    /// The row goes first, then authz drops the resource. An unregistered id only drops it,
+    /// which finishes an unregister that stopped between the two.
+    pub(crate) async fn unregister(&self, caller: Principal, id: Vec<u8>) -> Result<(), Error> {
+        let caller = user(caller)?;
+        let id = repository_id(&id)?;
+        let resource = to_hex(&id);
+        if self.store.name_of(&id).await.map_err(internal)?.is_none() {
+            return self.write.drop_resource(KIND.into(), resource).await;
+        }
+        let held = self.query.actions(caller, KIND.into(), Some(resource.clone())).await?;
+        if !holds(&held, OWNER_ACTION) {
+            return Err(Error::forbidden(MAY_NOT_UNREGISTER));
+        }
+        // Spawned so a caller that goes away after the delete cannot leave the grants behind.
+        let (store, write) = (self.store.clone(), self.write.clone());
+        tokio::spawn(async move {
+            store.delete(&id, None).await.map_err(internal)?;
+            write.drop_resource(KIND.into(), resource).await
+        })
+        .await
+        .map_err(internal)?
+    }
+
+    /// One page of the repositories on which `caller` holds [`READ`], each with the actions it
+    /// holds there (global and on the repository, never [`CREATE_REPO`]). `limit` 0 is
+    /// Invalid, over [`MAX_PAGE_LIMIT`] is clamped. A resource authz lists that is not 32
+    /// lowercase hex characters or not registered is skipped, so a page can be short.
+    pub(crate) async fn list(&self, caller: Principal, cursor: Option<String>, limit: u32) -> Result<Page, Error> {
+        let caller = user(caller)?;
+        if limit == 0 {
+            return Err(Error::invalid(ZERO_LIMIT));
+        }
+        let limit = limit.min(MAX_PAGE_LIMIT);
+        let cursor = cursor.as_deref().map(parse_cursor).transpose()?;
+        let authz_cursor = match &cursor {
+            Some(Cursor::Only(inner)) => Some(inner.clone()),
+            _ => None,
+        };
+        let readable = self
+            .query
+            .resources_for(caller.clone(), KIND.into(), READ.into(), authz_cursor, limit)
+            .await?;
+        let (ids, next) = match (readable, cursor) {
+            (Resources::All, None) => self.all_page(None, limit).await?,
+            (Resources::All, Some(Cursor::All(after))) => self.all_page(Some(&after), limit).await?,
+            (Resources::Only { resources, next }, None | Some(Cursor::Only(_))) => {
+                let listed: Vec<RepositoryId> = resources.iter().filter_map(|resource| from_hex(resource)).collect();
+                let registered = self.store.registered(&listed).await.map_err(internal)?;
+                let ids = listed.into_iter().filter(|id| registered.contains(id)).collect();
+                (ids, next.map(|inner| format!("{ONLY_TAG}{inner}")))
+            }
+            _ => return Err(Error::invalid(MALFORMED_CURSOR)),
+        };
+        let mut repositories = Vec::with_capacity(ids.len());
+        for id in ids {
+            let held = self.query.actions(caller.clone(), KIND.into(), Some(to_hex(&id))).await?;
+            repositories.push(Listed {
+                id,
+                permissions: permissions(&held),
+            });
+        }
+        Ok(Page { repositories, next })
+    }
+
+    async fn all_page(&self, after: Option<&RepositoryId>, limit: u32) -> Result<(Vec<RepositoryId>, Option<String>), Error> {
+        let limit = limit as usize;
+        let mut ids = self.store.page(after, limit as i64 + 1).await.map_err(internal)?;
+        if ids.len() <= limit {
+            return Ok((ids, None));
+        }
+        ids.truncate(limit);
+        let next = ids.last().map(|id| format!("{ALL_TAG}{}", to_hex(id)));
+        Ok((ids, next))
+    }
+}
+
+/// Inserts the row and, when this call inserted it, grants `caller` the creator role; a
+/// failed grant deletes the row again.
+async fn insert_and_grant(
+    store: &Store,
+    write: &dyn AuthzWrite,
+    caller: Principal,
+    id: RepositoryId,
+    name: String,
+) -> Result<(), Error> {
+    for _ in 0..INSERT_ATTEMPTS {
+        if store.insert(&id, &name).await.map_err(internal)? {
+            let resource = to_hex(&id);
+            let Err(e) = write.grant_creator(KIND.into(), resource.clone(), caller).await else {
+                return Ok(());
+            };
+            if let Err(undo) = store.delete(&id, Some(&name)).await {
+                tracing::error!(%resource, error = %undo, "lore: a repository whose creator grant failed stays registered without an owner");
+            }
+            return Err(e);
+        }
+        match store.name_of(&id).await.map_err(internal)? {
+            Some(registered) if registered == name => return Ok(()),
+            Some(_) => return Err(Error::conflict(REGISTERED_ELSEWHERE)),
+            // Unregistered between the insert and the read: insert again.
+            None => continue,
+        }
+    }
+    Err(Error::unavailable(REGISTER_RACED))
+}
+
+fn internal(e: impl Display) -> Error {
+    Error::internal(format!("lore: {e}"))
+}
+
+fn user(caller: Principal) -> Result<Principal, Error> {
+    match caller.kind {
+        PrincipalKind::User => Ok(caller),
+        PrincipalKind::Client => Err(Error::invalid(CLIENT_PRINCIPALS_NOT_YET)),
+    }
+}
+
+fn repository_id(id: &[u8]) -> Result<RepositoryId, Error> {
+    id.try_into().map_err(|_| Error::invalid(MALFORMED_ID))
+}
+
+fn check_name(name: &str) -> Result<(), Error> {
+    if name.is_empty() || name.len() > MAX_NAME_BYTES || name.chars().any(char::is_control) {
+        return Err(Error::invalid(MALFORMED_NAME));
+    }
+    Ok(())
+}
+
+fn holds(held: &Actions, action: &str) -> bool {
+    held.global.iter().chain(&held.resource).any(|a| a == action)
+}
+
+/// The lore actions `held` holds, global and on the resource, in catalog order, without
+/// [`CREATE_REPO`].
+fn permissions(held: &Actions) -> Vec<String> {
+    ACTIONS
+        .iter()
+        .filter(|action| **action != CREATE_REPO && holds(held, action))
+        .map(|action| action.to_string())
+        .collect()
+}
+
+fn parse_cursor(cursor: &str) -> Result<Cursor, Error> {
+    if let Some(hex) = cursor.strip_prefix(ALL_TAG) {
+        return from_hex(hex).map(Cursor::All).ok_or_else(|| Error::invalid(MALFORMED_CURSOR));
+    }
+    match cursor.strip_prefix(ONLY_TAG) {
+        Some(inner) if !inner.is_empty() && inner.len() <= MAX_CURSOR_BYTES => Ok(Cursor::Only(inner.into())),
+        _ => Err(Error::invalid(MALFORMED_CURSOR)),
+    }
+}
+
+/// The authz resource of a repository: its id as 32 lowercase hex characters.
+pub(crate) fn to_hex(id: &RepositoryId) -> String {
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The id a resource names, `None` unless it is 32 lowercase hex characters.
+pub(crate) fn from_hex(resource: &str) -> Option<RepositoryId> {
+    let digits = resource.as_bytes();
+    if digits.len() != 32 || !digits.iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
+    let mut id = [0u8; 16];
+    for (i, byte) in id.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&resource[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(id)
+}
