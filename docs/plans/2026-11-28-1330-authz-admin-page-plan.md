@@ -113,6 +113,12 @@ filters, a foreign-tag cursor is `MALFORMED_CURSOR`; explain names the global an
 action, a parity test that for every fixture the role-named answer's action sets equal `AuthzQuery::actions`'
 global ∪ resource answer (reverting either half turns it red), a tombstoned player still answered until the
 sweep and flagged purged; the role holder count includes a purge-pending row.
+(d) Erratum (Step 1, 2026-11-28): (c)'s "holder counts leave out a tombstoned user" contradicts P3 and (c)'s
+last clause; the count follows P3 (every grant and global row, purge-pending ones included, as `ROLE_IN_USE`
+sees them) and drops a deleted player's rows once the sweep deletes them. `kinds()` also returns each kind's
+role count, which Step 2's kinds panel shows. `lib.rs` carries `#[cfg_attr(not(test), expect(dead_code))]`
+on `mod service` and `mod store` so clippy stays green until a caller exists; Step 2 deletes both (an
+unfulfilled `expect` fails clippy once the provider calls the reads).
 
 ### Step 2 [core-implementer, opus, high]: the provider, the kinds page and every registration
 (a) `modules/authz/{Cargo.toml (controlplane),src/admin.rs,src/admin_tests.rs,src/lib.rs}`: P1, P2's nav,

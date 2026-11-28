@@ -5,10 +5,11 @@
 
 use super::*;
 use crate::service::{
-    decode_holders_cursor, decode_holders_of_kind_cursor, decode_resources_cursor, encode_cursor,
-    page_limit, HOLDERS_CURSOR, HOLDERS_OF_KIND_CURSOR, MALFORMED_CURSOR, RESOURCES_CURSOR,
+    decode_global_cursor, decode_grants_cursor, decode_holders_cursor, decode_holders_of_kind_cursor,
+    decode_resources_cursor, encode_cursor, grants_cursor, page_limit, Explanation, GrantEntry, GrantsPage,
+    GLOBAL_CURSOR, GRANTS_CURSOR, HOLDERS_CURSOR, HOLDERS_OF_KIND_CURSOR, MALFORMED_CURSOR, RESOURCES_CURSOR,
 };
-use crate::store::{player_lock_key, resource_lock_key, Lock, Store};
+use crate::store::{player_lock_key, resource_lock_key, HeldRole, KindEntry, KindRow, Lock, RoleEntry, Store};
 use bus::{AnyTx, Delivery, TxHandler};
 use authzapi::{
     Actions, Holder, HoldersPage, Principal, PrincipalKind, Resources, CLIENT_PRINCIPALS_NOT_YET,
@@ -1593,5 +1594,266 @@ async fn a_drop_racing_a_sweep_waits_and_never_deadlocks() {
 }
 
 // The wire path through the generated glue: a child module, so it shares these fixtures.
+// ---- the operator page's reads -------------------------------------------------------------
+
+#[tokio::test]
+async fn kinds_lists_every_declared_kind_with_its_role_count() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool, Some(&[])).await;
+    let (a, b) = (unique_kind(&pool, "ka").await, unique_kind(&pool, "kb").await);
+    declare(&svc, &a, &["read", "write"]).await;
+    declare(&svc, &b, &["read"]).await;
+    svc.create_role(&b, "reader", strings(&["read"])).await.unwrap();
+
+    let listed: Vec<KindEntry> = svc.kinds().await.unwrap().into_iter().filter(|e| e.kind == a || e.kind == b).collect();
+    let mut expected = Vec::new();
+    for (kind, roles) in [(&a, 1), (&b, 2)] {
+        let (owner, actions, creator_role, revision) = kind_state(&pool, kind).await.unwrap();
+        let row = KindRow { owner, actions, creator_role, revision };
+        expected.push(KindEntry { kind: kind.clone(), row, roles });
+    }
+    expected.sort_by(|x, y| x.kind.as_bytes().cmp(y.kind.as_bytes()));
+    assert_eq!(listed, expected);
+    cleanup(&pool, &[&a, &b], &[]).await;
+}
+
+fn role_entry(name: &str, actions: &[&str], full_catalog: bool, revision: i64, holders: i64) -> RoleEntry {
+    RoleEntry { name: name.to_string(), actions: strings(actions), full_catalog, revision, holders }
+}
+
+#[tokio::test]
+async fn roles_show_what_holders_get_and_count_every_holder_row() {
+    let Some(pool) = test_pool().await else { return };
+    let (p, q) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (_ctx, svc) = wired(&pool, Some(&[&p, &q])).await;
+    let kind = unique_kind(&pool, "roles").await;
+    declare(&svc, &kind, &["delete", "read", "write"]).await;
+    svc.create_role(&kind, "editor", strings(&["read", "write"])).await.unwrap();
+    svc.create_role(&kind, "writer", strings(&["write"])).await.unwrap();
+    svc.set_global_role(&kind, &user(&p), "editor").await.unwrap();
+    grant(&svc, &kind, "r1", &p, "editor").await.unwrap();
+    grant(&svc, &kind, "r1", &q, "editor").await.unwrap();
+    grant(&svc, &kind, "r2", &q, "writer").await.unwrap();
+    // The redeclare drops write: a stored role keeps it, the answer does not.
+    declare(&svc, &kind, &["delete", "read"]).await;
+
+    let revision = |name: &'static str| {
+        let pool = pool.clone();
+        let kind = kind.clone();
+        async move { role_state(&pool, &kind, name).await.unwrap().2 }
+    };
+    let mut expected = vec![
+        role_entry(CREATOR_ROLE, &["delete", "read"], true, revision(CREATOR_ROLE).await, 0),
+        role_entry("editor", &["read"], false, revision("editor").await, 3),
+        role_entry("writer", &[], false, revision("writer").await, 1),
+    ];
+    expected.sort_by(|x, y| x.name.as_bytes().cmp(y.name.as_bytes()));
+    assert_eq!(svc.roles_of_kind(&kind).await.unwrap(), expected);
+    assert_eq!(role_state(&pool, &kind, "editor").await.unwrap().0, strings(&["read", "write"]));
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+#[tokio::test]
+async fn global_and_grants_pages_page_filter_and_refuse_a_foreign_cursor() {
+    let Some(pool) = test_pool().await else { return };
+    let players = sorted(vec![unique_player(&pool).await, unique_player(&pool).await, unique_player(&pool).await]);
+    let ids: Vec<&str> = players.iter().map(String::as_str).collect();
+    let (_ctx, svc) = wired(&pool, Some(&ids)).await;
+    let kind = unique_kind(&pool, "pages").await;
+    declare(&svc, &kind, &["read"]).await;
+    svc.create_role(&kind, "reader", strings(&["read"])).await.unwrap();
+    for p in &ids {
+        svc.set_global_role(&kind, &user(p), "reader").await.unwrap();
+    }
+    // Bytewise: "a|b" < "r1" < "r2".
+    let planted = [("r1", ids[0]), ("r1", ids[1]), ("r2", ids[0]), ("r2", ids[2]), ("a|b", ids[1])];
+    for (resource, p) in planted {
+        grant(&svc, &kind, resource, p, "reader").await.unwrap();
+    }
+    let entry = |resource: &str, p: &str| GrantEntry { resource: resource.into(), principal: user(p), role: "reader".into() };
+    let all = vec![entry("a|b", ids[1]), entry("r1", ids[0]), entry("r1", ids[1]), entry("r2", ids[0]), entry("r2", ids[2])];
+
+    let first = svc.global_holders_page(&kind, None, 2).await.unwrap();
+    assert_eq!(first.holders, vec![holder(user(ids[0]), "reader", true), holder(user(ids[1]), "reader", true)]);
+    let second = svc.global_holders_page(&kind, first.next.as_deref(), 2).await.unwrap();
+    assert_eq!(second, HoldersPage { holders: vec![holder(user(ids[2]), "reader", true)], next: None });
+    let full = svc.global_holders_page(&kind, None, 3).await.unwrap();
+    assert_eq!((full.holders.len(), full.next), (3, None));
+
+    let mut paged = Vec::new();
+    let mut cursor: Option<String> = None;
+    let mut pages = 0;
+    loop {
+        let page = svc.grants_page(&kind, None, None, cursor.as_deref(), 2).await.unwrap();
+        paged.extend(page.grants);
+        pages += 1;
+        cursor = page.next;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!((pages, &paged), (3, &all));
+    assert_eq!(svc.grants_page(&kind, None, None, None, 5).await.unwrap(), GrantsPage { grants: all.clone(), next: None });
+
+    let filtered = |resource: Option<&'static str>, p: Option<&str>| {
+        let principal = p.map(user);
+        let svc = svc.clone();
+        let kind = kind.clone();
+        async move { svc.grants_page(&kind, resource, principal.as_ref(), None, 10).await.unwrap().grants }
+    };
+    assert_eq!(filtered(Some("r1"), None).await, vec![all[1].clone(), all[2].clone()]);
+    assert_eq!(filtered(None, Some(ids[0])).await, vec![all[1].clone(), all[3].clone()]);
+    assert_eq!(filtered(Some("r2"), Some(ids[2])).await, vec![all[4].clone()]);
+    assert_eq!(filtered(Some("a|b"), Some(ids[0])).await, vec![]);
+    assert_eq!(filtered(None, Some(&ids[1].to_ascii_uppercase())).await, vec![all[0].clone(), all[2].clone()]);
+    expect_err(svc.grants_page(&kind, None, Some(&user("not-a-uuid")), None, 1).await, Status::Invalid, MALFORMED_PLAYER_ID);
+    expect_invalid(svc.grants_page(&kind, Some(""), None, None, 1).await);
+    expect_invalid(svc.grants_page(&kind, None, None, None, 0).await);
+    expect_invalid(svc.global_holders_page(&kind, None, 0).await);
+
+    // Each read takes only its own tag, though the global and holders cursors share a shape.
+    let malformed = |r: Result<(), Error>| expect_err(r, Status::Invalid, MALFORMED_CURSOR);
+    let holders_cursor = encode_cursor(HOLDERS_CURSOR, &["user", ids[0]]);
+    malformed(svc.global_holders_page(&kind, Some(&holders_cursor), 2).await.map(drop));
+    malformed(svc.grants_page(&kind, None, None, first.next.as_deref(), 2).await.map(drop));
+    let grants_next = svc.grants_page(&kind, None, None, None, 2).await.unwrap().next.unwrap();
+    malformed(svc.global_holders_page(&kind, Some(&grants_next), 2).await.map(drop));
+    malformed(svc.holders(kind.clone(), "r1".into(), first.next.clone(), 2).await.map(drop));
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+#[tokio::test]
+async fn every_operator_read_of_an_undeclared_kind_is_unknown_kind() {
+    let Some(pool) = test_pool().await else { return };
+    let p = unique_player(&pool).await;
+    let (_ctx, svc) = wired(&pool, Some(&[])).await;
+    let kind = unique_kind(&pool, "ou").await;
+    let unknown = |r: Result<(), Error>| expect_err(r, Status::NotFound, UNKNOWN_KIND);
+    unknown(svc.roles_of_kind(&kind).await.map(drop));
+    unknown(svc.global_holders_page(&kind, None, 1).await.map(drop));
+    unknown(svc.grants_page(&kind, None, None, None, 1).await.map(drop));
+    unknown(svc.explain(&user(&p), &kind, None).await.map(drop));
+    unknown(svc.explain(&user(&p), &kind, Some("r")).await.map(drop));
+}
+
+#[test]
+fn the_operator_cursors_round_trip_and_refuse_a_foreign_tag() {
+    let id = "00000000-0000-4000-8000-000000000001";
+    assert_eq!(decode_global_cursor(&encode_cursor(GLOBAL_CURSOR, &["client", "x|y"])).unwrap(), ("client".into(), "x|y".into()));
+    assert_eq!(
+        decode_grants_cursor(&grants_cursor("a|b", "client", "x|y")).unwrap(),
+        ("a|b".to_string(), "client".to_string(), "x|y".to_string())
+    );
+    let malformed = |r: Result<(), Error>| expect_err(r, Status::Invalid, MALFORMED_CURSOR);
+    malformed(decode_global_cursor(&encode_cursor(HOLDERS_CURSOR, &["user", id])).map(drop));
+    malformed(decode_holders_cursor(&encode_cursor(GLOBAL_CURSOR, &["user", id])).map(drop));
+    malformed(decode_grants_cursor(&encode_cursor(HOLDERS_OF_KIND_CURSOR, &["user", "cg", id])).map(drop));
+    malformed(decode_grants_cursor(&encode_cursor(GRANTS_CURSOR, &["user", "%%", id])).map(drop));
+    malformed(decode_grants_cursor(&encode_cursor(GRANTS_CURSOR, &["user", "", id])).map(drop));
+    malformed(decode_grants_cursor(&encode_cursor(GRANTS_CURSOR, &["group", "cg", id])).map(drop));
+    malformed(decode_grants_cursor(&encode_cursor(GRANTS_CURSOR, &["user", "cg"])).map(drop));
+}
+
+fn held_role(role: &str, actions: &[&str]) -> Option<HeldRole> {
+    Some(HeldRole { role: role.to_string(), actions: strings(actions) })
+}
+
+/// The explanation of `(principal, resource)`, after checking that its two action lists are
+/// exactly `AuthzQuery::actions`' answer.
+async fn explained(svc: &Service, kind: &str, principal: Principal, resource: Option<&str>) -> Explanation {
+    let explanation = svc.explain(&principal, kind, resource).await.unwrap();
+    let answer = svc.actions(principal, kind.to_string(), resource.map(str::to_string)).await.unwrap();
+    let half = |h: &Option<HeldRole>| h.as_ref().map(|h| h.actions.clone()).unwrap_or_default();
+    let named = Actions { global: half(&explanation.global), resource: half(&explanation.resource) };
+    assert_eq!(named, answer, "explain and actions disagree on {resource:?}");
+    explanation
+}
+
+#[tokio::test]
+async fn explain_names_the_role_behind_each_half_of_the_answer() {
+    let Some(pool) = test_pool().await else { return };
+    let (p, q) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (_ctx, svc) = wired(&pool, Some(&[&p, &q])).await;
+    let kind = unique_kind(&pool, "explain").await;
+    declare(&svc, &kind, &["delete", "read", "write"]).await;
+    svc.create_role(&kind, "reader", strings(&["read"])).await.unwrap();
+    svc.create_role(&kind, "editor", strings(&["read", "write"])).await.unwrap();
+    svc.set_global_role(&kind, &user(&p), "reader").await.unwrap();
+    grant(&svc, &kind, "r1", &p, "editor").await.unwrap();
+    svc.grant_creator(kind.clone(), "r2".into(), user(&p)).await.unwrap();
+    grant(&svc, &kind, "r1", &q, "reader").await.unwrap();
+    plant_client_grant(&pool, &kind, "r1", "svc-a", "editor").await;
+
+    let e = |global, resource| Explanation { global, resource, purged: false };
+    let all = ["delete", "read", "write"];
+    let fixtures = [
+        (user(&p), None, e(held_role("reader", &["read"]), None)),
+        (user(&p), Some("r1"), e(held_role("reader", &["read"]), held_role("editor", &["read", "write"]))),
+        (user(&p), Some("r2"), e(held_role("reader", &["read"]), held_role(CREATOR_ROLE, &all))),
+        (user(&p), Some("r3"), e(held_role("reader", &["read"]), None)),
+        (user(&q), None, e(None, None)),
+        (user(&q), Some("r1"), e(None, held_role("reader", &["read"]))),
+        (user(&q), Some("r2"), e(None, None)),
+        (client("svc-a"), Some("r1"), e(None, held_role("editor", &["read", "write"]))),
+    ];
+    for (principal, resource, expected) in &fixtures {
+        assert_eq!(explained(&svc, &kind, principal.clone(), *resource).await, *expected, "{principal:?} {resource:?}");
+    }
+    // A redeclare reshapes both answers through the catalog; the role names stay.
+    declare(&svc, &kind, &["read", "write"]).await;
+    assert_eq!(
+        explained(&svc, &kind, user(&p), Some("r2")).await,
+        e(held_role("reader", &["read"]), held_role(CREATOR_ROLE, &["read", "write"]))
+    );
+    declare(&svc, &kind, &["delete"]).await;
+    assert_eq!(
+        explained(&svc, &kind, user(&p), Some("r1")).await,
+        e(held_role("reader", &[]), held_role("editor", &[]))
+    );
+    expect_err(svc.explain(&user("not-a-uuid"), &kind, None).await, Status::Invalid, MALFORMED_PLAYER_ID);
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+/// A deleted player not yet swept still holds rows: `actions` answers them and the role count
+/// and `delete_role` see them, while the pages leave the player out; the sweep removes them.
+#[tokio::test]
+async fn a_purge_pending_player_is_answered_flagged_and_counted_until_the_sweep() {
+    let Some(pool) = test_pool().await else { return };
+    let _purge = PURGE_LOCK.lock().await;
+    clear_fixed_players(&pool).await;
+    let (gone, kept) = (fixed_player(0x70), fixed_player(0x71));
+    let (_ctx, svc) = wired(&pool, Some(&[&gone, &kept])).await;
+    let kind = unique_kind(&pool, "pending").await;
+    declare(&svc, &kind, &["read"]).await;
+    svc.create_role(&kind, "reader", strings(&["read"])).await.unwrap();
+    for player in [&gone, &kept] {
+        svc.set_global_role(&kind, &user(player), "reader").await.unwrap();
+        grant(&svc, &kind, "r1", player, "reader").await.unwrap();
+    }
+    plant_tombstone(&svc, &pool, &gone).await;
+
+    let reader = || held_role("reader", &["read"]);
+    let flagged = Explanation { global: reader(), resource: reader(), purged: true };
+    assert_eq!(explained(&svc, &kind, user(&gone), Some("r1")).await, flagged);
+    let alive = Explanation { global: reader(), resource: reader(), purged: false };
+    assert_eq!(explained(&svc, &kind, user(&kept), Some("r1")).await, alive);
+    let holders = |svc: Arc<Service>, kind: String| async move {
+        svc.roles_of_kind(&kind).await.unwrap().into_iter().find(|r| r.name == "reader").unwrap().holders
+    };
+    assert_eq!(holders(svc.clone(), kind.clone()).await, 4);
+    expect_err(svc.delete_role(&kind, "reader").await, Status::Conflict, ROLE_IN_USE);
+    let globals = svc.global_holders_page(&kind, None, 10).await.unwrap();
+    assert_eq!(globals.holders, vec![holder(user(&kept), "reader", true)]);
+    let grants = svc.grants_page(&kind, None, None, None, 10).await.unwrap().grants;
+    assert_eq!(grants, vec![GrantEntry { resource: "r1".into(), principal: user(&kept), role: "reader".into() }]);
+    assert!(svc.grants_page(&kind, None, Some(&user(&gone)), None, 10).await.unwrap().grants.is_empty());
+
+    sweep(&svc, &pool).await;
+    let swept = Explanation { global: None, resource: None, purged: true };
+    assert_eq!(explained(&svc, &kind, user(&gone), Some("r1")).await, swept);
+    assert_eq!(holders(svc.clone(), kind.clone()).await, 2);
+    cleanup(&pool, &[&kind], &[&gone]).await;
+}
+
 #[path = "wire_tests.rs"]
 mod wire_tests;

@@ -23,7 +23,7 @@ use base64::Engine as _;
 use opsapi::Error;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
-use crate::store::{player_lock_key, resource_lock_key, KindRow, Lock, Store};
+use crate::store::{player_lock_key, resource_lock_key, HeldRole, KindEntry, KindRow, Lock, RoleEntry, Store};
 
 /// Conflict: the kind already has a role of that name.
 pub const ROLE_EXISTS: &str = "authz: role exists";
@@ -136,6 +136,8 @@ pub(crate) fn page_limit(limit: u32) -> Result<usize, Error> {
 pub(crate) const RESOURCES_CURSOR: &str = "r";
 pub(crate) const HOLDERS_CURSOR: &str = "h";
 pub(crate) const HOLDERS_OF_KIND_CURSOR: &str = "k";
+pub(crate) const GLOBAL_CURSOR: &str = "g";
+pub(crate) const GRANTS_CURSOR: &str = "t";
 
 /// The opaque cursor: base64url-no-pad over `tag|field|...`, the last row of a page. Every
 /// cursor minted here is far below [`MAX_CURSOR_BYTES`].
@@ -175,12 +177,43 @@ pub(crate) fn decode_resources_cursor(cursor: &str) -> Result<String, Error> {
     Ok(resource)
 }
 
-/// `holders`' cursor: the last (principal_kind, principal_id) of the page.
-pub(crate) fn decode_holders_cursor(cursor: &str) -> Result<(String, String), Error> {
-    let rest = decode_cursor(HOLDERS_CURSOR, cursor)?;
+/// A (principal_kind, principal_id) cursor of `tag`. The id goes last, so a client id holding
+/// `|` stays one field.
+fn decode_principal_cursor(tag: &str, cursor: &str) -> Result<(String, String), Error> {
+    let rest = decode_cursor(tag, cursor)?;
     let (kind, id) = rest.split_once('|').ok_or_else(|| Error::invalid(MALFORMED_CURSOR))?;
     cursor_principal(kind, id)?;
     Ok((kind.to_string(), id.to_string()))
+}
+
+/// `holders`' cursor: the last (principal_kind, principal_id) of the page.
+pub(crate) fn decode_holders_cursor(cursor: &str) -> Result<(String, String), Error> {
+    decode_principal_cursor(HOLDERS_CURSOR, cursor)
+}
+
+/// `global_holders_page`'s cursor: the last (principal_kind, principal_id) of the page.
+pub(crate) fn decode_global_cursor(cursor: &str) -> Result<(String, String), Error> {
+    decode_principal_cursor(GLOBAL_CURSOR, cursor)
+}
+
+/// `grants_page`'s cursor over the last (resource, principal_kind, principal_id) of the page.
+/// The resource is base64url-encoded, since a resource and a client id may both hold `|`.
+pub(crate) fn grants_cursor(resource: &str, principal_kind: &str, principal_id: &str) -> String {
+    encode_cursor(GRANTS_CURSOR, &[principal_kind, &B64.encode(resource), principal_id])
+}
+
+/// The (resource, principal_kind, principal_id) of a [`grants_cursor`].
+pub(crate) fn decode_grants_cursor(cursor: &str) -> Result<(String, String, String), Error> {
+    let rest = decode_cursor(GRANTS_CURSOR, cursor)?;
+    let malformed = || Error::invalid(MALFORMED_CURSOR);
+    let mut parts = rest.splitn(3, '|');
+    let (Some(kind), Some(resource), Some(id)) = (parts.next(), parts.next(), parts.next()) else {
+        return Err(malformed());
+    };
+    let resource = String::from_utf8(B64.decode(resource).map_err(|_| malformed())?).map_err(|_| malformed())?;
+    check_resource(&resource).map_err(|_| malformed())?;
+    cursor_principal(kind, id)?;
+    Ok((resource, kind.to_string(), id.to_string()))
 }
 
 /// `holders_of_kind`'s cursor: the last (principal_kind, principal_id, global, role) of the
@@ -259,8 +292,31 @@ fn unknown_kind() -> Error {
     Error::not_found(UNKNOWN_KIND)
 }
 
+/// A grant row as the operator page lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GrantEntry {
+    pub(crate) resource: String,
+    pub(crate) principal: Principal,
+    pub(crate) role: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GrantsPage {
+    pub(crate) grants: Vec<GrantEntry>,
+    pub(crate) next: Option<String>,
+}
+
+/// [`AuthzQuery::actions`]' answer with the role behind each half, and whether the principal
+/// is a user authz has recorded as deleted, whose rows answer until the sweep.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Explanation {
+    pub(crate) global: Option<HeldRole>,
+    pub(crate) resource: Option<HeldRole>,
+    pub(crate) purged: bool,
+}
+
 /// The authz rules: [`AuthzCatalog`], [`AuthzWrite`] and [`AuthzQuery`] on the wire, the role
-/// edits as inherent methods.
+/// edits and the operator page's reads as inherent methods.
 pub struct Service {
     pub(crate) store: Store,
     /// Set once by `Authz::init`; every grant on a user reads it.
@@ -485,6 +541,118 @@ impl Service {
         tx.commit().await.map_err(internal)?;
         Ok(next)
     }
+
+    /// Every declared kind with its role count, by name.
+    pub(crate) async fn kinds(&self) -> Result<Vec<KindEntry>, Error> {
+        self.store.kinds().await.map_err(internal)
+    }
+
+    /// The kind's roles by name, or NotFound [`UNKNOWN_KIND`].
+    pub(crate) async fn roles_of_kind(&self, kind: &str) -> Result<Vec<RoleEntry>, Error> {
+        check_name("kind", kind)?;
+        self.kind_now(kind).await?;
+        self.store.roles_of_kind(kind).await.map_err(internal)
+    }
+
+    /// A page of the kind's global roles, by principal.
+    pub(crate) async fn global_holders_page(
+        &self,
+        kind: &str,
+        cursor: Option<&str>,
+        limit: u32,
+    ) -> Result<HoldersPage, Error> {
+        check_name("kind", kind)?;
+        let after = cursor.map(decode_global_cursor).transpose()?;
+        let limit = page_limit(limit)?;
+        self.kind_now(kind).await?;
+        let mut rows = self
+            .store
+            .global_holders_page(kind, after.as_ref().map(|(k, id)| (k.as_str(), id.as_str())), limit as i64 + 1)
+            .await
+            .map_err(internal)?;
+        let next = cut_page(&mut rows, limit).map(|(k, id, _)| encode_cursor(GLOBAL_CURSOR, &[k.as_str(), id.as_str()]));
+        let holders = rows
+            .into_iter()
+            .map(|(k, id, role)| Ok(Holder { principal: principal_of(&k, id)?, role, global: true }))
+            .collect::<Result<_, Error>>()?;
+        Ok(HoldersPage { holders, next })
+    }
+
+    /// A page of the kind's grants, by resource then principal, on `resource` and of
+    /// `principal` when given.
+    pub(crate) async fn grants_page(
+        &self,
+        kind: &str,
+        resource: Option<&str>,
+        principal: Option<&Principal>,
+        cursor: Option<&str>,
+        limit: u32,
+    ) -> Result<GrantsPage, Error> {
+        check_name("kind", kind)?;
+        if let Some(resource) = resource {
+            check_resource(resource)?;
+        }
+        let principal = principal.map(query_principal).transpose()?;
+        let after = cursor.map(decode_grants_cursor).transpose()?;
+        let limit = page_limit(limit)?;
+        self.kind_now(kind).await?;
+        let mut rows = self
+            .store
+            .grants_page(
+                kind,
+                resource,
+                principal.as_ref().map(|(k, id)| (*k, id.as_str())),
+                after.as_ref().map(|(r, k, id)| (r.as_str(), k.as_str(), id.as_str())),
+                limit as i64 + 1,
+            )
+            .await
+            .map_err(internal)?;
+        let next = cut_page(&mut rows, limit).map(|(r, k, id, _)| grants_cursor(r, k, id));
+        let grants = rows
+            .into_iter()
+            .map(|(resource, k, id, role)| Ok(GrantEntry { resource, principal: principal_of(&k, id)?, role }))
+            .collect::<Result<_, Error>>()?;
+        Ok(GrantsPage { grants, next })
+    }
+
+    /// The principal's global role and its role on `resource`, each with its answer, as the
+    /// stored (principal_kind, principal_id); NotFound [`UNKNOWN_KIND`] for an undeclared kind.
+    async fn answer(
+        &self,
+        principal: &Principal,
+        kind: &str,
+        resource: Option<&str>,
+    ) -> Result<((&'static str, String), Option<HeldRole>, Option<HeldRole>), Error> {
+        let (principal_kind, principal_id) = query_principal(principal)?;
+        check_name("kind", kind)?;
+        if let Some(resource) = resource {
+            check_resource(resource)?;
+        }
+        let (global, on_resource) = self
+            .store
+            .actions(kind, principal_kind, &principal_id, resource)
+            .await
+            .map_err(internal)?
+            .ok_or_else(unknown_kind)?;
+        Ok(((principal_kind, principal_id), global, on_resource))
+    }
+
+    /// The effective preview: [`AuthzQuery::actions`]' answer with the roles behind it.
+    pub(crate) async fn explain(
+        &self,
+        principal: &Principal,
+        kind: &str,
+        resource: Option<&str>,
+    ) -> Result<Explanation, Error> {
+        let ((principal_kind, principal_id), global, resource) = self.answer(principal, kind, resource).await?;
+        let purged = if principal_kind == USER {
+            let mut conn = self.store.pool.acquire().await.map_err(internal)?;
+            self.store.is_player_purged_tx(&mut conn, &principal_id).await.map_err(internal)?
+        } else {
+            false
+        };
+        Ok(Explanation { global, resource, purged })
+    }
 }
 
 #[async_trait]
@@ -575,18 +743,9 @@ impl AuthzWrite for Service {
 #[async_trait]
 impl AuthzQuery for Service {
     async fn actions(&self, principal: Principal, kind: String, resource: Option<String>) -> Result<Actions, Error> {
-        let (principal_kind, principal_id) = query_principal(&principal)?;
-        check_name("kind", &kind)?;
-        if let Some(resource) = &resource {
-            check_resource(resource)?;
-        }
-        let (global, on_resource) = self
-            .store
-            .actions(&kind, principal_kind, &principal_id, resource.as_deref())
-            .await
-            .map_err(internal)?
-            .ok_or_else(unknown_kind)?;
-        Ok(Actions { global: global.unwrap_or_default(), resource: on_resource.unwrap_or_default() })
+        let (_, global, on_resource) = self.answer(&principal, &kind, resource.as_deref()).await?;
+        let actions = |held: Option<HeldRole>| held.map(|h| h.actions).unwrap_or_default();
+        Ok(Actions { global: actions(global), resource: actions(on_resource) })
     }
 
     async fn resources_for(

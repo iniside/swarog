@@ -63,7 +63,39 @@ pub(crate) struct RoleRow {
     pub(crate) revision: i64,
 }
 
+/// A declared kind as the operator page lists it: its row and how many roles it has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct KindEntry {
+    pub(crate) kind: String,
+    pub(crate) row: KindRow,
+    pub(crate) roles: i64,
+}
+
+/// A role as the operator page shows it. `holders` counts every grant and global role row
+/// naming it, a deleted player's not yet swept included, as `role_held_tx` does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RoleEntry {
+    pub(crate) name: String,
+    pub(crate) actions: Vec<String>,
+    pub(crate) full_catalog: bool,
+    pub(crate) revision: i64,
+    pub(crate) holders: i64,
+}
+
+/// A role a principal holds and the actions it answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HeldRole {
+    pub(crate) role: String,
+    pub(crate) actions: Vec<String>,
+}
+
 type KindTuple = (String, Vec<String>, String, i64);
+
+type HeldTuple = (Option<String>, Option<Vec<String>>, Option<String>, Option<Vec<String>>);
+
+fn held(role: Option<String>, actions: Option<Vec<String>>) -> Option<HeldRole> {
+    role.map(|role| HeldRole { role, actions: actions.unwrap_or_default() })
+}
 
 fn kind_row((owner, actions, creator_role, revision): KindTuple) -> KindRow {
     KindRow { owner, actions, creator_role, revision }
@@ -287,7 +319,7 @@ impl Store {
         .await
     }
 
-    /// A plain read: the caller holds the player lock, which the purge sweep takes too.
+    /// A plain read; a writer calls it under the player lock, which the purge sweep takes too.
     pub(crate) async fn is_player_purged_tx(
         &self,
         conn: &mut PgConnection,
@@ -474,31 +506,34 @@ impl Store {
     /// The principal's actions on the kind, each answered by [`ROLE_ANSWER`]: through its global
     /// role, and through its role on `resource` when one is asked. `None` when the kind is
     /// undeclared. One statement, so the catalog and both roles are read from one snapshot.
+    /// The principal's global role and its role on `resource`, each with its answer; `None`
+    /// when the kind is undeclared. The primary keys allow at most one row per lateral join.
     pub(crate) async fn actions(
         &self,
         kind: &str,
         principal_kind: &str,
         principal_id: &str,
         resource: Option<&str>,
-    ) -> Result<Option<(Option<Vec<String>>, Option<Vec<String>>)>, sqlx::Error> {
+    ) -> Result<Option<(Option<HeldRole>, Option<HeldRole>)>, sqlx::Error> {
         let sql = format!(
-            "SELECT \
-             (SELECT {ROLE_ANSWER} FROM authz.global_roles g \
+            "SELECT gr.role, gr.actions, rr.role, rr.actions FROM authz.kinds k \
+             LEFT JOIN LATERAL (SELECT g.role, {ROLE_ANSWER} AS actions FROM authz.global_roles g \
               JOIN authz.roles r ON r.kind = g.kind AND r.name = g.role \
-              WHERE g.kind = k.kind AND g.principal_kind = $2 AND g.principal_id = $3), \
-             (SELECT {ROLE_ANSWER} FROM authz.grants g \
+              WHERE g.kind = k.kind AND g.principal_kind = $2 AND g.principal_id = $3) gr ON true \
+             LEFT JOIN LATERAL (SELECT g.role, {ROLE_ANSWER} AS actions FROM authz.grants g \
               JOIN authz.roles r ON r.kind = g.kind AND r.name = g.role \
               WHERE g.kind = k.kind AND g.resource = $4::text \
-              AND g.principal_kind = $2 AND g.principal_id = $3) \
-             FROM authz.kinds k WHERE k.kind = $1"
+              AND g.principal_kind = $2 AND g.principal_id = $3) rr ON true \
+             WHERE k.kind = $1"
         );
-        sqlx::query_as(&sql)
+        let row: Option<HeldTuple> = sqlx::query_as(&sql)
             .bind(kind)
             .bind(principal_kind)
             .bind(principal_id)
             .bind(resource)
             .fetch_optional(&self.pool)
-            .await
+            .await?;
+        Ok(row.map(|(g_role, g_actions, r_role, r_actions)| (held(g_role, g_actions), held(r_role, r_actions))))
     }
 
     /// Whether `action` is in the kind's catalog, and whether the principal's global role holds
@@ -611,6 +646,106 @@ impl Store {
             .bind(after.map(|a| a.1))
             .bind(after.map(|a| a.2))
             .bind(after.map(|a| a.3))
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await
+    }
+
+    /// Every declared kind with its role count, by name, bytewise.
+    pub(crate) async fn kinds(&self) -> Result<Vec<KindEntry>, sqlx::Error> {
+        let rows: Vec<(String, String, Vec<String>, String, i64, i64)> = sqlx::query_as(
+            "SELECT k.kind, k.owner, k.actions, k.creator_role, k.revision, \
+             (SELECT count(*) FROM authz.roles r WHERE r.kind = k.kind) \
+             FROM authz.kinds k ORDER BY k.kind COLLATE \"C\"",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(kind, owner, actions, creator_role, revision, roles)| KindEntry {
+                kind,
+                row: kind_row((owner, actions, creator_role, revision)),
+                roles,
+            })
+            .collect())
+    }
+
+    /// The kind's roles by name, bytewise.
+    pub(crate) async fn roles_of_kind(&self, kind: &str) -> Result<Vec<RoleEntry>, sqlx::Error> {
+        let sql = format!(
+            "SELECT r.name, {ROLE_ANSWER}, r.full_catalog, r.revision, \
+             (SELECT count(*) FROM authz.grants h WHERE h.kind = r.kind AND h.role = r.name) \
+             + (SELECT count(*) FROM authz.global_roles h WHERE h.kind = r.kind AND h.role = r.name) \
+             FROM authz.roles r JOIN authz.kinds k ON k.kind = r.kind \
+             WHERE r.kind = $1 ORDER BY r.name COLLATE \"C\""
+        );
+        let rows: Vec<(String, Vec<String>, bool, i64, i64)> =
+            sqlx::query_as(&sql).bind(kind).fetch_all(&self.pool).await?;
+        Ok(rows
+            .into_iter()
+            .map(|(name, actions, full_catalog, revision, holders)| RoleEntry {
+                name,
+                actions,
+                full_catalog,
+                revision,
+                holders,
+            })
+            .collect())
+    }
+
+    /// Up to `limit` global roles of the kind as (principal_kind, principal_id, role), after
+    /// `after` in (principal_kind, principal_id) order, bytewise, without deleted players.
+    pub(crate) async fn global_holders_page(
+        &self,
+        kind: &str,
+        after: Option<(&str, &str)>,
+        limit: i64,
+    ) -> Result<Vec<(String, String, String)>, sqlx::Error> {
+        let sql = format!(
+            "SELECT h.principal_kind, h.principal_id, h.role FROM authz.global_roles h \
+             WHERE h.kind = $1 AND {NOT_PURGED} \
+             AND ($2::text IS NULL OR (h.principal_kind COLLATE \"C\", h.principal_id COLLATE \"C\") \
+             > ($2::text, $3::text)) \
+             ORDER BY h.principal_kind COLLATE \"C\", h.principal_id COLLATE \"C\" LIMIT $4"
+        );
+        sqlx::query_as(&sql)
+            .bind(kind)
+            .bind(after.map(|a| a.0))
+            .bind(after.map(|a| a.1))
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await
+    }
+
+    /// Up to `limit` grants of the kind as (resource, principal_kind, principal_id, role), on
+    /// `resource` and of `principal` when given, after `after` in (resource, principal_kind,
+    /// principal_id) order, bytewise, without deleted players.
+    pub(crate) async fn grants_page(
+        &self,
+        kind: &str,
+        resource: Option<&str>,
+        principal: Option<(&str, &str)>,
+        after: Option<(&str, &str, &str)>,
+        limit: i64,
+    ) -> Result<Vec<(String, String, String, String)>, sqlx::Error> {
+        let sql = format!(
+            "SELECT h.resource, h.principal_kind, h.principal_id, h.role FROM authz.grants h \
+             WHERE h.kind = $1 AND {NOT_PURGED} \
+             AND ($2::text IS NULL OR h.resource = $2::text) \
+             AND ($3::text IS NULL OR (h.principal_kind = $3::text AND h.principal_id = $4::text)) \
+             AND ($5::text IS NULL OR (h.resource COLLATE \"C\", h.principal_kind COLLATE \"C\", \
+             h.principal_id COLLATE \"C\") > ($5::text, $6::text, $7::text)) \
+             ORDER BY h.resource COLLATE \"C\", h.principal_kind COLLATE \"C\", h.principal_id COLLATE \"C\" \
+             LIMIT $8"
+        );
+        sqlx::query_as(&sql)
+            .bind(kind)
+            .bind(resource)
+            .bind(principal.map(|p| p.0))
+            .bind(principal.map(|p| p.1))
+            .bind(after.map(|a| a.0))
+            .bind(after.map(|a| a.1))
+            .bind(after.map(|a| a.2))
             .bind(limit)
             .fetch_all(&self.pool)
             .await

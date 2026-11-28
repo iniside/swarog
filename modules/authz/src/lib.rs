@@ -11,7 +11,9 @@
 pub mod conformance;
 
 mod projection;
+#[cfg_attr(not(test), expect(dead_code, reason = "the operator page's reads, until the admin provider calls them"))]
 mod service;
+#[cfg_attr(not(test), expect(dead_code, reason = "the operator page's reads, until the admin provider calls them"))]
 mod store;
 
 pub use service::{Service, ROLE_EXISTS, ROLE_IN_USE, STALE_REVISION};
