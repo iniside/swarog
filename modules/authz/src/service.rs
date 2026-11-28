@@ -278,9 +278,10 @@ impl Service {
         Ok(next)
     }
 
-    /// Deletes a role nothing holds. A held role or the kind's creator role is Conflict
-    /// [`ROLE_IN_USE`], checked under the role's `FOR UPDATE`; the foreign keys back the check,
-    /// and their violation answers the same.
+    /// Deletes a role nothing holds. A `full_catalog` role, the default creator role among
+    /// them, is Invalid [`FULL_CATALOG_ROLE`], checked first. A held role, or a creator role
+    /// [`Service::set_creator_role`] set, is Conflict [`ROLE_IN_USE`], checked under the role's
+    /// `FOR UPDATE`; the foreign keys back the check, and their violation answers the same.
     pub async fn delete_role(&self, kind: &str, name: &str) -> Result<(), Error> {
         check_name("kind", kind)?;
         check_name("role", name)?;

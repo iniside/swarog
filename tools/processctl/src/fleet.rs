@@ -205,7 +205,7 @@ pub const SPLITPROOF_ASSERTION_POOL_MAX: u32 = 4;
 /// leaderboard-svc — cloned from the canonical spec, so it reserves exactly what any
 /// DB-backed split service does — alongside the whole fleet. It is deliberately not a
 /// fleet member (that would trip the fleet-drift preflight), so the budget must charge
-/// it here or the real peak is 15 DB-backed processes against a 14-process model.
+/// it here or the real peak is one DB-backed process more than the fleet charges.
 pub const SPLITPROOF_REPLICA_SESSIONS: u32 = SPLIT_SERVICE_POOL_MAX + PLANE_DEDICATED_SESSIONS;
 
 /// Sessions the local Postgres reserves for dev tooling running ALONGSIDE the fleet,
@@ -841,6 +841,9 @@ pub fn game_backend_fleet_with_environment(
     };
 
     let mut accounts = service("accounts-svc", 8084, Some(9003), vec![]);
+    // accounts-svc serves the `Directory` a grant checks its player against.
+    let mut authz = service("authz-svc", 8100, Some(9018), vec!["accounts-svc"]);
+    peer(&mut authz.env, "ACCOUNTS", 9003);
     let mut apikeys = service("apikeys-svc", 8091, Some(9009), vec![]);
     let audit = service("audit-svc", 8086, Some(9004), vec![]);
     let mut scheduler = service("scheduler-svc", 8087, Some(9005), vec![]);
@@ -1074,8 +1077,9 @@ pub fn game_backend_fleet_with_environment(
     }
 
     FleetSpec::new(vec![
-        accounts, apikeys, audit, scheduler, rating, leaderboard, matches, config, characters,
-        inventory, wallet, notifications, mail, friends, groups, storage, party, gateway, admin,
+        accounts, authz, apikeys, audit, scheduler, rating, leaderboard, matches, config,
+        characters, inventory, wallet, notifications, mail, friends, groups, storage, party,
+        gateway, admin,
     ])
     .expect("the built-in game backend fleet is internally valid")
 }

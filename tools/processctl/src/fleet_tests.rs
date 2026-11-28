@@ -197,6 +197,7 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
         .collect();
     let expected: Vec<ServiceRow> = vec![
         ("accounts-svc", "accounts-svc", 8084, Some(9003), None, vec![]),
+        ("authz-svc", "authz-svc", 8100, Some(9018), None, vec!["accounts-svc"]),
         ("apikeys-svc", "apikeys-svc", 8091, Some(9009), None, vec![]),
         ("audit-svc", "audit-svc", 8086, Some(9004), None, vec![]),
         ("scheduler-svc", "scheduler-svc", 8087, Some(9005), None, vec![]),
@@ -218,7 +219,7 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
     ];
 
     // Per-service diff, the shape `FleetSpec::validate_names` reports drift in: a reader
-    // gets the service that moved, not two 16-element vectors to align by eye.
+    // gets the service that moved, not two long vectors to align by eye.
     let mut drift: Vec<String> = Vec::new();
     for want in &expected {
         match actual.iter().find(|got| got.0 == want.0) {

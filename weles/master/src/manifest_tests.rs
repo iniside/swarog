@@ -85,7 +85,7 @@ fn expected(pairs: &[(&str, &str)]) -> BTreeMap<OsString, OsString> {
 }
 
 /// ONE table-driven golden over the COMPLETE composed env (modulo the allowlist
-/// strip) for ALL 16 split services + the monolith — composed from the SHIPPED
+/// strip) for EVERY split service + the monolith — composed from the SHIPPED
 /// `fleet.split.toml` / `fleet.monolith.toml`, not a Rust table. Deliberately
 /// verbose: every expected map is written out in full, so ANY drifted key or
 /// value — added, removed, or changed — fails this test by name.
@@ -116,6 +116,17 @@ fn full_fleet_env_goldens() {
                 ("ACCOUNTS_SIGNING_KEK", "c3dhcm9nLWRldi1hY2NvdW50cy1zaWduaW5nLWtlayE="),
                 ("ACCOUNTS_OIDC_ISSUER", "http://localhost:8082/accounts/oidc"),
                 ("TRUSTED_PROXY_CIDRS", "127.0.0.1/32"),
+            ],
+        ),
+        (
+            "authz-svc",
+            &[
+                ("PORT", ":8100"),
+                ("EDGE_ADDR", ":9018"),
+                ("DATABASE_POOL_MAX_CONNECTIONS", "3"),
+                ("EDGE_CA_CERT", CA_CERT),
+                ("EDGE_CA_KEY", CA_KEY),
+                ("ACCOUNTS_EDGE_ADDR", "127.0.0.1:9003"),
             ],
         ),
         (

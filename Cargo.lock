@@ -3114,6 +3114,7 @@ dependencies = [
  "accountsapi",
  "anyhow",
  "apikeysapi",
+ "authzapi",
  "charactersapi",
  "configapi",
  "controlplane",

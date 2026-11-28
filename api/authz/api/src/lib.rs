@@ -138,16 +138,18 @@ pub trait AuthzCatalog: Send + Sync {
 /// Grant writes. Each op is an idempotent upsert or delete: a replay gives the same answer and
 /// leaves the same state. A write naming a `Client` principal is Invalid
 /// [`CLIENT_PRINCIPALS_NOT_YET`]. An undeclared kind is NotFound [`UNKNOWN_KIND`]. `grant` and
-/// `grant_creator` on a `User` principal ask the Directory for the player first: a player it
-/// does not know is NotFound [`UNKNOWN_PLAYER`], an outage is Unavailable. A player authz has
+/// `grant_creator` on a `User` principal ask the Directory for the player first, before the
+/// kind is checked: a player it does not know is NotFound [`UNKNOWN_PLAYER`] and an outage is
+/// Unavailable, even when the kind is undeclared. A player authz has
 /// recorded as deleted is Conflict [`PLAYER_DELETED`], checked inside the write's transaction.
 #[rpc(prefix = "authz")]
 #[async_trait]
 pub trait AuthzWrite: Send + Sync {
-    /// Gives `principal` the role `role` on `resource`, replacing the role it held there. An
-    /// undeclared kind is NotFound [`UNKNOWN_KIND`]; a role the kind lacks is NotFound
-    /// [`UNKNOWN_ROLE`]. A player the Directory does not know is NotFound [`UNKNOWN_PLAYER`]; a
-    /// deleted player is Conflict [`PLAYER_DELETED`]. A dropped resource is Conflict
+    /// Gives `principal` the role `role` on `resource`, replacing the role it held there. A
+    /// player the Directory does not know is NotFound [`UNKNOWN_PLAYER`] (an outage is
+    /// Unavailable), checked before the kind; then an undeclared kind is NotFound
+    /// [`UNKNOWN_KIND`] and a role the kind lacks is NotFound [`UNKNOWN_ROLE`]. A deleted player
+    /// is Conflict [`PLAYER_DELETED`]. A dropped resource is Conflict
     /// [`RESOURCE_DROPPED`]: a resource id is never reusable, so a consumer that re-creates a
     /// resource gives it a new id.
     #[retry_safe]
@@ -170,7 +172,9 @@ pub trait AuthzWrite: Send + Sync {
     ) -> Result<(), Error>;
 
     /// Gives `principal` the kind's creator role on `resource`, as [`AuthzWrite::grant`] does
-    /// with that role, with the same answers. An undeclared kind is NotFound [`UNKNOWN_KIND`].
+    /// with that role, with the same answers: the Directory check runs first, so an unknown
+    /// player is NotFound [`UNKNOWN_PLAYER`] (an outage Unavailable) before an undeclared kind is
+    /// NotFound [`UNKNOWN_KIND`].
     #[retry_safe]
     async fn grant_creator(
         &self,
