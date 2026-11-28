@@ -126,6 +126,13 @@ fn rpc_modules() -> Vec<RpcModule> {
             accountsapi::directory_rpc::describe().ops,
         ),
         (
+            "accountsapi::resource_servers_rpc",
+            accountsapi::resource_servers_rpc::route_bindings(),
+            accountsapi::resource_servers_rpc::wire_ops(),
+            accountsapi::resource_servers_rpc::body_shapes(),
+            accountsapi::resource_servers_rpc::describe().ops,
+        ),
+        (
             "accountsapi::token_state_rpc",
             accountsapi::token_state_rpc::route_bindings(),
             accountsapi::token_state_rpc::wire_ops(),

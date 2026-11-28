@@ -3,13 +3,14 @@
 //! under its registry key while contributing ZERO `#[http]` route bindings — the
 //! collision-avoidance the D2 route table (rebuilt from each svc's `describe()`) needs —
 //! and that the EXISTING bundled path is unchanged (still provides `Auth` AND contributes
-//! the auth routes), so no non-D2 consumer regresses.
+//! the auth routes), so no non-D2 consumer regresses. Also the `ResourceServers` client's
+//! round trip over a live edge, the path a module in another process declares through.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use accountsapi::{Auth, TokenState};
+use accountsapi::{Auth, ResourceServer, ResourceServers, TokenState};
 use lifecycle::Context;
-use opsapi::{Caller, Error, RetryMode};
+use opsapi::{Caller, Error, RetryMode, Status};
 
 /// A `Caller` that must never be dialed: the factory closures only WRAP it into a
 /// generated `Client` and `provide` that under the registry key (register is lazy — no
@@ -73,6 +74,12 @@ fn provide_factories_provides_token_state_without_contributing_routes() {
             .is_none(),
         "provide_factories must provide only the TokenState sync dep, not dyn Auth"
     );
+    assert!(
+        ctx.registry()
+            .try_require::<dyn ResourceServers>(&registry::key("accounts", "resource_servers"))
+            .is_none(),
+        "provide_factories must not provide accounts.resource_servers"
+    );
 }
 
 #[test]
@@ -91,6 +98,12 @@ fn remote_factories_still_bundles_provide_and_auth_routes() {
             .try_require::<dyn Auth>(&registry::key("accounts", "auth"))
             .is_some(),
         "bundled path still provides accounts.auth"
+    );
+    assert!(
+        ctx.registry()
+            .try_require::<dyn ResourceServers>(&registry::key("accounts", "resource_servers"))
+            .is_some(),
+        "bundled path provides accounts.resource_servers"
     );
 
     // And it still contributes exactly the auth #[http] route Operations — the behavior
@@ -113,4 +126,67 @@ fn remote_factories_still_bundles_provide_and_auth_routes() {
         expected.len(),
         "BINDING_SLOT matches the auth route Operations"
     );
+}
+
+/// A `ResourceServers` that keeps what it receives and answers `answer`.
+struct RecordingResourceServers {
+    seen: Mutex<Vec<ResourceServer>>,
+    answer: Result<(), Error>,
+}
+
+#[async_trait::async_trait]
+impl ResourceServers for RecordingResourceServers {
+    async fn declare_resource_server(&self, server: ResourceServer) -> Result<(), Error> {
+        self.seen.lock().unwrap().push(server);
+        self.answer.clone()
+    }
+}
+
+fn lore_server() -> ResourceServer {
+    ResourceServer {
+        owner: "lore".into(),
+        audience: "https://lore.example".into(),
+        resource_template: "https://lore.example/repos/{id}".into(),
+        resource_id_template: "urc-{id}".into(),
+        kind: "lore".into(),
+        required_action: "read".into(),
+        actions: vec!["read".into(), "write".into()],
+    }
+}
+
+/// Serves `impl_` through the generated adapters on a live edge and returns the generated
+/// client dialed to it, with the running server to close.
+async fn over_edge(
+    impl_: Arc<RecordingResourceServers>,
+) -> (crate::resource_servers_rpc::Client, edge::RunningServer) {
+    let ca = edge::DevCA::generate().unwrap();
+    let mut server = edge::Server::new();
+    crate::resource_servers_rpc::register_server(&mut server, impl_);
+    let running = server.listen("127.0.0.1:0".parse().unwrap(), &ca).unwrap();
+    let caller: Arc<dyn Caller> = Arc::new(edge::Client::dial(running.local_addr(), &ca).await.unwrap());
+    (crate::resource_servers_rpc::Client::new(caller), running)
+}
+
+#[tokio::test]
+async fn declare_resource_server_round_trips_the_declaration_over_the_edge() {
+    let impl_ = Arc::new(RecordingResourceServers { seen: Mutex::new(Vec::new()), answer: Ok(()) });
+    let (client, running) = over_edge(impl_.clone()).await;
+
+    client.declare_resource_server(lore_server()).await.unwrap();
+    assert_eq!(*impl_.seen.lock().unwrap(), vec![lore_server()], "the peer receives every field as sent");
+    running.close();
+}
+
+#[tokio::test]
+async fn declare_resource_server_conflict_comes_back_as_conflict() {
+    let impl_ = Arc::new(RecordingResourceServers {
+        seen: Mutex::new(Vec::new()),
+        answer: Err(Error::conflict("accounts: audience already declared by another owner")),
+    });
+    let (client, running) = over_edge(impl_).await;
+
+    let err = client.declare_resource_server(lore_server()).await.unwrap_err();
+    assert_eq!(err.status, Status::Conflict);
+    assert_eq!(err.msg, "accounts: audience already declared by another owner");
+    running.close();
 }
