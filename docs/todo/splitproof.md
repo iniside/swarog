@@ -94,6 +94,11 @@ _None._
   The expected-red list sorts only checks that failed. Deleting a call such as
   `oidc_device_checks::assertions` removes all its checks and the run stays green. Fix: a committed list
   of required check ids that every run compares against. Source: test-author of 9489f278 (2026-11-28).
+- [ ] **DG2 bounds the poll stamp only from below**
+  The `stamped` read in `oidc_device_checks::checks` checks `last_polled_at >= before`, so a stamp written
+  in the future (for example the next allowed poll time) still passes DG2, and DG3 overwrites it. Fix: add
+  `AND last_polled_at <= now()` to the same read, and `COALESCE` it so a missing stamp reds DG2, not DG0.
+  Source: review of 9ade0056 (2026-11-28).
 
 ### Known limits (admin-control-plane-redesign step 16)
 
