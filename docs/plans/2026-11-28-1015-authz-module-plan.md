@@ -2,7 +2,14 @@
 
 Date: 2026-11-28
 Parent: docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md, Phase B, Step 5a.
-Status: approved (owner, 2026-11-28, "tak mozesz go robic"); Step 1 waits for oidc-device-grant Step 6 to free the machine
+Status: approved (owner, 2026-11-28, "tak mozesz go robic"); Step 1 done (204611f6, review PASS)
+Erratum (2026-11-28, Step 1): the `tools/conformance/src/policy.rs` rows and the `input-fields.golden.tsv` re-bless
+move to Step 2, because conformance scans an `api/<name>` crate only once `modules/<name>` exists
+(`rpc_contract_model::served_domains`). Step 2 also documents and tests that every catalog/write op naming an
+undeclared kind answers `UNKNOWN_KIND`, and fixes the `AuthzWrite` doc so `PLAYER_DELETED` comes from the
+`purged_players` check and a player gone from the Directory is `UNKNOWN_PLAYER`. Step 2 runs as 2a (module,
+`cmd/authz-svc`, `cmd/server`, checkmodules, conformance) and 2b (opscatalog-gen, fleet, weles); crate-level tests
+per part, the workspace suite at plan end.
 Research: three researcher passes (patterns and overlap; API surface; wiring and hand lists), 2026-11-28.
 Plan review: core-reviewer (opus), changes required, 6 items and 3 minor; all applied below (gate lists
 moved into the steps that create what they list; D2a, D6, D7, D8, D9a added or rewritten).
