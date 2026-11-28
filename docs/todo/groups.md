@@ -1,6 +1,6 @@
 # Groups
 
-Last updated: 2026-11-24
+Last updated: 2026-11-28
 
 ## In progress
 
@@ -13,7 +13,9 @@ _None._
   workspace runs during the admin redesign (2026-11) and passed on rerun. On 2026-11-24 it
   failed alone too (`-- --test-threads=1`): its precondition (`purge_tests.rs:418`) found
   foreign `groups.purged_players` rows already in the shared DB, so it fails whenever earlier
-  runs or seeded players leave due tombstones behind; the test assumes an empty table.
+  runs or seeded players leave due tombstones behind; the test assumes an empty table. On
+  2026-11-28 the same precondition failed
+  `a_skipped_player_rotates_behind_fresh_tombstones_and_is_purged_later` in a workspace run.
 - [ ] **Push nudge or notification for group invites and membership changes**
   GROUPS-01. Neither `modules/groups` nor `modules/notifications/src` handles
   group events (Grep lower bound: no `nudge`/`pushapi`/`notificationsapi` in
