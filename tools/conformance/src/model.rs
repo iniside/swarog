@@ -83,6 +83,11 @@ pub struct CapCase {
     /// this case proves, or `None` for every other case. The writer check matches on this
     /// field alone, never on `name`.
     pub writer: Option<&'static str>,
+    /// The per-provider credential cap this case proves, as `(InputKey::wire_method,
+    /// provider name)` — the op whose `credential` field it drives and the registry
+    /// provider whose own `max_credential_bytes` its `cap` states — or `None` for every
+    /// other case. The credential check matches on this field alone, never on `name`.
+    pub credential: Option<(&'static str, &'static str)>,
     /// The input-policy rows this case proves, as `(InputKey::wire_method,
     /// InputKey::wire_field_name)` pairs, or `&[]` for a case that proves none (an admin
     /// form, a writer's `cp.invoke` value, a per-provider credential). Each pair names

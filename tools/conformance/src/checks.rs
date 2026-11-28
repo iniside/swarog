@@ -105,41 +105,45 @@ pub fn drift_findings(
     findings
 }
 
-/// The reviewed per-provider credential caps of `accounts.loginFederated`.
+/// The ops whose `credential` wire field is bounded by the RESOLVED provider's own
+/// `CredentialVerifier::max_credential_bytes` (both traverse
+/// `accounts::Service::verify_credential`). Each needs one case per registry provider;
+/// each is the method of a [`PROVEN_ELSEWHERE`] `credential` carve-out naming
+/// [`credential_cap_findings`], and that pairing is itself checked there.
+pub const CREDENTIAL_METHODS: &[&str] = &["accounts.link", "accounts.loginFederated"];
+
+/// The reviewed per-provider credential caps of [`CREDENTIAL_METHODS`].
 ///
-/// The wire field `credential` is ONE `InputKey`, so its `Validated` row can state only
-/// one number — but the cap it names is `CredentialVerifier::max_credential_bytes`,
-/// which every provider answers for itself. Before `guest` there was one implementor
-/// and the row was accidentally exact; a second verifier with a shorter bound makes the
-/// row true only for the widest provider, and nothing in the OIDC-shaped `CapCase` would
-/// notice. This list is that missing notice: it is diffed against the registry accounts
-/// actually builds before any assertion runs, so a new provider, a changed bound, or a
-/// verifier the production construction stopped registering each names itself here.
-/// Each row is `(provider, cap, the CapCase that executes that cap)`. The third column
-/// is what keeps the link from being a coincidence: several unrelated accounts caps
-/// happen to be 128 bytes, so matching by NUMBER alone would let a deleted guest fixture
-/// stay green behind the session-token case. The mapping is one CapCase per PROVIDER,
-/// never per number: epic and google share a bound today, and one shared case would
-/// execute whichever verifier the case happened to hold and leave the other unprobed.
-pub const CREDENTIAL_CAPS: &[(&str, usize, &str)] = &[
-    ("epic", 65_536, "accounts federated epic credential"),
-    ("google", 65_536, "accounts federated google credential"),
-    ("guest", 128, "accounts federated guest ticket"),
+/// The wire field `credential` is ONE `InputKey` per op, so its `Validated` row can state
+/// only one number — but the cap it names is `CredentialVerifier::max_credential_bytes`,
+/// which every provider answers for itself. Before `guest` there was one implementor and
+/// the row was accidentally exact; a second verifier with a shorter bound makes the row
+/// true only for the widest provider. This list is that missing notice: it is diffed
+/// against the registry accounts actually builds before any assertion runs, so a new
+/// provider, a changed bound, or a verifier the production construction stopped
+/// registering each names itself here. Each row is `(provider, cap)`; the case that
+/// executes a cap is bound by its typed [`crate::model::CapCase::credential`] field, one
+/// per (op, provider) and never by name or number: several unrelated accounts caps happen
+/// to be 128 bytes, and epic and google share a bound, so a number-only or shared case
+/// would leave a provider's own cap unprobed.
+pub const CREDENTIAL_CAPS: &[(&str, usize)] = &[
+    ("epic", 65_536),
+    ("google", 65_536),
+    ("guest", 128),
 ];
 
 /// Phase 1b (credentials) — the per-provider cap tripwire. `registry` is the cap map the
 /// production `ProviderConfig::from_vars -> providers` path yields, `known` is accounts'
-/// own `KNOWN_PROVIDERS`, and `entries` supplies accounts' executable cap fixtures. Four
-/// independent drifts, each its own line with the concrete fix.
+/// own `KNOWN_PROVIDERS`, and `entries` supplies accounts' executable cap fixtures. The
+/// hand table is diffed against the registry, then every (op in [`CREDENTIAL_METHODS`],
+/// registry provider) pair needs exactly one accounts case whose `CapCase::credential`
+/// names it at that provider's own cap. Each drift is its own line with the concrete fix.
 pub fn credential_cap_findings(
     registry: &BTreeMap<String, usize>,
     known: &[&str],
     entries: &[Entry],
 ) -> Vec<String> {
-    let listed: BTreeMap<&str, (usize, &str)> = CREDENTIAL_CAPS
-        .iter()
-        .map(|(provider, cap, case)| (*provider, (*cap, *case)))
-        .collect();
+    let listed: BTreeMap<&str, usize> = CREDENTIAL_CAPS.iter().copied().collect();
     let mut findings = Vec::new();
 
     for name in known {
@@ -158,13 +162,13 @@ pub fn credential_cap_findings(
             None => findings.push(format!(
                 "accounts registers a {name} credential verifier with a {cap}-byte cap that \
                  checks::CREDENTIAL_CAPS does not list — add (\"{name}\", {cap}) and give \
-                 accounts an input-byte-caps CapCase probing {name}'s own \
-                 max_credential_bytes"
+                 accounts one input-byte-caps CapCase per credential op whose \
+                 CapCase::credential names {name}"
             )),
-            Some((listed_cap, _)) if listed_cap != cap => findings.push(format!(
+            Some(listed_cap) if listed_cap != cap => findings.push(format!(
                 "{name}'s credential cap is {cap} bytes in accounts but {listed_cap} in \
-                 checks::CREDENTIAL_CAPS — the accounts.loginFederated credential policy row \
-                 states the widest of these, so re-review the row before updating the list"
+                 checks::CREDENTIAL_CAPS — the credential policy rows state the widest of \
+                 these, so re-review them before updating the list"
             )),
             Some(_) => {}
         }
@@ -178,24 +182,75 @@ pub fn credential_cap_findings(
         }
     }
 
-    let probed: BTreeSet<(&str, usize)> = entries
+    for method in CREDENTIAL_METHODS {
+        let carved = PROVEN_ELSEWHERE.iter().any(|(m, f, why)| {
+            m == method && *f == "credential" && why.starts_with("credential_cap_findings")
+        });
+        if !carved {
+            findings.push(format!(
+                "checks::CREDENTIAL_METHODS names {method}, but checks::PROVEN_ELSEWHERE carves \
+                 out no {method} credential row citing credential_cap_findings"
+            ));
+        }
+    }
+    for (method, field, why) in PROVEN_ELSEWHERE {
+        if why.starts_with("credential_cap_findings")
+            && !(*field == "credential" && CREDENTIAL_METHODS.contains(method))
+        {
+            findings.push(format!(
+                "checks::PROVEN_ELSEWHERE cites credential_cap_findings for {method} {field}, \
+                 which checks::CREDENTIAL_METHODS does not bind — nothing would execute it"
+            ));
+        }
+    }
+
+    let mut bound: BTreeMap<(&str, &str), Vec<(&str, usize)>> = BTreeMap::new();
+    let cases = entries
         .iter()
         .find(|entry| entry.module == "accounts")
         .and_then(|entry| match entry.stance(Convention::InputByteCaps) {
-            Some(Stance::Applies(Fixture::InputByteCaps(cases))) => Some(cases),
+            Some(Stance::Applies(Fixture::InputByteCaps(cases))) => Some(cases.as_slice()),
             _ => None,
         })
-        .map(|cases| cases.iter().map(|case| (case.name, case.cap)).collect())
         .unwrap_or_default();
-    for (name, cap) in registry {
-        let Some((_, case)) = listed.get(name.as_str()) else {
-            continue;
-        };
-        if !probed.contains(&(*case, *cap)) {
+    for case in cases {
+        if let Some((method, provider)) = case.credential {
+            bound.entry((method, provider)).or_default().push((case.name, case.cap));
+        }
+    }
+    for method in CREDENTIAL_METHODS {
+        for (provider, cap) in registry {
+            match bound.get(&(*method, provider.as_str())).map(Vec::as_slice) {
+                None | Some([]) => findings.push(format!(
+                    "{provider}'s {cap}-byte credential cap is never executed through {method} — \
+                     accounts declares no input-byte-caps CapCase whose CapCase::credential is \
+                     (\"{method}\", \"{provider}\"), so nothing proves that op enforces \
+                     {provider}'s own bound"
+                )),
+                Some([(name, case_cap)]) if case_cap != cap => findings.push(format!(
+                    "{name} proves {provider}'s credential cap through {method} at {case_cap} \
+                     bytes, but the production registry states {cap}"
+                )),
+                Some([_]) => {}
+                Some(many) => findings.push(format!(
+                    "{} accounts CapCases bind (\"{method}\", \"{provider}\") — exactly one \
+                     may: {:?}",
+                    many.len(),
+                    many.iter().map(|(name, _)| *name).collect::<Vec<_>>()
+                )),
+            }
+        }
+    }
+    for ((method, provider), named) in &bound {
+        if !CREDENTIAL_METHODS.contains(method) {
             findings.push(format!(
-                "{name}'s {cap}-byte credential cap is stated but never executed — accounts \
-                 declares no input-byte-caps CapCase named \"{case}\" with cap {cap}, so \
-                 nothing proves credential_within_cap enforces {name}'s own bound"
+                "{named:?} bind {method}, which is not in checks::CREDENTIAL_METHODS — a \
+                 credential case must name an op whose credential cap is per-provider"
+            ));
+        } else if !registry.contains_key(*provider) {
+            findings.push(format!(
+                "{named:?} bind {method} to {provider}, which the production registry builds \
+                 no verifier for — remove the stale case"
             ));
         }
     }
@@ -342,13 +397,15 @@ pub const PROVEN_ELSEWHERE: &[(&str, &str, &str)] = &[
         "accounts.link",
         "credential",
         "credential_cap_findings: the row states the widest provider cap, and each provider's \
-         own cap is executed by its CREDENTIAL_CAPS case",
+         own cap is executed through this op by the one CapCase whose CapCase::credential \
+         names (this method, that provider)",
     ),
     (
         "accounts.loginFederated",
         "credential",
         "credential_cap_findings: the row states the widest provider cap, and each provider's \
-         own cap is executed by its CREDENTIAL_CAPS case",
+         own cap is executed through this op by the one CapCase whose CapCase::credential \
+         names (this method, that provider)",
     ),
 ];
 

@@ -14,9 +14,9 @@ use tokio::sync::Semaphore;
 
 use crate::admin::{AccountsAdmin, CREATE_ACCOUNT, FIELD_DISPLAY_NAME, FIELD_EMAIL, REVOKE_SESSION};
 use crate::password::ArgonVerifier;
-use crate::providers::{Providers, Resolution, EPIC, GOOGLE, GUEST};
+use crate::providers::Providers;
 use crate::store::Store;
-use crate::{credential_within_cap, opaque_token_within_cap, Service};
+use crate::{opaque_token_within_cap, Service};
 
 /// Re-exported so `tools/conformance` states these caps by reference instead of a
 /// second literal — the definition sites (`providers.rs`, `guest.rs`, `lib.rs`) stay
@@ -24,6 +24,8 @@ use crate::{credential_within_cap, opaque_token_within_cap, Service};
 pub use crate::guest::MAX_GUEST_CREDENTIAL_BYTES;
 pub use crate::providers::MAX_OIDC_CREDENTIAL_BYTES;
 pub use crate::{MAX_DELETE_TICKET_BYTES, MAX_PROVIDER_NAME_BYTES};
+/// The provider names the per-provider credential cases resolve, by reference.
+pub use accountsevents::providers::{EPIC, GOOGLE, GUEST};
 
 /// Every provider name this build can verify — the naming authority itself, so the
 /// tool's per-provider cap list is diffed against the real list rather than a copy.
@@ -96,22 +98,6 @@ fn with_registry<T>(f: impl FnOnce(&Providers) -> T) -> T {
     })
 }
 
-/// Whether `credential` of `len` bytes is rejected by the cap of the provider the real
-/// registry resolves under `provider` — the same `credential_within_cap` call
-/// `login_federated` makes on the verifier it resolved, never a hand-built one, so each
-/// CapCase executes exactly one provider's own bound.
-fn registry_credential_rejected(provider: &str, len: usize) -> bool {
-    with_registry(|providers| match providers.resolve(provider) {
-        Resolution::Configured(verifier) => {
-            !credential_within_cap(verifier.as_ref(), &"a".repeat(len))
-        }
-        _ => panic!(
-            "the conformance registry configured no {provider} verifier — its credential cap \
-             cannot be executed"
-        ),
-    })
-}
-
 /// Runs `f` with a lazy pool. `PgPool::connect_lazy` opens no connection but does
 /// register its idle reaper on the current Tokio runtime, so these SYNCHRONOUS probes
 /// supply one; the pool is dropped inside `f`'s frame, before the runtime.
@@ -152,12 +138,11 @@ fn service_on(pool: PgPool) -> Service {
     }
 }
 
-/// [`service_without_providers`] with the registry the PRODUCTION `from_vars ->
-/// providers` path yields, so `guest` resolves `Configured` and the `link` credential
-/// probe reaches the resolved verifier's own cap instead of stopping at the
-/// KnownButUnconfigured arm.
-fn service_with_providers() -> Service {
-    let svc = service_without_providers();
+/// [`service_on`] `pool` with the registry the PRODUCTION `from_vars -> providers` path
+/// yields, so every provider resolves `Configured` and a credential probe reaches the
+/// resolved verifier's own cap instead of stopping at the KnownButUnconfigured arm.
+fn service_with_providers_on(pool: PgPool) -> Service {
+    let svc = service_on(pool);
     let providers = crate::providers::ProviderConfig::from_vars(&fixture_vars())
         .expect("the conformance provider fixture must be a valid configuration")
         .providers(&svc.store.pool);
@@ -177,7 +162,7 @@ fn service_with_providers() -> Service {
 /// The service is built inside the runtime context (`PgPool::connect_lazy` registers an
 /// idle reaper) but `block_on` runs outside it, and is dropped before the runtime.
 /// No case here reaches a store call: an over-cap value is decided by the guard, and the
-/// at-cap value is decided by an unknown provider name / a wrong-shaped guest ticket.
+/// at-cap value is decided by an unknown provider name.
 fn link_answers(svc: impl FnOnce() -> Service, provider: &str, credential: &str, msg: &str) -> bool {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -206,18 +191,49 @@ pub fn conformance_link_provider_rejected(len: usize) -> bool {
     )
 }
 
-/// The credential cap of `accounts.link`, executed through the op against the guest
-/// verifier the production registry resolves — the cap is per-provider, so this states
-/// guest's own bound. An at-cap value carries no `.` and is `Rejected` by shape, so the
-/// case stays zero-I/O.
+/// An op whose `credential` input is bounded by the RESOLVED provider's own
+/// `CredentialVerifier::max_credential_bytes`, for [`conformance_credential_rejected`].
+#[derive(Clone, Copy, Debug)]
+pub enum CredentialOp {
+    Link,
+    LoginFederated,
+}
+
+/// Whether the REAL `op` answers `credential too long` (400) for a `len`-byte credential
+/// under `provider`, every other input valid, with the registry the PRODUCTION `from_vars
+/// -> providers` path yields on a pool that CANNOT connect. Drives the op itself, not the
+/// cap helper under it, so routing either op around `verify_credential`'s cap turns its
+/// cases red.
+///
+/// Zero I/O on both sides of the cap: the value carries no `.`, so at the cap the guest
+/// verifier rejects it by shape and an OIDC verifier at `decode_header`, both before any
+/// store or JWKS work, and the op answers 401 `invalid credential`. Over the cap only
+/// `verify_credential`'s per-provider cap can answer `credential too long`; with it deleted
+/// the over-cap value reaches the verifier and answers `invalid credential` too.
 #[doc(hidden)]
-pub fn conformance_link_credential_rejected(len: usize) -> bool {
-    link_answers(
-        service_with_providers,
-        GUEST,
-        &"a".repeat(len),
-        "credential too long",
-    )
+pub fn conformance_credential_rejected(op: CredentialOp, provider: &str, len: usize) -> bool {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime");
+    let svc = {
+        let _guard = rt.enter();
+        service_with_providers_on(dead_pool())
+    };
+    let credential = "a".repeat(len);
+    let outcome = rt.block_on(async {
+        match op {
+            CredentialOp::Link => svc
+                .link(Identity::player("conformance-credential-probe"), provider.into(), credential)
+                .await
+                .map(drop),
+            CredentialOp::LoginFederated => svc
+                .login_federated(provider.into(), credential, "conformance-client".into())
+                .await
+                .map(drop),
+        }
+    });
+    matches!(outcome, Err(error) if error.status.http() == 400 && error.msg == "credential too long")
 }
 
 /// Runs `op` on a service with registration open over [`dead_pool`], answering its result.
@@ -303,27 +319,6 @@ pub fn conformance_register_display_name_rejected(len: usize) -> bool {
         "a".repeat(len),
         "display name too long",
     )
-}
-
-/// Epic's credential cap, executed through the verifier the production registry
-/// resolves for `epic`.
-#[doc(hidden)]
-pub fn conformance_epic_credential_rejected(len: usize) -> bool {
-    registry_credential_rejected(EPIC, len)
-}
-
-/// Google's credential cap. Its own CapCase rather than epic's: the two happen to share
-/// a bound today, so a single shared case would leave one of them never executed.
-#[doc(hidden)]
-pub fn conformance_google_credential_rejected(len: usize) -> bool {
-    registry_credential_rejected(GOOGLE, len)
-}
-
-/// The guest credential cap — a different bound from the OIDC one, checked by the same
-/// `credential_within_cap` the handler calls.
-#[doc(hidden)]
-pub fn conformance_guest_credential_rejected(len: usize) -> bool {
-    registry_credential_rejected(GUEST, len)
 }
 
 /// Whether `accountsapi::Auth::refresh` answers 401 for a refresh token of `len` bytes,

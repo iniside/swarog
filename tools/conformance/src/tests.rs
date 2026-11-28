@@ -14,7 +14,7 @@ use crate::checks::{
     argon_parity_findings, completeness_findings, control_plane_cap_findings,
     credential_cap_findings, drift_findings, eval_cap_probe, eval_exact_floor_probe,
     input_policy_case_findings, input_policy_prose_findings,
-    CORE_INFRA_MODULES, PROVEN_ELSEWHERE,
+    CORE_INFRA_MODULES, CREDENTIAL_METHODS, PROVEN_ELSEWHERE,
 };
 use crate::input_inventory::{Exposure, InputKey};
 
@@ -126,9 +126,10 @@ fn na(why: &'static str) -> Stance {
 
 // ---- Phase 1b (credentials): the per-provider cap tripwire --------------------
 //
-// `credential_cap_findings` reads the production `checks::CREDENTIAL_CAPS` table
-// directly (it is not a parameter), so every fixture here is built to align with —
-// or deliberately diverge from — that fixed table rather than a synthetic one.
+// `credential_cap_findings` reads the production `checks::CREDENTIAL_CAPS`,
+// `checks::CREDENTIAL_METHODS` and `checks::PROVEN_ELSEWHERE` directly (they are not
+// parameters), so every fixture here is built to align with — or deliberately diverge
+// from — those fixed tables rather than synthetic ones.
 
 fn cap_case(name: &'static str, cap: usize) -> CapCase {
     CapCase {
@@ -137,6 +138,7 @@ fn cap_case(name: &'static str, cap: usize) -> CapCase {
         probe: Arc::new(move |len| len > cap),
         exact: false,
         writer: None,
+        credential: None,
         proves: &[],
     }
 }
@@ -144,6 +146,11 @@ fn cap_case(name: &'static str, cap: usize) -> CapCase {
 /// A `cp.invoke` input-value case marked as the proof of `writer`'s cap.
 fn writer_case(name: &'static str, writer: &'static str, cap: usize) -> CapCase {
     CapCase { writer: Some(writer), ..cap_case(name, cap) }
+}
+
+/// A case bound by `CapCase::credential` to `provider`'s credential cap through `method`.
+fn credential_case(method: &'static str, provider: &'static str, cap: usize) -> CapCase {
+    CapCase { credential: Some((method, provider)), ..cap_case("credential case", cap) }
 }
 
 /// The registry `checks::CREDENTIAL_CAPS` states today: `epic`/`google` at 65536,
@@ -157,20 +164,45 @@ fn clean_registry() -> BTreeMap<String, usize> {
 
 const CLEAN_KNOWN: &[&str] = &["epic", "google", "guest"];
 
-/// The accounts entry whose `InputByteCaps` cases execute every provider's cap under
-/// the exact case NAME `checks::CREDENTIAL_CAPS` links it to.
-fn clean_accounts_entry() -> Entry {
+/// One typed case per (credential op, clean-registry provider), each at that provider's
+/// own cap, minus every `(method, provider)` in `without`.
+fn credential_cases_without(without: &[(&str, &str)]) -> Vec<CapCase> {
+    let mut cases = Vec::new();
+    for method in CREDENTIAL_METHODS {
+        for (provider, cap) in [("epic", 65_536), ("google", 65_536), ("guest", 128)] {
+            if !without.contains(&(*method, provider)) {
+                cases.push(credential_case(*method, provider, cap));
+            }
+        }
+    }
+    cases
+}
+
+fn accounts_caps_entry(cases: Vec<CapCase>) -> Entry {
     Entry {
         module: "accounts",
-        stances: vec![(
-            Convention::InputByteCaps,
-            Stance::Applies(Fixture::InputByteCaps(vec![
-                cap_case("accounts federated epic credential", 65_536),
-                cap_case("accounts federated google credential", 65_536),
-                cap_case("accounts federated guest ticket", 128),
-            ])),
-        )],
+        stances: vec![(Convention::InputByteCaps, Stance::Applies(Fixture::InputByteCaps(cases)))],
     }
+}
+
+/// The accounts entry executing every provider's cap through every credential op.
+fn clean_accounts_entry() -> Entry {
+    accounts_caps_entry(credential_cases_without(&[]))
+}
+
+/// The "never executed" findings, by the `(method, provider)` pair each names.
+fn never_executed(findings: &[String]) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    for finding in findings.iter().filter(|f| f.contains("credential cap is never executed")) {
+        for method in CREDENTIAL_METHODS {
+            for provider in CLEAN_KNOWN {
+                if finding.contains(&format!("(\"{method}\", \"{provider}\")")) {
+                    pairs.push((method.to_string(), provider.to_string()));
+                }
+            }
+        }
+    }
+    pairs
 }
 
 /// registry == table == probed → clean.
@@ -181,6 +213,14 @@ fn credential_cap_findings_all_three_sources_agree_is_clean() {
     assert!(findings.is_empty(), "{findings:?}");
 }
 
+/// Two credential ops, three providers: the clean fixture is six cases. Guards the
+/// fixture against silently shrinking when `CREDENTIAL_METHODS` changes.
+#[test]
+fn credential_methods_are_link_and_login_federated() {
+    assert_eq!(CREDENTIAL_METHODS, &["accounts.link", "accounts.loginFederated"]);
+    assert_eq!(credential_cases_without(&[]).len(), 6);
+}
+
 /// The registry's own cap disagrees with the reviewed number in
 /// `checks::CREDENTIAL_CAPS` — a re-review finding naming both numbers.
 #[test]
@@ -189,7 +229,10 @@ fn credential_cap_findings_registry_cap_mismatch_names_both_numbers() {
     registry.insert("guest".to_string(), 999);
     let findings = credential_cap_findings(&registry, CLEAN_KNOWN, &[clean_accounts_entry()]);
     assert!(
-        findings.iter().any(|f| f.contains("999") && f.contains("128") && f.contains("guest")),
+        findings.iter().any(|f| f.contains("999")
+            && f.contains("128")
+            && f.contains("guest")
+            && f.contains("checks::CREDENTIAL_CAPS")),
         "{findings:?}"
     );
 }
@@ -211,28 +254,21 @@ fn credential_cap_findings_unlisted_registry_provider_gets_the_add_hint() {
 }
 
 /// `checks::CREDENTIAL_CAPS` names a provider the registry no longer builds —
-/// the "remove the stale entry" finding, isolated by dropping `guest` from both the
-/// registry AND `known` (so the missing-verifier finding does not also fire).
+/// the "remove the stale entry" finding, isolated by dropping `guest` from the
+/// registry, from `known` and from the cases (so no other finding fires).
 #[test]
 fn credential_cap_findings_stale_table_entry_gets_the_remove_hint() {
     let mut registry = clean_registry();
     registry.remove("guest");
     let known: Vec<&str> = CLEAN_KNOWN.iter().copied().filter(|n| *n != "guest").collect();
-    let entries = vec![Entry {
-        module: "accounts",
-        stances: vec![(
-            Convention::InputByteCaps,
-            Stance::Applies(Fixture::InputByteCaps(vec![
-                cap_case("accounts federated epic credential", 65_536),
-                cap_case("accounts federated google credential", 65_536),
-            ])),
-        )],
-    }];
+    let entries = [accounts_caps_entry(credential_cases_without(&[
+        ("accounts.link", "guest"),
+        ("accounts.loginFederated", "guest"),
+    ]))];
     let findings = credential_cap_findings(&registry, &known, &entries);
+    assert_eq!(findings.len(), 1, "{findings:?}");
     assert!(
-        findings
-            .iter()
-            .any(|f| f.contains("guest") && f.contains("remove the stale entry")),
+        findings[0].contains("guest") && findings[0].contains("remove the stale entry"),
         "{findings:?}"
     );
 }
@@ -252,49 +288,118 @@ fn credential_cap_findings_known_but_unbuilt_provider_gets_the_two_cause_finding
     );
 }
 
-/// THE regression this check exists to catch: matching a `CapCase` by cap NUMBER
-/// alone let a deleted guest fixture stay green behind an unrelated 128-byte case
-/// (`accounts session token`). Here `probed` carries a DIFFERENT case with the SAME
-/// cap and NO case named for guest — the finding must still fire. A number-only
-/// match would find `("accounts session token", 128)` and wrongly call guest's cap
-/// executed.
+/// One missing (op, provider) case is exactly one finding, naming that pair.
 #[test]
-fn credential_cap_findings_same_cap_different_name_does_not_satisfy_guest() {
-    let entries = vec![Entry {
-        module: "accounts",
-        stances: vec![(
-            Convention::InputByteCaps,
-            Stance::Applies(Fixture::InputByteCaps(vec![
-                cap_case("accounts federated epic credential", 65_536),
-                cap_case("accounts federated google credential", 65_536),
-                cap_case("accounts session token", 128),
-            ])),
-        )],
-    }];
+fn credential_cap_findings_missing_op_provider_case_is_named() {
+    let entries = [accounts_caps_entry(credential_cases_without(&[(
+        "accounts.loginFederated",
+        "epic",
+    )]))];
     let findings = credential_cap_findings(&clean_registry(), CLEAN_KNOWN, &entries);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(
+        never_executed(&findings),
+        vec![("accounts.loginFederated".to_string(), "epic".to_string())],
+        "{findings:?}"
+    );
+}
+
+/// A provider proven through ONE op only: the other op's pair is a finding, the proven
+/// one is not. A case per provider (the old shape) cannot satisfy both ops.
+#[test]
+fn credential_cap_findings_case_for_only_one_op_flags_the_other() {
+    let entries = [accounts_caps_entry(credential_cases_without(&[(
+        "accounts.loginFederated",
+        "guest",
+    )]))];
+    let findings = credential_cap_findings(&clean_registry(), CLEAN_KNOWN, &entries);
+    assert_eq!(
+        never_executed(&findings),
+        vec![("accounts.loginFederated".to_string(), "guest".to_string())],
+        "{findings:?}"
+    );
+    assert!(findings.iter().all(|f| !f.contains("\"accounts.link\", \"guest\"")), "{findings:?}");
+}
+
+/// THE regression the typed binding exists to catch: matching by case NAME (or by
+/// cap number) let an untagged case stand in for a provider's proof. Here every case
+/// carries the old names and right caps, but no `CapCase::credential` — all six pairs
+/// are findings. A google case tagged as epic at the shared cap satisfies epic only.
+#[test]
+fn credential_cap_findings_ignores_names_and_numbers() {
+    let untagged = [accounts_caps_entry(vec![
+        cap_case("accounts federated epic credential", 65_536),
+        cap_case("accounts federated google credential", 65_536),
+        cap_case("accounts federated guest ticket", 128),
+        cap_case("accounts link guest credential", 128),
+        cap_case("accounts session token", 128),
+    ])];
+    let findings = credential_cap_findings(&clean_registry(), CLEAN_KNOWN, &untagged);
+    assert_eq!(never_executed(&findings).len(), 6, "{findings:?}");
+
+    let mut cases = credential_cases_without(&[("accounts.link", "google")]);
+    cases.push(CapCase {
+        credential: Some(("accounts.link", "epic")),
+        ..cap_case("accounts link google credential", 65_536)
+    });
+    let findings =
+        credential_cap_findings(&clean_registry(), CLEAN_KNOWN, &[accounts_caps_entry(cases)]);
+    assert_eq!(
+        never_executed(&findings),
+        vec![("accounts.link".to_string(), "google".to_string())],
+        "{findings:?}"
+    );
     assert!(
-        findings.iter().any(|f| f.contains("guest")
-            && f.contains("stated but never executed")
-            && f.contains("accounts federated guest ticket")),
-        "a name-blind match would wrongly treat guest's cap as executed: {findings:?}"
+        findings.iter().any(|f| f.contains("2 accounts CapCases bind (\"accounts.link\", \"epic\")")),
+        "{findings:?}"
+    );
+}
+
+/// A bound case at a cap other than the provider's own is a finding naming both numbers.
+#[test]
+fn credential_cap_findings_case_at_the_wrong_cap_is_named() {
+    let mut cases = credential_cases_without(&[("accounts.link", "guest")]);
+    cases.push(credential_case("accounts.link", "guest", 65_536));
+    let findings =
+        credential_cap_findings(&clean_registry(), CLEAN_KNOWN, &[accounts_caps_entry(cases)]);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert!(
+        findings[0].contains("guest")
+            && findings[0].contains("accounts.link")
+            && findings[0].contains("65536")
+            && findings[0].contains("128"),
+        "{findings:?}"
+    );
+}
+
+/// A bound case naming an op outside `CREDENTIAL_METHODS`, or a provider the registry
+/// does not build, is stale — not silently ignored.
+#[test]
+fn credential_cap_findings_foreign_op_or_unbuilt_provider_case_is_stale() {
+    let mut cases = credential_cases_without(&[]);
+    cases.push(credential_case("accounts.login", "guest", 128));
+    cases.push(credential_case("accounts.link", "apple", 128));
+    let findings =
+        credential_cap_findings(&clean_registry(), CLEAN_KNOWN, &[accounts_caps_entry(cases)]);
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    assert!(
+        findings.iter().any(|f| f.contains("accounts.login,")
+            && f.contains("not in checks::CREDENTIAL_METHODS")),
+        "{findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| f.contains("apple") && f.contains("remove the stale case")),
+        "{findings:?}"
     );
 }
 
 /// No accounts entry at all (also covers an `InputByteCaps` `NotApplicable`
-/// stance): `probed` must fall back to empty via `unwrap_or_default()`, not panic or
-/// silently skip the "stated but never executed" findings — every registered cap
-/// with a table entry gets one.
+/// stance): the bound cases fall back to none, not a panic or a silent skip — every
+/// (op, provider) pair gets its "never executed" finding.
 #[test]
 fn credential_cap_findings_missing_accounts_entry_falls_back_to_empty_probed() {
     let findings = credential_cap_findings(&clean_registry(), CLEAN_KNOWN, &[]);
-    for provider in ["epic", "google", "guest"] {
-        assert!(
-            findings
-                .iter()
-                .any(|f| f.contains(provider) && f.contains("stated but never executed")),
-            "missing accounts entry must not silently swallow {provider}'s finding: {findings:?}"
-        );
-    }
+    assert_eq!(never_executed(&findings).len(), 6, "{findings:?}");
 
     let na_entry = Entry {
         module: "accounts",
@@ -302,6 +407,21 @@ fn credential_cap_findings_missing_accounts_entry_falls_back_to_empty_probed() {
     };
     let findings_na = credential_cap_findings(&clean_registry(), CLEAN_KNOWN, &[na_entry]);
     assert_eq!(findings, findings_na, "NotApplicable must behave the same as no entry");
+}
+
+/// Every credential method is carved out of the input-policy case check by a
+/// `PROVEN_ELSEWHERE` row citing this phase, and every such row is a credential method.
+#[test]
+fn credential_methods_and_their_carve_outs_agree() {
+    let carved: BTreeSet<&str> = PROVEN_ELSEWHERE
+        .iter()
+        .filter(|(_, _, why)| why.starts_with("credential_cap_findings"))
+        .map(|(method, field, _)| {
+            assert_eq!(*field, "credential");
+            *method
+        })
+        .collect();
+    assert_eq!(carved, CREDENTIAL_METHODS.iter().copied().collect::<BTreeSet<_>>());
 }
 
 /// The real table against the real production registry and the real accounts entry —
@@ -601,6 +721,7 @@ fn cap_case_probe_plumbing_smoke() {
         probe: Arc::new(|len| len > 8),
         exact: false,
         writer: None,
+        credential: None,
         proves: &[],
     };
     assert!(!(case.probe)(case.cap));
