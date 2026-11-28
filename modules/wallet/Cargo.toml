@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[package.metadata.swarog]
+category = "economy"
+
 # The wallet impl module: owns schema `wallet` (currency catalog, per-player balances,
 # append-only ledger), provides the wire-only `Wallet` + player-facing `Player`
 # capabilities, and emits `wallet.changed` on the DURABLE plane atomic with the

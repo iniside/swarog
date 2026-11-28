@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[package.metadata.swarog]
+category = "platform"
+
 # The apikeys impl module: owns schema `apikeys`, stores per-client API keys and their
 # policies (the allowed-method list or `full`), and provides the `apikeys.keys`
 # capability the gateway consults on every op-dispatched request. An impl crate — no

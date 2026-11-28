@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[package.metadata.swarog]
+category = "competitive"
+
 # The match impl module (port of Go's modules/match). Records match results and emits
 # `match.finished`. PLAN DELTA vs Go (which kept match monolith-only + persistence-free):
 # match now OWNS schema `match` and, in `report`, INSERTS the match row and `emit_tx`s

@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[package.metadata.swarog]
+category = "social"
+
 # The party impl module: owns schema `party` (lease-bound memberships, pending invites, the
 # global revision sequence) and provides the player-facing `Player` capability. It CONSUMES
 # `accountsapi::Directory` to resolve an invite target and hydrate handles, and reacts to

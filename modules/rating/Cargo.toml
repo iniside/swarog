@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[package.metadata.swarog]
+category = "competitive"
+
 # The rating impl module (port of Go's modules/rating). Provides the wire-only
 # `MmrReader` capability (registry + a QUIC edge face) and REACTS to `match.finished`
 # (+15 winner / -15 loser). It owns schema `rating` (table `rating.ratings`) and upserts

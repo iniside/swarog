@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[package.metadata.swarog]
+category = "game"
+
 # The inventory impl module (port of Go's modules/inventory): owns schema
 # `inventory` (items + polymorphic holdings, NO cross-module FK on owner_id),
 # provides the Holdings player capability, sync-asks characters' Ownership to

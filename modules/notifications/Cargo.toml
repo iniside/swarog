@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[package.metadata.swarog]
+category = "services"
+
 # The notifications impl module: owns schema `notifications` (the per-player in-app
 # inbox) and provides the player-facing `Player` capability (list/mark_read/delete).
 # [`Service::deliver_on`] is the single insert authority — it runs on a CALLER-OWNED

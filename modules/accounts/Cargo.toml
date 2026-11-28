@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[package.metadata.swarog]
+category = "platform"
+
 # The accounts impl module (port of Go's modules/accounts): owns schema `accounts`,
 # is a trusted VERIFIER of external identities (Epic OIDC) with a gated local
 # dev/password provider, mints opaque DB-backed sessions, and emits

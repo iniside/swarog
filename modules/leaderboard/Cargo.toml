@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[package.metadata.swarog]
+category = "competitive"
+
 # The leaderboard impl module (port of Go's modules/leaderboard). Owns schema
 # `leaderboard`, touches no other module's tables (the link to players is the bare
 # player id carried by the event — no cross-module FK). It REACTS to `match.finished`

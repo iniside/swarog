@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[package.metadata.swarog]
+category = "platform"
+
 # The config impl module (port of Go's modules/config): DB-backed operational
 # knobs with LISTEN/NOTIFY live-reload. An impl crate — no OTHER module imports it;
 # consumers use `configapi` (the reader trait) + `configevents` (the event).

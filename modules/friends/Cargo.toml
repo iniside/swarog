@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[package.metadata.swarog]
+category = "social"
+
 # The friends impl module: owns schema `friends` (one row per player PAIR, canonically
 # ordered) and provides the player-facing `Player` capability
 # (request/accept/decline/remove/list/pending). It CONSUMES `accountsapi::Directory` to

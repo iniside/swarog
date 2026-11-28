@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[package.metadata.swarog]
+category = "platform"
+
 # The scheduler impl module (port of Go's modules/scheduler): a data-driven, durable
 # event SOURCE. It owns schema `scheduler` (a catalogue of named schedules) and, on a
 # 1s tick, emits `scheduler.fired{name}` durably (bus::emit_tx) for every schedule

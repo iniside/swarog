@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[package.metadata.swarog]
+category = "platform"
+
 # The authz impl module: owns schema `authz` (resource kinds, roles, grants, global roles,
 # dropped resources and deleted players) and provides the wire-only `AuthzCatalog`,
 # `AuthzWrite` and `AuthzQuery` capabilities. An impl crate: no OTHER module imports it; consumers use

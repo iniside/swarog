@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[package.metadata.swarog]
+category = "services"
+
 # The storage impl module: owns schema `storage` (one row per cloud-save object) and
 # provides the player-facing `Player` capability (put/get/delete/list). It consumes no
 # other module's capability — the owner id is the caller's own identity. An impl crate:

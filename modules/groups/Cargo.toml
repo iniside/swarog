@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[package.metadata.swarog]
+category = "social"
+
 # The groups impl module: owns schema `groups` (one row per group, one per membership)
 # and provides the player-facing `Player` capability (create/list_mine/members/pending/
 # join/leave/invite/respond/decide). It CONSUMES `accountsapi::Directory` to resolve an

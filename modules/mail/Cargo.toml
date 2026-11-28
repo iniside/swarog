@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[package.metadata.swarog]
+category = "services"
+
 # The mail impl module: owns schema `mail` (the outbound outbox) and consumes the
 # `mail.send_requested` command topic it also defines — the deliberate deviation
 # recorded in `mailevents`' crate doc. It provides NO sync capability (there is no

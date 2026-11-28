@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[package.metadata.swarog]
+category = "game"
+
 # The characters impl module (port of Go's modules/characters): owns schema
 # `characters`, provides the Ownership + Player capabilities, and emits
 # Created/Deleted on the DURABLE plane atomic with the domain write. An impl crate —

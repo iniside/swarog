@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[package.metadata.swarog]
+category = "platform"
+
 [dependencies]
 lifecycle = { workspace = true }
 registry = { workspace = true }
