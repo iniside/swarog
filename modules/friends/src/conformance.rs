@@ -95,6 +95,27 @@ pub fn conformance_cursor_rejected(len: usize) -> bool {
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid && e.msg != crate::service::MALFORMED_CURSOR)
 }
 
+/// `friendsapi::MAX_CURSOR_BYTES`, executed through `Player::pending` itself on the same
+/// discriminant as the `Player::list` probe above: an at-cap filler is the malformed-cursor
+/// Invalid, only the over-cap one is the cap's own.
+#[doc(hidden)]
+pub fn conformance_pending_cursor_rejected(len: usize) -> bool {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime");
+    let svc = {
+        let _guard = rt.enter();
+        Service::new(dead_pool(), Arc::new(Bus::new()))
+    };
+    let outcome = rt.block_on(svc.pending(
+        Identity::player("conformance-cursor-probe"),
+        "a".repeat(len),
+        0,
+    ));
+    matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid && e.msg != crate::service::MALFORMED_CURSOR)
+}
+
 /// The directory-outage story: `Player::request` against a `Directory` that fails every
 /// call, proving `directory_unavailable` folds it into `Status::Unavailable` (503) rather
 /// than surfacing the underlying error or a blank success.

@@ -122,6 +122,43 @@ pub fn conformance_cursor_rejected(len: usize) -> bool {
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid && e.msg != MALFORMED_CURSOR)
 }
 
+/// `groupsapi::MAX_CURSOR_BYTES`, executed through `Player::members` itself: `page_group`
+/// decodes the cursor before the visibility check and any store read, so the discriminant
+/// is the same MESSAGE as the `list_mine` probe above.
+#[doc(hidden)]
+pub fn conformance_members_cursor_rejected(len: usize) -> bool {
+    let rt = runtime();
+    let svc = {
+        let _guard = rt.enter();
+        service()
+    };
+    let outcome = rt.block_on(svc.members(
+        Identity::player("conformance-cursor-probe"),
+        uuid_shaped(UUID_SHAPE_BYTES),
+        "a".repeat(len),
+        0,
+    ));
+    matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid && e.msg != MALFORMED_CURSOR)
+}
+
+/// `groupsapi::MAX_CURSOR_BYTES`, executed through `Player::pending` itself, on the same
+/// `page_group` path and discriminant as the member page.
+#[doc(hidden)]
+pub fn conformance_pending_cursor_rejected(len: usize) -> bool {
+    let rt = runtime();
+    let svc = {
+        let _guard = rt.enter();
+        service()
+    };
+    let outcome = rt.block_on(svc.pending(
+        Identity::player("conformance-cursor-probe"),
+        uuid_shaped(UUID_SHAPE_BYTES),
+        "a".repeat(len),
+        0,
+    ));
+    matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid && e.msg != MALFORMED_CURSOR)
+}
+
 /// `accountsapi::MAX_HANDLE_BYTES`, executed through `Player::invite` itself. The handle cap
 /// runs before `require_role`, so an at-cap handle reaches the dead store and answers
 /// `Internal`; only the over-cap value answers `Invalid`.

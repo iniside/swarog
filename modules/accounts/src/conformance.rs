@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
-use accountsapi::Auth as _;
+use accountsapi::{Auth as _, Directory as _};
 use controlplane::{EntityRef, InvokeCall, Provider as _};
 use opsapi::Identity;
 use sqlx::PgPool;
@@ -491,6 +491,48 @@ pub fn conformance_delete_ticket_rejected(len: usize) -> bool {
         "a".repeat(len),
     ));
     matches!(outcome, Err(error) if error.status == opsapi::Status::Invalid)
+}
+
+/// Runs `op` on a service over [`dead_pool`]; true iff it answers `Invalid`. Within the
+/// cap a Directory op reaches the unreachable store and answers `Internal`, so only the
+/// op's own guard can produce the `Invalid`.
+fn directory_rejected<T, F, Fut>(op: F) -> bool
+where
+    F: FnOnce(Service) -> Fut,
+    Fut: std::future::Future<Output = Result<T, opsapi::Error>>,
+{
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime");
+    let svc = {
+        let _guard = rt.enter();
+        service_on(dead_pool())
+    };
+    matches!(rt.block_on(op(svc)), Err(error) if error.status == opsapi::Status::Invalid)
+}
+
+/// `accountsapi::MAX_HANDLE_BYTES`, executed through `Directory::find_by_handle` itself.
+/// The handle is well-formed (`Name#1234`) at every length, so the at-cap call passes the
+/// shape check and reaches the dead store as `Internal`; over the cap only
+/// `handle_within_cap` answers `Invalid`. Delete it and the over-cap handle reaches the
+/// store too, so the case goes red.
+#[doc(hidden)]
+pub fn conformance_find_by_handle_rejected(len: usize) -> bool {
+    let handle = format!("{}#0001", "n".repeat(len - 5));
+    directory_rejected(|svc| async move { svc.find_by_handle(handle).await })
+}
+
+/// `accountsapi::MAX_LOOKUP_IDS`, an ITEM count, executed through
+/// `Directory::players_by_id` itself with `count` distinct canonical uuids, so the at-cap
+/// batch is never filtered empty and reaches the dead store as `Internal`; over the cap
+/// only the batch bound answers `Invalid`.
+#[doc(hidden)]
+pub fn conformance_players_by_id_rejected(count: usize) -> bool {
+    let ids: Vec<String> = (0..count)
+        .map(|i| format!("00000000-0000-4000-8000-{i:012x}"))
+        .collect();
+    directory_rejected(|svc| async move { svc.players_by_id(ids).await })
 }
 
 #[doc(hidden)]

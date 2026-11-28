@@ -12,7 +12,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use authzapi::{AuthzCatalog, AuthzQuery, AuthzWrite, Principal, PrincipalKind};
+use authzapi::{AuthzCatalog, AuthzQuery, AuthzWrite, Principal, PrincipalKind, CLIENT_PRINCIPALS_NOT_YET};
 use opsapi::Error;
 use sqlx::PgPool;
 
@@ -35,8 +35,9 @@ fn player() -> Principal {
     Principal { kind: PrincipalKind::User, id: PROBE_PLAYER.to_string() }
 }
 
-/// A query principal whose id is `len` bytes: a `Client`, whose id a query takes as given, so
-/// only the byte cap can refuse it (a `User` id of any length but a uuid's is malformed).
+/// A principal whose id is `len` bytes: a `Client`, whose id a query takes as given, so only
+/// the byte cap can refuse it (a `User` id of any length but a uuid's is malformed). A write
+/// refuses a `Client` after the cap, see [`write_principal_rejected`].
 fn client_of(len: usize) -> Principal {
     Principal { kind: PrincipalKind::Client, id: long(len) }
 }
@@ -100,6 +101,25 @@ pub fn conformance_revoke_kind_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_revoke_resource_rejected(len: usize) -> bool {
     rejected(|s| async move { s.revoke(PROBE_KIND.into(), long(len), player()).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_grant_principal_id_rejected(len: usize) -> bool {
+    write_principal_rejected(|s| async move {
+        s.grant(PROBE_KIND.into(), PROBE_RESOURCE.into(), client_of(len), PROBE_ROLE.into()).await
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_grant_creator_principal_id_rejected(len: usize) -> bool {
+    write_principal_rejected(|s| async move {
+        s.grant_creator(PROBE_KIND.into(), PROBE_RESOURCE.into(), client_of(len)).await
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_revoke_principal_id_rejected(len: usize) -> bool {
+    write_principal_rejected(|s| async move { s.revoke(PROBE_KIND.into(), PROBE_RESOURCE.into(), client_of(len)).await })
 }
 
 #[doc(hidden)]
@@ -214,6 +234,20 @@ where
     Fut: Future<Output = Result<T, Error>>,
 {
     matches!(answer(op), Err(e) if e.status == opsapi::Status::Invalid && e.msg != MALFORMED_CURSOR)
+}
+
+/// True iff a write answers the principal-id cap's own Invalid. A write refuses every `Client`
+/// principal with [`CLIENT_PRINCIPALS_NOT_YET`], and a `User` id of any length but a uuid's
+/// is malformed, so no write principal reaches the pool: the probe drives a `Client` of
+/// `len` bytes, which within the cap is the client refusal and past it the cap check that
+/// `write_principal` runs first. Deleting the cap sends the long id to the client refusal
+/// too, and the case goes red.
+fn write_principal_rejected<T, F, Fut>(op: F) -> bool
+where
+    F: FnOnce(Arc<Service>) -> Fut,
+    Fut: Future<Output = Result<T, Error>>,
+{
+    matches!(answer(op), Err(e) if e.status == opsapi::Status::Invalid && e.msg != CLIENT_PRINCIPALS_NOT_YET)
 }
 
 /// Runs `op` on a fresh service against [`dead_pool`].

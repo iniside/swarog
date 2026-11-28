@@ -1,7 +1,7 @@
 //! Minimal factual probes consumed by `tools/conformance`.
 //!
 //! Policy and expected outcomes live in the tool. These probes only exercise the same
-//! production code real requests traverse — `Player::put` and `Player::list` themselves,
+//! production code real requests traverse — `Player::put`, `get`, `delete` and `list` themselves,
 //! never a re-stated arithmetic check.
 
 use opsapi::Identity;
@@ -91,6 +91,58 @@ pub fn conformance_key_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_value_rejected(len: usize) -> bool {
     put_rejected("c".to_string(), "k".to_string(), json_of(len))
+}
+
+fn get_rejected(collection: String, key: String) -> bool {
+    let rt = runtime();
+    let svc = service(&rt);
+    let outcome = rt.block_on(svc.get(Identity::player(PROBE_PLAYER), collection, key, String::new()));
+    matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid)
+}
+
+fn delete_rejected(collection: String, key: String) -> bool {
+    let rt = runtime();
+    let svc = service(&rt);
+    let outcome = rt.block_on(svc.delete(Identity::player(PROBE_PLAYER), collection, key));
+    matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid)
+}
+
+/// `storageapi::MAX_COLLECTION_BYTES`, executed through `Player::get` itself on the
+/// `put` probes' discriminant: `validate_address` runs before the store, so an at-cap
+/// collection reaches the dead pool as `Internal` and only the cap's own rejection is
+/// `Invalid`.
+#[doc(hidden)]
+pub fn conformance_get_collection_rejected(len: usize) -> bool {
+    get_rejected(legal(len), "k".to_string())
+}
+
+/// `storageapi::MAX_KEY_BYTES`, executed through `Player::get` itself.
+#[doc(hidden)]
+pub fn conformance_get_key_rejected(len: usize) -> bool {
+    get_rejected("c".to_string(), legal(len))
+}
+
+/// `storageapi::MAX_COLLECTION_BYTES`, executed through `Player::delete` itself.
+#[doc(hidden)]
+pub fn conformance_delete_collection_rejected(len: usize) -> bool {
+    delete_rejected(legal(len), "k".to_string())
+}
+
+/// `storageapi::MAX_KEY_BYTES`, executed through `Player::delete` itself.
+#[doc(hidden)]
+pub fn conformance_delete_key_rejected(len: usize) -> bool {
+    delete_rejected("c".to_string(), legal(len))
+}
+
+/// `storageapi::MAX_COLLECTION_BYTES`, executed through `Player::list` itself with no
+/// cursor: `validate_segment` runs ahead of the paging read, so an at-cap collection
+/// reaches the dead pool as `Internal` and only the cap's own rejection is `Invalid`.
+#[doc(hidden)]
+pub fn conformance_list_collection_rejected(len: usize) -> bool {
+    let rt = runtime();
+    let svc = service(&rt);
+    let outcome = rt.block_on(svc.list(Identity::player(PROBE_PLAYER), legal(len), String::new(), 0));
+    matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid)
 }
 
 /// `storageapi::MAX_CURSOR_BYTES`, executed through `Player::list` itself. The

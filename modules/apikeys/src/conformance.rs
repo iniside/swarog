@@ -14,19 +14,6 @@ use crate::Service;
 /// second literal — the store's `COLUMN_CAPS` remains the sole definition site.
 pub use crate::store::{MAX_NAME_BYTES, MAX_POLICY_BYTES};
 
-/// A presented key longer than the shared byte cap is definitively rejected — the
-/// invariant [`apikeysapi::MAX_KEY_BYTES`] still guarantees. Secrets are now
-/// SERVER-GENERATED (there is no caller-supplied creation path to cap), so this probe
-/// reflects the surviving authority: the gateway's presented-key length guard
-/// (`modules/gateway/src/keys.rs`) and the store's generated-secret guard
-/// (`store::generate_secret`) both hold the digest input to `<= MAX_KEY_BYTES`. Stays
-/// TRUE for any over-cap length. (Step 8 repoints the conformance policy basis string to
-/// the gateway lookup side accordingly.)
-#[doc(hidden)]
-pub fn conformance_key_rejected(len: usize) -> bool {
-    len > apikeysapi::MAX_KEY_BYTES
-}
-
 /// A role's `policy` string longer than the shared byte cap is definitively rejected.
 /// `roles.policy` is operator-writable (`create_role`/`set_role_policy`) and rides every
 /// gateway key-lookup response plus its 5s cache, so
