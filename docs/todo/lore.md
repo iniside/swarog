@@ -1,6 +1,6 @@
 # Lore
 
-Last updated: 2026-11-24
+Last updated: 2026-11-28
 
 ## In progress
 
@@ -14,6 +14,62 @@ _None._
   Not built: no audit topic for Lore actions and no repository audit tab.
   The mockup's repository Audit tab was removed on 2026-11-24 because no code
   declares an `entity.repository.tab` audit contribution.
+
+### Known limits (lore-skeleton step 1)
+
+- [ ] **A permanent authz Invalid answer to declare_kind is retried forever**
+  `declare_until_done` (`modules/lore/src/catalog.rs`) retries every error with the same backoff, so a
+  declaration authz will never accept stays red on `/readyz` and logs a warning every 30 s.
+- [ ] **No per-call timeout on declare_kind**
+  A call that never answers stalls the declaration loop; the check stays red with no retry.
+- [ ] **The Conflict log is not asserted in tests**
+  Tests assert the readiness stays red on a Conflict, not the `error`-level log that tells the operator why.
+- [ ] **The abort in Lore::stop is not observed by a test**
+  No test shows that `stop` ends a declaration loop that is still retrying.
+
+### Known limits (lore-skeleton step 2)
+
+- [ ] **A register that keeps losing answers REGISTER_RACED**
+  When the row its insert lost to is gone before it is read, `register` tries the insert three times
+  (`INSERT_ATTEMPTS`), then answers Unavailable `REGISTER_RACED`. A caller that keeps hitting the race has no
+  other bound.
+
+### Known limits (lore-skeleton step 2b)
+
+- [ ] **An absent-row unregister drop can race a fresh register**
+  An unregister that finds no row calls `drop_resource`; a register that inserts the same id between the
+  lookup and the drop can have its grant dropped while its row stays.
+- [ ] **The repeat path treats authz Internal as terminal**
+  A register repeat whose `grant_creator` answers Internal deletes the pending row, as for any non-Unavailable
+  error, so a transient authz Internal loses the registration.
+- [ ] **A creator grant can outlive its row**
+  A grant made after the row was deleted (an unregister or an undo racing the winner) is not revoked by lore.
+- [ ] **An unregister retried after a lost answer gets Forbidden**
+  The retry finds no row and needs `owner` on global or the resource, which the dropped resource no longer
+  grants. Relevant to `#[retry_safe]` on the unregister op in roadmap Step 6.
+- [ ] **Unregister reveals pending ids**
+  A pending row answers Unavailable `REGISTRATION_PENDING` to an unregister by any caller, which tells the
+  caller the id is registered.
+- [ ] **The delete-then-drop re-registration window**
+  Between an unregister's row delete and its `drop_resource`, the id can be registered again; its creator
+  grant is then refused (`RESOURCE_DROPPED`) or dropped.
+- [ ] **No test for UNREGISTER_RACED**
+  The branch where the pending row a global owner went to remove was granted or gone is not exercised.
+
+### Known limits (lore-skeleton step 3)
+
+- [ ] **The splitproof cleanup DELETE ignores its error**
+  `tools/splitproof/src/lore_checks.rs:105-123`: the `DELETE FROM authz.grants` result is dropped, so a
+  failed cleanup leaves grant rows with no report.
+- [ ] **The monolith lore call is not Box::pin'd**
+  `tools/splitproof/src/main.rs:547` awaits `lore_checks::assertions` directly, unlike the neighbouring
+  checks that box their futures against `run`'s stack size.
+- [ ] **Actions drift was never run as a red case**
+  The red experiment broke the owner; a wrong action set from the right owner (stored by authz) was not run to
+  confirm `[LO1]` fails on it.
+- [ ] **Red experiments leave authz.kinds residue on the reused proof database**
+  A kind written by a deliberately broken declaration stays in `authz.kinds`, so the next run sees that owner
+  or set. The red-proof protocol must drop the `lore` row (or the database) before the green run.
 
 ### Deferred
 

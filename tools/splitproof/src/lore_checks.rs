@@ -8,10 +8,11 @@
 //! restated here, not imported from `modules/lore`, so a declaration that drifts fails.
 //!
 //! Which red catches a wrong declaration depends on the database. A kind already held by the
-//! right owner answers a wrong one Conflict: `lore-catalog` stays red and the harness's boot gate
-//! (`Ctx::wait_healthy`, and the monolith's own `/readyz` wait) fails the run before any named
-//! check. An undeclared kind is created as declared, so the boot is green and `[LO1]` fails on
-//! the owner or the actions.
+//! right owner answers a wrong owner Conflict: `lore-catalog` stays red and the harness's boot
+//! gate (`Ctx::wait_healthy`, and the monolith's own `/readyz` wait) fails the run before any
+//! named check. An undeclared kind is created as declared, and a wrong action set from the right
+//! owner is stored over the old one, so the boot is green and `[LO1]` fails on the owner or the
+//! actions.
 //!
 //! `[LO2e]`/`[LO3e]` dial authz-svc's internal edge, the `[AZ1e]` convention, and are
 //! split-only: the monolith hosts no internal edge. They prove authz-svc answers for kind `lore`

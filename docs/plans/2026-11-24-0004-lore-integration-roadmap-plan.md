@@ -294,6 +294,14 @@ split proof checks its endpoints through gateway-svc.
 - (b) Step 5c's exchange and every later lore phase need the repository inventory.
 - (c) Action catalog: `read, write, owner, admin, migrate, push-protected,
   obliterate, presign, create-repo`.
+- Erratum (2026-11-28, [lore-skeleton plan](2026-11-28-1750-lore-skeleton-plan.md)): 5b landed with
+  these corrections to (a): the schema is `repositories (id, name, registered_by, granted,
+  registered_at)`, not (id, name, description, default branch); there is no `api/lore` crate yet (Step 6's
+  face lives in `modules/lore`, Step 8 adds `api/lore/events`); admin-svc `peer_face` moves to Step 9;
+  the accounts-svc `authz` stub moves to 5c; no typed loreserver config yet (first needed by Step 8).
+  Through lore-svc's authz stub only `declare_kind` is proven in the split; Step 6's split proof drives
+  register / unregister / list through it. Step 9 replaces the stale lore fixtures (`core/admin/src/fakes.rs`
+  lore-svc row, admindiff `NO_LORE` in `tools/admindiff/src/pages.rs`).
 - (d) `[opus]`.
 
 **Step 5c: Token exchange (Tier 2).**

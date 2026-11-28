@@ -144,6 +144,9 @@ the game modules is defined or tested today.
   their actions, write grants as resources come and go, and query what a principal may
   do. Every op is wire-only (internal edge); roles are edited through the module's
   service, not the wire.
+- **lore** — the Swarog side of a Lore version-control server: a registry of the
+  repositories Lore registered, whose per-repository permissions are authz grants on
+  a `lore` resource kind. Runs as `lore-svc`; no client-facing op yet.
 - **config** — database-backed settings with a monotonic revision, live reload
   through the invalidation plane, and a durable `config.changed` event.
 - **admin** — the GameOps portal at `/admin`: session authentication with CSRF

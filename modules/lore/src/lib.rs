@@ -6,7 +6,8 @@
 //! `/readyz` check `lore-catalog` is red until then. `start` never waits for it.
 //!
 //! The registry (`service.rs`) registers, unregisters and lists repositories, each checked
-//! with authz; an unreachable authz answers Unavailable, never allow.
+//! with authz; an unreachable authz answers Unavailable, never allow. No op serves it yet.
+//! Open limits: `docs/todo/lore.md`.
 //!
 //! `migrate` refuses a `lore.repositories` without the `registered_by` and `granted` columns
 //! (`CREATE TABLE IF NOT EXISTS` keeps an older table): the remedy is `DROP SCHEMA lore
