@@ -42,8 +42,13 @@ struct FiredName {
 
 impl Service {
     /// Sweeps up to [`PLAYERS_PER_FIRE`] deleted players on the handed delivery connection, so
-    /// every delete and `swept_at` stamp commits with the subscription checkpoint.
-    pub(crate) async fn sweep_purged_players(&self, conn: &mut PgConnection) -> Result<(), bus::Error> {
+    /// every delete and `swept_at` stamp commits with the subscription checkpoint; past
+    /// `budget` ([`SWEEP_BUDGET`] in production) it stops at a player boundary.
+    pub(crate) async fn sweep_purged_players(
+        &self,
+        conn: &mut PgConnection,
+        budget: Duration,
+    ) -> Result<(), bus::Error> {
         let started = Instant::now();
         let due = self
             .store
@@ -51,8 +56,11 @@ impl Service {
             .await
             .map_err(bus::Error::transport)?;
         for (swept, player_id) in due.iter().enumerate() {
-            // Each write takes at most one player lock, after its resource lock; the sweep takes
-            // no resource lock and its player locks in id order, so no wait cycle forms.
+            // Advisory locks: each write takes at most one player lock, after its resource lock,
+            // and the sweep takes no resource lock and its player locks in id order. Row locks:
+            // the sweep holds its players' rows in id order, every other grant or global role
+            // writer locks at most one row, and a resource drop locks its rows in that same
+            // order (a canonical uuid's text sorts bytewise as the uuid). So no wait cycle forms.
             self.store
                 .lock_tx(&mut *conn, player_lock_key(player_id))
                 .await
@@ -61,7 +69,7 @@ impl Service {
                 .sweep_player_tx(&mut *conn, USER, player_id)
                 .await
                 .map_err(bus::Error::transport)?;
-            if started.elapsed() >= SWEEP_BUDGET {
+            if started.elapsed() >= budget {
                 tracing::warn!(
                     elapsed_ms = started.elapsed().as_millis() as u64,
                     swept = swept + 1,
@@ -91,7 +99,7 @@ impl TxHandler for PurgeSweepHandler {
             if fired.name != PURGE_SCHEDULE_NAME {
                 return Ok(());
             }
-            self.svc.sweep_purged_players(conn).await
+            self.svc.sweep_purged_players(conn, SWEEP_BUDGET).await
         })
     }
 }

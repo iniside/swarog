@@ -8,7 +8,7 @@ use crate::service::{
     decode_holders_cursor, decode_holders_of_kind_cursor, decode_resources_cursor, encode_cursor,
     page_limit, HOLDERS_CURSOR, HOLDERS_OF_KIND_CURSOR, MALFORMED_CURSOR, RESOURCES_CURSOR,
 };
-use crate::store::{resource_lock_key, Lock, Store};
+use crate::store::{player_lock_key, resource_lock_key, Lock, Store};
 use bus::{AnyTx, Delivery, TxHandler};
 use authzapi::{
     Actions, Holder, HoldersPage, Principal, PrincipalKind, Resources, CLIENT_PRINCIPALS_NOT_YET,
@@ -18,6 +18,7 @@ use authzapi::{
 };
 use opsapi::{Error, Status};
 use sqlx::{PgConnection, PgPool};
+use std::time::Duration;
 use testdb::test_pool;
 use tokio::task::JoinHandle;
 
@@ -1275,9 +1276,10 @@ async fn plant_tombstone(svc: &Service, pool: &PgPool, player: &str) {
     tx.commit().await.unwrap();
 }
 
+/// One fire with a budget that never runs out, so only [`projection::PLAYERS_PER_FIRE`] bounds it.
 async fn sweep(svc: &Service, pool: &PgPool) {
     let mut tx = pool.begin().await.unwrap();
-    svc.sweep_purged_players(&mut tx).await.unwrap();
+    svc.sweep_purged_players(&mut tx, Duration::MAX).await.unwrap();
     tx.commit().await.unwrap();
 }
 
@@ -1470,7 +1472,7 @@ async fn a_grant_behind_an_open_sweep_is_player_deleted() {
 
     let mut sweep_tx = pool.begin().await.unwrap();
     let holder = backend_pid(&mut sweep_tx).await;
-    svc.sweep_purged_players(&mut sweep_tx).await.unwrap();
+    svc.sweep_purged_players(&mut sweep_tx, Duration::MAX).await.unwrap();
     let racer = spawn_grant(&svc, &kind, "r", &player);
     let waiting = blocked_query(&pool, holder).await;
     assert!(
@@ -1531,4 +1533,61 @@ async fn a_grant_in_flight_when_the_sweep_starts_is_swept() {
     assert_eq!(tombstone(&pool, &player).await, Some(true));
     expect_err(grant(&svc, &kind, "r", &player, CREATOR_ROLE).await, Status::Conflict, PLAYER_DELETED);
     cleanup(&pool, &[&kind], &[&player]).await;
+}
+
+/// A drop of a resource on which a sweep holds one deleted player's rows and has yet to sweep
+/// another's: the drop waits on the first row the sweep holds without holding the second, so
+/// the sweep finishes and then the drop does. Player `b` sorts after `a` but its row is
+/// written first, so a drop locking in write order would hold it and deadlock the sweep.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_drop_racing_a_sweep_waits_and_never_deadlocks() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = HOLDER_LOCK.lock().await;
+    let _purge = PURGE_LOCK.lock().await;
+    clear_fixed_players(&pool).await;
+    let (a, b) = (fixed_player(0x60), fixed_player(0x61));
+    let (_ctx, svc) = wired(&pool, Some(&[&a, &b])).await;
+    let kind = unique_kind(&pool, "dropsweep").await;
+    declare(&svc, &kind, &["read"]).await;
+    grant(&svc, &kind, "r", &b, CREATOR_ROLE).await.unwrap();
+    grant(&svc, &kind, "r", &a, CREATOR_ROLE).await.unwrap();
+    plant_tombstone(&svc, &pool, &a).await;
+    plant_tombstone(&svc, &pool, &b).await;
+
+    // Holding b's player lock parks the sweep after it deleted a's rows.
+    let mut gate = pool.begin().await.unwrap();
+    let gate_pid = backend_pid(&mut gate).await;
+    svc.store.lock_tx(&mut gate, player_lock_key(&b)).await.unwrap();
+    let mut sweep_tx = pool.begin().await.unwrap();
+    let sweep_pid = backend_pid(&mut sweep_tx).await;
+    let sweeper = tokio::spawn({
+        let svc = svc.clone();
+        async move {
+            svc.sweep_purged_players(&mut sweep_tx, Duration::MAX).await?;
+            sweep_tx.commit().await.map_err(bus::Error::transport)
+        }
+    });
+    let waiting = blocked_query(&pool, gate_pid).await;
+    assert!(
+        waiting.as_deref().is_some_and(|q| q.contains("pg_advisory_xact_lock")),
+        "the sweep must park on b's player lock, saw {waiting:?}"
+    );
+
+    let dropper = spawn_drop(&svc, &kind, "r");
+    let waiting = blocked_query(&pool, sweep_pid).await;
+    assert!(
+        waiting.as_deref().is_some_and(|q| q.contains("authz.grants")),
+        "the drop must wait on a's row the sweep holds, saw {waiting:?}"
+    );
+    gate.rollback().await.unwrap();
+
+    let swept = sweeper.await.unwrap();
+    let dropped = dropper.await.unwrap();
+    assert!(swept.is_ok(), "the sweep must commit, got {swept:?}");
+    assert!(dropped.is_ok(), "the drop must commit, got {dropped:?}");
+    assert_eq!(grants_on(&pool, &kind, "r").await, 0);
+    assert!(is_dropped(&pool, &kind, "r").await);
+    assert_eq!(tombstone(&pool, &a).await, Some(true));
+    assert_eq!(tombstone(&pool, &b).await, Some(true));
+    cleanup(&pool, &[&kind], &[&a, &b]).await;
 }

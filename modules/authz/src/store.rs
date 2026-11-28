@@ -400,18 +400,27 @@ impl Store {
     }
 
     /// Deletes every grant on the resource and marks it dropped; dropping it again keeps the
-    /// first mark.
+    /// first mark. The rows are locked bytewise by principal first, the purge sweep's player
+    /// order, so a drop never holds a row the sweep will want while it waits on one it holds.
     pub(crate) async fn drop_resource_tx(
         &self,
         conn: &mut PgConnection,
         kind: &str,
         resource: &str,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query("DELETE FROM authz.grants WHERE kind = $1 AND resource = $2")
-            .bind(kind)
-            .bind(resource)
-            .execute(&mut *conn)
-            .await?;
+        sqlx::query(
+            "WITH locked AS MATERIALIZED (\
+               SELECT principal_kind, principal_id FROM authz.grants \
+                WHERE kind = $1 AND resource = $2 \
+                ORDER BY principal_kind COLLATE \"C\", principal_id COLLATE \"C\" FOR UPDATE) \
+             DELETE FROM authz.grants g USING locked l \
+              WHERE g.kind = $1 AND g.resource = $2 \
+                AND g.principal_kind = l.principal_kind AND g.principal_id = l.principal_id",
+        )
+        .bind(kind)
+        .bind(resource)
+        .execute(&mut *conn)
+        .await?;
         sqlx::query(
             "INSERT INTO authz.dropped_resources (kind, resource) VALUES ($1, $2) \
              ON CONFLICT (kind, resource) DO NOTHING",
