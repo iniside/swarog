@@ -3,8 +3,7 @@
 Date: 2026-11-28
 Parent: docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md, Phase B, Step 5c; consumes the authz module
 (docs/plans/2026-11-28-1015-authz-module-plan.md) and the lore kind (docs/plans/2026-11-28-1750-lore-skeleton-plan.md).
-Status: approved by the owner 2026-11-28 ("ok, moze tak byc"), S1 (authz absent is `temporarily_unavailable`) and
-S2 (self-asserted `owner` on the mTLS-trusted edge, at least until 5d) accepted
+Status: waiting for approval (revision 2, 2026-11-28)
 Plan review: first draft (env config in accounts) reviewed by core-reviewer (opus, high), REJECT, local items applied;
 then redesigned around a resource-server registry on the owner's isolation ruling (below); the redesign reviewed by
 core-reviewer (opus, high), REJECT with local items (gates, overlap rule, owner-keyed rows, step splits), applied.
@@ -15,7 +14,7 @@ core-reviewer (opus, high), REJECT with local items (gates, overlap rule, owner-
 roadmap point after 5b: 5c, the RFC 8693 token exchange in `accounts` that turns a Lore CLI login token into a
 Lore token carrying the caller's per-repository actions from `authz`.
 
-Owner decisions (2026-11-28):
+Owner decisions (2026-11-28; decision 1's placement and the Overlap paragraph are superseded by Revision 2):
 1. ~~The Lore mapping is config in accounts~~ superseded: "czekaj i gdzie by ten ACCOUNTS_LORE_KIND mialbyc, bo jak
    bedzie w accounts to lamie to zasade izolacji", then "ok tak mozemy zrobic" on the registry design. accounts
    never names Lore: it holds a generic registry of resource servers (RFC 8707 resource indicators are the
@@ -85,7 +84,7 @@ removes a stale row by SQL until a later plan adds a page); an undeclare call.
   and every wire field needs an input policy row (`tools/conformance/src/input_inventory.rs:607`; precedent
   `authz.declareKind`, rows `policy.rs:153-155`, CapCases `:767-794`). Tables are `CREATE TABLE IF NOT EXISTS` in the accounts DDL (`modules/accounts/src/lib.rs:178-371`).
 - `authzapi::AuthzQuery::actions(Principal, kind, Option<resource>) -> Actions{global, resource}`
-  (`api/authz/api/src/lib.rs:196-226`); undeclared kind is NotFound `UNKNOWN_KIND`; a `Client` principal is refused.
+  (`api/authz/api/src/lib.rs:196-226`); undeclared kind is NotFound `UNKNOWN_KIND`; a `Client` principal is accepted and answers empty (`modules/authz/src/service.rs:110-116`).
 - lore: `modules/lore/src/catalog.rs` declares kind `lore` from a task spawned in `start`
   (`modules/lore/src/lib.rs:125`) with `declare_until_done` (retry with backoff, `/readyz` check `lore-catalog`);
   lore reads no env today, and the conformance policy records that stance (`tools/conformance/src/policy.rs:1501-1507`). lore-svc composes `Lore` plus an authz `Stub::new` (`cmd/lore-svc/src/lib.rs`), reads
@@ -97,12 +96,189 @@ removes a stale row by SQL until a later plan adds a page); an undeclare call.
   strictly earlier; the literal-env precedent for a back edge is `GATEWAY_EDGE_ADDR` on notifications-svc
   (`weles/fleet.split.toml:189-193`). processctl orders by `deps` (`fleet.rs:585-605`).
 
-**Overlap (why not extend X):** the exchange extends the one `/token` endpoint, signer and revocation checks. The
+**Overlap (revision 1, superseded by Revision 2):** the exchange extends the one `/token` endpoint, signer and revocation checks. The
 registry is new because nothing in accounts knows a resource server; authz's catalog knows kinds and actions, not
 audiences or URL templates, and putting OAuth audiences in authz would make authz an OAuth component. The
 declare-at-boot pattern copies lore's `declare_until_done` (read in full, `modules/lore/src/catalog.rs`).
 
+## Revision 2 (2026-11-28)
+
+Owner, 2026-11-28, after the Step 2-3 reviews: "po co ta wiedza jest w ogole dla accounts, ktore ma zarzadzac kontami
+uzytkownikow, a tu nagle potrzebuje jakis stalych z authz", then "tak zrob to poprawnie". accounts must know nothing of
+the authz vocabulary (kinds, actions, the name grammar, authz limits), and `*api` crates must not reference each other.
+This overrides owner decision 1's placement of the registry and the Overlap paragraph's "putting OAuth audiences in
+authz would make authz an OAuth component": the registry describes a resource that authz protects, so authz owns it,
+and accounts stays the token issuer that copies authz's answer into the token.
+
+Landed under revision 1 and kept: Step 1 (`Stub::optional`, 28cc90d7); from Steps 2-3 `grant_types::TOKEN_EXCHANGE`,
+`TOKEN_TYPE_ACCESS`, accounts' `try_require` authz handle, `longest_claims`, `AccessClaims.resources`.
+Landed under revision 1 and removed by Step R1: the accounts registry (4dd9f0b2, 927d6f64, a6c12977): the
+`accountsapi::ResourceServers` contract, `ResourceServer`, its validator and overlap automaton, the `accountsapi →
+authzapi` and `url` dependencies, the rpc glue, the `accounts.declareResourceServer` golden, baseline and conformance
+rows, the topiccheck entry, `accounts.resource_servers` and `modules/accounts/src/resource_servers.rs`, and the stored-row
+loop in `check_token_size`. The overlap automaton and the lookup move to authz (Step R3) rather than being rewritten.
+Research: researcher (opus, high), 2026-11-28, anchors below.
+
 ## Decisions
+
+- **X1 registry contract, in authz.** An additive method on `authzapi::AuthzCatalog` (no new trait, so
+  `authzrpc::remote_factories()` is unchanged; `declare_kind` is unchanged, so no BREAKING wire change):
+  `#[retry_safe] declare_resource_server(kind, owner, ResourceServer) -> Result<(), Error>`, wire name
+  `authz.declareResourceServer`. `ResourceServer { audience, resource_template, resource_id_template, required_action,
+  actions }`:
+  - One resource server per kind. The kind must already be declared by the same `owner` (else NotFound
+    `UNKNOWN_KIND` or Conflict `KIND_OWNED_ELSEWHERE`, the existing codes); `actions` is a non-empty, unique subset
+    of the kind's catalog (lore leaves out `create-repo`), `required_action` one of them. Names follow authz's one
+    grammar (`check_name`, `modules/authz/src/service.rs:56`), made public in authzapi so lore's init and authz
+    share it.
+  - `audience`: an `http`/`https` URL with a host (so it can never equal accounts' `swarog` audience, without authz
+    naming accounts); `resource_template`: an `http`/`https` URL containing `{id}` exactly once;
+    `resource_id_template`: `{id}` exactly once (lore: `urc-{id}`). The id is lowercase hex, 1 to 64 chars.
+  - **Field caps (authzapi constants, each a `Validated { cap }` conformance row):** `MAX_RESOURCE_AUDIENCE_BYTES`
+    (256), `MAX_RESOURCE_TEMPLATE_BYTES` (256), `MAX_RESOURCE_ID_TEMPLATE_BYTES` (128), `MAX_RESOURCE_ID_BYTES` (64), and
+    `MAX_RESOURCE_URL_BYTES` = `MAX_RESOURCE_TEMPLATE_BYTES` - 4 + `MAX_RESOURCE_ID_BYTES` for `resource_access`'s
+    `resource` (longer than `MAX_RESOURCE_BYTES`, so `check_resource` is not its bound). Every string field is ASCII
+    with no control character, `"` or `\`, so its JSON form is its raw bytes and a worst case of `x`s is exact.
+  - A pure `ResourceServer::validate()` in authzapi holds every field rule except the catalog subset (which needs the
+    store); lore's init calls it on `LORE_*`, authz's op calls it first. The `url` dependency moves to authzapi.
+  - **Size bound, a contract of authz:** authzapi publishes `MAX_RESOURCE_GRANT_BYTES`, the `serde_json` length of one
+    `ResourceGrant` (X5) with the longest id and all declared actions. authz refuses (`Invalid`) a declaration whose
+    worst-case grant exceeds it. `MAX_RESOURCE_GRANT_BYTES` and `MAX_RESOURCE_AUDIENCE_BYTES` are picked so that
+    accounts' worst-case exchange token fits `MAX_ACCESS_TOKEN_BYTES` with an issuer of 128 bytes (the default is far
+    shorter) and lore's eight actions fit the grant bound; R2a measures with `longest_claims` and states the numbers in
+    the constants' docs; if no values satisfy both, R2a stops and reports to the owner.
+  - **Order in the op:** `validate()` (no I/O), then one transaction under an authz-wide advisory lock (the existing
+    `lock_key` helper, `modules/authz/src/store.rs:7-30`): the kind row and owner, the catalog subset, then the audience
+    and exact template-overlap checks against other kinds' rows (Conflict), then the upsert by kind. Overlap stays the
+    exact language intersection of `P·[0-9a-f]{1,64}·S` (the automaton moves from `api/accounts/api/src/resource_server.rs`
+    into `modules/authz`, private).
+  - A re-declaration replaces the kind's row whatever its audience or template.
+  - **Lock wait:** the authz-wide lock is taken with `SET LOCAL lock_timeout` (5 s); a timeout answers `Unavailable`, so
+    lore's declare task retries.
+  - A later `declare_kind` that narrows the catalog leaves the row as is; the query filters by the current catalog.
+- **X2 table.** `authz.resource_servers (kind text PRIMARY KEY REFERENCES authz.kinds, audience UNIQUE,
+  resource_template UNIQUE, resource_id_template, required_action, actions text[], updated_at)`, `CREATE TABLE IF NOT
+  EXISTS`. The orphaned `accounts.resource_servers` from revision 1 is dropped by hand on dev and proof databases
+  (DROP + boot fresh, no bridge in the DDL).
+- **X3 grant.** Unchanged: `TOKEN_EXCHANGE` in `ALL` and discovery, public clients only, the fallback arm
+  (`modules/accounts/src/web/token.rs:247`). Its doc comment stops linking to a registry type.
+- **X4 request.** Unchanged, except "no row matches" is authz's `NotAResource` answer → `invalid_target`.
+- **X5 subject and authz.** accounts' stateless checks are unchanged (strict `now < exp`, no `resources` claim on the
+  subject, client binding, the revocation cut-off factored out of `verify_against`). Then one call OUTSIDE any accounts
+  transaction, a new additive method on `authzapi::AuthzQuery`:
+  `resource_access(principal: Principal, resource: String) -> Result<ResourceAccess, Error>` with
+  `ResourceAccess::{NotAResource, Denied, Granted { audience, grant: ResourceGrant { resource_id, permission } }}`.
+  authz is the one authority for matching the resource, extracting the id, the grant lookup (the existing
+  `store::actions` query, `store.rs:546`, no second grant query), `(global ∪ resource) ∩ row.actions` in catalog
+  order, and `required_action` (missing → `Denied`; a `Client` principal is always `Denied`). accounts maps `NotAResource` → `invalid_target`, `Denied` →
+  `access_denied`, any error or no handle → `temporarily_unavailable` (S1). accounts never reads a kind or an action
+  name; it copies `grant` into the token. Then the transaction of revision 1 (player row, family FOR KEY SHARE,
+  `client_allows_tx`), any failure `invalid_grant`, then the mint.
+- **X6 minted token.** As revision 1, with `aud` = the answer's `audience` and `resources` = `[grant]`; the claim
+  element type is `authzapi::ResourceGrant` itself (accounts' own `ResourceClaim` is deleted in 4a), so the bound and the
+  token share one serde shape (`{"resource_id": …, "permission": [...]}`). The mint transaction refuses
+  (`temporarily_unavailable`, error log) when the answer's audience equals any `accounts.oidc_clients.audience`, so a
+  minted token never passes a relying party's check and a login token never passes the resource server's. accounts refuses to mint (`temporarily_unavailable`, logged) when the
+  answer's audience is over `MAX_RESOURCE_AUDIENCE_BYTES`, its serialized grant over `MAX_RESOURCE_GRANT_BYTES`, or
+  the signed token over `MAX_ACCESS_TOKEN_BYTES` (an authz peer of another build). `check_token_size` at boot checks
+  the worst case from the two authzapi constants and reads no authz rows, so no module's row can stop accounts from
+  booting.
+- **X7 response.** Unchanged.
+- **X8 optional stub.** Unchanged (landed).
+- **X9 lore declares itself, to authz.** lore reads `LORE_AUDIENCE` and `LORE_RESOURCE_TEMPLATE` at init, both or
+  neither, validated by authzapi's `ResourceServer::validate()`; the conformance lore stance becomes `EnvValidation`
+  with an `EnvCase` per branch. Both set: the boot task declares the kind, then the resource server (`urc-{id}`,
+  `required_action` `read`, the eight Lore actions = `ACTIONS` without `create-repo`), same retry and backoff, a
+  second `/readyz` check `lore-resource-server`. lore's `requires()` stays `["authz"]`; lore-svc, weles and processctl
+  are unchanged (lore-svc already dials authz-svc, `cmd/lore-svc/src/lib.rs:18-22`).
+
+## Steps
+
+### Step 1 [opus]: the optional stub — done (28cc90d7)
+
+### Step R1 [opus]: take the registry out of accounts
+(a) Delete or revert what revision 1 added for the registry (list in Revision 2): `api/accounts/api/src/{lib.rs,
+resource_server.rs,tests.rs}`, `api/accounts/api/Cargo.toml` (`authzapi`, `url`), `api/accounts/rpc/src/{lib.rs,tests.rs}`,
+`api/accounts/rpc/Cargo.toml` (the `tokio` dev-dependency; `Cargo.lock`), `modules/accounts/src/{lib.rs,resource_servers.rs,
+conformance.rs,jwt.rs}` (the row loop and `longest_exchange_token_bytes`; 4a writes the worst case fresh; the
+`Service.authz` doc comment rewritten), `modules/accounts/src/tests/resource_servers.rs` (the whole file; 4b proves the
+handle through `init_with`), the `TOKEN_EXCHANGE` doc link to `ResourceServer`, `tools/conformance/src/policy.rs` and `input-fields.golden.tsv`, `tools/topiccheck/src/golden.rs`,
+`docs/reference/contract-golden/contracts.txt`, `docs/reference/public-api-baseline/accountsapi.txt`; the
+`docs/todo/accounts.md` and `conformance.md` items about the removed code: those about logic that moves (template URL
+check, audience canonical form, the concurrent test, the at-cap CapCase answer, count CapCases) move to
+`docs/todo/authz.md`; the lock-wait and remedy-text items close as obsolete (X1 decides the lock wait); "A resource
+server audience may equal a client audience" stays in accounts and closes in 4b (X6). R1 also drops
+`accounts.resource_servers` on the local dev database by hand and says so in its report.
+(b) First, so the tree never holds two registries. Three gates are touched: core-reviewer, then proof-auditor.
+(c) Keep `TOKEN_EXCHANGE`, `TOKEN_TYPE_ACCESS`, the authz handle, `longest_claims`, `AccessClaims.resources`. Bar:
+`cargo test -p accountsapi -p accountsrpc -p accounts`, the conformance, contract-golden and public-api stages green;
+`api/accounts/api/Cargo.toml` has no `authzapi`.
+
+### Step R2a [opus]: the registry contract in authzapi
+(a) `api/authz/api/src/lib.rs` (`ResourceServer`, `validate()`, the public name rule moved from `check_name`,
+`ResourceAccess`, `ResourceGrant`, the caps and size constants of X1, the two methods), `api/authz/api/Cargo.toml` (`url`),
+every `AuthzCatalog`/`AuthzQuery` impl gets the methods (lore's fakes, accounts' test fakes, `modules/authz` answering
+`Unavailable` until R3), `modules/authz/src/service.rs` calls the moved name rule (no second copy), tests.
+(b) Needs R1. core-reviewer.
+(c) X1's validator per field rule and per cap; the constants' measured numbers (X1 size bound).
+
+### Step R2b [opus]: the wire glue and gates
+(a) `api/authz/rpc` round-trip tests of both methods through `authzrpc::remote_factories()`, contract goldens,
+public-api baseline, conformance input rows (the new fields, CapCases probing `validate()` directly until R3), the
+basis strings of the authz rows at `tools/conformance/src/policy.rs:203-232` that name `authz::service::check_name`.
+(b) Needs R2a. Gates touched: core-reviewer, then proof-auditor.
+
+### Step R3 [opus]: the registry and the query in authz
+(a) `modules/authz/src/{lib.rs (DDL),service.rs,store.rs}`, a new `modules/authz/src/resource_servers.rs` (overlap
+automaton, lookup), tests; the CapCase probes retargeted to the real op.
+(b) Needs R2b; 4b and 5 use it. It retargets the CapCase probes to the real op: core-reviewer, then proof-auditor.
+(c) X1's op, X2, X5's query; the overlap automaton and its tests are restored from `git show 4dd9f0b2:api/accounts/api/src/{resource_server.rs,tests.rs}`, not rewritten. Tests, each the once-wrong branch: store, re-declare replaces, kind of another owner /
+undeclared kind, action outside the catalog, audience or overlapping template of another kind → Conflict,
+over the size constants → Invalid, two concurrent overlapping declarations → exactly one (sessions filtered by their
+own `application_name`); query: NotAResource for an unknown template or bad id, Denied without `required_action`,
+Granted with the intersection, global grant alone, a `Client` principal → Denied, a lock timeout → Unavailable.
+
+### Step 4a [opus]: token plumbing
+(a) `modules/accounts/src/jwt.rs`. (c) X6: the mint from a `ResourceGrant`, the boot worst case from the authzapi
+constants, the defensive mint-time bounds, the factored revocation cut-off, `resources` typed as `authzapi::ResourceGrant`. Tests as revision 1, plus: boot check reads
+no rows; an over-bound answer refuses to mint.
+
+### Step 4b [opus]: the exchange grant
+As revision 1 (`token.rs`, `discovery.rs`, `store.rs`, `tests/exchange.rs`), with a fake `AuthzQuery::resource_access`;
+the intersection and `required_action` tests move to R3, 4b tests the mapping of each `ResourceAccess` arm and error,
+an answer whose audience equals a client audience → `temporarily_unavailable`, and one test that takes the authz handle
+through `init_with` from `key("authz","authz_query")` and sees a call reach the fake.
+
+### Step 5 [opus]: lore declares its resource server to authz
+(a) `modules/lore/src/{catalog.rs,lib.rs,tests.rs}`, `tools/conformance/src/policy.rs` (lore stance → `EnvValidation`).
+No cmd, weles or processctl change. (b) Needs R2a (R3 for a real answer). Conformance touched: proof-auditor.
+(c) X9 tests as revision 1, the fake being an `AuthzCatalog`.
+
+### Step 6 [opus]: accounts-svc dials authz, and the Lore env in both fleets
+As revision 1 but needing Steps 1, 4b and 5, and without the lore-svc accounts peer: accounts-svc `Stub::optional("authz", …)`, literal
+`AUTHZ_EDGE_ADDR`; `LORE_*` in `MONOLITH_BASE_ENV` and lore-svc's split env and `weles/fleet.split.toml`.
+
+### Step 7 [test-author, opus, high]: the split proof
+As revision 1, the row read from `authz.resource_servers`; at-risk paths lore-svc → authz-svc (the declaration) and
+accounts-svc → authz-svc (the exchange).
+
+### Step 8 [docs, sonnet, medium]: docs
+As revision 1, with the registry documented under authz (`.claude/rules/domain-modules.md` authz entry,
+`docs/reference`), accounts' entry naming only the exchange and the optional stub, the lore entry (reads env, declares to authz, the second
+readiness check; it dials no new peer), and the erratum adding revision 2 (authz absent is `temporarily_unavailable`).
+
+## Plan-end verification
+The workspace suite (Step 7 is the plan's splitproof; Steps R1, R2b, R3 and 5 ran their gate stages).
+
+## Not checked
+- A real loreserver against the minted token (Step 7 of the roadmap, the live milestone).
+- The CLI's behaviour on `temporarily_unavailable` beyond the source read (an internal error, no retry).
+- `repository list` under Tier 2 needs `user_url` (roadmap Step 6).
+- Who may declare: `owner` is self-asserted on the mTLS-trusted internal edge (owner, 2026-11-28: accepted until 5d).
+
+## Appendix: revision 1 (superseded where revision 2 differs; "as revision 1" points here)
+
+### Revision 1 decisions
 
 - **X1 registry contract.** A wire-only trait `accountsapi::ResourceServers` (no `#[http]`), provided under
   `key("accounts","resource_servers")`, one method `#[retry_safe] declare_resource_server(ResourceServer) -> Result<(), Error>`
@@ -182,9 +358,9 @@ declare-at-boot pattern copies lore's `declare_until_done` (read in full, `modul
   over-declared). lore-svc adds `Stub::new("accounts", …, accountsrpc::remote_factories())` and reads
   `ACCOUNTS_EDGE_ADDR`; accounts-svc boots before lore-svc, so no cycle.
 
-## Steps
+### Revision 1 steps
 
-### Step 1 [opus]: the optional stub
+#### Step 1 [opus]: the optional stub
 (a) `core/remote/src/lib.rs` (`Stub`, `Stub::assemble`, `Stub::init`, a new `Stub::optional`) and its tests.
 (b) Step 6's accounts-svc composition needs it; it is core, so it lands and is reviewed on its own.
 (c) X8: a flag `init` reads to skip the `READINESS_SLOT` contribution; everything else as `Stub::new` (including
@@ -193,7 +369,7 @@ comment; it must not affect readiness. Tests: an optional stub's `init` contribu
 check; `Stub::new` still contributes both (revert the flag check and the first test fails); a call through an
 optional stub to a dead address answers `Unavailable`.
 
-### Step 2 [opus]: the registry contract, its wire glue and its gates
+#### Step 2 [opus]: the registry contract, its wire glue and its gates
 (a) `api/accounts/api/src/lib.rs` (`ResourceServers`, `ResourceServer` with `validate()` including the exact overlap
 helper, the bound constants, `TOKEN_EXCHANGE` in `ALL`, a `TOKEN_TYPE_ACCESS` URN const), `api/accounts/rpc/src/lib.rs`
 (the client in `remote_factories()` only, the face), `docs/reference/public-api-baseline/accountsapi.txt`,
@@ -207,7 +383,7 @@ registers the new key and `provide_factories()` does not; `validate()` per field
 `https://h/{id}` vs `https://h/x{id}` (no conflict). Gate bar: the contract-golden, public-api and conformance stages
 of verifyctl green (stage commands per `docs/reference/testing.md`).
 
-### Step 3 [opus]: the registry in accounts
+#### Step 3 [opus]: the registry in accounts
 (a) `modules/accounts/src/lib.rs` (DDL for X2, `provide` under `key("accounts","resource_servers")`, the face, the
 `try_require` authz handle of X5), a new `modules/accounts/src/resource_servers.rs` (conflict check, upsert, the
 lookup by resource), `modules/accounts/src/jwt.rs` (`check_token_size` over stored rows),
@@ -221,7 +397,7 @@ handle it is still `Invalid`); a token over the size bound is `Invalid`; no auth
 concurrent overlapping declarations: exactly one wins; the boot size check fails on a stored row too long for the
 issuer; lookup by resource finds the row and the id, refuses non-hex and over-long ids.
 
-### Step 4a [opus]: token plumbing
+#### Step 4a [opus]: token plumbing
 (a) `modules/accounts/src/jwt.rs` (`AccessClaims.resources`, the X6 mint and its size helper, the factored
 revocation cut-off) and its tests.
 (b) Needs Step 3; Step 4b uses it.
@@ -229,7 +405,7 @@ revocation cut-off) and its tests.
 no `root_domains`, `exp` = the min); a Swarog token has no `resources` key; `verify_access` refuses the minted
 token; `verify_against` behaves as before (its existing tests stay green).
 
-### Step 4b [opus]: the exchange grant
+#### Step 4b [opus]: the exchange grant
 (a) `modules/accounts/src/web/token.rs` (`TokenError::InvalidTarget`, `issued_token_type`, the `grant()` arm, the
 fallback arm, `exchange_grant`), `modules/accounts/src/discovery.rs`, `store.rs` helpers, tests
 `modules/accounts/src/tests/exchange.rs` with a fake `AuthzQuery`.
@@ -245,7 +421,7 @@ grant (inserted by SQL) → `unauthorized_client`; a public client not listing i
 `subject_token_type` → `invalid_request`; no refresh token and the family's refresh state untouched; discovery
 lists the grant; a confidential client cannot hold it through the portal.
 
-### Step 5 [opus]: lore declares its resource server, and lore-svc dials accounts
+#### Step 5 [opus]: lore declares its resource server, and lore-svc dials accounts
 (a) `modules/lore/src/catalog.rs` (or a new `resource_server.rs` beside it), `modules/lore/src/lib.rs` (env read and
 validation, `requires()`, the unconditional handle, the spawned task, the second readiness check),
 `modules/lore/Cargo.toml` (`accountsapi`), tests in `modules/lore/src/tests.rs` with a fake `ResourceServers`;
@@ -262,7 +438,7 @@ touches the conformance gate, so a proof-auditor follows the core-reviewer.
 clock, like the kind's tests); the kind is still declared first. Gate bar: the conformance stage green; requirecheck
 does not report `accounts` over-declared.
 
-### Step 6 [opus]: accounts-svc dials authz, and the Lore env in both fleets
+#### Step 6 [opus]: accounts-svc dials authz, and the Lore env in both fleets
 (a) `cmd/accounts-svc/src/{lib,main}.rs` (read `AUTHZ_EDGE_ADDR` with `env_addr` and `with_peer` as
 `cmd/lore-svc/src/main.rs:31` does; `Stub::optional("authz", wiring.peer_or("authz","127.0.0.1:9018"),
 authzrpc::remote_factories())`; fix the "dials no peer" doc comments) and `Cargo.toml`;
@@ -276,7 +452,7 @@ monolith composes nothing new.
 (c) Test bar: `cargo test` of processctl, weles-master and checkmodules; an accounts-svc composition test, if one
 exists, shows the stub and no `stub:authz` check.
 
-### Step 7 [test-author, opus, high]: the split proof
+#### Step 7 [test-author, opus, high]: the split proof
 (a) `tools/splitproof/src/lore_exchange_checks.rs`, its `mod` line and calls in `main.rs` (monolith and split).
 (b) The at-risk paths: lore-svc → accounts-svc (the declaration) and accounts-svc → authz-svc (the optional stub).
 (c) lore-svc `/readyz` is 200 and `accounts.resource_servers` holds lore's row; create a public client with
@@ -288,7 +464,7 @@ ungranted resource → `access_denied`; accounts-svc `/readyz` has no `stub:auth
 intersection (return the held set unfiltered) and see the `resources` check fail, then green. The plan's only
 splitproof run. Then a proof-auditor (opus, high).
 
-### Step 8 [docs, sonnet, medium]: docs
+#### Step 8 [docs, sonnet, medium]: docs
 (a) `docs/reference/accounts-oidc.md` (the exchange: request, errors, minted claims; the registry; the loreserver
 Tier 2 config: `jwt_issuer`, `jwt_audience` = `LORE_AUDIENCE` plus the CLI client's login audience,
 `resource_claim = "resources"`, `[server.auth.oidc] resource_template` = `LORE_RESOURCE_TEMPLATE`, `client_id`),
@@ -299,12 +475,3 @@ URL, not `urc-<id>`; a registry filled by the module, not an operator; portal su
 to Step 12; the optional stub; `aud` carries the host; authz absent is `temporarily_unavailable` and `declare`
 answers `Unavailable`, not `invalid_target`).
 (b) After the code is final.
-
-## Plan-end verification
-The workspace suite (Step 7 is the plan's splitproof; Steps 2 and 5 ran their gate stages).
-
-## Not checked
-- A real loreserver against the minted token (Step 7 of the roadmap, the live milestone).
-- The CLI's behaviour on `temporarily_unavailable` beyond the source read (an internal error, no retry).
-- `repository list` under Tier 2 needs `user_url` (roadmap Step 6).
-- Who may declare: `owner` is self-asserted on the mTLS-trusted internal edge (owner, 2026-11-28: accepted until 5d).
