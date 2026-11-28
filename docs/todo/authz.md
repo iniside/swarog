@@ -80,11 +80,22 @@ _None._
 
 ### Known limits (authz-admin-page step 2)
 
-- [ ] **`AuthzAdmin::header` repeats `Service::kind_now`'s error mapping**
-  modules/authz/src/admin.rs maps the same errors by hand. Source: review of 9bb46941 (2026-11-28).
 - [ ] **`admin_tests` cannot see the provider slot entry removed**
   Removing the PROVIDER_SLOT contribution keeps `modules/authz/src/admin_tests.rs` green; only
   admincheck catches it. Source: proof audit of 9bb46941 (2026-11-28).
+
+### Known limits (authz-admin-page step 3)
+
+- [ ] **Roles and Effective read the catalog and the data in two steps**
+  `AuthzAdmin::roles` and `effective` read `kind_now` and then the roles or the answer; a redeclare
+  between the two draws one render from two catalogs. Fixes itself on reload. Source: review of 0b22f7ab (2026-11-28).
+- [ ] **A player id in the filter is not looked up**
+  A mistyped uuid draws an all-dash Effective table and "No matching grants" instead of "No such player";
+  the unknown-player message names a handle even for a malformed id; an undeclared kind with an unknown
+  handle answers "No such player" rather than not-found. Source: review of 0b22f7ab (2026-11-28).
+- [ ] **Grants and Effective disagree on a purge-pending player**
+  Grants leaves the deleted player out (P3) while Effective shows its roles with the banner; the page does
+  not say why. Source: review of 0b22f7ab (2026-11-28).
 
 ### Deferred
 

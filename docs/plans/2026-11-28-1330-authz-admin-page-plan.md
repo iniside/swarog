@@ -3,7 +3,7 @@
 Date: 2026-11-28
 Parent: docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md, Phase B, Step 5a; follows
 docs/plans/2026-11-28-1015-authz-module-plan.md (part 1: module, contract, split proof).
-Status: approved by the owner 2026-11-28; Steps 1-7 open
+Status: approved by the owner 2026-11-28; Steps 1-3 done, 3b-7 open
 
 ## Context
 
@@ -142,6 +142,16 @@ Roles, Global, Grants and Effective `EntityTab`s (P2, P6), read side only.
 (c) Tests: tab order; each panel against a real pool (data and empty state, paging across two pages, the
 Grants filters, principal cells as player entity links, the Effective preview's role names and the purge-
 pending flag); `cargo test -p authz -p admincheck`, `cargo run -p admincheck -- --strict`.
+
+Step 3 erratum (2026-11-28): the Grants and Effective `player` filter accepts a player id as well as a handle (a deleted player's handle no longer resolves, so the purge-pending flag is reachable only by id); `find_player_by_handle` landed in Step 3, not Step 4.
+
+### Step 3b [core-implementer, opus, high]: an editable text filter (owner decision 2026-11-28, option 1)
+
+Review of Step 3 found the Grants and Effective filters cannot be set from the portal: `core/admin/src/render/table.rs` `filter_views` gives `FilterKind::Text` no control and `table_toolbar` in `core/admin/src/templates/primitives.html.tmpl` draws it as an inert chip; a tab panel gets only `entity` from the page. Mail's Text filter (`modules/mail/src/admin.rs`) has the same defect.
+- (a) `core/admin`: a Text filter renders as an input in the table toolbar that submits by htmx to the panel URL with its key set (like the Select, the `q` search form), keeping the other params and dropping the cursor; the current value is the input's value; an empty submit clears the key. The `controlplane` vocabulary does not change.
+- (b) `modules/authz/src/admin.rs`: the no-player, unknown-player and no-match answers of Grants and Effective become an empty `DataTable` that carries its filters (with the empty message), not `Primitive::Empty`, so the control survives an empty result.
+- (c) Tests: a core/admin render test that a Text filter draws an input bound to the panel URL with the value; authz admin tests that the empty answers carry the filters. Goldens re-blessed per docs/reference/testing.md, diffed before and after.
+- Verification: `cargo test -p admin -p authz -p admincheck`, `cargo run -p admincheck -- --strict`.
 
 ### Step 4 [core-implementer, opus, high]: the writes
 (a) `modules/authz/src/{admin.rs,admin_tests.rs,conformance.rs}`, `tools/conformance/src/policy.rs` (a writer
