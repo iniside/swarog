@@ -1,0 +1,19 @@
+[package]
+name = "authzapi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The authz module's PURE, transport-free contract: the principal and answer types, the
+# input caps, the error message constants and the three wire-only capabilities
+# (AuthzCatalog, AuthzWrite, AuthzQuery). `#[rpc]` generates the transport-FREE surface
+# into child `*_rpc` modules, plus the metadata-callback macros the sibling `authzrpc`
+# glue crate expands. NO `edge` dependency; a consumer imports THIS crate to name the
+# traits, never the `authz` impl crate.
+[dependencies]
+opsapi = { workspace = true }
+rpc-macro = { workspace = true }
+async-trait = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

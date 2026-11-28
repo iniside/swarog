@@ -245,6 +245,27 @@ fn rpc_modules() -> Vec<RpcModule> {
             partyapi::player_rpc::describe().ops,
         ),
         (
+            "authzapi::authz_catalog_rpc",
+            authzapi::authz_catalog_rpc::route_bindings(),
+            authzapi::authz_catalog_rpc::wire_ops(),
+            authzapi::authz_catalog_rpc::body_shapes(),
+            authzapi::authz_catalog_rpc::describe().ops,
+        ),
+        (
+            "authzapi::authz_write_rpc",
+            authzapi::authz_write_rpc::route_bindings(),
+            authzapi::authz_write_rpc::wire_ops(),
+            authzapi::authz_write_rpc::body_shapes(),
+            authzapi::authz_write_rpc::describe().ops,
+        ),
+        (
+            "authzapi::authz_query_rpc",
+            authzapi::authz_query_rpc::route_bindings(),
+            authzapi::authz_query_rpc::wire_ops(),
+            authzapi::authz_query_rpc::body_shapes(),
+            authzapi::authz_query_rpc::describe().ops,
+        ),
+        (
             "controlplane::control_plane_rpc",
             controlplane::control_plane_rpc::route_bindings(),
             controlplane::control_plane_rpc::wire_ops(),

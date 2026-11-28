@@ -526,6 +526,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "authzapi"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "opsapi",
+ "rpc-macro",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "authzrpc"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "authzapi",
+ "edge",
+ "lifecycle",
+ "opsapi",
+ "registry",
+ "remote",
+ "rpc-macro",
+ "serde_json",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4975,6 +5001,7 @@ dependencies = [
  "anyhow",
  "apikeysapi",
  "async-trait",
+ "authzapi",
  "bus",
  "charactersapi",
  "charactersevents",
