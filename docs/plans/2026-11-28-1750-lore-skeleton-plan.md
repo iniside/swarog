@@ -3,7 +3,7 @@
 Date: 2026-11-28
 Parent: docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md, Phase B, Step 5b; consumes the authz module
 (docs/plans/2026-11-28-1015-authz-module-plan.md).
-Status: approved by the owner 2026-11-28 ("ok, zaakcpetowane"); Steps 1-4 open
+Status: approved by the owner 2026-11-28 ("ok, zaakcpetowane"); Steps 1-2 done, 2b-4 open
 Plan review: core-reviewer (opus, high), REJECT with 3 findings and 6 smaller items; all applied below (L1, L3, L5,
 Steps 1-4).
 
@@ -120,6 +120,30 @@ absent row drops and answers Ok, a failed drop answers its error and the retry d
 `Only` pages across two pages each with each entry's permissions and never `create-repo`, skips a non-hex or
 row-less `Only` resource, refuses a malformed cursor and an `a:` cursor on an `Only` answer; an Unavailable authz answers Unavailable on
 all three; a 15- or 17-byte id, an empty or 256-byte name, a client principal are Invalid before any authz call.
+Verification: `cargo test -p lore`.
+
+### Step 2b [core-implementer, opus, high]: settle the grant before a repeat answers Ok (review of Step 2)
+Erratum (owner, 2026-11-28, "ok to popraw"): the Step 2 review found that L3 step 2 answers a same-name repeat
+Ok while the winner's grant is still in flight; if that grant then fails, the winner deletes the row and Lore
+holds a repository Swarog has no row or owner for. L3 and L4 change as follows; the rest of L3-L6 stands.
+(a) Schema: `repositories` gains `registered_by text NOT NULL` (the inserting principal's id) and `granted boolean
+NOT NULL DEFAULT false`. Contract break: DROP the lore schema and boot fresh (no migration bridge).
+(b) Register: insert with `registered_by = caller`, `granted = false`. The winner calls `grant_creator`; on Ok it
+sets `granted = true` (`WHERE id AND registered_by = caller`); on an error it deletes the row only `WHERE id AND NOT
+granted` and answers the error. A loser re-reads: another name is Conflict `REGISTERED_ELSEWHERE`; same name and
+granted is Ok; same name, not granted, `registered_by = caller` re-runs the idempotent `grant_creator` and marks the
+row granted, answering Ok only if that update hit the row (else Unavailable); same name, not granted, another
+caller is Unavailable `REGISTRATION_PENDING`. Invariant: register answers Ok only when the row is granted at that
+moment, and only the inserting principal is ever granted. A crashed register is repaired by the same caller's
+repeat.
+(c) Unregister: no row requires global `owner` (else Forbidden), then `drop_resource`. A row that is not granted
+is Unavailable `REGISTRATION_PENDING`. A granted row keeps L4 (`owner` on global ∪ resource, delete, drop).
+(d) Tests (real pool, recording fake authz): a same-name repeat by another caller while the winner's grant is
+pending is Unavailable and the winner's grant failure leaves no row; the same caller's repeat after a failed or
+interrupted grant grants once and answers Ok; the winner's undo does not delete a row its repeat marked granted;
+a repeat whose mark misses (row deleted) is Unavailable; unregister of an absent id without global `owner` is
+Forbidden and drops nothing, with it drops; unregister of a pending row is Unavailable and drops nothing. Update
+the Step 2 tests the change breaks.
 Verification: `cargo test -p lore`.
 
 ### Step 3 [test-author, opus, high]: the split proof
