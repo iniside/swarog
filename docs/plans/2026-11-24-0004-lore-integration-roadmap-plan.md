@@ -20,6 +20,10 @@ review, comments and merge requests.
 - "weles narazie zostaw w spokoju. jak kto sobie zainstaluje lore to jego problem":
   no Weles or installer work. Swarog only knows the loreserver address.
 - "samego serwera lore nigdy nie bedziemy modyfikowac": stock `loreserver` v0.14.0.
+- Admin pages: first make the whole flow work, then do the look (owner, 2026-11-28: "iteracje wygladu
+  zrobimy jako druga iteracje, kiedy juz calosc bedzie dzialac"). Every admin page in this roadmap is
+  built from the portal's existing elements; no admindiff crawl, accept file or mockup-fidelity
+  work until a later look pass. Mockups are drawn afterwards so the set stays consistent.
 - RBAC is a separate module and service, `authz` (2026-11-24): "ok to rbac
   bedzie osobnym modules/service". Modules own their action catalogs (code);
   `authz` owns roles (named action sets, operator data) and grants (global or
