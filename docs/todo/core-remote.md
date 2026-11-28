@@ -1,6 +1,6 @@
 # Core remote
 
-Last updated: 2026-10-23
+Last updated: 2026-11-28
 
 ## In progress
 
@@ -19,3 +19,11 @@ _None._
   instances with no owner to stop them. Safe today only through `app::run`
   teardown order (fronts shut down before any module `stop`)
   (`modules/gateway/src/lib.rs:259-267`, 2026-07-28).
+- [ ] **Revisit the optional stub that stays out of `/readyz`**
+  The lore token exchange plan (`docs/plans/2026-11-28-2040-lore-token-exchange-plan.md`,
+  Step 1) adds a stub variant with no `stub:<provider>` readiness check, so
+  `accounts-svc` can hold an `authz` stub without a boot deadlock (authz-svc boots
+  after accounts-svc) and without an authz outage turning login unready. Owner,
+  2026-11-28: ship it, then study whether a different shape fits better, for example
+  readiness that degrades one capability instead of the whole process, or a boot order
+  that is not gated on every peer.
