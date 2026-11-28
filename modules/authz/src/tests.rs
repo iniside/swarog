@@ -1045,6 +1045,25 @@ async fn resources_for_is_all_for_a_global_holder_and_pages_otherwise() {
     cleanup(&pool, &[&kind], &[]).await;
 }
 
+/// A global role that is a full_catalog role holds every action the current catalog lists, one
+/// added after the role was stored included, so resources_for answers All for it.
+#[tokio::test]
+async fn resources_for_is_all_for_a_global_full_catalog_role_after_a_redeclare() {
+    let Some(pool) = test_pool().await else { return };
+    let p = unique_player(&pool).await;
+    let (_ctx, svc) = wired(&pool, Some(&[&p])).await;
+    let kind = unique_kind(&pool, "qc").await;
+    declare(&svc, &kind, &["read"]).await;
+    svc.set_global_role(&kind, &user(&p), CREATOR_ROLE).await.unwrap();
+    // share is in no stored role's action list; only the creator role's full_catalog flag
+    // grants it.
+    declare(&svc, &kind, &["read", "share"]).await;
+    let rf = |a: &str| svc.resources_for(user(&p), kind.clone(), a.to_string(), None, 10);
+    assert_eq!(rf("share").await.unwrap(), Resources::All);
+    assert_eq!(rf("read").await.unwrap(), Resources::All);
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
 #[tokio::test]
 async fn holders_page_by_principal_and_leave_out_a_deleted_player() {
     let Some(pool) = test_pool().await else { return };
@@ -1131,6 +1150,37 @@ async fn holders_of_kind_has_a_row_per_principal_role_and_scope() {
         Status::Invalid,
         MALFORMED_CURSOR,
     );
+    cleanup(&pool, &[&kind], &ids).await;
+}
+
+/// A last page exactly `limit` rows long carries no cursor: the `limit + 1` read finds no
+/// further row, so no client follows a cursor to an empty page.
+#[tokio::test]
+async fn an_exactly_full_last_page_has_no_next_cursor() {
+    let Some(pool) = test_pool().await else { return };
+    let players = [unique_player(&pool).await, unique_player(&pool).await];
+    let ids: Vec<&str> = players.iter().map(String::as_str).collect();
+    let (_ctx, svc) = wired(&pool, Some(&ids)).await;
+    let kind = unique_kind(&pool, "qf").await;
+    declare(&svc, &kind, &["read"]).await;
+    svc.create_role(&kind, "reader", strings(&["read"])).await.unwrap();
+    for p in &ids {
+        grant(&svc, &kind, "r1", p, "reader").await.unwrap();
+    }
+    grant(&svc, &kind, "r2", ids[0], "reader").await.unwrap();
+
+    assert_eq!(
+        svc.resources_for(user(ids[0]), kind.clone(), "read".into(), None, 2).await.unwrap(),
+        Resources::Only { resources: strings(&["r1", "r2"]), next: None }
+    );
+    // Two grants on r1, and two (principal, role) rows on the kind.
+    let both: Vec<Holder> = sorted(players.to_vec()).iter().map(|p| holder(user(p), "reader", false)).collect();
+    assert_eq!(
+        svc.holders(kind.clone(), "r1".into(), None, 2).await.unwrap(),
+        HoldersPage { holders: both.clone(), next: None }
+    );
+    assert_eq!(svc.holders_of_kind(kind.clone(), None, 2).await.unwrap(), HoldersPage { holders: both, next: None });
+    expect_invalid(svc.holders_of_kind(kind.clone(), None, 0).await);
     cleanup(&pool, &[&kind], &ids).await;
 }
 
