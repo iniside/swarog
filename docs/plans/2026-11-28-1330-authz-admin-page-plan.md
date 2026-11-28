@@ -3,7 +3,7 @@
 Date: 2026-11-28
 Parent: docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md, Phase B, Step 5a; follows
 docs/plans/2026-11-28-1015-authz-module-plan.md (part 1: module, contract, split proof).
-Status: approved by the owner 2026-11-28; Steps 1-3b done, 4-7 open
+Status: approved by the owner 2026-11-28; Steps 1-4 done, 4b-7 open
 
 ## Context
 
@@ -167,6 +167,16 @@ real pool reaches its Service method; a stale revision answers `Conflict{current
 one `Error::conflict`; a row action whose shown role no longer matches answers `Error::conflict`; each P5 field mapping; the over-cap input refused before the store (dead pool); a
 `full_catalog` row has no edit/delete; then `cargo test -p authz -p admincheck -p conformancecheck`,
 `cargo run -p conformancecheck`, `cargo run -p admincheck -- --strict`.
+
+Step 4 erratum (2026-11-28): the row actions are `ActionPoint::TableRow` and the forms panel tools, which have no drawn order, so `tools/admincheck/src/testdata/drawn_orders.txt` is not touched; admincheck is not run (standing owner rule 2026-11-28: never run admincheck, ignore its results).
+
+### Step 4b [core-implementer, opus, high]: a revocable long grant and atomic row writes (owner decision 2026-11-28)
+
+Review of Step 4 found two defects. (1) A grant row's item `<role> <player id> <resource>` reaches 64 + 1 + 36 + 1 + 256 = 358 bytes, over the portal's private `ITEM_MAX` (256, `core/admin/src/engine/actions.rs` `validate_item`), so Revoke on a resource over about 212 bytes answers 400 and nothing else in the portal removes the grant. (2) `AuthzAdmin::still_shown` re-reads the row and the write follows in another statement, so `change_global`, `clear_global` and `revoke_grant` can overwrite a role the operator never saw (P4's intent).
+- (a) `core/controlplane`: a public item cap constant of 512 bytes, documented as the longest bound item the portal forwards; `core/admin/src/engine/actions.rs` `validate_item` uses it and the private `ITEM_MAX` goes (its tests follow); the baseline `docs/reference/public-api-baseline/controlplane.txt` re-blessed with `cargo run -p verifyctl -- --bless-public-api` and diffed before and after (only the new constant).
+- (b) `modules/authz/src/{store.rs,service.rs,admin.rs}`: the three row writes become conditional on the shown role in the writing statement (`... AND role = <shown>`): change keeps `set_global_role`'s checks (player lock, kind, held role, purge refusal) in the same transaction; a write that touches no row answers Conflict `ROW_CHANGED`; `still_shown` goes. The `AuthzWrite` wire contract and the plain `set_global_role`/`clear_global_role`/`revoke` do not change.
+- (c) Tests: an authz test that the longest row item (`MAX_NAME_BYTES` role, `MAX_PRINCIPAL_ID_BYTES` id, `MAX_RESOURCE_BYTES` resource) fits the controlplane cap; a core/admin test of the cap at the constant and one over; per row write, against a real pool, a row changed after prepare answers `ROW_CHANGED` and keeps the other operator's role, and the unchanged row writes.
+- Verification: `cargo test -p controlplane -p admin -p authz`; the public-api baseline diff. No admincheck.
 
 ### Step 5 [test-author, opus, high]: the split proof of the page
 (a) `tools/splitproof/src/authz_admin_checks.rs` and its `mod` line and two calls in `main.rs` (monolith

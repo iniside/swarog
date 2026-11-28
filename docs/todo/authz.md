@@ -111,6 +111,21 @@ _None._
   "No matching rows" branch are proven only by the Postgres-backed route test. Add a Text filter to that case.
   Source: proof audit of the step 3b commits (2026-11-28).
 
+### Known limits (authz-admin-page step 4)
+
+- [ ] **`FIELD_MESSAGES` lists the `role:` key twice**
+  `modules/authz/src/admin.rs` `FIELD_MESSAGES` maps the `role:` prefix in two entries; only the first is
+  reached. Source: review of f2473f53 (2026-11-28).
+- [ ] **`role.delete` opens its confirm without a pre-check**
+  A hand-built URL for a held or `full_catalog` role opens the delete confirm; the invoke refuses it.
+  Source: review of f2473f53 (2026-11-28).
+- [ ] **A same-role change answers NoOp before the row is read**
+  `change_global` answers "already holds" from the form alone, even when the row changed or is gone.
+  Source: review of f2473f53 (2026-11-28).
+- [ ] **The writer conformance probe drives only `role.delete`**
+  `modules/authz/src/conformance.rs` `conformance_cp_invoke_input_rejected` proves the input refusal on one
+  action of eight. Source: proof audit of f2473f53 (2026-11-28).
+
 ### Deferred
 
 - [ ] **Kind ownership is self-declared**
