@@ -73,6 +73,16 @@ impl Store {
         Ok(done.rows_affected() > 0)
     }
 
+    /// Deletes the repository while it is not granted, whoever inserted it; true when it was
+    /// deleted.
+    pub(crate) async fn delete_unsettled(&self, id: &RepositoryId) -> Result<bool, sqlx::Error> {
+        let done = sqlx::query("DELETE FROM lore.repositories WHERE id = $1 AND NOT granted")
+            .bind(&id[..])
+            .execute(&self.pool)
+            .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
     /// Deletes the repository while it is granted; true when it was deleted.
     pub(crate) async fn delete_granted(&self, id: &RepositoryId) -> Result<bool, sqlx::Error> {
         let done = sqlx::query("DELETE FROM lore.repositories WHERE id = $1 AND granted")

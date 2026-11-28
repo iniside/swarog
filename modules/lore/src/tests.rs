@@ -618,7 +618,7 @@ async fn held_at_the_grant<'a>(
 async fn another_callers_repeat_waits_for_the_grant_and_a_failed_grant_leaves_no_row() {
     let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     let Some((pool, fake, svc)) = registry(Some((entered.clone(), release.clone()))).await else { return };
-    fake.holds_globally("p1", &[CREATE_REPO, "owner"]);
+    fake.holds_globally("p1", &[CREATE_REPO]);
     fake.holds_globally("p2", &[CREATE_REPO]);
     let id = fresh_id(&pool).await;
 
@@ -709,6 +709,21 @@ async fn a_repeat_whose_row_goes_before_the_mark_is_unavailable() {
 }
 
 #[tokio::test]
+async fn a_repeat_whose_grant_is_refused_removes_its_pending_row() {
+    let Some((pool, fake, svc)) = registry(None).await else { return };
+    fake.holds_globally("p1", &[CREATE_REPO]);
+    let id = fresh_id(&pool).await;
+    insert_pending(&pool, &id, "p1").await;
+    let refused = Error::conflict(RESOURCE_DROPPED);
+    *fake.grant_fails.lock().unwrap() = Some(refused.clone());
+
+    let repeat = svc.register(player("p1"), id.to_vec(), "alpha".into()).await;
+    assert_error(repeat, refused.status, &refused.msg);
+    assert_eq!(fake.grants(), vec![Call::GrantCreator(to_hex(&id), "p1".into(), true)], "the repeat asked once");
+    assert_eq!(stored_name(&pool, &id).await, None, "a terminal grant error removes the pending row");
+}
+
+#[tokio::test]
 async fn unregister_refuses_without_owner_then_deletes_and_drops() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
     fake.holds_globally("p1", &[CREATE_REPO]);
@@ -760,6 +775,29 @@ async fn unregister_of_an_absent_row_needs_an_owner_and_the_creator_retries_a_fa
     assert_eq!(fake.drops().iter().filter(|call| **call == dropped).count(), 2, "the retry drops again");
     let again = svc.unregister(player("p1"), id.to_vec()).await;
     assert_error(again, Status::Forbidden, MAY_NOT_UNREGISTER);
+}
+
+#[tokio::test]
+async fn a_global_owner_removes_a_pending_row_and_drops_it() {
+    let Some((pool, fake, svc)) = registry(None).await else { return };
+    let id = fresh_id(&pool).await;
+    insert_pending(&pool, &id, "p1").await;
+    fake.holds_globally("p1", &[CREATE_REPO]);
+    fake.holds_on("p1", &id, &["owner"]);
+    fake.holds_globally("p2", &["read", "write", "admin"]);
+
+    // Owner on the resource alone is not the operator exit.
+    for caller in ["p1", "p2"] {
+        assert_error(svc.unregister(player(caller), id.to_vec()).await, Status::Unavailable, REGISTRATION_PENDING);
+        assert!(fake.calls().contains(&Call::Actions(caller.into(), None)), "global roles asked");
+    }
+    assert!(fake.drops().is_empty(), "nothing dropped");
+    assert_eq!(granted(&pool, &id).await, Some(false), "the pending row stays");
+
+    fake.holds_globally("p3", &["owner"]);
+    svc.unregister(player("p3"), id.to_vec()).await.unwrap();
+    assert_eq!(stored_name(&pool, &id).await, None, "the pending row is gone");
+    assert_eq!(fake.drops(), vec![Call::Drop(to_hex(&id), false)], "dropped after the row went");
 }
 
 #[tokio::test]

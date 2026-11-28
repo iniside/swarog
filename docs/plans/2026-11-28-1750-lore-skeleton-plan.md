@@ -132,13 +132,17 @@ NOT NULL DEFAULT false`. Contract break: DROP the lore schema and boot fresh (no
 sets `granted = true` (`WHERE id AND registered_by = caller`); on an error it deletes the row only `WHERE id AND NOT
 granted` and answers the error. A loser re-reads: another name is Conflict `REGISTERED_ELSEWHERE`; same name and
 granted is Ok; same name, not granted, `registered_by = caller` re-runs the idempotent `grant_creator` and marks the
-row granted, answering Ok only if that update hit the row (else Unavailable); same name, not granted, another
+row granted, answering Ok only if that update hit the row (else Unavailable); a terminal (non-Unavailable) error of that
+repeat grant deletes the row `WHERE NOT granted`, like the winner's undo; same name, not granted, another
 caller is Unavailable `REGISTRATION_PENDING`. Invariant: register answers Ok only when the row is granted at that
 moment, and only the inserting principal is ever granted. A crashed register is repaired by the same caller's
-repeat.
+repeat; a pending row nobody repairs is removed by a global `owner` unregister (this replaces L3's "re-grant on
+the authz page" for a crash).
 (c) Unregister: no row requires `owner` on global ∪ the resource (`actions(caller, "lore", Some(hex))`, else
 Forbidden; a creator finishing its own failed unregister still holds `owner` on the resource), then `drop_resource`. A row that is not granted
-is Unavailable `REGISTRATION_PENDING`. A granted row keeps L4 (`owner` on global ∪ resource, delete, drop). `list` shows only granted rows (both
+is Unavailable `REGISTRATION_PENDING`, except for a caller holding global `owner`: it deletes the row `WHERE NOT
+granted`, then `drop_resource` (the operator exit for a stuck pending row; an in-flight winner then gets
+`RESOURCE_DROPPED` or a missed mark). A granted row keeps L4 (`owner` on global ∪ resource, delete, drop). `list` shows only granted rows (both
 the `All` and `Only` paths).
 (d) Tests (real pool, recording fake authz): a same-name repeat by another caller while the winner's grant is
 pending is Unavailable and the winner's grant failure leaves no row; the same caller's repeat after a failed or

@@ -10,7 +10,7 @@ use std::fmt::Display;
 use std::sync::Arc;
 
 use authzapi::{Actions, AuthzQuery, AuthzWrite, Principal, PrincipalKind, Resources, MAX_CURSOR_BYTES};
-use opsapi::Error;
+use opsapi::{Error, Status};
 use sqlx::PgPool;
 
 use crate::catalog::{ACTIONS, KIND};
@@ -55,6 +55,8 @@ pub(crate) const REGISTERED_ELSEWHERE: &str = "lore: repository id registered un
 pub(crate) const REGISTER_RACED: &str = "lore: repository id changed during register";
 /// Unavailable: the id is registered but its creator grant is not settled yet.
 pub(crate) const REGISTRATION_PENDING: &str = "lore: repository registration pending";
+/// Unavailable: the pending row a global owner went to remove was granted or gone by then.
+pub(crate) const UNREGISTER_RACED: &str = "lore: repository id changed during unregister";
 
 /// One listed repository and the actions the caller holds on it, in catalog order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,8 +98,8 @@ impl Service {
     /// `RESOURCE_DROPPED` for the id of an unregistered repository: an id is never reused).
     /// Another name is Conflict [`REGISTERED_ELSEWHERE`]. A repeat under the same name is Ok
     /// once the row is granted; before that the inserting caller's repeat grants again (which
-    /// repairs a register that stopped before marking) and another caller's is Unavailable
-    /// [`REGISTRATION_PENDING`].
+    /// repairs a register that stopped before marking; a failed grant other than Unavailable
+    /// deletes the row as above) and another caller's is Unavailable [`REGISTRATION_PENDING`].
     pub(crate) async fn register(&self, caller: Principal, id: Vec<u8>, name: String) -> Result<(), Error> {
         let caller = user(caller)?;
         let id = repository_id(&id)?;
@@ -118,8 +120,11 @@ impl Service {
     /// The row goes first, then authz drops the resource. An unregistered id only drops it, for a
     /// caller holding [`OWNER_ACTION`] globally or on the resource, which finishes an unregister
     /// that stopped between the two (the creator keeps its grant until the drop lands). A row
-    /// whose creator grant is not settled is Unavailable
-    /// [`REGISTRATION_PENDING`].
+    /// whose creator grant is not settled is Unavailable [`REGISTRATION_PENDING`], except for a
+    /// caller holding [`OWNER_ACTION`] globally: it deletes the row while it is still not
+    /// granted, then drops the resource, which removes a pending row nobody repairs (an in-flight
+    /// grant of it then fails or misses its mark). A row granted or gone meanwhile is Unavailable
+    /// [`UNREGISTER_RACED`] and drops nothing.
     pub(crate) async fn unregister(&self, caller: Principal, id: Vec<u8>) -> Result<(), Error> {
         let caller = user(caller)?;
         let id = repository_id(&id)?;
@@ -132,7 +137,20 @@ impl Service {
             return self.write.drop_resource(KIND.into(), resource).await;
         };
         if !registration.granted {
-            return Err(Error::unavailable(REGISTRATION_PENDING));
+            let held = self.query.actions(caller, KIND.into(), None).await?;
+            if !held.global.iter().any(|action| action == OWNER_ACTION) {
+                return Err(Error::unavailable(REGISTRATION_PENDING));
+            }
+            // Spawned so a caller that goes away after the delete cannot leave the grants behind.
+            let (store, write) = (self.store.clone(), self.write.clone());
+            return tokio::spawn(async move {
+                if !store.delete_unsettled(&id).await.map_err(internal)? {
+                    return Err(Error::unavailable(UNREGISTER_RACED));
+                }
+                write.drop_resource(KIND.into(), resource).await
+            })
+            .await
+            .map_err(internal)?;
         }
         let held = self.query.actions(caller, KIND.into(), Some(resource.clone())).await?;
         if !holds(&held, OWNER_ACTION) {
@@ -216,9 +234,7 @@ async fn insert_and_grant(
     for _ in 0..INSERT_ATTEMPTS {
         if store.insert(&id, &name, &caller.id).await.map_err(internal)? {
             if let Err(e) = write.grant_creator(KIND.into(), resource.clone(), caller.clone()).await {
-                if let Err(undo) = store.delete_pending(&id, &caller.id).await {
-                    tracing::error!(%resource, error = %undo, "lore: a repository whose creator grant failed stays registered without an owner");
-                }
+                undo_insert(store, &id, &caller, &resource).await;
                 return Err(e);
             }
             return mark_granted(store, &id, &caller).await;
@@ -228,9 +244,16 @@ async fn insert_and_grant(
                 return Err(Error::conflict(REGISTERED_ELSEWHERE));
             }
             Some(Registration { granted: true, .. }) => return Ok(()),
-            // The inserting caller again, its grant not marked: the grant is idempotent.
+            // The inserting caller again, its grant not marked: the grant is idempotent. An
+            // unreachable authz leaves the row for the next repeat; any other error is terminal
+            // (Conflict `RESOURCE_DROPPED` once a global owner removed the row), so it goes.
             Some(Registration { registered_by, .. }) if registered_by == caller.id => {
-                write.grant_creator(KIND.into(), resource.clone(), caller.clone()).await?;
+                if let Err(e) = write.grant_creator(KIND.into(), resource.clone(), caller.clone()).await {
+                    if e.status != Status::Unavailable {
+                        undo_insert(store, &id, &caller, &resource).await;
+                    }
+                    return Err(e);
+                }
                 return mark_granted(store, &id, &caller).await;
             }
             Some(_) => return Err(Error::unavailable(REGISTRATION_PENDING)),
@@ -239,6 +262,13 @@ async fn insert_and_grant(
         }
     }
     Err(Error::unavailable(REGISTER_RACED))
+}
+
+/// Deletes the row `caller` inserted while it is not granted, after its grant failed.
+async fn undo_insert(store: &Store, id: &RepositoryId, caller: &Principal, resource: &str) {
+    if let Err(undo) = store.delete_pending(id, &caller.id).await {
+        tracing::error!(%resource, error = %undo, "lore: a repository whose creator grant failed stays registered without an owner");
+    }
 }
 
 /// Marks the row `caller` inserted granted, after its creator grant; Unavailable
