@@ -13,6 +13,7 @@ dependencies = [
  "argon2",
  "async-trait",
  "asyncevents",
+ "authzapi",
  "axum",
  "axum-extra",
  "base64 0.22.1",

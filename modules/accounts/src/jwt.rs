@@ -5,8 +5,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use accountsapi::{
-    Revoked, TokenStateSnapshot, ACCESS_EXP_LEEWAY, ACCESS_TOKEN_TYP, ACCESS_TTL_MINUTES,
-    MAX_ACCESS_TOKEN_BYTES, MAX_CLIENT_ID_BYTES, MAX_HANDLE_BYTES, SWAROG_AUDIENCE,
+    ResourceServer, Revoked, TokenStateSnapshot, ACCESS_EXP_LEEWAY, ACCESS_TOKEN_TYP, ACCESS_TTL_MINUTES,
+    MAX_ACCESS_TOKEN_BYTES, MAX_CLIENT_ID_BYTES, MAX_HANDLE_BYTES, MAX_RESOURCE_ID_BYTES, SWAROG_AUDIENCE,
 };
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,16 @@ pub(crate) struct AccessClaims {
     pub(crate) preferred_username: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) root_domains: Vec<String>,
+    /// Present only on a token a token exchange mints, for one resource of one resource server.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) resources: Vec<ResourceClaim>,
+}
+
+/// One resource of a minted token: its id and the actions the token carries on it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ResourceClaim {
+    pub(crate) resource_id: String,
+    pub(crate) permission: Vec<String>,
 }
 
 /// The `typ` header of an id_token. Both access verifiers accept only [`ACCESS_TOKEN_TYP`], so
@@ -130,6 +140,7 @@ impl Tokens {
             jti: crate::store::new_token(),
             preferred_username: minted.handle.clone(),
             root_domains: minted.root_domains.clone(),
+            resources: Vec::new(),
         }
     }
 
@@ -193,6 +204,29 @@ impl Tokens {
         audience: &str,
         root_domains: &[String],
     ) -> anyhow::Result<usize> {
+        Ok(self.sign(conn, &self.longest_claims(audience, root_domains)).await?.len())
+    }
+
+    /// The length of the longest token a token exchange mints for `server`: every action, the
+    /// longest id in its `resource_id_template`, and the longest client id and handle. Reads a
+    /// stale signing key on `conn`.
+    pub(crate) async fn longest_exchange_token_bytes(
+        &self,
+        conn: &mut PgConnection,
+        server: &ResourceServer,
+    ) -> anyhow::Result<usize> {
+        let mut claims = self.longest_claims(&server.audience, &[]);
+        claims.resources = vec![ResourceClaim {
+            resource_id: crate::resource_servers::render(
+                &server.resource_id_template,
+                &"f".repeat(MAX_RESOURCE_ID_BYTES),
+            ),
+            permission: server.actions.clone(),
+        }];
+        Ok(self.sign(conn, &claims).await?.len())
+    }
+
+    fn longest_claims(&self, audience: &str, root_domains: &[String]) -> AccessClaims {
         let uuid = "ffffffff-ffff-ffff-ffff-ffffffffffff";
         let minted = MintedAccess {
             client_id: "x".repeat(MAX_CLIENT_ID_BYTES),
@@ -203,12 +237,12 @@ impl Tokens {
             // src/ser.rs:2142-2150).
             handle: "\u{1}".repeat(MAX_HANDLE_BYTES),
         };
-        Ok(self.sign(conn, &self.claims(uuid, uuid, &minted)).await?.len())
+        self.claims(uuid, uuid, &minted)
     }
 
     /// Fails when an access token of this issuer can be over [`MAX_ACCESS_TOKEN_BYTES`]: for a
-    /// client of the default [`SWAROG_AUDIENCE`] and no root domains, or for any client stored
-    /// in `oidc_clients`, read on `conn`.
+    /// client of the default [`SWAROG_AUDIENCE`] and no root domains, for any client stored
+    /// in `oidc_clients`, or minted for any row of `resource_servers`, read on `conn`.
     pub(crate) async fn check_token_size(&self, conn: &mut PgConnection) -> anyhow::Result<()> {
         let len = self.longest_token_bytes(conn, SWAROG_AUDIENCE, &[]).await?;
         if len > MAX_ACCESS_TOKEN_BYTES {
@@ -230,6 +264,17 @@ impl Tokens {
                     "accounts: an access token for client {client_id} can be {len} bytes, over the \
                      {MAX_ACCESS_TOKEN_BYTES} a verifier accepts. Remedy: delete the client and create it \
                      again with a shorter audience or fewer root domains."
+                );
+            }
+        }
+        for server in crate::resource_servers::all(conn).await? {
+            let len = self.longest_exchange_token_bytes(conn, &server).await?;
+            if len > MAX_ACCESS_TOKEN_BYTES {
+                anyhow::bail!(
+                    "accounts: a token for resource server {} can be {len} bytes, over the \
+                     {MAX_ACCESS_TOKEN_BYTES} a verifier accepts. Remedy: a shorter ACCOUNTS_OIDC_ISSUER, \
+                     or redeclare it with fewer or shorter actions.",
+                    server.owner
                 );
             }
         }

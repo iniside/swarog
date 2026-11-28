@@ -21,6 +21,7 @@ mod password_email;
 mod prune;
 mod refresh;
 mod registration_gate;
+mod resource_servers;
 mod revoke;
 mod signing_keys;
 mod token;
@@ -253,6 +254,7 @@ fn lazy_service_with_pool(pool: PgPool, verifier: Arc<dyn PasswordVerifier>) -> 
         bus: Arc::new(Bus::new()),
         open_registration: true,
         providers: OnceLock::new(),
+        authz: OnceLock::new(),
         argon_permits: Arc::new(Semaphore::new(2)),
         login_slots: Arc::new(Semaphore::new(32)),
         verifier,
@@ -812,6 +814,7 @@ async fn wired_with_verifier(
         bus: ctx.bus().clone(),
         open_registration: true,
         providers: OnceLock::new(),
+        authz: OnceLock::new(),
         argon_permits: Arc::new(Semaphore::new(2)),
         login_slots: Arc::new(Semaphore::new(32)),
         verifier,
@@ -881,6 +884,7 @@ async fn wired_with_failing_bus(pool: &PgPool) -> Arc<Service> {
         bus: ctx.bus().clone(),
         open_registration: true,
         providers: OnceLock::new(),
+        authz: OnceLock::new(),
         argon_permits: Arc::new(Semaphore::new(2)),
         login_slots: Arc::new(Semaphore::new(32)),
         verifier: Arc::new(ArgonVerifier),

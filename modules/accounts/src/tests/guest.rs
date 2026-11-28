@@ -76,6 +76,7 @@ fn dead_guest_service() -> Arc<Service> {
         argon_permits: Arc::new(Semaphore::new(2)),
         login_slots: Arc::new(Semaphore::new(32)),
         verifier: Arc::new(ArgonVerifier),
+        authz: OnceLock::new(),
     })
 }
 

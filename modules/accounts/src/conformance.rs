@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
-use accountsapi::{Auth as _, Directory as _};
+use accountsapi::{Auth as _, Directory as _, ResourceServers as _};
 use controlplane::{EntityRef, InvokeCall, Provider as _};
 use opsapi::Identity;
 use sqlx::PgPool;
@@ -132,6 +132,7 @@ fn service_on(pool: PgPool) -> Service {
         bus: Arc::new(bus::Bus::new()),
         open_registration: false,
         providers: OnceLock::new(),
+        authz: OnceLock::new(),
         argon_permits: Arc::new(Semaphore::new(2)),
         login_slots: Arc::new(Semaphore::new(32)),
         verifier: Arc::new(ArgonVerifier),
@@ -253,6 +254,16 @@ where
         Service { open_registration: true, ..service_on(dead_pool()) }
     };
     rt.block_on(op(svc))
+}
+
+/// Whether the REAL `accountsapi::ResourceServers::declare_resource_server` answers Invalid for
+/// `server` on a service with no authz handle over [`dead_pool`]. Field validation runs before
+/// the authz-handle check and before any I/O, so a declaration within every field rule answers
+/// Unavailable and one breaking a rule Invalid.
+#[doc(hidden)]
+pub fn conformance_declare_resource_server_rejected(server: accountsapi::ResourceServer) -> bool {
+    let outcome = on_dead_service(|svc| async move { svc.declare_resource_server(server).await });
+    matches!(outcome, Err(error) if error.status == opsapi::Status::Invalid)
 }
 
 /// Drives `accountsapi::Auth::login` itself; true iff it answers the 401 `invalid

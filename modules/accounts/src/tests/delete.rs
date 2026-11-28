@@ -49,6 +49,7 @@ fn unreachable_service() -> Arc<Service> {
         bus: Arc::new(Bus::new()),
         open_registration: true,
         providers: OnceLock::new(),
+        authz: OnceLock::new(),
         argon_permits: Arc::new(Semaphore::new(2)),
         login_slots: Arc::new(Semaphore::new(32)),
         verifier: Arc::new(ArgonVerifier),

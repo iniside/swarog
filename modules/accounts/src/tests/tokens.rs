@@ -439,6 +439,7 @@ async fn a_mint_and_a_refresh_read_a_stale_signing_key_on_their_own_connection()
         bus: ctx.bus().clone(),
         open_registration: true,
         providers: OnceLock::new(),
+        authz: OnceLock::new(),
         argon_permits: Arc::new(Semaphore::new(2)),
         login_slots: Arc::new(Semaphore::new(32)),
         verifier: Arc::new(ArgonVerifier),

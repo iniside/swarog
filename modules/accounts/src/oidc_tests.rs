@@ -150,6 +150,7 @@ fn epic_service(verifier: OidcVerifier) -> Arc<Service> {
         argon_permits: Arc::new(tokio::sync::Semaphore::new(2)),
         login_slots: Arc::new(tokio::sync::Semaphore::new(32)),
         verifier: Arc::new(ArgonVerifier),
+        authz: OnceLock::new(),
     })
 }
 
