@@ -35,6 +35,10 @@ entity_summary player | accounts | fact.id | 10
 entity_summary player | accounts | fact.joined | 20
 entity_summary player | characters | fact.count | 30
 entity_summary player | wallet | fact.balance | 50
+entity_tab authzkind | authz | authzkind.roles | 10
+entity_tab authzkind | authz | authzkind.global | 20
+entity_tab authzkind | authz | authzkind.grants | 30
+entity_tab authzkind | authz | authzkind.effective | 40
 entity_tab player | accounts | profile | 10
 entity_tab player | characters | characters | 20
 entity_tab player | accounts | identities | 30

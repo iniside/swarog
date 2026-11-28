@@ -1238,7 +1238,7 @@ fn cursors_round_trip_and_refuse_what_this_module_did_not_mint() {
 
 /// Serializes the tests that plant or sweep `authz.purged_players`: a sweep claims every
 /// unswept tombstone in the table, not only its own test's. Taken after [`HOLDER_LOCK`].
-static PURGE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static PURGE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// A fixed player id sorting below every random one, so the next fire claims it first.
 fn fixed_player(n: u64) -> String {

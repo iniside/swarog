@@ -20,7 +20,7 @@ use authzapi::{
 };
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine as _;
-use opsapi::Error;
+use opsapi::{Error, Status};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use crate::store::{player_lock_key, resource_lock_key, HeldRole, KindEntry, KindRow, Lock, RoleEntry, Store};
@@ -136,9 +136,7 @@ pub(crate) fn page_limit(limit: u32) -> Result<usize, Error> {
 pub(crate) const RESOURCES_CURSOR: &str = "r";
 pub(crate) const HOLDERS_CURSOR: &str = "h";
 pub(crate) const HOLDERS_OF_KIND_CURSOR: &str = "k";
-#[cfg_attr(not(test), expect(dead_code, reason = "an operator page read no panel calls yet"))]
 pub(crate) const GLOBAL_CURSOR: &str = "g";
-#[cfg_attr(not(test), expect(dead_code, reason = "an operator page read no panel calls yet"))]
 pub(crate) const GRANTS_CURSOR: &str = "t";
 
 /// The opaque cursor: base64url-no-pad over `tag|field|...`, the last row of a page. The
@@ -195,7 +193,6 @@ pub(crate) fn decode_holders_cursor(cursor: &str) -> Result<(String, String), Er
 }
 
 /// `global_holders_page`'s cursor: the last (principal_kind, principal_id) of the page.
-#[cfg_attr(not(test), expect(dead_code, reason = "an operator page read no panel calls yet"))]
 pub(crate) fn decode_global_cursor(cursor: &str) -> Result<(String, String), Error> {
     decode_principal_cursor(GLOBAL_CURSOR, cursor)
 }
@@ -203,13 +200,11 @@ pub(crate) fn decode_global_cursor(cursor: &str) -> Result<(String, String), Err
 /// `grants_page`'s cursor over the last (resource, principal_kind, principal_id) of the page.
 /// A resource and a client id may both hold `|`: the id is base64url-encoded and the resource,
 /// the longer of the two, goes last and raw, which keeps the cursor under [`MAX_CURSOR_BYTES`].
-#[cfg_attr(not(test), expect(dead_code, reason = "an operator page read no panel calls yet"))]
 pub(crate) fn grants_cursor(resource: &str, principal_kind: &str, principal_id: &str) -> String {
     encode_cursor(GRANTS_CURSOR, &[principal_kind, &B64.encode(principal_id), resource])
 }
 
 /// The (resource, principal_kind, principal_id) of a [`grants_cursor`].
-#[cfg_attr(not(test), expect(dead_code, reason = "an operator page read no panel calls yet"))]
 pub(crate) fn decode_grants_cursor(cursor: &str) -> Result<(String, String, String), Error> {
     let rest = decode_cursor(GRANTS_CURSOR, cursor)?;
     let malformed = || Error::invalid(MALFORMED_CURSOR);
@@ -267,7 +262,7 @@ fn cut_page<T>(rows: &mut Vec<T>, limit: usize) -> Option<&T> {
 /// The lowercase hyphenated spelling of a uuid written hyphenated (36 chars) or as 32 hex
 /// digits, in any case. The braced and `urn:uuid:` spellings are `None`, which the callers
 /// answer as `MALFORMED_PLAYER_ID`.
-fn canonical_player_id(id: &str) -> Option<String> {
+pub(crate) fn canonical_player_id(id: &str) -> Option<String> {
     let b = id.as_bytes();
     let hex: String = match b.len() {
         36 => {
@@ -301,7 +296,6 @@ fn unknown_kind() -> Error {
 
 /// A grant row as the operator page lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "an operator page read no panel calls yet"))]
 pub(crate) struct GrantEntry {
     pub(crate) resource: String,
     pub(crate) principal: Principal,
@@ -309,7 +303,6 @@ pub(crate) struct GrantEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "an operator page read no panel calls yet"))]
 pub(crate) struct GrantsPage {
     pub(crate) grants: Vec<GrantEntry>,
     pub(crate) next: Option<String>,
@@ -318,7 +311,6 @@ pub(crate) struct GrantsPage {
 /// [`AuthzQuery::actions`]' answer with the role behind each half, and whether the principal
 /// is a user authz has recorded as deleted, whose rows answer until the sweep.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "an operator page read no panel calls yet"))]
 pub(crate) struct Explanation {
     pub(crate) global: Option<HeldRole>,
     pub(crate) resource: Option<HeldRole>,
@@ -359,13 +351,27 @@ impl Service {
         Ok(())
     }
 
+    /// The id of the player whose handle is `handle`, or `None`. The directory's Invalid (a
+    /// handle over its cap) passes through; any other failure is Unavailable.
+    pub(crate) async fn find_player_by_handle(&self, handle: &str) -> Result<Option<String>, Error> {
+        let directory = self
+            .directory
+            .get()
+            .expect("authz.init must resolve the accounts directory before any op");
+        let found = directory.find_by_handle(handle.to_string()).await.map_err(|e| match e.status {
+            Status::Invalid => e,
+            _ => Error::unavailable(format!("player directory unavailable: {}", e.msg)),
+        })?;
+        Ok(found.map(|p| p.player_id))
+    }
+
     /// The kind under `lock`, or NotFound [`UNKNOWN_KIND`].
     async fn kind_in(&self, conn: &mut PgConnection, kind: &str, lock: Lock) -> Result<KindRow, Error> {
         self.store.kind_tx(conn, kind, lock).await.map_err(internal)?.ok_or_else(unknown_kind)
     }
 
     /// The kind outside a transaction, or NotFound [`UNKNOWN_KIND`].
-    async fn kind_now(&self, kind: &str) -> Result<KindRow, Error> {
+    pub(crate) async fn kind_now(&self, kind: &str) -> Result<KindRow, Error> {
         self.store.kind(kind).await.map_err(internal)?.ok_or_else(unknown_kind)
     }
 
@@ -558,7 +564,6 @@ impl Service {
     }
 
     /// The kind's roles by name, or NotFound [`UNKNOWN_KIND`].
-    #[cfg_attr(not(test), expect(dead_code, reason = "an operator page read no panel calls yet"))]
     pub(crate) async fn roles_of_kind(&self, kind: &str) -> Result<Vec<RoleEntry>, Error> {
         check_name("kind", kind)?;
         self.kind_now(kind).await?;
@@ -566,7 +571,6 @@ impl Service {
     }
 
     /// A page of the kind's global roles, by principal.
-    #[cfg_attr(not(test), expect(dead_code, reason = "an operator page read no panel calls yet"))]
     pub(crate) async fn global_holders_page(
         &self,
         kind: &str,
@@ -592,7 +596,6 @@ impl Service {
 
     /// A page of the kind's grants, by resource then principal, on `resource` and of
     /// `principal` when given.
-    #[cfg_attr(not(test), expect(dead_code, reason = "an operator page read no panel calls yet"))]
     pub(crate) async fn grants_page(
         &self,
         kind: &str,
@@ -651,7 +654,6 @@ impl Service {
     }
 
     /// The effective preview: [`AuthzQuery::actions`]' answer with the roles behind it.
-    #[cfg_attr(not(test), expect(dead_code, reason = "an operator page read no panel calls yet"))]
     pub(crate) async fn explain(
         &self,
         principal: &Principal,
