@@ -63,7 +63,13 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   `AuthzWrite` (grant/revoke/creator grant/drop resource) and `AuthzQuery` (actions,
   resources, holders) over `authz-svc`'s internal edge; role editing is `Service`
   methods, not on the wire. A deleted player's grants and global roles are purged on
-  the `player-purge` schedule (`modules/authz/src/lib.rs` header).
+  the `player-purge` schedule (`modules/authz/src/lib.rs` header). Operators use the
+  `Access control` page (`modules/authz/src/admin.rs`, a `controlplane::Provider` served
+  over `cp.*` in both topologies): a kinds table and, per kind, Roles, Global, Grants and
+  Effective tabs. Viewers read; Operators create, edit and delete roles, set the creator
+  role, and set, change or clear global roles and grants. Role and creator-role edits are
+  compare-and-set on the revision the form showed, and the Effective tab answers what a
+  player may do on a kind or resource.
 - **characters / inventory** — the modularity reference case: plain-id relations,
   sync `Ownership` authz over the wire, starter-grant/wipe via durable
   `character.created/deleted`. `INVENTORY_DEV_GRANT` (explicit-only, default

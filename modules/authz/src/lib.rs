@@ -7,7 +7,10 @@
 //! Every op is wire-only: authz answers trusted peers over the internal edge, never a player.
 //! A deleted player's grants and global roles are purged on the `player-purge` schedule
 //! (`projection`). The operator page is a `controlplane::Provider` (`admin`) calling
-//! [`Service`] in-process, served over the `cp.*` face in both topologies.
+//! [`Service`] in-process, served over the `cp.*` face in both topologies. Operators see every
+//! declared kind with its roles, global roles, grants and a player's effective access, and
+//! create, edit and delete roles, set the creator role, and set, change or clear global roles
+//! and grants; role and creator-role edits are compare-and-set on the shown revision.
 
 pub mod conformance;
 
