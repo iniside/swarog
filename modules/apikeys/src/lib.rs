@@ -151,8 +151,14 @@ impl apikeysapi::Keys for Service {
     /// Resolves a key to its record. `Ok(None)` is a genuine unknown/revoked key (the
     /// gateway maps it to 401); an `Err` is store trouble the gateway logs and collapses
     /// to a per-request deny, never a cached one. The `policy` is the resolved ROLE
-    /// policy (the lookup JOINs `keys → roles`).
+    /// policy (the lookup JOINs `keys → roles`). A key over [`apikeysapi::MAX_KEY_BYTES`] is
+    /// definitively not a key (secrets are server-generated well under it): `Ok(None)` before
+    /// any store round-trip, the answer the gateway's own front check gives, so a wire caller
+    /// other than the gateway meets the same bound.
     async fn lookup_key(&self, key: String) -> Result<Option<apikeysapi::KeyRecord>, Error> {
+        if key.len() > apikeysapi::MAX_KEY_BYTES {
+            return Ok(None);
+        }
         self.store.lookup(&key).await.map_err(internal)
     }
 }
