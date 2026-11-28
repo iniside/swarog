@@ -503,11 +503,10 @@ impl Store {
         Ok(())
     }
 
-    /// The principal's actions on the kind, each answered by [`ROLE_ANSWER`]: through its global
-    /// role, and through its role on `resource` when one is asked. `None` when the kind is
-    /// undeclared. One statement, so the catalog and both roles are read from one snapshot.
-    /// The principal's global role and its role on `resource`, each with its answer; `None`
-    /// when the kind is undeclared. The primary keys allow at most one row per lateral join.
+    /// The principal's global role and its role on `resource` when one is asked, each with its
+    /// answer by [`ROLE_ANSWER`]; `None` when the kind is undeclared. One statement, so the
+    /// catalog and both roles are read from one snapshot; the primary keys allow at most one
+    /// row per lateral join.
     pub(crate) async fn actions(
         &self,
         kind: &str,

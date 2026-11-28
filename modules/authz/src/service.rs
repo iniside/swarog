@@ -139,8 +139,9 @@ pub(crate) const HOLDERS_OF_KIND_CURSOR: &str = "k";
 pub(crate) const GLOBAL_CURSOR: &str = "g";
 pub(crate) const GRANTS_CURSOR: &str = "t";
 
-/// The opaque cursor: base64url-no-pad over `tag|field|...`, the last row of a page. Every
-/// cursor minted here is far below [`MAX_CURSOR_BYTES`].
+/// The opaque cursor: base64url-no-pad over `tag|field|...`, the last row of a page. The
+/// longest cursor minted here, a [`grants_cursor`] on a [`MAX_RESOURCE_BYTES`] resource for a
+/// [`MAX_PRINCIPAL_ID_BYTES`] client id, is 470 bytes, under [`MAX_CURSOR_BYTES`].
 pub(crate) fn encode_cursor(tag: &str, fields: &[&str]) -> String {
     let mut text = tag.to_string();
     for f in fields {
@@ -197,9 +198,10 @@ pub(crate) fn decode_global_cursor(cursor: &str) -> Result<(String, String), Err
 }
 
 /// `grants_page`'s cursor over the last (resource, principal_kind, principal_id) of the page.
-/// The resource is base64url-encoded, since a resource and a client id may both hold `|`.
+/// A resource and a client id may both hold `|`: the id is base64url-encoded and the resource,
+/// the longer of the two, goes last and raw, which keeps the cursor under [`MAX_CURSOR_BYTES`].
 pub(crate) fn grants_cursor(resource: &str, principal_kind: &str, principal_id: &str) -> String {
-    encode_cursor(GRANTS_CURSOR, &[principal_kind, &B64.encode(resource), principal_id])
+    encode_cursor(GRANTS_CURSOR, &[principal_kind, &B64.encode(principal_id), resource])
 }
 
 /// The (resource, principal_kind, principal_id) of a [`grants_cursor`].
@@ -207,13 +209,13 @@ pub(crate) fn decode_grants_cursor(cursor: &str) -> Result<(String, String, Stri
     let rest = decode_cursor(GRANTS_CURSOR, cursor)?;
     let malformed = || Error::invalid(MALFORMED_CURSOR);
     let mut parts = rest.splitn(3, '|');
-    let (Some(kind), Some(resource), Some(id)) = (parts.next(), parts.next(), parts.next()) else {
+    let (Some(kind), Some(id), Some(resource)) = (parts.next(), parts.next(), parts.next()) else {
         return Err(malformed());
     };
-    let resource = String::from_utf8(B64.decode(resource).map_err(|_| malformed())?).map_err(|_| malformed())?;
-    check_resource(&resource).map_err(|_| malformed())?;
-    cursor_principal(kind, id)?;
-    Ok((resource, kind.to_string(), id.to_string()))
+    let id = String::from_utf8(B64.decode(id).map_err(|_| malformed())?).map_err(|_| malformed())?;
+    check_resource(resource).map_err(|_| malformed())?;
+    cursor_principal(kind, &id)?;
+    Ok((resource.to_string(), kind.to_string(), id))
 }
 
 /// `holders_of_kind`'s cursor: the last (principal_kind, principal_id, global, role) of the

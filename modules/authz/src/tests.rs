@@ -1748,10 +1748,37 @@ fn the_operator_cursors_round_trip_and_refuse_a_foreign_tag() {
     malformed(decode_global_cursor(&encode_cursor(HOLDERS_CURSOR, &["user", id])).map(drop));
     malformed(decode_holders_cursor(&encode_cursor(GLOBAL_CURSOR, &["user", id])).map(drop));
     malformed(decode_grants_cursor(&encode_cursor(HOLDERS_OF_KIND_CURSOR, &["user", "cg", id])).map(drop));
-    malformed(decode_grants_cursor(&encode_cursor(GRANTS_CURSOR, &["user", "%%", id])).map(drop));
-    malformed(decode_grants_cursor(&encode_cursor(GRANTS_CURSOR, &["user", "", id])).map(drop));
-    malformed(decode_grants_cursor(&encode_cursor(GRANTS_CURSOR, &["group", "cg", id])).map(drop));
-    malformed(decode_grants_cursor(&encode_cursor(GRANTS_CURSOR, &["user", "cg"])).map(drop));
+    malformed(decode_grants_cursor(&encode_cursor(GRANTS_CURSOR, &["user", "%%", "r"])).map(drop));
+    malformed(decode_grants_cursor(&encode_cursor(GRANTS_CURSOR, &["user", "", "r"])).map(drop));
+    malformed(decode_grants_cursor(&encode_cursor(GRANTS_CURSOR, &["user", "eA", ""])).map(drop));
+    malformed(decode_grants_cursor(&encode_cursor(GRANTS_CURSOR, &["group", "eA", "r"])).map(drop));
+    malformed(decode_grants_cursor(&encode_cursor(GRANTS_CURSOR, &["user", "eA"])).map(drop));
+}
+
+/// Every cursor this module mints, at its longest (each field at its cap and holding `|`),
+/// stays within [`MAX_CURSOR_BYTES`] and decodes back to its row, so no page's `next` is
+/// refused by the next call.
+#[test]
+fn every_cursor_at_its_longest_fits_the_cap_and_decodes() {
+    let resource = format!("a|{}", "r".repeat(MAX_RESOURCE_BYTES - 2));
+    let id = format!("x|{}", "y".repeat(MAX_PRINCIPAL_ID_BYTES - 2));
+    let role = "e".repeat(MAX_NAME_BYTES);
+    let fits = |cursor: &str| assert!(cursor.len() <= MAX_CURSOR_BYTES, "a {}-byte cursor", cursor.len());
+    let grants = grants_cursor(&resource, "client", &id);
+    fits(&grants);
+    assert_eq!(decode_grants_cursor(&grants).unwrap(), (resource.clone(), "client".to_string(), id.clone()));
+    let global = encode_cursor(GLOBAL_CURSOR, &["client", &id]);
+    fits(&global);
+    assert_eq!(decode_global_cursor(&global).unwrap(), ("client".to_string(), id.clone()));
+    let holders = encode_cursor(HOLDERS_CURSOR, &["client", &id]);
+    fits(&holders);
+    assert_eq!(decode_holders_cursor(&holders).unwrap(), ("client".to_string(), id.clone()));
+    let of_kind = encode_cursor(HOLDERS_OF_KIND_CURSOR, &["client", "r", &role, &id]);
+    fits(&of_kind);
+    assert_eq!(decode_holders_of_kind_cursor(&of_kind).unwrap(), ("client".to_string(), id.clone(), false, role));
+    let resources = encode_cursor(RESOURCES_CURSOR, &[&resource]);
+    fits(&resources);
+    assert_eq!(decode_resources_cursor(&resources).unwrap(), resource);
 }
 
 fn held_role(role: &str, actions: &[&str]) -> Option<HeldRole> {
