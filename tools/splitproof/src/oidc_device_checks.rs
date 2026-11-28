@@ -9,14 +9,15 @@
 //! `DEVICE_CLIENT` with the User-Agent `DEVICE_AGENT`; the browser approves as `BROWSER_CLIENT`, signed
 //! in on the hosted form after the signed-out approval page sent it there, its `swarog_session`
 //! carried by hand. Every wait a poll would race is pinned in the row instead: `last_polled_at` is
-//! set to now before the fast poll and one interval back before an on-time poll, so no check races
+//! set to now before the fast poll and an hour back before an on-time poll, so no check races
 //! the wall clock against the poll interval.
 //!
 //! - [DG1] Create client stores D; `/device_authorization` answers 200 `no-store` with a
 //!   `device_code`, an `XXXX-XXXX` `user_code` from the RFC 8628 alphabet, `verification_uri` =
 //!   `{issuer}/device`, `verification_uri_complete` naming the code, the default lifetime and the
 //!   5 s interval; the row holds the forwarded client IP and the User-Agent.
-//! - [DG2] the first poll of a pending code -> 400 `authorization_pending`, the poll stamped
+//! - [DG2] the first poll of a pending code -> 400 `authorization_pending`, the poll stamped at or
+//!   after the database's clock read before it
 //!   (once-wrong: the status check of the poll, `status_check` in `device_codes.rs`).
 //! - [DG3] a second poll of the same code inside its interval -> 400 `slow_down` and the row's
 //!   `interval_secs` grows from 5 to 10 (once-wrong: the too-soon update of `classify_device_poll`;
@@ -26,8 +27,8 @@
 //!   keeps the code; the sign-in returns the browser there, and the confirm screen shows D's name,
 //!   the code, the device's forwarded IP and its User-Agent "(reported by the device)", the session
 //!   lifetime and the session's `csrf_token`.
-//! - [DG5] `/device/approve` with a csrf that is not the session's -> exactly 403 "This page expired"
-//!   and the code stays pending (once-wrong: the `ct_eq` of `decide` in `web/device.rs`); with the
+//! - [DG5] `/device/approve` with a csrf that is not the session's, and with none -> exactly 403 "This
+//!   page expired" and the code stays pending (once-wrong: the `ct_eq` of `decide` in `web/device.rs`); with the
 //!   confirm screen's csrf -> 200 "is connected" and the row approved for the player.
 //! - [DG6] the next on-time poll -> 200 with a Bearer JWT, a refresh token, an id_token and scope
 //!   `openid`; `/accounts/me` accepts the bearer as the player, and the row's `family_id` is the token's
@@ -43,13 +44,15 @@
 //!   recorded check already showed missing.
 //!
 //! Break runs (each a full splitproof run, then reverted; 2026-11-28, step 6; green run
-//! splitproof-10724, every [DG] check green in both topologies, 0 new reds):
+//! splitproof-10724, every [DG] check green in both topologies, 0 new reds; green again on this tree
+//! after the review fixes, exit 0 with no new, changed or stale red):
 //! - The pending and denied arms dropped from `status_check` (`modules/accounts/src/device_codes.rs`),
 //!   run splitproof-23652: DG2, DG7, DG2m and DG7m the only new reds (`error="expired_token"`), the
 //!   rest green.
 //! - The too-soon update of `classify_device_poll` made `false &&` (`device_codes.rs`), run
 //!   splitproof-37744: DG3 and DG3m the only new reds (`error="slow_down"` from the stamp's double
-//!   loss, `interval_secs: 5`), the rest green.
+//!   loss, `interval_secs: 15`: the update still ran on each of the two attempts and only its result
+//!   was ignored), the rest green.
 //! - The `revoke_device_replay` call dropped from `classify_device_poll` (`device_codes.rs`), run
 //!   splitproof-59828: DG8 and DG8m the only new reds (`family_rows=1 family_revocations=0`, the
 //!   bearer still 200 at the bound, the refresh token rotating), the rest green.
@@ -146,13 +149,23 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
         bail!("fixture: /accounts/register -> {reg_code} {reg}");
     }
 
-    // [DG2] the first poll of the pending code.
+    // [DG2] the first poll of the pending code, its stamp compared with the database clock read
+    // before it.
+    let before: String = sqlx::query_scalar("SELECT now()::text").fetch_one(pool).await.context("read the database clock")?;
     let (c2, t2) = poll(ctx, front, &d_id, &first.device_code).await?;
     let row2 = device_row(pool, &first.device_code).await?;
+    let stamped: Option<bool> = sqlx::query_scalar(
+        "SELECT last_polled_at >= $2::timestamptz FROM accounts.device_codes WHERE device_code_digest = $1",
+    )
+    .bind(digest(&first.device_code))
+    .bind(&before)
+    .fetch_optional(pool)
+    .await
+    .context("read a device code's last poll")?;
     p.check(
-        &format!("[DG2{tag}] the first poll of a pending device_code -> 400 authorization_pending, the poll stamped"),
-        c2 == 400 && s(&t2, "error") == "authorization_pending" && row2.as_ref().is_some_and(|r| r.polled && r.status == "pending"),
-        format!("code={c2} error={:?} row={row2:?}", s(&t2, "error")),
+        &format!("[DG2{tag}] the first poll of a pending device_code -> 400 authorization_pending, the poll stamped at the database's now"),
+        c2 == 400 && s(&t2, "error") == "authorization_pending" && stamped == Some(true) && row2.as_ref().is_some_and(|r| r.status == "pending"),
+        format!("code={c2} error={:?} stamped_since_before={stamped:?} row={row2:?}", s(&t2, "error")),
     );
 
     // [DG3] a second poll inside the interval, its last poll pinned to now.
@@ -211,20 +224,29 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
         bail!("fixture: [DG4] left no browser session or no confirm screen csrf for the later checks");
     }
 
-    // [DG5] approve with a csrf that is not the session's, then with the confirm screen's.
-    let forged = browser.decide(APPROVE, &first.user_code, &format!("forged-{nonce}")).await?;
+    // [DG5] approve with a csrf that is not the session's, with none, then with the confirm screen's.
+    let forged = browser.decide(APPROVE, &first.user_code, Some(&format!("forged-{nonce}"))).await?;
+    let missing = browser.decide(APPROVE, &first.user_code, None).await?;
     let row5a = device_row(pool, &first.device_code).await?;
-    let approved = browser.decide(APPROVE, &first.user_code, &csrf).await?;
+    let approved = browser.decide(APPROVE, &first.user_code, Some(&csrf)).await?;
     let row5 = device_row(pool, &first.device_code).await?;
     p.check(
-        &format!("[DG5{tag}] /device/approve with a csrf not the session's -> exactly 403, the code still pending; with the confirm screen's -> 200 connected, the row approved for the player"),
+        &format!("[DG5{tag}] /device/approve with a csrf not the session's or none -> exactly 403, the code still pending; with the confirm screen's -> 200 connected, the row approved for the player"),
         forged.status == 403
             && forged.body.contains("This page expired")
+            && missing.status == 403
+            && missing.body.contains("This page expired")
             && row5a.as_ref().is_some_and(|r| r.status == "pending" && r.player_id.is_none())
             && approved.status == 200
             && approved.body.contains("is connected")
             && row5.as_ref().is_some_and(|r| r.status == "approved" && r.player_id.as_deref() == Some(pid.as_str())),
-        format!("forged={} after_forged={row5a:?} approve={} connected={} row={row5:?}", forged.status, approved.status, approved.body.contains("is connected")),
+        format!(
+            "forged={} missing={} after_refused={row5a:?} approve={} connected={} row={row5:?}",
+            forged.status,
+            missing.status,
+            approved.status,
+            approved.body.contains("is connected")
+        ),
     );
 
     // [DG6] the next on-time poll gives tokens the front door's verifier accepts.
@@ -262,7 +284,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
         bail!("fixture: [DG7] /device_authorization -> {}", second.detail());
     }
     let shown = browser.get(&path_of(&s(&second.body, "verification_uri_complete"))).await?;
-    let denied = browser.decide(DENY, &second.user_code, &csrf_of(&shown.body)).await?;
+    let denied = browser.decide(DENY, &second.user_code, Some(&csrf_of(&shown.body))).await?;
     let row7 = device_row(pool, &second.device_code).await?;
     let (c7, t7) = poll(ctx, front, &d_id, &second.device_code).await?;
     p.check(
@@ -391,11 +413,12 @@ impl Browser<'_> {
         browse(|| self.ctx.http_noredirect.get(&url).header("X-Forwarded-For", BROWSER_CLIENT).header(COOKIE, &cookie)).await
     }
 
-    /// POSTs a confirm screen's decision form to `action`.
-    async fn decide(&self, action: &str, user_code: &str, csrf: &str) -> Result<Answer> {
+    /// POSTs a confirm screen's decision form to `action`, its `csrf` field left out when `None`.
+    async fn decide(&self, action: &str, user_code: &str, csrf: Option<&str>) -> Result<Answer> {
         let cookie = format!("{SESSION}={}", self.session);
         let url = format!("{}{action}", self.front);
-        let form = [("user_code", user_code), ("csrf", csrf)];
+        let mut form = vec![("user_code", user_code)];
+        form.extend(csrf.map(|c| ("csrf", c)));
         browse(|| self.ctx.http_noredirect.post(&url).header("X-Forwarded-For", BROWSER_CLIENT).header(COOKIE, &cookie).form(&form)).await
     }
 }
@@ -438,12 +461,12 @@ async fn device_row(pool: &PgPool, device_code: &str) -> Result<Option<DeviceRow
     }))
 }
 
-/// Pins the row's last poll so the next poll is too soon (now) or on time (one interval back):
+/// Pins the row's last poll so the next poll is too soon (now) or on time (an hour back):
 /// persisted state, so no check waits out or races the interval on the wall clock.
 async fn set_polled(pool: &PgPool, device_code: &str, on_time: bool) -> Result<()> {
     sqlx::query(
         "UPDATE accounts.device_codes \
-            SET last_polled_at = CASE WHEN $2 THEN now() - make_interval(secs => interval_secs) ELSE now() END \
+            SET last_polled_at = CASE WHEN $2 THEN now() - interval '1 hour' ELSE now() END \
           WHERE device_code_digest = $1",
     )
     .bind(digest(device_code))
