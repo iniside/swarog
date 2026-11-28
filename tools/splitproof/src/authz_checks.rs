@@ -122,7 +122,7 @@ pub(super) async fn check_purge(pool: &PgPool, p: &mut Proof, (s, t): (&FriendPl
 }
 
 /// One op over the edge: the envelope's `(status, err, value)`.
-async fn call(client: &edge::Client, method: &str, req: Value) -> Result<(String, String, Value)> {
+pub(super) async fn call(client: &edge::Client, method: &str, req: Value) -> Result<(String, String, Value)> {
     let raw = client
         .call_raw(method, req.to_string().as_bytes())
         .await

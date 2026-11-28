@@ -44,6 +44,7 @@ mod friends_admin_checks;
 mod groups_admin_checks;
 mod idp;
 mod inventory_admin_checks;
+mod lore_checks;
 mod notifications_admin_checks;
 mod oidc_code_checks;
 mod oidc_device_checks;
@@ -542,6 +543,8 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> 
     apikeys_admin_checks::assertions(ctx, pool, p, &m, &jar, "m").await?;
     // [AZA1m]-[AZA8m] the authz admin page; the kind is declared by SQL (no internal edge here).
     Box::pin(authz_admin_checks::assertions(ctx, pool, p, &m, &jar, None, "m")).await?;
+    // [LO1m] the lore kind declared in-process; [LO2e]/[LO3e] are split-only (no internal edge).
+    lore_checks::assertions(ctx, pool, p, &m, &m, None, "m").await;
     // Boxed: `run`'s future sits on the main thread's stack under `block_on`.
     Box::pin(scheduler_admin_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
     Box::pin(audit_admin_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
@@ -6001,6 +6004,26 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> Resul
         )
         .parse()
         .context("authz edge address")?,
+    )
+    .await;
+
+    // --- [LO1]-[LO3e] lore's resource kind: lore-svc's /readyz (its declaration crossed its
+    // authz stub), the declared row, and the lore catalog over authz-svc's internal edge.
+    lore_checks::assertions(
+        ctx,
+        pool,
+        p,
+        &format!("http://127.0.0.1:{}", ctx.http_port("lore-svc")),
+        &g,
+        Some(
+            format!(
+                "127.0.0.1:{}",
+                ctx.service("authz-svc").edge_port.context("authz edge port")?
+            )
+            .parse()
+            .context("authz edge address")?,
+        ),
+        "",
     )
     .await;
 
