@@ -1014,6 +1014,15 @@ fn authz() -> Entry {
                         proves: &[("authz.resourcesFor", "principal.id")],
                         probe: Arc::new(authz::conformance::conformance_resources_for_principal_id_rejected),
                     },
+                    CapCase {
+                        name: "cp.invoke authz input value",
+                        cap: authz::conformance::CP_INVOKE_INPUT_VALUE_BYTES,
+                        exact: false,
+                        writer: Some("authz"),
+                        credential: None,
+                        proves: &[],
+                        probe: Arc::new(authz::conformance::conformance_cp_invoke_input_rejected),
+                    },
                 ])),
             ),
             (

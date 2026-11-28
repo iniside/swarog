@@ -1,22 +1,28 @@
 //! The `authz` control-plane provider: the Access control page, whose kinds table lists every
 //! declared resource kind (owner, action count, creator role, role count), and the
-//! `authzkind` entity's header and its Roles, Global, Grants and Effective tabs. It calls
-//! [`Service`] and the store in-process.
+//! `authzkind` entity's header and its Roles, Global, Grants and Effective tabs, with the role,
+//! creator role, global role and grant writes on them. It calls [`Service`] and the store
+//! in-process.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use authzapi::{HoldersPage, Principal, PrincipalKind};
+use authzapi::{
+    AuthzWrite, HoldersPage, Principal, PrincipalKind, FULL_CATALOG_ROLE, MALFORMED_PLAYER_ID, PLAYER_DELETED,
+    RESOURCE_DROPPED, UNKNOWN_ACTION, UNKNOWN_PLAYER, UNKNOWN_ROLE,
+};
 use controlplane::order;
 use controlplane::{
-    Align, Banner, Cell, CellKind, Column, ContributionDecl, DataTable, EntityHeader, EntityKindDecl, EntityRef,
-    FilterDef, FilterKind, InvokeCall, InvokeOutcome, Layout, Link, Manifest, NavEntry, Noun, PageDecl, PageInfo,
-    PanelBody, PanelQuery, Point, Primitive, Provider, Role, Row, SearchHit, SearchQuery, Tone,
-    DEFAULT_PANEL_DEADLINE_MS,
+    encode_field, ActionDecl, ActionPoint, Align, Banner, Cell, CellKind, Column, ConfirmSpec, ConfirmTone,
+    ContributionDecl, DataTable, Emphasis, EntityHeader, EntityKindDecl, EntityRef, Field, FieldKind, FieldValue,
+    FilterDef, FilterKind, FormSpec, InvokeCall, InvokeOutcome, Layout, Link, Manifest, NavEntry, Noun, PageDecl,
+    PageInfo, PanelBody, PanelQuery, Point, PrepareCall, Primitive, Provider, ReasonReq, Role, Row, SearchHit,
+    SearchQuery, Then, Tone, DEFAULT_PANEL_DEADLINE_MS,
 };
-use opsapi::Error;
+use opsapi::{Error, Status};
 
-use crate::service::{canonical_player_id, check_name, Explanation, GrantsPage};
+use crate::service::{canonical_player_id, check_name, Explanation, GrantsPage, ROLE_EXISTS, STALE_REVISION};
 use crate::store::{HeldRole, KindEntry, KindRow, RoleEntry};
 use crate::Service;
 
@@ -34,6 +40,43 @@ pub(crate) const EFFECTIVE: &str = "authzkind.effective";
 /// The Grants and Effective tabs' filters: an exact resource, and a player's handle or id.
 pub(crate) const PARAM_RESOURCE: &str = "resource";
 pub(crate) const PARAM_PLAYER: &str = "player";
+
+pub(crate) const ROLE_CREATE: &str = "role.create";
+pub(crate) const ROLE_EDIT: &str = "role.edit";
+pub(crate) const ROLE_DELETE: &str = "role.delete";
+pub(crate) const CREATOR_SET: &str = "creator.set";
+pub(crate) const GLOBAL_SET: &str = "global.set";
+pub(crate) const GLOBAL_CHANGE: &str = "global.change";
+pub(crate) const GLOBAL_CLEAR: &str = "global.clear";
+pub(crate) const GRANT_SET: &str = "grant.set";
+pub(crate) const GRANT_REVOKE: &str = "grant.revoke";
+
+pub(crate) const FIELD_NAME: &str = "name";
+pub(crate) const FIELD_ACTIONS: &str = "actions";
+pub(crate) const FIELD_ROLE: &str = "role";
+pub(crate) const FIELD_PLAYER: &str = "player";
+pub(crate) const FIELD_RESOURCE: &str = "resource";
+
+/// A row action whose row no longer holds the role it showed.
+pub(crate) const ROW_CHANGED: &str = "This row changed since you opened it; reload the tab.";
+pub(crate) const PLAYER_HELP: &str = "A handle (Name#1234) or a player id.";
+
+/// Which form field a write's refusal belongs to: its message, or a `<field>:` prefix of the
+/// service's input checks, and the field. A form takes the first entry whose field it has.
+const FIELD_MESSAGES: [(&str, &str); 12] = [
+    (ROLE_EXISTS, FIELD_NAME),
+    ("role:", FIELD_NAME),
+    (UNKNOWN_ACTION, FIELD_ACTIONS),
+    ("actions:", FIELD_ACTIONS),
+    ("action:", FIELD_ACTIONS),
+    (UNKNOWN_ROLE, FIELD_ROLE),
+    ("role:", FIELD_ROLE),
+    (UNKNOWN_PLAYER, FIELD_PLAYER),
+    (PLAYER_DELETED, FIELD_PLAYER),
+    (MALFORMED_PLAYER_ID, FIELD_PLAYER),
+    (RESOURCE_DROPPED, FIELD_RESOURCE),
+    ("resource:", FIELD_RESOURCE),
+];
 
 /// Rows per Global and Grants page.
 pub(crate) const PAGE_SIZE: u32 = 25;
@@ -127,6 +170,230 @@ impl AuthzAdmin {
         let resource = param(req, PARAM_RESOURCE);
         let explanation = self.svc.explain(&principal, kind, resource).await?;
         Ok(effective_body(value, resource, &row.actions, &explanation))
+    }
+
+    /// The kind's role `name`, or NotFound [`UNKNOWN_ROLE`].
+    async fn role(&self, kind: &str, name: &str) -> Result<RoleEntry, Error> {
+        let roles = self.svc.roles_of_kind(kind).await?;
+        roles.into_iter().find(|r| r.name == name).ok_or_else(|| Error::not_found(UNKNOWN_ROLE))
+    }
+
+    async fn role_names(&self, kind: &str) -> Result<Vec<String>, Error> {
+        Ok(self.svc.roles_of_kind(kind).await?.into_iter().map(|r| r.name).collect())
+    }
+
+    /// The player a form's player field names, or that field's error: none given, a handle no
+    /// player has, or one the directory refuses as Invalid.
+    async fn form_player(&self, req: &InvokeCall) -> Result<Result<Principal, InvokeOutcome>, Error> {
+        let value = input(req, FIELD_PLAYER);
+        if value.is_empty() {
+            return Ok(Err(field_error(FIELD_PLAYER, PLAYER_HELP.to_string())));
+        }
+        match self.player(value).await {
+            Ok(Some(p)) => Ok(Ok(p)),
+            Ok(None) => Ok(Err(field_error(FIELD_PLAYER, unknown_player(value)))),
+            Err(e) if e.status == Status::Invalid => Ok(Err(field_error(FIELD_PLAYER, e.msg))),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Conflict [`ROW_CHANGED`] unless the row still holds the role it showed.
+    async fn still_shown(&self, kind: &str, shown: &Shown<'_>) -> Result<(), Error> {
+        let now = self.svc.explain(&shown.player, kind, shown.resource).await?;
+        let held = if shown.resource.is_some() { now.resource } else { now.global };
+        if held.map(|h| h.role).as_deref() == Some(shown.role) {
+            Ok(())
+        } else {
+            Err(Error::conflict(ROW_CHANGED))
+        }
+    }
+
+    async fn create_role(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
+        let kind = bound_kind(req.entity.as_ref())?;
+        let actions = match picked_actions(req) {
+            Ok(actions) => actions,
+            Err(outcome) => return Ok(outcome),
+        };
+        match self.svc.create_role(kind, input(req, FIELD_NAME), actions).await {
+            Ok(_) => Ok(done("Role created")),
+            Err(e) => on_field(e, &[FIELD_NAME, FIELD_ACTIONS]),
+        }
+    }
+
+    /// A CAS on the revision the form was prepared with.
+    async fn edit_role(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
+        let kind = bound_kind(req.entity.as_ref())?;
+        let name = role_item(req.item.as_deref())?;
+        let expected = form_revision(req)?;
+        let actions = match picked_actions(req) {
+            Ok(actions) => actions,
+            Err(outcome) => return Ok(outcome),
+        };
+        match self.svc.update_role(kind, name, actions, expected).await {
+            Ok(_) => Ok(done("Role saved")),
+            Err(e) if e.msg == STALE_REVISION => stale(e, expected, self.role(kind, name).await?.revision),
+            Err(e) => on_field(e, &[FIELD_ACTIONS]),
+        }
+    }
+
+    async fn delete_role(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
+        let kind = bound_kind(req.entity.as_ref())?;
+        self.svc.delete_role(kind, role_item(req.item.as_deref())?).await?;
+        Ok(done("Role deleted"))
+    }
+
+    /// A CAS on the kind's revision the form was prepared with.
+    async fn set_creator(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
+        let kind = bound_kind(req.entity.as_ref())?;
+        let expected = form_revision(req)?;
+        match self.svc.set_creator_role(kind, input(req, FIELD_ROLE), expected).await {
+            Ok(_) => Ok(done("Creator role set")),
+            Err(e) if e.msg == STALE_REVISION => stale(e, expected, self.svc.kind_now(kind).await?.revision),
+            Err(e) => on_field(e, &[FIELD_ROLE]),
+        }
+    }
+
+    async fn set_global(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
+        let kind = bound_kind(req.entity.as_ref())?;
+        let player = match self.form_player(req).await? {
+            Ok(player) => player,
+            Err(outcome) => return Ok(outcome),
+        };
+        match self.svc.set_global_role(kind, &player, input(req, FIELD_ROLE)).await {
+            Ok(()) => Ok(done("Global role set")),
+            Err(e) => on_field(e, &[FIELD_PLAYER, FIELD_ROLE]),
+        }
+    }
+
+    async fn change_global(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
+        let kind = bound_kind(req.entity.as_ref())?;
+        let shown = shown(req.item.as_deref(), false)?;
+        let role = input(req, FIELD_ROLE);
+        if role == shown.role {
+            return Ok(InvokeOutcome::NoOp { message: format!("The player already holds {role}") });
+        }
+        self.still_shown(kind, &shown).await?;
+        match self.svc.set_global_role(kind, &shown.player, role).await {
+            Ok(()) => Ok(done("Global role changed")),
+            Err(e) => on_field(e, &[FIELD_ROLE]),
+        }
+    }
+
+    async fn clear_global(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
+        let kind = bound_kind(req.entity.as_ref())?;
+        let shown = shown(req.item.as_deref(), false)?;
+        self.still_shown(kind, &shown).await?;
+        self.svc.clear_global_role(kind, &shown.player).await?;
+        Ok(done("Global role cleared"))
+    }
+
+    async fn set_grant(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
+        let kind = bound_kind(req.entity.as_ref())?;
+        let player = match self.form_player(req).await? {
+            Ok(player) => player,
+            Err(outcome) => return Ok(outcome),
+        };
+        let (resource, role) = (input(req, FIELD_RESOURCE).to_string(), input(req, FIELD_ROLE).to_string());
+        match self.svc.grant(kind.to_string(), resource, player, role).await {
+            Ok(()) => Ok(done("Role granted")),
+            Err(e) => on_field(e, &[FIELD_RESOURCE, FIELD_PLAYER, FIELD_ROLE]),
+        }
+    }
+
+    async fn revoke_grant(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
+        let kind = bound_kind(req.entity.as_ref())?;
+        let shown = shown(req.item.as_deref(), true)?;
+        self.still_shown(kind, &shown).await?;
+        let resource = shown.resource.unwrap_or_default().to_string();
+        self.svc.revoke(kind.to_string(), resource, shown.player).await?;
+        Ok(done("Grant revoked"))
+    }
+}
+
+/// What a Global or Grants row showed: its role, its player and, on a grant, its resource.
+struct Shown<'a> {
+    role: &'a str,
+    player: Principal,
+    resource: Option<&'a str>,
+}
+
+/// A Global row's item is `<role> <player id>`, a grant's `<role> <player id> <resource>`: a
+/// role and a player id hold no space, so the resource is the rest.
+pub(crate) fn row_item(role: &str, player: &str, resource: Option<&str>) -> String {
+    match resource {
+        Some(resource) => format!("{role} {player} {resource}"),
+        None => format!("{role} {player}"),
+    }
+}
+
+/// The row an item names, Invalid unless it is a [`row_item`] with a resource exactly when
+/// `on_resource`.
+fn shown(item: Option<&str>, on_resource: bool) -> Result<Shown<'_>, Error> {
+    let mut parts = item.unwrap_or_default().splitn(3, ' ');
+    let (role, player, resource) = (parts.next(), parts.next().and_then(canonical_player_id), parts.next());
+    match (role, player) {
+        (Some(role), Some(id)) if !role.is_empty() && resource.is_some() == on_resource => Ok(Shown {
+            role,
+            player: Principal { kind: PrincipalKind::User, id },
+            resource,
+        }),
+        _ => Err(Error::invalid("needs the row it acts on")),
+    }
+}
+
+/// The role a Roles row action is bound to.
+fn role_item(item: Option<&str>) -> Result<&str, Error> {
+    item.filter(|i| !i.is_empty()).ok_or_else(|| Error::invalid("needs the role it acts on"))
+}
+
+fn input<'a>(req: &'a InvokeCall, key: &str) -> &'a str {
+    req.input.get(key).map(String::as_str).unwrap_or_default()
+}
+
+/// The picked actions; none picked is an empty list, which the service accepts.
+fn picked_actions(req: &InvokeCall) -> Result<Vec<String>, InvokeOutcome> {
+    match input(req, FIELD_ACTIONS) {
+        "" => Ok(Vec::new()),
+        raw => serde_json::from_str(raw)
+            .map_err(|_| field_error(FIELD_ACTIONS, "must be a JSON array of action names".to_string())),
+    }
+}
+
+fn form_revision(req: &InvokeCall) -> Result<i64, Error> {
+    req.expected_revision
+        .and_then(|r| i64::try_from(r).ok())
+        .ok_or_else(|| Error::invalid("needs the form's revision"))
+}
+
+fn revision(r: i64) -> u64 {
+    r.max(0) as u64
+}
+
+/// A refused CAS: Conflict with the current revision when it moved, else `e` itself.
+pub(crate) fn stale(e: Error, expected: i64, current: i64) -> Result<InvokeOutcome, Error> {
+    if current == expected {
+        Err(e)
+    } else {
+        Ok(InvokeOutcome::Conflict { current_revision: revision(current) })
+    }
+}
+
+fn done(message: &str) -> InvokeOutcome {
+    InvokeOutcome::Ok { message: message.to_string(), reveal: None, redirect: None }
+}
+
+fn field_error(key: &str, msg: String) -> InvokeOutcome {
+    InvokeOutcome::FieldErrors(BTreeMap::from([(key.to_string(), msg)]))
+}
+
+/// `e` as the error of the field among `fields` that [`FIELD_MESSAGES`] gives it, else `e`.
+fn on_field(e: Error, fields: &[&str]) -> Result<InvokeOutcome, Error> {
+    let named = FIELD_MESSAGES.iter().find(|(m, f)| {
+        fields.contains(f) && (e.msg == *m || (m.ends_with(':') && e.msg.starts_with(m)))
+    });
+    match named {
+        Some((_, field)) => Ok(field_error(field, e.msg)),
+        None => Err(e),
     }
 }
 
@@ -287,6 +554,15 @@ fn row(cells: Vec<Cell>) -> Row {
     }
 }
 
+/// `r` with `actions` acting on `item`.
+fn acted(r: Row, item: String, actions: &[&str]) -> Row {
+    Row {
+        item: Some(item),
+        actions: actions.iter().map(|a| a.to_string()).collect(),
+        ..r
+    }
+}
+
 fn text_filter(key: &str, label: &str) -> FilterDef {
     FilterDef {
         key: key.to_string(),
@@ -314,7 +590,8 @@ fn toggle(on: bool) -> Cell {
 }
 
 /// The role matrix: one row per role, one display-only switch per catalog action in catalog
-/// order, and how many grants and global roles hold the role.
+/// order, and how many grants and global roles hold the role. A `full_catalog` role has no edit
+/// or delete.
 pub(crate) fn roles_body(catalog: &[String], roles: &[RoleEntry]) -> PanelBody {
     if roles.is_empty() {
         return empty(NO_ROLES, NO_ROLES_DETAIL);
@@ -332,7 +609,11 @@ pub(crate) fn roles_body(catalog: &[String], roles: &[RoleEntry]) -> PanelBody {
             let mut cells = vec![name];
             cells.extend(catalog.iter().map(|a| toggle(r.actions.contains(a))));
             cells.push(cell(CellKind::Number, r.holders.to_string()));
-            row(cells)
+            if r.full_catalog {
+                row(cells)
+            } else {
+                acted(row(cells), r.name.clone(), &[ROLE_EDIT, ROLE_DELETE])
+            }
         })
         .collect();
     PanelBody {
@@ -356,7 +637,15 @@ pub(crate) fn global_body(page: &HoldersPage) -> PanelBody {
     let rows = page
         .holders
         .iter()
-        .map(|h| row(vec![principal_cell(&h.principal), cell(CellKind::Mono, h.role.clone())]))
+        .map(|h| {
+            let r = row(vec![principal_cell(&h.principal), cell(CellKind::Mono, h.role.clone())]);
+            match h.principal.kind {
+                PrincipalKind::User => {
+                    acted(r, row_item(&h.role, &h.principal.id, None), &[GLOBAL_CHANGE, GLOBAL_CLEAR])
+                }
+                PrincipalKind::Client => r,
+            }
+        })
         .collect();
     let columns = vec![
         column("principal", "Player", CellKind::User, Align::Left),
@@ -378,11 +667,17 @@ pub(crate) fn grants_body(page: &GrantsPage, filtered: bool) -> PanelBody {
         .grants
         .iter()
         .map(|g| {
-            row(vec![
+            let r = row(vec![
                 cell(CellKind::Mono, g.resource.clone()),
                 principal_cell(&g.principal),
                 cell(CellKind::Mono, g.role.clone()),
-            ])
+            ]);
+            match g.principal.kind {
+                PrincipalKind::User => {
+                    acted(r, row_item(&g.role, &g.principal.id, Some(&g.resource)), &[GRANT_REVOKE])
+                }
+                PrincipalKind::Client => r,
+            }
         })
         .collect();
     PanelBody::new(Primitive::DataTable(grants_table(rows, page.next.clone())))
@@ -474,6 +769,218 @@ fn contribution(id: &str, point: Point, order: i32, title: &str) -> Contribution
     }
 }
 
+fn field(key: &str, label: &str, kind: FieldKind) -> Field {
+    Field {
+        key: key.to_string(),
+        label: label.to_string(),
+        kind,
+        required: true,
+        help: None,
+        default: None,
+        readonly: false,
+        mono: false,
+        placeholder: None,
+    }
+}
+
+fn role_field(roles: &[String], default: Option<&str>) -> Field {
+    Field {
+        mono: true,
+        default: default.map(str::to_string),
+        ..field(FIELD_ROLE, "Role", FieldKind::Enum(roles.to_vec()))
+    }
+}
+
+fn player_field() -> Field {
+    Field {
+        help: Some(PLAYER_HELP.to_string()),
+        ..field(FIELD_PLAYER, "Player", FieldKind::String)
+    }
+}
+
+fn form(fields: Vec<Field>, title: String, submit: &str, note: Option<String>, revision: Option<u64>) -> FormSpec {
+    FormSpec {
+        fields,
+        hidden: BTreeMap::new(),
+        submit_label: submit.to_string(),
+        note,
+        revision,
+        title: Some(title),
+        modes: Vec::new(),
+        reason: ReasonReq::None,
+        reason_label: None,
+        reason_hint: None,
+    }
+}
+
+fn confirm(title: String, body: String, label: &str) -> ConfirmSpec {
+    ConfirmSpec {
+        title,
+        body,
+        tone: ConfirmTone::Danger,
+        impact: Vec::new(),
+        reason: ReasonReq::None,
+        reason_hint: None,
+        type_to_confirm: None,
+        confirm_label: label.to_string(),
+    }
+}
+
+/// The role form over the kind's catalog. Bound to `role` it edits that role: the name is
+/// read-only, its actions are picked and the CAS revision is its revision.
+pub(crate) fn role_form(catalog: &[String], role: Option<&RoleEntry>) -> FormSpec {
+    let kind = FieldKind::Multi(catalog.to_vec());
+    let name = Field {
+        mono: true,
+        readonly: role.is_some(),
+        default: role.map(|r| r.name.clone()),
+        ..field(FIELD_NAME, "Name", FieldKind::String)
+    };
+    let actions = Field {
+        required: false,
+        default: role.map(|r| encode_field(&kind, &FieldValue::Multi(r.actions.clone()))),
+        ..field(FIELD_ACTIONS, "Actions", kind)
+    };
+    match role {
+        Some(r) => {
+            form(vec![name, actions], format!("Edit role {}", r.name), "Save role", None, Some(revision(r.revision)))
+        }
+        None => form(vec![name, actions], "Create role".to_string(), "Create role", None, None),
+    }
+}
+
+pub(crate) fn role_delete_confirm(role: &str) -> ConfirmSpec {
+    confirm(
+        format!("Delete role {role}?"),
+        "A role a grant or a global role holds, or the creator role, cannot be deleted.".to_string(),
+        "Delete role",
+    )
+}
+
+/// The creator role form: the kind's roles, the current creator role picked, the CAS revision
+/// the kind's.
+pub(crate) fn creator_form(roles: &[String], kind: Option<&KindRow>) -> FormSpec {
+    form(
+        vec![role_field(roles, kind.map(|k| k.creator_role.as_str()))],
+        "Creator role".to_string(),
+        "Set creator role",
+        Some("The role a module's creator grant gives on a new resource.".to_string()),
+        kind.map(|k| revision(k.revision)),
+    )
+}
+
+pub(crate) fn global_form(roles: &[String]) -> FormSpec {
+    form(
+        vec![player_field(), role_field(roles, None)],
+        "Set a global role".to_string(),
+        "Set role",
+        Some("Replaces the player's global role on this kind.".to_string()),
+        None,
+    )
+}
+
+pub(crate) fn change_form(roles: &[String], role: Option<&str>, player: &str) -> FormSpec {
+    form(
+        vec![role_field(roles, role)],
+        format!("Change the global role of {player}"),
+        "Change role",
+        None,
+        None,
+    )
+}
+
+pub(crate) fn clear_confirm(role: &str, player: &str) -> ConfirmSpec {
+    confirm(
+        format!("Clear global role {role}?"),
+        format!("Player {player} loses {role} on every resource of this kind; their grants stay."),
+        "Clear role",
+    )
+}
+
+pub(crate) fn grant_form(roles: &[String]) -> FormSpec {
+    let resource = Field {
+        mono: true,
+        ..field(FIELD_RESOURCE, "Resource", FieldKind::String)
+    };
+    form(
+        vec![resource, player_field(), role_field(roles, None)],
+        "Grant a role".to_string(),
+        "Grant",
+        Some("Replaces the player's role on this resource.".to_string()),
+        None,
+    )
+}
+
+pub(crate) fn revoke_confirm(role: &str, player: &str, resource: &str) -> ConfirmSpec {
+    confirm(
+        format!("Revoke {role} on {resource}?"),
+        format!("Player {player} loses {role} on {resource}; a global role still answers."),
+        "Revoke",
+    )
+}
+
+fn action(id: &str, point: ActionPoint, label: &str, icon: &str, order: i32, then: Then) -> ActionDecl {
+    ActionDecl {
+        id: id.to_string(),
+        point,
+        label: label.to_string(),
+        icon: icon.to_string(),
+        order,
+        danger: false,
+        multi: false,
+        min_role: Role::Operator,
+        then,
+        implemented: true,
+        emphasis: Emphasis::Default,
+        trailing_icon: false,
+        icon_only: false,
+        when_empty: false,
+        prepare: true,
+    }
+}
+
+fn tool(contribution: &str) -> ActionPoint {
+    ActionPoint::PanelTool(contribution.to_string())
+}
+
+fn on_row(contribution: &str) -> ActionPoint {
+    ActionPoint::TableRow(contribution.to_string())
+}
+
+/// Every form and confirm is `prepare: true`: its options are the kind's roles and catalog, its
+/// text the bound row; the declared spec fixes only the variant.
+fn actions() -> Vec<ActionDecl> {
+    vec![
+        ActionDecl {
+            when_empty: true,
+            ..action(ROLE_CREATE, tool(ROLES), "Role", "plus", 10, Then::Form(role_form(&[], None)))
+        },
+        action(CREATOR_SET, tool(ROLES), "Creator role…", "shield", 20, Then::Form(creator_form(&[], None))),
+        action(ROLE_EDIT, on_row(ROLES), "Edit…", "edit", 10, Then::Form(role_form(&[], None))),
+        ActionDecl {
+            danger: true,
+            ..action(ROLE_DELETE, on_row(ROLES), "Delete…", "trash", 20, Then::Confirm(role_delete_confirm("")))
+        },
+        ActionDecl {
+            when_empty: true,
+            ..action(GLOBAL_SET, tool(GLOBAL), "Global role", "plus", 10, Then::Form(global_form(&[])))
+        },
+        action(GLOBAL_CHANGE, on_row(GLOBAL), "Change…", "edit", 10, Then::Form(change_form(&[], None, ""))),
+        ActionDecl {
+            danger: true,
+            ..action(GLOBAL_CLEAR, on_row(GLOBAL), "Clear…", "ban", 20, Then::Confirm(clear_confirm("", "")))
+        },
+        ActionDecl {
+            when_empty: true,
+            ..action(GRANT_SET, tool(GRANTS), "Grant", "plus", 10, Then::Form(grant_form(&[])))
+        },
+        ActionDecl {
+            danger: true,
+            ..action(GRANT_REVOKE, on_row(GRANTS), "Revoke…", "ban", 10, Then::Confirm(revoke_confirm("", "", "")))
+        },
+    ]
+}
+
 fn tab(tab: &str, label: &str, params: &[&str]) -> Point {
     Point::EntityTab {
         kind: KIND.to_string(),
@@ -524,9 +1031,9 @@ pub(crate) fn manifest() -> Manifest {
                 "Effective access",
             ),
         ],
-        actions: Vec::new(),
+        actions: actions(),
         search: Vec::new(),
-        writes: false,
+        writes: true,
     }
 }
 
@@ -553,7 +1060,61 @@ impl Provider for AuthzAdmin {
     }
 
     async fn invoke(&self, req: InvokeCall) -> Result<InvokeOutcome, Error> {
-        Err(Error::not_found(format!("{MODULE} has no action {:?}", req.action)))
+        if req.input.values().any(|v| v.len() > controlplane::MAX_INPUT_VALUE_BYTES) {
+            return Err(Error::invalid(format!(
+                "an input value is longer than {} bytes",
+                controlplane::MAX_INPUT_VALUE_BYTES
+            )));
+        }
+        match req.action.as_str() {
+            ROLE_CREATE => self.create_role(&req).await,
+            ROLE_EDIT => self.edit_role(&req).await,
+            ROLE_DELETE => self.delete_role(&req).await,
+            CREATOR_SET => self.set_creator(&req).await,
+            GLOBAL_SET => self.set_global(&req).await,
+            GLOBAL_CHANGE => self.change_global(&req).await,
+            GLOBAL_CLEAR => self.clear_global(&req).await,
+            GRANT_SET => self.set_grant(&req).await,
+            GRANT_REVOKE => self.revoke_grant(&req).await,
+            other => Err(Error::not_found(format!("{MODULE} has no action {other:?}"))),
+        }
+    }
+
+    async fn prepare(&self, req: PrepareCall) -> Result<Then, Error> {
+        let kind = bound_kind(req.entity.as_ref())?;
+        let item = req.item.as_deref();
+        match req.action.as_str() {
+            ROLE_CREATE => Ok(Then::Form(role_form(&self.svc.kind_now(kind).await?.actions, None))),
+            ROLE_EDIT => {
+                let catalog = self.svc.kind_now(kind).await?.actions;
+                let role = self.role(kind, role_item(item)?).await?;
+                if role.full_catalog {
+                    return Err(Error::invalid(FULL_CATALOG_ROLE));
+                }
+                Ok(Then::Form(role_form(&catalog, Some(&role))))
+            }
+            ROLE_DELETE => Ok(Then::Confirm(role_delete_confirm(role_item(item)?))),
+            CREATOR_SET => {
+                let row = self.svc.kind_now(kind).await?;
+                Ok(Then::Form(creator_form(&self.role_names(kind).await?, Some(&row))))
+            }
+            GLOBAL_SET => Ok(Then::Form(global_form(&self.role_names(kind).await?))),
+            GLOBAL_CHANGE => {
+                let shown = shown(item, false)?;
+                Ok(Then::Form(change_form(&self.role_names(kind).await?, Some(shown.role), &shown.player.id)))
+            }
+            GLOBAL_CLEAR => {
+                let shown = shown(item, false)?;
+                Ok(Then::Confirm(clear_confirm(shown.role, &shown.player.id)))
+            }
+            GRANT_SET => Ok(Then::Form(grant_form(&self.role_names(kind).await?))),
+            GRANT_REVOKE => {
+                let shown = shown(item, true)?;
+                let resource = shown.resource.unwrap_or_default();
+                Ok(Then::Confirm(revoke_confirm(shown.role, &shown.player.id, resource)))
+            }
+            other => Err(Error::not_found(format!("{MODULE} prepares no action {other:?}"))),
+        }
     }
 }
 

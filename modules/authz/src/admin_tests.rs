@@ -11,7 +11,7 @@ use sqlx::PgPool;
 use testdb::test_pool;
 
 use super::*;
-use crate::service::MALFORMED_CURSOR;
+use crate::service::{MALFORMED_CURSOR, ROLE_IN_USE};
 use crate::tests::PURGE_LOCK;
 use crate::Authz;
 
@@ -114,7 +114,7 @@ fn table(body: PanelBody) -> DataTable {
 }
 
 #[test]
-fn the_manifest_declares_the_nav_page_kind_header_and_tabs_and_no_writes() {
+fn the_manifest_declares_the_nav_page_kind_header_tabs_and_writes() {
     let m = manifest();
     assert_eq!(m.module, "authz");
     assert_eq!(m.entries.len(), 1);
@@ -152,9 +152,28 @@ fn the_manifest_declares_the_nav_page_kind_header_and_tabs_and_no_writes() {
         })
         .collect();
     assert_eq!(tabs, vec![("roles", 10), ("global", 20), ("grants", 30), ("effective", 40)]);
-    assert!(m.actions.is_empty());
+    let actions: Vec<(&str, &ActionPoint, bool)> =
+        m.actions.iter().map(|a| (a.id.as_str(), &a.point, a.when_empty)).collect();
+    let (tool, on_row) = (|c: &str| ActionPoint::PanelTool(c.to_string()), |c: &str| ActionPoint::TableRow(c.to_string()));
+    assert_eq!(
+        actions,
+        vec![
+            (ROLE_CREATE, &tool(ROLES), true),
+            (CREATOR_SET, &tool(ROLES), false),
+            (ROLE_EDIT, &on_row(ROLES), false),
+            (ROLE_DELETE, &on_row(ROLES), false),
+            (GLOBAL_SET, &tool(GLOBAL), true),
+            (GLOBAL_CHANGE, &on_row(GLOBAL), false),
+            (GLOBAL_CLEAR, &on_row(GLOBAL), false),
+            (GRANT_SET, &tool(GRANTS), true),
+            (GRANT_REVOKE, &on_row(GRANTS), false),
+        ]
+    );
+    assert!(m.actions.iter().all(|a| a.prepare && a.implemented && a.min_role == Role::Operator));
+    let danger: Vec<&str> = m.actions.iter().filter(|a| a.danger).map(|a| a.id.as_str()).collect();
+    assert_eq!(danger, vec![ROLE_DELETE, GLOBAL_CLEAR, GRANT_REVOKE]);
     assert!(m.search.is_empty());
-    assert!(!m.writes, "the page writes nothing yet, so the manifest must not claim writes");
+    assert!(m.writes);
 }
 
 #[test]
@@ -548,4 +567,302 @@ async fn a_directory_failure_on_the_player_filter_is_its_own_error() {
         }
         cleanup(&pool, &kind).await;
     }
+}
+
+fn call(action: &str, kind: &str, item: Option<&str>, input: &[(&str, &str)], revision: Option<u64>) -> InvokeCall {
+    InvokeCall {
+        module: MODULE.to_string(),
+        action: action.to_string(),
+        entity: Some(kind_ref(kind)),
+        input: input.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        expected_revision: revision,
+        reason: None,
+        operator: "tester".to_string(),
+        item: item.map(str::to_string),
+        request_id: None,
+    }
+}
+
+fn prep(action: &str, kind: &str, item: Option<&str>) -> PrepareCall {
+    PrepareCall {
+        module: MODULE.to_string(),
+        action: action.to_string(),
+        entity: Some(kind_ref(kind)),
+        item: item.map(str::to_string),
+        operator: "tester".to_string(),
+    }
+}
+
+fn form_of(then: Then) -> FormSpec {
+    match then {
+        Then::Form(f) => f,
+        other => panic!("expected a form, got {other:?}"),
+    }
+}
+
+fn confirm_of(then: Then) -> ConfirmSpec {
+    match then {
+        Then::Confirm(c) => c,
+        other => panic!("expected a confirm, got {other:?}"),
+    }
+}
+
+fn defaults(f: &FormSpec) -> Vec<(&str, Option<&str>)> {
+    f.fields.iter().map(|x| (x.key.as_str(), x.default.as_deref())).collect()
+}
+
+fn assert_ok(o: InvokeOutcome) {
+    assert!(matches!(o, InvokeOutcome::Ok { .. }), "{o:?}");
+}
+
+/// The one field error of `o`, which must be on `key`.
+fn field_err(o: InvokeOutcome, key: &str) -> String {
+    match o {
+        InvokeOutcome::FieldErrors(m) => {
+            assert_eq!(m.keys().collect::<Vec<_>>(), vec![key], "{m:?}");
+            m[key].clone()
+        }
+        other => panic!("expected a field error on {key}, got {other:?}"),
+    }
+}
+
+fn picked(actions: &[&str]) -> String {
+    serde_json::to_string(actions).unwrap()
+}
+
+async fn role_of(svc: &Service, kind: &str, name: &str) -> Option<RoleEntry> {
+    svc.roles_of_kind(kind).await.unwrap().into_iter().find(|r| r.name == name)
+}
+
+#[test]
+fn a_full_catalog_role_row_has_no_edit_or_delete() {
+    let entry = |name: &str, full_catalog: bool| RoleEntry {
+        name: name.to_string(),
+        actions: vec!["read".to_string()],
+        full_catalog,
+        revision: 1,
+        holders: 0,
+    };
+    let t = table(roles_body(&["read".to_string()], &[entry("editor", false), entry(CREATOR_ROLE, true)]));
+    let bound: Vec<(Option<&str>, Vec<&str>)> =
+        t.rows.iter().map(|r| (r.item.as_deref(), r.actions.iter().map(String::as_str).collect())).collect();
+    assert_eq!(bound, vec![(Some("editor"), vec![ROLE_EDIT, ROLE_DELETE]), (None, vec![])]);
+}
+
+#[test]
+fn a_refused_cas_is_a_conflict_with_the_revision_only_when_it_moved() {
+    assert_eq!(
+        stale(Error::conflict(STALE_REVISION), 3, 4).unwrap(),
+        InvokeOutcome::Conflict { current_revision: 4 }
+    );
+    let e = stale(Error::conflict(STALE_REVISION), 3, 3).unwrap_err();
+    assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, STALE_REVISION));
+}
+
+#[test]
+fn an_over_cap_input_value_is_refused_before_the_store() {
+    use crate::conformance::{conformance_cp_invoke_input_rejected, CP_INVOKE_INPUT_VALUE_BYTES};
+    assert!(!conformance_cp_invoke_input_rejected(CP_INVOKE_INPUT_VALUE_BYTES));
+    assert!(conformance_cp_invoke_input_rejected(CP_INVOKE_INPUT_VALUE_BYTES + 1));
+}
+
+/// Create, edit (a CAS on the role's revision) and delete reach the service; each refusal lands
+/// on its field or answers as the service does.
+#[tokio::test]
+async fn the_role_actions_reach_the_service() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let kind = unique_kind(&pool).await;
+    svc.declare_kind(kind.clone(), OWNER.into(), vec!["write".into(), "read".into()]).await.unwrap();
+    let admin = AuthzAdmin::new(svc.clone());
+
+    let f = form_of(admin.prepare(prep(ROLE_CREATE, &kind, None)).await.unwrap());
+    assert_eq!(defaults(&f), vec![(FIELD_NAME, None), (FIELD_ACTIONS, None)]);
+    assert_eq!(f.fields[1].kind, FieldKind::Multi(vec!["read".to_string(), "write".to_string()]));
+    assert_eq!(f.revision, None);
+
+    let create = |name: &str, actions: &str| call(ROLE_CREATE, &kind, None, &[(FIELD_NAME, name), (FIELD_ACTIONS, actions)], None);
+    assert_ok(admin.invoke(create("editor", &picked(&["read"]))).await.unwrap());
+    assert_eq!(role_of(&svc, &kind, "editor").await.unwrap().actions, vec!["read".to_string()]);
+    let msg = field_err(admin.invoke(create("editor", &picked(&["read"]))).await.unwrap(), FIELD_NAME);
+    assert_eq!(msg, ROLE_EXISTS);
+    let msg = field_err(admin.invoke(create("other", &picked(&["nope"]))).await.unwrap(), FIELD_ACTIONS);
+    assert_eq!(msg, UNKNOWN_ACTION);
+    let msg = field_err(admin.invoke(create("Bad Name", "")).await.unwrap(), FIELD_NAME);
+    assert!(msg.starts_with("role:"), "{msg}");
+
+    let before = role_of(&svc, &kind, "editor").await.unwrap().revision;
+    let f = form_of(admin.prepare(prep(ROLE_EDIT, &kind, Some("editor"))).await.unwrap());
+    assert_eq!(f.revision, Some(before as u64));
+    assert_eq!(defaults(&f), vec![(FIELD_NAME, Some("editor")), (FIELD_ACTIONS, Some(picked(&["read"]).as_str()))]);
+    assert!(f.fields[0].readonly);
+    let edit = |revision: i64| {
+        call(ROLE_EDIT, &kind, Some("editor"), &[(FIELD_ACTIONS, &picked(&["read", "write"]))], Some(revision as u64))
+    };
+    assert_ok(admin.invoke(edit(before)).await.unwrap());
+    let after = role_of(&svc, &kind, "editor").await.unwrap();
+    assert_eq!(after.actions, vec!["read".to_string(), "write".to_string()]);
+    assert_eq!(admin.invoke(edit(before)).await.unwrap(), InvokeOutcome::Conflict { current_revision: after.revision as u64 });
+
+    let e = admin.prepare(prep(ROLE_EDIT, &kind, Some(CREATOR_ROLE))).await.unwrap_err();
+    assert_eq!((e.status, e.msg.as_str()), (Status::Invalid, FULL_CATALOG_ROLE));
+    let e = admin.invoke(call(ROLE_DELETE, &kind, Some(CREATOR_ROLE), &[], None)).await.unwrap_err();
+    assert_eq!((e.status, e.msg.as_str()), (Status::Invalid, FULL_CATALOG_ROLE));
+
+    let p = players(&pool, 1).await;
+    svc.set_global_role(&kind, &user(&p[0]), "editor").await.unwrap();
+    let e = admin.invoke(call(ROLE_DELETE, &kind, Some("editor"), &[], None)).await.unwrap_err();
+    assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, ROLE_IN_USE));
+
+    assert_ok(admin.invoke(create("temp", "")).await.unwrap());
+    let c = confirm_of(admin.prepare(prep(ROLE_DELETE, &kind, Some("temp"))).await.unwrap());
+    assert_eq!(c.title, "Delete role temp?");
+    assert_ok(admin.invoke(call(ROLE_DELETE, &kind, Some("temp"), &[], None)).await.unwrap());
+    assert!(role_of(&svc, &kind, "temp").await.is_none());
+    cleanup(&pool, &kind).await;
+}
+
+/// The creator role form picks the current creator role and is a CAS on the kind's revision.
+#[tokio::test]
+async fn the_creator_role_form_is_a_cas_on_the_kind() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let kind = unique_kind(&pool).await;
+    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
+    svc.create_role(&kind, "editor", vec!["read".into()]).await.unwrap();
+    let admin = AuthzAdmin::new(svc.clone());
+
+    let before = svc.kind_now(&kind).await.unwrap().revision;
+    let f = form_of(admin.prepare(prep(CREATOR_SET, &kind, None)).await.unwrap());
+    assert_eq!(f.revision, Some(before as u64));
+    assert_eq!(defaults(&f), vec![(FIELD_ROLE, Some(CREATOR_ROLE))]);
+    assert_eq!(f.fields[0].kind, FieldKind::Enum(vec![CREATOR_ROLE.to_string(), "editor".to_string()]));
+
+    let set = |role: &str, revision: i64| call(CREATOR_SET, &kind, None, &[(FIELD_ROLE, role)], Some(revision as u64));
+    assert_ok(admin.invoke(set("editor", before)).await.unwrap());
+    let now = svc.kind_now(&kind).await.unwrap();
+    assert_eq!(now.creator_role, "editor");
+    assert_eq!(admin.invoke(set(CREATOR_ROLE, before)).await.unwrap(), InvokeOutcome::Conflict { current_revision: now.revision as u64 });
+    assert_eq!(field_err(admin.invoke(set("ghost", now.revision)).await.unwrap(), FIELD_ROLE), UNKNOWN_ROLE);
+    cleanup(&pool, &kind).await;
+}
+
+/// A global role is set by handle and changed or cleared only while its row still holds the
+/// role the row showed.
+#[tokio::test]
+async fn the_global_actions_act_on_the_row_they_showed() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let kind = unique_kind(&pool).await;
+    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
+    svc.create_role(&kind, "editor", vec!["read".into()]).await.unwrap();
+    let p = players(&pool, 1).await;
+    let admin = AuthzAdmin::new(svc.clone());
+
+    let f = form_of(admin.prepare(prep(GLOBAL_SET, &kind, None)).await.unwrap());
+    assert_eq!(defaults(&f), vec![(FIELD_PLAYER, None), (FIELD_ROLE, None)]);
+    let set = |player: &str, role: &str| call(GLOBAL_SET, &kind, None, &[(FIELD_PLAYER, player), (FIELD_ROLE, role)], None);
+    assert_eq!(field_err(admin.invoke(set("nobody#1", "editor")).await.unwrap(), FIELD_PLAYER), unknown_player("nobody#1"));
+    assert_eq!(field_err(admin.invoke(set("player#bad", "editor")).await.unwrap(), FIELD_PLAYER), MALFORMED_PLAYER_ID);
+    assert_eq!(field_err(admin.invoke(set(&handle(&p[0]), "ghost")).await.unwrap(), FIELD_ROLE), UNKNOWN_ROLE);
+    assert_eq!(field_err(admin.invoke(set("", "editor")).await.unwrap(), FIELD_PLAYER), PLAYER_HELP);
+    assert_ok(admin.invoke(set(&handle(&p[0]), "editor")).await.unwrap());
+
+    let t = table(admin.panel(tab_query(GLOBAL, &kind, &[], None)).await.unwrap());
+    let item = row_item("editor", &p[0], None);
+    assert_eq!(t.rows[0].item.as_deref(), Some(item.as_str()));
+    assert_eq!(t.rows[0].actions, vec![GLOBAL_CHANGE.to_string(), GLOBAL_CLEAR.to_string()]);
+
+    let f = form_of(admin.prepare(prep(GLOBAL_CHANGE, &kind, Some(&item))).await.unwrap());
+    assert_eq!(defaults(&f), vec![(FIELD_ROLE, Some("editor"))]);
+    let stale_item = row_item(CREATOR_ROLE, &p[0], None);
+    let change = |item: &str, role: &str| call(GLOBAL_CHANGE, &kind, Some(item), &[(FIELD_ROLE, role)], None);
+    let e = admin.invoke(change(&stale_item, "editor")).await.unwrap_err();
+    assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, ROW_CHANGED));
+    assert!(matches!(admin.invoke(change(&item, "editor")).await.unwrap(), InvokeOutcome::NoOp { .. }));
+    assert_ok(admin.invoke(change(&item, CREATOR_ROLE)).await.unwrap());
+    assert_eq!(svc.explain(&user(&p[0]), &kind, None).await.unwrap().global.unwrap().role, CREATOR_ROLE);
+
+    let clear = |item: &str| call(GLOBAL_CLEAR, &kind, Some(item), &[], None);
+    let e = admin.invoke(clear(&item)).await.unwrap_err();
+    assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, ROW_CHANGED));
+    let c = confirm_of(admin.prepare(prep(GLOBAL_CLEAR, &kind, Some(&stale_item))).await.unwrap());
+    assert_eq!(c.title, format!("Clear global role {CREATOR_ROLE}?"));
+    assert_ok(admin.invoke(clear(&stale_item)).await.unwrap());
+    assert_eq!(svc.explain(&user(&p[0]), &kind, None).await.unwrap().global, None);
+    assert_eq!(admin.invoke(clear("editor not-a-player")).await.unwrap_err().status, Status::Invalid);
+    cleanup(&pool, &kind).await;
+}
+
+/// A grant is set by resource, handle and role and revoked only while its row still holds the
+/// role the row showed.
+#[tokio::test]
+async fn the_grant_actions_act_on_the_row_they_showed() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let kind = unique_kind(&pool).await;
+    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
+    svc.create_role(&kind, "editor", vec!["read".into()]).await.unwrap();
+    svc.drop_resource(kind.clone(), "gone".into()).await.unwrap();
+    let p = players(&pool, 1).await;
+    let admin = AuthzAdmin::new(svc.clone());
+
+    let f = form_of(admin.prepare(prep(GRANT_SET, &kind, None)).await.unwrap());
+    assert_eq!(defaults(&f), vec![(FIELD_RESOURCE, None), (FIELD_PLAYER, None), (FIELD_ROLE, None)]);
+    let grant = |resource: &str, role: &str| {
+        call(GRANT_SET, &kind, None, &[(FIELD_RESOURCE, resource), (FIELD_PLAYER, &handle(&p[0])), (FIELD_ROLE, role)], None)
+    };
+    assert_eq!(field_err(admin.invoke(grant("gone", "editor")).await.unwrap(), FIELD_RESOURCE), RESOURCE_DROPPED);
+    assert!(field_err(admin.invoke(grant("", "editor")).await.unwrap(), FIELD_RESOURCE).starts_with("resource:"));
+    assert_eq!(field_err(admin.invoke(grant("doc 1", "ghost")).await.unwrap(), FIELD_ROLE), UNKNOWN_ROLE);
+    assert_ok(admin.invoke(grant("doc 1", "editor")).await.unwrap());
+
+    let t = table(admin.panel(tab_query(GRANTS, &kind, &[], None)).await.unwrap());
+    let item = row_item("editor", &p[0], Some("doc 1"));
+    assert_eq!(t.rows[0].item.as_deref(), Some(item.as_str()));
+    assert_eq!(t.rows[0].actions, vec![GRANT_REVOKE.to_string()]);
+
+    let c = confirm_of(admin.prepare(prep(GRANT_REVOKE, &kind, Some(&item))).await.unwrap());
+    assert_eq!(c.title, "Revoke editor on doc 1?");
+    let revoke = |item: &str| call(GRANT_REVOKE, &kind, Some(item), &[], None);
+    let e = admin.invoke(revoke(&row_item(CREATOR_ROLE, &p[0], Some("doc 1")))).await.unwrap_err();
+    assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, ROW_CHANGED));
+    assert_eq!(admin.invoke(revoke(&row_item("editor", &p[0], None))).await.unwrap_err().status, Status::Invalid);
+    assert_ok(admin.invoke(revoke(&item)).await.unwrap());
+    assert_eq!(svc.explain(&user(&p[0]), &kind, Some("doc 1")).await.unwrap().resource, None);
+    cleanup(&pool, &kind).await;
+}
+
+/// A deleted player and one the directory does not know are the player field's error; a
+/// directory outage is Unavailable.
+#[tokio::test]
+async fn a_deleted_unknown_or_unreachable_player_is_answered_on_the_set_forms() {
+    let Some(pool) = test_pool().await else { return };
+    let _purge = PURGE_LOCK.lock().await;
+    let (_ctx, svc) = wired(&pool).await;
+    let kind = unique_kind(&pool).await;
+    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
+    let p = players(&pool, 2).await;
+    sqlx::query("INSERT INTO authz.purged_players (player_id) VALUES ($1::uuid)")
+        .bind(&p[0])
+        .execute(&pool)
+        .await
+        .unwrap();
+    let admin = AuthzAdmin::new(svc);
+    let set = |player: &str| call(GLOBAL_SET, &kind, None, &[(FIELD_PLAYER, player), (FIELD_ROLE, CREATOR_ROLE)], None);
+    assert_eq!(field_err(admin.invoke(set(&p[0])).await.unwrap(), FIELD_PLAYER), PLAYER_DELETED);
+    let _ = sqlx::query("DELETE FROM authz.purged_players WHERE player_id = $1::uuid").bind(&p[0]).execute(&pool).await;
+
+    let ctx = Context::with_db(pool.clone());
+    let module = Authz::new();
+    module.register(&ctx).unwrap();
+    module.migrate(&ctx).await.unwrap();
+    let svc = module.svc();
+    svc.directory
+        .set(Arc::new(Failing(Status::Internal)) as Arc<dyn accountsapi::Directory>)
+        .unwrap_or_else(|_| panic!("directory OnceLock set once"));
+    let admin = AuthzAdmin::new(svc);
+    assert_eq!(field_err(admin.invoke(set(&p[1])).await.unwrap(), FIELD_PLAYER), UNKNOWN_PLAYER);
+    assert_eq!(admin.invoke(set("Some#0001")).await.unwrap_err().status, Status::Unavailable);
+    cleanup(&pool, &kind).await;
 }

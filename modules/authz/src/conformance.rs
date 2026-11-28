@@ -8,16 +8,22 @@
 //! value to the pool too, and the case goes red. The cursor probes are the exception, see
 //! `cursor_rejected`.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use authzapi::{AuthzCatalog, AuthzQuery, AuthzWrite, Principal, PrincipalKind, CLIENT_PRINCIPALS_NOT_YET};
+use controlplane::{EntityRef, InvokeCall, Provider};
 use opsapi::Error;
 use sqlx::PgPool;
 
+use crate::admin::{AuthzAdmin, KIND, ROLE_DELETE};
 use crate::service::MALFORMED_CURSOR;
 use crate::Service;
+
+/// The cap every `cp.invoke` input value meets before `AuthzAdmin::invoke` reads anything.
+pub const CP_INVOKE_INPUT_VALUE_BYTES: usize = controlplane::MAX_INPUT_VALUE_BYTES;
 
 const PROBE_KIND: &str = "conformance";
 const PROBE_OWNER: &str = "conformance";
@@ -194,6 +200,26 @@ pub fn conformance_holders_of_kind_kind_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_holders_of_kind_cursor_rejected(len: usize) -> bool {
     cursor_rejected(|s| async move { s.holders_of_kind(PROBE_KIND.into(), Some(long(len)), 1).await })
+}
+
+/// [`CP_INVOKE_INPUT_VALUE_BYTES`], executed through `AuthzAdmin::invoke`. The role delete reads
+/// no input, so with a valid kind and role an at-cap value reaches the pool and answers
+/// `Internal`; one byte over, the cap's `Invalid` is the only refusal it can meet.
+pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
+    rejected(|svc| async move {
+        let call = InvokeCall {
+            module: "authz".to_string(),
+            action: ROLE_DELETE.to_string(),
+            entity: Some(EntityRef { kind: KIND.to_string(), id: PROBE_KIND.to_string() }),
+            input: BTreeMap::from([("value".to_string(), long(len))]),
+            expected_revision: None,
+            reason: None,
+            operator: "conformance".to_string(),
+            item: Some(PROBE_ROLE.to_string()),
+            request_id: None,
+        };
+        AuthzAdmin::new(svc).invoke(call).await
+    })
 }
 
 /// The accounts `Directory` stand-in: every id names a player, so the directory check never
