@@ -2,7 +2,7 @@
 
 Date: 2026-11-28
 Parent: docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md, Phase B, Step 5a.
-Status: waiting for approval
+Status: approved (owner, 2026-11-28, "tak mozesz go robic"); Step 1 waits for oidc-device-grant Step 6 to free the machine
 Research: three researcher passes (patterns and overlap; API surface; wiring and hand lists), 2026-11-28.
 Plan review: core-reviewer (opus), changes required, 6 items and 3 minor; all applied below (gate lists
 moved into the steps that create what they list; D2a, D6, D7, D8, D9a added or rewritten).
