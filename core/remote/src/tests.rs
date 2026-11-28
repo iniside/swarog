@@ -661,6 +661,108 @@ fn describe_peer_stub_registers_and_lands_in_peer_slot() {
     assert_eq!(found.addrs, vec!["127.0.0.1:9000".to_string()]);
 }
 
+// ---- The optional stub: PEER_SLOT, no readiness check -----------------------
+
+/// The readiness checks a stub's `init` contributed under `stub:<provider>`.
+fn stub_ready_checks(ctx: &Context, provider: &str) -> usize {
+    let name = format!("stub:{provider}");
+    ctx.contributions::<httpmw::ReadyCheck>(httpmw::READINESS_SLOT)
+        .into_iter()
+        .filter(|c| c.name() == name)
+        .count()
+}
+
+/// `Stub::optional` contributes its `PEER_SLOT` entry and NO readiness check, in both
+/// backings, and a single optional stub's `start` arms no probe task. Reverting the
+/// `optional` check in `init` makes the readiness count 1 and fails this test.
+#[tokio::test]
+async fn optional_stub_contributes_peer_slot_and_no_readiness_check() {
+    let single = Stub::optional("fake", "127.0.0.1:9000", vec![Box::new(|_ctx, _caller| {})]);
+    let pooled = Stub::optional(
+        "fake",
+        PeerSource::pooled(vec!["127.0.0.1:9000".to_string()], list_of(&["127.0.0.1:9000"])),
+        vec![Box::new(|_ctx, _caller| {})],
+    );
+    for stub in [&single, &pooled] {
+        let ctx = Context::new();
+        stub.register(&ctx).expect("an optional stub with factories registers");
+        stub.init(&ctx).expect("optional init");
+        let peers: Vec<opsapi::PeerAddr> = ctx.contributions(opsapi::PEER_SLOT);
+        let found = peers
+            .iter()
+            .find(|p| p.provider == "fake")
+            .expect("an optional stub still contributes its PeerAddr to PEER_SLOT");
+        assert_eq!(found.addrs, vec!["127.0.0.1:9000".to_string()]);
+        assert_eq!(stub_ready_checks(&ctx, "fake"), 0, "an optional stub adds no readiness check");
+    }
+
+    let ctx = Context::new();
+    single.start(&ctx).await.expect("optional start");
+    let Backing::Single(s) = &single.backing else { panic!("a fixed addr builds a single stub") };
+    assert!(
+        s.probe_task.lock().unwrap().is_none(),
+        "an optional single stub must not arm a probe nothing reads"
+    );
+    single.stop(&ctx).await.expect("optional stop");
+}
+
+/// `Stub::new` still contributes both the `PEER_SLOT` entry and the `stub:<provider>`
+/// readiness check, in both backings: the optional flag defaults off.
+#[test]
+fn new_stub_still_contributes_peer_slot_and_readiness_check() {
+    let single = Stub::new("fake", "127.0.0.1:9000", vec![Box::new(|_ctx, _caller| {})]);
+    let pooled = Stub::new(
+        "fake",
+        PeerSource::pooled(vec!["127.0.0.1:9000".to_string()], list_of(&["127.0.0.1:9000"])),
+        vec![Box::new(|_ctx, _caller| {})],
+    );
+    for stub in [&single, &pooled] {
+        let ctx = Context::new();
+        stub.init(&ctx).unwrap();
+        let peers: Vec<opsapi::PeerAddr> = ctx.contributions(opsapi::PEER_SLOT);
+        assert!(peers.iter().any(|p| p.provider == "fake"), "Stub::new contributes PEER_SLOT");
+        assert_eq!(stub_ready_checks(&ctx, "fake"), 1, "Stub::new contributes one readiness check");
+    }
+}
+
+/// `Stub::optional` keeps `Stub::new`'s zero-factory `register` bail.
+#[test]
+fn optional_stub_with_no_factories_fails_loud() {
+    let ctx = Context::new();
+    let stub = Stub::optional("fake", "127.0.0.1:9000", Vec::new());
+    let err = stub.register(&ctx).unwrap_err();
+    assert!(err.to_string().contains("zero factories"), "{err}");
+}
+
+/// A call through an optional stub's caller to a dead peer answers `Unavailable` over
+/// the real edge dialer (bounded by the edge's own dial deadline), not a panic or a hang.
+#[tokio::test]
+async fn optional_stub_call_to_dead_peer_is_unavailable() {
+    // A port bound and released: nothing listens on it.
+    let dead = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind").local_addr().unwrap();
+    let captured: Arc<StdMutex<Option<Arc<dyn Caller>>>> = Arc::new(StdMutex::new(None));
+    let cap = captured.clone();
+    let stub = Stub::optional(
+        "fake",
+        dead.to_string(),
+        vec![Box::new(move |_ctx: &Context, caller| {
+            *cap.lock().unwrap() = Some(caller);
+        })],
+    );
+    let ctx = Context::new();
+    stub.register(&ctx).unwrap();
+    stub.init(&ctx).unwrap();
+    let caller = captured.lock().unwrap().clone().expect("the factory got the caller");
+    let out = tokio::time::timeout(
+        Duration::from_secs(20),
+        caller.call("fake.op", None, b"{}", RetryMode::Never),
+    )
+    .await
+    .expect("a dead peer must fail the call within the edge dial deadline");
+    let err = out.expect_err("a dead peer cannot answer");
+    assert_eq!(err.status, opsapi::Status::Unavailable, "{err}");
+}
+
 // ---- The per-stub readiness probe (the `/readyz` contribution) -----------
 //
 // `probe_peer` backs each stub's `httpmw::ReadyCheck`. It dials the peer's QUIC edge

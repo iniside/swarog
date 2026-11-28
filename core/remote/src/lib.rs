@@ -1351,6 +1351,10 @@ pub struct Stub {
     /// `Stub::new(p, a, vec![])` (a composition root that forgot `remote_factories()`), which
     /// stays a loud `register` wiring bug. Default `false`.
     peer_only: bool,
+    /// True for a [`Stub::optional`] stub: `init` contributes no `stub:<provider>`
+    /// readiness check and `start` arms no single-conn probe, so a down peer never makes
+    /// this process unready. Default `false`.
+    optional: bool,
 }
 
 /// The stub's capability caller + liveness machinery. Single vs pooled is the whole
@@ -1444,6 +1448,29 @@ impl Stub {
         Stub::assemble(provider, peer, Vec::new(), true)
     }
 
+    /// A stub for a SOFT dependency: exactly [`Stub::new`] (same `PEER_SLOT` contribution,
+    /// same lazy self-healing caller, same zero-factory `register` bail) except that `init`
+    /// contributes NO `stub:<provider>` check to [`httpmw::READINESS_SLOT`]. The process
+    /// stays ready while the peer is down; a call through the stub then answers
+    /// `Unavailable` and the consumer decides what that means for its op.
+    ///
+    /// A single-conn optional stub also runs no background probe loop: its cached verdict
+    /// is read only by the readiness check this stub does not contribute, so the loop would
+    /// dial a down peer every second for no reader. A pooled optional stub keeps its refresh
+    /// loop, because pool selection reads the per-instance health it feeds; that health
+    /// never reaches `/readyz` either, since `Pool::readyz` is reached only through the
+    /// skipped check.
+    pub fn optional(
+        provider: &str,
+        peer: impl Into<PeerSource>,
+        factories: Vec<RemoteFactory>,
+    ) -> Stub {
+        Stub {
+            optional: true,
+            ..Stub::assemble(provider, peer, factories, false)
+        }
+    }
+
     /// Shared constructor body for [`Stub::new`] and [`Stub::describe_peer`]: builds the
     /// backing from the [`PeerSource`] and stamps `peer_only` (the only difference between the
     /// two — it exempts an intentionally factory-less describe stub from the `register` bail).
@@ -1482,6 +1509,7 @@ impl Stub {
             backing,
             factories,
             peer_only,
+            optional: false,
         }
     }
 
@@ -1664,6 +1692,9 @@ impl Module for Stub {
     /// the first probe completes), and a stalled/dead probe loop (no completed probe within
     /// [`PROBE_STALL_MAX`]) flips the check unready rather than freezing a stale-green
     /// verdict. The monolith hosts no stubs and is unaffected.
+    ///
+    /// A [`Stub::optional`] stub contributes the `PEER_SLOT` entry and nothing to
+    /// [`httpmw::READINESS_SLOT`]: its peer is a soft dependency.
     fn init(&self, ctx: &Context) -> anyhow::Result<()> {
         ctx.contribute(
             opsapi::PEER_SLOT,
@@ -1672,6 +1703,9 @@ impl Module for Stub {
                 addrs: self.peer_addrs.clone(),
             },
         );
+        if self.optional {
+            return Ok(());
+        }
         // Zero-I/O readyz. A single stub reads the cached probe verdict (staleness-guarded
         // so a dead probe task can't freeze a stale-green verdict); a pooled stub delegates
         // to `Pool::readyz` (some-down-vs-all-down over the per-instance verdicts, also zero
@@ -1730,8 +1764,10 @@ impl Module for Stub {
         self.start_with_boot_timeout(ctx, BOOT_TIMEOUT).await?;
         // …then arm the liveness machinery: a single stub's background reachability probe,
         // or a pooled stub's background refresh loop (which brings the pool's instance set +
-        // per-instance probes up independently of request traffic).
+        // per-instance probes up independently of request traffic). An optional single stub
+        // arms no probe: nothing reads its verdict (see `Stub::optional`).
         match &self.backing {
+            Backing::Single(_) if self.optional => {}
             Backing::Single(_) => self.spawn_probe(PROBE_INTERVAL_READY, PROBE_INTERVAL_UNREADY),
             Backing::Pooled(_) => self.spawn_pool_refresh(),
         }
