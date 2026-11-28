@@ -172,7 +172,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let request = authorize_request(p_id, REDIRECT_URI, "openid", &ch2, &state);
     let out = browse(|| ctx.http_noredirect.get(format!("{front}{AUTHORIZE}")).query(&request)).await?;
     let return_to = query(&format!("{front}{}", out.location), "return_to");
-    let signed = sign_in(ctx, front, &out.location, &return_to, &email, &password).await?;
+    let signed = sign_in(ctx, front, &out.location, &return_to, &email, &password, SIGN_IN_CLIENT).await?;
     let session = cookie_value(&set_cookie(&signed.cookies, SESSION));
     let back = browse(|| ctx.http_noredirect.get(format!("{front}{return_to}")).header(COOKIE, format!("{SESSION}={session}"))).await?;
     let code = query(&back.location, "code");
@@ -405,14 +405,14 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
 
 /// How a client authenticates at `/token` and `/revoke`: a public one by `client_id` in the form, a
 /// confidential one by `client_secret_basic`.
-enum Auth<'a> {
+pub(super) enum Auth<'a> {
     Public(&'a str),
     Basic(&'a str, &'a str),
 }
 
 /// POSTs `form` as `auth` past the gateway's 429s; answers the status and the JSON body (`null`
 /// for an empty or non-JSON one).
-async fn post_form(ctx: &Ctx, url: &str, auth: &Auth<'_>, form: &[(&str, &str)]) -> Result<(u16, Value)> {
+pub(super) async fn post_form(ctx: &Ctx, url: &str, auth: &Auth<'_>, form: &[(&str, &str)]) -> Result<(u16, Value)> {
     let mut fields = form.to_vec();
     if let Auth::Public(id) = auth {
         fields.push(("client_id", *id));
@@ -476,16 +476,17 @@ fn authorize_request<'a>(client_id: &'a str, redirect_uri: &'a str, scope: &'a s
     ]
 }
 
-/// The hosted form as a browser fills it after `/authorize` sent it to `page`: GET it for the login-CSRF
-/// cookie, then POST the credentials with `return_to`, both as the pass's own `X-Forwarded-For` client.
-async fn sign_in(ctx: &Ctx, front: &str, page: &str, return_to: &str, email: &str, password: &str) -> Result<Answer> {
-    let form_page = browse(|| ctx.http_noredirect.get(format!("{front}{page}")).header("X-Forwarded-For", SIGN_IN_CLIENT)).await?;
+/// The hosted form as a browser fills it after a hosted page sent it to `page`: GET it for the
+/// login-CSRF cookie, then POST the credentials with `return_to`, both as the `X-Forwarded-For`
+/// `client` of the caller's pass.
+pub(super) async fn sign_in(ctx: &Ctx, front: &str, page: &str, return_to: &str, email: &str, password: &str, client: &str) -> Result<Answer> {
+    let form_page = browse(|| ctx.http_noredirect.get(format!("{front}{page}")).header("X-Forwarded-For", client)).await?;
     let csrf = cookie_value(&set_cookie(&form_page.cookies, LOGIN_CSRF));
     let form = [("csrf", csrf.as_str()), ("return_to", return_to), ("email", email), ("password", password)];
     browse(|| {
         ctx.http_noredirect
             .post(format!("{front}{LOGIN}"))
-            .header("X-Forwarded-For", SIGN_IN_CLIENT)
+            .header("X-Forwarded-For", client)
             .header(COOKIE, format!("{LOGIN_CSRF}={csrf}"))
             .form(&form)
     })
@@ -503,7 +504,7 @@ fn challenge(verifier: &str) -> String {
 }
 
 /// The decoded value of the query parameter `name` of the absolute `url`, empty when absent.
-fn query(url: &str, name: &str) -> String {
+pub(super) fn query(url: &str, name: &str) -> String {
     reqwest::Url::parse(url)
         .ok()
         .and_then(|u| u.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned()))
@@ -511,7 +512,7 @@ fn query(url: &str, name: &str) -> String {
 }
 
 /// The decoded JOSE header and claims of a compact JWT, `null` for a part that does not decode.
-fn jwt_parts(token: &str) -> (Value, Value) {
+pub(super) fn jwt_parts(token: &str) -> (Value, Value) {
     let part = |i: usize| {
         token
             .split('.')
@@ -524,11 +525,11 @@ fn jwt_parts(token: &str) -> (Value, Value) {
 }
 
 /// The string member `k` of `v`, empty when absent.
-fn s(v: &Value, k: &str) -> String {
+pub(super) fn s(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
-async fn count(pool: &PgPool, sql: &str, a: &str) -> Result<i64> {
+pub(super) async fn count(pool: &PgPool, sql: &str, a: &str) -> Result<i64> {
     sqlx::query_scalar(sql).bind(a).fetch_one(pool).await.with_context(|| format!("count: {sql}"))
 }
 
@@ -542,8 +543,8 @@ async fn unused(pool: &PgPool, token: &str) -> Result<Option<bool>> {
 }
 
 /// One client as accounts stores it.
-struct ClientRow {
-    client_id: String,
+pub(super) struct ClientRow {
+    pub(super) client_id: String,
     audience: String,
     redirect_uris: Vec<String>,
     secret_digest: Option<String>,
@@ -551,15 +552,15 @@ struct ClientRow {
 
 /// What Create client answered: the POST's status, the toast it landed on, the revealed secret,
 /// and the row it stored, read by its display name.
-struct Created {
-    status: u16,
-    toast: String,
+pub(super) struct Created {
+    pub(super) status: u16,
+    pub(super) toast: String,
     secret: Option<String>,
-    row: Option<ClientRow>,
+    pub(super) row: Option<ClientRow>,
 }
 
 impl Created {
-    fn detail(&self) -> String {
+    pub(super) fn detail(&self) -> String {
         let row = self.row.as_ref().map(|r| {
             format!("id={} aud={} redirect_uris={:?} digest={}", r.client_id, r.audience, r.redirect_uris, r.secret_digest.is_some())
         });
@@ -569,7 +570,7 @@ impl Created {
 
 /// Opens Create client on the clients page as the browser does, posts `fields` (a Multi field's key
 /// repeated) with `display`, follows the PRG `Location` and reads its toast and any reveal.
-async fn create_client(admin: &reqwest::Client, front: &str, pool: &PgPool, display: &str, fields: &[(&str, &str)]) -> Result<Created> {
+pub(super) async fn create_client(admin: &reqwest::Client, front: &str, pool: &PgPool, display: &str, fields: &[(&str, &str)]) -> Result<Created> {
     let (page_code, page) = fetch(admin, &format!("{front}{CLIENTS_PAGE}")).await?;
     let Some(opener) = attr_values(&page, "hx-get").into_iter().find(|u| u.starts_with("/admin/_action/accounts/create-client")) else {
         bail!("fixture: no accounts/create-client on {CLIENTS_PAGE}: status {page_code}: {}", cut(&text(&page)));

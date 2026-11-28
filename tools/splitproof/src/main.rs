@@ -44,6 +44,7 @@ mod idp;
 mod inventory_admin_checks;
 mod notifications_admin_checks;
 mod oidc_code_checks;
+mod oidc_device_checks;
 mod oidc_discovery_checks;
 mod party_checks;
 mod pushws;
@@ -546,6 +547,8 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> 
     Box::pin(accounts_token_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
     // [OC1m]-[OC11m] the OIDC authorization code flow on the monolith's own router.
     Box::pin(oidc_code_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
+    // [DG1m]-[DG8m] the OIDC device authorization grant on the monolith's own router.
+    Box::pin(oidc_device_checks::assertions(ctx, pool, p, &m, &jar, processctl::PROOF_ACCOUNTS_ISSUER_MONOLITH, "m")).await?;
     // [SK1m]-[SK3m] the OIDC discovery document and JWKS on the monolith's own router.
     oidc_discovery_checks::monolith(ctx, pool, p, &m).await;
     deletion_assertions(ctx, pool, p, &m, None, "m").await?;
@@ -5940,6 +5943,10 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> Resul
     // gateway-svc's passthrough into accounts-svc, /accounts/refresh dispatched to it, and every
     // bearer checked by gateway-svc's own verifier.
     Box::pin(oidc_code_checks::assertions(ctx, pool, p, &g, &cfg, "")).await?;
+    // [DG1]-[DG8] the OIDC device authorization grant: /device_authorization, /token and the
+    // approval pages through gateway-svc's passthrough into accounts-svc, every bearer checked by
+    // gateway-svc's own verifier.
+    Box::pin(oidc_device_checks::assertions(ctx, pool, p, &g, &cfg, processctl::PROOF_ACCOUNTS_ISSUER_SPLIT, "")).await?;
 
     // --- Parties over the multiplexed socket: every invoke is Remote-dispatched from
     // gateway-svc to party-svc, whose post-commit pushes cross the backplane back to the
