@@ -116,15 +116,16 @@ impl Service {
 
     /// Unregisters `id`; the caller must hold [`OWNER_ACTION`] on it, globally or on the repository.
     /// The row goes first, then authz drops the resource. An unregistered id only drops it, for a
-    /// caller holding [`OWNER_ACTION`] globally, which finishes an unregister that stopped
-    /// between the two. A row whose creator grant is not settled is Unavailable
+    /// caller holding [`OWNER_ACTION`] globally or on the resource, which finishes an unregister
+    /// that stopped between the two (the creator keeps its grant until the drop lands). A row
+    /// whose creator grant is not settled is Unavailable
     /// [`REGISTRATION_PENDING`].
     pub(crate) async fn unregister(&self, caller: Principal, id: Vec<u8>) -> Result<(), Error> {
         let caller = user(caller)?;
         let id = repository_id(&id)?;
         let resource = to_hex(&id);
         let Some(registration) = self.store.registration(&id).await.map_err(internal)? else {
-            let held = self.query.actions(caller, KIND.into(), None).await?;
+            let held = self.query.actions(caller, KIND.into(), Some(resource.clone())).await?;
             if !holds(&held, OWNER_ACTION) {
                 return Err(Error::forbidden(MAY_NOT_UNREGISTER));
             }
@@ -149,8 +150,9 @@ impl Service {
 
     /// One page of the repositories on which `caller` holds [`READ`], each with the actions it
     /// holds there (global and on the repository, never [`CREATE_REPO`]). `limit` 0 is
-    /// Invalid, over [`MAX_PAGE_LIMIT`] is clamped. A resource authz lists that is not 32
-    /// lowercase hex characters or not registered is skipped, so a page can be short.
+    /// Invalid, over [`MAX_PAGE_LIMIT`] is clamped. A row whose creator grant is not settled is
+    /// never listed. A resource authz lists that is not 32 lowercase hex characters, not
+    /// registered or not granted is skipped, so a page can be short.
     pub(crate) async fn list(&self, caller: Principal, cursor: Option<String>, limit: u32) -> Result<Page, Error> {
         let caller = user(caller)?;
         if limit == 0 {

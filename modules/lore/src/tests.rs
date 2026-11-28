@@ -733,12 +733,13 @@ async fn unregister_refuses_without_owner_then_deletes_and_drops() {
 }
 
 #[tokio::test]
-async fn unregister_of_an_absent_row_needs_a_global_owner_and_a_failed_drop_is_retried() {
+async fn unregister_of_an_absent_row_needs_an_owner_and_the_creator_retries_a_failed_drop() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
     let absent = fresh_id(&pool).await;
     fake.holds_globally("p2", &["read", "write", "admin"]);
     assert_error(svc.unregister(player("p2"), absent.to_vec()).await, Status::Forbidden, MAY_NOT_UNREGISTER);
-    assert_eq!(fake.calls(), vec![Call::Actions("p2".into(), None)], "the global role asked, nothing dropped");
+    let asked = vec![Call::Actions("p2".into(), Some(to_hex(&absent)))];
+    assert_eq!(fake.calls(), asked, "global and resource roles asked, nothing dropped");
 
     fake.holds_globally("p2", &["owner"]);
     svc.unregister(player("p2"), absent.to_vec()).await.unwrap();
@@ -752,12 +753,13 @@ async fn unregister_of_an_absent_row_needs_a_global_owner_and_a_failed_drop_is_r
     assert_eq!(stored_name(&pool, &id).await, None, "the row went before the drop");
 
     *fake.drop_fails.lock().unwrap() = None;
-    // With the row gone only a global owner drops: the creator's grant on the resource is not asked.
-    assert_error(svc.unregister(player("p1"), id.to_vec()).await, Status::Forbidden, MAY_NOT_UNREGISTER);
-    fake.holds_globally("p3", &["owner"]);
-    svc.unregister(player("p3"), id.to_vec()).await.unwrap();
+    assert_error(svc.unregister(player("p4"), id.to_vec()).await, Status::Forbidden, MAY_NOT_UNREGISTER);
+    // The failed drop left the creator's grant on the resource, so the creator finishes it.
+    svc.unregister(player("p1"), id.to_vec()).await.unwrap();
     let dropped = Call::Drop(to_hex(&id), false);
     assert_eq!(fake.drops().iter().filter(|call| **call == dropped).count(), 2, "the retry drops again");
+    let again = svc.unregister(player("p1"), id.to_vec()).await;
+    assert_error(again, Status::Forbidden, MAY_NOT_UNREGISTER);
 }
 
 #[tokio::test]
@@ -840,6 +842,33 @@ async fn list_pages_the_resources_authz_lists_and_skips_the_rest() {
     let asked = fake.calls().into_iter().rev().find(|call| matches!(call, Call::ResourcesFor(..)));
     assert_eq!(asked, Some(Call::ResourcesFor(None, MAX_PAGE_LIMIT)), "a larger limit is clamped");
     forget(&pool, &[a, b, c]).await;
+}
+
+#[tokio::test]
+async fn a_pending_row_is_absent_from_both_list_paths() {
+    let Some((pool, fake, svc)) = registry(None).await else { return };
+    let base = fresh_id(&pool).await;
+    let at = |last: u8| -> RepositoryId {
+        let mut id = base;
+        id[15] = last;
+        id
+    };
+    let (pending, settled) = (at(1), at(2));
+    insert_pending(&pool, &pending, "p1").await;
+    insert_row(&pool, &settled).await;
+
+    fake.holds_globally("p1", &["read"]);
+    let all = svc.list(player("p1"), Some(format!("a:{}", to_hex(&at(0)))), 1).await.unwrap();
+    let ids: Vec<RepositoryId> = all.repositories.iter().map(|listed| listed.id).collect();
+    assert_eq!(ids, vec![settled], "the All page skips a pending row");
+
+    fake.holds_on("p2", &pending, &["read"]);
+    fake.holds_on("p2", &settled, &["read"]);
+    *fake.only.lock().unwrap() = vec![to_hex(&pending), to_hex(&settled)];
+    let only = svc.list(player("p2"), None, 2).await.unwrap();
+    let ids: Vec<RepositoryId> = only.repositories.iter().map(|listed| listed.id).collect();
+    assert_eq!(ids, vec![settled], "the Only page skips a pending row");
+    forget(&pool, &[pending, settled]).await;
 }
 
 #[tokio::test]

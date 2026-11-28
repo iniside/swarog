@@ -82,10 +82,10 @@ impl Store {
         Ok(done.rows_affected() > 0)
     }
 
-    /// Up to `limit` ids in id order, after `after` when given.
+    /// Up to `limit` granted ids in id order, after `after` when given.
     pub(crate) async fn page(&self, after: Option<&RepositoryId>, limit: i64) -> Result<Vec<RepositoryId>, sqlx::Error> {
         let rows: Vec<Vec<u8>> = sqlx::query_scalar(
-            "SELECT id FROM lore.repositories WHERE $1::bytea IS NULL OR id > $1 ORDER BY id LIMIT $2",
+            "SELECT id FROM lore.repositories WHERE granted AND ($1::bytea IS NULL OR id > $1) ORDER BY id LIMIT $2",
         )
         .bind(after.map(|id| &id[..]))
         .bind(limit)
@@ -94,10 +94,10 @@ impl Store {
         Ok(rows.into_iter().filter_map(|id| id.try_into().ok()).collect())
     }
 
-    /// The ids of `ids` that are registered.
+    /// The ids of `ids` that are registered and granted.
     pub(crate) async fn registered(&self, ids: &[RepositoryId]) -> Result<Vec<RepositoryId>, sqlx::Error> {
         let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
-        let rows: Vec<Vec<u8>> = sqlx::query_scalar("SELECT id FROM lore.repositories WHERE id = ANY($1)")
+        let rows: Vec<Vec<u8>> = sqlx::query_scalar("SELECT id FROM lore.repositories WHERE granted AND id = ANY($1)")
             .bind(ids)
             .fetch_all(&self.pool)
             .await?;

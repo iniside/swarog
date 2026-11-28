@@ -136,8 +136,10 @@ row granted, answering Ok only if that update hit the row (else Unavailable); sa
 caller is Unavailable `REGISTRATION_PENDING`. Invariant: register answers Ok only when the row is granted at that
 moment, and only the inserting principal is ever granted. A crashed register is repaired by the same caller's
 repeat.
-(c) Unregister: no row requires global `owner` (else Forbidden), then `drop_resource`. A row that is not granted
-is Unavailable `REGISTRATION_PENDING`. A granted row keeps L4 (`owner` on global ∪ resource, delete, drop).
+(c) Unregister: no row requires `owner` on global ∪ the resource (`actions(caller, "lore", Some(hex))`, else
+Forbidden; a creator finishing its own failed unregister still holds `owner` on the resource), then `drop_resource`. A row that is not granted
+is Unavailable `REGISTRATION_PENDING`. A granted row keeps L4 (`owner` on global ∪ resource, delete, drop). `list` shows only granted rows (both
+the `All` and `Only` paths).
 (d) Tests (real pool, recording fake authz): a same-name repeat by another caller while the winner's grant is
 pending is Unavailable and the winner's grant failure leaves no row; the same caller's repeat after a failed or
 interrupted grant grants once and answers Ok; the winner's undo does not delete a row its repeat marked granted;
