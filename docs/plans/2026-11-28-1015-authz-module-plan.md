@@ -10,6 +10,10 @@ undeclared kind answers `UNKNOWN_KIND`, and fixes the `AuthzWrite` doc so `PLAYE
 `purged_players` check and a player gone from the Directory is `UNKNOWN_PLAYER`. Step 2 runs as 2a (module,
 `cmd/authz-svc`, `cmd/server`, checkmodules, conformance) and 2b (opscatalog-gen, fleet, weles); crate-level tests
 per part, the workspace suite at plan end.
+Erratum (2026-11-28, Step 2): `authz.roles` has no FK to `kinds` (the cycle needs an ALTER TABLE, which the
+create-only schema bans); `kinds.creator_role` keeps its DEFERRABLE FK to `roles`, and every role insert checks
+the kind under the kind's row lock (kinds are never deleted). D7 also gains an index on `grants (kind, role)`
+for the `delete_role` FK check. Step 2's tests go in a second dispatch after the module commit.
 Research: three researcher passes (patterns and overlap; API surface; wiring and hand lists), 2026-11-28.
 Plan review: core-reviewer (opus), changes required, 6 items and 3 minor; all applied below (gate lists
 moved into the steps that create what they list; D2a, D6, D7, D8, D9a added or rewritten).
