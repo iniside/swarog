@@ -49,12 +49,9 @@ pub(crate) const NO_GLOBAL: &str = "No global roles";
 pub(crate) const NO_GLOBAL_DETAIL: &str = "No player holds a role on every resource of this kind.";
 pub(crate) const NO_GRANTS: &str = "No grants";
 pub(crate) const NO_GRANTS_DETAIL: &str = "No player holds a role on a resource of this kind.";
-pub(crate) const NO_MATCHING_GRANTS: &str = "No matching grants";
-pub(crate) const NO_MATCHING_GRANTS_DETAIL: &str = "No grant matches the resource and player filters.";
-pub(crate) const NO_PLAYER: &str = "No player chosen";
-pub(crate) const NO_PLAYER_DETAIL: &str =
+pub(crate) const NO_MATCHING_GRANTS: &str = "No grant matches the resource and player filters.";
+pub(crate) const NO_PLAYER: &str =
     "Set the player filter to a handle or a player id; the resource filter adds that resource's role.";
-pub(crate) const UNKNOWN_HANDLE: &str = "No such player";
 pub(crate) const PURGE_PENDING: &str =
     "Deleted, purge pending: these roles answer until the purge sweep removes them.";
 
@@ -111,7 +108,7 @@ impl AuthzAdmin {
             None => None,
             Some(value) => match self.player(value).await? {
                 Some(p) => Some(p),
-                None => return Ok(unknown_player(value)),
+                None => return Ok(narrowed(grants_table(Vec::new(), None), unknown_player(value))),
             },
         };
         let page =
@@ -122,10 +119,10 @@ impl AuthzAdmin {
     async fn effective(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let (kind, row) = self.kind_row(req.entity.as_ref()).await?;
         let Some(value) = param(req, PARAM_PLAYER) else {
-            return Ok(empty(NO_PLAYER, NO_PLAYER_DETAIL));
+            return Ok(narrowed(effective_table(Vec::new()), NO_PLAYER.to_string()));
         };
         let Some(principal) = self.player(value).await? else {
-            return Ok(unknown_player(value));
+            return Ok(narrowed(effective_table(Vec::new()), unknown_player(value)));
         };
         let resource = param(req, PARAM_RESOURCE);
         let explanation = self.svc.explain(&principal, kind, resource).await?;
@@ -153,8 +150,17 @@ fn empty(title: &str, detail: &str) -> PanelBody {
     PanelBody::new(Primitive::Empty { title: title.to_string(), detail: detail.to_string() })
 }
 
-fn unknown_player(handle: &str) -> PanelBody {
-    empty(UNKNOWN_HANDLE, &format!("No player has the handle {handle}."))
+fn unknown_player(handle: &str) -> String {
+    format!("No player has the handle {handle}.")
+}
+
+/// An empty table that keeps the tab's filters drawn, so they can be changed or cleared, with
+/// `message` in its note.
+fn narrowed(table: DataTable, message: String) -> PanelBody {
+    PanelBody {
+        note: Some(message),
+        ..PanelBody::new(Primitive::DataTable(table))
+    }
 }
 
 fn cell(kind: CellKind, value: impl Into<String>) -> Cell {
@@ -363,7 +369,7 @@ pub(crate) fn global_body(page: &HoldersPage) -> PanelBody {
 pub(crate) fn grants_body(page: &GrantsPage, filtered: bool) -> PanelBody {
     if page.grants.is_empty() && page.next.is_none() {
         return if filtered {
-            empty(NO_MATCHING_GRANTS, NO_MATCHING_GRANTS_DETAIL)
+            narrowed(grants_table(Vec::new(), None), NO_MATCHING_GRANTS.to_string())
         } else {
             empty(NO_GRANTS, NO_GRANTS_DETAIL)
         };
@@ -379,15 +385,37 @@ pub(crate) fn grants_body(page: &GrantsPage, filtered: bool) -> PanelBody {
             ])
         })
         .collect();
+    PanelBody::new(Primitive::DataTable(grants_table(rows, page.next.clone())))
+}
+
+fn grants_table(rows: Vec<Row>, next_cursor: Option<String>) -> DataTable {
     let columns = vec![
         column("resource", "Resource", CellKind::Mono, Align::Left),
         column("principal", "Player", CellKind::User, Align::Left),
         column("role", "Role", CellKind::Mono, Align::Left),
     ];
-    PanelBody::new(Primitive::DataTable(DataTable {
+    DataTable {
         filters: vec![text_filter(PARAM_RESOURCE, "Resource"), text_filter(PARAM_PLAYER, "Player")],
-        ..table(columns, rows, page.next.clone(), Noun::new("grant", "grants"))
-    }))
+        ..table(columns, rows, next_cursor, Noun::new("grant", "grants"))
+    }
+}
+
+fn effective_table(rows: Vec<Row>) -> DataTable {
+    let columns = vec![
+        column("action", "Action", CellKind::Mono, Align::Left),
+        column("allowed", "Allowed", CellKind::Toggle, Align::Left),
+        column("global", "Global role", CellKind::Mono, Align::Left),
+        column("resource", "Resource role", CellKind::Mono, Align::Left),
+    ];
+    DataTable {
+        page: PageInfo {
+            next_cursor: None,
+            size: 0,
+            total: None,
+        },
+        filters: vec![text_filter(PARAM_PLAYER, "Player"), text_filter(PARAM_RESOURCE, "Resource")],
+        ..table(columns, rows, None, Noun::new("action", "actions"))
+    }
 }
 
 /// The role that answers `action`, or a dash.
@@ -414,12 +442,6 @@ pub(crate) fn effective_body(
         .map(|a| row(vec![cell(CellKind::Mono, a.clone()), toggle(allows(a)), via(global, a), via(on_resource, a)]))
         .collect();
     let allowed = catalog.iter().filter(|a| allows(a)).count();
-    let columns = vec![
-        column("action", "Action", CellKind::Mono, Align::Left),
-        column("allowed", "Allowed", CellKind::Toggle, Align::Left),
-        column("global", "Global role", CellKind::Mono, Align::Left),
-        column("resource", "Resource role", CellKind::Mono, Align::Left),
-    ];
     let global_note = global.map_or("none", |h| h.role.as_str());
     let resource_note = match (resource, on_resource) {
         (None, _) => "no resource given".to_string(),
@@ -434,15 +456,7 @@ pub(crate) fn effective_body(
             tone: Tone::Warn,
             text: PURGE_PENDING.to_string(),
         }),
-        ..PanelBody::new(Primitive::DataTable(DataTable {
-            page: PageInfo {
-                next_cursor: None,
-                size: 0,
-                total: None,
-            },
-            filters: vec![text_filter(PARAM_PLAYER, "Player"), text_filter(PARAM_RESOURCE, "Resource")],
-            ..table(columns, rows, None, Noun::new("action", "actions"))
-        }))
+        ..PanelBody::new(Primitive::DataTable(effective_table(rows)))
     }
 }
 

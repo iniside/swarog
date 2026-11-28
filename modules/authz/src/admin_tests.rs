@@ -250,6 +250,18 @@ fn empty_state(body: PanelBody) -> (String, String) {
     }
 }
 
+/// An empty table that still carries the tab's Text filters, and its note.
+fn narrowed_state(body: PanelBody) -> (Vec<(String, FilterKind)>, String) {
+    let note = body.note.clone().expect("the empty answer's message is its note");
+    let t = table(body);
+    assert!(t.rows.is_empty(), "{:?}", t.rows);
+    (t.filters.into_iter().map(|f| (f.key, f.kind)).collect(), note)
+}
+
+fn text_filters(keys: &[&str]) -> Vec<(String, FilterKind)> {
+    keys.iter().map(|k| (k.to_string(), FilterKind::Text)).collect()
+}
+
 fn player_link(id: &str) -> Option<Link> {
     Some(Link::Entity(EntityRef { kind: "player".to_string(), id: id.to_string() }))
 }
@@ -402,12 +414,13 @@ async fn the_grants_tab_pages_and_filters_the_grants() {
     let by_id = tab_query(GRANTS, &kind, &[(PARAM_PLAYER, &upper), (PARAM_RESOURCE, "res-03")], None);
     let of_b_by_id = table(admin.panel(by_id).await.unwrap());
     assert_eq!(of_b_by_id.rows, of_b.rows);
-    let (title, detail) =
-        empty_state(admin.panel(tab_query(GRANTS, &kind, &[(PARAM_PLAYER, "nobody#0001")], None)).await.unwrap());
-    assert_eq!((title.as_str(), detail.as_str()), (UNKNOWN_HANDLE, "No player has the handle nobody#0001."));
+    let grant_filters = text_filters(&[PARAM_RESOURCE, PARAM_PLAYER]);
+    let unknown = tab_query(GRANTS, &kind, &[(PARAM_PLAYER, "nobody#0001")], None);
+    let (filters, note) = narrowed_state(admin.panel(unknown).await.unwrap());
+    assert_eq!((filters, note.as_str()), (grant_filters.clone(), "No player has the handle nobody#0001."));
     let filtered = tab_query(GRANTS, &kind, &[(PARAM_RESOURCE, "res-99"), (PARAM_PLAYER, &handle(a))], None);
-    let (title, detail) = empty_state(admin.panel(filtered).await.unwrap());
-    assert_eq!((title.as_str(), detail.as_str()), (NO_MATCHING_GRANTS, NO_MATCHING_GRANTS_DETAIL));
+    let (filters, note) = narrowed_state(admin.panel(filtered).await.unwrap());
+    assert_eq!((filters, note.as_str()), (grant_filters, NO_MATCHING_GRANTS));
     cleanup(&pool, &kind).await;
 }
 
@@ -416,7 +429,8 @@ fn effective_rows(table: &DataTable) -> Vec<Vec<&str>> {
 }
 
 /// The Effective tab answers what the player is answered, each action with the global and the
-/// resource role behind it; no player and an unknown handle are empty states.
+/// resource role behind it; no player and an unknown handle are empty tables that keep the
+/// filters.
 #[tokio::test]
 async fn the_effective_tab_names_the_roles_behind_each_action() {
     let Some(pool) = test_pool().await else { return };
@@ -433,11 +447,12 @@ async fn the_effective_tab_names_the_roles_behind_each_action() {
     let admin = AuthzAdmin::new(svc);
     let h = handle(&p[0]);
 
-    let (title, _) = empty_state(admin.panel(tab_query(EFFECTIVE, &kind, &[], None)).await.unwrap());
-    assert_eq!(title, NO_PLAYER);
-    let (title, _) =
-        empty_state(admin.panel(tab_query(EFFECTIVE, &kind, &[(PARAM_PLAYER, "nobody#0001")], None)).await.unwrap());
-    assert_eq!(title, UNKNOWN_HANDLE);
+    let effective_filters = text_filters(&[PARAM_PLAYER, PARAM_RESOURCE]);
+    let (filters, note) = narrowed_state(admin.panel(tab_query(EFFECTIVE, &kind, &[], None)).await.unwrap());
+    assert_eq!((filters, note.as_str()), (effective_filters.clone(), NO_PLAYER));
+    let unknown = tab_query(EFFECTIVE, &kind, &[(PARAM_PLAYER, "nobody#0001")], None);
+    let (filters, note) = narrowed_state(admin.panel(unknown).await.unwrap());
+    assert_eq!((filters, note.as_str()), (effective_filters, "No player has the handle nobody#0001."));
 
     let on_doc = tab_query(EFFECTIVE, &kind, &[(PARAM_PLAYER, &h), (PARAM_RESOURCE, "doc-1")], None);
     let body = admin.panel(on_doc).await.unwrap();
