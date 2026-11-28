@@ -943,6 +943,7 @@ dependencies = [
  "inventory-svc",
  "leaderboard-svc",
  "lifecycle",
+ "lore-svc",
  "mail-svc",
  "match-svc",
  "notifications-svc",
@@ -2693,6 +2694,39 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ceec5bc11778974d1bcb055b18002eba7f4b3518b6a0081b3af5f21666da9ad"
 
 [[package]]
+name = "lore"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "authzapi",
+ "httpmw",
+ "lifecycle",
+ "opsapi",
+ "registry",
+ "sqlx",
+ "testdb",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "lore-svc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "app",
+ "authzrpc",
+ "edge",
+ "lifecycle",
+ "lore",
+ "metrics",
+ "remote",
+ "tokio",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "lru-slab"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4287,6 +4321,7 @@ dependencies = [
  "inventory",
  "leaderboard",
  "lifecycle",
+ "lore",
  "mail",
  "match_module",
  "metrics",

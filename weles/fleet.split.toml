@@ -62,6 +62,19 @@ env = { DATABASE_POOL_MAX_CONNECTIONS = "3", EDGE_CA_CERT = "run/weles/edge-ca.c
   kind = "edge"
 
 [[service]]
+name = "lore-svc"
+pkg = "lore-svc"
+provider = "lore"
+http_port = 8101
+edge_port = 9019
+env = { DATABASE_POOL_MAX_CONNECTIONS = "3", EDGE_CA_CERT = "run/weles/edge-ca.crt", EDGE_CA_KEY = "run/weles/edge-ca.key" }
+
+  [[service.peer]]
+  env_key = "AUTHZ_EDGE_ADDR"
+  provider = "authz"
+  kind = "edge"
+
+[[service]]
 name = "apikeys-svc"
 pkg = "apikeys-svc"
 provider = "apikeys"

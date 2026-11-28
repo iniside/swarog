@@ -844,6 +844,9 @@ pub fn game_backend_fleet_with_environment(
     // accounts-svc serves the `Directory` a grant checks its player against.
     let mut authz = service("authz-svc", 8100, Some(9018), vec!["accounts-svc"]);
     peer(&mut authz.env, "ACCOUNTS", 9003);
+    // authz-svc holds the catalog the lore kind is declared in and the grants on a repository.
+    let mut lore = service("lore-svc", 8101, Some(9019), vec!["authz-svc"]);
+    peer(&mut lore.env, "AUTHZ", 9018);
     let mut apikeys = service("apikeys-svc", 8091, Some(9009), vec![]);
     let audit = service("audit-svc", 8086, Some(9004), vec![]);
     let mut scheduler = service("scheduler-svc", 8087, Some(9005), vec![]);
@@ -1078,7 +1081,7 @@ pub fn game_backend_fleet_with_environment(
     }
 
     FleetSpec::new(vec![
-        accounts, authz, apikeys, audit, scheduler, rating, leaderboard, matches, config,
+        accounts, authz, lore, apikeys, audit, scheduler, rating, leaderboard, matches, config,
         characters, inventory, wallet, notifications, mail, friends, groups, storage, party,
         gateway, admin,
     ])

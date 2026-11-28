@@ -198,6 +198,7 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
     let expected: Vec<ServiceRow> = vec![
         ("accounts-svc", "accounts-svc", 8084, Some(9003), None, vec![]),
         ("authz-svc", "authz-svc", 8100, Some(9018), None, vec!["accounts-svc"]),
+        ("lore-svc", "lore-svc", 8101, Some(9019), None, vec!["authz-svc"]),
         ("apikeys-svc", "apikeys-svc", 8091, Some(9009), None, vec![]),
         ("audit-svc", "audit-svc", 8086, Some(9004), None, vec![]),
         ("scheduler-svc", "scheduler-svc", 8087, Some(9005), None, vec![]),

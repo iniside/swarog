@@ -158,6 +158,7 @@ members = [
     "modules/storage",
     "modules/party",
     "modules/authz",
+    "modules/lore",
     # Generated, dependency-free ops catalog (Faza C): the (method, verb, path, auth) rows
     # of every #[http]-bound op, produced by tools/opscatalog-gen. A neutral leaf data
     # crate importable by any module (like opsapi); imports nothing itself.
@@ -194,6 +195,7 @@ members = [
     "cmd/storage-svc",
     "cmd/party-svc",
     "cmd/authz-svc",
+    "cmd/lore-svc",
 ]
 
 [workspace.package]
@@ -406,6 +408,7 @@ groups = { path = "modules/groups" }
 storage = { path = "modules/storage" }
 party = { path = "modules/party" }
 authz = { path = "modules/authz" }
+lore = { path = "modules/lore" }
 # ---- Demo crates (demos/): non-shipping, importable ONLY by cmd/server (archcheck). ----
 webui = { path = "demos/webui" }
 
@@ -435,3 +438,4 @@ groups-svc = { path = "cmd/groups-svc" }
 storage-svc = { path = "cmd/storage-svc" }
 party-svc = { path = "cmd/party-svc" }
 authz-svc = { path = "cmd/authz-svc" }
+lore-svc = { path = "cmd/lore-svc" }

@@ -74,6 +74,7 @@ pub fn entries() -> Vec<Entry> {
         groups(),
         inventory(),
         leaderboard(),
+        lore(),
         mail(),
         match_module(),
         notifications(),
@@ -1494,6 +1495,15 @@ fn leaderboard() -> Entry {
         "leaderboard parses no process environment",
         "leaderboard takes no player-supplied free-text field",
         "leaderboard has no credential verifier",
+    )
+}
+
+fn lore() -> Entry {
+    all_na(
+        "lore",
+        "lore parses no process environment",
+        "lore serves no op, so it takes no caller-supplied field",
+        "lore has no credential verifier",
     )
 }
 

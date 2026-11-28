@@ -1,0 +1,35 @@
+//! `lore-svc` — the lore fortress process. It hosts `lore` and stands up one shared QUIC
+//! edge server; `app::run` installs on it whatever `lore` contributes to `edge::EDGE_SLOT`.
+//!
+//! lore owns schema `lore`, so this process needs a DB pool and thus hosts the durable-events
+//! plane (app-owned, DB ⇒ plane). It dials authz-svc for lore's authz capabilities: the
+//! catalog its resource kind is declared in, grant writes and queries.
+//!
+//! It hosts NO gateway (FrontDoor). HTTP here is just the infra surface (`/healthz`,
+//! `/readyz`, `/metrics`).
+
+use std::sync::{Arc, Mutex};
+
+use lifecycle::ProcessWiring;
+
+/// Reads `env_key`, falling back to `default` when unset or blank — a NUMERIC
+/// `host:port` (Rust's `SocketAddr` needs a literal IP). The run scripts set the peer
+/// edge addresses.
+fn env_addr(env_key: &str, default: &str) -> String {
+    std::env::var(env_key)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| default.to_string())
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt().init();
+
+    let edge_server = Arc::new(Mutex::new(edge::Server::new()));
+
+    let wiring = ProcessWiring::new().with_peer("authz", env_addr("AUTHZ_EDGE_ADDR", "127.0.0.1:9018"));
+    let mods = lore_svc::modules(&wiring);
+
+    app::run(app::Config::from_env(), mods, Some(edge_server), None).await
+}

@@ -130,6 +130,17 @@ fn full_fleet_env_goldens() {
             ],
         ),
         (
+            "lore-svc",
+            &[
+                ("PORT", ":8101"),
+                ("EDGE_ADDR", ":9019"),
+                ("DATABASE_POOL_MAX_CONNECTIONS", "3"),
+                ("EDGE_CA_CERT", CA_CERT),
+                ("EDGE_CA_KEY", CA_KEY),
+                ("AUTHZ_EDGE_ADDR", "127.0.0.1:9018"),
+            ],
+        ),
+        (
             "apikeys-svc",
             &[
                 ("PORT", ":8091"),

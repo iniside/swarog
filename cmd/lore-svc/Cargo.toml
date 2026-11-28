@@ -1,0 +1,28 @@
+[package]
+name = "lore-svc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The lore fortress process. Hosts lore and stands up one shared QUIC edge server, installing
+# whatever lore contributes to `edge::EDGE_SLOT`. It fills lore's `authz` dependency (the
+# catalog, grant writes and queries) with a `remote::Stub` dialing authz-svc, with `authzrpc`
+# glue. It hosts NO gateway.
+[[bin]]
+name = "lore-svc"
+path = "src/main.rs"
+
+[dependencies]
+app = { workspace = true }
+edge = { workspace = true }
+lifecycle = { workspace = true }
+metrics = { workspace = true }
+lore = { workspace = true }
+remote = { workspace = true }
+# The authz glue: this cmd/ root passes authz's `remote_factories()` into the generic
+# `remote::Stub`; it never names the authz IMPL crate.
+authzrpc = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+anyhow = { workspace = true }
+tracing-subscriber = { workspace = true }

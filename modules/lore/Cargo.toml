@@ -1,0 +1,29 @@
+[package]
+name = "lore"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.swarog]
+category = "services"
+
+# The lore impl module: owns schema `lore` (the repositories a Lore server registered) and
+# declares the `lore` resource kind with authz. An impl crate: no other module imports it.
+[dependencies]
+lifecycle = { workspace = true }
+registry = { workspace = true }
+httpmw = { workspace = true }
+opsapi = { workspace = true }
+# The authz CONTRACT traits only (never `authzrpc` glue): in the split a `remote::Stub`
+# provides edge-backed clients under the same registry keys.
+authzapi = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+testdb = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
