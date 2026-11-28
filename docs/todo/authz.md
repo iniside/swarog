@@ -140,6 +140,25 @@ _None._
   `core/admin/src/tests.rs` checks only one over on the modal GET and the token-less click; the at-cap
   case is proven only by the `validate_item` unit test. Source: proof audit of de7234c8 (2026-11-28).
 
+### Known limits (authz-admin-page step 5)
+
+- [ ] **The monolith kind seed copies `declare_kind`'s writes**
+  The splitproof `declare()` monolith branch (and `authz_checks::seed_purge`) inserts the kind and creator
+  role by SQL, mirroring `insert_kind_tx` + `insert_role_tx`. A later change to what `declare_kind` writes
+  leaves AZA*m drawing rows production never writes, unflagged. Get the monolith kind through the real
+  `Service::declare_kind` path instead. Source: proof audit of the Step 5 checks (2026-11-28).
+- [ ] **Most page writes have no split check**
+  `role.delete`, `global.change`, `global.clear`, `creator.set` and the `ROW_CHANGED` conflict are driven
+  only by `modules/authz/src/admin_tests.rs`; a split check for a stale `global.clear` would prove the
+  conflict crossing `cp.*`. Source: proof audit of the Step 5 checks (2026-11-28).
+- [ ] **The player-label pass has no break run**
+  AZA4/AZA5 depend on admin-svc's `accounts` peer to label player cells, shown only positively; a break
+  run without that peer would make the dependency an observed red. Source: proof audit of the Step 5
+  checks (2026-11-28).
+- [ ] **AZA2's `offered` match is loose**
+  It accepts `value="read"` from any modal element; enough today because only the action checkboxes
+  carry such values. Source: proof audit of the Step 5 checks (2026-11-28).
+
 ### Deferred
 
 - [ ] **Kind ownership is self-declared**
