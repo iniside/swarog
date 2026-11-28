@@ -203,6 +203,10 @@ pub const DEFAULT_SEARCH_DEADLINE_MS: u32 = 800;
 /// The byte cap every writing provider applies to each `InvokeCall::input` value before
 /// it reads one.
 pub const MAX_INPUT_VALUE_BYTES: usize = 4096;
+/// The longest bound element id ([`InvokeCall::item`], [`PrepareCall::item`]) the portal
+/// forwards, in bytes; it refuses a longer one before any provider runs, so a provider keeps
+/// every item it mints within it.
+pub const MAX_ITEM_BYTES: usize = 512;
 /// The most entity ids one [`PanelQuery::refs`] carries. The portal splits a longer list
 /// into calls of at most this many; [`LocalFace`] refuses a longer one before the provider
 /// runs.

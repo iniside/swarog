@@ -164,8 +164,8 @@ fn the_blank_rule_skips_readonly_then_keeps_an_optional_empty_string() {
 /// control character are refused.
 #[test]
 fn validate_item_bounds_length_and_refuses_empty_and_control_characters() {
-    assert!(validate_item(&"x".repeat(ITEM_MAX)));
-    assert!(!validate_item(&"x".repeat(ITEM_MAX + 1)));
+    assert!(validate_item(&"x".repeat(MAX_ITEM_BYTES)));
+    assert!(!validate_item(&"x".repeat(MAX_ITEM_BYTES + 1)));
     assert!(!validate_item(""));
     assert!(!validate_item("row\n1"));
 }

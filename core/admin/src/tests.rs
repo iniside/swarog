@@ -4462,8 +4462,8 @@ async fn an_unknown_or_repeated_key_is_a_400_that_releases_the_claim() {
 
 /// A token-less click sends an empty `input`. It is a 400 with zero calls when it posts a field
 /// key, names an action that must be submitted from its form (`Then::Form`, `Then::Confirm`, a
-/// `PanelForm`) or carries a 257-byte `_item`; an action that is not implemented is a 403
-/// with zero calls.
+/// `PanelForm`) or carries an `_item` over `controlplane::MAX_ITEM_BYTES`; an action that is not
+/// implemented is a 403 with zero calls.
 #[tokio::test(flavor = "multi_thread")]
 async fn token_less_refusals_never_invoke() {
     let Some(pool) = test_pool().await else { return };
@@ -4480,13 +4480,13 @@ async fn token_less_refusals_never_invoke() {
     ];
     let ledger = Held::new(player_owner(module("ledger", vec![player_tab("funds", "funds")], actions, true)), &user);
     let engine = Arc::new(sourced(vec![ledger.clone() as Arc<dyn controlplane::Provider>]).await);
-    let long = "x".repeat(257);
+    let long = "x".repeat(controlplane::MAX_ITEM_BYTES + 1);
     let cases = [
         ("kick", "&qty=1".to_string(), StatusCode::BAD_REQUEST, "a field key"),
         ("adjust", String::new(), StatusCode::BAD_REQUEST, "a Then::Form action"),
         ("wipe", String::new(), StatusCode::BAD_REQUEST, "a Then::Confirm action"),
         ("save", String::new(), StatusCode::BAD_REQUEST, "a PanelForm action"),
-        ("kick", format!("&_item={long}"), StatusCode::BAD_REQUEST, "a 257-byte _item"),
+        ("kick", format!("&_item={long}"), StatusCode::BAD_REQUEST, "an over-cap _item"),
         ("off", String::new(), StatusCode::FORBIDDEN, "an action that is not implemented"),
     ];
     for (action, extra, want, why) in cases {
@@ -4506,7 +4506,7 @@ async fn token_less_refusals_never_invoke() {
 }
 
 /// A modal GET of a `Then::Link` action answers `HX-Redirect` to the link; of a `Then::Invoke`
-/// action, or with a 257-byte `?item=`, a 400. None of them mints a row.
+/// action, or with an over-cap `?item=`, a 400. None of them mints a row.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_modal_get_of_a_link_redirects_and_of_an_invoke_is_a_400_minting_no_row() {
     let Some(pool) = test_pool().await else { return };
@@ -4528,9 +4528,9 @@ async fn a_modal_get_of_a_link_redirects_and_of_an_invoke_is_a_400_minting_no_ro
     assert_eq!(to.as_deref(), Some("/admin/e/player/p-2"), "a link action redirects to its link");
     let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/_action/ledger/kick?entity=player:p-1").await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "a Then::Invoke action has no modal: {raw}");
-    let long = format!("/admin/_action/ledger/adjust?entity=player:p-1&item={}", "x".repeat(257));
+    let long = format!("/admin/_action/ledger/adjust?entity=player:p-1&item={}", "x".repeat(controlplane::MAX_ITEM_BYTES + 1));
     let (status, raw) = portal_get(&engine, &st, &cookie, &long).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "a 257-byte item: {raw}");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "an over-cap item: {raw}");
     assert_eq!(forms_of(&pool, &user).await, 0, "no modal GET above mints a row");
 
     cleanup_user(&pool, &user).await;

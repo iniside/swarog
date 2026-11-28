@@ -11,6 +11,7 @@ use axum::http::StatusCode;
 use controlplane::{
     decode_field, encode_field, ActionDecl, ActionPoint, Banner, ConfirmSpec, ControlPlane, EntityRef, Field, FieldKind,
     FormMode, FormSpec, InvokeOutcome, Link, Manifest, PanelBody, PrepareCall, Primitive, ReasonReq, SecretReveal, Then,
+    MAX_ITEM_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -44,9 +45,6 @@ pub(crate) const FIELD_CONFIRM: &str = "_confirm";
 pub(crate) const FIELD_RETURN: &str = "_return";
 /// The picked [`FormMode`] of a form that declares modes.
 pub(crate) const FIELD_MODE: &str = "_mode";
-
-/// Upper bound, in bytes, of a bound element id.
-pub(crate) const ITEM_MAX: usize = 256;
 
 pub(crate) struct Found<'a> {
     pub(crate) decl: &'a ActionDecl,
@@ -163,10 +161,10 @@ pub(crate) fn parse_entity(raw: &str) -> Option<EntityRef> {
     Some(EntityRef { kind: kind.to_string(), id: id.to_string() })
 }
 
-/// A bound element id the portal forwards: non-empty, at most [`ITEM_MAX`] bytes, no
+/// A bound element id the portal forwards: non-empty, at most [`MAX_ITEM_BYTES`] bytes, no
 /// control characters. Modules still check it against their own data.
 pub(crate) fn validate_item(item: &str) -> bool {
-    !item.is_empty() && item.len() <= ITEM_MAX && !item.chars().any(char::is_control)
+    !item.is_empty() && item.len() <= MAX_ITEM_BYTES && !item.chars().any(char::is_control)
 }
 
 /// The body key of a Money field's currency; modules never see it.

@@ -57,8 +57,6 @@ pub(crate) const FIELD_ROLE: &str = "role";
 pub(crate) const FIELD_PLAYER: &str = "player";
 pub(crate) const FIELD_RESOURCE: &str = "resource";
 
-/// A row action whose row no longer holds the role it showed.
-pub(crate) const ROW_CHANGED: &str = "This row changed since you opened it; reload the tab.";
 pub(crate) const PLAYER_HELP: &str = "A handle (Name#1234) or a player id.";
 
 /// Which form field a write's refusal belongs to: its message, or a `<field>:` prefix of the
@@ -197,17 +195,6 @@ impl AuthzAdmin {
         }
     }
 
-    /// Conflict [`ROW_CHANGED`] unless the row still holds the role it showed.
-    async fn still_shown(&self, kind: &str, shown: &Shown<'_>) -> Result<(), Error> {
-        let now = self.svc.explain(&shown.player, kind, shown.resource).await?;
-        let held = if shown.resource.is_some() { now.resource } else { now.global };
-        if held.map(|h| h.role).as_deref() == Some(shown.role) {
-            Ok(())
-        } else {
-            Err(Error::conflict(ROW_CHANGED))
-        }
-    }
-
     async fn create_role(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let kind = bound_kind(req.entity.as_ref())?;
         let actions = match picked_actions(req) {
@@ -272,8 +259,7 @@ impl AuthzAdmin {
         if role == shown.role {
             return Ok(InvokeOutcome::NoOp { message: format!("The player already holds {role}") });
         }
-        self.still_shown(kind, &shown).await?;
-        match self.svc.set_global_role(kind, &shown.player, role).await {
+        match self.svc.change_global_role(kind, &shown.player, shown.role, role).await {
             Ok(()) => Ok(done("Global role changed")),
             Err(e) => on_field(e, &[FIELD_ROLE]),
         }
@@ -282,8 +268,7 @@ impl AuthzAdmin {
     async fn clear_global(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let kind = bound_kind(req.entity.as_ref())?;
         let shown = shown(req.item.as_deref(), false)?;
-        self.still_shown(kind, &shown).await?;
-        self.svc.clear_global_role(kind, &shown.player).await?;
+        self.svc.clear_global_role_shown(kind, &shown.player, shown.role).await?;
         Ok(done("Global role cleared"))
     }
 
@@ -303,9 +288,8 @@ impl AuthzAdmin {
     async fn revoke_grant(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let kind = bound_kind(req.entity.as_ref())?;
         let shown = shown(req.item.as_deref(), true)?;
-        self.still_shown(kind, &shown).await?;
-        let resource = shown.resource.unwrap_or_default().to_string();
-        self.svc.revoke(kind.to_string(), resource, shown.player).await?;
+        let resource = shown.resource.unwrap_or_default();
+        self.svc.revoke_shown(kind, resource, &shown.player, shown.role).await?;
         Ok(done("Grant revoked"))
     }
 }
@@ -318,7 +302,8 @@ struct Shown<'a> {
 }
 
 /// A Global row's item is `<role> <player id>`, a grant's `<role> <player id> <resource>`: a
-/// role and a player id hold no space, so the resource is the rest.
+/// role and a player id hold no space, so the resource is the rest. The longest one is within
+/// `controlplane::MAX_ITEM_BYTES`, so the portal forwards every row's action.
 pub(crate) fn row_item(role: &str, player: &str, resource: Option<&str>) -> String {
     match resource {
         Some(resource) => format!("{role} {player} {resource}"),

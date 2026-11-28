@@ -411,24 +411,29 @@ impl Store {
         Ok(())
     }
 
+    /// Deletes the grant, or with `shown` only while its role is `shown`, in the one
+    /// statement; whether a row went.
     pub(crate) async fn delete_grant(
         &self,
         kind: &str,
         resource: &str,
         principal_kind: &str,
         principal_id: &str,
-    ) -> Result<(), sqlx::Error> {
-        sqlx::query(
+        shown: Option<&str>,
+    ) -> Result<bool, sqlx::Error> {
+        let done = sqlx::query(
             "DELETE FROM authz.grants \
-             WHERE kind = $1 AND resource = $2 AND principal_kind = $3 AND principal_id = $4",
+             WHERE kind = $1 AND resource = $2 AND principal_kind = $3 AND principal_id = $4 \
+               AND ($5::text IS NULL OR role = $5)",
         )
         .bind(kind)
         .bind(resource)
         .bind(principal_kind)
         .bind(principal_id)
+        .bind(shown)
         .execute(&self.pool)
         .await?;
-        Ok(())
+        Ok(done.rows_affected() > 0)
     }
 
     /// Deletes every grant on the resource and marks it dropped; dropping it again keeps the
@@ -486,21 +491,52 @@ impl Store {
         Ok(())
     }
 
+    /// Sets the principal's global role to `role` only while it is `shown`, in the one
+    /// statement; whether a row changed.
+    pub(crate) async fn change_global_role_tx(
+        &self,
+        conn: &mut PgConnection,
+        kind: &str,
+        principal_kind: &str,
+        principal_id: &str,
+        shown: &str,
+        role: &str,
+    ) -> Result<bool, sqlx::Error> {
+        let done = sqlx::query(
+            "UPDATE authz.global_roles SET role = $5 \
+             WHERE kind = $1 AND principal_kind = $2 AND principal_id = $3 AND role = $4",
+        )
+        .bind(kind)
+        .bind(principal_kind)
+        .bind(principal_id)
+        .bind(shown)
+        .bind(role)
+        .execute(&mut *conn)
+        .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
+    /// Deletes the principal's global role, or with `shown` only while it is `shown`, in the
+    /// one statement; whether a row went.
     pub(crate) async fn delete_global_role(
         &self,
         kind: &str,
         principal_kind: &str,
         principal_id: &str,
-    ) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "DELETE FROM authz.global_roles WHERE kind = $1 AND principal_kind = $2 AND principal_id = $3",
+        shown: Option<&str>,
+    ) -> Result<bool, sqlx::Error> {
+        let done = sqlx::query(
+            "DELETE FROM authz.global_roles \
+             WHERE kind = $1 AND principal_kind = $2 AND principal_id = $3 \
+               AND ($4::text IS NULL OR role = $4)",
         )
         .bind(kind)
         .bind(principal_kind)
         .bind(principal_id)
+        .bind(shown)
         .execute(&self.pool)
         .await?;
-        Ok(())
+        Ok(done.rows_affected() > 0)
     }
 
     /// The principal's global role and its role on `resource` when one is asked, each with its

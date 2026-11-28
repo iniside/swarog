@@ -31,6 +31,9 @@ pub const ROLE_EXISTS: &str = "authz: role exists";
 pub const ROLE_IN_USE: &str = "authz: role in use";
 /// Conflict: the edit names a revision that is no longer current.
 pub const STALE_REVISION: &str = "authz: stale revision";
+/// Conflict: a row write conditioned on the role the row showed found it holding another
+/// role, or gone.
+pub(crate) const ROW_CHANGED: &str = "This row changed since you opened it; reload the tab.";
 
 /// Invalid: a cursor this module did not mint for the op it was given to. A cursor over
 /// [`MAX_CURSOR_BYTES`] answers its own message, ahead of the decode.
@@ -514,6 +517,30 @@ impl Service {
     /// Gives `principal` the role `role` on the whole kind, replacing its global role; checked
     /// as [`AuthzWrite::grant`] checks a grant, without a resource.
     pub async fn set_global_role(&self, kind: &str, principal: &Principal, role: &str) -> Result<(), Error> {
+        self.write_global_role(kind, principal, role, None).await
+    }
+
+    /// As [`Self::set_global_role`], but only while `principal`'s global role is `shown`;
+    /// one that no longer is answers Conflict [`ROW_CHANGED`] and keeps its role.
+    pub(crate) async fn change_global_role(
+        &self,
+        kind: &str,
+        principal: &Principal,
+        shown: &str,
+        role: &str,
+    ) -> Result<(), Error> {
+        self.write_global_role(kind, principal, role, Some(shown)).await
+    }
+
+    /// Upserts the global role, or with `shown` changes it in the checked transaction only
+    /// while it is `shown`.
+    async fn write_global_role(
+        &self,
+        kind: &str,
+        principal: &Principal,
+        role: &str,
+        shown: Option<&str>,
+    ) -> Result<(), Error> {
         check_name("kind", kind)?;
         let player_id = write_principal(principal)?;
         check_name("role", role)?;
@@ -523,19 +550,83 @@ impl Service {
         self.kind_in(&mut tx, kind, Lock::None).await?;
         self.hold_role(&mut tx, kind, role).await?;
         self.refuse_purged(&mut tx, &player_id).await?;
-        self.store
-            .upsert_global_role_tx(&mut tx, kind, USER, &player_id, role)
-            .await
-            .map_err(internal)?;
+        match shown {
+            None => self
+                .store
+                .upsert_global_role_tx(&mut tx, kind, USER, &player_id, role)
+                .await
+                .map_err(internal)?,
+            Some(shown) => {
+                if !self
+                    .store
+                    .change_global_role_tx(&mut tx, kind, USER, &player_id, shown, role)
+                    .await
+                    .map_err(internal)?
+                {
+                    return Err(Error::conflict(ROW_CHANGED));
+                }
+            }
+        }
         tx.commit().await.map_err(internal)
     }
 
     /// Removes `principal`'s global role on `kind`; removing an absent one is Ok.
     pub async fn clear_global_role(&self, kind: &str, principal: &Principal) -> Result<(), Error> {
+        self.delete_global_role(kind, principal, None).await.map(drop)
+    }
+
+    /// As [`Self::clear_global_role`], but only while `principal`'s global role is `shown`;
+    /// one that no longer is, or none, answers Conflict [`ROW_CHANGED`] and keeps its role.
+    pub(crate) async fn clear_global_role_shown(
+        &self,
+        kind: &str,
+        principal: &Principal,
+        shown: &str,
+    ) -> Result<(), Error> {
+        if self.delete_global_role(kind, principal, Some(shown)).await? {
+            Ok(())
+        } else {
+            Err(Error::conflict(ROW_CHANGED))
+        }
+    }
+
+    /// Deletes the global role, with `shown` only while it is `shown`; whether a row went.
+    async fn delete_global_role(&self, kind: &str, principal: &Principal, shown: Option<&str>) -> Result<bool, Error> {
         check_name("kind", kind)?;
         let player_id = write_principal(principal)?;
         self.kind_now(kind).await?;
-        self.store.delete_global_role(kind, USER, &player_id).await.map_err(internal)
+        self.store.delete_global_role(kind, USER, &player_id, shown).await.map_err(internal)
+    }
+
+    /// As [`AuthzWrite::revoke`], but only while the grant's role is `shown`; one that no
+    /// longer is, or none, answers Conflict [`ROW_CHANGED`] and keeps its role.
+    pub(crate) async fn revoke_shown(
+        &self,
+        kind: &str,
+        resource: &str,
+        principal: &Principal,
+        shown: &str,
+    ) -> Result<(), Error> {
+        if self.delete_grant(kind, resource, principal, Some(shown)).await? {
+            Ok(())
+        } else {
+            Err(Error::conflict(ROW_CHANGED))
+        }
+    }
+
+    /// Deletes the grant, with `shown` only while its role is `shown`; whether a row went.
+    async fn delete_grant(
+        &self,
+        kind: &str,
+        resource: &str,
+        principal: &Principal,
+        shown: Option<&str>,
+    ) -> Result<bool, Error> {
+        check_name("kind", kind)?;
+        check_resource(resource)?;
+        let player_id = write_principal(principal)?;
+        self.kind_now(kind).await?;
+        self.store.delete_grant(kind, resource, USER, &player_id, shown).await.map_err(internal)
     }
 
     /// Makes `role` the kind's creator role when `revision` is the kind's current one; the new
@@ -731,11 +822,7 @@ impl AuthzWrite for Service {
     }
 
     async fn revoke(&self, kind: String, resource: String, principal: Principal) -> Result<(), Error> {
-        check_name("kind", &kind)?;
-        check_resource(&resource)?;
-        let player_id = write_principal(&principal)?;
-        self.kind_now(&kind).await?;
-        self.store.delete_grant(&kind, &resource, USER, &player_id).await.map_err(internal)
+        self.delete_grant(&kind, &resource, &principal, None).await.map(drop)
     }
 
     async fn grant_creator(&self, kind: String, resource: String, principal: Principal) -> Result<(), Error> {

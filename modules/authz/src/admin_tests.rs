@@ -11,7 +11,7 @@ use sqlx::PgPool;
 use testdb::test_pool;
 
 use super::*;
-use crate::service::{MALFORMED_CURSOR, ROLE_IN_USE};
+use crate::service::{MALFORMED_CURSOR, ROLE_IN_USE, ROW_CHANGED};
 use crate::tests::PURGE_LOCK;
 use crate::Authz;
 
@@ -830,6 +830,74 @@ async fn the_grant_actions_act_on_the_row_they_showed() {
     assert_eq!(admin.invoke(revoke(&row_item("editor", &p[0], None))).await.unwrap_err().status, Status::Invalid);
     assert_ok(admin.invoke(revoke(&item)).await.unwrap());
     assert_eq!(svc.explain(&user(&p[0]), &kind, Some("doc 1")).await.unwrap().resource, None);
+    cleanup(&pool, &kind).await;
+}
+
+/// The role `player` holds on the kind, or with `resource` on that resource.
+async fn held_role(svc: &Service, kind: &str, player: &str, resource: Option<&str>) -> Option<String> {
+    let now = svc.explain(&user(player), kind, resource).await.unwrap();
+    let held = if resource.is_some() { now.resource } else { now.global };
+    held.map(|h| h.role)
+}
+
+/// The longest row item, a longest role on a longest principal id and resource, is one the
+/// portal forwards.
+#[test]
+fn the_longest_row_item_fits_the_portal_item_cap() {
+    let role = "e".repeat(authzapi::MAX_NAME_BYTES);
+    let id = "y".repeat(authzapi::MAX_PRINCIPAL_ID_BYTES);
+    let resource = "r".repeat(authzapi::MAX_RESOURCE_BYTES);
+    assert!(row_item(&role, &id, Some(&resource)).len() <= controlplane::MAX_ITEM_BYTES);
+}
+
+/// Each row write conditions on the role its row showed in the writing statement: a role
+/// another operator set after the form opened answers `ROW_CHANGED` and stays, and the row
+/// the operator saw writes, a grant on a longest resource included.
+#[tokio::test]
+async fn a_row_changed_after_prepare_keeps_the_other_operators_role() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let kind = unique_kind(&pool).await;
+    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
+    svc.create_role(&kind, "editor", vec!["read".into()]).await.unwrap();
+    svc.create_role(&kind, "viewer", vec!["read".into()]).await.unwrap();
+    let p = players(&pool, 1).await;
+    let admin = AuthzAdmin::new(svc.clone());
+
+    svc.set_global_role(&kind, &user(&p[0]), "editor").await.unwrap();
+    let seen = row_item("editor", &p[0], None);
+    form_of(admin.prepare(prep(GLOBAL_CHANGE, &kind, Some(&seen))).await.unwrap());
+    confirm_of(admin.prepare(prep(GLOBAL_CLEAR, &kind, Some(&seen))).await.unwrap());
+    svc.set_global_role(&kind, &user(&p[0]), "viewer").await.unwrap();
+    let change = |item: &str| call(GLOBAL_CHANGE, &kind, Some(item), &[(FIELD_ROLE, CREATOR_ROLE)], None);
+    let clear = |item: &str| call(GLOBAL_CLEAR, &kind, Some(item), &[], None);
+    for e in [admin.invoke(change(&seen)).await.unwrap_err(), admin.invoke(clear(&seen)).await.unwrap_err()] {
+        assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, ROW_CHANGED));
+    }
+    assert_eq!(held_role(&svc, &kind, &p[0], None).await.as_deref(), Some("viewer"));
+    let now = row_item("viewer", &p[0], None);
+    assert_ok(admin.invoke(change(&now)).await.unwrap());
+    assert_eq!(held_role(&svc, &kind, &p[0], None).await.as_deref(), Some(CREATOR_ROLE));
+    assert_ok(admin.invoke(clear(&row_item(CREATOR_ROLE, &p[0], None))).await.unwrap());
+    assert_eq!(held_role(&svc, &kind, &p[0], None).await, None);
+    let e = admin.invoke(clear(&now)).await.unwrap_err();
+    assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, ROW_CHANGED));
+
+    let long = "r".repeat(authzapi::MAX_RESOURCE_BYTES);
+    for resource in ["doc 1", long.as_str()] {
+        svc.grant(kind.clone(), resource.to_string(), user(&p[0]), "editor".into()).await.unwrap();
+        let seen = row_item("editor", &p[0], Some(resource));
+        confirm_of(admin.prepare(prep(GRANT_REVOKE, &kind, Some(&seen))).await.unwrap());
+        svc.grant(kind.clone(), resource.to_string(), user(&p[0]), "viewer".into()).await.unwrap();
+        let revoke = |item: &str| call(GRANT_REVOKE, &kind, Some(item), &[], None);
+        let e = admin.invoke(revoke(&seen)).await.unwrap_err();
+        assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, ROW_CHANGED));
+        assert_eq!(held_role(&svc, &kind, &p[0], Some(resource)).await.as_deref(), Some("viewer"));
+        let now = row_item("viewer", &p[0], Some(resource));
+        assert!(now.len() <= controlplane::MAX_ITEM_BYTES);
+        assert_ok(admin.invoke(revoke(&now)).await.unwrap());
+        assert_eq!(held_role(&svc, &kind, &p[0], Some(resource)).await, None);
+    }
     cleanup(&pool, &kind).await;
 }
 
