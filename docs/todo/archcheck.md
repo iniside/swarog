@@ -57,6 +57,11 @@ _None._
 - [ ] **The sequence test fixture copies OTHER_PLACES by hand**
   `place_members` hard-codes the four places in order; build them from `OTHER_PLACES`.
   Source: proof-auditor of 01680b78 (2026-11-29).
+- [ ] **The sequence test does not see a new rule without a fixture break**
+  A rule added to `workspace_violations` with no fixture break leaves the test green, and so does
+  deleting it later; violations are plain strings tied to rules only by `// --- N:` comments. Make the
+  sequence a table of `(rule id, fn)` whose violations carry the id, and test that every id fires.
+  Source: proof-auditor of 01680b78 (2026-11-29); owner deferred 2026-11-29.
 - [ ] **Stale comment above the rule 23 call**
   main.rs:489 still says "every member under api/, modules/, cmd/, demos/ or core/".
   Source: core-reviewer of 01680b78 (2026-11-29).
