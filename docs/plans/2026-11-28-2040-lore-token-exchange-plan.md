@@ -372,6 +372,9 @@ No cmd, weles or processctl change. (b) Needs 2.2 (3.1 for a real answer). Confo
 ### Step 6 [opus]: accounts-svc dials authz, and the Lore env in both fleets
 As revision 1 but needing Steps 1, 4b and 5, and without the lore-svc accounts peer: accounts-svc `Stub::optional("authz", …)`, literal
 `AUTHZ_EDGE_ADDR`; `LORE_*` in `MONOLITH_BASE_ENV` and lore-svc's split env and `weles/fleet.split.toml`.
+Erratum (2026-11-29, eb04edd2): `MONOLITH_BASE_ENV` feeds `MONOLITH_OVERRIDEABLE_ENV` and only copies a key from the
+operator's shell, which contradicts "`overrideable_env` lists are unchanged" and would leave the split-proof monolith with
+no Lore resource server. The two `LORE_*` keys are fixed entries in the monolith's env, as on lore-svc, in both flavors.
 
 ### Step 7 [test-author, opus, high]: the split proof
 As revision 1, the row read from `authz.resource_servers`; at-risk paths lore-svc → authz-svc (the declaration) and
