@@ -62,7 +62,7 @@ pub const MAX_RESOURCE_ID_TEMPLATE_BYTES: usize = 128;
 pub const MAX_RESOURCE_URL_BYTES: usize =
     MAX_RESOURCE_TEMPLATE_BYTES - RESOURCE_ID_PLACEHOLDER.len() + MAX_RESOURCE_ID_BYTES;
 /// Bytes of the `serde_json` form of one [`ResourceGrant`]. A [`ResourceServer`] whose longest
-/// grant (an id of [`MAX_RESOURCE_ID_BYTES`] or the wildcard, and every action) is longer is Invalid; lore's
+/// grant (an id of [`MAX_RESOURCE_ID_BYTES`] and every action) is longer is Invalid; lore's
 /// longest grant (`urc-{id}`, eight actions) is 182 bytes.
 pub const MAX_RESOURCE_GRANT_BYTES: usize = 1024;
 /// The most bytes the `serde_json` forms of a [`ResourceAccess::Granted`] answer's `audience` and

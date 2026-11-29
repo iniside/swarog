@@ -17,9 +17,10 @@ impl ResourceServer {
     /// that starts its path and not within two bytes after a `%`; with an id in its place it is
     /// an `http` or `https` URL with a host and no fragment, written as the URL parser writes
     /// it. `resource_id_template`, at most [`MAX_RESOURCE_ID_TEMPLATE_BYTES`], holds the
-    /// placeholder once. `resource_wildcard` is 1 to [`MAX_RESOURCE_ID_BYTES`] and does not hold the
-    /// placeholder. `actions` are a non-empty list under [`check_actions`], and `required_action`
-    /// is one of them. The longest grant, an id of [`MAX_RESOURCE_ID_BYTES`] or the wildcard with
+    /// placeholder once. `resource_wildcard` is 1 to [`MAX_RESOURCE_ID_BYTES`], does not hold the
+    /// placeholder and is not `resource_id_template` with a resource id in it, so no resource's
+    /// grant names it. `actions` are a non-empty list under [`check_actions`], and
+    /// `required_action` is one of them. The longest grant, an id of [`MAX_RESOURCE_ID_BYTES`] with
     /// every action, is at most [`MAX_RESOURCE_GRANT_BYTES`].
     pub fn validate(&self) -> Result<(), Error> {
         web_url("server.audience", &self.audience, MAX_RESOURCE_AUDIENCE_BYTES)?;
@@ -27,8 +28,9 @@ impl ResourceServer {
             return Err(Error::invalid("server.audience: does not start with http:// or https://"));
         }
         resource_template(&self.resource_template)?;
-        template("server.resource_id_template", &self.resource_id_template, MAX_RESOURCE_ID_TEMPLATE_BYTES)?;
-        wildcard(&self.resource_wildcard)?;
+        let id_template =
+            template("server.resource_id_template", &self.resource_id_template, MAX_RESOURCE_ID_TEMPLATE_BYTES)?;
+        wildcard(&self.resource_wildcard, id_template)?;
         if self.actions.is_empty() {
             return Err(Error::invalid(format!("server.actions: 1 to {MAX_ACTIONS} names")));
         }
@@ -45,10 +47,10 @@ impl ResourceServer {
         Ok(())
     }
 
-    /// Every string is its own JSON bytes, so the longer resource id makes the longer grant.
+    /// Every string is its own JSON bytes, and the wildcard is at most [`MAX_RESOURCE_ID_BYTES`],
+    /// no longer than the longest id rendered, so that id makes the longest grant.
     fn longest_grant(&self) -> ResourceGrant {
-        let id = render(&self.resource_id_template, &"f".repeat(MAX_RESOURCE_ID_BYTES));
-        let resource_id = if self.resource_wildcard.len() > id.len() { self.resource_wildcard.clone() } else { id };
+        let resource_id = render(&self.resource_id_template, &"f".repeat(MAX_RESOURCE_ID_BYTES));
         ResourceGrant { resource_id, permission: self.actions.clone() }
     }
 }
@@ -75,11 +77,17 @@ fn web_url(field: &str, value: &str, max: usize) -> Result<url::Url, Error> {
         .ok_or_else(|| Error::invalid(format!("{field}: not an http or https URL with a host")))
 }
 
-fn wildcard(value: &str) -> Result<(), Error> {
+/// `(prefix, suffix)` is the id template around its placeholder. Under the length cap an id in
+/// the wildcard is at most [`MAX_RESOURCE_ID_BYTES`], so any lowercase hex there is a real id.
+fn wildcard(value: &str, (prefix, suffix): (&str, &str)) -> Result<(), Error> {
     const FIELD: &str = "server.resource_wildcard";
     printable(FIELD, value, MAX_RESOURCE_ID_BYTES)?;
     if value.contains(RESOURCE_ID_PLACEHOLDER) {
         return Err(Error::invalid(format!("{FIELD}: holds {RESOURCE_ID_PLACEHOLDER}")));
+    }
+    let id = value.strip_prefix(prefix).and_then(|rest| rest.strip_suffix(suffix));
+    if id.is_some_and(|id| !id.is_empty() && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))) {
+        return Err(Error::invalid(format!("{FIELD}: is resource_id_template with a resource id in it")));
     }
     Ok(())
 }
