@@ -58,6 +58,7 @@ fn caps_are_pinned() {
     assert_eq!(MAX_RESOURCE_ID_TEMPLATE_BYTES, 128);
     assert_eq!(MAX_RESOURCE_URL_BYTES, 316);
     assert_eq!(MAX_RESOURCE_GRANT_BYTES, 1024);
+    assert_eq!(MAX_RESOURCE_ANSWER_JSON_BYTES, 1282);
 }
 
 #[test]

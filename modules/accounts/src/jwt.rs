@@ -8,7 +8,7 @@ use accountsapi::{
     Revoked, TokenStateSnapshot, ACCESS_EXP_LEEWAY, ACCESS_TOKEN_TYP, ACCESS_TTL_MINUTES,
     MAX_ACCESS_TOKEN_BYTES, MAX_CLIENT_ID_BYTES, MAX_HANDLE_BYTES, SWAROG_AUDIENCE,
 };
-use authzapi::{ResourceGrant, MAX_RESOURCE_AUDIENCE_BYTES, MAX_RESOURCE_GRANT_BYTES};
+use authzapi::{ResourceGrant, MAX_RESOURCE_ANSWER_JSON_BYTES};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
@@ -38,7 +38,7 @@ pub(crate) struct AccessClaims {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) root_domains: Vec<String>,
     /// Present only on a token a token exchange mints: the one grant authz answered, in authz's
-    /// serde shape, so [`MAX_RESOURCE_GRANT_BYTES`] bounds it as written here.
+    /// serde shape, so [`MAX_RESOURCE_ANSWER_JSON_BYTES`] bounds it with `aud` as written here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) resources: Vec<ResourceGrant>,
 }
@@ -165,10 +165,10 @@ impl Tokens {
     }
 
     /// Signs [`Tokens::resource_claims`] with the active key read on `conn` and answers the
-    /// token with its claims. It refuses an `audience` over [`MAX_RESOURCE_AUDIENCE_BYTES`] or a
-    /// `grant` whose `serde_json` form is over [`MAX_RESOURCE_GRANT_BYTES`], before signing, and
-    /// a signed token over [`MAX_ACCESS_TOKEN_BYTES`]: authz refuses a declaration past the first
-    /// two, so only an authz of another build answers past them.
+    /// token with its claims. It refuses an `audience` and `grant` whose `serde_json` forms are
+    /// over [`MAX_RESOURCE_ANSWER_JSON_BYTES`] together, before signing, and a signed token over
+    /// [`MAX_ACCESS_TOKEN_BYTES`]: authz promises answers within the first, so only an authz of
+    /// another build answers past it.
     #[cfg_attr(not(test), expect(dead_code, reason = "no grant calls it yet; the expectation fails once one does"))]
     pub(crate) async fn mint_resource(
         &self,
@@ -178,16 +178,11 @@ impl Tokens {
         grant: ResourceGrant,
         now: i64,
     ) -> anyhow::Result<(String, AccessClaims)> {
-        if audience.len() > MAX_RESOURCE_AUDIENCE_BYTES {
+        let answer_bytes = serde_json::to_vec(audience)?.len() + serde_json::to_vec(&grant)?.len();
+        if answer_bytes > MAX_RESOURCE_ANSWER_JSON_BYTES {
             anyhow::bail!(
-                "accounts: authz answered a resource audience of {} bytes, over its {MAX_RESOURCE_AUDIENCE_BYTES}",
-                audience.len()
-            );
-        }
-        let grant_bytes = serde_json::to_vec(&grant)?.len();
-        if grant_bytes > MAX_RESOURCE_GRANT_BYTES {
-            anyhow::bail!(
-                "accounts: authz answered a resource grant of {grant_bytes} bytes, over its {MAX_RESOURCE_GRANT_BYTES}"
+                "accounts: authz answered a resource audience and grant of {answer_bytes} JSON bytes, over its \
+                 {MAX_RESOURCE_ANSWER_JSON_BYTES}"
             );
         }
         let claims = self.resource_claims(subject, audience, grant, now);
@@ -278,19 +273,22 @@ impl Tokens {
         self.claims(uuid, uuid, &minted)
     }
 
-    /// The longest claims of a token a token exchange mints with a grant of `grant_bytes`: the
-    /// longest subject, an audience of [`MAX_RESOURCE_AUDIENCE_BYTES`] and no root domains. It
-    /// reads no resource server, so no declared row bears on it.
-    pub(crate) fn longest_resource_claims(&self, grant_bytes: usize) -> AccessClaims {
-        let mut claims = self.longest_claims(&"x".repeat(MAX_RESOURCE_AUDIENCE_BYTES), &[]);
-        claims.resources = vec![grant_of_bytes(grant_bytes)];
+    /// The longest claims of a token a token exchange mints for an answer whose audience and grant
+    /// `serde_json` forms are `answer_bytes` together: the longest subject, an empty audience, a
+    /// grant of the rest and no root domains. A signed token's length follows its claims' JSON
+    /// length alone, so these sign as long as any answer of `answer_bytes`. It reads no resource
+    /// server, so no declared row bears on it.
+    pub(crate) fn longest_resource_claims(&self, answer_bytes: usize) -> AccessClaims {
+        let mut claims = self.longest_claims("", &[]);
+        let audience_bytes = serde_json::to_vec(&claims.aud).map_or(0, |json| json.len());
+        claims.resources = vec![grant_of_bytes(answer_bytes.saturating_sub(audience_bytes))];
         claims
     }
 
     /// Fails when an access token of this issuer can be over [`MAX_ACCESS_TOKEN_BYTES`]: for a
     /// client of the default [`SWAROG_AUDIENCE`] and no root domains, for a token exchange's
-    /// token within authz's bounds ([`Tokens::longest_resource_claims`] with a grant of
-    /// [`MAX_RESOURCE_GRANT_BYTES`]), or for any client stored in `oidc_clients`, read on `conn`.
+    /// token within authz's answer bound ([`Tokens::longest_resource_claims`] of
+    /// [`MAX_RESOURCE_ANSWER_JSON_BYTES`]), or for any client stored in `oidc_clients`, read on `conn`.
     pub(crate) async fn check_token_size(&self, conn: &mut PgConnection) -> anyhow::Result<()> {
         let len = self.longest_token_bytes(conn, SWAROG_AUDIENCE, &[]).await?;
         if len > MAX_ACCESS_TOKEN_BYTES {
@@ -300,7 +298,7 @@ impl Tokens {
                 self.issuer
             );
         }
-        let worst = self.longest_resource_claims(MAX_RESOURCE_GRANT_BYTES);
+        let worst = self.longest_resource_claims(MAX_RESOURCE_ANSWER_JSON_BYTES);
         let len = self.sign(conn, &worst).await?.len();
         if len > MAX_ACCESS_TOKEN_BYTES {
             anyhow::bail!(

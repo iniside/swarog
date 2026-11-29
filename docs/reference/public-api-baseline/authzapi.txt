@@ -617,6 +617,7 @@ pub const authzapi::MAX_CURSOR_BYTES: usize
 pub const authzapi::MAX_NAME_BYTES: usize
 pub const authzapi::MAX_PAGE_LIMIT: u32
 pub const authzapi::MAX_PRINCIPAL_ID_BYTES: usize
+pub const authzapi::MAX_RESOURCE_ANSWER_JSON_BYTES: usize
 pub const authzapi::MAX_RESOURCE_AUDIENCE_BYTES: usize
 pub const authzapi::MAX_RESOURCE_BYTES: usize
 pub const authzapi::MAX_RESOURCE_GRANT_BYTES: usize

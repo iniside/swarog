@@ -143,11 +143,11 @@ async fn the_boot_size_check_refuses_an_oversized_stored_client() {
     assert!(err.contains(&format!("client {client_id}")), "{err}");
 }
 
-/// The longest token a token exchange mints within authz's bounds measures as authzapi's
-/// `MAX_RESOURCE_GRANT_BYTES` doc states: 3581 bytes under a 128-byte issuer, and 1410 the
-/// largest grant that fits `MAX_ACCESS_TOKEN_BYTES`.
+/// The longest token a token exchange mints within authz's answer bound,
+/// `MAX_RESOURCE_ANSWER_JSON_BYTES`, is 3581 bytes under a 128-byte issuer, inside
+/// `MAX_ACCESS_TOKEN_BYTES`, which holds answers up to 1668 JSON bytes.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_resource_token_worst_case_matches_the_authz_bounds() {
+async fn the_resource_token_worst_case_fits_the_token_cap() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, _svc) = wired(&pool).await;
     let mut conn = pool.acquire().await.unwrap();
@@ -155,25 +155,23 @@ async fn the_resource_token_worst_case_matches_the_authz_bounds() {
     let issuer = format!("{prefix}{}", "a".repeat(128 - prefix.len()));
     assert_eq!(issuer.len(), 128);
     let tokens = Tokens::new(pool.clone(), "accounts", issuer, Arc::new(OnceLock::from(dev_kek())));
-    for bytes in [authzapi::MAX_RESOURCE_GRANT_BYTES, 1410, 1411] {
-        let grant = crate::jwt::grant_of_bytes(bytes);
-        assert_eq!(serde_json::to_vec(&grant).unwrap().len(), bytes, "a grant of {bytes} bytes");
-    }
-
     let longest = |bytes: usize| {
         let claims = tokens.longest_resource_claims(bytes);
-        assert_eq!(claims.aud.len(), authzapi::MAX_RESOURCE_AUDIENCE_BYTES);
+        let answer = serde_json::to_vec(&claims.aud).unwrap().len()
+            + serde_json::to_vec(&claims.resources).unwrap().len()
+            - "[]".len();
+        assert_eq!(answer, bytes, "an answer of {bytes} bytes");
         claims
     };
-    let worst = longest(authzapi::MAX_RESOURCE_GRANT_BYTES);
-    let largest = longest(1410);
-    let over = longest(1411);
+    let worst = longest(authzapi::MAX_RESOURCE_ANSWER_JSON_BYTES);
+    let largest = longest(1668);
+    let over = longest(1669);
     assert_eq!(tokens.sign(&mut conn, &worst).await.unwrap().len(), 3581);
     assert!(tokens.sign(&mut conn, &largest).await.unwrap().len() <= accountsapi::MAX_ACCESS_TOKEN_BYTES);
     assert!(tokens.sign(&mut conn, &over).await.unwrap().len() > accountsapi::MAX_ACCESS_TOKEN_BYTES);
 }
 
-/// The boot size check measures a token exchange's longest token from authz's constants: an
+/// The boot size check measures a token exchange's longest token from authz's answer bound: an
 /// issuer whose Swarog tokens fit but whose resource tokens can be over the cap fails it.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_boot_size_check_refuses_an_issuer_too_long_for_a_resource_token() {
@@ -252,8 +250,9 @@ async fn a_minted_resource_token_carries_one_grant_and_never_outlives_its_subjec
     assert_eq!(capped.exp, now + crate::jwt::ACCESS_TTL_SECS, "the minted token outlives the access TTL");
 }
 
-/// The mint refuses an answer over authz's bounds, which only an authz of another build sends,
-/// and a signed token over the cap; an answer at the bounds mints under the test issuer.
+/// The mint refuses an answer whose audience and grant JSON forms are over authz's answer bound
+/// together, escapes counted, which only an authz of another build sends, and a signed token over
+/// the cap; an answer at the bound mints under the test issuer.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_mint_past_a_bound_is_refused() {
     let Some(pool) = test_pool().await else { return };
@@ -263,18 +262,21 @@ async fn a_mint_past_a_bound_is_refused() {
     let now = Tokens::unix_now();
     let mut conn = pool.acquire().await.unwrap();
     let subject = resource_subject(tokens, &sub, &sid, now);
-    let at_cap = "x".repeat(authzapi::MAX_RESOURCE_AUDIENCE_BYTES);
-    let grant_cap = || crate::jwt::grant_of_bytes(authzapi::MAX_RESOURCE_GRANT_BYTES);
+    let audience = "https://lore.example/api";
+    let rest = authzapi::MAX_RESOURCE_ANSWER_JSON_BYTES - serde_json::to_vec(audience).unwrap().len();
+    let grant_cap = || crate::jwt::grant_of_bytes(rest);
 
-    tokens.mint_resource(&mut conn, &subject, &at_cap, grant_cap(), now).await.unwrap();
+    tokens.mint_resource(&mut conn, &subject, audience, grant_cap(), now).await.unwrap();
 
-    let over_audience = format!("{at_cap}x");
-    let err = tokens.mint_resource(&mut conn, &subject, &over_audience, lore_grant(), now).await.unwrap_err();
-    assert!(err.to_string().contains("resource audience"), "{err}");
+    let over_grant = crate::jwt::grant_of_bytes(rest + 1);
+    let err = tokens.mint_resource(&mut conn, &subject, audience, over_grant, now).await.unwrap_err();
+    assert!(err.to_string().contains("resource audience and grant"), "{err}");
 
-    let over_grant = crate::jwt::grant_of_bytes(authzapi::MAX_RESOURCE_GRANT_BYTES + 1);
-    let err = tokens.mint_resource(&mut conn, &subject, &at_cap, over_grant, now).await.unwrap_err();
-    assert!(err.to_string().contains("resource grant"), "{err}");
+    // As many raw bytes as `audience`, one more in JSON: the bound counts the escape.
+    let quoted = "https://lore.example/a\"i";
+    assert_eq!(quoted.len(), audience.len());
+    let err = tokens.mint_resource(&mut conn, &subject, quoted, grant_cap(), now).await.unwrap_err();
+    assert!(err.to_string().contains("resource audience and grant"), "{err}");
 
     let long = Tokens::new(
         pool.clone(),
@@ -282,7 +284,7 @@ async fn a_mint_past_a_bound_is_refused() {
         format!("https://{}.example/accounts/oidc", "a".repeat(2500)),
         Arc::new(OnceLock::from(dev_kek())),
     );
-    let err = long.mint_resource(&mut conn, &subject, &at_cap, grant_cap(), now).await.unwrap_err();
+    let err = long.mint_resource(&mut conn, &subject, audience, grant_cap(), now).await.unwrap_err();
     assert!(err.to_string().contains("signed resource token"), "{err}");
 }
 

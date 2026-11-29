@@ -47,7 +47,7 @@ pub const MAX_CURSOR_BYTES: usize = 512;
 pub const RESOURCE_ID_PLACEHOLDER: &str = "{id}";
 /// Bytes of a resource id a [`ResourceServer`] serves: lowercase hex, at least one digit.
 pub const MAX_RESOURCE_ID_BYTES: usize = 64;
-/// Bytes of [`ResourceServer::audience`]; [`MAX_RESOURCE_GRANT_BYTES`] is measured with it.
+/// Bytes of [`ResourceServer::audience`].
 pub const MAX_RESOURCE_AUDIENCE_BYTES: usize = 256;
 /// Bytes of [`ResourceServer::resource_template`].
 pub const MAX_RESOURCE_TEMPLATE_BYTES: usize = 256;
@@ -58,12 +58,13 @@ pub const MAX_RESOURCE_ID_TEMPLATE_BYTES: usize = 128;
 pub const MAX_RESOURCE_URL_BYTES: usize =
     MAX_RESOURCE_TEMPLATE_BYTES - RESOURCE_ID_PLACEHOLDER.len() + MAX_RESOURCE_ID_BYTES;
 /// Bytes of the `serde_json` form of one [`ResourceGrant`]. A [`ResourceServer`] whose longest
-/// grant (an id of [`MAX_RESOURCE_ID_BYTES`] and every action) is longer is Invalid. Measured with
-/// accounts' longest access token claims, a 128-byte issuer and an audience of
-/// [`MAX_RESOURCE_AUDIENCE_BYTES`]: a token carrying a grant of this size is 3581 bytes, under
-/// accounts' 4096-byte token cap, which holds grants up to 1410 bytes; lore's longest grant
-/// (`urc-{id}`, eight actions) is 182 bytes.
+/// grant (an id of [`MAX_RESOURCE_ID_BYTES`] and every action) is longer is Invalid; lore's
+/// longest grant (`urc-{id}`, eight actions) is 182 bytes.
 pub const MAX_RESOURCE_GRANT_BYTES: usize = 1024;
+/// The most bytes the `serde_json` forms of a [`ResourceAccess::Granted`] answer's `audience` and
+/// `grant` take together: the audience, which JSON writes as its own bytes between two quotes, and
+/// the longest grant, for any [`ResourceServer`] that [`ResourceServer::validate`] accepts.
+pub const MAX_RESOURCE_ANSWER_JSON_BYTES: usize = MAX_RESOURCE_AUDIENCE_BYTES + 2 + MAX_RESOURCE_GRANT_BYTES;
 
 /// The role the first `declare_kind` creates for the kind and sets as its creator role. It is
 /// a `full_catalog` role: it holds every action of the kind's current catalog.
@@ -369,7 +370,8 @@ pub trait AuthzQuery: Send + Sync {
     /// declared server's template admits it. Else the actions `principal` holds on the id's
     /// resource of that server's kind, through its global role and its role there, that are in
     /// the server's `actions` and the kind's current catalog, in catalog order: Granted when they
-    /// hold `required_action`, else [`ResourceAccess::Denied`]. A `Client` principal is always
+    /// hold `required_action`, else [`ResourceAccess::Denied`]; a Granted answer's `audience` and
+    /// `grant` are within [`MAX_RESOURCE_ANSWER_JSON_BYTES`]. A `Client` principal is always
     /// Denied. Checked first: a `principal.id` over [`MAX_PRINCIPAL_ID_BYTES`] or a `User` id that
     /// is not a player uuid ([`MALFORMED_PLAYER_ID`]) is Invalid, then a `resource` over
     /// [`MAX_RESOURCE_URL_BYTES`]. No other rule refuses a `resource`: one no template admits,

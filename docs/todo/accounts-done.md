@@ -2,6 +2,11 @@
 
 Last updated: 2026-11-29
 
+- [x] **The audience bound counts raw bytes, not JSON bytes** (2026-11-29, lore-token-exchange step 4a.1)
+  `mint_resource` checked the audience length before escaping, so an audience with `"` or `\` could pass
+  the bound. Fixed: it refuses an answer whose audience and grant `serde_json` forms together exceed
+  `authzapi::MAX_RESOURCE_ANSWER_JSON_BYTES`, so escapes count. Source: core-reviewer of 75d5fce2
+  (2026-11-29).
 - [x] **Boot refusal for an oversized resource server row names a remedy that cannot run** (2026-11-29, lore-token-exchange step 2.1)
   Obsolete: the stored-row loop in `check_token_size` (`modules/accounts/src/jwt.rs`) is deleted with the
   accounts registry, so no stored row can stop accounts from booting; the plan's X6 bounds the exchange

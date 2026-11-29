@@ -1,6 +1,6 @@
 use crate::{
-    check_name, ResourceGrant, ResourceServer, MAX_ACTIONS, MAX_RESOURCE_AUDIENCE_BYTES, MAX_RESOURCE_GRANT_BYTES,
-    MAX_RESOURCE_ID_BYTES, MAX_RESOURCE_ID_TEMPLATE_BYTES, MAX_RESOURCE_TEMPLATE_BYTES, MAX_RESOURCE_URL_BYTES,
+    check_name, ResourceGrant, ResourceServer, MAX_ACTIONS, MAX_RESOURCE_ANSWER_JSON_BYTES, MAX_RESOURCE_AUDIENCE_BYTES,
+    MAX_RESOURCE_GRANT_BYTES, MAX_RESOURCE_ID_BYTES, MAX_RESOURCE_ID_TEMPLATE_BYTES, MAX_RESOURCE_TEMPLATE_BYTES, MAX_RESOURCE_URL_BYTES,
 };
 use opsapi::Status;
 
@@ -174,6 +174,41 @@ fn the_longest_grant_is_bounded() {
     let err = over.validate().unwrap_err();
     assert_eq!(err.status, Status::Invalid);
     assert!(err.msg.starts_with("server: the longest grant is 1025 bytes"), "{err}");
+}
+
+/// The length of `value`'s `serde_json` form.
+fn json(value: &impl serde::Serialize) -> usize {
+    serde_json::to_vec(value).unwrap().len()
+}
+
+/// Every answer of a server `validate()` accepts is within the answer bound: each audience byte
+/// the check admits is one JSON byte, an answer's grant is at most the longest grant (an id of at
+/// most [`MAX_RESOURCE_ID_BYTES`] hex, a subset of `actions`), and the server at both caps answers
+/// exactly the bound.
+#[test]
+fn every_valid_server_answers_within_the_answer_bound() {
+    let mut admitted = 0;
+    for c in (0u8..=127).map(char::from).chain(['\u{e9}', '\u{2028}']) {
+        let mut server = lore();
+        server.audience = format!("https://lore.example.com/a{c}");
+        if server.validate().is_ok() {
+            assert_eq!(json(&server.audience), server.audience.len() + 2, "{c:?} is escaped");
+            admitted += 1;
+        }
+    }
+    assert!(admitted > 0, "no audience byte was admitted");
+
+    let mut server = lore();
+    server.audience = format!("https://h/{}", "a".repeat(MAX_RESOURCE_AUDIENCE_BYTES - "https://h/".len()));
+    server.actions = (0..13).map(|i| format!("a{i:0>63}")).collect();
+    server.actions.push("b".repeat(49));
+    server.required_action = "b".repeat(49);
+    server.validate().unwrap();
+    let grant = ResourceGrant {
+        resource_id: format!("urc-{}", "f".repeat(MAX_RESOURCE_ID_BYTES)),
+        permission: server.actions.clone(),
+    };
+    assert_eq!(json(&server.audience) + json(&grant), MAX_RESOURCE_ANSWER_JSON_BYTES);
 }
 
 #[test]

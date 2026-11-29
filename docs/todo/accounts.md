@@ -201,10 +201,6 @@ _None._
 
 ### Known limits (lore-token-exchange step 4a)
 
-- [ ] **The audience bound counts raw bytes, not JSON bytes**
-  `mint_resource` (modules/accounts/src/jwt.rs:181) checks the audience length before escaping, so an
-  audience with `"` or `\` can pass the bound; the signed-size check still refuses an oversized token.
-  Source: core-reviewer of 75d5fce2 (2026-11-29).
 - [ ] **No test pins that the boot size check reads no authz rows**
   `check_token_size` reads only `accounts.oidc_clients` today; a test with an oversized
   `authz.resource_servers` row that still passes the check would pin it. Source: core-reviewer of
