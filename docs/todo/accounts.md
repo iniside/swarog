@@ -206,6 +206,14 @@ _None._
   `authz.resource_servers` row that still passes the check would pin it. Source: core-reviewer of
   75d5fce2 (2026-11-29).
 
+### Known limits (lore-token-exchange step 4a.1)
+
+- [ ] **The boot size check's bound is pinned only within about 216 bytes**
+  `the_boot_size_check_refuses_an_issuer_too_long_for_a_resource_token` (modules/accounts/src/tests/tokens.rs:174)
+  uses a 730-byte issuer, so `check_token_size` passing a bound up to about 216 JSON bytes too small stays green.
+  Test at the issuer length where the worst case crosses `MAX_ACCESS_TOKEN_BYTES`. Source: proof-auditor of
+  ef862720 (2026-11-29).
+
 ### Deferred
 
 - [ ] **A consent screen on `/authorize`**

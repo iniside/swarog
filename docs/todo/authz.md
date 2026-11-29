@@ -214,6 +214,17 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   wait on the 5 s timeout and may flake under load.
   Source: proof-auditor of 7741d14a (2026-11-29).
 
+### Known limits (lore-token-exchange step 4a.1)
+
+- [ ] **No test pins `resource_access` answers within `MAX_RESOURCE_ANSWER_JSON_BYTES`**
+  The authzapi test proves the bound for a validated server; nothing runs the production answer
+  (modules/authz/src/service.rs:996-1005) at both caps against it. Source: core-reviewer and proof-auditor of
+  ef862720 (2026-11-29).
+- [ ] **Answers are built from stored rows without re-validation**
+  `validate()` runs only at declare (modules/authz/src/service.rs:817); a cap lowered later holds only through the
+  DROP-and-boot rule. accounts' mint check still refuses an oversized answer. Source: core-reviewer of ef862720
+  (2026-11-29).
+
 ### Deferred
 
 - [ ] **Kind ownership is self-declared**
