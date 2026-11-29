@@ -1,6 +1,6 @@
 # Weles
 
-Last updated: 2026-11-27
+Last updated: 2026-11-29
 
 ## In progress
 
@@ -81,3 +81,11 @@ _None._
   WELES-27. The design relies on the OS service manager restarting the agent and states the
   agent cannot be installed as one today; the root/privilege requirement is unstated.
   Source: docs/reference/weles-design.md:120 and :468-472 (2026-07-21).
+
+### Known limits (lore-token-exchange step 6)
+
+- [ ] **A literal *_EDGE_ADDR is not checked against the provider's edge_port**
+  `weles/fleet.split.toml` gives accounts-svc `AUTHZ_EDGE_ADDR = "127.0.0.1:9018"` (as `GATEWAY_EDGE_ADDR` before it), and
+  both fleet files repeat processctl's `PROOF_LORE_*` values; only the env goldens pin them. If authz-svc's `edge_port`
+  moves, the optional authz stub (no readiness check) dials the wrong port and nothing goes red. Fix: a weles test that
+  checks every literal `*_EDGE_ADDR` against the `edge_port` of the service it names in the parsed fleet. Source: core-reviewer and proof-auditor of eb04edd2 (2026-11-29).

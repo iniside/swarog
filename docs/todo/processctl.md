@@ -1,6 +1,6 @@
 # Processctl
 
-Last updated: 2026-11-27
+Last updated: 2026-11-29
 
 ## In progress
 
@@ -102,3 +102,12 @@ _None._
   in one transaction. A leftover connection idle in a transaction holding a lock on one of
   those schemas makes the DROP wait until the statement times out (60s), and `devctl up`
   then fails with a `db-wipe` error that does not name the blocking connection.
+
+### Known limits (lore-token-exchange step 6)
+
+- [ ] **The fleet test builds its own Lore resource server**
+  `lore_resource_server_env_in_both_topologies` (tools/processctl/src/fleet_tests.rs:401-408) validates a hand-built
+  `ResourceServer` (`actions: ["read"]`, its own resource id template) instead of lore's `catalog::resource_server`
+  (modules/lore/src/catalog.rs:77-98, `pub(crate)`), so a lore rule that ties the audience or template to the other fields
+  is caught only when lore fails at boot. The `PROOF_LORE_*` constants also serve the Development flavor; the prefix
+  says otherwise. Source: core-reviewer and proof-auditor of eb04edd2 (2026-11-29).

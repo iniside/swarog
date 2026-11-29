@@ -236,6 +236,14 @@ _None._
   the `tracing::error!` at modules/accounts/src/web/token.rs:383 stays green. Source: proof-auditor and core-reviewer of
   ed66692a (2026-11-29).
 
+### Known limits (lore-token-exchange step 6)
+
+- [ ] **The accounts-svc AUTHZ_EDGE_ADDR read is not under test**
+  `authz_is_an_optional_stub_at_the_wired_address` (cmd/accounts-svc/src/tests.rs) calls `crate::modules` with its own
+  wiring, so the `env_addr("AUTHZ_EDGE_ADDR", …)` read in cmd/accounts-svc/src/main.rs:46 never runs; a misspelt key falls
+  back to `127.0.0.1:9018`, today authz-svc's port, and stays green. Fix: one shared key constant used by main.rs and the
+  processctl builder. Source: core-reviewer and proof-auditor of eb04edd2 (2026-11-29).
+
 ### Deferred
 
 - [ ] **A consent screen on `/authorize`**
