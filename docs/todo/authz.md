@@ -252,6 +252,24 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   `MAX_RESOURCE_ID_BYTES`; if the caps ever differ it refuses wildcards with a hex part over 64. A `const` assertion
   or an explicit `id.len() <= MAX_RESOURCE_ID_BYTES` would pin it. Source: core-reviewer of b3851cc3 (2026-11-29).
 
+### Known limits (service-client-credentials step 2)
+
+- [ ] **The audience_access round trip cannot catch a misroute**
+  The fake `Query` in `api/authz/rpc/src/tests.rs` records `resource_access` and `audience_access` in one `seen`
+  vector with one answer, so a client dispatching `audience_access` to `authz.resourceAccess` passes. Record the
+  method name. Source: proof-auditor of 5f647e58 (2026-11-29).
+- [ ] **The wildcard assertion cannot tell the wildcard from a rendered template**
+  `resource_servers_tests.rs` declares `urc-*` with `urc-{id}`, so rendering the template with `*` passes too.
+  Declare one audience-test server with a wildcard like `urc-all`. Source: proof-auditor of 5f647e58 (2026-11-29).
+- [ ] **audience_access matches an audience with stray whitespace**
+  `canonical_audience` (`modules/authz/src/resource_servers.rs:14`) parses with `url::Url::parse`, which strips
+  leading and trailing whitespace and control characters, so `"\thttps://lore.example\n"` is Granted. The minted
+  `aud` is the declared one, so no token is wrong; Step 6 decides whether accounts wants the raw audience exact.
+  Source: core-reviewer of 5f647e58 (2026-11-29).
+- [ ] **AUTHZ_PRINCIPAL_KIND_RATIONALE says only "user" is stored**
+  `tools/conformance/src/policy.rs:119`; queries already bind `"client"` and Step 4a stores it.
+  Source: core-reviewer of 5f647e58 (2026-11-29).
+
 ### Deferred
 
 - [ ] **Kind ownership is self-declared**
