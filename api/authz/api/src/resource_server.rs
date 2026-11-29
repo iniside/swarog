@@ -1,0 +1,111 @@
+//! The field rules of a [`ResourceServer`].
+
+use std::collections::BTreeSet;
+
+use opsapi::Error;
+
+use crate::{
+    check_name, ResourceGrant, ResourceServer, MAX_ACTIONS, MAX_RESOURCE_AUDIENCE_BYTES, MAX_RESOURCE_GRANT_BYTES,
+    MAX_RESOURCE_ID_BYTES, MAX_RESOURCE_ID_TEMPLATE_BYTES, MAX_RESOURCE_TEMPLATE_BYTES, RESOURCE_ID_PLACEHOLDER,
+};
+
+impl ResourceServer {
+    /// Checks every field rule, with no I/O; the first field that breaks one is Invalid, named
+    /// in the message. Every string is ASCII with no control character, space, `"` or `\`, so
+    /// its JSON form is its own bytes. `audience` is an `http` or `https` URL with a host, at
+    /// most [`MAX_RESOURCE_AUDIENCE_BYTES`]. `resource_template`, at most
+    /// [`MAX_RESOURCE_TEMPLATE_BYTES`], holds [`RESOURCE_ID_PLACEHOLDER`] once, after the `/`
+    /// that starts its path and not within two bytes after a `%`; with an id in its place it is
+    /// an `http` or `https` URL with a host and no fragment, written as the URL parser writes
+    /// it. `resource_id_template`, at most [`MAX_RESOURCE_ID_TEMPLATE_BYTES`], holds the
+    /// placeholder once. `actions` are 1 to [`MAX_ACTIONS`] names under [`check_name`], none
+    /// repeated, and `required_action` is one of them. The longest grant, an id of
+    /// [`MAX_RESOURCE_ID_BYTES`] with every action, is at most [`MAX_RESOURCE_GRANT_BYTES`].
+    pub fn validate(&self) -> Result<(), Error> {
+        web_url("server.audience", &self.audience, MAX_RESOURCE_AUDIENCE_BYTES)?;
+        resource_template(&self.resource_template)?;
+        template("server.resource_id_template", &self.resource_id_template, MAX_RESOURCE_ID_TEMPLATE_BYTES)?;
+        if self.actions.is_empty() || self.actions.len() > MAX_ACTIONS {
+            return Err(Error::invalid(format!("server.actions: 1 to {MAX_ACTIONS} names")));
+        }
+        let mut seen = BTreeSet::new();
+        for action in &self.actions {
+            check_name("server.actions", action)?;
+            if !seen.insert(action.as_str()) {
+                return Err(Error::invalid("server.actions: repeated action"));
+            }
+        }
+        if !seen.contains(self.required_action.as_str()) {
+            return Err(Error::invalid("server.required_action: not one of actions"));
+        }
+        let len = serde_json::to_vec(&self.longest_grant()).map_or(usize::MAX, |json| json.len());
+        if len > MAX_RESOURCE_GRANT_BYTES {
+            return Err(Error::invalid(format!(
+                "server: the longest grant is {len} bytes, over {MAX_RESOURCE_GRANT_BYTES}"
+            )));
+        }
+        Ok(())
+    }
+
+    fn longest_grant(&self) -> ResourceGrant {
+        ResourceGrant {
+            resource_id: render(&self.resource_id_template, &"f".repeat(MAX_RESOURCE_ID_BYTES)),
+            permission: self.actions.clone(),
+        }
+    }
+}
+
+fn render(template: &str, id: &str) -> String {
+    template.replacen(RESOURCE_ID_PLACEHOLDER, id, 1)
+}
+
+fn printable(field: &str, value: &str, max: usize) -> Result<(), Error> {
+    let plain = |b: u8| b.is_ascii_graphic() && b != b'"' && b != b'\\';
+    if value.is_empty() || value.len() > max || !value.bytes().all(plain) {
+        return Err(Error::invalid(format!(
+            "{field}: 1 to {max} bytes of printable ASCII without \" or \\"
+        )));
+    }
+    Ok(())
+}
+
+fn web_url(field: &str, value: &str, max: usize) -> Result<url::Url, Error> {
+    printable(field, value, max)?;
+    url::Url::parse(value)
+        .ok()
+        .filter(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some_and(|h| !h.is_empty()))
+        .ok_or_else(|| Error::invalid(format!("{field}: not an http or https URL with a host")))
+}
+
+/// The text before and after the one placeholder.
+fn template<'a>(field: &str, value: &'a str, max: usize) -> Result<(&'a str, &'a str), Error> {
+    printable(field, value, max)?;
+    (value.matches(RESOURCE_ID_PLACEHOLDER).count() == 1)
+        .then(|| value.split_once(RESOURCE_ID_PLACEHOLDER))
+        .flatten()
+        .ok_or_else(|| Error::invalid(format!("{field}: must hold {RESOURCE_ID_PLACEHOLDER} exactly once")))
+}
+
+/// In a path or query with no `%` before it, a hex digit is written as read and forms no dot
+/// segment, so the shortest and the longest id stand for every id.
+fn resource_template(value: &str) -> Result<(), Error> {
+    const FIELD: &str = "server.resource_template";
+    let (prefix, suffix) = template(FIELD, value, MAX_RESOURCE_TEMPLATE_BYTES)?;
+    if prefix.bytes().rev().take(2).any(|b| b == b'%') {
+        return Err(Error::invalid(format!("{FIELD}: a % right before {RESOURCE_ID_PLACEHOLDER}")));
+    }
+    for id in ["0".to_string(), "f".repeat(MAX_RESOURCE_ID_BYTES)] {
+        let resource = format!("{prefix}{id}{suffix}");
+        let url = web_url(FIELD, &resource, usize::MAX)?;
+        if url.fragment().is_some() {
+            return Err(Error::invalid(format!("{FIELD}: has a fragment")));
+        }
+        if url.as_str() != resource {
+            return Err(Error::invalid(format!("{FIELD}: not in the form the URL parser writes")));
+        }
+        if prefix.len() <= url[..url::Position::BeforePath].len() {
+            return Err(Error::invalid(format!("{FIELD}: {RESOURCE_ID_PLACEHOLDER} is not in the path or query")));
+        }
+    }
+    Ok(())
+}

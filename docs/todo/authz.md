@@ -164,12 +164,6 @@ _None._
 The registry moves from accounts to authz (plan Revision 2); these review findings on revision 1's code
 (a6c12977) apply to the port.
 
-- [ ] **Resource template URL check uses one sample id**
-  Revision 1's `ResourceServer::validate` (`api/accounts/api/src/resource_server.rs:26` at a6c12977)
-  checked `resource_template` as a URL only with id `0`, so `{id}` in the port or an all-digit host label
-  passed and yielded non-URL resources for most ids; a `#fragment` was accepted though RFC 8707 forbids it
-  in `resource`. authzapi's `validate()` (Step 2.2) must check the template for every id
-  (lore-token-exchange step 2 review, 2026-11-28).
 - [ ] **Resource server audiences are compared as raw strings**
   Revision 1 (`modules/accounts/src/resource_servers.rs:93` at a6c12977) let two owners declare
   `https://h.example` and `https://H.example/`; authz's audience check (Step 3.1) must compare a canonical

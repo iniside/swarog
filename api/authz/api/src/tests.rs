@@ -32,6 +32,13 @@ fn caps_are_pinned() {
     assert_eq!(MAX_PAGE_LIMIT, 500);
     assert_eq!(MAX_CURSOR_BYTES, 512);
     assert_eq!(CREATOR_ROLE, "creator");
+    assert_eq!(RESOURCE_ID_PLACEHOLDER, "{id}");
+    assert_eq!(MAX_RESOURCE_ID_BYTES, 64);
+    assert_eq!(MAX_RESOURCE_AUDIENCE_BYTES, 256);
+    assert_eq!(MAX_RESOURCE_TEMPLATE_BYTES, 256);
+    assert_eq!(MAX_RESOURCE_ID_TEMPLATE_BYTES, 128);
+    assert_eq!(MAX_RESOURCE_URL_BYTES, 316);
+    assert_eq!(MAX_RESOURCE_GRANT_BYTES, 1024);
 }
 
 #[test]
@@ -49,11 +56,13 @@ fn wire_methods_are_distinct_and_retry_safe() {
         [
             "authz.actions",
             "authz.declareKind",
+            "authz.declareResourceServer",
             "authz.dropResource",
             "authz.grant",
             "authz.grantCreator",
             "authz.holders",
             "authz.holdersOfKind",
+            "authz.resourceAccess",
             "authz.resourcesFor",
             "authz.revoke",
         ]

@@ -12,9 +12,9 @@ use std::sync::{Arc, OnceLock};
 use accountsapi::Directory;
 use async_trait::async_trait;
 use authzapi::{
-    Actions, AuthzCatalog, AuthzQuery, AuthzWrite, Holder, HoldersPage, Principal, PrincipalKind,
-    Resources, CLIENT_PRINCIPALS_NOT_YET, CREATOR_ROLE, FULL_CATALOG_ROLE, KIND_OWNED_ELSEWHERE,
-    MALFORMED_PLAYER_ID, MAX_ACTIONS, MAX_CURSOR_BYTES, MAX_NAME_BYTES, MAX_PAGE_LIMIT,
+    check_name, Actions, AuthzCatalog, AuthzQuery, AuthzWrite, Holder, HoldersPage, Principal, PrincipalKind,
+    ResourceAccess, ResourceServer, Resources, CLIENT_PRINCIPALS_NOT_YET, CREATOR_ROLE, FULL_CATALOG_ROLE,
+    KIND_OWNED_ELSEWHERE, MALFORMED_PLAYER_ID, MAX_ACTIONS, MAX_CURSOR_BYTES, MAX_PAGE_LIMIT,
     MAX_PRINCIPAL_ID_BYTES, MAX_RESOURCE_BYTES, PLAYER_DELETED, RESOURCE_DROPPED, UNKNOWN_ACTION,
     UNKNOWN_KIND, UNKNOWN_PLAYER, UNKNOWN_ROLE,
 };
@@ -50,22 +50,6 @@ fn internal(e: impl Display) -> Error {
 
 fn is_fk_violation(e: &sqlx::Error) -> bool {
     matches!(e, sqlx::Error::Database(db) if db.code().as_deref() == Some("23503"))
-}
-
-/// A kind, owner, action or role name: 1..=[`MAX_NAME_BYTES`] of ASCII `[a-z0-9][a-z0-9._-]*`.
-pub(crate) fn check_name(field: &str, v: &str) -> Result<(), Error> {
-    let b = v.as_bytes();
-    if b.is_empty() || b.len() > MAX_NAME_BYTES {
-        return Err(Error::invalid(format!("{field}: 1 to {MAX_NAME_BYTES} bytes")));
-    }
-    let first_ok = b[0].is_ascii_lowercase() || b[0].is_ascii_digit();
-    let rest_ok = b
-        .iter()
-        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'_' | b'-'));
-    if !first_ok || !rest_ok {
-        return Err(Error::invalid(format!("{field}: not [a-z0-9][a-z0-9._-]*")));
-    }
-    Ok(())
 }
 
 /// A resource id: non-empty, at most [`MAX_RESOURCE_BYTES`], no control characters.
@@ -813,6 +797,10 @@ impl AuthzCatalog for Service {
         }
         Err(Error::internal("authz: declare_kind found no row after a lost insert"))
     }
+
+    async fn declare_resource_server(&self, _: String, _: String, _: ResourceServer) -> Result<(), Error> {
+        Err(Error::unavailable("authz: resource servers not served yet"))
+    }
 }
 
 #[async_trait]
@@ -932,5 +920,9 @@ impl AuthzQuery for Service {
             .map(|(k, id, global, role)| Ok(Holder { principal: principal_of(&k, id)?, role, global }))
             .collect::<Result<_, Error>>()?;
         Ok(HoldersPage { holders, next })
+    }
+
+    async fn resource_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
+        Err(Error::unavailable("authz: resource servers not served yet"))
     }
 }

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use authzapi::{
-    AuthzWrite, HoldersPage, Principal, PrincipalKind, FULL_CATALOG_ROLE, MALFORMED_PLAYER_ID, PLAYER_DELETED,
+    check_name, AuthzWrite, HoldersPage, Principal, PrincipalKind, FULL_CATALOG_ROLE, MALFORMED_PLAYER_ID, PLAYER_DELETED,
     RESOURCE_DROPPED, UNKNOWN_ACTION, UNKNOWN_PLAYER, UNKNOWN_ROLE,
 };
 use controlplane::order;
@@ -22,7 +22,7 @@ use controlplane::{
 };
 use opsapi::{Error, Status};
 
-use crate::service::{canonical_player_id, check_name, Explanation, GrantsPage, ROLE_EXISTS, STALE_REVISION};
+use crate::service::{canonical_player_id, Explanation, GrantsPage, ROLE_EXISTS, STALE_REVISION};
 use crate::store::{HeldRole, KindEntry, KindRow, RoleEntry};
 use crate::Service;
 

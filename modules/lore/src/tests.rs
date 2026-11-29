@@ -3,7 +3,10 @@
 //! authz double.
 
 use super::*;
-use authzapi::{Actions, HoldersPage, Principal, PrincipalKind, Resources, KIND_OWNED_ELSEWHERE, RESOURCE_DROPPED};
+use authzapi::{
+    Actions, HoldersPage, Principal, PrincipalKind, ResourceAccess, ResourceServer, Resources, KIND_OWNED_ELSEWHERE,
+    RESOURCE_DROPPED,
+};
 use catalog::{ACTIONS, FIRST_BACKOFF, KIND, MAX_BACKOFF, OWNER, READY_CHECK};
 use opsapi::{Error, Status};
 use service::{
@@ -49,6 +52,10 @@ impl AuthzCatalog for FakeCatalog {
         self.calls.lock().unwrap().push((kind, owner, actions, verdict));
         self.answers.lock().unwrap().pop_front().unwrap_or(Ok(()))
     }
+
+    async fn declare_resource_server(&self, _: String, _: String, _: ResourceServer) -> Result<(), Error> {
+        unreachable!("lore declares no resource server")
+    }
 }
 
 /// Answers `declare_kind` with Conflict every time.
@@ -59,6 +66,10 @@ impl AuthzCatalog for OwnedElsewhere {
     async fn declare_kind(&self, _kind: String, _owner: String, _actions: Vec<String>) -> Result<(), Error> {
         Err(Error::conflict(KIND_OWNED_ELSEWHERE))
     }
+
+    async fn declare_resource_server(&self, _: String, _: String, _: ResourceServer) -> Result<(), Error> {
+        unreachable!("lore declares no resource server")
+    }
 }
 
 /// Never answers `declare_kind`.
@@ -68,6 +79,10 @@ struct Silent;
 impl AuthzCatalog for Silent {
     async fn declare_kind(&self, _kind: String, _owner: String, _actions: Vec<String>) -> Result<(), Error> {
         std::future::pending().await
+    }
+
+    async fn declare_resource_server(&self, _: String, _: String, _: ResourceServer) -> Result<(), Error> {
+        unreachable!("lore declares no resource server")
     }
 }
 
@@ -108,6 +123,10 @@ impl AuthzQuery for Unused {
     }
 
     async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+        unreachable!("the kind loop asks nothing")
+    }
+
+    async fn resource_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
         unreachable!("the kind loop asks nothing")
     }
 }
@@ -440,6 +459,10 @@ impl AuthzQuery for FakeAuthz {
 
     async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
         unreachable!("the registry asks for no holders")
+    }
+
+    async fn resource_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
+        unreachable!("the registry asks for no resource access")
     }
 }
 

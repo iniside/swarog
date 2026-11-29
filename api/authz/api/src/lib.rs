@@ -11,6 +11,10 @@
 //! player. A consumer declares its resource kinds, writes grants as its own resources come and
 //! go, and asks what a principal may do.
 //!
+//! A module that serves its resources from a resource server of its own declares it on its
+//! kind ([`AuthzCatalog::declare_resource_server`]); a token issuer asks
+//! [`AuthzQuery::resource_access`] which server takes a resource and what a token for it carries.
+//!
 //! Errors are `opsapi::Error`. Each domain NotFound or Conflict carries one of the message
 //! constants below, so a caller tells it apart from the edge's unknown-method NotFound by
 //! comparing `msg`. A Directory outage while checking a player is Unavailable, never
@@ -36,6 +40,29 @@ pub const MAX_PAGE_LIMIT: u32 = 500;
 /// Bytes of a paging cursor.
 pub const MAX_CURSOR_BYTES: usize = 512;
 
+/// Stands for the resource id in a [`ResourceServer`]'s `resource_template` and
+/// `resource_id_template`.
+pub const RESOURCE_ID_PLACEHOLDER: &str = "{id}";
+/// Bytes of a resource id a [`ResourceServer`] serves: lowercase hex, at least one digit.
+pub const MAX_RESOURCE_ID_BYTES: usize = 64;
+/// Bytes of [`ResourceServer::audience`]; [`MAX_RESOURCE_GRANT_BYTES`] is measured with it.
+pub const MAX_RESOURCE_AUDIENCE_BYTES: usize = 256;
+/// Bytes of [`ResourceServer::resource_template`].
+pub const MAX_RESOURCE_TEMPLATE_BYTES: usize = 256;
+/// Bytes of [`ResourceServer::resource_id_template`].
+pub const MAX_RESOURCE_ID_TEMPLATE_BYTES: usize = 128;
+/// Bytes of the `resource` [`AuthzQuery::resource_access`] takes: the longest template with the
+/// longest id in place of its placeholder.
+pub const MAX_RESOURCE_URL_BYTES: usize =
+    MAX_RESOURCE_TEMPLATE_BYTES - RESOURCE_ID_PLACEHOLDER.len() + MAX_RESOURCE_ID_BYTES;
+/// Bytes of the `serde_json` form of one [`ResourceGrant`]. A [`ResourceServer`] whose longest
+/// grant (an id of [`MAX_RESOURCE_ID_BYTES`] and every action) is longer is Invalid. Measured with
+/// accounts' longest access token claims, a 128-byte issuer and an audience of
+/// [`MAX_RESOURCE_AUDIENCE_BYTES`]: a token carrying a grant of this size is 3581 bytes, under
+/// accounts' 4096-byte token cap, which holds grants up to 1410 bytes; lore's longest grant
+/// (`urc-{id}`, eight actions) is 182 bytes.
+pub const MAX_RESOURCE_GRANT_BYTES: usize = 1024;
+
 /// The role the first `declare_kind` creates for the kind and sets as its creator role. It is
 /// a `full_catalog` role: it holds every action of the kind's current catalog.
 pub const CREATOR_ROLE: &str = "creator";
@@ -60,6 +87,23 @@ pub const UNKNOWN_PLAYER: &str = "authz: unknown player";
 pub const PLAYER_DELETED: &str = "authz: player deleted";
 /// Invalid: a write names a `Client` principal; service-client principals are not accepted yet.
 pub const CLIENT_PRINCIPALS_NOT_YET: &str = "authz: client principals not yet";
+
+/// A kind, owner, action or role name: 1 to [`MAX_NAME_BYTES`] of ASCII `[a-z0-9][a-z0-9._-]*`.
+/// Anything else is Invalid, the message led by `field`.
+pub fn check_name(field: &str, v: &str) -> Result<(), Error> {
+    let b = v.as_bytes();
+    if b.is_empty() || b.len() > MAX_NAME_BYTES {
+        return Err(Error::invalid(format!("{field}: 1 to {MAX_NAME_BYTES} bytes")));
+    }
+    let first_ok = b[0].is_ascii_lowercase() || b[0].is_ascii_digit();
+    let rest_ok = b
+        .iter()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'_' | b'-'));
+    if !first_ok || !rest_ok {
+        return Err(Error::invalid(format!("{field}: not [a-z0-9][a-z0-9._-]*")));
+    }
+    Ok(())
+}
 
 /// What a principal is: a player or a service client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -115,6 +159,41 @@ pub struct HoldersPage {
     pub next: Option<String>,
 }
 
+/// The resource server of one kind: the service that serves the kind's resources and takes the
+/// tokens issued for them. A resource is `resource_template` with a resource id (1 to
+/// [`MAX_RESOURCE_ID_BYTES`] of lowercase hex) in place of [`RESOURCE_ID_PLACEHOLDER`]; a token
+/// for it has `aud` `audience` and names the resource as `resource_id_template` with the same
+/// id in place of the placeholder. A principal gets a token only while it holds
+/// `required_action` on the resource, and the token carries those of its actions that are in
+/// `actions`. Field rules: [`ResourceServer::validate`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResourceServer {
+    pub audience: String,
+    pub resource_template: String,
+    pub resource_id_template: String,
+    pub required_action: String,
+    pub actions: Vec<String>,
+}
+
+/// One resource of a token: its id in the resource server's form and the actions the token
+/// carries on it, in the kind's catalog order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResourceGrant {
+    pub resource_id: String,
+    pub permission: Vec<String>,
+}
+
+/// What a principal may get for a resource.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ResourceAccess {
+    /// No declared resource server's `resource_template` admits the resource.
+    NotAResource,
+    /// The principal does not hold the server's `required_action` on the resource.
+    Denied,
+    /// A token for the resource has `aud` `audience` and carries `grant`.
+    Granted { audience: String, grant: ResourceGrant },
+}
+
 /// The catalog of resource kinds: each kind has one owner and a set of actions.
 #[rpc(prefix = "authz")]
 #[async_trait]
@@ -132,6 +211,21 @@ pub trait AuthzCatalog: Send + Sync {
         kind: String,
         owner: String,
         actions: Vec<String>,
+    ) -> Result<(), Error>;
+
+    /// Declares the resource server of `kind` for `owner`, replacing the kind's earlier one
+    /// whatever its audience or template. A `server` breaking a rule of
+    /// [`ResourceServer::validate`] is Invalid, checked first. An undeclared kind is NotFound
+    /// [`UNKNOWN_KIND`], a kind of another owner Conflict [`KIND_OWNED_ELSEWHERE`], and an action
+    /// outside the kind's current catalog Invalid [`UNKNOWN_ACTION`]. Another kind's server with
+    /// the same audience, or with a template admitting a resource this one admits, is Conflict.
+    /// A later `declare_kind` that narrows the catalog leaves the server as declared.
+    #[retry_safe]
+    async fn declare_resource_server(
+        &self,
+        kind: String,
+        owner: String,
+        server: ResourceServer,
     ) -> Result<(), Error>;
 }
 
@@ -244,7 +338,24 @@ pub trait AuthzQuery: Send + Sync {
         cursor: Option<String>,
         limit: u32,
     ) -> Result<HoldersPage, Error>;
+
+    /// What `principal` may get for `resource`: [`ResourceAccess::NotAResource`] when no
+    /// declared server's template admits it. Else the actions `principal` holds on the id's
+    /// resource of that server's kind, through its global role and its role there, that are in
+    /// the server's `actions` and the kind's current catalog, in catalog order: Granted when they
+    /// hold `required_action`, else [`ResourceAccess::Denied`]. A `Client` principal is always
+    /// Denied. A `resource` over [`MAX_RESOURCE_URL_BYTES`] is Invalid.
+    #[retry_safe]
+    async fn resource_access(
+        &self,
+        principal: Principal,
+        resource: String,
+    ) -> Result<ResourceAccess, Error>;
 }
 
+mod resource_server;
+
+#[cfg(test)]
+mod resource_server_tests;
 #[cfg(test)]
 mod tests;
