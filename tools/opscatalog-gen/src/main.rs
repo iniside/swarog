@@ -66,6 +66,7 @@ fn workspace_root() -> PathBuf {
 fn rpc_modules() -> Vec<(&'static str, Vec<opsapi::RouteBinding>)> {
     vec![
         ("accountsapi::auth_rpc", accountsapi::auth_rpc::route_bindings()),
+        ("accountsapi::client_directory_rpc", accountsapi::client_directory_rpc::route_bindings()),
         ("accountsapi::directory_rpc", accountsapi::directory_rpc::route_bindings()),
         ("accountsapi::token_state_rpc", accountsapi::token_state_rpc::route_bindings()),
         ("apikeysapi::keys_rpc", apikeysapi::keys_rpc::route_bindings()),
