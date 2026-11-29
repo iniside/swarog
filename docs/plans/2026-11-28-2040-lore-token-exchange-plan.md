@@ -350,6 +350,20 @@ Tests: authz, an over-long resource answers `NotAResource`; accounts, the portal
 `HTTP://x` as a client audience and keeps a non-web one, and an answer with a non-web audience →
 `temporarily_unavailable` with no token minted. Each new test is shown red against the reverted line.
 
+### Step 4c.1 [opus]: one web-audience predicate in authzapi (owner, 2026-11-29)
+The 4c review found two definitions of a web audience: accounts' prefix rule (`modules/accounts/src/clients.rs:181-187`)
+and authz's `ResourceServer::validate` (`api/authz/api/src/resource_server.rs:23,64-70`), which takes any
+`url::Url` http(s) parse with a host and so accepts `https:/lore.example` and `https:lore.example`. Such a declaration
+makes every exchange for the kind a permanent 503, and the two audience sets are not disjoint.
+- authzapi publishes one predicate, `is_web_audience(&str) -> bool`: the audience starts with `http://` or `https://`,
+  ASCII case-insensitive.
+- `ResourceServer::validate` refuses (`Invalid`, `server.audience:`) an audience the predicate rejects, in addition to
+  its URL checks, so every audience authz accepts is web.
+- accounts deletes its own `is_web_audience` and calls authzapi's in the portal create and in the mint refusal.
+- The public-api baseline `docs/reference/public-api-baseline/authzapi.txt` is edited by hand.
+Tests: authzapi refuses `https:/lore.example` and `https:lore.example` as audiences and accepts `HTTPS://lore.example`;
+the existing accounts tests stay green. Each new test is shown red against the reverted line.
+
 ### Step 5 [opus]: lore declares its resource server to authz
 (a) `modules/lore/src/{catalog.rs,lib.rs,tests.rs}`, `tools/conformance/src/policy.rs` (lore stance → `EnvValidation`).
 No cmd, weles or processctl change. (b) Needs 2.2 (3.1 for a real answer). Conformance touched: proof-auditor.
