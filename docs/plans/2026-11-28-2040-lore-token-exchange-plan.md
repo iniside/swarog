@@ -254,6 +254,10 @@ undeclared kind, action outside the catalog, audience or overlapping template of
 over the size constants → Invalid, two concurrent overlapping declarations → exactly one (sessions filtered by their
 own `application_name`); query: NotAResource for an unknown template or bad id, Denied without `required_action`,
 Granted with the intersection, global grant alone, a `Client` principal → Denied, a lock timeout → Unavailable.
+Erratum (2026-11-29, Step 3.1): X1 names no message for its two Conflicts, so authzapi adds
+`AUDIENCE_TAKEN` (another kind declares the same audience, compared in the form the URL parser writes) and
+`RESOURCE_TEMPLATE_OVERLAPS` (another kind's template admits a resource this one admits), next to the existing
+`KIND_OWNED_ELSEWHERE`; with `check_actions` they are the step's only public-api additions.
 
 ### Step 4a [opus]: token plumbing
 (a) `modules/accounts/src/jwt.rs`. (c) X6: the mint from a `ResourceGrant`, the boot worst case from the authzapi

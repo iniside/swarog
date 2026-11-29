@@ -2,6 +2,23 @@
 
 Last updated: 2026-11-29
 
+- [x] **Resource server audiences are compared as raw strings** (2026-11-29, lore-token-exchange step 3.1)
+  `declare_resource_server` compares `canonical_audience` (the form the URL parser writes: lowercase host,
+  default port dropped, `/` path) of the declared and the stored audience, so another kind's audience in any
+  spelling is Conflict `AUDIENCE_TAKEN`
+  (`modules/authz/src/resource_servers_tests.rs` `another_kinds_audience_in_any_spelling_is_audience_taken`).
+- [x] **The concurrent-declaration test can count other tests' sessions** (2026-11-29, lore-token-exchange step 3.1)
+  The authz port runs the two declarations on a pool whose sessions carry the test's own
+  `application_name` and counts only those waiting on a lock
+  (`two_concurrent_overlapping_declarations_store_exactly_one`); taking the lock after the row read turns it red.
+- [x] **`resource_access` bounds only the length of `resource`** (2026-11-29, lore-token-exchange step 3.1)
+  Decided: past the `MAX_RESOURCE_URL_BYTES` cap, a resource no template admits (empty, a control character, a
+  bad id) answers NotAResource, as the `resource_access` doc says
+  (`a_resource_no_template_admits_is_not_a_resource`).
+- [x] **The registry method docs miss their Invalid rules** (2026-11-29, lore-token-exchange step 3.1)
+  The `declare_resource_server` doc says a `kind` or `owner` failing `check_name`, then a `validate`
+  failure, is Invalid first; the `resource_access` doc says a malformed or over-long principal id is Invalid
+  before a `Client` is Denied (`api/authz/api/src/lib.rs`).
 - [x] **The declare CapCase probe does not check the at-cap answer** (2026-11-29, lore-token-exchange step 2.3)
   The `authz.declareResourceServer` and `authz.resourceAccess` rows' bases say "at the cap it is not Invalid
   and over it Invalid", which is what their CapCases execute: each drives the op itself on

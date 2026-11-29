@@ -605,6 +605,7 @@ impl core::marker::Unpin for authzapi::ResourceServer
 impl core::marker::UnsafeUnpin for authzapi::ResourceServer
 impl core::panic::unwind_safe::RefUnwindSafe for authzapi::ResourceServer
 impl core::panic::unwind_safe::UnwindSafe for authzapi::ResourceServer
+pub const authzapi::AUDIENCE_TAKEN: &str
 pub const authzapi::CLIENT_PRINCIPALS_NOT_YET: &str
 pub const authzapi::CREATOR_ROLE: &str
 pub const authzapi::DEFAULT_PAGE_LIMIT: u32
@@ -626,6 +627,7 @@ pub const authzapi::MAX_RESOURCE_URL_BYTES: usize
 pub const authzapi::PLAYER_DELETED: &str
 pub const authzapi::RESOURCE_DROPPED: &str
 pub const authzapi::RESOURCE_ID_PLACEHOLDER: &str
+pub const authzapi::RESOURCE_TEMPLATE_OVERLAPS: &str
 pub const authzapi::UNKNOWN_ACTION: &str
 pub const authzapi::UNKNOWN_KIND: &str
 pub const authzapi::UNKNOWN_PLAYER: &str
@@ -644,4 +646,5 @@ pub fn authzapi::AuthzWrite::drop_resource<'life0, 'async_trait>(&'life0 self, a
 pub fn authzapi::AuthzWrite::grant<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::Principal, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzWrite::grant_creator<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::Principal) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzWrite::revoke<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::Principal) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn authzapi::check_actions(&str, &[alloc::string::String]) -> core::result::Result<(), opsapi::Error>
 pub fn authzapi::check_name(&str, &str) -> core::result::Result<(), opsapi::Error>

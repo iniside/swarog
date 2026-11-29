@@ -142,7 +142,9 @@ async fn another_kinds_audience_in_any_spelling_is_audience_taken() {
     declare_server(&svc, &a, server_of(&a)).await.unwrap();
 
     let host = a.to_uppercase();
-    for audience in [format!("https://{a}.example"), format!("https://{host}.EXAMPLE/"), format!("https://{a}.example:443")] {
+    let spellings =
+        [format!("https://{a}.example"), format!("https://{host}.EXAMPLE/"), format!("https://{a}.example:443")];
+    for audience in spellings {
         let server = ResourceServer { audience: audience.clone(), ..server_of(&b) };
         expect_err(declare_server(&svc, &b, server).await, Status::Conflict, AUDIENCE_TAKEN);
     }
@@ -236,7 +238,8 @@ async fn a_declaration_waiting_past_its_lock_wait_is_unavailable() {
 
     let mut holder = pool.begin().await.unwrap();
     svc.store.lock_tx(&mut holder, resource_servers_lock_key()).await.unwrap();
-    let answer = tokio::time::timeout(Duration::from_secs(60), declare_server(&impatient, &kind, server_of(&kind))).await;
+    let answer =
+        tokio::time::timeout(Duration::from_secs(60), declare_server(&impatient, &kind, server_of(&kind))).await;
     holder.rollback().await.unwrap();
     let err = answer.expect("the declaration waited past its lock wait").unwrap_err();
     assert_eq!(err.status, Status::Unavailable, "{err:?}");
@@ -250,7 +253,8 @@ async fn a_declaration_waiting_past_its_lock_wait_is_unavailable() {
 /// an id.
 async fn served_kind(svc: &Service, pool: &PgPool, tag: &str) -> (String, impl Fn(&str) -> String) {
     let kind = declared_kind(svc, pool, tag).await;
-    let server = ResourceServer { resource_template: format!("https://{kind}.example/r/{{id}}/view"), ..server_of(&kind) };
+    let server =
+        ResourceServer { resource_template: format!("https://{kind}.example/r/{{id}}/view"), ..server_of(&kind) };
     declare_server(svc, &kind, server).await.unwrap();
     let host = kind.clone();
     (kind, move |id: &str| format!("https://{host}.example/r/{id}/view"))

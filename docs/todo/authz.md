@@ -164,16 +164,6 @@ _None._
 The registry moves from accounts to authz (plan Revision 2); these review findings on revision 1's code
 (a6c12977) apply to the port.
 
-- [ ] **Resource server audiences are compared as raw strings**
-  Revision 1 (`modules/accounts/src/resource_servers.rs:93` at a6c12977) let two owners declare
-  `https://h.example` and `https://H.example/`; authz's audience check (Step 3.1) must compare a canonical
-  form (lore-token-exchange step 3 review, 2026-11-28).
-- [ ] **The concurrent-declaration test can count other tests' sessions**
-  Revision 1's `two_concurrent_overlapping_declarations_store_exactly_one`
-  (`modules/accounts/src/tests/resource_servers.rs:223-233` at a6c12977) counted any session the lock
-  holder blocks, so a parallel test's declaration could satisfy `waiting >= 2` and let a lock-after-read
-  mutation pass now and then; its authz port (Step 3.1) runs the two declarations on a pool with its own
-  `application_name` and filters by it (lore-token-exchange step 3 proof audit, 2026-11-28).
 - [ ] **Count CapCases are not linked to the rows that cite them**
   `proves: &[]` cases (`authz declare kind action count`, and the resource server action count case
   Step 2.3 adds, `tools/conformance/src/policy.rs`) are named in a row's basis, but deleting one leaves
@@ -186,13 +176,6 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   `api/authz/rpc/src/tests.rs:125` declares with kind and owner both `"lore"`, so a swap in
   the wire glue passes; `tests.rs:79` sends only a `User` principal to `resource_access`.
   Send distinct kind/owner and assert on `seen`; add a Client case.
-- [ ] **`resource_access` bounds only the length of `resource`**
-  `modules/authz/src/service.rs:929` refuses an over-cap resource but lets an empty one or
-  one with control characters through, unlike `check_resource`. Step 3.1 decides.
-- [ ] **The registry method docs miss their Invalid rules**
-  The `declare_resource_server` doc (`api/authz/api/src/lib.rs`, above `:224`) does not say
-  kind and owner follow `check_name`; the `resource_access` doc (`lib.rs:341-347`) does not
-  say a malformed or over-long principal id is Invalid before "a Client is always Denied".
 - [ ] **The grant-size test restates lore's actions by hand**
   `api/authz/api/src/resource_server_tests.rs:8-18` copies `modules/lore/src/catalog.rs:12-22`,
   so the 182-byte check guards the copy, not lore's catalog.
