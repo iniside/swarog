@@ -232,10 +232,23 @@ Erratum (2026-11-29, Step 2.3): the CapCases drive the real ops, not `validate()
 (`check_name` on kind and owner, then `validate()`; `query_principal`, then the `MAX_RESOURCE_URL_BYTES` cap)
 before answering Unavailable. The bases say "at the cap it is not Invalid", so 3.1 keeps the probes as they are.
 
+### Step 2.4 [opus]: archcheck refuses a dependency between domain api crates
+(a) `tools/archcheck/src/main.rs` (the `Kind::Api` checks next to `FORBIDDEN_API_DEPS`), its tests. A crate under
+`api/<name>/` may not have a non-dev dependency on another domain's `<name>api` or `<name>events` crate; `opsapi`
+stays allowed. The rule is derived from the workspace (the api crates that exist), not a hand list.
+(b) Independent of 3.1; the gate is touched: core-reviewer, then proof-auditor.
+(c) The gate passes on HEAD; a test or a temporary edit adding `authzapi` to `api/accounts/api/Cargo.toml` turns it red.
+
 ### Step 3.1 [opus]: the registry and the query in authz
 (a) `modules/authz/src/{lib.rs (DDL),service.rs,store.rs}`, a new `modules/authz/src/resource_servers.rs` (overlap
-automaton, lookup), tests; the CapCase probes retargeted to the real op.
-(b) Needs 2.3; 4b and 5 use it. It retargets the CapCase probes to the real op: core-reviewer, then proof-auditor.
+automaton, lookup), tests. The field checks Step 2.3 put in both ops stay ahead of any I/O, and the CapCase probes stay
+as they are (Step 2.3 erratum); `resource_access` runs `query_principal` before "a Client is always Denied". One
+public action-list check in authzapi replaces the two copies (`modules/authz/src/service.rs` `check_actions` and the
+action rule in `ResourceServer::validate()`); they differ only in the empty list, which `validate()` still refuses.
+The comments describing the Unavailable stub (`modules/authz/src/conformance.rs` header, the matching
+`tools/conformance/src/policy.rs` comment) are rewritten.
+(b) Needs 2.3; 4b and 5 use it. The bases claim the field checks run before any statement, and 3.1 must keep that
+true: core-reviewer, then proof-auditor.
 (c) X1's op, X2, X5's query; the overlap automaton and its tests are restored from `git show 4dd9f0b2:api/accounts/api/src/{resource_server.rs,tests.rs}`, not rewritten. Tests, each the once-wrong branch: store, re-declare replaces, kind of another owner /
 undeclared kind, action outside the catalog, audience or overlapping template of another kind → Conflict,
 over the size constants → Invalid, two concurrent overlapping declarations → exactly one (sessions filtered by their
