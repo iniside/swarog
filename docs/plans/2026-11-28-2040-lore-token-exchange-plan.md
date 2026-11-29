@@ -239,6 +239,19 @@ stays allowed. The rule is derived from the workspace (the api crates that exist
 (b) Independent of 3.1; the gate is touched: core-reviewer, then proof-auditor.
 (c) The gate passes on HEAD; a test or a temporary edit adding `authzapi` to `api/accounts/api/Cargo.toml` turns it red.
 
+### Step 2.5 [opus]: archcheck refuses a crate of unknown shape
+(a) `tools/archcheck/src/main.rs` (`classify`, the rule list in `main`), its tests. A workspace member under
+`api/`, `modules/`, `cmd/`, `demos/` or `core/` whose manifest is not one of the known shapes
+(`api/<name>/{api,events,rpc}/Cargo.toml`, `modules/<name>/Cargo.toml`, `cmd/<name>/Cargo.toml`,
+`demos/<name>/Cargo.toml`, `core/<name>/Cargo.toml`) is a violation naming its path, instead of falling to
+`Kind::Other` or to the wrong kind (today `modules/<a>/<sub>/Cargo.toml` classifies as `Module(a)`). Rule 5b also
+fails when the metadata yields no api crate. Crates outside those folders (`tools/`) stay `Kind::Other`.
+(b) Owner ruling 2026-11-29 on the 2.4 proof-auditor's structural finding. Independent of 3.1 and 4a; the gate is
+touched: core-reviewer, then proof-auditor.
+(c) The gate passes on HEAD. Tests: each unknown shape under each folder is refused; a known shape is not; 5b on
+metadata with no api crate fails. The two matching items under "Known limits (lore-token-exchange step 2.4)" in
+`docs/todo/archcheck.md` move to the done file.
+
 ### Step 3.1 [opus]: the registry and the query in authz
 (a) `modules/authz/src/{lib.rs (DDL),service.rs,store.rs}`, a new `modules/authz/src/resource_servers.rs` (overlap
 automaton, lookup), tests. The field checks Step 2.3 put in both ops stay ahead of any I/O, and the CapCase probes stay
