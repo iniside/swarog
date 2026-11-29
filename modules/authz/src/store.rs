@@ -106,7 +106,7 @@ pub(crate) struct ResourceServerRow {
     pub(crate) server: ResourceServer,
 }
 
-type ResourceServerTuple = (String, String, String, String, String, Vec<String>);
+type ResourceServerTuple = (String, String, String, String, String, String, Vec<String>);
 
 type HeldTuple = (Vec<String>, Option<String>, Option<Vec<String>>, Option<String>, Option<Vec<String>>);
 
@@ -331,18 +331,27 @@ impl Store {
         conn: &mut PgConnection,
     ) -> Result<Vec<ResourceServerRow>, sqlx::Error> {
         let rows: Vec<ResourceServerTuple> = sqlx::query_as(
-            "SELECT kind, audience, resource_template, resource_id_template, required_action, actions \
+            "SELECT kind, audience, resource_template, resource_id_template, resource_wildcard, required_action, \
+                    actions \
                FROM authz.resource_servers ORDER BY kind",
         )
         .fetch_all(&mut *conn)
         .await?;
         Ok(rows
             .into_iter()
-            .map(|(kind, audience, resource_template, resource_id_template, required_action, actions)| {
-                let server =
-                    ResourceServer { audience, resource_template, resource_id_template, required_action, actions };
-                ResourceServerRow { kind, server }
-            })
+            .map(
+                |(kind, audience, resource_template, resource_id_template, resource_wildcard, required_action, actions)| {
+                    let server = ResourceServer {
+                        audience,
+                        resource_template,
+                        resource_id_template,
+                        resource_wildcard,
+                        required_action,
+                        actions,
+                    };
+                    ResourceServerRow { kind, server }
+                },
+            )
             .collect())
     }
 
@@ -355,17 +364,20 @@ impl Store {
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
             "INSERT INTO authz.resource_servers \
-                    (kind, audience, resource_template, resource_id_template, required_action, actions) \
-             VALUES ($1, $2, $3, $4, $5, $6) \
+                    (kind, audience, resource_template, resource_id_template, resource_wildcard, required_action, \
+                     actions) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7) \
              ON CONFLICT (kind) DO UPDATE SET \
                     audience = EXCLUDED.audience, resource_template = EXCLUDED.resource_template, \
                     resource_id_template = EXCLUDED.resource_id_template, \
+                    resource_wildcard = EXCLUDED.resource_wildcard, \
                     required_action = EXCLUDED.required_action, actions = EXCLUDED.actions, updated_at = now()",
         )
         .bind(kind)
         .bind(&server.audience)
         .bind(&server.resource_template)
         .bind(&server.resource_id_template)
+        .bind(&server.resource_wildcard)
         .bind(&server.required_action)
         .bind(&server.actions)
         .execute(&mut *conn)

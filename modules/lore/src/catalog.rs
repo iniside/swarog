@@ -39,6 +39,8 @@ pub(crate) const AUDIENCE_VAR: &str = "LORE_AUDIENCE";
 pub(crate) const RESOURCE_TEMPLATE_VAR: &str = "LORE_RESOURCE_TEMPLATE";
 /// How a Lore server names a repository in a token.
 pub(crate) const RESOURCE_ID_TEMPLATE: &str = "urc-{id}";
+/// How a Lore server names every repository in a token.
+pub(crate) const RESOURCE_WILDCARD: &str = "urc-*";
 
 /// `Ok` once a declaration has landed; until then the reason it has not.
 pub(crate) struct CatalogState(Mutex<Result<(), String>>);
@@ -84,6 +86,7 @@ pub(crate) fn resource_server(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow:
         audience,
         resource_template,
         resource_id_template: RESOURCE_ID_TEMPLATE.into(),
+        resource_wildcard: RESOURCE_WILDCARD.into(),
         required_action: READ.into(),
         actions: ACTIONS
             .iter()

@@ -20,6 +20,7 @@ fn server_of(kind: &str) -> ResourceServer {
         audience: format!("https://{kind}.example"),
         resource_template: format!("https://{kind}.example/r/{{id}}"),
         resource_id_template: "urc-{id}".into(),
+        resource_wildcard: "urc-*".into(),
         required_action: "read".into(),
         actions: strings(&["admin", "read", "write"]),
     }
@@ -96,6 +97,7 @@ async fn a_redeclaration_replaces_the_row_and_frees_the_old_audience_and_templat
         audience: format!("https://{kind}.example/v2"),
         resource_template: format!("https://{kind}.example/v2/{{id}}"),
         resource_id_template: "v2-{id}".into(),
+        resource_wildcard: "v2-*".into(),
         required_action: "write".into(),
         actions: strings(&["write"]),
     };
@@ -185,6 +187,29 @@ async fn a_declaration_over_the_grant_bound_is_invalid_and_stores_nothing() {
     assert!(err.msg.contains(&MAX_RESOURCE_GRANT_BYTES.to_string()), "{}", err.msg);
     assert_eq!(stored(&svc, &kind).await, None);
     cleanup(&pool, &[&kind], &[]).await;
+}
+
+#[tokio::test]
+async fn migrate_refuses_a_resource_servers_table_without_the_wildcard() {
+    let Some(pool) = test_pool().await else { return };
+    let schema: String = sqlx::query_scalar("SELECT 'authz_stale_' || replace(gen_random_uuid()::text, '-', '')")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let run = |sql: String| {
+        let pool = pool.clone();
+        async move { sqlx::query(&sql).execute(&pool).await.unwrap() }
+    };
+    crate::refuse_stale_resource_servers(&pool, &schema).await.expect("an absent table passes");
+    run(format!("CREATE SCHEMA {schema}")).await;
+    run(format!("CREATE TABLE {schema}.resource_servers (kind text PRIMARY KEY, resource_id_template text NOT NULL)"))
+        .await;
+    let refused = crate::refuse_stale_resource_servers(&pool, &schema).await.unwrap_err().to_string();
+    let remedy = format!("DROP SCHEMA {schema} CASCADE");
+    assert!(refused.contains("no resource_wildcard column") && refused.contains(&remedy), "{refused}");
+    run(format!("ALTER TABLE {schema}.resource_servers ADD COLUMN resource_wildcard text NOT NULL")).await;
+    crate::refuse_stale_resource_servers(&pool, &schema).await.expect("a current table passes");
+    run(format!("DROP SCHEMA {schema} CASCADE")).await;
 }
 
 /// A held registry lock queues both declarations, so the second runs only after the first

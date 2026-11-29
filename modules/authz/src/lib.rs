@@ -4,7 +4,8 @@
 //! ([`authzapi::AuthzQuery`]); the roles that bundle actions are edited through [`Service`]'s
 //! methods, which are not on the wire. A kind's owner may declare the resource server that
 //! serves the kind's resources; a token issuer asks which server takes a resource and what a
-//! token for it carries (`resource_servers`).
+//! token for it carries (`resource_servers`). `migrate` refuses an `authz.resource_servers`
+//! without `resource_wildcard`: `DROP SCHEMA authz CASCADE` and reboot.
 //!
 //! Every op is wire-only: authz answers trusted peers over the internal edge, never a player.
 //! A deleted player's grants and global roles are purged on the `player-purge` schedule
@@ -92,6 +93,7 @@ CREATE TABLE IF NOT EXISTS authz.resource_servers (
 	audience             text        NOT NULL CONSTRAINT resource_servers_audience_key UNIQUE,
 	resource_template    text        NOT NULL CONSTRAINT resource_servers_resource_template_key UNIQUE,
 	resource_id_template text        NOT NULL,
+	resource_wildcard    text        NOT NULL,
 	required_action      text        NOT NULL,
 	actions              text[]      NOT NULL,
 	updated_at           timestamptz NOT NULL DEFAULT now()
@@ -162,6 +164,7 @@ impl Module for Authz {
         let pool = ctx
             .db()
             .ok_or_else(|| anyhow::anyhow!("authz requires a DB pool"))?;
+        refuse_stale_resource_servers(pool, "authz").await?;
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
             .index(
@@ -246,6 +249,28 @@ impl Module for Authz {
         ctx.contribute(controlplane::PROVIDER_SLOT, provider);
         Ok(())
     }
+}
+
+/// Refuses an existing `{schema}.resource_servers` without `resource_wildcard`: `CREATE TABLE IF
+/// NOT EXISTS` keeps an older table. An absent table passes; the DDL creates it.
+async fn refuse_stale_resource_servers(pool: &sqlx::PgPool, schema: &str) -> anyhow::Result<()> {
+    let stale: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM information_schema.tables \
+                         WHERE table_schema = $1 AND table_name = 'resource_servers') \
+            AND NOT EXISTS (SELECT 1 FROM information_schema.columns \
+                             WHERE table_schema = $1 AND table_name = 'resource_servers' \
+                               AND column_name = 'resource_wildcard')",
+    )
+    .bind(schema)
+    .fetch_one(pool)
+    .await?;
+    if stale {
+        anyhow::bail!(
+            "authz: {schema}.resource_servers has no resource_wildcard column. \
+             Remedy: DROP SCHEMA {schema} CASCADE; and reboot."
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]

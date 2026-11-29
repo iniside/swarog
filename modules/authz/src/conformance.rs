@@ -212,6 +212,7 @@ fn probe_server() -> ResourceServer {
         audience: "https://probe.example".into(),
         resource_template: "https://probe.example/r/{id}".into(),
         resource_id_template: "r-{id}".into(),
+        resource_wildcard: "r-*".into(),
         required_action: PROBE_ACTION.into(),
         actions: probe_actions(),
     }
@@ -255,6 +256,11 @@ pub fn conformance_declare_resource_server_resource_template_rejected(len: usize
 #[doc(hidden)]
 pub fn conformance_declare_resource_server_resource_id_template_rejected(len: usize) -> bool {
     server_rejected(|server| server.resource_id_template = padded("", len, RESOURCE_ID_PLACEHOLDER))
+}
+
+#[doc(hidden)]
+pub fn conformance_declare_resource_server_resource_wildcard_rejected(len: usize) -> bool {
+    server_rejected(|server| server.resource_wildcard = long(len))
 }
 
 /// `required_action` has no bound of its own: it must be one of `actions`, which holds a

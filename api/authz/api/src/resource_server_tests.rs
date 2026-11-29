@@ -11,6 +11,7 @@ fn lore() -> ResourceServer {
         audience: "https://lore.example.com".into(),
         resource_template: "https://lore.example.com/repo/{id}".into(),
         resource_id_template: "urc-{id}".into(),
+        resource_wildcard: "urc-*".into(),
         required_action: "read".into(),
         actions: ["read", "write", "owner", "admin", "migrate", "push-protected", "obliterate", "presign"]
             .map(String::from)
@@ -155,6 +156,18 @@ fn the_resource_id_template_holds_the_placeholder_once() {
 }
 
 #[test]
+fn the_resource_wildcard_is_a_bounded_id_without_the_placeholder() {
+    refused("resource_wildcard", |s| s.resource_wildcard.clear());
+    refused("resource_wildcard", |s| s.resource_wildcard = "urc-{id}".into());
+    refused("resource_wildcard", |s| s.resource_wildcard = "{id}".into());
+    refused("resource_wildcard", |s| s.resource_wildcard = "urc *".into());
+    refused("resource_wildcard", |s| s.resource_wildcard = "urc-\"".into());
+    accepted(|s| s.resource_wildcard = "{id".into());
+    accepted(|s| s.resource_wildcard = "*".repeat(MAX_RESOURCE_ID_BYTES));
+    refused("resource_wildcard", |s| s.resource_wildcard = "*".repeat(MAX_RESOURCE_ID_BYTES + 1));
+}
+
+#[test]
 fn actions_are_bounded_unique_names_holding_the_required_action() {
     let names = |n: usize| (0..n).map(|i| format!("a{i}")).collect::<Vec<_>>();
     accepted(|s| {
@@ -197,6 +210,22 @@ fn the_longest_grant_is_bounded() {
     let err = over.validate().unwrap_err();
     assert_eq!(err.status, Status::Invalid);
     assert!(err.msg.starts_with("server: the longest grant is 1025 bytes"), "{err}");
+}
+
+/// A wildcard of [`MAX_RESOURCE_ID_BYTES`] beside a `{id}` id template makes a grant as long as the
+/// id's, so the bound refuses it as it refuses the id's.
+#[test]
+fn the_wildcard_grant_is_bounded() {
+    let mut server = lore();
+    server.resource_id_template = "{id}".into();
+    server.resource_wildcard = "*".repeat(MAX_RESOURCE_ID_BYTES);
+    server.actions = (0..14).map(|i| format!("a{i:0>63}")).collect();
+    server.required_action = server.actions[0].clone();
+    let grant = ResourceGrant { resource_id: server.resource_wildcard.clone(), permission: server.actions.clone() };
+    assert!(json(&grant) > MAX_RESOURCE_GRANT_BYTES, "{}", json(&grant));
+    let err = server.validate().unwrap_err();
+    assert_eq!(err.status, Status::Invalid);
+    assert!(err.msg.starts_with("server: the longest grant is"), "{err}");
 }
 
 /// The length of `value`'s `serde_json` form.

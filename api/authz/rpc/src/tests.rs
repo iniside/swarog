@@ -71,6 +71,7 @@ fn lore_server() -> ResourceServer {
         audience: "https://lore.example".into(),
         resource_template: "https://lore.example/repos/{id}".into(),
         resource_id_template: "urc-{id}".into(),
+        resource_wildcard: "urc-*".into(),
         required_action: "read".into(),
         actions: vec!["read".into(), "write".into()],
     }

@@ -298,12 +298,14 @@ fn lore_env() -> Env {
     env(&[(AUDIENCE_VAR, AUDIENCE), (RESOURCE_TEMPLATE_VAR, TEMPLATE)])
 }
 
-/// What lore declares with `lore_env`: the eight repository actions, never `create-repo`.
+/// What lore declares with `lore_env`: the wildcard `urc-*` and the eight repository actions, never
+/// `create-repo`.
 fn lore_server() -> ResourceServer {
     ResourceServer {
         audience: AUDIENCE.into(),
         resource_template: TEMPLATE.into(),
         resource_id_template: "urc-{id}".into(),
+        resource_wildcard: "urc-*".into(),
         required_action: "read".into(),
         actions: ["read", "write", "owner", "admin", "migrate", "push-protected", "obliterate", "presign"]
             .map(String::from)

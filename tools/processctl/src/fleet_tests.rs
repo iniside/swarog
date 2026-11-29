@@ -404,6 +404,7 @@ fn lore_resource_server_env_in_both_topologies() {
         audience: PROOF_LORE_AUDIENCE.into(),
         resource_template: PROOF_LORE_RESOURCE_TEMPLATE.into(),
         resource_id_template: "urc-{id}".into(),
+        resource_wildcard: "urc-*".into(),
         required_action: "read".into(),
         actions: vec!["read".into()],
     };

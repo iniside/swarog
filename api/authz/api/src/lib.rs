@@ -48,7 +48,8 @@ pub const MAX_CURSOR_BYTES: usize = 512;
 /// Stands for the resource id in a [`ResourceServer`]'s `resource_template` and
 /// `resource_id_template`.
 pub const RESOURCE_ID_PLACEHOLDER: &str = "{id}";
-/// Bytes of a resource id a [`ResourceServer`] serves: lowercase hex, at least one digit.
+/// Bytes of a resource id a [`ResourceServer`] serves: lowercase hex, at least one digit. Also the
+/// bound of [`ResourceServer::resource_wildcard`], which stands in for any such id.
 pub const MAX_RESOURCE_ID_BYTES: usize = 64;
 /// Bytes of [`ResourceServer::audience`].
 pub const MAX_RESOURCE_AUDIENCE_BYTES: usize = 256;
@@ -61,7 +62,7 @@ pub const MAX_RESOURCE_ID_TEMPLATE_BYTES: usize = 128;
 pub const MAX_RESOURCE_URL_BYTES: usize =
     MAX_RESOURCE_TEMPLATE_BYTES - RESOURCE_ID_PLACEHOLDER.len() + MAX_RESOURCE_ID_BYTES;
 /// Bytes of the `serde_json` form of one [`ResourceGrant`]. A [`ResourceServer`] whose longest
-/// grant (an id of [`MAX_RESOURCE_ID_BYTES`] and every action) is longer is Invalid; lore's
+/// grant (an id of [`MAX_RESOURCE_ID_BYTES`] or the wildcard, and every action) is longer is Invalid; lore's
 /// longest grant (`urc-{id}`, eight actions) is 182 bytes.
 pub const MAX_RESOURCE_GRANT_BYTES: usize = 1024;
 /// The most bytes the `serde_json` forms of a [`ResourceAccess::Granted`] answer's `audience` and
@@ -198,14 +199,16 @@ pub struct HoldersPage {
 /// tokens issued for them. A resource is `resource_template` with a resource id (1 to
 /// [`MAX_RESOURCE_ID_BYTES`] of lowercase hex) in place of [`RESOURCE_ID_PLACEHOLDER`]; a token
 /// for it has `aud` `audience` and names the resource as `resource_id_template` with the same
-/// id in place of the placeholder. A principal gets a token only while it holds
-/// `required_action` on the resource, and the token carries those of its actions that are in
-/// `actions`. Field rules: [`ResourceServer::validate`].
+/// id in place of the placeholder; a token for every resource of the kind names them as
+/// `resource_wildcard`. A principal gets a token only while it holds `required_action` on the
+/// resource, and the token carries those of its actions that are in `actions`. Field rules:
+/// [`ResourceServer::validate`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResourceServer {
     pub audience: String,
     pub resource_template: String,
     pub resource_id_template: String,
+    pub resource_wildcard: String,
     pub required_action: String,
     pub actions: Vec<String>,
 }

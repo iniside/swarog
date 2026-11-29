@@ -9,7 +9,7 @@
 //!
 //! - [LX1] lore's `/readyz` is 200 (its `lore-resource-server` check is green) and
 //!   `authz.resource_servers` holds lore's row: the fleet's audience and template, `urc-{id}`,
-//!   required action `read` and the eight Lore actions (the catalog without `create-repo`).
+//!   wildcard `urc-*`, required action `read` and the eight Lore actions (the catalog without `create-repo`).
 //!   [`forget_declaration`] deletes that row before each topology boots, so the row exists only if
 //!   that boot's lore declared it: a reused database cannot keep [LX1] green.
 //! - [LX2] a public client created through the portal with `authorization_code` and the exchange
@@ -66,6 +66,7 @@ const KIND: &str = "lore";
 /// How a Lore server names a repository in a token, restated (not imported from `modules/lore`)
 /// so a declaration that drifts fails.
 const RESOURCE_ID_TEMPLATE: &str = "urc-{id}";
+const RESOURCE_WILDCARD: &str = "urc-*";
 const REQUIRED_ACTION: &str = "read";
 /// The one catalog action no repository token carries.
 const CREATE_REPO: &str = "create-repo";
@@ -136,23 +137,24 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let rdy = ctx.http.get(format!("{base}/readyz")).send().await.context("GET lore /readyz")?;
     let status = rdy.status();
     let body = rdy.text().await.unwrap_or_default();
-    let row: Option<(String, String, String, String, Vec<String>)> = sqlx::query_as(
-        "SELECT audience, resource_template, resource_id_template, required_action, actions \
+    let row: Option<(String, String, String, String, String, Vec<String>)> = sqlx::query_as(
+        "SELECT audience, resource_template, resource_id_template, resource_wildcard, required_action, actions \
          FROM authz.resource_servers WHERE kind = $1",
     )
     .bind(KIND)
     .fetch_optional(pool)
     .await
     .context("read lore's resource server")?;
-    let declared = row.as_ref().is_some_and(|(audience, template, id_template, required, actions)| {
+    let declared = row.as_ref().is_some_and(|(audience, template, id_template, wildcard, required, actions)| {
         audience == PROOF_LORE_AUDIENCE
             && template == PROOF_LORE_RESOURCE_TEMPLATE
             && id_template == RESOURCE_ID_TEMPLATE
+            && wildcard == RESOURCE_WILDCARD
             && required == REQUIRED_ACTION
             && sorted(actions.clone()) == token_actions()
     });
     p.check(
-        &format!("[LX1{tag}] {base} /readyz 200 AND this boot's lore declared authz.resource_servers kind lore: audience {PROOF_LORE_AUDIENCE}, template {PROOF_LORE_RESOURCE_TEMPLATE}, {RESOURCE_ID_TEMPLATE}, required action {REQUIRED_ACTION}, the eight actions without {CREATE_REPO}"),
+        &format!("[LX1{tag}] {base} /readyz 200 AND this boot's lore declared authz.resource_servers kind lore: audience {PROOF_LORE_AUDIENCE}, template {PROOF_LORE_RESOURCE_TEMPLATE}, {RESOURCE_ID_TEMPLATE}, wildcard {RESOURCE_WILDCARD}, required action {REQUIRED_ACTION}, the eight actions without {CREATE_REPO}"),
         status.is_success() && declared,
         format!("readyz={status} body={body:?} row={row:?}"),
     );

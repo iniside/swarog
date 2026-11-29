@@ -583,6 +583,7 @@ pub authzapi::ResourceServer::audience: alloc::string::String
 pub authzapi::ResourceServer::required_action: alloc::string::String
 pub authzapi::ResourceServer::resource_id_template: alloc::string::String
 pub authzapi::ResourceServer::resource_template: alloc::string::String
+pub authzapi::ResourceServer::resource_wildcard: alloc::string::String
 impl authzapi::ResourceServer
 pub fn authzapi::ResourceServer::validate(&self) -> core::result::Result<(), opsapi::Error>
 impl core::clone::Clone for authzapi::ResourceServer

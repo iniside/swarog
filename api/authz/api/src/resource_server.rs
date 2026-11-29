@@ -17,8 +17,9 @@ impl ResourceServer {
     /// that starts its path and not within two bytes after a `%`; with an id in its place it is
     /// an `http` or `https` URL with a host and no fragment, written as the URL parser writes
     /// it. `resource_id_template`, at most [`MAX_RESOURCE_ID_TEMPLATE_BYTES`], holds the
-    /// placeholder once. `actions` are a non-empty list under [`check_actions`], and
-    /// `required_action` is one of them. The longest grant, an id of [`MAX_RESOURCE_ID_BYTES`] with
+    /// placeholder once. `resource_wildcard` is 1 to [`MAX_RESOURCE_ID_BYTES`] and does not hold the
+    /// placeholder. `actions` are a non-empty list under [`check_actions`], and `required_action`
+    /// is one of them. The longest grant, an id of [`MAX_RESOURCE_ID_BYTES`] or the wildcard with
     /// every action, is at most [`MAX_RESOURCE_GRANT_BYTES`].
     pub fn validate(&self) -> Result<(), Error> {
         web_url("server.audience", &self.audience, MAX_RESOURCE_AUDIENCE_BYTES)?;
@@ -27,6 +28,7 @@ impl ResourceServer {
         }
         resource_template(&self.resource_template)?;
         template("server.resource_id_template", &self.resource_id_template, MAX_RESOURCE_ID_TEMPLATE_BYTES)?;
+        wildcard(&self.resource_wildcard)?;
         if self.actions.is_empty() {
             return Err(Error::invalid(format!("server.actions: 1 to {MAX_ACTIONS} names")));
         }
@@ -43,11 +45,11 @@ impl ResourceServer {
         Ok(())
     }
 
+    /// Every string is its own JSON bytes, so the longer resource id makes the longer grant.
     fn longest_grant(&self) -> ResourceGrant {
-        ResourceGrant {
-            resource_id: render(&self.resource_id_template, &"f".repeat(MAX_RESOURCE_ID_BYTES)),
-            permission: self.actions.clone(),
-        }
+        let id = render(&self.resource_id_template, &"f".repeat(MAX_RESOURCE_ID_BYTES));
+        let resource_id = if self.resource_wildcard.len() > id.len() { self.resource_wildcard.clone() } else { id };
+        ResourceGrant { resource_id, permission: self.actions.clone() }
     }
 }
 
@@ -71,6 +73,15 @@ fn web_url(field: &str, value: &str, max: usize) -> Result<url::Url, Error> {
         .ok()
         .filter(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some_and(|h| !h.is_empty()))
         .ok_or_else(|| Error::invalid(format!("{field}: not an http or https URL with a host")))
+}
+
+fn wildcard(value: &str) -> Result<(), Error> {
+    const FIELD: &str = "server.resource_wildcard";
+    printable(FIELD, value, MAX_RESOURCE_ID_BYTES)?;
+    if value.contains(RESOURCE_ID_PLACEHOLDER) {
+        return Err(Error::invalid(format!("{FIELD}: holds {RESOURCE_ID_PLACEHOLDER}")));
+    }
+    Ok(())
 }
 
 /// The text before and after the one placeholder.
