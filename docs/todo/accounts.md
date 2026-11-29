@@ -208,6 +208,31 @@ _None._
   Test at the issuer length where the worst case crosses `MAX_ACCESS_TOKEN_BYTES`. Source: proof-auditor of
   ef862720 (2026-11-29).
 
+### Known limits (lore-token-exchange step 4b)
+
+- [ ] **The mint uses the clock read before the authz call**
+  `exchange_grant` reads `now` (modules/accounts/src/web/token.rs:301) before asking authz and mints with it
+  (:382); a slow authz and a subject near its `exp` can mint a token already past `exp`. Re-check `exp` against a
+  fresh clock before `mint_resource`, keeping `iat = now`. Source: core-reviewer of df93504c (2026-11-29).
+- [ ] **The Swarog-audience refusal is not tested on its own**
+  The setup client carries `swarog`, so deleting `audience == SWAROG_AUDIENCE` (token.rs:371) leaves
+  `an_audience_a_client_carries_is_never_minted` green. Source: core-reviewer and proof-auditor of df93504c
+  (2026-11-29).
+- [ ] **The family half of the subject re-check is not tested alone**
+  Dropping `AND f.id = $2` from `key_share_subject_tx` (modules/accounts/src/store.rs:1057) passes while the player
+  has another family; revoke only the subject's family in a `during` hook. Source: proof-auditor of df93504c
+  (2026-11-29).
+- [ ] **The outside-transaction probe sees only held locks**
+  A transaction begun before the authz call but holding no lock yet passes
+  `authz_is_asked_outside_any_accounts_transaction`; a one-connection pool and `try_acquire` in the hook would see
+  it. Source: proof-auditor of df93504c (2026-11-29).
+- [ ] **No test pins the exchange lock order against `delete_client`**
+  Client row first, then player and family FOR KEY SHARE (token.rs:354-370); a race like admin_tests.rs:1531 would
+  pin it. The comment at token.rs:338-341 also says Revoke all locks the client row, which it does not.
+  Source: core-reviewer and proof-auditor of df93504c (2026-11-29).
+- [ ] **`verify_subject` reads every token revocation on each exchange**
+  modules/accounts/src/jwt.rs:329-338. Source: proof-auditor of df93504c (2026-11-29).
+
 ### Deferred
 
 - [ ] **A consent screen on `/authorize`**
