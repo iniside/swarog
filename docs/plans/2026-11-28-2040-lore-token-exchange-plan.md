@@ -257,6 +257,8 @@ metadata with no api crate fails. The two matching items under "Known limits (lo
 `FakeCatalog.calls` type, `type_complexity`; the `any(|held| *held == action)` lookup). No behaviour change.
 (b) Owner ruling 2026-11-29. Runs after 2.5 (one cargo at a time). core-reviewer.
 (c) `cargo clippy --workspace --all-targets -- -D warnings` passes; `cargo test -p authz -p lore` passes.
+Erratum (2026-11-29, Step 2.6): the workspace run also fails in `tools/conformance/src/tests.rs:174`; the step covers
+every mechanical lint the workspace run reports, each without behaviour change, and the tests of each touched crate.
 
 ### Step 3.1 [opus]: the registry and the query in authz
 (a) `modules/authz/src/{lib.rs (DDL),service.rs,store.rs}`, a new `modules/authz/src/resource_servers.rs` (overlap

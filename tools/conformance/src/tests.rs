@@ -171,7 +171,7 @@ fn credential_cases_without(without: &[(&str, &str)]) -> Vec<CapCase> {
     for method in CREDENTIAL_METHODS {
         for (provider, cap) in [("epic", 65_536), ("google", 65_536), ("guest", 128)] {
             if !without.contains(&(*method, provider)) {
-                cases.push(credential_case(*method, provider, cap));
+                cases.push(credential_case(method, provider, cap));
             }
         }
     }

@@ -336,6 +336,7 @@ fn input<'a>(req: &'a InvokeCall, key: &str) -> &'a str {
 }
 
 /// The picked actions; none picked is an empty list, which the service accepts.
+#[allow(clippy::result_large_err)] // the Err is the finished form-error outcome the callers return as is
 fn picked_actions(req: &InvokeCall) -> Result<Vec<String>, InvokeOutcome> {
     match input(req, FIELD_ACTIONS) {
         "" => Ok(Vec::new()),

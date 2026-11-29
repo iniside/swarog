@@ -24,11 +24,14 @@ use store::RepositoryId;
 use testdb::test_pool;
 use tokio::sync::Notify;
 
+/// One recorded `declare_kind` call: owner, kind, actions, and the lore readiness verdict then.
+type DeclareCall = (String, String, Vec<String>, Result<(), String>);
+
 /// An `AuthzCatalog` answering `declare_kind` from `answers` (empty: Ok) and recording each
 /// call with the lore readiness verdict at the time of the call.
 struct FakeCatalog {
     answers: Mutex<VecDeque<Result<(), Error>>>,
-    calls: Mutex<Vec<(String, String, Vec<String>, Result<(), String>)>>,
+    calls: Mutex<Vec<DeclareCall>>,
     ready: OnceLock<httpmw::ReadyCheck>,
 }
 
@@ -441,7 +444,7 @@ impl AuthzQuery for FakeAuthz {
         assert_eq!((kind.as_str(), action.as_str()), (KIND, "read"));
         self.record(Call::ResourcesFor(cursor.clone(), limit))?;
         let global = self.global.lock().unwrap().get(&principal.id).cloned().unwrap_or_default();
-        if global.iter().any(|held| *held == action) {
+        if global.contains(&action) {
             return Ok(Resources::All);
         }
         let only = self.only.lock().unwrap().clone();
