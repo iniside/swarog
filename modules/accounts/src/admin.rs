@@ -19,10 +19,11 @@ use controlplane::{
 };
 use controlplane::{decode_field, duration_secs, encode_field, order, FieldValue};
 use accountsapi::{grant_types, scopes, MAX_ACCESS_TOKEN_BYTES, SWAROG_AUDIENCE};
+use authzapi::is_web_audience;
 use opsapi::Error;
 
 use crate::clients::{
-    canonical_grants, canonical_scopes, is_web_audience, listed_lines, redirect_uri_refusal, root_domain_refusal,
+    canonical_grants, canonical_scopes, listed_lines, redirect_uri_refusal, root_domain_refusal,
     ClientRow, NewClient, CONFIDENTIAL_GRANTS, DEFAULT_DEVICE_CODE_TTL_SECS, DEFAULT_GRANTS, MAX_AUDIENCE_BYTES,
     MAX_CLIENT_NAME_BYTES, MAX_DEVICE_CODE_TTL_SECS, MAX_REDIRECT_URIS, MAX_ROOT_DOMAINS,
     MIN_DEVICE_CODE_TTL_SECS,

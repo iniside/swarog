@@ -131,6 +131,15 @@ pub fn check_actions(field: &str, actions: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
+/// Whether `audience` starts with `http://` or `https://`, in any ASCII case: a web audience.
+/// Every [`ResourceServer::audience`] is one, so a token issuer that keeps its clients' audiences
+/// outside this set never gives a client's token a resource server's audience.
+pub fn is_web_audience(audience: &str) -> bool {
+    ["http://", "https://"]
+        .iter()
+        .any(|scheme| audience.get(..scheme.len()).is_some_and(|head| head.eq_ignore_ascii_case(scheme)))
+}
+
 /// What a principal is: a player or a service client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum PrincipalKind {

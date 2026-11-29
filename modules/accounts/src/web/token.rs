@@ -9,7 +9,7 @@ use std::sync::Arc;
 use accountsapi::grant_types::{AUTHORIZATION_CODE, DEVICE_CODE, REFRESH_TOKEN, TOKEN_EXCHANGE};
 use accountsapi::scopes::OPENID;
 use accountsapi::{SWAROG_AUDIENCE, TOKEN_TYPE_ACCESS};
-use authzapi::{Principal, PrincipalKind, ResourceAccess, ResourceGrant};
+use authzapi::{is_web_audience, Principal, PrincipalKind, ResourceAccess, ResourceGrant};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -23,7 +23,7 @@ use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 
 use super::Web;
-use crate::clients::{is_web_audience, TokenClient};
+use crate::clients::TokenClient;
 use crate::codes::RedeemedGrant;
 use crate::device_codes::DevicePoll;
 use crate::jwt::{AccessClaims, Tokens};

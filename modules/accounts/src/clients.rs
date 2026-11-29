@@ -178,14 +178,6 @@ pub(crate) fn root_domain_refusal(domain: &str) -> Option<String> {
     }
 }
 
-/// Whether `audience` starts with `http://` or `https://`, in any ASCII case: a resource server's
-/// audience, which no client may carry.
-pub(crate) fn is_web_audience(audience: &str) -> bool {
-    ["http://", "https://"]
-        .iter()
-        .any(|scheme| audience.get(..scheme.len()).is_some_and(|head| head.eq_ignore_ascii_case(scheme)))
-}
-
 /// Inserts the dev client when absent; an existing row, operator edits included, is kept.
 pub(crate) async fn seed_dev_client<'e, E: sqlx::PgExecutor<'e>>(db: E) -> sqlx::Result<()> {
     sqlx::query(

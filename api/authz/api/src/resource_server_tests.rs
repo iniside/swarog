@@ -1,6 +1,7 @@
 use crate::{
-    check_name, ResourceGrant, ResourceServer, MAX_ACTIONS, MAX_RESOURCE_ANSWER_JSON_BYTES, MAX_RESOURCE_AUDIENCE_BYTES,
-    MAX_RESOURCE_GRANT_BYTES, MAX_RESOURCE_ID_BYTES, MAX_RESOURCE_ID_TEMPLATE_BYTES, MAX_RESOURCE_TEMPLATE_BYTES, MAX_RESOURCE_URL_BYTES,
+    check_name, is_web_audience, ResourceGrant, ResourceServer, MAX_ACTIONS, MAX_RESOURCE_ANSWER_JSON_BYTES,
+    MAX_RESOURCE_AUDIENCE_BYTES, MAX_RESOURCE_GRANT_BYTES, MAX_RESOURCE_ID_BYTES, MAX_RESOURCE_ID_TEMPLATE_BYTES,
+    MAX_RESOURCE_TEMPLATE_BYTES, MAX_RESOURCE_URL_BYTES,
 };
 use opsapi::Status;
 
@@ -64,6 +65,28 @@ fn the_audience_is_a_web_url_with_a_host() {
     let long = |len: usize| format!("https://h/{}", "a".repeat(len - "https://h/".len()));
     accepted(|s| s.audience = long(MAX_RESOURCE_AUDIENCE_BYTES));
     refused("audience", |s| s.audience = long(MAX_RESOURCE_AUDIENCE_BYTES + 1));
+}
+
+/// The URL parser reads `https:/h` and `https:h` as `https://h/`; neither is a web audience, so a
+/// token issuer that keeps its clients' audiences outside the web ones would refuse every answer.
+#[test]
+fn the_audience_is_a_web_audience() {
+    refused("audience", |s| s.audience = "https:/lore.example".into());
+    refused("audience", |s| s.audience = "https:lore.example".into());
+    refused("audience", |s| s.audience = "HTTP:lore.example".into());
+    accepted(|s| s.audience = "HTTPS://lore.example".into());
+    accepted(|s| s.audience = "Http://lore.example".into());
+}
+
+#[test]
+fn a_web_audience_starts_with_http_or_https_in_any_case() {
+    for web in ["http://x", "https://x", "HTTP://x", "HtTpS://lore.example", "https://"] {
+        assert!(is_web_audience(web), "{web:?}");
+    }
+    let not_web = ["", "lore", "https:/x", "https:x", "http:", "ftp://x", " https://x", "httpx://x", "é://x"];
+    for audience in not_web {
+        assert!(!is_web_audience(audience), "{audience:?}");
+    }
 }
 
 #[test]

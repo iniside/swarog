@@ -3,16 +3,17 @@
 use opsapi::Error;
 
 use crate::{
-    check_actions, ResourceGrant, ResourceServer, MAX_ACTIONS, MAX_RESOURCE_AUDIENCE_BYTES, MAX_RESOURCE_GRANT_BYTES,
-    MAX_RESOURCE_ID_BYTES, MAX_RESOURCE_ID_TEMPLATE_BYTES, MAX_RESOURCE_TEMPLATE_BYTES, RESOURCE_ID_PLACEHOLDER,
+    check_actions, is_web_audience, ResourceGrant, ResourceServer, MAX_ACTIONS, MAX_RESOURCE_AUDIENCE_BYTES,
+    MAX_RESOURCE_GRANT_BYTES, MAX_RESOURCE_ID_BYTES, MAX_RESOURCE_ID_TEMPLATE_BYTES, MAX_RESOURCE_TEMPLATE_BYTES,
+    RESOURCE_ID_PLACEHOLDER,
 };
 
 impl ResourceServer {
     /// Checks every field rule, with no I/O; the first field that breaks one is Invalid, named
     /// in the message. Every string is ASCII with no control character, space, `"` or `\`, so
-    /// its JSON form is its own bytes. `audience` is an `http` or `https` URL with a host, at
-    /// most [`MAX_RESOURCE_AUDIENCE_BYTES`]. `resource_template`, at most
-    /// [`MAX_RESOURCE_TEMPLATE_BYTES`], holds [`RESOURCE_ID_PLACEHOLDER`] once, after the `/`
+    /// its JSON form is its own bytes. `audience` is an `http` or `https` URL with a host that
+    /// [`is_web_audience`] accepts, at most [`MAX_RESOURCE_AUDIENCE_BYTES`]. `resource_template`,
+    /// at most [`MAX_RESOURCE_TEMPLATE_BYTES`], holds [`RESOURCE_ID_PLACEHOLDER`] once, after the `/`
     /// that starts its path and not within two bytes after a `%`; with an id in its place it is
     /// an `http` or `https` URL with a host and no fragment, written as the URL parser writes
     /// it. `resource_id_template`, at most [`MAX_RESOURCE_ID_TEMPLATE_BYTES`], holds the
@@ -21,6 +22,9 @@ impl ResourceServer {
     /// every action, is at most [`MAX_RESOURCE_GRANT_BYTES`].
     pub fn validate(&self) -> Result<(), Error> {
         web_url("server.audience", &self.audience, MAX_RESOURCE_AUDIENCE_BYTES)?;
+        if !is_web_audience(&self.audience) {
+            return Err(Error::invalid("server.audience: does not start with http:// or https://"));
+        }
         resource_template(&self.resource_template)?;
         template("server.resource_id_template", &self.resource_id_template, MAX_RESOURCE_ID_TEMPLATE_BYTES)?;
         if self.actions.is_empty() {
