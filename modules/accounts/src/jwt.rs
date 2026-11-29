@@ -8,6 +8,7 @@ use accountsapi::{
     Revoked, TokenStateSnapshot, ACCESS_EXP_LEEWAY, ACCESS_TOKEN_TYP, ACCESS_TTL_MINUTES,
     MAX_ACCESS_TOKEN_BYTES, MAX_CLIENT_ID_BYTES, MAX_HANDLE_BYTES, SWAROG_AUDIENCE,
 };
+use authzapi::{ResourceGrant, MAX_RESOURCE_AUDIENCE_BYTES, MAX_RESOURCE_GRANT_BYTES};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
@@ -36,16 +37,10 @@ pub(crate) struct AccessClaims {
     pub(crate) preferred_username: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) root_domains: Vec<String>,
-    /// Present only on a token a token exchange mints, for one resource of one resource server.
+    /// Present only on a token a token exchange mints: the one grant authz answered, in authz's
+    /// serde shape, so [`MAX_RESOURCE_GRANT_BYTES`] bounds it as written here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) resources: Vec<ResourceClaim>,
-}
-
-/// One resource of a minted token: its id and the actions the token carries on it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct ResourceClaim {
-    pub(crate) resource_id: String,
-    pub(crate) permission: Vec<String>,
+    pub(crate) resources: Vec<ResourceGrant>,
 }
 
 /// The `typ` header of an id_token. Both access verifiers accept only [`ACCESS_TOKEN_TYP`], so
@@ -144,6 +139,68 @@ impl Tokens {
         }
     }
 
+    /// The claims of the token a token exchange mints at `now` (Unix seconds) from `subject`,
+    /// an access token of this issuer: `aud` `audience`, `resources` `[grant]`, the subject's
+    /// player, client, family and handle, no root domains, and an `exp` never past the subject's.
+    fn resource_claims(
+        &self,
+        subject: &AccessClaims,
+        audience: &str,
+        grant: ResourceGrant,
+        now: i64,
+    ) -> AccessClaims {
+        AccessClaims {
+            iss: self.issuer.clone(),
+            sub: subject.sub.clone(),
+            aud: audience.to_string(),
+            client_id: subject.client_id.clone(),
+            sid: subject.sid.clone(),
+            iat: now,
+            exp: subject.exp.min(now.saturating_add(ACCESS_TTL_SECS)),
+            jti: crate::store::new_token(),
+            preferred_username: subject.preferred_username.clone(),
+            root_domains: Vec::new(),
+            resources: vec![grant],
+        }
+    }
+
+    /// Signs [`Tokens::resource_claims`] with the active key read on `conn` and answers the
+    /// token with its claims. It refuses an `audience` over [`MAX_RESOURCE_AUDIENCE_BYTES`] or a
+    /// `grant` whose `serde_json` form is over [`MAX_RESOURCE_GRANT_BYTES`], before signing, and
+    /// a signed token over [`MAX_ACCESS_TOKEN_BYTES`]: authz refuses a declaration past the first
+    /// two, so only an authz of another build answers past them.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no grant calls it yet; the expectation fails once one does"))]
+    pub(crate) async fn mint_resource(
+        &self,
+        conn: &mut PgConnection,
+        subject: &AccessClaims,
+        audience: &str,
+        grant: ResourceGrant,
+        now: i64,
+    ) -> anyhow::Result<(String, AccessClaims)> {
+        if audience.len() > MAX_RESOURCE_AUDIENCE_BYTES {
+            anyhow::bail!(
+                "accounts: authz answered a resource audience of {} bytes, over its {MAX_RESOURCE_AUDIENCE_BYTES}",
+                audience.len()
+            );
+        }
+        let grant_bytes = serde_json::to_vec(&grant)?.len();
+        if grant_bytes > MAX_RESOURCE_GRANT_BYTES {
+            anyhow::bail!(
+                "accounts: authz answered a resource grant of {grant_bytes} bytes, over its {MAX_RESOURCE_GRANT_BYTES}"
+            );
+        }
+        let claims = self.resource_claims(subject, audience, grant, now);
+        let token = self.sign(conn, &claims).await?;
+        if token.len() > MAX_ACCESS_TOKEN_BYTES {
+            anyhow::bail!(
+                "accounts: a signed resource token of {} bytes, over the {MAX_ACCESS_TOKEN_BYTES} a verifier accepts",
+                token.len()
+            );
+        }
+        Ok((token, claims))
+    }
+
     /// Signs access token `claims` as `typ` [`ACCESS_TOKEN_TYP`] with the active key.
     pub(crate) async fn sign(&self, conn: &mut PgConnection, claims: &AccessClaims) -> anyhow::Result<String> {
         self.sign_typed(conn, ACCESS_TOKEN_TYP, claims).await
@@ -207,7 +264,7 @@ impl Tokens {
         Ok(self.sign(conn, &self.longest_claims(audience, root_domains)).await?.len())
     }
 
-    fn longest_claims(&self, audience: &str, root_domains: &[String]) -> AccessClaims {
+    pub(crate) fn longest_claims(&self, audience: &str, root_domains: &[String]) -> AccessClaims {
         let uuid = "ffffffff-ffff-ffff-ffff-ffffffffffff";
         let minted = MintedAccess {
             client_id: "x".repeat(MAX_CLIENT_ID_BYTES),
@@ -221,15 +278,34 @@ impl Tokens {
         self.claims(uuid, uuid, &minted)
     }
 
+    /// The longest claims of a token a token exchange mints with a grant of `grant_bytes`: the
+    /// longest subject, an audience of [`MAX_RESOURCE_AUDIENCE_BYTES`] and no root domains. It
+    /// reads no resource server, so no declared row bears on it.
+    pub(crate) fn longest_resource_claims(&self, grant_bytes: usize) -> AccessClaims {
+        let mut claims = self.longest_claims(&"x".repeat(MAX_RESOURCE_AUDIENCE_BYTES), &[]);
+        claims.resources = vec![grant_of_bytes(grant_bytes)];
+        claims
+    }
+
     /// Fails when an access token of this issuer can be over [`MAX_ACCESS_TOKEN_BYTES`]: for a
-    /// client of the default [`SWAROG_AUDIENCE`] and no root domains, or for any client stored
-    /// in `oidc_clients`, read on `conn`.
+    /// client of the default [`SWAROG_AUDIENCE`] and no root domains, for a token exchange's
+    /// token within authz's bounds ([`Tokens::longest_resource_claims`] with a grant of
+    /// [`MAX_RESOURCE_GRANT_BYTES`]), or for any client stored in `oidc_clients`, read on `conn`.
     pub(crate) async fn check_token_size(&self, conn: &mut PgConnection) -> anyhow::Result<()> {
         let len = self.longest_token_bytes(conn, SWAROG_AUDIENCE, &[]).await?;
         if len > MAX_ACCESS_TOKEN_BYTES {
             anyhow::bail!(
                 "accounts: an access token for issuer {} can be {len} bytes, over the {MAX_ACCESS_TOKEN_BYTES} \
                  a verifier accepts. Remedy: a shorter ACCOUNTS_OIDC_ISSUER.",
+                self.issuer
+            );
+        }
+        let worst = self.longest_resource_claims(MAX_RESOURCE_GRANT_BYTES);
+        let len = self.sign(conn, &worst).await?.len();
+        if len > MAX_ACCESS_TOKEN_BYTES {
+            anyhow::bail!(
+                "accounts: a token exchange's token for issuer {} can be {len} bytes, over the \
+                 {MAX_ACCESS_TOKEN_BYTES} a verifier accepts. Remedy: a shorter ACCOUNTS_OIDC_ISSUER.",
                 self.issuer
             );
         }
@@ -338,16 +414,21 @@ impl Tokens {
         if now > claims.exp.saturating_add(ACCESS_EXP_LEEWAY.as_secs() as i64) {
             return None;
         }
-        let cut_off = |list: &[Revoked], id: &str| {
-            list.iter().any(|r| r.id == id && claims.iat <= r.revoked_at_unix)
-        };
-        if snapshot.revoked_families.contains(&claims.sid)
-            || cut_off(&snapshot.revoked_players, &claims.sub)
-            || cut_off(&snapshot.revoked_clients, &claims.client_id)
-        {
+        if Tokens::cut_off(snapshot, &claims) {
             return None;
         }
         Some(claims)
+    }
+
+    /// Whether a revocation of `snapshot` refuses `claims`: its family is revoked, or its
+    /// player or client was revoked at or after its `iat`.
+    pub(crate) fn cut_off(snapshot: &TokenStateSnapshot, claims: &AccessClaims) -> bool {
+        let before = |list: &[Revoked], id: &str| {
+            list.iter().any(|r| r.id == id && claims.iat <= r.revoked_at_unix)
+        };
+        snapshot.revoked_families.contains(&claims.sid)
+            || before(&snapshot.revoked_players, &claims.sub)
+            || before(&snapshot.revoked_clients, &claims.client_id)
     }
 
     /// The claims of `token` when it is an ES256 `at+jwt` signed by a key of `snapshot`, of
@@ -374,4 +455,13 @@ impl Tokens {
     pub(crate) fn unix_now() -> i64 {
         SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
     }
+}
+
+/// A grant whose `serde_json` form is `bytes` long (or its shortest, when `bytes` is less): no
+/// action and an id of `x`s, which JSON writes as is. A signed token's length follows its
+/// claims' JSON length alone, so this grant signs as long as any grant of `bytes`.
+pub(crate) fn grant_of_bytes(bytes: usize) -> ResourceGrant {
+    let empty = ResourceGrant { resource_id: String::new(), permission: Vec::new() };
+    let shortest = serde_json::to_vec(&empty).map_or(0, |json| json.len());
+    ResourceGrant { resource_id: "x".repeat(bytes.saturating_sub(shortest)), permission: Vec::new() }
 }

@@ -143,6 +143,149 @@ async fn the_boot_size_check_refuses_an_oversized_stored_client() {
     assert!(err.contains(&format!("client {client_id}")), "{err}");
 }
 
+/// The longest token a token exchange mints within authz's bounds measures as authzapi's
+/// `MAX_RESOURCE_GRANT_BYTES` doc states: 3581 bytes under a 128-byte issuer, and 1410 the
+/// largest grant that fits `MAX_ACCESS_TOKEN_BYTES`.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_resource_token_worst_case_matches_the_authz_bounds() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, _svc) = wired(&pool).await;
+    let mut conn = pool.acquire().await.unwrap();
+    let prefix = "https://";
+    let issuer = format!("{prefix}{}", "a".repeat(128 - prefix.len()));
+    assert_eq!(issuer.len(), 128);
+    let tokens = Tokens::new(pool.clone(), "accounts", issuer, Arc::new(OnceLock::from(dev_kek())));
+    for bytes in [authzapi::MAX_RESOURCE_GRANT_BYTES, 1410, 1411] {
+        let grant = crate::jwt::grant_of_bytes(bytes);
+        assert_eq!(serde_json::to_vec(&grant).unwrap().len(), bytes, "a grant of {bytes} bytes");
+    }
+
+    let longest = |bytes: usize| {
+        let claims = tokens.longest_resource_claims(bytes);
+        assert_eq!(claims.aud.len(), authzapi::MAX_RESOURCE_AUDIENCE_BYTES);
+        claims
+    };
+    let worst = longest(authzapi::MAX_RESOURCE_GRANT_BYTES);
+    let largest = longest(1410);
+    let over = longest(1411);
+    assert_eq!(tokens.sign(&mut conn, &worst).await.unwrap().len(), 3581);
+    assert!(tokens.sign(&mut conn, &largest).await.unwrap().len() <= accountsapi::MAX_ACCESS_TOKEN_BYTES);
+    assert!(tokens.sign(&mut conn, &over).await.unwrap().len() > accountsapi::MAX_ACCESS_TOKEN_BYTES);
+}
+
+/// The boot size check measures a token exchange's longest token from authz's constants: an
+/// issuer whose Swarog tokens fit but whose resource tokens can be over the cap fails it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_boot_size_check_refuses_an_issuer_too_long_for_a_resource_token() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, _svc) = wired(&pool).await;
+    let mut conn = pool.acquire().await.unwrap();
+    let long = Tokens::new(
+        pool.clone(),
+        "accounts",
+        format!("https://{}.example/accounts/oidc", "a".repeat(700)),
+        Arc::new(OnceLock::from(dev_kek())),
+    );
+    let swarog = long.longest_token_bytes(&mut conn, accountsapi::SWAROG_AUDIENCE, &[]).await.unwrap();
+    assert!(swarog <= accountsapi::MAX_ACCESS_TOKEN_BYTES, "the Swarog case alone fails at {swarog} bytes");
+
+    let err = long.check_token_size(&mut conn).await.unwrap_err().to_string();
+    assert!(err.contains("a token exchange's token"), "{err}");
+    assert!(err.contains("ACCOUNTS_OIDC_ISSUER"), "{err}");
+}
+
+/// A subject access token of a Swarog client with root domains, minted at `iat`.
+fn resource_subject(tokens: &Tokens, sub: &str, sid: &str, iat: i64) -> crate::jwt::AccessClaims {
+    let mut minted = swarog_mint(TEST_CLIENT_ID, iat);
+    minted.root_domains = vec!["play.example".to_string()];
+    tokens.claims(sub, sid, &minted)
+}
+
+fn lore_grant() -> authzapi::ResourceGrant {
+    authzapi::ResourceGrant {
+        resource_id: "urc-0123abcd".to_string(),
+        permission: vec!["read".to_string(), "write".to_string()],
+    }
+}
+
+/// A minted resource token carries the subject's player, client, family and handle, `aud` the
+/// answer's audience and its one grant, no root domains, and an `exp` never past the
+/// subject's; the Swarog verifiers refuse it by audience.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_minted_resource_token_carries_one_grant_and_never_outlives_its_subject() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let tokens = &svc.tokens;
+    let (sub, sid) = (random_uuid(&pool).await, random_uuid(&pool).await);
+    let now = Tokens::unix_now();
+    let audience = "https://lore.example/api";
+    let mut conn = pool.acquire().await.unwrap();
+
+    let subject = resource_subject(tokens, &sub, &sid, now - 60);
+    let (token, claims) = tokens.mint_resource(&mut conn, &subject, audience, lore_grant(), now).await.unwrap();
+    assert_eq!(claims.exp, subject.exp, "the minted token outlives its subject");
+    assert_eq!(tokens.verify_signed(&token, audience).await.unwrap(), Some(claims.clone()));
+    assert_eq!(
+        (claims.iss.as_str(), claims.sub.as_str(), claims.aud.as_str(), claims.client_id.as_str()),
+        (tokens.issuer(), sub.as_str(), audience, TEST_CLIENT_ID)
+    );
+    assert_eq!((claims.sid.as_str(), claims.iat), (sid.as_str(), now));
+    assert_eq!(claims.preferred_username, subject.preferred_username);
+    assert_ne!(claims.jti, subject.jti);
+    assert_eq!(claims.resources, vec![lore_grant()]);
+
+    let json = unverified_claims(&token);
+    let mut names: Vec<&str> = json.as_object().unwrap().keys().map(String::as_str).collect();
+    names.sort_unstable();
+    let want = ["aud", "client_id", "exp", "iat", "iss", "jti", "preferred_username", "resources", "sid", "sub"];
+    assert_eq!(names, want, "a minted token carries root domains or misses a claim");
+    let resources = serde_json::json!([{"resource_id": "urc-0123abcd", "permission": ["read", "write"]}]);
+    assert_eq!(json["resources"], resources);
+
+    let snapshot = tokens.snapshot().await.unwrap();
+    assert_eq!(tokens.verify_access(&token).await.unwrap(), None, "verify_access took a resource token");
+    assert_eq!(Tokens::verify_against(&snapshot, &token, now), None, "verify_against took a resource token");
+
+    let mut lasting = subject.clone();
+    lasting.exp = now + 10 * crate::jwt::ACCESS_TTL_SECS;
+    let (_, capped) = tokens.mint_resource(&mut conn, &lasting, audience, lore_grant(), now).await.unwrap();
+    assert_eq!(capped.exp, now + crate::jwt::ACCESS_TTL_SECS, "the minted token outlives the access TTL");
+}
+
+/// The mint refuses an answer over authz's bounds, which only an authz of another build sends,
+/// and a signed token over the cap; an answer at the bounds mints under the test issuer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mint_past_a_bound_is_refused() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let tokens = &svc.tokens;
+    let (sub, sid) = (random_uuid(&pool).await, random_uuid(&pool).await);
+    let now = Tokens::unix_now();
+    let mut conn = pool.acquire().await.unwrap();
+    let subject = resource_subject(tokens, &sub, &sid, now);
+    let at_cap = "x".repeat(authzapi::MAX_RESOURCE_AUDIENCE_BYTES);
+    let grant_cap = || crate::jwt::grant_of_bytes(authzapi::MAX_RESOURCE_GRANT_BYTES);
+
+    tokens.mint_resource(&mut conn, &subject, &at_cap, grant_cap(), now).await.unwrap();
+
+    let over_audience = format!("{at_cap}x");
+    let err = tokens.mint_resource(&mut conn, &subject, &over_audience, lore_grant(), now).await.unwrap_err();
+    assert!(err.to_string().contains("resource audience"), "{err}");
+
+    let over_grant = crate::jwt::grant_of_bytes(authzapi::MAX_RESOURCE_GRANT_BYTES + 1);
+    let err = tokens.mint_resource(&mut conn, &subject, &at_cap, over_grant, now).await.unwrap_err();
+    assert!(err.to_string().contains("resource grant"), "{err}");
+
+    let long = Tokens::new(
+        pool.clone(),
+        "accounts",
+        format!("https://{}.example/accounts/oidc", "a".repeat(2500)),
+        Arc::new(OnceLock::from(dev_kek())),
+    );
+    let err = long.mint_resource(&mut conn, &subject, &at_cap, grant_cap(), now).await.unwrap_err();
+    assert!(err.to_string().contains("signed resource token"), "{err}");
+}
+
 /// An id_token is signed by the active key as `typ` JWT with the D7 claims, `aud` the client's
 /// id, and neither access verifier takes it for an access token.
 #[tokio::test(flavor = "multi_thread")]
