@@ -667,7 +667,16 @@ fn main() -> std::process::ExitCode {
     };
     let (lease_kind, run_id) = lease.description();
     println!("[splitproof] rollout lease: {lease_kind} ({run_id})");
-    let result = runtime.block_on(run(root, run_dir));
+    // `run`'s future, polled under `block_on`, outgrows the main thread's stack (1 MB on
+    // Windows), so the proof runs on a thread with a stack sized for it.
+    let result = std::thread::scope(|scope| {
+        let proof = std::thread::Builder::new()
+            .name("splitproof".into())
+            .stack_size(PROOF_STACK_BYTES)
+            .spawn_scoped(scope, || runtime.block_on(run(root, run_dir)))
+            .context("spawn the proof thread")?;
+        proof.join().unwrap_or_else(|_| Err(anyhow::anyhow!("the proof thread panicked")))
+    });
     drop(runtime);
     drop(lease);
     match result {
@@ -682,6 +691,9 @@ fn main() -> std::process::ExitCode {
         }
     }
 }
+
+/// The proof thread's stack: `run`'s future and the poll frames of its check groups.
+const PROOF_STACK_BYTES: usize = 64 * 1024 * 1024;
 
 async fn run(root: PathBuf, run_dir: PathBuf) -> Result<u32> {
     let environment = EnvironmentSnapshot::capture();

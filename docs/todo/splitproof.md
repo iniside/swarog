@@ -1,6 +1,6 @@
 # Splitproof
 
-Last updated: 2026-11-28
+Last updated: 2026-11-29
 
 ## In progress
 
@@ -85,16 +85,6 @@ _None._
 - [ ] **A mid-pass error hides the later NA checks**
   An error inside the NA pass reports `[NA0]` red and the later NA ids do not appear at
   all.
-
-### Known limits (admin-control-plane-redesign step 19)
-
-- [ ] **The harness can overflow the main thread's stack**
-  `runtime.block_on(run(root, run_dir))` (`tools/splitproof/src/main.rs:701`) polls the
-  whole check future on the main thread (1 MB on Windows); in one Step 19 run it failed
-  with "thread 'main' has overflowed its stack". 360cb180 boxed the storage admin call
-  sites as a workaround; the next group of inline checks can hit it again. A fix runs
-  `run` on a thread with a larger stack or boxes the check groups. Owner 2026-11-22:
-  deferred.
 
 ### Known limits (oidc-device-grant step 6)
 

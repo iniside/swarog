@@ -1,6 +1,12 @@
 # Splitproof
 
-Last updated: 2026-11-23
+Last updated: 2026-11-29
+
+- [x] **The harness can overflow the main thread's stack** (2026-11-29, lore-token-exchange step 7)
+  `runtime.block_on(run(root, run_dir))` polled the whole check future on the main thread
+  (1 MB on Windows). The step 7 red run overflowed it in the split pass after [PH3]; `main`
+  now runs `block_on` on a scoped `splitproof` thread with a 64 MiB stack
+  (`PROOF_STACK_BYTES`), and the red and green runs that followed finished both topologies.
 
 - [x] **`[M3b]` posts `create_role` to the razed `/admin/api-keys`** (2026-11-23, admin-control-plane-redesign step 21)
   SPLITPROOF-06. The monolith-local block that asserts `[M3a]` and `[M3b]`

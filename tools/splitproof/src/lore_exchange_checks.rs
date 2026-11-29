@@ -32,8 +32,19 @@
 //!   read or write, or a fixture the exchange needs (the client, the player, the login token, the
 //!   grant) missing.
 //!
-//! Break runs (each a full splitproof run, then reverted; 2026-11-29, step 7): see the step 7
-//! report; the green run is recorded there too.
+//! Break runs (each a full splitproof run, then reverted; 2026-11-29, step 7; the green run had
+//! every [LX] check and [SK5]/[SK5m] green and no new or stale red):
+//! - Four breaks in one run: the fleet's two `LORE_*` inserts for lore-svc dropped
+//!   (`tools/processctl/src/fleet.rs`), accounts-svc's optional authz stub removed
+//!   (`cmd/accounts-svc/src/lib.rs`), and in authz's `resource_access`
+//!   (`modules/authz/src/service.rs`) the `server.actions` filter and the `required_action`
+//!   `Denied` branch dropped. LX1 red (`row=None`), LX2 and LX3 red (`token=503
+//!   error="temporarily_unavailable"`), LX2m red (`token=200`, the permission carrying
+//!   `create-repo`), LX3m red (`token=200 token_minted=true`); LX1m and LX4 green, the rest as
+//!   the baseline.
+//! - accounts-svc's authz stub made `Stub::new` (`cmd/accounts-svc/src/lib.rs`): the run stopped
+//!   at the boot gate, `accounts-svc did not become healthy on :8084`, before any check; [LX4]
+//!   asserts the boot order that makes that gate the proof.
 
 use std::net::SocketAddr;
 
