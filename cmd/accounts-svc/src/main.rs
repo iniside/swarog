@@ -15,10 +15,24 @@
 //! (`/healthz`, `/readyz`, `/metrics`). `player.registered` is appended to the shared
 //! durable log (app-owned plane, DB ⇒ plane); consumers (audit-svc) pull it with their
 //! own workers — no per-process events env, no relay, no `POST /events` sink.
+//!
+//! It dials authz-svc (`AUTHZ_EDGE_ADDR`) through an optional stub: the token exchange asks
+//! authz about the requested resource, and with authz-svc down this process stays ready while
+//! an exchange answers `temporarily_unavailable`.
 
 use std::sync::{Arc, Mutex};
 
 use lifecycle::ProcessWiring;
+
+/// Reads `env_key`, falling back to `default` when unset or blank — a NUMERIC
+/// `host:port` (Rust's `SocketAddr` needs a literal IP). The run scripts set the peer
+/// edge addresses.
+fn env_addr(env_key: &str, default: &str) -> String {
+    std::env::var(env_key)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| default.to_string())
+}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -29,7 +43,8 @@ async fn main() -> anyhow::Result<()> {
     // contributions onto this server after Build, then `listen`s it.
     let edge_server = Arc::new(Mutex::new(edge::Server::new()));
 
-    let mods = accounts_svc::modules(&ProcessWiring::new());
+    let wiring = ProcessWiring::new().with_peer("authz", env_addr("AUTHZ_EDGE_ADDR", "127.0.0.1:9018"));
+    let mods = accounts_svc::modules(&wiring);
 
     // Serves accounts.* on its own mTLS edge (EDGE_ADDR); no player front — accounts
     // is fronted by front processes' gateways (HTTP/QUIC), plus its own Epic OAuth routes.

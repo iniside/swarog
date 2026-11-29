@@ -116,6 +116,9 @@ fn full_fleet_env_goldens() {
                 ("ACCOUNTS_SIGNING_KEK", "c3dhcm9nLWRldi1hY2NvdW50cy1zaWduaW5nLWtlayE="),
                 ("ACCOUNTS_OIDC_ISSUER", "http://localhost:8082/accounts/oidc"),
                 ("TRUSTED_PROXY_CIDRS", "127.0.0.1/32"),
+                // A literal, not a composed peer: authz-svc peers on accounts-svc, so an Edge
+                // peer block would need authz-svc to boot first.
+                ("AUTHZ_EDGE_ADDR", "127.0.0.1:9018"),
             ],
         ),
         (
@@ -138,6 +141,8 @@ fn full_fleet_env_goldens() {
                 ("EDGE_CA_CERT", CA_CERT),
                 ("EDGE_CA_KEY", CA_KEY),
                 ("AUTHZ_EDGE_ADDR", "127.0.0.1:9018"),
+                ("LORE_AUDIENCE", "http://lore.localhost"),
+                ("LORE_RESOURCE_TEMPLATE", "http://lore.localhost/repo/{id}"),
             ],
         ),
         (
@@ -398,6 +403,8 @@ fn full_fleet_env_goldens() {
         ("WALLET_DEV_SEED", "1"),
         ("MAIL_PROVIDER", "log"),
         ("MAIL_FROM", "dev@localhost"),
+        ("LORE_AUDIENCE", "http://lore.localhost"),
+        ("LORE_RESOURCE_TEMPLATE", "http://lore.localhost/repo/{id}"),
         ("TLS_MODE", "off"),
         ("ADMIN_COOKIE_SECURE", "0"),
         ("TRUSTED_PROXY_CIDRS", "127.0.0.1/32"),

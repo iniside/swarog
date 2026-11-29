@@ -34,7 +34,7 @@
 //!   is exactly 401 and kills nothing: C's family row stands, no family revocation is written, and its
 //!   successor still rotates at `/token` (once-wrong: the Revoke verdict killing a confidential family
 //!   for the op path, ba595de3).
-//! - [OC10] L's code exchange mints an access token whose `aud` is `LORE_AUDIENCE`; `/accounts/me`
+//! - [OC10] L's code exchange mints an access token whose `aud` is `LORE_CLIENT_AUDIENCE`; `/accounts/me`
 //!   refuses it with exactly 401 while C's Swarog-audience token, asked the same way, answers 200.
 //! - [OC11] P revokes its [OC7] access token at `/revoke` (200): its family row goes with one family
 //!   revocation, the bearer is refused by `/accounts/me` within `accounts_token_checks::REFUSAL_BOUND`
@@ -91,8 +91,10 @@ const LOGIN_CSRF: &str = "swarog_login_csrf";
 const REDIRECT_URI: &str = "http://127.0.0.1:9/oc/callback";
 /// A redirect URI on the same host that no client registers.
 const FOREIGN_REDIRECT_URI: &str = "http://127.0.0.1:9/oc/elsewhere";
-/// L's audience, which the gateway's verifier does not accept.
-const LORE_AUDIENCE: &str = "lore";
+/// L's audience, which the gateway's verifier does not accept: a client's login audience, never
+/// a web one. Not lore's `LORE_AUDIENCE` env, the web audience of its resource server, which an
+/// exchanged token carries.
+const LORE_CLIENT_AUDIENCE: &str = "lore";
 /// The `X-Forwarded-For` client of the pass's hosted sign-in, from TEST-NET-3 and used by no
 /// other check, so no sign-in bucket another check drained can refuse it.
 const SIGN_IN_CLIENT: &str = "203.0.113.79";
@@ -113,7 +115,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     public.extend(grants_both);
     let mut confidential = public.clone();
     confidential.push(("confidential", "true"));
-    let lore = [("grant_types", "authorization_code"), ("redirect_uris", REDIRECT_URI), ("audience", LORE_AUDIENCE)];
+    let lore = [("grant_types", "authorization_code"), ("redirect_uris", REDIRECT_URI), ("audience", LORE_CLIENT_AUDIENCE)];
     let pc = create_client(admin, front, pool, &format!("Oc public {nonce}"), &public).await?;
     let cc = create_client(admin, front, pool, &format!("Oc confidential {nonce}"), &confidential).await?;
     let lc = create_client(admin, front, pool, &format!("Oc lore {nonce}"), &lore).await?;
@@ -134,7 +136,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
             && pc.secret.is_none()
             && secret.starts_with("cs_")
             && stored(&cc, accountsapi::SWAROG_AUDIENCE, Some(URL_SAFE_NO_PAD.encode(Sha256::digest(secret.as_bytes()))))
-            && stored(&lc, LORE_AUDIENCE, None)
+            && stored(&lc, LORE_CLIENT_AUDIENCE, None)
             && lc.secret.is_none(),
         format!(
             "public=({}) confidential=({} secret_shown={}) lore=({})",
@@ -363,7 +365,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     p.check(
         &format!("[OC10{tag}] a Lore-audience access token from /token -> exactly 401 on /accounts/me; a Swarog-audience one -> 200"),
         c10 == 200
-            && s(&l_claims, "aud") == LORE_AUDIENCE
+            && s(&l_claims, "aud") == LORE_CLIENT_AUDIENCE
             && s(&l_header, "typ") == "at+jwt"
             && s(&l_claims, "sub") == pid
             && lore_me == 401

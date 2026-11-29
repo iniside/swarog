@@ -11,7 +11,9 @@ publish = false
 # here so every front gateway's verifier (an `accountsrpc` Stub client) pulls the keys and
 # revocations it verifies bearer JWTs against over the mutually-authenticated edge. It hosts NO gateway (FrontDoor) — the
 # single public front door lives only in gateway-svc + the monolith; the accounts module
-# still mounts its Epic OAuth browser routes on this process's own HTTP port.
+# still mounts its Epic OAuth browser routes on this process's own HTTP port. It dials
+# authz-svc through an optional `remote::Stub` (`authzrpc`'s swap closures) for the token
+# exchange; the stub adds no readiness check, so authz-svc down leaves this process ready.
 [[bin]]
 name = "accounts-svc"
 path = "src/main.rs"
@@ -22,7 +24,14 @@ lifecycle = { workspace = true }
 metrics = { workspace = true }
 edge = { workspace = true }
 accounts = { workspace = true }
+remote = { workspace = true }
+authzrpc = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 anyhow = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+authzapi = { workspace = true }
+httpmw = { workspace = true }
+opsapi = { workspace = true }

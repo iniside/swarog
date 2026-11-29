@@ -173,6 +173,17 @@ pub const PROOF_MAIL_PROVIDER: &str = "log";
 /// STARTUP on a provider without a from-address, so the pair is written together.
 pub const PROOF_MAIL_FROM: &str = "dev@localhost";
 
+/// The Lore resource server every fleet flavor declares, in both topologies: lore's
+/// `LORE_AUDIENCE` and `LORE_RESOURCE_TEMPLATE`, and the values `tools/splitproof` asserts an
+/// exchanged token against. A web audience, which no OIDC client may carry, and a template
+/// written as the URL parser writes it, so `authzapi::ResourceServer::validate` accepts the
+/// pair and lore's `init` boots. Nothing dials this host: it names a Lore server, and accounts
+/// only copies it into the token. Neither key is on an overrideable list, so no ambient value
+/// reaches a fleet.
+pub const PROOF_LORE_AUDIENCE: &str = "http://lore.localhost";
+/// The resource template beside [`PROOF_LORE_AUDIENCE`]; `{id}` is the repository id.
+pub const PROOF_LORE_RESOURCE_TEMPLATE: &str = "http://lore.localhost/repo/{id}";
+
 /// The party lease the `Proof` flavor pins (the module's floor, `MIN_LEASE_SECS`) so the
 /// harness can watch a lease expire inside its budget; Development keeps the module default.
 pub const PROOF_PARTY_LEASE_SECS: &str = "10";
@@ -841,12 +852,17 @@ pub fn game_backend_fleet_with_environment(
     };
 
     let mut accounts = service("accounts-svc", 8084, Some(9003), vec![]);
+    // accounts-svc asks authz-svc about a token exchange's resource through an optional stub,
+    // so it needs the address but no `deps` entry: authz-svc already depends on accounts-svc.
+    peer(&mut accounts.env, "AUTHZ", 9018);
     // accounts-svc serves the `Directory` a grant checks its player against.
     let mut authz = service("authz-svc", 8100, Some(9018), vec!["accounts-svc"]);
     peer(&mut authz.env, "ACCOUNTS", 9003);
     // authz-svc holds the catalog the lore kind is declared in and the grants on a repository.
     let mut lore = service("lore-svc", 8101, Some(9019), vec!["authz-svc"]);
     peer(&mut lore.env, "AUTHZ", 9018);
+    lore.env.insert("LORE_AUDIENCE".into(), PROOF_LORE_AUDIENCE.into());
+    lore.env.insert("LORE_RESOURCE_TEMPLATE".into(), PROOF_LORE_RESOURCE_TEMPLATE.into());
     let mut apikeys = service("apikeys-svc", 8091, Some(9009), vec![]);
     let audit = service("audit-svc", 8086, Some(9004), vec![]);
     let mut scheduler = service("scheduler-svc", 8087, Some(9005), vec![]);
@@ -1118,6 +1134,8 @@ pub fn game_backend_monolith(
         // `/readyz` is red by design — the no-provider readiness check is permanent.
         ("MAIL_PROVIDER", PROOF_MAIL_PROVIDER.into()),
         ("MAIL_FROM", PROOF_MAIL_FROM.into()),
+        ("LORE_AUDIENCE", PROOF_LORE_AUDIENCE.into()),
+        ("LORE_RESOURCE_TEMPLATE", PROOF_LORE_RESOURCE_TEMPLATE.into()),
     ] { env.insert(key.into(), value); }
     let overrideable_env = MONOLITH_OVERRIDEABLE_ENV;
     for key in overrideable_env {

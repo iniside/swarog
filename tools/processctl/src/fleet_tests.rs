@@ -5,8 +5,9 @@ use crate::{
     game_backend_monolith, EnvironmentSnapshot, FleetError, FleetFlavor, FleetInputs, FleetSpec,
     PgSessionCapacity, PoolBudget, ServiceSpec, HARNESS_RESERVE, PG_SESSION_BUDGET,
     PROOF_ACCOUNTS_ISSUER_MONOLITH, PROOF_ACCOUNTS_ISSUER_SPLIT, PROOF_GATEWAY_RATE_LIMIT_BURST,
-    PROOF_GATEWAY_RATE_LIMIT_RPS, PROOF_GOOGLE_CLIENT_ID, PROOF_OIDC_CLIENT_ID, PROOF_OIDC_ISSUER,
-    PROOF_OIDC_JWKS_URL, REQUIRED_MAX_CONNECTIONS,
+    PROOF_GATEWAY_RATE_LIMIT_RPS, PROOF_GOOGLE_CLIENT_ID, PROOF_LORE_AUDIENCE,
+    PROOF_LORE_RESOURCE_TEMPLATE, PROOF_OIDC_CLIENT_ID, PROOF_OIDC_ISSUER, PROOF_OIDC_JWKS_URL,
+    REQUIRED_MAX_CONNECTIONS,
 };
 use crate::fleet::{
     ACCOUNTS_OVERRIDEABLE_ENV, DEV_ACCOUNTS_ISSUER_SPLIT, DEV_ACCOUNTS_SIGNING_KEK,
@@ -368,6 +369,45 @@ fn provider_allowlists_match_the_accounts_provider_keys() {
             );
         }
     }
+}
+
+/// Both topologies declare the one Lore resource server in both flavors: lore-svc and the
+/// monolith carry the pinned `LORE_*` pair, which `authzapi::ResourceServer::validate` accepts
+/// (lore's `init` fails on a pair it refuses), and an ambient `LORE_*` reaches neither.
+/// accounts-svc gets authz-svc's edge address and no `deps` entry, since authz-svc depends on
+/// accounts-svc. A key dropped from either builder, or a pair the validator refuses, fails here.
+#[test]
+fn lore_resource_server_env_in_both_topologies() {
+    let environment = ambient(&["LORE_AUDIENCE", "LORE_RESOURCE_TEMPLATE"]);
+    let pinned = [
+        ("LORE_AUDIENCE", PROOF_LORE_AUDIENCE),
+        ("LORE_RESOURCE_TEMPLATE", PROOF_LORE_RESOURCE_TEMPLATE),
+    ];
+    for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
+        let fleet = game_backend_fleet_with_environment(&inputs(), flavor, &environment);
+        let lore = &fleet.service("lore-svc").unwrap().env;
+        let monolith = game_backend_monolith(&inputs(), flavor, &environment).env;
+        for (key, value) in pinned {
+            assert_eq!(lore.get(key).map(String::as_str), Some(value), "{flavor:?} lore-svc {key}");
+            assert_eq!(monolith.get(key).map(String::as_str), Some(value), "{flavor:?} monolith {key}");
+        }
+        let authz_edge = fleet.service("authz-svc").unwrap().edge_port.unwrap();
+        let accounts = fleet.service("accounts-svc").unwrap();
+        assert_eq!(
+            accounts.env.get("AUTHZ_EDGE_ADDR"),
+            Some(&format!("127.0.0.1:{authz_edge}")),
+            "{flavor:?} accounts-svc AUTHZ_EDGE_ADDR"
+        );
+        assert!(accounts.dependencies.is_empty(), "{flavor:?}: accounts-svc must not wait on authz-svc");
+    }
+    let server = authzapi::ResourceServer {
+        audience: PROOF_LORE_AUDIENCE.into(),
+        resource_template: PROOF_LORE_RESOURCE_TEMPLATE.into(),
+        resource_id_template: "urc-{id}".into(),
+        required_action: "read".into(),
+        actions: vec!["read".into()],
+    };
+    server.validate().expect("the fleet's Lore pair is a resource server authz accepts");
 }
 
 fn ambient(keys: &[&str]) -> EnvironmentSnapshot {
