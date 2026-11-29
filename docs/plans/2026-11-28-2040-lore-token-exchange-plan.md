@@ -112,11 +112,11 @@ and accounts stays the token issuer that copies authz's answer into the token.
 
 Landed under revision 1 and kept: Step 1 (`Stub::optional`, 28cc90d7); from Steps 2-3 `grant_types::TOKEN_EXCHANGE`,
 `TOKEN_TYPE_ACCESS`, accounts' `try_require` authz handle, `longest_claims`, `AccessClaims.resources`.
-Landed under revision 1 and removed by Step R1: the accounts registry (4dd9f0b2, 927d6f64, a6c12977): the
+Landed under revision 1 and removed by Step 2.1: the accounts registry (4dd9f0b2, 927d6f64, a6c12977): the
 `accountsapi::ResourceServers` contract, `ResourceServer`, its validator and overlap automaton, the `accountsapi →
 authzapi` and `url` dependencies, the rpc glue, the `accounts.declareResourceServer` golden, baseline and conformance
 rows, the topiccheck entry, `accounts.resource_servers` and `modules/accounts/src/resource_servers.rs`, and the stored-row
-loop in `check_token_size`. The overlap automaton and the lookup move to authz (Step R3) rather than being rewritten.
+loop in `check_token_size`. The overlap automaton and the lookup move to authz (Step 3.1) rather than being rewritten.
 Research: researcher (opus, high), 2026-11-28, anchors below.
 
 ## Decisions
@@ -145,8 +145,8 @@ Research: researcher (opus, high), 2026-11-28, anchors below.
     `ResourceGrant` (X5) with the longest id and all declared actions. authz refuses (`Invalid`) a declaration whose
     worst-case grant exceeds it. `MAX_RESOURCE_GRANT_BYTES` and `MAX_RESOURCE_AUDIENCE_BYTES` are picked so that
     accounts' worst-case exchange token fits `MAX_ACCESS_TOKEN_BYTES` with an issuer of 128 bytes (the default is far
-    shorter) and lore's eight actions fit the grant bound; R2a measures with `longest_claims` and states the numbers in
-    the constants' docs; if no values satisfy both, R2a stops and reports to the owner.
+    shorter) and lore's eight actions fit the grant bound; 2.2 measures with `longest_claims` and states the numbers in
+    the constants' docs; if no values satisfy both, 2.2 stops and reports to the owner.
   - **Order in the op:** `validate()` (no I/O), then one transaction under an authz-wide advisory lock (the existing
     `lock_key` helper, `modules/authz/src/store.rs:7-30`): the kind row and owner, the catalog subset, then the audience
     and exact template-overlap checks against other kinds' rows (Conflict), then the upsert by kind. Overlap stays the
@@ -196,7 +196,7 @@ Research: researcher (opus, high), 2026-11-28, anchors below.
 
 ### Step 1 [opus]: the optional stub — done (28cc90d7)
 
-### Step R1 [opus]: take the registry out of accounts
+### Step 2.1 [opus]: take the registry out of accounts
 (a) Delete or revert what revision 1 added for the registry (list in Revision 2): `api/accounts/api/src/{lib.rs,
 resource_server.rs,tests.rs}`, `api/accounts/api/Cargo.toml` (`authzapi`, `url`), `api/accounts/rpc/src/{lib.rs,tests.rs}`,
 `api/accounts/rpc/Cargo.toml` (the `tokio` dev-dependency; `Cargo.lock`), `modules/accounts/src/{lib.rs,resource_servers.rs,
@@ -207,31 +207,31 @@ handle through `init_with`), the `TOKEN_EXCHANGE` doc link to `ResourceServer`, 
 `docs/todo/accounts.md` and `conformance.md` items about the removed code: those about logic that moves (template URL
 check, audience canonical form, the concurrent test, the at-cap CapCase answer, count CapCases) move to
 `docs/todo/authz.md`; the lock-wait and remedy-text items close as obsolete (X1 decides the lock wait); "A resource
-server audience may equal a client audience" stays in accounts and closes in 4b (X6). R1 also drops
+server audience may equal a client audience" stays in accounts and closes in 4b (X6). 2.1 also drops
 `accounts.resource_servers` on the local dev database by hand and says so in its report.
 (b) First, so the tree never holds two registries. Three gates are touched: core-reviewer, then proof-auditor.
 (c) Keep `TOKEN_EXCHANGE`, `TOKEN_TYPE_ACCESS`, the authz handle, `longest_claims`, `AccessClaims.resources`. Bar:
 `cargo test -p accountsapi -p accountsrpc -p accounts`, the conformance, contract-golden and public-api stages green;
 `api/accounts/api/Cargo.toml` has no `authzapi`.
 
-### Step R2a [opus]: the registry contract in authzapi
+### Step 2.2 [opus]: the registry contract in authzapi
 (a) `api/authz/api/src/lib.rs` (`ResourceServer`, `validate()`, the public name rule moved from `check_name`,
 `ResourceAccess`, `ResourceGrant`, the caps and size constants of X1, the two methods), `api/authz/api/Cargo.toml` (`url`),
 every `AuthzCatalog`/`AuthzQuery` impl gets the methods (lore's fakes, accounts' test fakes, `modules/authz` answering
-`Unavailable` until R3), `modules/authz/src/service.rs` calls the moved name rule (no second copy), tests.
-(b) Needs R1. core-reviewer.
+`Unavailable` until 3.1), `modules/authz/src/service.rs` calls the moved name rule (no second copy), tests.
+(b) Needs 2.1. core-reviewer.
 (c) X1's validator per field rule and per cap; the constants' measured numbers (X1 size bound).
 
-### Step R2b [opus]: the wire glue and gates
+### Step 2.3 [opus]: the wire glue and gates
 (a) `api/authz/rpc` round-trip tests of both methods through `authzrpc::remote_factories()`, contract goldens,
-public-api baseline, conformance input rows (the new fields, CapCases probing `validate()` directly until R3), the
+public-api baseline, conformance input rows (the new fields, CapCases probing `validate()` directly until 3.1), the
 basis strings of the authz rows at `tools/conformance/src/policy.rs:203-232` that name `authz::service::check_name`.
-(b) Needs R2a. Gates touched: core-reviewer, then proof-auditor.
+(b) Needs 2.2. Gates touched: core-reviewer, then proof-auditor.
 
-### Step R3 [opus]: the registry and the query in authz
+### Step 3.1 [opus]: the registry and the query in authz
 (a) `modules/authz/src/{lib.rs (DDL),service.rs,store.rs}`, a new `modules/authz/src/resource_servers.rs` (overlap
 automaton, lookup), tests; the CapCase probes retargeted to the real op.
-(b) Needs R2b; 4b and 5 use it. It retargets the CapCase probes to the real op: core-reviewer, then proof-auditor.
+(b) Needs 2.3; 4b and 5 use it. It retargets the CapCase probes to the real op: core-reviewer, then proof-auditor.
 (c) X1's op, X2, X5's query; the overlap automaton and its tests are restored from `git show 4dd9f0b2:api/accounts/api/src/{resource_server.rs,tests.rs}`, not rewritten. Tests, each the once-wrong branch: store, re-declare replaces, kind of another owner /
 undeclared kind, action outside the catalog, audience or overlapping template of another kind → Conflict,
 over the size constants → Invalid, two concurrent overlapping declarations → exactly one (sessions filtered by their
@@ -245,13 +245,13 @@ no rows; an over-bound answer refuses to mint.
 
 ### Step 4b [opus]: the exchange grant
 As revision 1 (`token.rs`, `discovery.rs`, `store.rs`, `tests/exchange.rs`), with a fake `AuthzQuery::resource_access`;
-the intersection and `required_action` tests move to R3, 4b tests the mapping of each `ResourceAccess` arm and error,
+the intersection and `required_action` tests move to 3.1, 4b tests the mapping of each `ResourceAccess` arm and error,
 an answer whose audience equals a client audience → `temporarily_unavailable`, and one test that takes the authz handle
 through `init_with` from `key("authz","authz_query")` and sees a call reach the fake.
 
 ### Step 5 [opus]: lore declares its resource server to authz
 (a) `modules/lore/src/{catalog.rs,lib.rs,tests.rs}`, `tools/conformance/src/policy.rs` (lore stance → `EnvValidation`).
-No cmd, weles or processctl change. (b) Needs R2a (R3 for a real answer). Conformance touched: proof-auditor.
+No cmd, weles or processctl change. (b) Needs 2.2 (3.1 for a real answer). Conformance touched: proof-auditor.
 (c) X9 tests as revision 1, the fake being an `AuthzCatalog`.
 
 ### Step 6 [opus]: accounts-svc dials authz, and the Lore env in both fleets
@@ -268,7 +268,7 @@ As revision 1, with the registry documented under authz (`.claude/rules/domain-m
 readiness check; it dials no new peer), and the erratum adding revision 2 (authz absent is `temporarily_unavailable`).
 
 ## Plan-end verification
-The workspace suite (Step 7 is the plan's splitproof; Steps R1, R2b, R3 and 5 ran their gate stages).
+The workspace suite (Step 7 is the plan's splitproof; Steps 2.1, 2.3, 3.1 and 5 ran their gate stages).
 
 ## Not checked
 - A real loreserver against the minted token (Step 7 of the roadmap, the live milestone).
