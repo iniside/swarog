@@ -46,3 +46,17 @@ _None._
   If every events crate classified as another known kind, rule 5 would skip them and neither its
   guard nor rule 23 would fire. Count per kind.
   Source: proof-auditor of ba2d5e6c (2026-11-29).
+
+### Known limits (lore-token-exchange step 2.7)
+
+- [ ] **Two fail-closed scan error lines are outside the sequence test**
+  The `Err(e)` arm of `served_domains` (tools/archcheck/src/main.rs:671, rule 12) and
+  `violations.extend(http_scan_errors)` (main.rs:824, rule 17) are never hit by the fixture; deleting
+  either leaves the tests green and a scan error would pass quietly. Add a fixture that makes each scan fail.
+  Source: core-reviewer and proof-auditor of 01680b78 (2026-11-29).
+- [ ] **The sequence test fixture copies OTHER_PLACES by hand**
+  `place_members` hard-codes the four places in order; build them from `OTHER_PLACES`.
+  Source: proof-auditor of 01680b78 (2026-11-29).
+- [ ] **Stale comment above the rule 23 call**
+  main.rs:489 still says "every member under api/, modules/, cmd/, demos/ or core/".
+  Source: core-reviewer of 01680b78 (2026-11-29).
