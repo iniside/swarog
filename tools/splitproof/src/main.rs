@@ -540,7 +540,7 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> 
     inventory_admin_checks::assertions(ctx, pool, p, &m, &jar, "m").await?;
     friends_admin_checks::assertions(ctx, pool, p, &m, &jar, "m").await?;
     groups_admin_checks::assertions(ctx, pool, p, &m, &jar, "m").await?;
-    // Boxed: `run`'s future sits on the main thread's stack under `block_on`.
+    // Boxed: keeps `run`'s future small.
     Box::pin(storage_admin_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
     // Boxed inside `assertions`, out of line: see its doc.
     notifications_admin_checks::assertions(ctx, pool, p, &m, &jar, "m").await?;
@@ -551,11 +551,11 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> 
     lore_checks::assertions(ctx, pool, p, &m, &m, None, "m").await;
     // [LX1m]-[LX3m] the Lore token exchange on the monolith's own router; [LX4] is split-only.
     Box::pin(lore_exchange_checks::assertions(ctx, pool, p, &m, &jar, lore_exchange_checks::Topology::Monolith, "m")).await;
-    // Boxed: `run`'s future sits on the main thread's stack under `block_on`.
+    // Boxed: keeps `run`'s future small.
     Box::pin(scheduler_admin_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
     Box::pin(audit_admin_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
     wallet_ledger_checks::assertions(ctx, pool, p, &m, &jar, "m").await?;
-    // Boxed: `run`'s future sits on the main thread's stack under `block_on`.
+    // Boxed: keeps `run`'s future small.
     Box::pin(accounts_admin_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
     Box::pin(accounts_token_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
     // [OC1m]-[OC11m] the OIDC authorization code flow on the monolith's own router.
@@ -5959,16 +5959,16 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> Resul
     inventory_admin_checks::assertions(ctx, pool, p, &g, &cfg, "").await?;
     friends_admin_checks::assertions(ctx, pool, p, &g, &cfg, "").await?;
     groups_admin_checks::assertions(ctx, pool, p, &g, &cfg, "").await?;
-    // Boxed: `run`'s future sits on the main thread's stack under `block_on`.
+    // Boxed: keeps `run`'s future small.
     Box::pin(storage_admin_checks::assertions(ctx, pool, p, &g, &cfg, "")).await?;
     // Boxed inside `assertions`, out of line: see its doc.
     notifications_admin_checks::assertions(ctx, pool, p, &g, &cfg, "").await?;
     apikeys_admin_checks::assertions(ctx, pool, p, &g, &cfg, "").await?;
-    // Boxed: `run`'s future sits on the main thread's stack under `block_on`.
+    // Boxed: keeps `run`'s future small.
     Box::pin(scheduler_admin_checks::assertions(ctx, pool, p, &g, &cfg, "")).await?;
     Box::pin(audit_admin_checks::assertions(ctx, pool, p, &g, &cfg, "")).await?;
     wallet_ledger_checks::assertions(ctx, pool, p, &g, &cfg, "").await?;
-    // Boxed: `run`'s future sits on the main thread's stack under `block_on`.
+    // Boxed: keeps `run`'s future small.
     Box::pin(accounts_admin_checks::assertions(ctx, pool, p, &g, &cfg, "")).await?;
     Box::pin(accounts_token_checks::assertions(ctx, pool, p, &g, &cfg, "")).await?;
     // The hosted sign-in through gateway-svc -> accounts-svc and the per-IP sign-in bucket; its

@@ -152,7 +152,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
             && sorted(actions.clone()) == token_actions()
     });
     p.check(
-        &format!("[LX1{tag}] {base} /readyz 200 (lore-resource-server green) AND this boot's lore declared authz.resource_servers kind lore: audience {PROOF_LORE_AUDIENCE}, template {PROOF_LORE_RESOURCE_TEMPLATE}, {RESOURCE_ID_TEMPLATE}, required action {REQUIRED_ACTION}, the eight actions without {CREATE_REPO}"),
+        &format!("[LX1{tag}] {base} /readyz 200 AND this boot's lore declared authz.resource_servers kind lore: audience {PROOF_LORE_AUDIENCE}, template {PROOF_LORE_RESOURCE_TEMPLATE}, {RESOURCE_ID_TEMPLATE}, required action {REQUIRED_ACTION}, the eight actions without {CREATE_REPO}"),
         status.is_success() && declared,
         format!("readyz={status} body={body:?} row={row:?}"),
     );
