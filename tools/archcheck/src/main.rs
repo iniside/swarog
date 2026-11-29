@@ -11,6 +11,7 @@
 //!      gateway-svc dispatches to it Remote.
 //!   4. **`<name>api` transport-free** — a contract crate never depends on a raw
 //!      transport crate nor on `edge`/`remote`; transport belongs only in `<name>rpc`.
+//!      No crate under `api/<name>/` depends (non-dev) on another domain's `api/` crate.
 //!   5. **every main lists `metrics`** — every `cmd/*-svc` and the monolith `cmd/server`
 //!      depends on `metrics`. (There is no durable-events plane MODULE — the plane is
 //!      app-owned infrastructure, not a `cmd`-listed module — so nothing analogous is
@@ -494,6 +495,11 @@ fn main() {
         }
     }
 
+    // --- 5b: a crate under api/<name>/ never depends on another domain's -------
+    // Each domain's contract surface is self-contained: shared vocabulary lives in a
+    // core crate (`opsapi`), never in a foreign domain's api. See `api_cross_domain_violations`.
+    violations.extend(api_cross_domain_violations(packages));
+
     // --- 9: core/bus stays engine-free (AnyTx seam) ----------------------------
     // bus must never depend on `sqlx` under ANY dep kind (normal/dev/build) — the
     // AnyTx/Delivery seam is what makes the durable contract engine-neutral, and a
@@ -785,7 +791,7 @@ fn main() {
     violations.extend(grep_locking_ddl(&root));
 
     if violations.is_empty() {
-        println!("archcheck: OK — no module→module / module→foreign-rpc edges, shipping process graphs exclude `conformancecheck`, canonical typed slots are constructed only by owner files, single front door (only gateway-svc + server host `gateway`), no Option<edge::Server> in modules/, <name>api/<name>events crates stay transport-free, every cmd/*-svc + server lists `metrics`, no cross-schema FKs in modules/ DDL, no inline test modules in modules/, core/bus stays sqlx-free, no module runtime-deps `asyncevents`, no EVENTS_ env knobs read inside modules/, no retired push-plane tokens (EVENTS_*/\"/events\") in workspace source, no schema-qualified asyncevents.<table> access outside the plane, no module queries a foreign module's schema in SQL, every modules/<name> boots as cmd/<name>-svc (and its svc lib.rs constructs it), demos/* imported only by cmd/server, no core/* foundation deps a module or api/ crate, every SERVED #[http( domain is stubbed in cmd/gateway-svc, every unserved #[http( domain is a reviewed rpc_contract_model::CONTRACT_ONLY entry, `edge::InvalidRequestBody` is named only by core/edge + tools/rpc-macro, push sinks are installed only by core/app, in non-test core/ + modules/ + cmd/ + tools/ + demos/ source no table-locking DDL (INDEX [CONCURRENTLY] IF NOT EXISTS / OR REPLACE TRIGGER|RULE|VIEW / ADD COLUMN / ADD IF NOT EXISTS / ALTER TABLE|INDEX / DROP TRIGGER|INDEX|POLICY|RULE / TRUNCATE|LOCK <schema>.<table>), in non-test modules/ + core/admin/ + tools/adminctl/ source no raw_sql, no *_DDL outside a .sql(/.index(/.trigger( argument, and no CREATE TABLE|TEMP TABLE|TEMPORARY TABLE|UNLOGGED TABLE|INDEX|UNIQUE INDEX|TRIGGER|SCHEMA|FUNCTION|OR REPLACE FUNCTION|VIEW|MATERIALIZED VIEW|TYPE|SEQUENCE|EXTENSION text outside comments, a *_DDL item or an .index(/.trigger( argument, no raw_sql(*_DDL) in their tests");
+        println!("archcheck: OK — no module→module / module→foreign-rpc edges, shipping process graphs exclude `conformancecheck`, canonical typed slots are constructed only by owner files, single front door (only gateway-svc + server host `gateway`), no Option<edge::Server> in modules/, <name>api/<name>events crates stay transport-free, no api/<name>/ crate deps another domain's api/ crate, every cmd/*-svc + server lists `metrics`, no cross-schema FKs in modules/ DDL, no inline test modules in modules/, core/bus stays sqlx-free, no module runtime-deps `asyncevents`, no EVENTS_ env knobs read inside modules/, no retired push-plane tokens (EVENTS_*/\"/events\") in workspace source, no schema-qualified asyncevents.<table> access outside the plane, no module queries a foreign module's schema in SQL, every modules/<name> boots as cmd/<name>-svc (and its svc lib.rs constructs it), demos/* imported only by cmd/server, no core/* foundation deps a module or api/ crate, every SERVED #[http( domain is stubbed in cmd/gateway-svc, every unserved #[http( domain is a reviewed rpc_contract_model::CONTRACT_ONLY entry, `edge::InvalidRequestBody` is named only by core/edge + tools/rpc-macro, push sinks are installed only by core/app, in non-test core/ + modules/ + cmd/ + tools/ + demos/ source no table-locking DDL (INDEX [CONCURRENTLY] IF NOT EXISTS / OR REPLACE TRIGGER|RULE|VIEW / ADD COLUMN / ADD IF NOT EXISTS / ALTER TABLE|INDEX / DROP TRIGGER|INDEX|POLICY|RULE / TRUNCATE|LOCK <schema>.<table>), in non-test modules/ + core/admin/ + tools/adminctl/ source no raw_sql, no *_DDL outside a .sql(/.index(/.trigger( argument, and no CREATE TABLE|TEMP TABLE|TEMPORARY TABLE|UNLOGGED TABLE|INDEX|UNIQUE INDEX|TRIGGER|SCHEMA|FUNCTION|OR REPLACE FUNCTION|VIEW|MATERIALIZED VIEW|TYPE|SEQUENCE|EXTENSION text outside comments, a *_DDL item or an .index(/.trigger( argument, no raw_sql(*_DDL) in their tests");
         return;
     }
     eprintln!("archcheck: FAIL — {} violation(s):", violations.len());
@@ -1075,6 +1081,54 @@ fn forbidden_api_deps(deps: &[serde_json::Value]) -> Vec<String> {
         .filter(|name| FORBIDDEN_API_DEPS.contains(name))
         .map(String::from)
         .collect()
+}
+
+/// Rule 5b: a crate under `api/<a>/` (`<a>api`, `<a>events`, `<a>rpc`) may not have a
+/// non-dev dependency on a crate under `api/<b>/` for another domain `b`. The set of
+/// domain crates is every workspace package `classify` places under `api/<name>/`, so a
+/// new domain is covered without a list. Core crates (`opsapi` included) classify as
+/// `Kind::Core` and stay allowed; a dev-dependency (tests) is not the contract surface.
+fn api_cross_domain_violations(packages: &[serde_json::Value]) -> Vec<String> {
+    fn api_domain(kind: &Kind) -> Option<(&'static str, &str)> {
+        match kind {
+            Kind::Api(d) => Some(("api", d)),
+            Kind::Events(d) => Some(("events", d)),
+            Kind::Rpc(d) => Some(("rpc", d)),
+            _ => None,
+        }
+    }
+    let by_name: HashMap<&str, Kind> = packages
+        .iter()
+        .map(|pkg| {
+            let name = pkg["name"].as_str().unwrap_or_default();
+            (name, classify(pkg["manifest_path"].as_str().unwrap_or_default()))
+        })
+        .collect();
+
+    let mut violations = Vec::new();
+    for pkg in packages {
+        let pkg_kind = classify(pkg["manifest_path"].as_str().unwrap_or_default());
+        let Some((label, domain)) = api_domain(&pkg_kind) else {
+            continue;
+        };
+        for dep in pkg["dependencies"].as_array().into_iter().flatten() {
+            if dep["kind"].as_str() == Some("dev") {
+                continue;
+            }
+            let dep_name = dep["name"].as_str().unwrap_or_default();
+            let Some((dep_label, other)) = by_name.get(dep_name).and_then(api_domain) else {
+                continue;
+            };
+            if other != domain {
+                violations.push(format!(
+                    "api/{domain}/{label} depends on {dep_name} (api/{other}/{dep_label}) — a \
+                     domain's api crates never reference another domain's; shared vocabulary \
+                     belongs in a core crate such as opsapi"
+                ));
+            }
+        }
+    }
+    violations
 }
 
 /// Returns the start byte-index of every non-overlapping occurrence of `pat` in `text`.

@@ -5,7 +5,7 @@
 
 use super::{
     classify, cmd_is_a_main, contains_boundary_checked, core_bus_sqlx_violations,
-    cross_schema_fk_violations, forbidden_api_deps, has_non_dev_dep, http_op_domains,
+    api_cross_domain_violations, cross_schema_fk_violations, forbidden_api_deps, has_non_dev_dep, http_op_domains,
     is_inline_test_mod, locking_ddl_excluded, locking_ddl_violations, missing_exclusion_violations,
     missing_svc_violations, mod_test_ident_end, module_import_violations,
     Kind, DEMO_HOST, FORBIDDEN_API_DEPS, FRONT_DOOR_HOSTS, GATEWAY_CRATE, LOCKING_DDL_EXCLUDE,
@@ -2060,4 +2060,102 @@ fn real_locking_ddl_exclude_entries_all_exist() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let v = missing_exclusion_violations(&root, &LOCKING_DDL_EXCLUDE);
     assert!(v.is_empty(), "{v:?}");
+}
+
+// --- Rule 5b: a crate under api/<name>/ never depends on another domain's --------
+// The authority is `api_cross_domain_violations`; the domain crates come from `classify`
+// over the fixture's manifests, as they do from real `cargo metadata`.
+
+/// A two-package graph: `consumer` at `consumer_manifest` with one dependency on
+/// `dep_name` (at `dep_manifest`) of cargo dep `kind` (`"dev"`, `"build"` or `null`).
+fn api_dep_fixture(
+    consumer: &str,
+    consumer_manifest: &str,
+    dep_name: &str,
+    dep_manifest: &str,
+    kind: serde_json::Value,
+) -> serde_json::Value {
+    serde_json::json!([
+        {
+            "name": consumer,
+            "manifest_path": consumer_manifest,
+            "dependencies": [
+                { "name": dep_name, "kind": kind },
+            ],
+        },
+        {
+            "name": dep_name,
+            "manifest_path": dep_manifest,
+            "dependencies": [],
+        },
+    ])
+}
+
+#[test]
+fn api_crate_on_foreign_api_is_a_violation() {
+    let pkgs = api_dep_fixture(
+        "accountsapi",
+        "/repo/api/accounts/api/Cargo.toml",
+        "authzapi",
+        "/repo/api/authz/api/Cargo.toml",
+        serde_json::Value::Null,
+    );
+    let v = api_cross_domain_violations(pkgs.as_array().unwrap());
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert!(v[0].contains("api/accounts/api depends on authzapi (api/authz/api)"), "{v:?}");
+}
+
+#[test]
+fn events_build_dep_and_rpc_on_foreign_events_are_violations() {
+    let pkgs = api_dep_fixture(
+        "walletevents",
+        "/repo/api/wallet/events/Cargo.toml",
+        "matchapi",
+        "/repo/api/match/api/Cargo.toml",
+        serde_json::json!("build"),
+    );
+    let v = api_cross_domain_violations(pkgs.as_array().unwrap());
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert!(v[0].contains("api/wallet/events depends on matchapi"), "{v:?}");
+
+    let pkgs = api_dep_fixture(
+        "groupsrpc",
+        "/repo/api/groups/rpc/Cargo.toml",
+        "partyevents",
+        "/repo/api/party/events/Cargo.toml",
+        serde_json::Value::Null,
+    );
+    let v = api_cross_domain_violations(pkgs.as_array().unwrap());
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert!(v[0].contains("api/groups/rpc depends on partyevents (api/party/events)"), "{v:?}");
+}
+
+#[test]
+fn api_crate_on_own_domain_core_or_dev_dep_is_clean() {
+    let null = serde_json::Value::Null;
+    let cases = [
+        // the rpc glue on its own domain's api
+        (
+            ("authzrpc", "/repo/api/authz/rpc/Cargo.toml"),
+            ("authzapi", "/repo/api/authz/api/Cargo.toml"),
+            null.clone(),
+        ),
+        // the shared ops vocabulary is a core crate
+        (
+            ("accountsapi", "/repo/api/accounts/api/Cargo.toml"),
+            ("opsapi", "/repo/core/opsapi/Cargo.toml"),
+            null,
+        ),
+        // a test-only reach into a foreign api
+        (
+            ("configrpc", "/repo/api/config/rpc/Cargo.toml"),
+            ("authzapi", "/repo/api/authz/api/Cargo.toml"),
+            serde_json::json!("dev"),
+        ),
+    ];
+    for ((consumer, cm), (dep, dm), kind) in cases {
+        let pkgs = api_dep_fixture(consumer, cm, dep, dm, kind);
+        let v = api_cross_domain_violations(pkgs.as_array().unwrap());
+        assert!(v.is_empty(), "{consumer} -> {dep}: {v:?}");
+    }
 }
