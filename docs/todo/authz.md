@@ -251,6 +251,10 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
 - [ ] **The stale-shape refusal is duplicated in lore and authz**
   `modules/lore/src/lib.rs:184` and `modules/authz/src/lib.rs:256` repeat one check. It belongs in `core/lifecycle`
   as a required-columns option on `Ddl` (`core/lifecycle/src/ddl.rs`). Source: core-reviewer of 1accac31 (2026-11-29).
+- [ ] **The wildcard collision check leans on two equal caps**
+  `wildcard()` (`api/authz/api/src/resource_server.rs:80-81`) skips the id length because the wildcard cap equals
+  `MAX_RESOURCE_ID_BYTES`; if the caps ever differ it refuses wildcards with a hex part over 64. A `const` assertion
+  or an explicit `id.len() <= MAX_RESOURCE_ID_BYTES` would pin it. Source: core-reviewer of b3851cc3 (2026-11-29).
 
 ### Deferred
 
