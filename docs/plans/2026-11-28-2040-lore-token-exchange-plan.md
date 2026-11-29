@@ -3,7 +3,7 @@
 Date: 2026-11-28
 Parent: docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md, Phase B, Step 5c; consumes the authz module
 (docs/plans/2026-11-28-1015-authz-module-plan.md) and the lore kind (docs/plans/2026-11-28-1750-lore-skeleton-plan.md).
-Status: waiting for approval (revision 2, 2026-11-28)
+Status: revision 2 approved by the owner 2026-11-29 ("ok")
 Plan review: first draft (env config in accounts) reviewed by core-reviewer (opus, high), REJECT, local items applied;
 then redesigned around a resource-server registry on the owner's isolation ruling (below); the redesign reviewed by
 core-reviewer (opus, high), REJECT with local items (gates, overlap rule, owner-keyed rows, step splits), applied.
