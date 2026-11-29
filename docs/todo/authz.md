@@ -225,6 +225,14 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   DROP-and-boot rule. accounts' mint check still refuses an oversized answer. Source: core-reviewer of ef862720
   (2026-11-29).
 
+### Known limits (lore-token-exchange step 4c)
+
+- [ ] **Registry keys are hand-written strings**
+  `AUTHZ_QUERY_KEY` (api/authz/api/src/lib.rs:31) is a copy of `registry::key("authz","authz_query")`, pinned only by
+  the over-edge test api/authz/rpc/src/tests.rs:107; `authz_catalog` and `authz_write` are still `key(...)` literals
+  in authz and lore. A check in authzapi's own tests, and constants for the other two, would close it. Source:
+  implementer, proof-auditor and core-reviewer of ed66692a (2026-11-29).
+
 ### Deferred
 
 - [ ] **Kind ownership is self-declared**

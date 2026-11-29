@@ -214,10 +214,6 @@ _None._
   `exchange_grant` reads `now` (modules/accounts/src/web/token.rs:301) before asking authz and mints with it
   (:382); a slow authz and a subject near its `exp` can mint a token already past `exp`. Re-check `exp` against a
   fresh clock before `mint_resource`, keeping `iat = now`. Source: core-reviewer of df93504c (2026-11-29).
-- [ ] **The Swarog-audience refusal is not tested on its own**
-  The setup client carries `swarog`, so deleting `audience == SWAROG_AUDIENCE` (token.rs:371) leaves
-  `an_audience_a_client_carries_is_never_minted` green. Source: core-reviewer and proof-auditor of df93504c
-  (2026-11-29).
 - [ ] **The family half of the subject re-check is not tested alone**
   Dropping `AND f.id = $2` from `key_share_subject_tx` (modules/accounts/src/store.rs:1057) passes while the player
   has another family; revoke only the subject's family in a `during` hook. Source: proof-auditor of df93504c
@@ -232,6 +228,13 @@ _None._
   Source: core-reviewer and proof-auditor of df93504c (2026-11-29).
 - [ ] **`verify_subject` reads every token revocation on each exchange**
   modules/accounts/src/jwt.rs:329-338. Source: proof-auditor of df93504c (2026-11-29).
+
+### Known limits (lore-token-exchange step 4c)
+
+- [ ] **The non-web mint refusal's log and empty body are not asserted**
+  `an_audience_that_is_not_web_is_never_minted` (modules/accounts/src/tests/exchange.rs) checks only the 503; removing
+  the `tracing::error!` at modules/accounts/src/web/token.rs:383 stays green. Source: proof-auditor and core-reviewer of
+  ed66692a (2026-11-29).
 
 ### Deferred
 

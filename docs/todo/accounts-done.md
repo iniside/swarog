@@ -2,6 +2,11 @@
 
 Last updated: 2026-11-29
 
+- [x] **The Swarog-audience refusal is not tested on its own** (2026-11-29, lore-token-exchange step 4c)
+  The setup client carries `swarog`, so deleting `audience == SWAROG_AUDIENCE` (token.rs:371) leaves
+  `an_audience_a_client_carries_is_never_minted` green. Source: core-reviewer and proof-auditor of df93504c
+  (2026-11-29).
+  Obsolete: the non-web mint refusal (token.rs:382) also refuses `swarog`, so that check can no longer be the only refusal.
 - [x] **A resource server audience may equal a client audience** (2026-11-29, lore-token-exchange step 4b)
   A declared audience could match an OIDC client's `audience`, so a verifier of that client's tokens
   (`/revoke`'s `verify_signed`) would accept a minted resource token. Fixed: the exchange refuses to mint
