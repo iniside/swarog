@@ -29,16 +29,6 @@ _None._
 
 ### Known limits (lore-token-exchange step 2.4)
 
-- [ ] **Rule 5b passes when no api crate is found**
-  `api_cross_domain_violations` (tools/archcheck/src/main.rs:1086) checks zero crates and
-  prints OK if `classify` stops returning api, events or rpc. Fail on an empty set, as the
-  modules rule does (main.rs:2278); rule 5 has the same gap.
-  Source: proof-auditor and core-reviewer of 778f385d (2026-11-29).
-- [ ] **Other crate shapes under api/<domain>/ are invisible**
-  A crate such as `api/authz/model/` classifies as `Kind::Other` (main.rs:323-329), so it is
-  neither checked nor counted as a cross-domain target. Refuse any crate under `api/` that is
-  not api, events or rpc.
-  Source: proof-auditor and core-reviewer of 778f385d (2026-11-29).
 - [ ] **Nothing tests that main runs rule 5b**
   The tests in tools/archcheck/src/tests.rs:2062-2161 call the function on made-up metadata;
   the call in `main` (main.rs:~501) is unpinned.

@@ -284,54 +284,64 @@ enum Kind {
     /// `core/<name>/` — a foundation crate (app, bus, registry, edge, …). Foundations
     /// never import a module or an `api/` crate (CLAUDE.md hard constraint 1).
     Core(String),
-    /// Anything else (contract crates outside the above shapes, tools).
+    /// A member under `api/`, `modules/`, `cmd/`, `demos/` or `core/` that is none of the
+    /// shapes above; carries its path from that folder on (`modules/a/sub/Cargo.toml`).
+    /// Refused by rule 23, so no other rule misjudges or skips it.
+    Unknown(String),
+    /// A crate outside those folders (tools, weles, opscatalog).
     Other,
 }
 
+/// The workspace folders whose members must have a known shape (see [`Kind`]).
+const MEMBER_FOLDERS: [&str; 5] = ["api", "modules", "cmd", "demos", "core"];
+
+/// A manifest's [`Kind`]. The member's folder is the first [`MEMBER_FOLDERS`] segment in
+/// its path, so a crate nested in another (`cmd/x/modules/y/`) is judged by the outer
+/// one; this assumes the workspace root path itself holds no such segment.
 fn classify(manifest_path: &str) -> Kind {
     // Normalize Windows backslashes so the segment match is OS-independent.
     let p = manifest_path.replace('\\', "/");
-    if let Some(name) = segment_after(&p, "/modules/") {
-        // modules/<name>/Cargo.toml
-        return Kind::Module(name);
-    }
-    if let Some(name) = segment_after(&p, "/cmd/") {
-        // cmd/<name>/Cargo.toml
-        return Kind::Cmd(name);
-    }
-    if let Some(name) = segment_after(&p, "/demos/") {
-        // demos/<name>/Cargo.toml
-        return Kind::Demo(name);
-    }
-    if let Some((_, rest)) = p.split_once("/api/") {
-        // Note: split_once (not `.split("/api/").nth(1)`) is required — the `api`
-        // sub-dir itself is literally named "api" (api/<name>/api/Cargo.toml), so a
-        // full `.split()` would see TWO "/api/" occurrences and `nth(1)` would land on
-        // the wrong segment. split_once always takes the tail after the FIRST match.
-        // api/<name>/rpc/Cargo.toml  ->  rest = "<name>/rpc/Cargo.toml"
-        let parts: Vec<&str> = rest.split('/').collect();
-        if parts.len() >= 2 && parts[1] == "rpc" {
-            return Kind::Rpc(parts[0].to_string());
+    let Some(at) = MEMBER_FOLDERS
+        .iter()
+        .filter_map(|folder| p.find(&format!("/{folder}/")))
+        .min()
+    else {
+        return Kind::Other;
+    };
+    let rel = &p[at + 1..];
+    let parts: Vec<&str> = rel.split('/').collect();
+    match parts.as_slice() {
+        ["modules", name, "Cargo.toml"] if !name.is_empty() => Kind::Module(name.to_string()),
+        ["cmd", name, "Cargo.toml"] if !name.is_empty() => Kind::Cmd(name.to_string()),
+        ["demos", name, "Cargo.toml"] if !name.is_empty() => Kind::Demo(name.to_string()),
+        ["core", name, "Cargo.toml"] if !name.is_empty() => Kind::Core(name.to_string()),
+        ["api", name, "api", "Cargo.toml"] if !name.is_empty() => Kind::Api(name.to_string()),
+        ["api", name, "events", "Cargo.toml"] if !name.is_empty() => {
+            Kind::Events(name.to_string())
         }
-        // api/<name>/api/Cargo.toml  ->  rest = "<name>/api/Cargo.toml"
-        if parts.len() >= 2 && parts[1] == "api" {
-            return Kind::Api(parts[0].to_string());
-        }
-        // api/<name>/events/Cargo.toml  ->  rest = "<name>/events/Cargo.toml"
-        if parts.len() >= 2 && parts[1] == "events" {
-            return Kind::Events(parts[0].to_string());
-        }
+        ["api", name, "rpc", "Cargo.toml"] if !name.is_empty() => Kind::Rpc(name.to_string()),
+        _ => Kind::Unknown(rel.to_string()),
     }
-    if let Some(name) = segment_after(&p, "/core/") {
-        // core/<name>/Cargo.toml — a foundation crate.
-        return Kind::Core(name);
-    }
-    Kind::Other
 }
 
-/// The path segment immediately following `marker` (e.g. `/modules/` -> `config`).
-fn segment_after(path: &str, marker: &str) -> Option<String> {
-    path.split(marker).nth(1)?.split('/').next().map(String::from)
+/// Rule 23: every workspace member under [`MEMBER_FOLDERS`] has a known shape
+/// (`api/<name>/{api,events,rpc}/`, or `<folder>/<name>/` for the others). A member of
+/// another shape would fall outside every rule keyed on its kind.
+fn unknown_shape_violations(packages: &[serde_json::Value]) -> Vec<String> {
+    packages
+        .iter()
+        .filter_map(|pkg| {
+            let name = pkg["name"].as_str().unwrap_or_default();
+            match classify(pkg["manifest_path"].as_str().unwrap_or_default()) {
+                Kind::Unknown(rel) => Some(format!(
+                    "{name} at {rel} is not a known crate shape — a member under api/ is \
+                     api/<name>/{{api,events,rpc}}/Cargo.toml and under modules/, cmd/, demos/ \
+                     or core/ is <folder>/<name>/Cargo.toml; archcheck cannot check any other"
+                )),
+                _ => None,
+            }
+        })
+        .collect()
 }
 
 /// Rules 1+2 — the fortress rule, **no exceptions**: a `modules/<a>` impl crate may
@@ -407,6 +417,10 @@ fn main() {
         by_name.insert(name, classify(manifest));
     }
 
+    // --- 23: every member under api/, modules/, cmd/, demos/ or core/ has a known
+    // shape, so each rule below keyed on a crate's kind sees every crate of that kind.
+    violations.extend(unknown_shape_violations(packages));
+
     // --- 18: conformance policy stays out of every shipping process graph ----
     // Roots are derived from cmd/* metadata: every *-svc plus the monolith server.
     // Walk normal/build edges between workspace packages once; no service list and no
@@ -478,22 +492,7 @@ fn main() {
     // The contract surface (`<name>api`, `<name>events`) must be importable by any
     // module without dragging in a transport dependency; only `<name>rpc` (its own
     // module's generated glue) is allowed to touch `edge`/`remote`/raw transport crates.
-    for pkg in packages {
-        let manifest = pkg["manifest_path"].as_str().unwrap_or_default();
-        let (label, domain) = match classify(manifest) {
-            Kind::Api(domain) => ("api", domain),
-            Kind::Events(domain) => ("events", domain),
-            _ => continue, // only <name>api / <name>events contract crates are constrained here
-        };
-        let deps = pkg["dependencies"].as_array().cloned().unwrap_or_default();
-        for dep_name in forbidden_api_deps(&deps) {
-            violations.push(format!(
-                "api/{domain}/{label} depends on `{dep_name}` — a <name>{label} contract crate \
-                 must stay transport-free (pure traits/payloads, importable by any module); \
-                 transport belongs in <name>rpc, never <name>{label}"
-            ));
-        }
-    }
+    violations.extend(api_transport_violations(packages));
 
     // --- 5b: a crate under api/<name>/ never depends on another domain's -------
     // Each domain's contract surface is self-contained: shared vocabulary lives in a
@@ -791,7 +790,7 @@ fn main() {
     violations.extend(grep_locking_ddl(&root));
 
     if violations.is_empty() {
-        println!("archcheck: OK — no module→module / module→foreign-rpc edges, shipping process graphs exclude `conformancecheck`, canonical typed slots are constructed only by owner files, single front door (only gateway-svc + server host `gateway`), no Option<edge::Server> in modules/, <name>api/<name>events crates stay transport-free, no api/<name>/ crate deps another domain's api/ crate, every cmd/*-svc + server lists `metrics`, no cross-schema FKs in modules/ DDL, no inline test modules in modules/, core/bus stays sqlx-free, no module runtime-deps `asyncevents`, no EVENTS_ env knobs read inside modules/, no retired push-plane tokens (EVENTS_*/\"/events\") in workspace source, no schema-qualified asyncevents.<table> access outside the plane, no module queries a foreign module's schema in SQL, every modules/<name> boots as cmd/<name>-svc (and its svc lib.rs constructs it), demos/* imported only by cmd/server, no core/* foundation deps a module or api/ crate, every SERVED #[http( domain is stubbed in cmd/gateway-svc, every unserved #[http( domain is a reviewed rpc_contract_model::CONTRACT_ONLY entry, `edge::InvalidRequestBody` is named only by core/edge + tools/rpc-macro, push sinks are installed only by core/app, in non-test core/ + modules/ + cmd/ + tools/ + demos/ source no table-locking DDL (INDEX [CONCURRENTLY] IF NOT EXISTS / OR REPLACE TRIGGER|RULE|VIEW / ADD COLUMN / ADD IF NOT EXISTS / ALTER TABLE|INDEX / DROP TRIGGER|INDEX|POLICY|RULE / TRUNCATE|LOCK <schema>.<table>), in non-test modules/ + core/admin/ + tools/adminctl/ source no raw_sql, no *_DDL outside a .sql(/.index(/.trigger( argument, and no CREATE TABLE|TEMP TABLE|TEMPORARY TABLE|UNLOGGED TABLE|INDEX|UNIQUE INDEX|TRIGGER|SCHEMA|FUNCTION|OR REPLACE FUNCTION|VIEW|MATERIALIZED VIEW|TYPE|SEQUENCE|EXTENSION text outside comments, a *_DDL item or an .index(/.trigger( argument, no raw_sql(*_DDL) in their tests");
+        println!("archcheck: OK — every api/, modules/, cmd/, demos/, core/ member has a known crate shape, no module→module / module→foreign-rpc edges, shipping process graphs exclude `conformancecheck`, canonical typed slots are constructed only by owner files, single front door (only gateway-svc + server host `gateway`), no Option<edge::Server> in modules/, <name>api/<name>events crates stay transport-free, no api/<name>/ crate deps another domain's api/ crate, every cmd/*-svc + server lists `metrics`, no cross-schema FKs in modules/ DDL, no inline test modules in modules/, core/bus stays sqlx-free, no module runtime-deps `asyncevents`, no EVENTS_ env knobs read inside modules/, no retired push-plane tokens (EVENTS_*/\"/events\") in workspace source, no schema-qualified asyncevents.<table> access outside the plane, no module queries a foreign module's schema in SQL, every modules/<name> boots as cmd/<name>-svc (and its svc lib.rs constructs it), demos/* imported only by cmd/server, no core/* foundation deps a module or api/ crate, every SERVED #[http( domain is stubbed in cmd/gateway-svc, every unserved #[http( domain is a reviewed rpc_contract_model::CONTRACT_ONLY entry, `edge::InvalidRequestBody` is named only by core/edge + tools/rpc-macro, push sinks are installed only by core/app, in non-test core/ + modules/ + cmd/ + tools/ + demos/ source no table-locking DDL (INDEX [CONCURRENTLY] IF NOT EXISTS / OR REPLACE TRIGGER|RULE|VIEW / ADD COLUMN / ADD IF NOT EXISTS / ALTER TABLE|INDEX / DROP TRIGGER|INDEX|POLICY|RULE / TRUNCATE|LOCK <schema>.<table>), in non-test modules/ + core/admin/ + tools/adminctl/ source no raw_sql, no *_DDL outside a .sql(/.index(/.trigger( argument, and no CREATE TABLE|TEMP TABLE|TEMPORARY TABLE|UNLOGGED TABLE|INDEX|UNIQUE INDEX|TRIGGER|SCHEMA|FUNCTION|OR REPLACE FUNCTION|VIEW|MATERIALIZED VIEW|TYPE|SEQUENCE|EXTENSION text outside comments, a *_DDL item or an .index(/.trigger( argument, no raw_sql(*_DDL) in their tests");
         return;
     }
     eprintln!("archcheck: FAIL — {} violation(s):", violations.len());
@@ -1083,11 +1082,45 @@ fn forbidden_api_deps(deps: &[serde_json::Value]) -> Vec<String> {
         .collect()
 }
 
+/// Rule 5: a `<name>api` or `<name>events` crate has no non-dev dependency in
+/// `FORBIDDEN_API_DEPS`. Finding no such crate is itself a violation, so a `classify`
+/// change cannot turn the rule into a check of nothing.
+fn api_transport_violations(packages: &[serde_json::Value]) -> Vec<String> {
+    let mut violations = Vec::new();
+    let mut checked = 0;
+    for pkg in packages {
+        let manifest = pkg["manifest_path"].as_str().unwrap_or_default();
+        let (label, domain) = match classify(manifest) {
+            Kind::Api(domain) => ("api", domain),
+            Kind::Events(domain) => ("events", domain),
+            _ => continue, // only <name>api / <name>events contract crates are constrained here
+        };
+        checked += 1;
+        let deps = pkg["dependencies"].as_array().cloned().unwrap_or_default();
+        for dep_name in forbidden_api_deps(&deps) {
+            violations.push(format!(
+                "api/{domain}/{label} depends on `{dep_name}` — a <name>{label} contract crate \
+                 must stay transport-free (pure traits/payloads, importable by any module); \
+                 transport belongs in <name>rpc, never <name>{label}"
+            ));
+        }
+    }
+    if checked == 0 {
+        violations.push(
+            "no api/<name>/api or api/<name>/events crate found in cargo metadata — the \
+             transport-free contract rule (5) would check nothing"
+                .to_string(),
+        );
+    }
+    violations
+}
+
 /// Rule 5b: a crate under `api/<a>/` (`<a>api`, `<a>events`, `<a>rpc`) may not have a
 /// non-dev dependency on a crate under `api/<b>/` for another domain `b`. The set of
 /// domain crates is every workspace package `classify` places under `api/<name>/`, so a
-/// new domain is covered without a list. Core crates (`opsapi` included) classify as
-/// `Kind::Core` and stay allowed; a dev-dependency (tests) is not the contract surface.
+/// new domain is covered without a list; finding none is itself a violation. Core crates
+/// (`opsapi` included) classify as `Kind::Core` and stay allowed; a dev-dependency (tests)
+/// is not the contract surface.
 fn api_cross_domain_violations(packages: &[serde_json::Value]) -> Vec<String> {
     fn api_domain(kind: &Kind) -> Option<(&'static str, &str)> {
         match kind {
@@ -1106,11 +1139,13 @@ fn api_cross_domain_violations(packages: &[serde_json::Value]) -> Vec<String> {
         .collect();
 
     let mut violations = Vec::new();
+    let mut checked = 0;
     for pkg in packages {
         let pkg_kind = classify(pkg["manifest_path"].as_str().unwrap_or_default());
         let Some((label, domain)) = api_domain(&pkg_kind) else {
             continue;
         };
+        checked += 1;
         for dep in pkg["dependencies"].as_array().into_iter().flatten() {
             if dep["kind"].as_str() == Some("dev") {
                 continue;
@@ -1127,6 +1162,13 @@ fn api_cross_domain_violations(packages: &[serde_json::Value]) -> Vec<String> {
                 ));
             }
         }
+    }
+    if checked == 0 {
+        violations.push(
+            "no api/<name>/{api,events,rpc} crate found in cargo metadata — the cross-domain \
+             api rule (5b) would check nothing"
+                .to_string(),
+        );
     }
     violations
 }

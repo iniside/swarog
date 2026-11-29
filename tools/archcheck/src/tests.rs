@@ -5,12 +5,14 @@
 
 use super::{
     classify, cmd_is_a_main, contains_boundary_checked, core_bus_sqlx_violations,
-    api_cross_domain_violations, cross_schema_fk_violations, forbidden_api_deps, has_non_dev_dep, http_op_domains,
+    api_cross_domain_violations, api_transport_violations, cross_schema_fk_violations,
+    forbidden_api_deps, has_non_dev_dep, http_op_domains,
     is_inline_test_mod, locking_ddl_excluded, locking_ddl_violations, missing_exclusion_violations,
     missing_svc_violations, mod_test_ident_end, module_import_violations,
     Kind, DEMO_HOST, FORBIDDEN_API_DEPS, FRONT_DOOR_HOSTS, GATEWAY_CRATE, LOCKING_DDL_EXCLUDE,
     comment_spans, grep_locking_ddl, missing_scope_violations, skip_literal_or_comment,
     DDL_CREATE_PHRASES, LOCKING_DDL_SCOPE, SVC_EXEMPT_MODULES, WORKSPACE_SRC_DIRS,
+    unknown_shape_violations,
 };
 
 #[test]
@@ -2159,3 +2161,107 @@ fn api_crate_on_own_domain_core_or_dev_dep_is_clean() {
         assert!(v.is_empty(), "{consumer} -> {dep}: {v:?}");
     }
 }
+
+#[test]
+fn api_rules_fail_on_metadata_with_no_api_crate() {
+    // No api/<name>/ crate at all: rules 5 and 5b must not report OK on zero crates.
+    let pkgs = serde_json::json!([
+        { "name": "accounts", "manifest_path": "/repo/modules/accounts/Cargo.toml",
+          "dependencies": [] },
+        { "name": "archcheck", "manifest_path": "/repo/tools/archcheck/Cargo.toml",
+          "dependencies": [] },
+    ]);
+    let v = api_cross_domain_violations(pkgs.as_array().unwrap());
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert!(v[0].contains("rule (5b) would check nothing"), "{v:?}");
+    let v = api_transport_violations(pkgs.as_array().unwrap());
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert!(v[0].contains("rule (5) would check nothing"), "{v:?}");
+}
+
+#[test]
+fn api_transport_rule_refuses_edge_and_passes_a_clean_contract() {
+    let pkgs = serde_json::json!([
+        { "name": "authzapi", "manifest_path": "/repo/api/authz/api/Cargo.toml",
+          "dependencies": [ { "name": "edge", "kind": null } ] },
+        { "name": "authzevents", "manifest_path": "/repo/api/authz/events/Cargo.toml",
+          "dependencies": [ { "name": "edge", "kind": "dev" } ] },
+    ]);
+    let v = api_transport_violations(pkgs.as_array().unwrap());
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert!(v[0].contains("api/authz/api depends on `edge`"), "{v:?}");
+}
+
+// --- Rule 23: a member under api/, modules/, cmd/, demos/ or core/ has a known shape ---
+// The authority is `classify`; `unknown_shape_violations` reports its `Kind::Unknown`.
+
+/// Rule 23 over a one-package workspace at `manifest`.
+fn shape_violations(manifest: &str) -> Vec<String> {
+    let pkgs = serde_json::json!([
+        { "name": "stray", "manifest_path": manifest, "dependencies": [] },
+    ]);
+    unknown_shape_violations(pkgs.as_array().unwrap())
+}
+
+/// Asserts rule 23 refuses `manifest` once, naming `rel`.
+fn assert_refused(manifest: &str, rel: &str) {
+    assert!(matches!(classify(manifest), Kind::Unknown(ref r) if r == rel), "{manifest}");
+    let v = shape_violations(manifest);
+    assert_eq!(v.len(), 1, "{manifest}: {v:?}");
+    assert!(v[0].contains(&format!("stray at {rel} is not a known crate shape")), "{v:?}");
+}
+
+#[test]
+fn unknown_shape_under_api_is_refused() {
+    assert_refused("/repo/api/authz/model/Cargo.toml", "api/authz/model/Cargo.toml");
+    assert_refused("/repo/api/authz/Cargo.toml", "api/authz/Cargo.toml");
+    assert_refused("/repo/api/authz/api/sub/Cargo.toml", "api/authz/api/sub/Cargo.toml");
+    assert_refused(r"C:\repo\api\authz\model\Cargo.toml", "api/authz/model/Cargo.toml");
+}
+
+#[test]
+fn unknown_shape_under_modules_is_refused() {
+    // Before rule 23 this classified as Module("characters").
+    assert_refused(
+        "/repo/modules/characters/sub/Cargo.toml",
+        "modules/characters/sub/Cargo.toml",
+    );
+    assert_refused("/repo/modules/Cargo.toml", "modules/Cargo.toml");
+}
+
+#[test]
+fn unknown_shape_under_cmd_is_refused() {
+    assert_refused("/repo/cmd/server/tool/Cargo.toml", "cmd/server/tool/Cargo.toml");
+    // A crate nested in another folder's crate is judged by the outer folder.
+    assert_refused("/repo/cmd/x/modules/y/Cargo.toml", "cmd/x/modules/y/Cargo.toml");
+}
+
+#[test]
+fn unknown_shape_under_demos_is_refused() {
+    assert_refused("/repo/demos/webui/inner/Cargo.toml", "demos/webui/inner/Cargo.toml");
+}
+
+#[test]
+fn unknown_shape_under_core_is_refused() {
+    assert_refused("/repo/core/edge/fuzz/Cargo.toml", "core/edge/fuzz/Cargo.toml");
+}
+
+#[test]
+fn known_shapes_and_crates_outside_the_folders_are_not_refused() {
+    for manifest in [
+        "/repo/api/authz/api/Cargo.toml",
+        "/repo/api/authz/events/Cargo.toml",
+        "/repo/api/authz/rpc/Cargo.toml",
+        "/repo/modules/authz/Cargo.toml",
+        "/repo/cmd/authz-svc/Cargo.toml",
+        "/repo/demos/webui/Cargo.toml",
+        "/repo/core/edge/Cargo.toml",
+        "/repo/tools/archcheck/Cargo.toml",
+        "/repo/weles/master/Cargo.toml",
+        "/repo/opscatalog/Cargo.toml",
+    ] {
+        assert!(shape_violations(manifest).is_empty(), "{manifest}");
+    }
+    assert!(matches!(classify("/repo/weles/master/Cargo.toml"), Kind::Other));
+}
+
