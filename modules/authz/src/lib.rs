@@ -2,7 +2,9 @@
 //! resource kinds and their actions ([`authzapi::AuthzCatalog`]) and writes grants as its
 //! own resources come and go ([`authzapi::AuthzWrite`]), and asks what a principal may do
 //! ([`authzapi::AuthzQuery`]); the roles that bundle actions are edited through [`Service`]'s
-//! methods, which are not on the wire.
+//! methods, which are not on the wire. A kind's owner may declare the resource server that
+//! serves the kind's resources; a token issuer asks which server takes a resource and what a
+//! token for it carries (`resource_servers`).
 //!
 //! Every op is wire-only: authz answers trusted peers over the internal edge, never a player.
 //! A deleted player's grants and global roles are purged on the `player-purge` schedule
@@ -16,6 +18,7 @@ pub mod conformance;
 
 mod admin;
 mod projection;
+mod resource_servers;
 mod service;
 mod store;
 
@@ -81,6 +84,17 @@ CREATE TABLE IF NOT EXISTS authz.dropped_resources (
 	resource   text        NOT NULL,
 	dropped_at timestamptz NOT NULL DEFAULT now(),
 	CONSTRAINT dropped_resources_pkey PRIMARY KEY (kind, resource)
+);
+
+CREATE TABLE IF NOT EXISTS authz.resource_servers (
+	kind                 text        CONSTRAINT resource_servers_pkey PRIMARY KEY
+	                                 CONSTRAINT resource_servers_kind_fkey REFERENCES authz.kinds (kind),
+	audience             text        NOT NULL CONSTRAINT resource_servers_audience_key UNIQUE,
+	resource_template    text        NOT NULL CONSTRAINT resource_servers_resource_template_key UNIQUE,
+	resource_id_template text        NOT NULL,
+	required_action      text        NOT NULL,
+	actions              text[]      NOT NULL,
+	updated_at           timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE TABLE IF NOT EXISTS authz.purged_players (

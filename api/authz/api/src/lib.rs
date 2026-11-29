@@ -20,6 +20,8 @@
 //! comparing `msg`. A Directory outage while checking a player is Unavailable, never
 //! [`UNKNOWN_PLAYER`].
 
+use std::collections::BTreeSet;
+
 use async_trait::async_trait;
 use opsapi::Error;
 use rpc_macro::rpc;
@@ -87,6 +89,10 @@ pub const UNKNOWN_PLAYER: &str = "authz: unknown player";
 pub const PLAYER_DELETED: &str = "authz: player deleted";
 /// Invalid: a write names a `Client` principal; service-client principals are not accepted yet.
 pub const CLIENT_PRINCIPALS_NOT_YET: &str = "authz: client principals not yet";
+/// Conflict: another kind's resource server declares the same audience.
+pub const AUDIENCE_TAKEN: &str = "authz: audience taken";
+/// Conflict: another kind's resource server admits a resource this template admits.
+pub const RESOURCE_TEMPLATE_OVERLAPS: &str = "authz: resource template overlaps";
 
 /// A kind, owner, action or role name: 1 to [`MAX_NAME_BYTES`] of ASCII `[a-z0-9][a-z0-9._-]*`.
 /// Anything else is Invalid, the message led by `field`.
@@ -101,6 +107,22 @@ pub fn check_name(field: &str, v: &str) -> Result<(), Error> {
         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'_' | b'-'));
     if !first_ok || !rest_ok {
         return Err(Error::invalid(format!("{field}: not [a-z0-9][a-z0-9._-]*")));
+    }
+    Ok(())
+}
+
+/// An action list: at most [`MAX_ACTIONS`] names under [`check_name`], none repeated. Anything
+/// else is Invalid, the message led by `field`. An empty list passes.
+pub fn check_actions(field: &str, actions: &[String]) -> Result<(), Error> {
+    if actions.len() > MAX_ACTIONS {
+        return Err(Error::invalid(format!("{field}: at most {MAX_ACTIONS}")));
+    }
+    let mut seen = BTreeSet::new();
+    for action in actions {
+        check_name(field, action)?;
+        if !seen.insert(action.as_str()) {
+            return Err(Error::invalid(format!("{field}: repeated action")));
+        }
     }
     Ok(())
 }
@@ -214,12 +236,16 @@ pub trait AuthzCatalog: Send + Sync {
     ) -> Result<(), Error>;
 
     /// Declares the resource server of `kind` for `owner`, replacing the kind's earlier one
-    /// whatever its audience or template. A `server` breaking a rule of
-    /// [`ResourceServer::validate`] is Invalid, checked first. An undeclared kind is NotFound
-    /// [`UNKNOWN_KIND`], a kind of another owner Conflict [`KIND_OWNED_ELSEWHERE`], and an action
-    /// outside the kind's current catalog Invalid [`UNKNOWN_ACTION`]. Another kind's server with
-    /// the same audience, or with a template admitting a resource this one admits, is Conflict.
-    /// A later `declare_kind` that narrows the catalog leaves the server as declared.
+    /// whatever its audience or template. A `kind` or `owner` failing [`check_name`], then a
+    /// `server` breaking a rule of [`ResourceServer::validate`], is Invalid, checked first. An
+    /// undeclared kind is NotFound [`UNKNOWN_KIND`], a kind of another owner Conflict
+    /// [`KIND_OWNED_ELSEWHERE`], and an action outside the kind's current catalog Invalid
+    /// [`UNKNOWN_ACTION`]. Another kind's server with the same audience, compared in the form the
+    /// URL parser writes it (`https://H.example` and `https://h.example/` are one), is Conflict
+    /// [`AUDIENCE_TAKEN`]; one with a template admitting a resource this one admits is Conflict
+    /// [`RESOURCE_TEMPLATE_OVERLAPS`]. Declarations queue on one lock; a wait over five seconds
+    /// is Unavailable. A later `declare_kind` that narrows the catalog leaves the server as
+    /// declared.
     #[retry_safe]
     async fn declare_resource_server(
         &self,
@@ -344,7 +370,10 @@ pub trait AuthzQuery: Send + Sync {
     /// resource of that server's kind, through its global role and its role there, that are in
     /// the server's `actions` and the kind's current catalog, in catalog order: Granted when they
     /// hold `required_action`, else [`ResourceAccess::Denied`]. A `Client` principal is always
-    /// Denied. A `resource` over [`MAX_RESOURCE_URL_BYTES`] is Invalid.
+    /// Denied. Checked first: a `principal.id` over [`MAX_PRINCIPAL_ID_BYTES`] or a `User` id that
+    /// is not a player uuid ([`MALFORMED_PLAYER_ID`]) is Invalid, then a `resource` over
+    /// [`MAX_RESOURCE_URL_BYTES`]. No other rule refuses a `resource`: one no template admits,
+    /// empty or holding a control character among them, is NotAResource.
     #[retry_safe]
     async fn resource_access(
         &self,

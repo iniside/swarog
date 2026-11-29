@@ -1,11 +1,9 @@
 //! The field rules of a [`ResourceServer`].
 
-use std::collections::BTreeSet;
-
 use opsapi::Error;
 
 use crate::{
-    check_name, ResourceGrant, ResourceServer, MAX_ACTIONS, MAX_RESOURCE_AUDIENCE_BYTES, MAX_RESOURCE_GRANT_BYTES,
+    check_actions, ResourceGrant, ResourceServer, MAX_ACTIONS, MAX_RESOURCE_AUDIENCE_BYTES, MAX_RESOURCE_GRANT_BYTES,
     MAX_RESOURCE_ID_BYTES, MAX_RESOURCE_ID_TEMPLATE_BYTES, MAX_RESOURCE_TEMPLATE_BYTES, RESOURCE_ID_PLACEHOLDER,
 };
 
@@ -18,24 +16,18 @@ impl ResourceServer {
     /// that starts its path and not within two bytes after a `%`; with an id in its place it is
     /// an `http` or `https` URL with a host and no fragment, written as the URL parser writes
     /// it. `resource_id_template`, at most [`MAX_RESOURCE_ID_TEMPLATE_BYTES`], holds the
-    /// placeholder once. `actions` are 1 to [`MAX_ACTIONS`] names under [`check_name`], none
-    /// repeated, and `required_action` is one of them. The longest grant, an id of
-    /// [`MAX_RESOURCE_ID_BYTES`] with every action, is at most [`MAX_RESOURCE_GRANT_BYTES`].
+    /// placeholder once. `actions` are a non-empty list under [`check_actions`], and
+    /// `required_action` is one of them. The longest grant, an id of [`MAX_RESOURCE_ID_BYTES`] with
+    /// every action, is at most [`MAX_RESOURCE_GRANT_BYTES`].
     pub fn validate(&self) -> Result<(), Error> {
         web_url("server.audience", &self.audience, MAX_RESOURCE_AUDIENCE_BYTES)?;
         resource_template(&self.resource_template)?;
         template("server.resource_id_template", &self.resource_id_template, MAX_RESOURCE_ID_TEMPLATE_BYTES)?;
-        if self.actions.is_empty() || self.actions.len() > MAX_ACTIONS {
+        if self.actions.is_empty() {
             return Err(Error::invalid(format!("server.actions: 1 to {MAX_ACTIONS} names")));
         }
-        let mut seen = BTreeSet::new();
-        for action in &self.actions {
-            check_name("server.actions", action)?;
-            if !seen.insert(action.as_str()) {
-                return Err(Error::invalid("server.actions: repeated action"));
-            }
-        }
-        if !seen.contains(self.required_action.as_str()) {
+        check_actions("server.actions", &self.actions)?;
+        if !self.actions.contains(&self.required_action) {
             return Err(Error::invalid("server.required_action: not one of actions"));
         }
         let len = serde_json::to_vec(&self.longest_grant()).map_or(usize::MAX, |json| json.len());

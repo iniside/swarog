@@ -41,6 +41,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 # The opaque paging cursor is base64url-no-pad over the last row of a page.
 base64 = { workspace = true }
+# A resource server's audience is compared in the form the URL parser writes it.
+url = { workspace = true }
 
 [dev-dependencies]
 testdb = { workspace = true }

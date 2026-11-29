@@ -8,22 +8,28 @@
 use std::collections::BTreeSet;
 use std::fmt::Display;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use accountsapi::Directory;
 use async_trait::async_trait;
 use authzapi::{
-    check_name, Actions, AuthzCatalog, AuthzQuery, AuthzWrite, Holder, HoldersPage, Principal, PrincipalKind,
-    ResourceAccess, ResourceServer, Resources, CLIENT_PRINCIPALS_NOT_YET, CREATOR_ROLE, FULL_CATALOG_ROLE,
-    KIND_OWNED_ELSEWHERE, MALFORMED_PLAYER_ID, MAX_ACTIONS, MAX_CURSOR_BYTES, MAX_PAGE_LIMIT,
-    MAX_PRINCIPAL_ID_BYTES, MAX_RESOURCE_BYTES, MAX_RESOURCE_URL_BYTES, PLAYER_DELETED, RESOURCE_DROPPED,
-    UNKNOWN_ACTION, UNKNOWN_KIND, UNKNOWN_PLAYER, UNKNOWN_ROLE,
+    check_actions, check_name, Actions, AuthzCatalog, AuthzQuery, AuthzWrite, Holder, HoldersPage, Principal,
+    PrincipalKind, ResourceAccess, ResourceGrant, ResourceServer, Resources, AUDIENCE_TAKEN,
+    CLIENT_PRINCIPALS_NOT_YET, CREATOR_ROLE, FULL_CATALOG_ROLE, KIND_OWNED_ELSEWHERE, MALFORMED_PLAYER_ID,
+    MAX_CURSOR_BYTES, MAX_PAGE_LIMIT, MAX_PRINCIPAL_ID_BYTES, MAX_RESOURCE_BYTES, MAX_RESOURCE_URL_BYTES,
+    PLAYER_DELETED, RESOURCE_DROPPED, RESOURCE_TEMPLATE_OVERLAPS, UNKNOWN_ACTION, UNKNOWN_KIND, UNKNOWN_PLAYER,
+    UNKNOWN_ROLE,
 };
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine as _;
 use opsapi::{Error, Status};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
-use crate::store::{player_lock_key, resource_lock_key, HeldRole, KindEntry, KindRow, Lock, RoleEntry, Store};
+use crate::resource_servers::{canonical_audience, matching, render, resource_templates_overlap};
+use crate::store::{
+    player_lock_key, resource_lock_key, resource_servers_lock_key, HeldRole, KindEntry, KindRow, Lock, RoleEntry,
+    Store,
+};
 
 /// Conflict: the kind already has a role of that name.
 pub const ROLE_EXISTS: &str = "authz: role exists";
@@ -52,6 +58,19 @@ fn is_fk_violation(e: &sqlx::Error) -> bool {
     matches!(e, sqlx::Error::Database(db) if db.code().as_deref() == Some("23503"))
 }
 
+/// How long a resource server declaration waits for a lock before it answers Unavailable.
+pub(crate) const RESOURCE_SERVER_LOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// A lock wait cut off by `lock_timeout` (SQLSTATE 55P03) is Unavailable; anything else Internal.
+fn busy_or_internal(e: sqlx::Error) -> Error {
+    match &e {
+        sqlx::Error::Database(db) if db.code().as_deref() == Some("55P03") => {
+            Error::unavailable("authz: resource server registry busy")
+        }
+        _ => internal(e),
+    }
+}
+
 /// A resource id: non-empty, at most [`MAX_RESOURCE_BYTES`], no control characters.
 pub(crate) fn check_resource(v: &str) -> Result<(), Error> {
     if v.is_empty() || v.len() > MAX_RESOURCE_BYTES {
@@ -63,19 +82,11 @@ pub(crate) fn check_resource(v: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// At most [`MAX_ACTIONS`] valid action names, none repeated; the set, sorted.
-pub(crate) fn check_actions(actions: Vec<String>) -> Result<Vec<String>, Error> {
-    if actions.len() > MAX_ACTIONS {
-        return Err(Error::invalid(format!("actions: at most {MAX_ACTIONS}")));
-    }
-    let mut set = BTreeSet::new();
-    for a in actions {
-        check_name("action", &a)?;
-        if !set.insert(a) {
-            return Err(Error::invalid("actions: repeated action"));
-        }
-    }
-    Ok(set.into_iter().collect())
+/// `actions` under [`check_actions`], sorted: the stored form of an action set.
+fn action_set(mut actions: Vec<String>) -> Result<Vec<String>, Error> {
+    check_actions("actions", &actions)?;
+    actions.sort_unstable();
+    Ok(actions)
 }
 
 /// The stored id of a principal a write names: a `User`'s canonical uuid. The byte cap runs
@@ -310,11 +321,13 @@ pub struct Service {
     pub(crate) store: Store,
     /// Set once by `Authz::init`; every grant on a user reads it.
     pub(crate) directory: OnceLock<Arc<dyn Directory>>,
+    /// [`RESOURCE_SERVER_LOCK_WAIT`] outside tests.
+    pub(crate) lock_wait: Duration,
 }
 
 impl Service {
     pub fn new(pool: PgPool) -> Service {
-        Service { store: Store { pool }, directory: OnceLock::new() }
+        Service { store: Store { pool }, directory: OnceLock::new(), lock_wait: RESOURCE_SERVER_LOCK_WAIT }
     }
 
     async fn begin(&self) -> Result<Transaction<'static, Postgres>, Error> {
@@ -416,7 +429,7 @@ impl Service {
     pub async fn create_role(&self, kind: &str, name: &str, actions: Vec<String>) -> Result<i64, Error> {
         check_name("kind", kind)?;
         check_name("role", name)?;
-        let actions = check_actions(actions)?;
+        let actions = action_set(actions)?;
         let mut tx = self.begin().await?;
         // FOR SHARE: the catalog cannot change between the check and the insert.
         let k = self.kind_in(&mut tx, kind, Lock::Share).await?;
@@ -444,7 +457,7 @@ impl Service {
     ) -> Result<i64, Error> {
         check_name("kind", kind)?;
         check_name("role", name)?;
-        let actions = check_actions(actions)?;
+        let actions = action_set(actions)?;
         let mut tx = self.begin().await?;
         let k = self.kind_in(&mut tx, kind, Lock::Share).await?;
         let role = self
@@ -719,7 +732,7 @@ impl Service {
         if let Some(resource) = resource {
             check_resource(resource)?;
         }
-        let (global, on_resource) = self
+        let (_, global, on_resource) = self
             .store
             .actions(kind, principal_kind, &principal_id, resource)
             .await
@@ -751,7 +764,7 @@ impl AuthzCatalog for Service {
     async fn declare_kind(&self, kind: String, owner: String, actions: Vec<String>) -> Result<(), Error> {
         check_name("kind", &kind)?;
         check_name("owner", &owner)?;
-        let actions = check_actions(actions)?;
+        let actions = action_set(actions)?;
 
         // The boot-time redeclaration: an unchanged set writes nothing. The set is stored sorted.
         if let Some(row) = self.store.kind(&kind).await.map_err(internal)? {
@@ -802,7 +815,39 @@ impl AuthzCatalog for Service {
         check_name("kind", &kind)?;
         check_name("owner", &owner)?;
         server.validate()?;
-        Err(Error::unavailable("authz: resource servers not served yet"))
+
+        let mut tx = self.begin().await?;
+        self.store
+            .lock_wait_tx(&mut tx, resource_servers_lock_key(), self.lock_wait)
+            .await
+            .map_err(busy_or_internal)?;
+        let row = self
+            .store
+            .kind_tx(&mut tx, &kind, Lock::None)
+            .await
+            .map_err(busy_or_internal)?
+            .ok_or_else(unknown_kind)?;
+        if row.owner != owner {
+            return Err(Error::conflict(KIND_OWNED_ELSEWHERE));
+        }
+        check_in_catalog(&row, &server.actions)?;
+        let audience = canonical_audience(&server.audience);
+        for other in self.store.resource_servers(&mut tx).await.map_err(busy_or_internal)? {
+            if other.kind == kind {
+                continue;
+            }
+            if canonical_audience(&other.server.audience) == audience {
+                return Err(Error::conflict(AUDIENCE_TAKEN));
+            }
+            if resource_templates_overlap(&other.server.resource_template, &server.resource_template)? {
+                return Err(Error::conflict(RESOURCE_TEMPLATE_OVERLAPS));
+            }
+        }
+        self.store
+            .upsert_resource_server_tx(&mut tx, &kind, &server)
+            .await
+            .map_err(busy_or_internal)?;
+        tx.commit().await.map_err(internal)
     }
 }
 
@@ -926,10 +971,37 @@ impl AuthzQuery for Service {
     }
 
     async fn resource_access(&self, principal: Principal, resource: String) -> Result<ResourceAccess, Error> {
-        query_principal(&principal)?;
+        let (principal_kind, principal_id) = query_principal(&principal)?;
         if resource.len() > MAX_RESOURCE_URL_BYTES {
             return Err(Error::invalid(format!("resource: at most {MAX_RESOURCE_URL_BYTES} bytes")));
         }
-        Err(Error::unavailable("authz: resource servers not served yet"))
+        let mut conn = self.store.pool.acquire().await.map_err(internal)?;
+        let servers = self.store.resource_servers(&mut conn).await.map_err(internal)?;
+        drop(conn);
+        let (stored, id) = match matching(&servers, &resource).as_slice() {
+            [] => return Ok(ResourceAccess::NotAResource),
+            [found] => *found,
+            _ => return Err(Error::internal("authz: two resource servers admit one resource")),
+        };
+        if principal.kind == PrincipalKind::Client {
+            return Ok(ResourceAccess::Denied);
+        }
+        let (catalog, global, on_resource) = self
+            .store
+            .actions(&stored.kind, principal_kind, &principal_id, Some(id))
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| Error::internal("authz: a resource server of an undeclared kind"))?;
+        let held: BTreeSet<&str> =
+            global.iter().chain(on_resource.iter()).flat_map(|h| h.actions.iter()).map(String::as_str).collect();
+        let server = &stored.server;
+        let permission: Vec<String> =
+            catalog.into_iter().filter(|a| held.contains(a.as_str()) && server.actions.contains(a)).collect();
+        if !permission.contains(&server.required_action) {
+            return Ok(ResourceAccess::Denied);
+        }
+        let resource_id = render(&server.resource_id_template, id);
+        let grant = ResourceGrant { resource_id, permission };
+        Ok(ResourceAccess::Granted { audience: server.audience.clone(), grant })
     }
 }

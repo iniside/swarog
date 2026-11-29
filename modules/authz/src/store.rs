@@ -2,6 +2,9 @@
 //! composes a lock, its checks and the write into one transaction; the rules live in
 //! `service.rs`.
 
+use std::time::Duration;
+
+use authzapi::ResourceServer;
 use sqlx::{PgConnection, PgPool};
 
 /// FNV-1a over `namespace` and `parts`, as a Postgres advisory-lock key.
@@ -25,6 +28,11 @@ pub(crate) fn player_lock_key(player_id: &str) -> i64 {
 /// never ambiguous.
 pub(crate) fn resource_lock_key(kind: &str, resource: &str) -> i64 {
     lock_key(b"authz.resource/", &[kind.as_bytes(), b"/", resource.as_bytes()])
+}
+
+/// The one lock every resource server declaration takes.
+pub(crate) fn resource_servers_lock_key() -> i64 {
+    lock_key(b"authz.resource_servers", &[])
 }
 
 /// The row lock a transactional read takes.
@@ -91,7 +99,16 @@ pub(crate) struct HeldRole {
 
 type KindTuple = (String, Vec<String>, String, i64);
 
-type HeldTuple = (Option<String>, Option<Vec<String>>, Option<String>, Option<Vec<String>>);
+/// A `resource_servers` row: the kind and its declared server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResourceServerRow {
+    pub(crate) kind: String,
+    pub(crate) server: ResourceServer,
+}
+
+type ResourceServerTuple = (String, String, String, String, String, Vec<String>);
+
+type HeldTuple = (Vec<String>, Option<String>, Option<Vec<String>>, Option<String>, Option<Vec<String>>);
 
 fn held(role: Option<String>, actions: Option<Vec<String>>) -> Option<HeldRole> {
     role.map(|role| HeldRole { role, actions: actions.unwrap_or_default() })
@@ -290,6 +307,69 @@ impl Store {
             .bind(name)
             .execute(&mut *conn)
             .await?;
+        Ok(())
+    }
+
+    /// As [`Store::lock_tx`], with every lock wait in the rest of the transaction cut off after
+    /// `wait` by `lock_timeout`.
+    pub(crate) async fn lock_wait_tx(
+        &self,
+        conn: &mut PgConnection,
+        key: i64,
+        wait: Duration,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query("SELECT set_config('lock_timeout', $1, true)")
+            .bind(format!("{}ms", wait.as_millis()))
+            .execute(&mut *conn)
+            .await?;
+        self.lock_tx(conn, key).await
+    }
+
+    /// Every declared resource server, by kind.
+    pub(crate) async fn resource_servers(
+        &self,
+        conn: &mut PgConnection,
+    ) -> Result<Vec<ResourceServerRow>, sqlx::Error> {
+        let rows: Vec<ResourceServerTuple> = sqlx::query_as(
+            "SELECT kind, audience, resource_template, resource_id_template, required_action, actions \
+               FROM authz.resource_servers ORDER BY kind",
+        )
+        .fetch_all(&mut *conn)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(kind, audience, resource_template, resource_id_template, required_action, actions)| {
+                let server =
+                    ResourceServer { audience, resource_template, resource_id_template, required_action, actions };
+                ResourceServerRow { kind, server }
+            })
+            .collect())
+    }
+
+    /// Inserts or replaces the kind's resource server.
+    pub(crate) async fn upsert_resource_server_tx(
+        &self,
+        conn: &mut PgConnection,
+        kind: &str,
+        server: &ResourceServer,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO authz.resource_servers \
+                    (kind, audience, resource_template, resource_id_template, required_action, actions) \
+             VALUES ($1, $2, $3, $4, $5, $6) \
+             ON CONFLICT (kind) DO UPDATE SET \
+                    audience = EXCLUDED.audience, resource_template = EXCLUDED.resource_template, \
+                    resource_id_template = EXCLUDED.resource_id_template, \
+                    required_action = EXCLUDED.required_action, actions = EXCLUDED.actions, updated_at = now()",
+        )
+        .bind(kind)
+        .bind(&server.audience)
+        .bind(&server.resource_template)
+        .bind(&server.resource_id_template)
+        .bind(&server.required_action)
+        .bind(&server.actions)
+        .execute(&mut *conn)
+        .await?;
         Ok(())
     }
 
@@ -539,19 +619,19 @@ impl Store {
         Ok(done.rows_affected() > 0)
     }
 
-    /// The principal's global role and its role on `resource` when one is asked, each with its
-    /// answer by [`ROLE_ANSWER`]; `None` when the kind is undeclared. One statement, so the
-    /// catalog and both roles are read from one snapshot; the primary keys allow at most one
-    /// row per lateral join.
+    /// The kind's catalog, the principal's global role and its role on `resource` when one is
+    /// asked, each with its answer by [`ROLE_ANSWER`]; `None` when the kind is undeclared. One
+    /// statement, so the catalog and both roles are read from one snapshot; the primary keys
+    /// allow at most one row per lateral join.
     pub(crate) async fn actions(
         &self,
         kind: &str,
         principal_kind: &str,
         principal_id: &str,
         resource: Option<&str>,
-    ) -> Result<Option<(Option<HeldRole>, Option<HeldRole>)>, sqlx::Error> {
+    ) -> Result<Option<(Vec<String>, Option<HeldRole>, Option<HeldRole>)>, sqlx::Error> {
         let sql = format!(
-            "SELECT gr.role, gr.actions, rr.role, rr.actions FROM authz.kinds k \
+            "SELECT k.actions, gr.role, gr.actions, rr.role, rr.actions FROM authz.kinds k \
              LEFT JOIN LATERAL (SELECT g.role, {ROLE_ANSWER} AS actions FROM authz.global_roles g \
               JOIN authz.roles r ON r.kind = g.kind AND r.name = g.role \
               WHERE g.kind = k.kind AND g.principal_kind = $2 AND g.principal_id = $3) gr ON true \
@@ -568,7 +648,9 @@ impl Store {
             .bind(resource)
             .fetch_optional(&self.pool)
             .await?;
-        Ok(row.map(|(g_role, g_actions, r_role, r_actions)| (held(g_role, g_actions), held(r_role, r_actions))))
+        Ok(row.map(|(catalog, g_role, g_actions, r_role, r_actions)| {
+            (catalog, held(g_role, g_actions), held(r_role, r_actions))
+        }))
     }
 
     /// Whether `action` is in the kind's catalog, and whether the principal's global role holds

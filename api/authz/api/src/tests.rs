@@ -14,12 +14,31 @@ fn message_constants_are_pinned() {
         (UNKNOWN_PLAYER, "authz: unknown player"),
         (PLAYER_DELETED, "authz: player deleted"),
         (CLIENT_PRINCIPALS_NOT_YET, "authz: client principals not yet"),
+        (AUDIENCE_TAKEN, "authz: audience taken"),
+        (RESOURCE_TEMPLATE_OVERLAPS, "authz: resource template overlaps"),
     ];
     for (constant, want) in pinned {
         assert_eq!(constant, want);
     }
     let distinct: std::collections::BTreeSet<&str> = pinned.iter().map(|(c, _)| *c).collect();
     assert_eq!(distinct.len(), pinned.len(), "two message constants share a value");
+}
+
+#[test]
+fn an_action_list_is_bounded_valid_and_unrepeated() {
+    let names = |n: usize| (0..n).map(|i| format!("a{i}")).collect::<Vec<_>>();
+    check_actions("acts", &[]).unwrap();
+    check_actions("acts", &names(MAX_ACTIONS)).unwrap();
+    let refused = |actions: Vec<String>| {
+        let err = check_actions("acts", &actions).expect_err("refused");
+        assert_eq!(err.status, opsapi::Status::Invalid, "{err:?}");
+        assert!(err.msg.starts_with("acts: "), "{}", err.msg);
+    };
+    refused(names(MAX_ACTIONS + 1));
+    refused(vec!["read".into(), "read".into()]);
+    refused(vec!["Read".into()]);
+    refused(vec![String::new()]);
+    refused(vec!["a".repeat(MAX_NAME_BYTES + 1)]);
 }
 
 #[test]

@@ -201,7 +201,7 @@ async fn row_versions(pool: &PgPool, kind: &str) -> (String, String) {
 /// through the service.
 async fn cleanup(pool: &PgPool, kinds: &[&str], players: &[&str]) {
     for kind in kinds {
-        for table in ["grants", "global_roles", "dropped_resources", "kinds", "roles"] {
+        for table in ["resource_servers", "grants", "global_roles", "dropped_resources", "kinds", "roles"] {
             let _ = sqlx::query(&format!("DELETE FROM authz.{table} WHERE kind = $1"))
                 .bind(kind)
                 .execute(pool)
@@ -1882,5 +1882,7 @@ async fn a_purge_pending_player_is_answered_flagged_and_counted_until_the_sweep(
     cleanup(&pool, &[&kind], &[&gone]).await;
 }
 
+#[path = "resource_servers_tests.rs"]
+mod resource_servers_tests;
 #[path = "wire_tests.rs"]
 mod wire_tests;
