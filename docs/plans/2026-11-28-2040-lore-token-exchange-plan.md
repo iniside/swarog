@@ -252,6 +252,12 @@ touched: core-reviewer, then proof-auditor.
 metadata with no api crate fails. The two matching items under "Known limits (lore-token-exchange step 2.4)" in
 `docs/todo/archcheck.md` move to the done file.
 
+### Step 2.6 [sonnet]: clippy -D warnings green again
+(a) `modules/authz/src/admin.rs` (`picked_actions`, `result_large_err`), `modules/lore/src/tests.rs` (the
+`FakeCatalog.calls` type, `type_complexity`; the `any(|held| *held == action)` lookup). No behaviour change.
+(b) Owner ruling 2026-11-29. Runs after 2.5 (one cargo at a time). core-reviewer.
+(c) `cargo clippy --workspace --all-targets -- -D warnings` passes; `cargo test -p authz -p lore` passes.
+
 ### Step 3.1 [opus]: the registry and the query in authz
 (a) `modules/authz/src/{lib.rs (DDL),service.rs,store.rs}`, a new `modules/authz/src/resource_servers.rs` (overlap
 automaton, lookup), tests. The field checks Step 2.3 put in both ops stay ahead of any I/O, and the CapCase probes stay
