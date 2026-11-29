@@ -34,8 +34,8 @@
 //!      failure into a 400 at the front door, so a hand-written construction anywhere
 //!      else forges a client-fault verdict for a server-side fault.
 //!
-//! (The above is a curated summary; the numbered rule comments in `main()` are the full
-//! set, currently 1–22 plus the two svc-parity legs of rule 12.)
+//! (The above is a curated summary; the numbered rule comments in `workspace_violations`
+//! are the full set, run in that order by `main`.)
 //!
 //! "Own" is defined by path prefix: `modules/<name>/` owns `api/<name>/rpc/`. It also
 //! greps `modules/` for a resurrected `Option<… edge::Server>` — the topology-leak
@@ -284,31 +284,47 @@ enum Kind {
     /// `core/<name>/` — a foundation crate (app, bus, registry, edge, …). Foundations
     /// never import a module or an `api/` crate (CLAUDE.md hard constraint 1).
     Core(String),
-    /// A member under `api/`, `modules/`, `cmd/`, `demos/` or `core/` that is none of the
-    /// shapes above; carries its path from that folder on (`modules/a/sub/Cargo.toml`).
-    /// Refused by rule 23, so no other rule misjudges or skips it.
+    /// Any other member, carrying its path from the workspace root on: one under
+    /// [`MEMBER_FOLDERS`] that is none of the shapes above (`modules/a/sub/Cargo.toml`),
+    /// or one outside them at no [`OTHER_PLACES`] place. Refused by rule 23, so no other
+    /// rule misjudges or skips it.
     Unknown(String),
-    /// A crate outside those folders (tools, weles, opscatalog).
+    /// A member at an [`OTHER_PLACES`] place (tools, weles, opscatalog).
     Other,
 }
 
 /// The workspace folders whose members must have a known shape (see [`Kind`]).
 const MEMBER_FOLDERS: [&str; 5] = ["api", "modules", "cmd", "demos", "core"];
 
-/// A manifest's [`Kind`]. The member's folder is the first [`MEMBER_FOLDERS`] segment in
-/// its path, so a crate nested in another (`cmd/x/modules/y/`) is judged by the outer
-/// one; this assumes the workspace root path itself holds no such segment.
-fn classify(manifest_path: &str) -> Kind {
-    // Normalize Windows backslashes so the segment match is OS-independent.
+/// The places a member outside [`MEMBER_FOLDERS`] may live: its manifest directory
+/// relative to the workspace root, where a trailing `/*` stands for one or more
+/// segments. Rule 23 refuses a member at no place and a place with no member.
+const OTHER_PLACES: [&str; 4] = ["tools/*", "weles", "weles/*", "opscatalog"];
+
+/// The [`OTHER_PLACES`] entry the root-relative manifest directory `dir` matches.
+fn other_place(dir: &str) -> Option<&'static str> {
+    OTHER_PLACES.iter().copied().find(|place| match place.strip_suffix('*') {
+        Some(prefix) => dir.len() > prefix.len() && dir.starts_with(prefix),
+        None => dir == *place,
+    })
+}
+
+/// `manifest_path` relative to the workspace root `ws`, `/`-separated on every OS;
+/// `None` for a manifest outside the root.
+fn member_rel(ws: &str, manifest_path: &str) -> Option<String> {
+    let ws = ws.replace('\\', "/");
     let p = manifest_path.replace('\\', "/");
-    let Some(at) = MEMBER_FOLDERS
-        .iter()
-        .filter_map(|folder| p.find(&format!("/{folder}/")))
-        .min()
-    else {
-        return Kind::Other;
+    let rel = p.strip_prefix(ws.trim_end_matches('/'))?.strip_prefix('/')?;
+    Some(rel.to_string())
+}
+
+/// A manifest's [`Kind`], judged by its path relative to the workspace root `ws` (both as
+/// `cargo metadata` reports them): the first segment picks the folder, so the root path
+/// itself may hold any segment.
+fn classify(ws: &str, manifest_path: &str) -> Kind {
+    let Some(rel) = member_rel(ws, manifest_path) else {
+        return Kind::Unknown(manifest_path.replace('\\', "/"));
     };
-    let rel = &p[at + 1..];
     let parts: Vec<&str> = rel.split('/').collect();
     match parts.as_slice() {
         ["modules", name, "Cargo.toml"] if !name.is_empty() => Kind::Module(name.to_string()),
@@ -320,28 +336,48 @@ fn classify(manifest_path: &str) -> Kind {
             Kind::Events(name.to_string())
         }
         ["api", name, "rpc", "Cargo.toml"] if !name.is_empty() => Kind::Rpc(name.to_string()),
-        _ => Kind::Unknown(rel.to_string()),
+        [folder, ..] if MEMBER_FOLDERS.contains(folder) => Kind::Unknown(rel.clone()),
+        [dir @ .., "Cargo.toml"] if other_place(&dir.join("/")).is_some() => Kind::Other,
+        _ => Kind::Unknown(rel.clone()),
     }
 }
 
-/// Rule 23: every workspace member under [`MEMBER_FOLDERS`] has a known shape
-/// (`api/<name>/{api,events,rpc}/`, or `<folder>/<name>/` for the others). A member of
-/// another shape would fall outside every rule keyed on its kind.
-fn unknown_shape_violations(packages: &[serde_json::Value]) -> Vec<String> {
-    packages
-        .iter()
-        .filter_map(|pkg| {
-            let name = pkg["name"].as_str().unwrap_or_default();
-            match classify(pkg["manifest_path"].as_str().unwrap_or_default()) {
-                Kind::Unknown(rel) => Some(format!(
-                    "{name} at {rel} is not a known crate shape — a member under api/ is \
-                     api/<name>/{{api,events,rpc}}/Cargo.toml and under modules/, cmd/, demos/ \
-                     or core/ is <folder>/<name>/Cargo.toml; archcheck cannot check any other"
-                )),
-                _ => None,
+/// Rule 23: every workspace member has a known shape (`api/<name>/{api,events,rpc}/`, or
+/// `<folder>/<name>/` for the other [`MEMBER_FOLDERS`]) or sits at an [`OTHER_PLACES`]
+/// place, and every place holds a member. A member of another shape would fall outside
+/// every rule keyed on its kind; a place with no member is a stale allowance.
+fn unknown_shape_violations(ws: &str, packages: &[serde_json::Value]) -> Vec<String> {
+    let mut used: HashSet<&str> = HashSet::new();
+    let mut violations = Vec::new();
+    for pkg in packages {
+        let name = pkg["name"].as_str().unwrap_or_default();
+        let manifest = pkg["manifest_path"].as_str().unwrap_or_default();
+        match classify(ws, manifest) {
+            Kind::Unknown(rel) => violations.push(format!(
+                "{name} at {rel} is not a known crate shape — a member under api/ is \
+                 api/<name>/{{api,events,rpc}}/Cargo.toml, under modules/, cmd/, demos/ or \
+                 core/ it is <folder>/<name>/Cargo.toml, and elsewhere its directory is an \
+                 OTHER_PLACES entry ({}); archcheck cannot check any other",
+                OTHER_PLACES.join(", ")
+            )),
+            Kind::Other => {
+                let rel = member_rel(ws, manifest).unwrap_or_default();
+                if let Some(dir) = rel.strip_suffix("/Cargo.toml") {
+                    used.extend(other_place(dir));
+                }
             }
-        })
-        .collect()
+            _ => {}
+        }
+    }
+    for place in OTHER_PLACES {
+        if !used.contains(place) {
+            violations.push(format!(
+                "OTHER_PLACES lists `{place}` but no workspace member is there — drop the \
+                 stale entry"
+            ));
+        }
+    }
+    violations
 }
 
 /// Rules 1+2 — the fortress rule, **no exceptions**: a `modules/<a>` impl crate may
@@ -356,19 +392,19 @@ fn unknown_shape_violations(packages: &[serde_json::Value]) -> Vec<String> {
 /// `module → <name>events` dep — e.g. audit's dev-deps on foreign `*events` crates —
 /// classify as `Kind::Core`/`Kind::Events` and fall through the catch-all `_ => {}`
 /// arm below, so they stay legal at any dep kind.)
-fn module_import_violations(packages: &[serde_json::Value]) -> Vec<String> {
+fn module_import_violations(ws: &str, packages: &[serde_json::Value]) -> Vec<String> {
     // name -> Kind, so a dependency (named by crate name) resolves to its manifest.
     let mut by_name: HashMap<String, Kind> = HashMap::new();
     for pkg in packages {
         let name = pkg["name"].as_str().unwrap_or_default().to_string();
         let manifest = pkg["manifest_path"].as_str().unwrap_or_default();
-        by_name.insert(name, classify(manifest));
+        by_name.insert(name, classify(ws, manifest));
     }
 
     let mut violations = Vec::new();
     for pkg in packages {
         let manifest = pkg["manifest_path"].as_str().unwrap_or_default();
-        let Kind::Module(dm) = classify(manifest) else {
+        let Kind::Module(dm) = classify(ws, manifest) else {
             continue; // only modules are constrained as consumers
         };
         for dep in pkg["dependencies"].as_array().into_iter().flatten() {
@@ -391,9 +427,7 @@ fn module_import_violations(packages: &[serde_json::Value]) -> Vec<String> {
 }
 
 fn main() {
-    let mut violations: Vec<String> = Vec::new();
-
-    // --- 1+2: dependency-law edges from `cargo metadata` --------------------
+    // `cargo metadata --no-deps`: the workspace packages and root every rule reads.
     let out = Command::new(env_cargo())
         .args(["metadata", "--no-deps", "--format-version", "1"])
         .output()
@@ -408,29 +442,64 @@ fn main() {
     let meta: serde_json::Value =
         serde_json::from_slice(&out.stdout).expect("parse cargo metadata json");
     let packages = meta["packages"].as_array().expect("packages array");
+    let report = workspace_violations(&workspace_root(&meta), packages);
 
+    // The verdict SET, not a constant banner: rule 17 proves "every SERVED `#[http(` domain
+    // is stubbed", so which domains it checked is the load-bearing half. Printed so a diff
+    // of two runs shows a domain leaving the checked set instead of an unchanged "OK".
+    println!(
+        "archcheck rule 17: checked {} {HTTP_OP_MARKER} domains: {}",
+        report.http_domains.len(),
+        if report.http_domains.is_empty() { "<none>".to_string() } else { report.http_domains.join(", ") }
+    );
+
+    if report.violations.is_empty() {
+        println!("archcheck: OK — every workspace member has a known crate shape or a listed place, no module→module / module→foreign-rpc edges, shipping process graphs exclude `conformancecheck`, canonical typed slots are constructed only by owner files, single front door (only gateway-svc + server host `gateway`), no Option<edge::Server> in modules/, <name>api/<name>events crates stay transport-free, no api/<name>/ crate deps another domain's api/ crate, every cmd/*-svc + server lists `metrics`, no cross-schema FKs in modules/ DDL, no inline test modules in modules/, core/bus stays sqlx-free, no module runtime-deps `asyncevents`, no EVENTS_ env knobs read inside modules/, no retired push-plane tokens (EVENTS_*/\"/events\") in workspace source, no schema-qualified asyncevents.<table> access outside the plane, no module queries a foreign module's schema in SQL, every modules/<name> boots as cmd/<name>-svc (and its svc lib.rs constructs it), demos/* imported only by cmd/server, no core/* foundation deps a module or api/ crate, every SERVED #[http( domain is stubbed in cmd/gateway-svc, every unserved #[http( domain is a reviewed rpc_contract_model::CONTRACT_ONLY entry, `edge::InvalidRequestBody` is named only by core/edge + tools/rpc-macro, push sinks are installed only by core/app, in non-test core/ + modules/ + cmd/ + tools/ + demos/ source no table-locking DDL (INDEX [CONCURRENTLY] IF NOT EXISTS / OR REPLACE TRIGGER|RULE|VIEW / ADD COLUMN / ADD IF NOT EXISTS / ALTER TABLE|INDEX / DROP TRIGGER|INDEX|POLICY|RULE / TRUNCATE|LOCK <schema>.<table>), in non-test modules/ + core/admin/ + tools/adminctl/ source no raw_sql, no *_DDL outside a .sql(/.index(/.trigger( argument, and no CREATE TABLE|TEMP TABLE|TEMPORARY TABLE|UNLOGGED TABLE|INDEX|UNIQUE INDEX|TRIGGER|SCHEMA|FUNCTION|OR REPLACE FUNCTION|VIEW|MATERIALIZED VIEW|TYPE|SEQUENCE|EXTENSION text outside comments, a *_DDL item or an .index(/.trigger( argument, no raw_sql(*_DDL) in their tests");
+        return;
+    }
+    eprintln!("archcheck: FAIL — {} violation(s):", report.violations.len());
+    for v in &report.violations {
+        eprintln!("  - {v}");
+    }
+    std::process::exit(1);
+}
+
+/// What one archcheck run found.
+struct Report {
+    /// Every rule's violations, in rule-call order.
+    violations: Vec<String>,
+    /// The `#[http(` domains rule 17 checked.
+    http_domains: Vec<String>,
+}
+
+/// Every archcheck rule over one workspace, in order: `root` is the `workspace_root` and
+/// `packages` the package list of its `cargo metadata --no-deps`. `main` runs exactly
+/// this, so the sequence test over a fixture workspace covers every rule `main` runs.
+fn workspace_violations(root: &Path, packages: &[serde_json::Value]) -> Report {
+    let ws = root.to_string_lossy();
+    let mut violations: Vec<String> = Vec::new();
     // name -> Kind, so a dependency (named by crate name) resolves to its manifest.
     let mut by_name: HashMap<String, Kind> = HashMap::new();
     for pkg in packages {
         let name = pkg["name"].as_str().unwrap_or_default().to_string();
         let manifest = pkg["manifest_path"].as_str().unwrap_or_default();
-        by_name.insert(name, classify(manifest));
+        by_name.insert(name, classify(&ws, manifest));
     }
 
     // --- 23: every member under api/, modules/, cmd/, demos/ or core/ has a known
     // shape, so each rule below keyed on a crate's kind sees every crate of that kind.
-    violations.extend(unknown_shape_violations(packages));
+    violations.extend(unknown_shape_violations(&ws, packages));
 
     // --- 18: conformance policy stays out of every shipping process graph ----
     // Roots are derived from cmd/* metadata: every *-svc plus the monolith server.
     // Walk normal/build edges between workspace packages once; no service list and no
     // per-root cargo-tree invocation can drift as composition roots are added.
-    violations.extend(shipping_conformance_violations(packages));
+    violations.extend(shipping_conformance_violations(&ws, packages));
 
     // --- 1+2: the fortress rule (no exceptions) — a module may never import
     // another module's impl crate, nor a FOREIGN domain's `<name>rpc` glue, over ANY
     // dependency kind (normal, build, OR dev). See `module_import_violations`.
-    violations.extend(module_import_violations(packages));
+    violations.extend(module_import_violations(&ws, packages));
 
     // --- 3: single front door — only the front processes may host the gateway ---
     // Every `cmd/*-svc` other than gateway-svc + the monolith must serve its ops ONLY
@@ -448,7 +517,7 @@ fn main() {
     for pkg in packages {
         let manifest = pkg["manifest_path"].as_str().unwrap_or_default();
         let pkg_name = pkg["name"].as_str().unwrap_or_default();
-        if let Kind::Cmd(cmd) = classify(manifest) {
+        if let Kind::Cmd(cmd) = classify(&ws, manifest) {
             if FRONT_DOOR_HOSTS.contains(&cmd.as_str()) {
                 continue; // gateway-svc + server (monolith) are the sanctioned front doors
             }
@@ -473,7 +542,7 @@ fn main() {
     }
 
     // --- 4: regression tripwire — Option<… edge::Server> under modules/ ------
-    let modules_dir = workspace_root(meta.clone()).join("modules");
+    let modules_dir = root.join("modules");
     for line in grep_option_edge_server(&modules_dir) {
         violations.push(line);
     }
@@ -492,19 +561,19 @@ fn main() {
     // The contract surface (`<name>api`, `<name>events`) must be importable by any
     // module without dragging in a transport dependency; only `<name>rpc` (its own
     // module's generated glue) is allowed to touch `edge`/`remote`/raw transport crates.
-    violations.extend(api_transport_violations(packages));
+    violations.extend(api_transport_violations(&ws, packages));
 
     // --- 5b: a crate under api/<name>/ never depends on another domain's -------
     // Each domain's contract surface is self-contained: shared vocabulary lives in a
     // core crate (`opsapi`), never in a foreign domain's api. See `api_cross_domain_violations`.
-    violations.extend(api_cross_domain_violations(packages));
+    violations.extend(api_cross_domain_violations(&ws, packages));
 
     // --- 9: core/bus stays engine-free (AnyTx seam) ----------------------------
     // bus must never depend on `sqlx` under ANY dep kind (normal/dev/build) — the
     // AnyTx/Delivery seam is what makes the durable contract engine-neutral, and a
     // stray dev-dep on sqlx (e.g. a "quick test") would re-couple the bus to one
     // engine even though nothing in the runtime graph depends on it.
-    violations.extend(core_bus_sqlx_violations(packages));
+    violations.extend(core_bus_sqlx_violations(&ws, packages));
 
     // --- 10: modules never runtime-dep the durable-events plane ----------------
     // The plane (`asyncevents`) is app-owned infrastructure injected at `Context`
@@ -513,7 +582,7 @@ fn main() {
     // the sanctioned test-wiring pattern used across the fortress test suites.
     for pkg in packages {
         let manifest = pkg["manifest_path"].as_str().unwrap_or_default();
-        let Kind::Module(dm) = classify(manifest) else {
+        let Kind::Module(dm) = classify(&ws, manifest) else {
             continue;
         };
         let deps = pkg["dependencies"].as_array().cloned().unwrap_or_default();
@@ -534,11 +603,10 @@ fn main() {
     // --- 14: pull-plane cutover tripwires — retired push vocabulary + plane-table
     // access. The producer-push plane (EVENTS_* env graph, POST /events sink) is gone;
     // the plane owns its tables and exposes only a narrow SQL function surface.
-    let root_dir = workspace_root(meta.clone());
-    for line in grep_retired_event_tokens(&root_dir) {
+    for line in grep_retired_event_tokens(root) {
         violations.push(line);
     }
-    for line in grep_asyncevents_sql(&root_dir) {
+    for line in grep_asyncevents_sql(root) {
         violations.push(line);
     }
 
@@ -546,20 +614,20 @@ fn main() {
     // SQL literals. Schema set = the fortress module dir scan; each module reaches
     // another module's data only via a capability or durable events, never direct
     // cross-schema SQL. (`asyncevents.` stays with rule 14b; cross-schema FKs with rule 7.)
-    for line in grep_foreign_schema_sql(&root_dir) {
+    for line in grep_foreign_schema_sql(root) {
         violations.push(line);
     }
 
     // --- 19: canonical typed slots are constructed only by their owners ------
     // The exact fully-qualified token keeps this a narrow drift tripwire: no Rust
     // parser, alias analysis, or broad `Slot::new` false positives.
-    violations.extend(grep_non_owner_slot_constructors(&root_dir));
+    violations.extend(grep_non_owner_slot_constructors(root));
 
     // --- 20: the client-400 marker is named only by its owner + its one emitter ---
     // Same shape as rule 19 and for the same reason: an invariant whose whole value is
     // "exactly one construction site" must be gated, not merely documented.
-    violations.extend(grep_foreign_invalid_request_body(&root_dir));
-    violations.extend(grep_foreign_push_install(&root_dir));
+    violations.extend(grep_foreign_invalid_request_body(root));
+    violations.extend(grep_foreign_push_install(root));
 
     // --- 6: every cmd/*-svc + the monolith main lists `metrics` ---------------
     // CLAUDE.md: "every main lists metrics::Metrics::new() for GET /metrics." The
@@ -567,7 +635,7 @@ fn main() {
     // no analogous per-main dependency to enforce here.
     for pkg in packages {
         let manifest = pkg["manifest_path"].as_str().unwrap_or_default();
-        let Kind::Cmd(cmd) = classify(manifest) else {
+        let Kind::Cmd(cmd) = classify(&ws, manifest) else {
             continue; // only cmd/* binaries are constrained here
         };
         if !cmd_is_a_main(&cmd) {
@@ -588,13 +656,12 @@ fn main() {
     // a freshly created modules/<name> not yet registered there would be invisible to
     // `cargo metadata` but must still fail here. No per-module list to maintain:
     // `SVC_EXEMPT_MODULES` is the only allow-list, and it holds sanctioned EXCEPTIONS.
-    let root = workspace_root(meta.clone());
     // The module-dir scan is `rpc_contract_model::served_domains` — the same authority the
     // served-surface gates use — because it reports an unreadable or EMPTY modules/ as an
     // error. A local scan degrading to an empty Vec would make this parity check pass over
     // zero modules.
     let fs_cmds = crate_dirs(&root.join("cmd"));
-    match rpc_contract_model::served_domains(&root) {
+    match rpc_contract_model::served_domains(root) {
         Ok(served) => {
             let fs_modules: Vec<String> = served.into_iter().collect();
             for line in missing_svc_violations(&fs_modules, &fs_cmds) {
@@ -610,16 +677,18 @@ fn main() {
     // The workspace-registered module set, for the "svc actually lists its module" leg.
     let module_names: Vec<String> = packages
         .iter()
-        .filter_map(|pkg| match classify(pkg["manifest_path"].as_str().unwrap_or_default()) {
-            Kind::Module(m) => Some(m),
-            _ => None,
+        .filter_map(|pkg| {
+            match classify(&ws, pkg["manifest_path"].as_str().unwrap_or_default()) {
+                Kind::Module(m) => Some(m),
+                _ => None,
+            }
         })
         .collect();
     // …and the svc must actually LIST its module (an empty stub svc would otherwise
     // satisfy the existence check without booting the fortress).
     for pkg in packages {
         let manifest = pkg["manifest_path"].as_str().unwrap_or_default();
-        let Kind::Cmd(cmd) = classify(manifest) else {
+        let Kind::Cmd(cmd) = classify(&ws, manifest) else {
             continue;
         };
         let Some(module) = cmd.strip_suffix("-svc") else {
@@ -668,7 +737,7 @@ fn main() {
     // to shipping surface without anyone deciding that.
     for pkg in packages {
         let manifest = pkg["manifest_path"].as_str().unwrap_or_default();
-        let consumer = classify(manifest);
+        let consumer = classify(&ws, manifest);
         if matches!(&consumer, Kind::Cmd(c) if c == DEMO_HOST) {
             continue; // the monolith is the sanctioned demo host
         }
@@ -695,7 +764,7 @@ fn main() {
     // (`<name>api`/`<name>events`/`<name>rpc`) or a demo inverts the dependency arrow.
     for pkg in packages {
         let manifest = pkg["manifest_path"].as_str().unwrap_or_default();
-        let Kind::Core(core) = classify(manifest) else {
+        let Kind::Core(core) = classify(&ws, manifest) else {
             continue; // only core/* foundations are constrained as consumers here
         };
         for dep in pkg["dependencies"].as_array().into_iter().flatten() {
@@ -751,19 +820,11 @@ fn main() {
         root.join("cmd").join("gateway-svc").join("src").join("lib.rs"),
     )
     .unwrap_or_default();
-    let (http_domains, http_scan_errors) = http_op_domains(&root);
+    let (http_domains, http_scan_errors) = http_op_domains(root);
     violations.extend(http_scan_errors);
     for line in gateway_stub_coverage_violations(&http_domains, &gateway_lib) {
         violations.push(line);
     }
-    // The verdict SET, not a constant banner: rule 17 proves "every SERVED `#[http(` domain
-    // is stubbed", so which domains it checked is the load-bearing half. Printed so a diff
-    // of two runs shows a domain leaving the checked set instead of an unchanged "OK".
-    println!(
-        "archcheck rule 17: checked {} {HTTP_OP_MARKER} domains: {}",
-        http_domains.len(),
-        if http_domains.is_empty() { "<none>".to_string() } else { http_domains.join(", ") }
-    );
 
     // --- 21: the served-surface exemption set is explicit and self-checking.
     // Rule 17 (and checkmodules, opscatalog-gen, csharp-client-gen, conformance) SKIP a
@@ -774,7 +835,7 @@ fn main() {
     // working in the monolith. `rpc_contract_model::CONTRACT_ONLY` is the written-down
     // list of sanctioned skips and this rule fails both an UNLISTED skip and a STALE
     // entry (module landed, or the contract's HTTP surface is gone).
-    violations.extend(rpc_contract_model::contract_only_violations(&root));
+    violations.extend(rpc_contract_model::contract_only_violations(root));
 
     // --- 22: boot-time DDL never locks an existing table ------------------------
     // Non-test source under core/, modules/, cmd/, tools/ and demos/ (not api/) may not
@@ -786,22 +847,14 @@ fn main() {
     // `Ddl::sql`/`index`/`trigger`, and never use `raw_sql` outside tests. A textual
     // tripwire, not a SQL parser: it matches literal phrases and calls by method name
     // (receiver unchecked), so text assembled by format!/concat! is not seen.
-    violations.extend(missing_scope_violations(&root));
-    violations.extend(grep_locking_ddl(&root));
+    violations.extend(missing_scope_violations(root));
+    violations.extend(grep_locking_ddl(root));
 
-    if violations.is_empty() {
-        println!("archcheck: OK — every api/, modules/, cmd/, demos/, core/ member has a known crate shape, no module→module / module→foreign-rpc edges, shipping process graphs exclude `conformancecheck`, canonical typed slots are constructed only by owner files, single front door (only gateway-svc + server host `gateway`), no Option<edge::Server> in modules/, <name>api/<name>events crates stay transport-free, no api/<name>/ crate deps another domain's api/ crate, every cmd/*-svc + server lists `metrics`, no cross-schema FKs in modules/ DDL, no inline test modules in modules/, core/bus stays sqlx-free, no module runtime-deps `asyncevents`, no EVENTS_ env knobs read inside modules/, no retired push-plane tokens (EVENTS_*/\"/events\") in workspace source, no schema-qualified asyncevents.<table> access outside the plane, no module queries a foreign module's schema in SQL, every modules/<name> boots as cmd/<name>-svc (and its svc lib.rs constructs it), demos/* imported only by cmd/server, no core/* foundation deps a module or api/ crate, every SERVED #[http( domain is stubbed in cmd/gateway-svc, every unserved #[http( domain is a reviewed rpc_contract_model::CONTRACT_ONLY entry, `edge::InvalidRequestBody` is named only by core/edge + tools/rpc-macro, push sinks are installed only by core/app, in non-test core/ + modules/ + cmd/ + tools/ + demos/ source no table-locking DDL (INDEX [CONCURRENTLY] IF NOT EXISTS / OR REPLACE TRIGGER|RULE|VIEW / ADD COLUMN / ADD IF NOT EXISTS / ALTER TABLE|INDEX / DROP TRIGGER|INDEX|POLICY|RULE / TRUNCATE|LOCK <schema>.<table>), in non-test modules/ + core/admin/ + tools/adminctl/ source no raw_sql, no *_DDL outside a .sql(/.index(/.trigger( argument, and no CREATE TABLE|TEMP TABLE|TEMPORARY TABLE|UNLOGGED TABLE|INDEX|UNIQUE INDEX|TRIGGER|SCHEMA|FUNCTION|OR REPLACE FUNCTION|VIEW|MATERIALIZED VIEW|TYPE|SEQUENCE|EXTENSION text outside comments, a *_DDL item or an .index(/.trigger( argument, no raw_sql(*_DDL) in their tests");
-        return;
-    }
-    eprintln!("archcheck: FAIL — {} violation(s):", violations.len());
-    for v in &violations {
-        eprintln!("  - {v}");
-    }
-    std::process::exit(1);
+    Report { violations, http_domains }
 }
 
 /// The workspace root directory from `cargo metadata`.
-fn workspace_root(meta: serde_json::Value) -> std::path::PathBuf {
+fn workspace_root(meta: &serde_json::Value) -> std::path::PathBuf {
     let root = meta["workspace_root"]
         .as_str()
         .expect("workspace_root")
@@ -836,7 +889,7 @@ fn crate_dirs(dir: &Path) -> Vec<String> {
 /// for the AnyTx/Delivery-seam rationale. If NO package matches the target (rename/move),
 /// that absence is itself a violation — the rule must fail loudly, never silently scan
 /// nothing (the original `Kind::Other` regression).
-fn core_bus_sqlx_violations(packages: &[serde_json::Value]) -> Vec<String> {
+fn core_bus_sqlx_violations(ws: &str, packages: &[serde_json::Value]) -> Vec<String> {
     let mut violations = Vec::new();
     let mut target_found = false;
     for pkg in packages {
@@ -846,7 +899,7 @@ fn core_bus_sqlx_violations(packages: &[serde_json::Value]) -> Vec<String> {
             continue;
         }
         let manifest = pkg["manifest_path"].as_str().unwrap_or_default();
-        if !matches!(classify(manifest), Kind::Core(ref n) if n == "bus") {
+        if !matches!(classify(ws, manifest), Kind::Core(ref n) if n == "bus") {
             continue; // sanity: only the core/bus package is in scope
         }
         target_found = true;
@@ -1004,7 +1057,7 @@ fn cmd_is_a_main(dir: &str) -> bool {
 
 /// One violation per shipping `cmd/*` root whose transitive normal/build workspace
 /// dependency graph reaches the tool-owned conformance policy crate.
-fn shipping_conformance_violations(packages: &[serde_json::Value]) -> Vec<String> {
+fn shipping_conformance_violations(ws: &str, packages: &[serde_json::Value]) -> Vec<String> {
     let package_by_name: HashMap<&str, &serde_json::Value> = packages
         .iter()
         .filter_map(|package| Some((package["name"].as_str()?, package)))
@@ -1013,7 +1066,7 @@ fn shipping_conformance_violations(packages: &[serde_json::Value]) -> Vec<String
 
     for root in packages {
         let manifest = root["manifest_path"].as_str().unwrap_or_default();
-        let Kind::Cmd(cmd) = classify(manifest) else {
+        let Kind::Cmd(cmd) = classify(ws, manifest) else {
             continue;
         };
         if !cmd_is_a_main(&cmd) {
@@ -1085,12 +1138,12 @@ fn forbidden_api_deps(deps: &[serde_json::Value]) -> Vec<String> {
 /// Rule 5: a `<name>api` or `<name>events` crate has no non-dev dependency in
 /// `FORBIDDEN_API_DEPS`. Finding no such crate is itself a violation, so a `classify`
 /// change cannot turn the rule into a check of nothing.
-fn api_transport_violations(packages: &[serde_json::Value]) -> Vec<String> {
+fn api_transport_violations(ws: &str, packages: &[serde_json::Value]) -> Vec<String> {
     let mut violations = Vec::new();
     let mut checked = 0;
     for pkg in packages {
         let manifest = pkg["manifest_path"].as_str().unwrap_or_default();
-        let (label, domain) = match classify(manifest) {
+        let (label, domain) = match classify(ws, manifest) {
             Kind::Api(domain) => ("api", domain),
             Kind::Events(domain) => ("events", domain),
             _ => continue, // only <name>api / <name>events contract crates are constrained here
@@ -1121,7 +1174,7 @@ fn api_transport_violations(packages: &[serde_json::Value]) -> Vec<String> {
 /// new domain is covered without a list; finding none is itself a violation. Core crates
 /// (`opsapi` included) classify as `Kind::Core` and stay allowed; a dev-dependency (tests)
 /// is not the contract surface.
-fn api_cross_domain_violations(packages: &[serde_json::Value]) -> Vec<String> {
+fn api_cross_domain_violations(ws: &str, packages: &[serde_json::Value]) -> Vec<String> {
     fn api_domain(kind: &Kind) -> Option<(&'static str, &str)> {
         match kind {
             Kind::Api(d) => Some(("api", d)),
@@ -1134,14 +1187,14 @@ fn api_cross_domain_violations(packages: &[serde_json::Value]) -> Vec<String> {
         .iter()
         .map(|pkg| {
             let name = pkg["name"].as_str().unwrap_or_default();
-            (name, classify(pkg["manifest_path"].as_str().unwrap_or_default()))
+            (name, classify(ws, pkg["manifest_path"].as_str().unwrap_or_default()))
         })
         .collect();
 
     let mut violations = Vec::new();
     let mut checked = 0;
     for pkg in packages {
-        let pkg_kind = classify(pkg["manifest_path"].as_str().unwrap_or_default());
+        let pkg_kind = classify(ws, pkg["manifest_path"].as_str().unwrap_or_default());
         let Some((label, domain)) = api_domain(&pkg_kind) else {
             continue;
         };

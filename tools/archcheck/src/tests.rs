@@ -12,13 +12,16 @@ use super::{
     Kind, DEMO_HOST, FORBIDDEN_API_DEPS, FRONT_DOOR_HOSTS, GATEWAY_CRATE, LOCKING_DDL_EXCLUDE,
     comment_spans, grep_locking_ddl, missing_scope_violations, skip_literal_or_comment,
     DDL_CREATE_PHRASES, LOCKING_DDL_SCOPE, SVC_EXEMPT_MODULES, WORKSPACE_SRC_DIRS,
-    unknown_shape_violations,
+    unknown_shape_violations, workspace_violations, OTHER_PLACES,
 };
 
 #[test]
 fn classifies_module_manifest() {
     assert!(matches!(
-        classify("G:/Projects/GameBackend/modules/characters/Cargo.toml"),
+        classify(
+            "G:/Projects/GameBackend",
+            "G:/Projects/GameBackend/modules/characters/Cargo.toml"
+        ),
         Kind::Module(n) if n == "characters"
     ));
 }
@@ -26,7 +29,7 @@ fn classifies_module_manifest() {
 #[test]
 fn classifies_rpc_glue_manifest() {
     assert!(matches!(
-        classify("/repo/api/characters/rpc/Cargo.toml"),
+        classify("/repo", "/repo/api/characters/rpc/Cargo.toml"),
         Kind::Rpc(n) if n == "characters"
     ));
 }
@@ -34,12 +37,12 @@ fn classifies_rpc_glue_manifest() {
 #[test]
 fn classifies_cmd_manifest_by_dir_name() {
     assert!(matches!(
-        classify("/repo/cmd/characters-svc/Cargo.toml"),
+        classify("/repo", "/repo/cmd/characters-svc/Cargo.toml"),
         Kind::Cmd(n) if n == "characters-svc"
     ));
     // Windows backslashes normalize the same way.
     assert!(matches!(
-        classify(r"C:\repo\cmd\gateway-svc\Cargo.toml"),
+        classify(r"C:\repo", r"C:\repo\cmd\gateway-svc\Cargo.toml"),
         Kind::Cmd(n) if n == "gateway-svc"
     ));
 }
@@ -48,7 +51,7 @@ fn classifies_cmd_manifest_by_dir_name() {
 fn non_module_non_cmd_is_other() {
     // A tool crate (not under modules/cmd/demos/api/core) falls through to Kind::Other.
     assert!(matches!(
-        classify("/repo/tools/rpc-macro/Cargo.toml"),
+        classify("/repo", "/repo/tools/rpc-macro/Cargo.toml"),
         Kind::Other
     ));
 }
@@ -56,12 +59,12 @@ fn non_module_non_cmd_is_other() {
 #[test]
 fn classifies_api_contract_manifest() {
     assert!(matches!(
-        classify("/repo/api/config/api/Cargo.toml"),
+        classify("/repo", "/repo/api/config/api/Cargo.toml"),
         Kind::Api(n) if n == "config"
     ));
     // Windows backslashes normalize the same way.
     assert!(matches!(
-        classify(r"C:\repo\api\characters\api\Cargo.toml"),
+        classify(r"C:\repo", r"C:\repo\api\characters\api\Cargo.toml"),
         Kind::Api(n) if n == "characters"
     ));
 }
@@ -258,12 +261,12 @@ fn cfg_test_fn_is_not_a_mod_and_never_matches() {
 #[test]
 fn classifies_events_contract_manifest() {
     assert!(matches!(
-        classify("/repo/api/scheduler/events/Cargo.toml"),
+        classify("/repo", "/repo/api/scheduler/events/Cargo.toml"),
         Kind::Events(n) if n == "scheduler"
     ));
     // Windows backslashes normalize the same way.
     assert!(matches!(
-        classify(r"C:\repo\api\match\events\Cargo.toml"),
+        classify(r"C:\repo", r"C:\repo\api\match\events\Cargo.toml"),
         Kind::Events(n) if n == "match"
     ));
 }
@@ -289,7 +292,7 @@ fn bus_depending_on_sqlx_is_flagged_by_the_real_scan() {
         },
     ]);
     let packages = packages.as_array().unwrap();
-    let violations = core_bus_sqlx_violations(packages);
+    let violations = core_bus_sqlx_violations("/repo", packages);
     assert_eq!(violations.len(), 1, "violations: {violations:?}");
 }
 
@@ -307,7 +310,7 @@ fn bus_depending_on_sqlx_via_windows_manifest_path_is_still_flagged() {
         },
     ]);
     let packages = packages.as_array().unwrap();
-    let violations = core_bus_sqlx_violations(packages);
+    let violations = core_bus_sqlx_violations(r"C:\repo", packages);
     assert_eq!(violations.len(), 1, "violations: {violations:?}");
 }
 
@@ -323,7 +326,7 @@ fn bus_without_sqlx_is_clean_via_the_real_scan() {
         },
     ]);
     let packages = packages.as_array().unwrap();
-    assert!(core_bus_sqlx_violations(packages).is_empty());
+    assert!(core_bus_sqlx_violations("/repo", packages).is_empty());
 }
 
 #[test]
@@ -347,7 +350,7 @@ fn non_bus_core_crate_with_sqlx_is_not_flagged() {
         },
     ]);
     let packages = packages.as_array().unwrap();
-    assert!(core_bus_sqlx_violations(packages).is_empty());
+    assert!(core_bus_sqlx_violations("/repo", packages).is_empty());
 }
 
 #[test]
@@ -365,7 +368,7 @@ fn missing_core_bus_target_is_itself_a_violation() {
         },
     ]);
     let packages = packages.as_array().unwrap();
-    let violations = core_bus_sqlx_violations(packages);
+    let violations = core_bus_sqlx_violations("/repo", packages);
     assert_eq!(violations.len(), 1, "violations: {violations:?}");
     assert!(violations[0].contains("found no core/bus package"));
 }
@@ -530,12 +533,12 @@ fn no_module_is_svc_exempt() {
 #[test]
 fn classifies_demo_manifest() {
     assert!(matches!(
-        classify("/repo/demos/webui/Cargo.toml"),
+        classify("/repo", "/repo/demos/webui/Cargo.toml"),
         Kind::Demo(n) if n == "webui"
     ));
     // Windows backslashes normalize the same way.
     assert!(matches!(
-        classify(r"C:\repo\demos\webui\Cargo.toml"),
+        classify(r"C:\repo", r"C:\repo\demos\webui\Cargo.toml"),
         Kind::Demo(n) if n == "webui"
     ));
 }
@@ -803,12 +806,12 @@ fn foreign_schema_split_across_lines_escapes_the_line_scoped_rule() {
 #[test]
 fn classifies_core_manifest() {
     assert!(matches!(
-        classify("/repo/core/app/Cargo.toml"),
+        classify("/repo", "/repo/core/app/Cargo.toml"),
         Kind::Core(n) if n == "app"
     ));
     // Windows backslashes normalize the same way.
     assert!(matches!(
-        classify(r"C:\repo\core\bus\Cargo.toml"),
+        classify(r"C:\repo", r"C:\repo\core\bus\Cargo.toml"),
         Kind::Core(n) if n == "bus"
     ));
 }
@@ -817,7 +820,7 @@ fn classifies_core_manifest() {
 fn non_core_paths_do_not_classify_as_core() {
     // A module path must still win over the later /core/ check even if it contained one.
     assert!(matches!(
-        classify("/repo/modules/characters/Cargo.toml"),
+        classify("/repo", "/repo/modules/characters/Cargo.toml"),
         Kind::Module(_)
     ));
 }
@@ -1078,7 +1081,7 @@ fn shipping_roots_reject_normal_and_build_paths_to_conformancecheck_only() {
             "dependencies": []
         }
     ]);
-    let findings = super::shipping_conformance_violations(packages.as_array().unwrap());
+    let findings = super::shipping_conformance_violations("G:/repo", packages.as_array().unwrap());
     assert_eq!(findings.len(), 2, "{findings:?}");
     assert!(
         findings
@@ -1213,7 +1216,7 @@ fn module_to_module_dev_dependency_is_a_violation() {
         "/repo/modules/rating/Cargo.toml",
         serde_json::json!("dev"),
     );
-    let v = module_import_violations(pkgs.as_array().unwrap());
+    let v = module_import_violations("/repo", pkgs.as_array().unwrap());
     assert_eq!(v.len(), 1, "{v:?}");
     assert!(v[0].contains("modules/match depends on modules/rating"), "{v:?}");
 }
@@ -1228,7 +1231,7 @@ fn module_to_foreign_rpc_dev_dependency_is_a_violation() {
         "/repo/api/wallet/rpc/Cargo.toml",
         serde_json::json!("dev"),
     );
-    let v = module_import_violations(pkgs.as_array().unwrap());
+    let v = module_import_violations("/repo", pkgs.as_array().unwrap());
     assert_eq!(v.len(), 1, "{v:?}");
     assert!(v[0].contains("modules/apikeys depends on walletrpc"), "{v:?}");
     assert!(v[0].contains("api/wallet/rpc"), "{v:?}");
@@ -1246,7 +1249,7 @@ fn module_to_core_dev_dependency_is_clean() {
         serde_json::json!("dev"),
     );
     assert!(
-        module_import_violations(pkgs.as_array().unwrap()).is_empty(),
+        module_import_violations("/repo", pkgs.as_array().unwrap()).is_empty(),
         "module→core dev-dep must stay legal"
     );
 }
@@ -1263,7 +1266,7 @@ fn module_to_events_dev_dependency_is_clean() {
         serde_json::json!("dev"),
     );
     assert!(
-        module_import_violations(pkgs.as_array().unwrap()).is_empty(),
+        module_import_violations("/repo", pkgs.as_array().unwrap()).is_empty(),
         "module→events dev-dep must stay legal"
     );
 }
@@ -2102,7 +2105,7 @@ fn api_crate_on_foreign_api_is_a_violation() {
         "/repo/api/authz/api/Cargo.toml",
         serde_json::Value::Null,
     );
-    let v = api_cross_domain_violations(pkgs.as_array().unwrap());
+    let v = api_cross_domain_violations("/repo", pkgs.as_array().unwrap());
     assert_eq!(v.len(), 1, "{v:?}");
     assert!(v[0].contains("api/accounts/api depends on authzapi (api/authz/api)"), "{v:?}");
 }
@@ -2116,7 +2119,7 @@ fn events_build_dep_and_rpc_on_foreign_events_are_violations() {
         "/repo/api/match/api/Cargo.toml",
         serde_json::json!("build"),
     );
-    let v = api_cross_domain_violations(pkgs.as_array().unwrap());
+    let v = api_cross_domain_violations("/repo", pkgs.as_array().unwrap());
     assert_eq!(v.len(), 1, "{v:?}");
     assert!(v[0].contains("api/wallet/events depends on matchapi"), "{v:?}");
 
@@ -2127,7 +2130,7 @@ fn events_build_dep_and_rpc_on_foreign_events_are_violations() {
         "/repo/api/party/events/Cargo.toml",
         serde_json::Value::Null,
     );
-    let v = api_cross_domain_violations(pkgs.as_array().unwrap());
+    let v = api_cross_domain_violations("/repo", pkgs.as_array().unwrap());
     assert_eq!(v.len(), 1, "{v:?}");
     assert!(v[0].contains("api/groups/rpc depends on partyevents (api/party/events)"), "{v:?}");
 }
@@ -2157,7 +2160,7 @@ fn api_crate_on_own_domain_core_or_dev_dep_is_clean() {
     ];
     for ((consumer, cm), (dep, dm), kind) in cases {
         let pkgs = api_dep_fixture(consumer, cm, dep, dm, kind);
-        let v = api_cross_domain_violations(pkgs.as_array().unwrap());
+        let v = api_cross_domain_violations("/repo", pkgs.as_array().unwrap());
         assert!(v.is_empty(), "{consumer} -> {dep}: {v:?}");
     }
 }
@@ -2171,10 +2174,10 @@ fn api_rules_fail_on_metadata_with_no_api_crate() {
         { "name": "archcheck", "manifest_path": "/repo/tools/archcheck/Cargo.toml",
           "dependencies": [] },
     ]);
-    let v = api_cross_domain_violations(pkgs.as_array().unwrap());
+    let v = api_cross_domain_violations("/repo", pkgs.as_array().unwrap());
     assert_eq!(v.len(), 1, "{v:?}");
     assert!(v[0].contains("rule (5b) would check nothing"), "{v:?}");
-    let v = api_transport_violations(pkgs.as_array().unwrap());
+    let v = api_transport_violations("/repo", pkgs.as_array().unwrap());
     assert_eq!(v.len(), 1, "{v:?}");
     assert!(v[0].contains("rule (5) would check nothing"), "{v:?}");
 }
@@ -2187,25 +2190,48 @@ fn api_transport_rule_refuses_edge_and_passes_a_clean_contract() {
         { "name": "authzevents", "manifest_path": "/repo/api/authz/events/Cargo.toml",
           "dependencies": [ { "name": "edge", "kind": "dev" } ] },
     ]);
-    let v = api_transport_violations(pkgs.as_array().unwrap());
+    let v = api_transport_violations("/repo", pkgs.as_array().unwrap());
     assert_eq!(v.len(), 1, "{v:?}");
     assert!(v[0].contains("api/authz/api depends on `edge`"), "{v:?}");
 }
 
-// --- Rule 23: a member under api/, modules/, cmd/, demos/ or core/ has a known shape ---
-// The authority is `classify`; `unknown_shape_violations` reports its `Kind::Unknown`.
+// --- Rule 23: every member has a known shape or a listed place, every place a member ---
+// The authority is `classify`; `unknown_shape_violations` reports its `Kind::Unknown`
+// and every `OTHER_PLACES` entry no member matches.
 
-/// Rule 23 over a one-package workspace at `manifest`.
+/// One member at each `OTHER_PLACES` place under `ws`, so a fixture is not refused for a
+/// stale place.
+fn place_members(ws: &str) -> Vec<serde_json::Value> {
+    ["tools/t", "weles", "weles/w", "opscatalog"]
+        .iter()
+        .map(|dir| {
+            let manifest = format!("{ws}/{dir}/Cargo.toml");
+            serde_json::json!({ "name": "placed", "manifest_path": manifest, "dependencies": [] })
+        })
+        .collect()
+}
+
+/// Rule 23 over a workspace at `/repo` (or `C:\repo` for a backslash path) holding
+/// `manifest` and one member at each place.
 fn shape_violations(manifest: &str) -> Vec<String> {
-    let pkgs = serde_json::json!([
-        { "name": "stray", "manifest_path": manifest, "dependencies": [] },
-    ]);
-    unknown_shape_violations(pkgs.as_array().unwrap())
+    let ws = fixture_ws(manifest);
+    let mut pkgs = place_members(ws);
+    pkgs.push(serde_json::json!({ "name": "stray", "manifest_path": manifest,
+                                  "dependencies": [] }));
+    unknown_shape_violations(ws, &pkgs)
+}
+
+/// The fixture workspace root of `manifest`.
+fn fixture_ws(manifest: &str) -> &'static str {
+    if manifest.starts_with('/') { "/repo" } else { r"C:\repo" }
 }
 
 /// Asserts rule 23 refuses `manifest` once, naming `rel`.
 fn assert_refused(manifest: &str, rel: &str) {
-    assert!(matches!(classify(manifest), Kind::Unknown(ref r) if r == rel), "{manifest}");
+    assert!(
+        matches!(classify(fixture_ws(manifest), manifest), Kind::Unknown(ref r) if r == rel),
+        "{manifest}"
+    );
     let v = shape_violations(manifest);
     assert_eq!(v.len(), 1, "{manifest}: {v:?}");
     assert!(v[0].contains(&format!("stray at {rel} is not a known crate shape")), "{v:?}");
@@ -2232,7 +2258,7 @@ fn unknown_shape_under_modules_is_refused() {
 #[test]
 fn unknown_shape_under_cmd_is_refused() {
     assert_refused("/repo/cmd/server/tool/Cargo.toml", "cmd/server/tool/Cargo.toml");
-    // A crate nested in another folder's crate is judged by the outer folder.
+    // A crate nested in another folder's crate is judged by its first segment.
     assert_refused("/repo/cmd/x/modules/y/Cargo.toml", "cmd/x/modules/y/Cargo.toml");
 }
 
@@ -2247,7 +2273,62 @@ fn unknown_shape_under_core_is_refused() {
 }
 
 #[test]
-fn known_shapes_and_crates_outside_the_folders_are_not_refused() {
+fn a_member_in_a_new_top_level_folder_is_refused() {
+    // Before step 2.7 any member outside the five folders was Kind::Other.
+    assert_refused("/repo/services/x/Cargo.toml", "services/x/Cargo.toml");
+    assert_refused("/repo/opscatalog/inner/Cargo.toml", "opscatalog/inner/Cargo.toml");
+    assert_refused("/repo/tools/Cargo.toml", "tools/Cargo.toml");
+    // The workspace root package itself is at no place.
+    assert_refused("/repo/Cargo.toml", "Cargo.toml");
+}
+
+#[test]
+fn a_member_outside_the_workspace_root_is_refused() {
+    let mut pkgs = place_members("/repo");
+    pkgs.push(serde_json::json!({ "name": "stray",
+                                  "manifest_path": "/elsewhere/tools/x/Cargo.toml",
+                                  "dependencies": [] }));
+    let v = unknown_shape_violations("/repo", &pkgs);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert!(v[0].contains("stray at /elsewhere/tools/x/Cargo.toml is not a known"), "{v:?}");
+}
+
+#[test]
+fn a_nested_tools_member_is_other_whatever_its_segments() {
+    // Before step 2.7 the `/api/` segment made this an api/ member of unknown shape.
+    assert!(matches!(classify("/repo", "/repo/tools/x/api/Cargo.toml"), Kind::Other));
+    assert!(shape_violations("/repo/tools/x/api/Cargo.toml").is_empty());
+}
+
+#[test]
+fn a_workspace_root_holding_a_folder_name_classifies_normally() {
+    // Before step 2.7 the root's own `/api/` segment picked the folder.
+    let ws = "/home/api/repo";
+    assert!(matches!(
+        classify(ws, "/home/api/repo/modules/authz/Cargo.toml"),
+        Kind::Module(n) if n == "authz"
+    ));
+    assert!(matches!(classify(ws, "/home/api/repo/tools/archcheck/Cargo.toml"), Kind::Other));
+    assert!(matches!(
+        classify(r"C:\core\repo", r"C:\core\repo\api\authz\rpc\Cargo.toml"),
+        Kind::Rpc(n) if n == "authz"
+    ));
+}
+
+#[test]
+fn a_listed_place_without_a_member_fails() {
+    for (missing, place) in OTHER_PLACES.iter().enumerate() {
+        let mut pkgs = place_members("/repo");
+        let gone = pkgs.remove(missing);
+        let v = unknown_shape_violations("/repo", &pkgs);
+        assert_eq!(v.len(), 1, "{gone}: {v:?}");
+        let needle = format!("OTHER_PLACES lists `{place}`");
+        assert!(v[0].contains(&needle), "{v:?}");
+    }
+}
+
+#[test]
+fn known_shapes_and_listed_places_are_not_refused() {
     for manifest in [
         "/repo/api/authz/api/Cargo.toml",
         "/repo/api/authz/events/Cargo.toml",
@@ -2257,11 +2338,131 @@ fn known_shapes_and_crates_outside_the_folders_are_not_refused() {
         "/repo/demos/webui/Cargo.toml",
         "/repo/core/edge/Cargo.toml",
         "/repo/tools/archcheck/Cargo.toml",
+        "/repo/weles/Cargo.toml",
         "/repo/weles/master/Cargo.toml",
         "/repo/opscatalog/Cargo.toml",
     ] {
         assert!(shape_violations(manifest).is_empty(), "{manifest}");
     }
-    assert!(matches!(classify("/repo/weles/master/Cargo.toml"), Kind::Other));
+    assert!(matches!(classify("/repo", "/repo/weles/master/Cargo.toml"), Kind::Other));
 }
 
+// --- The rule sequence: `workspace_violations` is what `main` runs ----------------
+
+/// Writes `text` at `rel` under `root`, creating its directories.
+fn write_file(root: &std::path::Path, rel: &str, text: &str) {
+    let path = root.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// A package of the fixture metadata: `name` at `<ws>/<dir>/Cargo.toml` with normal
+/// dependencies `deps`.
+fn member(ws: &str, name: &str, dir: &str, deps: &[&str]) -> serde_json::Value {
+    let deps: Vec<serde_json::Value> =
+        deps.iter().map(|d| serde_json::json!({ "name": d, "kind": null })).collect();
+    serde_json::json!({ "name": name, "manifest_path": format!("{ws}/{dir}/Cargo.toml"),
+                        "dependencies": deps })
+}
+
+/// One fixture workspace that breaks every rule once; each rule's violation must be in
+/// the report, so deleting any rule call from `workspace_violations` fails this test.
+#[test]
+fn workspace_violations_runs_every_rule() {
+    let root = unique_temp_dir();
+    let ws = root.to_string_lossy().replace('\\', "/");
+    for dir in ["modules/alpha", "modules/beta", "modules/gamma"] {
+        write_file(&root, &format!("{dir}/Cargo.toml"), "");
+    }
+    for dir in ["cmd/server", "cmd/beta-svc", "cmd/gamma-svc", "demos/webui", "core/bus"] {
+        write_file(&root, &format!("{dir}/Cargo.toml"), "");
+    }
+    write_file(&root, "cmd/gamma-svc/src/lib.rs", "pub fn modules() {}\n");
+    write_file(&root, "tools/adminctl/src/lib.rs", "");
+    write_file(&root, "tools/archcheck/src/lib.rs", "");
+    write_file(
+        &root,
+        "modules/alpha/src/lib.rs",
+        "struct S { server: Option<edge::Server> }\n\
+         mod tests { }\n\
+         fn a() { let o = std::env::var(\"EVENTS_ORIGIN\"); }\n\
+         fn b() { sqlx::query(\"SELECT * FROM asyncevents.events\"); }\n\
+         fn c() { sqlx::query(\"SELECT * FROM beta.items\"); }\n\
+         fn d() { let s = contrib::Slot::new(\"x\"); }\n\
+         fn e() { let m = edge::InvalidRequestBody; }\n\
+         fn f() { Push::install(sink); }\n\
+         fn g() { sqlx::query(\"ALTER TABLE alpha.t ADD COLUMN x int\"); }\n",
+    );
+    write_file(
+        &root,
+        "modules/alpha/src/ddl.rs",
+        "const SCHEMA_DDL: &str = \"CREATE SCHEMA alpha; \\
+         CREATE TABLE alpha.t (b uuid REFERENCES beta.items(id))\";\n",
+    );
+    let http = "#[http(verb = \"POST\", path = \"/x\", auth = \"none\", success = 200)]\n";
+    write_file(&root, "api/alpha/api/src/lib.rs", http);
+    write_file(&root, "api/omega/api/src/lib.rs", http);
+
+    let packages = vec![
+        member(&ws, "stray", "modules/alpha/sub", &[]),
+        member(&ws, "tool", "tools/t", &[]),
+        member(&ws, "weles", "weles", &[]),
+        member(&ws, "master", "weles/w", &[]),
+        member(&ws, "conformancecheck", "tools/conformancecheck", &[]),
+        member(&ws, "gateway", "tools/gateway", &[]),
+        member(&ws, "server", "cmd/server", &["conformancecheck", "metrics"]),
+        member(&ws, "alpha", "modules/alpha", &["beta"]),
+        member(&ws, "beta", "modules/beta", &["asyncevents", "webui"]),
+        member(&ws, "gamma", "modules/gamma", &["gateway"]),
+        member(&ws, "beta-svc", "cmd/beta-svc", &["metrics"]),
+        member(&ws, "gamma-svc", "cmd/gamma-svc", &["gamma"]),
+        member(&ws, "webui", "demos/webui", &[]),
+        member(&ws, "bus", "core/bus", &["sqlx", "alphaapi"]),
+        member(&ws, "alphaapi", "api/alpha/api", &["edge"]),
+        member(&ws, "alphaevents", "api/alpha/events", &["omegaapi"]),
+        member(&ws, "omegaapi", "api/omega/api", &[]),
+    ];
+    let report = workspace_violations(&root, &packages);
+    let _ = std::fs::remove_dir_all(&root);
+
+    // One needle per violation the fixture plants, by rule; each names one violation.
+    let expected = [
+        ("23", "stray at modules/alpha/sub/Cargo.toml is not a known crate shape"),
+        ("23", "OTHER_PLACES lists `opscatalog` but no workspace member is there"),
+        ("18", "cmd/server shipping dependency graph reaches `conformancecheck`"),
+        ("1+2", "modules/alpha depends on modules/beta"),
+        ("3", "gamma depends on `gateway`"),
+        ("4", "Option<… edge::Server>"),
+        ("7", "crosses from schema `alpha` into schema `beta`"),
+        ("8", "inline test module body"),
+        ("5", "api/alpha/api depends on `edge`"),
+        ("5b", "api/alpha/events depends on omegaapi"),
+        ("9", "core/bus must stay engine-free"),
+        ("10", "modules/beta depends on `asyncevents`"),
+        ("11", "EVENTS_ env knob read inside modules/"),
+        ("14", "retired push-plane token `EVENTS_ORIGIN`"),
+        ("14", "schema-qualified `asyncevents.events`"),
+        ("15", "SQL references foreign schema `beta.`"),
+        ("19", "constructs a canonical contribution slot"),
+        ("20", "names `edge::InvalidRequestBody`"),
+        ("20", "installs a push sink outside `core/app`"),
+        ("6", "cmd/gamma-svc does not depend on `metrics`"),
+        ("12", "modules/alpha has no cmd/alpha-svc"),
+        ("12", "cmd/beta-svc does not depend on modules/beta"),
+        ("12", "src/lib.rs never references 'gamma::'"),
+        ("13", "beta depends on demos/webui"),
+        ("16", "core/bus depends on `alphaapi`"),
+        ("17", "domain `alpha` exposes HTTP ops"),
+        ("21", "there is no modules/omega/Cargo.toml"),
+        ("22", "core/admin/: a locking-DDL rule (rule 22) scope directory"),
+        ("22", "`ADD COLUMN` takes ACCESS EXCLUSIVE"),
+        ("22", "`ALTER TABLE` locks the table"),
+    ];
+    let all = report.violations.join("\n");
+    for (rule, needle) in expected {
+        let hits = report.violations.iter().filter(|v| v.contains(needle)).count();
+        assert_eq!(hits, 1, "rule {rule}: {needle:?} in:\n{all}");
+    }
+    assert_eq!(report.violations.len(), expected.len(), "unexpected violations:\n{all}");
+    assert_eq!(report.http_domains, vec!["alpha".to_string()], "rule 17's checked set");
+}
