@@ -180,6 +180,23 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   every gate green; the inventory has no list-length dimension (lore-token-exchange step 2 proof audit,
   2026-11-28).
 
+### Known limits (lore-token-exchange step 2.3)
+
+- [ ] **The registry round-trip test cannot see swapped or Client arguments**
+  `api/authz/rpc/src/tests.rs:125` declares with kind and owner both `"lore"`, so a swap in
+  the wire glue passes; `tests.rs:79` sends only a `User` principal to `resource_access`.
+  Send distinct kind/owner and assert on `seen`; add a Client case.
+- [ ] **`resource_access` bounds only the length of `resource`**
+  `modules/authz/src/service.rs:929` refuses an over-cap resource but lets an empty one or
+  one with control characters through, unlike `check_resource`. Step 3.1 decides.
+- [ ] **The registry method docs miss their Invalid rules**
+  The `declare_resource_server` doc (`api/authz/api/src/lib.rs`, above `:224`) does not say
+  kind and owner follow `check_name`; the `resource_access` doc (`lib.rs:341-347`) does not
+  say a malformed or over-long principal id is Invalid before "a Client is always Denied".
+- [ ] **The grant-size test restates lore's actions by hand**
+  `api/authz/api/src/resource_server_tests.rs:8-18` copies `modules/lore/src/catalog.rs:12-22`,
+  so the 182-byte check guards the copy, not lore's catalog.
+
 ### Deferred
 
 - [ ] **Kind ownership is self-declared**
