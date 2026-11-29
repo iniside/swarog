@@ -24,6 +24,13 @@ authz.actions	resource	wire
 authz.declareKind	actions	wire
 authz.declareKind	kind	wire
 authz.declareKind	owner	wire
+authz.declareResourceServer	kind	wire
+authz.declareResourceServer	owner	wire
+authz.declareResourceServer	server.actions	wire
+authz.declareResourceServer	server.audience	wire
+authz.declareResourceServer	server.required_action	wire
+authz.declareResourceServer	server.resource_id_template	wire
+authz.declareResourceServer	server.resource_template	wire
 authz.dropResource	kind	wire
 authz.dropResource	resource	wire
 authz.grant	kind	wire
@@ -40,6 +47,9 @@ authz.holders	kind	wire
 authz.holders	resource	wire
 authz.holdersOfKind	cursor	wire
 authz.holdersOfKind	kind	wire
+authz.resourceAccess	principal.id	wire
+authz.resourceAccess	principal.kind	wire
+authz.resourceAccess	resource	wire
 authz.resourcesFor	action	wire
 authz.resourcesFor	cursor	wire
 authz.resourcesFor	kind	wire

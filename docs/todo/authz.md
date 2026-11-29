@@ -174,11 +174,6 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   holder blocks, so a parallel test's declaration could satisfy `waiting >= 2` and let a lock-after-read
   mutation pass now and then; its authz port (Step 3.1) runs the two declarations on a pool with its own
   `application_name` and filters by it (lore-token-exchange step 3 proof audit, 2026-11-28).
-- [ ] **The declare CapCase probe does not check the at-cap answer**
-  Revision 1's probe (`modules/accounts/src/conformance.rs:265` at a6c12977) counted only Invalid, so the
-  row bases' "at the cap it answers Unavailable" was not executed; the `authz.declareResourceServer`
-  CapCases (Steps 2.3, 3.1) report the at-cap answer or their bases say "not Invalid"
-  (lore-token-exchange step 3 proof audit, 2026-11-28).
 - [ ] **Count CapCases are not linked to the rows that cite them**
   `proves: &[]` cases (`authz declare kind action count`, and the resource server action count case
   Step 2.3 adds, `tools/conformance/src/policy.rs`) are named in a row's basis, but deleting one leaves

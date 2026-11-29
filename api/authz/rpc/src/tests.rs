@@ -1,0 +1,174 @@
+//! The resource server ops through the clients `remote_factories()` provides, over a live
+//! edge to the generated server adapters: every argument arrives as sent and every answer,
+//! error status included, comes back as the peer gave it.
+
+use std::sync::{Arc, Mutex};
+
+use authzapi::{
+    Actions, AuthzCatalog, AuthzQuery, HoldersPage, Principal, PrincipalKind, ResourceAccess, ResourceGrant,
+    ResourceServer, Resources,
+};
+use lifecycle::Context;
+use opsapi::{Caller, Error, Status};
+
+/// An `AuthzCatalog` that keeps each resource server declaration and answers `answer`.
+struct Catalog {
+    seen: Mutex<Vec<(String, String, ResourceServer)>>,
+    answer: Result<(), Error>,
+}
+
+#[async_trait::async_trait]
+impl AuthzCatalog for Catalog {
+    async fn declare_kind(&self, _: String, _: String, _: Vec<String>) -> Result<(), Error> {
+        unreachable!("the test declares no kind")
+    }
+
+    async fn declare_resource_server(&self, kind: String, owner: String, server: ResourceServer) -> Result<(), Error> {
+        self.seen.lock().unwrap().push((kind, owner, server));
+        self.answer.clone()
+    }
+}
+
+/// An `AuthzQuery` that keeps each resource access question and answers `answer`.
+struct Query {
+    seen: Mutex<Vec<(Principal, String)>>,
+    answer: Result<ResourceAccess, Error>,
+}
+
+#[async_trait::async_trait]
+impl AuthzQuery for Query {
+    async fn actions(&self, _: Principal, _: String, _: Option<String>) -> Result<Actions, Error> {
+        unreachable!("the test asks only resource_access")
+    }
+
+    async fn resources_for(
+        &self,
+        _: Principal,
+        _: String,
+        _: String,
+        _: Option<String>,
+        _: u32,
+    ) -> Result<Resources, Error> {
+        unreachable!("the test asks only resource_access")
+    }
+
+    async fn holders(&self, _: String, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+        unreachable!("the test asks only resource_access")
+    }
+
+    async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+        unreachable!("the test asks only resource_access")
+    }
+
+    async fn resource_access(&self, principal: Principal, resource: String) -> Result<ResourceAccess, Error> {
+        self.seen.lock().unwrap().push((principal, resource));
+        self.answer.clone()
+    }
+}
+
+fn lore_server() -> ResourceServer {
+    ResourceServer {
+        audience: "https://lore.example".into(),
+        resource_template: "https://lore.example/repos/{id}".into(),
+        resource_id_template: "urc-{id}".into(),
+        required_action: "read".into(),
+        actions: vec!["read".into(), "write".into()],
+    }
+}
+
+fn player() -> Principal {
+    Principal { kind: PrincipalKind::User, id: "00000000-0000-4000-8000-000000000001".into() }
+}
+
+const RESOURCE: &str = "https://lore.example/repos/0a1b";
+
+/// The two clients `remote_factories()` provides, dialed to `catalog` and `query` served
+/// through the generated adapters, with the running server to close.
+async fn over_edge(
+    catalog: Arc<Catalog>,
+    query: Arc<Query>,
+) -> (Arc<dyn AuthzCatalog>, Arc<dyn AuthzQuery>, edge::RunningServer) {
+    let ca = edge::DevCA::generate().unwrap();
+    let mut server = edge::Server::new();
+    crate::authz_catalog_rpc::register_server(&mut server, catalog);
+    crate::authz_query_rpc::register_server(&mut server, query);
+    let running = server.listen("127.0.0.1:0".parse().unwrap(), &ca).unwrap();
+    let caller: Arc<dyn Caller> = Arc::new(edge::Client::dial(running.local_addr(), &ca).await.unwrap());
+    let ctx = Context::new();
+    for factory in crate::remote_factories() {
+        factory(&ctx, caller.clone());
+    }
+    let catalog = ctx
+        .registry()
+        .try_require::<dyn AuthzCatalog>(&registry::key("authz", "authz_catalog"))
+        .expect("remote_factories provides authz.authz_catalog");
+    let query = ctx
+        .registry()
+        .try_require::<dyn AuthzQuery>(&registry::key("authz", "authz_query"))
+        .expect("remote_factories provides authz.authz_query");
+    (catalog, query, running)
+}
+
+fn catalog(answer: Result<(), Error>) -> Arc<Catalog> {
+    Arc::new(Catalog { seen: Mutex::new(Vec::new()), answer })
+}
+
+fn query(answer: Result<ResourceAccess, Error>) -> Arc<Query> {
+    Arc::new(Query { seen: Mutex::new(Vec::new()), answer })
+}
+
+#[tokio::test]
+async fn declare_resource_server_round_trips_over_the_edge() {
+    let served = catalog(Ok(()));
+    let (client, _, running) = over_edge(served.clone(), query(Ok(ResourceAccess::Denied))).await;
+
+    client.declare_resource_server("lore".into(), "lore".into(), lore_server()).await.unwrap();
+    assert_eq!(
+        *served.seen.lock().unwrap(),
+        vec![("lore".to_string(), "lore".to_string(), lore_server())],
+        "the peer receives every argument as sent"
+    );
+    running.close();
+}
+
+#[tokio::test]
+async fn declare_resource_server_error_comes_back_with_its_status() {
+    let served = catalog(Err(Error::conflict(authzapi::KIND_OWNED_ELSEWHERE)));
+    let (client, _, running) = over_edge(served, query(Ok(ResourceAccess::Denied))).await;
+
+    let err = client.declare_resource_server("lore".into(), "other".into(), lore_server()).await.unwrap_err();
+    assert_eq!(err.status, Status::Conflict);
+    assert_eq!(err.msg, authzapi::KIND_OWNED_ELSEWHERE);
+    running.close();
+}
+
+#[tokio::test]
+async fn resource_access_round_trips_every_answer_over_the_edge() {
+    let granted = ResourceAccess::Granted {
+        audience: "https://lore.example".into(),
+        grant: ResourceGrant { resource_id: "urc-0a1b".into(), permission: vec!["read".into(), "write".into()] },
+    };
+    for answer in [ResourceAccess::NotAResource, ResourceAccess::Denied, granted] {
+        let served = query(Ok(answer.clone()));
+        let (_, client, running) = over_edge(catalog(Ok(())), served.clone()).await;
+
+        assert_eq!(client.resource_access(player(), RESOURCE.into()).await.unwrap(), answer);
+        assert_eq!(
+            *served.seen.lock().unwrap(),
+            vec![(player(), RESOURCE.to_string())],
+            "the peer receives the principal and the resource as sent"
+        );
+        running.close();
+    }
+}
+
+#[tokio::test]
+async fn resource_access_error_comes_back_with_its_status() {
+    let served = query(Err(Error::unavailable("authz: resource servers not served yet")));
+    let (_, client, running) = over_edge(catalog(Ok(())), served).await;
+
+    let err = client.resource_access(player(), RESOURCE.into()).await.unwrap_err();
+    assert_eq!(err.status, Status::Unavailable);
+    assert_eq!(err.msg, "authz: resource servers not served yet");
+    running.close();
+}

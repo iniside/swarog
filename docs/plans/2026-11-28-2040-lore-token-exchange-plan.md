@@ -227,6 +227,10 @@ every `AuthzCatalog`/`AuthzQuery` impl gets the methods (lore's fakes, accounts'
 public-api baseline, conformance input rows (the new fields, CapCases probing `validate()` directly until 3.1), the
 basis strings of the authz rows at `tools/conformance/src/policy.rs:203-232` that name `authz::service::check_name`.
 (b) Needs 2.2. Gates touched: core-reviewer, then proof-auditor.
+Erratum (2026-11-29, Step 2.3): the CapCases drive the real ops, not `validate()`: `resource_access`'s
+`principal.id` and `resource` have no pure check to probe, so `modules/authz`'s two ops run their field checks
+(`check_name` on kind and owner, then `validate()`; `query_principal`, then the `MAX_RESOURCE_URL_BYTES` cap)
+before answering Unavailable. The bases say "at the cap it is not Invalid", so 3.1 keeps the probes as they are.
 
 ### Step 3.1 [opus]: the registry and the query in authz
 (a) `modules/authz/src/{lib.rs (DDL),service.rs,store.rs}`, a new `modules/authz/src/resource_servers.rs` (overlap

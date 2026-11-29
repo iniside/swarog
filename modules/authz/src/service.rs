@@ -15,8 +15,8 @@ use authzapi::{
     check_name, Actions, AuthzCatalog, AuthzQuery, AuthzWrite, Holder, HoldersPage, Principal, PrincipalKind,
     ResourceAccess, ResourceServer, Resources, CLIENT_PRINCIPALS_NOT_YET, CREATOR_ROLE, FULL_CATALOG_ROLE,
     KIND_OWNED_ELSEWHERE, MALFORMED_PLAYER_ID, MAX_ACTIONS, MAX_CURSOR_BYTES, MAX_PAGE_LIMIT,
-    MAX_PRINCIPAL_ID_BYTES, MAX_RESOURCE_BYTES, PLAYER_DELETED, RESOURCE_DROPPED, UNKNOWN_ACTION,
-    UNKNOWN_KIND, UNKNOWN_PLAYER, UNKNOWN_ROLE,
+    MAX_PRINCIPAL_ID_BYTES, MAX_RESOURCE_BYTES, MAX_RESOURCE_URL_BYTES, PLAYER_DELETED, RESOURCE_DROPPED,
+    UNKNOWN_ACTION, UNKNOWN_KIND, UNKNOWN_PLAYER, UNKNOWN_ROLE,
 };
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine as _;
@@ -798,7 +798,10 @@ impl AuthzCatalog for Service {
         Err(Error::internal("authz: declare_kind found no row after a lost insert"))
     }
 
-    async fn declare_resource_server(&self, _: String, _: String, _: ResourceServer) -> Result<(), Error> {
+    async fn declare_resource_server(&self, kind: String, owner: String, server: ResourceServer) -> Result<(), Error> {
+        check_name("kind", &kind)?;
+        check_name("owner", &owner)?;
+        server.validate()?;
         Err(Error::unavailable("authz: resource servers not served yet"))
     }
 }
@@ -922,7 +925,11 @@ impl AuthzQuery for Service {
         Ok(HoldersPage { holders, next })
     }
 
-    async fn resource_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
+    async fn resource_access(&self, principal: Principal, resource: String) -> Result<ResourceAccess, Error> {
+        query_principal(&principal)?;
+        if resource.len() > MAX_RESOURCE_URL_BYTES {
+            return Err(Error::invalid(format!("resource: at most {MAX_RESOURCE_URL_BYTES} bytes")));
+        }
         Err(Error::unavailable("authz: resource servers not served yet"))
     }
 }

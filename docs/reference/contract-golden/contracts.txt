@@ -345,9 +345,11 @@ wire module=accountsapi::directory_rpc method=accounts.playersById retry=OnceAft
 wire module=accountsapi::token_state_rpc method=accounts.tokenState retry=OnceAfterReconnect
 wire module=apikeysapi::keys_rpc method=apikeys.lookupKey retry=OnceAfterReconnect
 wire module=authzapi::authz_catalog_rpc method=authz.declareKind retry=OnceAfterReconnect
+wire module=authzapi::authz_catalog_rpc method=authz.declareResourceServer retry=OnceAfterReconnect
 wire module=authzapi::authz_query_rpc method=authz.actions retry=OnceAfterReconnect
 wire module=authzapi::authz_query_rpc method=authz.holders retry=OnceAfterReconnect
 wire module=authzapi::authz_query_rpc method=authz.holdersOfKind retry=OnceAfterReconnect
+wire module=authzapi::authz_query_rpc method=authz.resourceAccess retry=OnceAfterReconnect
 wire module=authzapi::authz_query_rpc method=authz.resourcesFor retry=OnceAfterReconnect
 wire module=authzapi::authz_write_rpc method=authz.dropResource retry=OnceAfterReconnect
 wire module=authzapi::authz_write_rpc method=authz.grant retry=OnceAfterReconnect

@@ -3,8 +3,9 @@
 //!
 //! Every probe runs the trait op on [`Service`] against a pool that cannot connect, with a
 //! directory that knows every player. Only the field under test varies, and every other input
-//! is valid, so within the cap the op reaches the pool and answers `Internal`; past it
-//! `Invalid` can come only from that field's own check. Deleting the check sends the long
+//! is valid, so within the cap the op passes its checks and answers `Internal` off the pool, or
+//! `Unavailable` from the resource server ops; past it `Invalid` can come only from that
+//! field's own check. Deleting the check sends the long
 //! value to the pool too, and the case goes red. The cursor probes are the exception, see
 //! `cursor_rejected`.
 
@@ -13,7 +14,10 @@ use std::future::Future;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use authzapi::{AuthzCatalog, AuthzQuery, AuthzWrite, Principal, PrincipalKind, CLIENT_PRINCIPALS_NOT_YET};
+use authzapi::{
+    AuthzCatalog, AuthzQuery, AuthzWrite, Principal, PrincipalKind, ResourceServer, CLIENT_PRINCIPALS_NOT_YET,
+    MAX_NAME_BYTES, RESOURCE_ID_PLACEHOLDER,
+};
 use controlplane::{EntityRef, InvokeCall, Provider};
 use opsapi::Error;
 use sqlx::PgPool;
@@ -200,6 +204,92 @@ pub fn conformance_holders_of_kind_kind_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_holders_of_kind_cursor_rejected(len: usize) -> bool {
     cursor_rejected(|s| async move { s.holders_of_kind(PROBE_KIND.into(), Some(long(len)), 1).await })
+}
+
+/// A declaration [`ResourceServer::validate`] accepts, which each resource server probe changes
+/// one field of.
+fn probe_server() -> ResourceServer {
+    ResourceServer {
+        audience: "https://probe.example".into(),
+        resource_template: "https://probe.example/r/{id}".into(),
+        resource_id_template: "r-{id}".into(),
+        required_action: PROBE_ACTION.into(),
+        actions: probe_actions(),
+    }
+}
+
+/// Exactly `len` bytes: `head`, `a`s, then `tail`.
+fn padded(head: &str, len: usize, tail: &str) -> String {
+    let pad = len
+        .checked_sub(head.len() + tail.len())
+        .expect("a probed length is at least its fixed text");
+    format!("{head}{}{tail}", "a".repeat(pad))
+}
+
+/// Declares `probe_server` with `set` applied to it.
+fn server_rejected(set: impl FnOnce(&mut ResourceServer)) -> bool {
+    let mut server = probe_server();
+    set(&mut server);
+    rejected(|s| async move { s.declare_resource_server(PROBE_KIND.into(), PROBE_OWNER.into(), server).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_declare_resource_server_kind_rejected(len: usize) -> bool {
+    rejected(|s| async move { s.declare_resource_server(long(len), PROBE_OWNER.into(), probe_server()).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_declare_resource_server_owner_rejected(len: usize) -> bool {
+    rejected(|s| async move { s.declare_resource_server(PROBE_KIND.into(), long(len), probe_server()).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_declare_resource_server_audience_rejected(len: usize) -> bool {
+    server_rejected(|server| server.audience = padded("https://h/", len, ""))
+}
+
+#[doc(hidden)]
+pub fn conformance_declare_resource_server_resource_template_rejected(len: usize) -> bool {
+    server_rejected(|server| server.resource_template = padded("https://h/", len, RESOURCE_ID_PLACEHOLDER))
+}
+
+#[doc(hidden)]
+pub fn conformance_declare_resource_server_resource_id_template_rejected(len: usize) -> bool {
+    server_rejected(|server| server.resource_id_template = padded("", len, RESOURCE_ID_PLACEHOLDER))
+}
+
+/// `required_action` has no bound of its own: it must be one of `actions`, which holds a
+/// [`MAX_NAME_BYTES`] action, so over the cap only that membership rule refuses it.
+#[doc(hidden)]
+pub fn conformance_declare_resource_server_required_action_rejected(len: usize) -> bool {
+    server_rejected(|server| {
+        server.actions.push(long(MAX_NAME_BYTES));
+        server.required_action = long(len);
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_declare_resource_server_action_rejected(len: usize) -> bool {
+    server_rejected(|server| server.actions.push(long(len)))
+}
+
+/// `count` distinct valid actions.
+#[doc(hidden)]
+pub fn conformance_declare_resource_server_action_count_rejected(count: usize) -> bool {
+    server_rejected(|server| {
+        server.actions = (0..count).map(|i| format!("a{i}")).collect();
+        server.required_action = "a0".into();
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_resource_access_principal_id_rejected(len: usize) -> bool {
+    rejected(|s| async move { s.resource_access(client_of(len), "https://probe.example/r/0".into()).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_resource_access_resource_rejected(len: usize) -> bool {
+    rejected(|s| async move { s.resource_access(player(), long(len)).await })
 }
 
 /// [`CP_INVOKE_INPUT_VALUE_BYTES`], executed through `AuthzAdmin::invoke`. The role delete reads

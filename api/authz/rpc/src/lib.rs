@@ -32,3 +32,6 @@ pub fn remote_factories() -> Vec<remote::RemoteFactory> {
         }),
     ]
 }
+
+#[cfg(test)]
+mod tests;

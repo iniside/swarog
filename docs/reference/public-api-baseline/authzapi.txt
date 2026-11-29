@@ -32,7 +32,39 @@ impl core::marker::Unpin for authzapi::authz_catalog_rpc::DeclareKindResponse
 impl core::marker::UnsafeUnpin for authzapi::authz_catalog_rpc::DeclareKindResponse
 impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_catalog_rpc::DeclareKindResponse
 impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_catalog_rpc::DeclareKindResponse
+pub struct authzapi::authz_catalog_rpc::DeclareResourceServerRequest
+pub authzapi::authz_catalog_rpc::DeclareResourceServerRequest::kind: alloc::string::String
+pub authzapi::authz_catalog_rpc::DeclareResourceServerRequest::owner: alloc::string::String
+pub authzapi::authz_catalog_rpc::DeclareResourceServerRequest::server: authzapi::ResourceServer
+impl serde_core::ser::Serialize for authzapi::authz_catalog_rpc::DeclareResourceServerRequest
+pub fn authzapi::authz_catalog_rpc::DeclareResourceServerRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for authzapi::authz_catalog_rpc::DeclareResourceServerRequest
+pub fn authzapi::authz_catalog_rpc::DeclareResourceServerRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for authzapi::authz_catalog_rpc::DeclareResourceServerRequest
+impl core::marker::Freeze for authzapi::authz_catalog_rpc::DeclareResourceServerRequest
+impl core::marker::Send for authzapi::authz_catalog_rpc::DeclareResourceServerRequest
+impl core::marker::Sync for authzapi::authz_catalog_rpc::DeclareResourceServerRequest
+impl core::marker::Unpin for authzapi::authz_catalog_rpc::DeclareResourceServerRequest
+impl core::marker::UnsafeUnpin for authzapi::authz_catalog_rpc::DeclareResourceServerRequest
+impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_catalog_rpc::DeclareResourceServerRequest
+impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_catalog_rpc::DeclareResourceServerRequest
+pub struct authzapi::authz_catalog_rpc::DeclareResourceServerResponse
+pub authzapi::authz_catalog_rpc::DeclareResourceServerResponse::err: alloc::string::String
+pub authzapi::authz_catalog_rpc::DeclareResourceServerResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for authzapi::authz_catalog_rpc::DeclareResourceServerResponse
+pub fn authzapi::authz_catalog_rpc::DeclareResourceServerResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for authzapi::authz_catalog_rpc::DeclareResourceServerResponse
+pub fn authzapi::authz_catalog_rpc::DeclareResourceServerResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for authzapi::authz_catalog_rpc::DeclareResourceServerResponse
+impl core::marker::Freeze for authzapi::authz_catalog_rpc::DeclareResourceServerResponse
+impl core::marker::Send for authzapi::authz_catalog_rpc::DeclareResourceServerResponse
+impl core::marker::Sync for authzapi::authz_catalog_rpc::DeclareResourceServerResponse
+impl core::marker::Unpin for authzapi::authz_catalog_rpc::DeclareResourceServerResponse
+impl core::marker::UnsafeUnpin for authzapi::authz_catalog_rpc::DeclareResourceServerResponse
+impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_catalog_rpc::DeclareResourceServerResponse
+impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_catalog_rpc::DeclareResourceServerResponse
 pub const authzapi::authz_catalog_rpc::METHOD_DECLARE_KIND: &str
+pub const authzapi::authz_catalog_rpc::METHOD_DECLARE_RESOURCE_SERVER: &str
 pub fn authzapi::authz_catalog_rpc::describe() -> opsapi::DescribeManifest
 pub fn authzapi::authz_catalog_rpc::operations(alloc::rcs::arc::Arc<(dyn authzapi::AuthzCatalog + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn authzapi::authz_catalog_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
@@ -135,6 +167,37 @@ impl core::marker::Unpin for authzapi::authz_query_rpc::HoldersResponse
 impl core::marker::UnsafeUnpin for authzapi::authz_query_rpc::HoldersResponse
 impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_query_rpc::HoldersResponse
 impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_query_rpc::HoldersResponse
+pub struct authzapi::authz_query_rpc::ResourceAccessRequest
+pub authzapi::authz_query_rpc::ResourceAccessRequest::principal: authzapi::Principal
+pub authzapi::authz_query_rpc::ResourceAccessRequest::resource: alloc::string::String
+impl serde_core::ser::Serialize for authzapi::authz_query_rpc::ResourceAccessRequest
+pub fn authzapi::authz_query_rpc::ResourceAccessRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for authzapi::authz_query_rpc::ResourceAccessRequest
+pub fn authzapi::authz_query_rpc::ResourceAccessRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for authzapi::authz_query_rpc::ResourceAccessRequest
+impl core::marker::Freeze for authzapi::authz_query_rpc::ResourceAccessRequest
+impl core::marker::Send for authzapi::authz_query_rpc::ResourceAccessRequest
+impl core::marker::Sync for authzapi::authz_query_rpc::ResourceAccessRequest
+impl core::marker::Unpin for authzapi::authz_query_rpc::ResourceAccessRequest
+impl core::marker::UnsafeUnpin for authzapi::authz_query_rpc::ResourceAccessRequest
+impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_query_rpc::ResourceAccessRequest
+impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_query_rpc::ResourceAccessRequest
+pub struct authzapi::authz_query_rpc::ResourceAccessResponse
+pub authzapi::authz_query_rpc::ResourceAccessResponse::err: alloc::string::String
+pub authzapi::authz_query_rpc::ResourceAccessResponse::status: opsapi::Status
+pub authzapi::authz_query_rpc::ResourceAccessResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for authzapi::authz_query_rpc::ResourceAccessResponse
+pub fn authzapi::authz_query_rpc::ResourceAccessResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for authzapi::authz_query_rpc::ResourceAccessResponse
+pub fn authzapi::authz_query_rpc::ResourceAccessResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for authzapi::authz_query_rpc::ResourceAccessResponse
+impl core::marker::Freeze for authzapi::authz_query_rpc::ResourceAccessResponse
+impl core::marker::Send for authzapi::authz_query_rpc::ResourceAccessResponse
+impl core::marker::Sync for authzapi::authz_query_rpc::ResourceAccessResponse
+impl core::marker::Unpin for authzapi::authz_query_rpc::ResourceAccessResponse
+impl core::marker::UnsafeUnpin for authzapi::authz_query_rpc::ResourceAccessResponse
+impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_query_rpc::ResourceAccessResponse
+impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_query_rpc::ResourceAccessResponse
 pub struct authzapi::authz_query_rpc::ResourcesForRequest
 pub authzapi::authz_query_rpc::ResourcesForRequest::action: alloc::string::String
 pub authzapi::authz_query_rpc::ResourcesForRequest::cursor: core::option::Option<alloc::string::String>
@@ -173,6 +236,7 @@ pub const authzapi::authz_query_rpc::METHOD_ACTIONS: &str
 pub const authzapi::authz_query_rpc::METHOD_HOLDERS: &str
 pub const authzapi::authz_query_rpc::METHOD_HOLDERS_OF_KIND: &str
 pub const authzapi::authz_query_rpc::METHOD_RESOURCES_FOR: &str
+pub const authzapi::authz_query_rpc::METHOD_RESOURCE_ACCESS: &str
 pub fn authzapi::authz_query_rpc::describe() -> opsapi::DescribeManifest
 pub fn authzapi::authz_query_rpc::operations(alloc::rcs::arc::Arc<(dyn authzapi::AuthzQuery + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn authzapi::authz_query_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
@@ -340,6 +404,32 @@ impl core::marker::Unpin for authzapi::PrincipalKind
 impl core::marker::UnsafeUnpin for authzapi::PrincipalKind
 impl core::panic::unwind_safe::RefUnwindSafe for authzapi::PrincipalKind
 impl core::panic::unwind_safe::UnwindSafe for authzapi::PrincipalKind
+pub enum authzapi::ResourceAccess
+pub authzapi::ResourceAccess::Denied
+pub authzapi::ResourceAccess::Granted
+pub authzapi::ResourceAccess::Granted::audience: alloc::string::String
+pub authzapi::ResourceAccess::Granted::grant: authzapi::ResourceGrant
+pub authzapi::ResourceAccess::NotAResource
+impl core::clone::Clone for authzapi::ResourceAccess
+pub fn authzapi::ResourceAccess::clone(&self) -> Self
+impl core::cmp::Eq for authzapi::ResourceAccess
+impl core::cmp::PartialEq for authzapi::ResourceAccess
+pub fn authzapi::ResourceAccess::eq(&self, &Self) -> bool
+impl core::fmt::Debug for authzapi::ResourceAccess
+pub fn authzapi::ResourceAccess::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for authzapi::ResourceAccess
+impl serde_core::ser::Serialize for authzapi::ResourceAccess
+pub fn authzapi::ResourceAccess::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for authzapi::ResourceAccess
+pub fn authzapi::ResourceAccess::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for authzapi::ResourceAccess
+impl core::marker::Freeze for authzapi::ResourceAccess
+impl core::marker::Send for authzapi::ResourceAccess
+impl core::marker::Sync for authzapi::ResourceAccess
+impl core::marker::Unpin for authzapi::ResourceAccess
+impl core::marker::UnsafeUnpin for authzapi::ResourceAccess
+impl core::panic::unwind_safe::RefUnwindSafe for authzapi::ResourceAccess
+impl core::panic::unwind_safe::UnwindSafe for authzapi::ResourceAccess
 pub enum authzapi::Resources
 pub authzapi::Resources::All
 pub authzapi::Resources::Only
@@ -464,6 +554,57 @@ impl core::marker::Unpin for authzapi::Principal
 impl core::marker::UnsafeUnpin for authzapi::Principal
 impl core::panic::unwind_safe::RefUnwindSafe for authzapi::Principal
 impl core::panic::unwind_safe::UnwindSafe for authzapi::Principal
+pub struct authzapi::ResourceGrant
+pub authzapi::ResourceGrant::permission: alloc::vec::Vec<alloc::string::String>
+pub authzapi::ResourceGrant::resource_id: alloc::string::String
+impl core::clone::Clone for authzapi::ResourceGrant
+pub fn authzapi::ResourceGrant::clone(&self) -> Self
+impl core::cmp::Eq for authzapi::ResourceGrant
+impl core::cmp::PartialEq for authzapi::ResourceGrant
+pub fn authzapi::ResourceGrant::eq(&self, &Self) -> bool
+impl core::fmt::Debug for authzapi::ResourceGrant
+pub fn authzapi::ResourceGrant::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for authzapi::ResourceGrant
+impl serde_core::ser::Serialize for authzapi::ResourceGrant
+pub fn authzapi::ResourceGrant::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for authzapi::ResourceGrant
+pub fn authzapi::ResourceGrant::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for authzapi::ResourceGrant
+impl core::marker::Freeze for authzapi::ResourceGrant
+impl core::marker::Send for authzapi::ResourceGrant
+impl core::marker::Sync for authzapi::ResourceGrant
+impl core::marker::Unpin for authzapi::ResourceGrant
+impl core::marker::UnsafeUnpin for authzapi::ResourceGrant
+impl core::panic::unwind_safe::RefUnwindSafe for authzapi::ResourceGrant
+impl core::panic::unwind_safe::UnwindSafe for authzapi::ResourceGrant
+pub struct authzapi::ResourceServer
+pub authzapi::ResourceServer::actions: alloc::vec::Vec<alloc::string::String>
+pub authzapi::ResourceServer::audience: alloc::string::String
+pub authzapi::ResourceServer::required_action: alloc::string::String
+pub authzapi::ResourceServer::resource_id_template: alloc::string::String
+pub authzapi::ResourceServer::resource_template: alloc::string::String
+impl authzapi::ResourceServer
+pub fn authzapi::ResourceServer::validate(&self) -> core::result::Result<(), opsapi::Error>
+impl core::clone::Clone for authzapi::ResourceServer
+pub fn authzapi::ResourceServer::clone(&self) -> Self
+impl core::cmp::Eq for authzapi::ResourceServer
+impl core::cmp::PartialEq for authzapi::ResourceServer
+pub fn authzapi::ResourceServer::eq(&self, &Self) -> bool
+impl core::fmt::Debug for authzapi::ResourceServer
+pub fn authzapi::ResourceServer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for authzapi::ResourceServer
+impl serde_core::ser::Serialize for authzapi::ResourceServer
+pub fn authzapi::ResourceServer::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for authzapi::ResourceServer
+pub fn authzapi::ResourceServer::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for authzapi::ResourceServer
+impl core::marker::Freeze for authzapi::ResourceServer
+impl core::marker::Send for authzapi::ResourceServer
+impl core::marker::Sync for authzapi::ResourceServer
+impl core::marker::Unpin for authzapi::ResourceServer
+impl core::marker::UnsafeUnpin for authzapi::ResourceServer
+impl core::panic::unwind_safe::RefUnwindSafe for authzapi::ResourceServer
+impl core::panic::unwind_safe::UnwindSafe for authzapi::ResourceServer
 pub const authzapi::CLIENT_PRINCIPALS_NOT_YET: &str
 pub const authzapi::CREATOR_ROLE: &str
 pub const authzapi::DEFAULT_PAGE_LIMIT: u32
@@ -475,22 +616,32 @@ pub const authzapi::MAX_CURSOR_BYTES: usize
 pub const authzapi::MAX_NAME_BYTES: usize
 pub const authzapi::MAX_PAGE_LIMIT: u32
 pub const authzapi::MAX_PRINCIPAL_ID_BYTES: usize
+pub const authzapi::MAX_RESOURCE_AUDIENCE_BYTES: usize
 pub const authzapi::MAX_RESOURCE_BYTES: usize
+pub const authzapi::MAX_RESOURCE_GRANT_BYTES: usize
+pub const authzapi::MAX_RESOURCE_ID_BYTES: usize
+pub const authzapi::MAX_RESOURCE_ID_TEMPLATE_BYTES: usize
+pub const authzapi::MAX_RESOURCE_TEMPLATE_BYTES: usize
+pub const authzapi::MAX_RESOURCE_URL_BYTES: usize
 pub const authzapi::PLAYER_DELETED: &str
 pub const authzapi::RESOURCE_DROPPED: &str
+pub const authzapi::RESOURCE_ID_PLACEHOLDER: &str
 pub const authzapi::UNKNOWN_ACTION: &str
 pub const authzapi::UNKNOWN_KIND: &str
 pub const authzapi::UNKNOWN_PLAYER: &str
 pub const authzapi::UNKNOWN_ROLE: &str
 pub trait authzapi::AuthzCatalog: core::marker::Send + core::marker::Sync
 pub fn authzapi::AuthzCatalog::declare_kind<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, alloc::vec::Vec<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn authzapi::AuthzCatalog::declare_resource_server<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::ResourceServer) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait authzapi::AuthzQuery: core::marker::Send + core::marker::Sync
 pub fn authzapi::AuthzQuery::actions<'life0, 'async_trait>(&'life0 self, authzapi::Principal, alloc::string::String, core::option::Option<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<authzapi::Actions, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzQuery::holders<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, u32) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<authzapi::HoldersPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzQuery::holders_of_kind<'life0, 'async_trait>(&'life0 self, alloc::string::String, core::option::Option<alloc::string::String>, u32) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<authzapi::HoldersPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn authzapi::AuthzQuery::resource_access<'life0, 'async_trait>(&'life0 self, authzapi::Principal, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<authzapi::ResourceAccess, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzQuery::resources_for<'life0, 'async_trait>(&'life0 self, authzapi::Principal, alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, u32) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<authzapi::Resources, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait authzapi::AuthzWrite: core::marker::Send + core::marker::Sync
 pub fn authzapi::AuthzWrite::drop_resource<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzWrite::grant<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::Principal, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzWrite::grant_creator<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::Principal) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzWrite::revoke<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::Principal) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn authzapi::check_name(&str, &str) -> core::result::Result<(), opsapi::Error>

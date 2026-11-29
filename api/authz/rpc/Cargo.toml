@@ -21,3 +21,6 @@ remote = { workspace = true }
 rpc-macro = { workspace = true }
 async-trait = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
