@@ -31,7 +31,7 @@ use crate::{friends_player, pass_nonce, Ctx, Proof};
 const KIND: &str = "lore";
 const OWNER: &str = "lore";
 /// The catalog `lore` declares (plan decision L2), sorted.
-const ACTIONS: [&str; 9] = [
+pub(super) const ACTIONS: [&str; 9] = [
     "admin",
     "create-repo",
     "migrate",

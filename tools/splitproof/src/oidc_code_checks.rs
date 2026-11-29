@@ -81,14 +81,14 @@ use crate::{accounts_me, extract_form_fields, pass_nonce, post_json, Ctx, Proof}
 /// The OIDC clients page, where Create client is a head action.
 const CLIENTS_PAGE: &str = "/admin/p/accounts/clients";
 const AUTHORIZE: &str = "/accounts/oidc/authorize";
-const TOKEN: &str = "/accounts/oidc/token";
+pub(super) const TOKEN: &str = "/accounts/oidc/token";
 const REVOKE: &str = "/accounts/oidc/revoke";
 const LOGIN: &str = "/accounts/oidc/login";
 const SESSION: &str = "swarog_session";
 const LOGIN_CSRF: &str = "swarog_login_csrf";
 /// The redirect URI every client of the pass registers: http on a loopback host, never dialled,
 /// since no request here follows a redirect.
-const REDIRECT_URI: &str = "http://127.0.0.1:9/oc/callback";
+pub(super) const REDIRECT_URI: &str = "http://127.0.0.1:9/oc/callback";
 /// A redirect URI on the same host that no client registers.
 const FOREIGN_REDIRECT_URI: &str = "http://127.0.0.1:9/oc/elsewhere";
 /// L's audience, which the gateway's verifier does not accept: a client's login audience, never
@@ -493,6 +493,39 @@ pub(super) async fn sign_in(ctx: &Ctx, front: &str, page: &str, return_to: &str,
             .form(&form)
     })
     .await
+}
+
+/// A login access token for the public client `client_id` by the code flow, run as [OC2] runs it:
+/// signed out, `/authorize` with PKCE sends the browser to the hosted form, which signs `email` in
+/// from the `X-Forwarded-For` `xff` and returns it to `/authorize` for a code, which `/token`
+/// exchanges. A fixture of another pass, so a step that fails is an error naming it.
+pub(super) async fn login_access_token(ctx: &Ctx, front: &str, client_id: &str, email: &str, password: &str, nonce: &str,
+    xff: &str) -> Result<String> {
+    let v = verifier(nonce, "login");
+    let ch = challenge(&v);
+    let request = authorize_request(client_id, REDIRECT_URI, "openid", &ch, "st");
+    let out = browse(|| ctx.http_noredirect.get(format!("{front}{AUTHORIZE}")).query(&request)).await?;
+    let return_to = query(&format!("{front}{}", out.location), "return_to");
+    if out.status != 303 || return_to.is_empty() {
+        bail!("fixture: signed-out /authorize for {client_id} -> {} loc={:?}", out.status, cut(&out.location));
+    }
+    let signed = sign_in(ctx, front, &out.location, &return_to, email, password, xff).await?;
+    let session = cookie_value(&set_cookie(&signed.cookies, SESSION));
+    if signed.status != 303 || session.is_empty() {
+        bail!("fixture: hosted sign-in for {client_id} -> {} session={}", signed.status, !session.is_empty());
+    }
+    let back = browse(|| ctx.http_noredirect.get(format!("{front}{return_to}")).header(COOKIE, format!("{SESSION}={session}"))).await?;
+    let code = query(&back.location, "code");
+    if back.status != 303 || code.is_empty() {
+        bail!("fixture: signed-in /authorize for {client_id} -> {} loc={:?}", back.status, cut(&back.location));
+    }
+    let form = [("grant_type", "authorization_code"), ("code", code.as_str()), ("redirect_uri", REDIRECT_URI), ("code_verifier", v.as_str())];
+    let (status, tok) = post_form(ctx, &format!("{front}{TOKEN}"), &Auth::Public(client_id), &form).await?;
+    let access = s(&tok, "access_token");
+    if status != 200 || access.is_empty() {
+        bail!("fixture: /token for {client_id}'s code -> {status} error={:?}", s(&tok, "error"));
+    }
+    Ok(access)
 }
 
 /// A PKCE verifier of 43 or more unreserved characters, distinct per `label`.

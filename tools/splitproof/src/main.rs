@@ -45,6 +45,7 @@ mod groups_admin_checks;
 mod idp;
 mod inventory_admin_checks;
 mod lore_checks;
+mod lore_exchange_checks;
 mod notifications_admin_checks;
 mod oidc_code_checks;
 mod oidc_device_checks;
@@ -275,6 +276,9 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> 
     println!("\n[splitproof] === MONOLITH PARITY (cmd/server, all Local) ===");
     sqlx::query("DELETE FROM admin.sessions").execute(pool).await.ok();
     sqlx::query("DELETE FROM admin.login_attempts").execute(pool).await.ok();
+    // [LX1m]: the split's lore-svc wrote lore's resource-server row; only the monolith's lore may
+    // write it back.
+    lore_exchange_checks::forget_declaration(pool).await?;
     let bin = ctx.layout.binary("debug", "server");
     if !bin.exists() {
         bail!("monolith binary not found: {}", bin.display());
@@ -545,6 +549,8 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> 
     Box::pin(authz_admin_checks::assertions(ctx, pool, p, &m, &jar, None, "m")).await?;
     // [LO1m] the lore kind declared in-process; [LO2e]/[LO3e] are split-only (no internal edge).
     lore_checks::assertions(ctx, pool, p, &m, &m, None, "m").await;
+    // [LX1m]-[LX3m] the Lore token exchange on the monolith's own router; [LX4] is split-only.
+    Box::pin(lore_exchange_checks::assertions(ctx, pool, p, &m, &jar, lore_exchange_checks::Topology::Monolith, "m")).await;
     // Boxed: `run`'s future sits on the main thread's stack under `block_on`.
     Box::pin(scheduler_admin_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
     Box::pin(audit_admin_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
@@ -746,6 +752,9 @@ async fn run(root: PathBuf, run_dir: PathBuf) -> Result<u32> {
         .context("connect DB")?;
     reset_config_baseline(&pool).await?;
     reset_scoreboard_baseline(&pool).await?;
+    // [LX1]: lore's resource-server row goes before the fleet boots, so only lore-svc's
+    // declaration in this boot can write it back.
+    lore_exchange_checks::forget_declaration(&pool).await?;
     // [WL7]'s starter-grant knobs, written BEFORE wallet-svc spawns: its `CachedConfig` is
     // boot-fill-or-fail-startup, so a post-boot write would race an invalidation refresh
     // against the registration under test. On a DB that has never booted the fleet the
@@ -6026,6 +6035,14 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> Resul
         "",
     )
     .await;
+
+    // --- [LX1]-[LX4] the Lore token exchange: lore-svc's resource-server declaration crossed its
+    // authz stub, and the exchange through gateway-svc into accounts-svc crosses accounts-svc's
+    // optional authz stub to authz-svc.
+    let authz_edge = format!("127.0.0.1:{}", ctx.service("authz-svc").edge_port.context("authz edge port")?)
+        .parse()
+        .context("authz edge address")?;
+    Box::pin(lore_exchange_checks::assertions(ctx, pool, p, &g, &cfg, lore_exchange_checks::Topology::Split { authz_edge }, "")).await;
 
     // --- [AZA1]-[AZA8] the authz admin page through admin-svc's `authz` peer into authz-svc,
     // its player cells labelled through admin-svc's `accounts` peer; the kind is declared over
