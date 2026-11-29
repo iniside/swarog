@@ -51,53 +51,6 @@ fn credential_case(
     }
 }
 
-/// A declaration [`accountsapi::ResourceServer::validate`] accepts: the base each
-/// resource-server case changes one field of.
-fn valid_resource_server() -> accountsapi::ResourceServer {
-    accountsapi::ResourceServer {
-        owner: "probe".into(),
-        audience: "https://probe.example".into(),
-        resource_template: "https://probe.example/r/{id}".into(),
-        resource_id_template: "r-{id}".into(),
-        kind: "probe".into(),
-        required_action: "read".into(),
-        actions: vec!["read".into(), "write".into()],
-    }
-}
-
-/// Exactly `len` bytes: `head`, `a` padding, then `tail`.
-fn padded(head: &str, len: usize, tail: &str) -> String {
-    let pad = len
-        .checked_sub(head.len() + tail.len())
-        .expect("a resource-server case length is at least its fixed text");
-    format!("{head}{}{tail}", "a".repeat(pad))
-}
-
-/// The accounts input-byte-caps case proving the `accounts.declareResourceServer` rows
-/// `proves` names: its probe drives the op itself
-/// (`accounts::conformance::conformance_declare_resource_server_rejected`) on a valid
-/// declaration whose field `set` gave a `len`-byte value (a count, for the action count).
-fn resource_server_case(
-    name: &'static str,
-    cap: usize,
-    proves: &'static [(&'static str, &'static str)],
-    set: fn(&mut accountsapi::ResourceServer, usize),
-) -> CapCase {
-    CapCase {
-        name,
-        cap,
-        exact: false,
-        writer: None,
-        credential: None,
-        proves,
-        probe: Arc::new(move |len| {
-            let mut server = valid_resource_server();
-            set(&mut server, len);
-            accounts::conformance::conformance_declare_resource_server_rejected(server)
-        }),
-    }
-}
-
 fn argon(params: (u32, u32, u32, usize)) -> Fixture {
     Fixture::ArgonParity(ArgonParams {
         m_cost: params.0,
@@ -176,13 +129,6 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     };
     vec![
         (key("accounts.createGuest", "clientId", External), Validated { cap: accountsapi::MAX_CLIENT_ID_BYTES, basis: "accounts::client_id_within_cap is the first check of Service::create_guest, before a guest ticket is minted or the store is touched, so an over-cap id is never bound to a statement; it answers the same Unauthorized(\"invalid client\") an unknown client gets. The \"accounts create guest client id\" CapCase drives Service::create_guest itself against a pool that cannot connect, so the Unauthorized it asserts is reachable only ahead of the store: with the guard deleted an over-cap id reaches the store and answers another status instead" }),
-        (key("accounts.declareResourceServer", "server.actions", Wire), Validated { cap: authzapi::MAX_NAME_BYTES, basis: "accountsapi::ResourceServers::declare_resource_server on accounts::Service runs accountsapi::ResourceServer::validate, the one authority for a declaration's field rules, before its authz-handle check and any I/O; validate refuses an empty list, more than authzapi::MAX_ACTIONS names, a repeated name, or an action that is not 1 to MAX_NAME_BYTES of printable ASCII. The \"accounts declare resource server action\" and \"accounts declare resource server action count\" CapCases drive declare_resource_server itself on a service with no authz handle over a pool that cannot connect, so within the cap it answers Unavailable and over it Invalid" }),
-        (key("accounts.declareResourceServer", "server.audience", Wire), Validated { cap: accountsapi::MAX_RESOURCE_SERVER_URL_BYTES, basis: "accountsapi::ResourceServers::declare_resource_server on accounts::Service runs accountsapi::ResourceServer::validate, the one authority for a declaration's field rules, before its authz-handle check and any I/O; validate refuses an audience that is not 1 to MAX_RESOURCE_SERVER_URL_BYTES of printable ASCII forming an http or https URL with a host. The \"accounts declare resource server audience\" CapCase drives declare_resource_server itself on a service with no authz handle over a pool that cannot connect, the audience an https URL of the probed length, so at the cap it answers Unavailable and over it Invalid" }),
-        (key("accounts.declareResourceServer", "server.kind", Wire), Validated { cap: authzapi::MAX_NAME_BYTES, basis: "accountsapi::ResourceServers::declare_resource_server on accounts::Service runs accountsapi::ResourceServer::validate, the one authority for a declaration's field rules, before its authz-handle check and any I/O; validate refuses a kind that is not 1 to authzapi::MAX_NAME_BYTES of printable ASCII. The \"accounts declare resource server kind\" CapCase drives declare_resource_server itself on a service with no authz handle over a pool that cannot connect, so at the cap it answers Unavailable and over it Invalid" }),
-        (key("accounts.declareResourceServer", "server.owner", Wire), Validated { cap: authzapi::MAX_NAME_BYTES, basis: "accountsapi::ResourceServers::declare_resource_server on accounts::Service runs accountsapi::ResourceServer::validate, the one authority for a declaration's field rules, before its authz-handle check and any I/O; validate refuses an owner that is not 1 to authzapi::MAX_NAME_BYTES of printable ASCII. The \"accounts declare resource server owner\" CapCase drives declare_resource_server itself on a service with no authz handle over a pool that cannot connect, so at the cap it answers Unavailable and over it Invalid" }),
-        (key("accounts.declareResourceServer", "server.required_action", Wire), Validated { cap: authzapi::MAX_NAME_BYTES, basis: "accountsapi::ResourceServers::declare_resource_server on accounts::Service runs accountsapi::ResourceServer::validate, the one authority for a declaration's field rules, before its authz-handle check and any I/O; validate requires required_action to be one of actions, each of which is 1 to authzapi::MAX_NAME_BYTES of printable ASCII, so a longer one is Invalid. The \"accounts declare resource server required action\" CapCase drives declare_resource_server itself on a service with no authz handle over a pool that cannot connect, actions holding one MAX_NAME_BYTES action: at the cap required_action is that action and the op answers Unavailable, over it only the membership rule refuses it and the op answers Invalid" }),
-        (key("accounts.declareResourceServer", "server.resource_id_template", Wire), Validated { cap: accountsapi::MAX_RESOURCE_ID_TEMPLATE_BYTES, basis: "accountsapi::ResourceServers::declare_resource_server on accounts::Service runs accountsapi::ResourceServer::validate, the one authority for a declaration's field rules, before its authz-handle check and any I/O; validate refuses a resource_id_template that is not 1 to MAX_RESOURCE_ID_TEMPLATE_BYTES of printable ASCII holding RESOURCE_ID_PLACEHOLDER exactly once. The \"accounts declare resource server resource id template\" CapCase drives declare_resource_server itself on a service with no authz handle over a pool that cannot connect, so at the cap it answers Unavailable and over it Invalid" }),
-        (key("accounts.declareResourceServer", "server.resource_template", Wire), Validated { cap: accountsapi::MAX_RESOURCE_SERVER_URL_BYTES, basis: "accountsapi::ResourceServers::declare_resource_server on accounts::Service runs accountsapi::ResourceServer::validate, the one authority for a declaration's field rules, before its authz-handle check and any I/O; validate refuses a resource_template that is not 1 to MAX_RESOURCE_SERVER_URL_BYTES of printable ASCII holding RESOURCE_ID_PLACEHOLDER exactly once and forming an http or https URL with a host once an id fills it. The \"accounts declare resource server resource template\" CapCase drives declare_resource_server itself on a service with no authz handle over a pool that cannot connect, so at the cap it answers Unavailable and over it Invalid" }),
         (key("accounts.deleteAccount", "ticket", External), Validated { cap: accounts::conformance::MAX_DELETE_TICKET_BYTES, basis: "accounts::delete_ticket_within_cap is the ONLY shape check accountsapi::Auth::delete_account applies, and it runs before Service::delete_player_atomic opens its transaction, so no over-cap ticket reaches a statement. The \"accounts delete ticket\" CapCase drives that op ITSELF against a pool that cannot connect and discriminates on STATUS: at the cap the ticket passes the guard, reaches the store and answers Internal; over the cap the guard answers Invalid first. A live pool could not decide this row — an unknown ticket is the same NotFound as a live one, by design, so the dead pool is what makes the cap executable" }),
         (key("accounts.findByHandle", "handle", Wire), Validated { cap: accountsapi::MAX_HANDLE_BYTES, basis: "accounts::handle_within_cap runs as the FIRST statement of Directory::find_by_handle, before the store round-trip — the same authority friends::Player::request checks before resolving a target and the one input_policies() names for friends' target_handle, so a caller of either op meets the identical bound. The \"accounts directory find by handle\" CapCase drives Directory::find_by_handle ITSELF against a pool that cannot connect with a well-formed Name#1234 handle, so at the cap it answers Internal and over it Invalid" }),
         (key("accounts.link", "credential", External), Validated { cap: widest_credential_cap(), basis: "the same single authority loginFederated traverses: accounts::Service::verify_credential applies the RESOLVED provider's own CredentialVerifier::max_credential_bytes through accounts::credential_within_cap, before any verifier, JWKS or database work. The number stated is the maximum of the cap map the registry accounts really builds. Each provider's own cap is proven through accountsapi::Auth::link ITSELF by the one CapCase whose CapCase::credential is (accounts.link, that provider), on a pool that cannot connect: at the cap the verifier rejects the dotless value as invalid credential, over it only the cap answers credential too long. checks::credential_cap_findings requires that case for every provider the production registry builds, so deleting the cap, routing link around it, or dropping a case turns the gate red" }),
@@ -567,67 +513,6 @@ fn accounts() -> Entry {
                         proves: &[("accounts.createGuest", "clientId")],
                         probe: Arc::new(accounts::conformance::conformance_create_guest_client_id_rejected),
                     },
-                    resource_server_case(
-                        "accounts declare resource server owner",
-                        authzapi::MAX_NAME_BYTES,
-                        &[("accounts.declareResourceServer", "server.owner")],
-                        |server, len| server.owner = padded("", len, ""),
-                    ),
-                    resource_server_case(
-                        "accounts declare resource server audience",
-                        accountsapi::MAX_RESOURCE_SERVER_URL_BYTES,
-                        &[("accounts.declareResourceServer", "server.audience")],
-                        |server, len| server.audience = padded("https://h/", len, ""),
-                    ),
-                    resource_server_case(
-                        "accounts declare resource server resource template",
-                        accountsapi::MAX_RESOURCE_SERVER_URL_BYTES,
-                        &[("accounts.declareResourceServer", "server.resource_template")],
-                        |server, len| {
-                            server.resource_template =
-                                padded("https://h/", len, accountsapi::RESOURCE_ID_PLACEHOLDER)
-                        },
-                    ),
-                    resource_server_case(
-                        "accounts declare resource server resource id template",
-                        accountsapi::MAX_RESOURCE_ID_TEMPLATE_BYTES,
-                        &[("accounts.declareResourceServer", "server.resource_id_template")],
-                        |server, len| {
-                            server.resource_id_template = padded("", len, accountsapi::RESOURCE_ID_PLACEHOLDER)
-                        },
-                    ),
-                    resource_server_case(
-                        "accounts declare resource server kind",
-                        authzapi::MAX_NAME_BYTES,
-                        &[("accounts.declareResourceServer", "server.kind")],
-                        |server, len| server.kind = padded("", len, ""),
-                    ),
-                    // required_action has no bound of its own: it must be one of actions, so
-                    // actions holds one at the cap, and over it only membership refuses it.
-                    resource_server_case(
-                        "accounts declare resource server required action",
-                        authzapi::MAX_NAME_BYTES,
-                        &[("accounts.declareResourceServer", "server.required_action")],
-                        |server, len| {
-                            server.actions.push(padded("", authzapi::MAX_NAME_BYTES, ""));
-                            server.required_action = padded("", len, "");
-                        },
-                    ),
-                    resource_server_case(
-                        "accounts declare resource server action",
-                        authzapi::MAX_NAME_BYTES,
-                        &[("accounts.declareResourceServer", "server.actions")],
-                        |server, len| server.actions.push(padded("", len, "")),
-                    ),
-                    resource_server_case(
-                        "accounts declare resource server action count",
-                        authzapi::MAX_ACTIONS,
-                        &[],
-                        |server, count| {
-                            server.actions = (0..count).map(|i| format!("a{i}")).collect();
-                            server.required_action = "a0".into();
-                        },
-                    ),
                     CapCase {
                         name: "accounts opaque token",
                         cap: accountsapi::MAX_OPAQUE_TOKEN_BYTES,

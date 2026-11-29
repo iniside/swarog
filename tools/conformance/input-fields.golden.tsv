@@ -1,12 +1,5 @@
 wire_method	wire_field_name	exposure
 accounts.createGuest	clientId	external
-accounts.declareResourceServer	server.actions	wire
-accounts.declareResourceServer	server.audience	wire
-accounts.declareResourceServer	server.kind	wire
-accounts.declareResourceServer	server.owner	wire
-accounts.declareResourceServer	server.required_action	wire
-accounts.declareResourceServer	server.resource_id_template	wire
-accounts.declareResourceServer	server.resource_template	wire
 accounts.deleteAccount	ticket	external
 accounts.findByHandle	handle	wire
 accounts.link	credential	external

@@ -21,7 +21,6 @@ mod password_email;
 mod prune;
 mod refresh;
 mod registration_gate;
-mod resource_servers;
 mod revoke;
 mod signing_keys;
 mod token;

@@ -1,6 +1,6 @@
 # Authz
 
-Last updated: 2026-11-28
+Last updated: 2026-11-29
 
 ## In progress
 
@@ -158,6 +158,38 @@ _None._
 - [ ] **AZA2's `offered` match is loose**
   It accepts `value="read"` from any modal element; enough today because only the action checkboxes
   carry such values. Source: proof audit of the Step 5 checks (2026-11-28).
+
+### Known limits (lore-token-exchange step 2.1)
+
+The registry moves from accounts to authz (plan Revision 2); these review findings on revision 1's code
+(a6c12977) apply to the port.
+
+- [ ] **Resource template URL check uses one sample id**
+  Revision 1's `ResourceServer::validate` (`api/accounts/api/src/resource_server.rs:26` at a6c12977)
+  checked `resource_template` as a URL only with id `0`, so `{id}` in the port or an all-digit host label
+  passed and yielded non-URL resources for most ids; a `#fragment` was accepted though RFC 8707 forbids it
+  in `resource`. authzapi's `validate()` (Step 2.2) must check the template for every id
+  (lore-token-exchange step 2 review, 2026-11-28).
+- [ ] **Resource server audiences are compared as raw strings**
+  Revision 1 (`modules/accounts/src/resource_servers.rs:93` at a6c12977) let two owners declare
+  `https://h.example` and `https://H.example/`; authz's audience check (Step 3.1) must compare a canonical
+  form (lore-token-exchange step 3 review, 2026-11-28).
+- [ ] **The concurrent-declaration test can count other tests' sessions**
+  Revision 1's `two_concurrent_overlapping_declarations_store_exactly_one`
+  (`modules/accounts/src/tests/resource_servers.rs:223-233` at a6c12977) counted any session the lock
+  holder blocks, so a parallel test's declaration could satisfy `waiting >= 2` and let a lock-after-read
+  mutation pass now and then; its authz port (Step 3.1) runs the two declarations on a pool with its own
+  `application_name` and filters by it (lore-token-exchange step 3 proof audit, 2026-11-28).
+- [ ] **The declare CapCase probe does not check the at-cap answer**
+  Revision 1's probe (`modules/accounts/src/conformance.rs:265` at a6c12977) counted only Invalid, so the
+  row bases' "at the cap it answers Unavailable" was not executed; the `authz.declareResourceServer`
+  CapCases (Steps 2.3, 3.1) report the at-cap answer or their bases say "not Invalid"
+  (lore-token-exchange step 3 proof audit, 2026-11-28).
+- [ ] **Count CapCases are not linked to the rows that cite them**
+  `proves: &[]` cases (`authz declare kind action count`, and the resource server action count case
+  Step 2.3 adds, `tools/conformance/src/policy.rs`) are named in a row's basis, but deleting one leaves
+  every gate green; the inventory has no list-length dimension (lore-token-exchange step 2 proof audit,
+  2026-11-28).
 
 ### Deferred
 

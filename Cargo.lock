@@ -64,12 +64,10 @@ name = "accountsapi"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "authzapi",
  "opsapi",
  "rpc-macro",
  "serde",
  "serde_json",
- "url",
 ]
 
 [[package]]
@@ -94,7 +92,6 @@ dependencies = [
  "remote",
  "rpc-macro",
  "serde_json",
- "tokio",
 ]
 
 [[package]]

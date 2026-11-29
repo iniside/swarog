@@ -24,7 +24,7 @@ edge = { workspace = true }
 accountsapi = { workspace = true }
 accountsrpc = { workspace = true }
 accountsevents = { workspace = true }
-# The authz query a token exchange asks a resource server's actions of, taken by try_require.
+# The authz query a token exchange asks, taken by try_require.
 authzapi = { workspace = true }
 # The scheduler's event CONTRACT crate only (any module may import an events crate):
 # accounts reacts to scheduler.fired{name} to prune expired sessions on a daily cadence.

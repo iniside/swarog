@@ -1,6 +1,6 @@
 # Accounts
 
-Last updated: 2026-11-28
+Last updated: 2026-11-29
 
 ## In progress
 
@@ -8,38 +8,11 @@ _None._
 
 ## Open
 
-- [ ] **Resource template URL check uses one sample id**
-  `ResourceServer::validate` (`api/accounts/api/src/resource_server.rs:26`) checks `resource_template` as
-  a URL only with id `0`, so `{id}` in the port or an all-digit host label passes and yields non-URL
-  resources for most ids; a `#fragment` is accepted though RFC 8707 forbids it in `resource`
-  (lore-token-exchange step 2 review, 2026-11-28).
 - [ ] **A resource server audience may equal a client audience**
   Nothing stops a declared audience from matching an OIDC client's `audience`; `verify_signed(…,
   client.audience)` in `/revoke` (`modules/accounts/src/web/revoke.rs:67`) would then accept a minted
   token. X5's no-`resources`-subject rule covers the exchange only (lore-token-exchange step 2 review,
   2026-11-28).
-
-- [ ] **Boot refusal for an oversized resource server row names a remedy that cannot run**
-  `check_token_size` (`modules/accounts/src/jwt.rs:271-277`) says "redeclare it with fewer or shorter
-  actions", but accounts does not boot, so no declaration reaches it; name a shorter issuer or deleting
-  the row by SQL (lore-token-exchange step 3 review, 2026-11-28).
-- [ ] **Resource server audiences are compared as raw strings**
-  `modules/accounts/src/resource_servers.rs:93` lets two owners declare `https://h.example` and
-  `https://H.example/`; compare a canonical form (lore-token-exchange step 3 review, 2026-11-28).
-- [ ] **No bound on the registry advisory-lock wait**
-  A declaration holds a pool connection while waiting on `pg_advisory_xact_lock` with no `lock_timeout`
-  (`modules/accounts/src/resource_servers.rs`); only short declaration transactions hold it today
-  (lore-token-exchange step 3 review, 2026-11-28).
-- [ ] **The concurrent-declaration test can count other tests' sessions**
-  `two_concurrent_overlapping_declarations_store_exactly_one`
-  (`modules/accounts/src/tests/resource_servers.rs:223-233`) counts any session the lock holder blocks, so a
-  parallel test's declaration can satisfy `waiting >= 2` and let a lock-after-read mutation pass now and
-  then; run the two declarations on a pool with its own `application_name` and filter by it
-  (lore-token-exchange step 3 proof audit, 2026-11-28).
-- [ ] **The declare CapCase probe does not check the at-cap answer**
-  `modules/accounts/src/conformance.rs:265` counts only Invalid, so the row bases' "at the cap it answers
-  Unavailable" is not executed; report Unavailable at the cap or reword the bases to "not Invalid"
-  (lore-token-exchange step 3 proof audit, 2026-11-28).
 
 - [ ] **Link more identities to one player**
   A signed-in player can attach further identities (Google, Epic, others) from the hosted page

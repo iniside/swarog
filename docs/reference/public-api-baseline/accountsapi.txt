@@ -383,41 +383,6 @@ pub const accountsapi::grant_types::GUEST: &str
 pub const accountsapi::grant_types::PASSWORD: &str
 pub const accountsapi::grant_types::REFRESH_TOKEN: &str
 pub const accountsapi::grant_types::TOKEN_EXCHANGE: &str
-pub mod accountsapi::resource_servers_rpc
-pub struct accountsapi::resource_servers_rpc::DeclareResourceServerRequest
-pub accountsapi::resource_servers_rpc::DeclareResourceServerRequest::server: accountsapi::ResourceServer
-impl serde_core::ser::Serialize for accountsapi::resource_servers_rpc::DeclareResourceServerRequest
-pub fn accountsapi::resource_servers_rpc::DeclareResourceServerRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for accountsapi::resource_servers_rpc::DeclareResourceServerRequest
-pub fn accountsapi::resource_servers_rpc::DeclareResourceServerRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for accountsapi::resource_servers_rpc::DeclareResourceServerRequest
-impl core::marker::Freeze for accountsapi::resource_servers_rpc::DeclareResourceServerRequest
-impl core::marker::Send for accountsapi::resource_servers_rpc::DeclareResourceServerRequest
-impl core::marker::Sync for accountsapi::resource_servers_rpc::DeclareResourceServerRequest
-impl core::marker::Unpin for accountsapi::resource_servers_rpc::DeclareResourceServerRequest
-impl core::marker::UnsafeUnpin for accountsapi::resource_servers_rpc::DeclareResourceServerRequest
-impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::resource_servers_rpc::DeclareResourceServerRequest
-impl core::panic::unwind_safe::UnwindSafe for accountsapi::resource_servers_rpc::DeclareResourceServerRequest
-pub struct accountsapi::resource_servers_rpc::DeclareResourceServerResponse
-pub accountsapi::resource_servers_rpc::DeclareResourceServerResponse::err: alloc::string::String
-pub accountsapi::resource_servers_rpc::DeclareResourceServerResponse::status: opsapi::Status
-impl serde_core::ser::Serialize for accountsapi::resource_servers_rpc::DeclareResourceServerResponse
-pub fn accountsapi::resource_servers_rpc::DeclareResourceServerResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for accountsapi::resource_servers_rpc::DeclareResourceServerResponse
-pub fn accountsapi::resource_servers_rpc::DeclareResourceServerResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for accountsapi::resource_servers_rpc::DeclareResourceServerResponse
-impl core::marker::Freeze for accountsapi::resource_servers_rpc::DeclareResourceServerResponse
-impl core::marker::Send for accountsapi::resource_servers_rpc::DeclareResourceServerResponse
-impl core::marker::Sync for accountsapi::resource_servers_rpc::DeclareResourceServerResponse
-impl core::marker::Unpin for accountsapi::resource_servers_rpc::DeclareResourceServerResponse
-impl core::marker::UnsafeUnpin for accountsapi::resource_servers_rpc::DeclareResourceServerResponse
-impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::resource_servers_rpc::DeclareResourceServerResponse
-impl core::panic::unwind_safe::UnwindSafe for accountsapi::resource_servers_rpc::DeclareResourceServerResponse
-pub const accountsapi::resource_servers_rpc::METHOD_DECLARE_RESOURCE_SERVER: &str
-pub fn accountsapi::resource_servers_rpc::describe() -> opsapi::DescribeManifest
-pub fn accountsapi::resource_servers_rpc::operations(alloc::rcs::arc::Arc<(dyn accountsapi::ResourceServers + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
-pub fn accountsapi::resource_servers_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
-pub fn accountsapi::resource_servers_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
 pub mod accountsapi::scopes
 pub const accountsapi::scopes::ALL: [&str; 3]
 pub const accountsapi::scopes::OFFLINE_ACCESS: &str
@@ -647,38 +612,6 @@ impl core::marker::Unpin for accountsapi::PublicJwk
 impl core::marker::UnsafeUnpin for accountsapi::PublicJwk
 impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::PublicJwk
 impl core::panic::unwind_safe::UnwindSafe for accountsapi::PublicJwk
-pub struct accountsapi::ResourceServer
-pub accountsapi::ResourceServer::actions: alloc::vec::Vec<alloc::string::String>
-pub accountsapi::ResourceServer::audience: alloc::string::String
-pub accountsapi::ResourceServer::kind: alloc::string::String
-pub accountsapi::ResourceServer::owner: alloc::string::String
-pub accountsapi::ResourceServer::required_action: alloc::string::String
-pub accountsapi::ResourceServer::resource_id_template: alloc::string::String
-pub accountsapi::ResourceServer::resource_template: alloc::string::String
-impl accountsapi::ResourceServer
-pub fn accountsapi::ResourceServer::validate(&self) -> core::result::Result<(), opsapi::Error>
-impl core::clone::Clone for accountsapi::ResourceServer
-pub fn accountsapi::ResourceServer::clone(&self) -> Self
-impl core::cmp::Eq for accountsapi::ResourceServer
-impl core::cmp::PartialEq for accountsapi::ResourceServer
-pub fn accountsapi::ResourceServer::eq(&self, &Self) -> bool
-impl core::default::Default for accountsapi::ResourceServer
-pub fn accountsapi::ResourceServer::default() -> Self
-impl core::fmt::Debug for accountsapi::ResourceServer
-pub fn accountsapi::ResourceServer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for accountsapi::ResourceServer
-impl serde_core::ser::Serialize for accountsapi::ResourceServer
-pub fn accountsapi::ResourceServer::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for accountsapi::ResourceServer
-pub fn accountsapi::ResourceServer::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for accountsapi::ResourceServer
-impl core::marker::Freeze for accountsapi::ResourceServer
-impl core::marker::Send for accountsapi::ResourceServer
-impl core::marker::Sync for accountsapi::ResourceServer
-impl core::marker::Unpin for accountsapi::ResourceServer
-impl core::marker::UnsafeUnpin for accountsapi::ResourceServer
-impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::ResourceServer
-impl core::panic::unwind_safe::UnwindSafe for accountsapi::ResourceServer
 pub struct accountsapi::Revoked
 pub accountsapi::Revoked::id: alloc::string::String
 pub accountsapi::Revoked::revoked_at_unix: i64
@@ -774,10 +707,6 @@ pub const accountsapi::MAX_DISPLAY_NAME_BYTES: usize
 pub const accountsapi::MAX_HANDLE_BYTES: usize
 pub const accountsapi::MAX_LOOKUP_IDS: usize
 pub const accountsapi::MAX_OPAQUE_TOKEN_BYTES: usize
-pub const accountsapi::MAX_RESOURCE_ID_BYTES: usize
-pub const accountsapi::MAX_RESOURCE_ID_TEMPLATE_BYTES: usize
-pub const accountsapi::MAX_RESOURCE_SERVER_URL_BYTES: usize
-pub const accountsapi::RESOURCE_ID_PLACEHOLDER: &str
 pub const accountsapi::REVOCATION_SKEW_MARGIN: core::time::Duration
 pub const accountsapi::SWAROG_AUDIENCE: &str
 pub const accountsapi::TOKEN_STATE_PULL_INTERVAL: core::time::Duration
@@ -795,8 +724,5 @@ pub fn accountsapi::Auth::register<'life0, 'async_trait>(&'life0 self, alloc::st
 pub trait accountsapi::Directory: core::marker::Send + core::marker::Sync
 pub fn accountsapi::Directory::find_by_handle<'life0, 'async_trait>(&'life0 self, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<core::option::Option<accountsapi::PlayerSummary>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn accountsapi::Directory::players_by_id<'life0, 'async_trait>(&'life0 self, alloc::vec::Vec<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<accountsapi::PlayerSummary>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub trait accountsapi::ResourceServers: core::marker::Send + core::marker::Sync
-pub fn accountsapi::ResourceServers::declare_resource_server<'life0, 'async_trait>(&'life0 self, accountsapi::ResourceServer) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait accountsapi::TokenState: core::marker::Send + core::marker::Sync
 pub fn accountsapi::TokenState::token_state<'life0, 'async_trait>(&'life0 self) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::TokenStateSnapshot, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn accountsapi::resource_templates_overlap(&str, &str) -> core::result::Result<bool, opsapi::Error>

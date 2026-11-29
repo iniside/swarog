@@ -1,7 +1,15 @@
 # Accounts
 
-Last updated: 2026-11-27
+Last updated: 2026-11-29
 
+- [x] **Boot refusal for an oversized resource server row names a remedy that cannot run** (2026-11-29, lore-token-exchange step 2.1)
+  Obsolete: the stored-row loop in `check_token_size` (`modules/accounts/src/jwt.rs`) is deleted with the
+  accounts registry, so no stored row can stop accounts from booting; the plan's X6 bounds the exchange
+  token from authzapi constants instead. Source: lore-token-exchange step 3 review (2026-11-28).
+- [x] **No bound on the registry advisory-lock wait** (2026-11-29, lore-token-exchange step 2.1)
+  Obsolete: the accounts registry and its advisory lock are deleted; the plan's X1 takes authz's registry
+  lock under a 5 s `lock_timeout` that answers Unavailable. Source: lore-token-exchange step 3 review
+  (2026-11-28).
 - [x] **`oidc_clients.audience` has no length bound** (2026-11-27, oidc-authorization-code step 1)
   The column was unbounded `text` and the client insert did not cap it. Fixed: the portal create
   form refuses an audience over `MAX_AUDIENCE_BYTES` (128) and a client whose worst-case token

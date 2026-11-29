@@ -24,7 +24,6 @@ use opsapi::{Error, Identity};
 accountsapi::accounts_token_state_meta!(rpc_macro::generate_glue);
 accountsapi::accounts_auth_meta!(rpc_macro::generate_glue);
 accountsapi::accounts_directory_meta!(rpc_macro::generate_glue);
-accountsapi::accounts_resource_servers_meta!(rpc_macro::generate_glue);
 
 /// The accounts provider's client-registration closures for a process where the
 /// provider lives in a PEER process (accounts-svc). Consumed by [`remote::Stub`]:
@@ -37,14 +36,11 @@ accountsapi::accounts_resource_servers_meta!(rpc_macro::generate_glue);
 ///     `route_bindings()` into the gateway slots (no `LOCAL_SLOT` — no in-process
 ///     invoker exists, so the front dispatches every `Auth` op remotely),
 ///   - `accounts.directory` — the [`Directory`] client, the wire-only player lookup a
-///     social consumer resolves; it contributes no route bindings (no `#[http]` method),
-///   - `accounts.resource_servers` — the [`ResourceServers`] client a module declares its
-///     resource server through; wire-only, so it contributes no route bindings either.
+///     social consumer resolves; it contributes no route bindings (no `#[http]` method).
 pub fn remote_factories() -> Vec<remote::RemoteFactory> {
     vec![
         Box::new(|ctx, caller| token_state_rpc::provide_remote(ctx.registry(), caller)),
         Box::new(|ctx, caller| directory_rpc::provide_remote(ctx.registry(), caller)),
-        Box::new(|ctx, caller| resource_servers_rpc::provide_remote(ctx.registry(), caller)),
         Box::new(|ctx, caller| {
             auth_rpc::provide_remote(ctx.registry(), caller);
             for rb in auth_rpc::route_bindings() {

@@ -21,8 +21,6 @@
 //!   - `accounts.directory` ([`accountsapi::Directory`]) — wire-only player lookup by
 //!     id or `Name#1234` handle, for a consumer that renders or validates a player
 //!     other than its own caller.
-//!   - `accounts.resource_servers` ([`accountsapi::ResourceServers`]) — wire-only registry
-//!     of the resource servers a token exchange mints for (`resource_servers.rs`).
 //!   - Epic web OAuth — two HTTP-NATIVE browser routes (`POST /accounts/epic/start`,
 //!     `GET /accounts/epic/callback`) mounted on the shared router when
 //!     `EPIC_CLIENT_SECRET` is configured.
@@ -48,7 +46,6 @@ mod oidc;
 mod ops;
 mod password;
 mod providers;
-mod resource_servers;
 mod secret;
 mod signing_keys;
 mod store;
@@ -348,18 +345,6 @@ CREATE TABLE IF NOT EXISTS accounts.device_codes (
 	CHECK ((redeemed_at IS NULL) = (family_id IS NULL)),
 	CHECK (redeemed_at IS NULL OR status = 'approved')
 );
--- One row per declaring module, which its next declaration replaces. Declarations write under
--- one advisory lock, so the overlap check across owners cannot race.
-CREATE TABLE IF NOT EXISTS accounts.resource_servers (
-	owner                text        PRIMARY KEY,
-	audience             text        NOT NULL UNIQUE,
-	resource_template    text        NOT NULL UNIQUE,
-	resource_id_template text        NOT NULL,
-	kind                 text        NOT NULL,
-	required_action      text        NOT NULL,
-	actions              text[]      NOT NULL,
-	updated_at           timestamptz NOT NULL DEFAULT now()
-);
 "#,
         MAX_DEVICE_IP = device_codes::MAX_REQUESTED_IP_BYTES,
         MAX_DEVICE_UA = device_codes::MAX_USER_AGENT_BYTES,
@@ -593,8 +578,7 @@ pub struct Service {
     /// The injectable verify seam — [`ArgonVerifier`] in production, fakes in tests.
     verifier: Arc<dyn PasswordVerifier>,
     pub(crate) tokens: jwt::Tokens,
-    /// The authz query `init` found in the registry. Without it a resource server declaration
-    /// answers `Unavailable`.
+    /// The authz query `init` found in the registry, when it holds one.
     authz: OnceLock<Arc<dyn authzapi::AuthzQuery>>,
 }
 
@@ -2146,7 +2130,6 @@ impl Accounts {
             edge::EdgeReg::new(move |server| {
                 accountsrpc::token_state_rpc::register_server(server, svc.clone());
                 accountsrpc::directory_rpc::register_server(server, svc.clone());
-                accountsrpc::resource_servers_rpc::register_server(server, svc.clone());
                 accountsrpc::auth_rpc::register_server(server, svc);
             }),
         );
@@ -2155,16 +2138,15 @@ impl Accounts {
         // pure DATA, contributed UNCONDITIONALLY (topology-blind). `app::run` concats
         // every module's manifest and serves the union under the ONE reserved
         // `__describe` op iff this process serves an edge. `auth_rpc` carries the
-        // register/login/loginFederated/me HTTP ops; `token_state_rpc`, `directory_rpc` and
-        // `resource_servers_rpc` are wire-only (empty `describe()`) — concatenated so a future
-        // `#[http]` op on any of them flows through.
+        // register/login/loginFederated/me HTTP ops; `token_state_rpc` and `directory_rpc`
+        // are wire-only (empty `describe()`) — concatenated so a future `#[http]` op on
+        // any of them flows through.
         ctx.contribute(
             opsapi::DESCRIBE_SLOT,
             opsapi::DescribeManifest::concat([
                 accountsrpc::auth_rpc::describe(),
                 accountsrpc::token_state_rpc::describe(),
                 accountsrpc::directory_rpc::describe(),
-                accountsrpc::resource_servers_rpc::describe(),
             ]),
         );
         Ok(())
@@ -2178,9 +2160,9 @@ impl Module for Accounts {
     }
 
     /// Phase 1, BEFORE any `init`: builds the store-backed service and offers it
-    /// under its four capability keys — `accounts.token_state` (the gateway's verifier
-    /// resolves it), `accounts.auth`, `accounts.directory` and `accounts.resource_servers` —
-    /// so a dependent's `require` resolves regardless of registration order.
+    /// under all three capability keys — `accounts.token_state` (the gateway's verifier
+    /// resolves it), `accounts.auth` and `accounts.directory` — so a dependent's
+    /// `require` resolves regardless of registration order.
     fn register(&self, ctx: &Context) -> anyhow::Result<()> {
         let issuer = signing_keys::oidc_issuer(std::env::var_os(signing_keys::ISSUER_ENV))?;
         let issuer = self.issuer.get_or_init(|| issuer).clone();
@@ -2216,10 +2198,6 @@ impl Module for Accounts {
             .provide::<dyn accountsapi::Auth>(registry::key("accounts", "auth"), svc.clone());
         ctx.registry().provide::<dyn accountsapi::Directory>(
             registry::key("accounts", "directory"),
-            svc.clone(),
-        );
-        ctx.registry().provide::<dyn accountsapi::ResourceServers>(
-            registry::key("accounts", "resource_servers"),
             svc,
         );
         Ok(())
@@ -2234,8 +2212,8 @@ impl Module for Accounts {
     /// LAZY — so a malformed value can only be caught here), mounts the OAuth
     /// browser routes and the OIDC discovery and JWKS, contributes the player
     /// operations (all unconditional — the dev/epic gating lives at the impl), takes the authz
-    /// query when the registry holds one, and contributes the generated TokenState, Directory,
-    /// ResourceServers and Auth RPC faces to the edge slot.
+    /// query when the registry holds one, and contributes the generated TokenState, Directory
+    /// and Auth RPC faces to the edge slot.
     fn init(&self, ctx: &Context) -> anyhow::Result<()> {
         // Federated credential providers, parsed and VALIDATED by the one typed
         // authority. A present-but-malformed provider is an `Err` here and fails
