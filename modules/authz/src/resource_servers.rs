@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use authzapi::{MAX_RESOURCE_ID_BYTES, RESOURCE_ID_PLACEHOLDER};
+use authzapi::{is_resource_id_digit, MAX_RESOURCE_ID_BYTES, RESOURCE_ID_PLACEHOLDER};
 use opsapi::Error;
 
 use crate::store::ResourceServerRow;
@@ -28,11 +28,11 @@ pub(crate) fn matching<'a, 'r>(
 }
 
 /// The id `resource` holds in `template`'s placeholder: 1 to [`MAX_RESOURCE_ID_BYTES`]
-/// lowercase hex digits, else `None`.
+/// bytes [`is_resource_id_digit`] accepts, else `None`.
 pub(crate) fn resource_id<'a>(template: &str, resource: &'a str) -> Option<&'a str> {
     let (prefix, suffix) = template.split_once(RESOURCE_ID_PLACEHOLDER)?;
     let id = resource.strip_prefix(prefix)?.strip_suffix(suffix)?;
-    let hex = id.bytes().all(is_id_digit);
+    let hex = id.bytes().all(is_resource_id_digit);
     (!id.is_empty() && id.len() <= MAX_RESOURCE_ID_BYTES && hex).then_some(id)
 }
 
@@ -42,7 +42,8 @@ pub(crate) fn render(template: &str, id: &str) -> String {
 }
 
 /// Whether two resource templates admit a common resource. Each template is the language
-/// `prefix · [0-9a-f]{1,MAX_RESOURCE_ID_BYTES} · suffix` around its placeholder; the answer
+/// `prefix · digit{1,MAX_RESOURCE_ID_BYTES} · suffix` (a digit is a byte
+/// [`is_resource_id_digit`] accepts) around its placeholder; the answer
 /// walks the product of the two languages' automata, so it is exact. A template that does not
 /// hold [`RESOURCE_ID_PLACEHOLDER`] exactly once is Invalid.
 pub(crate) fn resource_templates_overlap(a: &str, b: &str) -> Result<bool, Error> {
@@ -72,10 +73,6 @@ fn split(value: &str) -> Option<(&str, &str)> {
     (value.matches(RESOURCE_ID_PLACEHOLDER).count() == 1)
         .then(|| value.split_once(RESOURCE_ID_PLACEHOLDER))
         .flatten()
-}
-
-fn is_id_digit(byte: u8) -> bool {
-    matches!(byte, b'0'..=b'9' | b'a'..=b'f')
 }
 
 /// A position in `prefix · id · suffix`: `Prefix(i)` has read `i` prefix bytes, `Id(k)`
@@ -112,7 +109,7 @@ impl<'a> Language<'a> {
 
     /// Every byte `step` may accept from `state`.
     fn next_bytes(&self, state: State) -> Vec<u8> {
-        let digits = (b'0'..=b'9').chain(b'a'..=b'f');
+        let digits = (0..=u8::MAX).filter(|&b| is_resource_id_digit(b));
         match state {
             State::Prefix(i) if i < self.prefix.len() => vec![self.prefix[i]],
             State::Prefix(_) => digits.collect(),
@@ -126,9 +123,9 @@ impl<'a> Language<'a> {
             State::Prefix(i) if i < self.prefix.len() => {
                 [(self.prefix[i] == byte).then_some(State::Prefix(i + 1)), None]
             }
-            State::Prefix(_) => [is_id_digit(byte).then_some(State::Id(1)), None],
+            State::Prefix(_) => [is_resource_id_digit(byte).then_some(State::Id(1)), None],
             State::Id(k) => [
-                (is_id_digit(byte) && k < MAX_RESOURCE_ID_BYTES).then_some(State::Id(k + 1)),
+                (is_resource_id_digit(byte) && k < MAX_RESOURCE_ID_BYTES).then_some(State::Id(k + 1)),
                 (self.suffix.first() == Some(&byte)).then_some(State::Suffix(1)),
             ],
             State::Suffix(j) => [(self.suffix.get(j) == Some(&byte)).then_some(State::Suffix(j + 1)), None],

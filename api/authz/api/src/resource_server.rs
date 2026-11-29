@@ -3,9 +3,9 @@
 use opsapi::Error;
 
 use crate::{
-    check_actions, is_web_audience, ResourceGrant, ResourceServer, MAX_ACTIONS, MAX_RESOURCE_AUDIENCE_BYTES,
-    MAX_RESOURCE_GRANT_BYTES, MAX_RESOURCE_ID_BYTES, MAX_RESOURCE_ID_TEMPLATE_BYTES, MAX_RESOURCE_TEMPLATE_BYTES,
-    RESOURCE_ID_PLACEHOLDER,
+    check_actions, is_resource_id_digit, is_web_audience, ResourceGrant, ResourceServer, MAX_ACTIONS,
+    MAX_RESOURCE_AUDIENCE_BYTES, MAX_RESOURCE_GRANT_BYTES, MAX_RESOURCE_ID_BYTES, MAX_RESOURCE_ID_TEMPLATE_BYTES,
+    MAX_RESOURCE_TEMPLATE_BYTES, RESOURCE_ID_PLACEHOLDER,
 };
 
 impl ResourceServer {
@@ -86,7 +86,7 @@ fn wildcard(value: &str, (prefix, suffix): (&str, &str)) -> Result<(), Error> {
         return Err(Error::invalid(format!("{FIELD}: holds {RESOURCE_ID_PLACEHOLDER}")));
     }
     let id = value.strip_prefix(prefix).and_then(|rest| rest.strip_suffix(suffix));
-    if id.is_some_and(|id| !id.is_empty() && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))) {
+    if id.is_some_and(|id| !id.is_empty() && id.bytes().all(is_resource_id_digit)) {
         return Err(Error::invalid(format!("{FIELD}: is resource_id_template with a resource id in it")));
     }
     Ok(())

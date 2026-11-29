@@ -684,4 +684,5 @@ pub fn authzapi::AuthzWrite::grant_creator<'life0, 'async_trait>(&'life0 self, a
 pub fn authzapi::AuthzWrite::revoke<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::Principal) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::check_actions(&str, &[alloc::string::String]) -> core::result::Result<(), opsapi::Error>
 pub fn authzapi::check_name(&str, &str) -> core::result::Result<(), opsapi::Error>
+pub fn authzapi::is_resource_id_digit(u8) -> bool
 pub fn authzapi::is_web_audience(&str) -> bool

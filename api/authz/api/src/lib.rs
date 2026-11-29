@@ -52,6 +52,12 @@ pub const RESOURCE_ID_PLACEHOLDER: &str = "{id}";
 /// Bytes of a resource id a [`ResourceServer`] serves: lowercase hex, at least one digit. Also the
 /// bound of [`ResourceServer::resource_wildcard`], which stands in for any such id.
 pub const MAX_RESOURCE_ID_BYTES: usize = 64;
+
+/// A resource id is 1 to [`MAX_RESOURCE_ID_BYTES`] of the bytes this accepts: `0-9` and `a-f`.
+pub fn is_resource_id_digit(byte: u8) -> bool {
+    matches!(byte, b'0'..=b'9' | b'a'..=b'f')
+}
+
 /// Bytes of [`ResourceServer::audience`].
 pub const MAX_RESOURCE_AUDIENCE_BYTES: usize = 256;
 /// Bytes of [`ResourceServer::resource_template`].
