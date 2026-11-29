@@ -1,6 +1,6 @@
 # Lore
 
-Last updated: 2026-11-28
+Last updated: 2026-11-29
 
 ## In progress
 
@@ -70,6 +70,13 @@ _None._
 - [ ] **Red experiments leave authz.kinds residue on the reused proof database**
   A kind written by a deliberately broken declaration stays in `authz.kinds`, so the next run sees that owner
   or set. The red-proof protocol must drop the `lore` row (or the database) before the green run.
+
+### Known limits (lore-token-exchange step 5)
+
+- [ ] **The web-audience refusal is not told apart from the URL check**
+  `a_pair_validate_refuses_fails_init` (modules/lore/src/tests.rs:340) asserts only `server.audience:`, which the URL
+  check's errors share; assert the "does not start with http:// or https://" text for the `https:host` rows. Source:
+  proof-auditor of a8acab72 (2026-11-29).
 
 ### Deferred
 

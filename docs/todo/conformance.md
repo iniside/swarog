@@ -87,3 +87,15 @@ _None._
   The wallet create-currency rows (`tools/conformance/src/policy.rs:1249-1263`) name each
   capped field of `create_form()` by hand, so a new text field added to the form gets no probe
   and no gate notices. Building the cases from the form's String fields ends it.
+
+### Known limits (lore-token-exchange step 5)
+
+- [ ] **An EnvCase holds one UTF-8 variable**
+  `EnvCase` sets one variable with a `&'static str` value (tools/conformance/src/main.rs:138), so a both-or-neither pair
+  or a non-UTF-8 value can never be a case; lore's `validate()` and UTF-8 branches are covered only by its own init
+  tests, and the note sits as a comment at tools/conformance/src/policy.rs:1607-1612 instead of a `COVERAGE_BOUNDARIES`
+  entry (tools/conformance/src/checks.rs:513). Let a case carry several `(var, value)` pairs or an `OsString`, or at
+  least record lore under `COVERAGE_BOUNDARIES`. Source: core-reviewer and proof-auditor of a8acab72 (2026-11-29).
+- [ ] **An env case removes the variable instead of restoring it**
+  `run_env_case` (tools/conformance/src/main.rs:149) calls `remove_var`; with an inherited `LORE_*` the lore cases
+  and every later case go falsely red. Save and restore the old value. Source: proof-auditor of a8acab72 (2026-11-29).
