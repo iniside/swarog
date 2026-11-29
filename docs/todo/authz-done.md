@@ -2,6 +2,10 @@
 
 Last updated: 2026-11-29
 
+- [x] **The resource_access doc says a Client is always Denied** (2026-11-29, service-client-credentials step 2)
+  The `AuthzQuery::resource_access` doc (`api/authz/api/src/lib.rs:386-395`) now states the real order: the
+  principal checks first, then NotAResource for any resource no template admits, empty or with a control
+  character included; the Client gate is gone.
 - [x] **The grant-size test restates lore's actions by hand** (2026-11-29, lore-token-exchange step 5)
   lore builds its declaration from `catalog::ACTIONS` without `create-repo`, validates it at `init`, and
   `modules/lore/src/tests.rs` `the_declaration_lore_builds_passes_validate` runs `ResourceServer::validate` on

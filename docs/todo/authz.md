@@ -192,10 +192,6 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   `api/authz/rpc/src/tests.rs:167,172` uses "resource servers not served yet", which the
   service no longer returns. Use neutral test text.
   Source: core-reviewer and proof-auditor of 7741d14a (2026-11-29).
-- [ ] **The resource_access doc says a Client is always Denied**
-  The wording is not literal: an empty or control-character resource answers NotAResource for
-  every principal. Reword the doc to the real order of checks.
-  Source: core-reviewer of 7741d14a (2026-11-29).
 - [ ] **The audience UNIQUE compares raw strings**
   The `authz.resource_servers` DDL enforces uniqueness on the stored text; only the code
   enforces the canonical-audience rule. Store the canonical form or add a constraint on it.
