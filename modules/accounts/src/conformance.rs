@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
-use accountsapi::{Auth as _, Directory as _};
+use accountsapi::{Auth as _, ClientDirectory as _, Directory as _};
 use controlplane::{EntityRef, InvokeCall, Provider as _};
 use opsapi::Identity;
 use sqlx::PgPool;
@@ -584,6 +584,16 @@ where
 pub fn conformance_find_by_handle_rejected(len: usize) -> bool {
     let handle = format!("{}#0001", "n".repeat(len - 5));
     directory_rejected(|svc| async move { svc.find_by_handle(handle).await })
+}
+
+/// `accountsapi::MAX_CLIENT_ID_BYTES`, executed through `ClientDirectory::find_client` itself.
+/// At the cap the id reaches the dead store as `Internal`; over the cap only
+/// `client_id_within_cap` answers `Invalid`. Delete it and the over-cap id reaches the
+/// store too, so the case goes red.
+#[doc(hidden)]
+pub fn conformance_find_client_rejected(len: usize) -> bool {
+    let client_id = "c".repeat(len);
+    directory_rejected(|svc| async move { svc.find_client(client_id).await })
 }
 
 /// `accountsapi::MAX_LOOKUP_IDS`, an ITEM count, executed through

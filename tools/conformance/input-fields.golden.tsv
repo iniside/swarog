@@ -2,6 +2,7 @@ wire_method	wire_field_name	exposure
 accounts.createGuest	clientId	external
 accounts.deleteAccount	ticket	external
 accounts.findByHandle	handle	wire
+accounts.findClient	client_id	wire
 accounts.link	credential	external
 accounts.link	provider	external
 accounts.login	clientId	external

@@ -4,6 +4,7 @@ use base64::Engine as _;
 
 mod authorize;
 mod browser_session;
+mod client_directory;
 mod client_grants;
 mod delete;
 mod device;

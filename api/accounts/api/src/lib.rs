@@ -277,6 +277,28 @@ pub trait Directory: Send + Sync {
     async fn find_by_handle(&self, handle: String) -> Result<Option<PlayerSummary>, Error>;
 }
 
+/// One OIDC client as the rest of the backend sees it: its store-assigned `client_id`, the
+/// `display_name` the portal shows and whether it is `confidential` (holds a secret).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientSummary {
+    pub client_id: String,
+    pub display_name: String,
+    pub confidential: bool,
+}
+
+/// Resolves an OIDC client by id — the capability authz checks a client principal through
+/// before it writes a grant for it. WIRE-ONLY, like [`Directory`]: no `#[http]`, so no
+/// caller can walk the clients through the front door. A pure read, hence `#[retry_safe]`.
+#[rpc(prefix = "accounts")]
+#[async_trait]
+pub trait ClientDirectory: Send + Sync {
+    /// The client `client_id` names. `Ok(None)` is a genuine miss: an unknown id and a
+    /// deleted client's id are the same answer. Over [`MAX_CLIENT_ID_BYTES`] is `Invalid`
+    /// (400).
+    #[retry_safe]
+    async fn find_client(&self, client_id: String) -> Result<Option<ClientSummary>, Error>;
+}
+
 /// The public half of an ES256 signing key as a JWK (RFC 7517); it has no member a private
 /// key could fill.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

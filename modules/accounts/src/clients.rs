@@ -257,6 +257,26 @@ impl Store {
         Ok(row.map(client_row))
     }
 
+    /// The [`accountsapi::ClientSummary`] of `client_id`, `None` when no row names it (a deleted
+    /// client's row is gone).
+    pub(crate) async fn client_summary(
+        &self,
+        client_id: &str,
+    ) -> sqlx::Result<Option<accountsapi::ClientSummary>> {
+        let row: Option<(String, String, bool)> = sqlx::query_as(
+            "SELECT client_id, display_name, secret_digest IS NOT NULL \
+             FROM accounts.oidc_clients WHERE client_id = $1",
+        )
+        .bind(client_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|(client_id, display_name, confidential)| accountsapi::ClientSummary {
+            client_id,
+            display_name,
+            confidential,
+        }))
+    }
+
     pub(crate) async fn token_client(&self, client_id: &str) -> sqlx::Result<Option<TokenClient>> {
         let row: Option<(String, Vec<String>, Option<String>, String)> = sqlx::query_as(
             "SELECT client_id, grant_types, secret_digest, audience FROM accounts.oidc_clients WHERE client_id = $1",
