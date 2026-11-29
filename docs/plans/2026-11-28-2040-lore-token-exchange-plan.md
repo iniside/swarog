@@ -260,6 +260,20 @@ metadata with no api crate fails. The two matching items under "Known limits (lo
 Erratum (2026-11-29, Step 2.6): the workspace run also fails in `tools/conformance/src/tests.rs:174`; the step covers
 every mechanical lint the workspace run reports, each without behaviour change, and the tests of each touched crate.
 
+### Step 2.7 [opus]: archcheck runs its rules as one tested sequence and knows every member's place
+(a) `tools/archcheck/src/main.rs`, its tests, `docs/todo/archcheck.md` and its done file. (1) The rule calls in
+`main` move into one `workspace_violations(...)` that `main` calls; one test runs it on fixture metadata that breaks
+each rule once and expects every rule's violation. (2) `classify` matches the manifest path relative to
+`workspace_root` from the metadata, not the absolute path. (3) `Kind::Other` is allowed only at listed places
+(`tools/<name>`, `weles`, `weles/<name>`, `opscatalog`); any other member is `Unknown` and refused by rule 23, and
+a listed place no member matches is a violation too.
+(b) Owner ruling 2026-11-29 on the 2.5 proof-auditor's structural findings. Needs 2.5; the gate is touched:
+core-reviewer, then proof-auditor.
+(c) The gate passes on HEAD. Tests: the sequence test (deleting any rule call turns it red); a member in a new
+top-level folder is refused; `tools/x/api/` is Other; a workspace root containing `/api/` classifies normally; a
+listed place without a member fails. The TODO items this closes ("Nothing tests that main runs rules 5, 5b and 23",
+"classify matches the absolute manifest path", the stale rule count in the header) move to the done file.
+
 ### Step 3.1 [opus]: the registry and the query in authz
 (a) `modules/authz/src/{lib.rs (DDL),service.rs,store.rs}`, a new `modules/authz/src/resource_servers.rs` (overlap
 automaton, lookup), tests. The field checks Step 2.3 put in both ops stay ahead of any I/O, and the CapCase probes stay
