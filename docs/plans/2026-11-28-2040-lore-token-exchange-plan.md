@@ -332,7 +332,7 @@ Three gaps the 4b review found. Each module keeps to the others' public api only
   `Invalid`, which stays 503 under X5; an over-long resource now reaches accounts as `NotAResource`, which the test's
   first case already maps to `invalid_target`. The authzapi doc of
   `resource_access` states the arm.
-- **Client and resource-server audiences are disjoint by syntax, a rule of accounts alone.** An audience is
+- **Client and resource-server audiences are disjoint by syntax, a rule of accounts alone.** (Superseded by Step 4c.1: the predicate is authzapi's.) An audience is
   *web* when it starts with `http://` or `https://`, ASCII case-insensitive. Every path that writes
   `accounts.oidc_clients.audience` (the portal create at `modules/accounts/src/admin.rs:1264-1266`, any edit,
   any seed) refuses a web audience, and the exchange refuses to mint (`temporarily_unavailable`, error log, as

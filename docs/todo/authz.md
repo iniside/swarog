@@ -233,6 +233,17 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   in authz and lore. A check in authzapi's own tests, and constants for the other two, would close it. Source:
   implementer, proof-auditor and core-reviewer of ed66692a (2026-11-29).
 
+### Known limits (lore-token-exchange step 4c.1)
+
+- [ ] **A mixed-case audience is stored and minted as written**
+  `ResourceServer::validate` accepts `HTTPS://lore.example` (api/authz/api/src/resource_server_tests.rs:76-77) and authz
+  stores it verbatim, so a resource server comparing `aud` with its lowercase config refuses every exchanged token.
+  Requiring `audience == Url::parse(audience).as_str()`, as `resource_template` does (resource_server.rs:96), would
+  close it. Source: proof-auditor of 17074a65 (2026-11-29).
+- [ ] **The `is_web_audience` doc overstates its reach**
+  api/authz/api/src/lib.rs:135 says every `ResourceServer::audience` is web; that holds only after `validate()`.
+  Source: core-reviewer of 17074a65 (2026-11-29).
+
 ### Deferred
 
 - [ ] **Kind ownership is self-declared**
