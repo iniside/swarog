@@ -330,6 +330,14 @@ impl Store {
         Ok(row.map(|(refresh_token,)| MintGrants { refresh_token }))
     }
 
+    /// Whether some client's tokens carry `audience`, read on the caller's tx.
+    pub(crate) async fn client_audience_tx(&self, conn: &mut PgConnection, audience: &str) -> sqlx::Result<bool> {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM accounts.oidc_clients WHERE audience = $1)")
+            .bind(audience)
+            .fetch_one(&mut *conn)
+            .await
+    }
+
     /// The client of family `family_id`, and whether it lists `grant`; `None` for no family.
     pub(crate) async fn family_client_tx(
         &self,

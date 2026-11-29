@@ -71,7 +71,7 @@ pub(super) fn set<'a>(mut form: Vec<(&'a str, &'a str)>, name: &'a str, value: O
     form
 }
 
-async fn post(base: &str, form: &[(&str, &str)], basic: Option<(&str, &str)>) -> reqwest::Response {
+pub(super) async fn post(base: &str, form: &[(&str, &str)], basic: Option<(&str, &str)>) -> reqwest::Response {
     let mut req = client().post(format!("{base}{TOKEN}")).form(form);
     if let Some((id, secret)) = basic {
         req = req.basic_auth(id, Some(secret));
@@ -84,7 +84,7 @@ pub(super) async fn json(resp: reqwest::Response) -> serde_json::Value {
 }
 
 /// Asserts an RFC 6749 §5.2 answer of `status` and `error`.
-async fn assert_error(resp: reqwest::Response, status: u16, error: &str, case: &str) {
+pub(super) async fn assert_error(resp: reqwest::Response, status: u16, error: &str, case: &str) {
     assert_eq!(resp.status(), status, "{case}");
     assert_eq!(resp.headers()["cache-control"], "no-store", "{case}");
     assert_eq!(json(resp).await["error"], error, "{case}");
@@ -126,7 +126,7 @@ pub(super) async fn family_revocations(pool: &PgPool, family_id: &str) -> i64 {
         .unwrap()
 }
 
-async fn refresh_used(pool: &PgPool, token: &str) -> bool {
+pub(super) async fn refresh_used(pool: &PgPool, token: &str) -> bool {
     sqlx::query_scalar("SELECT used_at IS NOT NULL FROM accounts.refresh_tokens WHERE token = $1")
         .bind(token)
         .fetch_one(pool)

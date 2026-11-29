@@ -11,6 +11,7 @@ mod device_codes;
 mod device_pages;
 mod directory;
 mod epic_browser;
+mod exchange;
 mod google_browser;
 mod guest;
 mod hosted_login;

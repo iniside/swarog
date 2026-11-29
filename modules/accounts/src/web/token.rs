@@ -1,13 +1,15 @@
 //! `POST /accounts/oidc/token`: the token endpoint. A client authenticates (a confidential one
 //! with its secret, a public one by `client_id` alone), then exchanges an authorization code
-//! with its PKCE verifier, polls a device code (RFC 8628 §3.4), or rotates a refresh token of
-//! its own families.
+//! with its PKCE verifier, polls a device code (RFC 8628 §3.4), rotates a refresh token of its
+//! own families, or exchanges an access token of its own for a resource token (RFC 8693).
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use accountsapi::grant_types::{AUTHORIZATION_CODE, DEVICE_CODE, REFRESH_TOKEN};
+use accountsapi::grant_types::{AUTHORIZATION_CODE, DEVICE_CODE, REFRESH_TOKEN, TOKEN_EXCHANGE};
 use accountsapi::scopes::OPENID;
+use accountsapi::{SWAROG_AUDIENCE, TOKEN_TYPE_ACCESS};
+use authzapi::{Principal, PrincipalKind, ResourceAccess, ResourceGrant};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -24,6 +26,7 @@ use super::Web;
 use crate::clients::TokenClient;
 use crate::codes::RedeemedGrant;
 use crate::device_codes::DevicePoll;
+use crate::jwt::{AccessClaims, Tokens};
 use crate::secret::{ct_eq, digest};
 use crate::{client_id_within_cap, internal, RefreshPresenter, Service};
 
@@ -42,11 +45,14 @@ pub(crate) enum TokenError {
     UnauthorizedClient,
     UnsupportedGrantType,
     InvalidScope,
+    /// RFC 8707 §2: a token exchange names no resource, or one no resource server serves.
+    InvalidTarget,
     /// RFC 8628 §3.5: the device code is not approved or denied yet.
     AuthorizationPending,
     /// RFC 8628 §3.5: polled sooner than its interval.
     SlowDown,
-    /// RFC 8628 §3.5: the player denied the device code.
+    /// RFC 8628 §3.5: the player denied the device code; on a token exchange, authz does not
+    /// let the subject's player have the resource.
     AccessDenied,
     /// RFC 8628 §3.5: the device code expired, or its approving browser session ended.
     ExpiredToken,
@@ -63,6 +69,7 @@ impl IntoResponse for TokenError {
             TokenError::UnauthorizedClient => (StatusCode::BAD_REQUEST, "unauthorized_client"),
             TokenError::UnsupportedGrantType => (StatusCode::BAD_REQUEST, "unsupported_grant_type"),
             TokenError::InvalidScope => (StatusCode::BAD_REQUEST, "invalid_scope"),
+            TokenError::InvalidTarget => (StatusCode::BAD_REQUEST, "invalid_target"),
             TokenError::AuthorizationPending => (StatusCode::BAD_REQUEST, "authorization_pending"),
             TokenError::SlowDown => (StatusCode::BAD_REQUEST, "slow_down"),
             TokenError::AccessDenied => (StatusCode::BAD_REQUEST, "access_denied"),
@@ -208,6 +215,9 @@ struct TokenResponse {
     scope: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     id_token: Option<String>,
+    /// RFC 8693 §2.2.1: the type of a token exchange's token, absent for the other grants.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    issued_token_type: Option<&'static str>,
 }
 
 impl TokenResponse {
@@ -219,6 +229,7 @@ impl TokenResponse {
             refresh_token: Some(session.refresh_token).filter(|t| !t.is_empty()),
             scope: None,
             id_token: None,
+            issued_token_type: None,
         }
     }
 }
@@ -243,7 +254,10 @@ async fn grant(svc: &Service, headers: &HeaderMap, form: &HashMap<String, String
         AUTHORIZATION_CODE if listed(AUTHORIZATION_CODE) => code_grant(svc, &client, form).await,
         REFRESH_TOKEN if listed(REFRESH_TOKEN) => refresh_grant(svc, &client, form).await,
         DEVICE_CODE if listed(DEVICE_CODE) && client.secret_digest.is_none() => device_grant(svc, &client, form).await,
-        AUTHORIZATION_CODE | REFRESH_TOKEN | DEVICE_CODE => Err(TokenError::UnauthorizedClient),
+        TOKEN_EXCHANGE if listed(TOKEN_EXCHANGE) && client.secret_digest.is_none() => {
+            exchange_grant(svc, &client, form).await
+        }
+        AUTHORIZATION_CODE | REFRESH_TOKEN | DEVICE_CODE | TOKEN_EXCHANGE => Err(TokenError::UnauthorizedClient),
         _ => Err(TokenError::UnsupportedGrantType),
     }
 }
@@ -259,6 +273,115 @@ async fn refresh_grant(
         .await
         .map_err(|e| grant_error("refresh", e))?;
     Ok(TokenResponse::new(session))
+}
+
+/// A token exchange (RFC 8693) by a public client: its own access token `subject_token` for a
+/// token of the one `resource`. The request and the subject are checked first (the subject
+/// against the token state, [`Tokens::verify_subject`]), then authz answers the resource OUTSIDE
+/// any accounts transaction, so no accounts row stays locked while authz is asked; then
+/// [`mint_exchange_tx`] re-checks and mints in one transaction. The token carries authz's
+/// audience and grant as answered; accounts reads no kind or action. No refresh token, and the
+/// family's own token state is left as it was.
+async fn exchange_grant(
+    svc: &Service,
+    client: &TokenClient,
+    form: &HashMap<String, String>,
+) -> Result<TokenResponse, TokenError> {
+    let param = |name: &str| form.get(name).map(String::as_str);
+    if param("subject_token_type") != Some(TOKEN_TYPE_ACCESS)
+        || param("requested_token_type").is_some_and(|t| t != TOKEN_TYPE_ACCESS)
+    {
+        return Err(TokenError::InvalidRequest);
+    }
+    let Some(subject_token) = param("subject_token") else { return Err(TokenError::InvalidRequest) };
+    if param("scope").is_some() {
+        return Err(TokenError::InvalidScope);
+    }
+    let Some(resource) = param("resource") else { return Err(TokenError::InvalidTarget) };
+    let now = Tokens::unix_now();
+    let subject = match svc.tokens.verify_subject(subject_token, &client.audience, now).await {
+        Ok(Some(claims)) if claims.client_id == client.client_id => claims,
+        Ok(_) => return Err(TokenError::InvalidGrant),
+        Err(e) => return Err(unavailable("subject verification", format!("{e:#}"))),
+    };
+    let Some(authz) = svc.authz.get() else {
+        tracing::error!("token: a token exchange needs authz, and this process resolved no authz query");
+        return Err(TokenError::Unavailable);
+    };
+    let principal = Principal { kind: PrincipalKind::User, id: subject.sub.clone() };
+    let (audience, grant) = match authz.resource_access(principal, resource.to_string()).await {
+        Ok(ResourceAccess::Granted { audience, grant }) => (audience, grant),
+        Ok(ResourceAccess::NotAResource) => return Err(TokenError::InvalidTarget),
+        Ok(ResourceAccess::Denied) => return Err(TokenError::AccessDenied),
+        Err(e) => return Err(unavailable("authz resource access", e)),
+    };
+    let mut tx = svc.store.pool.begin().await.map_err(|e| unavailable("exchange transaction", e))?;
+    let (token, claims) = match mint_exchange_tx(svc, &mut tx, client, &subject, &audience, grant, now).await {
+        Ok(minted) => minted,
+        Err(e) => {
+            tx.rollback().await.ok();
+            return Err(e);
+        }
+    };
+    tx.commit().await.map_err(|e| unavailable("exchange commit", e))?;
+    Ok(TokenResponse {
+        access_token: token,
+        token_type: "Bearer",
+        expires_in: claims.exp.saturating_sub(claims.iat),
+        refresh_token: None,
+        scope: None,
+        id_token: None,
+        issued_token_type: Some(TOKEN_TYPE_ACCESS),
+    })
+}
+
+/// Lock order: the client row, then the subject's player and family rows FOR KEY SHARE, the
+/// order of a login (client, then player) and of a refresh (player, then family), so neither a
+/// client delete nor a Revoke all, which take those rows FOR UPDATE in the same order, can
+/// deadlock with it. Each of them deletes what it revokes, so a row gone here is a revocation
+/// committed after [`Tokens::verify_subject`] read the token state: `invalid_grant`, as is a
+/// client that no longer lists the grant. An audience the tokens of a client carry, or
+/// [`SWAROG_AUDIENCE`], is refused (`temporarily_unavailable`, logged): a minted token must
+/// never pass a relying party's audience check, nor a login token the resource server's.
+async fn mint_exchange_tx(
+    svc: &Service,
+    conn: &mut PgConnection,
+    client: &TokenClient,
+    subject: &AccessClaims,
+    audience: &str,
+    grant: ResourceGrant,
+    now: i64,
+) -> Result<(String, AccessClaims), TokenError> {
+    let allowed = svc
+        .store
+        .client_allows_tx(conn, &client.client_id, Some(TOKEN_EXCHANGE))
+        .await
+        .map_err(|e| unavailable("exchange client check", e))?;
+    if allowed.is_none() {
+        return Err(TokenError::InvalidGrant);
+    }
+    let held = svc
+        .store
+        .key_share_subject_tx(conn, &subject.sub, &subject.sid)
+        .await
+        .map_err(|e| unavailable("exchange subject lock", e))?;
+    if !held {
+        return Err(TokenError::InvalidGrant);
+    }
+    let a_client_audience = audience == SWAROG_AUDIENCE
+        || svc
+            .store
+            .client_audience_tx(conn, audience)
+            .await
+            .map_err(|e| unavailable("exchange audience check", e))?;
+    if a_client_audience {
+        tracing::error!(%audience, "token: authz answered the audience of a client's tokens; refused to mint");
+        return Err(TokenError::Unavailable);
+    }
+    svc.tokens
+        .mint_resource(conn, subject, audience, grant, now)
+        .await
+        .map_err(|e| unavailable("resource token mint", format!("{e:#}")))
 }
 
 /// RFC 7636 §4.1: 43 to 128 unreserved characters.

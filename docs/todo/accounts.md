@@ -8,12 +8,6 @@ _None._
 
 ## Open
 
-- [ ] **A resource server audience may equal a client audience**
-  Nothing stops a declared audience from matching an OIDC client's `audience`; `verify_signed(…,
-  client.audience)` in `/revoke` (`modules/accounts/src/web/revoke.rs:67`) would then accept a minted
-  token. X5's no-`resources`-subject rule covers the exchange only (lore-token-exchange step 2 review,
-  2026-11-28).
-
 - [ ] **Link more identities to one player**
   A signed-in player can attach further identities (Google, Epic, others) from the hosted page
   whenever they want. Today Google is sign-in only and Link is Epic's JSON flow.

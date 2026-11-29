@@ -1383,6 +1383,15 @@ async fn create_client_refuses_each_bad_field_with_a_field_error_and_stores_noth
             "only authorization_code and refresh_token",
         ),
         (
+            create_client_call(
+                &name(),
+                Some(r#"["authorization_code","urn:ietf:params:oauth:grant-type:token-exchange"]"#),
+                &[(FIELD_CONFIDENTIAL, "true"), (FIELD_REDIRECT_URIS, "https://game.example/cb")],
+            ),
+            FIELD_GRANTS,
+            "only authorization_code and refresh_token",
+        ),
+        (
             create_client_call(&name(), password, &[(FIELD_DEVICE_CODE_TTL, "119s")]),
             FIELD_DEVICE_CODE_TTL,
             "from 2m to 30m",

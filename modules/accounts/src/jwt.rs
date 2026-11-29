@@ -169,7 +169,6 @@ impl Tokens {
     /// over [`MAX_RESOURCE_ANSWER_JSON_BYTES`] together, before signing, and a signed token over
     /// [`MAX_ACCESS_TOKEN_BYTES`]: authz promises answers within the first, so only an authz of
     /// another build answers past it.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no grant calls it yet; the expectation fails once one does"))]
     pub(crate) async fn mint_resource(
         &self,
         conn: &mut PgConnection,
@@ -402,6 +401,25 @@ impl Tokens {
         let keys = self.keys.jwks().await?.keys.clone();
         let snapshot = TokenStateSnapshot { issuer: self.issuer.clone(), keys, ..Default::default() };
         Ok(Tokens::decode_signed(&snapshot, token, audience))
+    }
+
+    /// The claims of `token` when a token exchange at `now` (Unix seconds) may take it as its
+    /// subject: an ES256 `at+jwt` of this issuer for `audience`, strictly before its `exp` (no
+    /// leeway, so no token is minted already expired), with no `resources` (a minted token is
+    /// never a subject), and not refused by a revocation ([`Tokens::cut_off`]). `Err` only when
+    /// the keys or revocations cannot be read.
+    pub(crate) async fn verify_subject(
+        &self,
+        token: &str,
+        audience: &str,
+        now: i64,
+    ) -> anyhow::Result<Option<AccessClaims>> {
+        if token.len() > MAX_ACCESS_TOKEN_BYTES {
+            return Ok(None);
+        }
+        let snapshot = self.snapshot().await?;
+        Ok(Tokens::decode_signed(&snapshot, token, audience)
+            .filter(|claims| now < claims.exp && claims.resources.is_empty() && !Tokens::cut_off(&snapshot, claims)))
     }
 
     /// The claims of `token` when it is an ES256 `at+jwt` signed by a key of `snapshot`, of

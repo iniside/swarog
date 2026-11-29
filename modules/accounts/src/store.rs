@@ -1050,6 +1050,29 @@ impl Store {
         .await
     }
 
+    /// Whether player `player_id` and its family `family_id` both exist, taking both rows FOR
+    /// KEY SHARE on the caller's tx in [`Store::rotate_refresh_tx`]'s order: a token exchange's
+    /// subject, so a revocation that deletes either row waits for the exchange's mint, or
+    /// commits first and refuses it.
+    pub async fn key_share_subject_tx(
+        &self,
+        conn: &mut PgConnection,
+        player_id: &str,
+        family_id: &str,
+    ) -> Result<bool, sqlx::Error> {
+        let row: Option<(i32,)> = sqlx::query_as(
+            "SELECT 1 FROM accounts.players p \
+               JOIN accounts.token_families f ON f.player_id = p.id \
+              WHERE p.id = $1::uuid AND f.id = $2::uuid \
+                FOR KEY SHARE OF p, f",
+        )
+        .bind(player_id)
+        .bind(family_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        Ok(row.is_some())
+    }
+
     /// Inserts the successor of an already-consumed `parent` on the caller's tx. The
     /// player, the family AND the expiry are copied from the parent row rather than
     /// passed in, so a rotation cannot slide the family's hard 30-day bound forward —

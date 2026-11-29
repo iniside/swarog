@@ -229,7 +229,12 @@ async fn discovery_lists_the_endpoints_under_the_issuer_and_what_they_support() 
         "revocation_endpoint": format!("{origin}{REVOKE}"),
         "device_authorization_endpoint": format!("{origin}{DEVICE_AUTHORIZATION}"),
         "response_types_supported": ["code"],
-        "grant_types_supported": ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"],
+        "grant_types_supported": [
+            "authorization_code",
+            "refresh_token",
+            "urn:ietf:params:oauth:grant-type:device_code",
+            "urn:ietf:params:oauth:grant-type:token-exchange",
+        ],
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": auth_methods,
         "revocation_endpoint_auth_methods_supported": auth_methods,

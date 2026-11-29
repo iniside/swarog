@@ -2,6 +2,12 @@
 
 Last updated: 2026-11-29
 
+- [x] **A resource server audience may equal a client audience** (2026-11-29, lore-token-exchange step 4b)
+  A declared audience could match an OIDC client's `audience`, so a verifier of that client's tokens
+  (`/revoke`'s `verify_signed`) would accept a minted resource token. Fixed: the exchange refuses to mint
+  for an authz answer whose audience is `accountsapi::SWAROG_AUDIENCE` or any `accounts.oidc_clients.audience`
+  (`mint_exchange_tx` in modules/accounts/src/web/token.rs), answering `temporarily_unavailable` with an
+  error log. Source: lore-token-exchange step 2 review (2026-11-28).
 - [x] **The audience bound counts raw bytes, not JSON bytes** (2026-11-29, lore-token-exchange step 4a.1)
   `mint_resource` checked the audience length before escaping, so an audience with `"` or `\` could pass
   the bound. Fixed: it refuses an answer whose audience and grant `serde_json` forms together exceed
