@@ -97,6 +97,10 @@ impl AuthzQuery for FakeAuthz {
             Answer::Fail(error) => Err(error()),
         }
     }
+
+    async fn audience_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
+        unreachable!("a token exchange asks only resource_access")
+    }
 }
 
 /// A wired service asking `fake`, served, and a public client of the Swarog audience listing

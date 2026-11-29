@@ -16,9 +16,9 @@ use authzapi::{
     check_actions, check_name, Actions, AuthzCatalog, AuthzQuery, AuthzWrite, Holder, HoldersPage, Principal,
     PrincipalKind, ResourceAccess, ResourceGrant, ResourceServer, Resources, AUDIENCE_TAKEN,
     CLIENT_PRINCIPALS_NOT_YET, CREATOR_ROLE, FULL_CATALOG_ROLE, KIND_OWNED_ELSEWHERE, MALFORMED_PLAYER_ID,
-    MAX_CURSOR_BYTES, MAX_PAGE_LIMIT, MAX_PRINCIPAL_ID_BYTES, MAX_RESOURCE_BYTES, MAX_RESOURCE_URL_BYTES,
-    PLAYER_DELETED, RESOURCE_DROPPED, RESOURCE_TEMPLATE_OVERLAPS, UNKNOWN_ACTION, UNKNOWN_KIND, UNKNOWN_PLAYER,
-    UNKNOWN_ROLE,
+    MAX_CURSOR_BYTES, MAX_PAGE_LIMIT, MAX_PRINCIPAL_ID_BYTES, MAX_RESOURCE_AUDIENCE_BYTES, MAX_RESOURCE_BYTES,
+    MAX_RESOURCE_URL_BYTES, PLAYER_DELETED, RESOURCE_DROPPED, RESOURCE_TEMPLATE_OVERLAPS, UNKNOWN_ACTION,
+    UNKNOWN_KIND, UNKNOWN_PLAYER, UNKNOWN_ROLE,
 };
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine as _;
@@ -27,8 +27,8 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use crate::resource_servers::{canonical_audience, matching, render, resource_templates_overlap};
 use crate::store::{
-    player_lock_key, resource_lock_key, resource_servers_lock_key, HeldRole, KindEntry, KindRow, Lock, RoleEntry,
-    Store,
+    player_lock_key, resource_lock_key, resource_servers_lock_key, HeldRole, KindEntry, KindRow, Lock,
+    ResourceServerRow, RoleEntry, Store,
 };
 
 /// Conflict: the kind already has a role of that name.
@@ -286,6 +286,15 @@ fn check_in_catalog(kind: &KindRow, actions: &[String]) -> Result<(), Error> {
     } else {
         Err(Error::invalid(UNKNOWN_ACTION))
     }
+}
+
+/// The held actions `server` carries, in catalog order, when they include its
+/// `required_action`.
+fn server_permission(server: &ResourceServer, catalog: Vec<String>, held: &[Option<HeldRole>]) -> Option<Vec<String>> {
+    let held: BTreeSet<&str> = held.iter().flatten().flat_map(|h| h.actions.iter()).map(String::as_str).collect();
+    let permission: Vec<String> =
+        catalog.into_iter().filter(|a| held.contains(a.as_str()) && server.actions.contains(a)).collect();
+    permission.contains(&server.required_action).then_some(permission)
 }
 
 fn unknown_kind() -> Error {
@@ -757,6 +766,26 @@ impl Service {
         };
         Ok(Explanation { global, resource, purged })
     }
+
+    async fn resource_servers(&self) -> Result<Vec<ResourceServerRow>, Error> {
+        let mut conn = self.store.pool.acquire().await.map_err(internal)?;
+        self.store.resource_servers(&mut conn).await.map_err(internal)
+    }
+
+    /// The catalog of a resource server's kind and the principal's global role and its role on
+    /// `resource` there.
+    async fn held_on_server(
+        &self,
+        kind: &str,
+        principal: (&str, &str),
+        resource: Option<&str>,
+    ) -> Result<(Vec<String>, Option<HeldRole>, Option<HeldRole>), Error> {
+        self.store
+            .actions(kind, principal.0, principal.1, resource)
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| Error::internal("authz: a resource server of an undeclared kind"))
+    }
 }
 
 #[async_trait]
@@ -975,33 +1004,43 @@ impl AuthzQuery for Service {
         if resource.len() > MAX_RESOURCE_URL_BYTES {
             return Ok(ResourceAccess::NotAResource);
         }
-        let mut conn = self.store.pool.acquire().await.map_err(internal)?;
-        let servers = self.store.resource_servers(&mut conn).await.map_err(internal)?;
-        drop(conn);
+        let servers = self.resource_servers().await?;
         let (stored, id) = match matching(&servers, &resource).as_slice() {
             [] => return Ok(ResourceAccess::NotAResource),
             [found] => *found,
             _ => return Err(Error::internal("authz: two resource servers admit one resource")),
         };
-        if principal.kind == PrincipalKind::Client {
-            return Ok(ResourceAccess::Denied);
-        }
-        let (catalog, global, on_resource) = self
-            .store
-            .actions(&stored.kind, principal_kind, &principal_id, Some(id))
-            .await
-            .map_err(internal)?
-            .ok_or_else(|| Error::internal("authz: a resource server of an undeclared kind"))?;
-        let held: BTreeSet<&str> =
-            global.iter().chain(on_resource.iter()).flat_map(|h| h.actions.iter()).map(String::as_str).collect();
+        let (catalog, global, on_resource) =
+            self.held_on_server(&stored.kind, (principal_kind, &principal_id), Some(id)).await?;
         let server = &stored.server;
-        let permission: Vec<String> =
-            catalog.into_iter().filter(|a| held.contains(a.as_str()) && server.actions.contains(a)).collect();
-        if !permission.contains(&server.required_action) {
+        let Some(permission) = server_permission(server, catalog, &[global, on_resource]) else {
             return Ok(ResourceAccess::Denied);
-        }
+        };
         let resource_id = render(&server.resource_id_template, id);
         let grant = ResourceGrant { resource_id, permission };
+        Ok(ResourceAccess::Granted { audience: server.audience.clone(), grant })
+    }
+
+    async fn audience_access(&self, principal: Principal, audience: String) -> Result<ResourceAccess, Error> {
+        let (principal_kind, principal_id) = query_principal(&principal)?;
+        if audience.len() > MAX_RESOURCE_AUDIENCE_BYTES {
+            return Err(Error::invalid(format!("audience: at most {MAX_RESOURCE_AUDIENCE_BYTES} bytes")));
+        }
+        let servers = self.resource_servers().await?;
+        let wanted = canonical_audience(&audience);
+        let found: Vec<&ResourceServerRow> =
+            servers.iter().filter(|row| canonical_audience(&row.server.audience) == wanted).collect();
+        let stored = match found.as_slice() {
+            [] => return Ok(ResourceAccess::NotAResource),
+            [found] => *found,
+            _ => return Err(Error::internal("authz: two resource servers share one audience")),
+        };
+        let (catalog, global, _) = self.held_on_server(&stored.kind, (principal_kind, &principal_id), None).await?;
+        let server = &stored.server;
+        let Some(permission) = server_permission(server, catalog, &[global]) else {
+            return Ok(ResourceAccess::Denied);
+        };
+        let grant = ResourceGrant { resource_id: server.resource_wildcard.clone(), permission };
         Ok(ResourceAccess::Granted { audience: server.audience.clone(), grant })
     }
 }

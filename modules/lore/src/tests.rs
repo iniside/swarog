@@ -168,6 +168,10 @@ impl AuthzQuery for Unused {
     async fn resource_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
         unreachable!("the kind loop asks nothing")
     }
+
+    async fn audience_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
+        unreachable!("the kind loop asks nothing")
+    }
 }
 
 /// A process environment holding only `vars`.
@@ -670,6 +674,10 @@ impl AuthzQuery for FakeAuthz {
 
     async fn resource_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
         unreachable!("the registry asks for no resource access")
+    }
+
+    async fn audience_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
+        unreachable!("the registry asks for no audience access")
     }
 }
 

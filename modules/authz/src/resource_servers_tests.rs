@@ -6,8 +6,8 @@ use crate::resource_servers::{canonical_audience, resource_id, resource_template
 use crate::service::RESOURCE_SERVER_LOCK_WAIT;
 use crate::store::resource_servers_lock_key;
 use authzapi::{
-    ResourceAccess, ResourceGrant, ResourceServer, AUDIENCE_TAKEN, MAX_RESOURCE_GRANT_BYTES, MAX_RESOURCE_ID_BYTES,
-    MAX_RESOURCE_URL_BYTES, RESOURCE_TEMPLATE_OVERLAPS,
+    ResourceAccess, ResourceGrant, ResourceServer, AUDIENCE_TAKEN, MAX_RESOURCE_AUDIENCE_BYTES,
+    MAX_RESOURCE_GRANT_BYTES, MAX_RESOURCE_ID_BYTES, MAX_RESOURCE_URL_BYTES, RESOURCE_TEMPLATE_OVERLAPS,
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
@@ -376,15 +376,83 @@ async fn a_global_role_alone_grants_every_resource() {
     cleanup(&pool, &[&kind], &[]).await;
 }
 
-/// The planted grant is the creator role, every action, so only the principal kind denies it.
+/// The planted grant is the creator role, every action, so a client is answered as a player is.
 #[tokio::test]
-async fn a_client_principal_is_always_denied() {
+async fn a_client_resource_grant_is_granted() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool, Some(&[])).await;
     let (kind, url) = served_kind(&svc, &pool, "rs-client").await;
     plant_client_grant(&pool, &kind, "abc", "svc-a", CREATOR_ROLE).await;
 
-    assert_eq!(access(&svc, client("svc-a"), &url("abc")).await, ResourceAccess::Denied);
+    assert_eq!(access(&svc, client("svc-a"), &url("abc")).await, granted(&kind, "abc", &["admin", "read", "write"]));
+    assert_eq!(access(&svc, client("svc-b"), &url("abc")).await, ResourceAccess::Denied);
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+async fn audience_access(svc: &Service, principal: Principal, audience: &str) -> ResourceAccess {
+    svc.audience_access(principal, audience.to_string()).await.unwrap()
+}
+
+fn wildcard(kind: &str, permission: &[&str]) -> ResourceAccess {
+    let grant = ResourceGrant { resource_id: "urc-*".into(), permission: strings(permission) };
+    ResourceAccess::Granted { audience: format!("https://{kind}.example"), grant }
+}
+
+/// The global role alone answers, cut to the server's actions and the current catalog, as a
+/// grant on the wildcard; a role on one resource grants nothing.
+#[tokio::test]
+async fn audience_access_grants_the_global_role_on_the_wildcard() {
+    let Some(pool) = test_pool().await else { return };
+    let p = unique_player(&pool).await;
+    let (_ctx, svc) = wired(&pool, Some(&[p.as_str()])).await;
+    let (kind, _) = served_kind(&svc, &pool, "aud-grant").await;
+    svc.create_role(&kind, "service", strings(&["create-repo", "read", "write"])).await.unwrap();
+    plant_client_global_role(&pool, &kind, "svc-a", "service").await;
+    plant_client_grant(&pool, &kind, "abc", "svc-b", CREATOR_ROLE).await;
+    svc.set_global_role(&kind, &user(&p), "service").await.unwrap();
+    let audience = format!("https://{kind}.example");
+
+    assert_eq!(audience_access(&svc, client("svc-a"), &audience).await, wildcard(&kind, &["read", "write"]));
+    assert_eq!(audience_access(&svc, user(&p), &audience).await, wildcard(&kind, &["read", "write"]));
+    let respelled = format!("HTTPS://{}.EXAMPLE/", kind.to_uppercase());
+    assert_eq!(audience_access(&svc, client("svc-a"), &respelled).await, wildcard(&kind, &["read", "write"]));
+    assert_eq!(audience_access(&svc, client("svc-b"), &audience).await, ResourceAccess::Denied, "a resource role");
+    assert_eq!(audience_access(&svc, client("svc-c"), &audience).await, ResourceAccess::Denied, "no role");
+
+    declare(&svc, &kind, &["admin", "create-repo", "read"]).await;
+    assert_eq!(audience_access(&svc, client("svc-a"), &audience).await, wildcard(&kind, &["read"]));
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+#[tokio::test]
+async fn audience_access_without_the_required_action_is_denied() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool, Some(&[])).await;
+    let (kind, _) = served_kind(&svc, &pool, "aud-deny").await;
+    svc.create_role(&kind, "writer", strings(&["admin", "write"])).await.unwrap();
+    plant_client_global_role(&pool, &kind, "svc-a", "writer").await;
+
+    let audience = format!("https://{kind}.example");
+    assert_eq!(audience_access(&svc, client("svc-a"), &audience).await, ResourceAccess::Denied);
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+/// An audience no server has is NotAResource up to the cap, and Invalid past it.
+#[tokio::test]
+async fn an_unknown_audience_is_not_a_resource() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool, Some(&[])).await;
+    let (kind, url) = served_kind(&svc, &pool, "aud-none").await;
+    plant_client_global_role(&pool, &kind, "svc-a", CREATOR_ROLE).await;
+
+    let at_cap = format!("https://h/{}", "a".repeat(MAX_RESOURCE_AUDIENCE_BYTES - "https://h/".len()));
+    for audience in [format!("https://{kind}.example.org"), url("0"), String::new(), at_cap.clone()] {
+        assert_eq!(audience_access(&svc, client("svc-a"), &audience).await, ResourceAccess::NotAResource, "{audience}");
+    }
+    let over = svc.audience_access(client("svc-a"), format!("{at_cap}a")).await;
+    assert_eq!(over.unwrap_err().status, Status::Invalid);
+    let malformed = svc.audience_access(user("not-a-uuid"), format!("https://{kind}.example")).await;
+    expect_err(malformed, Status::Invalid, MALFORMED_PLAYER_ID);
     cleanup(&pool, &[&kind], &[]).await;
 }
 

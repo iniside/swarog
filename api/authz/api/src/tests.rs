@@ -75,6 +75,7 @@ fn wire_methods_are_distinct_and_retry_safe() {
         methods,
         [
             "authz.actions",
+            "authz.audienceAccess",
             "authz.declareKind",
             "authz.declareResourceServer",
             "authz.dropResource",

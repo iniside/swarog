@@ -21,6 +21,9 @@ authz.actions	kind	wire
 authz.actions	principal.id	wire
 authz.actions	principal.kind	wire
 authz.actions	resource	wire
+authz.audienceAccess	audience	wire
+authz.audienceAccess	principal.id	wire
+authz.audienceAccess	principal.kind	wire
 authz.declareKind	actions	wire
 authz.declareKind	kind	wire
 authz.declareKind	owner	wire

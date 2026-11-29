@@ -299,6 +299,16 @@ pub fn conformance_resource_access_resource_not_a_resource(len: usize) -> bool {
     matches!(answer(|s| async move { s.resource_access(player(), long(len)).await }), Ok(ResourceAccess::NotAResource))
 }
 
+#[doc(hidden)]
+pub fn conformance_audience_access_principal_id_rejected(len: usize) -> bool {
+    rejected(|s| async move { s.audience_access(client_of(len), "https://probe.example".into()).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_audience_access_audience_rejected(len: usize) -> bool {
+    rejected(|s| async move { s.audience_access(player(), long(len)).await })
+}
+
 /// [`CP_INVOKE_INPUT_VALUE_BYTES`], executed through `AuthzAdmin::invoke`. The role delete reads
 /// no input, so with a valid kind and role an at-cap value reaches the pool and answers
 /// `Internal`; one byte over, the cap's `Invalid` is the only refusal it can meet.

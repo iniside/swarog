@@ -13,7 +13,8 @@
 //!
 //! A module that serves its resources from a resource server of its own declares it on its
 //! kind ([`AuthzCatalog::declare_resource_server`]); a token issuer asks
-//! [`AuthzQuery::resource_access`] which server takes a resource and what a token for it carries.
+//! [`AuthzQuery::resource_access`] which server takes a resource and what a token for it carries,
+//! or [`AuthzQuery::audience_access`] what a token for every resource of an audience carries.
 //!
 //! Errors are `opsapi::Error`. Each domain NotFound or Conflict carries one of the message
 //! constants below, so a caller tells it apart from the edge's unknown-method NotFound by
@@ -221,14 +222,15 @@ pub struct ResourceGrant {
     pub permission: Vec<String>,
 }
 
-/// What a principal may get for a resource.
+/// What a principal may get for a resource, or for every resource of an audience.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ResourceAccess {
-    /// No declared resource server's `resource_template` admits the resource.
+    /// No declared resource server's `resource_template` admits the resource, or no declared
+    /// server has the audience.
     NotAResource,
-    /// The principal does not hold the server's `required_action` on the resource.
+    /// The principal does not hold the server's `required_action` where the question asks.
     Denied,
-    /// A token for the resource has `aud` `audience` and carries `grant`.
+    /// A token for the resource or audience has `aud` `audience` and carries `grant`.
     Granted { audience: String, grant: ResourceGrant },
 }
 
@@ -386,16 +388,32 @@ pub trait AuthzQuery: Send + Sync {
     /// resource of that server's kind, through its global role and its role there, that are in
     /// the server's `actions` and the kind's current catalog, in catalog order: Granted when they
     /// hold `required_action`, else [`ResourceAccess::Denied`]; a Granted answer's `audience` and
-    /// `grant` are within [`MAX_RESOURCE_ANSWER_JSON_BYTES`]. A `Client` principal is always
-    /// Denied. Checked first: a `principal.id` over [`MAX_PRINCIPAL_ID_BYTES`] or a `User` id that
-    /// is not a player uuid ([`MALFORMED_PLAYER_ID`]) is Invalid. No rule refuses a `resource`: one
-    /// over [`MAX_RESOURCE_URL_BYTES`], which no template can produce, and one no template admits,
+    /// `grant` are within [`MAX_RESOURCE_ANSWER_JSON_BYTES`]. Checked first: a `principal.id` over
+    /// [`MAX_PRINCIPAL_ID_BYTES`] or a `User` id that is not a player uuid
+    /// ([`MALFORMED_PLAYER_ID`]) is Invalid. No rule refuses a `resource`: one over
+    /// [`MAX_RESOURCE_URL_BYTES`], which no template can produce, and one no template admits,
     /// empty or holding a control character among them, are NotAResource.
     #[retry_safe]
     async fn resource_access(
         &self,
         principal: Principal,
         resource: String,
+    ) -> Result<ResourceAccess, Error>;
+
+    /// What `principal` may get for every resource of the server whose `audience` is
+    /// `audience`, compared in the form the URL parser writes it, as declarations compare
+    /// audiences: [`ResourceAccess::NotAResource`] when no declared server has it. Else the
+    /// actions `principal`'s global role holds on that server's kind that are in the server's
+    /// `actions` and the kind's current catalog, in catalog order: Granted when they hold
+    /// `required_action`, else [`ResourceAccess::Denied`]; a role on one resource counts for
+    /// nothing here. A Granted answer carries the server's declared `audience` and a grant on
+    /// its `resource_wildcard`. Checked first: `principal` as [`AuthzQuery::resource_access`]
+    /// checks it, then an `audience` over [`MAX_RESOURCE_AUDIENCE_BYTES`] is Invalid.
+    #[retry_safe]
+    async fn audience_access(
+        &self,
+        principal: Principal,
+        audience: String,
     ) -> Result<ResourceAccess, Error>;
 }
 

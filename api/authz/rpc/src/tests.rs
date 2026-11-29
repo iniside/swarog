@@ -29,7 +29,7 @@ impl AuthzCatalog for Catalog {
     }
 }
 
-/// An `AuthzQuery` that keeps each resource access question and answers `answer`.
+/// An `AuthzQuery` that keeps each resource or audience access question and answers `answer`.
 struct Query {
     seen: Mutex<Vec<(Principal, String)>>,
     answer: Result<ResourceAccess, Error>,
@@ -38,7 +38,7 @@ struct Query {
 #[async_trait::async_trait]
 impl AuthzQuery for Query {
     async fn actions(&self, _: Principal, _: String, _: Option<String>) -> Result<Actions, Error> {
-        unreachable!("the test asks only resource_access")
+        unreachable!("the tests ask only resource_access and audience_access")
     }
 
     async fn resources_for(
@@ -49,19 +49,24 @@ impl AuthzQuery for Query {
         _: Option<String>,
         _: u32,
     ) -> Result<Resources, Error> {
-        unreachable!("the test asks only resource_access")
+        unreachable!("the tests ask only resource_access and audience_access")
     }
 
     async fn holders(&self, _: String, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
-        unreachable!("the test asks only resource_access")
+        unreachable!("the tests ask only resource_access and audience_access")
     }
 
     async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
-        unreachable!("the test asks only resource_access")
+        unreachable!("the tests ask only resource_access and audience_access")
     }
 
     async fn resource_access(&self, principal: Principal, resource: String) -> Result<ResourceAccess, Error> {
         self.seen.lock().unwrap().push((principal, resource));
+        self.answer.clone()
+    }
+
+    async fn audience_access(&self, principal: Principal, audience: String) -> Result<ResourceAccess, Error> {
+        self.seen.lock().unwrap().push((principal, audience));
         self.answer.clone()
     }
 }
@@ -82,6 +87,7 @@ fn player() -> Principal {
 }
 
 const RESOURCE: &str = "https://lore.example/repos/0a1b";
+const AUDIENCE: &str = "https://lore.example";
 
 /// The two clients `remote_factories()` provides, dialed to `catalog` and `query` served
 /// through the generated adapters, with the running server to close.
@@ -158,6 +164,27 @@ async fn resource_access_round_trips_every_answer_over_the_edge() {
             *served.seen.lock().unwrap(),
             vec![(player(), RESOURCE.to_string())],
             "the peer receives the principal and the resource as sent"
+        );
+        running.close();
+    }
+}
+
+#[tokio::test]
+async fn audience_access_round_trips_every_answer_over_the_edge() {
+    let service = Principal { kind: PrincipalKind::Client, id: "svc-a".into() };
+    let granted = ResourceAccess::Granted {
+        audience: AUDIENCE.into(),
+        grant: ResourceGrant { resource_id: "urc-*".into(), permission: vec!["read".into()] },
+    };
+    for answer in [ResourceAccess::NotAResource, ResourceAccess::Denied, granted] {
+        let served = query(Ok(answer.clone()));
+        let (_, client, running) = over_edge(catalog(Ok(())), served.clone()).await;
+
+        assert_eq!(client.audience_access(service.clone(), AUDIENCE.into()).await.unwrap(), answer);
+        assert_eq!(
+            *served.seen.lock().unwrap(),
+            vec![(service.clone(), AUDIENCE.to_string())],
+            "the peer receives the principal and the audience as sent"
         );
         running.close();
     }

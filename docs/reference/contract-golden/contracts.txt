@@ -347,6 +347,7 @@ wire module=apikeysapi::keys_rpc method=apikeys.lookupKey retry=OnceAfterReconne
 wire module=authzapi::authz_catalog_rpc method=authz.declareKind retry=OnceAfterReconnect
 wire module=authzapi::authz_catalog_rpc method=authz.declareResourceServer retry=OnceAfterReconnect
 wire module=authzapi::authz_query_rpc method=authz.actions retry=OnceAfterReconnect
+wire module=authzapi::authz_query_rpc method=authz.audienceAccess retry=OnceAfterReconnect
 wire module=authzapi::authz_query_rpc method=authz.holders retry=OnceAfterReconnect
 wire module=authzapi::authz_query_rpc method=authz.holdersOfKind retry=OnceAfterReconnect
 wire module=authzapi::authz_query_rpc method=authz.resourceAccess retry=OnceAfterReconnect

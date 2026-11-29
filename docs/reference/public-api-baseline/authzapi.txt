@@ -102,6 +102,37 @@ impl core::marker::Unpin for authzapi::authz_query_rpc::ActionsResponse
 impl core::marker::UnsafeUnpin for authzapi::authz_query_rpc::ActionsResponse
 impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_query_rpc::ActionsResponse
 impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_query_rpc::ActionsResponse
+pub struct authzapi::authz_query_rpc::AudienceAccessRequest
+pub authzapi::authz_query_rpc::AudienceAccessRequest::audience: alloc::string::String
+pub authzapi::authz_query_rpc::AudienceAccessRequest::principal: authzapi::Principal
+impl serde_core::ser::Serialize for authzapi::authz_query_rpc::AudienceAccessRequest
+pub fn authzapi::authz_query_rpc::AudienceAccessRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for authzapi::authz_query_rpc::AudienceAccessRequest
+pub fn authzapi::authz_query_rpc::AudienceAccessRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for authzapi::authz_query_rpc::AudienceAccessRequest
+impl core::marker::Freeze for authzapi::authz_query_rpc::AudienceAccessRequest
+impl core::marker::Send for authzapi::authz_query_rpc::AudienceAccessRequest
+impl core::marker::Sync for authzapi::authz_query_rpc::AudienceAccessRequest
+impl core::marker::Unpin for authzapi::authz_query_rpc::AudienceAccessRequest
+impl core::marker::UnsafeUnpin for authzapi::authz_query_rpc::AudienceAccessRequest
+impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_query_rpc::AudienceAccessRequest
+impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_query_rpc::AudienceAccessRequest
+pub struct authzapi::authz_query_rpc::AudienceAccessResponse
+pub authzapi::authz_query_rpc::AudienceAccessResponse::err: alloc::string::String
+pub authzapi::authz_query_rpc::AudienceAccessResponse::status: opsapi::Status
+pub authzapi::authz_query_rpc::AudienceAccessResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for authzapi::authz_query_rpc::AudienceAccessResponse
+pub fn authzapi::authz_query_rpc::AudienceAccessResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for authzapi::authz_query_rpc::AudienceAccessResponse
+pub fn authzapi::authz_query_rpc::AudienceAccessResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for authzapi::authz_query_rpc::AudienceAccessResponse
+impl core::marker::Freeze for authzapi::authz_query_rpc::AudienceAccessResponse
+impl core::marker::Send for authzapi::authz_query_rpc::AudienceAccessResponse
+impl core::marker::Sync for authzapi::authz_query_rpc::AudienceAccessResponse
+impl core::marker::Unpin for authzapi::authz_query_rpc::AudienceAccessResponse
+impl core::marker::UnsafeUnpin for authzapi::authz_query_rpc::AudienceAccessResponse
+impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_query_rpc::AudienceAccessResponse
+impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_query_rpc::AudienceAccessResponse
 pub struct authzapi::authz_query_rpc::HoldersOfKindRequest
 pub authzapi::authz_query_rpc::HoldersOfKindRequest::cursor: core::option::Option<alloc::string::String>
 pub authzapi::authz_query_rpc::HoldersOfKindRequest::kind: alloc::string::String
@@ -233,6 +264,7 @@ impl core::marker::UnsafeUnpin for authzapi::authz_query_rpc::ResourcesForRespon
 impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_query_rpc::ResourcesForResponse
 impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_query_rpc::ResourcesForResponse
 pub const authzapi::authz_query_rpc::METHOD_ACTIONS: &str
+pub const authzapi::authz_query_rpc::METHOD_AUDIENCE_ACCESS: &str
 pub const authzapi::authz_query_rpc::METHOD_HOLDERS: &str
 pub const authzapi::authz_query_rpc::METHOD_HOLDERS_OF_KIND: &str
 pub const authzapi::authz_query_rpc::METHOD_RESOURCES_FOR: &str
@@ -640,6 +672,7 @@ pub fn authzapi::AuthzCatalog::declare_kind<'life0, 'async_trait>(&'life0 self, 
 pub fn authzapi::AuthzCatalog::declare_resource_server<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::ResourceServer) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait authzapi::AuthzQuery: core::marker::Send + core::marker::Sync
 pub fn authzapi::AuthzQuery::actions<'life0, 'async_trait>(&'life0 self, authzapi::Principal, alloc::string::String, core::option::Option<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<authzapi::Actions, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn authzapi::AuthzQuery::audience_access<'life0, 'async_trait>(&'life0 self, authzapi::Principal, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<authzapi::ResourceAccess, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzQuery::holders<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, u32) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<authzapi::HoldersPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzQuery::holders_of_kind<'life0, 'async_trait>(&'life0 self, alloc::string::String, core::option::Option<alloc::string::String>, u32) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<authzapi::HoldersPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzQuery::resource_access<'life0, 'async_trait>(&'life0 self, authzapi::Principal, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<authzapi::ResourceAccess, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait

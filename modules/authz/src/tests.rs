@@ -947,6 +947,20 @@ async fn plant_client_grant(pool: &PgPool, kind: &str, resource: &str, client_id
     .unwrap();
 }
 
+/// A global role row a write cannot make yet: a `Client` principal's.
+async fn plant_client_global_role(pool: &PgPool, kind: &str, client_id: &str, role: &str) {
+    sqlx::query(
+        "INSERT INTO authz.global_roles (kind, principal_kind, principal_id, role) \
+         VALUES ($1, 'client', $2, $3)",
+    )
+    .bind(kind)
+    .bind(client_id)
+    .bind(role)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 fn holder(p: Principal, role: &str, global: bool) -> Holder {
     Holder { principal: p, role: role.to_string(), global }
 }
@@ -1345,16 +1359,7 @@ async fn the_sweep_deletes_the_users_rows_and_leaves_the_rest() {
         svc.set_global_role(&kind, &user(player), CREATOR_ROLE).await.unwrap();
     }
     plant_client_grant(&pool, &kind, "r1", &gone, CREATOR_ROLE).await;
-    sqlx::query(
-        "INSERT INTO authz.global_roles (kind, principal_kind, principal_id, role) \
-         VALUES ($1, 'client', $2, $3)",
-    )
-    .bind(&kind)
-    .bind(&gone)
-    .bind(CREATOR_ROLE)
-    .execute(&pool)
-    .await
-    .unwrap();
+    plant_client_global_role(&pool, &kind, &gone, CREATOR_ROLE).await;
 
     plant_tombstone(&svc, &pool, &gone).await;
     sweep(&svc, &pool).await;
