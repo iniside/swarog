@@ -39,6 +39,23 @@ _None._
   2026-07-11). Typed edge codes (audit-remediation step 16) allow re-pointing it.
   Source: docs/plans/2026-07-13-1415-audit-remediation-plan.md:204.
 
+### Known limits (lore-token-exchange step 7)
+
+- [ ] **Split [LX2]/[LX3] never seen red for the authz breaks**
+  Red run A removed the accounts-svc authz stub, which turned both split checks red with a 503 before
+  any resource lookup; the dropped action filter and `Denied` branch (`modules/authz/src/service.rs`)
+  were seen red only as [LX2m]/[LX3m]. A split run with only the `Denied` branch removed would close it.
+- [ ] **[LX4] relies on the boot gate polling `/readyz`**
+  `lore_exchange_checks.rs` proves "accounts-svc needs no authz to be ready" by boot order; if
+  `wait_healthy` (`tools/splitproof/src/main.rs`) ever polled `/healthz`, [LX4] would stay green with a
+  `stub:authz` readiness check. A direct check would stop authz-svc and read accounts-svc's `/readyz`.
+- [ ] **The code flow exists twice**
+  `login_access_token` (`tools/splitproof/src/oidc_code_checks.rs`) repeats the flow [OC2] runs inline
+  with per-step checks.
+- [ ] **Spawned tasks keep 2 MiB stacks**
+  Only the `block_on` future runs on the 64 MiB proof thread; futures started with `tokio::spawn` in
+  `tools/splitproof/src/main.rs` still run on tokio worker stacks.
+
 ### Known limits (accounts-browser-login step 7)
 
 - [ ] **Sign-in bucket checks (BR) run on the split only**

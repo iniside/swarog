@@ -379,6 +379,9 @@ no Lore resource server. The two `LORE_*` keys are fixed entries in the monolith
 ### Step 7 [test-author, opus, high]: the split proof
 As revision 1, the row read from `authz.resource_servers`; at-risk paths lore-svc → authz-svc (the declaration) and
 accounts-svc → authz-svc (the exchange).
+Erratum (2026-11-29, 720a763d): the first red run overflowed the main thread's stack before any [LX] check ran, so
+the step also runs the harness on a scoped thread with a 64 MiB stack (`PROOF_STACK_BYTES`,
+`tools/splitproof/src/main.rs`), closing the owner-deferred splitproof TODO item; no check changed.
 
 ### Step 8 [docs, sonnet, medium]: docs
 As revision 1, with the registry documented under authz (`.claude/rules/domain-modules.md` authz entry,
