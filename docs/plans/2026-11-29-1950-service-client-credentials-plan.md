@@ -2,7 +2,7 @@
 
 Date: 2026-11-29
 Parent: `docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md` (Step 5d)
-Status: approved (owner, 2026-11-29); Steps 1-2 done, Step 3a next
+Status: approved (owner, 2026-11-29); Steps 1-3a done, Step 3b next
 Plan review: core-reviewer (opus, high) 2026-11-29: nine defects, all folded in below
 
 ## Context
@@ -156,7 +156,7 @@ or the audit drift test (`:96-125`) goes red. Every direct caller of `Store::del
 
 D9. **`ClientDirectory`** in `api/accounts/api`: `async fn find_client(&self, client_id: String) ->
 Result<Option<ClientSummary>, Error>` with `ClientSummary { client_id: String, display_name: String, confidential:
-bool }`, wire-generated like `Directory`, registry key `key("accounts", "client-directory")`, provided by accounts,
+bool }`, wire-generated like `Directory`, registry key `key("accounts", "client_directory")`, provided by accounts,
 required by authz (authz already declares `accounts` in `requires()`), and served
 cross-process by the meta glue and a `remote_factories` entry in `api/accounts/rpc/src/lib.rs:24-44` (shared by
 every *-svc that stubs accounts, so `cmd/authz-svc` needs no edit), `register_server` on accounts' edge
@@ -300,6 +300,12 @@ Invalid" stays true for lore's own ops), the three module headers, `docs/referen
   oversized wildcard grant be refused. That rule cannot fire: the wildcard is at most `MAX_RESOURCE_ID_BYTES`, below
   any rendered id, so the id grant is always the longest. The branch and its test were removed. Review of 1accac31
   also found that a wildcard equal to a rendered id was accepted; D3 now refuses it.
+- 2026-11-29, after 4c0b8b35: D9 named the registry key `client-directory`; the rpc macro registers the remote client
+  under the trait's snake-case name, so the key is `client_directory` (D9 corrected). Step 3a's file list also missed
+  the files every new wire trait touches: the `rpc_modules()` lists in `tools/topiccheck/src/golden.rs` and
+  `tools/opscatalog-gen/src/main.rs`, the conformance policy row, `input-fields.golden.tsv` and the accounts probe.
+  Step 3a's test `modules/accounts/src/tests/client_directory.rs` is a fifth direct caller of `Store::delete_client`
+  that D8 does not list; Step 3b moves it with the others.
 
 ## Plan-end verification
 
