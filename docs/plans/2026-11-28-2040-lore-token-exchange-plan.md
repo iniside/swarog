@@ -328,7 +328,9 @@ Three gaps the 4b review found. Each module keeps to the others' public api only
 - **An over-long resource is not a resource.** authz's `resource_access` answers `NotAResource`, not `Invalid`,
   for a `resource` over `MAX_RESOURCE_URL_BYTES` (`modules/authz/src/service.rs:975-977`): no declared template
   can produce it. X5 stays true: every authz error is an outage. The accounts test that pins today's 503
-  (`modules/accounts/src/tests/exchange.rs:246`) answers `invalid_target` and logs no error. The authzapi doc of
+  (`modules/accounts/src/tests/exchange.rs:246`) answers `invalid_target` and logs no error. Erratum (2026-11-29, step 4c): that case is a fake authz
+  `Invalid`, which stays 503 under X5; an over-long resource now reaches accounts as `NotAResource`, which the test's
+  first case already maps to `invalid_target`. The authzapi doc of
   `resource_access` states the arm.
 - **Client and resource-server audiences are disjoint by syntax, a rule of accounts alone.** An audience is
   *web* when it starts with `http://` or `https://`, ASCII case-insensitive. Every path that writes
