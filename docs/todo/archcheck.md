@@ -29,9 +29,9 @@ _None._
 
 ### Known limits (lore-token-exchange step 2.4)
 
-- [ ] **Nothing tests that main runs rule 5b**
-  The tests in tools/archcheck/src/tests.rs:2062-2161 call the function on made-up metadata;
-  the call in `main` (main.rs:~501) is unpinned.
+- [ ] **Nothing tests that main runs rules 5, 5b and 23**
+  The tests call each rule function on made-up metadata; deleting its call in `main`
+  (main.rs:422 rule 23, :495 rule 5, and the 5b call) leaves every test green.
   Source: proof-auditor of 778f385d (2026-11-29).
 - [ ] **Indirect edges are not checked**
   An api crate reaching another domain's api crate through a crate outside the known folders
@@ -40,6 +40,21 @@ _None._
 - [ ] **A dependency listed per target is reported twice**
   Cosmetic: one violation per dependency entry, not per edge.
   Source: core-reviewer of 778f385d (2026-11-29).
-- [ ] **The enforcement doc does not list rules 5 and 5b**
-  docs/reference/architecture-enforcement.md:25-29 omits both.
+- [ ] **The enforcement doc does not list rules 5, 5b and 23**
+  docs/reference/architecture-enforcement.md:25-29 omits them.
   Source: core-reviewer of 778f385d (2026-11-29).
+
+### Known limits (lore-token-exchange step 2.5)
+
+- [ ] **Stale rule count in the module header**
+  tools/archcheck/src/main.rs:38 says "currently 1–22"; rule 23 exists.
+  Source: core-reviewer of ba2d5e6c (2026-11-29).
+- [ ] **Rule 5's empty-set guard counts api and events crates together**
+  If every events crate classified as another known kind, rule 5 would skip them and neither its
+  guard nor rule 23 would fire. Count per kind.
+  Source: proof-auditor of ba2d5e6c (2026-11-29).
+- [ ] **classify matches the absolute manifest path**
+  A checkout path containing api/, modules/, cmd/, demos/ or core/ turns every crate Unknown (loud),
+  and a crate like tools/x/api/ is refused. Strip `workspace_root` (main reads it near main.rs:~803)
+  before matching.
+  Source: implementer, core-reviewer and proof-auditor of ba2d5e6c (2026-11-29).
