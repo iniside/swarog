@@ -241,6 +241,17 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   api/authz/api/src/lib.rs:135 says every `ResourceServer::audience` is web; that holds only after `validate()`.
   Source: core-reviewer of 17074a65 (2026-11-29).
 
+### Known limits (service-client-credentials step 1)
+
+- [ ] **No test runs through the stale-shape refusal in `migrate`**
+  `modules/authz/src/lib.rs:167` calls `refuse_stale_resource_servers(pool, "authz")`, but the tests call the
+  function on a scratch schema only, so dropping the call from `migrate` stays green. Lore has the same gap
+  (`modules/lore/src/lib.rs:119`, tested only at `modules/lore/src/tests.rs:495-505`). The root cause is that the
+  DDL hard-codes the schema name. Source: proof-auditor of 1accac31 (2026-11-29).
+- [ ] **The stale-shape refusal is duplicated in lore and authz**
+  `modules/lore/src/lib.rs:184` and `modules/authz/src/lib.rs:256` repeat one check. It belongs in `core/lifecycle`
+  as a required-columns option on `Ddl` (`core/lifecycle/src/ddl.rs`). Source: core-reviewer of 1accac31 (2026-11-29).
+
 ### Deferred
 
 - [ ] **Kind ownership is self-declared**

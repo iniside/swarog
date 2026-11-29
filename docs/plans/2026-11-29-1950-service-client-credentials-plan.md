@@ -112,7 +112,8 @@ treats an over-cap URL (`service.rs:975`). Both
 `resource_access` and `audience_access` accept User and Client principals (the `:986` gate is removed).
 
 D3. **`ResourceServer.resource_wildcard: String`.** `validate()`: 1 to `MAX_RESOURCE_ID_BYTES` (64, the cap of the
-resource id the wildcard stands in for; no new constant) printable ASCII bytes, no `{id}` placeholder, and the wildcard grant (all of `actions`) fits `MAX_RESOURCE_GRANT_BYTES`. Lore declares
+resource id the wildcard stands in for; no new constant) printable ASCII bytes, no `{id}` placeholder, and not a string `resource_id_template` renders for an id (its prefix,
+1 to 64 lowercase hex digits, its suffix: `urc-0` is refused under `urc-{id}`). Lore declares
 `resource_wildcard = "urc-*"` (a new `RESOURCE_WILDCARD` const beside `RESOURCE_ID_TEMPLATE`,
 `catalog.rs:41`). Column `resource_wildcard text NOT NULL` in `authz.resource_servers`; the schema break is DROP +
 boot fresh, and authz `migrate` refuses an existing `authz.resource_servers` without the column with a message
@@ -191,8 +192,8 @@ stale-shape refusal taking the schema), `modules/authz/src/store.rs` (tuple, sel
 column), `docs/reference/public-api-baseline/authzapi.txt` (hand-edited).
 (b) First: D2's answer and the proof depend on the field. Before dispatch the lead runs the D3 rollout drop.
 core-reviewer + proof-auditor (conformance golden, splitproof).
-(c) Tests: `validate` refuses an empty wildcard, one over 64 bytes, one holding `{id}`, and an oversized wildcard
-grant; the stale-shape refusal fires on a scratch-schema table without the column; the lore catalog declares
+(c) Tests: `validate` refuses an empty wildcard, one over 64 bytes, one holding `{id}`, and one the id template
+renders for a real id; the stale-shape refusal fires on a scratch-schema table without the column; the lore catalog declares
 `urc-*`. Bar: revert each rule, its test fails.
 
 ### Step 2 [opus]: authz queries for clients and `audience_access`
@@ -292,6 +293,13 @@ the `:986` gate → [CC2] red; drop the `client.deleted` emit → [CC4] red. Fol
 `ClientDirectory`; authz: client principals, the purge sub; lore: the wildcard, while "a client principal is
 Invalid" stays true for lore's own ops), the three module headers, `docs/reference/module-reference.md`,
 `docs/roadmap/feature-tracker.md`, the parent roadmap's 5d line (PATs → 12, lore client config → 8).
+
+## Errata
+
+- 2026-11-29, after 1accac31: D3 and Step 1(c) asked that the wildcard grant fit `MAX_RESOURCE_GRANT_BYTES` and that an
+  oversized wildcard grant be refused. That rule cannot fire: the wildcard is at most `MAX_RESOURCE_ID_BYTES`, below
+  any rendered id, so the id grant is always the longest. The branch and its test were removed. Review of 1accac31
+  also found that a wildcard equal to a rendered id was accepted; D3 now refuses it.
 
 ## Plan-end verification
 
