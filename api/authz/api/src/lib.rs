@@ -27,6 +27,9 @@ use opsapi::Error;
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
+/// The registry key of [`AuthzQuery`], local or remote: `registry::key("authz", "authz_query")`.
+pub const AUTHZ_QUERY_KEY: &str = "authz.authz_query";
+
 /// Bytes of a kind, owner, action or role name: ASCII `[a-z0-9][a-z0-9._-]*`.
 pub const MAX_NAME_BYTES: usize = 64;
 /// Bytes of a resource id: any non-empty UTF-8 without control characters.
@@ -373,9 +376,9 @@ pub trait AuthzQuery: Send + Sync {
     /// hold `required_action`, else [`ResourceAccess::Denied`]; a Granted answer's `audience` and
     /// `grant` are within [`MAX_RESOURCE_ANSWER_JSON_BYTES`]. A `Client` principal is always
     /// Denied. Checked first: a `principal.id` over [`MAX_PRINCIPAL_ID_BYTES`] or a `User` id that
-    /// is not a player uuid ([`MALFORMED_PLAYER_ID`]) is Invalid, then a `resource` over
-    /// [`MAX_RESOURCE_URL_BYTES`]. No other rule refuses a `resource`: one no template admits,
-    /// empty or holding a control character among them, is NotAResource.
+    /// is not a player uuid ([`MALFORMED_PLAYER_ID`]) is Invalid. No rule refuses a `resource`: one
+    /// over [`MAX_RESOURCE_URL_BYTES`], which no template can produce, and one no template admits,
+    /// empty or holding a control character among them, are NotAResource.
     #[retry_safe]
     async fn resource_access(
         &self,

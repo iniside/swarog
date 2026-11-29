@@ -282,6 +282,23 @@ async fn an_audience_a_client_carries_is_never_minted() {
     delete_client(&pool, &s.client_id).await;
 }
 
+/// An answer whose audience is not a web audience is refused (`temporarily_unavailable`) and mints
+/// nothing, though no client carries it; a web audience on the same request mints.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_audience_that_is_not_web_is_never_minted() {
+    let Some(pool) = test_pool().await else { return };
+    let s = setup(&pool, granted(&format!("lore-{}", suffix()))).await;
+    let session = subject(&s.svc, &s.client_id).await;
+    let form = exchange_form(&s.client_id, &session.token);
+    assert_error(post(&s.base, &form, None).await, 503, "temporarily_unavailable", "not a web audience").await;
+
+    s.fake.answer(granted(&resource_audience()));
+    assert_eq!(post(&s.base, &form, None).await.status(), 200, "a web audience mints");
+
+    cleanup_player(&pool, &session.player_id).await;
+    delete_client(&pool, &s.client_id).await;
+}
+
 /// A request of the wrong shape is refused before authz is asked: a subject type other than an
 /// access token, a requested type other than one, no subject token, a `scope`, no or two
 /// `resource`s.
@@ -410,7 +427,7 @@ async fn only_a_public_client_listing_the_grant_exchanges() {
     }
 }
 
-/// `init` takes the authz query from the registry under `key("authz", "authz_query")`, and the
+/// `init` takes the authz query from the registry under `authzapi::AUTHZ_QUERY_KEY`, and the
 /// `/token` it mounts asks it.
 #[tokio::test(flavor = "multi_thread")]
 async fn init_takes_the_authz_query_the_exchange_asks() {
@@ -419,7 +436,7 @@ async fn init_takes_the_authz_query_the_exchange_asks() {
     let transport = asyncevents::testing::transport(pool.clone());
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     let fake = FakeAuthz::answering(granted(&resource_audience()));
-    ctx.registry().provide::<dyn AuthzQuery>(registry::key("authz", "authz_query"), fake.clone());
+    ctx.registry().provide::<dyn AuthzQuery>(authzapi::AUTHZ_QUERY_KEY, fake.clone());
     let accounts = Accounts::with_signing_kek(dev_kek());
     accounts.register(&ctx).unwrap();
     let providers = ProviderConfig::from_vars(&BTreeMap::new()).unwrap();

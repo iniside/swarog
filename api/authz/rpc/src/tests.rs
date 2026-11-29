@@ -104,7 +104,7 @@ async fn over_edge(
         .expect("remote_factories provides authz.authz_catalog");
     let query = ctx
         .registry()
-        .try_require::<dyn AuthzQuery>(&registry::key("authz", "authz_query"))
+        .try_require::<dyn AuthzQuery>(authzapi::AUTHZ_QUERY_KEY)
         .expect("remote_factories provides authz.authz_query");
     (catalog, query, running)
 }

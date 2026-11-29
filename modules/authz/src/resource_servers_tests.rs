@@ -7,7 +7,7 @@ use crate::service::RESOURCE_SERVER_LOCK_WAIT;
 use crate::store::resource_servers_lock_key;
 use authzapi::{
     ResourceAccess, ResourceGrant, ResourceServer, AUDIENCE_TAKEN, MAX_RESOURCE_GRANT_BYTES, MAX_RESOURCE_ID_BYTES,
-    RESOURCE_TEMPLATE_OVERLAPS,
+    MAX_RESOURCE_URL_BYTES, RESOURCE_TEMPLATE_OVERLAPS,
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
@@ -292,6 +292,21 @@ async fn a_resource_no_template_admits_is_not_a_resource() {
     }
     let malformed = svc.resource_access(user("not-a-uuid"), url("0")).await;
     expect_err(malformed, Status::Invalid, MALFORMED_PLAYER_ID);
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+/// A resource over `MAX_RESOURCE_URL_BYTES`, which no template can produce, is NotAResource, not
+/// Invalid, even behind a declared template's prefix and suffix.
+#[tokio::test]
+async fn a_resource_over_the_url_bound_is_not_a_resource() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool, Some(&[])).await;
+    let (kind, url) = served_kind(&svc, &pool, "rs-long").await;
+    let p = unique_player(&pool).await;
+
+    let resource = url(&"f".repeat(MAX_RESOURCE_URL_BYTES + 1 - url("").len()));
+    assert_eq!(resource.len(), MAX_RESOURCE_URL_BYTES + 1);
+    assert_eq!(access(&svc, user(&p), &resource).await, ResourceAccess::NotAResource);
     cleanup(&pool, &[&kind], &[]).await;
 }
 

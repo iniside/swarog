@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use authzapi::{
-    AuthzCatalog, AuthzQuery, AuthzWrite, Principal, PrincipalKind, ResourceServer, CLIENT_PRINCIPALS_NOT_YET,
-    MAX_NAME_BYTES, RESOURCE_ID_PLACEHOLDER,
+    AuthzCatalog, AuthzQuery, AuthzWrite, Principal, PrincipalKind, ResourceAccess, ResourceServer,
+    CLIENT_PRINCIPALS_NOT_YET, MAX_NAME_BYTES, RESOURCE_ID_PLACEHOLDER,
 };
 use controlplane::{EntityRef, InvokeCall, Provider};
 use opsapi::Error;
@@ -286,9 +286,11 @@ pub fn conformance_resource_access_principal_id_rejected(len: usize) -> bool {
     rejected(|s| async move { s.resource_access(client_of(len), "https://probe.example/r/0".into()).await })
 }
 
+/// True iff `resource_access` answers NotAResource for a `len`-byte resource: over the cap it
+/// answers before any statement, within it the resource reaches the pool.
 #[doc(hidden)]
-pub fn conformance_resource_access_resource_rejected(len: usize) -> bool {
-    rejected(|s| async move { s.resource_access(player(), long(len)).await })
+pub fn conformance_resource_access_resource_not_a_resource(len: usize) -> bool {
+    matches!(answer(|s| async move { s.resource_access(player(), long(len)).await }), Ok(ResourceAccess::NotAResource))
 }
 
 /// [`CP_INVOKE_INPUT_VALUE_BYTES`], executed through `AuthzAdmin::invoke`. The role delete reads

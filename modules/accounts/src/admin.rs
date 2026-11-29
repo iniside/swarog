@@ -22,8 +22,8 @@ use accountsapi::{grant_types, scopes, MAX_ACCESS_TOKEN_BYTES, SWAROG_AUDIENCE};
 use opsapi::Error;
 
 use crate::clients::{
-    canonical_grants, canonical_scopes, listed_lines, redirect_uri_refusal, root_domain_refusal, ClientRow,
-    NewClient, CONFIDENTIAL_GRANTS, DEFAULT_DEVICE_CODE_TTL_SECS, DEFAULT_GRANTS, MAX_AUDIENCE_BYTES,
+    canonical_grants, canonical_scopes, is_web_audience, listed_lines, redirect_uri_refusal, root_domain_refusal,
+    ClientRow, NewClient, CONFIDENTIAL_GRANTS, DEFAULT_DEVICE_CODE_TTL_SECS, DEFAULT_GRANTS, MAX_AUDIENCE_BYTES,
     MAX_CLIENT_NAME_BYTES, MAX_DEVICE_CODE_TTL_SECS, MAX_REDIRECT_URIS, MAX_ROOT_DOMAINS,
     MIN_DEVICE_CODE_TTL_SECS,
 };
@@ -1265,6 +1265,9 @@ impl AccountsAdmin {
         let audience = if audience.is_empty() { SWAROG_AUDIENCE } else { audience };
         if audience.len() > MAX_AUDIENCE_BYTES {
             return Ok(field_error(FIELD_AUDIENCE, format!("at most {MAX_AUDIENCE_BYTES} bytes")));
+        }
+        if is_web_audience(audience) {
+            return Ok(field_error(FIELD_AUDIENCE, "an http:// or https:// audience belongs to a resource server"));
         }
         let redirect_uris = listed_lines(req.input.get(FIELD_REDIRECT_URIS).map(String::as_str).unwrap_or_default());
         if redirect_uris.len() > MAX_REDIRECT_URIS {

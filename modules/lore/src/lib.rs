@@ -28,7 +28,7 @@ mod store;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
-use authzapi::{AuthzCatalog, AuthzQuery, AuthzWrite};
+use authzapi::{AuthzCatalog, AuthzQuery, AuthzWrite, AUTHZ_QUERY_KEY};
 use catalog::CatalogState;
 use lifecycle::{Context, Ddl, Module};
 use registry::key;
@@ -108,7 +108,7 @@ impl Module for Lore {
         let registry = ctx.registry();
         let catalog = registry.require::<dyn AuthzCatalog>(&key("authz", "authz_catalog"));
         let write = registry.require::<dyn AuthzWrite>(&key("authz", "authz_write"));
-        let query = registry.require::<dyn AuthzQuery>(&key("authz", "authz_query"));
+        let query = registry.require::<dyn AuthzQuery>(AUTHZ_QUERY_KEY);
         self.catalog
             .set(catalog)
             .map_err(|_| anyhow::anyhow!("lore.init ran twice"))?;

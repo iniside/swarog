@@ -1335,6 +1335,26 @@ fn longest_root_domain(lead: char) -> String {
     format!("{lead}{}.{}.{}.{}", "a".repeat(62), "b".repeat(63), "c".repeat(63), "d".repeat(61))
 }
 
+/// An audience that is not a web audience is stored as given, a scheme short of `https://` too.
+#[tokio::test]
+async fn create_client_keeps_an_audience_that_is_not_a_web_audience() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let admin = AccountsAdmin::new(svc);
+    for audience in ["lore", "https:/x"] {
+        let display = format!("audience-client-{}", suffix());
+        let created =
+            admin.invoke(create_client_call(&display, Some(r#"["password"]"#), &[(FIELD_AUDIENCE, audience)])).await;
+        let InvokeOutcome::Ok { message, .. } = created.unwrap() else {
+            panic!("{audience:?}: a create answers a message");
+        };
+        let id = message.strip_prefix("Client created — ").expect("the message names the id");
+        let row = admin.svc.store.client(id).await.unwrap().expect("the created client is stored");
+        assert_eq!(row.audience, audience);
+        assert!(admin.svc.store.delete_client(id).await.unwrap());
+    }
+}
+
 #[tokio::test]
 async fn create_client_refuses_each_bad_field_with_a_field_error_and_stores_nothing() {
     let Some(pool) = test_pool().await else { return };
@@ -1358,6 +1378,16 @@ async fn create_client_refuses_each_bad_field_with_a_field_error_and_stores_noth
             create_client_call(&name(), password, &[(FIELD_AUDIENCE, long_audience.as_str())]),
             FIELD_AUDIENCE,
             "at most 128 bytes",
+        ),
+        (
+            create_client_call(&name(), password, &[(FIELD_AUDIENCE, "https://x")]),
+            FIELD_AUDIENCE,
+            "belongs to a resource server",
+        ),
+        (
+            create_client_call(&name(), password, &[(FIELD_AUDIENCE, "HTTP://x")]),
+            FIELD_AUDIENCE,
+            "belongs to a resource server",
         ),
         (
             create_client_call(&name(), Some(r#"["authorization_code"]"#), &[]),

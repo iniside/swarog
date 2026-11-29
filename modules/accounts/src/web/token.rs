@@ -23,7 +23,7 @@ use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 
 use super::Web;
-use crate::clients::TokenClient;
+use crate::clients::{is_web_audience, TokenClient};
 use crate::codes::RedeemedGrant;
 use crate::device_codes::DevicePoll;
 use crate::jwt::{AccessClaims, Tokens};
@@ -340,9 +340,10 @@ async fn exchange_grant(
 /// client delete nor a Revoke all, which take those rows FOR UPDATE in the same order, can
 /// deadlock with it. Each of them deletes what it revokes, so a row gone here is a revocation
 /// committed after [`Tokens::verify_subject`] read the token state: `invalid_grant`, as is a
-/// client that no longer lists the grant. An audience the tokens of a client carry, or
-/// [`SWAROG_AUDIENCE`], is refused (`temporarily_unavailable`, logged): a minted token must
-/// never pass a relying party's audience check, nor a login token the resource server's.
+/// client that no longer lists the grant. An audience the tokens of a client carry,
+/// [`SWAROG_AUDIENCE`], or one that is not a web audience ([`is_web_audience`]), which no client
+/// may carry, is refused (`temporarily_unavailable`, logged): a minted token must never pass a
+/// relying party's audience check, nor a login token the resource server's.
 async fn mint_exchange_tx(
     svc: &Service,
     conn: &mut PgConnection,
@@ -376,6 +377,10 @@ async fn mint_exchange_tx(
             .map_err(|e| unavailable("exchange audience check", e))?;
     if a_client_audience {
         tracing::error!(%audience, "token: authz answered the audience of a client's tokens; refused to mint");
+        return Err(TokenError::Unavailable);
+    }
+    if !is_web_audience(audience) {
+        tracing::error!(%audience, "token: authz answered an audience that is not a web audience; refused to mint");
         return Err(TokenError::Unavailable);
     }
     svc.tokens

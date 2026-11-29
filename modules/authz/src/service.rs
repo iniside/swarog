@@ -973,7 +973,7 @@ impl AuthzQuery for Service {
     async fn resource_access(&self, principal: Principal, resource: String) -> Result<ResourceAccess, Error> {
         let (principal_kind, principal_id) = query_principal(&principal)?;
         if resource.len() > MAX_RESOURCE_URL_BYTES {
-            return Err(Error::invalid(format!("resource: at most {MAX_RESOURCE_URL_BYTES} bytes")));
+            return Ok(ResourceAccess::NotAResource);
         }
         let mut conn = self.store.pool.acquire().await.map_err(internal)?;
         let servers = self.store.resource_servers(&mut conn).await.map_err(internal)?;

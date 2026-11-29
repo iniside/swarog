@@ -143,7 +143,7 @@ fn wired(catalog: Arc<dyn AuthzCatalog>) -> (Context, Lore, httpmw::ReadyCheck) 
     let registry = ctx.registry();
     registry.provide::<dyn AuthzCatalog>(key("authz", "authz_catalog"), catalog);
     registry.provide::<dyn AuthzWrite>(key("authz", "authz_write"), Arc::new(Unused));
-    registry.provide::<dyn AuthzQuery>(key("authz", "authz_query"), Arc::new(Unused));
+    registry.provide::<dyn AuthzQuery>(AUTHZ_QUERY_KEY, Arc::new(Unused));
     let module = Lore::new();
     module.register(&ctx).unwrap();
     module.init(&ctx).unwrap();

@@ -2087,9 +2087,7 @@ impl Accounts {
         svc.providers
             .set(Arc::new(config.providers(&svc.store.pool)))
             .map_err(|_| anyhow::anyhow!("accounts.init ran twice"))?;
-        if let Some(authz) =
-            ctx.registry().try_require::<dyn authzapi::AuthzQuery>(&registry::key("authz", "authz_query"))
-        {
+        if let Some(authz) = ctx.registry().try_require::<dyn authzapi::AuthzQuery>(authzapi::AUTHZ_QUERY_KEY) {
             svc.authz.set(authz).map_err(|_| anyhow::anyhow!("accounts.init ran twice"))?;
         }
 

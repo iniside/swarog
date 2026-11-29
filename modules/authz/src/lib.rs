@@ -27,7 +27,7 @@ pub use service::{Service, ROLE_EXISTS, ROLE_IN_USE, STALE_REVISION};
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
-use authzapi::{AuthzCatalog, AuthzQuery, AuthzWrite};
+use authzapi::{AuthzCatalog, AuthzQuery, AuthzWrite, AUTHZ_QUERY_KEY};
 use lifecycle::{Context, Ddl, Module};
 use registry::key;
 
@@ -154,7 +154,7 @@ impl Module for Authz {
         ctx.registry()
             .provide::<dyn AuthzWrite>(key("authz", "authz_write"), svc.clone());
         ctx.registry()
-            .provide::<dyn AuthzQuery>(key("authz", "authz_query"), svc);
+            .provide::<dyn AuthzQuery>(AUTHZ_QUERY_KEY, svc);
         Ok(())
     }
 
