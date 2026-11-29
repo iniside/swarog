@@ -1,6 +1,6 @@
 # Archcheck
 
-Last updated: 2026-11-27
+Last updated: 2026-11-29
 
 ## In progress
 
@@ -26,3 +26,30 @@ _None._
   inside an SQL string, so a comment like "into <schema>." is flagged as a foreign-schema write. Step 2
   reworded the inventory comment instead. Fix in the rule: drop SQL comments inside literals.
   Source: core-reviewer of b5d559fa (2026-11-27).
+
+### Known limits (lore-token-exchange step 2.4)
+
+- [ ] **Rule 5b passes when no api crate is found**
+  `api_cross_domain_violations` (tools/archcheck/src/main.rs:1086) checks zero crates and
+  prints OK if `classify` stops returning api, events or rpc. Fail on an empty set, as the
+  modules rule does (main.rs:2278); rule 5 has the same gap.
+  Source: proof-auditor and core-reviewer of 778f385d (2026-11-29).
+- [ ] **Other crate shapes under api/<domain>/ are invisible**
+  A crate such as `api/authz/model/` classifies as `Kind::Other` (main.rs:323-329), so it is
+  neither checked nor counted as a cross-domain target. Refuse any crate under `api/` that is
+  not api, events or rpc.
+  Source: proof-auditor and core-reviewer of 778f385d (2026-11-29).
+- [ ] **Nothing tests that main runs rule 5b**
+  The tests in tools/archcheck/src/tests.rs:2062-2161 call the function on made-up metadata;
+  the call in `main` (main.rs:~501) is unpinned.
+  Source: proof-auditor of 778f385d (2026-11-29).
+- [ ] **Indirect edges are not checked**
+  An api crate reaching another domain's api crate through a crate outside the known folders
+  passes rule 5b.
+  Source: proof-auditor of 778f385d (2026-11-29).
+- [ ] **A dependency listed per target is reported twice**
+  Cosmetic: one violation per dependency entry, not per edge.
+  Source: core-reviewer of 778f385d (2026-11-29).
+- [ ] **The enforcement doc does not list rules 5 and 5b**
+  docs/reference/architecture-enforcement.md:25-29 omits both.
+  Source: core-reviewer of 778f385d (2026-11-29).

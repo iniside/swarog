@@ -180,6 +180,40 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   `api/authz/api/src/resource_server_tests.rs:8-18` copies `modules/lore/src/catalog.rs:12-22`,
   so the 182-byte check guards the copy, not lore's catalog.
 
+### Known limits (lore-token-exchange step 3.1)
+
+- [ ] **resource_access reads servers and grants on two connections**
+  `modules/authz/src/service.rs:978-993` loads the server row and the grants separately, so a
+  re-declaration in between can answer from the old row with the new grants. Read both in one
+  transaction or snapshot.
+  Source: core-reviewer of 7741d14a (2026-11-29).
+- [ ] **An unchanged re-declaration still locks and rewrites the row**
+  `modules/authz/src/service.rs:814-850` takes the authz-wide lock and upserts even when the
+  declaration equals the stored row. Compare first and return without the lock.
+  Source: core-reviewer of 7741d14a (2026-11-29).
+- [ ] **The rpc tests still carry the stub error text**
+  `api/authz/rpc/src/tests.rs:167,172` uses "resource servers not served yet", which the
+  service no longer returns. Use neutral test text.
+  Source: core-reviewer and proof-auditor of 7741d14a (2026-11-29).
+- [ ] **The resource_access doc says a Client is always Denied**
+  The wording is not literal: an empty or control-character resource answers NotAResource for
+  every principal. Reword the doc to the real order of checks.
+  Source: core-reviewer of 7741d14a (2026-11-29).
+- [ ] **The audience UNIQUE compares raw strings**
+  The `authz.resource_servers` DDL enforces uniqueness on the stored text; only the code
+  enforces the canonical-audience rule. Store the canonical form or add a constraint on it.
+  Source: core-reviewer of 7741d14a (2026-11-29).
+- [ ] **Catalog order of granted actions is not pinned**
+  `modules/authz/src/service.rs:999` returns grants in catalog order, but the tests
+  (`modules/authz/src/resource_servers_tests.rs:18-26`, `:301-322`) declare actions already
+  sorted. Add a case declaring `["write","read","admin"]`.
+  Source: proof-auditor of 7741d14a (2026-11-29).
+- [ ] **The transaction-local lock_timeout is untested**
+  `modules/authz/src/store.rs:321` sets `lock_timeout` with `is_local = true`; no test shows
+  it does not leak to the pooled connection. Tests that declare without `HOLDER_LOCK` also
+  wait on the 5 s timeout and may flake under load.
+  Source: proof-auditor of 7741d14a (2026-11-29).
+
 ### Deferred
 
 - [ ] **Kind ownership is self-declared**
