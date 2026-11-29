@@ -2,6 +2,11 @@
 
 Last updated: 2026-11-29
 
+- [x] **The grant-size test restates lore's actions by hand** (2026-11-29, lore-token-exchange step 5)
+  lore builds its declaration from `catalog::ACTIONS` without `create-repo`, validates it at `init`, and
+  `modules/lore/src/tests.rs` `the_declaration_lore_builds_passes_validate` runs `ResourceServer::validate` on
+  that declaration as `init` builds it, so lore's own catalog, not a copy, must fit the grant bound. The
+  authzapi test keeps its copy as a fixture of the field rules only.
 - [x] **Resource server audiences are compared as raw strings** (2026-11-29, lore-token-exchange step 3.1)
   `declare_resource_server` compares `canonical_audience` (the form the URL parser writes: lowercase host,
   default port dropped, `/` path) of the declared and the stored audience, so another kind's audience in any

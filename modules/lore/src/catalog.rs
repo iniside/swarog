@@ -1,16 +1,20 @@
-//! The `lore` resource kind: declared with authz from `start`, retried until authz accepts it.
+//! The `lore` resource kind and, when configured, its resource server: declared with authz from
+//! `start`, the kind first, each retried until authz accepts it.
 
+use std::ffi::OsString;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use authzapi::AuthzCatalog;
-use opsapi::Status;
+use authzapi::{AuthzCatalog, ResourceServer};
+use opsapi::{Error, Status};
+
+use crate::service::{CREATE_REPO, READ};
 
 pub(crate) const KIND: &str = "lore";
 pub(crate) const OWNER: &str = "lore";
 pub(crate) const ACTIONS: [&str; 9] = [
-    "read",
+    READ,
     "write",
     "owner",
     "admin",
@@ -18,20 +22,30 @@ pub(crate) const ACTIONS: [&str; 9] = [
     "push-protected",
     "obliterate",
     "presign",
-    "create-repo",
+    CREATE_REPO,
 ];
 
 /// The `/readyz` check that is red until the kind is declared.
 pub(crate) const READY_CHECK: &str = "lore-catalog";
+/// The `/readyz` check that is red until the resource server is declared; absent when lore
+/// declares none.
+pub(crate) const SERVER_READY_CHECK: &str = "lore-resource-server";
 pub(crate) const FIRST_BACKOFF: Duration = Duration::from_secs(1);
 pub(crate) const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
-/// `Ok` once the kind is declared; until then the reason it is not.
+/// The resource server's token audience, an `http` or `https` URL.
+pub(crate) const AUDIENCE_VAR: &str = "LORE_AUDIENCE";
+/// The URL of a repository, with `{id}` in place of its id.
+pub(crate) const RESOURCE_TEMPLATE_VAR: &str = "LORE_RESOURCE_TEMPLATE";
+/// How a Lore server names a repository in a token.
+pub(crate) const RESOURCE_ID_TEMPLATE: &str = "urc-{id}";
+
+/// `Ok` once a declaration has landed; until then the reason it has not.
 pub(crate) struct CatalogState(Mutex<Result<(), String>>);
 
 impl CatalogState {
-    pub(crate) fn new() -> CatalogState {
-        CatalogState(Mutex::new(Err(format!("kind {KIND} not declared yet"))))
+    pub(crate) fn new(pending: String) -> CatalogState {
+        CatalogState(Mutex::new(Err(pending)))
     }
 
     pub(crate) fn get(&self) -> Result<(), String> {
@@ -43,38 +57,102 @@ impl CatalogState {
     }
 }
 
-pub(crate) fn readiness_check(state: Arc<CatalogState>) -> httpmw::ReadyCheck {
-    httpmw::ReadyCheck::new(READY_CHECK, move || {
+pub(crate) fn readiness_check(name: &'static str, state: Arc<CatalogState>) -> httpmw::ReadyCheck {
+    httpmw::ReadyCheck::new(name, move || {
         let state = state.clone();
         async move { state.get() }
     })
+}
+
+/// The resource server lore declares, read from [`AUDIENCE_VAR`] and [`RESOURCE_TEMPLATE_VAR`]
+/// through `env`: `None` when neither is set, an error when one is set alone, is not UTF-8, or
+/// the pair breaks a rule of [`ResourceServer::validate`]. Its actions are [`ACTIONS`] without
+/// [`CREATE_REPO`], a global action no repository token carries.
+pub(crate) fn resource_server(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow::Result<Option<ResourceServer>> {
+    let read = |var: &str| {
+        env(var)
+            .map(|raw| raw.into_string().map_err(|_| anyhow::anyhow!("invalid {var}: value is not valid UTF-8")))
+            .transpose()
+    };
+    let (audience, resource_template) = match (read(AUDIENCE_VAR)?, read(RESOURCE_TEMPLATE_VAR)?) {
+        (None, None) => return Ok(None),
+        (Some(_), None) => anyhow::bail!("{AUDIENCE_VAR} is set but {RESOURCE_TEMPLATE_VAR} is not"),
+        (None, Some(_)) => anyhow::bail!("{RESOURCE_TEMPLATE_VAR} is set but {AUDIENCE_VAR} is not"),
+        (Some(audience), Some(template)) => (audience, template),
+    };
+    let server = ResourceServer {
+        audience,
+        resource_template,
+        resource_id_template: RESOURCE_ID_TEMPLATE.into(),
+        required_action: READ.into(),
+        actions: ACTIONS
+            .iter()
+            .filter(|action| **action != CREATE_REPO)
+            .map(|action| action.to_string())
+            .collect(),
+    };
+    server
+        .validate()
+        .map_err(|e| anyhow::anyhow!("invalid {AUDIENCE_VAR} or {RESOURCE_TEMPLATE_VAR}: {e}"))?;
+    Ok(Some(server))
 }
 
 /// Declares the kind until authz accepts it, waiting `sleep(backoff)` after each failure;
 /// the backoff doubles from [`FIRST_BACKOFF`] up to [`MAX_BACKOFF`]. Every failure is retried:
 /// an outage ends on its own, a Conflict (another owner holds the kind) when an operator
 /// clears it.
-pub(crate) async fn declare_until_done<S, F>(catalog: &dyn AuthzCatalog, state: &CatalogState, mut sleep: S)
+pub(crate) async fn declare_until_done<S, F>(catalog: &dyn AuthzCatalog, state: &CatalogState, sleep: S)
 where
     S: FnMut(Duration) -> F,
     F: Future<Output = ()>,
 {
+    let actions: Vec<String> = ACTIONS.iter().map(|action| action.to_string()).collect();
+    until_done("resource kind", state, sleep, || {
+        catalog.declare_kind(KIND.into(), OWNER.into(), actions.clone())
+    })
+    .await;
+}
+
+/// Declares `server` as the kind's resource server until authz accepts it, retrying as
+/// [`declare_until_done`] does; a Conflict (another kind holds the audience or an overlapping
+/// template) ends when an operator clears it.
+pub(crate) async fn declare_server_until_done<S, F>(
+    catalog: &dyn AuthzCatalog,
+    server: &ResourceServer,
+    state: &CatalogState,
+    sleep: S,
+) where
+    S: FnMut(Duration) -> F,
+    F: Future<Output = ()>,
+{
+    until_done("resource server", state, sleep, || {
+        catalog.declare_resource_server(KIND.into(), OWNER.into(), server.clone())
+    })
+    .await;
+}
+
+async fn until_done<S, F, D, A>(what: &str, state: &CatalogState, mut sleep: S, mut declare: D)
+where
+    S: FnMut(Duration) -> F,
+    F: Future<Output = ()>,
+    D: FnMut() -> A,
+    A: Future<Output = Result<(), Error>>,
+{
     let mut backoff = FIRST_BACKOFF;
     loop {
-        let actions = ACTIONS.iter().map(|action| action.to_string()).collect();
-        match catalog.declare_kind(KIND.into(), OWNER.into(), actions).await {
+        match declare().await {
             Ok(()) => {
                 state.set(Ok(()));
-                tracing::info!(kind = KIND, "lore: resource kind declared with authz");
+                tracing::info!(kind = KIND, "lore: {what} declared with authz");
                 return;
             }
             Err(e) => {
                 if e.status == Status::Conflict {
-                    tracing::error!(kind = KIND, error = %e, retry_in = ?backoff, "lore: authz refuses the resource kind");
+                    tracing::error!(kind = KIND, error = %e, retry_in = ?backoff, "lore: authz refuses the {what}");
                 } else {
-                    tracing::warn!(kind = KIND, error = %e, retry_in = ?backoff, "lore: declaring the resource kind failed");
+                    tracing::warn!(kind = KIND, error = %e, retry_in = ?backoff, "lore: declaring the {what} failed");
                 }
-                state.set(Err(format!("kind {KIND} not declared: {e}")));
+                state.set(Err(format!("lore {what} not declared: {e}")));
             }
         }
         sleep(backoff).await;

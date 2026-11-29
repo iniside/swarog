@@ -176,9 +176,6 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   `api/authz/rpc/src/tests.rs:125` declares with kind and owner both `"lore"`, so a swap in
   the wire glue passes; `tests.rs:79` sends only a `User` principal to `resource_access`.
   Send distinct kind/owner and assert on `seen`; add a Client case.
-- [ ] **The grant-size test restates lore's actions by hand**
-  `api/authz/api/src/resource_server_tests.rs:8-18` copies `modules/lore/src/catalog.rs:12-22`,
-  so the 182-byte check guards the copy, not lore's catalog.
 
 ### Known limits (lore-token-exchange step 3.1)
 

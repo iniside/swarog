@@ -4,10 +4,13 @@
 
 use super::*;
 use authzapi::{
-    Actions, HoldersPage, Principal, PrincipalKind, ResourceAccess, ResourceServer, Resources, KIND_OWNED_ELSEWHERE,
-    RESOURCE_DROPPED,
+    Actions, HoldersPage, Principal, PrincipalKind, ResourceAccess, ResourceServer, Resources, AUDIENCE_TAKEN,
+    KIND_OWNED_ELSEWHERE, RESOURCE_DROPPED,
 };
-use catalog::{ACTIONS, FIRST_BACKOFF, KIND, MAX_BACKOFF, OWNER, READY_CHECK};
+use catalog::{
+    ACTIONS, AUDIENCE_VAR, FIRST_BACKOFF, KIND, MAX_BACKOFF, OWNER, READY_CHECK, RESOURCE_TEMPLATE_VAR,
+    SERVER_READY_CHECK,
+};
 use opsapi::{Error, Status};
 use service::{
     from_hex, to_hex, Listed, CLIENT_PRINCIPALS_NOT_YET, CREATE_REPO, MALFORMED_CURSOR, MALFORMED_ID, MALFORMED_NAME,
@@ -16,6 +19,7 @@ use service::{
 };
 use sqlx::PgPool;
 use std::collections::{HashMap, VecDeque};
+use std::ffi::OsString;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::future::Future;
 use std::pin::Pin;
@@ -27,21 +31,48 @@ use tokio::sync::Notify;
 /// One recorded `declare_kind` call: owner, kind, actions, and the lore readiness verdict then.
 type DeclareCall = (String, String, Vec<String>, Result<(), String>);
 
-/// An `AuthzCatalog` answering `declare_kind` from `answers` (empty: Ok) and recording each
-/// call with the lore readiness verdict at the time of the call.
+/// One recorded `declare_resource_server` call: kind, owner, server, and the verdicts of the
+/// kind's and the server's readiness checks then.
+type ServerCall = (String, String, ResourceServer, Result<(), String>, Result<(), String>);
+
+/// An `AuthzCatalog` answering `declare_kind` from `answers` and `declare_resource_server` from
+/// `server_answers` (empty: Ok), recording each call with the lore readiness verdicts at the
+/// time of the call, and the order of the calls.
 struct FakeCatalog {
     answers: Mutex<VecDeque<Result<(), Error>>>,
     calls: Mutex<Vec<DeclareCall>>,
     ready: OnceLock<httpmw::ReadyCheck>,
+    server_answers: Mutex<VecDeque<Result<(), Error>>>,
+    server_calls: Mutex<Vec<ServerCall>>,
+    server_ready: OnceLock<httpmw::ReadyCheck>,
+    order: Mutex<Vec<&'static str>>,
 }
 
 impl FakeCatalog {
     fn new(answers: impl IntoIterator<Item = Result<(), Error>>) -> Arc<FakeCatalog> {
+        FakeCatalog::with_server(answers, [])
+    }
+
+    fn with_server(
+        answers: impl IntoIterator<Item = Result<(), Error>>,
+        server_answers: impl IntoIterator<Item = Result<(), Error>>,
+    ) -> Arc<FakeCatalog> {
         Arc::new(FakeCatalog {
             answers: Mutex::new(answers.into_iter().collect()),
             calls: Mutex::new(Vec::new()),
             ready: OnceLock::new(),
+            server_answers: Mutex::new(server_answers.into_iter().collect()),
+            server_calls: Mutex::new(Vec::new()),
+            server_ready: OnceLock::new(),
+            order: Mutex::new(Vec::new()),
         })
+    }
+}
+
+async fn verdict(check: Option<&httpmw::ReadyCheck>) -> Result<(), String> {
+    match check {
+        Some(check) => check.run().await,
+        None => Err("no check".into()),
     }
 }
 
@@ -53,11 +84,16 @@ impl AuthzCatalog for FakeCatalog {
             None => Ok(()),
         };
         self.calls.lock().unwrap().push((kind, owner, actions, verdict));
+        self.order.lock().unwrap().push("kind");
         self.answers.lock().unwrap().pop_front().unwrap_or(Ok(()))
     }
 
-    async fn declare_resource_server(&self, _: String, _: String, _: ResourceServer) -> Result<(), Error> {
-        unreachable!("lore declares no resource server")
+    async fn declare_resource_server(&self, kind: String, owner: String, server: ResourceServer) -> Result<(), Error> {
+        let kind_ready = verdict(self.ready.get()).await;
+        let server_ready = verdict(self.server_ready.get()).await;
+        self.server_calls.lock().unwrap().push((kind, owner, server, kind_ready, server_ready));
+        self.order.lock().unwrap().push("server");
+        self.server_answers.lock().unwrap().pop_front().unwrap_or(Ok(()))
     }
 }
 
@@ -71,7 +107,7 @@ impl AuthzCatalog for OwnedElsewhere {
     }
 
     async fn declare_resource_server(&self, _: String, _: String, _: ResourceServer) -> Result<(), Error> {
-        unreachable!("lore declares no resource server")
+        unreachable!("lore with no LORE_* variables declares no resource server")
     }
 }
 
@@ -85,7 +121,7 @@ impl AuthzCatalog for Silent {
     }
 
     async fn declare_resource_server(&self, _: String, _: String, _: ResourceServer) -> Result<(), Error> {
-        unreachable!("lore declares no resource server")
+        unreachable!("lore with no LORE_* variables declares no resource server")
     }
 }
 
@@ -134,9 +170,15 @@ impl AuthzQuery for Unused {
     }
 }
 
-/// Runs `register` + `init` with `catalog` under authz's catalog key and answers the
-/// readiness check `init` contributed.
-fn wired(catalog: Arc<dyn AuthzCatalog>) -> (Context, Lore, httpmw::ReadyCheck) {
+/// A process environment holding only `vars`.
+fn env(vars: &[(&str, &str)]) -> Env {
+    let vars: HashMap<String, OsString> = vars.iter().map(|(var, value)| (var.to_string(), (*value).into())).collect();
+    Box::new(move |var| vars.get(var).cloned())
+}
+
+/// Runs `register` + `init` with `catalog` under authz's catalog key and `vars` as the
+/// process environment.
+fn try_wired(catalog: Arc<dyn AuthzCatalog>, vars: Env) -> anyhow::Result<(Context, Lore)> {
     // `init` needs a pool; the kind loop never uses it, so it never connects.
     let lazy = sqlx::postgres::PgPoolOptions::new().connect_lazy("postgres://unused@127.0.0.1:1/unused").unwrap();
     let ctx = Context::with_db(lazy);
@@ -144,14 +186,21 @@ fn wired(catalog: Arc<dyn AuthzCatalog>) -> (Context, Lore, httpmw::ReadyCheck) 
     registry.provide::<dyn AuthzCatalog>(key("authz", "authz_catalog"), catalog);
     registry.provide::<dyn AuthzWrite>(key("authz", "authz_write"), Arc::new(Unused));
     registry.provide::<dyn AuthzQuery>(AUTHZ_QUERY_KEY, Arc::new(Unused));
-    let module = Lore::new();
-    module.register(&ctx).unwrap();
-    module.init(&ctx).unwrap();
-    let mut checks: Vec<httpmw::ReadyCheck> = ctx
-        .contributions(httpmw::READINESS_SLOT)
-        .into_iter()
-        .filter(|check| check.name() == READY_CHECK)
-        .collect();
+    let module = Lore::with_env(vars);
+    module.register(&ctx)?;
+    module.init(&ctx)?;
+    Ok((ctx, module))
+}
+
+/// The readiness checks named `name` that `init` contributed.
+fn ready_checks(ctx: &Context, name: &str) -> Vec<httpmw::ReadyCheck> {
+    ctx.contributions(httpmw::READINESS_SLOT).into_iter().filter(|check| check.name() == name).collect()
+}
+
+/// `try_wired` with no LORE_* variable, answering the one kind readiness check.
+fn wired(catalog: Arc<dyn AuthzCatalog>) -> (Context, Lore, httpmw::ReadyCheck) {
+    let (ctx, module) = try_wired(catalog, env(&[])).unwrap();
+    let mut checks = ready_checks(&ctx, READY_CHECK);
     assert_eq!(checks.len(), 1, "init contributes one {READY_CHECK} check");
     (ctx, module, checks.remove(0))
 }
@@ -240,6 +289,159 @@ async fn start_declares_in_the_background_and_stop_aborts_the_loop() {
     module.stop(&ctx).await.unwrap();
     assert!(ready.run().await.is_err(), "an unanswered declaration leaves the check red");
     assert!(module.declaring.lock().unwrap().is_none(), "stop took the loop");
+}
+
+const AUDIENCE: &str = "https://lore.example.com";
+const TEMPLATE: &str = "https://lore.example.com/repo/{id}";
+
+fn lore_env() -> Env {
+    env(&[(AUDIENCE_VAR, AUDIENCE), (RESOURCE_TEMPLATE_VAR, TEMPLATE)])
+}
+
+/// What lore declares with `lore_env`: the eight repository actions, never `create-repo`.
+fn lore_server() -> ResourceServer {
+    ResourceServer {
+        audience: AUDIENCE.into(),
+        resource_template: TEMPLATE.into(),
+        resource_id_template: "urc-{id}".into(),
+        required_action: "read".into(),
+        actions: ["read", "write", "owner", "admin", "migrate", "push-protected", "obliterate", "presign"]
+            .map(String::from)
+            .to_vec(),
+    }
+}
+
+#[tokio::test]
+async fn one_lore_variable_alone_fails_init() {
+    for (vars, expect) in [
+        ((AUDIENCE_VAR, AUDIENCE), "LORE_AUDIENCE is set but LORE_RESOURCE_TEMPLATE is not"),
+        ((RESOURCE_TEMPLATE_VAR, TEMPLATE), "LORE_RESOURCE_TEMPLATE is set but LORE_AUDIENCE is not"),
+    ] {
+        let err = try_wired(FakeCatalog::new([]), env(&[vars])).err().expect(expect);
+        assert!(err.to_string().contains(expect), "{expect}: {err:#}");
+    }
+}
+
+#[tokio::test]
+async fn a_pair_validate_refuses_fails_init() {
+    for (audience, template, field) in [
+        // A URL with a host that is not a web audience: authzapi::is_web_audience, inside validate.
+        ("https:lore.example.com", TEMPLATE, "server.audience:"),
+        ("https:/lore.example.com", TEMPLATE, "server.audience:"),
+        ("lore", TEMPLATE, "server.audience:"),
+        ("", TEMPLATE, "server.audience:"),
+        (AUDIENCE, "https://lore.example.com/repo", "server.resource_template:"),
+        (AUDIENCE, "https://lore.example.com/repo/{id}#top", "server.resource_template:"),
+        (AUDIENCE, "", "server.resource_template:"),
+    ] {
+        let vars = env(&[(AUDIENCE_VAR, audience), (RESOURCE_TEMPLATE_VAR, template)]);
+        let err = try_wired(FakeCatalog::new([]), vars).err().expect(audience);
+        let err = err.to_string();
+        assert!(err.starts_with("invalid LORE_AUDIENCE or LORE_RESOURCE_TEMPLATE: "), "{audience} {template}: {err}");
+        assert!(err.contains(field), "{audience} {template}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn a_lore_variable_that_is_not_utf8_fails_init() {
+    #[cfg(windows)]
+    let raw: OsString = std::os::windows::ffi::OsStringExt::from_wide(&[0xD800]);
+    #[cfg(unix)]
+    let raw: OsString = std::os::unix::ffi::OsStringExt::from_vec(vec![0xff]);
+    for var in [AUDIENCE_VAR, RESOURCE_TEMPLATE_VAR] {
+        let raw = raw.clone();
+        let vars: Env = Box::new(move |asked| if asked == var { Some(raw.clone()) } else { None });
+        let err = try_wired(FakeCatalog::new([]), vars).err().expect(var);
+        assert_eq!(err.to_string(), format!("invalid {var}: value is not valid UTF-8"));
+    }
+}
+
+#[tokio::test]
+async fn no_lore_variable_declares_no_resource_server_and_adds_no_check() {
+    let fake = FakeCatalog::new([]);
+    let (ctx, module) = try_wired(fake.clone(), env(&[])).unwrap();
+    assert!(ready_checks(&ctx, SERVER_READY_CHECK).is_empty(), "no {SERVER_READY_CHECK} check");
+    let ready = ready_checks(&ctx, READY_CHECK).remove(0);
+    module.start(&ctx).await.unwrap();
+    for _ in 0..1000 {
+        if ready.run().await.is_ok() && module.declaring.lock().unwrap().as_ref().is_some_and(|task| task.is_finished()) {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(module.declaring.lock().unwrap().as_ref().is_some_and(|task| task.is_finished()), "the task ended");
+    module.stop(&ctx).await.unwrap();
+    assert_eq!(*fake.order.lock().unwrap(), vec!["kind"], "the kind and nothing else");
+}
+
+#[tokio::test]
+async fn both_lore_variables_declare_the_kind_then_the_resource_server() {
+    let fake = FakeCatalog::new([]);
+    let (ctx, module) = try_wired(fake.clone(), lore_env()).unwrap();
+    let mut checks = ready_checks(&ctx, SERVER_READY_CHECK);
+    assert_eq!(checks.len(), 1, "init contributes one {SERVER_READY_CHECK} check");
+    let server_ready = checks.remove(0);
+    let _ = fake.ready.set(ready_checks(&ctx, READY_CHECK).remove(0));
+    let _ = fake.server_ready.set(server_ready.clone());
+    assert!(server_ready.run().await.is_err(), "red before the declaration");
+
+    module.start(&ctx).await.unwrap();
+    for _ in 0..1000 {
+        if server_ready.run().await.is_ok() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    module.stop(&ctx).await.unwrap();
+
+    assert_eq!(server_ready.run().await, Ok(()), "green once the server is declared");
+    assert_eq!(*fake.order.lock().unwrap(), vec!["kind", "server"], "the kind first");
+    let calls = fake.server_calls.lock().unwrap().clone();
+    assert_eq!(calls.len(), 1);
+    let (kind, owner, server, kind_ready, ready_then) = &calls[0];
+    assert_eq!((kind.as_str(), owner.as_str()), (KIND, OWNER));
+    assert_eq!(server, &lore_server());
+    assert_eq!(kind_ready, &Ok(()), "the kind had landed");
+    assert!(ready_then.is_err(), "red while the declaration is in flight");
+}
+
+#[tokio::test]
+async fn a_failing_server_declaration_keeps_its_check_red_and_backs_off() {
+    let fake = FakeCatalog::with_server(
+        [],
+        [Err(Error::unavailable("authz unreachable")), Err(Error::conflict(AUDIENCE_TAKEN)), Ok(())],
+    );
+    let (ctx, module) = try_wired(fake.clone(), lore_env()).unwrap();
+    let server_ready = ready_checks(&ctx, SERVER_READY_CHECK).remove(0);
+    let _ = fake.server_ready.set(server_ready.clone());
+    let server = module.server.get().cloned().flatten().expect("both variables set");
+
+    let mut slept = Vec::new();
+    catalog::declare_server_until_done(&*fake, &server, &module.server_state, |pause| {
+        slept.push(pause);
+        std::future::ready(())
+    })
+    .await;
+
+    let calls = fake.server_calls.lock().unwrap().clone();
+    assert_eq!(calls.len(), 3, "two failures, then the declaration that lands");
+    for (_, _, declared, _, verdict) in &calls {
+        assert_eq!(declared, &lore_server());
+        assert!(verdict.is_err(), "red while no declaration has landed: {verdict:?}");
+    }
+    let taken = calls[2].4.as_ref().unwrap_err();
+    assert!(taken.contains(AUDIENCE_TAKEN), "the readiness reason names the conflict: {taken}");
+    assert_eq!(slept, vec![FIRST_BACKOFF, FIRST_BACKOFF * 2]);
+    assert_eq!(server_ready.run().await, Ok(()), "green once the server is declared");
+}
+
+/// The declaration exactly as `init` builds it from an operator's variables, passed through
+/// authzapi's own rules: lore's catalog, not a copy of it, must fit them.
+#[test]
+fn the_declaration_lore_builds_passes_validate() {
+    let server = catalog::resource_server(&*lore_env()).unwrap().expect("both variables set");
+    server.validate().unwrap();
+    assert_eq!(server, lore_server());
 }
 
 #[tokio::test]

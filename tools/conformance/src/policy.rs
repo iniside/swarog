@@ -1599,12 +1599,35 @@ fn leaderboard() -> Entry {
 }
 
 fn lore() -> Entry {
-    all_na(
-        "lore",
-        "lore parses no process environment",
-        "lore serves no op, so it takes no caller-supplied field",
-        "lore has no credential verifier",
-    )
+    Entry {
+        module: "lore",
+        stances: vec![
+            (
+                Convention::EnvValidation,
+                // LORE_AUDIENCE and LORE_RESOURCE_TEMPLATE configure one resource server, both or
+                // neither. The harness sets one variable alone, so each case carries a VALID
+                // value and executes the pair refusal, naming its own variable. A pair that
+                // authzapi's ResourceServer::validate refuses (is_web_audience included) needs
+                // both set, which no EnvCase can express: lore's init tests pin that branch
+                // (modules/lore/src/tests.rs, a_pair_validate_refuses_fails_init).
+                Stance::Applies(Fixture::EnvValidation(vec![
+                    EnvCase {
+                        var: "LORE_AUDIENCE",
+                        bad_value: "https://lore.example.com",
+                        expect: "LORE_AUDIENCE is set but LORE_RESOURCE_TEMPLATE is not",
+                    },
+                    EnvCase {
+                        var: "LORE_RESOURCE_TEMPLATE",
+                        bad_value: "https://lore.example.com/repo/{id}",
+                        expect: "LORE_RESOURCE_TEMPLATE is set but LORE_AUDIENCE is not",
+                    },
+                ])),
+            ),
+            (Convention::InputByteCaps, na("lore serves no op, so it takes no caller-supplied field")),
+            (Convention::InfraOutage503, na("lore has no credential verifier")),
+            (Convention::ArgonParity, na("this module performs no password hashing")),
+        ],
+    }
 }
 
 fn mail() -> Entry {

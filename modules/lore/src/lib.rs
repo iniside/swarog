@@ -5,6 +5,13 @@
 //! `start` declares the kind in the background and retries until authz accepts it; the
 //! `/readyz` check `lore-catalog` is red until then. `start` never waits for it.
 //!
+//! `LORE_AUDIENCE` and `LORE_RESOURCE_TEMPLATE`, read at `init`, both or neither, configure the
+//! kind's resource server, the token audience and repository URL accounts' token exchange
+//! answers for. One alone, or a pair `authzapi::ResourceServer::validate` refuses, fails startup.
+//! Set, the same background task declares the server after the kind, with the same retry, and
+//! the `/readyz` check `lore-resource-server` is red until it lands. Unset, lore declares no
+//! server and has no such check.
+//!
 //! The registry (`service.rs`) registers, unregisters and lists repositories, each checked
 //! with authz; an unreachable authz answers Unavailable, never allow. No op serves it yet.
 //! Open limits: `docs/todo/lore.md`.
@@ -25,10 +32,11 @@ mod service;
 )]
 mod store;
 
+use std::ffi::OsString;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
-use authzapi::{AuthzCatalog, AuthzQuery, AuthzWrite, AUTHZ_QUERY_KEY};
+use authzapi::{AuthzCatalog, AuthzQuery, AuthzWrite, ResourceServer, AUTHZ_QUERY_KEY};
 use catalog::CatalogState;
 use lifecycle::{Context, Ddl, Module};
 use registry::key;
@@ -47,11 +55,17 @@ CREATE TABLE IF NOT EXISTS lore.repositories (
 	registered_at timestamptz NOT NULL DEFAULT now()
 );"#;
 
+/// Reads one process environment variable.
+type Env = Box<dyn Fn(&str) -> Option<OsString> + Send + Sync>;
+
 /// The lore module. It serves no edge face and no HTTP op.
 pub struct Lore {
+    env: Env,
     catalog: OnceLock<Arc<dyn AuthzCatalog>>,
     svc: OnceLock<Arc<Service>>,
+    server: OnceLock<Option<ResourceServer>>,
     catalog_state: Arc<CatalogState>,
+    server_state: Arc<CatalogState>,
     declaring: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -63,10 +77,17 @@ impl Default for Lore {
 
 impl Lore {
     pub fn new() -> Lore {
+        Lore::with_env(Box::new(|var| std::env::var_os(var)))
+    }
+
+    fn with_env(env: Env) -> Lore {
         Lore {
+            env,
             catalog: OnceLock::new(),
             svc: OnceLock::new(),
-            catalog_state: Arc::new(CatalogState::new()),
+            server: OnceLock::new(),
+            catalog_state: Arc::new(CatalogState::new("lore resource kind not declared yet".into())),
+            server_state: Arc::new(CatalogState::new("lore resource server not declared yet".into())),
             declaring: Mutex::new(None),
         }
     }
@@ -85,7 +106,8 @@ impl Module for Lore {
         "lore"
     }
 
-    /// `authz`: the catalog the kind is declared in, and the grants on a repository.
+    /// `authz`: the catalog the kind and its resource server are declared in, and the grants on a
+    /// repository.
     fn requires(&self) -> Vec<String> {
         vec!["authz".into()]
     }
@@ -105,6 +127,11 @@ impl Module for Lore {
             .db()
             .ok_or_else(|| anyhow::anyhow!("lore requires a DB pool"))?
             .clone();
+        let server = catalog::resource_server(&*self.env)?;
+        match &server {
+            Some(server) => tracing::info!(audience = %server.audience, "lore: declares its resource server to authz"),
+            None => tracing::info!("lore: LORE_AUDIENCE and LORE_RESOURCE_TEMPLATE unset, so no resource server"),
+        }
         let registry = ctx.registry();
         let catalog = registry.require::<dyn AuthzCatalog>(&key("authz", "authz_catalog"));
         let write = registry.require::<dyn AuthzWrite>(&key("authz", "authz_write"));
@@ -115,16 +142,28 @@ impl Module for Lore {
         let _ = self.svc.set(Arc::new(Service::new(pool, write, query)));
         ctx.contribute(
             httpmw::READINESS_SLOT,
-            catalog::readiness_check(self.catalog_state.clone()),
+            catalog::readiness_check(catalog::READY_CHECK, self.catalog_state.clone()),
         );
+        if server.is_some() {
+            ctx.contribute(
+                httpmw::READINESS_SLOT,
+                catalog::readiness_check(catalog::SERVER_READY_CHECK, self.server_state.clone()),
+            );
+        }
+        let _ = self.server.set(server);
         Ok(())
     }
 
     async fn start(&self, _ctx: &Context) -> anyhow::Result<()> {
         let catalog = self.catalog()?;
         let state = self.catalog_state.clone();
+        let server = self.server.get().cloned().flatten();
+        let server_state = self.server_state.clone();
         let task = tokio::spawn(async move {
             catalog::declare_until_done(&*catalog, &state, tokio::time::sleep).await;
+            if let Some(server) = server {
+                catalog::declare_server_until_done(&*catalog, &server, &server_state, tokio::time::sleep).await;
+            }
         });
         *self.declaring.lock().unwrap_or_else(|e| e.into_inner()) = Some(task);
         Ok(())
