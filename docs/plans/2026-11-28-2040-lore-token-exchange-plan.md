@@ -182,7 +182,8 @@ Research: researcher (opus, high), 2026-11-28, anchors below.
   answer's audience is over `MAX_RESOURCE_AUDIENCE_BYTES`, its serialized grant over `MAX_RESOURCE_GRANT_BYTES`, or
   the signed token over `MAX_ACCESS_TOKEN_BYTES` (an authz peer of another build). `check_token_size` at boot checks
   the worst case from the two authzapi constants and reads no authz rows, so no module's row can stop accounts from
-  booting.
+  booting. Amended by Step 4a.1 (owner, 2026-11-29): accounts reads authzapi's one answer bound,
+  `MAX_RESOURCE_ANSWER_JSON_BYTES`, in place of the two field caps.
 - **X7 response.** Unchanged.
 - **X8 optional stub.** Unchanged (landed).
 - **X9 lore declares itself, to authz.** lore reads `LORE_AUDIENCE` and `LORE_RESOURCE_TEMPLATE` at init, both or
@@ -298,6 +299,22 @@ Erratum (2026-11-29, Step 3.1): X1 names no message for its two Conflicts, so au
 (a) `modules/accounts/src/jwt.rs`. (c) X6: the mint from a `ResourceGrant`, the boot worst case from the authzapi
 constants, the defensive mint-time bounds, the factored revocation cut-off, `resources` typed as `authzapi::ResourceGrant`. Tests as revision 1, plus: boot check reads
 no rows; an over-bound answer refuses to mint.
+
+### Step 4a.1 [opus]: accounts reads one authz bound, not authz's field limits
+Owner ruling 2026-11-29 (on the 4a review): a module knows nothing about another beyond what that module's public api
+says it promises; accounts must not hold authz's field limits. This step amends X6.
+(a) `api/authz/api/src/lib.rs` and its tests, `modules/accounts/src/jwt.rs`, `modules/accounts/src/tests/tokens.rs`,
+`docs/reference/public-api-baseline/authzapi.txt`, `docs/todo/accounts.md` and its done file.
+(c) (1) authzapi publishes one promise, `MAX_RESOURCE_ANSWER_JSON_BYTES`: the most bytes the `serde_json` forms of a
+`resource_access` answer's `audience` and `grant` take together, defined from its own field caps; an authzapi test
+proves that any `ResourceServer` `validate()` accepts gives answers within it (the audience's JSON form included, so
+escapes count). (2) The authzapi docs stop naming accounts or its token cap (the 3581/1410 figures leave authzapi).
+(3) accounts uses only that constant (and `ResourceGrant`): `mint_resource` refuses when the JSON forms of the answer's
+audience and grant together exceed it (this closes the raw-bytes TODO item) or the signed token exceeds
+`MAX_ACCESS_TOKEN_BYTES`; `check_token_size` signs a worst case whose audience and grant JSON forms sum to it; no
+`MAX_RESOURCE_AUDIENCE_BYTES` or `MAX_RESOURCE_GRANT_BYTES` in accounts. (4) accounts' tests pin that its worst case
+under a 128-byte issuer fits `MAX_ACCESS_TOKEN_BYTES`, with the measured figure in the accounts test, and keep the bound,
+at-cap and size refusal tests. Public-api golden for authzapi re-blessed (one added constant).
 
 ### Step 4b [opus]: the exchange grant
 As revision 1 (`token.rs`, `discovery.rs`, `store.rs`, `tests/exchange.rs`), with a fake `AuthzQuery::resource_access`;
