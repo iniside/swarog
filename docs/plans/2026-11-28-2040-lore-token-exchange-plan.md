@@ -172,8 +172,9 @@ Research: researcher (opus, high), 2026-11-28, anchors below.
   `store::actions` query, `store.rs:546`, no second grant query), `(global ∪ resource) ∩ row.actions` in catalog
   order, and `required_action` (missing → `Denied`; a `Client` principal is always `Denied`). accounts maps `NotAResource` → `invalid_target`, `Denied` →
   `access_denied`, any error or no handle → `temporarily_unavailable` (S1). accounts never reads a kind or an action
-  name; it copies `grant` into the token. Then the transaction of revision 1 (player row, family FOR KEY SHARE,
-  `client_allows_tx`), any failure `invalid_grant`, then the mint.
+  name; it copies `grant` into the token. Then the transaction of revision 1, any failure `invalid_grant`, then the mint. Erratum (2026-11-29): the
+  transaction takes `client_allows_tx` first, then the player row and the family FOR KEY SHARE, the order
+  `delete_client` locks in; the order once written here (player, family, client) would deadlock with it.
 - **X6 minted token.** As revision 1, with `aud` = the answer's `audience` and `resources` = `[grant]`; the claim
   element type is `authzapi::ResourceGrant` itself (accounts' own `ResourceClaim` is deleted in 4a), so the bound and the
   token share one serde shape (`{"resource_id": …, "permission": [...]}`). The mint transaction refuses
@@ -321,6 +322,31 @@ As revision 1 (`token.rs`, `discovery.rs`, `store.rs`, `tests/exchange.rs`), wit
 the intersection and `required_action` tests move to 3.1, 4b tests the mapping of each `ResourceAccess` arm and error,
 an answer whose audience equals a client audience → `temporarily_unavailable`, and one test that takes the authz handle
 through `init_with` from `key("authz","authz_query")` and sees a call reach the fake.
+
+### Step 4c [opus]: the exchange's three contract gaps (owner, 2026-11-29)
+Three gaps the 4b review found. Each module keeps to the others' public api only.
+- **An over-long resource is not a resource.** authz's `resource_access` answers `NotAResource`, not `Invalid`,
+  for a `resource` over `MAX_RESOURCE_URL_BYTES` (`modules/authz/src/service.rs:975-977`): no declared template
+  can produce it. X5 stays true: every authz error is an outage. The accounts test that pins today's 503
+  (`modules/accounts/src/tests/exchange.rs:246`) answers `invalid_target` and logs no error. The authzapi doc of
+  `resource_access` states the arm.
+- **Client and resource-server audiences are disjoint by syntax, a rule of accounts alone.** An audience is
+  *web* when it starts with `http://` or `https://`, ASCII case-insensitive. Every path that writes
+  `accounts.oidc_clients.audience` (the portal create at `modules/accounts/src/admin.rs:1264-1266`, any edit,
+  any seed) refuses a web audience, and the exchange refuses to mint (`temporarily_unavailable`, error log, as
+  X6's other refusals) when the answer's audience is not web. The X6 refusal of an audience equal to
+  `SWAROG_AUDIENCE` or a client audience stays. Existing rows with a web audience are not migrated (DROP + boot
+  fresh). Splitproof's Lore client audience `"lore"` (`tools/splitproof/src/oidc_code_checks.rs:95`) is not web
+  and stays.
+- **One registry key.** authzapi publishes the `AuthzQuery` registry key as one item; authz
+  (`modules/authz/src/lib.rs:157`), accounts (`modules/accounts/src/lib.rs:2091`), lore
+  (`modules/lore/src/lib.rs:111`) and the exchange test (`modules/accounts/src/tests/exchange.rs:422`) use it, and
+  no `"authz_query"` literal is left outside authzapi. The public-api baseline
+  `docs/reference/public-api-baseline/authzapi.txt` is edited by hand from `cargo +nightly public-api -p authzapi`
+  (no `--bless-public-api`).
+Tests: authz, an over-long resource answers `NotAResource`; accounts, the portal refuses `https://x` and
+`HTTP://x` as a client audience and keeps a non-web one, and an answer with a non-web audience →
+`temporarily_unavailable` with no token minted. Each new test is shown red against the reverted line.
 
 ### Step 5 [opus]: lore declares its resource server to authz
 (a) `modules/lore/src/{catalog.rs,lib.rs,tests.rs}`, `tools/conformance/src/policy.rs` (lore stance → `EnvValidation`).
