@@ -271,8 +271,9 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   control characters included: grant and global set answer NotFound `UNKNOWN_CLIENT`, revoke and clear are an Ok
   no-op. Nothing wrong is stored. Fix: refuse such ids up front with Invalid. Source: review of 7ca0147d (2026-11-30).
 - [ ] **A client-directory Invalid would surface as Unavailable**
-  `require_client` (`service.rs:388-402`) maps every directory error to Unavailable; only the length cap is
-  pinned equal by the `const _` assert (`service.rs:127`). A future format check in `find_client` would reach
+  `Service::find_client` (`modules/authz/src/service.rs:398`), which `require_client` and the admin page
+  share, maps every directory error to Unavailable; only the length cap is pinned equal by the `const _` assert
+  (`service.rs:129`). A future format check in `find_client` would reach
   callers as a retryable 503. Fix: pass Invalid through, as `find_player_by_handle` does. Source: review of
   7ca0147d (2026-11-30).
 - [ ] **Client write tests do not pin the id as given, the check order, or the lock key space**
@@ -317,6 +318,16 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   `modules/authz/src/store.rs:800, 828, 902, 927` ("without deleted players") and `:607-608` ("the purge
   sweep's player order") understate the client purge. Source: review of a7a467dd (2026-11-30).
 
+
+### Known limits (service-client-credentials step 5)
+
+- [ ] **The change-role form title names a client by its bare id**
+  `modules/authz/src/admin.rs:1182` reads "Change the global role of c_xyz", while the clear and revoke confirms
+  say "Client c_xyz" through `holder`. Fix: pass `holder(&shown.principal)`. Source: review of 1f15d997
+  (2026-11-30).
+- [ ] **The admin player and client fields are not trimmed**
+  A player field holding only a space beside a filled client field gets "Set a player or a client, not both." on
+  both fields. The player field was untrimmed before the step too. Source: review of 1f15d997 (2026-11-30).
 
 ### Deferred
 
