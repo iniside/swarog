@@ -323,25 +323,17 @@ async fn boot_refusal_fires_on_a_clients_table_missing_a_column() {
             sqlx::query(&sql).execute(&pool).await.unwrap();
         }
     };
-    let columns = [
-        ("redirect_uris", "text[]"),
-        ("root_domains", "text[]"),
-        ("default_audience", "text"),
-        ("scopes", "text[]"),
-        ("secret_digest", "text"),
-        ("device_code_ttl_secs", "integer"),
-    ];
     let table = |without: Option<&str>| {
-        let kept: String = columns
+        let kept: String = crate::CLIENT_COLUMNS
             .iter()
-            .filter(|(c, _)| Some(*c) != without)
-            .map(|(c, t)| format!(", {c} {t}"))
+            .filter(|c| Some(**c) != without)
+            .map(|c| format!(", {c} text"))
             .collect();
         format!("CREATE TABLE {schema}.oidc_clients (client_id text PRIMARY KEY{kept})")
     };
     exec(format!("CREATE SCHEMA {schema}")).await;
     let mut refusals = Vec::new();
-    for (missing, _) in columns {
+    for missing in crate::CLIENT_COLUMNS {
         exec(table(Some(missing))).await;
         refusals.push((missing, crate::refuse_stale_clients(&pool, &schema).await));
         exec(format!("DROP TABLE {schema}.oidc_clients")).await;

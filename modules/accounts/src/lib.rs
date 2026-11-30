@@ -444,11 +444,14 @@ async fn refuse_unfamilied_tokens(pool: &sqlx::PgPool, schema: &str) -> anyhow::
     Ok(())
 }
 
+/// The `oidc_clients` columns the client code reads, each checked by `refuse_stale_clients`.
+const CLIENT_COLUMNS: [&str; 6] =
+    ["default_audience", "redirect_uris", "root_domains", "scopes", "secret_digest", "device_code_ttl_secs"];
+
 /// Refuses a `{schema}.oidc_clients` without a column the client code reads:
 /// `CREATE TABLE IF NOT EXISTS` keeps an older table.
 async fn refuse_stale_clients(pool: &sqlx::PgPool, schema: &str) -> anyhow::Result<()> {
-    let columns = ["default_audience", "redirect_uris", "root_domains", "scopes", "secret_digest", "device_code_ttl_secs"];
-    for column in columns {
+    for column in CLIENT_COLUMNS {
         let present: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM information_schema.columns \
              WHERE table_schema = $1 AND table_name = 'oidc_clients' AND column_name = $2",
