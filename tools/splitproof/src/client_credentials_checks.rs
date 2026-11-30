@@ -41,6 +41,16 @@
 //!   unknown method \"accounts.findClient\"") role=None token=400 access_denied`), and CC2 and CC4
 //!   red behind it (no global role: `token=400 access_denied`, `rows_before=0`); CC3 and every
 //!   CC*m green; 3 new reds, nothing else changed.
+//! - the old refusal of a client principal (`if principal.kind == PrincipalKind::Client { return
+//!   Ok(ResourceAccess::Denied); }`) restored after the `matching` match in authz
+//!   `resource_access` (`modules/authz/src/service.rs`): CC2 and CC2m red (`token=400
+//!   error="access_denied"`, no token); CC1, CC3, CC4 and their twins green; 406 passed, 38
+//!   failed: 36 expected, 2 new, 0 stale.
+//! - the `client.deleted` emit dropped from accounts' `delete_client`
+//!   (`modules/accounts/src/lib.rs`): CC4 and CC4m red (`post=(303, "Client deleted")
+//!   events=0 rows_before=1 planted=false swept=false rows_after=1 survivor_rows=1 tomb_cursor=0
+//!   sweep_cursor=0`; the credentials still `401 invalid_client`, the client row being gone);
+//!   CC1-CC3 and their twins green; 406 passed, 38 failed: 36 expected, 2 new, 0 stale.
 
 use accountsapi::grant_types::CLIENT_CREDENTIALS;
 use anyhow::{bail, Context as _, Result};
