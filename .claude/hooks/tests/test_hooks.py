@@ -23,6 +23,7 @@ _TEMP = tempfile.TemporaryDirectory()
 ENV = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", TEMP=_TEMP.name, TMP=_TEMP.name,
            TMPDIR=_TEMP.name)
 ENV.pop("CLAUDE_PROJECT_DIR", None)
+ENV.pop("SWAROG_MAX_AGENT_EFFORT", None)
 
 
 def _git(repo, *args):
@@ -192,6 +193,12 @@ BASE_CASES = [
     ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"prompt": "x", "model": "  "}}, "deny"),
     ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"prompt": "x", "model": "sonnet", "effort": "medium"}}, "silent"),
     ("explicit_model_guard", None, "silent"),
+    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"prompt": "x", "model": "opus", "effort": "high"}}, "deny"),
+    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"prompt": "x", "model": "opus", "subagent_type": "core-implementer", "effort": " High "}}, "deny"),
+    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"prompt": "x", "model": "opus", "subagent_type": "core-reviewer", "effort": "xhigh"}}, "deny"),
+    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"prompt": "x", "model": "opus", "effort": "max"}}, "deny"),
+    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"prompt": "x", "model": "haiku", "subagent_type": "code-scout", "effort": "low"}}, "silent"),
+    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"prompt": "x", "model": "opus", "subagent_type": "core-implementer"}}, "silent"),
     ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "Do NOT, under any circumstances, read the whole plan."}}, "silent"),
     ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "Never re-read the whole plan."}}, "silent"),
     ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "Don\u2019t read the whole plan."}}, "silent"),
@@ -405,6 +412,17 @@ class HookCases(unittest.TestCase):
         self.check("explicit_model_guard")
         ok = run("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "effort": "medium", "prompt": "x"}})
         self.assertEqual(ok, "silent")
+
+    def test_effort_ceiling_owner_override(self):
+        def run_with(ceiling, effort):
+            env = dict(ENV, SWAROG_MAX_AGENT_EFFORT=ceiling)
+            payload = {"tool_name": "Agent", "tool_input": {"model": "opus", "effort": effort, "prompt": "x"}}
+            r = subprocess.run([sys.executable, "-B", os.path.join(HOOKS, "explicit_model_guard.py")],
+                               input=json.dumps(payload), capture_output=True, text=True, cwd=ROOT, env=env, timeout=60)
+            return "silent" if not r.stdout.strip() else json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"]
+        self.assertEqual(run_with("high", "high"), "silent")
+        self.assertEqual(run_with("high", "xhigh"), "deny")
+        self.assertEqual(run_with("bogus", "high"), "deny")
 
 
 sys.path.insert(0, HOOKS)

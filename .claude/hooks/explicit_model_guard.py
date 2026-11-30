@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 """PreToolUse(Agent) guard: denies an Agent call with no explicit `model`
-(planning-dispatch.md Implementation Mode), and an implementation-lane prompt
+(planning-dispatch.md Implementation Mode), an effort above the owner's ceiling
+(implementation-dispatch skill, Model and effort), and an implementation-lane prompt
 that sends the subagent to read the whole plan or whole precedent commits
 (implementation-dispatch skill, Prompts and hand-offs). Any internal error
 exits 0 with no output, so a hook bug never blocks every dispatch.
@@ -27,6 +28,28 @@ EFFORT_REASON = (
     "Agent Effort: a built-in agent type has no frontmatter effort, so the call "
     "must carry one - set effort: \"medium\" (or \"low\" for listing/search) and retry."
 )
+
+EFFORT_RANK = {"low": 0, "medium": 1, "high": 2, "xhigh": 3, "max": 4}
+CEILING_ENV = "SWAROG_MAX_AGENT_EFFORT"
+CEILING_REASON = (
+    "implementation-dispatch skill, Model and effort: subagents run at \"medium\" "
+    "(\"low\" for the search lane). effort: \"{effort}\" is above the ceiling \"{ceiling}\". "
+    "Only the owner raises it, by starting Claude Code with {env}=<effort>; "
+    "set effort: \"medium\" and retry, or ask the owner."
+)
+
+
+def effort_ceiling():
+    value = str(os.environ.get(CEILING_ENV) or "").strip().lower()
+    return value if value in EFFORT_RANK else "medium"
+
+
+def over_ceiling(effort):
+    value = str(effort or "").strip().lower()
+    ceiling = effort_ceiling()
+    if value in EFFORT_RANK and EFFORT_RANK[value] > EFFORT_RANK[ceiling]:
+        return ceiling
+    return None
 
 
 IMPLEMENT_LANES = {"core-implementer", "test-author", "docs-writer", "mockup-implementer"}
@@ -98,6 +121,10 @@ def main():
         effort = tool_input.get("effort")
         if (effort is None or not str(effort).strip()) and not has_repo_agent(tool_input.get("subagent_type")):
             deny(EFFORT_REASON)
+            return
+        ceiling = over_ceiling(effort)
+        if ceiling:
+            deny(CEILING_REASON.format(effort=str(effort).strip(), ceiling=ceiling, env=CEILING_ENV))
             return
         problem = prompt_problem(tool_input.get("subagent_type"), tool_input.get("prompt"))
         if problem:

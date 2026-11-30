@@ -65,7 +65,9 @@ inherits. Effort is the Agent `effort:` parameter; prompt wording does not set
 it. Subagents run at `medium`, `low` for the search lane, pinned in each
 `.claude/agents/*.md` definition; a built-in agent type passes `effort`
 explicitly (`.claude/hooks/explicit_model_guard.py` blocks the call
-otherwise). The owner may set another effort for a specific step or request.
+otherwise). `explicit_model_guard.py` also blocks any effort above `medium`;
+only the owner raises that ceiling, by starting Claude Code with
+`SWAROG_MAX_AGENT_EFFORT=<effort>`.
 
 ## Prompts and hand-offs
 
