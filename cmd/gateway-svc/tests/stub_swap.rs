@@ -21,13 +21,13 @@ fn characters_stub_provides_capability_keys() {
 
     assert!(
         ctx.registry()
-            .try_require::<dyn charactersapi::Ownership>(&registry::key("characters", "ownership"))
+            .try_require::<dyn charactersapi::Ownership>(charactersapi::ownership_rpc::REGISTRY_KEY)
             .is_some(),
         "characters.ownership must resolve to an Arc<dyn Ownership> (inventory's authz dep)"
     );
     assert!(
         ctx.registry()
-            .try_require::<dyn charactersapi::Player>(&registry::key("characters", "player"))
+            .try_require::<dyn charactersapi::Player>(charactersapi::player_rpc::REGISTRY_KEY)
             .is_some(),
         "characters.player must resolve to an Arc<dyn Player> (front-door dep)"
     );

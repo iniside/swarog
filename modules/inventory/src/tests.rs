@@ -337,7 +337,7 @@ async fn character_owner_follows_created_and_deleted_via_on_tx() {
     let mut plane = asyncevents::Plane::new(pool.clone(), dsn).unwrap();
     let ctx = Context::with_db_and_transport(pool.clone(), plane.transport());
     ctx.registry().provide::<dyn Ownership>(
-        key("characters", "ownership"),
+        charactersapi::ownership_rpc::REGISTRY_KEY,
         Arc::new(FakeOwnership::Miss) as Arc<dyn Ownership>,
     );
     ctx.registry().provide::<dyn Config>(
@@ -569,8 +569,10 @@ async fn grant_on_created_via_on_tx() {
 
     // Provide the ownership + config deps inventory.init requires (fakes — no
     // characters/config module needed to exercise the event path).
-    ctx.registry()
-        .provide::<dyn Ownership>(key("characters", "ownership"), Arc::new(FakeOwnership::Miss) as Arc<dyn Ownership>);
+    ctx.registry().provide::<dyn Ownership>(
+        charactersapi::ownership_rpc::REGISTRY_KEY,
+        Arc::new(FakeOwnership::Miss) as Arc<dyn Ownership>,
+    );
     ctx.registry()
         .provide::<dyn Config>(key("config", "reader"), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)) as Arc<dyn Config>);
 
@@ -648,8 +650,10 @@ async fn grant_starter_reflects_current_config_reader_value() {
     // A mutable fake reader provided under the SAME registry key the real `config`
     // module would use — inventory.init resolves it there, exactly as in the split.
     let cfg = Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY));
-    ctx.registry()
-        .provide::<dyn Ownership>(key("characters", "ownership"), Arc::new(FakeOwnership::Miss) as Arc<dyn Ownership>);
+    ctx.registry().provide::<dyn Ownership>(
+        charactersapi::ownership_rpc::REGISTRY_KEY,
+        Arc::new(FakeOwnership::Miss) as Arc<dyn Ownership>,
+    );
     ctx.registry()
         .provide::<dyn Config>(key("config", "reader"), cfg.clone() as Arc<dyn Config>);
 
@@ -694,8 +698,10 @@ async fn deleted_before_created_tombstones_and_skips_late_grant() {
     let dsn = std::env::var("DATABASE_URL").unwrap_or_else(|_| DEFAULT_DSN.to_string());
     let mut plane = asyncevents::Plane::new(pool.clone(), dsn).unwrap();
     let ctx = Context::with_db_and_transport(pool.clone(), plane.transport());
-    ctx.registry()
-        .provide::<dyn Ownership>(key("characters", "ownership"), Arc::new(FakeOwnership::Miss) as Arc<dyn Ownership>);
+    ctx.registry().provide::<dyn Ownership>(
+        charactersapi::ownership_rpc::REGISTRY_KEY,
+        Arc::new(FakeOwnership::Miss) as Arc<dyn Ownership>,
+    );
     ctx.registry()
         .provide::<dyn Config>(key("config", "reader"), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)) as Arc<dyn Config>);
 
@@ -936,7 +942,7 @@ async fn starter_qty_out_of_range_degrades_to_default() {
     let ctx = Context::with_db_and_transport(pool.clone(), plane.transport());
 
     ctx.registry().provide::<dyn Ownership>(
-        key("characters", "ownership"),
+        charactersapi::ownership_rpc::REGISTRY_KEY,
         Arc::new(FakeOwnership::Miss) as Arc<dyn Ownership>,
     );
     // 2^31 — a value the old int4 quantity column could not hold. It exceeds
@@ -1877,7 +1883,7 @@ async fn wired_for_delivery(pool: &PgPool) -> (Context, asyncevents::testing::Te
     let transport = asyncevents::testing::transport(pool.clone());
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     ctx.registry().provide::<dyn Ownership>(
-        key("characters", "ownership"),
+        charactersapi::ownership_rpc::REGISTRY_KEY,
         Arc::new(FakeOwnership::Miss) as Arc<dyn Ownership>,
     );
     ctx.registry().provide::<dyn Config>(

@@ -192,7 +192,7 @@ impl Module for Inventory {
             .map_err(|_| anyhow::anyhow!("inventory.register ran twice"))?;
 
         ctx.registry()
-            .provide::<dyn Holdings>(key("inventory", "holdings"), inner);
+            .provide::<dyn Holdings>(inventoryapi::holdings_rpc::REGISTRY_KEY, inner);
         Ok(())
     }
 
@@ -247,7 +247,7 @@ impl Module for Inventory {
         // 1. The ownership capability backs list_character's authz; the registry
         // resolves it to the real service (monolith) or the generated edge client
         // (split). Inject it into the state Provided in register.
-        let ownership = ctx.registry().require::<dyn Ownership>(&key("characters", "ownership"));
+        let ownership = ctx.registry().require::<dyn Ownership>(charactersapi::ownership_rpc::REGISTRY_KEY);
         let _ = inner.ownership.set(ownership);
 
         // 2/3. React to character lifecycle. INDEPENDENT durable subscriptions,

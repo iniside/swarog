@@ -26,7 +26,6 @@ use lifecycle::{Context, Ddl, Module};
 use matchapi::Match;
 use opsapi::Error;
 use ratingapi::MmrReader;
-use registry::key;
 use sqlx::{PgConnection, PgPool};
 
 pub mod conformance;
@@ -343,7 +342,7 @@ impl Module for MatchModule {
         // The rating capability, resolved to the real service (monolith) or the
         // generated edge client (split), and injected into the service Provided in
         // register.
-        let rating = ctx.registry().require::<dyn MmrReader>(&key("rating", "mmr_reader"));
+        let rating = ctx.registry().require::<dyn MmrReader>(ratingapi::mmr_reader_rpc::REGISTRY_KEY);
         let _ = svc.rating.set(rating);
 
         // The single public op (report). The generated `operations()` yields one OpSet;

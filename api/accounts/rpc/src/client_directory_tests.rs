@@ -41,7 +41,7 @@ async fn over_edge(served: Arc<Served>) -> (Arc<dyn ClientDirectory>, edge::Runn
     }
     let client = ctx
         .registry()
-        .try_require::<dyn ClientDirectory>(&registry::key("accounts", "client_directory"))
+        .try_require::<dyn ClientDirectory>(accountsapi::client_directory_rpc::REGISTRY_KEY)
         .expect("remote_factories provides accounts.client_directory");
     (client, running)
 }

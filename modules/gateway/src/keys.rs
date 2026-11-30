@@ -332,7 +332,7 @@ impl KeyVerifier for RealKeyVerifier {
 pub(crate) fn resolve_key_verifier(ctx: &Context) -> anyhow::Result<Arc<dyn KeyVerifier>> {
     if let Some(keys) = ctx
         .registry()
-        .try_require::<dyn apikeysapi::Keys>(&registry::key("apikeys", "keys"))
+        .try_require::<dyn apikeysapi::Keys>(apikeysapi::keys_rpc::REGISTRY_KEY)
     {
         return Ok(Arc::new(RealKeyVerifier::new(keys)));
     }

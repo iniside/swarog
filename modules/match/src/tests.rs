@@ -35,8 +35,8 @@ async fn ensure_schema(pool: &PgPool) {
 /// match's sync `rating` dependency: schemas migrated, the asyncevents transport is
 /// injected at `Context` construction, a `CountingReader` (returns `Ok(1000)` — the same
 /// value the real `rating` yields for an unseen player; these tests never assert the MMR
-/// value, only that the sync seam resolves) is provided into the registry under rating's
-/// `key("rating", "mmr_reader")`, exactly where the real `rating` module's `register`
+/// value, only that the sync seam resolves) is provided into the registry under
+/// `ratingapi::mmr_reader_rpc::REGISTRY_KEY`, exactly where the real `rating` module's `register`
 /// would put it, then match registers/inits against the same ctx and resolves it. Keeping
 /// the fake off the real `rating` impl crate preserves the fortress rule (no test-time
 /// module→module impl dep). Returns the ctx (owns the bus + registry) and the wired match
@@ -51,7 +51,7 @@ async fn wired(pool: &PgPool) -> (Context, Arc<Service>) {
         failure: None,
         first_call_barrier: None,
     });
-    ctx.registry().provide(key("rating", "mmr_reader"), reader);
+    ctx.registry().provide(ratingapi::mmr_reader_rpc::REGISTRY_KEY, reader);
 
     let mm = MatchModule::new();
     mm.register(&ctx).unwrap();

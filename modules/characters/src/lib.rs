@@ -131,9 +131,9 @@ impl Module for Characters {
             .map_err(|_| anyhow::anyhow!("characters.register ran twice"))?;
 
         ctx.registry()
-            .provide::<dyn Ownership>(registry::key("characters", "ownership"), svc.clone());
+            .provide::<dyn Ownership>(charactersapi::ownership_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
-            .provide::<dyn Player>(registry::key("characters", "player"), svc);
+            .provide::<dyn Player>(charactersapi::player_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 

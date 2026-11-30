@@ -864,7 +864,7 @@ async fn module_init_contributes_ops_edge_and_readiness_and_stop_is_controlled()
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     let dir = Arc::new(FakeDirectory::new());
     ctx.registry()
-        .provide::<dyn Directory>(registry::key("accounts", "directory"), dir.clone() as Arc<dyn Directory>);
+        .provide::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY, dir.clone() as Arc<dyn Directory>);
     let module = Party::new();
     assert_eq!(module.requires(), vec!["accounts".to_string()]);
     module.register(&ctx).unwrap();

@@ -195,9 +195,9 @@ impl Module for WalletModule {
             .map_err(|_| anyhow::anyhow!("wallet.register ran twice"))?;
 
         ctx.registry()
-            .provide::<dyn Wallet>(key("wallet", "wallet"), svc.clone());
+            .provide::<dyn Wallet>(walletapi::wallet_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
-            .provide::<dyn Player>(key("wallet", "player"), svc);
+            .provide::<dyn Player>(walletapi::player_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
@@ -256,7 +256,7 @@ impl Module for WalletModule {
         // the SAME key, so this line is topology-blind.
         let directory = ctx
             .registry()
-            .require::<dyn accountsapi::Directory>(&key("accounts", "directory"));
+            .require::<dyn accountsapi::Directory>(accountsapi::directory_rpc::REGISTRY_KEY);
         let _ = svc.directory.set(directory);
 
         // The optional starter grant, on the HANDED delivery conn so the credit, its ledger

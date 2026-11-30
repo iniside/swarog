@@ -514,7 +514,7 @@ async fn token_state_readiness_fails_before_a_pull_and_once_the_snapshot_is_stal
 async fn gateway_init_contributes_the_token_state_check_only_for_the_jwt_verifier() {
     let ctx = Context::new();
     ctx.registry().provide::<dyn accountsapi::TokenState>(
-        registry::key("accounts", "token_state"),
+        accountsapi::token_state_rpc::REGISTRY_KEY,
         FakeTokenState::new(None),
     );
     let gw = Gateway::new().with_key_verifier(demo_keys());
@@ -585,11 +585,11 @@ async fn resolve_verifier_requires_the_token_state_capability() {
     let err = verifier::resolve_verifier_with(&ctx, false)
         .err()
         .expect("no accounts.token_state and no flag fails startup");
-    assert!(err.to_string().contains("accounts.token_state"), "{err}");
+    assert!(err.to_string().contains(accountsapi::token_state_rpc::REGISTRY_KEY), "{err}");
 
     let source = FakeTokenState::new(None);
     ctx.registry().provide::<dyn accountsapi::TokenState>(
-        registry::key("accounts", "token_state"),
+        accountsapi::token_state_rpc::REGISTRY_KEY,
         source.clone(),
     );
     let resolved = verifier::resolve_verifier_with(&ctx, true)
@@ -607,7 +607,7 @@ async fn gateway_start_runs_the_token_pull_and_stop_ends_it() {
     let source = FakeTokenState::new(Some(token_snapshot(&[&key])));
     let ctx = Context::new();
     ctx.registry().provide::<dyn accountsapi::TokenState>(
-        registry::key("accounts", "token_state"),
+        accountsapi::token_state_rpc::REGISTRY_KEY,
         source.clone(),
     );
     let gw = Gateway::new().with_key_verifier(demo_keys());

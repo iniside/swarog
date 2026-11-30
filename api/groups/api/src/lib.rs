@@ -202,7 +202,7 @@ pub trait Player: Send + Sync {
 }
 
 /// The wire-only, server-to-server membership predicate `chat` consumes to authorize a
-/// group channel. Provided under `registry::key("groups", "membership")`.
+/// group channel. Provided under `membership_rpc::REGISTRY_KEY`.
 #[rpc(prefix = "groups")]
 #[async_trait]
 pub trait Membership: Send + Sync {

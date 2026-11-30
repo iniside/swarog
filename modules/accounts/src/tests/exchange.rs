@@ -431,8 +431,8 @@ async fn only_a_public_client_listing_the_grant_exchanges() {
     }
 }
 
-/// `init` takes the authz query from the registry under `authzapi::AUTHZ_QUERY_KEY`, and the
-/// `/token` it mounts asks it.
+/// `init` takes the authz query from the registry under
+/// `authzapi::authz_query_rpc::REGISTRY_KEY`, and the `/token` it mounts asks it.
 #[tokio::test(flavor = "multi_thread")]
 async fn init_takes_the_authz_query_the_exchange_asks() {
     let Some(pool) = test_pool().await else { return };
@@ -440,7 +440,7 @@ async fn init_takes_the_authz_query_the_exchange_asks() {
     let transport = asyncevents::testing::transport(pool.clone());
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     let fake = FakeAuthz::answering(granted(&resource_audience()));
-    ctx.registry().provide::<dyn AuthzQuery>(authzapi::AUTHZ_QUERY_KEY, fake.clone());
+    ctx.registry().provide::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY, fake.clone());
     let accounts = Accounts::with_signing_kek(dev_kek());
     accounts.register(&ctx).unwrap();
     let providers = ProviderConfig::from_vars(&BTreeMap::new()).unwrap();

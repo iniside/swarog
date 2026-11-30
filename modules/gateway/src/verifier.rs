@@ -356,7 +356,7 @@ pub(crate) fn resolve_verifier_with(
 ) -> anyhow::Result<ResolvedVerifier> {
     if let Some(source) = ctx
         .registry()
-        .try_require::<dyn accountsapi::TokenState>(&registry::key("accounts", "token_state"))
+        .try_require::<dyn accountsapi::TokenState>(accountsapi::token_state_rpc::REGISTRY_KEY)
     {
         let jwt = Arc::new(JwtVerifier::new(source));
         return Ok(ResolvedVerifier { verifier: jwt.clone(), pull: Some(jwt) });

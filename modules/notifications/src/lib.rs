@@ -25,7 +25,6 @@ use std::sync::{Arc, OnceLock};
 use async_trait::async_trait;
 use lifecycle::{Context, Ddl, Module};
 use notificationsapi::Player;
-use registry::key;
 
 /// The column CHECKs below are `octet_length`, not `char_length`, because their Rust twins
 /// (`notificationsapi::MAX_*_BYTES`, enforced in [`Service::deliver_on`]) are `str::len()`
@@ -130,7 +129,7 @@ impl Module for NotificationsModule {
             .map_err(|_| anyhow::anyhow!("notifications.register ran twice"))?;
 
         ctx.registry()
-            .provide::<dyn Player>(key("notifications", "player"), svc);
+            .provide::<dyn Player>(notificationsapi::player_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 

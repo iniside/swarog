@@ -27,7 +27,6 @@ use accountsapi::Directory;
 use async_trait::async_trait;
 use friendsapi::Player;
 use lifecycle::{Context, Ddl, Module};
-use registry::key;
 
 /// `CHECK (low_id < high_id)` plus `friends_pair_idx` are the pair authority: the ordered
 /// pair is computed in SQL (`least`/`greatest`) by every statement, so a caller's spelling of
@@ -110,7 +109,7 @@ impl Module for Friends {
             .map_err(|_| anyhow::anyhow!("friends.register ran twice"))?;
 
         ctx.registry()
-            .provide::<dyn Player>(key("friends", "player"), svc);
+            .provide::<dyn Player>(friendsapi::player_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
@@ -151,7 +150,7 @@ impl Module for Friends {
         // key, so this line is topology-blind.
         let directory = ctx
             .registry()
-            .require::<dyn Directory>(&key("accounts", "directory"));
+            .require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY);
         let _ = svc.directory.set(directory);
 
         for op in friendsapi::player_rpc::operations(svc.clone()) {

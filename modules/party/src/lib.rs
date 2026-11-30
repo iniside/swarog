@@ -29,7 +29,6 @@ use accountsapi::Directory;
 use async_trait::async_trait;
 use lifecycle::{Context, Ddl, Module};
 use partyapi::Player;
-use registry::key;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -166,7 +165,7 @@ impl Module for Party {
             .set(svc.clone())
             .map_err(|_| anyhow::anyhow!("party.register ran twice"))?;
         ctx.registry()
-            .provide::<dyn Player>(key("party", "player"), svc);
+            .provide::<dyn Player>(partyapi::player_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
@@ -206,7 +205,7 @@ impl Module for Party {
 
         let directory = ctx
             .registry()
-            .require::<dyn Directory>(&key("accounts", "directory"));
+            .require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY);
         let _ = svc.directory.set(directory);
 
         let purger = svc.clone();

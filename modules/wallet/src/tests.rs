@@ -1094,7 +1094,7 @@ async fn wired_for_delivery(
     let w = WalletModule::new();
     w.register(&ctx).unwrap();
     ctx.registry().provide::<dyn accountsapi::Directory>(
-        key("accounts", "directory"),
+        accountsapi::directory_rpc::REGISTRY_KEY,
         Arc::new(FakeDirectory(Some(Vec::new()))),
     );
     w.init(&ctx).unwrap();
@@ -1119,7 +1119,7 @@ async fn wired_for_dual_delivery(
     let w = WalletModule::new();
     w.register(&ctx).unwrap();
     ctx.registry().provide::<dyn accountsapi::Directory>(
-        key("accounts", "directory"),
+        accountsapi::directory_rpc::REGISTRY_KEY,
         Arc::new(FakeDirectory(Some(Vec::new()))),
     );
     w.init(&ctx).unwrap();
@@ -1370,7 +1370,7 @@ async fn starter_grant_credits_a_new_player() {
     let w = WalletModule::new();
     w.register(&ctx).unwrap();
     ctx.registry().provide::<dyn accountsapi::Directory>(
-        key("accounts", "directory"),
+        accountsapi::directory_rpc::REGISTRY_KEY,
         Arc::new(FakeDirectory(Some(Vec::new()))),
     );
     w.init(&ctx).unwrap();
@@ -1687,7 +1687,7 @@ async fn a_faulting_handler_does_not_advance_its_checkpoint_and_backs_off() {
     let w = WalletModule::new();
     w.register(&ctx).unwrap();
     ctx.registry().provide::<dyn accountsapi::Directory>(
-        key("accounts", "directory"),
+        accountsapi::directory_rpc::REGISTRY_KEY,
         Arc::new(FakeDirectory(Some(Vec::new()))),
     );
     w.init(&ctx).unwrap();

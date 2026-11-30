@@ -28,9 +28,8 @@ pub use service::{Service, ROLE_EXISTS, ROLE_IN_USE, STALE_REVISION};
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
-use authzapi::{AuthzCatalog, AuthzQuery, AuthzWrite, AUTHZ_QUERY_KEY};
+use authzapi::{AuthzCatalog, AuthzQuery, AuthzWrite};
 use lifecycle::{Context, Ddl, Module};
-use registry::key;
 
 /// `kinds` is created after `roles` so its creator-role foreign key can reference it. That
 /// key is DEFERRABLE INITIALLY DEFERRED: the first declaration inserts a kind and its creator
@@ -152,11 +151,11 @@ impl Module for Authz {
             .set(svc.clone())
             .map_err(|_| anyhow::anyhow!("authz.register ran twice"))?;
         ctx.registry()
-            .provide::<dyn AuthzCatalog>(key("authz", "authz_catalog"), svc.clone());
+            .provide::<dyn AuthzCatalog>(authzapi::authz_catalog_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
-            .provide::<dyn AuthzWrite>(key("authz", "authz_write"), svc.clone());
+            .provide::<dyn AuthzWrite>(authzapi::authz_write_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
-            .provide::<dyn AuthzQuery>(AUTHZ_QUERY_KEY, svc);
+            .provide::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
@@ -200,7 +199,7 @@ impl Module for Authz {
         // In the split a `remote::Stub` swaps an edge-backed client under the same key.
         let directory = ctx
             .registry()
-            .require::<dyn accountsapi::Directory>(&key("accounts", "directory"));
+            .require::<dyn accountsapi::Directory>(accountsapi::directory_rpc::REGISTRY_KEY);
         let _ = svc.directory.set(directory);
 
         ctx.contribute(

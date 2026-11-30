@@ -107,11 +107,11 @@ async fn over_edge(
     }
     let catalog = ctx
         .registry()
-        .try_require::<dyn AuthzCatalog>(&registry::key("authz", "authz_catalog"))
+        .try_require::<dyn AuthzCatalog>(authzapi::authz_catalog_rpc::REGISTRY_KEY)
         .expect("remote_factories provides authz.authz_catalog");
     let query = ctx
         .registry()
-        .try_require::<dyn AuthzQuery>(authzapi::AUTHZ_QUERY_KEY)
+        .try_require::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY)
         .expect("remote_factories provides authz.authz_query");
     (catalog, query, running)
 }

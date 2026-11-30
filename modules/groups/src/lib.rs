@@ -42,7 +42,6 @@ use accountsapi::Directory;
 use async_trait::async_trait;
 use groupsapi::{Membership, Player};
 use lifecycle::{Context, Ddl, Module};
-use registry::key;
 
 /// `memberships_role_check` is an EQUIVALENCE, not an implication: a `member` row must
 /// carry a role AND a non-`member` row must not. The forward half alone would admit
@@ -140,9 +139,9 @@ impl Module for Groups {
             .map_err(|_| anyhow::anyhow!("groups.register ran twice"))?;
 
         ctx.registry()
-            .provide::<dyn Membership>(key("groups", "membership"), svc.clone());
+            .provide::<dyn Membership>(groupsapi::membership_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
-            .provide::<dyn Player>(key("groups", "player"), svc);
+            .provide::<dyn Player>(groupsapi::player_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
@@ -213,7 +212,7 @@ impl Module for Groups {
         // SAME key, so this line is topology-blind.
         let directory = ctx
             .registry()
-            .require::<dyn Directory>(&key("accounts", "directory"));
+            .require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY);
         let _ = svc.directory.set(directory);
 
         // Contributed unconditionally: whichever process hosts groups serves its admin panels.

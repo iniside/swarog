@@ -24,7 +24,7 @@ async fn wired(fx: &Fixture) -> (Context, Party, TestTransport) {
     let ctx = Context::with_db_and_transport(fx.pool.clone(), transport.handle());
     ctx.push().install(fx.sink.clone());
     ctx.registry().provide::<dyn Directory>(
-        registry::key("accounts", "directory"),
+        accountsapi::directory_rpc::REGISTRY_KEY,
         fx.dir.clone() as Arc<dyn Directory>,
     );
     let module = Party::new();

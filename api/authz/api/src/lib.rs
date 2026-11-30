@@ -28,9 +28,6 @@ use opsapi::Error;
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
-/// The registry key of [`AuthzQuery`], local or remote: `registry::key("authz", "authz_query")`.
-pub const AUTHZ_QUERY_KEY: &str = "authz.authz_query";
-
 /// Bytes of a kind, owner, action or role name: ASCII `[a-z0-9][a-z0-9._-]*`.
 pub const MAX_NAME_BYTES: usize = 64;
 /// Bytes of a resource id: any non-empty UTF-8 without control characters.

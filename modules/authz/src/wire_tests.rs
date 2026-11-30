@@ -32,7 +32,7 @@ async fn served(pool: &PgPool, known: &[&str]) -> (Arc<Service>, Wire) {
     module.register(&ctx).unwrap();
     let fake = FakeDirectory(Some(known.iter().map(|id| id.to_string()).collect()));
     ctx.registry()
-        .provide::<dyn accountsapi::Directory>(key("accounts", "directory"), Arc::new(fake));
+        .provide::<dyn accountsapi::Directory>(accountsapi::directory_rpc::REGISTRY_KEY, Arc::new(fake));
     module.migrate(&ctx).await.unwrap();
     module.init(&ctx).unwrap();
 

@@ -2104,7 +2104,9 @@ impl Accounts {
         svc.providers
             .set(Arc::new(config.providers(&svc.store.pool)))
             .map_err(|_| anyhow::anyhow!("accounts.init ran twice"))?;
-        if let Some(authz) = ctx.registry().try_require::<dyn authzapi::AuthzQuery>(authzapi::AUTHZ_QUERY_KEY) {
+        if let Some(authz) =
+            ctx.registry().try_require::<dyn authzapi::AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY)
+        {
             svc.authz.set(authz).map_err(|_| anyhow::anyhow!("accounts.init ran twice"))?;
         }
 
@@ -2209,17 +2211,17 @@ impl Module for Accounts {
             .map_err(|_| anyhow::anyhow!("accounts.register ran twice"))?;
 
         ctx.registry().provide::<dyn accountsapi::TokenState>(
-            registry::key("accounts", "token_state"),
+            accountsapi::token_state_rpc::REGISTRY_KEY,
             svc.clone(),
         );
         ctx.registry()
-            .provide::<dyn accountsapi::Auth>(registry::key("accounts", "auth"), svc.clone());
+            .provide::<dyn accountsapi::Auth>(accountsapi::auth_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry().provide::<dyn accountsapi::Directory>(
-            registry::key("accounts", "directory"),
+            accountsapi::directory_rpc::REGISTRY_KEY,
             svc.clone(),
         );
         ctx.registry().provide::<dyn accountsapi::ClientDirectory>(
-            registry::key("accounts", "client_directory"),
+            accountsapi::client_directory_rpc::REGISTRY_KEY,
             svc,
         );
         Ok(())

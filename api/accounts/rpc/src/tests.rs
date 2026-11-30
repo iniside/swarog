@@ -48,7 +48,7 @@ fn provide_factories_provides_token_state_without_contributing_routes() {
     // key + generated Client the bundled path uses (so it dials the peer identically).
     assert!(
         ctx.registry()
-            .try_require::<dyn TokenState>(&registry::key("accounts", "token_state"))
+            .try_require::<dyn TokenState>(accountsapi::token_state_rpc::REGISTRY_KEY)
             .is_some(),
         "accounts.token_state must resolve to an Arc<dyn TokenState> on the provide-only path"
     );
@@ -69,7 +69,7 @@ fn provide_factories_provides_token_state_without_contributing_routes() {
     // register/login/loginFederated/me over the edge from describe, never via a typed require.
     assert!(
         ctx.registry()
-            .try_require::<dyn Auth>(&registry::key("accounts", "auth"))
+            .try_require::<dyn Auth>(accountsapi::auth_rpc::REGISTRY_KEY)
             .is_none(),
         "provide_factories must provide only the TokenState sync dep, not dyn Auth"
     );
@@ -82,13 +82,13 @@ fn remote_factories_still_bundles_provide_and_auth_routes() {
     // The capability clients still resolve (the bundled full path is unchanged).
     assert!(
         ctx.registry()
-            .try_require::<dyn TokenState>(&registry::key("accounts", "token_state"))
+            .try_require::<dyn TokenState>(accountsapi::token_state_rpc::REGISTRY_KEY)
             .is_some(),
         "bundled path provides accounts.token_state"
     );
     assert!(
         ctx.registry()
-            .try_require::<dyn Auth>(&registry::key("accounts", "auth"))
+            .try_require::<dyn Auth>(accountsapi::auth_rpc::REGISTRY_KEY)
             .is_some(),
         "bundled path still provides accounts.auth"
     );

@@ -187,9 +187,9 @@ fn try_wired(catalog: Arc<dyn AuthzCatalog>, vars: Env) -> anyhow::Result<(Conte
     let lazy = sqlx::postgres::PgPoolOptions::new().connect_lazy("postgres://unused@127.0.0.1:1/unused").unwrap();
     let ctx = Context::with_db(lazy);
     let registry = ctx.registry();
-    registry.provide::<dyn AuthzCatalog>(key("authz", "authz_catalog"), catalog);
-    registry.provide::<dyn AuthzWrite>(key("authz", "authz_write"), Arc::new(Unused));
-    registry.provide::<dyn AuthzQuery>(AUTHZ_QUERY_KEY, Arc::new(Unused));
+    registry.provide::<dyn AuthzCatalog>(authzapi::authz_catalog_rpc::REGISTRY_KEY, catalog);
+    registry.provide::<dyn AuthzWrite>(authzapi::authz_write_rpc::REGISTRY_KEY, Arc::new(Unused));
+    registry.provide::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY, Arc::new(Unused));
     let module = Lore::with_env(vars);
     module.register(&ctx)?;
     module.init(&ctx)?;

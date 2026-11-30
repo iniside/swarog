@@ -42,7 +42,7 @@ fn apply(factories: Vec<remote::RemoteFactory>) -> Context {
 fn assert_keys_provided_and_routeless(ctx: &Context, path: &str) {
     assert!(
         ctx.registry()
-            .try_require::<dyn Keys>(&registry::key("apikeys", "keys"))
+            .try_require::<dyn Keys>(apikeysapi::keys_rpc::REGISTRY_KEY)
             .is_some(),
         "{path}: apikeys.keys must resolve to an Arc<dyn Keys>"
     );

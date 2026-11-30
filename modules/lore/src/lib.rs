@@ -36,10 +36,9 @@ use std::ffi::OsString;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
-use authzapi::{AuthzCatalog, AuthzQuery, AuthzWrite, ResourceServer, AUTHZ_QUERY_KEY};
+use authzapi::{AuthzCatalog, AuthzQuery, AuthzWrite, ResourceServer};
 use catalog::CatalogState;
 use lifecycle::{Context, Ddl, Module};
-use registry::key;
 use service::Service;
 use tokio::task::JoinHandle;
 
@@ -133,9 +132,9 @@ impl Module for Lore {
             None => tracing::info!("lore: LORE_AUDIENCE and LORE_RESOURCE_TEMPLATE unset, so no resource server"),
         }
         let registry = ctx.registry();
-        let catalog = registry.require::<dyn AuthzCatalog>(&key("authz", "authz_catalog"));
-        let write = registry.require::<dyn AuthzWrite>(&key("authz", "authz_write"));
-        let query = registry.require::<dyn AuthzQuery>(AUTHZ_QUERY_KEY);
+        let catalog = registry.require::<dyn AuthzCatalog>(authzapi::authz_catalog_rpc::REGISTRY_KEY);
+        let write = registry.require::<dyn AuthzWrite>(authzapi::authz_write_rpc::REGISTRY_KEY);
+        let query = registry.require::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY);
         self.catalog
             .set(catalog)
             .map_err(|_| anyhow::anyhow!("lore.init ran twice"))?;

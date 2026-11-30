@@ -27,7 +27,6 @@ use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use lifecycle::{Context, Module};
-use registry::key;
 use storageapi::Player;
 
 pub(crate) fn internal<E: std::fmt::Display>(e: E) -> opsapi::Error {
@@ -76,7 +75,7 @@ impl Module for Storage {
             .map_err(|_| anyhow::anyhow!("storage.register ran twice"))?;
 
         ctx.registry()
-            .provide::<dyn Player>(key("storage", "player"), svc);
+            .provide::<dyn Player>(storageapi::player_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 

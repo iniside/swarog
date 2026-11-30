@@ -20,7 +20,7 @@ async fn authz_is_an_optional_stub_at_the_wired_address() {
 
     assert!(
         ctx.registry()
-            .try_require::<dyn authzapi::AuthzQuery>(authzapi::AUTHZ_QUERY_KEY)
+            .try_require::<dyn authzapi::AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY)
             .is_some(),
         "the stub provides the authz query accounts looks up"
     );

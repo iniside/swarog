@@ -275,7 +275,7 @@ impl Module for ApiKeys {
             .map_err(|_| anyhow::anyhow!("apikeys.register ran twice"))?;
 
         ctx.registry()
-            .provide::<dyn apikeysapi::Keys>(registry::key("apikeys", "keys"), svc);
+            .provide::<dyn apikeysapi::Keys>(apikeysapi::keys_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 

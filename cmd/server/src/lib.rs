@@ -54,10 +54,10 @@ pub fn modules(
         Box::new(admin::Admin::new()),
         Box::new(audit::Audit::new()),           // append-only event ledger; owns schema "audit", records durable events in-process
         Box::new(scheduler::Scheduler::new()),   // data-driven durable event source; owns schema "scheduler", emits scheduler.fired
-        Box::new(rating::Rating::new()),         // in-memory MMR; provides "rating.mmr_reader", reacts to match.finished (+15/-15)
+        Box::new(rating::Rating::new()),         // in-memory MMR; provides ratingapi::MmrReader, reacts to match.finished (+15/-15)
         Box::new(match_module::MatchModule::new()), // records matches (schema "match"); reads rating sync, emits match.finished durably
         Box::new(leaderboard::LeaderboardModule::new()), // win tally; owns schema "leaderboard", reacts to match.finished, serves GET /leaderboard
-        Box::new(apikeys::ApiKeys::new()),       // API-key policy store: schema "apikeys", provides "apikeys.keys" for the gateway's key check
+        Box::new(apikeys::ApiKeys::new()),       // API-key policy store: schema "apikeys", provides apikeysapi::Keys for the gateway's key check
         Box::new(wallet::WalletModule::new()),   // player currency balances + ledger: schema "wallet", reads config for the starter grant, emits wallet.changed
         Box::new(notifications::NotificationsModule::new()), // per-player in-app inbox: schema "notifications", fans in wallet.changed + player.promoted, prunes on scheduler.fired
         Box::new(mail::MailModule::new()), // outbound email: schema "mail", consumes mail.send_requested durably

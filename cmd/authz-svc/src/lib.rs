@@ -8,8 +8,9 @@ use lifecycle::{Module, ProcessWiring};
 
 /// authz-svc hosts authz and fills its `accounts` dependency with a `remote::Stub` that
 /// dials accounts-svc over the QUIC edge: `Authz::requires` declares `accounts` and its
-/// `init` resolves `require::<dyn Directory>(key("accounts","directory"))` (a grant checks its
-/// player exists), so the stub `provide`s an edge-backed `Directory` under the same key.
+/// `init` resolves `require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY)` (a
+/// grant checks its player exists), so the stub `provide`s an edge-backed `Directory` under
+/// the same key.
 pub fn modules(wiring: &ProcessWiring) -> Vec<Box<dyn Module>> {
     vec![
         Box::new(metrics::Metrics::new()), // core-infra: mounts GET /metrics + contributes the record layer

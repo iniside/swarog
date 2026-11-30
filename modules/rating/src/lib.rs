@@ -20,7 +20,6 @@ use async_trait::async_trait;
 use lifecycle::{Context, Ddl, Module};
 use opsapi::Error;
 use ratingapi::MmrReader;
-use registry::key;
 use sqlx::{PgConnection, PgPool};
 
 /// A player's starting rating when never seen before.
@@ -146,7 +145,7 @@ impl Module for Rating {
     /// `REGISTER` (it Provides `MmrReader` in phase 1) + `MIGRATE` (it owns schema
     /// `rating`); `init` wires the subscription + edge face.
     /// Phase 1, BEFORE any `init`: builds the pool-backed service and offers it under the
-    /// canonical `rating.mmr_reader` key, so `match`'s `require::<dyn MmrReader>`
+    /// canonical `ratingapi::mmr_reader_rpc::REGISTRY_KEY`, so `match`'s `require::<dyn MmrReader>`
     /// resolves regardless of registration order.
     fn register(&self, ctx: &Context) -> anyhow::Result<()> {
         let pool = ctx
@@ -158,7 +157,7 @@ impl Module for Rating {
             .set(svc.clone())
             .map_err(|_| anyhow::anyhow!("rating.register ran twice"))?;
         ctx.registry()
-            .provide::<dyn MmrReader>(key("rating", "mmr_reader"), svc);
+            .provide::<dyn MmrReader>(ratingapi::mmr_reader_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
