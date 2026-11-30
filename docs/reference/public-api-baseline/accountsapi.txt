@@ -304,6 +304,7 @@ pub const accountsapi::auth_rpc::METHOD_LOGIN_FEDERATED: &str
 pub const accountsapi::auth_rpc::METHOD_ME: &str
 pub const accountsapi::auth_rpc::METHOD_REFRESH: &str
 pub const accountsapi::auth_rpc::METHOD_REGISTER: &str
+pub const accountsapi::auth_rpc::REGISTRY_KEY: &str
 pub fn accountsapi::auth_rpc::describe() -> opsapi::DescribeManifest
 pub fn accountsapi::auth_rpc::operations(alloc::rcs::arc::Arc<(dyn accountsapi::Auth + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn accountsapi::auth_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
@@ -340,6 +341,7 @@ impl core::marker::UnsafeUnpin for accountsapi::client_directory_rpc::FindClient
 impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::client_directory_rpc::FindClientResponse
 impl core::panic::unwind_safe::UnwindSafe for accountsapi::client_directory_rpc::FindClientResponse
 pub const accountsapi::client_directory_rpc::METHOD_FIND_CLIENT: &str
+pub const accountsapi::client_directory_rpc::REGISTRY_KEY: &str
 pub fn accountsapi::client_directory_rpc::describe() -> opsapi::DescribeManifest
 pub fn accountsapi::client_directory_rpc::operations(alloc::rcs::arc::Arc<(dyn accountsapi::ClientDirectory + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn accountsapi::client_directory_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
@@ -407,6 +409,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::directory_rpc::Pla
 impl core::panic::unwind_safe::UnwindSafe for accountsapi::directory_rpc::PlayersByIdResponse
 pub const accountsapi::directory_rpc::METHOD_FIND_BY_HANDLE: &str
 pub const accountsapi::directory_rpc::METHOD_PLAYERS_BY_ID: &str
+pub const accountsapi::directory_rpc::REGISTRY_KEY: &str
 pub fn accountsapi::directory_rpc::describe() -> opsapi::DescribeManifest
 pub fn accountsapi::directory_rpc::operations(alloc::rcs::arc::Arc<(dyn accountsapi::Directory + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn accountsapi::directory_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
@@ -455,6 +458,7 @@ impl core::marker::UnsafeUnpin for accountsapi::token_state_rpc::TokenStateRespo
 impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::token_state_rpc::TokenStateResponse
 impl core::panic::unwind_safe::UnwindSafe for accountsapi::token_state_rpc::TokenStateResponse
 pub const accountsapi::token_state_rpc::METHOD_TOKEN_STATE: &str
+pub const accountsapi::token_state_rpc::REGISTRY_KEY: &str
 pub fn accountsapi::token_state_rpc::describe() -> opsapi::DescribeManifest
 pub fn accountsapi::token_state_rpc::operations(alloc::rcs::arc::Arc<(dyn accountsapi::TokenState + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn accountsapi::token_state_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>

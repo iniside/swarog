@@ -14,6 +14,9 @@
 //!     `status: opsapi::Status` is the DOMAIN outcome riding INSIDE the payload
 //!     envelope (an edge-level `ok:false` is a separate *transport* failure),
 //!   - `METHOD_<NAME>: &str = "<prefix>.<lowerCamel(name)>"` consts,
+//!   - `REGISTRY_KEY: &str = "<prefix>.<snake(trait)>"`, the capability's registry
+//!     key, local or remote — the one spelling of what `registry::key(prefix,
+//!     snake_trait)` computes,
 //!   - for `#[http(...)]`-annotated methods only, `operations(impl) ->
 //!     Vec<opsapi::OpSet>` and `route_bindings() -> Vec<opsapi::RouteBinding>` (the
 //!     decode/encode/local glue the gateway routes over), plus `describe() ->
@@ -42,9 +45,9 @@
 //!   - `register_server(&mut edge::Server, Arc<dyn Trait>)` installing one
 //!     `handle_identity` adapter per method,
 //!   - `provide_remote(&registry::Registry, Arc<dyn opsapi::Caller>)` — provides the
-//!     generated `Client` under the capability's canonical key
-//!     (`registry::key(prefix, snake_trait)`); the building block for each glue
-//!     crate's hand-written `remote_factories()` (the Step-4 generic-`remote` seam).
+//!     generated `Client` under the capability's canonical key (`REGISTRY_KEY`);
+//!     the building block for each glue crate's hand-written `remote_factories()`
+//!     (the Step-4 generic-`remote` seam).
 //!
 //! The glue crate's `lib.rs` must `use <name>api::*;` (plus `opsapi::{Error,
 //! Identity}`) so the signatures' domain types resolve at the invocation site.
@@ -215,6 +218,9 @@ fn expand(
         .replace('-', "_");
     let api_ident = format_ident!("{}", api_name);
     let prefix_lit = &args.prefix;
+    // The capability's registry key, spelled exactly as `registry::key(prefix, snake)`
+    // builds it; a literal so it is a const.
+    let registry_key = format!("{}.{}", args.prefix, snake);
     // A literal `$` token for the macro_rules matcher/transcriber (quote! cannot
     // spell `$` directly).
     let d = proc_macro2::Punct::new('$', proc_macro2::Spacing::Alone);
@@ -235,6 +241,10 @@ fn expand(
                 non_upper_case_globals
             )]
             use super::*;
+
+            /// This capability's registry key, local or remote: the key its module
+            /// provides the impl under and a consumer requires it by.
+            pub const REGISTRY_KEY: &str = #registry_key;
 
             // Method-name consts (wire identifiers).
             #(#consts)*
@@ -413,9 +423,6 @@ fn expand_glue(glue: GlueInput) -> syn::Result<TokenStream2> {
         .map(|m| gen_server_adapter(m, &qual))
         .collect::<Vec<_>>();
 
-    let prefix_lit = &glue.prefix;
-    let snake_lit = &snake;
-
     let expanded = quote! {
         #[doc = "Generated transport glue (see `rpc_macro`). One module per `#[rpc]` trait; re-exports the api crate's pure module."]
         pub mod #module_ident {
@@ -469,8 +476,8 @@ fn expand_glue(glue: GlueInput) -> syn::Result<TokenStream2> {
             }
 
             /// Provides the generated [`Client`] under this capability's canonical
-            /// registry key (`registry::key(prefix, snake_trait)`), so a co-hosted
-            /// consumer's `require::<dyn Trait>` resolves to the edge-backed client.
+            /// registry key (`REGISTRY_KEY`), so a co-hosted consumer's
+            /// `require::<dyn Trait>` resolves to the edge-backed client.
             /// The building block for the glue crate's `remote_factories()`.
             pub fn provide_remote(
                 reg: &::registry::Registry,
@@ -478,7 +485,7 @@ fn expand_glue(glue: GlueInput) -> syn::Result<TokenStream2> {
             ) {
                 let __client: ::std::sync::Arc<dyn #trait_path> =
                     ::std::sync::Arc::new(Client::new(caller));
-                reg.provide::<dyn #trait_path>(::registry::key(#prefix_lit, #snake_lit), __client);
+                reg.provide::<dyn #trait_path>(#qual REGISTRY_KEY, __client);
             }
         }
     };

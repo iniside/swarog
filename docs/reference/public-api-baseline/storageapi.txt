@@ -141,6 +141,7 @@ pub const storageapi::player_rpc::METHOD_DELETE: &str
 pub const storageapi::player_rpc::METHOD_GET: &str
 pub const storageapi::player_rpc::METHOD_LIST: &str
 pub const storageapi::player_rpc::METHOD_PUT: &str
+pub const storageapi::player_rpc::REGISTRY_KEY: &str
 pub fn storageapi::player_rpc::describe() -> opsapi::DescribeManifest
 pub fn storageapi::player_rpc::operations(alloc::rcs::arc::Arc<(dyn storageapi::Player + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn storageapi::player_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>

@@ -32,6 +32,7 @@ impl core::marker::UnsafeUnpin for charactersapi::ownership_rpc::OwnerOfResponse
 impl core::panic::unwind_safe::RefUnwindSafe for charactersapi::ownership_rpc::OwnerOfResponse
 impl core::panic::unwind_safe::UnwindSafe for charactersapi::ownership_rpc::OwnerOfResponse
 pub const charactersapi::ownership_rpc::METHOD_OWNER_OF: &str
+pub const charactersapi::ownership_rpc::REGISTRY_KEY: &str
 pub fn charactersapi::ownership_rpc::describe() -> opsapi::DescribeManifest
 pub fn charactersapi::ownership_rpc::operations(alloc::rcs::arc::Arc<(dyn charactersapi::Ownership + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn charactersapi::ownership_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
@@ -135,6 +136,7 @@ impl core::panic::unwind_safe::UnwindSafe for charactersapi::player_rpc::ListRes
 pub const charactersapi::player_rpc::METHOD_CREATE: &str
 pub const charactersapi::player_rpc::METHOD_DELETE: &str
 pub const charactersapi::player_rpc::METHOD_LIST: &str
+pub const charactersapi::player_rpc::REGISTRY_KEY: &str
 pub fn charactersapi::player_rpc::describe() -> opsapi::DescribeManifest
 pub fn charactersapi::player_rpc::operations(alloc::rcs::arc::Arc<(dyn charactersapi::Player + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn charactersapi::player_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>

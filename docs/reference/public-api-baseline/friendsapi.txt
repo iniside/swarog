@@ -198,6 +198,7 @@ pub const friendsapi::player_rpc::METHOD_LIST: &str
 pub const friendsapi::player_rpc::METHOD_PENDING: &str
 pub const friendsapi::player_rpc::METHOD_REMOVE: &str
 pub const friendsapi::player_rpc::METHOD_REQUEST: &str
+pub const friendsapi::player_rpc::REGISTRY_KEY: &str
 pub fn friendsapi::player_rpc::describe() -> opsapi::DescribeManifest
 pub fn friendsapi::player_rpc::operations(alloc::rcs::arc::Arc<(dyn friendsapi::Player + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn friendsapi::player_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>

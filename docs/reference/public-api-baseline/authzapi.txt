@@ -65,6 +65,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_catalog_rpc::De
 impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_catalog_rpc::DeclareResourceServerResponse
 pub const authzapi::authz_catalog_rpc::METHOD_DECLARE_KIND: &str
 pub const authzapi::authz_catalog_rpc::METHOD_DECLARE_RESOURCE_SERVER: &str
+pub const authzapi::authz_catalog_rpc::REGISTRY_KEY: &str
 pub fn authzapi::authz_catalog_rpc::describe() -> opsapi::DescribeManifest
 pub fn authzapi::authz_catalog_rpc::operations(alloc::rcs::arc::Arc<(dyn authzapi::AuthzCatalog + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn authzapi::authz_catalog_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
@@ -269,6 +270,7 @@ pub const authzapi::authz_query_rpc::METHOD_HOLDERS: &str
 pub const authzapi::authz_query_rpc::METHOD_HOLDERS_OF_KIND: &str
 pub const authzapi::authz_query_rpc::METHOD_RESOURCES_FOR: &str
 pub const authzapi::authz_query_rpc::METHOD_RESOURCE_ACCESS: &str
+pub const authzapi::authz_query_rpc::REGISTRY_KEY: &str
 pub fn authzapi::authz_query_rpc::describe() -> opsapi::DescribeManifest
 pub fn authzapi::authz_query_rpc::operations(alloc::rcs::arc::Arc<(dyn authzapi::AuthzQuery + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn authzapi::authz_query_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
@@ -402,6 +404,7 @@ pub const authzapi::authz_write_rpc::METHOD_DROP_RESOURCE: &str
 pub const authzapi::authz_write_rpc::METHOD_GRANT: &str
 pub const authzapi::authz_write_rpc::METHOD_GRANT_CREATOR: &str
 pub const authzapi::authz_write_rpc::METHOD_REVOKE: &str
+pub const authzapi::authz_write_rpc::REGISTRY_KEY: &str
 pub fn authzapi::authz_write_rpc::describe() -> opsapi::DescribeManifest
 pub fn authzapi::authz_write_rpc::operations(alloc::rcs::arc::Arc<(dyn authzapi::AuthzWrite + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn authzapi::authz_write_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>

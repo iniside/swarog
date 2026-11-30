@@ -33,6 +33,7 @@ impl core::marker::UnsafeUnpin for groupsapi::membership_rpc::RoleOfResponse
 impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::membership_rpc::RoleOfResponse
 impl core::panic::unwind_safe::UnwindSafe for groupsapi::membership_rpc::RoleOfResponse
 pub const groupsapi::membership_rpc::METHOD_ROLE_OF: &str
+pub const groupsapi::membership_rpc::REGISTRY_KEY: &str
 pub fn groupsapi::membership_rpc::describe() -> opsapi::DescribeManifest
 pub fn groupsapi::membership_rpc::operations(alloc::rcs::arc::Arc<(dyn groupsapi::Membership + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn groupsapi::membership_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
@@ -341,6 +342,7 @@ pub const groupsapi::player_rpc::METHOD_LIST_MINE: &str
 pub const groupsapi::player_rpc::METHOD_MEMBERS: &str
 pub const groupsapi::player_rpc::METHOD_PENDING: &str
 pub const groupsapi::player_rpc::METHOD_RESPOND: &str
+pub const groupsapi::player_rpc::REGISTRY_KEY: &str
 pub fn groupsapi::player_rpc::describe() -> opsapi::DescribeManifest
 pub fn groupsapi::player_rpc::operations(alloc::rcs::arc::Arc<(dyn groupsapi::Player + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn groupsapi::player_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>

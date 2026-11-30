@@ -155,6 +155,7 @@ pub const controlplane::control_plane_rpc::METHOD_MANIFESTS: &str
 pub const controlplane::control_plane_rpc::METHOD_PANEL: &str
 pub const controlplane::control_plane_rpc::METHOD_PREPARE: &str
 pub const controlplane::control_plane_rpc::METHOD_SEARCH: &str
+pub const controlplane::control_plane_rpc::REGISTRY_KEY: &str
 pub fn controlplane::control_plane_rpc::describe() -> opsapi::DescribeManifest
 pub fn controlplane::control_plane_rpc::operations(alloc::rcs::arc::Arc<(dyn controlplane::ControlPlane + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn controlplane::control_plane_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>

@@ -65,6 +65,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for walletapi::player_rpc::MyBalanc
 impl core::panic::unwind_safe::UnwindSafe for walletapi::player_rpc::MyBalancesResponse
 pub const walletapi::player_rpc::METHOD_LIST_CURRENCIES: &str
 pub const walletapi::player_rpc::METHOD_MY_BALANCES: &str
+pub const walletapi::player_rpc::REGISTRY_KEY: &str
 pub fn walletapi::player_rpc::describe() -> opsapi::DescribeManifest
 pub fn walletapi::player_rpc::operations(alloc::rcs::arc::Arc<(dyn walletapi::Player + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn walletapi::player_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
@@ -193,6 +194,7 @@ pub const walletapi::wallet_rpc::METHOD_BALANCES: &str
 pub const walletapi::wallet_rpc::METHOD_CREDIT: &str
 pub const walletapi::wallet_rpc::METHOD_CURRENCIES: &str
 pub const walletapi::wallet_rpc::METHOD_DEBIT: &str
+pub const walletapi::wallet_rpc::REGISTRY_KEY: &str
 pub fn walletapi::wallet_rpc::describe() -> opsapi::DescribeManifest
 pub fn walletapi::wallet_rpc::operations(alloc::rcs::arc::Arc<(dyn walletapi::Wallet + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn walletapi::wallet_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>

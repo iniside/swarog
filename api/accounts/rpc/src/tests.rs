@@ -114,3 +114,27 @@ fn remote_factories_still_bundles_provide_and_auth_routes() {
         "BINDING_SLOT matches the auth route Operations"
     );
 }
+
+#[test]
+fn registry_key_is_the_key_provide_remote_uses() {
+    use accountsapi::{ClientDirectory, Directory};
+
+    // Each generated `REGISTRY_KEY` is the key `registry::key(prefix, snake_trait)` builds.
+    assert_eq!(accountsapi::auth_rpc::REGISTRY_KEY, registry::key("accounts", "auth"));
+    assert_eq!(
+        accountsapi::client_directory_rpc::REGISTRY_KEY,
+        registry::key("accounts", "client_directory")
+    );
+    assert_eq!(accountsapi::directory_rpc::REGISTRY_KEY, registry::key("accounts", "directory"));
+    assert_eq!(accountsapi::token_state_rpc::REGISTRY_KEY, registry::key("accounts", "token_state"));
+
+    // And the generated `provide_remote` provides each client under that same key.
+    let ctx = apply(crate::remote_factories());
+    let reg = ctx.registry();
+    assert!(reg.try_require::<dyn Auth>(accountsapi::auth_rpc::REGISTRY_KEY).is_some());
+    assert!(reg
+        .try_require::<dyn ClientDirectory>(accountsapi::client_directory_rpc::REGISTRY_KEY)
+        .is_some());
+    assert!(reg.try_require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY).is_some());
+    assert!(reg.try_require::<dyn TokenState>(accountsapi::token_state_rpc::REGISTRY_KEY).is_some());
+}

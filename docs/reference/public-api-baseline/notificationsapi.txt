@@ -99,6 +99,7 @@ impl core::panic::unwind_safe::UnwindSafe for notificationsapi::player_rpc::Mark
 pub const notificationsapi::player_rpc::METHOD_DELETE: &str
 pub const notificationsapi::player_rpc::METHOD_LIST: &str
 pub const notificationsapi::player_rpc::METHOD_MARK_READ: &str
+pub const notificationsapi::player_rpc::REGISTRY_KEY: &str
 pub fn notificationsapi::player_rpc::describe() -> opsapi::DescribeManifest
 pub fn notificationsapi::player_rpc::operations(alloc::rcs::arc::Arc<(dyn notificationsapi::Player + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn notificationsapi::player_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
