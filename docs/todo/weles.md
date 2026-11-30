@@ -1,6 +1,6 @@
 # Weles
 
-Last updated: 2026-11-29
+Last updated: 2026-11-30
 
 ## In progress
 
@@ -81,6 +81,14 @@ _None._
   WELES-27. The design relies on the OS service manager restarting the agent and states the
   agent cannot be installed as one today; the root/privilege requirement is unstated.
   Source: docs/reference/weles-design.md:120 and :468-472 (2026-07-21).
+
+### Known limits (lore-user-service step 2b)
+
+- [ ] **Fleet manifests copy processctl's proof env by hand**
+  weles/fleet.*.toml and their goldens in weles/master/src/manifest_tests.rs repeat proof values such as
+  `PROOF_LORE_ROOT_DOMAINS` from tools/processctl; changing the constant leaves the manifests stale with every test
+  green. Fix: a test that compares the parsed manifests' env with processctl's fleet and monolith env for the shared
+  keys. Source: proof-auditor of bf559175 (2026-11-30).
 
 ### Known limits (lore-token-exchange step 6)
 
