@@ -39,6 +39,7 @@ mod audit_admin_checks;
 mod authz_admin_checks;
 mod authz_checks;
 mod characters_admin_checks;
+mod client_credentials_checks;
 mod expected_red;
 mod friends_admin_checks;
 mod groups_admin_checks;
@@ -551,6 +552,8 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> 
     lore_checks::assertions(ctx, pool, p, &m, &m, None, "m").await;
     // [LX1m]-[LX3m] the Lore token exchange on the monolith's own router; [LX4] is split-only.
     Box::pin(lore_exchange_checks::assertions(ctx, pool, p, &m, &jar, lore_exchange_checks::Topology::Monolith, "m")).await;
+    // [CC1m]-[CC4m] the client_credentials grant on the monolith's own router, every call in-process.
+    Box::pin(client_credentials_checks::assertions(ctx, pool, p, &m, &jar, "m")).await;
     // Boxed: keeps `run`'s future small.
     Box::pin(scheduler_admin_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
     Box::pin(audit_admin_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
@@ -6055,6 +6058,12 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> Resul
         .parse()
         .context("authz edge address")?;
     Box::pin(lore_exchange_checks::assertions(ctx, pool, p, &g, &cfg, lore_exchange_checks::Topology::Split { authz_edge }, "")).await;
+
+    // --- [CC1]-[CC4] the client_credentials grant: the client's global role set through admin-svc
+    // into authz-svc, which checks the client over accounts-svc's edge; the grant through
+    // gateway-svc into accounts-svc and over its authz stub to authz-svc; the client delete's
+    // client.deleted over the plane to authz-svc's purge.
+    Box::pin(client_credentials_checks::assertions(ctx, pool, p, &g, &cfg, "")).await;
 
     // --- [AZA1]-[AZA8] the authz admin page through admin-svc's `authz` peer into authz-svc,
     // its player cells labelled through admin-svc's `accounts` peer; the kind is declared over

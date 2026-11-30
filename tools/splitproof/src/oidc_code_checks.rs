@@ -590,7 +590,7 @@ pub(super) struct ClientRow {
 pub(super) struct Created {
     pub(super) status: u16,
     pub(super) toast: String,
-    secret: Option<String>,
+    pub(super) secret: Option<String>,
     pub(super) row: Option<ClientRow>,
 }
 
