@@ -22,7 +22,8 @@ Three seams carry all extensibility; almost everything else follows from them:
 2. **Service registry** (`registry::provide` / `require`, over `ctx.registry()`) —
    for *synchronous* needs ("ask B now, get an answer"). The consumer imports the
    provider's **contract crate** (`<name>api`, a trait — never the impl crate) and
-   `require`s `dyn Trait` under `registry::key(provider, snake_trait)`. In a split
+   `require`s `dyn Trait` under the macro-generated `<api>::<snake>_rpc::REGISTRY_KEY`
+   (`registry::key(provider, snake_trait)` only for a non-rpc key). In a split
    process, a `remote::Stub` provides an edge-backed client under the SAME key —
    the registry swap is the only difference between topologies.
    Generated RPC operations default to `opsapi::RetryMode::Never`. Only a

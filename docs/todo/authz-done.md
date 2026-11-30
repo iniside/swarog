@@ -1,7 +1,11 @@
 # Authz (done)
 
-Last updated: 2026-11-29
+Last updated: 2026-11-30
 
+- [x] **Registry keys are hand-written strings** (2026-11-30, 396f217e)
+  The `#[rpc]` macro emits `pub const REGISTRY_KEY` in each `<snake>_rpc` module and its `provide_remote` uses
+  it; every consumer of an rpc capability, authz's three included, resolves it by that constant, and
+  `AUTHZ_QUERY_KEY` is gone (fb186c89, 396f217e).
 - [x] **The resource_access doc says a Client is always Denied** (2026-11-29, service-client-credentials step 2)
   The `AuthzQuery::resource_access` doc (`api/authz/api/src/lib.rs:386-395`) now states the real order: the
   principal checks first, then NotAResource for any resource no template admits, empty or with a control

@@ -31,7 +31,8 @@ Walk the hops in order; the failure is at the first broken one:
    `APIKEYS_DEV_SEED=1`). Session verifier needs the accounts capability (or
    `GATEWAY_DEV_VERIFIER=1`).
 3. **Registry key match?** Consumer `require`s
-   `registry::key(provider, snake_trait)`; the stub must provide under the SAME
+   `<api>::<snake>_rpc::REGISTRY_KEY` (or `registry::key(provider, snake_trait)` for a
+   non-rpc key); the stub must provide under the SAME
    key. A key mismatch = works in monolith (local provider registered under the
    right key) + "capability missing" in split.
 4. **Stub present in THAT process?** The stub list is per-`cmd/*` lib. A

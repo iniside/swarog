@@ -1,12 +1,20 @@
 # Dependencies
 
-Last updated: 2026-11-27
+Last updated: 2026-11-30
 
 ## In progress
 
 _None._
 
 ## Open
+
+### Known limits (service-client-credentials step 3a)
+
+- [ ] **Unused `registry` dependencies after the generated-key switch**
+  396f217e removed the `registry::key` imports, so the `registry` entry in the Cargo.toml of authz, friends,
+  groups, lore, match, notifications, party, rating and storage (and possibly apikeys, gateway, accounts,
+  cmd/gateway-svc, api/apikeys/rpc, api/authz/rpc) may now be unused. Check each with a build and drop the dead
+  ones. Source: core-reviewer of 396f217e (2026-11-30).
 
 ### Known limits (verify-reds-fix step 4)
 
