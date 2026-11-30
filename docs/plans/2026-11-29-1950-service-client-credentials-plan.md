@@ -250,10 +250,11 @@ survive a player sweep) still holds.
 
 ### Step 5 [opus]: admin client choice
 (a) `modules/authz/src/admin.rs` (D12: the `client` field on Grants and Global, `client()` resolver, row actions on
-client rows), its admin tests and goldens.
+client rows; `FIELD_MESSAGES` maps `CLIENT_DELETED` to the `client` field, as `PLAYER_DELETED` maps to `player`),
+its admin tests and goldens.
 (b) Needs 4a. core-reviewer. Uses the existing field primitives; no new primitive.
 (c) Tests: setting a global role and a grant by client id; both or neither field set is refused; an unknown client
-id is refused; revoke on a client row.
+id is refused; a deleted client is refused on the `client` field; revoke on a client row.
 
 ### Step 6 [opus]: the `client_credentials` grant
 (a) `api/accounts/api/src/lib.rs` (`grant_types::CLIENT_CREDENTIALS`, `ALL` to 7), `accountsapi.txt:379`,
@@ -290,7 +291,8 @@ the `:986` gate → [CC2] red; drop the `client.deleted` emit → [CC4] red. Fol
 ### Step 8 [docs, sonnet, medium]: docs
 `docs/reference/accounts-oidc.md` (the grant, D1, D4, the 15-minute lag), `.claude/rules/domain-modules.md`
 (accounts: confidential clients may hold `client_credentials`, emits `client.deleted`, provides
-`ClientDirectory`; authz: client principals, the purge sub; lore: the wildcard, while "a client principal is
+`ClientDirectory`; authz: client principals, the deleted-client purge beside the deleted-player one (today the authz entry names
+only the player purge); lore: the wildcard, while "a client principal is
 Invalid" stays true for lore's own ops), the three module headers, `docs/reference/module-reference.md`,
 `docs/roadmap/feature-tracker.md`, the parent roadmap's 5d line (PATs → 12, lore client config → 8).
 
