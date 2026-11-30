@@ -264,6 +264,29 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   `aud` is the declared one, so no token is wrong; Step 6 decides whether accounts wants the raw audience exact.
   Source: core-reviewer of 5f647e58 (2026-11-29).
 
+### Known limits (service-client-credentials step 4a)
+
+- [ ] **An empty or odd client id reads as unknown, not malformed**
+  `write_principal` (`modules/authz/src/service.rs:96-101`) takes any `Client` id up to the cap, `""` and
+  control characters included: grant and global set answer NotFound `UNKNOWN_CLIENT`, revoke and clear are an Ok
+  no-op. Nothing wrong is stored. Fix: refuse such ids up front with Invalid. Source: review of 7ca0147d (2026-11-30).
+- [ ] **A client-directory Invalid would surface as Unavailable**
+  `require_client` (`service.rs:388-402`) maps every directory error to Unavailable; only the length cap is
+  pinned equal by the `const _` assert (`service.rs:127`). A future format check in `find_client` would reach
+  callers as a retryable 503. Fix: pass Invalid through, as `find_player_by_handle` does. Source: review of
+  7ca0147d (2026-11-30).
+- [ ] **Client write tests do not pin the id as given, the check order, or the lock key space**
+  `client_writes_bind_the_client_principal` uses lowercase `svc-` ids (`modules/authz/src/tests.rs:97`), so a
+  lowercasing branch passes; no test grants an unknown `Client` on an undeclared kind (the doc says
+  `UNKNOWN_CLIENT` wins); `a_client_write_waits_on_the_client_lock` gates with the production `client_lock_key`,
+  so reusing the player prefix passes. Fix: a mixed-case id, an undeclared-kind case, and
+  `client_lock_key(x) != player_lock_key(x)`. Source: proof-auditor of 7ca0147d (2026-11-30).
+- [ ] **Conformance directory stand-ins accept any id length**
+  `EveryClient` and `EveryPlayer` (`modules/authz/src/conformance.rs`) answer for an id over the cap, so moving
+  the cap check after the directory call keeps the probes green. Low impact while the caps are equal. Fix: have the
+  stand-ins return a distinct error over the cap. Source: proof-auditor of 7ca0147d (2026-11-30); `EveryPlayer`
+  part predates the step.
+
 ### Deferred
 
 - [ ] **Kind ownership is self-declared**

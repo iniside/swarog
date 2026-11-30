@@ -2,7 +2,7 @@
 
 Date: 2026-11-29
 Parent: `docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md` (Step 5d)
-Status: approved (owner, 2026-11-29); Steps 1-3b done, Step 4a next
+Status: approved (owner, 2026-11-29); Steps 1-4a done, Step 4b next
 Plan review: core-reviewer (opus, high) 2026-11-29: nine defects, all folded in below
 
 ## Context
