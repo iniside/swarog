@@ -262,6 +262,14 @@ pub fn conformance_declare_resource_server_resource_wildcard_rejected(len: usize
     server_rejected(|server| server.resource_wildcard = long(len))
 }
 
+/// One root domain of `len` bytes: `a` labels of at most 32 bytes, so only the byte cap of
+/// [`authzapi::root_domain_refusal`] refuses it, and alone it is within the list's byte cap.
+#[doc(hidden)]
+pub fn conformance_declare_resource_server_root_domain_rejected(len: usize) -> bool {
+    let domain = (0..len).map(|i| if i % 32 == 31 && i + 1 < len { '.' } else { 'a' }).collect();
+    server_rejected(|server| server.root_domains = vec![domain])
+}
+
 /// `required_action` has no bound of its own: it must be one of `actions`, which holds a
 /// [`MAX_NAME_BYTES`] action, so over the cap only that membership rule refuses it.
 #[doc(hidden)]

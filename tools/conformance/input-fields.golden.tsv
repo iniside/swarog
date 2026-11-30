@@ -36,6 +36,7 @@ authz.declareResourceServer	server.required_action	wire
 authz.declareResourceServer	server.resource_id_template	wire
 authz.declareResourceServer	server.resource_template	wire
 authz.declareResourceServer	server.resource_wildcard	wire
+authz.declareResourceServer	server.root_domains	wire
 authz.dropResource	kind	wire
 authz.dropResource	resource	wire
 authz.grant	kind	wire

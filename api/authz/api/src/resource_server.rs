@@ -1,5 +1,7 @@
 //! The field rules of a [`ResourceServer`].
 
+use std::collections::BTreeSet;
+
 use opsapi::Error;
 
 use crate::{
@@ -23,7 +25,7 @@ impl ResourceServer {
     /// grant names it. `actions` are a non-empty list under [`check_actions`], and
     /// `required_action` is one of them. The longest grant, an id of [`MAX_RESOURCE_ID_BYTES`] with
     /// every action, is at most [`MAX_RESOURCE_GRANT_BYTES`]. `root_domains` are at most
-    /// [`MAX_RESOURCE_ROOT_DOMAINS`], each one [`root_domain_refusal`] accepts, of at most
+    /// [`MAX_RESOURCE_ROOT_DOMAINS`] distinct domains, each one [`root_domain_refusal`] accepts, of at most
     /// [`MAX_RESOURCE_ROOT_DOMAINS_BYTES`] together.
     pub fn validate(&self) -> Result<(), Error> {
         web_url("server.audience", &self.audience, MAX_RESOURCE_AUDIENCE_BYTES)?;
@@ -65,6 +67,10 @@ fn root_domains(domains: &[String]) -> Result<(), Error> {
     }
     if let Some(refusal) = domains.iter().find_map(|d| root_domain_refusal(d)) {
         return Err(Error::invalid(format!("{FIELD}: {refusal}")));
+    }
+    let mut seen = BTreeSet::new();
+    if let Some(repeated) = domains.iter().find(|d| !seen.insert(d.as_str())) {
+        return Err(Error::invalid(format!("{FIELD}: {repeated:?} is repeated")));
     }
     let bytes: usize = domains.iter().map(String::len).sum();
     if bytes > MAX_RESOURCE_ROOT_DOMAINS_BYTES {

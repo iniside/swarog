@@ -113,12 +113,14 @@ exchanged and service token from that bound) proves both stay within `MAX_ACCESS
 `api/accounts/api/src/lib.rs:77`); the client caps (`clients.rs:22-23`) stay the clients' own. Contract break: DROP
 SCHEMA authz + fresh boot; `authzapi.txt` baseline hand-edited; the authz rpc and conformance constructors updated.
 Tests: validate refusals (count, bytes, grammar), the stored and answered domains.
+Errata (2026-11-30): the conformance policy row, CapCase and input-golden row for `server.root_domains` belong to
+2a (the wire field lands here), and validate also refuses a repeated root domain.
 
 ### Step 2b [opus]: the tokens carry the resource server's root_domains
 (a) accounts `resource_claims` and `service_claims` (`modules/accounts/src/jwt.rs:163-217`; `ServiceClaims`
 `:53-62` gains `root_domains`), `answer_within_bound`, the boot size check (`jwt.rs:289-373`), the false doc
 comments at `jwt.rs:160-162`; lore declares the domains from a new env `LORE_ROOT_DOMAINS` (comma list, unset =
-none, malformed fails startup) in `modules/lore/src/catalog.rs`; conformance policy row; processctl and Weles fleet
+none, malformed fails startup) in `modules/lore/src/catalog.rs`; (conformance policy row moved to 2a); processctl and Weles fleet
 env for lore (`tools/processctl/src/fleet.rs:862-865,1137`, `weles/fleet.split.toml:70-80`,
 `weles/fleet.monolith.toml:33` and their pins `fleet_tests.rs:381-404`, `weles/master/src/manifest_tests.rs`).
 (b) Needs 2a; Step 7 proves a token covering the gateway host.

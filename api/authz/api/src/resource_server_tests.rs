@@ -246,6 +246,16 @@ fn root_domains_are_a_bounded_list_of_dns_names() {
 }
 
 #[test]
+fn a_root_domain_is_declared_once() {
+    accepted(|s| s.root_domains = vec!["lore.example.com".into(), "example.com".into()]);
+    let mut server = lore();
+    server.root_domains = vec!["lore.example.com".into(), "example.com".into(), "lore.example.com".into()];
+    let err = server.validate().expect_err("a repeated domain");
+    assert_eq!(err.status, Status::Invalid);
+    assert_eq!(err.msg, "server.root_domains: \"lore.example.com\" is repeated", "{err}");
+}
+
+#[test]
 fn root_domains_are_bounded_together() {
     let rest = MAX_RESOURCE_ROOT_DOMAINS_BYTES - MAX_ROOT_DOMAIN_BYTES;
     let pair = |rest: usize| {
