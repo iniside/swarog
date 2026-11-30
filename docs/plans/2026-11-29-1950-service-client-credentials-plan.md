@@ -103,6 +103,12 @@ unknown audience → `invalid_target`; an `audience` over `MAX_RESOURCE_AUDIENCE
 `invalid_target` too (authz answers it Invalid). A request with `resource` must not also carry `audience` (`invalid_request`).
 `scope` → `invalid_scope` (as 5c).
 
+**Errata (2026-11-30):** amended by `docs/plans/2026-11-30-1128-lore-user-service-plan.md` Step 1 (owner decision 3),
+because stock Lore's `client_credentials` names no target. A confidential client holding `client_credentials` may carry
+an optional default audience (`accounts.oidc_clients.default_audience`, set by Create client); a request with neither
+`resource` nor `audience` uses it as if it named that `audience`, and stays `invalid_target` for a client without one.
+Create client refuses a default that the mint-time audience guard would refuse; that guard stays the authority.
+
 D2. **New authz op `audience_access(principal: Principal, audience: String) -> Result<ResourceAccess, Error>`** on
 `AuthzQuery`. It selects the server by audience (unique), reads the principal's global role only
 (`store.actions(kind, pk, id, None)`), requires the server's `required_action` among the held actions (same rule as

@@ -159,6 +159,58 @@ async fn each_authz_answer_maps_to_its_token_error() {
     delete_client(&pool, &s.client_id).await;
 }
 
+/// Sets the default audience of `client_id`, as the portal's Create client stores it.
+async fn set_default_audience(pool: &PgPool, client_id: &str, audience: &str) {
+    sqlx::query("UPDATE accounts.oidc_clients SET default_audience = $2 WHERE client_id = $1")
+        .bind(client_id)
+        .bind(audience)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// A request naming neither `resource` nor `audience` is `invalid_target` for a client with no
+/// default audience; once the client has one, the same request mints for it as if it named it:
+/// authz is asked `audience_access` for the default.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_naming_no_target_gets_the_default_audience() {
+    let Some(pool) = test_pool().await else { return };
+    let audience = resource_audience();
+    let s = setup(&pool, granted(&audience, wildcard())).await;
+    assert_error(s.post(&[]).await, 400, "invalid_target", "no target and no default").await;
+    assert!(s.nothing_asked(), "authz asked: {:?} {:?}", s.fake.asked(), s.fake.asked_audience());
+
+    set_default_audience(&pool, &s.client_id, &audience).await;
+    let resp = s.post(&[]).await;
+    assert_eq!(resp.status(), 200);
+    let claims = unverified_claims(json(resp).await["access_token"].as_str().unwrap());
+    assert_eq!(claims["aud"], audience.as_str());
+    assert_eq!(claims["sub"], s.client_id.as_str());
+    assert_eq!(s.fake.asked_audience(), [(s.principal(), audience.clone())]);
+    assert!(s.fake.asked().is_empty(), "no resource_access: {:?}", s.fake.asked());
+
+    delete_client(&pool, &s.client_id).await;
+}
+
+/// A named target overrides the default audience: an `audience` is asked as named, a `resource`
+/// as a resource, and a malformed `audience` is still `invalid_target`, never the default.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_named_target_overrides_the_default_audience() {
+    let Some(pool) = test_pool().await else { return };
+    let (audience, default) = (resource_audience(), resource_audience());
+    let s = setup(&pool, granted(&audience, wildcard())).await;
+    set_default_audience(&pool, &s.client_id, &default).await;
+    let padded = format!(" {audience}");
+
+    assert_eq!(s.post(&[("audience", audience.as_str())]).await.status(), 200);
+    assert_eq!(s.post(&[("resource", RESOURCE)]).await.status(), 200);
+    assert_error(s.post(&[("audience", padded.as_str())]).await, 400, "invalid_target", "a padded audience").await;
+    assert_eq!(s.fake.asked_audience(), [(s.principal(), audience.clone())], "the named audience only");
+    assert_eq!(s.fake.asked(), [(s.principal(), RESOURCE.to_string())]);
+
+    delete_client(&pool, &s.client_id).await;
+}
+
 /// A request of the wrong shape is refused before authz is asked: no target is `invalid_target`,
 /// both `resource` and `audience` `invalid_request`, a `scope` `invalid_scope`. An `audience`
 /// is taken exactly as sent: leading or trailing whitespace, a control character or one over

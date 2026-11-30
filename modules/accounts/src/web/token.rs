@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use accountsapi::grant_types::{AUTHORIZATION_CODE, CLIENT_CREDENTIALS, DEVICE_CODE, REFRESH_TOKEN, TOKEN_EXCHANGE};
 use accountsapi::scopes::OPENID;
-use accountsapi::{SWAROG_AUDIENCE, TOKEN_TYPE_ACCESS};
-use authzapi::{is_web_audience, Principal, PrincipalKind, ResourceAccess, ResourceGrant, MAX_RESOURCE_AUDIENCE_BYTES};
+use accountsapi::TOKEN_TYPE_ACCESS;
+use authzapi::{Principal, PrincipalKind, ResourceAccess, ResourceGrant, MAX_RESOURCE_AUDIENCE_BYTES};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -380,24 +380,15 @@ async fn mint_exchange_tx(
         .map_err(|e| unavailable("resource token mint", format!("{e:#}")))
 }
 
-/// Refuses (`temporarily_unavailable`, logged) an audience authz answered that no minted token may
-/// carry: [`SWAROG_AUDIENCE`] or the audience of some client's tokens, read on `conn`, so a minted
-/// token never passes the gateway's or a relying party's audience check, nor a login token the
-/// resource server's; and one that is not a web audience ([`is_web_audience`]), which no client
-/// may carry. Every mint of a resource server's token calls it inside its transaction.
+/// Refuses (`temporarily_unavailable`, logged) an audience authz answered that
+/// `Store::audience_refusal_tx` refuses, read on `conn`, so a minted token never passes the
+/// gateway's or a relying party's audience check, nor a login token the resource server's. Every
+/// mint of a resource server's token calls it inside its transaction.
 async fn refuse_unsafe_audience(svc: &Service, conn: &mut PgConnection, audience: &str) -> Result<(), TokenError> {
-    let a_client_audience = audience == SWAROG_AUDIENCE
-        || svc
-            .store
-            .client_audience_tx(conn, audience)
-            .await
-            .map_err(|e| unavailable("audience check", e))?;
-    if a_client_audience {
-        tracing::error!(%audience, "token: authz answered the audience of a client's tokens; refused to mint");
-        return Err(TokenError::Unavailable);
-    }
-    if !is_web_audience(audience) {
-        tracing::error!(%audience, "token: authz answered an audience that is not a web audience; refused to mint");
+    let refusal =
+        svc.store.audience_refusal_tx(conn, audience).await.map_err(|e| unavailable("audience check", e))?;
+    if let Some(why) = refusal {
+        tracing::error!(%audience, why, "token: authz answered an audience no minted token may carry; refused to mint");
         return Err(TokenError::Unavailable);
     }
     Ok(())
@@ -414,7 +405,7 @@ enum Target<'a> {
 /// [`MAX_RESOURCE_AUDIENCE_BYTES`], with no leading or trailing whitespace and no control
 /// character. authz compares audiences as parsed URLs, and a parse strips those, so only the
 /// declared spelling is taken.
-fn exact_audience(audience: &str) -> bool {
+pub(crate) fn exact_audience(audience: &str) -> bool {
     audience.len() <= MAX_RESOURCE_AUDIENCE_BYTES
         && audience.trim() == audience
         && !audience.chars().any(char::is_control)
@@ -422,7 +413,8 @@ fn exact_audience(audience: &str) -> bool {
 
 /// The client credentials grant (RFC 6749 §4.4) by a confidential client: a service token of the
 /// client itself for the resource server of the `resource` or of the `audience` (RFC 8693's
-/// parameter) the request names, never both. authz answers for the client principal OUTSIDE any
+/// parameter) the request names, never both, or of the client's default audience when it names
+/// neither. authz answers for the client principal OUTSIDE any
 /// accounts transaction, so no accounts row stays locked while authz is asked; then
 /// [`mint_service_tx`] re-checks the client and mints in one transaction. The token carries
 /// authz's audience and grant as answered. No refresh token.
@@ -439,7 +431,11 @@ async fn client_credentials_grant(
         (Some(_), Some(_)) => return Err(TokenError::InvalidRequest),
         (Some(resource), None) => Target::Resource(resource),
         (None, Some(audience)) if exact_audience(audience) => Target::Audience(audience),
-        (None, _) => return Err(TokenError::InvalidTarget),
+        (None, Some(_)) => return Err(TokenError::InvalidTarget),
+        (None, None) => match client.default_audience.as_deref() {
+            Some(audience) if exact_audience(audience) => Target::Audience(audience),
+            _ => return Err(TokenError::InvalidTarget),
+        },
     };
     let Some(authz) = svc.authz.get() else {
         tracing::error!("token: a client credentials grant needs authz, and this process resolved no authz query");

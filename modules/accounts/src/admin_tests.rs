@@ -14,14 +14,15 @@ use testdb::test_pool;
 
 use super::{
     fake_ip, mask, session_rows, thousands, AccountsAdmin, CREATE_ACCOUNT,
-    CREATE_CLIENT, DELETE_CLIENT, FIELD_AUDIENCE, FIELD_CONFIDENTIAL, FIELD_DEVICE_CODE_TTL, FIELD_DISPLAY_NAME,
+    CREATE_CLIENT, DELETE_CLIENT, FIELD_AUDIENCE, FIELD_CONFIDENTIAL, FIELD_DEFAULT_AUDIENCE, FIELD_DEVICE_CODE_TTL,
+    FIELD_DISPLAY_NAME,
     FIELD_EMAIL, FIELD_GRANTS, FIELD_REDIRECT_URIS, FIELD_ROOT_DOMAINS, MAX_NEEDLE_BYTES,
     PAGE_SIZE, RESET_PASSWORD, REVOKE_ALL, REVOKE_SESSION, SESSIONS_SHOWN, SET_DEVICE_CODE_TTL,
 };
 use crate::store::FamilyRow;
 use crate::web::session::BrowserSessionRow;
 use crate::tests::{
-    cleanup_player, delete_client, insert_client, suffix, test_client, wired, TEST_CLIENT_ID,
+    cleanup_player, delete_client, insert_client, insert_client_for, suffix, test_client, wired, TEST_CLIENT_ID,
 };
 
 /// A canonical uuid no registration mints: registrations are v4, this is v0.
@@ -1328,6 +1329,7 @@ async fn create_client_reveals_a_confidential_secret_once_and_stores_only_its_di
     let grants = ["authorization_code", "refresh_token", "client_credentials"];
     assert_eq!(row.grant_types, grants, "grants in grant_types::ALL order");
     assert_eq!(row.redirect_uris, ["https://game.example/callback"]);
+    assert_eq!(row.default_audience, None, "no default audience unless the form sets one");
 }
 
 /// 63 + 1 + 63 + 1 + 63 + 1 + 61 bytes: a valid root domain of exactly the 253-byte cap,
@@ -1463,6 +1465,102 @@ async fn create_client_refuses_each_bad_field_with_a_field_error_and_stores_noth
                 .await
                 .unwrap();
         assert_eq!(stored, 0, "a refused create stores no client: {key}");
+    }
+}
+
+/// A confidential client holding `client_credentials` stores the default audience it is given,
+/// trimmed.
+#[tokio::test]
+async fn create_client_stores_a_default_audience_for_client_credentials() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let admin = AccountsAdmin::new(svc);
+    let default = format!("https://lore.example/{}", suffix());
+    let call = create_client_call(
+        &format!("default-audience-{}", suffix()),
+        Some(r#"["client_credentials"]"#),
+        &[(FIELD_CONFIDENTIAL, "true"), (FIELD_DEFAULT_AUDIENCE, format!("  {default} ").as_str())],
+    );
+    let created = admin.invoke(call).await.unwrap();
+    let InvokeOutcome::Ok { reveal: Some(reveal), .. } = created else {
+        panic!("a confidential create reveals its secret: {created:?}");
+    };
+    let id = reveal.label.strip_prefix("Client created — ").expect("the label names the id").to_string();
+    let row = admin.svc.store.client(&id).await.unwrap().expect("the created client is stored");
+    let token_client = admin.svc.store.token_client(&id).await.unwrap().expect("the token endpoint reads it");
+    delete_client(&pool, &id).await;
+
+    assert_eq!(row.default_audience.as_deref(), Some(default.as_str()));
+    assert_eq!(token_client.default_audience.as_deref(), Some(default.as_str()));
+}
+
+/// A default audience is refused, with a field error and nothing stored, on a client that cannot
+/// use it (a public client, a confidential one without `client_credentials`) and when it is one no
+/// minted token may carry: `swarog`, another client's audience, not a web audience, over authz's
+/// audience cap or holding a control character.
+#[tokio::test]
+async fn create_client_refuses_a_default_audience_it_cannot_use() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let admin = AccountsAdmin::new(svc);
+    let web = format!("https://lore.example/{}", suffix());
+    let client_audience = format!("https://client.example/{}", suffix());
+    let other = insert_client_for(&pool, &["password"], &client_audience, &[]).await;
+    let long = format!("https://lore.example/{}", "a".repeat(authzapi::MAX_RESOURCE_AUDIENCE_BYTES));
+    let belled = format!("{web}\u{7}x");
+    let name = || format!("refused-default-{}", suffix());
+    let confidential = |default: &str| {
+        create_client_call(
+            &name(),
+            Some(r#"["client_credentials"]"#),
+            &[(FIELD_CONFIDENTIAL, "true"), (FIELD_DEFAULT_AUDIENCE, default)],
+        )
+    };
+    let refused = [
+        (
+            create_client_call(&name(), Some(r#"["password"]"#), &[(FIELD_DEFAULT_AUDIENCE, web.as_str())]),
+            "holding client_credentials",
+            "a public client",
+        ),
+        (
+            create_client_call(
+                &name(),
+                Some(r#"["authorization_code"]"#),
+                &[
+                    (FIELD_CONFIDENTIAL, "true"),
+                    (FIELD_REDIRECT_URIS, "https://game.example/cb"),
+                    (FIELD_DEFAULT_AUDIENCE, web.as_str()),
+                ],
+            ),
+            "holding client_credentials",
+            "a confidential client without client_credentials",
+        ),
+        (confidential("swarog"), "the audience of a client's tokens", "swarog"),
+        (confidential(&client_audience), "the audience of a client's tokens", "another client's audience"),
+        (confidential("lore"), "not a web audience", "not a web audience"),
+        (confidential(&long), "at most", "over the audience cap"),
+        (confidential(&belled), "no control character", "a control character"),
+    ];
+    let mut outcomes = Vec::new();
+    for (call, says, case) in refused {
+        let display = call.input[FIELD_DISPLAY_NAME].clone();
+        let outcome = admin.invoke(call).await.unwrap();
+        let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM accounts.oidc_clients WHERE display_name = $1")
+            .bind(&display)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        outcomes.push((outcome, stored, says, case));
+    }
+    delete_client(&pool, &other).await;
+
+    for (outcome, stored, says, case) in outcomes {
+        let InvokeOutcome::FieldErrors(errors) = &outcome else {
+            panic!("{case}: a refused default is a field error: {outcome:?}");
+        };
+        assert_eq!(errors.keys().collect::<Vec<_>>(), [FIELD_DEFAULT_AUDIENCE], "{case}: {errors:?}");
+        assert!(errors[FIELD_DEFAULT_AUDIENCE].contains(says), "{case}: {errors:?} names {says:?}");
+        assert_eq!(stored, 0, "{case}: a refused create stores no client");
     }
 }
 

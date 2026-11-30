@@ -6,6 +6,7 @@ use std::ffi::OsString;
 
 use accountsapi::grant_types::{AUTHORIZATION_CODE, CLIENT_CREDENTIALS, GUEST, PASSWORD, REFRESH_TOKEN};
 use accountsapi::{grant_types, scopes, DEV_GAME_CLIENT_ID, SWAROG_AUDIENCE};
+use authzapi::is_web_audience;
 use base64::Engine as _;
 use rand::RngCore as _;
 use sqlx::PgConnection;
@@ -41,6 +42,7 @@ pub(crate) struct ClientRow {
     pub(crate) display_name: String,
     pub(crate) grant_types: Vec<String>,
     pub(crate) audience: String,
+    pub(crate) default_audience: Option<String>,
     pub(crate) redirect_uris: Vec<String>,
     pub(crate) root_domains: Vec<String>,
     pub(crate) scopes: Vec<String>,
@@ -51,7 +53,7 @@ pub(crate) struct ClientRow {
 }
 
 type ClientTuple =
-    (String, String, Vec<String>, String, Vec<String>, Vec<String>, Vec<String>, bool, i32, String);
+    (String, String, Vec<String>, String, Option<String>, Vec<String>, Vec<String>, Vec<String>, bool, i32, String);
 
 fn client_row(row: ClientTuple) -> ClientRow {
     let (
@@ -59,6 +61,7 @@ fn client_row(row: ClientTuple) -> ClientRow {
         display_name,
         grant_types,
         audience,
+        default_audience,
         redirect_uris,
         root_domains,
         scopes,
@@ -71,6 +74,7 @@ fn client_row(row: ClientTuple) -> ClientRow {
         display_name,
         grant_types,
         audience,
+        default_audience,
         redirect_uris,
         root_domains,
         scopes,
@@ -80,8 +84,8 @@ fn client_row(row: ClientTuple) -> ClientRow {
     }
 }
 
-const CLIENT_COLUMNS: &str = "client_id, display_name, grant_types, audience, redirect_uris, root_domains, \
-     scopes, secret_digest IS NOT NULL, device_code_ttl_secs, \
+const CLIENT_COLUMNS: &str = "client_id, display_name, grant_types, audience, default_audience, redirect_uris, \
+     root_domains, scopes, secret_digest IS NOT NULL, device_code_ttl_secs, \
      to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI')";
 
 /// A client the portal creates; `secret_digest` is `None` for a public client.
@@ -89,6 +93,7 @@ pub(crate) struct NewClient<'a> {
     pub(crate) display_name: &'a str,
     pub(crate) grants: &'a [String],
     pub(crate) audience: &'a str,
+    pub(crate) default_audience: Option<&'a str>,
     pub(crate) redirect_uris: &'a [String],
     pub(crate) root_domains: &'a [String],
     pub(crate) scopes: &'a [String],
@@ -226,7 +231,11 @@ pub(crate) struct TokenClient {
     pub(crate) secret_digest: Option<String>,
     /// The `aud` of the access tokens minted for this client.
     pub(crate) audience: String,
+    /// The audience a `client_credentials` request naming no target gets.
+    pub(crate) default_audience: Option<String>,
 }
+
+type TokenClientTuple = (String, Vec<String>, Option<String>, String, Option<String>);
 
 /// The client a token family was minted for.
 pub(crate) struct FamilyClient {
@@ -278,17 +287,19 @@ impl Store {
     }
 
     pub(crate) async fn token_client(&self, client_id: &str) -> sqlx::Result<Option<TokenClient>> {
-        let row: Option<(String, Vec<String>, Option<String>, String)> = sqlx::query_as(
-            "SELECT client_id, grant_types, secret_digest, audience FROM accounts.oidc_clients WHERE client_id = $1",
+        let row: Option<TokenClientTuple> = sqlx::query_as(
+            "SELECT client_id, grant_types, secret_digest, audience, default_audience \
+             FROM accounts.oidc_clients WHERE client_id = $1",
         )
         .bind(client_id)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|(client_id, grant_types, secret_digest, audience)| TokenClient {
+        Ok(row.map(|(client_id, grant_types, secret_digest, audience, default_audience)| TokenClient {
             client_id,
             grant_types,
             secret_digest,
             audience,
+            default_audience,
         }))
     }
 
@@ -298,8 +309,8 @@ impl Store {
         sqlx::query(
             "INSERT INTO accounts.oidc_clients \
                (client_id, display_name, grant_types, audience, redirect_uris, root_domains, scopes, secret_digest, \
-                device_code_ttl_secs) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                device_code_ttl_secs, default_audience) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(&client_id)
         .bind(new.display_name)
@@ -310,6 +321,7 @@ impl Store {
         .bind(new.scopes)
         .bind(new.secret_digest)
         .bind(new.device_code_ttl_secs)
+        .bind(new.default_audience)
         .execute(&self.pool)
         .await?;
         Ok(client_id)
@@ -350,6 +362,24 @@ impl Store {
         .fetch_optional(&mut *conn)
         .await?;
         Ok(row.map(|(refresh_token,)| MintGrants { refresh_token }))
+    }
+
+    /// Why no minted resource server token may carry `audience`, read on the caller's tx: it is
+    /// [`SWAROG_AUDIENCE`] or the audience of some client's tokens, so it would pass the gateway's
+    /// or a relying party's audience check, or it is not a web audience ([`is_web_audience`]), which
+    /// no client may carry; `None` when a token may carry it.
+    pub(crate) async fn audience_refusal_tx(
+        &self,
+        conn: &mut PgConnection,
+        audience: &str,
+    ) -> sqlx::Result<Option<&'static str>> {
+        if audience == SWAROG_AUDIENCE || self.client_audience_tx(conn, audience).await? {
+            return Ok(Some("the audience of a client's tokens"));
+        }
+        if !is_web_audience(audience) {
+            return Ok(Some("not a web audience"));
+        }
+        Ok(None)
     }
 
     /// Whether some client's tokens carry `audience`, read on the caller's tx.

@@ -249,6 +249,8 @@ CREATE TABLE IF NOT EXISTS accounts.oidc_clients (
 	display_name text        NOT NULL CHECK (display_name <> ''),
 	grant_types   text[]      NOT NULL CHECK (cardinality(grant_types) > 0),
 	audience      text        NOT NULL,
+	-- The audience a client_credentials request naming no target gets; NULL for none.
+	default_audience text,
 	redirect_uris text[]      NOT NULL DEFAULT '{{}}',
 	root_domains  text[]      NOT NULL DEFAULT '{{}}',
 	scopes        text[]      NOT NULL DEFAULT '{{}}',
@@ -443,7 +445,8 @@ async fn refuse_unfamilied_tokens(pool: &sqlx::PgPool, schema: &str) -> anyhow::
 /// Refuses a `{schema}.oidc_clients` without a column the client code reads:
 /// `CREATE TABLE IF NOT EXISTS` keeps an older table.
 async fn refuse_stale_clients(pool: &sqlx::PgPool, schema: &str) -> anyhow::Result<()> {
-    for column in ["redirect_uris", "root_domains", "scopes", "secret_digest", "device_code_ttl_secs"] {
+    let columns = ["default_audience", "redirect_uris", "root_domains", "scopes", "secret_digest", "device_code_ttl_secs"];
+    for column in columns {
         let present: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM information_schema.columns \
              WHERE table_schema = $1 AND table_name = 'oidc_clients' AND column_name = $2",

@@ -326,6 +326,7 @@ async fn boot_refusal_fires_on_a_clients_table_missing_a_column() {
     let columns = [
         ("redirect_uris", "text[]"),
         ("root_domains", "text[]"),
+        ("default_audience", "text"),
         ("scopes", "text[]"),
         ("secret_digest", "text"),
         ("device_code_ttl_secs", "integer"),

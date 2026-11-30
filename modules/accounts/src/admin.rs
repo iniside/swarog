@@ -19,7 +19,7 @@ use controlplane::{
 };
 use controlplane::{decode_field, duration_secs, encode_field, order, FieldValue};
 use accountsapi::{grant_types, scopes, MAX_ACCESS_TOKEN_BYTES, SWAROG_AUDIENCE};
-use authzapi::is_web_audience;
+use authzapi::{is_web_audience, MAX_RESOURCE_AUDIENCE_BYTES};
 use opsapi::Error;
 
 use crate::clients::{
@@ -29,6 +29,7 @@ use crate::clients::{
     MIN_DEVICE_CODE_TTL_SECS,
 };
 use crate::secret;
+use crate::web::token::exact_audience;
 
 use crate::providers::{EPIC, GOOGLE, GUEST, PASSWORD};
 use crate::store::{render_handle, FamilyRow, IdentityRow, PlayerListRow, PlayerListing};
@@ -74,6 +75,7 @@ const CLIENT_KIND: &str = "oidc_client";
 pub(crate) const FIELD_GRANTS: &str = "grant_types";
 pub(crate) const FIELD_CONFIDENTIAL: &str = "confidential";
 pub(crate) const FIELD_AUDIENCE: &str = "audience";
+pub(crate) const FIELD_DEFAULT_AUDIENCE: &str = "default_audience";
 pub(crate) const FIELD_REDIRECT_URIS: &str = "redirect_uris";
 pub(crate) const FIELD_ROOT_DOMAINS: &str = "root_domains";
 pub(crate) const FIELD_SCOPES: &str = "scopes";
@@ -371,8 +373,8 @@ pub(crate) fn device_code_ttl_form(title: String, current: Option<i32>) -> FormS
 }
 
 /// Create client's form: the display name, public or confidential, the grant types with
-/// [`DEFAULT_GRANTS`] picked, the audience, redirect URIs, root domains, scopes and the device
-/// code lifetime; the id is generated.
+/// [`DEFAULT_GRANTS`] picked, the audience, the default audience, redirect URIs, root domains,
+/// scopes and the device code lifetime; the id is generated.
 pub(crate) fn create_client_form() -> FormSpec {
     let kind = grants_kind();
     let defaults = FieldValue::Multi(DEFAULT_GRANTS.map(String::from).to_vec());
@@ -389,8 +391,8 @@ pub(crate) fn create_client_form() -> FormSpec {
             FIELD_CONFIDENTIAL,
             "Confidential",
             FieldKind::Bool,
-            "A confidential client gets a secret, shown once, and may hold only authorization_code and \
-             refresh_token.",
+            "A confidential client gets a secret, shown once, and may hold only authorization_code, \
+             refresh_token and client_credentials.",
             None,
         )
     };
@@ -405,6 +407,14 @@ pub(crate) fn create_client_form() -> FormSpec {
                 FieldKind::String,
                 "The aud of its tokens; empty means swarog.",
                 Some(SWAROG_AUDIENCE),
+            ),
+            optional_field(
+                FIELD_DEFAULT_AUDIENCE,
+                "Default audience",
+                FieldKind::String,
+                "client_credentials only: the resource server audience a request naming no resource or \
+                 audience gets.",
+                None,
             ),
             optional_field(
                 FIELD_REDIRECT_URIS,
@@ -474,6 +484,7 @@ fn oidc_client_row(row: &ClientRow) -> Row {
             list_cell(CellKind::Ref, &row.grant_types),
             list_cell(CellKind::Ref, &row.scopes),
             text(CellKind::MonoMuted, row.audience.clone()),
+            list_cell(CellKind::MonoMuted, row.default_audience.as_slice()),
             list_cell(CellKind::Mono, &row.redirect_uris),
             list_cell(CellKind::Mono, &row.root_domains),
             text(CellKind::Dim, row.created.clone()),
@@ -494,6 +505,7 @@ pub(crate) fn clients_body(rows: &[ClientRow]) -> PanelBody {
             Column { wrap: true, ..column("grants", "Grant types", CellKind::Ref) },
             Column { wrap: true, ..column("scopes", "Scopes", CellKind::Ref) },
             column("audience", "Audience", CellKind::MonoMuted),
+            column("default_audience", "Default audience", CellKind::MonoMuted),
             Column { wrap: true, ..column("redirect_uris", "Redirect URIs", CellKind::Mono) },
             Column { wrap: true, ..column("root_domains", "Root domains", CellKind::Mono) },
             column("created", "Created", CellKind::Dim),
@@ -1273,6 +1285,21 @@ impl AccountsAdmin {
         if is_web_audience(audience) {
             return Ok(field_error(FIELD_AUDIENCE, "an http:// or https:// audience belongs to a resource server"));
         }
+        let default_audience = req.input.get(FIELD_DEFAULT_AUDIENCE).map(|a| a.trim()).filter(|a| !a.is_empty());
+        if let Some(default) = default_audience {
+            if !grants.iter().any(|g| g == grant_types::CLIENT_CREDENTIALS) {
+                return Ok(field_error(
+                    FIELD_DEFAULT_AUDIENCE,
+                    "only a confidential client holding client_credentials takes a default audience",
+                ));
+            }
+            if !exact_audience(default) {
+                return Ok(field_error(
+                    FIELD_DEFAULT_AUDIENCE,
+                    format!("at most {MAX_RESOURCE_AUDIENCE_BYTES} bytes, with no control character"),
+                ));
+            }
+        }
         let redirect_uris = listed_lines(req.input.get(FIELD_REDIRECT_URIS).map(String::as_str).unwrap_or_default());
         if redirect_uris.len() > MAX_REDIRECT_URIS {
             return Ok(field_error(FIELD_REDIRECT_URIS, format!("at most {MAX_REDIRECT_URIS}")));
@@ -1302,6 +1329,11 @@ impl AccountsAdmin {
             },
         };
         let mut conn = self.svc.store.pool.acquire().await.map_err(internal)?;
+        if let Some(default) = default_audience {
+            if let Some(why) = self.svc.store.audience_refusal_tx(&mut conn, default).await.map_err(internal)? {
+                return Ok(field_error(FIELD_DEFAULT_AUDIENCE, format!("{default:?} is {why}")));
+            }
+        }
         let longest = self
             .svc
             .tokens
@@ -1322,6 +1354,7 @@ impl AccountsAdmin {
             display_name: display,
             grants: &grants,
             audience,
+            default_audience,
             redirect_uris: &redirect_uris,
             root_domains: &root_domains,
             scopes: &scopes,
