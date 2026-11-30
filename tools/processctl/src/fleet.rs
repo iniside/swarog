@@ -183,6 +183,11 @@ pub const PROOF_MAIL_FROM: &str = "dev@localhost";
 pub const PROOF_LORE_AUDIENCE: &str = "http://lore.localhost";
 /// The resource template beside [`PROOF_LORE_AUDIENCE`]; `{id}` is the repository id.
 pub const PROOF_LORE_RESOURCE_TEMPLATE: &str = "http://lore.localhost/repo/{id}";
+/// lore's `LORE_ROOT_DOMAINS` beside [`PROOF_LORE_AUDIENCE`], which every token for the resource
+/// server carries: `127.0.0.1`, the host `tools/splitproof` dials the front at in both topologies
+/// (gateway-svc's origin in the split, [`PROOF_ACCOUNTS_ISSUER_MONOLITH`]'s in the monolith), where
+/// a Lore client sends such a token.
+pub const PROOF_LORE_ROOT_DOMAINS: &str = "127.0.0.1";
 
 /// The party lease the `Proof` flavor pins (the module's floor, `MIN_LEASE_SECS`) so the
 /// harness can watch a lease expire inside its budget; Development keeps the module default.
@@ -863,6 +868,7 @@ pub fn game_backend_fleet_with_environment(
     peer(&mut lore.env, "AUTHZ", 9018);
     lore.env.insert("LORE_AUDIENCE".into(), PROOF_LORE_AUDIENCE.into());
     lore.env.insert("LORE_RESOURCE_TEMPLATE".into(), PROOF_LORE_RESOURCE_TEMPLATE.into());
+    lore.env.insert("LORE_ROOT_DOMAINS".into(), PROOF_LORE_ROOT_DOMAINS.into());
     let mut apikeys = service("apikeys-svc", 8091, Some(9009), vec![]);
     let audit = service("audit-svc", 8086, Some(9004), vec![]);
     let mut scheduler = service("scheduler-svc", 8087, Some(9005), vec![]);
@@ -1136,6 +1142,7 @@ pub fn game_backend_monolith(
         ("MAIL_FROM", PROOF_MAIL_FROM.into()),
         ("LORE_AUDIENCE", PROOF_LORE_AUDIENCE.into()),
         ("LORE_RESOURCE_TEMPLATE", PROOF_LORE_RESOURCE_TEMPLATE.into()),
+        ("LORE_ROOT_DOMAINS", PROOF_LORE_ROOT_DOMAINS.into()),
     ] { env.insert(key.into(), value); }
     let overrideable_env = MONOLITH_OVERRIDEABLE_ENV;
     for key in overrideable_env {

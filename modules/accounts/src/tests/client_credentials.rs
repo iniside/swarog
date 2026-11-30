@@ -69,14 +69,17 @@ impl Setup {
 }
 
 /// An `audience` that a Granted answer names mints a service token of the client itself: exactly
-/// the claims `iss sub aud client_id is_service_account resources iat exp`, `sub` and `client_id`
-/// the client, authz's audience and wildcard grant as answered, living the access TTL; no family,
+/// the claims `iss sub aud client_id is_service_account root_domains resources iat exp`, `sub` and
+/// `client_id` the client, authz's audience, root domains and wildcard grant as answered, living the access TTL; no family,
 /// no handle, no refresh or id token. authz is asked `audience_access` for the client principal.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_granted_audience_mints_a_service_token_of_the_client() {
     let Some(pool) = test_pool().await else { return };
     let audience = resource_audience();
-    let s = setup(&pool, granted(&audience, wildcard())).await;
+    let root_domains = vec!["lore.example".to_string(), "example.net".to_string()];
+    let answer =
+        ResourceAccess::Granted { audience: audience.clone(), root_domains: root_domains.clone(), grant: wildcard() };
+    let s = setup(&pool, Answer::Access(answer)).await;
 
     let resp = s.post(&[("audience", audience.as_str())]).await;
     assert_eq!(resp.status(), 200);
@@ -92,12 +95,14 @@ async fn a_granted_audience_mints_a_service_token_of_the_client() {
     let claims = unverified_claims(token);
     let mut names: Vec<&str> = claims.as_object().unwrap().keys().map(String::as_str).collect();
     names.sort_unstable();
-    assert_eq!(names, ["aud", "client_id", "exp", "iat", "is_service_account", "iss", "resources", "sub"]);
+    let want = ["aud", "client_id", "exp", "iat", "is_service_account", "iss", "resources", "root_domains", "sub"];
+    assert_eq!(names, want);
     assert_eq!(claims["iss"], s.svc.tokens.issuer());
     assert_eq!(claims["sub"], s.client_id.as_str());
     assert_eq!(claims["client_id"], s.client_id.as_str());
     assert_eq!(claims["aud"], audience.as_str());
     assert_eq!(claims["is_service_account"], true);
+    assert_eq!(claims["root_domains"], serde_json::json!(root_domains));
     let resources = serde_json::json!([{ "resource_id": "urc-*", "permission": ["read", "write"] }]);
     assert_eq!(claims["resources"], resources);
     let lives = claims["exp"].as_i64().unwrap() - claims["iat"].as_i64().unwrap();

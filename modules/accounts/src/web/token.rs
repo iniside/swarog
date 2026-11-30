@@ -10,7 +10,7 @@ use std::sync::Arc;
 use accountsapi::grant_types::{AUTHORIZATION_CODE, CLIENT_CREDENTIALS, DEVICE_CODE, REFRESH_TOKEN, TOKEN_EXCHANGE};
 use accountsapi::scopes::OPENID;
 use accountsapi::TOKEN_TYPE_ACCESS;
-use authzapi::{Principal, PrincipalKind, ResourceAccess, ResourceGrant, MAX_RESOURCE_AUDIENCE_BYTES};
+use authzapi::{Principal, PrincipalKind, ResourceAccess, MAX_RESOURCE_AUDIENCE_BYTES};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -27,7 +27,7 @@ use super::Web;
 use crate::clients::TokenClient;
 use crate::codes::RedeemedGrant;
 use crate::device_codes::DevicePoll;
-use crate::jwt::{AccessClaims, ServiceClaims, Tokens};
+use crate::jwt::{AccessClaims, ResourceAnswer, ServiceClaims, Tokens};
 use crate::secret::{ct_eq, digest};
 use crate::{client_id_within_cap, internal, RefreshPresenter, Service};
 
@@ -316,14 +316,14 @@ async fn exchange_grant(
         return Err(TokenError::Unavailable);
     };
     let principal = Principal { kind: PrincipalKind::User, id: subject.sub.clone() };
-    let (audience, grant) = match authz.resource_access(principal, resource.to_string()).await {
-        Ok(ResourceAccess::Granted { audience, grant, .. }) => (audience, grant),
+    let answer = match authz.resource_access(principal, resource.to_string()).await {
+        Ok(ResourceAccess::Granted { audience, root_domains, grant }) => ResourceAnswer { audience, root_domains, grant },
         Ok(ResourceAccess::NotAResource) => return Err(TokenError::InvalidTarget),
         Ok(ResourceAccess::Denied) => return Err(TokenError::AccessDenied),
         Err(e) => return Err(unavailable("authz resource access", e)),
     };
     let mut tx = svc.store.pool.begin().await.map_err(|e| unavailable("exchange transaction", e))?;
-    let (token, claims) = match mint_exchange_tx(svc, &mut tx, client, &subject, &audience, grant, now).await {
+    let (token, claims) = match mint_exchange_tx(svc, &mut tx, client, &subject, answer, now).await {
         Ok(minted) => minted,
         Err(e) => {
             tx.rollback().await.ok();
@@ -353,8 +353,7 @@ async fn mint_exchange_tx(
     conn: &mut PgConnection,
     client: &TokenClient,
     subject: &AccessClaims,
-    audience: &str,
-    grant: ResourceGrant,
+    answer: ResourceAnswer,
     now: i64,
 ) -> Result<(String, AccessClaims), TokenError> {
     let allowed = svc
@@ -373,9 +372,9 @@ async fn mint_exchange_tx(
     if !held {
         return Err(TokenError::InvalidGrant);
     }
-    refuse_unsafe_audience(svc, conn, audience).await?;
+    refuse_unsafe_audience(svc, conn, &answer.audience).await?;
     svc.tokens
-        .mint_resource(conn, subject, audience, grant, now)
+        .mint_resource(conn, subject, answer, now)
         .await
         .map_err(|e| unavailable("resource token mint", format!("{e:#}")))
 }
@@ -417,7 +416,7 @@ pub(crate) fn exact_audience(audience: &str) -> bool {
 /// neither. authz answers for the client principal OUTSIDE any
 /// accounts transaction, so no accounts row stays locked while authz is asked; then
 /// [`mint_service_tx`] re-checks the client and mints in one transaction. The token carries
-/// authz's audience and grant as answered. No refresh token.
+/// authz's audience, root domains and grant as answered. No refresh token.
 async fn client_credentials_grant(
     svc: &Service,
     client: &TokenClient,
@@ -446,15 +445,15 @@ async fn client_credentials_grant(
         Target::Resource(resource) => authz.resource_access(principal, resource.to_string()).await,
         Target::Audience(audience) => authz.audience_access(principal, audience.to_string()).await,
     };
-    let (audience, grant) = match access {
-        Ok(ResourceAccess::Granted { audience, grant, .. }) => (audience, grant),
+    let answer = match access {
+        Ok(ResourceAccess::Granted { audience, root_domains, grant }) => ResourceAnswer { audience, root_domains, grant },
         Ok(ResourceAccess::NotAResource) => return Err(TokenError::InvalidTarget),
         Ok(ResourceAccess::Denied) => return Err(TokenError::AccessDenied),
         Err(e) => return Err(unavailable("authz service access", e)),
     };
     let now = Tokens::unix_now();
     let mut tx = svc.store.pool.begin().await.map_err(|e| unavailable("service transaction", e))?;
-    let (token, claims) = match mint_service_tx(svc, &mut tx, client, &audience, grant, now).await {
+    let (token, claims) = match mint_service_tx(svc, &mut tx, client, answer, now).await {
         Ok(minted) => minted,
         Err(e) => {
             tx.rollback().await.ok();
@@ -480,8 +479,7 @@ async fn mint_service_tx(
     svc: &Service,
     conn: &mut PgConnection,
     client: &TokenClient,
-    audience: &str,
-    grant: ResourceGrant,
+    answer: ResourceAnswer,
     now: i64,
 ) -> Result<(String, ServiceClaims), TokenError> {
     let allowed = svc
@@ -492,9 +490,9 @@ async fn mint_service_tx(
     if allowed.is_none() {
         return Err(TokenError::UnauthorizedClient);
     }
-    refuse_unsafe_audience(svc, conn, audience).await?;
+    refuse_unsafe_audience(svc, conn, &answer.audience).await?;
     svc.tokens
-        .mint_service(conn, &client.client_id, audience, grant, now)
+        .mint_service(conn, &client.client_id, answer, now)
         .await
         .map_err(|e| unavailable("service token mint", format!("{e:#}")))
 }

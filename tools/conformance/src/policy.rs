@@ -1672,6 +1672,14 @@ fn lore() -> Entry {
                         bad_value: "https://lore.example.com/repo/{id}",
                         expect: "LORE_RESOURCE_TEMPLATE is set but LORE_AUDIENCE is not",
                     },
+                    // Valid root domains set alone execute the refusal of domains without the
+                    // pair; malformed domains need the pair, pinned by lore's init tests
+                    // (root_domains_validate_refuses_fail_init).
+                    EnvCase {
+                        var: "LORE_ROOT_DOMAINS",
+                        bad_value: "lore.example.com",
+                        expect: "LORE_ROOT_DOMAINS is set but LORE_AUDIENCE and LORE_RESOURCE_TEMPLATE are not",
+                    },
                 ])),
             ),
             (Convention::InputByteCaps, na("lore serves no op, so it takes no caller-supplied field")),

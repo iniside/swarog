@@ -9,6 +9,9 @@
 //! kind's resource server, the token audience and repository URL accounts' token exchange
 //! answers for, and the wildcard `urc-*` (`catalog::RESOURCE_WILDCARD`) that is the `resource_id` of a service
 //! token for the whole server. One alone, or a pair `authzapi::ResourceServer::validate` refuses, fails startup.
+//! `LORE_ROOT_DOMAINS`, a comma list, gives the server root domains, which every token for it
+//! carries; unset, it has none. Set without the pair, or with domains `validate` refuses, it fails
+//! startup.
 //! Set, the same background task declares the server after the kind, with the same retry, and
 //! the `/readyz` check `lore-resource-server` is red until it lands. Unset, lore declares no
 //! server and has no such check.
@@ -129,7 +132,11 @@ impl Module for Lore {
             .clone();
         let server = catalog::resource_server(&*self.env)?;
         match &server {
-            Some(server) => tracing::info!(audience = %server.audience, "lore: declares its resource server to authz"),
+            Some(server) => tracing::info!(
+                audience = %server.audience,
+                root_domains = ?server.root_domains,
+                "lore: declares its resource server to authz"
+            ),
             None => tracing::info!("lore: LORE_AUDIENCE and LORE_RESOURCE_TEMPLATE unset, so no resource server"),
         }
         let registry = ctx.registry();

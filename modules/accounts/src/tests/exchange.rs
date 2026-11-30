@@ -15,7 +15,7 @@ use opsapi::Error;
 use super::hosted_login::serve_default;
 use super::token::{assert_error, json, post, refresh_used, set, token_client, SECRET};
 use super::*;
-use crate::jwt::{AccessClaims, Tokens};
+use crate::jwt::{AccessClaims, ResourceAnswer, Tokens};
 use crate::providers::ProviderConfig;
 use crate::store::Revocation;
 
@@ -32,6 +32,14 @@ fn grant() -> ResourceGrant {
 
 fn granted(audience: &str) -> Answer {
     Answer::Access(ResourceAccess::Granted { audience: audience.to_string(), root_domains: Vec::new(), grant: grant() })
+}
+
+/// The root domains a Granted answer of [`a_granted_resource_mints_its_token_for_the_subject`] carries.
+const ROOT_DOMAINS: [&str; 2] = ["lore.example", "example.net"];
+
+/// An answer of [`grant`] for Swarog's own audience, which only a direct mint can carry.
+fn swarog_answer() -> ResourceAnswer {
+    ResourceAnswer { audience: accountsapi::SWAROG_AUDIENCE.to_string(), root_domains: Vec::new(), grant: grant() }
 }
 
 /// What the fake answers.
@@ -174,15 +182,17 @@ async fn access_expires_at(pool: &PgPool, family_id: &str) -> String {
         .unwrap()
 }
 
-/// A Granted answer mints an `at+jwt` of authz's audience carrying its grant as is, for the
-/// subject's player, client, family and handle, never past the subject's `exp`; the answer
+/// A Granted answer mints an `at+jwt` of authz's audience carrying its root domains and grant as
+/// is, for the subject's player, client, family and handle, never past the subject's `exp`; the answer
 /// has the exchange's token type and no refresh or id token, and the family's refresh token and
 /// access expiry are left as they were.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_granted_resource_mints_its_token_for_the_subject() {
     let Some(pool) = test_pool().await else { return };
     let audience = resource_audience();
-    let s = setup(&pool, granted(&audience)).await;
+    let root_domains = ROOT_DOMAINS.map(String::from).to_vec();
+    let answer = ResourceAccess::Granted { audience: audience.clone(), root_domains, grant: grant() };
+    let s = setup(&pool, Answer::Access(answer)).await;
     let session = subject(&s.svc, &s.client_id).await;
     let subject_claims = unverified_claims(&session.token);
     let family = subject_claims["sid"].as_str().unwrap().to_string();
@@ -204,7 +214,7 @@ async fn a_granted_resource_mints_its_token_for_the_subject() {
     for same in ["iss", "sub", "client_id", "sid", "preferred_username"] {
         assert_eq!(claims[same], subject_claims[same], "{same}");
     }
-    assert!(claims.get("root_domains").is_none(), "{claims}");
+    assert_eq!(claims["root_domains"], serde_json::json!(ROOT_DOMAINS), "authz's root domains, not the subject's");
     assert!(claims["exp"].as_i64().unwrap() <= subject_claims["exp"].as_i64().unwrap(), "never past the subject");
     assert_eq!(body["expires_in"].as_i64().unwrap(), claims["exp"].as_i64().unwrap() - claims["iat"].as_i64().unwrap());
     assert_eq!(s.fake.asked(), [(user(&session.player_id), RESOURCE.to_string())]);
@@ -377,7 +387,7 @@ async fn a_subject_that_may_not_be_exchanged_is_invalid_grant() {
     let (minted, _) = s
         .svc
         .tokens
-        .mint_resource(&mut conn, &minter_claims, accountsapi::SWAROG_AUDIENCE, grant(), Tokens::unix_now())
+        .mint_resource(&mut conn, &minter_claims, swarog_answer(), Tokens::unix_now())
         .await
         .unwrap();
     let family = unverified_claims(&revoked.token)["sid"].as_str().unwrap().to_string();

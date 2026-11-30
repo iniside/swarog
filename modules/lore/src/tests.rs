@@ -9,7 +9,7 @@ use authzapi::{
 };
 use catalog::{
     ACTIONS, AUDIENCE_VAR, FIRST_BACKOFF, KIND, MAX_BACKOFF, OWNER, READY_CHECK, RESOURCE_TEMPLATE_VAR,
-    SERVER_READY_CHECK,
+    ROOT_DOMAINS_VAR, SERVER_READY_CHECK,
 };
 use opsapi::{Error, Status};
 use service::{
@@ -355,12 +355,60 @@ async fn a_lore_variable_that_is_not_utf8_fails_init() {
     let raw: OsString = std::os::windows::ffi::OsStringExt::from_wide(&[0xD800]);
     #[cfg(unix)]
     let raw: OsString = std::os::unix::ffi::OsStringExt::from_vec(vec![0xff]);
-    for var in [AUDIENCE_VAR, RESOURCE_TEMPLATE_VAR] {
+    for var in [AUDIENCE_VAR, RESOURCE_TEMPLATE_VAR, ROOT_DOMAINS_VAR] {
         let raw = raw.clone();
         let vars: Env = Box::new(move |asked| if asked == var { Some(raw.clone()) } else { None });
         let err = try_wired(FakeCatalog::new([]), vars).err().expect(var);
         assert_eq!(err.to_string(), format!("invalid {var}: value is not valid UTF-8"));
     }
+}
+
+#[tokio::test]
+async fn root_domains_without_the_pair_fail_init() {
+    let expect = "LORE_ROOT_DOMAINS is set but LORE_AUDIENCE and LORE_RESOURCE_TEMPLATE are not";
+    let err = try_wired(FakeCatalog::new([]), env(&[(ROOT_DOMAINS_VAR, "lore.example.com")])).err().expect(expect);
+    assert!(err.to_string().contains(expect), "{err:#}");
+    for (var, value) in [(AUDIENCE_VAR, AUDIENCE), (RESOURCE_TEMPLATE_VAR, TEMPLATE)] {
+        let vars = env(&[(var, value), (ROOT_DOMAINS_VAR, "lore.example.com")]);
+        let err = try_wired(FakeCatalog::new([]), vars).err().expect(var);
+        assert!(err.to_string().starts_with(&format!("{var} is set but ")), "{var}: {err:#}");
+    }
+}
+
+#[tokio::test]
+async fn root_domains_validate_refuses_fail_init() {
+    for domains in [
+        "",
+        ",",
+        "lore.example.com,",
+        ",lore.example.com",
+        "lore.example.com,,example.net",
+        "lore.example.com, example.net",
+        " lore.example.com",
+        "Lore.example.com",
+        "lore.example.com.",
+        "lore.example.com,lore.example.com",
+        "a.example,b.example,c.example,d.example,e.example",
+    ] {
+        let vars = env(&[(AUDIENCE_VAR, AUDIENCE), (RESOURCE_TEMPLATE_VAR, TEMPLATE), (ROOT_DOMAINS_VAR, domains)]);
+        let err = try_wired(FakeCatalog::new([]), vars).err().expect(domains).to_string();
+        assert!(err.starts_with("invalid LORE_ROOT_DOMAINS: server.root_domains"), "{domains:?}: {err}");
+    }
+}
+
+/// The comma-separated domains are the server's root domains as written, in order; unset, none.
+#[test]
+fn root_domains_with_the_pair_are_the_servers() {
+    let vars = env(&[
+        (AUDIENCE_VAR, AUDIENCE),
+        (RESOURCE_TEMPLATE_VAR, TEMPLATE),
+        (ROOT_DOMAINS_VAR, "lore.example.com,localhost"),
+    ]);
+    let server = catalog::resource_server(&*vars).unwrap().unwrap();
+    let mut want = lore_server();
+    want.root_domains = vec!["lore.example.com".into(), "localhost".into()];
+    assert_eq!(server, want);
+    assert_eq!(catalog::resource_server(&*lore_env()).unwrap().unwrap(), lore_server(), "unset: none");
 }
 
 #[tokio::test]

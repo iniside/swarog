@@ -9,7 +9,9 @@ use accountsapi::{
     Revoked, TokenStateSnapshot, ACCESS_EXP_LEEWAY, ACCESS_TOKEN_TYP, ACCESS_TTL_MINUTES,
     MAX_ACCESS_TOKEN_BYTES, MAX_CLIENT_ID_BYTES, MAX_HANDLE_BYTES, SWAROG_AUDIENCE,
 };
-use authzapi::{ResourceGrant, MAX_RESOURCE_ANSWER_JSON_BYTES};
+use authzapi::{
+    ResourceGrant, MAX_RESOURCE_ANSWER_JSON_BYTES, MAX_RESOURCE_ROOT_DOMAINS, MAX_RESOURCE_ROOT_DOMAINS_BYTES,
+};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
@@ -46,9 +48,10 @@ pub(crate) struct AccessClaims {
 
 /// The claims of one service token, which the `client_credentials` grant mints for a
 /// confidential client itself: `sub` and `client_id` the client's id, `aud` the resource
-/// server's audience and `resources` the one grant authz answered, in authz's serde shape. No
-/// family and no handle: accounts never verifies a service token, and its audience, never a
-/// client's, keeps it from every Swarog verifier.
+/// server's audience, `root_domains` its root domains (absent when it declares none) and
+/// `resources` the one grant authz answered, in authz's serde shape. No family and no handle:
+/// accounts never verifies a service token, and its audience, never a client's, keeps it from
+/// every Swarog verifier.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct ServiceClaims {
     pub(crate) iss: String,
@@ -58,7 +61,18 @@ pub(crate) struct ServiceClaims {
     pub(crate) exp: i64,
     pub(crate) client_id: String,
     pub(crate) is_service_account: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) root_domains: Vec<String>,
     pub(crate) resources: Vec<ResourceGrant>,
+}
+
+/// What authz answered a token request with (`authzapi::ResourceAccess::Granted`): the resource
+/// server's audience and root domains and the one grant, which a minted token carries as is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ResourceAnswer {
+    pub(crate) audience: String,
+    pub(crate) root_domains: Vec<String>,
+    pub(crate) grant: ResourceGrant,
 }
 
 /// The `typ` header of an id_token. Both access verifiers accept only [`ACCESS_TOKEN_TYP`], so
@@ -158,62 +172,57 @@ impl Tokens {
     }
 
     /// The claims of the token a token exchange mints at `now` (Unix seconds) from `subject`,
-    /// an access token of this issuer: `aud` `audience`, `resources` `[grant]`, the subject's
-    /// player, client, family and handle, no root domains, and an `exp` never past the subject's.
-    fn resource_claims(
-        &self,
-        subject: &AccessClaims,
-        audience: &str,
-        grant: ResourceGrant,
-        now: i64,
-    ) -> AccessClaims {
+    /// an access token of this issuer: `aud`, `root_domains` and `resources` (`[grant]`) from
+    /// `answer`, the subject's player, client, family and handle, and an `exp` never past the
+    /// subject's.
+    fn resource_claims(&self, subject: &AccessClaims, answer: ResourceAnswer, now: i64) -> AccessClaims {
         AccessClaims {
             iss: self.issuer.clone(),
             sub: subject.sub.clone(),
-            aud: audience.to_string(),
+            aud: answer.audience,
             client_id: subject.client_id.clone(),
             sid: subject.sid.clone(),
             iat: now,
             exp: subject.exp.min(now.saturating_add(ACCESS_TTL_SECS)),
             jti: crate::store::new_token(),
             preferred_username: subject.preferred_username.clone(),
-            root_domains: Vec::new(),
-            resources: vec![grant],
+            root_domains: answer.root_domains,
+            resources: vec![answer.grant],
         }
     }
 
     /// Signs [`Tokens::resource_claims`] with the active key read on `conn` and answers the
-    /// token with its claims. It refuses an `audience` and `grant` whose `serde_json` forms are
-    /// over [`MAX_RESOURCE_ANSWER_JSON_BYTES`] together, before signing, and a signed token over
+    /// token with its claims. It refuses an `answer` whose `serde_json` forms are over
+    /// [`MAX_RESOURCE_ANSWER_JSON_BYTES`] together, before signing, and a signed token over
     /// [`MAX_ACCESS_TOKEN_BYTES`]: authz promises answers within the first, so only an authz of
     /// another build answers past it.
     pub(crate) async fn mint_resource(
         &self,
         conn: &mut PgConnection,
         subject: &AccessClaims,
-        audience: &str,
-        grant: ResourceGrant,
+        answer: ResourceAnswer,
         now: i64,
     ) -> anyhow::Result<(String, AccessClaims)> {
-        answer_within_bound(audience, &grant)?;
-        let claims = self.resource_claims(subject, audience, grant, now);
+        answer_within_bound(&answer)?;
+        let claims = self.resource_claims(subject, answer, now);
         let token = self.sign(conn, &claims).await?;
         signed_within_cap("resource", &token)?;
         Ok((token, claims))
     }
 
-    /// The claims of the service token client `client_id` gets at `now` (Unix seconds): `aud`
-    /// `audience`, `resources` `[grant]`, living [`ACCESS_TTL_SECS`].
-    fn service_claims(&self, client_id: &str, audience: &str, grant: ResourceGrant, now: i64) -> ServiceClaims {
+    /// The claims of the service token client `client_id` gets at `now` (Unix seconds): `aud`,
+    /// `root_domains` and `resources` (`[grant]`) from `answer`, living [`ACCESS_TTL_SECS`].
+    fn service_claims(&self, client_id: &str, answer: ResourceAnswer, now: i64) -> ServiceClaims {
         ServiceClaims {
             iss: self.issuer.clone(),
             sub: client_id.to_string(),
-            aud: audience.to_string(),
+            aud: answer.audience,
             iat: now,
             exp: now.saturating_add(ACCESS_TTL_SECS),
             client_id: client_id.to_string(),
             is_service_account: true,
-            resources: vec![grant],
+            root_domains: answer.root_domains,
+            resources: vec![answer.grant],
         }
     }
 
@@ -223,12 +232,11 @@ impl Tokens {
         &self,
         conn: &mut PgConnection,
         client_id: &str,
-        audience: &str,
-        grant: ResourceGrant,
+        answer: ResourceAnswer,
         now: i64,
     ) -> anyhow::Result<(String, ServiceClaims)> {
-        answer_within_bound(audience, &grant)?;
-        let claims = self.service_claims(client_id, audience, grant, now);
+        answer_within_bound(&answer)?;
+        let claims = self.service_claims(client_id, answer, now);
         let token = self.sign_typed(conn, ACCESS_TOKEN_TYP, &claims).await?;
         signed_within_cap("service", &token)?;
         Ok((token, claims))
@@ -311,25 +319,21 @@ impl Tokens {
         self.claims(uuid, uuid, &minted)
     }
 
-    /// The longest claims of a token a token exchange mints for an answer whose audience and grant
-    /// `serde_json` forms are `answer_bytes` together: the longest subject, an empty audience, a
-    /// grant of the rest and no root domains. A signed token's length follows its claims' JSON
+    /// The longest claims of a token a token exchange mints for an answer whose audience, root
+    /// domains and grant `serde_json` forms are `answer_bytes` together: the longest subject and
+    /// [`longest_answer`] of `answer_bytes`. A signed token's length follows its claims' JSON
     /// length alone, so these sign as long as any answer of `answer_bytes`. It reads no resource
     /// server, so no declared row bears on it.
     pub(crate) fn longest_resource_claims(&self, answer_bytes: usize) -> AccessClaims {
-        let mut claims = self.longest_claims("", &[]);
-        let audience_bytes = serde_json::to_vec(&claims.aud).map_or(0, |json| json.len());
-        claims.resources = vec![grant_of_bytes(answer_bytes.saturating_sub(audience_bytes))];
-        claims
+        self.resource_claims(&self.longest_claims("", &[]), longest_answer(answer_bytes), i64::MAX - ACCESS_TTL_SECS)
     }
 
-    /// The longest claims of a service token for an answer whose audience and grant `serde_json`
-    /// forms are `answer_bytes` together: the longest client id, an empty audience and a grant of
-    /// the rest, as [`Tokens::longest_resource_claims`] builds them.
+    /// The longest claims of a service token for an answer whose audience, root domains and grant
+    /// `serde_json` forms are `answer_bytes` together: the longest client id and
+    /// [`longest_answer`] of `answer_bytes`.
     pub(crate) fn longest_service_claims(&self, answer_bytes: usize) -> ServiceClaims {
-        let audience_bytes = serde_json::to_vec("").map_or(0, |json| json.len());
-        let grant = grant_of_bytes(answer_bytes.saturating_sub(audience_bytes));
-        self.service_claims(&"x".repeat(MAX_CLIENT_ID_BYTES), "", grant, i64::MAX - ACCESS_TTL_SECS)
+        let client_id = "x".repeat(MAX_CLIENT_ID_BYTES);
+        self.service_claims(&client_id, longest_answer(answer_bytes), i64::MAX - ACCESS_TTL_SECS)
     }
 
     /// Fails when an access token of this issuer can be over [`MAX_ACCESS_TOKEN_BYTES`]: for a
@@ -531,18 +535,46 @@ impl Tokens {
     }
 }
 
-/// Refuses an `audience` and `grant` whose `serde_json` forms are over
-/// [`MAX_RESOURCE_ANSWER_JSON_BYTES`] together: authz promises answers within it, so only an authz
-/// of another build answers past it.
-fn answer_within_bound(audience: &str, grant: &ResourceGrant) -> anyhow::Result<()> {
-    let answer_bytes = serde_json::to_vec(audience)?.len() + serde_json::to_vec(grant)?.len();
+/// The `serde_json` bytes of `answer`'s audience, root domains and grant together, the measure
+/// [`MAX_RESOURCE_ANSWER_JSON_BYTES`] bounds.
+pub(crate) fn answer_json_bytes(answer: &ResourceAnswer) -> usize {
+    let json = |bytes: serde_json::Result<Vec<u8>>| bytes.map_or(usize::MAX, |json| json.len());
+    json(serde_json::to_vec(&answer.audience))
+        .saturating_add(json(serde_json::to_vec(&answer.root_domains)))
+        .saturating_add(json(serde_json::to_vec(&answer.grant)))
+}
+
+/// Refuses an `answer` whose `serde_json` forms are over [`MAX_RESOURCE_ANSWER_JSON_BYTES`]
+/// together: authz promises answers within it, so only an authz of another build answers past it.
+fn answer_within_bound(answer: &ResourceAnswer) -> anyhow::Result<()> {
+    let answer_bytes = answer_json_bytes(answer);
     if answer_bytes > MAX_RESOURCE_ANSWER_JSON_BYTES {
         anyhow::bail!(
-            "accounts: authz answered a resource audience and grant of {answer_bytes} JSON bytes, over its \
-             {MAX_RESOURCE_ANSWER_JSON_BYTES}"
+            "accounts: authz answered a resource audience, root domains and grant of {answer_bytes} JSON \
+             bytes, over its {MAX_RESOURCE_ANSWER_JSON_BYTES}"
         );
     }
     Ok(())
+}
+
+/// The answer whose token is the longest of every answer of `answer_bytes` `serde_json` bytes: an
+/// empty audience, [`MAX_RESOURCE_ROOT_DOMAINS`] root domains of [`MAX_RESOURCE_ROOT_DOMAINS_BYTES`]
+/// together and a grant of the rest. A token writes non-empty root domains with their claim key and
+/// empty ones not at all, and the grant takes whatever bytes the audience and domains leave, so
+/// every answer with root domains signs as long as this one and every answer without them
+/// shorter.
+pub(crate) fn longest_answer(answer_bytes: usize) -> ResourceAnswer {
+    let each = MAX_RESOURCE_ROOT_DOMAINS_BYTES / MAX_RESOURCE_ROOT_DOMAINS;
+    let root_domains: Vec<String> = (0..MAX_RESOURCE_ROOT_DOMAINS)
+        .map(|i| {
+            let head = format!("d{i}.");
+            format!("{head}{}", "a".repeat(each.saturating_sub(head.len())))
+        })
+        .collect();
+    let mut answer = ResourceAnswer { audience: String::new(), root_domains, grant: grant_of_bytes(0) };
+    let taken = answer_json_bytes(&answer) - serde_json::to_vec(&answer.grant).map_or(0, |json| json.len());
+    answer.grant = grant_of_bytes(answer_bytes.saturating_sub(taken));
+    answer
 }
 
 /// Refuses a signed `kind` token over [`MAX_ACCESS_TOKEN_BYTES`].

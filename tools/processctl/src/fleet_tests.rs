@@ -6,8 +6,8 @@ use crate::{
     PgSessionCapacity, PoolBudget, ServiceSpec, HARNESS_RESERVE, PG_SESSION_BUDGET,
     PROOF_ACCOUNTS_ISSUER_MONOLITH, PROOF_ACCOUNTS_ISSUER_SPLIT, PROOF_GATEWAY_RATE_LIMIT_BURST,
     PROOF_GATEWAY_RATE_LIMIT_RPS, PROOF_GOOGLE_CLIENT_ID, PROOF_LORE_AUDIENCE,
-    PROOF_LORE_RESOURCE_TEMPLATE, PROOF_OIDC_CLIENT_ID, PROOF_OIDC_ISSUER, PROOF_OIDC_JWKS_URL,
-    REQUIRED_MAX_CONNECTIONS,
+    PROOF_LORE_RESOURCE_TEMPLATE, PROOF_LORE_ROOT_DOMAINS, PROOF_OIDC_CLIENT_ID, PROOF_OIDC_ISSUER,
+    PROOF_OIDC_JWKS_URL, REQUIRED_MAX_CONNECTIONS,
 };
 use crate::fleet::{
     ACCOUNTS_OVERRIDEABLE_ENV, DEV_ACCOUNTS_ISSUER_SPLIT, DEV_ACCOUNTS_SIGNING_KEK,
@@ -378,10 +378,11 @@ fn provider_allowlists_match_the_accounts_provider_keys() {
 /// accounts-svc. A key dropped from either builder, or a pair the validator refuses, fails here.
 #[test]
 fn lore_resource_server_env_in_both_topologies() {
-    let environment = ambient(&["LORE_AUDIENCE", "LORE_RESOURCE_TEMPLATE"]);
+    let environment = ambient(&["LORE_AUDIENCE", "LORE_RESOURCE_TEMPLATE", "LORE_ROOT_DOMAINS"]);
     let pinned = [
         ("LORE_AUDIENCE", PROOF_LORE_AUDIENCE),
         ("LORE_RESOURCE_TEMPLATE", PROOF_LORE_RESOURCE_TEMPLATE),
+        ("LORE_ROOT_DOMAINS", PROOF_LORE_ROOT_DOMAINS),
     ];
     for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
         let fleet = game_backend_fleet_with_environment(&inputs(), flavor, &environment);
@@ -407,9 +408,13 @@ fn lore_resource_server_env_in_both_topologies() {
         resource_wildcard: "urc-*".into(),
         required_action: "read".into(),
         actions: vec!["read".into()],
-        root_domains: Vec::new(),
+        root_domains: PROOF_LORE_ROOT_DOMAINS.split(',').map(String::from).collect(),
     };
-    server.validate().expect("the fleet's Lore pair is a resource server authz accepts");
+    server.validate().expect("the fleet's Lore env is a resource server authz accepts");
+    for (issuer, front) in [(PROOF_ACCOUNTS_ISSUER_SPLIT, "split"), (PROOF_ACCOUNTS_ISSUER_MONOLITH, "monolith")] {
+        let host = issuer.split("://").nth(1).and_then(|rest| rest.split(':').next());
+        assert_eq!(host, Some(PROOF_LORE_ROOT_DOMAINS), "the root domain is the {front} front's host");
+    }
 }
 
 fn ambient(keys: &[&str]) -> EnvironmentSnapshot {

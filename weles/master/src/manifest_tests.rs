@@ -143,6 +143,7 @@ fn full_fleet_env_goldens() {
                 ("AUTHZ_EDGE_ADDR", "127.0.0.1:9018"),
                 ("LORE_AUDIENCE", "http://lore.localhost"),
                 ("LORE_RESOURCE_TEMPLATE", "http://lore.localhost/repo/{id}"),
+                ("LORE_ROOT_DOMAINS", "127.0.0.1"),
             ],
         ),
         (
@@ -405,6 +406,7 @@ fn full_fleet_env_goldens() {
         ("MAIL_FROM", "dev@localhost"),
         ("LORE_AUDIENCE", "http://lore.localhost"),
         ("LORE_RESOURCE_TEMPLATE", "http://lore.localhost/repo/{id}"),
+        ("LORE_ROOT_DOMAINS", "127.0.0.1"),
         ("TLS_MODE", "off"),
         ("ADMIN_COOKIE_SECURE", "0"),
         ("TRUSTED_PROXY_CIDRS", "127.0.0.1/32"),

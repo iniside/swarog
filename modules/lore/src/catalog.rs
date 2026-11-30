@@ -37,6 +37,9 @@ pub(crate) const MAX_BACKOFF: Duration = Duration::from_secs(30);
 pub(crate) const AUDIENCE_VAR: &str = "LORE_AUDIENCE";
 /// The URL of a repository, with `{id}` in place of its id.
 pub(crate) const RESOURCE_TEMPLATE_VAR: &str = "LORE_RESOURCE_TEMPLATE";
+/// The resource server's root domains, comma-separated, which every token for it carries so a
+/// Lore client sends it to hosts under them.
+pub(crate) const ROOT_DOMAINS_VAR: &str = "LORE_ROOT_DOMAINS";
 /// How a Lore server names a repository in a token.
 pub(crate) const RESOURCE_ID_TEMPLATE: &str = "urc-{id}";
 /// How a Lore server names every repository in a token.
@@ -66,23 +69,30 @@ pub(crate) fn readiness_check(name: &'static str, state: Arc<CatalogState>) -> h
     })
 }
 
-/// The resource server lore declares, read from [`AUDIENCE_VAR`] and [`RESOURCE_TEMPLATE_VAR`]
-/// through `env`: `None` when neither is set, an error when one is set alone, is not UTF-8, or
-/// the pair breaks a rule of [`ResourceServer::validate`]. Its actions are [`ACTIONS`] without
-/// [`CREATE_REPO`], a global action no repository token carries.
+/// The resource server lore declares, read from [`AUDIENCE_VAR`], [`RESOURCE_TEMPLATE_VAR`] and
+/// [`ROOT_DOMAINS_VAR`] through `env`: `None` when none is set, an error when one of the pair is
+/// set alone, the root domains are set without the pair, a value is not UTF-8, or the pair or the
+/// domains break a rule of [`ResourceServer::validate`]. The domains are the comma-separated
+/// entries of [`ROOT_DOMAINS_VAR`] as written (an empty entry or a space is refused), none when it
+/// is unset. Its actions are [`ACTIONS`] without [`CREATE_REPO`], a global action no repository
+/// token carries.
 pub(crate) fn resource_server(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow::Result<Option<ResourceServer>> {
     let read = |var: &str| {
         env(var)
             .map(|raw| raw.into_string().map_err(|_| anyhow::anyhow!("invalid {var}: value is not valid UTF-8")))
             .transpose()
     };
+    let root_domains = read(ROOT_DOMAINS_VAR)?;
     let (audience, resource_template) = match (read(AUDIENCE_VAR)?, read(RESOURCE_TEMPLATE_VAR)?) {
-        (None, None) => return Ok(None),
+        (None, None) if root_domains.is_none() => return Ok(None),
+        (None, None) => {
+            anyhow::bail!("{ROOT_DOMAINS_VAR} is set but {AUDIENCE_VAR} and {RESOURCE_TEMPLATE_VAR} are not")
+        }
         (Some(_), None) => anyhow::bail!("{AUDIENCE_VAR} is set but {RESOURCE_TEMPLATE_VAR} is not"),
         (None, Some(_)) => anyhow::bail!("{RESOURCE_TEMPLATE_VAR} is set but {AUDIENCE_VAR} is not"),
         (Some(audience), Some(template)) => (audience, template),
     };
-    let server = ResourceServer {
+    let mut server = ResourceServer {
         audience,
         resource_template,
         resource_id_template: RESOURCE_ID_TEMPLATE.into(),
@@ -98,6 +108,10 @@ pub(crate) fn resource_server(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow:
     server
         .validate()
         .map_err(|e| anyhow::anyhow!("invalid {AUDIENCE_VAR} or {RESOURCE_TEMPLATE_VAR}: {e}"))?;
+    if let Some(root_domains) = root_domains {
+        server.root_domains = root_domains.split(',').map(String::from).collect();
+        server.validate().map_err(|e| anyhow::anyhow!("invalid {ROOT_DOMAINS_VAR}: {e}"))?;
+    }
     Ok(Some(server))
 }
 
