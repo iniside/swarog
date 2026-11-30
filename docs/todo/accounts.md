@@ -317,6 +317,15 @@ _None._
   (`lib.rs:249-265`) or the SELECT column list (`clients.rs:87-89`). If a column the code reads is missing
   from the const, or is removed from it, nothing catches it, because the boot test loops over the same const.
 
+### Known limits (lore-user-service step 2b)
+
+- [ ] **The token-size pin's doc comments overstate what they prove**
+  In modules/accounts/src/jwt.rs and src/tests/tokens.rs the 3961/1652 pins hold only for the 128-byte test
+  issuer (the boot check covers other issuers), and the maximum domain count in `longest_answer` does not change
+  the length: any non-empty list signs the same, so
+  `the_worst_case_root_domains_are_the_most_a_resource_server_declares` checks test data, not the bound. Fix: say
+  so in the comments. Source: proof-auditor of bf559175 (2026-11-30).
+
 ### Known limits (lore-user-service step 2a)
 
 - [ ] **A client may list the same root domain twice**

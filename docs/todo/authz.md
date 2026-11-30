@@ -338,8 +338,9 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
 
 - [ ] **A single-label root domain is accepted**
   `authzapi::root_domain_refusal` (api/authz/api/src/lib.rs) takes a name such as `localhost`, as the accounts copy
-  did; a resource server's domains now scope where a Lore client sends its token. Source: core-reviewer of b7ee299d
-  (2026-11-30).
+  did; a resource server's domains now scope where a Lore client sends its token. Tightening it must also change the
+  fleet value `PROOF_LORE_ROOT_DOMAINS` (tools/processctl, weles/fleet.*.toml) if that stops passing. Source:
+  core-reviewer of b7ee299d (2026-11-30).
 - [ ] **The shorter-list loop in the answer-bound test proves little**
   The `for fewer in 1..MAX_RESOURCE_ROOT_DOMAINS` loop in api/authz/api/src/resource_server_tests.rs builds lists
   `validate` would refuse and never validates them. Fix: drop it or validate each list. Source: proof-auditor of
