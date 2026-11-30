@@ -1,12 +1,21 @@
 # Audit
 
-Last updated: 2026-11-24
+Last updated: 2026-11-30
 
 ## In progress
 
 _None._
 
 ## Open
+
+### Known limits (service-client-credentials step 3b)
+
+- [ ] **The audit drift guard lists the events crates by hand**
+  `modules/audit/src/tests.rs:110-140` names each events crate whose `golden_samples()` it unions, so a new events
+  crate missing from that loop escapes the `DURABLE_TOPICS`/`NOT_LOGGED` check. Derive the list from the same
+  source as contract-golden's `event_samples_by_crate` (`tools/topiccheck/src/golden.rs`), e.g. a shared
+  test-support function. Predates the step. Source: proof-auditor of 1b77190d (2026-11-30); owner chose to file it
+  (2026-11-30).
 
 - [ ] **Analytics and telemetry event pipeline**
   AUDIT-05. Nothing in modules/ implements one (Grep, lower bound). Source:
