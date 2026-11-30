@@ -1508,6 +1508,7 @@ async fn create_client_refuses_a_default_audience_it_cannot_use() {
     let other = insert_client_for(&pool, &["password"], &client_audience, &[]).await;
     let long = format!("https://lore.example/{}", "a".repeat(authzapi::MAX_RESOURCE_AUDIENCE_BYTES));
     let belled = format!("{web}\u{7}x");
+    let bare = format!("lore-{}", suffix());
     let name = || format!("refused-default-{}", suffix());
     let confidential = |default: &str| {
         create_client_call(
@@ -1537,7 +1538,7 @@ async fn create_client_refuses_a_default_audience_it_cannot_use() {
         ),
         (confidential("swarog"), "the audience of a client's tokens", "swarog"),
         (confidential(&client_audience), "the audience of a client's tokens", "another client's audience"),
-        (confidential("lore"), "not a web audience", "not a web audience"),
+        (confidential(&bare), "not a web audience", "not a web audience"),
         (confidential(&long), "at most", "over the audience cap"),
         (confidential(&belled), "no control character", "a control character"),
     ];
