@@ -7,7 +7,8 @@
 //!
 //! `LORE_AUDIENCE` and `LORE_RESOURCE_TEMPLATE`, read at `init`, both or neither, configure the
 //! kind's resource server, the token audience and repository URL accounts' token exchange
-//! answers for. One alone, or a pair `authzapi::ResourceServer::validate` refuses, fails startup.
+//! answers for, and the wildcard `urc-*` (`catalog::RESOURCE_WILDCARD`) that is the `resource_id` of a service
+//! token for the whole server. One alone, or a pair `authzapi::ResourceServer::validate` refuses, fails startup.
 //! Set, the same background task declares the server after the kind, with the same retry, and
 //! the `/readyz` check `lore-resource-server` is red until it lands. Unset, lore declares no
 //! server and has no such check.

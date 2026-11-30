@@ -23,6 +23,8 @@
 //!     other than its own caller.
 //!   - `accounts.client_directory` ([`accountsapi::ClientDirectory`]) — wire-only OIDC
 //!     client lookup by id, for authz to check a client principal before a write.
+//!   - `/accounts/oidc/token` grant `client_credentials` — a confidential client's service token, its
+//!     `resources` answered by authz (`web/token.rs`); deleting a client emits durable `client.deleted`.
 //!   - Epic web OAuth — two HTTP-NATIVE browser routes (`POST /accounts/epic/start`,
 //!     `GET /accounts/epic/callback`) mounted on the shared router when
 //!     `EPIC_CLIENT_SECRET` is configured.

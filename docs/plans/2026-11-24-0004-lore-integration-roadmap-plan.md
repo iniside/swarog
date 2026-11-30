@@ -358,6 +358,8 @@ split proof checks its endpoints through gateway-svc.
   resources are wildcards over a kind only if `authz` holds a global grant for
   that client; the 5d plan fixes how a global grant maps onto `urc-*` entries.
 - (d) `[opus]`. The split proof covers accounts-svc → authz-svc.
+- Scope as landed (2026-11-30, [5d plan](2026-11-29-1950-service-client-credentials-plan.md)): service clients only;
+  personal access tokens move to Step 12 and (b), the lore module's client id and secret, to Step 8.
 
 **Step 6: `lore.user.v1` server for loreserver's `user_url`.**
 - (a) A vendored crate `vendor/lore-wire` (outside `api/`, `core/` and

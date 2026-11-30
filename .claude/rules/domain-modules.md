@@ -35,12 +35,15 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   live in `accounts.signing_keys` sealed under `ACCOUNTS_SIGNING_KEK`, which is REQUIRED
   (unset, malformed, or a KEK that cannot open a stored key fails startup). It serves
   `/authorize` (code flow, PKCE S256 for every client, no consent screen), `/token`
-  (`authorization_code`, `refresh_token`, device grant), `/device_authorization` with its
+  (`authorization_code`, `refresh_token`, device grant, `client_credentials`), `/device_authorization` with its
   approval pages under `/device` (RFC 8628) and `/revoke` (RFC 7009) under the issuer path. A
   code lives 60 s, is single-use and bound to the browser session (`ON DELETE SET NULL`, so
   signing out kills it); a second redemption is refused and revokes the first one's tokens.
-  A confidential client holds only `authorization_code` and `refresh_token` and the op path
-  refuses it; a client refreshes only its own families. The ID token is `typ=JWT`, which the
+  A confidential client holds only `authorization_code`, `refresh_token` and `client_credentials` and the op path
+  refuses it; a client refreshes only its own families. `client_credentials` mints a 15-minute service token
+  (`is_service_account`, no refresh token) whose `resources` come from authz for the client principal;
+  deleting a client emits durable `client.deleted`; `accounts.client_directory`
+  (`accountsapi::ClientDirectory`, wire-only) lets authz check a client principal. The ID token is `typ=JWT`, which the
   verifiers refuse as an access token. Endpoints, errors and the Lore relying-party advice:
   `docs/reference/accounts-oidc.md`. `wallet` grants starter
   currency on `player.promoted` (and non-guest `player.registered`) when configured.
@@ -62,8 +65,10 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
 - **authz** — wire-only: `AuthzCatalog` (a module declares a kind and its actions),
   `AuthzWrite` (grant/revoke/creator grant/drop resource) and `AuthzQuery` (actions,
   resources, holders) over `authz-svc`'s internal edge; role editing is `Service`
-  methods, not on the wire. A deleted player's grants and global roles are purged on
-  the `player-purge` schedule (`modules/authz/src/lib.rs` header). Operators use the
+  methods, not on the wire. A principal is a player or a service client (a client
+  write is checked through `accountsapi::ClientDirectory`). A deleted player's grants and global roles are
+  purged on the `player-purge` schedule, a deleted client's (`client.deleted`) on the same fire
+  (`modules/authz/src/lib.rs` header). Operators use the
   `Access control` page (`modules/authz/src/admin.rs`, a `controlplane::Provider` served
   over `cp.*` in both topologies): a kinds table and, per kind, Roles, Global, Grants and
   Effective tabs. Viewers read; Operators create, edit and delete roles, set the creator
@@ -82,7 +87,8 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   (global or on the resource), deletes the row, then `drop_resource`; a pending row answers Unavailable
   unless the caller holds global `owner`. `list` pages the granted rows on which the caller holds `read`.
   Every authz error passes through (an unreachable authz is Unavailable, never allow); a client principal
-  is Invalid. `migrate` refuses a `lore.repositories` without `registered_by`/`granted`: `DROP SCHEMA lore
+  is Invalid for lore's own ops. A configured resource server declares the wildcard `urc-*`
+  (`modules/lore/src/catalog.rs`), the `resource_id` of a service token for the whole server. `migrate` refuses a `lore.repositories` without `registered_by`/`granted`: `DROP SCHEMA lore
   CASCADE` and reboot. Open limits: `docs/todo/lore.md`.
 - **characters / inventory** — the modularity reference case: plain-id relations,
   sync `Ownership` authz over the wire, starter-grant/wipe via durable

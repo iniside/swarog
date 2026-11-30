@@ -16,7 +16,7 @@ included.
 | `GET /accounts/oidc/.well-known/openid-configuration` | Discovery (RFC 8414 fields) |
 | `GET /accounts/oidc/jwks` | Public ES256 signing keys; 503 when the keys cannot be read |
 | `GET /accounts/oidc/authorize` | Authorization endpoint (code flow, PKCE S256) |
-| `POST /accounts/oidc/token` | Token endpoint: `authorization_code`, `refresh_token` and the device grant |
+| `POST /accounts/oidc/token` | Token endpoint: `authorization_code`, `refresh_token`, the device grant and `client_credentials` |
 | `POST /accounts/oidc/device_authorization` | Device authorization (RFC 8628): issues a device code and a user code |
 | `GET /accounts/oidc/device` | Approval page where a signed-in player enters or confirms a user code |
 | `POST /accounts/oidc/device/approve`, `POST /accounts/oidc/device/deny` | The two buttons of the confirm screen |
@@ -35,8 +35,8 @@ Every client is made by an operator in the admin portal (Clients page); none is 
 
 - A **public** client authenticates by `client_id` alone.
 - A **confidential** client gets a secret (shown once, stored as a digest) and may hold only the
-  `authorization_code` and `refresh_token` grants. The op path (`/accounts/login`,
-  `/accounts/refresh`) refuses it.
+  `authorization_code`, `refresh_token` and `client_credentials` grants. The op path
+  (`/accounts/login`, `/accounts/refresh`) refuses it.
 - A client with `authorization_code` must register at least one redirect URI.
 - `urn:ietf:params:oauth:grant-type:device_code` (`grant_types::DEVICE_CODE`) is in the grant
   picker. A public client only: the portal refuses it for a confidential client, and `/token`
@@ -47,7 +47,14 @@ Every client is made by an operator in the admin portal (Clients page); none is 
   lifetime" field sets one. The "Device code lifetime…" row action on the Clients page changes it.
   Both forms take a duration (digits and `s`, `m`, `h` or `d`) and refuse a value outside the
   bounds with a field error; the table's CHECK holds the same bounds.
-- The client's `audience` becomes the `aud` of its access tokens.
+- `client_credentials` (`grant_types::CLIENT_CREDENTIALS`) is for a confidential client only: the portal
+  refuses it for a public client, the store's grant check allows it only for a client with a secret, and
+  `/token` answers `unauthorized_client` otherwise. See [Client credentials](#client-credentials).
+- Create client's optional "Default audience" field (`oidc_clients.default_audience`) is taken only by a
+  client holding `client_credentials`. It must pass the same checks as an `audience` sent in a request
+  and the audience guard below, or the form refuses it.
+- The client's `audience` becomes the `aud` of its access tokens, except a `client_credentials` token
+  (below).
 
 ## Authorization code flow
 
@@ -116,6 +123,41 @@ client does not list gets `invalid_scope`. Give it the `refresh_token` grant if 
 the grant decides whether `refresh_token` is in the answer. Set the device code lifetime on the
 Clients page if the default does not suit your users.
 
+## Client credentials
+
+A confidential client holding `client_credentials` posts `grant_type=client_credentials` to `/token` and
+gets an access token for itself (RFC 6749 §4.4), minted by `client_credentials_grant`
+(`modules/accounts/src/web/token.rs`). What the token may do comes from authz, not from the client row:
+authz is asked about a client principal (`Principal { kind: Client, id: client_id }`), and the grants it
+answers with are the grants held by that client (the Access control page's Grants and Global tabs, a
+`client` field beside `player`).
+
+The request names its target in one of three ways:
+
+- `resource`: one resource of a resource server, answered exactly as the token exchange answers it.
+- `audience`: the resource server itself. The answer is one entry whose `resource_id` is the server's
+  declared wildcard (`urc-*` for Lore), carrying the actions of the client's global role on that kind
+  that the server accepts. A role on one resource counts for nothing here.
+- neither: the client's default audience is used as if the request had sent it as `audience`.
+
+Refusals, all 400 JSON unless noted:
+
+- `invalid_request`: both `resource` and `audience`.
+- `invalid_scope`: any `scope` parameter.
+- `invalid_target`: no `resource`, no `audience` and no default audience; an `audience` that no declared
+  resource server has, or that is over `MAX_RESOURCE_AUDIENCE_BYTES`, has whitespace around it or holds a
+  control character.
+- `access_denied`: the client holds no permission that lets it have a token for the target.
+- `unauthorized_client`: the client is public, does not list the grant, or was deleted while the token was
+  being minted (the client row is read `FOR KEY SHARE` in the minting transaction).
+- `invalid_client` (401): an unknown client or a wrong secret.
+- 503 `temporarily_unavailable`: authz is not reachable from this process, or the audience guard refuses
+  what authz answered.
+
+The audience guard: a token never carries `SWAROG_AUDIENCE`, another client's `audience`, or an audience
+that is not an `http` or `https` URL, so a service token is never accepted by the gateway or as another
+client's token.
+
 ## Token endpoint
 
 The answer is JSON `{access_token, token_type: "Bearer", expires_in, refresh_token?, scope?,
@@ -129,7 +171,7 @@ Refresh tokens rotate on every use. A client may refresh only tokens of its own 
 of an already rotated token outside the 30 s grace window kills that family only.
 
 Errors follow RFC 6749 §5.2: `invalid_request`, `invalid_grant`, `unauthorized_client`,
-`unsupported_grant_type` and the device poll errors above are 400; `invalid_client` is 401 (with `WWW-Authenticate: Basic` only
+`unsupported_grant_type`, the device poll errors above and the `client_credentials` refusals above are 400; `invalid_client` is 401 (with `WWW-Authenticate: Basic` only
 when the request used Basic). A database outage is 503 `temporarily_unavailable`, never
 `invalid_grant`.
 
@@ -145,6 +187,11 @@ Claims: `iss`, `sub` (player id), `aud` (the client's audience), `client_id`, `s
 family), `iat`, `exp`, `jti`, `preferred_username` (the player's handle, always present), and
 `root_domains` when the client has any.
 
+**Service access token** (`client_credentials`): ES256 JWT, header `typ=at+jwt`, 15 minutes. Claims: `iss`,
+`sub` and `client_id` (both the client id), `aud` (the resource server's audience as authz answered it),
+`iat`, `exp`, `is_service_account: true` and `resources` (one entry). There is no `sid`, `jti`,
+`preferred_username` or refresh token.
+
 **ID token:** the same key, header `typ=JWT`, `aud` = `client_id`, the same lifetime. Claims:
 `iss`, `sub`, `aud`, `iat`, `exp`, `auth_time`, `nonce` (when the request sent one),
 `preferred_username`. Swarog's verifiers refuse it as an access token by its `typ`.
@@ -156,5 +203,7 @@ loreserver verifies access tokens itself against the JWKS.
 - Set `jwt_typ = ["at+jwt"]` in its OIDC settings, so an ID token can never pass as an access
   token.
 - loreserver does not pull Swarog's revocations. A revoked Lore-audience token stays valid there
-  until its `exp`, at most 15 minutes. Inside Swarog the gateway refuses it within one
+  until its `exp`, at most 15 minutes. The same holds for a service token after its client is deleted: the
+  delete purges the client's grants and stops new tokens, but loreserver honours a token already minted
+  until its `exp`. Inside Swarog the gateway refuses it within one
   `token_state` pull (5 s).

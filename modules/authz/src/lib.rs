@@ -4,7 +4,8 @@
 //! ([`authzapi::AuthzQuery`]); the roles that bundle actions are edited through [`Service`]'s
 //! methods, which are not on the wire. A kind's owner may declare the resource server that
 //! serves the kind's resources; a token issuer asks which server takes a resource and what a
-//! token for it carries (`resource_servers`). `migrate` refuses an `authz.resource_servers`
+//! token for it carries (`resource_servers`), or for every resource of one server by its audience
+//! (`audience_access`). A principal is a player or a service client. `migrate` refuses an `authz.resource_servers`
 //! without `resource_wildcard`: `DROP SCHEMA authz CASCADE` and reboot.
 //!
 //! Every op is wire-only: authz answers trusted peers over the internal edge, never a player.
