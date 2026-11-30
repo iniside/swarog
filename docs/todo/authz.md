@@ -334,6 +334,25 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   accounts refuses a padded audience before asking, but `canonical_audience` in modules/authz/src/service.rs still trims
   it for any other caller of `audience_access`. Source: implementer of 9e5cfa23 (2026-11-30).
 
+### Known limits (lore-user-service step 2a)
+
+- [ ] **A single-label root domain is accepted**
+  `authzapi::root_domain_refusal` (api/authz/api/src/lib.rs) takes a name such as `localhost`, as the accounts copy
+  did; a resource server's domains now scope where a Lore client sends its token. Source: core-reviewer of b7ee299d
+  (2026-11-30).
+- [ ] **The shorter-list loop in the answer-bound test proves little**
+  The `for fewer in 1..MAX_RESOURCE_ROOT_DOMAINS` loop in api/authz/api/src/resource_server_tests.rs builds lists
+  `validate` would refuse and never validates them. Fix: drop it or validate each list. Source: proof-auditor of
+  b7ee299d (2026-11-30).
+- [ ] **The stale-table refusal checks only the root_domains column name**
+  `refuse_stale_resource_servers` (modules/authz/src/lib.rs) passes a `root_domains text` column that fails later
+  on read. Source: proof-auditor of b7ee299d (2026-11-30).
+- [ ] **The root-domain conformance probe takes any Invalid**
+  `conformance_declare_resource_server_root_domain_rejected` (modules/authz/src/conformance.rs) counts any Invalid as
+  the per-entry refusal, so a later refusal at 254 bytes would hide a lost cap; its doc says labels of "at most 32
+  bytes" where the code builds 31. Fix: pin the "over 253 bytes" message, as `cursor_rejected` does. Source:
+  proof-auditor of c53e07db (2026-11-30).
+
 ### Deferred
 
 - [ ] **Kind ownership is self-declared**

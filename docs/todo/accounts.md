@@ -317,6 +317,13 @@ _None._
   (`lib.rs:249-265`) or the SELECT column list (`clients.rs:87-89`). If a column the code reads is missing
   from the const, or is removed from it, nothing catches it, because the boot test loops over the same const.
 
+### Known limits (lore-user-service step 2a)
+
+- [ ] **A client may list the same root domain twice**
+  Create client (modules/accounts/src/admin.rs, the root_domains field) checks each domain with
+  `authzapi::root_domain_refusal` but not repeats, while a resource server's declaration now refuses them. Source:
+  core-reviewer of c53e07db (2026-11-30).
+
 ### Deferred
 
 - [ ] **A consent screen on `/authorize`**
