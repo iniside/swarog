@@ -233,7 +233,7 @@ _None._
 
 - [ ] **The non-web mint refusal's log and empty body are not asserted**
   `an_audience_that_is_not_web_is_never_minted` (modules/accounts/src/tests/exchange.rs) checks only the 503; removing
-  the `tracing::error!` at modules/accounts/src/web/token.rs:383 stays green. Source: proof-auditor and core-reviewer of
+  the `tracing::error!` at modules/accounts/src/web/token.rs:396,400 stays green. Source: proof-auditor and core-reviewer of
   ed66692a (2026-11-29).
 
 ### Known limits (lore-token-exchange step 6)
@@ -243,14 +243,6 @@ _None._
   wiring, so the `env_addr("AUTHZ_EDGE_ADDR", …)` read in cmd/accounts-svc/src/main.rs:46 never runs; a misspelt key falls
   back to `127.0.0.1:9018`, today authz-svc's port, and stays green. Fix: one shared key constant used by main.rs and the
   processctl builder. Source: core-reviewer and proof-auditor of eb04edd2 (2026-11-29).
-
-### Deferred
-
-- [ ] **A consent screen on `/authorize`**
-  The A3 plan (docs/plans/2026-11-27-1020-oidc-authorization-code-plan.md, owner answer 2) issues a code
-  without asking the player, because every client is made by the operator in the portal. A consent
-  screen may be needed later, for example for a third-party client or one asking for more than
-  `openid profile offline_access`.
 
 ### Known limits (service-client-credentials step 3b)
 
@@ -264,3 +256,39 @@ _None._
   `a_client_delete_whose_append_fails_leaves_the_client_its_families_and_no_revocation` (`tests/tokens.rs`) asserts
   only `Status::Internal`, so an unrelated early failure in `delete_client_tx` would pass it; matching the injected
   failure's text would pin the branch. Source: proof-auditor of 1b77190d (2026-11-30).
+
+### Known limits (service-client-credentials step 6)
+
+- [ ] **The service branch of the boot token-size check cannot fail on its own**
+  The exchange worst case is always longer than the service one, so the exchange branch of `check_token_size`
+  (modules/accounts/src/jwt.rs:358-366) fires first and the service branch never does by itself. Fix: drop the branch or
+  record it in the plan errata. Source: implementer and core-reviewer of 9e5cfa23 (2026-11-30).
+- [ ] **The audience cap boundary is not pinned**
+  The only cap case in `a_malformed_request_is_refused_before_authz` is about 21 bytes over, so `<=` turned `<` at
+  modules/accounts/src/web/token.rs:419 stays green. Fix: one audience of exactly `MAX_RESOURCE_AUDIENCE_BYTES` that
+  mints. Source: proof-auditor of 9e5cfa23 (2026-11-30).
+- [ ] **The SWAROG_AUDIENCE clause of the audience guard has no test of its own**
+  `"swarog"` is also refused as a non-web audience and as the test client's own audience, so removing the equality
+  clause in `refuse_unsafe_audience` stays green. Source: proof-auditor of 9e5cfa23 (2026-11-30).
+- [ ] **The exchange tests' fake authz no longer fails on audience_access**
+  The shared `FakeAuthz` (modules/accounts/src/tests/exchange.rs) now records `audience_access` instead of
+  `unreachable!`, and no exchange test checks that `asked_audience()` stays empty. Source: proof-auditor of 9e5cfa23
+  (2026-11-30).
+- [ ] **Two D7/D4 paths of the service grant have no test**
+  A client delete arriving after the `FOR KEY SHARE` re-check (it must wait for the mint) and `/revoke` of a service
+  token answering a no-op 200 are both untested. Source: proof-auditor of 9e5cfa23 (2026-11-30).
+- [ ] **The service mint refusal's log is not asserted**
+  `an_audience_a_token_must_not_carry_is_never_minted` checks only the 503, not the `refused to mint` log. Source:
+  core-reviewer of 9e5cfa23 (2026-11-30).
+- [ ] **The audience comment overstates the exact match**
+  modules/accounts/src/web/token.rs:413-416 and the authz-done entry say only the declared spelling mints, but authz's
+  `canonical_audience` still matches other spellings of the same URL (case, default port, trailing slash). The minted
+  `aud` is always the declared one. Fix: reword. Source: core-reviewer of 9e5cfa23 (2026-11-30).
+
+### Deferred
+
+- [ ] **A consent screen on `/authorize`**
+  The A3 plan (docs/plans/2026-11-27-1020-oidc-authorization-code-plan.md, owner answer 2) issues a code
+  without asking the player, because every client is made by the operator in the portal. A consent
+  screen may be needed later, for example for a third-party client or one asking for more than
+  `openid profile offline_access`.

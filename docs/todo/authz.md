@@ -324,6 +324,16 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   cannot narrow the grants to one client. Fix: a `client` filter beside `player`, with a test. Source: implementer
   of 1f15d997; owner chose to defer (2026-11-30).
 
+- [ ] **The empty-holder texts are not asserted**
+  No test checks `NO_GLOBAL_DETAIL` or `NO_GRANTS_DETAIL` (modules/authz/src/admin.rs), so their wording can drift.
+  Source: core-reviewer of eac489c9 (2026-11-30).
+- [ ] **The mockup's hand-written holder counts are wrong**
+  UILayout/redesign/assets/data.js:301-302 counts holders by hand and no longer matches its own rows. Source:
+  core-reviewer of eac489c9 (2026-11-30).
+- [ ] **authz still strips whitespace from an audience for other callers**
+  accounts refuses a padded audience before asking, but `canonical_audience` in modules/authz/src/service.rs still trims
+  it for any other caller of `audience_access`. Source: implementer of 9e5cfa23 (2026-11-30).
+
 ### Deferred
 
 - [ ] **Kind ownership is self-declared**
