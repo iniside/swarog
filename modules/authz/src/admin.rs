@@ -7,10 +7,12 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use accountsapi::ClientSummary;
 use async_trait::async_trait;
 use authzapi::{
-    check_name, AuthzWrite, HoldersPage, Principal, PrincipalKind, FULL_CATALOG_ROLE, MALFORMED_PLAYER_ID, PLAYER_DELETED,
-    RESOURCE_DROPPED, UNKNOWN_ACTION, UNKNOWN_PLAYER, UNKNOWN_ROLE,
+    check_name, AuthzWrite, HoldersPage, Principal, PrincipalKind, CLIENT_DELETED, FULL_CATALOG_ROLE,
+    MALFORMED_PLAYER_ID, MAX_PRINCIPAL_ID_BYTES, PLAYER_DELETED, RESOURCE_DROPPED, UNKNOWN_ACTION, UNKNOWN_CLIENT,
+    UNKNOWN_PLAYER, UNKNOWN_ROLE,
 };
 use controlplane::order;
 use controlplane::{
@@ -55,13 +57,20 @@ pub(crate) const FIELD_NAME: &str = "name";
 pub(crate) const FIELD_ACTIONS: &str = "actions";
 pub(crate) const FIELD_ROLE: &str = "role";
 pub(crate) const FIELD_PLAYER: &str = "player";
+pub(crate) const FIELD_CLIENT: &str = "client";
 pub(crate) const FIELD_RESOURCE: &str = "resource";
 
 pub(crate) const PLAYER_HELP: &str = "A handle (Name#1234) or a player id.";
+pub(crate) const CLIENT_HELP: &str = "A client id (dev-game, c_...).";
+/// The player and client fields' error when a set form names neither or both.
+pub(crate) const ONE_PRINCIPAL: &str = "Set a player or a client, not both.";
+
+/// A client row's item marks its id with this prefix, which no player id has.
+const CLIENT_ITEM: &str = "client:";
 
 /// Which form field a write's refusal belongs to: its message, or a `<field>:` prefix of the
 /// service's input checks, and the field. A form takes the first entry whose field it has.
-const FIELD_MESSAGES: [(&str, &str); 12] = [
+const FIELD_MESSAGES: [(&str, &str); 14] = [
     (ROLE_EXISTS, FIELD_NAME),
     ("role:", FIELD_NAME),
     (UNKNOWN_ACTION, FIELD_ACTIONS),
@@ -72,6 +81,8 @@ const FIELD_MESSAGES: [(&str, &str); 12] = [
     (UNKNOWN_PLAYER, FIELD_PLAYER),
     (PLAYER_DELETED, FIELD_PLAYER),
     (MALFORMED_PLAYER_ID, FIELD_PLAYER),
+    (UNKNOWN_CLIENT, FIELD_CLIENT),
+    (CLIENT_DELETED, FIELD_CLIENT),
     (RESOURCE_DROPPED, FIELD_RESOURCE),
     ("resource:", FIELD_RESOURCE),
 ];
@@ -180,13 +191,49 @@ impl AuthzAdmin {
         Ok(self.svc.roles_of_kind(kind).await?.into_iter().map(|r| r.name).collect())
     }
 
-    /// The player a form's player field names, or that field's error: none given, a handle no
-    /// player has, or one the directory refuses as Invalid.
-    async fn form_player(&self, req: &InvokeCall) -> Result<Result<Principal, InvokeOutcome>, Error> {
-        let value = input(req, FIELD_PLAYER);
-        if value.is_empty() {
-            return Ok(Err(field_error(FIELD_PLAYER, PLAYER_HELP.to_string())));
+    /// The client `id` names, through the module's `ClientDirectory`; `None` for an id no client
+    /// has, a deleted client's included.
+    async fn client(&self, id: &str) -> Result<Option<ClientSummary>, Error> {
+        self.svc.find_client(id).await
+    }
+
+    /// Whom a set form names: its player or its client, exactly one of the two, or the form's
+    /// error.
+    async fn form_principal(&self, req: &InvokeCall) -> Result<Result<Chosen, InvokeOutcome>, Error> {
+        match (input(req, FIELD_PLAYER), input(req, FIELD_CLIENT)) {
+            (player, "") if !player.is_empty() => Ok(self.form_player(player).await?.map(|principal| Chosen {
+                principal,
+                field: FIELD_PLAYER,
+                name: None,
+            })),
+            ("", client) if !client.is_empty() => self.form_client(client).await,
+            _ => Ok(Err(InvokeOutcome::FieldErrors(BTreeMap::from([
+                (FIELD_PLAYER.to_string(), ONE_PRINCIPAL.to_string()),
+                (FIELD_CLIENT.to_string(), ONE_PRINCIPAL.to_string()),
+            ])))),
         }
+    }
+
+    /// The client `value` names, or the client field's error: an id over the cap or one no client
+    /// has.
+    async fn form_client(&self, value: &str) -> Result<Result<Chosen, InvokeOutcome>, Error> {
+        if value.len() > MAX_PRINCIPAL_ID_BYTES {
+            let msg = format!("A client id is at most {MAX_PRINCIPAL_ID_BYTES} bytes.");
+            return Ok(Err(field_error(FIELD_CLIENT, msg)));
+        }
+        Ok(match self.client(value).await? {
+            Some(c) => Ok(Chosen {
+                principal: Principal { kind: PrincipalKind::Client, id: c.client_id },
+                field: FIELD_CLIENT,
+                name: Some(c.display_name),
+            }),
+            None => Err(field_error(FIELD_CLIENT, unknown_client(value))),
+        })
+    }
+
+    /// The player `value` names, or the player field's error: a handle no player has, or one
+    /// the directory refuses as Invalid.
+    async fn form_player(&self, value: &str) -> Result<Result<Principal, InvokeOutcome>, Error> {
         match self.player(value).await {
             Ok(Some(p)) => Ok(Ok(p)),
             Ok(None) => Ok(Err(field_error(FIELD_PLAYER, unknown_player(value)))),
@@ -242,13 +289,13 @@ impl AuthzAdmin {
 
     async fn set_global(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let kind = bound_kind(req.entity.as_ref())?;
-        let player = match self.form_player(req).await? {
-            Ok(player) => player,
+        let chosen = match self.form_principal(req).await? {
+            Ok(chosen) => chosen,
             Err(outcome) => return Ok(outcome),
         };
-        match self.svc.set_global_role(kind, &player, input(req, FIELD_ROLE)).await {
-            Ok(()) => Ok(done("Global role set")),
-            Err(e) => on_field(e, &[FIELD_PLAYER, FIELD_ROLE]),
+        match self.svc.set_global_role(kind, &chosen.principal, input(req, FIELD_ROLE)).await {
+            Ok(()) => Ok(done(&chosen.toast("Global role set", "for"))),
+            Err(e) => on_field(e, &[chosen.field, FIELD_ROLE]),
         }
     }
 
@@ -257,9 +304,13 @@ impl AuthzAdmin {
         let shown = shown(req.item.as_deref(), false)?;
         let role = input(req, FIELD_ROLE);
         if role == shown.role {
-            return Ok(InvokeOutcome::NoOp { message: format!("The player already holds {role}") });
+            let who = match shown.principal.kind {
+                PrincipalKind::User => "player",
+                PrincipalKind::Client => "client",
+            };
+            return Ok(InvokeOutcome::NoOp { message: format!("The {who} already holds {role}") });
         }
-        match self.svc.change_global_role(kind, &shown.player, shown.role, role).await {
+        match self.svc.change_global_role(kind, &shown.principal, shown.role, role).await {
             Ok(()) => Ok(done("Global role changed")),
             Err(e) => on_field(e, &[FIELD_ROLE]),
         }
@@ -268,20 +319,20 @@ impl AuthzAdmin {
     async fn clear_global(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let kind = bound_kind(req.entity.as_ref())?;
         let shown = shown(req.item.as_deref(), false)?;
-        self.svc.clear_global_role_shown(kind, &shown.player, shown.role).await?;
+        self.svc.clear_global_role_shown(kind, &shown.principal, shown.role).await?;
         Ok(done("Global role cleared"))
     }
 
     async fn set_grant(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let kind = bound_kind(req.entity.as_ref())?;
-        let player = match self.form_player(req).await? {
-            Ok(player) => player,
+        let chosen = match self.form_principal(req).await? {
+            Ok(chosen) => chosen,
             Err(outcome) => return Ok(outcome),
         };
         let (resource, role) = (input(req, FIELD_RESOURCE).to_string(), input(req, FIELD_ROLE).to_string());
-        match self.svc.grant(kind.to_string(), resource, player, role).await {
-            Ok(()) => Ok(done("Role granted")),
-            Err(e) => on_field(e, &[FIELD_RESOURCE, FIELD_PLAYER, FIELD_ROLE]),
+        match self.svc.grant(kind.to_string(), resource, chosen.principal.clone(), role).await {
+            Ok(()) => Ok(done(&chosen.toast("Role granted", "to"))),
+            Err(e) => on_field(e, &[FIELD_RESOURCE, chosen.field, FIELD_ROLE]),
         }
     }
 
@@ -289,25 +340,47 @@ impl AuthzAdmin {
         let kind = bound_kind(req.entity.as_ref())?;
         let shown = shown(req.item.as_deref(), true)?;
         let resource = shown.resource.unwrap_or_default();
-        self.svc.revoke_shown(kind, resource, &shown.player, shown.role).await?;
+        self.svc.revoke_shown(kind, resource, &shown.principal, shown.role).await?;
         Ok(done("Grant revoked"))
     }
 }
 
-/// What a Global or Grants row showed: its role, its player and, on a grant, its resource.
+/// The principal a set form names, the field that named it and, for a client, its display name.
+struct Chosen {
+    principal: Principal,
+    field: &'static str,
+    name: Option<String>,
+}
+
+impl Chosen {
+    /// `done`'s message, naming a client by its display name after `joiner`.
+    fn toast(&self, done: &str, joiner: &str) -> String {
+        match &self.name {
+            Some(name) => format!("{done} {joiner} {name}"),
+            None => done.to_string(),
+        }
+    }
+}
+
+/// What a Global or Grants row showed: its role, its principal and, on a grant, its resource.
 struct Shown<'a> {
     role: &'a str,
-    player: Principal,
+    principal: Principal,
     resource: Option<&'a str>,
 }
 
-/// A Global row's item is `<role> <player id>`, a grant's `<role> <player id> <resource>`: a
-/// role and a player id hold no space, so the resource is the rest. The longest one is within
-/// `controlplane::MAX_ITEM_BYTES`, so the portal forwards every row's action.
-pub(crate) fn row_item(role: &str, player: &str, resource: Option<&str>) -> String {
+/// A Global row's item is `<role> <principal>`, a grant's `<role> <principal> <resource>`, where
+/// `<principal>` is a player id or [`CLIENT_ITEM`] and a client id: a role, a player id and an
+/// accounts-assigned client id hold no space, so the resource is the rest. The longest one is
+/// within `controlplane::MAX_ITEM_BYTES`, so the portal forwards every row's action.
+pub(crate) fn row_item(role: &str, principal: &Principal, resource: Option<&str>) -> String {
+    let who = match principal.kind {
+        PrincipalKind::User => principal.id.clone(),
+        PrincipalKind::Client => format!("{CLIENT_ITEM}{}", principal.id),
+    };
     match resource {
-        Some(resource) => format!("{role} {player} {resource}"),
-        None => format!("{role} {player}"),
+        Some(resource) => format!("{role} {who} {resource}"),
+        None => format!("{role} {who}"),
     }
 }
 
@@ -315,11 +388,15 @@ pub(crate) fn row_item(role: &str, player: &str, resource: Option<&str>) -> Stri
 /// `on_resource`.
 fn shown(item: Option<&str>, on_resource: bool) -> Result<Shown<'_>, Error> {
     let mut parts = item.unwrap_or_default().splitn(3, ' ');
-    let (role, player, resource) = (parts.next(), parts.next().and_then(canonical_player_id), parts.next());
-    match (role, player) {
-        (Some(role), Some(id)) if !role.is_empty() && resource.is_some() == on_resource => Ok(Shown {
+    let (role, who, resource) = (parts.next(), parts.next(), parts.next());
+    let principal = who.and_then(|who| match who.strip_prefix(CLIENT_ITEM) {
+        Some(id) => (!id.is_empty()).then(|| Principal { kind: PrincipalKind::Client, id: id.to_string() }),
+        None => canonical_player_id(who).map(|id| Principal { kind: PrincipalKind::User, id }),
+    });
+    match (role, principal) {
+        (Some(role), Some(principal)) if !role.is_empty() && resource.is_some() == on_resource => Ok(Shown {
             role,
-            player: Principal { kind: PrincipalKind::User, id },
+            principal,
             resource,
         }),
         _ => Err(Error::invalid("needs the row it acts on")),
@@ -405,6 +482,10 @@ fn empty(title: &str, detail: &str) -> PanelBody {
 
 fn unknown_player(handle: &str) -> String {
     format!("No player has the handle {handle}.")
+}
+
+fn unknown_client(id: &str) -> String {
+    format!("No client has the id {id}.")
 }
 
 /// An empty table that keeps the tab's filters drawn, so they can be changed or cleared, with
@@ -625,12 +706,7 @@ pub(crate) fn global_body(page: &HoldersPage) -> PanelBody {
         .iter()
         .map(|h| {
             let r = row(vec![principal_cell(&h.principal), cell(CellKind::Mono, h.role.clone())]);
-            match h.principal.kind {
-                PrincipalKind::User => {
-                    acted(r, row_item(&h.role, &h.principal.id, None), &[GLOBAL_CHANGE, GLOBAL_CLEAR])
-                }
-                PrincipalKind::Client => r,
-            }
+            acted(r, row_item(&h.role, &h.principal, None), &[GLOBAL_CHANGE, GLOBAL_CLEAR])
         })
         .collect();
     let columns = vec![
@@ -658,12 +734,7 @@ pub(crate) fn grants_body(page: &GrantsPage, filtered: bool) -> PanelBody {
                 principal_cell(&g.principal),
                 cell(CellKind::Mono, g.role.clone()),
             ]);
-            match g.principal.kind {
-                PrincipalKind::User => {
-                    acted(r, row_item(&g.role, &g.principal.id, Some(&g.resource)), &[GRANT_REVOKE])
-                }
-                PrincipalKind::Client => r,
-            }
+            acted(r, row_item(&g.role, &g.principal, Some(&g.resource)), &[GRANT_REVOKE])
         })
         .collect();
     PanelBody::new(Primitive::DataTable(grants_table(rows, page.next.clone())))
@@ -777,10 +848,27 @@ fn role_field(roles: &[String], default: Option<&str>) -> Field {
     }
 }
 
-fn player_field() -> Field {
-    Field {
+/// The set forms' player and client fields; exactly one of them is filled.
+fn principal_fields() -> [Field; 2] {
+    let player = Field {
+        required: false,
         help: Some(PLAYER_HELP.to_string()),
         ..field(FIELD_PLAYER, "Player", FieldKind::String)
+    };
+    let client = Field {
+        required: false,
+        mono: true,
+        help: Some(CLIENT_HELP.to_string()),
+        ..field(FIELD_CLIENT, "Client", FieldKind::String)
+    };
+    [player, client]
+}
+
+/// A row's principal as a confirm names it.
+fn holder(p: &Principal) -> String {
+    match p.kind {
+        PrincipalKind::User => format!("Player {}", p.id),
+        PrincipalKind::Client => format!("Client {}", p.id),
     }
 }
 
@@ -856,29 +944,31 @@ pub(crate) fn creator_form(roles: &[String], kind: Option<&KindRow>) -> FormSpec
 }
 
 pub(crate) fn global_form(roles: &[String]) -> FormSpec {
+    let [player, client] = principal_fields();
     form(
-        vec![player_field(), role_field(roles, None)],
+        vec![player, client, role_field(roles, None)],
         "Set a global role".to_string(),
         "Set role",
-        Some("Replaces the player's global role on this kind.".to_string()),
+        Some("Replaces the player's or client's global role on this kind.".to_string()),
         None,
     )
 }
 
-pub(crate) fn change_form(roles: &[String], role: Option<&str>, player: &str) -> FormSpec {
+pub(crate) fn change_form(roles: &[String], role: Option<&str>, holder: &str) -> FormSpec {
     form(
         vec![role_field(roles, role)],
-        format!("Change the global role of {player}"),
+        format!("Change the global role of {holder}"),
         "Change role",
         None,
         None,
     )
 }
 
-pub(crate) fn clear_confirm(role: &str, player: &str) -> ConfirmSpec {
+/// `holder` is the row's principal as [`holder`] names it.
+pub(crate) fn clear_confirm(role: &str, holder: &str) -> ConfirmSpec {
     confirm(
         format!("Clear global role {role}?"),
-        format!("Player {player} loses {role} on every resource of this kind; their grants stay."),
+        format!("{holder} loses {role} on every resource of this kind; their grants stay."),
         "Clear role",
     )
 }
@@ -888,19 +978,21 @@ pub(crate) fn grant_form(roles: &[String]) -> FormSpec {
         mono: true,
         ..field(FIELD_RESOURCE, "Resource", FieldKind::String)
     };
+    let [player, client] = principal_fields();
     form(
-        vec![resource, player_field(), role_field(roles, None)],
+        vec![resource, player, client, role_field(roles, None)],
         "Grant a role".to_string(),
         "Grant",
-        Some("Replaces the player's role on this resource.".to_string()),
+        Some("Replaces the player's or client's role on this resource.".to_string()),
         None,
     )
 }
 
-pub(crate) fn revoke_confirm(role: &str, player: &str, resource: &str) -> ConfirmSpec {
+/// `holder` is the row's principal as [`holder`] names it.
+pub(crate) fn revoke_confirm(role: &str, holder: &str, resource: &str) -> ConfirmSpec {
     confirm(
         format!("Revoke {role} on {resource}?"),
-        format!("Player {player} loses {role} on {resource}; a global role still answers."),
+        format!("{holder} loses {role} on {resource}; a global role still answers."),
         "Revoke",
     )
 }
@@ -1087,17 +1179,17 @@ impl Provider for AuthzAdmin {
             GLOBAL_SET => Ok(Then::Form(global_form(&self.role_names(kind).await?))),
             GLOBAL_CHANGE => {
                 let shown = shown(item, false)?;
-                Ok(Then::Form(change_form(&self.role_names(kind).await?, Some(shown.role), &shown.player.id)))
+                Ok(Then::Form(change_form(&self.role_names(kind).await?, Some(shown.role), &shown.principal.id)))
             }
             GLOBAL_CLEAR => {
                 let shown = shown(item, false)?;
-                Ok(Then::Confirm(clear_confirm(shown.role, &shown.player.id)))
+                Ok(Then::Confirm(clear_confirm(shown.role, &holder(&shown.principal))))
             }
             GRANT_SET => Ok(Then::Form(grant_form(&self.role_names(kind).await?))),
             GRANT_REVOKE => {
                 let shown = shown(item, true)?;
                 let resource = shown.resource.unwrap_or_default();
-                Ok(Then::Confirm(revoke_confirm(shown.role, &shown.player.id, resource)))
+                Ok(Then::Confirm(revoke_confirm(shown.role, &holder(&shown.principal), resource)))
             }
             other => Err(Error::not_found(format!("{MODULE} prepares no action {other:?}"))),
         }

@@ -12,7 +12,7 @@ use std::fmt::Display;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use accountsapi::{ClientDirectory, Directory};
+use accountsapi::{ClientDirectory, ClientSummary, Directory};
 use async_trait::async_trait;
 use authzapi::{
     check_actions, check_name, Actions, AuthzCatalog, AuthzQuery, AuthzWrite, Holder, HoldersPage, Principal,
@@ -124,7 +124,7 @@ fn principal_lock_key(kind: PrincipalKind, id: &str) -> i64 {
     }
 }
 
-// `require_client` maps every `ClientDirectory` error to Unavailable, which is sound only
+// `find_client` maps every `ClientDirectory` error to Unavailable, which is sound only
 // while an id within authz's cap is within the directory's cap too.
 const _: () = assert!(authzapi::MAX_PRINCIPAL_ID_BYTES <= accountsapi::MAX_CLIENT_ID_BYTES);
 
@@ -385,21 +385,25 @@ impl Service {
         Ok(())
     }
 
-    /// Unknown, or deleted, is NotFound [`UNKNOWN_CLIENT`]; every directory failure is
-    /// Unavailable, since the id is within the directory's cap.
+    /// Unknown, or deleted, is NotFound [`UNKNOWN_CLIENT`].
     async fn require_client(&self, client_id: &str) -> Result<(), Error> {
+        match self.find_client(client_id).await? {
+            Some(_) => Ok(()),
+            None => Err(Error::not_found(UNKNOWN_CLIENT)),
+        }
+    }
+
+    /// The client `client_id` names, or `None` for one accounts does not know or deleted; every
+    /// directory failure is Unavailable, since a caller keeps the id within the directory's cap.
+    pub(crate) async fn find_client(&self, client_id: &str) -> Result<Option<ClientSummary>, Error> {
         let clients = self
             .client_directory
             .get()
             .expect("authz.init must resolve the accounts client directory before any op");
-        let found = clients
+        clients
             .find_client(client_id.to_string())
             .await
-            .map_err(|e| Error::unavailable(format!("client directory unavailable: {}", e.msg)))?;
-        match found {
-            Some(_) => Ok(()),
-            None => Err(Error::not_found(UNKNOWN_CLIENT)),
-        }
+            .map_err(|e| Error::unavailable(format!("client directory unavailable: {}", e.msg)))
     }
 
     /// The principal's existence check: a player through the `Directory`, a client through
