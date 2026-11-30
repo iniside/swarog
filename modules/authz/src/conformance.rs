@@ -1,8 +1,8 @@
 //! Minimal factual probes consumed by `tools/conformance`: each answers "does the authz op
 //! itself reject this field at this many bytes (or this many actions)?".
 //!
-//! Every probe runs the trait op on [`Service`] against a pool that cannot connect, with a
-//! directory that knows every player. Only the field under test varies, and every other input
+//! Every probe runs the trait op on [`Service`] against a pool that cannot connect, with
+//! directories that know every player and every client. Only the field under test varies, and every other input
 //! is valid, so within the cap the op passes its checks and answers `Internal` off the pool;
 //! past it `Invalid` can come only from that field's own check. Deleting the check sends the
 //! long value to the pool too, and the case goes red. The cursor probes are the exception, see
@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use authzapi::{
-    AuthzCatalog, AuthzQuery, AuthzWrite, Principal, PrincipalKind, ResourceAccess, ResourceServer,
-    CLIENT_PRINCIPALS_NOT_YET, MAX_NAME_BYTES, RESOURCE_ID_PLACEHOLDER,
+    AuthzCatalog, AuthzQuery, AuthzWrite, Principal, PrincipalKind, ResourceAccess, ResourceServer, MAX_NAME_BYTES,
+    RESOURCE_ID_PLACEHOLDER,
 };
 use controlplane::{EntityRef, InvokeCall, Provider};
 use opsapi::Error;
@@ -44,9 +44,9 @@ fn player() -> Principal {
     Principal { kind: PrincipalKind::User, id: PROBE_PLAYER.to_string() }
 }
 
-/// A principal whose id is `len` bytes: a `Client`, whose id a query takes as given, so only
-/// the byte cap can refuse it (a `User` id of any length but a uuid's is malformed). A write
-/// refuses a `Client` after the cap, see [`write_principal_rejected`].
+/// A principal whose id is `len` bytes: a `Client`, whose id a write and a query take as
+/// given and the stand-in client directory knows, so only the byte cap can refuse it (a `User`
+/// id of any length but a uuid's is malformed).
 fn client_of(len: usize) -> Principal {
     Principal { kind: PrincipalKind::Client, id: long(len) }
 }
@@ -114,21 +114,19 @@ pub fn conformance_revoke_resource_rejected(len: usize) -> bool {
 
 #[doc(hidden)]
 pub fn conformance_grant_principal_id_rejected(len: usize) -> bool {
-    write_principal_rejected(|s| async move {
+    rejected(|s| async move {
         s.grant(PROBE_KIND.into(), PROBE_RESOURCE.into(), client_of(len), PROBE_ROLE.into()).await
     })
 }
 
 #[doc(hidden)]
 pub fn conformance_grant_creator_principal_id_rejected(len: usize) -> bool {
-    write_principal_rejected(|s| async move {
-        s.grant_creator(PROBE_KIND.into(), PROBE_RESOURCE.into(), client_of(len)).await
-    })
+    rejected(|s| async move { s.grant_creator(PROBE_KIND.into(), PROBE_RESOURCE.into(), client_of(len)).await })
 }
 
 #[doc(hidden)]
 pub fn conformance_revoke_principal_id_rejected(len: usize) -> bool {
-    write_principal_rejected(|s| async move { s.revoke(PROBE_KIND.into(), PROBE_RESOURCE.into(), client_of(len)).await })
+    rejected(|s| async move { s.revoke(PROBE_KIND.into(), PROBE_RESOURCE.into(), client_of(len)).await })
 }
 
 #[doc(hidden)]
@@ -347,6 +345,17 @@ impl accountsapi::Directory for EveryPlayer {
     }
 }
 
+/// The accounts `ClientDirectory` stand-in: every id names a client, so the directory check
+/// never decides a probe.
+struct EveryClient;
+
+#[async_trait]
+impl accountsapi::ClientDirectory for EveryClient {
+    async fn find_client(&self, client_id: String) -> Result<Option<accountsapi::ClientSummary>, Error> {
+        Ok(Some(accountsapi::ClientSummary { client_id, ..Default::default() }))
+    }
+}
+
 /// Runs `op` on a fresh service; true iff it answers `Invalid`.
 fn rejected<T, F, Fut>(op: F) -> bool
 where
@@ -369,20 +378,6 @@ where
     matches!(answer(op), Err(e) if e.status == opsapi::Status::Invalid && e.msg != MALFORMED_CURSOR)
 }
 
-/// True iff a write answers the principal-id cap's own Invalid. A write refuses every `Client`
-/// principal with [`CLIENT_PRINCIPALS_NOT_YET`], and a `User` id of any length but a uuid's
-/// is malformed, so no write principal reaches the pool: the probe drives a `Client` of
-/// `len` bytes, which within the cap is the client refusal and past it the cap check that
-/// `write_principal` runs first. Deleting the cap sends the long id to the client refusal
-/// too, and the case goes red.
-fn write_principal_rejected<T, F, Fut>(op: F) -> bool
-where
-    F: FnOnce(Arc<Service>) -> Fut,
-    Fut: Future<Output = Result<T, Error>>,
-{
-    matches!(answer(op), Err(e) if e.status == opsapi::Status::Invalid && e.msg != CLIENT_PRINCIPALS_NOT_YET)
-}
-
 /// Runs `op` on a fresh service against [`dead_pool`].
 fn answer<T, F, Fut>(op: F) -> Result<T, Error>
 where
@@ -399,6 +394,9 @@ where
         svc.directory
             .set(Arc::new(EveryPlayer) as Arc<dyn accountsapi::Directory>)
             .unwrap_or_else(|_| panic!("a fresh service has no directory"));
+        svc.client_directory
+            .set(Arc::new(EveryClient) as Arc<dyn accountsapi::ClientDirectory>)
+            .unwrap_or_else(|_| panic!("a fresh service has no client directory"));
         Arc::new(svc)
     };
     rt.block_on(op(svc))

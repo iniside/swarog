@@ -136,7 +136,8 @@ impl Module for Authz {
         "authz"
     }
 
-    /// `accounts`: a grant on a user asks its `Directory` whether the player exists.
+    /// `accounts`: a grant asks its `Directory` whether a player exists and its
+    /// `ClientDirectory` whether a client does.
     fn requires(&self) -> Vec<String> {
         vec!["accounts".into()]
     }
@@ -201,6 +202,10 @@ impl Module for Authz {
             .registry()
             .require::<dyn accountsapi::Directory>(accountsapi::directory_rpc::REGISTRY_KEY);
         let _ = svc.directory.set(directory);
+        let clients = ctx
+            .registry()
+            .require::<dyn accountsapi::ClientDirectory>(accountsapi::client_directory_rpc::REGISTRY_KEY);
+        let _ = svc.client_directory.set(clients);
 
         ctx.contribute(
             edge::EDGE_SLOT,

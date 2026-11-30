@@ -263,9 +263,6 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   leading and trailing whitespace and control characters, so `"\thttps://lore.example\n"` is Granted. The minted
   `aud` is the declared one, so no token is wrong; Step 6 decides whether accounts wants the raw audience exact.
   Source: core-reviewer of 5f647e58 (2026-11-29).
-- [ ] **AUTHZ_PRINCIPAL_KIND_RATIONALE says only "user" is stored**
-  `tools/conformance/src/policy.rs:119`; queries already bind `"client"` and Step 4a stores it.
-  Source: core-reviewer of 5f647e58 (2026-11-29).
 
 ### Deferred
 

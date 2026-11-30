@@ -9,13 +9,13 @@ use crate::service::{
     decode_resources_cursor, encode_cursor, grants_cursor, page_limit, Explanation, GrantEntry, GrantsPage,
     GLOBAL_CURSOR, GRANTS_CURSOR, HOLDERS_CURSOR, HOLDERS_OF_KIND_CURSOR, MALFORMED_CURSOR, RESOURCES_CURSOR,
 };
-use crate::store::{player_lock_key, resource_lock_key, HeldRole, KindEntry, KindRow, Lock, RoleEntry, Store};
+use crate::store::{client_lock_key, player_lock_key, resource_lock_key, HeldRole, KindEntry, KindRow, Lock, RoleEntry, Store};
 use bus::{AnyTx, Delivery, TxHandler};
 use authzapi::{
-    Actions, Holder, HoldersPage, Principal, PrincipalKind, Resources, CLIENT_PRINCIPALS_NOT_YET,
-    CREATOR_ROLE, FULL_CATALOG_ROLE, KIND_OWNED_ELSEWHERE, MALFORMED_PLAYER_ID, MAX_ACTIONS,
+    Actions, Holder, HoldersPage, Principal, PrincipalKind, Resources, CREATOR_ROLE, FULL_CATALOG_ROLE, KIND_OWNED_ELSEWHERE, MALFORMED_PLAYER_ID, MAX_ACTIONS,
     MAX_CURSOR_BYTES, MAX_NAME_BYTES, MAX_PAGE_LIMIT, MAX_PRINCIPAL_ID_BYTES, MAX_RESOURCE_BYTES,
-    PLAYER_DELETED, RESOURCE_DROPPED, UNKNOWN_ACTION, UNKNOWN_KIND, UNKNOWN_PLAYER, UNKNOWN_ROLE,
+    PLAYER_DELETED, RESOURCE_DROPPED, UNKNOWN_ACTION, UNKNOWN_CLIENT, UNKNOWN_KIND, UNKNOWN_PLAYER,
+    UNKNOWN_ROLE,
 };
 use opsapi::{Error, Status};
 use sqlx::{PgConnection, PgPool};
@@ -51,18 +51,46 @@ impl accountsapi::Directory for FakeDirectory {
     }
 }
 
-/// Registers and migrates `Authz` on `pool` and sets its directory to a [`FakeDirectory`]
-/// knowing `known` (`None`: an outage), as `init` would from the registry.
+/// The accounts `ClientDirectory` stand-in: it knows exactly `known`, and `None` fails every
+/// call the way an unreachable accounts peer does.
+struct FakeClients(Option<Vec<String>>);
+
+#[async_trait]
+impl accountsapi::ClientDirectory for FakeClients {
+    async fn find_client(&self, client_id: String) -> Result<Option<accountsapi::ClientSummary>, Error> {
+        let known = self.0.as_ref().ok_or_else(|| Error::internal("client directory offline"))?;
+        Ok(known
+            .contains(&client_id)
+            .then(|| accountsapi::ClientSummary { client_id, ..Default::default() }))
+    }
+}
+
+/// [`wired_with_clients`] with a client directory that knows no client, or with `None` one
+/// that is down alongside the player directory.
 async fn wired(pool: &PgPool, known: Option<&[&str]>) -> (Context, Arc<Service>) {
+    wired_with_clients(pool, known, known.map(|_| &[][..])).await
+}
+
+/// Registers and migrates `Authz` on `pool` and sets its directories to a [`FakeDirectory`]
+/// knowing the players `known` and a [`FakeClients`] knowing `clients` (`None`: an outage),
+/// as `init` would from the registry.
+async fn wired_with_clients(
+    pool: &PgPool,
+    known: Option<&[&str]>,
+    clients: Option<&[&str]>,
+) -> (Context, Arc<Service>) {
     let ctx = Context::with_db(pool.clone());
     let module = Authz::new();
     module.register(&ctx).unwrap();
     module.migrate(&ctx).await.unwrap();
     let svc = module.svc();
-    let fake = FakeDirectory(known.map(|ids| ids.iter().map(|id| id.to_string()).collect()));
+    let owned = |ids: Option<&[&str]>| ids.map(|ids| ids.iter().map(|id| id.to_string()).collect());
     svc.directory
-        .set(Arc::new(fake) as Arc<dyn accountsapi::Directory>)
+        .set(Arc::new(FakeDirectory(owned(known))) as Arc<dyn accountsapi::Directory>)
         .unwrap_or_else(|_| panic!("directory OnceLock set once"));
+    svc.client_directory
+        .set(Arc::new(FakeClients(owned(clients))) as Arc<dyn accountsapi::ClientDirectory>)
+        .unwrap_or_else(|_| panic!("client directory OnceLock set once"));
     (ctx, svc)
 }
 
@@ -160,6 +188,31 @@ async fn global_of(pool: &PgPool, kind: &str, player: &str) -> Option<String> {
     )
     .bind(kind)
     .bind(player)
+    .fetch_optional(pool)
+    .await
+    .unwrap()
+}
+
+async fn client_grant_of(pool: &PgPool, kind: &str, resource: &str, client_id: &str) -> Option<String> {
+    sqlx::query_scalar(
+        "SELECT role FROM authz.grants \
+         WHERE kind = $1 AND resource = $2 AND principal_kind = 'client' AND principal_id = $3",
+    )
+    .bind(kind)
+    .bind(resource)
+    .bind(client_id)
+    .fetch_optional(pool)
+    .await
+    .unwrap()
+}
+
+async fn client_global_of(pool: &PgPool, kind: &str, client_id: &str) -> Option<String> {
+    sqlx::query_scalar(
+        "SELECT role FROM authz.global_roles \
+         WHERE kind = $1 AND principal_kind = 'client' AND principal_id = $2",
+    )
+    .bind(kind)
+    .bind(client_id)
     .fetch_optional(pool)
     .await
     .unwrap()
@@ -466,9 +519,9 @@ async fn every_op_on_an_undeclared_kind_is_unknown_kind() {
     assert!(!is_dropped(&pool, &kind, "res").await, "drop_resource marked a resource of an undeclared kind");
 }
 
-/// A grant's principal: an unknown player, a malformed id, a `Client` and an id over the cap
-/// are refused; any spelling of a known uuid is one principal, stored canonical; a Directory
-/// outage is Unavailable.
+/// A grant's principal: an unknown player, a malformed id, an unknown `Client` and an id over
+/// the cap are refused; any spelling of a known uuid is one principal, stored canonical; a
+/// Directory or ClientDirectory outage is Unavailable.
 #[tokio::test]
 async fn grant_checks_its_principal() {
     let Some(pool) = test_pool().await else { return };
@@ -492,12 +545,13 @@ async fn grant_checks_its_principal() {
     assert_ne!(e.msg, MALFORMED_PLAYER_ID, "the byte cap runs before the uuid parse");
 
     let bot = || client("svc-a");
-    let not_yet = |e: Result<(), Error>| expect_err(e, Status::Invalid, CLIENT_PRINCIPALS_NOT_YET);
-    not_yet(svc.grant(kind.clone(), "r".into(), bot(), CREATOR_ROLE.into()).await);
-    not_yet(svc.grant_creator(kind.clone(), "r".into(), bot()).await);
-    not_yet(svc.revoke(kind.clone(), "r".into(), bot()).await);
-    not_yet(svc.set_global_role(&kind, &bot(), CREATOR_ROLE).await);
+    let unknown = |e: Result<(), Error>| expect_err(e, Status::NotFound, UNKNOWN_CLIENT);
+    unknown(svc.grant(kind.clone(), "r".into(), bot(), CREATOR_ROLE.into()).await);
+    unknown(svc.grant_creator(kind.clone(), "r".into(), bot()).await);
+    unknown(svc.set_global_role(&kind, &bot(), CREATOR_ROLE).await);
+    svc.revoke(kind.clone(), "r".into(), bot()).await.unwrap();
     assert_eq!(grants_on(&pool, &kind, "r").await, 0);
+    assert_eq!(principal_rows(&pool, &kind, "client", "svc-a").await, 0);
 
     grant(&svc, &kind, "r", &player.to_uppercase(), CREATOR_ROLE).await.unwrap();
     assert_eq!(grant_of(&pool, &kind, "r", &player).await.as_deref(), Some(CREATOR_ROLE));
@@ -509,7 +563,80 @@ async fn grant_checks_its_principal() {
     assert_eq!(r.unwrap_err().status, Status::Unavailable);
     let r = down.grant_creator(kind.clone(), "r2".into(), user(&player)).await;
     assert_eq!(r.unwrap_err().status, Status::Unavailable);
+    let e = down.grant(kind.clone(), "r2".into(), bot(), CREATOR_ROLE.into()).await.unwrap_err();
+    assert_eq!(e.status, Status::Unavailable);
+    assert!(e.msg.starts_with("client directory unavailable: "), "{}", e.msg);
+    assert_eq!(down.set_global_role(&kind, &bot(), CREATOR_ROLE).await.unwrap_err().status, Status::Unavailable);
     assert_eq!(grants_on(&pool, &kind, "r2").await, 0);
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+/// A known client's writes land as `client` rows under its id as given: grant, creator grant,
+/// global set and change, revoke and global clear; no `user` row is written for it.
+#[tokio::test]
+async fn client_writes_bind_the_client_principal() {
+    let Some(pool) = test_pool().await else { return };
+    let id = format!("svc-{}", random_suffix(&pool).await);
+    let (_ctx, svc) = wired_with_clients(&pool, Some(&[]), Some(&[&id])).await;
+    let kind = unique_kind(&pool, "client").await;
+    declare(&svc, &kind, &["read"]).await;
+    svc.create_role(&kind, "viewer", strings(&["read"])).await.unwrap();
+    let bot = client(&id);
+    let grant_role = |resource: &'static str| client_grant_of(&pool, &kind, resource, &id);
+    let global_role = || client_global_of(&pool, &kind, &id);
+
+    svc.grant(kind.clone(), "r1".into(), bot.clone(), "viewer".into()).await.unwrap();
+    svc.grant_creator(kind.clone(), "r2".into(), bot.clone()).await.unwrap();
+    svc.set_global_role(&kind, &bot, "viewer").await.unwrap();
+    assert_eq!(grant_role("r1").await.as_deref(), Some("viewer"));
+    assert_eq!(grant_role("r2").await.as_deref(), Some(CREATOR_ROLE));
+    assert_eq!(global_role().await.as_deref(), Some("viewer"));
+    svc.change_global_role(&kind, &bot, "viewer", CREATOR_ROLE).await.unwrap();
+    assert_eq!(global_role().await.as_deref(), Some(CREATOR_ROLE));
+    assert_eq!(principal_rows(&pool, &kind, "client", &id).await, 3);
+    assert_eq!(principal_rows(&pool, &kind, "user", &id).await, 0);
+
+    svc.revoke(kind.clone(), "r1".into(), bot.clone()).await.unwrap();
+    assert_eq!(grant_role("r1").await, None);
+    svc.clear_global_role(&kind, &bot).await.unwrap();
+    assert_eq!(global_role().await, None);
+    assert_eq!(principal_rows(&pool, &kind, "client", &id).await, 1, "the creator grant on r2 stays");
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+/// A client's grant and global set wait on the client's advisory lock, held here by a test
+/// transaction, and finish once it is released.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_write_waits_on_the_client_lock() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = HOLDER_LOCK.lock().await;
+    let id = format!("svc-{}", random_suffix(&pool).await);
+    let (_ctx, svc) = wired_with_clients(&pool, Some(&[]), Some(&[&id])).await;
+    let kind = unique_kind(&pool, "clientlock").await;
+    declare(&svc, &kind, &["read"]).await;
+
+    for op in ["grant", "global set"] {
+        let mut gate = pool.begin().await.unwrap();
+        let gate_pid = backend_pid(&mut gate).await;
+        svc.store.lock_tx(&mut gate, client_lock_key(&id)).await.unwrap();
+        let writer = tokio::spawn({
+            let (svc, kind, bot) = (svc.clone(), kind.clone(), client(&id));
+            async move {
+                match op {
+                    "grant" => svc.grant(kind, "r".into(), bot, CREATOR_ROLE.into()).await,
+                    _ => svc.set_global_role(&kind, &bot, CREATOR_ROLE).await,
+                }
+            }
+        });
+        let waiting = blocked_query(&pool, gate_pid).await;
+        assert!(
+            waiting.as_deref().is_some_and(|q| q.contains("pg_advisory_xact_lock")),
+            "the {op} must wait on the client lock, saw {waiting:?}"
+        );
+        gate.rollback().await.unwrap();
+        writer.await.unwrap().unwrap();
+    }
+    assert_eq!(principal_rows(&pool, &kind, "client", &id).await, 2);
     cleanup(&pool, &[&kind], &[]).await;
 }
 

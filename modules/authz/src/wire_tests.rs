@@ -22,10 +22,11 @@ struct Wire {
     server: edge::RunningServer,
 }
 
-/// Registers, migrates and inits `Authz` with a [`FakeDirectory`] knowing `known` in the
-/// registry, where `init` resolves it, then serves `init`'s edge contributions. `init`'s two
-/// durable subscriptions register on a transport that never delivers; a deleted player is
-/// planted by SQL, as the tombstone subscription would plant it.
+/// Registers, migrates and inits `Authz` with a [`FakeDirectory`] knowing `known` and a
+/// [`FakeClients`] knowing no client in the registry, where `init` resolves them, then serves
+/// `init`'s edge contributions. `init`'s two durable subscriptions register on a transport
+/// that never delivers; a deleted player is planted by SQL, as the tombstone subscription
+/// would plant it.
 async fn served(pool: &PgPool, known: &[&str]) -> (Arc<Service>, Wire) {
     let ctx = Context::with_db_and_transport(pool.clone(), asyncevents::testing::failing_transport());
     let module = Authz::new();
@@ -33,6 +34,11 @@ async fn served(pool: &PgPool, known: &[&str]) -> (Arc<Service>, Wire) {
     let fake = FakeDirectory(Some(known.iter().map(|id| id.to_string()).collect()));
     ctx.registry()
         .provide::<dyn accountsapi::Directory>(accountsapi::directory_rpc::REGISTRY_KEY, Arc::new(fake));
+    let clients = FakeClients(Some(Vec::new()));
+    ctx.registry().provide::<dyn accountsapi::ClientDirectory>(
+        accountsapi::client_directory_rpc::REGISTRY_KEY,
+        Arc::new(clients),
+    );
     module.migrate(&ctx).await.unwrap();
     module.init(&ctx).unwrap();
 

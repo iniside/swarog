@@ -1,7 +1,9 @@
-//! The authz rules over [`crate::store`]: input validation at the contract caps, the player
-//! existence check through accounts' `Directory`, and the lock order every write takes.
+//! The authz rules over [`crate::store`]: input validation at the contract caps, the principal
+//! existence check through accounts' `Directory` (a player) or `ClientDirectory` (a client),
+//! and the lock order every write takes.
 //!
-//! Lock order: the resource advisory lock, then the player advisory lock, then row locks on
+//! Lock order: the resource advisory lock, then the principal's advisory lock (a player's or a
+//! client's, two distinct key spaces), then row locks on
 //! `kinds` before `roles`. A grant reads its role `FOR KEY SHARE`, which a role edit or delete
 //! (`FOR UPDATE`) waits for, so a role cannot vanish under a grant that names it.
 
@@ -10,15 +12,15 @@ use std::fmt::Display;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use accountsapi::Directory;
+use accountsapi::{ClientDirectory, Directory};
 use async_trait::async_trait;
 use authzapi::{
     check_actions, check_name, Actions, AuthzCatalog, AuthzQuery, AuthzWrite, Holder, HoldersPage, Principal,
     PrincipalKind, ResourceAccess, ResourceGrant, ResourceServer, Resources, AUDIENCE_TAKEN,
-    CLIENT_PRINCIPALS_NOT_YET, CREATOR_ROLE, FULL_CATALOG_ROLE, KIND_OWNED_ELSEWHERE, MALFORMED_PLAYER_ID,
+    CREATOR_ROLE, FULL_CATALOG_ROLE, KIND_OWNED_ELSEWHERE, MALFORMED_PLAYER_ID,
     MAX_CURSOR_BYTES, MAX_PAGE_LIMIT, MAX_PRINCIPAL_ID_BYTES, MAX_RESOURCE_AUDIENCE_BYTES, MAX_RESOURCE_BYTES,
     MAX_RESOURCE_URL_BYTES, PLAYER_DELETED, RESOURCE_DROPPED, RESOURCE_TEMPLATE_OVERLAPS, UNKNOWN_ACTION,
-    UNKNOWN_KIND, UNKNOWN_PLAYER, UNKNOWN_ROLE,
+    UNKNOWN_CLIENT, UNKNOWN_KIND, UNKNOWN_PLAYER, UNKNOWN_ROLE,
 };
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine as _;
@@ -27,7 +29,7 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use crate::resource_servers::{canonical_audience, matching, render, resource_templates_overlap};
 use crate::store::{
-    player_lock_key, resource_lock_key, resource_servers_lock_key, HeldRole, KindEntry, KindRow, Lock,
+    client_lock_key, player_lock_key, resource_lock_key, resource_servers_lock_key, HeldRole, KindEntry, KindRow, Lock,
     ResourceServerRow, RoleEntry, Store,
 };
 
@@ -89,26 +91,42 @@ fn action_set(mut actions: Vec<String>) -> Result<Vec<String>, Error> {
     Ok(actions)
 }
 
-/// The stored id of a principal a write names: a `User`'s canonical uuid. The byte cap runs
-/// first, so no later rule reads an oversized id.
-pub(crate) fn write_principal(p: &Principal) -> Result<String, Error> {
+/// The kind and stored id of a principal a write names: a `User`'s canonical uuid or a
+/// `Client`'s id as given. The byte cap runs first, so no later rule reads an oversized id.
+pub(crate) fn write_principal(p: &Principal) -> Result<(PrincipalKind, String), Error> {
     check_principal_id_len(p)?;
     match p.kind {
-        PrincipalKind::Client => Err(Error::invalid(CLIENT_PRINCIPALS_NOT_YET)),
-        PrincipalKind::User => player_id(p),
+        PrincipalKind::Client => Ok((PrincipalKind::Client, p.id.clone())),
+        PrincipalKind::User => Ok((PrincipalKind::User, player_id(p)?)),
     }
 }
 
-/// The stored (`principal_kind`, `principal_id`) a query names: a `User`'s canonical uuid,
-/// parsed as a write parses it, or a `Client`'s id as given, which matches only its own
-/// rows. A query asks the directory nothing.
+/// The stored (`principal_kind`, `principal_id`) a query names, parsed as a write parses it;
+/// a `Client`'s id matches only its own rows. A query asks no directory.
 pub(crate) fn query_principal(p: &Principal) -> Result<(&'static str, String), Error> {
-    check_principal_id_len(p)?;
-    match p.kind {
-        PrincipalKind::Client => Ok((CLIENT, p.id.clone())),
-        PrincipalKind::User => Ok((USER, player_id(p)?)),
+    let (kind, id) = write_principal(p)?;
+    Ok((stored_kind(kind), id))
+}
+
+/// The stored `principal_kind` of `kind`.
+fn stored_kind(kind: PrincipalKind) -> &'static str {
+    match kind {
+        PrincipalKind::User => USER,
+        PrincipalKind::Client => CLIENT,
     }
 }
+
+/// The advisory lock key of a principal: players and clients lock in distinct key spaces.
+fn principal_lock_key(kind: PrincipalKind, id: &str) -> i64 {
+    match kind {
+        PrincipalKind::User => player_lock_key(id),
+        PrincipalKind::Client => client_lock_key(id),
+    }
+}
+
+// `require_client` maps every `ClientDirectory` error to Unavailable, which is sound only
+// while an id within authz's cap is within the directory's cap too.
+const _: () = assert!(authzapi::MAX_PRINCIPAL_ID_BYTES <= accountsapi::MAX_CLIENT_ID_BYTES);
 
 fn check_principal_id_len(p: &Principal) -> Result<(), Error> {
     if p.id.len() > MAX_PRINCIPAL_ID_BYTES {
@@ -330,13 +348,20 @@ pub struct Service {
     pub(crate) store: Store,
     /// Set once by `Authz::init`; every grant on a user reads it.
     pub(crate) directory: OnceLock<Arc<dyn Directory>>,
+    /// Set once by `Authz::init`; every grant on a client reads it.
+    pub(crate) client_directory: OnceLock<Arc<dyn ClientDirectory>>,
     /// [`RESOURCE_SERVER_LOCK_WAIT`] outside tests.
     pub(crate) lock_wait: Duration,
 }
 
 impl Service {
     pub fn new(pool: PgPool) -> Service {
-        Service { store: Store { pool }, directory: OnceLock::new(), lock_wait: RESOURCE_SERVER_LOCK_WAIT }
+        Service {
+            store: Store { pool },
+            directory: OnceLock::new(),
+            client_directory: OnceLock::new(),
+            lock_wait: RESOURCE_SERVER_LOCK_WAIT,
+        }
     }
 
     async fn begin(&self) -> Result<Transaction<'static, Postgres>, Error> {
@@ -358,6 +383,32 @@ impl Service {
             return Err(Error::not_found(UNKNOWN_PLAYER));
         }
         Ok(())
+    }
+
+    /// Unknown, or deleted, is NotFound [`UNKNOWN_CLIENT`]; every directory failure is
+    /// Unavailable, since the id is within the directory's cap.
+    async fn require_client(&self, client_id: &str) -> Result<(), Error> {
+        let clients = self
+            .client_directory
+            .get()
+            .expect("authz.init must resolve the accounts client directory before any op");
+        let found = clients
+            .find_client(client_id.to_string())
+            .await
+            .map_err(|e| Error::unavailable(format!("client directory unavailable: {}", e.msg)))?;
+        match found {
+            Some(_) => Ok(()),
+            None => Err(Error::not_found(UNKNOWN_CLIENT)),
+        }
+    }
+
+    /// The principal's existence check: a player through the `Directory`, a client through
+    /// the `ClientDirectory`.
+    async fn require_principal(&self, kind: PrincipalKind, id: &str) -> Result<(), Error> {
+        match kind {
+            PrincipalKind::User => self.require_player(id).await,
+            PrincipalKind::Client => self.require_client(id).await,
+        }
     }
 
     /// The id of the player whose handle is `handle`, or `None`. The directory's Invalid (a
@@ -392,12 +443,18 @@ impl Service {
         }
     }
 
-    /// Fails with Conflict [`PLAYER_DELETED`]; the caller holds the player lock.
-    async fn refuse_purged(&self, conn: &mut PgConnection, player_id: &str) -> Result<(), Error> {
-        if self.store.is_player_purged_tx(conn, player_id).await.map_err(internal)? {
-            return Err(Error::conflict(PLAYER_DELETED));
+    /// Fails with Conflict [`PLAYER_DELETED`] for a player authz recorded as deleted; the
+    /// caller holds the principal lock. A client passes.
+    async fn refuse_purged(&self, conn: &mut PgConnection, kind: PrincipalKind, id: &str) -> Result<(), Error> {
+        match kind {
+            PrincipalKind::User => {
+                if self.store.is_player_purged_tx(conn, id).await.map_err(internal)? {
+                    return Err(Error::conflict(PLAYER_DELETED));
+                }
+                Ok(())
+            }
+            PrincipalKind::Client => Ok(()),
         }
-        Ok(())
     }
 
     /// `grant` with `role`, or `grant_creator` with `None`: the kind's creator role.
@@ -410,24 +467,25 @@ impl Service {
     ) -> Result<(), Error> {
         check_name("kind", &kind)?;
         check_resource(&resource)?;
-        let player_id = write_principal(&principal)?;
+        let (principal_kind, principal_id) = write_principal(&principal)?;
         if let Some(role) = &role {
             check_name("role", role)?;
         }
-        self.require_player(&player_id).await?;
+        self.require_principal(principal_kind, &principal_id).await?;
 
         let mut tx = self.begin().await?;
         self.store.lock_tx(&mut tx, resource_lock_key(&kind, &resource)).await.map_err(internal)?;
-        self.store.lock_tx(&mut tx, player_lock_key(&player_id)).await.map_err(internal)?;
+        let principal_lock = principal_lock_key(principal_kind, &principal_id);
+        self.store.lock_tx(&mut tx, principal_lock).await.map_err(internal)?;
         let k = self.kind_in(&mut tx, &kind, Lock::None).await?;
         let role = role.unwrap_or(k.creator_role);
         self.hold_role(&mut tx, &kind, &role).await?;
         if self.store.is_dropped_tx(&mut tx, &kind, &resource).await.map_err(internal)? {
             return Err(Error::conflict(RESOURCE_DROPPED));
         }
-        self.refuse_purged(&mut tx, &player_id).await?;
+        self.refuse_purged(&mut tx, principal_kind, &principal_id).await?;
         self.store
-            .upsert_grant_tx(&mut tx, &kind, &resource, USER, &player_id, &role)
+            .upsert_grant_tx(&mut tx, &kind, &resource, stored_kind(principal_kind), &principal_id, &role)
             .await
             .map_err(internal)?;
         tx.commit().await.map_err(internal)
@@ -548,24 +606,26 @@ impl Service {
         shown: Option<&str>,
     ) -> Result<(), Error> {
         check_name("kind", kind)?;
-        let player_id = write_principal(principal)?;
+        let (principal_kind, principal_id) = write_principal(principal)?;
         check_name("role", role)?;
-        self.require_player(&player_id).await?;
+        self.require_principal(principal_kind, &principal_id).await?;
+        let stored = stored_kind(principal_kind);
         let mut tx = self.begin().await?;
-        self.store.lock_tx(&mut tx, player_lock_key(&player_id)).await.map_err(internal)?;
+        let principal_lock = principal_lock_key(principal_kind, &principal_id);
+        self.store.lock_tx(&mut tx, principal_lock).await.map_err(internal)?;
         self.kind_in(&mut tx, kind, Lock::None).await?;
         self.hold_role(&mut tx, kind, role).await?;
-        self.refuse_purged(&mut tx, &player_id).await?;
+        self.refuse_purged(&mut tx, principal_kind, &principal_id).await?;
         match shown {
             None => self
                 .store
-                .upsert_global_role_tx(&mut tx, kind, USER, &player_id, role)
+                .upsert_global_role_tx(&mut tx, kind, stored, &principal_id, role)
                 .await
                 .map_err(internal)?,
             Some(shown) => {
                 if !self
                     .store
-                    .change_global_role_tx(&mut tx, kind, USER, &player_id, shown, role)
+                    .change_global_role_tx(&mut tx, kind, stored, &principal_id, shown, role)
                     .await
                     .map_err(internal)?
                 {
@@ -599,9 +659,10 @@ impl Service {
     /// Deletes the global role, with `shown` only while it is `shown`; whether a row went.
     async fn delete_global_role(&self, kind: &str, principal: &Principal, shown: Option<&str>) -> Result<bool, Error> {
         check_name("kind", kind)?;
-        let player_id = write_principal(principal)?;
+        let (principal_kind, principal_id) = write_principal(principal)?;
         self.kind_now(kind).await?;
-        self.store.delete_global_role(kind, USER, &player_id, shown).await.map_err(internal)
+        let stored = stored_kind(principal_kind);
+        self.store.delete_global_role(kind, stored, &principal_id, shown).await.map_err(internal)
     }
 
     /// As [`AuthzWrite::revoke`], but only while the grant's role is `shown`; one that no
@@ -630,9 +691,10 @@ impl Service {
     ) -> Result<bool, Error> {
         check_name("kind", kind)?;
         check_resource(resource)?;
-        let player_id = write_principal(principal)?;
+        let (principal_kind, principal_id) = write_principal(principal)?;
         self.kind_now(kind).await?;
-        self.store.delete_grant(kind, resource, USER, &player_id, shown).await.map_err(internal)
+        let stored = stored_kind(principal_kind);
+        self.store.delete_grant(kind, resource, stored, &principal_id, shown).await.map_err(internal)
     }
 
     /// Makes `role` the kind's creator role when `revision` is the kind's current one; the new

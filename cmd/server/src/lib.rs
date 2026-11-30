@@ -65,7 +65,7 @@ pub fn modules(
         Box::new(groups::Groups::new()), // player groups: schema "groups", consumes accounts' Directory capability
         Box::new(storage::Storage::new()), // player cloud-save: schema "storage", caller-authored documents under OCC
         Box::new(party::Party::new()), // player parties: schema "party", lease-bound memberships, consumes accounts' Directory capability
-        Box::new(authz::Authz::new()), // resource authorization: schema "authz", wire-only catalog + grant writes, consumes accounts' Directory capability
+        Box::new(authz::Authz::new()), // resource authorization: schema "authz", wire-only catalog + grant writes, consumes accounts' Directory and ClientDirectory capabilities
         Box::new(lore::Lore::new()), // Lore repositories: schema "lore", declares the lore resource kind with authz
         Box::new(gw),                            // HTTP + player QUIC front, auth-once (real accounts sessions)
     ]

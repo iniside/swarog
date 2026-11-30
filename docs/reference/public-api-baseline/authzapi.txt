@@ -642,7 +642,6 @@ impl core::marker::UnsafeUnpin for authzapi::ResourceServer
 impl core::panic::unwind_safe::RefUnwindSafe for authzapi::ResourceServer
 impl core::panic::unwind_safe::UnwindSafe for authzapi::ResourceServer
 pub const authzapi::AUDIENCE_TAKEN: &str
-pub const authzapi::CLIENT_PRINCIPALS_NOT_YET: &str
 pub const authzapi::CREATOR_ROLE: &str
 pub const authzapi::DEFAULT_PAGE_LIMIT: u32
 pub const authzapi::FULL_CATALOG_ROLE: &str
@@ -666,6 +665,7 @@ pub const authzapi::RESOURCE_DROPPED: &str
 pub const authzapi::RESOURCE_ID_PLACEHOLDER: &str
 pub const authzapi::RESOURCE_TEMPLATE_OVERLAPS: &str
 pub const authzapi::UNKNOWN_ACTION: &str
+pub const authzapi::UNKNOWN_CLIENT: &str
 pub const authzapi::UNKNOWN_KIND: &str
 pub const authzapi::UNKNOWN_PLAYER: &str
 pub const authzapi::UNKNOWN_ROLE: &str

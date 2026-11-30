@@ -94,10 +94,10 @@ pub const FULL_CATALOG_ROLE: &str = "authz: full catalog role";
 pub const UNKNOWN_ACTION: &str = "authz: unknown action";
 /// NotFound: the Directory knows no player with that id.
 pub const UNKNOWN_PLAYER: &str = "authz: unknown player";
+/// NotFound: the ClientDirectory knows no client with that id, or the client was deleted.
+pub const UNKNOWN_CLIENT: &str = "authz: unknown client";
 /// Conflict: the player was deleted.
 pub const PLAYER_DELETED: &str = "authz: player deleted";
-/// Invalid: a write names a `Client` principal; service-client principals are not accepted yet.
-pub const CLIENT_PRINCIPALS_NOT_YET: &str = "authz: client principals not yet";
 /// Conflict: another kind's resource server declares the same audience.
 pub const AUDIENCE_TAKEN: &str = "authz: audience taken";
 /// Conflict: another kind's resource server admits a resource this template admits.
@@ -277,18 +277,19 @@ pub trait AuthzCatalog: Send + Sync {
 }
 
 /// Grant writes. Each op is an idempotent upsert or delete: a replay gives the same answer and
-/// leaves the same state. A write naming a `Client` principal is Invalid
-/// [`CLIENT_PRINCIPALS_NOT_YET`]. An undeclared kind is NotFound [`UNKNOWN_KIND`]. `grant` and
-/// `grant_creator` on a `User` principal ask the Directory for the player first, before the
-/// kind is checked: a player it does not know is NotFound [`UNKNOWN_PLAYER`] and an outage is
-/// Unavailable, even when the kind is undeclared. A player authz has
-/// recorded as deleted is Conflict [`PLAYER_DELETED`], checked inside the write's transaction.
+/// leaves the same state. An undeclared kind is NotFound [`UNKNOWN_KIND`]. `grant` and
+/// `grant_creator` ask accounts for the principal first, before the kind is checked: the
+/// Directory for a `User`, the ClientDirectory for a `Client`. A player it does not know is
+/// NotFound [`UNKNOWN_PLAYER`], a client it does not know (or a deleted one) NotFound
+/// [`UNKNOWN_CLIENT`], and an outage is Unavailable, even when the kind is undeclared. A player
+/// authz has recorded as deleted is Conflict [`PLAYER_DELETED`], checked inside the write's
+/// transaction.
 #[rpc(prefix = "authz")]
 #[async_trait]
 pub trait AuthzWrite: Send + Sync {
     /// Gives `principal` the role `role` on `resource`, replacing the role it held there. A
-    /// player the Directory does not know is NotFound [`UNKNOWN_PLAYER`] (an outage is
-    /// Unavailable), checked before the kind; then an undeclared kind is NotFound
+    /// principal accounts does not know is NotFound [`UNKNOWN_PLAYER`] or [`UNKNOWN_CLIENT`] (an
+    /// outage is Unavailable), checked before the kind; then an undeclared kind is NotFound
     /// [`UNKNOWN_KIND`] and a role the kind lacks is NotFound [`UNKNOWN_ROLE`]. A deleted player
     /// is Conflict [`PLAYER_DELETED`]. A dropped resource is Conflict
     /// [`RESOURCE_DROPPED`]: a resource id is never reusable, so a consumer that re-creates a
@@ -303,7 +304,7 @@ pub trait AuthzWrite: Send + Sync {
     ) -> Result<(), Error>;
 
     /// Removes `principal`'s role on `resource`; removing an absent grant is Ok. An undeclared
-    /// kind is NotFound [`UNKNOWN_KIND`]. It asks the Directory nothing.
+    /// kind is NotFound [`UNKNOWN_KIND`]. It asks accounts nothing.
     #[retry_safe]
     async fn revoke(
         &self,
@@ -313,9 +314,9 @@ pub trait AuthzWrite: Send + Sync {
     ) -> Result<(), Error>;
 
     /// Gives `principal` the kind's creator role on `resource`, as [`AuthzWrite::grant`] does
-    /// with that role, with the same answers: the Directory check runs first, so an unknown
-    /// player is NotFound [`UNKNOWN_PLAYER`] (an outage Unavailable) before an undeclared kind is
-    /// NotFound [`UNKNOWN_KIND`].
+    /// with that role, with the same answers: the principal check runs first, so an unknown
+    /// player is NotFound [`UNKNOWN_PLAYER`] and an unknown client NotFound [`UNKNOWN_CLIENT`]
+    /// (an outage Unavailable) before an undeclared kind is NotFound [`UNKNOWN_KIND`].
     #[retry_safe]
     async fn grant_creator(
         &self,
@@ -332,10 +333,9 @@ pub trait AuthzWrite: Send + Sync {
     async fn drop_resource(&self, kind: String, resource: String) -> Result<(), Error>;
 }
 
-/// Questions about grants. A `Client` principal holds nothing yet, so a query for one answers
-/// empty. A paged query takes a
-/// `limit` (0 is Invalid, over [`MAX_PAGE_LIMIT`] is clamped) and the `next` cursor of the
-/// previous page; a malformed cursor or one over [`MAX_CURSOR_BYTES`] is Invalid.
+/// Questions about grants. A paged query takes a `limit` (0 is Invalid, over
+/// [`MAX_PAGE_LIMIT`] is clamped) and the `next` cursor of the previous page; a malformed
+/// cursor or one over [`MAX_CURSOR_BYTES`] is Invalid.
 #[rpc(prefix = "authz")]
 #[async_trait]
 pub trait AuthzQuery: Send + Sync {

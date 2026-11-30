@@ -2,6 +2,9 @@
 
 Last updated: 2026-11-30
 
+- [x] **AUTHZ_PRINCIPAL_KIND_RATIONALE says only "user" is stored** (2026-11-30, service-client-credentials step 4a)
+  The rationale (`tools/conformance/src/policy.rs:119`) now names both stored literals, `"user"` and
+  `"client"`: authz writes bind `"client"` for a `Client` principal since Step 4a.
 - [x] **Registry keys are hand-written strings** (2026-11-30, 396f217e)
   The `#[rpc]` macro emits `pub const REGISTRY_KEY` in each `<snake>_rpc` module and its `provide_remote` uses
   it; every consumer of an rpc capability, authz's three included, resolves it by that constant, and

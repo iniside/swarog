@@ -24,6 +24,11 @@ pub(crate) fn player_lock_key(player_id: &str) -> i64 {
     lock_key(b"authz.player/", &[player_id.as_bytes()])
 }
 
+/// The per-client lock key over the client id, in a key space apart from the players'.
+pub(crate) fn client_lock_key(client_id: &str) -> i64 {
+    lock_key(b"authz.client/", &[client_id.as_bytes()])
+}
+
 /// The per-resource lock key. A kind name holds no `/`, so the kind and the resource are
 /// never ambiguous.
 pub(crate) fn resource_lock_key(kind: &str, resource: &str) -> i64 {
