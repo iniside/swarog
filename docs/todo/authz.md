@@ -295,6 +295,28 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   permanent (the sweep only stamps `swept_at`), so every grant or global role write for it is Conflict
   `CLIENT_DELETED`. Dev-only: every other client id is store-assigned and never
   reissued. Workaround: delete its `authz.purged_clients` row. Source: plan D11 (2026-11-29).
+- [ ] **The purge-race tests do not prove the tombstone check runs after the lock**
+  `a_client_grant_behind_an_open_sweep_is_client_deleted` (and the player twin
+  `a_grant_behind_an_open_sweep_is_player_deleted`) commit the tombstone before the write starts, so a
+  `refuse_purged` moved before `lock_tx` still passes. Fix: hold the principal lock in a gate, wait until the
+  write is blocked, then plant and commit the tombstone, release, expect the Conflict and no row. Source:
+  proof-auditor of a7a467dd (2026-11-30).
+- [ ] **The bytewise client sweep order is proven only on a locale-collated database**
+  `one_fire_sweeps_at_most_64_clients_in_bytewise_order` passes without `COLLATE "C"` on a database whose default
+  collation is C. Fix: assert `authz.purged_clients.client_id` has collation `C` (or the locale precondition).
+  Source: proof-auditor of a7a467dd (2026-11-30).
+- [ ] **The Effective preview never marks a deleted client**
+  `explain` reads the tombstone only for users (`modules/authz/src/service.rs:822-828`), so a tombstoned,
+  unswept client shows `purged: false`. Unreachable while the Effective tab takes only a player
+  (`modules/authz/src/admin.rs:161-169`). Source: review of a7a467dd (2026-11-30).
+- [ ] **No test drives the real `client.deleted` handler or the shared sweep budget**
+  The redelivery test calls `plant_purged_client_tx` directly, and every sweep test passes `Duration::MAX`, so the
+  budget cut-off (`modules/authz/src/projection.rs:112-122`) and a client backlog delaying players are untested.
+  Source: review and proof-auditor of a7a467dd (2026-11-30).
+- [ ] **Holder-query comments still say "deleted players"**
+  `modules/authz/src/store.rs:800, 828, 902, 927` ("without deleted players") and `:607-608` ("the purge
+  sweep's player order") understate the client purge. Source: review of a7a467dd (2026-11-30).
+
 
 ### Deferred
 
