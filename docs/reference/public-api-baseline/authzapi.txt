@@ -642,6 +642,7 @@ impl core::marker::UnsafeUnpin for authzapi::ResourceServer
 impl core::panic::unwind_safe::RefUnwindSafe for authzapi::ResourceServer
 impl core::panic::unwind_safe::UnwindSafe for authzapi::ResourceServer
 pub const authzapi::AUDIENCE_TAKEN: &str
+pub const authzapi::CLIENT_DELETED: &str
 pub const authzapi::CREATOR_ROLE: &str
 pub const authzapi::DEFAULT_PAGE_LIMIT: u32
 pub const authzapi::FULL_CATALOG_ROLE: &str

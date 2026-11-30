@@ -98,6 +98,8 @@ pub const UNKNOWN_PLAYER: &str = "authz: unknown player";
 pub const UNKNOWN_CLIENT: &str = "authz: unknown client";
 /// Conflict: the player was deleted.
 pub const PLAYER_DELETED: &str = "authz: player deleted";
+/// Conflict: the client was deleted.
+pub const CLIENT_DELETED: &str = "authz: client deleted";
 /// Conflict: another kind's resource server declares the same audience.
 pub const AUDIENCE_TAKEN: &str = "authz: audience taken";
 /// Conflict: another kind's resource server admits a resource this template admits.
@@ -282,8 +284,8 @@ pub trait AuthzCatalog: Send + Sync {
 /// Directory for a `User`, the ClientDirectory for a `Client`. A player it does not know is
 /// NotFound [`UNKNOWN_PLAYER`], a client it does not know (or a deleted one) NotFound
 /// [`UNKNOWN_CLIENT`], and an outage is Unavailable, even when the kind is undeclared. A player
-/// authz has recorded as deleted is Conflict [`PLAYER_DELETED`], checked inside the write's
-/// transaction.
+/// authz has recorded as deleted is Conflict [`PLAYER_DELETED`] and such a client Conflict
+/// [`CLIENT_DELETED`], checked inside the write's transaction.
 #[rpc(prefix = "authz")]
 #[async_trait]
 pub trait AuthzWrite: Send + Sync {
@@ -291,7 +293,8 @@ pub trait AuthzWrite: Send + Sync {
     /// principal accounts does not know is NotFound [`UNKNOWN_PLAYER`] or [`UNKNOWN_CLIENT`] (an
     /// outage is Unavailable), checked before the kind; then an undeclared kind is NotFound
     /// [`UNKNOWN_KIND`] and a role the kind lacks is NotFound [`UNKNOWN_ROLE`]. A deleted player
-    /// is Conflict [`PLAYER_DELETED`]. A dropped resource is Conflict
+    /// is Conflict [`PLAYER_DELETED`] and a deleted client Conflict [`CLIENT_DELETED`]. A
+    /// dropped resource is Conflict
     /// [`RESOURCE_DROPPED`]: a resource id is never reusable, so a consumer that re-creates a
     /// resource gives it a new id.
     #[retry_safe]
@@ -364,7 +367,7 @@ pub trait AuthzQuery: Send + Sync {
     ) -> Result<Resources, Error>;
 
     /// One page of the grants on `resource`, ordered by principal kind, then id. A deleted
-    /// player is left out.
+    /// player or client is left out.
     #[retry_safe]
     async fn holders(
         &self,
@@ -377,7 +380,7 @@ pub trait AuthzQuery: Send + Sync {
     /// One page of every role held on `kind`: one row per principal, role and scope, so a
     /// principal holding a role globally and on some resources gets a `global` row and one
     /// resource row. Ordered by principal kind, id, global rows first, then role. A deleted
-    /// player is left out.
+    /// player or client is left out.
     #[retry_safe]
     async fn holders_of_kind(
         &self,

@@ -13,6 +13,7 @@ fn message_constants_are_pinned() {
         (UNKNOWN_ACTION, "authz: unknown action"),
         (UNKNOWN_PLAYER, "authz: unknown player"),
         (PLAYER_DELETED, "authz: player deleted"),
+        (CLIENT_DELETED, "authz: client deleted"),
         (UNKNOWN_CLIENT, "authz: unknown client"),
         (AUDIENCE_TAKEN, "authz: audience taken"),
         (RESOURCE_TEMPLATE_OVERLAPS, "authz: resource template overlaps"),

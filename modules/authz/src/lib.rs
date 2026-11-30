@@ -8,7 +8,7 @@
 //! without `resource_wildcard`: `DROP SCHEMA authz CASCADE` and reboot.
 //!
 //! Every op is wire-only: authz answers trusted peers over the internal edge, never a player.
-//! A deleted player's grants and global roles are purged on the `player-purge` schedule
+//! A deleted player's or client's grants and global roles are purged on the `player-purge` schedule
 //! (`projection`). The operator page is a `controlplane::Provider` (`admin`) calling
 //! [`Service`] in-process, served over the `cp.*` face in both topologies. Operators see every
 //! declared kind with its roles, global roles, grants and a player's effective access, and
@@ -38,6 +38,7 @@ use lifecycle::{Context, Ddl, Module};
 /// insert checks its kind first, and a kind is never deleted.
 ///
 /// A `principal_id` of a user is the canonical uuid spelling, written by the service only.
+/// `purged_clients.client_id` sorts bytewise, the order a resource drop locks grant rows in.
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS authz;
 
@@ -100,6 +101,12 @@ CREATE TABLE IF NOT EXISTS authz.resource_servers (
 
 CREATE TABLE IF NOT EXISTS authz.purged_players (
 	player_id  uuid        CONSTRAINT purged_players_pkey PRIMARY KEY,
+	deleted_at timestamptz NOT NULL DEFAULT now(),
+	swept_at   timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS authz.purged_clients (
+	client_id  text        COLLATE "C" CONSTRAINT purged_clients_pkey PRIMARY KEY,
 	deleted_at timestamptz NOT NULL DEFAULT now(),
 	swept_at   timestamptz
 );"#;
@@ -188,6 +195,11 @@ impl Module for Authz {
                 "CREATE INDEX purged_players_pending_idx \
                  ON authz.purged_players (player_id) WHERE swept_at IS NULL",
             )
+            .index(
+                "authz.purged_clients_pending_idx",
+                "CREATE INDEX purged_clients_pending_idx \
+                 ON authz.purged_clients (client_id) WHERE swept_at IS NULL",
+            )
             .run()
             .await?;
         Ok(())
@@ -226,7 +238,7 @@ impl Module for Authz {
             ]),
         );
 
-        // The tombstone is planted on the handed delivery connection, so it commits with the
+        // The tombstones are planted on the handed delivery connection, so they commit with the
         // checkpoint; the deleting is the sweep's, which resumes across fires.
         let planter = self.svc();
         ctx.bus().on_tx(
@@ -239,6 +251,22 @@ impl Module for Authz {
                     planter
                         .store
                         .plant_purged_player_tx(conn, &e.player_id)
+                        .await
+                        .map_err(bus::Error::transport)
+                })
+            },
+        );
+        let planter = self.svc();
+        ctx.bus().on_tx(
+            projection::CLIENT_TOMBSTONE_SUB,
+            &accountsevents::CLIENT_DELETED,
+            move |mut delivery, e: accountsevents::ClientDeleted| {
+                let planter = planter.clone();
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    planter
+                        .store
+                        .plant_purged_client_tx(conn, &e.client_id)
                         .await
                         .map_err(bus::Error::transport)
                 })

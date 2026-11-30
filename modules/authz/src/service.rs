@@ -16,7 +16,7 @@ use accountsapi::{ClientDirectory, Directory};
 use async_trait::async_trait;
 use authzapi::{
     check_actions, check_name, Actions, AuthzCatalog, AuthzQuery, AuthzWrite, Holder, HoldersPage, Principal,
-    PrincipalKind, ResourceAccess, ResourceGrant, ResourceServer, Resources, AUDIENCE_TAKEN,
+    PrincipalKind, ResourceAccess, ResourceGrant, ResourceServer, Resources, AUDIENCE_TAKEN, CLIENT_DELETED,
     CREATOR_ROLE, FULL_CATALOG_ROLE, KIND_OWNED_ELSEWHERE, MALFORMED_PLAYER_ID,
     MAX_CURSOR_BYTES, MAX_PAGE_LIMIT, MAX_PRINCIPAL_ID_BYTES, MAX_RESOURCE_AUDIENCE_BYTES, MAX_RESOURCE_BYTES,
     MAX_RESOURCE_URL_BYTES, PLAYER_DELETED, RESOURCE_DROPPED, RESOURCE_TEMPLATE_OVERLAPS, UNKNOWN_ACTION,
@@ -50,7 +50,7 @@ pub(crate) const MALFORMED_CURSOR: &str = "authz: malformed cursor";
 /// The stored `principal_kind` of a [`PrincipalKind::User`].
 pub(crate) const USER: &str = "user";
 /// The stored `principal_kind` of a [`PrincipalKind::Client`].
-const CLIENT: &str = "client";
+pub(crate) const CLIENT: &str = "client";
 
 fn internal(e: impl Display) -> Error {
     Error::internal(e.to_string())
@@ -443,18 +443,17 @@ impl Service {
         }
     }
 
-    /// Fails with Conflict [`PLAYER_DELETED`] for a player authz recorded as deleted; the
-    /// caller holds the principal lock. A client passes.
+    /// Fails with Conflict [`PLAYER_DELETED`] for a player, or [`CLIENT_DELETED`] for a client,
+    /// authz recorded as deleted; the caller holds the principal lock.
     async fn refuse_purged(&self, conn: &mut PgConnection, kind: PrincipalKind, id: &str) -> Result<(), Error> {
-        match kind {
-            PrincipalKind::User => {
-                if self.store.is_player_purged_tx(conn, id).await.map_err(internal)? {
-                    return Err(Error::conflict(PLAYER_DELETED));
-                }
-                Ok(())
-            }
-            PrincipalKind::Client => Ok(()),
+        let (purged, deleted) = match kind {
+            PrincipalKind::User => (self.store.is_player_purged_tx(conn, id).await, PLAYER_DELETED),
+            PrincipalKind::Client => (self.store.is_client_purged_tx(conn, id).await, CLIENT_DELETED),
+        };
+        if purged.map_err(internal)? {
+            return Err(Error::conflict(deleted));
         }
+        Ok(())
     }
 
     /// `grant` with `role`, or `grant_creator` with `None`: the kind's creator role.

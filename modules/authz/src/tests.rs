@@ -14,7 +14,7 @@ use bus::{AnyTx, Delivery, TxHandler};
 use authzapi::{
     Actions, Holder, HoldersPage, Principal, PrincipalKind, Resources, CREATOR_ROLE, FULL_CATALOG_ROLE, KIND_OWNED_ELSEWHERE, MALFORMED_PLAYER_ID, MAX_ACTIONS,
     MAX_CURSOR_BYTES, MAX_NAME_BYTES, MAX_PAGE_LIMIT, MAX_PRINCIPAL_ID_BYTES, MAX_RESOURCE_BYTES,
-    PLAYER_DELETED, RESOURCE_DROPPED, UNKNOWN_ACTION, UNKNOWN_CLIENT, UNKNOWN_KIND, UNKNOWN_PLAYER,
+    CLIENT_DELETED, PLAYER_DELETED, RESOURCE_DROPPED, UNKNOWN_ACTION, UNKNOWN_CLIENT, UNKNOWN_KIND, UNKNOWN_PLAYER,
     UNKNOWN_ROLE,
 };
 use opsapi::{Error, Status};
@@ -1059,7 +1059,7 @@ fn sorted(mut v: Vec<String>) -> Vec<String> {
     v
 }
 
-/// A grant row a write cannot make yet: a `Client` principal's.
+/// A `Client` principal's grant row, written past the service.
 async fn plant_client_grant(pool: &PgPool, kind: &str, resource: &str, client_id: &str, role: &str) {
     sqlx::query(
         "INSERT INTO authz.grants (kind, resource, principal_kind, principal_id, role) \
@@ -1074,7 +1074,7 @@ async fn plant_client_grant(pool: &PgPool, kind: &str, resource: &str, client_id
     .unwrap();
 }
 
-/// A global role row a write cannot make yet: a `Client` principal's.
+/// A `Client` principal's global role row, written past the service.
 async fn plant_client_global_role(pool: &PgPool, kind: &str, client_id: &str, role: &str) {
     sqlx::query(
         "INSERT INTO authz.global_roles (kind, principal_kind, principal_id, role) \
@@ -1377,8 +1377,8 @@ fn cursors_round_trip_and_refuse_what_this_module_did_not_mint() {
 
 // ---- the purge ----------------------------------------------------------------------------
 
-/// Serializes the tests that plant or sweep `authz.purged_players`: a sweep claims every
-/// unswept tombstone in the table, not only its own test's. Taken after [`HOLDER_LOCK`].
+/// Serializes the tests that plant or sweep `authz.purged_players` or `authz.purged_clients`: a
+/// sweep claims every unswept tombstone in both, not only its own test's. Taken after [`HOLDER_LOCK`].
 pub(super) static PURGE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// A fixed player id sorting below every random one, so the next fire claims it first.
@@ -1418,10 +1418,10 @@ async fn plant_tombstone(svc: &Service, pool: &PgPool, player: &str) {
     tx.commit().await.unwrap();
 }
 
-/// One fire with a budget that never runs out, so only [`projection::PLAYERS_PER_FIRE`] bounds it.
+/// One fire with a budget that never runs out, so only the per-fire caps bound it.
 async fn sweep(svc: &Service, pool: &PgPool) {
     let mut tx = pool.begin().await.unwrap();
-    svc.sweep_purged_players(&mut tx, Duration::MAX).await.unwrap();
+    svc.sweep_purged(&mut tx, Duration::MAX).await.unwrap();
     tx.commit().await.unwrap();
 }
 
@@ -1605,7 +1605,7 @@ async fn a_grant_behind_an_open_sweep_is_player_deleted() {
 
     let mut sweep_tx = pool.begin().await.unwrap();
     let holder = backend_pid(&mut sweep_tx).await;
-    svc.sweep_purged_players(&mut sweep_tx, Duration::MAX).await.unwrap();
+    svc.sweep_purged(&mut sweep_tx, Duration::MAX).await.unwrap();
     let racer = spawn_grant(&svc, &kind, "r", &player);
     let waiting = blocked_query(&pool, holder).await;
     assert!(
@@ -1696,7 +1696,7 @@ async fn a_drop_racing_a_sweep_waits_and_never_deadlocks() {
     let sweeper = tokio::spawn({
         let svc = svc.clone();
         async move {
-            svc.sweep_purged_players(&mut sweep_tx, Duration::MAX).await?;
+            svc.sweep_purged(&mut sweep_tx, Duration::MAX).await?;
             sweep_tx.commit().await.map_err(bus::Error::transport)
         }
     });
@@ -1723,6 +1723,309 @@ async fn a_drop_racing_a_sweep_waits_and_never_deadlocks() {
     assert_eq!(tombstone(&pool, &a).await, Some(true));
     assert_eq!(tombstone(&pool, &b).await, Some(true));
     cleanup(&pool, &[&kind], &[&a, &b]).await;
+}
+
+// ---- the client purge ---------------------------------------------------------------------
+
+/// A fixed client id sorting bytewise below every `svc-` one, so the next fire claims it first.
+fn fixed_client(tag: &str) -> String {
+    format!("!purge-{tag}")
+}
+
+/// Deletes every client tombstone and principal row in the fixed client-id range, which only the
+/// client purge tests use, so a red earlier run cannot starve this one's fire.
+async fn clear_fixed_clients(pool: &PgPool) {
+    for table in ["grants", "global_roles"] {
+        sqlx::query(&format!("DELETE FROM authz.{table} WHERE principal_id LIKE '!purge-%'"))
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("DELETE FROM authz.purged_clients WHERE client_id LIKE '!purge-%'")
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// `Some(swept)` for a planted client, `None` for one never planted.
+async fn client_tombstone(pool: &PgPool, client_id: &str) -> Option<bool> {
+    sqlx::query_scalar("SELECT swept_at IS NOT NULL FROM authz.purged_clients WHERE client_id = $1")
+        .bind(client_id)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+}
+
+async fn plant_client_tombstone(svc: &Service, pool: &PgPool, client_id: &str) {
+    let mut tx = pool.begin().await.unwrap();
+    svc.store.plant_purged_client_tx(&mut tx, client_id).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn client_grant(svc: &Service, kind: &str, resource: &str, client_id: &str) -> Result<(), Error> {
+    svc.grant(kind.to_string(), resource.to_string(), client(client_id), CREATOR_ROLE.to_string()).await
+}
+
+/// A client authz recorded as deleted, which the ClientDirectory still knows, is refused every
+/// write that gives it a role and gets nothing; another client is unaffected.
+#[tokio::test]
+async fn a_deleted_client_is_refused() {
+    let Some(pool) = test_pool().await else { return };
+    let _purge = PURGE_LOCK.lock().await;
+    clear_fixed_clients(&pool).await;
+    let (gone, alive) = (fixed_client("refused-gone"), fixed_client("refused-alive"));
+    let (_ctx, svc) = wired_with_clients(&pool, Some(&[]), Some(&[&gone, &alive])).await;
+    let kind = unique_kind(&pool, "cpurged").await;
+    declare(&svc, &kind, &["read"]).await;
+    svc.set_global_role(&kind, &client(&gone), CREATOR_ROLE).await.unwrap();
+    plant_client_tombstone(&svc, &pool, &gone).await;
+
+    let deleted = |e: Result<(), Error>| expect_err(e, Status::Conflict, CLIENT_DELETED);
+    deleted(client_grant(&svc, &kind, "r", &gone).await);
+    deleted(svc.grant_creator(kind.clone(), "r".into(), client(&gone)).await);
+    deleted(svc.set_global_role(&kind, &client(&gone), CREATOR_ROLE).await);
+    deleted(svc.change_global_role(&kind, &client(&gone), CREATOR_ROLE, CREATOR_ROLE).await);
+    assert_eq!(client_grant_of(&pool, &kind, "r", &gone).await, None);
+    assert_eq!(principal_rows(&pool, &kind, "client", &gone).await, 1, "only the global role set before");
+
+    client_grant(&svc, &kind, "r", &alive).await.unwrap();
+    cleanup(&pool, &[&kind], &[]).await;
+    clear_fixed_clients(&pool).await;
+}
+
+/// A client grant arriving while a sweep that swept its client is open waits on the client
+/// lock, then finds the tombstone: Conflict and no row.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_grant_behind_an_open_sweep_is_client_deleted() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = HOLDER_LOCK.lock().await;
+    let _purge = PURGE_LOCK.lock().await;
+    clear_fixed_clients(&pool).await;
+    let id = fixed_client("behind");
+    let (_ctx, svc) = wired_with_clients(&pool, Some(&[]), Some(&[&id])).await;
+    let kind = unique_kind(&pool, "cbehind").await;
+    declare(&svc, &kind, &["read"]).await;
+    plant_client_tombstone(&svc, &pool, &id).await;
+
+    let mut sweep_tx = pool.begin().await.unwrap();
+    let holder = backend_pid(&mut sweep_tx).await;
+    svc.sweep_purged(&mut sweep_tx, Duration::MAX).await.unwrap();
+    let racer = tokio::spawn({
+        let (svc, kind, id) = (svc.clone(), kind.clone(), id.clone());
+        async move { client_grant(&svc, &kind, "r", &id).await }
+    });
+    let waiting = blocked_query(&pool, holder).await;
+    assert!(
+        waiting.as_deref().is_some_and(|q| q.contains("pg_advisory_xact_lock")),
+        "the grant must wait on the client lock the open sweep holds, saw {waiting:?}"
+    );
+    sweep_tx.commit().await.unwrap();
+
+    expect_err(racer.await.unwrap(), Status::Conflict, CLIENT_DELETED);
+    assert_eq!(client_grant_of(&pool, &kind, "r", &id).await, None);
+    assert_eq!(client_tombstone(&pool, &id).await, Some(true));
+    cleanup(&pool, &[&kind], &[]).await;
+    clear_fixed_clients(&pool).await;
+}
+
+/// Planting deletes nothing, and a redelivered `client.deleted`, before or after the sweep,
+/// changes nothing, `swept_at` included.
+#[tokio::test]
+async fn a_redelivered_client_tombstone_changes_nothing() {
+    let Some(pool) = test_pool().await else { return };
+    let _purge = PURGE_LOCK.lock().await;
+    clear_fixed_clients(&pool).await;
+    let id = fixed_client("plant");
+    let (_ctx, svc) = wired_with_clients(&pool, Some(&[]), Some(&[&id])).await;
+    let kind = unique_kind(&pool, "cplant").await;
+    declare(&svc, &kind, &["read"]).await;
+    client_grant(&svc, &kind, "r", &id).await.unwrap();
+    svc.set_global_role(&kind, &client(&id), CREATOR_ROLE).await.unwrap();
+
+    plant_client_tombstone(&svc, &pool, &id).await;
+    plant_client_tombstone(&svc, &pool, &id).await;
+    assert_eq!(client_tombstone(&pool, &id).await, Some(false));
+    assert_eq!(principal_rows(&pool, &kind, "client", &id).await, 2, "planting deletes nothing");
+
+    sweep(&svc, &pool).await;
+    assert_eq!(client_tombstone(&pool, &id).await, Some(true));
+    plant_client_tombstone(&svc, &pool, &id).await;
+    assert_eq!(client_tombstone(&pool, &id).await, Some(true), "a redelivery must not reset swept_at");
+    cleanup(&pool, &[&kind], &[]).await;
+    clear_fixed_clients(&pool).await;
+}
+
+/// A tombstoned, unswept client's grants and global role answer no holder listing, the operator
+/// pages included, while its rows stay until the sweep.
+#[tokio::test]
+async fn holder_listings_leave_out_a_deleted_client() {
+    let Some(pool) = test_pool().await else { return };
+    let _purge = PURGE_LOCK.lock().await;
+    clear_fixed_clients(&pool).await;
+    let (gone, kept) = (fixed_client("hidden-gone"), fixed_client("hidden-kept"));
+    let (_ctx, svc) = wired_with_clients(&pool, Some(&[]), Some(&[&gone, &kept])).await;
+    let kind = unique_kind(&pool, "chidden").await;
+    declare(&svc, &kind, &["read"]).await;
+    for id in [&gone, &kept] {
+        client_grant(&svc, &kind, "r", id).await.unwrap();
+        svc.set_global_role(&kind, &client(id), CREATOR_ROLE).await.unwrap();
+    }
+    plant_client_tombstone(&svc, &pool, &gone).await;
+
+    let holders = svc.holders(kind.clone(), "r".into(), None, 10).await.unwrap();
+    assert_eq!(holders.holders, vec![holder(client(&kept), CREATOR_ROLE, false)]);
+    let of_kind = svc.holders_of_kind(kind.clone(), None, 10).await.unwrap();
+    assert_eq!(
+        of_kind.holders,
+        vec![holder(client(&kept), CREATOR_ROLE, true), holder(client(&kept), CREATOR_ROLE, false)]
+    );
+    let global = svc.global_holders_page(&kind, None, 10).await.unwrap();
+    assert_eq!(global.holders, vec![holder(client(&kept), CREATOR_ROLE, true)]);
+    let grants = svc.grants_page(&kind, None, None, None, 10).await.unwrap();
+    assert_eq!(grants.grants.into_iter().map(|g| g.principal).collect::<Vec<_>>(), vec![client(&kept)]);
+    assert_eq!(principal_rows(&pool, &kind, "client", &gone).await, 2, "the rows stay until the sweep");
+    cleanup(&pool, &[&kind], &[]).await;
+    clear_fixed_clients(&pool).await;
+}
+
+/// The sweep deletes the deleted client's grants and global role, and leaves another client's, a
+/// player's and a user row under the deleted client's id; a second fire changes nothing.
+#[tokio::test]
+async fn the_sweep_deletes_the_clients_rows_and_leaves_the_rest() {
+    let Some(pool) = test_pool().await else { return };
+    let _purge = PURGE_LOCK.lock().await;
+    clear_fixed_players(&pool).await;
+    clear_fixed_clients(&pool).await;
+    let (gone, kept) = (fixed_client("sweep-gone"), fixed_client("sweep-kept"));
+    let player = fixed_player(0x70);
+    let (_ctx, svc) = wired_with_clients(&pool, Some(&[&player]), Some(&[&gone, &kept])).await;
+    let kind = unique_kind(&pool, "csweep").await;
+    declare(&svc, &kind, &["read"]).await;
+    for id in [&gone, &kept] {
+        client_grant(&svc, &kind, "r1", id).await.unwrap();
+        client_grant(&svc, &kind, "r2", id).await.unwrap();
+        svc.set_global_role(&kind, &client(id), CREATOR_ROLE).await.unwrap();
+    }
+    grant(&svc, &kind, "r1", &player, CREATOR_ROLE).await.unwrap();
+    svc.set_global_role(&kind, &user(&player), CREATOR_ROLE).await.unwrap();
+    sqlx::query(
+        "INSERT INTO authz.grants (kind, resource, principal_kind, principal_id, role) \
+         VALUES ($1, 'r1', 'user', $2, $3)",
+    )
+    .bind(&kind)
+    .bind(&gone)
+    .bind(CREATOR_ROLE)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    plant_client_tombstone(&svc, &pool, &gone).await;
+    sweep(&svc, &pool).await;
+    assert_eq!(principal_rows(&pool, &kind, "client", &gone).await, 0);
+    assert_eq!(client_tombstone(&pool, &gone).await, Some(true));
+    assert_eq!(principal_rows(&pool, &kind, "client", &kept).await, 3);
+    assert_eq!(client_tombstone(&pool, &kept).await, None);
+    assert_eq!(principal_rows(&pool, &kind, "user", &player).await, 2);
+    assert_eq!(principal_rows(&pool, &kind, "user", &gone).await, 1, "a user row is not a client's");
+
+    sweep(&svc, &pool).await;
+    assert_eq!(principal_rows(&pool, &kind, "client", &kept).await, 3);
+    assert_eq!(principal_rows(&pool, &kind, "user", &player).await, 2);
+    assert_eq!(principal_rows(&pool, &kind, "user", &gone).await, 1);
+    cleanup(&pool, &[&kind], &[&player]).await;
+    clear_fixed_clients(&pool).await;
+}
+
+/// One fire sweeps the lowest [`projection::CLIENTS_PER_FIRE`] of 65 client tombstones in
+/// bytewise order, where `B` sorts before `a` as no linguistic collation sorts them; the
+/// next fire sweeps the last.
+#[tokio::test]
+async fn one_fire_sweeps_at_most_64_clients_in_bytewise_order() {
+    let Some(pool) = test_pool().await else { return };
+    let _purge = PURGE_LOCK.lock().await;
+    clear_fixed_clients(&pool).await;
+    let mut ids: Vec<String> = (0..63).map(|n| fixed_client(&format!("{n:02}"))).collect();
+    ids.push(fixed_client("B"));
+    ids.push(fixed_client("a"));
+    let (_ctx, svc) = wired(&pool, None).await;
+    for id in &ids {
+        plant_client_tombstone(&svc, &pool, id).await;
+    }
+    let unswept = || async {
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT client_id FROM authz.purged_clients \
+              WHERE client_id = ANY($1) AND swept_at IS NULL ORDER BY client_id",
+        )
+        .bind(&ids)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        rows
+    };
+
+    sweep(&svc, &pool).await;
+    assert_eq!(unswept().await, vec![fixed_client("a")]);
+    sweep(&svc, &pool).await;
+    assert!(unswept().await.is_empty());
+    clear_fixed_clients(&pool).await;
+}
+
+/// A drop of a resource on which a sweep holds a deleted client's row and has yet to sweep a
+/// deleted player's: the sweep takes clients before players, the order the drop locks rows in,
+/// so the drop waits on the client's row without holding the player's, and both commit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_drop_racing_a_client_and_player_sweep_never_deadlocks() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = HOLDER_LOCK.lock().await;
+    let _purge = PURGE_LOCK.lock().await;
+    clear_fixed_players(&pool).await;
+    clear_fixed_clients(&pool).await;
+    let (bot, player) = (fixed_client("dropsweep"), fixed_player(0x80));
+    let (_ctx, svc) = wired_with_clients(&pool, Some(&[&player]), Some(&[&bot])).await;
+    let kind = unique_kind(&pool, "cdropsweep").await;
+    declare(&svc, &kind, &["read"]).await;
+    grant(&svc, &kind, "r", &player, CREATOR_ROLE).await.unwrap();
+    client_grant(&svc, &kind, "r", &bot).await.unwrap();
+    plant_client_tombstone(&svc, &pool, &bot).await;
+    plant_tombstone(&svc, &pool, &player).await;
+
+    // Holding the player's lock parks the sweep after it deleted the client's rows.
+    let mut gate = pool.begin().await.unwrap();
+    let gate_pid = backend_pid(&mut gate).await;
+    svc.store.lock_tx(&mut gate, player_lock_key(&player)).await.unwrap();
+    let mut sweep_tx = pool.begin().await.unwrap();
+    let sweep_pid = backend_pid(&mut sweep_tx).await;
+    let sweeper = tokio::spawn({
+        let svc = svc.clone();
+        async move {
+            svc.sweep_purged(&mut sweep_tx, Duration::MAX).await?;
+            sweep_tx.commit().await.map_err(bus::Error::transport)
+        }
+    });
+    let waiting = blocked_query(&pool, gate_pid).await;
+    assert!(
+        waiting.as_deref().is_some_and(|q| q.contains("pg_advisory_xact_lock")),
+        "the sweep must park on the player's lock, saw {waiting:?}"
+    );
+
+    let dropper = spawn_drop(&svc, &kind, "r");
+    let waiting = blocked_query(&pool, sweep_pid).await;
+    assert!(
+        waiting.as_deref().is_some_and(|q| q.contains("authz.grants")),
+        "the drop must wait on the client's row the sweep holds, saw {waiting:?}"
+    );
+    gate.rollback().await.unwrap();
+
+    let swept = sweeper.await.unwrap();
+    let dropped = dropper.await.unwrap();
+    assert!(swept.is_ok(), "the sweep must commit, got {swept:?}");
+    assert!(dropped.is_ok(), "the drop must commit, got {dropped:?}");
+    assert_eq!(grants_on(&pool, &kind, "r").await, 0);
+    assert!(is_dropped(&pool, &kind, "r").await);
+    assert_eq!(client_tombstone(&pool, &bot).await, Some(true));
+    assert_eq!(tombstone(&pool, &player).await, Some(true));
+    cleanup(&pool, &[&kind], &[&player]).await;
+    clear_fixed_clients(&pool).await;
 }
 
 // The wire path through the generated glue: a child module, so it shares these fixtures.

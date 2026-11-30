@@ -287,6 +287,15 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   stand-ins return a distinct error over the cap. Source: proof-auditor of 7ca0147d (2026-11-30); `EveryPlayer`
   part predates the step.
 
+### Known limits (service-client-credentials step 4b)
+
+- [ ] **A deleted and reseeded `dev-game` client is refused every authz write**
+  With `ACCOUNTS_DEV_SEED` on, accounts' `migrate` re-inserts the fixed `dev-game` id after its deletion
+  (`seed_dev_client`, `modules/accounts/src/clients.rs:181-194`), but authz's `purged_clients` tombstone is
+  permanent (the sweep only stamps `swept_at`), so every grant or global role write for it is Conflict
+  `CLIENT_DELETED`. Dev-only: every other client id is store-assigned and never
+  reissued. Workaround: delete its `authz.purged_clients` row. Source: plan D11 (2026-11-29).
+
 ### Deferred
 
 - [ ] **Kind ownership is self-declared**

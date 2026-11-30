@@ -129,10 +129,12 @@ fn kind_row((owner, actions, creator_role, revision): KindTuple) -> KindRow {
 const ROLE_ANSWER: &str = "CASE WHEN r.full_catalog THEN k.actions ELSE ARRAY(\
     SELECT u.a FROM unnest(k.actions) WITH ORDINALITY AS u(a, n) WHERE u.a = ANY(r.actions) ORDER BY u.n) END";
 
-/// Leaves out a holder row `h` of a user authz has recorded as deleted. A user's
+/// Leaves out a holder row `h` of a user or a client authz has recorded as deleted. A user's
 /// `principal_id` is the canonical uuid spelling, which is `uuid::text`'s.
-const NOT_PURGED: &str = "NOT EXISTS (SELECT 1 FROM authz.purged_players p \
-    WHERE h.principal_kind = 'user' AND p.player_id::text = h.principal_id)";
+const NOT_PURGED: &str = "(NOT EXISTS (SELECT 1 FROM authz.purged_players p \
+    WHERE h.principal_kind = 'user' AND p.player_id::text = h.principal_id) \
+    AND NOT EXISTS (SELECT 1 FROM authz.purged_clients c \
+    WHERE h.principal_kind = 'client' AND c.client_id = h.principal_id))";
 
 pub(crate) struct Store {
     pub(crate) pool: PgPool,
@@ -468,17 +470,86 @@ impl Store {
         principal_kind: &str,
         player_id: &str,
     ) -> Result<(), sqlx::Error> {
+        self.delete_principal_rows_tx(&mut *conn, principal_kind, player_id).await?;
+        sqlx::query("UPDATE authz.purged_players SET swept_at = now() WHERE player_id = $1::uuid")
+            .bind(player_id)
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
+    }
+
+    /// Deletes the principal's grants and global roles.
+    async fn delete_principal_rows_tx(
+        &self,
+        conn: &mut PgConnection,
+        principal_kind: &str,
+        principal_id: &str,
+    ) -> Result<(), sqlx::Error> {
         for table in ["grants", "global_roles"] {
             sqlx::query(&format!(
                 "DELETE FROM authz.{table} WHERE principal_kind = $1 AND principal_id = $2"
             ))
             .bind(principal_kind)
-            .bind(player_id)
+            .bind(principal_id)
             .execute(&mut *conn)
             .await?;
         }
-        sqlx::query("UPDATE authz.purged_players SET swept_at = now() WHERE player_id = $1::uuid")
-            .bind(player_id)
+        Ok(())
+    }
+
+    /// A plain read; a writer calls it under the client lock, which the purge sweep takes too.
+    pub(crate) async fn is_client_purged_tx(
+        &self,
+        conn: &mut PgConnection,
+        client_id: &str,
+    ) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM authz.purged_clients WHERE client_id = $1)")
+            .bind(client_id)
+            .fetch_one(&mut *conn)
+            .await
+    }
+
+    /// Records the client as deleted. A redelivery changes nothing, `swept_at` included.
+    pub(crate) async fn plant_purged_client_tx(
+        &self,
+        conn: &mut PgConnection,
+        client_id: &str,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query("INSERT INTO authz.purged_clients (client_id) VALUES ($1) ON CONFLICT DO NOTHING")
+            .bind(client_id)
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
+    }
+
+    /// Up to `limit` unswept deleted clients, lowest id bytewise first, row-locked so a
+    /// concurrent sweep skips them.
+    pub(crate) async fn claim_purged_clients_tx(
+        &self,
+        conn: &mut PgConnection,
+        limit: i64,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT client_id FROM authz.purged_clients \
+              WHERE swept_at IS NULL \
+              ORDER BY client_id \
+              LIMIT $1 FOR UPDATE SKIP LOCKED",
+        )
+        .bind(limit)
+        .fetch_all(&mut *conn)
+        .await
+    }
+
+    /// Deletes the principal's grants and global roles and stamps the client swept.
+    pub(crate) async fn sweep_client_tx(
+        &self,
+        conn: &mut PgConnection,
+        principal_kind: &str,
+        client_id: &str,
+    ) -> Result<(), sqlx::Error> {
+        self.delete_principal_rows_tx(&mut *conn, principal_kind, client_id).await?;
+        sqlx::query("UPDATE authz.purged_clients SET swept_at = now() WHERE client_id = $1")
+            .bind(client_id)
             .execute(&mut *conn)
             .await?;
         Ok(())
