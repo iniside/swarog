@@ -312,6 +312,11 @@ _None._
   "no `client_credentials`" branch as the next case, and the public-client rule is covered only through
   `admin.rs:1277`.
 
+- [ ] **The stale-client column list is typed by hand**
+  `CLIENT_COLUMNS` (`modules/accounts/src/lib.rs:448-449`) is not checked against the table definition
+  (`lib.rs:249-265`) or the SELECT column list (`clients.rs:87-89`). If a column the code reads is missing
+  from the const, or is removed from it, nothing catches it, because the boot test loops over the same const.
+
 ### Deferred
 
 - [ ] **A consent screen on `/authorize`**
