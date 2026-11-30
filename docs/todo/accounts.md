@@ -285,6 +285,33 @@ _None._
   `canonical_audience` still matches other spellings of the same URL (case, default port, trailing slash). The minted
   `aud` is always the declared one. Fix: reword. Source: core-reviewer of 9e5cfa23 (2026-11-30).
 
+### Known limits (service-client-credentials step 8)
+
+- [ ] **accounts-oidc.md does not document the token-exchange grant**
+  The route table and the error list in `docs/reference/accounts-oidc.md` leave out the 5c
+  `urn:ietf:params:oauth:grant-type:token-exchange` grant, which `modules/accounts/src/web/token.rs` and
+  `discovery.rs` serve.
+
+- [ ] **The issuer tracker row is stale**
+  The row "OIDC issuer: signing keys, discovery, JWKS" in `docs/roadmap/feature-tracker.md` says discovery has
+  only `issuer` and `jwks_uri`, and that no token is signed yet. Both are false at HEAD.
+
+### Known limits (lore-user-service step 1)
+
+- [ ] **A malformed stored default audience is untested**
+  The `invalid_target` branch for a stored `default_audience` that fails `exact_audience`
+  (`modules/accounts/src/web/token.rs:437-438`) never runs in a test.
+
+- [ ] **The schema allows an empty default audience**
+  `oidc_clients.default_audience` has no `CHECK (default_audience <> '')`. Today only the admin form stops an
+  empty value. A stored empty value would reach authz and come back as `invalid_target`.
+
+- [ ] **The public-client refusal of a default audience is only indirect**
+  The "public client" case in `create_client_refuses_a_default_audience_it_cannot_use`
+  (`modules/accounts/src/admin_tests.rs:1520-1522`) uses the `password` grant. It therefore hits the same
+  "no `client_credentials`" branch as the next case, and the public-client rule is covered only through
+  `admin.rs:1277`.
+
 ### Deferred
 
 - [ ] **A consent screen on `/authorize`**
