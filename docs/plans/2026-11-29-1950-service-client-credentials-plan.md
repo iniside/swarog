@@ -2,7 +2,7 @@
 
 Date: 2026-11-29
 Parent: `docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md` (Step 5d)
-Status: approved (owner, 2026-11-29); Steps 1-3a done, Step 3b next
+Status: approved (owner, 2026-11-29); Steps 1-3b done, Step 4a next
 Plan review: core-reviewer (opus, high) 2026-11-29: nine defects, all folded in below
 
 ## Context
@@ -306,6 +306,12 @@ Invalid" stays true for lore's own ops), the three module headers, `docs/referen
   `tools/opscatalog-gen/src/main.rs`, the conformance policy row, `input-fields.golden.tsv` and the accounts probe.
   Step 3a's test `modules/accounts/src/tests/client_directory.rs` is a fifth direct caller of `Store::delete_client`
   that D8 does not list; Step 3b moves it with the others.
+- 2026-11-30, after 1b77190d and d410159c: Step 3b(b) said topiccheck learns `client.deleted` in 4b so no step
+  leaves it red. That cannot hold: `defined_topics_matches_every_define_site_on_disk` and contract-golden's STALE
+  check force the `defined_topics()` entry in the same step as the `define` (d410159c), and from then on
+  `topiccheck --strict`, `--durability-strict` and `current_tree_has_zero_unsubscribed_in_both_profiles` are red
+  (`client.deleted` unsubscribed) until Step 4b's subscription lands. D8 also placed `client_grants.rs` under
+  `modules/accounts/tests/`; it is `modules/accounts/src/tests/client_grants.rs`.
 
 ## Plan-end verification
 

@@ -1,6 +1,6 @@
 # Accounts
 
-Last updated: 2026-11-29
+Last updated: 2026-11-30
 
 ## In progress
 
@@ -251,3 +251,16 @@ _None._
   without asking the player, because every client is made by the operator in the portal. A consent
   screen may be needed later, for example for a third-party client or one asking for more than
   `openid profile offline_access`.
+
+### Known limits (service-client-credentials step 3b)
+
+- [ ] **Client-delete tests leave `client.deleted` rows in the shared event log**
+  The callers moved to `Service::delete_client` in 1b77190d (`admin_tests.rs:1290, 1354, 1605, 1651, 1689`,
+  `tests/client_directory.rs:30`, `tests/client_grants.rs:188`, `tests/tokens.rs:846`) never remove the event
+  they append; once authz subscribes from Genesis (Step 4b) its tests replay them. Harmless (the tombstone is
+  idempotent) but noise; `cleanup_events(&pool, "client_id", &client)` at each site would close it. Source:
+  core-reviewer and proof-auditor of 1b77190d (2026-11-30).
+- [ ] **The append-failure delete test accepts any Internal**
+  `a_client_delete_whose_append_fails_leaves_the_client_its_families_and_no_revocation` (`tests/tokens.rs`) asserts
+  only `Status::Internal`, so an unrelated early failure in `delete_client_tx` would pass it; matching the injected
+  failure's text would pin the branch. Source: proof-auditor of 1b77190d (2026-11-30).
