@@ -328,6 +328,10 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
 - [ ] **The admin player and client fields are not trimmed**
   A player field holding only a space beside a filled client field gets "Set a player or a client, not both." on
   both fields. The player field was untrimmed before the step too. Source: review of 1f15d997 (2026-11-30).
+- [ ] **The Grants tab cannot filter by client**
+  Its filters take a player handle or id and a resource only (`modules/authz/src/admin.rs:750`), so an operator
+  cannot narrow the grants to one client. Fix: a `client` filter beside `player`, with a test. Source: implementer
+  of 1f15d997; owner chose to defer (2026-11-30).
 
 ### Deferred
 
