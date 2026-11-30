@@ -1351,7 +1351,7 @@ async fn create_client_keeps_an_audience_that_is_not_a_web_audience() {
         let id = message.strip_prefix("Client created — ").expect("the message names the id");
         let row = admin.svc.store.client(id).await.unwrap().expect("the created client is stored");
         assert_eq!(row.audience, audience);
-        assert!(admin.svc.store.delete_client(id).await.unwrap());
+        assert!(admin.svc.delete_client(id).await.unwrap());
     }
 }
 

@@ -82,6 +82,11 @@ const NOT_LOGGED: &[(&str, &str)] = &[
         "a command topic mail both defines and consumes as its own ingress, not a \
          fact about another domain",
     ),
+    (
+        "client.deleted",
+        "audit was not asked to log client deletes; the topic is a purge signal for \
+         the client's grants, not a ledger fact",
+    ),
 ];
 
 /// The anti-drift guard: [`DURABLE_TOPICS`] must equal EXACTLY the union of every

@@ -84,6 +84,19 @@ pub struct PlayerDeleted {
 pub static PLAYER_DELETED: LazyLock<EventType<PlayerDeleted>> =
     LazyLock::new(|| define("player.deleted", 1, HistoryPolicy::MinRetention { days: 90 }));
 
+/// Fires once, when a client delete commits.
+///
+/// `Serialize`/`Deserialize` are load-bearing: the durable transport collapses the
+/// payload to JSON at the `emit_tx`/`on_tx` boundary.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientDeleted {
+    pub client_id: String,
+}
+
+/// The `client.deleted` topic, retained 90 days like `player.deleted`.
+pub static CLIENT_DELETED: LazyLock<EventType<ClientDeleted>> =
+    LazyLock::new(|| define("client.deleted", 1, HistoryPolicy::MinRetention { days: 90 }));
+
 /// The `provider` vocabulary of [`PlayerRegistered::provider`] and
 /// [`PlayerPromoted`] — the `accounts.identities.provider` column values the
 /// provisioning paths write. A consumer filtering the field names one of these
@@ -139,6 +152,14 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 handle: "Aria#1234".to_string(),
             })
             .expect("PlayerDeleted serializes to json"),
+        ),
+        (
+            "client.deleted",
+            1,
+            serde_json::to_value(ClientDeleted {
+                client_id: "client-1".to_string(),
+            })
+            .expect("ClientDeleted serializes to json"),
         ),
     ]
 }

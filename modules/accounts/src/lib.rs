@@ -1505,6 +1505,25 @@ impl Service {
             .await
             .map_err(internal)
     }
+
+    /// Deletes a client and appends `client.deleted` in one transaction, so the event
+    /// commits iff the delete does. An unknown client is `Ok(false)` and appends nothing.
+    pub(crate) async fn delete_client(&self, client_id: &str) -> Result<bool, Error> {
+        let mut tx = self.store.pool.begin().await.map_err(internal)?;
+        if !self.store.delete_client_tx(&mut tx, client_id).await.map_err(internal)? {
+            return Ok(false);
+        }
+        self.bus
+            .emit_tx(
+                AnyTx::new(&mut *tx),
+                &accountsevents::CLIENT_DELETED,
+                &accountsevents::ClientDeleted { client_id: client_id.to_string() },
+            )
+            .await
+            .map_err(internal)?;
+        tx.commit().await.map_err(internal)?;
+        Ok(true)
+    }
 }
 
 #[async_trait]

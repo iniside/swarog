@@ -185,7 +185,7 @@ async fn deleting_a_client_ends_the_access_tokens_it_was_issued() {
     let reg = svc.register(email, "pw".into(), "DelCl".into(), client.clone()).await.unwrap();
     let before = svc.tokens.verify_access(&reg.token).await.unwrap().map(|c| c.sub);
 
-    let deleted = svc.store.delete_client(&client).await.unwrap();
+    let deleted = svc.delete_client(&client).await.unwrap();
     let after = svc.tokens.verify_access(&reg.token).await.unwrap();
     let refreshed = svc.refresh(reg.refresh_token.clone()).await;
     cleanup_player(&pool, &reg.player_id).await;

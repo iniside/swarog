@@ -6,7 +6,7 @@ use accountsapi::grant_types::{AUTHORIZATION_CODE, PASSWORD};
 use accountsapi::ClientDirectory as _;
 
 /// A public and a confidential client resolve to their summaries; once the public one is
-/// deleted through `Store::delete_client`, its id is the same `None` an unknown id is.
+/// deleted through `Service::delete_client`, its id is the same `None` an unknown id is.
 #[tokio::test]
 async fn find_client_answers_a_live_client_and_none_for_an_unknown_or_deleted_one() {
     let Some(pool) = test_pool().await else { return };
@@ -27,7 +27,7 @@ async fn find_client_answers_a_live_client_and_none_for_an_unknown_or_deleted_on
     let live_public = svc.find_client(public.clone()).await;
     let live_confidential = svc.find_client(confidential.clone()).await;
     let unknown = svc.find_client(format!("t-{}", suffix())).await;
-    let deleted_rows = svc.store.delete_client(&public).await;
+    let deleted_rows = svc.delete_client(&public).await;
     let deleted = svc.find_client(public.clone()).await;
     delete_client(&pool, &confidential).await;
 

@@ -433,7 +433,7 @@ async fn a_client_delete_writes_one_client_revocation() {
     let (_ctx, svc) = wired(&pool).await;
     let client = insert_client(&pool, &accountsapi::grant_types::ALL[..]).await;
 
-    assert!(svc.store.delete_client(&client).await.unwrap());
+    assert!(svc.delete_client(&client).await.unwrap());
     let left: i64 = sqlx::query_scalar("SELECT count(*)::int8 FROM accounts.oidc_clients WHERE client_id = $1")
         .bind(&client)
         .fetch_one(&pool)
@@ -441,6 +441,81 @@ async fn a_client_delete_writes_one_client_revocation() {
         .unwrap();
     assert_eq!(left, 0);
     assert_eq!(revocations(&pool, "client_id", &client).await, 1);
+    let _ = asyncevents::testing::cleanup_events(&pool, "client_id", &client).await;
+}
+
+/// The rows of `table` (`accounts.oidc_clients` or `accounts.token_families`) naming the client.
+async fn client_rows(pool: &PgPool, table: &str, client_id: &str) -> i64 {
+    sqlx::query_scalar(&format!("SELECT count(*)::int8 FROM {table} WHERE client_id = $1"))
+        .bind(client_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn client_deleted_events(pool: &PgPool, client_id: &str) -> i64 {
+    asyncevents::testing::events_count(pool, "client.deleted", "client_id", client_id)
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_delete_appends_one_client_deleted() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let client = insert_client(&pool, &accountsapi::grant_types::ALL[..]).await;
+
+    let deleted = svc.delete_client(&client).await.unwrap();
+    let appended = client_deleted_events(&pool, &client).await;
+    let _ = asyncevents::testing::cleanup_events(&pool, "client_id", &client).await;
+
+    assert!(deleted);
+    assert_eq!(appended, 1, "a client delete must append exactly one client.deleted naming the client");
+}
+
+/// The append shares the delete's transaction ([`wired_with_failing_bus`] fails exactly at
+/// `emit_tx`): the delete rolls back whole and nothing is appended.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_delete_whose_append_fails_leaves_the_client_its_families_and_no_revocation() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let client = insert_client(&pool, &accountsapi::grant_types::ALL[..]).await;
+    let email = format!("delfail-{}@test.local", suffix());
+    let pid = svc.register(email, "pw".into(), "DelFail".into(), client.clone()).await.unwrap().player_id;
+    let families_before = client_rows(&pool, "accounts.token_families", &client).await;
+
+    let failing_svc = wired_with_failing_bus(&pool).await;
+    let refused = failing_svc.delete_client(&client).await;
+    let clients_left = client_rows(&pool, "accounts.oidc_clients", &client).await;
+    let families_after = client_rows(&pool, "accounts.token_families", &client).await;
+    let revoked = revocations(&pool, "client_id", &client).await;
+    let appended = client_deleted_events(&pool, &client).await;
+    cleanup_player(&pool, &pid).await;
+    delete_client(&pool, &client).await;
+
+    assert_eq!(refused.unwrap_err().status, opsapi::Status::Internal);
+    assert_eq!(clients_left, 1, "the client row must survive the rollback");
+    assert_eq!(families_before, 1, "the registration must have opened a family under the client");
+    assert_eq!(families_after, families_before, "the client's families must survive the rollback");
+    assert_eq!(revoked, 0, "no client revocation may survive the rollback");
+    assert_eq!(appended, 0, "a rolled-back delete must append nothing");
+}
+
+/// An unknown client is `Ok(false)` even on a bus whose append fails, so its delete never appends.
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_an_unknown_client_appends_nothing() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let unknown = format!("t-{}", suffix());
+    let failing_svc = wired_with_failing_bus(&pool).await;
+
+    let deleted = svc.delete_client(&unknown).await.unwrap();
+    let deleted_on_failing_bus = failing_svc.delete_client(&unknown).await;
+    let appended = client_deleted_events(&pool, &unknown).await;
+
+    assert!(!deleted, "an unknown client deletes nothing");
+    assert!(!deleted_on_failing_bus.unwrap(), "an unknown client's delete must not reach the append");
+    assert_eq!(appended, 0, "an unknown client's delete must append nothing");
 }
 
 /// A revoke that waits on a mint's player lock stamps `revoked_at` after that mint
@@ -768,7 +843,7 @@ async fn a_revocation_refuses_a_mint_raised_past_the_other_kinds_cut_off() {
     let raised = svc.login(email, "pw".into(), client.clone()).await.unwrap();
     let claims = svc.tokens.verify_access(&raised.token).await.unwrap().expect("the raised login did not verify");
     assert_eq!(claims.iat, cut + 1, "the player cut-off did not raise the login's iat");
-    assert!(svc.store.delete_client(&client).await.unwrap());
+    assert!(svc.delete_client(&client).await.unwrap());
     assert_eq!(
         svc.tokens.verify_access(&raised.token).await.unwrap(),
         None,

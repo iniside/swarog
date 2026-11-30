@@ -43,6 +43,7 @@
 event topic=admin.action version=1 history=min-retention:30d
 event topic=character.created version=1 history=keep-forever
 event topic=character.deleted version=1 history=min-retention:7d
+event topic=client.deleted version=1 history=min-retention:90d
 event topic=config.changed version=1 history=min-retention:7d
 event topic=friend.accepted version=1 history=min-retention:30d
 event topic=friend.removed version=1 history=min-retention:30d
@@ -68,6 +69,7 @@ payload topic=character.created version=1 payload.name:string
 payload topic=character.created version=1 payload.player_id:string
 payload topic=character.deleted version=1 payload.character_id:string
 payload topic=character.deleted version=1 payload.player_id:string
+payload topic=client.deleted version=1 payload.client_id:string
 payload topic=config.changed version=1 payload.key:string
 payload topic=config.changed version=1 payload.namespace:string
 payload topic=config.changed version=1 payload.operation:string

@@ -1371,7 +1371,7 @@ impl AccountsAdmin {
 
     async fn delete_client(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let id = bound_client(req.entity.as_ref())?;
-        if self.svc.store.delete_client(id).await.map_err(internal)? {
+        if self.svc.delete_client(id).await? {
             Ok(done("Client deleted"))
         } else {
             Err(no_client(id))
