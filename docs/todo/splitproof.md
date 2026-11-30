@@ -1,6 +1,6 @@
 # Splitproof
 
-Last updated: 2026-11-29
+Last updated: 2026-11-30
 
 ## In progress
 
@@ -38,6 +38,25 @@ _None._
   SPLITPROOF-02. The `Err` arm does `e.to_string().contains(want)` (tools/splitproof/src/main.rs:7109,
   2026-07-11). Typed edge codes (audit-remediation step 16) allow re-pointing it.
   Source: docs/plans/2026-07-13-1415-audit-remediation-plan.md:204.
+
+### Known limits (service-client-credentials step 7)
+
+- [ ] **[CC1]/[CC2] cannot tell a role's actions from the server's**
+  The test client holds lore's `creator` role, which has every lore action. A regression that gave any role
+  holder every action of the server would still pass. A second client with a narrower global role (for example
+  `read` only), expecting exactly `[read]`, would pin the intersection on the split.
+
+- [ ] **[CC4] never sweeps a client grant row on the split**
+  `client_rows` (`tools/splitproof/src/client_credentials_checks.rs:309-318`) counts grants and global roles,
+  but the service client holds no grant. So a sweep that skipped client grants would still pass. Seeding one
+  resource grant for the client before the delete would cover it.
+
+- [ ] **[CC3] has never been seen red**
+  No break run turned it red, for example `audience_access` answering `Granted` when nothing is held.
+
+- [ ] **The [CC] action set is a hand-kept copy**
+  The expected actions are `lore_checks::ACTIONS` minus `create-repo`, a copy of `modules/lore/src/catalog.rs`.
+  A drift makes the check falsely red, never falsely green.
 
 ### Known limits (lore-token-exchange step 7)
 
