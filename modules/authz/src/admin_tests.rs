@@ -1010,7 +1010,10 @@ async fn a_client_is_set_granted_and_acted_on_by_its_id() {
     assert_eq!(t.rows[0].item.as_deref(), Some(item.as_str()));
     assert_eq!(t.rows[0].actions, vec![GLOBAL_CHANGE.to_string(), GLOBAL_CLEAR.to_string()]);
 
-    form_of(admin.prepare(prep(GLOBAL_CHANGE, &kind, Some(&item))).await.unwrap());
+    let labels: Vec<&str> = t.columns.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels, vec!["Holder", "Role"]);
+    let f = form_of(admin.prepare(prep(GLOBAL_CHANGE, &kind, Some(&item))).await.unwrap());
+    assert_eq!(f.title, Some(format!("Change the global role of Client {id}")));
     let change = |item: &str, role: &str| call(GLOBAL_CHANGE, &kind, Some(item), &[(FIELD_ROLE, role)], None);
     let noop = admin.invoke(change(&item, "editor")).await.unwrap();
     let held = matches!(&noop, InvokeOutcome::NoOp { message } if message == "The client already holds editor");
@@ -1031,6 +1034,8 @@ async fn a_client_is_set_granted_and_acted_on_by_its_id() {
     let item = row_item("editor", &me, Some("doc 1"));
     assert_eq!(t.rows[0].item.as_deref(), Some(item.as_str()));
     assert_eq!(t.rows[0].actions, vec![GRANT_REVOKE.to_string()]);
+    let labels: Vec<&str> = t.columns.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels, vec!["Resource", "Holder", "Role"]);
     let c = confirm_of(admin.prepare(prep(GRANT_REVOKE, &kind, Some(&item))).await.unwrap());
     assert!(c.body.starts_with(&format!("Client {id} loses editor on doc 1")), "{}", c.body);
     assert_ok(admin.invoke(call(GRANT_REVOKE, &kind, Some(&item), &[], None)).await.unwrap());

@@ -98,9 +98,9 @@ pub(crate) const NO_KINDS_DETAIL: &str = "A module declares its kinds and their 
 pub(crate) const NO_ROLES: &str = "No roles";
 pub(crate) const NO_ROLES_DETAIL: &str = "The kind has no roles.";
 pub(crate) const NO_GLOBAL: &str = "No global roles";
-pub(crate) const NO_GLOBAL_DETAIL: &str = "No player holds a role on every resource of this kind.";
+pub(crate) const NO_GLOBAL_DETAIL: &str = "No player or client holds a role on every resource of this kind.";
 pub(crate) const NO_GRANTS: &str = "No grants";
-pub(crate) const NO_GRANTS_DETAIL: &str = "No player holds a role on a resource of this kind.";
+pub(crate) const NO_GRANTS_DETAIL: &str = "No player or client holds a role on a resource of this kind.";
 pub(crate) const NO_MATCHING_GRANTS: &str = "No grant matches the resource and player filters.";
 pub(crate) const NO_PLAYER: &str =
     "Set the player filter to a handle or a player id; the resource filter adds that resource's role.";
@@ -710,7 +710,7 @@ pub(crate) fn global_body(page: &HoldersPage) -> PanelBody {
         })
         .collect();
     let columns = vec![
-        column("principal", "Player", CellKind::User, Align::Left),
+        column("principal", "Holder", CellKind::User, Align::Left),
         column("role", "Role", CellKind::Mono, Align::Left),
     ];
     PanelBody::new(Primitive::DataTable(table(columns, rows, page.next.clone(), Noun::new("holder", "holders"))))
@@ -743,7 +743,7 @@ pub(crate) fn grants_body(page: &GrantsPage, filtered: bool) -> PanelBody {
 fn grants_table(rows: Vec<Row>, next_cursor: Option<String>) -> DataTable {
     let columns = vec![
         column("resource", "Resource", CellKind::Mono, Align::Left),
-        column("principal", "Player", CellKind::User, Align::Left),
+        column("principal", "Holder", CellKind::User, Align::Left),
         column("role", "Role", CellKind::Mono, Align::Left),
     ];
     DataTable {
@@ -954,6 +954,7 @@ pub(crate) fn global_form(roles: &[String]) -> FormSpec {
     )
 }
 
+/// `holder` is the row's principal as [`holder`] names it.
 pub(crate) fn change_form(roles: &[String], role: Option<&str>, holder: &str) -> FormSpec {
     form(
         vec![role_field(roles, role)],
@@ -1179,7 +1180,7 @@ impl Provider for AuthzAdmin {
             GLOBAL_SET => Ok(Then::Form(global_form(&self.role_names(kind).await?))),
             GLOBAL_CHANGE => {
                 let shown = shown(item, false)?;
-                Ok(Then::Form(change_form(&self.role_names(kind).await?, Some(shown.role), &shown.principal.id)))
+                Ok(Then::Form(change_form(&self.role_names(kind).await?, Some(shown.role), &holder(&shown.principal))))
             }
             GLOBAL_CLEAR => {
                 let shown = shown(item, false)?;

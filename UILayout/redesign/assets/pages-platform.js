@@ -206,9 +206,11 @@
   const az = k => D.authz.find(x => x.kind === k) || D.authz[0];
   const azPlayer = p => p.client ? `<span class="mono">${p.client}</span>` : userCell(p.player);
   const azPoint = (tab) => ({ module: "authz", point: "entity.authzkind.tab", prim: "DataTable", tab });
-  const azForm = (title, fields, submit, note) => UI.modal(`${frag({ module: "authz", point: "entity.authzkind.tab", prim: "Form" }, `<div class="modal-head"><div class="modal-icon ok">${icon("shield")}</div><div><h2>${title}</h2>${note ? `<div class="muted" style="font-size:12px">${note}</div>` : ""}</div></div><div class="modal-body">${UI.form({ actions: false, fields })}</div>`, { left: true })}<div class="modal-foot"><button class="btn" onclick="UI.closeModal()">Cancel</button><button class="btn primary" onclick="UI.closeModal();UI.toast('${submit}')">${submit}</button></div>`);
+  const azForm = (title, fields, submit, note, toast) => UI.modal(`${frag({ module: "authz", point: "entity.authzkind.tab", prim: "Form" }, `<div class="modal-head"><div class="modal-icon ok">${icon("shield")}</div><div><h2>${title}</h2>${note ? `<div class="muted" style="font-size:12px">${note}</div>` : ""}</div></div><div class="modal-body">${UI.form({ actions: false, fields })}</div>`, { left: true })}<div class="modal-foot"><button class="btn" onclick="UI.closeModal()">Cancel</button><button class="btn primary" onclick="UI.closeModal();UI.toast('${toast || submit}')">${submit}</button></div>`);
   const azRole = (k, v) => ({ label: "Role", type: "select", typeName: "ref Role", options: az(k).roles.map(r => r.name), value: v || az(k).roles[0].name, required: true });
-  const azPlayerField = { label: "Player", required: true, mono: true, help: "A handle or a player id." };
+  const azHolderFields = [{ label: "Player", help: "A handle (Name#1234) or a player id." }, { label: "Client", mono: true, help: "A client id (dev-game, c_...)." }];
+  const azKey = g => g.client ? `client:${g.client}` : g.player;
+  const azHolder = p => p.startsWith("client:") ? `Client ${p.slice(7)}` : `Player ${p}`;
   const azMenu = (id, items) => [{ c: { module: "authz", point: "entity.authzkind.row_action", prim: "MenuAction" }, label: "authz", items }];
   UI.defineMenu("authzrole", id => { const [k, r] = id.split("/"); return azMenu(id, [
     { label: "Edit…", icon: "edit", run: `PAGES.azRoleForm('${k}','${r}')` },
@@ -227,13 +229,13 @@
       { label: "Actions", type: "select", typeName: "multi", options: az(k).actions, value: r ? r.actions.join(", ") : "" },
     ], r ? "Save role" : "Create role"); };
   P.azCreator = k => azForm("Creator role", [azRole(k, az(k).creator)], "Set creator role", "The role a module's creator grant gives on a new resource.");
-  P.azGlobalSet = k => azForm("Set a global role", [azPlayerField, azRole(k)], "Set role", "Replaces the player's global role on this kind.");
-  P.azGrantSet = k => azForm("Grant a role", [{ label: "Resource", required: true, mono: true }, azPlayerField, azRole(k)], "Grant", "Replaces the player's role on this resource.");
-  P.azChange = (k, p, r) => azForm(`Change the global role of ${p}`, [azRole(k, r)], "Change role");
+  P.azGlobalSet = k => azForm("Set a global role", [...azHolderFields, azRole(k)], "Set role", "Replaces the player's or client's global role on this kind.", "Global role set");
+  P.azGrantSet = k => azForm("Grant a role", [{ label: "Resource", required: true, mono: true }, ...azHolderFields, azRole(k)], "Grant", "Replaces the player's or client's role on this resource.", "Role granted");
+  P.azChange = (k, p, r) => azForm(`Change the global role of ${azHolder(p)}`, [azRole(k, r)], "Change role", "", "Global role changed");
   const azC = (title, body, confirm, done) => UI.confirm({ c: { module: "authz", point: "entity.authzkind.row_action", prim: "ConfirmAction" }, title, body, confirm, done });
   P.azDelete = (k, r) => azC(`Delete role ${r}?`, "A role a grant or a global role holds, or the creator role, cannot be deleted.", "Delete role", "Role deleted");
-  P.azClear = (k, p, r) => azC(`Clear global role ${r}?`, `Player ${p} loses ${r} on every resource of this kind; their grants stay.`, "Clear role", "Global role cleared");
-  P.azRevoke = (res, p, r) => azC(`Revoke ${r} on ${res}?`, `Player ${p} loses ${r} on ${res}; a global role still answers.`, "Revoke", "Grant revoked");
+  P.azClear = (k, p, r) => azC(`Clear global role ${r}?`, `${azHolder(p)} loses ${r} on every resource of this kind; their grants stay.`, "Clear role", "Global role cleared");
+  P.azRevoke = (res, p, r) => azC(`Revoke ${r} on ${res}?`, `${azHolder(p)} loses ${r} on ${res}; a global role still answers.`, "Revoke", "Grant revoked");
 
   P.authz = {
     meta: { nav: "authz", crumbs: [plat, ["Access control"]] },
@@ -258,12 +260,12 @@
         rows: k.roles.map(r => [`<span style="font-weight:500">${r.name}</span>${r.full ? ` <span class="tag">full catalog</span>` : ""}`, ...k.actions.map(a => `<span class="toggle ${r.actions.includes(a) ? "on" : ""}" style="cursor:default"></span>`), r.holders]),
         rowMenu: (row, i) => k.roles[i].full ? "" : rowMenuBtn("authzrole", `${k.kind}/${k.roles[i].name}`) }) }),
     global: k => panel({ c: azPoint("global"), title: "Global roles", meta: `${k.global.length}`, flush: true, tools: azTools(["Global role", `PAGES.azGlobalSet('${k.kind}')`, "plus"]),
-      body: table({ pager: false, cols: [{ label: "Player" }, { label: "Role" }], rows: k.global.map(g => [azPlayer(g), `<span class="mono">${g.role}</span>`]),
-        rowMenu: (row, i) => k.global[i].client ? "" : rowMenuBtn("authzglobal", `${k.kind}/${k.global[i].player}/${k.global[i].role}`), total: `${k.global.length} holders` }) }),
+      body: table({ pager: false, cols: [{ label: "Holder" }, { label: "Role" }], rows: k.global.map(g => [azPlayer(g), `<span class="mono">${g.role}</span>`]),
+        rowMenu: (row, i) => rowMenuBtn("authzglobal", `${k.kind}/${azKey(k.global[i])}/${k.global[i].role}`), total: `${k.global.length} holders` }) }),
     grants: k => panel({ c: azPoint("grants"), title: "Grants", meta: `${k.grants.length}`, flush: true, tools: azTools(["Grant", `PAGES.azGrantSet('${k.kind}')`, "plus"]),
-      body: table({ filters: [{ k: "Resource", v: "any" }, { k: "Player", v: "any" }], cols: [{ label: "Resource" }, { label: "Player" }, { label: "Role" }],
+      body: table({ filters: [{ k: "Resource", v: "any" }, { k: "Player", v: "any" }], cols: [{ label: "Resource" }, { label: "Holder" }, { label: "Role" }],
         rows: k.grants.map(g => [`<span class="mono">${g.resource}</span>`, azPlayer(g), `<span class="mono">${g.role}</span>`]),
-        rowMenu: (row, i) => { const g = k.grants[i]; return g.client ? "" : rowMenuBtn("authzgrant", `${k.kind}/${g.resource}/${g.player}/${g.role}`); }, total: `${k.grants.length} grants` }) }),
+        rowMenu: (row, i) => { const g = k.grants[i]; return rowMenuBtn("authzgrant", `${k.kind}/${g.resource}/${azKey(g)}/${g.role}`); }, total: `${k.grants.length} grants` }) }),
     effective: k => {
       const g0 = k.global[0], gr = k.grants[0];
       const gRole = k.roles.find(r => r.name === g0.role), rRole = k.roles.find(r => r.name === gr.role);

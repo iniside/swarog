@@ -2,6 +2,9 @@
 
 Last updated: 2026-11-30
 
+- [x] **The change-role form title names a client by its bare id** (2026-11-30, service-client-credentials step 5)
+  The change form title names the row's principal through `holder` ("Change the global role of Client c_xyz"),
+  as the clear and revoke confirms do; `a_client_is_set_granted_and_acted_on_by_its_id` pins it.
 - [x] **AUTHZ_PRINCIPAL_KIND_RATIONALE says only "user" is stored** (2026-11-30, service-client-credentials step 4a)
   The rationale (`tools/conformance/src/policy.rs:119`) now names both stored literals, `"user"` and
   `"client"`: authz writes bind `"client"` for a `Client` principal since Step 4a.

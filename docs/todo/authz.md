@@ -321,10 +321,6 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
 
 ### Known limits (service-client-credentials step 5)
 
-- [ ] **The change-role form title names a client by its bare id**
-  `modules/authz/src/admin.rs:1182` reads "Change the global role of c_xyz", while the clear and revoke confirms
-  say "Client c_xyz" through `holder`. Fix: pass `holder(&shown.principal)`. Source: review of 1f15d997
-  (2026-11-30).
 - [ ] **The admin player and client fields are not trimmed**
   A player field holding only a space beside a filled client field gets "Set a player or a client, not both." on
   both fields. The player field was untrimmed before the step too. Source: review of 1f15d997 (2026-11-30).

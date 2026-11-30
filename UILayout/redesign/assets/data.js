@@ -306,6 +306,7 @@ window.DATA = (() => {
         { resource: "2c9e41d0-weekend-raiders", player: "diego.r", role: "admin" },
         { resource: "2c9e41d0-weekend-raiders", player: "kestrel", role: "member" },
         { resource: "8a07b6f3-polish-players", player: "tomasz.w", role: "admin" },
+        { resource: "8a07b6f3-polish-players", client: "svc-moderation", role: "member" },
       ] },
     { kind: "repo", owner: "lore", creator: "maintainer", revision: 1, actions: ["read", "write", "lock", "admin"],
       roles: [
