@@ -171,6 +171,40 @@ async fn the_resource_token_worst_case_fits_the_token_cap() {
     assert!(tokens.sign(&mut conn, &over).await.unwrap().len() > accountsapi::MAX_ACCESS_TOKEN_BYTES);
 }
 
+/// The longest service token within authz's answer bound, which the boot size check signs, is an
+/// answer of exactly that bound, fits `MAX_ACCESS_TOKEN_BYTES` under a 128-byte issuer, and signs
+/// no shorter than a service token minted at the bound for the longest client id; the mint refuses
+/// an answer past the bound.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_service_token_worst_case_bounds_every_service_mint() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, _svc) = wired(&pool).await;
+    let mut conn = pool.acquire().await.unwrap();
+    let prefix = "https://";
+    let issuer = format!("{prefix}{}", "a".repeat(128 - prefix.len()));
+    let tokens = Tokens::new(pool.clone(), "accounts", issuer, Arc::new(OnceLock::from(dev_kek())));
+    let bound = authzapi::MAX_RESOURCE_ANSWER_JSON_BYTES;
+    let worst = tokens.longest_service_claims(bound);
+    let answer = serde_json::to_vec(&worst.aud).unwrap().len() + serde_json::to_vec(&worst.resources).unwrap().len()
+        - "[]".len();
+    assert_eq!(answer, bound, "an answer of the bound");
+    let typ = accountsapi::ACCESS_TOKEN_TYP;
+    let worst_len = tokens.sign_typed(&mut conn, typ, &worst).await.unwrap().len();
+    assert!(worst_len <= accountsapi::MAX_ACCESS_TOKEN_BYTES, "{worst_len}");
+
+    let audience = "https://lore.example/api";
+    let rest = bound - serde_json::to_vec(audience).unwrap().len();
+    let client_id = "x".repeat(accountsapi::MAX_CLIENT_ID_BYTES);
+    let now = Tokens::unix_now();
+    let grant = crate::jwt::grant_of_bytes(rest);
+    let (token, _) = tokens.mint_service(&mut conn, &client_id, audience, grant, now).await.unwrap();
+    assert!(token.len() <= worst_len, "a mint of {} bytes past the worst case's {worst_len}", token.len());
+
+    let over = crate::jwt::grant_of_bytes(rest + 1);
+    let err = tokens.mint_service(&mut conn, &client_id, audience, over, now).await.unwrap_err();
+    assert!(err.to_string().contains("resource audience and grant"), "{err}");
+}
+
 /// The boot size check measures a token exchange's longest token from authz's answer bound: an
 /// issuer whose Swarog tokens fit but whose resource tokens can be over the cap fails it.
 #[tokio::test(flavor = "multi_thread")]

@@ -39,7 +39,7 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use accountsapi::grant_types::{AUTHORIZATION_CODE, DEVICE_CODE, REFRESH_TOKEN, TOKEN_EXCHANGE};
+use accountsapi::grant_types::{AUTHORIZATION_CODE, CLIENT_CREDENTIALS, DEVICE_CODE, REFRESH_TOKEN, TOKEN_EXCHANGE};
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use splitproof::Running;
@@ -151,7 +151,10 @@ fn d10_fields(issuer: &str) -> Vec<(&'static str, Value)> {
         ("revocation_endpoint", json!(format!("{issuer}/revoke"))),
         ("device_authorization_endpoint", json!(format!("{issuer}/device_authorization"))),
         ("response_types_supported", json!(["code"])),
-        ("grant_types_supported", json!([AUTHORIZATION_CODE, REFRESH_TOKEN, DEVICE_CODE, TOKEN_EXCHANGE])),
+        (
+            "grant_types_supported",
+            json!([AUTHORIZATION_CODE, REFRESH_TOKEN, DEVICE_CODE, TOKEN_EXCHANGE, CLIENT_CREDENTIALS]),
+        ),
         ("code_challenge_methods_supported", json!(["S256"])),
         ("token_endpoint_auth_methods_supported", auth_methods.clone()),
         ("revocation_endpoint_auth_methods_supported", auth_methods),

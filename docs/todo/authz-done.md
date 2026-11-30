@@ -2,6 +2,11 @@
 
 Last updated: 2026-11-30
 
+- [x] **audience_access matches an audience with stray whitespace** (2026-11-30, service-client-credentials step 6)
+  accounts takes the raw `audience` exactly: one with leading or trailing whitespace or a control character is
+  `invalid_target` before authz is asked (`exact_audience`, `modules/accounts/src/web/token.rs`), so only the
+  declared spelling mints; `a_malformed_request_is_refused_before_authz` pins it. authz's `canonical_audience`
+  still strips them for any other caller.
 - [x] **The change-role form title names a client by its bare id** (2026-11-30, service-client-credentials step 5)
   The change form title names the row's principal through `holder` ("Change the global role of Client c_xyz"),
   as the clear and revoke confirms do; `a_client_is_set_granted_and_acted_on_by_its_id` pins it.

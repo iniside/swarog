@@ -1,15 +1,16 @@
 //! `POST /accounts/oidc/token`: the token endpoint. A client authenticates (a confidential one
 //! with its secret, a public one by `client_id` alone), then exchanges an authorization code
 //! with its PKCE verifier, polls a device code (RFC 8628 §3.4), rotates a refresh token of its
-//! own families, or exchanges an access token of its own for a resource token (RFC 8693).
+//! own families, or exchanges an access token of its own for a resource token (RFC 8693); a
+//! confidential client gets a service token of its own for a resource server (RFC 6749 §4.4).
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use accountsapi::grant_types::{AUTHORIZATION_CODE, DEVICE_CODE, REFRESH_TOKEN, TOKEN_EXCHANGE};
+use accountsapi::grant_types::{AUTHORIZATION_CODE, CLIENT_CREDENTIALS, DEVICE_CODE, REFRESH_TOKEN, TOKEN_EXCHANGE};
 use accountsapi::scopes::OPENID;
 use accountsapi::{SWAROG_AUDIENCE, TOKEN_TYPE_ACCESS};
-use authzapi::{is_web_audience, Principal, PrincipalKind, ResourceAccess, ResourceGrant};
+use authzapi::{is_web_audience, Principal, PrincipalKind, ResourceAccess, ResourceGrant, MAX_RESOURCE_AUDIENCE_BYTES};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -26,7 +27,7 @@ use super::Web;
 use crate::clients::TokenClient;
 use crate::codes::RedeemedGrant;
 use crate::device_codes::DevicePoll;
-use crate::jwt::{AccessClaims, Tokens};
+use crate::jwt::{AccessClaims, ServiceClaims, Tokens};
 use crate::secret::{ct_eq, digest};
 use crate::{client_id_within_cap, internal, RefreshPresenter, Service};
 
@@ -45,14 +46,15 @@ pub(crate) enum TokenError {
     UnauthorizedClient,
     UnsupportedGrantType,
     InvalidScope,
-    /// RFC 8707 §2: a token exchange names no resource, or one no resource server serves.
+    /// RFC 8707 §2: a token exchange or a client credentials grant names no resource, or one no
+    /// resource server serves.
     InvalidTarget,
     /// RFC 8628 §3.5: the device code is not approved or denied yet.
     AuthorizationPending,
     /// RFC 8628 §3.5: polled sooner than its interval.
     SlowDown,
     /// RFC 8628 §3.5: the player denied the device code; on a token exchange, authz does not
-    /// let the subject's player have the resource.
+    /// let the subject's player have the resource, and on a client credentials grant the client.
     AccessDenied,
     /// RFC 8628 §3.5: the device code expired, or its approving browser session ended.
     ExpiredToken,
@@ -257,7 +259,12 @@ async fn grant(svc: &Service, headers: &HeaderMap, form: &HashMap<String, String
         TOKEN_EXCHANGE if listed(TOKEN_EXCHANGE) && client.secret_digest.is_none() => {
             exchange_grant(svc, &client, form).await
         }
-        AUTHORIZATION_CODE | REFRESH_TOKEN | DEVICE_CODE | TOKEN_EXCHANGE => Err(TokenError::UnauthorizedClient),
+        CLIENT_CREDENTIALS if listed(CLIENT_CREDENTIALS) && client.secret_digest.is_some() => {
+            client_credentials_grant(svc, &client, form).await
+        }
+        AUTHORIZATION_CODE | REFRESH_TOKEN | DEVICE_CODE | TOKEN_EXCHANGE | CLIENT_CREDENTIALS => {
+            Err(TokenError::UnauthorizedClient)
+        }
         _ => Err(TokenError::UnsupportedGrantType),
     }
 }
@@ -340,10 +347,7 @@ async fn exchange_grant(
 /// client delete nor a Revoke all, which take those rows FOR UPDATE in the same order, can
 /// deadlock with it. Each of them deletes what it revokes, so a row gone here is a revocation
 /// committed after [`Tokens::verify_subject`] read the token state: `invalid_grant`, as is a
-/// client that no longer lists the grant. An audience the tokens of a client carry,
-/// [`SWAROG_AUDIENCE`], or one that is not a web audience ([`is_web_audience`]), which no client
-/// may carry, is refused (`temporarily_unavailable`, logged): a minted token must never pass a
-/// relying party's audience check, nor a login token the resource server's.
+/// client that no longer lists the grant. Then [`refuse_unsafe_audience`].
 async fn mint_exchange_tx(
     svc: &Service,
     conn: &mut PgConnection,
@@ -369,12 +373,25 @@ async fn mint_exchange_tx(
     if !held {
         return Err(TokenError::InvalidGrant);
     }
+    refuse_unsafe_audience(svc, conn, audience).await?;
+    svc.tokens
+        .mint_resource(conn, subject, audience, grant, now)
+        .await
+        .map_err(|e| unavailable("resource token mint", format!("{e:#}")))
+}
+
+/// Refuses (`temporarily_unavailable`, logged) an audience authz answered that no minted token may
+/// carry: [`SWAROG_AUDIENCE`] or the audience of some client's tokens, read on `conn`, so a minted
+/// token never passes the gateway's or a relying party's audience check, nor a login token the
+/// resource server's; and one that is not a web audience ([`is_web_audience`]), which no client
+/// may carry. Every mint of a resource server's token calls it inside its transaction.
+async fn refuse_unsafe_audience(svc: &Service, conn: &mut PgConnection, audience: &str) -> Result<(), TokenError> {
     let a_client_audience = audience == SWAROG_AUDIENCE
         || svc
             .store
             .client_audience_tx(conn, audience)
             .await
-            .map_err(|e| unavailable("exchange audience check", e))?;
+            .map_err(|e| unavailable("audience check", e))?;
     if a_client_audience {
         tracing::error!(%audience, "token: authz answered the audience of a client's tokens; refused to mint");
         return Err(TokenError::Unavailable);
@@ -383,10 +400,107 @@ async fn mint_exchange_tx(
         tracing::error!(%audience, "token: authz answered an audience that is not a web audience; refused to mint");
         return Err(TokenError::Unavailable);
     }
-    svc.tokens
-        .mint_resource(conn, subject, audience, grant, now)
+    Ok(())
+}
+
+/// What a `client_credentials` request names: one resource of a resource server, as a token
+/// exchange does, or the server itself by its audience.
+enum Target<'a> {
+    Resource(&'a str),
+    Audience(&'a str),
+}
+
+/// Whether `audience`, as sent, may name a resource server: at most
+/// [`MAX_RESOURCE_AUDIENCE_BYTES`], with no leading or trailing whitespace and no control
+/// character. authz compares audiences as parsed URLs, and a parse strips those, so only the
+/// declared spelling is taken.
+fn exact_audience(audience: &str) -> bool {
+    audience.len() <= MAX_RESOURCE_AUDIENCE_BYTES
+        && audience.trim() == audience
+        && !audience.chars().any(char::is_control)
+}
+
+/// The client credentials grant (RFC 6749 §4.4) by a confidential client: a service token of the
+/// client itself for the resource server of the `resource` or of the `audience` (RFC 8693's
+/// parameter) the request names, never both. authz answers for the client principal OUTSIDE any
+/// accounts transaction, so no accounts row stays locked while authz is asked; then
+/// [`mint_service_tx`] re-checks the client and mints in one transaction. The token carries
+/// authz's audience and grant as answered. No refresh token.
+async fn client_credentials_grant(
+    svc: &Service,
+    client: &TokenClient,
+    form: &HashMap<String, String>,
+) -> Result<TokenResponse, TokenError> {
+    let param = |name: &str| form.get(name).map(String::as_str);
+    if param("scope").is_some() {
+        return Err(TokenError::InvalidScope);
+    }
+    let target = match (param("resource"), param("audience")) {
+        (Some(_), Some(_)) => return Err(TokenError::InvalidRequest),
+        (Some(resource), None) => Target::Resource(resource),
+        (None, Some(audience)) if exact_audience(audience) => Target::Audience(audience),
+        (None, _) => return Err(TokenError::InvalidTarget),
+    };
+    let Some(authz) = svc.authz.get() else {
+        tracing::error!("token: a client credentials grant needs authz, and this process resolved no authz query");
+        return Err(TokenError::Unavailable);
+    };
+    let principal = Principal { kind: PrincipalKind::Client, id: client.client_id.clone() };
+    let access = match target {
+        Target::Resource(resource) => authz.resource_access(principal, resource.to_string()).await,
+        Target::Audience(audience) => authz.audience_access(principal, audience.to_string()).await,
+    };
+    let (audience, grant) = match access {
+        Ok(ResourceAccess::Granted { audience, grant }) => (audience, grant),
+        Ok(ResourceAccess::NotAResource) => return Err(TokenError::InvalidTarget),
+        Ok(ResourceAccess::Denied) => return Err(TokenError::AccessDenied),
+        Err(e) => return Err(unavailable("authz service access", e)),
+    };
+    let now = Tokens::unix_now();
+    let mut tx = svc.store.pool.begin().await.map_err(|e| unavailable("service transaction", e))?;
+    let (token, claims) = match mint_service_tx(svc, &mut tx, client, &audience, grant, now).await {
+        Ok(minted) => minted,
+        Err(e) => {
+            tx.rollback().await.ok();
+            return Err(e);
+        }
+    };
+    tx.commit().await.map_err(|e| unavailable("service commit", e))?;
+    Ok(TokenResponse {
+        access_token: token,
+        token_type: "Bearer",
+        expires_in: claims.exp.saturating_sub(claims.iat),
+        refresh_token: None,
+        scope: None,
+        id_token: None,
+        issued_token_type: None,
+    })
+}
+
+/// Takes the client row FOR KEY SHARE, so a client delete, which takes it FOR UPDATE, either
+/// committed before (the row is gone: `unauthorized_client`, as is a client that no longer lists
+/// the grant) or waits for this mint; then [`refuse_unsafe_audience`].
+async fn mint_service_tx(
+    svc: &Service,
+    conn: &mut PgConnection,
+    client: &TokenClient,
+    audience: &str,
+    grant: ResourceGrant,
+    now: i64,
+) -> Result<(String, ServiceClaims), TokenError> {
+    let allowed = svc
+        .store
+        .client_allows_tx(conn, &client.client_id, Some(CLIENT_CREDENTIALS))
         .await
-        .map_err(|e| unavailable("resource token mint", format!("{e:#}")))
+        .map_err(|e| unavailable("service client check", e))?;
+    if allowed.is_none() {
+        return Err(TokenError::UnauthorizedClient);
+    }
+    refuse_unsafe_audience(svc, conn, audience).await?;
+    svc.tokens
+        .mint_service(conn, &client.client_id, audience, grant, now)
+        .await
+        .map_err(|e| unavailable("service token mint", format!("{e:#}")))
 }
 
 /// RFC 7636 §4.1: 43 to 128 unreserved characters.

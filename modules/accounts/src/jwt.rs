@@ -1,5 +1,6 @@
-//! Player access tokens: ES256 JWTs signed with the active key of `signing_keys`, and
-//! their verification against the live keys and the unexpired revocations.
+//! Access tokens, ES256 JWTs signed with the active key of `signing_keys` (a player's, a token
+//! exchange's and a service client's), and the verification of a player's against the live keys
+//! and the unexpired revocations.
 
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -40,6 +41,23 @@ pub(crate) struct AccessClaims {
     /// Present only on a token a token exchange mints: the one grant authz answered, in authz's
     /// serde shape, so [`MAX_RESOURCE_ANSWER_JSON_BYTES`] bounds it with `aud` as written here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) resources: Vec<ResourceGrant>,
+}
+
+/// The claims of one service token, which the `client_credentials` grant mints for a
+/// confidential client itself: `sub` and `client_id` the client's id, `aud` the resource
+/// server's audience and `resources` the one grant authz answered, in authz's serde shape. No
+/// family and no handle: accounts never verifies a service token, and its audience, never a
+/// client's, keeps it from every Swarog verifier.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct ServiceClaims {
+    pub(crate) iss: String,
+    pub(crate) sub: String,
+    pub(crate) aud: String,
+    pub(crate) iat: i64,
+    pub(crate) exp: i64,
+    pub(crate) client_id: String,
+    pub(crate) is_service_account: bool,
     pub(crate) resources: Vec<ResourceGrant>,
 }
 
@@ -177,21 +195,42 @@ impl Tokens {
         grant: ResourceGrant,
         now: i64,
     ) -> anyhow::Result<(String, AccessClaims)> {
-        let answer_bytes = serde_json::to_vec(audience)?.len() + serde_json::to_vec(&grant)?.len();
-        if answer_bytes > MAX_RESOURCE_ANSWER_JSON_BYTES {
-            anyhow::bail!(
-                "accounts: authz answered a resource audience and grant of {answer_bytes} JSON bytes, over its \
-                 {MAX_RESOURCE_ANSWER_JSON_BYTES}"
-            );
-        }
+        answer_within_bound(audience, &grant)?;
         let claims = self.resource_claims(subject, audience, grant, now);
         let token = self.sign(conn, &claims).await?;
-        if token.len() > MAX_ACCESS_TOKEN_BYTES {
-            anyhow::bail!(
-                "accounts: a signed resource token of {} bytes, over the {MAX_ACCESS_TOKEN_BYTES} a verifier accepts",
-                token.len()
-            );
+        signed_within_cap("resource", &token)?;
+        Ok((token, claims))
+    }
+
+    /// The claims of the service token client `client_id` gets at `now` (Unix seconds): `aud`
+    /// `audience`, `resources` `[grant]`, living [`ACCESS_TTL_SECS`].
+    fn service_claims(&self, client_id: &str, audience: &str, grant: ResourceGrant, now: i64) -> ServiceClaims {
+        ServiceClaims {
+            iss: self.issuer.clone(),
+            sub: client_id.to_string(),
+            aud: audience.to_string(),
+            iat: now,
+            exp: now.saturating_add(ACCESS_TTL_SECS),
+            client_id: client_id.to_string(),
+            is_service_account: true,
+            resources: vec![grant],
         }
+    }
+
+    /// Signs [`Tokens::service_claims`] as `typ` [`ACCESS_TOKEN_TYP`] with the active key read on
+    /// `conn` and answers the token with its claims, under the bounds of [`Tokens::mint_resource`].
+    pub(crate) async fn mint_service(
+        &self,
+        conn: &mut PgConnection,
+        client_id: &str,
+        audience: &str,
+        grant: ResourceGrant,
+        now: i64,
+    ) -> anyhow::Result<(String, ServiceClaims)> {
+        answer_within_bound(audience, &grant)?;
+        let claims = self.service_claims(client_id, audience, grant, now);
+        let token = self.sign_typed(conn, ACCESS_TOKEN_TYP, &claims).await?;
+        signed_within_cap("service", &token)?;
         Ok((token, claims))
     }
 
@@ -284,10 +323,20 @@ impl Tokens {
         claims
     }
 
+    /// The longest claims of a service token for an answer whose audience and grant `serde_json`
+    /// forms are `answer_bytes` together: the longest client id, an empty audience and a grant of
+    /// the rest, as [`Tokens::longest_resource_claims`] builds them.
+    pub(crate) fn longest_service_claims(&self, answer_bytes: usize) -> ServiceClaims {
+        let audience_bytes = serde_json::to_vec("").map_or(0, |json| json.len());
+        let grant = grant_of_bytes(answer_bytes.saturating_sub(audience_bytes));
+        self.service_claims(&"x".repeat(MAX_CLIENT_ID_BYTES), "", grant, i64::MAX - ACCESS_TTL_SECS)
+    }
+
     /// Fails when an access token of this issuer can be over [`MAX_ACCESS_TOKEN_BYTES`]: for a
-    /// client of the default [`SWAROG_AUDIENCE`] and no root domains, for a token exchange's
-    /// token within authz's answer bound ([`Tokens::longest_resource_claims`] of
-    /// [`MAX_RESOURCE_ANSWER_JSON_BYTES`]), or for any client stored in `oidc_clients`, read on `conn`.
+    /// client of the default [`SWAROG_AUDIENCE`] and no root domains, for a token exchange's or a
+    /// service token within authz's answer bound ([`Tokens::longest_resource_claims`] and
+    /// [`Tokens::longest_service_claims`] of [`MAX_RESOURCE_ANSWER_JSON_BYTES`]), or for any client
+    /// stored in `oidc_clients`, read on `conn`.
     pub(crate) async fn check_token_size(&self, conn: &mut PgConnection) -> anyhow::Result<()> {
         let len = self.longest_token_bytes(conn, SWAROG_AUDIENCE, &[]).await?;
         if len > MAX_ACCESS_TOKEN_BYTES {
@@ -303,6 +352,15 @@ impl Tokens {
             anyhow::bail!(
                 "accounts: a token exchange's token for issuer {} can be {len} bytes, over the \
                  {MAX_ACCESS_TOKEN_BYTES} a verifier accepts. Remedy: a shorter ACCOUNTS_OIDC_ISSUER.",
+                self.issuer
+            );
+        }
+        let worst = self.longest_service_claims(MAX_RESOURCE_ANSWER_JSON_BYTES);
+        let len = self.sign_typed(conn, ACCESS_TOKEN_TYP, &worst).await?.len();
+        if len > MAX_ACCESS_TOKEN_BYTES {
+            anyhow::bail!(
+                "accounts: a service token for issuer {} can be {len} bytes, over the {MAX_ACCESS_TOKEN_BYTES} \
+                 a verifier accepts. Remedy: a shorter ACCOUNTS_OIDC_ISSUER.",
                 self.issuer
             );
         }
@@ -471,6 +529,31 @@ impl Tokens {
     pub(crate) fn unix_now() -> i64 {
         SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
     }
+}
+
+/// Refuses an `audience` and `grant` whose `serde_json` forms are over
+/// [`MAX_RESOURCE_ANSWER_JSON_BYTES`] together: authz promises answers within it, so only an authz
+/// of another build answers past it.
+fn answer_within_bound(audience: &str, grant: &ResourceGrant) -> anyhow::Result<()> {
+    let answer_bytes = serde_json::to_vec(audience)?.len() + serde_json::to_vec(grant)?.len();
+    if answer_bytes > MAX_RESOURCE_ANSWER_JSON_BYTES {
+        anyhow::bail!(
+            "accounts: authz answered a resource audience and grant of {answer_bytes} JSON bytes, over its \
+             {MAX_RESOURCE_ANSWER_JSON_BYTES}"
+        );
+    }
+    Ok(())
+}
+
+/// Refuses a signed `kind` token over [`MAX_ACCESS_TOKEN_BYTES`].
+fn signed_within_cap(kind: &str, token: &str) -> anyhow::Result<()> {
+    if token.len() > MAX_ACCESS_TOKEN_BYTES {
+        anyhow::bail!(
+            "accounts: a signed {kind} token of {} bytes, over the {MAX_ACCESS_TOKEN_BYTES} a verifier accepts",
+            token.len()
+        );
+    }
+    Ok(())
 }
 
 /// A grant whose `serde_json` form is `bytes` long (or its shortest, when `bytes` is less): no

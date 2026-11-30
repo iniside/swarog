@@ -1,6 +1,6 @@
 //! The token exchange grant (RFC 8693) at `POST /accounts/oidc/token` against the live
-//! database, with a fake authz query answering `resource_access`. A child of `tests` so it
-//! reuses that module's live-DB harness. Which resource authz grants, and with which actions, is
+//! database, with a fake authz query answering `resource_access` (the client credentials tests
+//! share it). A child of `tests` so it reuses that module's live-DB harness. Which resource authz grants, and with which actions, is
 //! authz's own test; here each answer and refusal maps to its token error.
 
 use std::collections::BTreeMap;
@@ -35,59 +35,58 @@ fn granted(audience: &str) -> Answer {
 }
 
 /// What the fake answers.
-enum Answer {
+pub(super) enum Answer {
     Access(ResourceAccess),
     Fail(fn() -> Error),
 }
 
-type During = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+pub(super) type During = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
-/// An authz query whose `resource_access` records the question, runs the test's `during` hook
-/// while the exchange waits on it, then answers what the test set.
-struct FakeAuthz {
+/// An authz query whose `resource_access` and `audience_access` record the question, each in its
+/// own list, run the test's `during` hook while the grant waits on them, then answer what the test
+/// set.
+pub(super) struct FakeAuthz {
     answer: Mutex<Answer>,
     asked: Mutex<Vec<(Principal, String)>>,
+    asked_audience: Mutex<Vec<(Principal, String)>>,
     during: Mutex<Option<During>>,
 }
 
 impl FakeAuthz {
-    fn answering(answer: Answer) -> Arc<FakeAuthz> {
-        Arc::new(FakeAuthz { answer: Mutex::new(answer), asked: Mutex::new(Vec::new()), during: Mutex::new(None) })
+    pub(super) fn answering(answer: Answer) -> Arc<FakeAuthz> {
+        Arc::new(FakeAuthz {
+            answer: Mutex::new(answer),
+            asked: Mutex::new(Vec::new()),
+            asked_audience: Mutex::new(Vec::new()),
+            during: Mutex::new(None),
+        })
     }
 
-    fn answer(&self, answer: Answer) {
+    pub(super) fn answer(&self, answer: Answer) {
         *self.answer.lock().unwrap() = answer;
     }
 
-    fn during(&self, during: During) {
+    pub(super) fn during(&self, during: During) {
         *self.during.lock().unwrap() = Some(during);
     }
 
-    fn asked(&self) -> Vec<(Principal, String)> {
+    /// The `resource_access` questions.
+    pub(super) fn asked(&self) -> Vec<(Principal, String)> {
         self.asked.lock().unwrap().clone()
     }
-}
 
-#[async_trait::async_trait]
-impl AuthzQuery for FakeAuthz {
-    async fn actions(&self, _: Principal, _: String, _: Option<String>) -> Result<Actions, Error> {
-        unreachable!("a token exchange asks only resource_access")
+    /// The `audience_access` questions.
+    pub(super) fn asked_audience(&self) -> Vec<(Principal, String)> {
+        self.asked_audience.lock().unwrap().clone()
     }
 
-    async fn resources_for(&self, _: Principal, _: String, _: String, _: Option<String>, _: u32) -> Result<Resources, Error> {
-        unreachable!("a token exchange asks only resource_access")
-    }
-
-    async fn holders(&self, _: String, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
-        unreachable!("a token exchange asks only resource_access")
-    }
-
-    async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
-        unreachable!("a token exchange asks only resource_access")
-    }
-
-    async fn resource_access(&self, principal: Principal, resource: String) -> Result<ResourceAccess, Error> {
-        self.asked.lock().unwrap().push((principal, resource));
+    async fn reply(
+        &self,
+        asked: &Mutex<Vec<(Principal, String)>>,
+        principal: Principal,
+        target: String,
+    ) -> Result<ResourceAccess, Error> {
+        asked.lock().unwrap().push((principal, target));
         let during = self.during.lock().unwrap().clone();
         if let Some(during) = during {
             during().await;
@@ -97,9 +96,32 @@ impl AuthzQuery for FakeAuthz {
             Answer::Fail(error) => Err(error()),
         }
     }
+}
 
-    async fn audience_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
-        unreachable!("a token exchange asks only resource_access")
+#[async_trait::async_trait]
+impl AuthzQuery for FakeAuthz {
+    async fn actions(&self, _: Principal, _: String, _: Option<String>) -> Result<Actions, Error> {
+        unreachable!("the token endpoint asks only resource_access and audience_access")
+    }
+
+    async fn resources_for(&self, _: Principal, _: String, _: String, _: Option<String>, _: u32) -> Result<Resources, Error> {
+        unreachable!("the token endpoint asks only resource_access and audience_access")
+    }
+
+    async fn holders(&self, _: String, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+        unreachable!("the token endpoint asks only resource_access and audience_access")
+    }
+
+    async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+        unreachable!("the token endpoint asks only resource_access and audience_access")
+    }
+
+    async fn resource_access(&self, principal: Principal, resource: String) -> Result<ResourceAccess, Error> {
+        self.reply(&self.asked, principal, resource).await
+    }
+
+    async fn audience_access(&self, principal: Principal, audience: String) -> Result<ResourceAccess, Error> {
+        self.reply(&self.asked_audience, principal, audience).await
     }
 }
 

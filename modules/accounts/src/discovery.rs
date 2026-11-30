@@ -8,7 +8,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 
-use accountsapi::grant_types::{AUTHORIZATION_CODE, DEVICE_CODE, REFRESH_TOKEN, TOKEN_EXCHANGE};
+use accountsapi::grant_types::{AUTHORIZATION_CODE, CLIENT_CREDENTIALS, DEVICE_CODE, REFRESH_TOKEN, TOKEN_EXCHANGE};
 use accountsapi::scopes;
 
 use crate::signing_keys::SigningKeys;
@@ -26,8 +26,8 @@ const CLIENT_AUTH_METHODS: [&str; 3] = ["none", "client_secret_basic", "client_s
 
 /// Both routes; `issuer` is the parsed `ACCOUNTS_OIDC_ISSUER`, whose path is always
 /// `/accounts/oidc`, so its `/jwks`, `/authorize`, `/token` and `/revoke` are [`JWKS`] and the
-/// hosted endpoints of `web`. `grant_types_supported` lists the `/token` grants only, the device grant and the
-/// token exchange included.
+/// hosted endpoints of `web`. `grant_types_supported` lists the `/token` grants only, the device grant, the
+/// token exchange and client credentials included.
 pub(crate) fn router(issuer: &str, keys: Arc<SigningKeys>) -> Router {
     let discovery = serde_json::json!({
         "issuer": issuer,
@@ -37,7 +37,7 @@ pub(crate) fn router(issuer: &str, keys: Arc<SigningKeys>) -> Router {
         "revocation_endpoint": format!("{issuer}/revoke"),
         "device_authorization_endpoint": format!("{issuer}/device_authorization"),
         "response_types_supported": ["code"],
-        "grant_types_supported": [AUTHORIZATION_CODE, REFRESH_TOKEN, DEVICE_CODE, TOKEN_EXCHANGE],
+        "grant_types_supported": [AUTHORIZATION_CODE, REFRESH_TOKEN, DEVICE_CODE, TOKEN_EXCHANGE, CLIENT_CREDENTIALS],
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": CLIENT_AUTH_METHODS,
         "revocation_endpoint_auth_methods_supported": CLIENT_AUTH_METHODS,

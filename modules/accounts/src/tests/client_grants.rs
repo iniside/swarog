@@ -4,7 +4,7 @@
 
 use super::*;
 
-use accountsapi::grant_types::{AUTHORIZATION_CODE, GUEST, PASSWORD, REFRESH_TOKEN};
+use accountsapi::grant_types::{AUTHORIZATION_CODE, CLIENT_CREDENTIALS, GUEST, PASSWORD, REFRESH_TOKEN};
 
 fn assert_invalid_client(err: Error, what: &str) {
     assert_eq!(err.status, opsapi::Status::Unauthorized, "{what}: {err:?}");
@@ -356,4 +356,38 @@ async fn boot_refusal_fires_on_a_clients_table_missing_a_column() {
     }
     complete.expect("a table holding every column passes");
     crate::refuse_stale_clients(&pool, "accounts").await.unwrap();
+}
+
+/// `client_credentials` is for a confidential client only: a public client whose row lists it (a
+/// row the portal refuses, written here by SQL) is not allowed it, a confidential one is, and the
+/// confidential one is still refused a public grant its row lists.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_confidential_client_is_allowed_client_credentials() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let public = insert_client(&pool, &[PASSWORD, CLIENT_CREDENTIALS]).await;
+    let confidential = insert_client(&pool, &[PASSWORD, CLIENT_CREDENTIALS]).await;
+    sqlx::query("UPDATE accounts.oidc_clients SET secret_digest = 'x' WHERE client_id = $1")
+        .bind(&confidential)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let mut conn = pool.acquire().await.unwrap();
+    let mut allowed = Vec::new();
+    let asks = [
+        (&public, CLIENT_CREDENTIALS),
+        (&public, PASSWORD),
+        (&confidential, CLIENT_CREDENTIALS),
+        (&confidential, PASSWORD),
+    ];
+    for (client, grant) in asks {
+        allowed.push(svc.store.client_allows_tx(&mut conn, client, Some(grant)).await.unwrap().is_some());
+    }
+    drop(conn);
+    delete_client(&pool, &public).await;
+    delete_client(&pool, &confidential).await;
+
+    let what = "public cc, public password, confidential cc, confidential password";
+    assert_eq!(allowed, [false, true, true, false], "{what}");
 }

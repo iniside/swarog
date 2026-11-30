@@ -1259,8 +1259,11 @@ impl AccountsAdmin {
         if confidential && grants.iter().any(|g| !CONFIDENTIAL_GRANTS.contains(&g.as_str())) {
             return Ok(field_error(
                 FIELD_GRANTS,
-                "a confidential client may hold only authorization_code and refresh_token",
+                "a confidential client may hold only authorization_code, refresh_token and client_credentials",
             ));
+        }
+        if !confidential && grants.iter().any(|g| g == grant_types::CLIENT_CREDENTIALS) {
+            return Ok(field_error(FIELD_GRANTS, "only a confidential client may hold client_credentials"));
         }
         let audience = req.input.get(FIELD_AUDIENCE).map(|a| a.trim()).unwrap_or_default();
         let audience = if audience.is_empty() { SWAROG_AUDIENCE } else { audience };

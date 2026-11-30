@@ -258,11 +258,6 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
 - [ ] **The wildcard assertion cannot tell the wildcard from a rendered template**
   `resource_servers_tests.rs` declares `urc-*` with `urc-{id}`, so rendering the template with `*` passes too.
   Declare one audience-test server with a wildcard like `urc-all`. Source: proof-auditor of 5f647e58 (2026-11-29).
-- [ ] **audience_access matches an audience with stray whitespace**
-  `canonical_audience` (`modules/authz/src/resource_servers.rs:14`) parses with `url::Url::parse`, which strips
-  leading and trailing whitespace and control characters, so `"\thttps://lore.example\n"` is Granted. The minted
-  `aud` is the declared one, so no token is wrong; Step 6 decides whether accounts wants the raw audience exact.
-  Source: core-reviewer of 5f647e58 (2026-11-29).
 
 ### Known limits (service-client-credentials step 4a)
 

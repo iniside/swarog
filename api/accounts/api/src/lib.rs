@@ -116,8 +116,12 @@ pub mod grant_types {
     /// The OAuth token exchange (RFC 8693), for a public client only: an access token for one
     /// resource of a resource server.
     pub const TOKEN_EXCHANGE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
+    /// The OAuth client credentials grant (RFC 6749 §4.4), for a confidential client only: a
+    /// service token of the client itself for one resource server.
+    pub const CLIENT_CREDENTIALS: &str = "client_credentials";
     /// Every grant type, in the order a client stores and the portal offers them.
-    pub const ALL: [&str; 6] = [PASSWORD, GUEST, AUTHORIZATION_CODE, REFRESH_TOKEN, DEVICE_CODE, TOKEN_EXCHANGE];
+    pub const ALL: [&str; 7] =
+        [PASSWORD, GUEST, AUTHORIZATION_CODE, REFRESH_TOKEN, DEVICE_CODE, TOKEN_EXCHANGE, CLIENT_CREDENTIALS];
 }
 
 /// The OIDC scopes a client may list and an authorization request may ask for.

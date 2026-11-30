@@ -46,3 +46,10 @@ fn the_expected_metadata_names_the_device_endpoint_and_grant() {
     let grants = get("grant_types_supported").unwrap();
     assert!(grants.as_array().unwrap().contains(&json!(DEVICE_CODE)), "{grants}");
 }
+
+#[test]
+fn the_expected_metadata_names_the_client_credentials_grant() {
+    let fields = d10_fields("https://id.example/accounts/oidc");
+    let grants = fields.iter().find(|(n, _)| *n == "grant_types_supported").map(|(_, v)| v.clone()).unwrap();
+    assert!(grants.as_array().unwrap().contains(&json!(CLIENT_CREDENTIALS)), "{grants}");
+}

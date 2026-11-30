@@ -4,7 +4,7 @@
 
 use std::ffi::OsString;
 
-use accountsapi::grant_types::{AUTHORIZATION_CODE, GUEST, PASSWORD, REFRESH_TOKEN};
+use accountsapi::grant_types::{AUTHORIZATION_CODE, CLIENT_CREDENTIALS, GUEST, PASSWORD, REFRESH_TOKEN};
 use accountsapi::{grant_types, scopes, DEV_GAME_CLIENT_ID, SWAROG_AUDIENCE};
 use base64::Engine as _;
 use rand::RngCore as _;
@@ -28,7 +28,7 @@ pub(crate) const MAX_REDIRECT_URI_BYTES: usize = 512;
 pub(crate) const DEFAULT_GRANTS: [&str; 3] = [PASSWORD, GUEST, REFRESH_TOKEN];
 
 /// The only grants a confidential client may hold.
-pub(crate) const CONFIDENTIAL_GRANTS: [&str; 2] = [AUTHORIZATION_CODE, REFRESH_TOKEN];
+pub(crate) const CONFIDENTIAL_GRANTS: [&str; 3] = [AUTHORIZATION_CODE, REFRESH_TOKEN, CLIENT_CREDENTIALS];
 
 /// The bounds of a client's device code lifetime, and the lifetime a client is created with.
 pub(crate) const MIN_DEVICE_CODE_TTL_SECS: i32 = 2 * 60;
@@ -326,9 +326,10 @@ impl Store {
     }
 
     /// What a mint for `client_id` may issue: `None` unless it names a client listing
-    /// `grant` (any client for `None`) that is public or `grant` is `authorization_code`,
-    /// else whether that client also lists `refresh_token`, read in the same statement. Takes
-    /// the row FOR KEY SHARE on the caller's tx, so a delete of that client waits for the mint.
+    /// `grant` (any client for `None`) that is confidential for `client_credentials`, else public
+    /// or `grant` is `authorization_code`; else whether that client also lists `refresh_token`,
+    /// read in the same statement. Takes the row FOR KEY SHARE on the caller's tx, so a delete of
+    /// that client waits for the mint.
     pub(crate) async fn client_allows_tx(
         &self,
         conn: &mut PgConnection,
@@ -338,13 +339,14 @@ impl Store {
         let row: Option<(bool,)> = sqlx::query_as(
             "SELECT $3 = ANY(grant_types) FROM accounts.oidc_clients \
               WHERE client_id = $1 AND ($2::text IS NULL OR $2 = ANY(grant_types)) \
-                AND (secret_digest IS NULL OR $2 = $4) \
+                AND CASE WHEN $2 = $5 THEN secret_digest IS NOT NULL ELSE (secret_digest IS NULL OR $2 = $4) END \
                 FOR KEY SHARE",
         )
         .bind(client_id)
         .bind(grant)
         .bind(REFRESH_TOKEN)
         .bind(AUTHORIZATION_CODE)
+        .bind(CLIENT_CREDENTIALS)
         .fetch_optional(&mut *conn)
         .await?;
         Ok(row.map(|(refresh_token,)| MintGrants { refresh_token }))

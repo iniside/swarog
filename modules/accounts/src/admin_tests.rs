@@ -1304,7 +1304,7 @@ async fn create_client_reveals_a_confidential_secret_once_and_stores_only_its_di
     let admin = AccountsAdmin::new(svc);
     let call = create_client_call(
         &format!("confidential-{}", suffix()),
-        Some(r#"["refresh_token","authorization_code"]"#),
+        Some(r#"["client_credentials","refresh_token","authorization_code"]"#),
         &[(FIELD_CONFIDENTIAL, "true"), (FIELD_REDIRECT_URIS, "https://game.example/callback")],
     );
     let created = admin.invoke(call).await.unwrap();
@@ -1325,7 +1325,8 @@ async fn create_client_reveals_a_confidential_secret_once_and_stores_only_its_di
         "the stored digest is the revealed secret's, never the secret"
     );
     assert!(row.confidential, "the row reads back confidential");
-    assert_eq!(row.grant_types, ["authorization_code", "refresh_token"], "grants in grant_types::ALL order");
+    let grants = ["authorization_code", "refresh_token", "client_credentials"];
+    assert_eq!(row.grant_types, grants, "grants in grant_types::ALL order");
     assert_eq!(row.redirect_uris, ["https://game.example/callback"]);
 }
 
@@ -1401,7 +1402,7 @@ async fn create_client_refuses_each_bad_field_with_a_field_error_and_stores_noth
                 &[(FIELD_CONFIDENTIAL, "true"), (FIELD_REDIRECT_URIS, "https://game.example/cb")],
             ),
             FIELD_GRANTS,
-            "only authorization_code and refresh_token",
+            "only authorization_code, refresh_token and client_credentials",
         ),
         (
             create_client_call(
@@ -1410,7 +1411,7 @@ async fn create_client_refuses_each_bad_field_with_a_field_error_and_stores_noth
                 &[(FIELD_CONFIDENTIAL, "true")],
             ),
             FIELD_GRANTS,
-            "only authorization_code and refresh_token",
+            "only authorization_code, refresh_token and client_credentials",
         ),
         (
             create_client_call(
@@ -1419,7 +1420,12 @@ async fn create_client_refuses_each_bad_field_with_a_field_error_and_stores_noth
                 &[(FIELD_CONFIDENTIAL, "true"), (FIELD_REDIRECT_URIS, "https://game.example/cb")],
             ),
             FIELD_GRANTS,
-            "only authorization_code and refresh_token",
+            "only authorization_code, refresh_token and client_credentials",
+        ),
+        (
+            create_client_call(&name(), Some(r#"["client_credentials"]"#), &[]),
+            FIELD_GRANTS,
+            "only a confidential client may hold client_credentials",
         ),
         (
             create_client_call(&name(), password, &[(FIELD_DEVICE_CODE_TTL, "119s")]),
