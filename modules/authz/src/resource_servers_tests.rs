@@ -23,7 +23,12 @@ fn server_of(kind: &str) -> ResourceServer {
         resource_wildcard: "urc-*".into(),
         required_action: "read".into(),
         actions: strings(&["admin", "read", "write"]),
+        root_domains: root_domains_of(kind),
     }
+}
+
+fn root_domains_of(kind: &str) -> Vec<String> {
+    vec![format!("{kind}.example"), "example.net".into()]
 }
 
 /// A fresh kind of [`CATALOG`] owned by [`OWNER`].
@@ -100,6 +105,7 @@ async fn a_redeclaration_replaces_the_row_and_frees_the_old_audience_and_templat
         resource_wildcard: "v2-*".into(),
         required_action: "write".into(),
         actions: strings(&["write"]),
+        root_domains: Vec::new(),
     };
     declare_server(&svc, &kind, second.clone()).await.unwrap();
     assert_eq!(stored(&svc, &kind).await, Some(second));
@@ -190,7 +196,7 @@ async fn a_declaration_over_the_grant_bound_is_invalid_and_stores_nothing() {
 }
 
 #[tokio::test]
-async fn migrate_refuses_a_resource_servers_table_without_the_wildcard() {
+async fn migrate_refuses_a_resource_servers_table_without_root_domains() {
     let Some(pool) = test_pool().await else { return };
     let schema: String = sqlx::query_scalar("SELECT 'authz_stale_' || replace(gen_random_uuid()::text, '-', '')")
         .fetch_one(&pool)
@@ -202,12 +208,12 @@ async fn migrate_refuses_a_resource_servers_table_without_the_wildcard() {
     };
     crate::refuse_stale_resource_servers(&pool, &schema).await.expect("an absent table passes");
     run(format!("CREATE SCHEMA {schema}")).await;
-    run(format!("CREATE TABLE {schema}.resource_servers (kind text PRIMARY KEY, resource_id_template text NOT NULL)"))
+    run(format!("CREATE TABLE {schema}.resource_servers (kind text PRIMARY KEY, resource_wildcard text NOT NULL)"))
         .await;
     let refused = crate::refuse_stale_resource_servers(&pool, &schema).await.unwrap_err().to_string();
     let remedy = format!("DROP SCHEMA {schema} CASCADE");
-    assert!(refused.contains("no resource_wildcard column") && refused.contains(&remedy), "{refused}");
-    run(format!("ALTER TABLE {schema}.resource_servers ADD COLUMN resource_wildcard text NOT NULL")).await;
+    assert!(refused.contains("no root_domains column") && refused.contains(&remedy), "{refused}");
+    run(format!("ALTER TABLE {schema}.resource_servers ADD COLUMN root_domains text[] NOT NULL")).await;
     crate::refuse_stale_resource_servers(&pool, &schema).await.expect("a current table passes");
     run(format!("DROP SCHEMA {schema} CASCADE")).await;
 }
@@ -291,7 +297,7 @@ async fn access(svc: &Service, principal: Principal, resource: &str) -> Resource
 
 fn granted(kind: &str, id: &str, permission: &[&str]) -> ResourceAccess {
     let grant = ResourceGrant { resource_id: format!("urc-{id}"), permission: strings(permission) };
-    ResourceAccess::Granted { audience: format!("https://{kind}.example"), grant }
+    ResourceAccess::Granted { audience: format!("https://{kind}.example"), root_domains: root_domains_of(kind), grant }
 }
 
 #[tokio::test]
@@ -395,7 +401,7 @@ async fn audience_access(svc: &Service, principal: Principal, audience: &str) ->
 
 fn wildcard(kind: &str, permission: &[&str]) -> ResourceAccess {
     let grant = ResourceGrant { resource_id: "urc-*".into(), permission: strings(permission) };
-    ResourceAccess::Granted { audience: format!("https://{kind}.example"), grant }
+    ResourceAccess::Granted { audience: format!("https://{kind}.example"), root_domains: root_domains_of(kind), grant }
 }
 
 /// The global role alone answers, cut to the server's actions and the current catalog, as a

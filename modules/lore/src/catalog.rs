@@ -93,6 +93,7 @@ pub(crate) fn resource_server(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow:
             .filter(|action| **action != CREATE_REPO)
             .map(|action| action.to_string())
             .collect(),
+        root_domains: Vec::new(),
     };
     server
         .validate()

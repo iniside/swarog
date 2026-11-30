@@ -407,6 +407,7 @@ fn lore_resource_server_env_in_both_topologies() {
         resource_wildcard: "urc-*".into(),
         required_action: "read".into(),
         actions: vec!["read".into()],
+        root_domains: Vec::new(),
     };
     server.validate().expect("the fleet's Lore pair is a resource server authz accepts");
 }

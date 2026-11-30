@@ -6,7 +6,7 @@
 //! serves the kind's resources; a token issuer asks which server takes a resource and what a
 //! token for it carries (`resource_servers`), or for every resource of one server by its audience
 //! (`audience_access`). A principal is a player or a service client. `migrate` refuses an `authz.resource_servers`
-//! without `resource_wildcard`: `DROP SCHEMA authz CASCADE` and reboot.
+//! without `root_domains`: `DROP SCHEMA authz CASCADE` and reboot.
 //!
 //! Every op is wire-only: authz answers trusted peers over the internal edge, never a player.
 //! A deleted player's or client's grants and global roles are purged on the `player-purge` schedule
@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS authz.resource_servers (
 	resource_wildcard    text        NOT NULL,
 	required_action      text        NOT NULL,
 	actions              text[]      NOT NULL,
+	root_domains         text[]      NOT NULL,
 	updated_at           timestamptz NOT NULL DEFAULT now()
 );
 
@@ -284,7 +285,7 @@ impl Module for Authz {
     }
 }
 
-/// Refuses an existing `{schema}.resource_servers` without `resource_wildcard`: `CREATE TABLE IF
+/// Refuses an existing `{schema}.resource_servers` without `root_domains`: `CREATE TABLE IF
 /// NOT EXISTS` keeps an older table. An absent table passes; the DDL creates it.
 async fn refuse_stale_resource_servers(pool: &sqlx::PgPool, schema: &str) -> anyhow::Result<()> {
     let stale: bool = sqlx::query_scalar(
@@ -292,14 +293,14 @@ async fn refuse_stale_resource_servers(pool: &sqlx::PgPool, schema: &str) -> any
                          WHERE table_schema = $1 AND table_name = 'resource_servers') \
             AND NOT EXISTS (SELECT 1 FROM information_schema.columns \
                              WHERE table_schema = $1 AND table_name = 'resource_servers' \
-                               AND column_name = 'resource_wildcard')",
+                               AND column_name = 'root_domains')",
     )
     .bind(schema)
     .fetch_one(pool)
     .await?;
     if stale {
         anyhow::bail!(
-            "authz: {schema}.resource_servers has no resource_wildcard column. \
+            "authz: {schema}.resource_servers has no root_domains column. \
              Remedy: DROP SCHEMA {schema} CASCADE; and reboot."
         );
     }

@@ -111,7 +111,7 @@ pub(crate) struct ResourceServerRow {
     pub(crate) server: ResourceServer,
 }
 
-type ResourceServerTuple = (String, String, String, String, String, String, Vec<String>);
+type ResourceServerTuple = (String, String, String, String, String, String, Vec<String>, Vec<String>);
 
 type HeldTuple = (Vec<String>, Option<String>, Option<Vec<String>>, Option<String>, Option<Vec<String>>);
 
@@ -339,7 +339,7 @@ impl Store {
     ) -> Result<Vec<ResourceServerRow>, sqlx::Error> {
         let rows: Vec<ResourceServerTuple> = sqlx::query_as(
             "SELECT kind, audience, resource_template, resource_id_template, resource_wildcard, required_action, \
-                    actions \
+                    actions, root_domains \
                FROM authz.resource_servers ORDER BY kind",
         )
         .fetch_all(&mut *conn)
@@ -347,7 +347,16 @@ impl Store {
         Ok(rows
             .into_iter()
             .map(
-                |(kind, audience, resource_template, resource_id_template, resource_wildcard, required_action, actions)| {
+                |(
+                    kind,
+                    audience,
+                    resource_template,
+                    resource_id_template,
+                    resource_wildcard,
+                    required_action,
+                    actions,
+                    root_domains,
+                )| {
                     let server = ResourceServer {
                         audience,
                         resource_template,
@@ -355,6 +364,7 @@ impl Store {
                         resource_wildcard,
                         required_action,
                         actions,
+                        root_domains,
                     };
                     ResourceServerRow { kind, server }
                 },
@@ -372,13 +382,14 @@ impl Store {
         sqlx::query(
             "INSERT INTO authz.resource_servers \
                     (kind, audience, resource_template, resource_id_template, resource_wildcard, required_action, \
-                     actions) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7) \
+                     actions, root_domains) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
              ON CONFLICT (kind) DO UPDATE SET \
                     audience = EXCLUDED.audience, resource_template = EXCLUDED.resource_template, \
                     resource_id_template = EXCLUDED.resource_id_template, \
                     resource_wildcard = EXCLUDED.resource_wildcard, \
-                    required_action = EXCLUDED.required_action, actions = EXCLUDED.actions, updated_at = now()",
+                    required_action = EXCLUDED.required_action, actions = EXCLUDED.actions, \
+                    root_domains = EXCLUDED.root_domains, updated_at = now()",
         )
         .bind(kind)
         .bind(&server.audience)
@@ -387,6 +398,7 @@ impl Store {
         .bind(&server.resource_wildcard)
         .bind(&server.required_action)
         .bind(&server.actions)
+        .bind(&server.root_domains)
         .execute(&mut *conn)
         .await?;
         Ok(())

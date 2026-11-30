@@ -317,7 +317,7 @@ async fn exchange_grant(
     };
     let principal = Principal { kind: PrincipalKind::User, id: subject.sub.clone() };
     let (audience, grant) = match authz.resource_access(principal, resource.to_string()).await {
-        Ok(ResourceAccess::Granted { audience, grant }) => (audience, grant),
+        Ok(ResourceAccess::Granted { audience, grant, .. }) => (audience, grant),
         Ok(ResourceAccess::NotAResource) => return Err(TokenError::InvalidTarget),
         Ok(ResourceAccess::Denied) => return Err(TokenError::AccessDenied),
         Err(e) => return Err(unavailable("authz resource access", e)),
@@ -447,7 +447,7 @@ async fn client_credentials_grant(
         Target::Audience(audience) => authz.audience_access(principal, audience.to_string()).await,
     };
     let (audience, grant) = match access {
-        Ok(ResourceAccess::Granted { audience, grant }) => (audience, grant),
+        Ok(ResourceAccess::Granted { audience, grant, .. }) => (audience, grant),
         Ok(ResourceAccess::NotAResource) => return Err(TokenError::InvalidTarget),
         Ok(ResourceAccess::Denied) => return Err(TokenError::AccessDenied),
         Err(e) => return Err(unavailable("authz service access", e)),

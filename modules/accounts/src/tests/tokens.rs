@@ -144,7 +144,7 @@ async fn the_boot_size_check_refuses_an_oversized_stored_client() {
 }
 
 /// The longest token a token exchange mints within authz's answer bound,
-/// `MAX_RESOURCE_ANSWER_JSON_BYTES`, is 3581 bytes under a 128-byte issuer, inside
+/// `MAX_RESOURCE_ANSWER_JSON_BYTES`, is 3940 bytes under a 128-byte issuer, inside
 /// `MAX_ACCESS_TOKEN_BYTES`, which holds answers up to 1668 JSON bytes.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_resource_token_worst_case_fits_the_token_cap() {
@@ -166,7 +166,7 @@ async fn the_resource_token_worst_case_fits_the_token_cap() {
     let worst = longest(authzapi::MAX_RESOURCE_ANSWER_JSON_BYTES);
     let largest = longest(1668);
     let over = longest(1669);
-    assert_eq!(tokens.sign(&mut conn, &worst).await.unwrap().len(), 3581);
+    assert_eq!(tokens.sign(&mut conn, &worst).await.unwrap().len(), 3940);
     assert!(tokens.sign(&mut conn, &largest).await.unwrap().len() <= accountsapi::MAX_ACCESS_TOKEN_BYTES);
     assert!(tokens.sign(&mut conn, &over).await.unwrap().len() > accountsapi::MAX_ACCESS_TOKEN_BYTES);
 }

@@ -31,7 +31,7 @@ fn grant() -> ResourceGrant {
 }
 
 fn granted(audience: &str) -> Answer {
-    Answer::Access(ResourceAccess::Granted { audience: audience.to_string(), grant: grant() })
+    Answer::Access(ResourceAccess::Granted { audience: audience.to_string(), root_domains: Vec::new(), grant: grant() })
 }
 
 /// What the fake answers.

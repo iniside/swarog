@@ -3,8 +3,9 @@
 use opsapi::Error;
 
 use crate::{
-    check_actions, is_resource_id_digit, is_web_audience, ResourceGrant, ResourceServer, MAX_ACTIONS,
-    MAX_RESOURCE_AUDIENCE_BYTES, MAX_RESOURCE_GRANT_BYTES, MAX_RESOURCE_ID_BYTES, MAX_RESOURCE_ID_TEMPLATE_BYTES,
+    check_actions, is_resource_id_digit, is_web_audience, root_domain_refusal, ResourceGrant, ResourceServer,
+    MAX_ACTIONS, MAX_RESOURCE_AUDIENCE_BYTES, MAX_RESOURCE_GRANT_BYTES, MAX_RESOURCE_ID_BYTES,
+    MAX_RESOURCE_ID_TEMPLATE_BYTES, MAX_RESOURCE_ROOT_DOMAINS, MAX_RESOURCE_ROOT_DOMAINS_BYTES,
     MAX_RESOURCE_TEMPLATE_BYTES, RESOURCE_ID_PLACEHOLDER,
 };
 
@@ -21,7 +22,9 @@ impl ResourceServer {
     /// placeholder and is not `resource_id_template` with a resource id in it, so no resource's
     /// grant names it. `actions` are a non-empty list under [`check_actions`], and
     /// `required_action` is one of them. The longest grant, an id of [`MAX_RESOURCE_ID_BYTES`] with
-    /// every action, is at most [`MAX_RESOURCE_GRANT_BYTES`].
+    /// every action, is at most [`MAX_RESOURCE_GRANT_BYTES`]. `root_domains` are at most
+    /// [`MAX_RESOURCE_ROOT_DOMAINS`], each one [`root_domain_refusal`] accepts, of at most
+    /// [`MAX_RESOURCE_ROOT_DOMAINS_BYTES`] together.
     pub fn validate(&self) -> Result<(), Error> {
         web_url("server.audience", &self.audience, MAX_RESOURCE_AUDIENCE_BYTES)?;
         if !is_web_audience(&self.audience) {
@@ -44,7 +47,7 @@ impl ResourceServer {
                 "server: the longest grant is {len} bytes, over {MAX_RESOURCE_GRANT_BYTES}"
             )));
         }
-        Ok(())
+        root_domains(&self.root_domains)
     }
 
     /// Every string is its own JSON bytes, and the wildcard is at most [`MAX_RESOURCE_ID_BYTES`],
@@ -53,6 +56,23 @@ impl ResourceServer {
         let resource_id = render(&self.resource_id_template, &"f".repeat(MAX_RESOURCE_ID_BYTES));
         ResourceGrant { resource_id, permission: self.actions.clone() }
     }
+}
+
+fn root_domains(domains: &[String]) -> Result<(), Error> {
+    const FIELD: &str = "server.root_domains";
+    if domains.len() > MAX_RESOURCE_ROOT_DOMAINS {
+        return Err(Error::invalid(format!("{FIELD}: at most {MAX_RESOURCE_ROOT_DOMAINS}")));
+    }
+    if let Some(refusal) = domains.iter().find_map(|d| root_domain_refusal(d)) {
+        return Err(Error::invalid(format!("{FIELD}: {refusal}")));
+    }
+    let bytes: usize = domains.iter().map(String::len).sum();
+    if bytes > MAX_RESOURCE_ROOT_DOMAINS_BYTES {
+        return Err(Error::invalid(format!(
+            "{FIELD}: {bytes} bytes together, over {MAX_RESOURCE_ROOT_DOMAINS_BYTES}"
+        )));
+    }
+    Ok(())
 }
 
 fn render(template: &str, id: &str) -> String {

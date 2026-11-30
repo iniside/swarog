@@ -444,6 +444,7 @@ pub authzapi::ResourceAccess::Denied
 pub authzapi::ResourceAccess::Granted
 pub authzapi::ResourceAccess::Granted::audience: alloc::string::String
 pub authzapi::ResourceAccess::Granted::grant: authzapi::ResourceGrant
+pub authzapi::ResourceAccess::Granted::root_domains: alloc::vec::Vec<alloc::string::String>
 pub authzapi::ResourceAccess::NotAResource
 impl core::clone::Clone for authzapi::ResourceAccess
 pub fn authzapi::ResourceAccess::clone(&self) -> Self
@@ -619,6 +620,7 @@ pub authzapi::ResourceServer::required_action: alloc::string::String
 pub authzapi::ResourceServer::resource_id_template: alloc::string::String
 pub authzapi::ResourceServer::resource_template: alloc::string::String
 pub authzapi::ResourceServer::resource_wildcard: alloc::string::String
+pub authzapi::ResourceServer::root_domains: alloc::vec::Vec<alloc::string::String>
 impl authzapi::ResourceServer
 pub fn authzapi::ResourceServer::validate(&self) -> core::result::Result<(), opsapi::Error>
 impl core::clone::Clone for authzapi::ResourceServer
@@ -659,8 +661,12 @@ pub const authzapi::MAX_RESOURCE_BYTES: usize
 pub const authzapi::MAX_RESOURCE_GRANT_BYTES: usize
 pub const authzapi::MAX_RESOURCE_ID_BYTES: usize
 pub const authzapi::MAX_RESOURCE_ID_TEMPLATE_BYTES: usize
+pub const authzapi::MAX_RESOURCE_ROOT_DOMAINS: usize
+pub const authzapi::MAX_RESOURCE_ROOT_DOMAINS_BYTES: usize
+pub const authzapi::MAX_RESOURCE_ROOT_DOMAINS_JSON_BYTES: usize
 pub const authzapi::MAX_RESOURCE_TEMPLATE_BYTES: usize
 pub const authzapi::MAX_RESOURCE_URL_BYTES: usize
+pub const authzapi::MAX_ROOT_DOMAIN_BYTES: usize
 pub const authzapi::PLAYER_DELETED: &str
 pub const authzapi::RESOURCE_DROPPED: &str
 pub const authzapi::RESOURCE_ID_PLACEHOLDER: &str
@@ -689,3 +695,4 @@ pub fn authzapi::check_actions(&str, &[alloc::string::String]) -> core::result::
 pub fn authzapi::check_name(&str, &str) -> core::result::Result<(), opsapi::Error>
 pub fn authzapi::is_resource_id_digit(u8) -> bool
 pub fn authzapi::is_web_audience(&str) -> bool
+pub fn authzapi::root_domain_refusal(&str) -> core::option::Option<alloc::string::String>

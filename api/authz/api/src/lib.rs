@@ -69,10 +69,22 @@ pub const MAX_RESOURCE_URL_BYTES: usize =
 /// grant (an id of [`MAX_RESOURCE_ID_BYTES`] and every action) is longer is Invalid; lore's
 /// longest grant (`urc-{id}`, eight actions) is 182 bytes.
 pub const MAX_RESOURCE_GRANT_BYTES: usize = 1024;
-/// The most bytes the `serde_json` forms of a [`ResourceAccess::Granted`] answer's `audience` and
-/// `grant` take together: the audience, which JSON writes as its own bytes between two quotes, and
-/// the longest grant, for any [`ResourceServer`] that [`ResourceServer::validate`] accepts.
-pub const MAX_RESOURCE_ANSWER_JSON_BYTES: usize = MAX_RESOURCE_AUDIENCE_BYTES + 2 + MAX_RESOURCE_GRANT_BYTES;
+/// Bytes of one root domain: a DNS name, [`root_domain_refusal`].
+pub const MAX_ROOT_DOMAIN_BYTES: usize = 253;
+/// Entries of [`ResourceServer::root_domains`].
+pub const MAX_RESOURCE_ROOT_DOMAINS: usize = 4;
+/// Bytes of every [`ResourceServer::root_domains`] entry together.
+pub const MAX_RESOURCE_ROOT_DOMAINS_BYTES: usize = 256;
+/// Bytes of the `serde_json` form of the longest [`ResourceServer::root_domains`]: every domain
+/// between two quotes, a comma between two domains and the brackets.
+pub const MAX_RESOURCE_ROOT_DOMAINS_JSON_BYTES: usize =
+    MAX_RESOURCE_ROOT_DOMAINS_BYTES + 3 * MAX_RESOURCE_ROOT_DOMAINS + 1;
+/// The most bytes the `serde_json` forms of a [`ResourceAccess::Granted`] answer's `audience`,
+/// `root_domains` and `grant` take together: the audience, which JSON writes as its own bytes
+/// between two quotes, the longest root domains and the longest grant, for any [`ResourceServer`]
+/// that [`ResourceServer::validate`] accepts.
+pub const MAX_RESOURCE_ANSWER_JSON_BYTES: usize =
+    MAX_RESOURCE_AUDIENCE_BYTES + 2 + MAX_RESOURCE_ROOT_DOMAINS_JSON_BYTES + MAX_RESOURCE_GRANT_BYTES;
 
 /// The role the first `declare_kind` creates for the kind and sets as its creator role. It is
 /// a `full_catalog` role: it holds every action of the kind's current catalog.
@@ -147,6 +159,25 @@ pub fn is_web_audience(audience: &str) -> bool {
         .any(|scheme| audience.get(..scheme.len()).is_some_and(|head| head.eq_ignore_ascii_case(scheme)))
 }
 
+/// Why `domain` cannot be a root domain: it must be a lowercase DNS name within
+/// [`MAX_ROOT_DOMAIN_BYTES`], each label 1-63 bytes of `a-z`, `0-9` and inner `-`.
+pub fn root_domain_refusal(domain: &str) -> Option<String> {
+    if domain.len() > MAX_ROOT_DOMAIN_BYTES {
+        return Some(format!("{domain:?} is over {MAX_ROOT_DOMAIN_BYTES} bytes"));
+    }
+    let label_ok = |l: &str| {
+        (1..=63).contains(&l.len())
+            && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+    };
+    if domain.split('.').all(label_ok) {
+        None
+    } else {
+        Some(format!("{domain:?} is not a lowercase DNS name"))
+    }
+}
+
 /// What a principal is: a player or a service client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum PrincipalKind {
@@ -207,7 +238,8 @@ pub struct HoldersPage {
 /// for it has `aud` `audience` and names the resource as `resource_id_template` with the same
 /// id in place of the placeholder; a token for every resource of the kind names them as
 /// `resource_wildcard`. A principal gets a token only while it holds `required_action` on the
-/// resource, and the token carries those of its actions that are in `actions`. Field rules:
+/// resource, and the token carries those of its actions that are in `actions`. `root_domains` are
+/// the DNS domains under which a client may send a token for the server. Field rules:
 /// [`ResourceServer::validate`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResourceServer {
@@ -217,6 +249,7 @@ pub struct ResourceServer {
     pub resource_wildcard: String,
     pub required_action: String,
     pub actions: Vec<String>,
+    pub root_domains: Vec<String>,
 }
 
 /// One resource of a token: its id in the resource server's form and the actions the token
@@ -235,8 +268,9 @@ pub enum ResourceAccess {
     NotAResource,
     /// The principal does not hold the server's `required_action` where the question asks.
     Denied,
-    /// A token for the resource or audience has `aud` `audience` and carries `grant`.
-    Granted { audience: String, grant: ResourceGrant },
+    /// A token for the resource or audience has `aud` `audience` and carries `grant`;
+    /// `root_domains` are the server's.
+    Granted { audience: String, root_domains: Vec<String>, grant: ResourceGrant },
 }
 
 /// The catalog of resource kinds: each kind has one owner and a set of actions.
@@ -393,8 +427,8 @@ pub trait AuthzQuery: Send + Sync {
     /// declared server's template admits it. Else the actions `principal` holds on the id's
     /// resource of that server's kind, through its global role and its role there, that are in
     /// the server's `actions` and the kind's current catalog, in catalog order: Granted when they
-    /// hold `required_action`, else [`ResourceAccess::Denied`]; a Granted answer's `audience` and
-    /// `grant` are within [`MAX_RESOURCE_ANSWER_JSON_BYTES`]. Checked first: a `principal.id` over
+    /// hold `required_action`, else [`ResourceAccess::Denied`]; a Granted answer's `audience`,
+    /// `root_domains` and `grant` are within [`MAX_RESOURCE_ANSWER_JSON_BYTES`]. Checked first: a `principal.id` over
     /// [`MAX_PRINCIPAL_ID_BYTES`] or a `User` id that is not a player uuid
     /// ([`MALFORMED_PLAYER_ID`]) is Invalid. No rule refuses a `resource`: one over
     /// [`MAX_RESOURCE_URL_BYTES`], which no template can produce, and one no template admits,
@@ -412,8 +446,8 @@ pub trait AuthzQuery: Send + Sync {
     /// actions `principal`'s global role holds on that server's kind that are in the server's
     /// `actions` and the kind's current catalog, in catalog order: Granted when they hold
     /// `required_action`, else [`ResourceAccess::Denied`]; a role on one resource counts for
-    /// nothing here. A Granted answer carries the server's declared `audience` and a grant on
-    /// its `resource_wildcard`. Checked first: `principal` as [`AuthzQuery::resource_access`]
+    /// nothing here. A Granted answer carries the server's declared `audience` and
+    /// `root_domains` and a grant on its `resource_wildcard`. Checked first: `principal` as [`AuthzQuery::resource_access`]
     /// checks it, then an `audience` over [`MAX_RESOURCE_AUDIENCE_BYTES`] is Invalid.
     #[retry_safe]
     async fn audience_access(

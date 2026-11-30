@@ -1368,8 +1368,8 @@ async fn create_client_refuses_each_bad_field_with_a_field_error_and_stores_noth
     let long_audience = "a".repeat(129);
     let domains: Vec<String> = "abcdefgh".chars().map(longest_root_domain).collect();
     assert_eq!(domains.len(), crate::clients::MAX_ROOT_DOMAINS, "as many domains as a client may list");
-    assert!(domains.iter().all(|d| d.len() == crate::clients::MAX_ROOT_DOMAIN_BYTES));
-    assert!(domains.iter().all(|d| crate::clients::root_domain_refusal(d).is_none()), "each domain is valid");
+    assert!(domains.iter().all(|d| d.len() == authzapi::MAX_ROOT_DOMAIN_BYTES));
+    assert!(domains.iter().all(|d| authzapi::root_domain_refusal(d).is_none()), "each domain is valid");
     let domains = domains.join("\n");
     let refused = [
         (

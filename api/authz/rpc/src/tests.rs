@@ -79,6 +79,7 @@ fn lore_server() -> ResourceServer {
         resource_wildcard: "urc-*".into(),
         required_action: "read".into(),
         actions: vec!["read".into(), "write".into()],
+        root_domains: vec!["lore.example".into()],
     }
 }
 
@@ -153,6 +154,7 @@ async fn declare_resource_server_error_comes_back_with_its_status() {
 async fn resource_access_round_trips_every_answer_over_the_edge() {
     let granted = ResourceAccess::Granted {
         audience: "https://lore.example".into(),
+        root_domains: vec!["lore.example".into(), "example.net".into()],
         grant: ResourceGrant { resource_id: "urc-0a1b".into(), permission: vec!["read".into(), "write".into()] },
     };
     for answer in [ResourceAccess::NotAResource, ResourceAccess::Denied, granted] {
@@ -174,6 +176,7 @@ async fn audience_access_round_trips_every_answer_over_the_edge() {
     let service = Principal { kind: PrincipalKind::Client, id: "svc-a".into() };
     let granted = ResourceAccess::Granted {
         audience: AUDIENCE.into(),
+        root_domains: vec!["lore.example".into()],
         grant: ResourceGrant { resource_id: "urc-*".into(), permission: vec!["read".into()] },
     };
     for answer in [ResourceAccess::NotAResource, ResourceAccess::Denied, granted] {

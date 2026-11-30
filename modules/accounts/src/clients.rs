@@ -21,7 +21,6 @@ pub(crate) const MAX_CLIENT_NAME_BYTES: usize = 128;
 /// The portal's caps on a client's audience, root domains and redirect URIs.
 pub(crate) const MAX_AUDIENCE_BYTES: usize = 128;
 pub(crate) const MAX_ROOT_DOMAINS: usize = 8;
-pub(crate) const MAX_ROOT_DOMAIN_BYTES: usize = 253;
 pub(crate) const MAX_REDIRECT_URIS: usize = 10;
 pub(crate) const MAX_REDIRECT_URI_BYTES: usize = 512;
 
@@ -161,25 +160,6 @@ pub(crate) fn redirect_uri_refusal(uri: &str) -> Option<String> {
         "https" => None,
         "http" if loopback => None,
         _ => Some(format!("{uri:?} is neither https nor http on a loopback host")),
-    }
-}
-
-/// Why `domain` cannot be a root domain: it must be a lowercase DNS name within
-/// [`MAX_ROOT_DOMAIN_BYTES`], each label 1-63 bytes of `a-z`, `0-9` and inner `-`.
-pub(crate) fn root_domain_refusal(domain: &str) -> Option<String> {
-    if domain.len() > MAX_ROOT_DOMAIN_BYTES {
-        return Some(format!("{domain:?} is over {MAX_ROOT_DOMAIN_BYTES} bytes"));
-    }
-    let label_ok = |l: &str| {
-        (1..=63).contains(&l.len())
-            && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            && !l.starts_with('-')
-            && !l.ends_with('-')
-    };
-    if domain.split('.').all(label_ok) {
-        None
-    } else {
-        Some(format!("{domain:?} is not a lowercase DNS name"))
     }
 }
 

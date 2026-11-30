@@ -1,7 +1,8 @@
 use crate::{
-    check_name, is_web_audience, ResourceGrant, ResourceServer, MAX_ACTIONS, MAX_RESOURCE_ANSWER_JSON_BYTES,
-    MAX_RESOURCE_AUDIENCE_BYTES, MAX_RESOURCE_GRANT_BYTES, MAX_RESOURCE_ID_BYTES, MAX_RESOURCE_ID_TEMPLATE_BYTES,
-    MAX_RESOURCE_TEMPLATE_BYTES, MAX_RESOURCE_URL_BYTES,
+    check_name, is_web_audience, root_domain_refusal, ResourceGrant, ResourceServer, MAX_ACTIONS,
+    MAX_RESOURCE_ANSWER_JSON_BYTES, MAX_RESOURCE_AUDIENCE_BYTES, MAX_RESOURCE_GRANT_BYTES, MAX_RESOURCE_ID_BYTES,
+    MAX_RESOURCE_ID_TEMPLATE_BYTES, MAX_RESOURCE_ROOT_DOMAINS, MAX_RESOURCE_ROOT_DOMAINS_BYTES,
+    MAX_RESOURCE_ROOT_DOMAINS_JSON_BYTES, MAX_RESOURCE_TEMPLATE_BYTES, MAX_RESOURCE_URL_BYTES, MAX_ROOT_DOMAIN_BYTES,
 };
 use opsapi::Status;
 
@@ -16,6 +17,7 @@ fn lore() -> ResourceServer {
         actions: ["read", "write", "owner", "admin", "migrate", "push-protected", "obliterate", "presign"]
             .map(String::from)
             .to_vec(),
+        root_domains: vec!["lore.example.com".into()],
     }
 }
 
@@ -192,6 +194,74 @@ fn the_resource_wildcard_is_no_rendered_id() {
 }
 
 #[test]
+fn a_root_domain_is_a_lowercase_dns_name() {
+    let label = "a".repeat(63);
+    let longest = [label.as_str(); 4].join(".").chars().take(MAX_ROOT_DOMAIN_BYTES).collect::<String>();
+    for ok in ["example.com", "lore.my-studio.example", "localhost", "a1.b2", label.as_str(), longest.as_str()] {
+        assert_eq!(root_domain_refusal(ok), None, "{ok}");
+    }
+    let long_label = "a".repeat(64);
+    let over = format!("{longest}a");
+    for refused in [
+        "Example.com",
+        "-a.example",
+        "a-.example",
+        "a..example",
+        ".example",
+        "example.",
+        "ex_ample.com",
+        "https://example.com",
+        "",
+        long_label.as_str(),
+        over.as_str(),
+    ] {
+        assert!(root_domain_refusal(refused).is_some(), "{refused}");
+    }
+}
+
+/// `count` valid domains of `len` bytes each, distinct by their first byte, with labels of at
+/// most 32 bytes.
+fn domains(count: usize, len: usize) -> Vec<String> {
+    let domain = |first: u8| {
+        (0..len)
+            .map(|i| match i {
+                0 => char::from(first),
+                i if i % 32 == 16 && i + 1 < len => '.',
+                _ => 'b',
+            })
+            .collect::<String>()
+    };
+    (0..count).map(|i| domain(b'a' + i as u8)).collect()
+}
+
+#[test]
+fn root_domains_are_a_bounded_list_of_dns_names() {
+    accepted(|s| s.root_domains.clear());
+    accepted(|s| s.root_domains = domains(MAX_RESOURCE_ROOT_DOMAINS, 1));
+    refused("root_domains", |s| s.root_domains = domains(MAX_RESOURCE_ROOT_DOMAINS + 1, 1));
+    refused("root_domains", |s| s.root_domains = vec!["Lore.example.com".into()]);
+    refused("root_domains", |s| s.root_domains = vec!["lore.example.com".into(), String::new()]);
+    refused("root_domains", |s| s.root_domains = vec!["https://lore.example.com".into()]);
+    refused("root_domains", |s| s.root_domains = domains(1, MAX_ROOT_DOMAIN_BYTES + 1));
+}
+
+#[test]
+fn root_domains_are_bounded_together() {
+    let rest = MAX_RESOURCE_ROOT_DOMAINS_BYTES - MAX_ROOT_DOMAIN_BYTES;
+    let pair = |rest: usize| {
+        let mut both = domains(1, MAX_ROOT_DOMAIN_BYTES);
+        both.push("c".repeat(rest));
+        both
+    };
+    accepted(|s| s.root_domains = pair(rest));
+    let mut server = lore();
+    server.root_domains = pair(rest + 1);
+    let err = server.validate().expect_err("one byte over");
+    assert_eq!(err.status, Status::Invalid);
+    assert!(err.msg.starts_with("server.root_domains: 257 bytes together"), "{err}");
+}
+
+#[test]
 fn actions_are_bounded_unique_names_holding_the_required_action() {
     let names = |n: usize| (0..n).map(|i| format!("a{i}")).collect::<Vec<_>>();
     accepted(|s| {
@@ -243,8 +313,8 @@ fn json(value: &impl serde::Serialize) -> usize {
 
 /// Every answer of a server `validate()` accepts is within the answer bound: each audience byte
 /// the check admits is one JSON byte, an answer's grant is at most the longest grant (an id of at
-/// most [`MAX_RESOURCE_ID_BYTES`] hex, a subset of `actions`), and the server at both caps answers
-/// exactly the bound.
+/// most [`MAX_RESOURCE_ID_BYTES`] hex, a subset of `actions`), the most root domains of the most
+/// bytes are the longest JSON list, and the server at every cap answers exactly the bound.
 #[test]
 fn every_valid_server_answers_within_the_answer_bound() {
     let mut admitted = 0;
@@ -263,12 +333,19 @@ fn every_valid_server_answers_within_the_answer_bound() {
     server.actions = (0..13).map(|i| format!("a{i:0>63}")).collect();
     server.actions.push("b".repeat(49));
     server.required_action = "b".repeat(49);
+    server.root_domains = domains(MAX_RESOURCE_ROOT_DOMAINS, MAX_RESOURCE_ROOT_DOMAINS_BYTES / MAX_RESOURCE_ROOT_DOMAINS);
     server.validate().unwrap();
+    assert_eq!(json(&server.root_domains), MAX_RESOURCE_ROOT_DOMAINS_JSON_BYTES);
+    assert_eq!(json(&Vec::<String>::new()), 2);
+    for fewer in 1..MAX_RESOURCE_ROOT_DOMAINS {
+        let at_cap = domains(fewer, MAX_RESOURCE_ROOT_DOMAINS_BYTES / fewer);
+        assert!(json(&at_cap) < MAX_RESOURCE_ROOT_DOMAINS_JSON_BYTES, "{fewer} domains");
+    }
     let grant = ResourceGrant {
         resource_id: format!("urc-{}", "f".repeat(MAX_RESOURCE_ID_BYTES)),
         permission: server.actions.clone(),
     };
-    assert_eq!(json(&server.audience) + json(&grant), MAX_RESOURCE_ANSWER_JSON_BYTES);
+    assert_eq!(json(&server.audience) + json(&server.root_domains) + json(&grant), MAX_RESOURCE_ANSWER_JSON_BYTES);
 }
 
 #[test]

@@ -314,6 +314,7 @@ fn lore_server() -> ResourceServer {
         actions: ["read", "write", "owner", "admin", "migrate", "push-protected", "obliterate", "presign"]
             .map(String::from)
             .to_vec(),
+        root_domains: Vec::new(),
     }
 }
 

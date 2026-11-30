@@ -1083,7 +1083,8 @@ impl AuthzQuery for Service {
         };
         let resource_id = render(&server.resource_id_template, id);
         let grant = ResourceGrant { resource_id, permission };
-        Ok(ResourceAccess::Granted { audience: server.audience.clone(), grant })
+        let root_domains = server.root_domains.clone();
+        Ok(ResourceAccess::Granted { audience: server.audience.clone(), root_domains, grant })
     }
 
     async fn audience_access(&self, principal: Principal, audience: String) -> Result<ResourceAccess, Error> {
@@ -1106,6 +1107,7 @@ impl AuthzQuery for Service {
             return Ok(ResourceAccess::Denied);
         };
         let grant = ResourceGrant { resource_id: server.resource_wildcard.clone(), permission };
-        Ok(ResourceAccess::Granted { audience: server.audience.clone(), grant })
+        let root_domains = server.root_domains.clone();
+        Ok(ResourceAccess::Granted { audience: server.audience.clone(), root_domains, grant })
     }
 }

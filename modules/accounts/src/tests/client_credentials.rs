@@ -26,7 +26,7 @@ fn wildcard() -> ResourceGrant {
 }
 
 fn granted(audience: &str, grant: ResourceGrant) -> Answer {
-    Answer::Access(ResourceAccess::Granted { audience: audience.to_string(), grant })
+    Answer::Access(ResourceAccess::Granted { audience: audience.to_string(), root_domains: Vec::new(), grant })
 }
 
 /// A form, the error it is answered and the case's name.

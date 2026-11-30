@@ -213,6 +213,7 @@ fn probe_server() -> ResourceServer {
         resource_wildcard: "r-*".into(),
         required_action: PROBE_ACTION.into(),
         actions: probe_actions(),
+        root_domains: Vec::new(),
     }
 }
 

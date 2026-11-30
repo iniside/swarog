@@ -1,5 +1,5 @@
 //! The dev seed's gate and insert, the client id shape, the grant and scope order and the
-//! redirect URI and root domain rules.
+//! redirect URI rules.
 
 use std::ffi::OsString;
 
@@ -9,8 +9,7 @@ use testdb::test_pool;
 
 use super::{
     canonical_grants, canonical_scopes, dev_seed_from, listed_lines, migrate_dev_seed, new_client_id,
-    redirect_uri_refusal, root_domain_refusal, seed_dev_client, DEV_SEED_ENV, MAX_REDIRECT_URI_BYTES,
-    MAX_ROOT_DOMAIN_BYTES,
+    redirect_uri_refusal, seed_dev_client, DEV_SEED_ENV, MAX_REDIRECT_URI_BYTES,
 };
 use crate::tests::{dev_kek, wired, GHOST_PLAYER};
 use crate::Accounts;
@@ -109,32 +108,6 @@ fn a_redirect_uri_is_https_or_loopback_http_with_no_fragment() {
         over.as_str(),
     ] {
         assert!(redirect_uri_refusal(refused).is_some(), "{refused}");
-    }
-}
-
-#[test]
-fn a_root_domain_is_a_lowercase_dns_name() {
-    let label = "a".repeat(63);
-    let longest = [label.as_str(); 4].join(".").chars().take(MAX_ROOT_DOMAIN_BYTES).collect::<String>();
-    for ok in ["example.com", "lore.my-studio.example", "localhost", "a1.b2", label.as_str(), longest.as_str()] {
-        assert_eq!(root_domain_refusal(ok), None, "{ok}");
-    }
-    let long_label = "a".repeat(64);
-    let over = format!("{longest}a");
-    for refused in [
-        "Example.com",
-        "-a.example",
-        "a-.example",
-        "a..example",
-        ".example",
-        "example.",
-        "ex_ample.com",
-        "https://example.com",
-        "",
-        long_label.as_str(),
-        over.as_str(),
-    ] {
-        assert!(root_domain_refusal(refused).is_some(), "{refused}");
     }
 }
 
