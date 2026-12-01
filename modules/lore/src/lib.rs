@@ -193,7 +193,11 @@ impl Module for Lore {
             .db()
             .ok_or_else(|| anyhow::anyhow!("lore requires a DB pool"))?;
         refuse_stale_tables(pool, "lore").await?;
-        Ddl::new(pool).sql(SCHEMA_DDL).run().await?;
+        Ddl::new(pool)
+            .sql(SCHEMA_DDL)
+            .index("lore.events_branch_dated_idx", admin_reads::BRANCH_DATED_INDEX)
+            .run()
+            .await?;
         Ok(())
     }
 

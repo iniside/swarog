@@ -24,8 +24,7 @@ use sqlx::PgPool;
 use tonic::Code;
 
 use crate::admin_reads::{
-    self, After, BranchAfter, BranchQuery, BranchRow, BranchTopics, LockFilter, RepoDetail, RepoHit, RepoQuery, RepoRow,
-    Tiles,
+    self, After, BranchAfter, BranchQuery, BranchRow, LockFilter, RepoDetail, RepoHit, RepoQuery, RepoRow, Tiles,
 };
 use crate::bridge::{Bridge, HealthTarget};
 use crate::client::{Answered, LoreClient, NewRepository};
@@ -266,7 +265,6 @@ impl LoreAdmin {
         let after = req.cursor.as_deref().map(parse_branch_cursor).transpose()?;
         let query = BranchQuery {
             repository: &id,
-            topics: branch_topics(),
             search,
             after: after.as_ref(),
             limit: PAGE_SIZE as i64 + 1,
@@ -407,10 +405,6 @@ pub(crate) fn repo_ref(id: &RepositoryId) -> EntityRef {
 /// service client's id, which names no player, as it is.
 fn principal(kind: CellKind, id: &str) -> Cell {
     Cell { label: Some(EntityRef { kind: "player".to_string(), id: id.to_string() }), ..cell(kind, id) }
-}
-
-fn branch_topics() -> BranchTopics<'static> {
-    BranchTopics { pushed: loreevents::BRANCH_PUSHED.topic(), created: loreevents::BRANCH_CREATED.topic() }
 }
 
 fn field_error(key: &str, message: &str) -> InvokeOutcome {
@@ -574,12 +568,12 @@ pub(crate) fn protection_body(names: Vec<String>, wanted: Option<&str>) -> Panel
     PanelBody { heading: Some(selected), ..PanelBody::new(Primitive::Form(form)) }
 }
 
-/// The Protection form's branch name and switch, or the errors of each field. An absent switch
-/// is off, as an unchecked box posts nothing.
+/// The Protection form's branch name, as typed since a branch name may hold edge whitespace, and
+/// switch, or the errors of each field. An absent switch is off, as an unchecked box posts nothing.
 pub(crate) fn protection_input(input: &BTreeMap<String, String>) -> Result<(String, bool), BTreeMap<String, String>> {
     let mut errors = BTreeMap::new();
-    let name = input.get(FIELD_BRANCH).map(|v| v.trim().to_string()).unwrap_or_default();
-    if name.is_empty() {
+    let name = input.get(FIELD_BRANCH).cloned().unwrap_or_default();
+    if name.trim().is_empty() {
         errors.insert(FIELD_BRANCH.to_string(), REQUIRED.to_string());
     }
     let on = match input.get(FIELD_PROTECTED).map(String::as_str) {

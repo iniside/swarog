@@ -167,13 +167,6 @@ pub(crate) async fn repositories(conn: &mut PgConnection, q: &RepoQuery<'_>) -> 
         .collect()
 }
 
-/// The `branch_pushed` and `branch_created` topics: the events that date a branch.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct BranchTopics<'a> {
-    pub(crate) pushed: &'a str,
-    pub(crate) created: &'a str,
-}
-
 /// One granted repository's page head.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RepoDetail {
@@ -257,43 +250,77 @@ pub(crate) struct BranchRow {
 #[derive(Clone, Debug)]
 pub(crate) struct BranchQuery<'a> {
     pub(crate) repository: &'a RepositoryId,
-    pub(crate) topics: BranchTopics<'a>,
     /// Text the name contains, case-insensitively.
     pub(crate) search: Option<&'a str>,
     pub(crate) after: Option<&'a BranchAfter>,
     pub(crate) limit: i64,
 }
 
+// The topics that date a branch, spelled as SQL literals: a partial index's predicate is proven
+// only from constants, never from a bound parameter of a generic plan.
+macro_rules! pushed_topic {
+    () => {
+        "lore.branch_pushed"
+    };
+}
+macro_rules! created_topic {
+    () => {
+        "lore.branch_created"
+    };
+}
+
+#[cfg(test)]
+pub(crate) const PUSHED_TOPIC: &str = pushed_topic!();
+#[cfg(test)]
+pub(crate) const CREATED_TOPIC: &str = created_topic!();
+
+/// Each branch's push and creation events in time order; `migrate` creates it.
+pub(crate) const BRANCH_DATED_INDEX: &str = concat!(
+    "CREATE INDEX events_branch_dated_idx ON lore.events (repository, branch, at, id) \
+     WHERE topic IN ('",
+    pushed_topic!(),
+    "', '",
+    created_topic!(),
+    "')"
+);
+
+pub(crate) const BRANCHES_SQL: &str = concat!(
+    "SELECT b.branch, b.name, b.head, u.ago_s, u.actor, \
+       (SELECT count(*) FROM lore.locks l WHERE l.repository = b.repository AND l.branch = b.branch) AS locks \
+     FROM lore.branch_heads b \
+     LEFT JOIN LATERAL ( \
+       SELECT EXTRACT(EPOCH FROM now() - e.at)::bigint AS ago_s, \
+              CASE WHEN e.topic = '",
+    pushed_topic!(),
+    "' THEN e.actor END AS actor \
+       FROM lore.events e \
+       WHERE e.repository = b.repository AND e.branch = b.branch AND e.topic IN ('",
+    pushed_topic!(),
+    "', '",
+    created_topic!(),
+    "') \
+       ORDER BY e.at DESC, e.id DESC LIMIT 1 \
+     ) u ON true \
+     WHERE b.repository = $1 AND ($2::text IS NULL OR b.name ILIKE $2) \
+       AND ($3::text IS NULL OR (b.name, b.branch) > ($3, $4::bytea)) \
+     ORDER BY b.name, b.branch \
+     LIMIT $5"
+);
+
 /// Up to `limit` branches of the repository ordered by name, then id, after `after`. The name
 /// search scans the repository's rows: no index serves `ILIKE '%...%'` on
-/// `lore.branch_heads.name`. Each row's newest event is read through
-/// `events_repository_at_idx`, filtered on branch and topic.
+/// `lore.branch_heads.name`. Each row's newest push or creation is the first entry of a
+/// backward scan of `events_branch_dated_idx`, which holds no other topic, so a row costs one
+/// index probe however many lock events the branch has.
 pub(crate) async fn branches(conn: &mut PgConnection, q: &BranchQuery<'_>) -> Result<Vec<BranchRow>, sqlx::Error> {
-    let rows = sqlx::query(
-        "SELECT b.branch, b.name, b.head, u.ago_s, u.actor, \
-           (SELECT count(*) FROM lore.locks l WHERE l.repository = b.repository AND l.branch = b.branch) AS locks \
-         FROM lore.branch_heads b \
-         LEFT JOIN LATERAL ( \
-           SELECT EXTRACT(EPOCH FROM now() - e.at)::bigint AS ago_s, \
-                  CASE WHEN e.topic = $2 THEN e.actor END AS actor \
-           FROM lore.events e \
-           WHERE e.repository = b.repository AND e.branch = b.branch AND e.topic IN ($2, $3) \
-           ORDER BY e.at DESC, e.id DESC LIMIT 1 \
-         ) u ON true \
-         WHERE b.repository = $1 AND ($4::text IS NULL OR b.name ILIKE $4) \
-           AND ($5::text IS NULL OR (b.name, b.branch) > ($5, $6::bytea)) \
-         ORDER BY b.name, b.branch \
-         LIMIT $7",
-    )
-    .bind(&q.repository[..])
-    .bind(q.topics.pushed)
-    .bind(q.topics.created)
-    .bind(q.search.map(contains_pattern))
-    .bind(q.after.map(|a| a.name.as_str()))
-    .bind(q.after.map(|a| &a.branch[..]))
-    .bind(q.limit)
-    .fetch_all(&mut *conn)
-    .await?;
+    let rows = sqlx::query(BRANCHES_SQL)
+        .bind(&q.repository[..])
+        .bind(q.search.map(contains_pattern))
+        .bind(q.after.map(|a| a.name.as_str()))
+        .bind(q.after.map(|a| &a.branch[..]))
+        .bind(q.limit)
+        .fetch_all(&mut *conn)
+        .await?;
     rows.iter()
         .map(|row| {
             Ok(BranchRow {

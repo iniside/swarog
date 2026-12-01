@@ -10,12 +10,11 @@ use crate::admin::{
     repo_ref, repos_body, tiles_body, LoreAdmin, BILLING, EVENTS, FIELD_BRANCH, FIELD_DEFAULT_BRANCH,
     FIELD_DESCRIPTION, FIELD_NAME, FIELD_PROTECTED, KIND, LOCKS, NAME_TAKEN, NO_LORESERVER, NO_SUCH_BRANCH,
     PAGE_SIZE, PARAM_BRANCH, PARAM_LOCKS, REPOS, REPOS_COUNT, REPOS_CREATE, REPOS_LIST, REPOS_TILES, REPO_BRANCHES,
-    REPO_BRANCHES_COUNT, REPO_FACT_CLONE, REPO_FACT_ID, REPO_HEADER, REPO_LABEL, REPO_PROTECTION,
-    REPO_PROTECTION_SAVE, REQUIRED, SECTION, SERVER, SEVERAL_BRANCHES, TAB_BRANCHES, WITHOUT_LOCKS, WITH_LOCKS,
+    REPO_BRANCHES_COUNT, REPO_FACT_CLONE, REPO_FACT_ID, REPO_FACT_LAST_PUSH, REPO_FACT_REGISTERED,
+    REPO_FACT_REGISTERED_BY, REPO_HEADER, REPO_LABEL, REPO_PROTECTION, REPO_PROTECTION_SAVE, REQUIRED, SECTION, SERVER,
+    SEVERAL_BRANCHES, TAB_BRANCHES, WITHOUT_LOCKS, WITH_LOCKS,
 };
-use crate::admin_reads::{
-    self, After, BranchAfter, BranchQuery, BranchRow, BranchTopics, LockFilter, RepoQuery, RepoRow, Tiles,
-};
+use crate::admin_reads::{self, After, BranchAfter, BranchQuery, BranchRow, LockFilter, RepoQuery, RepoRow, Tiles};
 use crate::bridge::Bridge;
 use controlplane::{
     form_spec_errors, ActionPoint, Cell, CellKind, Emphasis, EntityRef, FieldKind, InvokeCall, InvokeOutcome, Link,
@@ -676,8 +675,7 @@ async fn the_branches_read_the_newest_push_or_creation_and_count_locks_per_branc
     lock_on(&mut tx, &id, 3, 1, "now()").await;
     lock_on(&mut tx, &other, 4, 1, "now()").await;
 
-    let topics = BranchTopics { pushed: PUSHED, created };
-    let query = |search, after, limit| BranchQuery { repository: &id, topics, search, after, limit };
+    let query = |search, after, limit| BranchQuery { repository: &id, search, after, limit };
     let rows = admin_reads::branches(&mut tx, &query(None, None, 10)).await.unwrap();
     let shown: Vec<_> = rows.iter().map(|r| (r.name.as_str(), r.branch[0], r.updated_ago_s, r.pusher.as_deref(), r.locks)).collect();
     assert_eq!(
@@ -697,7 +695,7 @@ async fn the_branches_read_the_newest_push_or_creation_and_count_locks_per_branc
     let mut paged = Vec::new();
     let mut after: Option<BranchAfter> = None;
     loop {
-        let q = BranchQuery { repository: &id, topics, search: None, after: after.as_ref(), limit: 1 };
+        let q = BranchQuery { repository: &id, search: None, after: after.as_ref(), limit: 1 };
         let page = admin_reads::branches(&mut tx, &q).await.unwrap();
         let Some(row) = page.first() else { break };
         paged.push((row.name.clone(), row.branch[0]));
@@ -719,6 +717,68 @@ async fn the_branches_read_the_newest_push_or_creation_and_count_locks_per_branc
 
     let head = admin_reads::repository(&mut tx, &id, PUSHED).await.unwrap().unwrap();
     assert_eq!((head.registered_by.as_str(), head.last_push_ago_s, head.pusher.as_deref()), ("p0", Some(60), Some("player-8")));
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_last_push_and_registered_facts_read_the_newest_push_and_the_registration() {
+    let Some(pool) = migrated().await else { return };
+    let id = fresh_id(&pool).await;
+    let mut conn = pool.acquire().await.unwrap();
+    repo(&mut conn, &id, &format!("t9f-{}", to_hex(&id)), true, "timestamptz '2026-11-30 08:05:00+00'").await;
+    let admin = LoreAdmin::new(pool.clone(), None, None, None);
+    let fact = |contribution| admin.panel(on(&id, contribution));
+
+    let registered = fact(REPO_FACT_REGISTERED).await.unwrap();
+    assert_eq!(the_cell(&registered).value, "registered 2026-11-30 08:05 UTC");
+
+    event(&mut conn, &id, PUSHED, "3 hours", Some("player-3")).await;
+    event(&mut conn, &id, PUSHED, "2 hours", Some("player-2")).await;
+    event(&mut conn, &id, "lore.lock_changed", "1 hour", Some("player-9")).await;
+    let pushed = the_cell(&fact(REPO_FACT_LAST_PUSH).await.unwrap()).clone();
+    assert_eq!((pushed.row, pushed.value.as_str()), (true, "last push 2 h ago"));
+    let more: Vec<_> = pushed
+        .more
+        .iter()
+        .map(|c| (c.value.as_str(), c.label.as_ref().map(|l| (l.kind.as_str(), l.id.as_str()))))
+        .collect();
+    assert_eq!(more, [("by", None), ("player-2", Some(("player", "player-2")))], "the newest push's pusher, as a player");
+
+    event(&mut conn, &id, PUSHED, "1 minute", None).await;
+    let anonymous = the_cell(&fact(REPO_FACT_LAST_PUSH).await.unwrap()).clone();
+    let anonymous = (anonymous.value.as_str(), anonymous.more.len());
+    assert_eq!(anonymous, ("last push 1 min ago", 0), "a push naming no principal");
+
+    sqlx::query("DELETE FROM lore.events WHERE repository = $1").bind(&id[..]).execute(&pool).await.unwrap();
+    forget(&pool, &[id]).await;
+}
+
+#[test]
+fn the_branch_dating_literals_are_the_event_topics() {
+    assert_eq!(admin_reads::PUSHED_TOPIC, loreevents::BRANCH_PUSHED.topic());
+    assert_eq!(admin_reads::CREATED_TOPIC, loreevents::BRANCH_CREATED.topic());
+}
+
+#[tokio::test]
+async fn the_branches_read_dates_each_row_through_the_branch_dated_index() {
+    let Some(pool) = migrated().await else { return };
+    let mut tx = pool.begin().await.unwrap();
+    // A test database holds too few events for the planner to prefer an index on its own; with
+    // sorts and bitmap scans off it takes the one plan that orders each branch's events itself.
+    for off in ["enable_seqscan", "enable_bitmapscan", "enable_sort"] {
+        sqlx::query(&format!("SET LOCAL {off} = off")).execute(&mut *tx).await.unwrap();
+    }
+    let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {}", admin_reads::BRANCHES_SQL))
+        .bind(vec![0u8; 16])
+        .bind(None::<&str>)
+        .bind(None::<&str>)
+        .bind(None::<&[u8]>)
+        .bind(10i64)
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+    let plan = plan.join("\n");
+    assert!(plan.contains("Index Scan Backward using events_branch_dated_idx on events e"), "{plan}");
     tx.rollback().await.unwrap();
 }
 
@@ -775,6 +835,12 @@ async fn the_repository_page_reads_a_granted_repository_through_the_provider() {
     assert_eq!((the_cell(&clone).kind, the_cell(&clone).value.as_str()), (CellKind::Muted, "—"), "no LORE_CLONE_HOST");
     assert_eq!(the_cell(&hosted.panel(on(&g, REPO_FACT_ID)).await.unwrap()).value, to_hex(&g));
     assert_eq!(the_cell(&hosted.panel(on(&g, REPO_BRANCHES_COUNT)).await.unwrap()).value, "2");
+    let by = the_cell(&hosted.panel(on(&g, REPO_FACT_REGISTERED_BY)).await.unwrap()).clone();
+    assert_eq!((by.row, by.value.as_str(), by.more.len()), (true, "registered by", 1));
+    let label = by.more[0].label.as_ref().map(|l| (l.kind.as_str(), l.id.as_str()));
+    assert_eq!((by.more[0].value.as_str(), label), ("p0", Some(("player", "p0"))), "the registrar is labelled as a player");
+    let quiet = the_cell(&hosted.panel(on(&g, REPO_FACT_LAST_PUSH)).await.unwrap()).clone();
+    assert_eq!((quiet.kind, quiet.value.as_str(), quiet.more.len()), (CellKind::Muted, "—", 0), "no push");
 
     let highlighted = |body: &PanelBody| {
         table(body).rows.iter().filter(|r| r.highlight).map(|r| r.cells[0].value.clone()).collect::<Vec<_>>()
@@ -820,12 +886,12 @@ async fn save_protects_or_unprotects_the_named_branch_and_names_the_missing_role
     let Some(pool) = migrated().await else { return };
     let (g, p) = (fresh_id(&pool).await, fresh_id(&pool).await);
     let prefix = format!("t9f-{}", to_hex(&g));
-    committed(&pool, &g, &format!("{prefix}-g"), true, &[(1, "main"), (2, "dup"), (3, "dup")]).await;
+    committed(&pool, &g, &format!("{prefix}-g"), true, &[(1, "main"), (2, "dup"), (3, "dup"), (5, " edge ")]).await;
     committed(&pool, &p, &format!("{prefix}-p"), false, &[(4, "main")]).await;
     let fake = FakeLore::default();
     let admin = provider_over(&fake, pool.clone()).await;
 
-    let protect = admin.invoke(save(&g, &[(FIELD_BRANCH, " main "), (FIELD_PROTECTED, "true")])).await.unwrap();
+    let protect = admin.invoke(save(&g, &[(FIELD_BRANCH, "main"), (FIELD_PROTECTED, "true")])).await.unwrap();
     let InvokeOutcome::Ok { message, .. } = protect else { panic!("{protect:?}") };
     assert!(message.contains("Sent BranchProtect for main"), "{message}");
     let off = admin.invoke(save(&g, &[(FIELD_BRANCH, "main")])).await.unwrap();
@@ -835,6 +901,8 @@ async fn save_protects_or_unprotects_the_named_branch_and_names_the_missing_role
 
     let unknown = admin.invoke(save(&g, &[(FIELD_BRANCH, "nope"), (FIELD_PROTECTED, "true")])).await.unwrap();
     assert_eq!(unknown, errors(&[(FIELD_BRANCH, NO_SUCH_BRANCH)]));
+    let padded = admin.invoke(save(&g, &[(FIELD_BRANCH, " main "), (FIELD_PROTECTED, "true")])).await.unwrap();
+    assert_eq!(padded, errors(&[(FIELD_BRANCH, NO_SUCH_BRANCH)]), "the name is not trimmed");
     let several = admin.invoke(save(&g, &[(FIELD_BRANCH, "dup"), (FIELD_PROTECTED, "true")])).await.unwrap();
     assert_eq!(several, errors(&[(FIELD_BRANCH, SEVERAL_BRANCHES)]));
     let blank = admin.invoke(save(&g, &[(FIELD_BRANCH, " "), (FIELD_PROTECTED, "yes")])).await.unwrap();
@@ -842,11 +910,14 @@ async fn save_protects_or_unprotects_the_named_branch_and_names_the_missing_role
     let pending = admin.invoke(save(&p, &[(FIELD_BRANCH, "main")])).await.expect_err("not granted");
     assert_eq!(pending.status, Status::NotFound, "{pending:?}");
     assert_eq!(fake.state.lock().unwrap().protected.len(), 2, "none of these calls loreserver");
+    let edge = admin.invoke(save(&g, &[(FIELD_BRANCH, " edge "), (FIELD_PROTECTED, "true")])).await.unwrap();
+    assert!(matches!(edge, InvokeOutcome::Ok { .. }), "a name with edge whitespace is its own: {edge:?}");
+    assert_eq!(fake.state.lock().unwrap().protected.last(), Some(&(vec![5; 16], true)));
 
     fake.state.lock().unwrap().deny_protect = true;
     let e = admin.invoke(save(&g, &[(FIELD_BRANCH, "main"), (FIELD_PROTECTED, "true")])).await.expect_err("PERMISSION_DENIED");
     assert_eq!(e.status, Status::Unavailable, "{e:?}");
     assert!(e.msg.contains("global admin role") && e.msg.contains("lore-bridge"), "names the role and the client: {e:?}");
-    assert_eq!(fake.state.lock().unwrap().protected.len(), 2);
+    assert_eq!(fake.state.lock().unwrap().protected.len(), 3);
     forget(&pool, &[g, p]).await;
 }
