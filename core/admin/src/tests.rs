@@ -3632,6 +3632,182 @@ async fn one_form_instance_posted_twice_invokes_once() {
     cleanup_user(&pool, &user).await;
 }
 
+/// A `multi` `Then::Confirm` table-row action of no reason.
+fn multi_confirm(id: &str) -> ActionDecl {
+    let point = ActionPoint::TableRow("locks".to_string());
+    ActionDecl { multi: true, then: Then::Confirm(confirm_spec(None)), ..action_decl(id, point, true) }
+}
+
+/// The modal URL of `ledger/<action>` opened on `items`.
+fn items_url(action: &str, items: &[&str]) -> String {
+    let query: Vec<String> = items.iter().map(|i| format!("items={i}")).collect();
+    format!("/admin/_action/ledger/{action}?{}", query.join("&"))
+}
+
+/// A `multi` modal stores the set it was opened on, repeats dropped; a POST naming an item set
+/// of its own is refused before the provider, and the submit invokes on exactly the stored set.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_multi_submit_invokes_on_the_stored_set_and_never_the_posted_one() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, st) = wired(&pool, false, true).await;
+    let user = uniq("t-multi-set");
+    let cookie = operator_cookie(&pool, &user).await;
+    let ledger = Held::new(player_owner(module("ledger", Vec::new(), vec![multi_confirm("unlock")], true)), &user);
+    let engine = Arc::new(sourced(vec![ledger.clone() as Arc<dyn controlplane::Provider>]).await);
+    let post = "/admin/_action/ledger/unlock";
+
+    let (status, raw) = portal_get(&engine, &st, &cookie, &items_url("unlock", &["l-1", "l-2", "l-1"])).await;
+    assert_eq!(status, StatusCode::OK, "{raw}");
+    let form_id = form_id_of(&raw);
+    for extra in ["items=l-9", "_item=l-9"] {
+        let body = format!("_csrf=csrf&_form={form_id}&{extra}");
+        let (status, raw) = portal_post(&engine, &st, &cookie, post, &body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{extra}: {raw}");
+        assert!(ledger.calls().is_empty(), "{extra}: never reaches the provider");
+    }
+    let resp = portal_send(&engine, &st, &cookie, post, &format!("_csrf=csrf&_form={form_id}"), false).await;
+    assert_completed(&resp, "the confirmed set");
+    let calls = ledger.calls();
+    assert_eq!(calls.len(), 1, "one invoke");
+    assert_eq!(calls[0].items, vec!["l-1".to_string(), "l-2".to_string()], "the stored set, repeats dropped");
+    assert_eq!(calls[0].item, None, "a set carries no single item");
+
+    cleanup_user(&pool, &user).await;
+}
+
+/// A `multi` modal opened on an empty item or more than `MAX_SELECTED` distinct items is a 400
+/// before `prepare`; repeats are dropped before the cap, so a set at the cap opens.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_multi_modal_refuses_an_empty_or_over_cap_set_before_the_provider() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, st) = wired(&pool, false, true).await;
+    let user = uniq("t-multi-cap");
+    let cookie = operator_cookie(&pool, &user).await;
+    let unlock = ActionDecl { prepare: true, ..multi_confirm("unlock") };
+    let ledger = Held::new(player_owner(module("ledger", Vec::new(), vec![unlock], true)), &user);
+    *ledger.prepared.lock().unwrap() = Ok(Then::Confirm(confirm_spec(None)));
+    let engine = Arc::new(sourced(vec![ledger.clone() as Arc<dyn controlplane::Provider>]).await);
+    let ids: Vec<String> = (0..=controlplane::MAX_SELECTED).map(|i| format!("l-{i}")).collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+
+    let (status, raw) = portal_get(&engine, &st, &cookie, &items_url("unlock", &[""])).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "an empty item: {raw}");
+    assert!(raw.contains("an item is empty"), "the portal refuses the set itself: {raw}");
+    let (status, raw) = portal_get(&engine, &st, &cookie, &items_url("unlock", &ids)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "MAX_SELECTED + 1 items: {raw}");
+    assert!(raw.contains("select at most"), "the portal refuses the set itself: {raw}");
+    assert_eq!(ledger.prepares.load(Ordering::SeqCst), 0, "a refused set never reaches the provider");
+    assert!(crate::engine::actions::item_set(Vec::new()).is_err(), "an empty set is refused");
+
+    let mut at_cap = ids[..controlplane::MAX_SELECTED].to_vec();
+    at_cap.push(ids[0]);
+    let (status, raw) = portal_get(&engine, &st, &cookie, &items_url("unlock", &at_cap)).await;
+    assert_eq!(status, StatusCode::OK, "MAX_SELECTED items and a repeat: {raw}");
+    assert_eq!(ledger.prepares.load(Ordering::SeqCst), 1, "a set at the cap is prepared");
+    assert!(ledger.calls().is_empty());
+
+    cleanup_user(&pool, &user).await;
+}
+
+/// An item set is refused on an action that is not `multi`: at modal open (400, no
+/// `prepare`), and at submit when the action stopped being `multi` after the modal opened
+/// (400, no invoke).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_item_set_on_a_non_multi_action_is_a_400_without_a_provider_call() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, st) = wired(&pool, false, true).await;
+    let user = uniq("t-multi-admit");
+    let cookie = operator_cookie(&pool, &user).await;
+    let single = || ActionDecl { multi: false, prepare: true, ..multi_confirm("unlock") };
+    let plain = Held::new(player_owner(module("ledger", Vec::new(), vec![single()], true)), &user);
+    *plain.prepared.lock().unwrap() = Ok(Then::Confirm(confirm_spec(None)));
+    let plain_engine = Arc::new(sourced(vec![plain.clone() as Arc<dyn controlplane::Provider>]).await);
+    let multi = Held::new(player_owner(module("ledger", Vec::new(), vec![multi_confirm("unlock")], true)), &user);
+    let multi_engine = Arc::new(sourced(vec![multi.clone() as Arc<dyn controlplane::Provider>]).await);
+
+    let (status, raw) = portal_get(&plain_engine, &st, &cookie, &items_url("unlock", &["l-1"])).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{raw}");
+    assert!(raw.contains("does not run on selected rows"), "the portal refuses the open: {raw}");
+    assert_eq!(plain.prepares.load(Ordering::SeqCst), 0, "a refused open never prepares");
+
+    let (status, raw) = portal_get(&multi_engine, &st, &cookie, &items_url("unlock", &["l-1", "l-2"])).await;
+    assert_eq!(status, StatusCode::OK, "{raw}");
+    let body = format!("_csrf=csrf&_form={}", form_id_of(&raw));
+    let (status, raw) = portal_post(&plain_engine, &st, &cookie, "/admin/_action/ledger/unlock", &body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{raw}");
+    assert!(raw.contains("does not run on selected rows"), "the portal refuses the submit: {raw}");
+    assert!(plain.calls().is_empty() && multi.calls().is_empty(), "a refused submit never invokes");
+
+    cleanup_user(&pool, &user).await;
+}
+
+/// A `multi` action that is not a valid one (a `Then::Confirm` off a table row) answers 503 at
+/// modal open; a `multi` `Then::Invoke` opens no modal at all (400). Neither calls the provider.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invalid_multi_decl_opens_no_modal() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, st) = wired(&pool, false, true).await;
+    let user = uniq("t-multi-decl");
+    let cookie = operator_cookie(&pool, &user).await;
+    let row = ActionPoint::RowAction("player".to_string());
+    let off_table = ActionDecl { point: row, prepare: true, ..multi_confirm("wipe") };
+    let invoke = ActionDecl { then: Then::Invoke, ..multi_confirm("unlock") };
+    let ledger = Held::new(player_owner(module("ledger", Vec::new(), vec![off_table, invoke], true)), &user);
+    *ledger.prepared.lock().unwrap() = Ok(Then::Confirm(confirm_spec(None)));
+    let engine = Arc::new(sourced(vec![ledger.clone() as Arc<dyn controlplane::Provider>]).await);
+
+    let (status, raw) = portal_get(&engine, &st, &cookie, &items_url("wipe", &["l-1"])).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{raw}");
+    let (status, raw) = portal_get(&engine, &st, &cookie, &items_url("unlock", &["l-1"])).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{raw}");
+    assert_eq!(ledger.prepares.load(Ordering::SeqCst), 0, "an invalid decl never prepares");
+    assert!(ledger.calls().is_empty());
+
+    cleanup_user(&pool, &user).await;
+}
+
+/// The `admin.action` detail of the actor's one `action` row.
+async fn action_detail(pool: &PgPool, actor: &str, action: &str) -> String {
+    sqlx::query_scalar(
+        "SELECT payload->>'detail' FROM asyncevents.events
+         WHERE topic = 'admin.action' AND payload->>'actor' = $1 AND payload->>'action' = $2",
+    )
+    .bind(actor)
+    .bind(action)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// A confirmed `multi` submit writes one `admin.action` whose detail counts the set and
+/// carries the Ok message; a single-item submit still records only `ok`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_multi_invoke_records_one_audit_row_with_the_count_and_message() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, st) = wired(&pool, false, true).await;
+    let user = uniq("t-multi-audit");
+    let cookie = operator_cookie(&pool, &user).await;
+    let single = ActionDecl { multi: false, ..multi_confirm("wipe") };
+    let actions = vec![multi_confirm("unlock"), single];
+    let ledger = Held::new(player_owner(module("ledger", Vec::new(), actions, true)), &user);
+    let engine = Arc::new(sourced(vec![ledger.clone() as Arc<dyn controlplane::Provider>]).await);
+
+    let (_, raw) = portal_get(&engine, &st, &cookie, &items_url("unlock", &["l-1", "l-2"])).await;
+    let body = format!("_csrf=csrf&_form={}", form_id_of(&raw));
+    let resp = portal_send(&engine, &st, &cookie, "/admin/_action/ledger/unlock", &body, false).await;
+    assert_completed(&resp, "the multi submit");
+    assert_eq!(action_rows(&pool, "actor", &user, "ledger.unlock").await, 1, "one admin.action per submit");
+    assert_eq!(action_detail(&pool, &user, "ledger.unlock").await, format!("2 items: ok: {user}"));
+
+    let (_, raw) = portal_get(&engine, &st, &cookie, "/admin/_action/ledger/wipe?item=l-1").await;
+    let body = format!("_csrf=csrf&_form={}", form_id_of(&raw));
+    let resp = portal_send(&engine, &st, &cookie, "/admin/_action/ledger/wipe", &body, false).await;
+    assert_completed(&resp, "the single submit");
+    assert_eq!(action_detail(&pool, &user, "ledger.wipe").await, "ok");
+
+    cleanup_user(&pool, &user).await;
+}
+
 /// A release by a claim that was taken over matches only its own `claimed_at`: it leaves
 /// the new claim held and unconsumed, and the new holder's release still ends it.
 #[tokio::test(flavor = "multi_thread")]

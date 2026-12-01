@@ -242,3 +242,7 @@ async fn end_claim(pool: &PgPool, id: &str, claimed_at: Option<i64>, consumed: b
         tracing::warn!(%err, %id, consumed, "admin forms: settling a claim failed");
     }
 }
+
+#[cfg(test)]
+#[path = "forms_tests.rs"]
+mod tests;
