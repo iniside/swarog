@@ -327,6 +327,16 @@ async fn refuse_stale_signing_keys(pool: &sqlx::PgPool, schema: &str) -> anyhow:
     Ok(())
 }
 
+/// Why a rotation wrote nothing, beside a database failure; the admin action answers each with
+/// its own error kind.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum RotateRefusal {
+    #[error("accounts: rotate before migrate resolved {}", KEK_ENV)]
+    KekUnresolved,
+    #[error("accounts: {schema}.signing_keys holds {active} active keys, not one")]
+    NotOneActive { schema: String, active: usize },
+}
+
 /// The outcome of [`rotate_signing_key`]: the kid now `retiring` and the new `active` one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Rotated {
@@ -355,7 +365,7 @@ pub(crate) async fn rotate_signing_key(
     .fetch_all(&mut *tx)
     .await?;
     let [(retiring_kid,)] = <[(String,); 1]>::try_from(retiring).map_err(|rows| {
-        anyhow::anyhow!("accounts: {schema}.signing_keys holds {} active keys, not one", rows.len())
+        RotateRefusal::NotOneActive { schema: schema.to_string(), active: rows.len() }
     })?;
     sqlx::query(&format!(
         "INSERT INTO {schema}.signing_keys \

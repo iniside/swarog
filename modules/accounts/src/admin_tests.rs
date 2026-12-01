@@ -17,12 +17,14 @@ use super::{
     CREATE_CLIENT, DELETE_CLIENT, FIELD_AUDIENCE, FIELD_CONFIDENTIAL, FIELD_DEFAULT_AUDIENCE, FIELD_DEVICE_CODE_TTL,
     FIELD_DISPLAY_NAME,
     FIELD_EMAIL, FIELD_GRANTS, FIELD_REDIRECT_URIS, FIELD_ROOT_DOMAINS, MAX_NEEDLE_BYTES,
-    PAGE_SIZE, RESET_PASSWORD, REVOKE_ALL, REVOKE_SESSION, SESSIONS_SHOWN, SET_DEVICE_CODE_TTL,
+    PAGE_SIZE, RESET_PASSWORD, REVOKE_ALL, REVOKE_SESSION, ROTATE_SIGNING_KEY, SESSIONS_SHOWN,
+    SET_DEVICE_CODE_TTL, CLIENTS_PAGE,
 };
 use crate::store::FamilyRow;
 use crate::web::session::BrowserSessionRow;
 use crate::tests::{
-    cleanup_player, delete_client, insert_client, insert_client_for, suffix, test_client, wired, TEST_CLIENT_ID,
+    cleanup_player, delete_client, dev_kek, insert_client, insert_client_for, suffix, test_client, wired,
+    TEST_CLIENT_ID,
 };
 
 /// A canonical uuid no registration mints: registrations are v4, this is v0.
@@ -382,6 +384,7 @@ fn manifest_declares_only_the_actions_the_portal_can_refuse() {
             "reset-password",
             "revoke-all",
             "revoke-session",
+            "rotate-signing-key",
             "suspend",
             "suspend-header"
         ]
@@ -403,6 +406,28 @@ fn manifest_declares_only_the_actions_the_portal_can_refuse() {
     let ttl = action(SET_DEVICE_CODE_TTL);
     assert!(ttl.implemented && ttl.prepare && !ttl.danger && matches!(ttl.then, Then::Form(_)));
     assert!(matches!(ttl.point, controlplane::ActionPoint::RowAction(ref k) if k == "oidc_client"));
+    let rotate = action(ROTATE_SIGNING_KEY);
+    assert!(rotate.implemented && rotate.danger && !rotate.prepare, "Rotate is a static danger Confirm");
+    assert!(matches!(rotate.then, Then::Confirm(_)));
+    assert_eq!(rotate.min_role, controlplane::Role::Operator, "a Viewer cannot rotate");
+    assert!(matches!(rotate.point, controlplane::ActionPoint::PageHead(ref p) if p == CLIENTS_PAGE));
+    let clients = m.pages.iter().find(|p| p.id == CLIENTS_PAGE).unwrap();
+    assert!(clients.head_actions.iter().any(|a| a == ROTATE_SIGNING_KEY), "Rotate sits on the clients page head");
+}
+
+/// The Rotate modal states both spans from the rotation's constants, never literals.
+#[test]
+fn the_rotate_modal_states_the_publish_window_and_the_retire_bound() {
+    let Then::Confirm(spec) = super::manifest().actions.into_iter().find(|a| a.id == ROTATE_SIGNING_KEY).unwrap().then
+    else {
+        panic!("Rotate is a Confirm");
+    };
+    for d in [crate::signing_keys::PUBLISH_WINDOW, crate::signing_keys::RETIRE_AFTER] {
+        assert!(spec.body.contains(&super::span(d)), "{:?} missing from {:?}", d, spec.body);
+    }
+    assert_eq!(super::span(std::time::Duration::from_secs(150)), "2 min 30 s");
+    assert_eq!(super::span(std::time::Duration::from_secs(1200)), "20 min");
+    assert_eq!(super::span(std::time::Duration::from_secs(45)), "45 s");
 }
 
 #[tokio::test]
@@ -1660,6 +1685,80 @@ async fn the_clients_table_refuses_a_device_code_lifetime_outside_the_bounds() {
         set(secs).await.unwrap();
     }
     delete_client(&pool, &id).await;
+}
+
+/// The accounts provider over a fresh `accounts_keys_admin_*` schema with one booted key, its
+/// KEK resolved or not, so a rotation never touches the shared `accounts.signing_keys`.
+async fn rotating_admin(pool: &PgPool, kek_resolved: bool) -> (AccountsAdmin, String) {
+    let (_ctx, svc) = wired(pool).await;
+    let tag: String = suffix().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    let schema = format!("accounts_keys_admin_{}", tag.to_ascii_lowercase());
+    sqlx::query(&format!("CREATE SCHEMA {schema}")).execute(pool).await.unwrap();
+    crate::signing_keys::migrate_signing_keys(pool, &schema, &dev_kek()).await.unwrap();
+    let kek = if kek_resolved { std::sync::OnceLock::from(dev_kek()) } else { std::sync::OnceLock::new() };
+    let tokens = crate::jwt::Tokens::new(
+        pool.clone(),
+        &schema,
+        accountsapi::DEFAULT_OIDC_ISSUER.to_string(),
+        Arc::new(kek),
+    );
+    let svc = Arc::into_inner(svc).expect("wired keeps no other handle on the service");
+    (AccountsAdmin::new(Arc::new(crate::Service { tokens, ..svc })), schema)
+}
+
+/// `(kid, status)` of every key in `schema`, by kid.
+async fn key_statuses(pool: &PgPool, schema: &str) -> Vec<(String, String)> {
+    sqlx::query_as(&format!("SELECT kid, status FROM {schema}.signing_keys ORDER BY kid"))
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+/// An Operator's Rotate turns the one active key retiring beside one new active key and the
+/// answer names both kids.
+#[tokio::test]
+async fn rotate_leaves_the_old_key_retiring_beside_one_new_active_key() {
+    let Some(pool) = test_pool().await else { return };
+    let (admin, schema) = rotating_admin(&pool, true).await;
+    let before = key_statuses(&pool, &schema).await;
+    let outcome = admin.invoke(revoke(ROTATE_SIGNING_KEY, None, None)).await;
+    let after = key_statuses(&pool, &schema).await;
+    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE")).execute(&pool).await.unwrap();
+
+    let [(old, status)] = &before[..] else { panic!("boot leaves one key: {before:?}") };
+    assert_eq!(status, "active");
+    let InvokeOutcome::Ok { message, .. } = outcome.unwrap() else { panic!("Rotate answers Ok") };
+    assert_eq!(after.len(), 2, "two live keys after one rotation: {after:?}");
+    let active: Vec<&String> = after.iter().filter(|r| r.1 == "active").map(|r| &r.0).collect();
+    let [new] = active[..] else { panic!("exactly one active key: {after:?}") };
+    assert!(after.contains(&(old.clone(), "retiring".to_string())), "the old key is retiring: {after:?}");
+    assert_ne!(new, old);
+    assert!(message.contains(old.as_str()) && message.contains(new.as_str()), "{message:?} names both kids");
+}
+
+/// Rotate before migrate resolved the KEK is Unavailable and a table without exactly one active
+/// key a Conflict; neither writes a key.
+#[tokio::test]
+async fn rotate_refuses_an_unresolved_kek_and_a_table_without_one_active_key() {
+    let Some(pool) = test_pool().await else { return };
+    let (unresolved, schema_a) = rotating_admin(&pool, false).await;
+    let early = unresolved.invoke(revoke(ROTATE_SIGNING_KEY, None, None)).await;
+    let early_keys = key_statuses(&pool, &schema_a).await;
+    let (admin, schema_b) = rotating_admin(&pool, true).await;
+    sqlx::query(&format!("UPDATE {schema_b}.signing_keys SET status = 'retiring'"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let none_active = admin.invoke(revoke(ROTATE_SIGNING_KEY, None, None)).await;
+    let none_keys = key_statuses(&pool, &schema_b).await;
+    for schema in [&schema_a, &schema_b] {
+        sqlx::query(&format!("DROP SCHEMA {schema} CASCADE")).execute(&pool).await.unwrap();
+    }
+
+    assert_eq!(early.unwrap_err().status, Status::Unavailable, "an unresolved KEK is Unavailable");
+    assert_eq!(early_keys.len(), 1, "an early rotate writes nothing: {early_keys:?}");
+    assert_eq!(none_active.unwrap_err().status, Status::Conflict, "no active key is a Conflict");
+    assert_eq!(none_keys.len(), 1, "a refused rotate writes nothing: {none_keys:?}");
 }
 
 async fn client_families(pool: &PgPool, client_id: &str) -> i64 {

@@ -123,6 +123,7 @@ The checklist of each page step reads this table; a cell not listed here is a ga
 | lore-billing | seat holders (user, role) | `holders_of_kind("lore")` users |
 | lore-billing | store, growth, since, last activity | accept entry (D4; no source) |
 | lore-permissions | whole page | not built (roadmap 9a); keeps `NO_LORE` |
+| accounts OIDC clients | Rotate signing key | no mockup: accept entry and hand-check row (rotate, then see the retiring and the new key in `/accounts/oidc/jwks`) |
 
 ## Decisions and invariants
 

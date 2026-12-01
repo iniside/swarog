@@ -307,16 +307,10 @@ impl Tokens {
     /// Rotates the signing key ([`signing_keys::rotate_signing_key`]): a new `active` key, the
     /// old one `retiring`. The old key keeps signing until the new one is
     /// [`signing_keys::PUBLISH_WINDOW`] old. Errors before migrate resolved the KEK, on a table
-    /// without exactly one active key, and on a database failure.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the OIDC section's rotate action calls it next")
-    )]
+    /// without exactly one active key (each a [`signing_keys::RotateRefusal`]), and on a
+    /// database failure.
     pub(crate) async fn rotate_signing_key(&self) -> anyhow::Result<signing_keys::Rotated> {
-        let kek = self
-            .kek
-            .get()
-            .ok_or_else(|| anyhow::anyhow!("accounts: rotate before migrate resolved {KEK_ENV}"))?;
+        let kek = self.kek.get().ok_or(signing_keys::RotateRefusal::KekUnresolved)?;
         signing_keys::rotate_signing_key(&self.pool, &self.schema, kek).await
     }
 

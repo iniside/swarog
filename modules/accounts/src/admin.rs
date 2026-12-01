@@ -28,6 +28,7 @@ use crate::clients::{
     MAX_REDIRECT_URIS, MAX_ROOT_DOMAINS, MIN_DEVICE_CODE_TTL_SECS,
 };
 use crate::secret;
+use crate::signing_keys::{RotateRefusal, PUBLISH_WINDOW, RETIRE_AFTER};
 use crate::web::token::exact_audience;
 
 use crate::providers::{EPIC, GOOGLE, GUEST, PASSWORD};
@@ -63,6 +64,7 @@ pub(crate) const CREATE_ACCOUNT: &str = "create-account";
 pub(crate) const RESET_PASSWORD: &str = "reset-password";
 pub(crate) const CREATE_CLIENT: &str = "create-client";
 pub(crate) const DELETE_CLIENT: &str = "delete-client";
+pub(crate) const ROTATE_SIGNING_KEY: &str = "rotate-signing-key";
 pub(crate) const SET_DEVICE_CODE_TTL: &str = "device-code-ttl";
 
 /// The OIDC clients page, its table and the client entity its rows bind.
@@ -669,6 +671,35 @@ fn revoke_all_spec(title: String, impact: Vec<(String, Cell)>) -> ConfirmSpec {
     }
 }
 
+/// `rotate-signing-key`'s modal; both spans come from the rotation's own constants.
+fn rotate_signing_key_spec() -> ConfirmSpec {
+    ConfirmSpec {
+        title: "Rotate the signing key?".to_string(),
+        body: format!(
+            "A new key is published now and signs tokens once it is {} old; the current key signs \
+             until then. The current key is retired on the first prune at least {} after the \
+             rotation, once every token it signed has expired.",
+            span(PUBLISH_WINDOW),
+            span(RETIRE_AFTER)
+        ),
+        tone: ConfirmTone::Danger,
+        impact: Vec::new(),
+        reason: ReasonReq::None,
+        reason_hint: None,
+        type_to_confirm: None,
+        confirm_label: "Rotate".to_string(),
+    }
+}
+
+/// `d` in whole minutes and the seconds left over: `2 min 30 s`, `20 min`, `45 s`.
+fn span(d: std::time::Duration) -> String {
+    match (d.as_secs() / 60, d.as_secs() % 60) {
+        (0, s) => format!("{s} s"),
+        (m, 0) => format!("{m} min"),
+        (m, s) => format!("{m} min {s} s"),
+    }
+}
+
 /// `reset-password`'s modal; `prepare` names the player and the emails it signs in with.
 fn reset_password_spec(title: String, impact: Vec<(String, Cell)>) -> ConfirmSpec {
     ConfirmSpec {
@@ -747,7 +778,7 @@ fn manifest() -> Manifest {
                 title: "OIDC clients".to_string(),
                 subtitle: "The programs players sign in through, each with the grant types it may use."
                     .to_string(),
-                head_actions: vec![CREATE_CLIENT.to_string()],
+                head_actions: vec![ROTATE_SIGNING_KEY.to_string(), CREATE_CLIENT.to_string()],
                 tiles: Vec::new(),
                 layout: Layout::Stack(vec![CLIENTS.to_string()]),
                 params: Vec::new(),
@@ -872,6 +903,18 @@ fn manifest() -> Manifest {
                     false,
                     Emphasis::Primary,
                     Then::Form(create_client_form()),
+                )
+            },
+            // The modal is static, so nothing to prepare.
+            ActionDecl {
+                prepare: false,
+                ..implemented(
+                    ROTATE_SIGNING_KEY,
+                    ActionPoint::PageHead(CLIENTS_PAGE.to_string()),
+                    "Rotate signing key",
+                    true,
+                    plain,
+                    Then::Confirm(rotate_signing_key_spec()),
                 )
             },
             ActionDecl {
@@ -1126,6 +1169,23 @@ impl AccountsAdmin {
     /// Revokes every login of the bound player that still grants access, in one
     /// transaction (`Store::revoke_player_families_tx`). A player with no such family and
     /// no live browser session is NoOp, the same set the modal counts.
+    /// Rotates the signing key; the answer names the retiring and the new kid. A KEK not yet
+    /// resolved is Unavailable, a table without exactly one active key a Conflict.
+    async fn rotate_signing_key(&self) -> Result<InvokeOutcome, Error> {
+        let refusal = |e: anyhow::Error| match e.downcast_ref() {
+            Some(RotateRefusal::KekUnresolved) => Error::unavailable(e.to_string()),
+            Some(RotateRefusal::NotOneActive { .. }) => Error::conflict(e.to_string()),
+            None => Error::internal(format!("{e:#}")),
+        };
+        let rotated = self.svc.tokens.rotate_signing_key().await.map_err(refusal)?;
+        Ok(done(&format!(
+            "Signing key rotated: {} is retiring, {} signs once it is {} old",
+            rotated.retiring_kid,
+            rotated.active_kid,
+            span(PUBLISH_WINDOW)
+        )))
+    }
+
     async fn revoke_all(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let player = bound_player(req.entity.as_ref())?;
         let store = &self.svc.store;
@@ -1586,6 +1646,7 @@ impl Provider for AccountsAdmin {
             CREATE_CLIENT => self.create_client(&req).await,
             DELETE_CLIENT => self.delete_client(&req).await,
             SET_DEVICE_CODE_TTL => self.set_device_code_ttl(&req).await,
+            ROTATE_SIGNING_KEY => self.rotate_signing_key().await,
             SUSPEND | DELETE_ACCOUNT | SUSPEND_HEADER => {
                 Err(Error::forbidden("not implemented yet"))
             }
