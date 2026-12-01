@@ -110,7 +110,9 @@ Lore paths are relative to the v0.14.0 checkout (tag 317f48b9, `github.com/EpicG
 7. **Config** (typed, read at `init`, the `LORE_*` pattern): `LORE_GRPC_URL`, `LORE_BRIDGE_CLIENT_ID`,
    `LORE_BRIDGE_CLIENT_SECRET` all three or none (none: no bridge, one info log, no check; partial or malformed fails
    startup; set without `LORE_AUDIENCE` fails startup, since only that audience gets a `urc-*` token,
-   `modules/accounts/src/web/token.rs:429-450`); `LORE_GRPC_CA_FILE` optional for `https` (Q2); `LORE_BRIDGE_SWEEP_SECS`. Each call has a 10 s deadline, except
+   `modules/accounts/src/web/token.rs:429-450`); `LORE_GRPC_CA_FILE` optional for `https` (Q2, owner 2026-12-01: the `core/edge` `TrustAnchor` model,
+   `core/edge/src/tls.rs:343-384`: set = trust exactly that CA with no system fallback, unset = the OS trust store
+   through `rustls-platform-verifier`; ring provider only); `LORE_BRIDGE_SWEEP_SECS`. Each call has a 10 s deadline, except
    the Subscribe stream itself.
 8. **Service token.** Minted for the configured client and lore's `LORE_AUDIENCE` passed explicitly (Q1), cached, renewed when under 2 minutes remain or on an
    `UNAUTHENTICATED` answer. The operator creates the confidential client in the portal and grants it a global lore role
@@ -188,6 +190,8 @@ only after Steps 1-4d are final.
   the issuer's `/token` over HTTPS, which needs `LORE_TOKEN_URL` plus a CA file for a self-signed issuer.
 - **Q2 TLS to loreserver:** (a, recommended) accept `http://` and `https://` (tonic `tls-ring`, `LORE_GRPC_CA_FILE`), `http`
   logs a warning that the service token crosses in clear; (b) `http` only for now (same host or private network).
+  Decided 2026-12-01: (a) with the trust model of decision 7 (CA file pins, otherwise the OS trust store), not
+  tonic's built-in roots.
 - **Q3 retention:** recommended `MinRetention{30d}` for all five topics (review and notifications subscribe from
   registration on); none `NOT_LOGGED`.
 - **Q4 public-api baseline:** `loreevents` is a new public crate whose baseline needs `--bless-public-api`, which agents

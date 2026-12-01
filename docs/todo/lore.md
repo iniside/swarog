@@ -14,6 +14,13 @@ _None._
 
 ## Open
 
+### Known limits (lore-event-bridge step 4a)
+
+- [ ] **A branch rename emits no event**
+  The reconcile (`modules/lore/src/reconcile.rs`) updates a renamed branch's stored name with no event, since no
+  topic covers a rename; consumers see the new name only on that branch's next event. Owner decision 2026-12-01:
+  known limit, no `lore.branch_renamed` topic for now.
+
 ### Known limits (lore-user-service step 6b)
 
 - [ ] **A stopped unregister whose only holder was deleted never burns the id**
