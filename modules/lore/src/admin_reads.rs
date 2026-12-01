@@ -1,7 +1,9 @@
 //! The SQL the lore pages read: the Repositories tiles, table, nav counter and search, a
-//! repository's page head, Branches tab and Protection form, and the Locks tables, all from lore's own tables. Each function is one statement on the caller's connection and writes
+//! repository's page head, Branches tab and Protection form, the Locks tables, and the Events
+//! timelines and counts, all from lore's own tables. Each function is one statement on the caller's connection and writes
 //! nothing (the provider writes no lore table). Times and ages come from the database clock.
 
+use loreevents::{BRANCH_CREATED, BRANCH_DELETED, BRANCH_PUSHED, LOCK_CHANGED};
 use sqlx::{PgConnection, Row};
 
 use crate::store::RepositoryId;
@@ -568,6 +570,162 @@ pub(crate) async fn lock(
 /// filter options.
 pub(crate) async fn granted_names(conn: &mut PgConnection) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar("SELECT DISTINCT name FROM lore.repositories WHERE granted ORDER BY name").fetch_all(&mut *conn).await
+}
+
+/// The Events timeline's type filter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EventKind {
+    Push,
+    /// A branch created or deleted.
+    Branch,
+    /// A lock taken.
+    Lock,
+    /// A lock released.
+    Unlock,
+}
+
+impl EventKind {
+    /// The topics it keeps and, for a lock change, whether the lock was taken.
+    fn filter(self) -> (Vec<String>, Option<bool>) {
+        let topics = |types: &[&str]| types.iter().map(|t| t.to_string()).collect();
+        match self {
+            EventKind::Push => (topics(&[BRANCH_PUSHED.topic()]), None),
+            EventKind::Branch => (topics(&[BRANCH_CREATED.topic(), BRANCH_DELETED.topic()]), None),
+            EventKind::Lock => (topics(&[LOCK_CHANGED.topic()]), Some(true)),
+            EventKind::Unlock => (topics(&[LOCK_CHANGED.topic()]), Some(false)),
+        }
+    }
+}
+
+/// Where an older Events page starts: before the event with these keys, newest first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct EventBefore {
+    /// `at` in microseconds since the epoch.
+    pub(crate) at_us: i64,
+    pub(crate) id: i64,
+}
+
+/// One `lore.events` row with the summary fields a timeline entry draws; a field the topic's
+/// summary lacks is `None`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct EventRow {
+    pub(crate) id: i64,
+    /// RFC 3339, UTC.
+    pub(crate) at: String,
+    /// The page key, as `EventBefore::at_us`.
+    pub(crate) at_us: i64,
+    pub(crate) repository: RepositoryId,
+    pub(crate) topic: String,
+    pub(crate) actor: Option<String>,
+    pub(crate) branch: Option<Vec<u8>>,
+    /// The summary's branch name, else the branch's name in `lore.branch_heads`.
+    pub(crate) branch_name: Option<String>,
+    pub(crate) path: Option<String>,
+    pub(crate) owner: Option<String>,
+    pub(crate) locked: Option<bool>,
+    pub(crate) head: Option<String>,
+    pub(crate) previous_head: Option<String>,
+    pub(crate) last_head: Option<String>,
+    pub(crate) change: Option<String>,
+}
+
+/// Up to `limit` events of granted repositories, newest first, of one repository or all, of
+/// `kind` or every kind, before `before`.
+pub(crate) async fn events(
+    conn: &mut PgConnection,
+    repository: Option<&RepositoryId>,
+    kind: Option<EventKind>,
+    before: Option<&EventBefore>,
+    limit: i64,
+) -> Result<Vec<EventRow>, sqlx::Error> {
+    let (topics, locked) = match kind.map(EventKind::filter) {
+        Some((topics, locked)) => (Some(topics), locked),
+        None => (None, None),
+    };
+    let sql = format!(
+        "SELECT e.id, to_char(e.at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS at, \
+           (EXTRACT(EPOCH FROM e.at) * 1000000)::bigint AS at_us, e.repository, e.topic, e.actor, e.branch, \
+           COALESCE(e.summary->>'branch_name', b.name) AS branch_name, e.summary->>'path' AS path, \
+           e.summary->>'owner' AS owner, (e.summary->>'locked')::boolean AS locked, e.summary->>'head' AS head, \
+           e.summary->>'previous_head' AS previous_head, e.summary->>'last_head' AS last_head, \
+           e.summary->>'change' AS change \
+         FROM lore.events e \
+         LEFT JOIN lore.branch_heads b ON b.repository = e.repository AND b.branch = e.branch \
+         WHERE {GRANTED_EVENT} AND ($1::bytea IS NULL OR e.repository = $1) \
+           AND ($2::text[] IS NULL OR e.topic = ANY($2)) \
+           AND ($3::boolean IS NULL OR (e.summary->>'locked')::boolean = $3) \
+           AND ($4::bigint IS NULL \
+             OR ((EXTRACT(EPOCH FROM e.at) * 1000000)::bigint, e.id) < ($4::bigint, $5::bigint)) \
+         ORDER BY e.at DESC, e.id DESC \
+         LIMIT $6"
+    );
+    let rows = sqlx::query(&sql)
+        .bind(repository.map(|id| &id[..]))
+        .bind(topics)
+        .bind(locked)
+        .bind(before.map(|b| b.at_us))
+        .bind(before.map(|b| b.id))
+        .bind(limit)
+        .fetch_all(&mut *conn)
+        .await?;
+    rows.iter()
+        .map(|row| {
+            Ok(EventRow {
+                id: row.try_get("id")?,
+                at: row.try_get("at")?,
+                at_us: row.try_get("at_us")?,
+                repository: repository_id(row.try_get("repository")?)?,
+                topic: row.try_get("topic")?,
+                actor: row.try_get("actor")?,
+                branch: row.try_get("branch")?,
+                branch_name: row.try_get("branch_name")?,
+                path: row.try_get("path")?,
+                owner: row.try_get("owner")?,
+                locked: row.try_get("locked")?,
+                head: row.try_get("head")?,
+                previous_head: row.try_get("previous_head")?,
+                last_head: row.try_get("last_head")?,
+                change: row.try_get("change")?,
+            })
+        })
+        .collect()
+}
+
+/// The events of granted repositories in the last 24 hours, by kind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct EventCounts {
+    pub(crate) pushes: i64,
+    pub(crate) created: i64,
+    pub(crate) deleted: i64,
+    /// Locks taken.
+    pub(crate) taken: i64,
+    /// Locks released.
+    pub(crate) released: i64,
+}
+
+pub(crate) async fn event_counts(conn: &mut PgConnection) -> Result<EventCounts, sqlx::Error> {
+    let sql = format!(
+        "SELECT count(*) FILTER (WHERE e.topic = $1) AS pushes, \
+           count(*) FILTER (WHERE e.topic = $2) AS created, \
+           count(*) FILTER (WHERE e.topic = $3) AS deleted, \
+           count(*) FILTER (WHERE e.topic = $4 AND (e.summary->>'locked')::boolean) AS taken, \
+           count(*) FILTER (WHERE e.topic = $4 AND NOT (e.summary->>'locked')::boolean) AS released \
+         FROM lore.events e WHERE e.at > now() - interval '24 hours' AND {GRANTED_EVENT}"
+    );
+    let row = sqlx::query(&sql)
+        .bind(BRANCH_PUSHED.topic())
+        .bind(BRANCH_CREATED.topic())
+        .bind(BRANCH_DELETED.topic())
+        .bind(LOCK_CHANGED.topic())
+        .fetch_one(&mut *conn)
+        .await?;
+    Ok(EventCounts {
+        pushes: row.try_get("pushes")?,
+        created: row.try_get("created")?,
+        deleted: row.try_get("deleted")?,
+        taken: row.try_get("taken")?,
+        released: row.try_get("released")?,
+    })
 }
 
 fn repository_id(raw: Vec<u8>) -> Result<RepositoryId, sqlx::Error> {

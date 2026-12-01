@@ -18,6 +18,31 @@ _None._
 
 ## Open
 
+### Known limits (lore-admin-pages step 9i)
+
+- [ ] **No protection topic**
+  No `lore.*` topic records a branch protection change (`api/lore/events`), so the Events page has
+  no "protect" type filter and its "Last 24 h" panel no "Protection changes" row.
+- [ ] **No commit count, message or size in the push summary**
+  `BranchPushed` carries the old and new head only, so a push entry reads "pushed" with no commit
+  count, message or bytes, and "Last 24 h" counts pushes without a size.
+- [ ] **No Force unlocks count**
+  `lore.events` has no force-unlock row: the trail is the durable `admin.action` (actions
+  `lore.lock.force-unlock` and `lore.repo.lock.force-unlock`). The "Last 24 h" panel draws no
+  "Force unlocks" row. A fix is a lore subscription to `admin.action` counting into a lore-owned
+  table (step 9i checklist G4).
+- [ ] **An unlock entry names the former owner, not the releaser**
+  The bridge records `lock_changed{locked: false}` with `actor` = the lock's owner
+  (`modules/lore/src/reconcile.rs`), so a forced release reads as the owner's. The Events timeline
+  draws a release with no actor and "held by <owner>" (step 9i checklist G3).
+- [ ] **The events actor has no principal kind**
+  `lore.events.actor` stores an id without a kind, so a service client (`client:<id>`) is drawn as a
+  player cell with its raw id. A fix is an actor-kind column (DROP + boot fresh) or a lookup per row
+  (step 9i checklist G5).
+- [ ] **No "live" badge and no "since" foot on the Events timeline**
+  The page does not stream, so the mockup's "live" badge is not drawn, and the foot says "Showing N
+  events" without the oldest shown time.
+
 ### Known limits (lore-admin-pages step 9f)
 
 - [ ] **No copy carrier for the clone URL outside a panel's code block**

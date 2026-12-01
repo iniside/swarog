@@ -19,16 +19,18 @@ use controlplane::{
     ago, ActionDecl, ActionPoint, Align, Cell, CellKind, Column, ConfirmSpec, ConfirmTone, ContributionDecl, DataTable,
     Delta, Emphasis, EntityHeader, EntityKindDecl, EntityRef, Field, FieldKind, FilterDef, FilterKind, FormSpec,
     InvokeCall, InvokeOutcome, KpiTile, Layout, Link, Manifest, NavEntry, NavSection, Noun, PageDecl, PageInfo,
-    Palette, PanelBody, PanelQuery, Point, PrepareCall, Primitive, Provider, ReasonReq, Role, Row, SearchDecl,
-    SearchHit, SearchQuery, SortDir, Then, Tone, DEFAULT_PANEL_DEADLINE_MS, DEFAULT_SEARCH_DEADLINE_MS,
+    Palette, PanelBody, PanelQuery, Point, PrepareCall, Primitive, PropertyList, Provider, ReasonReq, Role, Row,
+    SearchDecl, SearchHit, SearchQuery, SortDir, Then, Timeline, TimelineEntry, Tone, DEFAULT_PANEL_DEADLINE_MS,
+    DEFAULT_SEARCH_DEADLINE_MS, EVENT_LOG_PAGE, EVENT_LOG_PAGE_MODULE,
 };
+use loreevents::{BRANCH_CREATED, BRANCH_DELETED, BRANCH_PUSHED, LOCK_CHANGED};
 use opsapi::Error;
 use sqlx::PgPool;
 use tonic::Code;
 
 use crate::admin_reads::{
-    self, After, BranchAfter, BranchQuery, BranchRow, LockAfter, LockFilter, LockRow, LockScope, RepoDetail, RepoHit,
-    RepoQuery, RepoRow, Tiles,
+    self, After, BranchAfter, BranchQuery, BranchRow, EventBefore, EventCounts, EventKind, EventRow, LockAfter,
+    LockFilter, LockRow, LockScope, RepoDetail, RepoHit, RepoQuery, RepoRow, Tiles,
 };
 use crate::bridge::{Bridge, HealthTarget};
 use crate::client::{Answered, LoreClient, NewRepository};
@@ -54,7 +56,7 @@ pub(crate) const PAGES: [(&str, &str, &str, i32, &str, &str, &str); 5] = [
     (REPOS, "Repositories", "repo", 10, "Repositories", "Hosted Lore", REPOS_LIST),
     (LOCKS, "Locks", "lock", 30, "Locks", "Every exclusive file lock across all repositories.", LOCKS_LIST),
     (SERVER, "Server instance", "server", 40, "Server instance", "The loreserver this module talks to.", "server.status"),
-    (EVENTS, "Events", "activity", 50, "Events", "Pushes, branches and locks as the bridge saw them.", "events.timeline"),
+    (EVENTS, "Events", "activity", 50, "Events", "Pushes, branch changes and locks across all repositories.", EVENTS_TIMELINE),
     (BILLING, "Billing & usage", "chart", 60, "Billing & usage", "Seats holding Lore access.", "billing.seats"),
 ];
 
@@ -137,6 +139,24 @@ pub(crate) const OLDER_THAN_14_D: &str = "older than 14 d";
 
 pub(crate) const ALREADY_RELEASED: &str = "This lock was already released.";
 pub(crate) const UNLOCK_NOTE: &str = "The owner's local edits are kept but may conflict on push.";
+
+/// The Events page's timeline and its last 24 hours' counts, and the repository page's Events
+/// tab.
+pub(crate) const EVENTS_TIMELINE: &str = "events.timeline";
+pub(crate) const EVENTS_COUNTS: &str = "events.counts";
+pub(crate) const TAB_EVENTS: &str = "events";
+pub(crate) const REPO_EVENTS: &str = "repo.events";
+pub(crate) const EVENTS_META: &str = "durable lore.* topics";
+/// The timeline's type filter: its page URL key and options, each a link tool on the timeline
+/// after its All tool.
+pub(crate) const PARAM_TYPE: &str = "type";
+pub(crate) const EVENT_TYPES: [&str; 4] = ["push", "branch", "lock", "unlock"];
+pub(crate) const EVENTS_ALL: &str = "events.type.all";
+/// The counts panel's link to core admin's event-plane page.
+pub(crate) const EVENTS_PLANE: &str = "events.plane";
+pub(crate) const NO_EVENTS_MATCH: &str = "No events match";
+/// Entries per timeline page.
+pub(crate) const EVENTS_PAGE_SIZE: usize = 50;
 
 /// The search palette's hits per query.
 pub(crate) const SEARCH_LIMIT: u32 = 4;
@@ -414,6 +434,29 @@ impl LoreAdmin {
         let scope = LockScope { repository: Some(&id), ..LockScope::default() };
         let count = admin_reads::lock_count(&mut conn, &scope).await.map_err(db_error)?;
         Ok(PanelBody::new(Primitive::Cell(cell(CellKind::Number, count.to_string()))))
+    }
+
+    /// The Events timeline (`repository` `None`) or a repository's Events tab, which has no type
+    /// filter.
+    async fn events(&self, req: &PanelQuery, repository: Option<&RepositoryId>) -> Result<PanelBody, Error> {
+        let kind = match repository {
+            Some(_) => None,
+            None => {
+                let raw = req.params.get(PARAM_TYPE).map(String::as_str).filter(|s| !s.is_empty());
+                raw.map(event_kind).transpose()?
+            }
+        };
+        let before = req.before.as_deref().map(parse_event_cursor).transpose()?;
+        let mut conn = self.conn().await?;
+        let limit = EVENTS_PAGE_SIZE as i64 + 1;
+        let rows = admin_reads::events(&mut conn, repository, kind, before.as_ref(), limit).await.map_err(db_error)?;
+        Ok(events_body(rows, kind.is_some(), repository.is_none()))
+    }
+
+    async fn event_counts(&self) -> Result<PanelBody, Error> {
+        let mut conn = self.conn().await?;
+        let counts = admin_reads::event_counts(&mut conn).await.map_err(db_error)?;
+        Ok(counts_body(&counts))
     }
 
     /// The Access table: every principal holding a lore role globally or on this repository, a
@@ -814,12 +857,17 @@ pub(crate) fn manifest() -> Manifest {
             .iter()
             .map(|(id, _, _, _, title, _, list)| {
                 // The Repositories and Locks tables have no head: an empty title draws none.
-                let title = if *id == REPOS || *id == LOCKS { "" } else { title };
+                let title = match *id {
+                    REPOS | LOCKS => "",
+                    EVENTS => "Timeline",
+                    _ => title,
+                };
                 contribution(list, Point::Page(id.to_string()), if *id == REPOS { 20 } else { 10 }, title)
             })
             .chain([
                 contribution(REPOS_TILES, Point::Page(REPOS.to_string()), 10, "Repositories"),
                 contribution(REPOS_COUNT, Point::NavCounter, 0, "Repositories"),
+                contribution(EVENTS_COUNTS, Point::Page(EVENTS.to_string()), 20, "Last 24 h"),
             ])
             .chain(repository_contributions())
             .collect(),
@@ -863,6 +911,7 @@ pub(crate) fn manifest() -> Manifest {
         .chain(lock_actions(true))
         .chain(lock_actions(false))
         .chain([edit_overrides()])
+        .chain(event_actions())
         .collect(),
         search: vec![SearchDecl {
             kind: KIND.to_string(),
@@ -882,10 +931,14 @@ fn page(id: &str, title: &str, subtitle: &str, contribution: &str) -> PageDecl {
         subtitle: subtitle.to_string(),
         head_actions: if repos { vec![REPOS_CREATE.to_string()] } else { Vec::new() },
         tiles: if repos { vec![REPOS_TILES.to_string()] } else { Vec::new() },
-        layout: Layout::Stack(vec![contribution.to_string()]),
+        layout: match id {
+            EVENTS => Layout::Grid21(vec![contribution.to_string()], vec![EVENTS_COUNTS.to_string()]),
+            _ => Layout::Stack(vec![contribution.to_string()]),
+        },
         params: match id {
             REPOS => vec![PARAM_LOCKS.to_string()],
             LOCKS => vec![PARAM_REPO.to_string(), PARAM_STALE.to_string()],
+            EVENTS => vec![PARAM_TYPE.to_string()],
             _ => Vec::new(),
         },
     }
@@ -906,7 +959,7 @@ fn contribution(id: &str, point: Point, order: i32, title: &str) -> Contribution
 }
 
 /// The repository page: its head, five facts, the Branches and Locks tabs with their counts, the
-/// Access tab, and the label.
+/// Access and Events tabs, and the label.
 fn repository_contributions() -> Vec<ContributionDecl> {
     let summary = Point::EntitySummary(KIND.to_string());
     let fact = |id: &str, order: i32, icon: &str| ContributionDecl {
@@ -931,6 +984,13 @@ fn repository_contributions() -> Vec<ContributionDecl> {
         kind: KIND.to_string(),
         tab: TAB_ACCESS.to_string(),
         tab_label: "Access".to_string(),
+        columns: 1,
+        params: Vec::new(),
+    };
+    let events_tab = Point::EntityTab {
+        kind: KIND.to_string(),
+        tab: TAB_EVENTS.to_string(),
+        tab_label: "Events".to_string(),
         columns: 1,
         params: Vec::new(),
     };
@@ -960,6 +1020,7 @@ fn repository_contributions() -> Vec<ContributionDecl> {
             deadline_ms: ACCESS_DEADLINE_MS,
             ..contribution(REPO_ACCESS, access_tab, 10, "Who can access this repository")
         },
+        contribution(REPO_EVENTS, events_tab, 10, "Events"),
         contribution(REPO_LABEL, Point::EntityLabel { kind: KIND.to_string() }, 0, "Repository"),
     ]
 }
@@ -1012,6 +1073,55 @@ fn edit_overrides() -> ActionDecl {
         icon_only: false,
         when_empty: true,
         prepare: false,
+    }
+}
+
+/// The timeline's type links, All first, and the counts panel's link to core admin's event plane.
+/// A type link stays on a timeline its type narrowed to nothing.
+fn event_actions() -> Vec<ActionDecl> {
+    let tool = |id: String, panel: &str, label: &str, order: i32, link: Link| ActionDecl {
+        id,
+        point: ActionPoint::PanelTool(panel.to_string()),
+        label: label.to_string(),
+        icon: String::new(),
+        order,
+        danger: false,
+        multi: false,
+        min_role: Role::Viewer,
+        then: Then::Link(link),
+        implemented: true,
+        emphasis: Emphasis::Ghost,
+        trailing_icon: false,
+        icon_only: false,
+        when_empty: true,
+        prepare: false,
+    };
+    let types = EVENT_TYPES
+        .iter()
+        .zip(2..)
+        .map(|(t, i)| tool(format!("events.type.{t}"), EVENTS_TIMELINE, t, 10 * i, events_link(Some(t))));
+    let plane = Link::Page {
+        module: EVENT_LOG_PAGE_MODULE.to_string(),
+        page: EVENT_LOG_PAGE.to_string(),
+        params: BTreeMap::new(),
+    };
+    let plane = ActionDecl {
+        icon: "right".to_string(),
+        trailing_icon: true,
+        ..tool(EVENTS_PLANE.to_string(), EVENTS_COUNTS, "Event plane", 10, plane)
+    };
+    std::iter::once(tool(EVENTS_ALL.to_string(), EVENTS_TIMELINE, "All", 10, events_link(None)))
+        .chain(types)
+        .chain([plane])
+        .collect()
+}
+
+/// The Events page, narrowed to `kind` when it names one.
+pub(crate) fn events_link(kind: Option<&str>) -> Link {
+    Link::Page {
+        module: MODULE.to_string(),
+        page: EVENTS.to_string(),
+        params: kind.map(|k| (PARAM_TYPE.to_string(), k.to_string())).into_iter().collect(),
     }
 }
 
@@ -1242,6 +1352,146 @@ pub(crate) fn parse_lock_item(item: &str) -> Option<(RepositoryId, Vec<u8>, Vec<
 pub(crate) fn lock_cursor_of(lock: &LockRow) -> String {
     let at = lock.locked_us.map_or_else(|| "-".to_string(), |us| us.to_string());
     format!("{at}.{}", lock_item(lock))
+}
+
+fn event_kind(raw: &str) -> Result<EventKind, Error> {
+    match raw {
+        "push" => Ok(EventKind::Push),
+        "branch" => Ok(EventKind::Branch),
+        "lock" => Ok(EventKind::Lock),
+        "unlock" => Ok(EventKind::Unlock),
+        other => Err(Error::invalid(format!("{MODULE}: no event type {other:?}"))),
+    }
+}
+
+/// `"<at µs>.<id>"` of the oldest entry shown.
+pub(crate) fn event_cursor_of(row: &EventRow) -> String {
+    format!("{}.{}", row.at_us, row.id)
+}
+
+/// A hand-edited cursor is `Invalid` here, never a database error from the timeline query.
+pub(crate) fn parse_event_cursor(raw: &str) -> Result<EventBefore, Error> {
+    let invalid = || Error::invalid(format!("{MODULE}: the older-events cursor is malformed"));
+    let number = |s: &str| {
+        let digits = !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        digits.then(|| s.parse::<i64>().ok()).flatten().ok_or_else(invalid)
+    };
+    let (at, id) = raw.split_once('.').ok_or_else(invalid)?;
+    Ok(EventBefore { at_us: number(at)?, id: number(id)? })
+}
+
+/// A timeline from up to `EVENTS_PAGE_SIZE + 1` rows, newest first; the extra row only says an
+/// older page exists. `filtered`: a type filter narrowed it, so no row is "No events match".
+/// `page`: the Events page's, with its meta and count.
+pub(crate) fn events_body(mut rows: Vec<EventRow>, filtered: bool, page: bool) -> PanelBody {
+    if rows.is_empty() && filtered {
+        return PanelBody::new(Primitive::Empty {
+            title: NO_EVENTS_MATCH.to_string(),
+            detail: "Clear a filter to see more.".to_string(),
+        });
+    }
+    let older = rows.len() > EVENTS_PAGE_SIZE;
+    rows.truncate(EVENTS_PAGE_SIZE);
+    let timeline = Timeline {
+        entries: rows.iter().map(event_entry).collect(),
+        cursor_before: if older { rows.last().map(event_cursor_of) } else { None },
+        live: false,
+        days: true,
+        date_only: false,
+    };
+    let mut body = PanelBody::new(Primitive::Timeline(timeline));
+    if page {
+        let shown = rows.len() as u64;
+        body.meta = Some(EVENTS_META.to_string());
+        body.foot = (shown > 0).then(|| format!("Showing {shown} {}", Noun::new("event", "events").of(shown)));
+    }
+    body
+}
+
+/// The branch's name, else the first 7 hex digits of its id; none for an event on no branch.
+fn event_branch_cell(row: &EventRow) -> Option<Cell> {
+    match (&row.branch_name, &row.branch) {
+        (Some(name), _) => Some(cell(CellKind::Label, name.clone())),
+        (None, Some(branch)) => Some(cell(CellKind::Mono, short_hex(&to_hex(branch)))),
+        (None, None) => None,
+    }
+}
+
+fn short_hex(hex: &str) -> String {
+    hex.get(..7).unwrap_or(hex).to_string()
+}
+
+/// One timeline entry: who did what to which file or branch, its repository and a detail line.
+/// A released lock names no actor: the row's actor is the lock's owner, whoever released it.
+pub(crate) fn event_entry(row: &EventRow) -> TimelineEntry {
+    let short = |hex: &Option<String>| hex.as_deref().map(short_hex);
+    let mut entry = TimelineEntry {
+        at: row.at.clone(),
+        actor: row.actor.as_deref().map(|a| principal(CellKind::User, a)),
+        title: None,
+        verb: String::new(),
+        target: Some(repo_ref(&row.repository)),
+        summary: String::new(),
+        badges: event_branch_cell(row).into_iter().collect(),
+        detail: None,
+        icon: String::new(),
+        tone: None,
+    };
+    let topic = row.topic.as_str();
+    if topic == BRANCH_PUSHED.topic() {
+        entry.verb = "pushed".to_string();
+        entry.icon = "up".to_string();
+        entry.tone = Some(Tone::Accent);
+        if let (Some(from), Some(to)) = (short(&row.previous_head), short(&row.head)) {
+            entry.detail = Some(format!("{from} → {to}"));
+        }
+    } else if topic == BRANCH_CREATED.topic() {
+        entry.verb = "created branch".to_string();
+        entry.icon = "branch".to_string();
+        entry.tone = Some(Tone::Info);
+        entry.detail = short(&row.head).map(|head| format!("at {head}"));
+    } else if topic == BRANCH_DELETED.topic() {
+        entry.verb = "deleted branch".to_string();
+        entry.icon = "branch".to_string();
+        entry.tone = Some(Tone::Err);
+        entry.detail = short(&row.last_head).map(|head| format!("head {head}"));
+    } else if topic == LOCK_CHANGED.topic() && row.locked == Some(true) {
+        entry.verb = "locked".to_string();
+        entry.icon = "lock".to_string();
+        entry.tone = Some(Tone::Warn);
+        entry.summary = row.path.clone().unwrap_or_default();
+    } else if topic == LOCK_CHANGED.topic() {
+        entry.actor = None;
+        entry.verb = "released".to_string();
+        entry.icon = "unlock".to_string();
+        let path = row.path.clone().unwrap_or_default();
+        match row.owner.as_deref().or(row.actor.as_deref()) {
+            Some(owner) => {
+                entry.summary = format!("{path} held by");
+                entry.badges.insert(0, principal(CellKind::User, owner));
+            }
+            None => entry.summary = path,
+        }
+    } else {
+        entry.verb = row.change.clone().unwrap_or_else(|| topic.to_string());
+        entry.icon = "repo".to_string();
+    }
+    entry
+}
+
+/// The last 24 hours' counts. Pushes are counted, not sized: no summary carries a size.
+pub(crate) fn counts_body(c: &EventCounts) -> PanelBody {
+    let pair = |a: i64, b: i64| cell(CellKind::Text, format!("{a} / {b}"));
+    PanelBody::new(Primitive::PropertyList(PropertyList {
+        items: vec![
+            ("Pushes".to_string(), cell(CellKind::Number, c.pushes.to_string())),
+            ("Branches created / deleted".to_string(), pair(c.created, c.deleted)),
+            ("Locks taken / released".to_string(), pair(c.taken, c.released)),
+        ],
+        columns: 1,
+        item: None,
+        code: None,
+    }))
 }
 
 /// A hand-edited cursor is `Invalid` here, never a database error from the page query.
@@ -1497,6 +1747,12 @@ impl Provider for LoreAdmin {
             }
             REPO_LOCKS_COUNT => self.lock_count(&req).await,
             REPO_ACCESS => self.access(&req).await,
+            EVENTS_TIMELINE => self.events(&req, None).await,
+            EVENTS_COUNTS => self.event_counts().await,
+            REPO_EVENTS => {
+                let (id, _) = self.detail(req.entity.as_ref()).await?;
+                self.events(&req, Some(&id)).await
+            }
             other if PAGES.iter().any(|(_, _, _, _, _, _, contribution)| *contribution == other) => {
                 Ok(PanelBody::new(Primitive::Empty {
                     title: "Nothing to show".to_string(),

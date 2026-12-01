@@ -24,12 +24,17 @@ use crate::admin::{
     AUTHZ_ENTITY, EDIT_OVERRIDES, GRANTS_PLAYER, GRANTS_RESOURCE, GRANTS_TAB, INHERIT, NO_ACCESS, REPO_ACCESS,
     TAB_ACCESS,
 };
+use crate::admin::{
+    counts_body, event_cursor_of, events_body, events_link, parse_event_cursor, EVENTS_ALL, EVENTS_COUNTS, EVENTS_META,
+    EVENTS_PAGE_SIZE, EVENTS_PLANE, EVENTS_TIMELINE, EVENT_TYPES, NO_EVENTS_MATCH, PARAM_TYPE, REPO_EVENTS, TAB_EVENTS,
+};
 use crate::admin_reads::{self, After, BranchAfter, BranchQuery, BranchRow, LockFilter, LockRow, RepoQuery, RepoRow, Tiles};
+use crate::admin_reads::{EventCounts, EventKind, EventRow};
 use crate::bridge::Bridge;
 use controlplane::{
     form_spec_errors, ActionPoint, Cell, CellKind, ConfirmTone, Emphasis, EntityRef, FieldKind, FilterKind, InvokeCall,
-    InvokeOutcome, Link, PanelBody, PanelQuery, Point, PrepareCall, Primitive, Provider, ReasonReq, Role, SearchQuery,
-    SortDir, Then, Tone, PROVIDER_SLOT,
+    InvokeOutcome, Layout, Link, PanelBody, PanelQuery, Point, PrepareCall, Primitive, Provider, ReasonReq, Role,
+    SearchQuery, SortDir, Then, Timeline, TimelineEntry, Tone, EVENT_LOG_PAGE, EVENT_LOG_PAGE_MODULE, PROVIDER_SLOT,
 };
 use std::collections::BTreeMap;
 
@@ -110,7 +115,7 @@ fn the_repositories_page_declares_its_tiles_table_counter_and_create_form() {
         assert_eq!(c.min_role, Role::Viewer, "{} is read by a viewer", c.id);
     }
 
-    assert_eq!(m.actions.len(), 5);
+    assert_eq!(m.actions.len(), 11, "five writes, the five timeline type links and the event-plane link");
     let create = &m.actions[0];
     assert_eq!(create.id, REPOS_CREATE);
     assert_eq!(create.point, ActionPoint::PageHead(REPOS.into()));
@@ -1511,4 +1516,256 @@ async fn an_authz_failure_on_effective_actions_fails_the_access_tab() {
     let e = admin.panel(on(&g, REPO_ACCESS)).await.expect_err("actions are unavailable");
     assert_eq!(e.status, Status::Unavailable, "an unreachable actions read never renders a table");
     forget(&pool, &[g]).await;
+}
+
+#[test]
+fn the_events_page_lays_out_its_timeline_and_counts_with_type_links_and_the_event_plane_link() {
+    let m = manifest();
+    let page = m.pages.iter().find(|p| p.id == EVENTS).unwrap();
+    assert_eq!(page.subtitle, "Pushes, branch changes and locks across all repositories.");
+    assert_eq!(page.layout, Layout::Grid21(vec![EVENTS_TIMELINE.into()], vec![EVENTS_COUNTS.into()]));
+    assert_eq!(page.params, [PARAM_TYPE]);
+    let title = |id: &str| m.contributions.iter().find(|c| c.id == id).unwrap().title.clone();
+    assert_eq!((title(EVENTS_TIMELINE), title(EVENTS_COUNTS)), ("Timeline".to_string(), "Last 24 h".to_string()));
+    let tab = m.contributions.iter().find(|c| c.id == REPO_EVENTS).unwrap();
+    let Point::EntityTab { kind, tab, tab_label, columns, params } = &tab.point else { panic!("{:?}", tab.point) };
+    assert_eq!((kind.as_str(), tab.as_str(), tab_label.as_str(), *columns), (KIND, TAB_EVENTS, "Events", 1));
+    assert!(params.is_empty(), "the tab has no type filter");
+
+    let tools: Vec<_> = m.actions.iter().filter(|a| a.point == ActionPoint::PanelTool(EVENTS_TIMELINE.into())).collect();
+    let labels: Vec<&str> = tools.iter().map(|a| a.label.as_str()).collect();
+    assert_eq!(labels, ["All", "push", "branch", "lock", "unlock"]);
+    assert_eq!(tools[0].id, EVENTS_ALL);
+    assert_eq!(tools[0].then, Then::Link(events_link(None)));
+    for (tool, kind) in tools[1..].iter().zip(EVENT_TYPES) {
+        let Then::Link(Link::Page { module, page, params }) = &tool.then else { panic!("{:?}", tool.then) };
+        assert_eq!((module.as_str(), page.as_str()), ("lore", EVENTS));
+        assert_eq!(params.get(PARAM_TYPE).map(String::as_str), Some(kind), "{} narrows to its type", tool.id);
+    }
+    for tool in &tools {
+        assert!(tool.when_empty, "{} stays on a timeline narrowed to nothing", tool.id);
+        assert_eq!((tool.min_role, tool.emphasis), (Role::Viewer, Emphasis::Ghost));
+    }
+    let plane = m.actions.iter().find(|a| a.id == EVENTS_PLANE).unwrap();
+    assert_eq!(plane.point, ActionPoint::PanelTool(EVENTS_COUNTS.into()));
+    assert!(plane.trailing_icon);
+    let Then::Link(Link::Page { module, page, params }) = &plane.then else { panic!("{:?}", plane.then) };
+    assert_eq!((module.as_str(), page.as_str()), (EVENT_LOG_PAGE_MODULE, EVENT_LOG_PAGE));
+    assert!(params.is_empty());
+}
+
+fn event_row(id: i64) -> EventRow {
+    EventRow {
+        id,
+        at: "2026-12-01T10:00:00Z".into(),
+        at_us: 1_000 + id,
+        repository: [7; 16],
+        topic: "lore.branch_pushed".into(),
+        actor: None,
+        branch: None,
+        branch_name: None,
+        path: None,
+        owner: None,
+        locked: None,
+        head: None,
+        previous_head: None,
+        last_head: None,
+        change: None,
+    }
+}
+
+fn timeline(body: &PanelBody) -> &Timeline {
+    match &body.primitive {
+        Primitive::Timeline(t) => t,
+        other => panic!("a Timeline, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_timeline_pages_by_its_oldest_shown_entry_and_a_narrowed_empty_one_says_no_events_match() {
+    let rows: Vec<EventRow> = (0..=EVENTS_PAGE_SIZE as i64).rev().map(event_row).collect();
+    let body = events_body(rows.clone(), false, true);
+    let t = timeline(&body);
+    assert_eq!(t.entries.len(), EVENTS_PAGE_SIZE);
+    assert_eq!(t.cursor_before, Some(event_cursor_of(&rows[EVENTS_PAGE_SIZE - 1])), "older than the last shown");
+    assert!(t.days && !t.live && !t.date_only);
+    assert_eq!(body.meta.as_deref(), Some(EVENTS_META));
+    assert_eq!(body.foot.as_deref(), Some("Showing 50 events"));
+
+    let tab = events_body(rows[..3].to_vec(), false, false);
+    assert_eq!(timeline(&tab).cursor_before, None, "no older page");
+    assert_eq!((tab.meta, tab.foot), (None, None), "the tab draws no meta and no count");
+
+    let Primitive::Empty { title, .. } = events_body(Vec::new(), true, true).primitive else { panic!("Empty") };
+    assert_eq!(title, NO_EVENTS_MATCH);
+    let none = events_body(Vec::new(), false, true);
+    assert!(timeline(&none).entries.is_empty(), "no event at all is the portal's empty timeline");
+    assert_eq!(none.foot, None);
+
+    let before = parse_event_cursor(&event_cursor_of(&rows[3])).unwrap();
+    assert_eq!((before.at_us, before.id), (rows[3].at_us, rows[3].id));
+    for bad in ["", "12", "a.1", "1.", "1.-2", "1.2.3"] {
+        assert_eq!(parse_event_cursor(bad).expect_err(bad).status, Status::Invalid, "{bad:?}");
+    }
+
+    let counts = counts_body(&EventCounts { pushes: 4, created: 3, deleted: 1, taken: 29, released: 22 });
+    let Primitive::PropertyList(list) = counts.primitive else { panic!("PropertyList") };
+    let items: Vec<(&str, &str)> = list.items.iter().map(|(k, v)| (k.as_str(), v.value.as_str())).collect();
+    assert_eq!(items, [("Pushes", "4"), ("Branches created / deleted", "3 / 1"), ("Locks taken / released", "29 / 22")]);
+}
+
+/// An event of `repo` `ago` before now on the branch of 16 bytes of `branch`, with `summary`.
+async fn summary_event(
+    pool: &PgPool,
+    repo: &RepositoryId,
+    branch: Option<u8>,
+    topic: &str,
+    ago: &str,
+    actor: Option<&str>,
+    summary: &str,
+) {
+    sqlx::query(
+        "INSERT INTO lore.events (at, repository, topic, branch, actor, summary) \
+         VALUES (now() - $1::text::interval, $2, $3, $4, $5, $6::jsonb)",
+    )
+    .bind(ago)
+    .bind(&repo[..])
+    .bind(topic)
+    .bind(branch.map(|b| vec![b; 16]))
+    .bind(actor)
+    .bind(summary)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+fn verbs(entries: &[TimelineEntry]) -> Vec<&str> {
+    entries.iter().map(|e| e.verb.as_str()).collect()
+}
+
+#[tokio::test]
+async fn the_timelines_read_granted_events_newest_first_by_type_and_page_by_keyset() {
+    let Some(pool) = migrated().await else { return };
+    let (g, p) = (fresh_id(&pool).await, fresh_id(&pool).await);
+    committed(&pool, &g, &format!("t9i-{}", to_hex(&g)), true, &[(1, "main")]).await;
+    committed(&pool, &p, &format!("t9i-{}", to_hex(&p)), false, &[]).await;
+    let lock = "lore.lock_changed";
+    summary_event(&pool, &g, None, "lore.repository_changed", "6 minutes", Some("p0"), r#"{"change":"registered"}"#)
+        .await;
+    let pushed = r#"{"branch_name":"main","previous_head":"aaaaaaaa11","head":"bbbbbbbb22"}"#;
+    summary_event(&pool, &g, Some(1), PUSHED, "5 minutes", Some("p1"), pushed).await;
+    let created = r#"{"branch_name":"feat","head":"cccccccc33"}"#;
+    summary_event(&pool, &g, Some(2), "lore.branch_created", "4 minutes", None, created).await;
+    let deleted = r#"{"branch_name":"feat","last_head":"dddddddd44"}"#;
+    summary_event(&pool, &g, Some(2), "lore.branch_deleted", "3 minutes", None, deleted).await;
+    let taken = r#"{"path":"Maps/a.umap","owner":"p2","locked":true}"#;
+    summary_event(&pool, &g, Some(1), lock, "2 minutes", Some("p2"), taken).await;
+    let released = r#"{"path":"Maps/b.umap","owner":"p3","locked":false}"#;
+    summary_event(&pool, &g, Some(9), lock, "1 minute", Some("p3"), released).await;
+    summary_event(&pool, &p, Some(1), PUSHED, "1 minute", Some("p1"), pushed).await;
+    let admin = LoreAdmin::new(pool.clone(), Arc::new(Unused), None, None, None);
+
+    let tab = admin.panel(on(&g, REPO_EVENTS)).await.unwrap();
+    let t = timeline(&tab);
+    assert_eq!(verbs(&t.entries), ["released", "locked", "deleted branch", "created branch", "pushed", "registered"]);
+    assert!(t.entries.iter().all(|e| e.target == Some(repo_ref(&g))), "every entry names its repository");
+    let [released, locked, deleted, created, pushed, registered] = &t.entries[..] else { panic!("six entries") };
+    assert_eq!(released.actor, None, "the owner is not who released it");
+    assert_eq!((released.summary.as_str(), released.icon.as_str()), ("Maps/b.umap held by", "unlock"));
+    let badges: Vec<(CellKind, &str)> = released.badges.iter().map(|c| (c.kind, c.value.as_str())).collect();
+    assert_eq!(badges, [(CellKind::User, "p3"), (CellKind::Mono, "0909090")], "a gone branch is its short id");
+    assert_eq!(released.badges[0].label.as_ref().map(|l| l.kind.as_str()), Some("player"));
+    assert_eq!(locked.actor.as_ref().map(|a| a.value.as_str()), Some("p2"));
+    assert_eq!((locked.summary.as_str(), locked.tone), ("Maps/a.umap", Some(Tone::Warn)));
+    assert_eq!(locked.badges[0].value, "main", "a lock's branch is named from lore.branch_heads");
+    assert_eq!((deleted.detail.as_deref(), deleted.tone), (Some("head ddddddd"), Some(Tone::Err)));
+    assert_eq!((created.detail.as_deref(), created.badges[0].value.as_str()), (Some("at ccccccc"), "feat"));
+    assert_eq!((pushed.detail.as_deref(), pushed.icon.as_str()), (Some("aaaaaaa → bbbbbbb"), "up"));
+    assert_eq!(pushed.actor.as_ref().and_then(|a| a.label.as_ref()).map(|l| l.id.as_str()), Some("p1"));
+    assert!(registered.badges.is_empty());
+    assert!(t.entries[0].at.ends_with('Z') && t.entries[0].at.contains('T'), "{}", t.entries[0].at);
+    assert_eq!((tab.meta.as_ref(), tab.foot.as_ref()), (None, None));
+    let typed = admin.panel(with(on(&g, REPO_EVENTS), PARAM_TYPE, "push")).await.unwrap();
+    assert_eq!(timeline(&typed).entries.len(), 6, "the tab has no type filter");
+    let e = admin.panel(on(&p, REPO_EVENTS)).await.expect_err("pending");
+    assert_eq!(e.status, Status::NotFound);
+
+    let mut conn = pool.acquire().await.unwrap();
+    for (kind, want) in [
+        (EventKind::Push, vec!["pushed"]),
+        (EventKind::Branch, vec!["deleted branch", "created branch"]),
+        (EventKind::Lock, vec!["locked"]),
+        (EventKind::Unlock, vec!["released"]),
+    ] {
+        let rows = admin_reads::events(&mut conn, Some(&g), Some(kind), None, 10).await.unwrap();
+        let entries: Vec<TimelineEntry> = rows.iter().map(crate::admin::event_entry).collect();
+        assert_eq!(verbs(&entries), want, "{kind:?}");
+    }
+    assert!(admin_reads::events(&mut conn, Some(&p), None, None, 10).await.unwrap().is_empty(), "pending: hidden");
+    let mut seen = Vec::new();
+    let mut before = None;
+    loop {
+        let rows = admin_reads::events(&mut conn, Some(&g), None, before.as_ref(), 4).await.unwrap();
+        seen.extend(rows.iter().take(3).map(|r| r.topic.clone()));
+        if rows.len() <= 3 {
+            break;
+        }
+        before = Some(parse_event_cursor(&event_cursor_of(&rows[2])).unwrap());
+    }
+    assert_eq!(seen.len(), 6, "every event once across pages: {seen:?}");
+    drop(conn);
+
+    let page = admin.panel(with(panel_query(EVENTS_TIMELINE), PARAM_TYPE, "lock")).await.unwrap();
+    let t = timeline(&page);
+    assert!(t.entries.iter().all(|e| e.verb == "locked"), "{:?}", verbs(&t.entries));
+    assert!(t.entries.iter().any(|e| e.target == Some(repo_ref(&g))), "this repository's lock is on the page");
+    assert_eq!(page.meta.as_deref(), Some(EVENTS_META));
+    let bad = admin.panel(with(panel_query(EVENTS_TIMELINE), PARAM_TYPE, "protect")).await.expect_err("no such type");
+    assert_eq!(bad.status, Status::Invalid);
+    let mut older = panel_query(EVENTS_TIMELINE);
+    older.before = Some("yesterday".into());
+    assert_eq!(admin.panel(older).await.expect_err("malformed").status, Status::Invalid);
+    forget(&pool, &[g, p]).await;
+}
+
+#[tokio::test]
+async fn the_counts_read_the_last_24_hours_of_granted_events_by_kind() {
+    let Some(pool) = migrated().await else { return };
+    let (a, pending) = (fresh_id(&pool).await, fresh_id(&pool).await);
+    let mut tx = pool.begin().await.unwrap();
+    exec(&mut tx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ", &[]).await;
+    let before = admin_reads::event_counts(&mut tx).await.unwrap();
+    repo(&mut tx, &a, "t9i-counts", true, "now()").await;
+    repo(&mut tx, &pending, "t9i-counts-p", false, "now()").await;
+    let lock = |locked: bool| format!(r#"{{"locked":{locked}}}"#);
+    let insert = "INSERT INTO lore.events (at, repository, topic, summary) \
+                  VALUES (now() - $1::text::interval, $2, $3, $4::jsonb)";
+    for (repo_id, topic, ago, summary) in [
+        (&a, PUSHED, "1 hour", "{}".to_string()),
+        (&a, PUSHED, "23 hours", "{}".to_string()),
+        (&a, PUSHED, "25 hours", "{}".to_string()),
+        (&pending, PUSHED, "1 hour", "{}".to_string()),
+        (&a, "lore.branch_created", "1 hour", "{}".to_string()),
+        (&a, "lore.branch_deleted", "1 hour", "{}".to_string()),
+        (&a, "lore.lock_changed", "1 hour", lock(true)),
+        (&a, "lore.lock_changed", "2 hours", lock(true)),
+        (&a, "lore.lock_changed", "1 hour", lock(false)),
+        (&a, "lore.repository_changed", "1 hour", "{}".to_string()),
+    ] {
+        sqlx::query(insert).bind(ago).bind(&repo_id[..]).bind(topic).bind(summary).execute(&mut *tx).await.unwrap();
+    }
+    let after = admin_reads::event_counts(&mut tx).await.unwrap();
+    tx.rollback().await.unwrap();
+    let moved = EventCounts {
+        pushes: after.pushes - before.pushes,
+        created: after.created - before.created,
+        deleted: after.deleted - before.deleted,
+        taken: after.taken - before.taken,
+        released: after.released - before.released,
+    };
+    assert_eq!(
+        moved,
+        EventCounts { pushes: 2, created: 1, deleted: 1, taken: 2, released: 1 },
+        "the last 24 hours of granted repositories only"
+    );
 }
