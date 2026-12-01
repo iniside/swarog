@@ -6,17 +6,22 @@ use super::fake_lore::FakeLore;
 use super::token_cache::{token, Mint};
 use super::*;
 use crate::admin::{
-    create_form, cursor_of, manifest, parse_cursor, repos_body, tiles_body, LoreAdmin, BILLING, EVENTS,
-    FIELD_DEFAULT_BRANCH, FIELD_DESCRIPTION, FIELD_NAME, KIND, LOCKS, NAME_TAKEN, NO_LORESERVER, PARAM_LOCKS,
-    REPOS, REPOS_COUNT, REPOS_CREATE, REPOS_LIST, REPOS_TILES, REPO_PROTECTION, REPO_PROTECTION_SAVE, REQUIRED,
-    SECTION, SERVER, WITHOUT_LOCKS, WITH_LOCKS,
+    branch_cursor_of, branches_body, clone_fact, create_form, cursor_of, manifest, parse_branch_cursor, parse_cursor,
+    repo_ref, repos_body, tiles_body, LoreAdmin, BILLING, EVENTS, FIELD_BRANCH, FIELD_DEFAULT_BRANCH,
+    FIELD_DESCRIPTION, FIELD_NAME, FIELD_PROTECTED, KIND, LOCKS, NAME_TAKEN, NO_LORESERVER, NO_SUCH_BRANCH,
+    PAGE_SIZE, PARAM_BRANCH, PARAM_LOCKS, REPOS, REPOS_COUNT, REPOS_CREATE, REPOS_LIST, REPOS_TILES, REPO_BRANCHES,
+    REPO_BRANCHES_COUNT, REPO_FACT_CLONE, REPO_FACT_ID, REPO_HEADER, REPO_LABEL, REPO_PROTECTION,
+    REPO_PROTECTION_SAVE, REQUIRED, SECTION, SERVER, SEVERAL_BRANCHES, TAB_BRANCHES, WITHOUT_LOCKS, WITH_LOCKS,
 };
-use crate::admin_reads::{self, After, LockFilter, RepoQuery, RepoRow, Tiles};
+use crate::admin_reads::{
+    self, After, BranchAfter, BranchQuery, BranchRow, BranchTopics, LockFilter, RepoQuery, RepoRow, Tiles,
+};
 use crate::bridge::Bridge;
 use controlplane::{
-    form_spec_errors, ActionPoint, CellKind, Emphasis, FieldKind, InvokeCall, InvokeOutcome, Link, PanelBody,
-    PanelQuery, Point, Primitive, Provider, Role, SortDir, Then, Tone, PROVIDER_SLOT,
+    form_spec_errors, ActionPoint, Cell, CellKind, Emphasis, EntityRef, FieldKind, InvokeCall, InvokeOutcome, Link,
+    PanelBody, PanelQuery, Point, Primitive, Provider, Role, SearchQuery, SortDir, Then, Tone, PROVIDER_SLOT,
 };
+use std::collections::BTreeMap;
 
 /// The one provider `init` contributed.
 fn provider(ctx: &Context) -> Arc<dyn Provider> {
@@ -142,7 +147,7 @@ async fn without_a_bridge_the_provider_builds_and_a_loreserver_write_is_unavaila
     let (ctx, _module) = try_wired(Arc::new(Silent), env(&[])).unwrap();
     let provider = provider(&ctx);
     assert_eq!(provider.manifest(), manifest());
-    for action in ["lock.force-unlock", REPOS_CREATE] {
+    for action in ["lock.force-unlock", REPOS_CREATE, REPO_PROTECTION_SAVE] {
         let e = provider.invoke(call(action, &[(FIELD_NAME, "games/new")])).await.expect_err("no loreserver to call");
         assert_eq!(e.status, Status::Unavailable, "{action}: {e:?}");
         assert!(e.msg.contains(NO_LORESERVER), "{action}: {e:?}");
@@ -151,10 +156,15 @@ async fn without_a_bridge_the_provider_builds_and_a_loreserver_write_is_unavaila
 
 /// A provider whose bridge points at `fake`, its token minted as `t1`; its pool is never used.
 async fn provider_on(fake: &FakeLore) -> LoreAdmin {
+    provider_over(fake, lazy_pool()).await
+}
+
+/// `provider_on` reading lore's tables through `pool`.
+async fn provider_over(fake: &FakeLore, pool: PgPool) -> LoreAdmin {
     let addr = fake.serve(None).await;
     let config = config_of(&bridge_vars(&format!("http://{addr}"))).unwrap().unwrap();
     let bridge = Bridge::new(config, Mint::answering(vec![token("t1"), token("t2")]));
-    LoreAdmin::new(lazy_pool(), Some(Arc::new(bridge)), None, None)
+    LoreAdmin::new(pool, Some(Arc::new(bridge)), None, None)
 }
 
 #[tokio::test]
@@ -348,14 +358,28 @@ async fn exec(conn: &mut sqlx::PgConnection, sql: &str, binds: &[&[u8]]) {
 
 const PUSHED: &str = "lore.branch_pushed";
 
-/// A `topic` event of `repo` `ago` before now, by `actor`.
+/// A `topic` event of `repo` `ago` before now, by `actor`, naming no branch.
 async fn event(conn: &mut sqlx::PgConnection, repo: &RepositoryId, topic: &str, ago: &str, actor: Option<&str>) {
+    branch_event(conn, repo, None, topic, ago, actor).await;
+}
+
+/// `event` on the branch whose id is 16 bytes of `branch`, or on none.
+async fn branch_event(
+    conn: &mut sqlx::PgConnection,
+    repo: &RepositoryId,
+    branch: Option<u8>,
+    topic: &str,
+    ago: &str,
+    actor: Option<&str>,
+) {
     sqlx::query(
-        "INSERT INTO lore.events (at, repository, topic, actor, summary) VALUES (now() - $1::text::interval, $2, $3, $4, '{}')",
+        "INSERT INTO lore.events (at, repository, topic, branch, actor, summary) \
+         VALUES (now() - $1::text::interval, $2, $3, $4, $5, '{}')",
     )
     .bind(ago)
     .bind(&repo[..])
     .bind(topic)
+    .bind(branch.map(|b| vec![b; 16]))
     .bind(actor)
     .execute(&mut *conn)
     .await
@@ -370,8 +394,25 @@ async fn repo(conn: &mut sqlx::PgConnection, id: &RepositoryId, name: &str, gran
 }
 
 async fn lock(conn: &mut sqlx::PgConnection, id: &RepositoryId, hash: u8, locked_at: &str) {
+    lock_on(conn, id, 1, hash, locked_at).await;
+}
+
+/// A lock on the branch whose id is 16 bytes of `branch`.
+async fn lock_on(conn: &mut sqlx::PgConnection, id: &RepositoryId, branch: u8, hash: u8, locked_at: &str) {
     let sql = format!("INSERT INTO lore.locks (repository, branch, hash, path, owner, locked_at) VALUES ($1, $2, $3, 'a', 'ana', {locked_at})");
-    exec(conn, &sql, &[&id[..], &[1; 16], &[hash]]).await;
+    exec(conn, &sql, &[&id[..], &[branch; 16], &[hash]]).await;
+}
+
+/// The branch `name` of `repo` whose id is 16 bytes of `branch`.
+async fn branch(conn: &mut sqlx::PgConnection, repo: &RepositoryId, branch: u8, name: &str) {
+    sqlx::query("INSERT INTO lore.branch_heads (repository, branch, name, head) VALUES ($1, $2, $3, $4)")
+        .bind(&repo[..])
+        .bind(vec![branch; 16])
+        .bind(name)
+        .bind(vec![branch; 20])
+        .execute(&mut *conn)
+        .await
+        .unwrap();
 }
 
 /// Inside one REPEATABLE READ transaction, rolled back: other tests' commits stay out of the
@@ -495,4 +536,317 @@ async fn the_page_draws_from_the_tables_without_a_bridge() {
     assert_eq!(admin.panel(bad).await.expect_err("hand-edited cursor").status, Status::Invalid);
     let e = admin.panel(panel_query("repos.nothing")).await.expect_err("undeclared");
     assert_eq!(e.status, Status::NotFound);
+}
+
+// The repository page.
+
+fn branch_row_of(id: u8, name: &str, updated_ago_s: Option<i64>, pusher: Option<&str>, locks: i64) -> BranchRow {
+    BranchRow { branch: vec![id; 16], name: name.into(), head: vec![0xab; 4], updated_ago_s, pusher: pusher.map(Into::into), locks }
+}
+
+/// The Branches tab's link to the branch `name` of `repo`.
+fn branch_link(repo: &RepositoryId, name: &str) -> Link {
+    let params = BTreeMap::from([(PARAM_BRANCH.to_string(), name.to_string())]);
+    Link::EntityTab { entity: repo_ref(repo), tab: TAB_BRANCHES.into(), params }
+}
+
+fn the_cell(body: &PanelBody) -> &Cell {
+    match &body.primitive {
+        Primitive::Cell(c) => c,
+        other => panic!("a Cell, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_branches_table_links_each_row_to_its_tab_highlights_the_selected_and_draws_updated() {
+    let repo = [7u8; 16];
+    let rows = vec![
+        branch_row_of(1, "dev", Some(7_200), Some("player-1"), 2),
+        branch_row_of(2, "main", Some(3_600), None, 0),
+        branch_row_of(3, "old", None, None, 0),
+    ];
+    let body = branches_body(&repo, rows, 5, false, Some("main"));
+    assert_eq!(body.meta.as_deref(), Some("3 of 5"));
+    let t = table(&body);
+    let labels: Vec<_> = t.columns.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels, ["Branch", "Head", "Updated", "vs default", "Protected", "Locks"]);
+    assert_eq!((t.page.total, t.page.next_cursor.as_deref()), (Some(5), None));
+    assert_eq!(t.search_placeholder.as_deref(), Some("Branch name"));
+    assert_eq!(t.rows.iter().map(|r| r.highlight).collect::<Vec<_>>(), [false, true, false], "the selected branch only");
+    for (row, name) in t.rows.iter().zip(["dev", "main", "old"]) {
+        assert_eq!(row.entity, None);
+        assert_eq!((row.cells[0].value.as_str(), row.cells[0].link.as_ref()), (name, Some(&branch_link(&repo, name))));
+    }
+
+    let dev = &t.rows[0].cells;
+    assert_eq!((dev[1].kind, dev[1].value.as_str()), (CellKind::Mono, "abababab"));
+    assert_eq!((dev[2].kind, dev[2].value.as_str(), dev[2].row), (CellKind::Dim, "2 h ago", true));
+    assert_eq!(dev[2].more.iter().map(|c| (c.kind, c.value.as_str())).collect::<Vec<_>>(), [(CellKind::User, "player-1")]);
+    let pusher = dev[2].more[0].label.as_ref().map(|l| (l.kind.as_str(), l.id.as_str()));
+    assert_eq!(pusher, Some(("player", "player-1")), "the pusher is labelled as a player");
+    assert_eq!((dev[3].value.as_str(), dev[4].value.as_str()), ("—", "—"), "neither is readable");
+    assert_eq!((dev[5].kind, dev[5].value.as_str()), (CellKind::Number, "2"));
+    let main = &t.rows[1].cells;
+    assert_eq!(main[2].value, controlplane::ago(3_600));
+    assert!(main[2].more.is_empty(), "an event naming no pusher shows none");
+    assert_eq!((main[5].kind, main[5].value.as_str()), (CellKind::Number, "0"));
+    let old = &t.rows[2].cells;
+    assert_eq!((old[2].kind, old[2].value.as_str(), old[2].more.len()), (CellKind::Muted, "—", 0), "no event");
+
+    let narrowed = branches_body(&repo, vec![branch_row_of(1, "dev", None, None, 0)], 5, true, None);
+    assert_eq!(narrowed.meta.as_deref(), Some("1 of 5"));
+    let t = table(&narrowed);
+    assert_eq!(t.page.total, None, "a searched table has no pager total");
+    assert!(!t.rows[0].highlight, "nothing selected, nothing highlighted");
+}
+
+#[test]
+fn a_branch_cursor_round_trips_and_a_hand_edited_one_is_invalid() {
+    let rows: Vec<_> = (0..=PAGE_SIZE as u8).map(|i| branch_row_of(i, &format!("release.{i:02}"), None, None, 0)).collect();
+    let last = rows[PAGE_SIZE - 1].clone();
+    let t = table(&branches_body(&[1; 16], rows, PAGE_SIZE as i64 + 1, false, None)).clone();
+    assert_eq!(t.rows.len(), PAGE_SIZE);
+    let cursor = t.page.next_cursor.expect("a full page has a cursor");
+    assert_eq!(cursor, branch_cursor_of(&last));
+    let after = parse_branch_cursor(&cursor).unwrap();
+    assert_eq!(after, BranchAfter { name: last.name.clone(), branch: last.branch.clone() }, "a dotted name survives");
+    let id = "ab".repeat(16);
+    for raw in ["", "main", "zz.main", "ab.main", &id, &format!("{id}x.main")] {
+        let e = parse_branch_cursor(raw).expect_err(raw);
+        assert_eq!(e.status, Status::Invalid, "{raw:?}");
+    }
+}
+
+#[test]
+fn the_clone_fact_names_the_host_or_draws_a_dash() {
+    let c = clone_fact(Some("lore.example.com:7443"), "games/main");
+    assert_eq!((c.kind, c.value.as_str()), (CellKind::Mono, "lore://lore.example.com:7443/games/main"));
+    let c = clone_fact(None, "games/main");
+    assert_eq!((c.kind, c.value.as_str()), (CellKind::Muted, "—"));
+}
+
+#[tokio::test]
+async fn the_clone_host_is_a_bare_host_or_init_fails() {
+    assert_eq!(crate::clone_host(&*env(&[])).unwrap(), None, "unset");
+    let host = crate::clone_host(&*env(&[(crate::CLONE_HOST_VAR, "lore.example.com:7443")])).unwrap();
+    assert_eq!(host.as_deref(), Some("lore.example.com:7443"));
+    let refused = "invalid LORE_CLONE_HOST: a host holds no whitespace, control character, '/', '@', '?' or '#'";
+    let cases = [
+        ("", "invalid LORE_CLONE_HOST: blank"),
+        (" ", refused),
+        ("lore host", refused),
+        ("lore\u{7}host", refused),
+        ("lore.example.com/x", refused),
+        ("user@lore.example.com", refused),
+        ("lore.example.com?x", refused),
+        ("lore.example.com#x", refused),
+    ];
+    for (value, expect) in cases {
+        let e = crate::clone_host(&*env(&[(crate::CLONE_HOST_VAR, value)])).expect_err(value);
+        assert_eq!(e.to_string(), expect, "{value:?}");
+    }
+    let e = try_wired(Arc::new(Silent), env(&[(crate::CLONE_HOST_VAR, "a/b")])).map(|_| ()).expect_err("a path");
+    assert!(format!("{e:#}").contains(refused), "init reads it: {e:#}");
+    assert!(try_wired(Arc::new(Silent), env(&[(crate::CLONE_HOST_VAR, "lore.test")])).is_ok());
+}
+
+/// Inside one transaction, rolled back.
+#[tokio::test]
+async fn the_branches_read_the_newest_push_or_creation_and_count_locks_per_branch() {
+    let Some(pool) = migrated().await else { return };
+    let (id, other) = (fresh_id(&pool).await, fresh_id(&pool).await);
+    let mut tx = pool.begin().await.unwrap();
+    repo(&mut tx, &id, &format!("t9f-{}", to_hex(&id)), true, "now()").await;
+    repo(&mut tx, &other, &format!("t9f-{}", to_hex(&other)), true, "now()").await;
+    for (b, name) in [(1, "pushed"), (2, "created"), (3, "locked"), (4, "quiet"), (5, "anon"), (6, "quiet")] {
+        branch(&mut tx, &id, b, name).await;
+    }
+    let created = "lore.branch_created";
+    branch_event(&mut tx, &id, Some(1), PUSHED, "2 hours", Some("player-1")).await;
+    branch_event(&mut tx, &id, Some(1), created, "5 hours", None).await;
+    branch_event(&mut tx, &id, Some(1), "lore.lock_changed", "10 minutes", Some("player-9")).await;
+    event(&mut tx, &id, PUSHED, "1 minute", Some("player-8")).await;
+    branch_event(&mut tx, &id, Some(2), PUSHED, "3 hours", Some("player-2")).await;
+    branch_event(&mut tx, &id, Some(2), created, "1 hour", Some("svc")).await;
+    branch_event(&mut tx, &id, Some(3), "lore.lock_changed", "1 minute", Some("player-3")).await;
+    branch_event(&mut tx, &id, Some(5), PUSHED, "30 minutes", None).await;
+    branch_event(&mut tx, &other, Some(4), PUSHED, "1 minute", Some("player-7")).await;
+    lock_on(&mut tx, &id, 1, 1, "now()").await;
+    lock_on(&mut tx, &id, 1, 2, "NULL").await;
+    lock_on(&mut tx, &id, 3, 1, "now()").await;
+    lock_on(&mut tx, &other, 4, 1, "now()").await;
+
+    let topics = BranchTopics { pushed: PUSHED, created };
+    let query = |search, after, limit| BranchQuery { repository: &id, topics, search, after, limit };
+    let rows = admin_reads::branches(&mut tx, &query(None, None, 10)).await.unwrap();
+    let shown: Vec<_> = rows.iter().map(|r| (r.name.as_str(), r.branch[0], r.updated_ago_s, r.pusher.as_deref(), r.locks)).collect();
+    assert_eq!(
+        shown,
+        [
+            ("anon", 5, Some(1_800), None, 0),
+            ("created", 2, Some(3_600), None, 0),
+            ("locked", 3, None, None, 1),
+            ("pushed", 1, Some(7_200), Some("player-1"), 2),
+            ("quiet", 4, None, None, 0),
+            ("quiet", 6, None, None, 0),
+        ],
+        "a creation is newer than a push and names no pusher; a lock event and a branchless push never count"
+    );
+    assert_eq!(rows[0].head, vec![5; 20]);
+
+    let mut paged = Vec::new();
+    let mut after: Option<BranchAfter> = None;
+    loop {
+        let q = BranchQuery { repository: &id, topics, search: None, after: after.as_ref(), limit: 1 };
+        let page = admin_reads::branches(&mut tx, &q).await.unwrap();
+        let Some(row) = page.first() else { break };
+        paged.push((row.name.clone(), row.branch[0]));
+        after = Some(parse_branch_cursor(&branch_cursor_of(row)).unwrap());
+    }
+    let all: Vec<_> = rows.iter().map(|r| (r.name.clone(), r.branch[0])).collect();
+    assert_eq!(paged, all, "the cursor walks every row once, across two branches of one name");
+
+    let searched = admin_reads::branches(&mut tx, &query(Some("UIE"), None, 10)).await.unwrap();
+    assert_eq!(searched.iter().map(|r| r.branch[0]).collect::<Vec<_>>(), [4, 6], "the search ignores case");
+    assert_eq!(admin_reads::branch_count(&mut tx, &id).await.unwrap(), 6);
+    let names = admin_reads::branch_names(&mut tx, &id).await.unwrap();
+    assert_eq!(names, ["anon", "created", "locked", "pushed", "quiet"], "distinct, by name");
+    assert_eq!(admin_reads::selected_branch(&mut tx, &id, Some("pushed")).await.unwrap().as_deref(), Some("pushed"));
+    assert_eq!(admin_reads::selected_branch(&mut tx, &id, Some("nope")).await.unwrap().as_deref(), Some("anon"));
+    assert_eq!(admin_reads::selected_branch(&mut tx, &id, None).await.unwrap().as_deref(), Some("anon"));
+    assert_eq!(admin_reads::selected_branch(&mut tx, &other, None).await.unwrap(), None, "no branch");
+    assert_eq!(admin_reads::branch_ids(&mut tx, &id, "quiet").await.unwrap(), [vec![4; 16], vec![6; 16]]);
+
+    let head = admin_reads::repository(&mut tx, &id, PUSHED).await.unwrap().unwrap();
+    assert_eq!((head.registered_by.as_str(), head.last_push_ago_s, head.pusher.as_deref()), ("p0", Some(60), Some("player-8")));
+    tx.rollback().await.unwrap();
+}
+
+/// Commits `id` as `name` with `branches` (id byte, name); `forget` deletes it.
+async fn committed(pool: &PgPool, id: &RepositoryId, name: &str, granted: bool, branches: &[(u8, &str)]) {
+    let mut conn = pool.acquire().await.unwrap();
+    repo(&mut conn, id, name, granted, "now()").await;
+    for (b, branch_name) in branches {
+        branch(&mut conn, id, *b, branch_name).await;
+    }
+}
+
+async fn forget(pool: &PgPool, ids: &[RepositoryId]) {
+    let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
+    sqlx::query("DELETE FROM lore.repositories WHERE id = ANY($1)").bind(&ids).execute(pool).await.unwrap();
+}
+
+fn on(id: &RepositoryId, contribution: &str) -> PanelQuery {
+    PanelQuery { entity: Some(repo_ref(id)), ..panel_query(contribution) }
+}
+
+fn with_branch(mut q: PanelQuery, branch: &str) -> PanelQuery {
+    q.params.insert(PARAM_BRANCH.into(), branch.into());
+    q
+}
+
+#[tokio::test]
+async fn the_repository_page_reads_a_granted_repository_through_the_provider() {
+    let Some(pool) = migrated().await else { return };
+    let (g, p, unknown) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
+    let prefix = format!("t9f-{}", to_hex(&g));
+    let name = format!("{prefix}-g");
+    committed(&pool, &g, &name, true, &[(1, "main"), (2, "dev")]).await;
+    committed(&pool, &p, &format!("{prefix}-p"), false, &[(3, "main")]).await;
+    lock_on(&mut pool.acquire().await.unwrap(), &g, 2, 1, "now()").await;
+    let hosted = LoreAdmin::new(pool.clone(), None, None, Some("lore.test:7443".into()));
+    let bare = LoreAdmin::new(pool.clone(), None, None, None);
+
+    let header = hosted.panel(on(&g, REPO_HEADER)).await.unwrap();
+    let Primitive::EntityHeader(h) = &header.primitive else { panic!("{header:?}") };
+    assert_eq!((h.title.as_str(), h.crumb.as_deref()), (name.as_str(), Some(name.as_str())));
+    let malformed = EntityRef { kind: KIND.into(), id: "not-hex".into() };
+    for (what, entity) in [("unknown", repo_ref(&unknown)), ("pending", repo_ref(&p)), ("malformed", malformed)] {
+        for contribution in [REPO_HEADER, REPO_BRANCHES, REPO_FACT_ID] {
+            let q = PanelQuery { entity: Some(entity.clone()), ..panel_query(contribution) };
+            let e = hosted.panel(q).await.expect_err(what);
+            assert_eq!(e.status, Status::NotFound, "{what} {contribution}: {e:?}");
+        }
+    }
+
+    let clone = hosted.panel(on(&g, REPO_FACT_CLONE)).await.unwrap();
+    assert_eq!(the_cell(&clone).value, format!("lore://lore.test:7443/{name}"));
+    let clone = bare.panel(on(&g, REPO_FACT_CLONE)).await.unwrap();
+    assert_eq!((the_cell(&clone).kind, the_cell(&clone).value.as_str()), (CellKind::Muted, "—"), "no LORE_CLONE_HOST");
+    assert_eq!(the_cell(&hosted.panel(on(&g, REPO_FACT_ID)).await.unwrap()).value, to_hex(&g));
+    assert_eq!(the_cell(&hosted.panel(on(&g, REPO_BRANCHES_COUNT)).await.unwrap()).value, "2");
+
+    let highlighted = |body: &PanelBody| {
+        table(body).rows.iter().filter(|r| r.highlight).map(|r| r.cells[0].value.clone()).collect::<Vec<_>>()
+    };
+    let first = hosted.panel(on(&g, REPO_BRANCHES)).await.unwrap();
+    assert_eq!(highlighted(&first), ["dev"], "with no branch named, the first by name");
+    let t = table(&first);
+    assert_eq!(t.rows.iter().map(|r| r.cells[5].value.as_str()).collect::<Vec<_>>(), ["1", "0"], "locks per branch");
+    assert_eq!(t.rows[1].cells[0].link, Some(branch_link(&g, "main")));
+    let main = hosted.panel(with_branch(on(&g, REPO_BRANCHES), "main")).await.unwrap();
+    assert_eq!(highlighted(&main), ["main"]);
+    let unknown_branch = hosted.panel(with_branch(on(&g, REPO_BRANCHES), "nope")).await.unwrap();
+    assert_eq!(highlighted(&unknown_branch), ["dev"], "an unknown name selects the first");
+    let protection = hosted.panel(with_branch(on(&g, REPO_PROTECTION), "main")).await.unwrap();
+    assert_eq!(protection.heading.as_deref(), Some("main"));
+
+    let mut labels = panel_query(REPO_LABEL);
+    labels.refs = vec![to_hex(&g), to_hex(&p), to_hex(&unknown), "bad".into()];
+    let Primitive::ColumnCells(cells) = hosted.panel(labels).await.unwrap().primitive else { panic!("ColumnCells") };
+    let shown: Vec<_> = cells.iter().map(|(k, c)| (k.clone(), c.value.clone())).collect();
+    assert_eq!(shown, [(to_hex(&g), name.clone())], "granted repositories only");
+
+    let search = |kind: &str, q: &str| SearchQuery { module: "lore".into(), kind: kind.into(), q: q.into(), limit: 10 };
+    let hits = hosted.search(search(KIND, &prefix.to_uppercase())).await.unwrap();
+    assert_eq!(hits.len(), 1, "the pending repository is no hit: {hits:?}");
+    assert_eq!((hits[0].title.as_str(), &hits[0].link), (name.as_str(), &Link::Entity(repo_ref(&g))));
+    assert_eq!((hits[0].subtitle.as_str(), hits[0].badge.as_deref()), ("2 branches", Some("1 lock")));
+    assert!(hosted.search(search("player", &prefix)).await.unwrap().is_empty(), "another kind");
+    assert!(hosted.search(search(KIND, "  ")).await.unwrap().is_empty(), "a blank query");
+    forget(&pool, &[g, p]).await;
+}
+
+fn save(id: &RepositoryId, input: &[(&str, &str)]) -> InvokeCall {
+    InvokeCall { entity: Some(repo_ref(id)), ..call(REPO_PROTECTION_SAVE, input) }
+}
+
+fn errors(pairs: &[(&str, &str)]) -> InvokeOutcome {
+    InvokeOutcome::FieldErrors(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect())
+}
+
+#[tokio::test]
+async fn save_protects_or_unprotects_the_named_branch_and_names_the_missing_role() {
+    let Some(pool) = migrated().await else { return };
+    let (g, p) = (fresh_id(&pool).await, fresh_id(&pool).await);
+    let prefix = format!("t9f-{}", to_hex(&g));
+    committed(&pool, &g, &format!("{prefix}-g"), true, &[(1, "main"), (2, "dup"), (3, "dup")]).await;
+    committed(&pool, &p, &format!("{prefix}-p"), false, &[(4, "main")]).await;
+    let fake = FakeLore::default();
+    let admin = provider_over(&fake, pool.clone()).await;
+
+    let protect = admin.invoke(save(&g, &[(FIELD_BRANCH, " main "), (FIELD_PROTECTED, "true")])).await.unwrap();
+    let InvokeOutcome::Ok { message, .. } = protect else { panic!("{protect:?}") };
+    assert!(message.contains("Sent BranchProtect for main"), "{message}");
+    let off = admin.invoke(save(&g, &[(FIELD_BRANCH, "main")])).await.unwrap();
+    let InvokeOutcome::Ok { message, .. } = off else { panic!("{off:?}") };
+    assert!(message.contains("Sent BranchUnprotect for main"), "an absent switch is off: {message}");
+    assert_eq!(fake.state.lock().unwrap().protected, [(vec![1; 16], true), (vec![1; 16], false)]);
+
+    let unknown = admin.invoke(save(&g, &[(FIELD_BRANCH, "nope"), (FIELD_PROTECTED, "true")])).await.unwrap();
+    assert_eq!(unknown, errors(&[(FIELD_BRANCH, NO_SUCH_BRANCH)]));
+    let several = admin.invoke(save(&g, &[(FIELD_BRANCH, "dup"), (FIELD_PROTECTED, "true")])).await.unwrap();
+    assert_eq!(several, errors(&[(FIELD_BRANCH, SEVERAL_BRANCHES)]));
+    let blank = admin.invoke(save(&g, &[(FIELD_BRANCH, " "), (FIELD_PROTECTED, "yes")])).await.unwrap();
+    assert_eq!(blank, errors(&[(FIELD_BRANCH, REQUIRED), (FIELD_PROTECTED, "must be true or false")]));
+    let pending = admin.invoke(save(&p, &[(FIELD_BRANCH, "main")])).await.expect_err("not granted");
+    assert_eq!(pending.status, Status::NotFound, "{pending:?}");
+    assert_eq!(fake.state.lock().unwrap().protected.len(), 2, "none of these calls loreserver");
+
+    fake.state.lock().unwrap().deny_protect = true;
+    let e = admin.invoke(save(&g, &[(FIELD_BRANCH, "main"), (FIELD_PROTECTED, "true")])).await.expect_err("PERMISSION_DENIED");
+    assert_eq!(e.status, Status::Unavailable, "{e:?}");
+    assert!(e.msg.contains("global admin role") && e.msg.contains("lore-bridge"), "names the role and the client: {e:?}");
+    assert_eq!(fake.state.lock().unwrap().protected.len(), 2);
+    forget(&pool, &[g, p]).await;
 }

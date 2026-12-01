@@ -83,6 +83,9 @@ pub(super) struct FakeState {
     pub(super) taken: Vec<String>,
     /// `RepositoryCreate` answers `PERMISSION_DENIED`, as for a client without `create-repo`.
     pub(super) deny_create: bool,
+    /// `BranchProtect` and `BranchUnprotect` answer `PERMISSION_DENIED`, as for a client without lore's
+    /// global admin role.
+    pub(super) deny_protect: bool,
     /// What `ServerInfo` answers.
     pub(super) info: ServerInfoResponse,
     /// The partition of each `Subscribe` that answered its headers.
@@ -124,6 +127,17 @@ pub(super) fn wire_lock(branch: &[u8], hash: &[u8], path: &str, owner: &str) -> 
 impl FakeLore {
     pub(super) fn seen(&self) -> Vec<Seen> {
         self.state.lock().unwrap().seen.clone()
+    }
+
+    /// Records a `BranchProtect` (`on`) or `BranchUnprotect` of `branch`, or refuses it under
+    /// `deny_protect`.
+    fn protect(&self, branch: Vec<u8>, on: bool) -> Result<(), GrpcStatus> {
+        let mut state = self.state.lock().unwrap();
+        if state.deny_protect {
+            return Err(GrpcStatus::permission_denied("the fake denies the admin role"));
+        }
+        state.protected.push((branch, on));
+        Ok(())
     }
 
     /// Sends `event` to every open subscription.
@@ -396,13 +410,13 @@ impl AdminService for FakeLore {
 impl LegacyRevisionService for FakeLore {
     async fn branch_protect(&self, request: Request<legacy::BranchProtectRequest>) -> Answer<legacy::BranchProtectResponse> {
         self.check("BranchProtect", &request)?;
-        self.state.lock().unwrap().protected.push((request.into_inner().branch.to_vec(), true));
+        self.protect(request.into_inner().branch.to_vec(), true)?;
         Ok(Response::new(legacy::BranchProtectResponse {}))
     }
 
     async fn branch_unprotect(&self, request: Request<legacy::BranchUnprotectRequest>) -> Answer<legacy::BranchUnprotectResponse> {
         self.check("BranchUnprotect", &request)?;
-        self.state.lock().unwrap().protected.push((request.into_inner().branch.to_vec(), false));
+        self.protect(request.into_inner().branch.to_vec(), false)?;
         Ok(Response::new(legacy::BranchUnprotectResponse {}))
     }
 
