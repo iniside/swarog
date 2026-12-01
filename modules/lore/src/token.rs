@@ -1,0 +1,92 @@
+//! The bridge's service token: minted through accounts' `ServiceTokens` for the bridge client and
+//! lore's audience, cached, and renewed when under [`RENEW_MARGIN`] remains or loreserver refuses it.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use accountsapi::ServiceTokens;
+use opsapi::Status;
+use tokio::sync::Mutex;
+use tokio::time::Instant;
+
+use crate::bridge::{BridgeConfig, Secret, CLIENT_ID_VAR, CLIENT_SECRET_VAR};
+
+/// A cached token is renewed once less than this remains of its life.
+pub(crate) const RENEW_MARGIN: Duration = Duration::from_secs(120);
+
+pub(crate) struct TokenCache {
+    mint: Arc<dyn ServiceTokens>,
+    client_id: String,
+    client_secret: Secret,
+    audience: String,
+    /// How long a setup error is answered before the mint is asked again: the sweep period.
+    setup_retry: Duration,
+    state: Mutex<State>,
+}
+
+enum State {
+    Empty,
+    Cached { token: Secret, renew_at: Instant },
+    /// The mint refused the bridge's setup; it is not asked again before `until`.
+    Refused { reason: String, until: Instant },
+}
+
+impl TokenCache {
+    pub(crate) fn new(mint: Arc<dyn ServiceTokens>, config: &BridgeConfig) -> TokenCache {
+        TokenCache {
+            mint,
+            client_id: config.client_id.clone(),
+            client_secret: config.client_secret.clone(),
+            audience: config.audience.clone(),
+            setup_retry: config.sweep,
+            state: Mutex::new(State::Empty),
+        }
+    }
+
+    /// The cached token, or a fresh one when it is due for renewal or gone. A refused client
+    /// (`Unauthorized`) or one without access to the audience (`Forbidden`) is a setup error:
+    /// logged, answered without asking the mint until the sweep period has passed.
+    pub(crate) async fn bearer(&self) -> anyhow::Result<Secret> {
+        let mut state = self.state.lock().await;
+        let now = Instant::now();
+        match &*state {
+            State::Cached { token, renew_at } if now < *renew_at => return Ok(token.clone()),
+            State::Refused { reason, until } if now < *until => anyhow::bail!("{reason}"),
+            _ => {}
+        }
+        let minted = self
+            .mint
+            .mint_service_token(self.client_id.clone(), self.client_secret.expose().to_owned(), self.audience.clone())
+            .await;
+        match minted {
+            Ok(minted) => {
+                let life = Duration::from_secs(u64::try_from(minted.expires_in_secs).unwrap_or(0));
+                let token = Secret::new(minted.token);
+                *state = State::Cached { token: token.clone(), renew_at: now + life.saturating_sub(RENEW_MARGIN) };
+                Ok(token)
+            }
+            Err(e) if matches!(e.status, Status::Forbidden | Status::Unauthorized) => {
+                let reason = if e.status == Status::Forbidden {
+                    format!(
+                        "lore bridge: client {} has no access to {}: grant it a global lore role holding read",
+                        self.client_id, self.audience
+                    )
+                } else {
+                    format!("lore bridge: accounts refused client {}: check {CLIENT_ID_VAR} and {CLIENT_SECRET_VAR}", self.client_id)
+                };
+                tracing::error!("{reason}");
+                *state = State::Refused { reason: reason.clone(), until: now + self.setup_retry };
+                Err(anyhow::anyhow!(reason))
+            }
+            Err(e) => Err(anyhow::anyhow!("lore bridge: minting the service token failed: {e}")),
+        }
+    }
+
+    /// Drops `token` when it is still the cached one: loreserver answered it `UNAUTHENTICATED`.
+    pub(crate) async fn reject(&self, token: &Secret) {
+        let mut state = self.state.lock().await;
+        if matches!(&*state, State::Cached { token: cached, .. } if cached == token) {
+            *state = State::Empty;
+        }
+    }
+}

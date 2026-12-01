@@ -33,17 +33,23 @@
 //! (`CREATE TABLE IF NOT EXISTS` keeps an older table): the remedy is `DROP SCHEMA lore
 //! CASCADE` and a fresh boot, no data migration.
 
+#[cfg_attr(not(test), expect(dead_code, reason = "the bridge task (lore-event-bridge step 4c) reads the config"))]
+mod bridge;
 mod catalog;
+#[cfg_attr(not(test), expect(dead_code, reason = "the bridge task (lore-event-bridge step 4c) builds the client"))]
+mod client;
 mod grpc;
 #[cfg_attr(not(test), expect(dead_code, reason = "no bridge task calls the reconcile yet"))]
 mod reconcile;
 mod service;
 mod store;
+#[cfg_attr(not(test), expect(dead_code, reason = "the bridge task (lore-event-bridge step 4c) takes the token"))]
+mod token;
 
 use std::ffi::OsString;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use accountsapi::{Directory, TokenVerifier, SWAROG_AUDIENCE};
+use accountsapi::{Directory, ServiceTokens, TokenVerifier, SWAROG_AUDIENCE};
 use async_trait::async_trait;
 use authzapi::{is_web_audience, AuthzCatalog, AuthzQuery, AuthzWrite, ResourceServer};
 use catalog::CatalogState;
@@ -94,6 +100,7 @@ pub struct Lore {
     catalog_state: Arc<CatalogState>,
     server_state: Arc<CatalogState>,
     declaring: Mutex<Option<JoinHandle<()>>>,
+    bridge: OnceLock<bridge::Bridge>,
 }
 
 impl Default for Lore {
@@ -115,6 +122,7 @@ impl Lore {
             catalog_state: Arc::new(CatalogState::new("lore resource kind not declared yet".into())),
             server_state: Arc::new(CatalogState::new("lore resource server not declared yet".into())),
             declaring: Mutex::new(None),
+            bridge: OnceLock::new(),
         }
     }
 
@@ -160,6 +168,7 @@ impl Module for Lore {
             .clone();
         let server = catalog::resource_server(&*self.env)?;
         let login_audience = login_audience(&*self.env)?;
+        let bridge = bridge::config(&*self.env, server.as_ref())?;
         match &server {
             Some(server) => tracing::info!(
                 audience = %server.audience,
@@ -174,6 +183,14 @@ impl Module for Lore {
         let query = registry.require::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY);
         let verifier = registry.require::<dyn TokenVerifier>(accountsapi::token_verifier_rpc::REGISTRY_KEY);
         let directory = registry.require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY);
+        match bridge {
+            Some(config) => {
+                tracing::info!(url = %config.url, "lore: the event bridge is configured");
+                let mint = registry.require::<dyn ServiceTokens>(accountsapi::service_tokens_rpc::REGISTRY_KEY);
+                let _ = self.bridge.set(bridge::Bridge::new(config, mint));
+            }
+            None => tracing::info!("lore: LORE_GRPC_URL unset, so no event bridge"),
+        }
         self.catalog
             .set(catalog)
             .map_err(|_| anyhow::anyhow!("lore.init ran twice"))?;

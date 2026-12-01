@@ -1887,4 +1887,8 @@ async fn user_get_and_user_find_answer_from_the_directory() {
     assert_code(found, Code::Unavailable, "accounts unreachable");
 }
 
+mod bridge_config;
+mod fake_lore;
+mod lore_client;
 mod reconcile;
+mod token_cache;

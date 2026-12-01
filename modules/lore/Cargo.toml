@@ -27,13 +27,18 @@ lore-wire = { workspace = true }
 # transaction that settles a registration.
 bus = { workspace = true }
 loreevents = { workspace = true }
-# `tls-ring`: for the lore event bridge's https dial to loreserver (lore-event-bridge step 4).
-# ring only; aws-lc-rs must stay out.
-tonic = { workspace = true, features = ["tls-ring"] }
+tonic = { workspace = true }
+# The event bridge's https dial to loreserver through its own connector: rustls on the ring
+# provider (tokio-rustls), the OS trust store (rustls-platform-verifier), and hyper-util's
+# TokioIo, which tonic's custom connector takes. aws-lc-rs must stay out.
+rustls = { workspace = true }
+rustls-platform-verifier = { workspace = true }
+tokio-rustls = { workspace = true }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 axum = { workspace = true }
 futures = { workspace = true }
 sqlx = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
 tracing = { workspace = true }
@@ -43,4 +48,9 @@ testdb = { workspace = true }
 # A real durable plane over the test pool, so an emitted event is a real `asyncevents.events` row.
 asyncevents = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
+# The fake loreserver: a loopback HTTP/2 server (over TLS with an rcgen test CA) serving
+# lore-wire's server side.
+rcgen = { workspace = true }
+hyper = { version = "1", default-features = false, features = ["server", "http2"] }
+# `test-util`: the token cache's renewal runs on a paused clock.
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "test-util"] }

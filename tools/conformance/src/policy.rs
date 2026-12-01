@@ -1749,6 +1749,50 @@ fn lore() -> Entry {
                         bad_value: "https://lore.example.com",
                         expect: "invalid LORE_LOGIN_AUDIENCE: an http:// or https:// audience names a resource server",
                     },
+                    // The bridge: each variable's own value is checked first, then the combination.
+                    // One valid bridge variable alone executes the missing-LORE_AUDIENCE refusal; a
+                    // partial trio and a CA file with an http URL need several variables, pinned by
+                    // lore's bridge_config tests, as is a CA file that holds no certificate.
+                    EnvCase {
+                        var: "LORE_GRPC_URL",
+                        bad_value: "http://lore.example.com:41337",
+                        expect: "LORE_GRPC_URL is set but LORE_AUDIENCE is not",
+                    },
+                    EnvCase {
+                        var: "LORE_BRIDGE_CLIENT_ID",
+                        bad_value: "lore-bridge",
+                        expect: "LORE_BRIDGE_CLIENT_ID is set but LORE_AUDIENCE is not",
+                    },
+                    EnvCase {
+                        var: "LORE_BRIDGE_CLIENT_SECRET",
+                        bad_value: "bridge-secret",
+                        expect: "LORE_BRIDGE_CLIENT_SECRET is set but LORE_AUDIENCE is not",
+                    },
+                    EnvCase {
+                        var: "LORE_GRPC_URL",
+                        bad_value: "ftp://lore.example.com",
+                        expect: "invalid LORE_GRPC_URL: the scheme must be http or https",
+                    },
+                    EnvCase {
+                        var: "LORE_BRIDGE_CLIENT_ID",
+                        bad_value: "   ",
+                        expect: "invalid LORE_BRIDGE_CLIENT_ID: blank",
+                    },
+                    EnvCase {
+                        var: "LORE_BRIDGE_CLIENT_SECRET",
+                        bad_value: "   ",
+                        expect: "invalid LORE_BRIDGE_CLIENT_SECRET: blank",
+                    },
+                    EnvCase {
+                        var: "LORE_GRPC_CA_FILE",
+                        bad_value: "no/such/lore-ca.pem",
+                        expect: "invalid LORE_GRPC_CA_FILE: cannot read",
+                    },
+                    EnvCase {
+                        var: "LORE_BRIDGE_SWEEP_SECS",
+                        bad_value: "0",
+                        expect: "invalid LORE_BRIDGE_SWEEP_SECS",
+                    },
                 ])),
             ),
             (Convention::InputByteCaps, na("lore serves no op, so it takes no caller-supplied field")),
