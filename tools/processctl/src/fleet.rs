@@ -201,8 +201,8 @@ pub const PROOF_LORE_GRPC_URL: &str = "http://127.0.0.1:8102";
 /// by SQL; nothing else creates it, and the `Development` flavor runs no bridge.
 pub const PROOF_LORE_BRIDGE_CLIENT_ID: &str = "splitproof-lore-bridge";
 /// The secret of [`PROOF_LORE_BRIDGE_CLIENT_ID`] (`LORE_BRIDGE_CLIENT_SECRET`), seeded as its
-/// digest. A fixed dev value, like the signing KEK: it guards a client that only exists in a
-/// proof database.
+/// digest. A fixed dev value, like the signing KEK: it guards a client that exists only while a
+/// proof run is under way, `tools/splitproof` deleting it and its role once its proof phase ends.
 pub const PROOF_LORE_BRIDGE_CLIENT_SECRET: &str = "cs_splitproof-lore-bridge-secret";
 /// The `Proof` bridge's sweep period (`LORE_BRIDGE_SWEEP_SECS`), so a new repository and a
 /// change the fake makes are reconciled within seconds instead of the 60 s default.

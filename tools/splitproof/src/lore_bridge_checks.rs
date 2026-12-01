@@ -281,6 +281,30 @@ pub(super) async fn seed_client(pool: &PgPool) -> Result<()> {
     Ok(())
 }
 
+/// Deletes what [`seed_client`] wrote, the client's global role on kind `lore` and the client
+/// (its codes and tokens go with it, by cascade), so a run leaves no client with a known secret
+/// holding lore's creator role on the shared database. Called once after the proof phase, the
+/// monolith phase needing both rows; best-effort and never fatal, like the wallet knobs' clear:
+/// it runs on the failure path too, and each delete runs whether or not the other failed.
+pub(super) async fn clear_client(pool: &PgPool) {
+    let role = sqlx::query(
+        "DELETE FROM authz.global_roles WHERE kind = 'lore' AND principal_kind = 'client' AND principal_id = $1",
+    )
+    .bind(PROOF_LORE_BRIDGE_CLIENT_ID)
+    .execute(pool)
+    .await;
+    if let Err(e) = role {
+        println!("[splitproof] WARN: could not delete the lore bridge client's global role: {e}");
+    }
+    let client = sqlx::query("DELETE FROM accounts.oidc_clients WHERE client_id = $1")
+        .bind(PROOF_LORE_BRIDGE_CLIENT_ID)
+        .execute(pool)
+        .await;
+    if let Err(e) = client {
+        println!("[splitproof] WARN: could not delete the lore bridge's client: {e}");
+    }
+}
+
 /// `[LB1{tag}]`-`[LB3{tag}]` against the fleet whose accounts issues tokens as `issuer`. A
 /// database fault is ONE named failing check, `[LB0{tag}]`.
 pub(super) async fn assertions(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, tag: &str) {

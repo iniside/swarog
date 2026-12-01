@@ -827,9 +827,12 @@ async fn run(root: PathBuf, run_dir: PathBuf) -> Result<u32> {
     // The whole proof runs inside `proof_phase` so its result can be CAPTURED: the wallet
     // starter-grant knobs are a config write this harness made, and they must be undone on
     // the failure path too — a run that dies mid-proof otherwise leaves the box granting
-    // every later `devctl up monolith` registration 100 gold.
+    // every later `devctl up monolith` registration 100 gold. The lore bridge's client and its
+    // global creator role on lore are removed the same way: a known secret left on the shared
+    // database would hold creator on every lore repository.
     let phase = proof_phase(&ctx, &pool, &idp, &lore.fake, fleet, &mut p).await;
     clear_wallet_starter_config(&pool).await;
+    lore_bridge_checks::clear_client(&pool).await;
 
     let sorted = match expected_red::sort(&expected_red, &p.names, &p.fail) {
         Ok(sorted) => sorted,
