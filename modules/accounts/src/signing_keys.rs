@@ -15,7 +15,9 @@ use accountsapi::PublicJwk;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-pub(crate) const KEK_ENV: &str = "ACCOUNTS_SIGNING_KEK";
+pub const KEK_ENV: &str = "ACCOUNTS_SIGNING_KEK";
+/// The env variable `accountsctl rotate-kek` reads the KEK it re-seals the keys under from.
+pub const NEW_KEK_ENV: &str = "ACCOUNTS_SIGNING_KEK_NEW";
 pub(crate) const ISSUER_ENV: &str = "ACCOUNTS_OIDC_ISSUER";
 
 /// How long a JWKS read from the DB is served before a request reads the keys again.
@@ -81,11 +83,12 @@ impl std::fmt::Debug for SigningKek {
 }
 
 impl SigningKek {
-    /// Standard base64 of exactly 32 bytes, canonical padding; the error never holds the value.
-    pub(crate) fn parse(raw: &str) -> anyhow::Result<SigningKek> {
+    /// Standard base64 of exactly 32 bytes, canonical padding, read from the env variable `env`,
+    /// which its errors name; the error never holds the value.
+    pub(crate) fn parse(env: &str, raw: &str) -> anyhow::Result<SigningKek> {
         if raw.trim().is_empty() {
             anyhow::bail!(
-                "invalid {KEK_ENV}: blank; set standard base64 of 32 random bytes \
+                "invalid {env}: blank; set standard base64 of 32 random bytes \
                  (openssl rand -base64 32)"
             );
         }
@@ -93,7 +96,7 @@ impl SigningKek {
         match bytes {
             Some(key) => Ok(SigningKek(key)),
             None => anyhow::bail!(
-                "invalid {KEK_ENV}: not standard base64 of exactly 32 bytes \
+                "invalid {env}: not standard base64 of exactly 32 bytes \
                  (openssl rand -base64 32)"
             ),
         }
@@ -107,18 +110,24 @@ impl SigningKek {
 
 /// The KEK an env value names: unset is `None`; blank, malformed or non-UTF-8 is an error.
 pub(crate) fn kek_from(raw: Option<OsString>) -> anyhow::Result<Option<SigningKek>> {
+    kek_from_as(KEK_ENV, raw)
+}
+
+fn kek_from_as(env: &str, raw: Option<OsString>) -> anyhow::Result<Option<SigningKek>> {
     let Some(raw) = raw else { return Ok(None) };
-    let raw = raw
-        .into_string()
-        .map_err(|_| anyhow::anyhow!("invalid {KEK_ENV}: not UTF-8"))?;
-    SigningKek::parse(&raw).map(Some)
+    let raw = raw.into_string().map_err(|_| anyhow::anyhow!("invalid {env}: not UTF-8"))?;
+    SigningKek::parse(env, &raw).map(Some)
 }
 
 /// [`kek_from`] where an unset variable is an error too.
 pub(crate) fn required_kek(raw: Option<OsString>) -> anyhow::Result<SigningKek> {
-    kek_from(raw)?.ok_or_else(|| {
+    required_kek_as(KEK_ENV, raw)
+}
+
+fn required_kek_as(env: &str, raw: Option<OsString>) -> anyhow::Result<SigningKek> {
+    kek_from_as(env, raw)?.ok_or_else(|| {
         anyhow::anyhow!(
-            "{KEK_ENV} is required: standard base64 of 32 random bytes (openssl rand -base64 32) \
+            "{env} is required: standard base64 of 32 random bytes (openssl rand -base64 32) \
              that seals accounts' OIDC signing keys"
         )
     })
@@ -404,6 +413,68 @@ pub(crate) async fn rotate_signing_key(
     .await?;
     tx.commit().await?;
     Ok(Rotated { retiring_kid, active_kid: key.kid })
+}
+
+/// The kids [`reseal_signing_keys`] sealed under the new KEK, in byte order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resealed {
+    pub kids: Vec<String>,
+}
+
+/// Re-seals every row of `accounts.signing_keys`, whatever its status, from the KEK in `old`
+/// (the value of [`KEK_ENV`]) to the KEK in `new` (the value of [`NEW_KEK_ENV`]) in one
+/// transaction. A row that does not open under the old KEK fails it, naming the kid, with no
+/// row written. Run it with accounts stopped, then restart accounts with the new KEK.
+pub async fn reseal_signing_keys(
+    pool: &sqlx::PgPool,
+    old: Option<OsString>,
+    new: Option<OsString>,
+) -> anyhow::Result<Resealed> {
+    let old = required_kek(old)?;
+    let new = required_kek_as(NEW_KEK_ENV, new)?;
+    reseal_in(pool, crate::SIGNING_KEYS_SCHEMA, &old, &new).await
+}
+
+/// [`reseal_signing_keys`] on `{schema}.signing_keys`. The table lock is the one rotation
+/// takes, so a rotation or boot insert cannot add a row under the old KEK behind the read.
+pub(crate) async fn reseal_in(
+    pool: &sqlx::PgPool,
+    schema: &str,
+    old: &SigningKek,
+    new: &SigningKek,
+) -> anyhow::Result<Resealed> {
+    let mut tx = pool.begin().await?;
+    sqlx::query(&format!("LOCK TABLE {schema}.signing_keys IN SHARE ROW EXCLUSIVE MODE"))
+        .execute(&mut *tx)
+        .await?;
+    let rows: Vec<(String, Vec<u8>, Vec<u8>)> = sqlx::query_as(&format!(
+        "SELECT kid, sealed_key, nonce FROM {schema}.signing_keys ORDER BY kid COLLATE \"C\""
+    ))
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut resealed = Vec::with_capacity(rows.len());
+    for (kid, sealed, nonce) in rows {
+        let Some(plain) = open(old, &kid, &nonce, &sealed) else {
+            anyhow::bail!(
+                "accounts: signing key {kid} in {schema}.signing_keys does not open under \
+                 {KEK_ENV}; no key was re-sealed"
+            );
+        };
+        let (nonce, sealed) = seal(new, &kid, &plain)?;
+        resealed.push((kid, nonce, sealed));
+    }
+    for (kid, nonce, sealed) in &resealed {
+        sqlx::query(&format!(
+            "UPDATE {schema}.signing_keys SET sealed_key = $2, nonce = $3 WHERE kid = $1"
+        ))
+        .bind(kid)
+        .bind(sealed)
+        .bind(nonce)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(Resealed { kids: resealed.into_iter().map(|(kid, _, _)| kid).collect() })
 }
 
 /// Turns every `retiring` key older than the active key `retired` once the active key's

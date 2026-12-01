@@ -59,6 +59,8 @@ mod signing_keys;
 mod store;
 mod web;
 
+pub use signing_keys::{reseal_signing_keys, Resealed, KEK_ENV, NEW_KEK_ENV};
+
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;

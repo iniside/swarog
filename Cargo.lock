@@ -76,6 +76,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "accountsctl"
+version = "0.1.0"
+dependencies = [
+ "accounts",
+ "anyhow",
+ "sqlx",
+ "tokio",
+]
+
+[[package]]
 name = "accountsevents"
 version = "0.1.0"
 dependencies = [

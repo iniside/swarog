@@ -7,8 +7,8 @@ use super::*;
 use super::hosted_login::client;
 use crate::jwt::Tokens;
 use crate::signing_keys::{
-    self, kek_from, migrate_signing_keys, oidc_issuer, open, required_kek, seal, thumbprint,
-    Clock, NewKey, SigningKek, SigningKeys, JWKS_CACHE_TTL, PUBLISH_WINDOW,
+    self, kek_from, migrate_signing_keys, oidc_issuer, open, required_kek, reseal_in, seal,
+    thumbprint, Clock, NewKey, SigningKek, SigningKeys, JWKS_CACHE_TTL, PUBLISH_WINDOW,
 };
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
 use ring::signature::{
@@ -23,7 +23,7 @@ fn os(value: &str) -> Option<OsString> {
 }
 
 fn other_kek() -> SigningKek {
-    SigningKek::parse(&STANDARD.encode([9u8; 32])).unwrap()
+    SigningKek::parse(crate::KEK_ENV, &STANDARD.encode([9u8; 32])).unwrap()
 }
 
 async fn scratch_schema(pool: &PgPool, label: &str) -> String {
@@ -810,4 +810,91 @@ async fn the_prune_retires_only_retiring_keys_older_than_the_active_key() {
     assert_eq!(status(&older), "retired");
     assert_eq!(status(&active), "active");
     assert_eq!(status(&newer.kid), "retiring", "a key newer than the active key was retired");
+}
+
+/// A re-seal moves every row, whatever its status, to the new KEK: each opens under it to the
+/// same private key and no longer under the old, kid, status and public key unchanged, and a
+/// boot under the new KEK accepts the table.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reseal_moves_every_key_to_the_new_kek() {
+    let Some(pool) = test_pool().await else { return };
+    let schema = booted_schema(&pool, "reseal").await;
+    signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await.unwrap();
+    sqlx::query(&format!(
+        "UPDATE {schema}.signing_keys SET status = 'retired' WHERE status = 'retiring'"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+    signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await.unwrap();
+    let before = key_rows(&pool, &schema).await;
+    let resealed = reseal_in(&pool, &schema, &dev_kek(), &other_kek()).await.unwrap();
+    let after = key_rows(&pool, &schema).await;
+    let reboot = migrate_signing_keys(&pool, &schema, &other_kek()).await;
+    drop_schema(&pool, &schema).await;
+
+    let statuses: Vec<&str> = before.iter().map(|r| r.1.as_str()).collect();
+    for status in ["active", "retiring", "retired"] {
+        assert!(statuses.contains(&status), "{statuses:?}");
+    }
+    assert_eq!(resealed.kids, before.iter().map(|r| r.0.clone()).collect::<Vec<_>>());
+    assert_eq!(before.len(), after.len());
+    for (b, a) in before.iter().zip(&after) {
+        assert_eq!((&b.0, &b.1, &b.2), (&a.0, &a.1, &a.2));
+        let plain = open(&dev_kek(), &b.0, &b.4, &b.3).unwrap();
+        assert_eq!(open(&other_kek(), &a.0, &a.4, &a.3), Some(plain));
+        assert!(open(&dev_kek(), &a.0, &a.4, &a.3).is_none());
+    }
+    reboot.unwrap();
+}
+
+/// A row the old KEK does not open, sorted after a row it does, refuses the re-seal naming
+/// that kid and leaves every row as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reseal_refuses_a_key_the_old_kek_does_not_open_and_writes_no_row() {
+    let Some(pool) = test_pool().await else { return };
+    let schema = booted_schema(&pool, "resealrefuse").await;
+    let (nonce, sealed) = seal(&other_kek(), "~stray", b"key").unwrap();
+    sqlx::query(&format!(
+        "INSERT INTO {schema}.signing_keys (kid, alg, sealed_key, nonce, public_jwk, status) \
+         VALUES ('~stray', 'ES256', $1, $2, '{{}}'::jsonb, 'retired')"
+    ))
+    .bind(&sealed)
+    .bind(&nonce)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let before = key_rows(&pool, &schema).await;
+    let third = SigningKek::parse(crate::KEK_ENV, &STANDARD.encode([7u8; 32])).unwrap();
+    let refused = reseal_in(&pool, &schema, &dev_kek(), &third).await;
+    let after = key_rows(&pool, &schema).await;
+    drop_schema(&pool, &schema).await;
+
+    assert_eq!(before.last().map(|r| r.0.as_str()), Some("~stray"));
+    let err = format!("{:#}", refused.expect_err("a key the old KEK does not open must refuse"));
+    assert!(
+        err.contains(&format!(
+            "signing key ~stray in {schema}.signing_keys does not open under ACCOUNTS_SIGNING_KEK"
+        )),
+        "{err}"
+    );
+    assert_eq!(before, after);
+}
+
+/// The public entry parses both KEKs before it touches the database, each error naming its
+/// own variable and never the value.
+#[tokio::test]
+async fn the_reseal_entry_refuses_a_missing_or_malformed_kek_by_name() {
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .connect_lazy("postgres://nobody@127.0.0.1:1/none")
+        .unwrap();
+    let dev = os(testdb::DEV_ACCOUNTS_SIGNING_KEK);
+    let missing_new = crate::reseal_signing_keys(&pool, dev.clone(), None).await.unwrap_err();
+    assert!(missing_new.to_string().starts_with("ACCOUNTS_SIGNING_KEK_NEW is required"));
+    let bad_new = crate::reseal_signing_keys(&pool, dev, os("c2VjcmV0")).await.unwrap_err();
+    let bad_new = format!("{bad_new:#}");
+    assert!(bad_new.starts_with("invalid ACCOUNTS_SIGNING_KEK_NEW:"), "{bad_new}");
+    assert!(!bad_new.contains("c2VjcmV0"), "{bad_new}");
+    let bad_old = crate::reseal_signing_keys(&pool, os("c2VjcmV0"), None).await.unwrap_err();
+    assert!(format!("{bad_old:#}").starts_with("invalid ACCOUNTS_SIGNING_KEK:"));
 }

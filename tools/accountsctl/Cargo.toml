@@ -1,0 +1,18 @@
+[package]
+name = "accountsctl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The accounts operator CLI. `rotate-kek` calls accounts' own `reseal_signing_keys`, so the
+# seal format and the KEK parse stay in the module; no module depends on this tool.
+[[bin]]
+name = "accountsctl"
+path = "src/main.rs"
+
+[dependencies]
+accounts = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+anyhow = { workspace = true }

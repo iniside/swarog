@@ -688,7 +688,8 @@ pub(crate) static GHOST_PLAYER: tokio::sync::RwLock<()> = tokio::sync::RwLock::c
 /// The KEK every test that migrates schema `accounts` seals with, so a test run and a dev
 /// fleet on the same database open each other's keys.
 pub(crate) fn dev_kek() -> crate::signing_keys::SigningKek {
-    crate::signing_keys::SigningKek::parse(testdb::DEV_ACCOUNTS_SIGNING_KEK).unwrap()
+    crate::signing_keys::SigningKek::parse(crate::KEK_ENV, testdb::DEV_ACCOUNTS_SIGNING_KEK)
+        .unwrap()
 }
 
 /// The access tokens of schema `accounts` under [`dev_kek`] and the default issuer.
