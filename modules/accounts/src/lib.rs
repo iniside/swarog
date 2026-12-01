@@ -1846,7 +1846,8 @@ impl accountsapi::Auth for Service {
 // Durable prune reaction — refresh tokens, token families, delete tickets, browser sessions
 // and revocations all carry a TTL filtered on read, so accounts reacts to the seeded daily
 // `accounts-sessions-prune` schedule and deletes the expired rows of all five on the
-// DELIVERY tx (exactly-once with the checkpoint advance).
+// DELIVERY tx (exactly-once with the checkpoint advance); the same fire retires the
+// `retiring` signing keys past `signing_keys::RETIRE_AFTER`.
 // Copied from audit's prune: subscribe raw by the CONTRACT descriptor's topic const, no
 // `schedulerevents::Fired` payload-type import — the handler parses only `name`.
 // ============================================================================
@@ -1908,6 +1909,11 @@ impl TxHandler for PruneHandler {
             self.svc
                 .store
                 .prune_expired_revocations(conn)
+                .await
+                .map_err(BusError::transport)?;
+            self.svc
+                .tokens
+                .retire_signing_keys(conn)
                 .await
                 .map_err(BusError::transport)?;
             Ok(())

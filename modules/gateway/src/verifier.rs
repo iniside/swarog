@@ -94,8 +94,9 @@ pub(crate) const PULL_INTERVAL: Duration = accountsapi::TOKEN_STATE_PULL_INTERVA
 /// The bound on one `token_state` call.
 pub(crate) const PULL_TIMEOUT: Duration = Duration::from_secs(4);
 /// The oldest snapshot [`JwtVerifier`] verifies with, measured from the instant its pull
-/// started; past it every bearer answers [`VerifyUnavailable`].
-pub(crate) const SNAPSHOT_MAX_AGE: Duration = Duration::from_secs(60);
+/// started; past it every bearer answers [`VerifyUnavailable`]. The contract's constant, which
+/// accounts' signing-key publish window is built on.
+pub(crate) const SNAPSHOT_MAX_AGE: Duration = accountsapi::TOKEN_STATE_MAX_AGE;
 
 /// The clocks [`JwtVerifier`] reads: wall time for a token's `iat` and `exp`, and a
 /// monotonic instant for the age of its snapshot.

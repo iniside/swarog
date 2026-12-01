@@ -5,9 +5,10 @@
 
 use super::*;
 use super::hosted_login::client;
+use crate::jwt::Tokens;
 use crate::signing_keys::{
-    kek_from, migrate_signing_keys, oidc_issuer, open, required_kek, seal, thumbprint, Clock,
-    NewKey, SigningKek, SigningKeys, JWKS_CACHE_TTL,
+    self, kek_from, migrate_signing_keys, oidc_issuer, open, required_kek, seal, thumbprint,
+    Clock, NewKey, SigningKek, SigningKeys, JWKS_CACHE_TTL, PUBLISH_WINDOW,
 };
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
 use ring::signature::{
@@ -515,4 +516,101 @@ async fn a_jwks_read_inside_the_window_skips_the_db_and_one_past_it_that_fails_i
     assert_eq!(inside, first, "a read inside the window queried the dropped table");
     assert_eq!(past.0, 503, "a failed read past the window answered {}", past.1);
     assert_eq!(again.0, 503, "a failed read past the window answered {}", again.1);
+}
+
+/// Sets the `created_at` of `kid` to `by` before the database's `now()`.
+async fn age_key(pool: &PgPool, schema: &str, kid: &str, by: Duration) {
+    sqlx::query(&format!(
+        "UPDATE {schema}.signing_keys SET created_at = now() - make_interval(secs => $2) \
+         WHERE kid = $1"
+    ))
+    .bind(kid)
+    .bind(by.as_secs_f64())
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// The `kid` in the header of a token `tokens` signs on a fresh connection.
+async fn signing_kid(pool: &PgPool, tokens: &Tokens) -> String {
+    let mut conn = pool.acquire().await.unwrap();
+    let claims = serde_json::json!({ "sub": "k" });
+    let token = tokens.sign_typed(&mut conn, "JWT", &claims).await.unwrap();
+    jsonwebtoken::decode_header(&token).unwrap().kid.unwrap()
+}
+
+/// `(kid, status)` of every row, by kid.
+async fn statuses(pool: &PgPool, schema: &str) -> Vec<(String, String)> {
+    key_rows(pool, schema).await.into_iter().map(|r| (r.0, r.1)).collect()
+}
+
+/// After a rotation the old key signs while the new key's `created_at` is inside
+/// `PUBLISH_WINDOW`, and the new key signs once it is past it, read past the signer's cache.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_old_key_signs_inside_the_publish_window_and_the_new_key_after_it() {
+    let Some(pool) = test_pool().await else { return };
+    let schema = booted_schema(&pool, "window").await;
+    let old = key_rows(&pool, &schema).await.remove(0).0;
+    age_key(&pool, &schema, &old, Duration::from_secs(86_400)).await;
+    let start = Instant::now();
+    let elapsed = Arc::new(std::sync::Mutex::new(Duration::ZERO));
+    let clock: Clock = {
+        let elapsed = elapsed.clone();
+        Arc::new(move || start + *elapsed.lock().unwrap())
+    };
+    let tokens = Tokens::with_clock(
+        pool.clone(),
+        &schema,
+        accountsapi::DEFAULT_OIDC_ISSUER.to_string(),
+        Arc::new(OnceLock::from(dev_kek())),
+        clock,
+    );
+
+    let rotated = tokens.rotate_signing_key().await.unwrap();
+    let after_rotation = statuses(&pool, &schema).await;
+    age_key(&pool, &schema, &rotated.active_kid, PUBLISH_WINDOW - Duration::from_secs(5)).await;
+    let inside = signing_kid(&pool, &tokens).await;
+    age_key(&pool, &schema, &rotated.active_kid, PUBLISH_WINDOW + Duration::from_secs(5)).await;
+    let cached = signing_kid(&pool, &tokens).await;
+    *elapsed.lock().unwrap() = crate::jwt::ACTIVE_KEY_CACHE_TTL;
+    let past = signing_kid(&pool, &tokens).await;
+    drop_schema(&pool, &schema).await;
+
+    assert_eq!(rotated.retiring_kid, old);
+    let mut want = vec![
+        (old.clone(), "retiring".to_string()),
+        (rotated.active_kid.clone(), "active".to_string()),
+    ];
+    want.sort_unstable();
+    assert_eq!(after_rotation, want, "one rotation: the old key retiring, one new active key");
+    assert_eq!(inside, old, "the new key signed before it was PUBLISH_WINDOW old");
+    assert_eq!(cached, old, "a read inside ACTIVE_KEY_CACHE_TTL switched keys");
+    assert_eq!(past, rotated.active_kid, "the old key still signs past the publish window");
+}
+
+/// Two rotations leave exactly one active key, both earlier keys retiring; a table without an
+/// active key refuses a rotation and keeps its rows.
+#[tokio::test(flavor = "multi_thread")]
+async fn rotations_keep_exactly_one_active_key_and_need_one() {
+    let Some(pool) = test_pool().await else { return };
+    let schema = booted_schema(&pool, "twice").await;
+    let first = signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await.unwrap();
+    let second = signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await.unwrap();
+    let twice = statuses(&pool, &schema).await;
+    sqlx::query(&format!("UPDATE {schema}.signing_keys SET status = 'retiring'"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let refused = signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await;
+    let kept = statuses(&pool, &schema).await;
+    drop_schema(&pool, &schema).await;
+
+    assert_eq!(second.retiring_kid, first.active_kid);
+    assert_eq!(twice.len(), 3, "{twice:?}");
+    let active: Vec<&str> =
+        twice.iter().filter(|r| r.1 == "active").map(|r| r.0.as_str()).collect();
+    assert_eq!(active, [second.active_kid.as_str()], "{twice:?}");
+    let err = format!("{:#}", refused.expect_err("a rotation without an active key"));
+    assert!(err.contains("holds 0 active keys"), "{err}");
+    assert_eq!(kept.len(), 3, "a refused rotation inserted a key: {kept:?}");
 }

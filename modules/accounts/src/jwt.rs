@@ -1,4 +1,4 @@
-//! Access tokens, ES256 JWTs signed with the active key of `signing_keys` (a player's, a token
+//! Access tokens, ES256 JWTs signed with a live key of `signing_keys` (a player's, a token
 //! exchange's and a service client's), and their verification against the live keys and the
 //! unexpired revocations.
 
@@ -20,7 +20,7 @@ use sqlx::{PgConnection, PgPool};
 use crate::signing_keys::{self, Clock, SigningKek, SigningKeys, KEK_ENV};
 use crate::store::MintedAccess;
 
-/// How long the signer uses the active key it read before reading it again.
+/// How long the signer uses the signing key it read before reading it again.
 pub(crate) const ACTIVE_KEY_CACHE_TTL: Duration = Duration::from_secs(60);
 
 pub(crate) const ACCESS_TTL_SECS: i64 = ACCESS_TTL_MINUTES as i64 * 60;
@@ -104,7 +104,7 @@ struct ActiveKey {
     key: EncodingKey,
 }
 
-/// The issuer's access tokens: the signer, which reads the active key at most once per
+/// The issuer's access tokens: the signer, which reads its signing key at most once per
 /// [`ACTIVE_KEY_CACHE_TTL`], and the verification state over the live keys and revocations.
 pub(crate) struct Tokens {
     issuer: String,
@@ -192,7 +192,7 @@ impl Tokens {
         }
     }
 
-    /// Signs [`Tokens::resource_claims`] with the active key read on `conn` and answers the
+    /// Signs [`Tokens::resource_claims`] with the signing key read on `conn` and answers the
     /// token with its claims. It refuses an `answer` whose `serde_json` forms are over
     /// [`MAX_RESOURCE_ANSWER_JSON_BYTES`] together, before signing, and a signed token over
     /// [`MAX_ACCESS_TOKEN_BYTES`]: authz promises answers within the first, so only an authz of
@@ -227,7 +227,7 @@ impl Tokens {
         }
     }
 
-    /// Signs [`Tokens::service_claims`] as `typ` [`ACCESS_TOKEN_TYP`] with the active key read on
+    /// Signs [`Tokens::service_claims`] as `typ` [`ACCESS_TOKEN_TYP`] with the signing key read on
     /// `conn` and answers the token with its claims, under the bounds of [`Tokens::mint_resource`].
     pub(crate) async fn mint_service(
         &self,
@@ -243,12 +243,12 @@ impl Tokens {
         Ok((token, claims))
     }
 
-    /// Signs access token `claims` as `typ` [`ACCESS_TOKEN_TYP`] with the active key.
+    /// Signs access token `claims` as `typ` [`ACCESS_TOKEN_TYP`] with the signing key.
     pub(crate) async fn sign(&self, conn: &mut PgConnection, claims: &AccessClaims) -> anyhow::Result<String> {
         self.sign_typed(conn, ACCESS_TOKEN_TYP, claims).await
     }
 
-    /// Signs `claims` as `typ` with the active key. A cache refresh reads the key on `conn`,
+    /// Signs `claims` as `typ` with the signing key. A cache refresh reads the key on `conn`,
     /// never on a second pool connection: a mint signing inside its transaction passes that
     /// transaction's connection, so it cannot wait on the pool while holding one of its own.
     pub(crate) async fn sign_typed<C: Serialize>(
@@ -277,21 +277,50 @@ impl Tokens {
         Ok(key)
     }
 
+    /// The key the signer uses: the newest `active` or `retiring` key whose `created_at` is at
+    /// least [`signing_keys::PUBLISH_WINDOW`] old, so every verifier holds it before a token
+    /// carries its `kid`; the oldest live key when none is that old yet (a first boot).
     async fn read_active_key(&self, conn: &mut PgConnection) -> anyhow::Result<ActiveKey> {
         let kek = self
             .kek
             .get()
             .ok_or_else(|| anyhow::anyhow!("accounts: sign before migrate resolved {KEK_ENV}"))?;
         let (kid, sealed, nonce): (String, Vec<u8>, Vec<u8>) = sqlx::query_as(&format!(
-            "SELECT kid, sealed_key, nonce FROM {}.signing_keys WHERE status = 'active'",
+            "SELECT kid, sealed_key, nonce FROM {}.signing_keys \
+             WHERE status IN ('active', 'retiring') \
+             ORDER BY created_at <= now() - make_interval(secs => $1) DESC, \
+             CASE WHEN created_at <= now() - make_interval(secs => $1) THEN created_at END \
+             DESC NULLS LAST, created_at, kid LIMIT 1",
             self.schema
         ))
+        .bind(signing_keys::PUBLISH_WINDOW.as_secs_f64())
         .fetch_one(conn)
         .await?;
         let der = signing_keys::open(kek, &kid, &nonce, &sealed).ok_or_else(|| {
-            anyhow::anyhow!("accounts: the active signing key {kid} does not open under {KEK_ENV}")
+            anyhow::anyhow!("accounts: the signing key {kid} does not open under {KEK_ENV}")
         })?;
         Ok(ActiveKey { kid, key: EncodingKey::from_ec_der(&der) })
+    }
+
+    /// Rotates the signing key ([`signing_keys::rotate_signing_key`]): a new `active` key, the
+    /// old one `retiring`. The old key keeps signing until the new one is
+    /// [`signing_keys::PUBLISH_WINDOW`] old. Errors before migrate resolved the KEK, on a table
+    /// without exactly one active key, and on a database failure.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the OIDC section's rotate action calls it next")
+    )]
+    pub(crate) async fn rotate_signing_key(&self) -> anyhow::Result<signing_keys::Rotated> {
+        let kek = self
+            .kek
+            .get()
+            .ok_or_else(|| anyhow::anyhow!("accounts: rotate before migrate resolved {KEK_ENV}"))?;
+        signing_keys::rotate_signing_key(&self.pool, &self.schema, kek).await
+    }
+
+    /// Retires the `retiring` keys past [`signing_keys::RETIRE_AFTER`] on `conn`.
+    pub(crate) async fn retire_signing_keys(&self, conn: &mut PgConnection) -> sqlx::Result<u64> {
+        signing_keys::retire_signing_keys(conn, &self.schema).await
     }
 
     /// The length of the longest token this issuer signs for a client of `audience` and
@@ -436,7 +465,7 @@ impl Tokens {
         }
     }
 
-    /// Signs id_token `claims` as `typ` [`ID_TOKEN_TYP`] with the active key, read on `conn`.
+    /// Signs id_token `claims` as `typ` [`ID_TOKEN_TYP`] with the signing key, read on `conn`.
     pub(crate) async fn sign_id(&self, conn: &mut PgConnection, claims: &IdClaims) -> anyhow::Result<String> {
         self.sign_typed(conn, ID_TOKEN_TYP, claims).await
     }

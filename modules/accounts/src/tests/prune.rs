@@ -7,6 +7,7 @@
 //! once-per-binary schema serialization.
 
 use super::*;
+use crate::jwt::Tokens;
 
 /// The token family `refresh_token` belongs to.
 async fn family_of(pool: &PgPool, refresh_token: &str) -> String {
@@ -307,4 +308,88 @@ async fn prune_deletes_only_expired_revocations() {
         .execute(&pool)
         .await
         .unwrap();
+}
+
+/// The kids `tokens` publishes in `token_state`, read past its JWKS cache window.
+async fn published_kids(tokens: &Tokens, elapsed: &std::sync::Mutex<Duration>) -> Vec<String> {
+    *elapsed.lock().unwrap() += crate::signing_keys::JWKS_CACHE_TTL;
+    tokens.snapshot().await.unwrap().keys.into_iter().map(|k| k.kid).collect()
+}
+
+/// The `accounts-sessions-prune` fire retires a `retiring` signing key only once the active
+/// key's `created_at` is older than `RETIRE_AFTER`; until then `token_state` (and the JWKS it
+/// reads) still serves it.
+#[tokio::test(flavor = "multi_thread")]
+async fn prune_retires_a_retiring_signing_key_only_past_the_retire_bound() {
+    use crate::signing_keys::RETIRE_AFTER;
+    use std::time::Instant;
+
+    let Some(pool) = test_pool().await else { return };
+    let (ctx, _svc) = wired(&pool).await;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let schema = format!("accounts_keys_retire_{}_{nanos}", std::process::id());
+    sqlx::query(&format!("CREATE SCHEMA {schema}")).execute(&pool).await.unwrap();
+    crate::signing_keys::migrate_signing_keys(&pool, &schema, &dev_kek()).await.unwrap();
+    let start = Instant::now();
+    let elapsed = Arc::new(Mutex::new(Duration::ZERO));
+    let clock: crate::signing_keys::Clock = {
+        let elapsed = elapsed.clone();
+        Arc::new(move || start + *elapsed.lock().unwrap())
+    };
+    let svc = Arc::new(Service {
+        tokens: Tokens::with_clock(
+            pool.clone(),
+            &schema,
+            accountsapi::DEFAULT_OIDC_ISSUER.to_string(),
+            Arc::new(OnceLock::from(dev_kek())),
+            clock,
+        ),
+        store: Store { pool: pool.clone() },
+        bus: ctx.bus().clone(),
+        open_registration: true,
+        providers: OnceLock::new(),
+        authz: OnceLock::new(),
+        argon_permits: Arc::new(Semaphore::new(2)),
+        login_slots: Arc::new(Semaphore::new(32)),
+        verifier: Arc::new(ArgonVerifier),
+    });
+    let handler = PruneHandler { svc: svc.clone() };
+    let rotated = svc.tokens.rotate_signing_key().await.unwrap();
+    let status = || async {
+        sqlx::query_scalar::<_, String>(&format!(
+            "SELECT status FROM {schema}.signing_keys WHERE kid = $1"
+        ))
+        .bind(&rotated.retiring_kid)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let age_active = |by: Duration| {
+        let query = format!(
+            "UPDATE {schema}.signing_keys SET created_at = now() - make_interval(secs => $1) \
+             WHERE status = 'active'"
+        );
+        let pool = pool.clone();
+        async move { sqlx::query(&query).bind(by.as_secs_f64()).execute(&pool).await.unwrap() }
+    };
+
+    age_active(RETIRE_AFTER - Duration::from_secs(5)).await;
+    deliver_prune(&pool, &handler, PRUNE_SCHEDULE_NAME).await;
+    let inside = (status().await, published_kids(&svc.tokens, &elapsed).await);
+    age_active(RETIRE_AFTER + Duration::from_secs(5)).await;
+    deliver_prune(&pool, &handler, "some-other-job").await;
+    let foreign = status().await;
+    deliver_prune(&pool, &handler, PRUNE_SCHEDULE_NAME).await;
+    let past = (status().await, published_kids(&svc.tokens, &elapsed).await);
+    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE")).execute(&pool).await.unwrap();
+
+    assert_eq!(inside.0, "retiring", "retired before RETIRE_AFTER");
+    assert!(inside.1.contains(&rotated.retiring_kid), "token_state dropped the retiring key");
+    assert!(inside.1.contains(&rotated.active_kid), "token_state lacks the active key");
+    assert_eq!(foreign, "retiring", "a foreign schedule name retired a key");
+    assert_eq!(past.0, "retired", "the retiring key outlived RETIRE_AFTER");
+    assert_eq!(past.1, [rotated.active_kid.clone()], "token_state still serves a retired key");
 }

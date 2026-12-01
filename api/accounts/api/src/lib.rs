@@ -109,6 +109,11 @@ pub const REVOCATION_SKEW_MARGIN: std::time::Duration = std::time::Duration::fro
 /// the commit.
 pub const TOKEN_STATE_PULL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// The oldest `token_state` snapshot a verifier still verifies with, measured from the instant
+/// its pull started; past it every bearer is unavailable. accounts publishes a new signing key
+/// this long (plus its own JWKS cache) before signing with it.
+pub const TOKEN_STATE_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The grant types an OIDC client lists: the ways a token may be minted for it.
 pub mod grant_types {
     /// Email and password register and login.

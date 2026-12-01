@@ -21,6 +21,24 @@ pub(crate) const ISSUER_ENV: &str = "ACCOUNTS_OIDC_ISSUER";
 /// How long a JWKS read from the DB is served before a request reads the keys again.
 pub(crate) const JWKS_CACHE_TTL: Duration = Duration::from_secs(60);
 
+/// How old a key's `created_at` must be before the signer uses it: a verifier may hold a
+/// snapshot up to [`accountsapi::TOKEN_STATE_MAX_AGE`] old, pulled through a JWKS read up to
+/// [`JWKS_CACHE_TTL`] old, and never refreshes on an unknown `kid`; 30 s of margin on top.
+pub(crate) const PUBLISH_WINDOW: Duration = Duration::from_secs(
+    accountsapi::TOKEN_STATE_MAX_AGE.as_secs() + JWKS_CACHE_TTL.as_secs() + 30,
+);
+
+/// How old the active key's `created_at` (the rotation time) must be before the prune retires
+/// every `retiring` key: the old key signs until the new one is [`PUBLISH_WINDOW`] old and a
+/// signer may keep it cached for [`crate::jwt::ACTIVE_KEY_CACHE_TTL`] more, and its last token
+/// verifies for [`accountsapi::ACCESS_TTL_MINUTES`] plus [`accountsapi::ACCESS_EXP_LEEWAY`].
+pub(crate) const RETIRE_AFTER: Duration = Duration::from_secs(
+    PUBLISH_WINDOW.as_secs()
+        + crate::jwt::ACTIVE_KEY_CACHE_TTL.as_secs()
+        + accountsapi::ACCESS_TTL_MINUTES * 60
+        + accountsapi::ACCESS_EXP_LEEWAY.as_secs(),
+);
+
 /// The clock [`SigningKeys`] ages its cached JWKS by.
 pub(crate) type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 
@@ -307,6 +325,66 @@ async fn refuse_stale_signing_keys(pool: &sqlx::PgPool, schema: &str) -> anyhow:
         );
     }
     Ok(())
+}
+
+/// The outcome of [`rotate_signing_key`]: the kid now `retiring` and the new `active` one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Rotated {
+    pub(crate) retiring_kid: String,
+    pub(crate) active_kid: String,
+}
+
+/// In one transaction turns the `active` key into `retiring` and inserts a new ES256 key sealed
+/// under `kek` as `active`. A table lock serializes it with other rotations and boot inserts,
+/// so two concurrent rotations both succeed, one after the other. A table with no active row
+/// is an error and writes nothing.
+pub(crate) async fn rotate_signing_key(
+    pool: &sqlx::PgPool,
+    schema: &str,
+    kek: &SigningKek,
+) -> anyhow::Result<Rotated> {
+    let key = NewKey::generate(kek)?;
+    let mut tx = pool.begin().await?;
+    sqlx::query(&format!("LOCK TABLE {schema}.signing_keys IN SHARE ROW EXCLUSIVE MODE"))
+        .execute(&mut *tx)
+        .await?;
+    let retiring: Vec<(String,)> = sqlx::query_as(&format!(
+        "UPDATE {schema}.signing_keys SET status = 'retiring' WHERE status = 'active' RETURNING kid"
+    ))
+    .fetch_all(&mut *tx)
+    .await?;
+    let [(retiring_kid,)] = <[(String,); 1]>::try_from(retiring).map_err(|rows| {
+        anyhow::anyhow!("accounts: {schema}.signing_keys holds {} active keys, not one", rows.len())
+    })?;
+    sqlx::query(&format!(
+        "INSERT INTO {schema}.signing_keys (kid, alg, sealed_key, nonce, public_jwk, status) \
+         VALUES ($1, 'ES256', $2, $3, $4::jsonb, 'active')"
+    ))
+    .bind(&key.kid)
+    .bind(&key.sealed_key)
+    .bind(&key.nonce)
+    .bind(key.public_jwk.to_string())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Rotated { retiring_kid, active_kid: key.kid })
+}
+
+/// Turns every `retiring` key `retired` once the active key's `created_at` is older than
+/// [`RETIRE_AFTER`]; the number of keys retired.
+pub(crate) async fn retire_signing_keys(
+    conn: &mut sqlx::PgConnection,
+    schema: &str,
+) -> sqlx::Result<u64> {
+    let retired = sqlx::query(&format!(
+        "UPDATE {schema}.signing_keys SET status = 'retired' WHERE status = 'retiring' \
+         AND EXISTS (SELECT 1 FROM {schema}.signing_keys WHERE status = 'active' \
+         AND created_at < now() - make_interval(secs => $1))"
+    ))
+    .bind(RETIRE_AFTER.as_secs_f64())
+    .execute(conn)
+    .await?;
+    Ok(retired.rows_affected())
 }
 
 /// Inserts a new active ES256 key; does nothing when another boot's active row already holds
