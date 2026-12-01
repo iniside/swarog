@@ -117,7 +117,9 @@ Lore paths are relative to the v0.14.0 checkout (tag 317f48b9, `github.com/EpicG
 8. **Service token.** Minted for the configured client and lore's `LORE_AUDIENCE` passed explicitly (Q1), cached, renewed when under 2 minutes remain or on an
    `UNAUTHENTICATED` answer. The operator creates the confidential client in the portal and grants it a global lore role
    holding `read`; the token then carries `urc-*`. `Forbidden` from the mint (no global lore role) is a setup error: the
-   bridge logs it, stays red and retries only on the sweep period, never in a tight loop.
+   bridge logs it, stays red and retries only on the sweep period, never in a tight loop. Erratum (2026-12-01, Step 4b): an
+   `Unauthorized` mint (wrong or revoked client secret) is handled the same way as `Forbidden`: a setup error, not a
+   reason to retry fast.
 9. **Both topologies.** The bridge lives in `modules/lore` and runs wherever lore is hosted: `cmd/server` and
    `cmd/lore-svc`. No `cmd/*` change beyond what Q1 needs.
 10. **repository_changed** is emitted in the same transaction that marks a row granted (registered) and that deletes a
