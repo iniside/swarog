@@ -49,6 +49,8 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "ti
 anyhow = { workspace = true }
 async-trait = { workspace = true }
 tracing = { workspace = true }
+# The New repository action's random repository and default-branch ids.
+rand = { workspace = true }
 
 [dev-dependencies]
 testdb = { workspace = true }

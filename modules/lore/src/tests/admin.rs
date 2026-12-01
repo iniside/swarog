@@ -1,14 +1,56 @@
-//! The admin provider: its manifest, and what it answers with no bridge configured.
+//! The admin provider: its manifest, the Repositories page's tiles, table and counter read from
+//! lore's tables, and the New repository action against the fake loreserver.
 
+use super::bridge_config::{bridge_vars, config_of};
+use super::fake_lore::FakeLore;
+use super::token_cache::{token, Mint};
 use super::*;
-use crate::admin::{manifest, BILLING, EVENTS, LOCKS, NO_LORESERVER, REPOS, SECTION, SERVER};
-use controlplane::{InvokeCall, Point, Provider, PROVIDER_SLOT};
+use crate::admin::{
+    create_form, cursor_of, manifest, parse_cursor, repos_body, tiles_body, LoreAdmin, BILLING, EVENTS,
+    FIELD_DEFAULT_BRANCH, FIELD_DESCRIPTION, FIELD_NAME, LOCKS, NAME_TAKEN, NO_LORESERVER, PARAM_LOCKS, REPOS,
+    REPOS_COUNT, REPOS_CREATE, REPOS_LIST, REPOS_TILES, REQUIRED, SECTION, SERVER, WITHOUT_LOCKS, WITH_LOCKS,
+};
+use crate::admin_reads::{self, After, LockFilter, RepoQuery, RepoRow, Tiles};
+use crate::bridge::Bridge;
+use controlplane::{
+    form_spec_errors, ActionPoint, CellKind, Emphasis, FieldKind, InvokeCall, InvokeOutcome, Link, PanelBody,
+    PanelQuery, Point, Primitive, Provider, Role, SortDir, Then, Tone, PROVIDER_SLOT,
+};
 
 /// The one provider `init` contributed.
 fn provider(ctx: &Context) -> Arc<dyn Provider> {
     let mut providers = ctx.contributions(PROVIDER_SLOT);
     assert_eq!(providers.len(), 1, "lore contributes one provider");
     providers.remove(0)
+}
+
+fn call(action: &str, input: &[(&str, &str)]) -> InvokeCall {
+    InvokeCall {
+        module: "lore".into(),
+        action: action.into(),
+        entity: None,
+        input: input.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        expected_revision: None,
+        reason: None,
+        operator: "op".into(),
+        item: None,
+        request_id: None,
+    }
+}
+
+fn panel_query(contribution: &str) -> PanelQuery {
+    PanelQuery {
+        module: "lore".into(),
+        contribution: contribution.into(),
+        entity: None,
+        search: None,
+        cursor: None,
+        before: None,
+        queue_state: None,
+        range: None,
+        params: Default::default(),
+        refs: Vec::new(),
+    }
 }
 
 #[test]
@@ -25,11 +67,62 @@ fn manifest_lists_the_five_lore_pages() {
     }
     assert_eq!(m.entries.len(), pages.len(), "one nav entry per page");
     for page in &m.pages {
-        for id in page.layout.ids() {
+        for id in page.layout.ids().into_iter().chain(&page.tiles) {
             let decl = m.contributions.iter().find(|c| &c.id == id).unwrap_or_else(|| panic!("{id} is declared"));
             assert_eq!(decl.point, Point::Page(page.id.clone()), "{id} sits on {}", page.id);
         }
     }
+}
+
+#[test]
+fn the_repositories_page_declares_its_tiles_table_counter_and_create_form() {
+    let m = manifest();
+    let page = m.pages.iter().find(|p| p.id == REPOS).unwrap();
+    assert_eq!(page.title, "Repositories");
+    assert_eq!(page.subtitle, "Hosted Lore");
+    assert_eq!(page.tiles, [REPOS_TILES]);
+    assert_eq!(page.layout.ids(), [REPOS_LIST]);
+    assert_eq!(page.head_actions, [REPOS_CREATE]);
+    assert_eq!(page.params, [PARAM_LOCKS]);
+    let list = m.contributions.iter().find(|c| c.id == REPOS_LIST).unwrap();
+    assert_eq!(list.title, "", "the table draws no panel head");
+    let entry = m.entries.iter().find(|e| e.id == REPOS).unwrap();
+    assert_eq!(entry.counter.as_deref(), Some(REPOS_COUNT));
+    let counter = m.contributions.iter().find(|c| c.id == REPOS_COUNT).unwrap();
+    assert_eq!((&counter.point, counter.min_role), (&Point::NavCounter, Role::Viewer));
+    for c in &m.contributions {
+        assert_eq!(c.min_role, Role::Viewer, "{} is read by a viewer", c.id);
+    }
+
+    assert_eq!(m.actions.len(), 1);
+    let create = &m.actions[0];
+    assert_eq!(create.id, REPOS_CREATE);
+    assert_eq!(create.point, ActionPoint::PageHead(REPOS.into()));
+    assert_eq!((create.label.as_str(), create.icon.as_str()), ("New repository", "plus"));
+    assert_eq!(create.emphasis, Emphasis::Primary);
+    assert_eq!(create.min_role, Role::Operator, "a viewer sees it disabled");
+    assert!(create.implemented && !create.prepare && !create.danger);
+    assert_eq!(create.then, Then::Form(create_form()));
+    assert_eq!(m.write_refusal(REPOS_CREATE), None);
+
+    let form = create_form();
+    assert!(form_spec_errors(&form).is_empty(), "{:?}", form_spec_errors(&form));
+    assert_eq!(form.title.as_deref(), Some("New repository"));
+    assert_eq!(form.submit_label, "Create");
+    assert_eq!(form.reason, controlplane::ReasonReq::None);
+    let fields: Vec<_> = form
+        .fields
+        .iter()
+        .map(|f| (f.key.as_str(), f.kind.clone(), f.required, f.mono, f.default.as_deref()))
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            (FIELD_NAME, FieldKind::String, true, true, None),
+            (FIELD_DESCRIPTION, FieldKind::Text, false, false, None),
+            (FIELD_DEFAULT_BRANCH, FieldKind::String, true, false, Some("main")),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -37,18 +130,351 @@ async fn without_a_bridge_the_provider_builds_and_a_loreserver_write_is_unavaila
     let (ctx, _module) = try_wired(Arc::new(Silent), env(&[])).unwrap();
     let provider = provider(&ctx);
     assert_eq!(provider.manifest(), manifest());
-    let call = InvokeCall {
-        module: "lore".into(),
-        action: "lock.force-unlock".into(),
-        entity: None,
-        input: Default::default(),
-        expected_revision: None,
-        reason: None,
-        operator: "op".into(),
-        item: None,
-        request_id: None,
-    };
-    let e = provider.invoke(call).await.expect_err("no loreserver to call");
+    for action in ["lock.force-unlock", REPOS_CREATE] {
+        let e = provider.invoke(call(action, &[(FIELD_NAME, "games/new")])).await.expect_err("no loreserver to call");
+        assert_eq!(e.status, Status::Unavailable, "{action}: {e:?}");
+        assert!(e.msg.contains(NO_LORESERVER), "{action}: {e:?}");
+    }
+}
+
+/// A provider whose bridge points at `fake`, its token minted as `t1`; its pool is never used.
+async fn provider_on(fake: &FakeLore) -> LoreAdmin {
+    let addr = fake.serve(None).await;
+    let config = config_of(&bridge_vars(&format!("http://{addr}"))).unwrap().unwrap();
+    let bridge = Bridge::new(config, Mint::answering(vec![token("t1"), token("t2")]));
+    LoreAdmin::new(lazy_pool(), Some(Arc::new(bridge)), None)
+}
+
+#[tokio::test]
+async fn new_repository_creates_on_loreserver_under_fresh_ids() {
+    let fake = FakeLore::default();
+    let admin = provider_on(&fake).await;
+    let input = [(FIELD_NAME, " games/new "), (FIELD_DESCRIPTION, "the game"), (FIELD_DEFAULT_BRANCH, "main")];
+    let answer = admin.invoke(call(REPOS_CREATE, &input)).await.unwrap();
+    let again = admin.invoke(call(REPOS_CREATE, &[(FIELD_NAME, "games/other"), (FIELD_DEFAULT_BRANCH, "trunk")])).await.unwrap();
+    let state = fake.state.lock().unwrap();
+    assert_eq!(state.created.len(), 2);
+    let created = &state.created[0];
+    assert_eq!(created.name, "games/new", "the name is trimmed");
+    assert_eq!(created.description, "the game");
+    assert_eq!(created.default_branch_name, "main");
+    assert_eq!(created.creator, None);
+    assert_eq!((created.id.len(), created.default_branch_id.len()), (16, 16));
+    assert_ne!(created.id, created.default_branch_id);
+    assert_ne!(created.id, state.created[1].id, "each create has its own id");
+    assert_eq!(state.created[1].description, "");
+    assert_eq!(state.created[1].default_branch_name, "trunk");
+    let InvokeOutcome::Ok { message, .. } = answer else { panic!("{answer:?}") };
+    assert!(message.contains(&to_hex(&created.id)), "the message names the id in full: {message}");
+    assert!(message.contains("once the bridge registers it"), "{message}");
+    assert!(matches!(again, InvokeOutcome::Ok { .. }), "{again:?}");
+}
+
+#[tokio::test]
+async fn new_repository_answers_field_errors_and_names_the_missing_role() {
+    let fake = FakeLore::default();
+    fake.state.lock().unwrap().taken = vec!["games/taken".into()];
+    let admin = provider_on(&fake).await;
+
+    let blank = admin.invoke(call(REPOS_CREATE, &[(FIELD_NAME, "  "), (FIELD_DEFAULT_BRANCH, "")])).await.unwrap();
+    let want = [(FIELD_NAME, REQUIRED), (FIELD_DEFAULT_BRANCH, REQUIRED)];
+    assert_eq!(blank, InvokeOutcome::FieldErrors(want.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()));
+    assert!(fake.seen().is_empty(), "an invalid form calls nothing");
+
+    let taken = admin.invoke(call(REPOS_CREATE, &[(FIELD_NAME, "games/taken"), (FIELD_DEFAULT_BRANCH, "main")])).await;
+    let errors = [(FIELD_NAME.to_string(), NAME_TAKEN.to_string())].into();
+    assert_eq!(taken.unwrap(), InvokeOutcome::FieldErrors(errors), "ALREADY_EXISTS is an error on the name");
+
+    fake.state.lock().unwrap().deny_create = true;
+    let e = admin
+        .invoke(call(REPOS_CREATE, &[(FIELD_NAME, "games/new"), (FIELD_DEFAULT_BRANCH, "main")]))
+        .await
+        .expect_err("PERMISSION_DENIED");
     assert_eq!(e.status, Status::Unavailable, "{e:?}");
-    assert!(e.msg.contains(NO_LORESERVER), "{e:?}");
+    assert!(e.msg.contains("create-repo") && e.msg.contains("lore-bridge"), "names the role and the client: {e:?}");
+    assert!(fake.state.lock().unwrap().created.is_empty());
+}
+
+#[tokio::test]
+async fn new_repository_with_a_refused_token_answers_the_setup_error() {
+    let fake = FakeLore::default();
+    fake.state.lock().unwrap().accept = Some("never".into());
+    let admin = provider_on(&fake).await;
+    let e = admin
+        .invoke(call(REPOS_CREATE, &[(FIELD_NAME, "games/new"), (FIELD_DEFAULT_BRANCH, "main")]))
+        .await
+        .expect_err("loreserver refuses both tokens");
+    assert_eq!(e.status, Status::Unavailable, "{e:?}");
+    assert!(e.msg.starts_with("lore: RepositoryCreate: Unauthenticated"), "{e:?}");
+    assert!(fake.state.lock().unwrap().created.is_empty());
+}
+
+fn repo_row(id: u8, last_push_us: Option<i64>, name: &str) -> RepoRow {
+    RepoRow {
+        id: [id; 16],
+        name: name.into(),
+        last_push_us,
+        last_push_ago_s: last_push_us.map(|_| 7_200),
+        pusher: None,
+        branches: 0,
+        locks: 0,
+        stale_locks: 0,
+    }
+}
+
+#[test]
+fn a_cursor_round_trips_and_a_hand_edited_one_is_invalid() {
+    for row in [repo_row(0xab, Some(1_700_000_000_000_000), "games.v2/main"), repo_row(1, None, "a.b")] {
+        let after = parse_cursor(&cursor_of(&row)).unwrap();
+        assert_eq!(after, After { last_push_us: row.last_push_us, name: row.name.clone(), id: row.id });
+    }
+    let id = "ab".repeat(16);
+    for raw in ["", "-", &format!("x.{id}.n"), &format!("-.{id}"), "-.abc.n", &format!("1e3.{id}.n"), &format!(".{id}.n")] {
+        let e = parse_cursor(raw).expect_err(raw);
+        assert_eq!(e.status, Status::Invalid, "{raw:?}");
+    }
+}
+
+fn table(body: &PanelBody) -> &controlplane::DataTable {
+    match &body.primitive {
+        Primitive::DataTable(t) => t,
+        other => panic!("a DataTable, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_table_sorts_by_last_push_and_draws_pusher_stale_locks_and_dashes() {
+    let pushed = RepoRow {
+        pusher: Some("player-1".into()),
+        branches: 2,
+        locks: 3,
+        stale_locks: 1,
+        ..repo_row(1, Some(10), "alpha")
+    };
+    let anonymous = repo_row(2, Some(5), "beta");
+    let never = repo_row(3, None, "gamma");
+    let body = repos_body(vec![pushed, anonymous, never], Some(3));
+    let t = table(&body);
+    let sorted: Vec<_> = t.columns.iter().filter(|c| c.sorted.is_some()).map(|c| (c.key.as_str(), c.sorted)).collect();
+    assert_eq!(sorted, [("last_push", Some(SortDir::Desc))], "the arrow sits on Last push only");
+    let labels: Vec<_> = t.columns.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels, ["Repository", "Default branch", "Last push", "Branches", "Protected", "Locks"]);
+    assert_eq!(t.search_placeholder.as_deref(), Some("Repository name"));
+    assert_eq!(t.filters.len(), 1);
+    assert_eq!(t.filters[0].key, PARAM_LOCKS);
+    assert_eq!(t.filters[0].kind, controlplane::FilterKind::Select(vec![WITH_LOCKS.into(), WITHOUT_LOCKS.into()]));
+    assert_eq!(t.item_noun, Some(controlplane::Noun::new("repository", "repositories")));
+    assert_eq!(t.page.total, Some(3));
+    assert_eq!(t.page.next_cursor, None);
+    assert!(t.rows.iter().all(|r| r.entity.is_none() && r.actions.is_empty()), "no row link or menu in 9e");
+
+    let row = &t.rows[0].cells;
+    assert_eq!((row[0].kind, row[0].value.as_str()), (CellKind::Text, "alpha"));
+    assert_eq!(row[1].value, "—", "the default branch is not bridged");
+    assert_eq!((row[2].kind, row[2].value.as_str(), row[2].row), (CellKind::Dim, "2 h ago", true));
+    assert_eq!(row[2].more.iter().map(|c| (c.kind, c.value.as_str())).collect::<Vec<_>>(), [(CellKind::User, "player-1")]);
+    assert_eq!(row[3].value, "2");
+    assert_eq!(row[4].value, "—", "protection is not readable");
+    assert_eq!((row[5].kind, row[5].value.as_str(), row[5].tone, row[5].row), (CellKind::Badge, "1 stale", Some(Tone::Warn), true));
+    assert_eq!(row[5].more.iter().map(|c| (c.kind, c.value.as_str())).collect::<Vec<_>>(), [(CellKind::Number, "3")]);
+
+    let row = &t.rows[1].cells;
+    assert!(row[2].more.is_empty(), "a push the sweep found names no pusher");
+    assert_eq!((row[5].kind, row[5].value.as_str(), row[5].tone), (CellKind::Number, "0", None), "a zero count is a cell");
+    let row = &t.rows[2].cells;
+    assert_eq!((row[2].kind, row[2].value.as_str()), (CellKind::Muted, "—"), "never pushed");
+}
+
+#[test]
+fn a_full_page_has_a_cursor_on_its_last_row() {
+    let rows: Vec<_> = (0..=crate::admin::PAGE_SIZE as u8).map(|i| repo_row(i, None, &format!("r{i:02}"))).collect();
+    let last = rows[crate::admin::PAGE_SIZE - 1].clone();
+    let t = table(&repos_body(rows, None)).clone();
+    assert_eq!(t.rows.len(), crate::admin::PAGE_SIZE);
+    assert_eq!(t.page.next_cursor, Some(cursor_of(&last)));
+    assert_eq!(t.page.total, None);
+}
+
+#[test]
+fn the_tiles_carry_deltas_link_and_spark() {
+    let t = Tiles { repositories: 6, created_this_month: 1, locks: 26, stale_locks: 2, pushes: 41, spark: vec![1, 0, 0, 0, 0, 0, 1, 1] };
+    let Primitive::KpiTiles(tiles) = tiles_body(&t).primitive else { panic!("KpiTiles") };
+    let shown: Vec<_> = tiles.iter().map(|k| (k.label.as_str(), k.value.as_str())).collect();
+    assert_eq!(shown, [("Repositories", "6"), ("Open locks", "26"), ("Pushes (24 h)", "41")]);
+    let created = tiles[0].delta.as_ref().unwrap();
+    assert_eq!((created.value.as_str(), created.period.as_str(), created.tone), ("1 created", "this month", None));
+    let stale = tiles[1].delta.as_ref().unwrap();
+    assert_eq!((stale.value.as_str(), stale.tone), ("2 stale (> 14 d)", Some(Tone::Warn)));
+    assert_eq!(tiles[1].link, Some(Link::Page { module: "lore".into(), page: LOCKS.into(), params: Default::default() }));
+    assert_eq!(tiles[2].series, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0]);
+    assert_eq!(tiles[2].delta, None, "no byte count exists");
+    let none = Tiles { stale_locks: 0, ..t };
+    let Primitive::KpiTiles(tiles) = tiles_body(&none).primitive else { panic!("KpiTiles") };
+    assert_eq!(tiles[1].delta.as_ref().unwrap().tone, None, "no stale lock, no warning");
+}
+
+/// A migrated local pool; `None` without a local Postgres.
+async fn migrated() -> Option<PgPool> {
+    let pool = test_pool().await?;
+    Lore::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
+    Some(pool)
+}
+
+async fn exec(conn: &mut sqlx::PgConnection, sql: &str, binds: &[&[u8]]) {
+    let mut q = sqlx::query(sql);
+    for b in binds {
+        q = q.bind(*b);
+    }
+    q.execute(&mut *conn).await.unwrap_or_else(|e| panic!("{sql}: {e}"));
+}
+
+const PUSHED: &str = "lore.branch_pushed";
+
+/// A `topic` event of `repo` `ago` before now, by `actor`.
+async fn event(conn: &mut sqlx::PgConnection, repo: &RepositoryId, topic: &str, ago: &str, actor: Option<&str>) {
+    sqlx::query(
+        "INSERT INTO lore.events (at, repository, topic, actor, summary) VALUES (now() - $1::text::interval, $2, $3, $4, '{}')",
+    )
+    .bind(ago)
+    .bind(&repo[..])
+    .bind(topic)
+    .bind(actor)
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+}
+
+async fn repo(conn: &mut sqlx::PgConnection, id: &RepositoryId, name: &str, granted: bool, registered: &str) {
+    let sql = format!(
+        "INSERT INTO lore.repositories (id, name, registered_by, granted, registered_at) VALUES ($1, $2, 'p0', $3, {registered})"
+    );
+    sqlx::query(&sql).bind(&id[..]).bind(name).bind(granted).execute(&mut *conn).await.unwrap();
+}
+
+async fn lock(conn: &mut sqlx::PgConnection, id: &RepositoryId, hash: u8, locked_at: &str) {
+    let sql = format!("INSERT INTO lore.locks (repository, branch, hash, path, owner, locked_at) VALUES ($1, $2, $3, 'a', 'ana', {locked_at})");
+    exec(conn, &sql, &[&id[..], &[1; 16], &[hash]]).await;
+}
+
+/// Inside one REPEATABLE READ transaction, rolled back: other tests' commits stay out of the
+/// snapshot, so each count moves by exactly the rows this test adds.
+#[tokio::test]
+async fn the_tiles_count_granted_repositories_stale_locks_and_pushes_by_bucket() {
+    let Some(pool) = migrated().await else { return };
+    let (a, b, pending) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
+    let mut tx = pool.begin().await.unwrap();
+    exec(&mut tx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ", &[]).await;
+    let before = admin_reads::tiles(&mut tx, PUSHED).await.unwrap();
+
+    repo(&mut tx, &a, "tiles-a", true, "now()").await;
+    repo(&mut tx, &b, "tiles-b", true, "date_trunc('month', now()) - interval '1 second'").await;
+    repo(&mut tx, &pending, "tiles-p", false, "now()").await;
+    lock(&mut tx, &a, 1, "now() - interval '14 days' - interval '1 second'").await;
+    lock(&mut tx, &a, 2, "now() - interval '14 days' + interval '1 second'").await;
+    lock(&mut tx, &a, 3, "NULL").await;
+    event(&mut tx, &a, PUSHED, "1 hour", Some("player-1")).await;
+    event(&mut tx, &a, PUSHED, "4 hours", None).await;
+    event(&mut tx, &b, PUSHED, "23 hours", None).await;
+    event(&mut tx, &b, PUSHED, "25 hours", None).await;
+    event(&mut tx, &a, "lore.branch_created", "1 hour", None).await;
+    let after = admin_reads::tiles(&mut tx, PUSHED).await.unwrap();
+    tx.rollback().await.unwrap();
+
+    assert_eq!(after.repositories - before.repositories, 2, "granted only");
+    assert_eq!(after.created_this_month - before.created_this_month, 1, "registered since the month began");
+    assert_eq!(after.locks - before.locks, 3);
+    assert_eq!(after.stale_locks - before.stale_locks, 1, "past 14 days only; a null locked_at never");
+    assert_eq!(after.pushes - before.pushes, 3, "pushes of the last 24 hours");
+    let moved: Vec<i64> = after.spark.iter().zip(&before.spark).map(|(x, y)| x - y).collect();
+    assert_eq!(moved, [1, 0, 0, 0, 0, 0, 1, 1], "three-hour buckets, oldest first");
+    assert_eq!(after.spark.iter().sum::<i64>(), after.pushes, "the buckets cover the 24 hours");
+}
+
+/// One table page of the names containing `search`, after `after` through its cursor.
+async fn page(
+    conn: &mut sqlx::PgConnection,
+    search: &str,
+    locks: LockFilter,
+    after: Option<&RepoRow>,
+    limit: i64,
+) -> Vec<RepoRow> {
+    let after = after.map(|row| parse_cursor(&cursor_of(row)).unwrap());
+    let q = RepoQuery { topic: PUSHED, search: Some(search), locks, after: after.as_ref(), limit };
+    admin_reads::repositories(conn, &q).await.unwrap()
+}
+
+#[tokio::test]
+async fn the_table_orders_by_last_push_filters_by_locks_and_pages() {
+    let Some(pool) = migrated().await else { return };
+    let ids = [fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await];
+    let prefix = format!("t9e-{}", to_hex(&ids[0]));
+    let name = |s: &str| format!("{prefix}-{s}");
+    let mut tx = pool.begin().await.unwrap();
+    let [a, b, c, d, e] = &ids;
+    repo(&mut tx, a, &name("a"), true, "now()").await;
+    repo(&mut tx, b, &name("b"), true, "now()").await;
+    repo(&mut tx, c, &name("c"), true, "now()").await;
+    repo(&mut tx, d, &name("d"), true, "now()").await;
+    repo(&mut tx, e, &name("e"), false, "now()").await;
+    event(&mut tx, a, PUSHED, "2 hours", Some("player-1")).await;
+    event(&mut tx, a, PUSHED, "5 hours", Some("player-2")).await;
+    event(&mut tx, b, PUSHED, "1 hour", None).await;
+    event(&mut tx, c, "lore.branch_created", "1 hour", Some("player-3")).await;
+    for (branch, head) in [([1u8; 16], "h1"), ([2u8; 16], "h2")] {
+        exec(&mut tx, "INSERT INTO lore.branch_heads (repository, branch, name, head) VALUES ($1, $2, 'b', $3)", &[&a[..], &branch, head.as_bytes()]).await;
+    }
+    lock(&mut tx, a, 1, "now() - interval '15 days'").await;
+    lock(&mut tx, a, 2, "now()").await;
+    lock(&mut tx, a, 3, "NULL").await;
+
+    let names = |rows: &[RepoRow]| rows.iter().map(|r| r.name[prefix.len() + 1..].to_string()).collect::<Vec<_>>();
+    let p = prefix.as_str();
+
+    let all = page(&mut tx, p, LockFilter::Any, None, 10).await;
+    assert_eq!(names(&all), ["b", "a", "c", "d"], "newest push first, never pushed last by name, pending absent");
+    let (rb, ra, rc) = (&all[0], &all[1], &all[2]);
+    assert_eq!((ra.pusher.as_deref(), ra.last_push_ago_s, ra.branches, ra.locks, ra.stale_locks), (Some("player-1"), Some(7_200), 2, 3, 1));
+    assert_eq!((rb.pusher.as_deref(), rb.last_push_ago_s, rb.locks), (None, Some(3_600), 0));
+    assert_eq!((rc.last_push_us, rc.last_push_ago_s, rc.pusher.as_deref()), (None, None, None), "another topic is no push");
+
+    assert_eq!(names(&page(&mut tx, p, LockFilter::With, None, 10).await), ["a"]);
+    assert_eq!(names(&page(&mut tx, p, LockFilter::Without, None, 10).await), ["b", "c", "d"]);
+    let upper = format!("{}-A", prefix.to_uppercase());
+    assert_eq!(names(&page(&mut tx, &upper, LockFilter::Any, None, 10).await), ["a"], "the search ignores case");
+    let percent = format!("{prefix}%");
+    assert!(page(&mut tx, &percent, LockFilter::Any, None, 10).await.is_empty(), "a % matches itself only");
+
+    let first = page(&mut tx, p, LockFilter::Any, None, 2).await;
+    assert_eq!(names(&first), ["b", "a"]);
+    let second = page(&mut tx, p, LockFilter::Any, Some(&first[1]), 2).await;
+    assert_eq!(names(&second), ["c", "d"], "past the last pushed row come the never-pushed ones");
+    let third = page(&mut tx, p, LockFilter::Any, Some(&second[0]), 2).await;
+    assert_eq!(names(&third), ["d"]);
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_page_draws_from_the_tables_without_a_bridge() {
+    let Some(pool) = migrated().await else { return };
+    let admin = LoreAdmin::new(pool, None, None);
+    let tiles = admin.panel(panel_query(REPOS_TILES)).await.unwrap();
+    assert!(matches!(&tiles.primitive, Primitive::KpiTiles(t) if t.len() == 3), "{tiles:?}");
+    let list = admin.panel(panel_query(REPOS_LIST)).await.unwrap();
+    let t = table(&list);
+    assert_eq!(t.columns.iter().filter(|c| c.sorted.is_some()).count(), 1);
+    assert!(t.page.total.is_some(), "an unnarrowed table counts every repository");
+    let count = admin.panel(panel_query(REPOS_COUNT)).await.unwrap();
+    assert!(matches!(&count.primitive, Primitive::Cell(c) if c.kind == CellKind::Number), "{count:?}");
+
+    let mut narrowed = panel_query(REPOS_LIST);
+    narrowed.params.insert(PARAM_LOCKS.into(), WITH_LOCKS.into());
+    assert_eq!(table(&admin.panel(narrowed).await.unwrap()).page.total, None, "a narrowed table has no total");
+    let mut bad = panel_query(REPOS_LIST);
+    bad.params.insert(PARAM_LOCKS.into(), "some".into());
+    assert_eq!(admin.panel(bad).await.expect_err("unknown option").status, Status::Invalid);
+    let mut bad = panel_query(REPOS_LIST);
+    bad.cursor = Some("nope".into());
+    assert_eq!(admin.panel(bad).await.expect_err("hand-edited cursor").status, Status::Invalid);
+    let e = admin.panel(panel_query("repos.nothing")).await.expect_err("undeclared");
+    assert_eq!(e.status, Status::NotFound);
 }

@@ -49,6 +49,7 @@
 //! remedy is `DROP SCHEMA lore CASCADE` and a fresh boot, no data migration.
 
 mod admin;
+mod admin_reads;
 mod bridge;
 mod catalog;
 mod client;
@@ -247,7 +248,7 @@ impl Module for Lore {
         // Unset only where `migrate` never runs; such a boot accepts the resource server's
         // audience alone, or no token.
         let audiences = login_audience.into_iter().chain(server.iter().map(|s| s.audience.clone())).collect();
-        let svc = Arc::new(Service::new(pool, ctx.bus().clone(), write, query));
+        let svc = Arc::new(Service::new(pool.clone(), ctx.bus().clone(), write, query));
         ctx.mount(grpc::router(grpc::Api::new(svc, verifier, directory, audiences)));
         ctx.contribute(
             httpmw::READINESS_SLOT,
@@ -260,7 +261,7 @@ impl Module for Lore {
             );
         }
         // No topology condition: the `cp.*` face serves it wherever lore runs.
-        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::LoreAdmin::new(bridge, health));
+        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::LoreAdmin::new(pool, bridge, health));
         ctx.contribute(controlplane::PROVIDER_SLOT, provider);
         let _ = self.server.set(server);
         Ok(())

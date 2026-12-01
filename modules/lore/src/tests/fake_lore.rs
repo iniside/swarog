@@ -81,6 +81,8 @@ pub(super) struct FakeState {
     pub(super) created: Vec<RepositoryCreateRequest>,
     /// Repository names a `RepositoryCreate` answers `ALREADY_EXISTS` to.
     pub(super) taken: Vec<String>,
+    /// `RepositoryCreate` answers `PERMISSION_DENIED`, as for a client without `create-repo`.
+    pub(super) deny_create: bool,
     /// What `ServerInfo` answers.
     pub(super) info: ServerInfoResponse,
     /// The partition of each `Subscribe` that answered its headers.
@@ -344,6 +346,9 @@ impl RepositoryService for FakeLore {
         self.check("RepositoryCreate", &request)?;
         let request = request.into_inner();
         let mut state = self.state.lock().unwrap();
+        if state.deny_create {
+            return Err(GrpcStatus::permission_denied("the fake denies create-repo"));
+        }
         if state.taken.contains(&request.name) {
             return Err(GrpcStatus::already_exists("the fake holds a repository of that name"));
         }

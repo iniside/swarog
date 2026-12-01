@@ -63,7 +63,6 @@ pub(crate) const HEALTH_DEADLINE: Duration = Duration::from_secs(5);
 /// outage.
 #[derive(Debug)]
 pub(crate) struct Answered {
-    #[cfg_attr(not(test), expect(dead_code, reason = "no caller reads the code yet; the first one removes this"))]
     pub(crate) code: Code,
     shown: String,
 }
@@ -182,7 +181,6 @@ impl LoreClient {
     /// caller's bearer: the creator is the service client, which needs lore's global `create-repo`
     /// and receives the creator grant (D7, `docs/reference/lore.md`). No partition: the repository
     /// does not exist yet. A name clash is `ALREADY_EXISTS` in [`Answered`].
-    #[cfg_attr(not(test), expect(dead_code, reason = "no admin page calls it yet; the first caller removes this"))]
     pub(crate) async fn create_repository(&self, new: &NewRepository) -> anyhow::Result<()> {
         self.authorized("RepositoryCreate", |token| async move {
             let message = RepositoryCreateRequest {
