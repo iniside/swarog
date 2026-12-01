@@ -1388,7 +1388,7 @@ async fn a_selection_unlocks_eight_at_a_time_and_tells_unanswered_from_never_sta
     assert_eq!(kinds, [[true; 8].as_slice(), &[false; 2]].concat(), "the started ones are unknown: {results:?}");
     assert!(results[8..].iter().all(|(_, r)| matches!(r, UnlockResult::NotSent)), "{results:?}");
     let e = bulk_unlock_outcome(11, 1, results).expect_err("nothing answered");
-    let message = "lore: no Unlock answered for 11; 1 already released; \
+    let message = "lore: no Unlock sent for 11; 1 already released; \
                    8 no answer within 8 s, outcome unknown: f0, f1, f2, f3, f4, f5, f6, f7; 2 not sent: f8, f9.";
     assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, message));
 
@@ -1412,7 +1412,7 @@ async fn a_selection_unlocks_eight_at_a_time_and_tells_unanswered_from_never_sta
 
     let e = bulk_unlock_outcome(2, 0, vec![("a".into(), UnlockResult::NotSent), ("b".into(), UnlockResult::NotSent)])
         .expect_err("nothing sent");
-    let not_sent = "lore: no Unlock answered for 2; 2 not sent: a, b.";
+    let not_sent = "lore: no Unlock sent for 2; 2 not sent: a, b.";
     assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, not_sent));
     let refused = vec![("a".into(), UnlockResult::Released), ("b".into(), UnlockResult::Refused(Error::invalid("bad")))];
     assert_eq!(bulk_unlock_outcome(3, 1, refused).expect_err("refused").msg, "bad", "the first refusal");
@@ -1422,7 +1422,14 @@ async fn a_selection_unlocks_eight_at_a_time_and_tells_unanswered_from_never_sta
         ("c".into(), UnlockResult::NotSent),
     ];
     let e = bulk_unlock_outcome(4, 1, refused_late).expect_err("refused and not sent");
-    assert_eq!(e.msg, "lore: no Unlock answered for 4; 2 already released; 1 failed: b (bad); 1 not sent: c.");
+    assert_eq!(e.msg, "lore: no Unlock sent for 4; 2 already released; 1 failed: b (bad); 1 not sent: c.");
+    let refused_twice = vec![
+        ("b".into(), UnlockResult::Refused(Error::invalid("bad"))),
+        ("c".into(), UnlockResult::Refused(Error::invalid("worse"))),
+        ("d".into(), UnlockResult::NotSent),
+    ];
+    let e = bulk_unlock_outcome(3, 0, refused_twice).expect_err("two refused and not sent");
+    assert_eq!(e.msg, "lore: no Unlock sent for 3; 2 failed: b, c (first: bad); 1 not sent: d.");
     let released = bulk_unlock_outcome(2, 1, vec![("a".into(), UnlockResult::Released)]).unwrap();
     assert_eq!(released, InvokeOutcome::NoOp { message: ALL_RELEASED.into() });
 }

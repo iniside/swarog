@@ -895,7 +895,8 @@ pub(crate) fn bulk_unlock_outcome(
         parts.push(format!("{released} already released"));
     }
     if let Some(e) = &refusal {
-        parts.push(format!("{} failed: {} ({})", failed.len(), failed.join(", "), e.msg));
+        let first = if failed.len() > 1 { "first: " } else { "" };
+        parts.push(format!("{} failed: {} ({first}{})", failed.len(), failed.join(", "), e.msg));
     }
     if !unknown.is_empty() {
         let secs = UNLOCK_BUDGET.as_secs();
@@ -905,7 +906,7 @@ pub(crate) fn bulk_unlock_outcome(
         parts.push(format!("{} not sent: {}", not_sent.len(), not_sent.join(", ")));
     }
     if sent == 0 {
-        return Err(Error::unavailable(format!("{MODULE}: no Unlock answered for {n}; {}.", parts.join("; "))));
+        return Err(Error::unavailable(format!("{MODULE}: no Unlock sent for {n}; {}.", parts.join("; "))));
     }
     parts.insert(0, format!("Unlock sent for {sent} of {n}"));
     let message = format!("{}. The table updates when the bridge next reconciles.", parts.join("; "));
