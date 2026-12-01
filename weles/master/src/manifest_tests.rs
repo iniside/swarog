@@ -367,6 +367,7 @@ fn full_fleet_env_goldens() {
                 ("GROUPS_EDGE_ADDR", "127.0.0.1:9015"),
                 ("STORAGE_EDGE_ADDR", "127.0.0.1:9016"),
                 ("AUTHZ_EDGE_ADDR", "127.0.0.1:9018"),
+                ("LORE_EDGE_ADDR", "127.0.0.1:9019"),
                 ("ADMIN_COOKIE_SECURE", "0"),
                 ("TRUSTED_PROXY_CIDRS", "127.0.0.1/32"),
             ],
