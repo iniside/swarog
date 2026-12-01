@@ -8,11 +8,53 @@ _None._
 
 ## Owner checks
 
+- [ ] **Lore events on the hetzner host**
+  After the planned redeploy with the bridge variables set (`docs/reference/lore.md`, event bridge), run a `lore push`
+  and take a lock on a registered repository; both must appear as `lore.*` rows (`lore.branch_pushed`,
+  `lore.lock_changed`) in the audit table, and `/readyz` must show `lore-bridge` green.
 - [ ] **Live Lore run against the split topology**
   Run the 2026-12-01 sequence (device-code login, repository create, push as a writer, reader clone allowed and
   push refused) with Swarog as `cmd/*-svc` processes behind gateway-svc. Only the monolith run has been done.
 
 ## Open
+
+### Known limits (lore-event-bridge step 4d)
+
+- [ ] **A setup error in the stream loops warns once per repository**
+  `listen` and `apply` (`modules/lore/src/streams.rs`) do not tell a setup error (the token refused) from any other
+  failure, so each repository's stream logs its own warning with the 1 s to 30 s backoff; only the sweep waits a
+  full sweep period on one.
+- [ ] **Held pushes stay while the stream reconcile keeps failing**
+  A push a sweep commits first stays in the repository's held pushes until a stream reconcile commits it, because the
+  sweep reads a copy. While the stream's reconcile fails, the entry is not dropped.
+
+### Known limits (lore-event-bridge step 5)
+
+- [ ] **Stream hints are unused in the split proof**
+  The fake loreserver's `Subscribe` is a stream that never yields (`lore_bridge_checks.rs`), so `[LB1]`-`[LB3]` prove the
+  sweep path only; `pushed_by` and `revision_number` from a hint are covered by unit tests.
+- [ ] **TLS to loreserver is not proven in the split**
+  The fake serves h2c on loopback; the `https` path and `LORE_GRPC_CA_FILE` are unit-tested only.
+- [ ] **LB checks count "exactly one" event at first arrival only**
+  `poll_events` returns once `want` rows exist, then `created.len() == 1` (:369), `pushed.len() == 1` (:412) and
+  `locked.len() == 1` (:425) are read once; a duplicate emitted later passes. Repeats are covered by the reconcile unit
+  test.
+- [ ] **LB1 reads the token claims without verifying them**
+  `service_token` decodes the JWT payload without checking the signature and does not check the `resources` claim.
+- [ ] **A seed_client failure in the monolith aborts the parity phase**
+  `tools/splitproof/src/main.rs:288` returns with `?` from `monolith_parity` instead of recording one `[LB0m]` failure.
+- [ ] **PARTITION_KEY is copied into the proof**
+  `lore_bridge_checks.rs` repeats `"lore-partition-bin"` from `modules/lore/src/client.rs`; drift gives a loud `[LB1]` red.
+- [ ] **An early return while the fleet starts skips the bridge client cleanup**
+  A `?` before `proof_phase` (`main.rs` ~:797-820) returns before `clear_client`, as for the wallet knobs.
+
+### Known limits (lore-event-bridge step 2)
+
+- [ ] **topiccheck's run-wide wiring is untested**
+  `main`'s `any_seam |= run_wide_seams(...)` and the `contract-golden` early return (`tools/topiccheck/src/main.rs`)
+  have no test; `run_wide_seams` and `fails_run` are tested directly.
+- [ ] **The audit topic drift test runs only in workspace tests**
+  The `DURABLE_TOPICS`/`NOT_LOGGED` guard in `modules/audit/src/tests.rs` is not part of a verify stage.
 
 ### Known limits (lore-event-bridge step 4a)
 

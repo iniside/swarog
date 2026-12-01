@@ -43,7 +43,10 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   refuses it; a client refreshes only its own families. `client_credentials` mints a 15-minute service token
   (`is_service_account`, no refresh token) whose `resources` come from authz for the client principal;
   deleting a client emits durable `client.deleted`; `accounts.client_directory`
-  (`accountsapi::ClientDirectory`, wire-only) lets authz check a client principal. The ID token is `typ=JWT`, which the
+  (`accountsapi::ClientDirectory`, wire-only) lets authz check a client principal; `accounts.service_tokens`
+  (`accountsapi::ServiceTokens`, wire-only, no `#[http]` so the gateway never takes a client secret) mints that
+  same token for a client id, secret and audience (lore's bridge); a wrong secret or unknown client is
+  `Unauthorized`, a client without access to the audience `Forbidden`. The ID token is `typ=JWT`, which the
   verifiers refuse as an access token. Endpoints, errors and the Lore relying-party advice:
   `docs/reference/accounts-oidc.md`. `wallet` grants starter
   currency on `player.promoted` (and non-guest `player.registered`) when configured.
@@ -95,7 +98,17 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   requires `accounts` and resolves its `TokenVerifier` and `Directory` at `init` (lore-svc dials accounts-svc). A configured resource server declares the wildcard `urc-*`
   (`modules/lore/src/catalog.rs`), the `resource_id` of a service token for the whole server; `LORE_ROOT_DOMAINS` gives that server's tokens
   their `root_domains`. `migrate` refuses a `lore.repositories` without `registered_by`/`granted`: `DROP SCHEMA lore
-  CASCADE` and reboot. Open limits: `docs/todo/lore.md`.
+  CASCADE` and reboot. The event bridge (`bridge.rs`, `leader.rs`, `reconcile.rs`, `streams.rs`) turns loreserver's
+  lossy `Subscribe` hints into durable `lore.branch_pushed/branch_created/branch_deleted/lock_changed`: a reconcile
+  reads `BranchList` and lock `Query`, diffs against `lore.branch_heads`/`lore.locks` and `emit_tx`s the differences
+  in one transaction, so A→B→C between reads is one push A→C. It runs only when `LORE_GRPC_URL`,
+  `LORE_BRIDGE_CLIENT_ID` and `LORE_BRIDGE_CLIENT_SECRET` are all set (a partial set, or one without
+  `LORE_AUDIENCE`, fails `init`); `LORE_GRPC_CA_FILE` (`https` only) and `LORE_BRIDGE_SWEEP_SECS` (1 to 86400,
+  default 60) need them too. One replica leads at a time: a session advisory lock `pg_try_advisory_lock(0x6c6f7265,
+  1)` on a dedicated connection with `idle_session_timeout` 30 s, so **PostgreSQL 14+** is required; correctness
+  never rests on it. `/readyz` check `lore-bridge` exists only with the bridge: red when the loop died, or when this
+  process leads and its last complete sweep is older than 3 sweep periods; a follower is green. Setup:
+  `docs/reference/lore.md`. Open limits: `docs/todo/lore.md`.
 - **characters / inventory** — the modularity reference case: plain-id relations,
   sync `Ownership` authz over the wire, starter-grant/wipe via durable
   `character.created/deleted`. `INVENTORY_DEV_GRANT` (explicit-only, default

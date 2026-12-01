@@ -2,7 +2,7 @@
 
 Setup notes for a stock loreserver (v0.14.0) using Swarog as its identity provider and as the server behind its
 `user_url`. Source: `modules/lore/src/lib.rs` and `grpc.rs` (headers), `modules/gateway/src/proxy.rs`,
-`cmd/gateway-svc/src/addrs.rs`. Open limits: [docs/todo/lore.md](../todo/lore.md). Token rules:
+`cmd/gateway-svc/src/addrs.rs`, `modules/lore/src/bridge.rs` and `leader.rs` (the event bridge). Open limits: [docs/todo/lore.md](../todo/lore.md). Token rules:
 [accounts-oidc.md](accounts-oidc.md).
 
 ## What Swarog serves
@@ -109,6 +109,43 @@ client's Lore config must list no scopes: `/token` refuses any `scope` parameter
 client needs lore's creator role as a global role in authz to register repositories. Its token carries the
 server's `root_domains`.
 
+## The event bridge
+
+lore follows loreserver's notification stream and publishes durable `lore.branch_pushed`, `lore.branch_created`,
+`lore.branch_deleted`, `lore.lock_changed` and `lore.repository_changed` (the last from Swarog's own register and
+unregister); each has an audit sink. `Subscribe` is lossy, so its events are hints: every reconcile reads
+`BranchList` and lock `Query` and emits the differences from `lore.branch_heads` and `lore.locks`, and a sweep
+reconciles every granted repository each period. Events are state differences, not push history: A→B→C between two
+reads is one push A→C, and A→B→A or a lock plus unlock inside one window emit nothing. A branch rename emits no event.
+
+Setup, on the process hosting lore (monolith or lore-svc):
+
+1. Create in the portal a confidential client holding `client_credentials` and give it a global lore role holding
+   `read`; its token for `LORE_AUDIENCE` then carries `urc-*`, which covers every repository. loreserver's gRPC
+   listener must be reachable from lore; a TLS certificate on it is optional (see `LORE_GRPC_URL`).
+2. Set the variables below. With none of the first three set there is no bridge and no `lore-bridge` check.
+
+| Variable | Meaning |
+|---|---|
+| `LORE_GRPC_URL` | loreserver's gRPC listener, `http://host:port` or `https://host:port` (no path, query or credentials). `http` logs a warning: the service token crosses the network in clear. |
+| `LORE_BRIDGE_CLIENT_ID`, `LORE_BRIDGE_CLIENT_SECRET` | The client above. These two and `LORE_GRPC_URL` are set together or not at all, and need `LORE_AUDIENCE`; otherwise startup fails. |
+| `LORE_GRPC_CA_FILE` | Optional, `https` only: PEM file whose certificates are the only ones trusted, with no system fallback. Unset, an `https` URL is verified against the OS trust store. Set without the bridge or with `http`, startup fails. |
+| `LORE_BRIDGE_SWEEP_SECS` | Whole seconds, 1 to 86400, default 60. |
+
+The token comes from `accounts.service_tokens` (wire-only, no HTTP), so lore needs no issuer URL. It is cached and
+renewed when under 2 minutes remain. A wrong or revoked secret, or a client without access to the audience, is a
+setup error: the bridge logs it, stays red and asks the mint again only on the next sweep.
+
+Operations:
+
+- One replica leads: it holds the session advisory lock `pg_try_advisory_lock(0x6c6f7265, 1)` on a connection of its
+  own, probed every 5 s, followers try every 5 s. That connection sets `idle_session_timeout` (30 s), which
+  needs **PostgreSQL 14+**.
+- `/readyz` check `lore-bridge` (only with the bridge) is red when the bridge loop died, or when this process leads
+  and its last complete sweep, or its taking the lead, is more than 3 sweep periods old. A follower is green.
+- A repository registered before the bridge existed emits its whole current state once, on its first reconcile.
+- Schema change: `lore.branch_heads` and `lore.locks` are created by `migrate`; the contract is DROP and boot fresh.
+
 ## Rate limit
 
 gateway-svc's per-IP limiter is always on (20 rps, burst 40 unless `RATE_LIMIT_RPS` and `RATE_LIMIT_BURST`
@@ -116,6 +153,9 @@ override) and keys by the client address resolved over `TRUSTED_PROXY_CIDRS`. lo
 address, so all of them share one bucket. The monolith's limiter is off unless `RATE_LIMIT_RPS` is set.
 
 ## Proof
+
+The bridge: split proof `[LB1]`-`[LB3]` (monolith twins `[LB1m]`-`[LB3m]`) against a fake loreserver on h2c
+(`tools/splitproof/src/lore_bridge_checks.rs`); known gaps in [docs/todo/lore.md](../todo/lore.md).
 
 Split proof `[LU1]`-`[LU8]` (monolith twins `[LU1m]`-`[LU8m]`) call both services with the vendored client over
 h2c through the front, with login, exchanged and service tokens (`tools/splitproof/src/lore_user_checks.rs`).

@@ -441,6 +441,12 @@ split proof checks its endpoints through gateway-svc.
   a legitimate A→B→A move is not swallowed. Supervision copies
   scheduler/mail.
 - (d) `[opus]`.
+- Scope as landed (2026-12-01, [plan](2026-12-01-1253-lore-event-bridge-plan.md)): the bridge runs wherever lore runs
+  (`cmd/server`, `cmd/lore-svc`) when `LORE_GRPC_URL`, `LORE_BRIDGE_CLIENT_ID` and `LORE_BRIDGE_CLIENT_SECRET` are set;
+  its token comes from the wire-only `accounts.service_tokens`, not an HTTP call (this also closes 5d (b)). The events
+  are state differences, not push history; a branch rename emits none. The leader lock needs PostgreSQL 14+
+  (`idle_session_timeout`), and `/readyz` check `lore-bridge` exists only with the bridge. Each of the five topics has
+  an audit sink. Setup: [lore.md](../reference/lore.md).
 
 **Step 9: Admin pages for lore.**
 - (a) `modules/lore/src/admin.rs` `Provider`, ported from `UILayout/redesign/lore-*.html`:
