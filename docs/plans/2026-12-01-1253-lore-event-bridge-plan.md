@@ -149,7 +149,7 @@ created+pushed; A→B emits one push with previous A; A→B→A over three recon
 on one change emit once; a stale snapshot committed after a newer one cannot rewind (the row-lock interleaving); an
 unregister during a reconcile leaves no rows and no events after it; a pending row emits nothing; lock add/remove emits
 `locked` true/false and an owner change between reads emits false then true; a hint whose revision matches fills
-`pushed_by`.
+`pushed_by`. Erratum (2026-12-01): a first reconcile emits `branch_created` only, per decision 1, not created+pushed.
 
 **Step 4b: config, client, token cache, fake loreserver** `[opus]` core-implementer.
 Config (decision 7) with an `EnvCase` per failing variable in the lore block of `tools/conformance/src/policy.rs:1678-1720`
