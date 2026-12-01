@@ -1,8 +1,8 @@
 //! The bridge's streams and sweep against the fake loreserver on loopback, over live Postgres:
 //! a stream reconciles once its headers arrived, hints coalesce and carry the pusher, pushes on two
-//! branches each keep their pusher, the sweep catches a dropped event, names the pusher of a push
-//! whose hinted reconcile is backed off, opens a new repository's stream and closes an
-//! unregistered one's, a complete sweep is recorded in the readiness, and a refused setup costs one
+//! branches each keep their pusher, a stream reconcile that succeeds drops the pushes it committed,
+//! the sweep catches a dropped event, names the pusher of a push whose hinted reconcile is backed
+//! off, opens a new repository's stream and closes an unregistered one's, a complete sweep is recorded in the readiness, and a refused setup costs one
 //! mint and ends the sweep at its first repository. Each test's sweep is scoped to its own
 //! repositories. Waits poll for a state with a ceiling; none races a clock.
 
@@ -178,6 +178,7 @@ async fn hints_coalesce_into_one_reconcile_and_a_push_names_its_pusher() {
     };
     rig.fake.publish(push);
     until("the push hint's reconcile", || activity.reconciles() == 4).await;
+    assert_eq!(activity.held_pushes(), 0, "the push's reconcile dropped it");
     let hint = Hint { branch: MAIN.to_vec(), revision: vec![0xbb; 32], pushed_by: "ana".into(), revision_number: 7 };
     let want = vec![created(&id, &main_at(0xaa)), pushed(&id, &main_at(0xaa), &main_at(0xbb), Some(&hint))];
     assert_eq!(events(&rig.pool, &id).await, want);
@@ -252,6 +253,34 @@ async fn a_sweep_while_the_hinted_reconcile_backs_off_names_the_pusher() {
     ];
     assert_eq!(events(&rig.pool, &id).await, want, "the sweep committed the push with its pusher");
     assert_eq!(activity.held_pushes(), 1, "only a stream reconcile drops the push");
+    drop(streams);
+    forget_all(&rig.pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn a_retried_reconcile_that_succeeds_drops_the_push() {
+    let Some(rig) = rig().await else { return };
+    let id = fresh_id(&rig.pool).await;
+    insert_row(&rig.pool, &id).await;
+    rig.set_head(0xaa);
+    // A zero backoff retries at once, so nothing below waits on a clock.
+    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]).first_retry(Duration::ZERO);
+    streams.open(id);
+    let activity = streams.activity(&id).unwrap();
+    until("the reconcile of the open", || activity.reconciles() == 1).await;
+
+    // The push's reconcile fails once; its retry commits the push and drops it.
+    rig.fake.state.lock().unwrap().fail_branch_list = 1;
+    rig.set_head(0xbb);
+    rig.fake.publish(push_event(&id, &MAIN, 0xbb, "ana", 7));
+    until("the retried reconcile of the push", || activity.reconciles() == 2 && !activity.pending()).await;
+
+    assert_eq!(activity.held_pushes(), 0, "the successful retry dropped the push");
+    let want = vec![
+        created(&id, &main_at(0xaa)),
+        pushed(&id, &main_at(0xaa), &main_at(0xbb), Some(&push_hint(&MAIN, 0xbb, "ana", 7))),
+    ];
+    assert_eq!(events(&rig.pool, &id).await, want, "one push event, naming its pusher");
     drop(streams);
     forget_all(&rig.pool, &[id]).await;
 }
