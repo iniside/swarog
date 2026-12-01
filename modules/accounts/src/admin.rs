@@ -1166,9 +1166,6 @@ impl AccountsAdmin {
         Ok(done("Session revoked"))
     }
 
-    /// Revokes every login of the bound player that still grants access, in one
-    /// transaction (`Store::revoke_player_families_tx`). A player with no such family and
-    /// no live browser session is NoOp, the same set the modal counts.
     /// Rotates the signing key; the answer names the retiring and the new kid. A KEK not yet
     /// resolved is Unavailable, a table without exactly one active key a Conflict.
     async fn rotate_signing_key(&self) -> Result<InvokeOutcome, Error> {
@@ -1186,6 +1183,9 @@ impl AccountsAdmin {
         )))
     }
 
+    /// Revokes every login of the bound player that still grants access, in one
+    /// transaction (`Store::revoke_player_families_tx`). A player with no such family and
+    /// no live browser session is NoOp, the same set the modal counts.
     async fn revoke_all(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let player = bound_player(req.entity.as_ref())?;
         let store = &self.svc.store;
