@@ -464,7 +464,69 @@ pub fn accountsapi::token_state_rpc::describe() -> opsapi::DescribeManifest
 pub fn accountsapi::token_state_rpc::operations(alloc::rcs::arc::Arc<(dyn accountsapi::TokenState + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn accountsapi::token_state_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
 pub fn accountsapi::token_state_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
+pub mod accountsapi::token_verifier_rpc
+pub struct accountsapi::token_verifier_rpc::VerifyAccessTokenRequest
+pub accountsapi::token_verifier_rpc::VerifyAccessTokenRequest::audiences: alloc::vec::Vec<alloc::string::String>
+pub accountsapi::token_verifier_rpc::VerifyAccessTokenRequest::token: alloc::string::String
+impl serde_core::ser::Serialize for accountsapi::token_verifier_rpc::VerifyAccessTokenRequest
+pub fn accountsapi::token_verifier_rpc::VerifyAccessTokenRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::token_verifier_rpc::VerifyAccessTokenRequest
+pub fn accountsapi::token_verifier_rpc::VerifyAccessTokenRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::token_verifier_rpc::VerifyAccessTokenRequest
+impl core::marker::Freeze for accountsapi::token_verifier_rpc::VerifyAccessTokenRequest
+impl core::marker::Send for accountsapi::token_verifier_rpc::VerifyAccessTokenRequest
+impl core::marker::Sync for accountsapi::token_verifier_rpc::VerifyAccessTokenRequest
+impl core::marker::Unpin for accountsapi::token_verifier_rpc::VerifyAccessTokenRequest
+impl core::marker::UnsafeUnpin for accountsapi::token_verifier_rpc::VerifyAccessTokenRequest
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::token_verifier_rpc::VerifyAccessTokenRequest
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::token_verifier_rpc::VerifyAccessTokenRequest
+pub struct accountsapi::token_verifier_rpc::VerifyAccessTokenResponse
+pub accountsapi::token_verifier_rpc::VerifyAccessTokenResponse::err: alloc::string::String
+pub accountsapi::token_verifier_rpc::VerifyAccessTokenResponse::status: opsapi::Status
+pub accountsapi::token_verifier_rpc::VerifyAccessTokenResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for accountsapi::token_verifier_rpc::VerifyAccessTokenResponse
+pub fn accountsapi::token_verifier_rpc::VerifyAccessTokenResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::token_verifier_rpc::VerifyAccessTokenResponse
+pub fn accountsapi::token_verifier_rpc::VerifyAccessTokenResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::token_verifier_rpc::VerifyAccessTokenResponse
+impl core::marker::Freeze for accountsapi::token_verifier_rpc::VerifyAccessTokenResponse
+impl core::marker::Send for accountsapi::token_verifier_rpc::VerifyAccessTokenResponse
+impl core::marker::Sync for accountsapi::token_verifier_rpc::VerifyAccessTokenResponse
+impl core::marker::Unpin for accountsapi::token_verifier_rpc::VerifyAccessTokenResponse
+impl core::marker::UnsafeUnpin for accountsapi::token_verifier_rpc::VerifyAccessTokenResponse
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::token_verifier_rpc::VerifyAccessTokenResponse
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::token_verifier_rpc::VerifyAccessTokenResponse
+pub const accountsapi::token_verifier_rpc::METHOD_VERIFY_ACCESS_TOKEN: &str
+pub const accountsapi::token_verifier_rpc::REGISTRY_KEY: &str
+pub fn accountsapi::token_verifier_rpc::describe() -> opsapi::DescribeManifest
+pub fn accountsapi::token_verifier_rpc::operations(alloc::rcs::arc::Arc<(dyn accountsapi::TokenVerifier + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
+pub fn accountsapi::token_verifier_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
+pub fn accountsapi::token_verifier_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
 pub macro accountsapi::default_front_origin!
+pub enum accountsapi::SubjectKind
+pub accountsapi::SubjectKind::Client
+pub accountsapi::SubjectKind::Player
+impl core::clone::Clone for accountsapi::SubjectKind
+pub fn accountsapi::SubjectKind::clone(&self) -> Self
+impl core::cmp::Eq for accountsapi::SubjectKind
+impl core::cmp::PartialEq for accountsapi::SubjectKind
+pub fn accountsapi::SubjectKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for accountsapi::SubjectKind
+pub fn accountsapi::SubjectKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for accountsapi::SubjectKind
+impl core::marker::StructuralPartialEq for accountsapi::SubjectKind
+impl serde_core::ser::Serialize for accountsapi::SubjectKind
+pub fn accountsapi::SubjectKind::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::SubjectKind
+pub fn accountsapi::SubjectKind::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::SubjectKind
+impl core::marker::Freeze for accountsapi::SubjectKind
+impl core::marker::Send for accountsapi::SubjectKind
+impl core::marker::Sync for accountsapi::SubjectKind
+impl core::marker::Unpin for accountsapi::SubjectKind
+impl core::marker::UnsafeUnpin for accountsapi::SubjectKind
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::SubjectKind
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::SubjectKind
 pub struct accountsapi::ClientSummary
 pub accountsapi::ClientSummary::client_id: alloc::string::String
 pub accountsapi::ClientSummary::confidential: bool
@@ -759,6 +821,29 @@ impl core::marker::Unpin for accountsapi::TokenStateSnapshot
 impl core::marker::UnsafeUnpin for accountsapi::TokenStateSnapshot
 impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::TokenStateSnapshot
 impl core::panic::unwind_safe::UnwindSafe for accountsapi::TokenStateSnapshot
+pub struct accountsapi::VerifiedSubject
+pub accountsapi::VerifiedSubject::id: alloc::string::String
+pub accountsapi::VerifiedSubject::kind: accountsapi::SubjectKind
+impl core::clone::Clone for accountsapi::VerifiedSubject
+pub fn accountsapi::VerifiedSubject::clone(&self) -> Self
+impl core::cmp::Eq for accountsapi::VerifiedSubject
+impl core::cmp::PartialEq for accountsapi::VerifiedSubject
+pub fn accountsapi::VerifiedSubject::eq(&self, &Self) -> bool
+impl core::fmt::Debug for accountsapi::VerifiedSubject
+pub fn accountsapi::VerifiedSubject::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for accountsapi::VerifiedSubject
+impl serde_core::ser::Serialize for accountsapi::VerifiedSubject
+pub fn accountsapi::VerifiedSubject::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::VerifiedSubject
+pub fn accountsapi::VerifiedSubject::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::VerifiedSubject
+impl core::marker::Freeze for accountsapi::VerifiedSubject
+impl core::marker::Send for accountsapi::VerifiedSubject
+impl core::marker::Sync for accountsapi::VerifiedSubject
+impl core::marker::Unpin for accountsapi::VerifiedSubject
+impl core::marker::UnsafeUnpin for accountsapi::VerifiedSubject
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::VerifiedSubject
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::VerifiedSubject
 pub const accountsapi::ACCESS_EXP_LEEWAY: core::time::Duration
 pub const accountsapi::ACCESS_TOKEN_TYP: &str
 pub const accountsapi::ACCESS_TTL_MINUTES: u64
@@ -774,6 +859,7 @@ pub const accountsapi::MAX_DISPLAY_NAME_BYTES: usize
 pub const accountsapi::MAX_HANDLE_BYTES: usize
 pub const accountsapi::MAX_LOOKUP_IDS: usize
 pub const accountsapi::MAX_OPAQUE_TOKEN_BYTES: usize
+pub const accountsapi::MAX_VERIFY_AUDIENCES: usize
 pub const accountsapi::REVOCATION_SKEW_MARGIN: core::time::Duration
 pub const accountsapi::SWAROG_AUDIENCE: &str
 pub const accountsapi::TOKEN_STATE_PULL_INTERVAL: core::time::Duration
@@ -795,3 +881,5 @@ pub fn accountsapi::Directory::find_by_handle<'life0, 'async_trait>(&'life0 self
 pub fn accountsapi::Directory::players_by_id<'life0, 'async_trait>(&'life0 self, alloc::vec::Vec<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<accountsapi::PlayerSummary>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait accountsapi::TokenState: core::marker::Send + core::marker::Sync
 pub fn accountsapi::TokenState::token_state<'life0, 'async_trait>(&'life0 self) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::TokenStateSnapshot, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub trait accountsapi::TokenVerifier: core::marker::Send + core::marker::Sync
+pub fn accountsapi::TokenVerifier::verify_access_token<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::vec::Vec<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<core::option::Option<accountsapi::VerifiedSubject>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait

@@ -23,6 +23,8 @@
 //!     other than its own caller.
 //!   - `accounts.client_directory` ([`accountsapi::ClientDirectory`]) — wire-only OIDC
 //!     client lookup by id, for authz to check a client principal before a write.
+//!   - `accounts.token_verifier` ([`accountsapi::TokenVerifier`]) — wire-only verification of
+//!     an access token for a resource server's own audiences (a player's or a service client's).
 //!   - `/accounts/oidc/token` grant `client_credentials` — a confidential client's service token, its
 //!     `resources` answered by authz (`web/token.rs`); deleting a client emits durable `client.deleted`.
 //!   - Epic web OAuth — two HTTP-NATIVE browser routes (`POST /accounts/epic/start`,
@@ -1577,6 +1579,47 @@ impl accountsapi::ClientDirectory for Service {
 }
 
 #[async_trait]
+impl accountsapi::TokenVerifier for Service {
+    /// The audiences are checked first, then the token's size, both before any key or store
+    /// read; the existence of the token's player or client row is read last.
+    async fn verify_access_token(
+        &self,
+        token: String,
+        audiences: Vec<String>,
+    ) -> Result<Option<accountsapi::VerifiedSubject>, Error> {
+        if audiences.is_empty() || audiences.len() > accountsapi::MAX_VERIFY_AUDIENCES {
+            return Err(Error::invalid("audiences must name 1 to MAX_VERIFY_AUDIENCES resource servers"));
+        }
+        if audiences.iter().any(|a| a == accountsapi::SWAROG_AUDIENCE) {
+            return Err(Error::invalid("the Swarog audience is verified by the gateway"));
+        }
+        if token.len() > accountsapi::MAX_ACCESS_TOKEN_BYTES {
+            return Ok(None);
+        }
+        let unavailable = |e: &dyn std::fmt::Display| {
+            tracing::warn!(err = %e, "token verification could not read accounts state");
+            Error::unavailable("token verification unavailable")
+        };
+        let snapshot = self.tokens.snapshot().await.map_err(|e| unavailable(&format!("{e:#}")))?;
+        let subject = match jwt::Tokens::verify_for(&snapshot, &token, &audiences, jwt::Tokens::unix_now()) {
+            None => return Ok(None),
+            Some(jwt::Verified::Player(claims)) => {
+                let row = self.store.player_summary(&claims.sub).await.map_err(|e| unavailable(&e))?;
+                row.map(|_| accountsapi::VerifiedSubject { kind: accountsapi::SubjectKind::Player, id: claims.sub })
+            }
+            Some(jwt::Verified::Client(claims)) => {
+                let row = self.store.client_summary(&claims.client_id).await.map_err(|e| unavailable(&e))?;
+                row.map(|_| accountsapi::VerifiedSubject {
+                    kind: accountsapi::SubjectKind::Client,
+                    id: claims.client_id,
+                })
+            }
+        };
+        Ok(subject)
+    }
+}
+
+#[async_trait]
 impl accountsapi::TokenState for Service {
     async fn token_state(&self) -> Result<accountsapi::TokenStateSnapshot, Error> {
         self.tokens.snapshot().await.map_err(|e| internal(format!("{e:#}")))
@@ -2175,6 +2218,7 @@ impl Accounts {
                 accountsrpc::token_state_rpc::register_server(server, svc.clone());
                 accountsrpc::directory_rpc::register_server(server, svc.clone());
                 accountsrpc::client_directory_rpc::register_server(server, svc.clone());
+                accountsrpc::token_verifier_rpc::register_server(server, svc.clone());
                 accountsrpc::auth_rpc::register_server(server, svc);
             }),
         );
@@ -2183,9 +2227,9 @@ impl Accounts {
         // pure DATA, contributed UNCONDITIONALLY (topology-blind). `app::run` concats
         // every module's manifest and serves the union under the ONE reserved
         // `__describe` op iff this process serves an edge. `auth_rpc` carries the
-        // register/login/loginFederated/me HTTP ops; `token_state_rpc`, `directory_rpc` and
-        // `client_directory_rpc` are wire-only (empty `describe()`) — concatenated so a future `#[http]` op on
-        // any of them flows through.
+        // register/login/loginFederated/me HTTP ops; `token_state_rpc`, `directory_rpc`,
+        // `client_directory_rpc` and `token_verifier_rpc` are wire-only (empty `describe()`) —
+        // concatenated so a future `#[http]` op on any of them flows through.
         ctx.contribute(
             opsapi::DESCRIBE_SLOT,
             opsapi::DescribeManifest::concat([
@@ -2193,6 +2237,7 @@ impl Accounts {
                 accountsrpc::token_state_rpc::describe(),
                 accountsrpc::directory_rpc::describe(),
                 accountsrpc::client_directory_rpc::describe(),
+                accountsrpc::token_verifier_rpc::describe(),
             ]),
         );
         Ok(())
@@ -2206,9 +2251,9 @@ impl Module for Accounts {
     }
 
     /// Phase 1, BEFORE any `init`: builds the store-backed service and offers it
-    /// under all four capability keys — `accounts.token_state` (the gateway's verifier
-    /// resolves it), `accounts.auth`, `accounts.directory` and
-    /// `accounts.client_directory` — so a dependent's `require` resolves regardless of
+    /// under all five capability keys — `accounts.token_state` (the gateway's verifier
+    /// resolves it), `accounts.auth`, `accounts.directory`, `accounts.client_directory` and
+    /// `accounts.token_verifier` — so a dependent's `require` resolves regardless of
     /// registration order.
     fn register(&self, ctx: &Context) -> anyhow::Result<()> {
         let issuer = signing_keys::oidc_issuer(std::env::var_os(signing_keys::ISSUER_ENV))?;
@@ -2249,6 +2294,10 @@ impl Module for Accounts {
         );
         ctx.registry().provide::<dyn accountsapi::ClientDirectory>(
             accountsapi::client_directory_rpc::REGISTRY_KEY,
+            svc.clone(),
+        );
+        ctx.registry().provide::<dyn accountsapi::TokenVerifier>(
+            accountsapi::token_verifier_rpc::REGISTRY_KEY,
             svc,
         );
         Ok(())
@@ -2264,7 +2313,7 @@ impl Module for Accounts {
     /// browser routes and the OIDC discovery and JWKS, contributes the player
     /// operations (all unconditional — the dev/epic gating lives at the impl), takes the authz
     /// query when the registry holds one, and contributes the generated TokenState, Directory,
-    /// ClientDirectory and Auth RPC faces to the edge slot.
+    /// ClientDirectory, TokenVerifier and Auth RPC faces to the edge slot.
     fn init(&self, ctx: &Context) -> anyhow::Result<()> {
         // Federated credential providers, parsed and VALIDATED by the one typed
         // authority. A present-but-malformed provider is an `Err` here and fails

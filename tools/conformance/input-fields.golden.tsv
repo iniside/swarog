@@ -17,6 +17,8 @@ accounts.register	clientId	external
 accounts.register	displayName	external
 accounts.register	email	external
 accounts.register	password	external
+accounts.verifyAccessToken	audiences	wire
+accounts.verifyAccessToken	token	wire
 apikeys.lookupKey	key	wire
 authz.actions	kind	wire
 authz.actions	principal.id	wire

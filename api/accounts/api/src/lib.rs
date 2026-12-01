@@ -76,6 +76,10 @@ pub const MAX_CLIENT_ID_BYTES: usize = 64;
 /// a client whose longest token would be.
 pub const MAX_ACCESS_TOKEN_BYTES: usize = 4096;
 
+/// Most audiences one [`TokenVerifier::verify_access_token`] call may accept, checked before
+/// any key or store read.
+pub const MAX_VERIFY_AUDIENCES: usize = 8;
+
 /// The JOSE `typ` of an access token (RFC 9068): the accounts verifier and the gateway's
 /// both refuse a token whose header says anything else, so another JWT signed by the same
 /// key is never taken for an access token.
@@ -339,6 +343,42 @@ pub struct TokenStateSnapshot {
     pub revoked_players: Vec<Revoked>,
     /// Cut-offs by client (`client_id`).
     pub revoked_clients: Vec<Revoked>,
+}
+
+/// Who an access token speaks for: a player, or a confidential client holding a service token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SubjectKind {
+    Player,
+    Client,
+}
+
+/// The subject of an access token [`TokenVerifier`] accepted: `id` is the player's id for
+/// [`SubjectKind::Player`] and the client's id for [`SubjectKind::Client`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerifiedSubject {
+    pub kind: SubjectKind,
+    pub id: String,
+}
+
+/// Verifies an access token for a resource server other than the Swarog game API, whose
+/// tokens carry the server's own audience, so the gateway's verifier never takes them.
+/// WIRE-ONLY, like [`Directory`]: no `#[http]`. A pure read, hence `#[retry_safe]`.
+#[rpc(prefix = "accounts")]
+#[async_trait]
+pub trait TokenVerifier: Send + Sync {
+    /// The subject of `token` when it is an ES256 `at+jwt` of this issuer, signed by a live
+    /// key, for one of `audiences`, not expired and not revoked, and its player or client
+    /// still exists. A token with `is_service_account` set is a [`SubjectKind::Client`]
+    /// token, refused by its client's cut-off; any other is a [`SubjectKind::Player`] token,
+    /// refused by its family's, player's or client's. Every failed check is `Ok(None)`;
+    /// `audiences` empty, over [`MAX_VERIFY_AUDIENCES`] or holding [`SWAROG_AUDIENCE`] is
+    /// `Invalid`; keys, revocations or rows that cannot be read are `Unavailable`.
+    #[retry_safe]
+    async fn verify_access_token(
+        &self,
+        token: String,
+        audiences: Vec<String>,
+    ) -> Result<Option<VerifiedSubject>, Error>;
 }
 
 /// The verification state of player access tokens, which a verifier pulls and refreshes.

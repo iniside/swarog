@@ -25,6 +25,7 @@ accountsapi::accounts_token_state_meta!(rpc_macro::generate_glue);
 accountsapi::accounts_auth_meta!(rpc_macro::generate_glue);
 accountsapi::accounts_directory_meta!(rpc_macro::generate_glue);
 accountsapi::accounts_client_directory_meta!(rpc_macro::generate_glue);
+accountsapi::accounts_token_verifier_meta!(rpc_macro::generate_glue);
 
 /// The accounts provider's client-registration closures for a process where the
 /// provider lives in a PEER process (accounts-svc). Consumed by [`remote::Stub`]:
@@ -39,12 +40,15 @@ accountsapi::accounts_client_directory_meta!(rpc_macro::generate_glue);
 ///   - `accounts.directory` — the [`Directory`] client, the wire-only player lookup a
 ///     social consumer resolves; it contributes no route bindings (no `#[http]` method),
 ///   - `accounts.client_directory` — the [`ClientDirectory`] client, the wire-only OIDC
-///     client lookup authz checks a client principal through; no route bindings either.
+///     client lookup authz checks a client principal through; no route bindings either,
+///   - `accounts.token_verifier` — the [`TokenVerifier`] client, the wire-only access-token
+///     check a resource server's module verifies its callers through; no route bindings either.
 pub fn remote_factories() -> Vec<remote::RemoteFactory> {
     vec![
         Box::new(|ctx, caller| token_state_rpc::provide_remote(ctx.registry(), caller)),
         Box::new(|ctx, caller| directory_rpc::provide_remote(ctx.registry(), caller)),
         Box::new(|ctx, caller| client_directory_rpc::provide_remote(ctx.registry(), caller)),
+        Box::new(|ctx, caller| token_verifier_rpc::provide_remote(ctx.registry(), caller)),
         Box::new(|ctx, caller| {
             auth_rpc::provide_remote(ctx.registry(), caller);
             for rb in auth_rpc::route_bindings() {
@@ -80,3 +84,6 @@ mod tests;
 
 #[cfg(test)]
 mod client_directory_tests;
+
+#[cfg(test)]
+mod token_verifier_tests;

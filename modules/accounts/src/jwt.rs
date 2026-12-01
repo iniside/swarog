@@ -1,6 +1,6 @@
 //! Access tokens, ES256 JWTs signed with the active key of `signing_keys` (a player's, a token
-//! exchange's and a service client's), and the verification of a player's against the live keys
-//! and the unexpired revocations.
+//! exchange's and a service client's), and their verification against the live keys and the
+//! unexpired revocations.
 
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -13,6 +13,7 @@ use authzapi::{
     ResourceGrant, MAX_RESOURCE_ANSWER_JSON_BYTES, MAX_RESOURCE_ROOT_DOMAINS, MAX_RESOURCE_ROOT_DOMAINS_BYTES,
 };
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
 
@@ -49,10 +50,10 @@ pub(crate) struct AccessClaims {
 /// The claims of one service token, which the `client_credentials` grant mints for a
 /// confidential client itself: `sub` and `client_id` the client's id, `aud` the resource
 /// server's audience, `root_domains` its root domains (absent when it declares none) and
-/// `resources` the one grant authz answered, in authz's serde shape. No family and no handle:
-/// accounts never verifies a service token, and its audience, never a client's, keeps it from
-/// every Swarog verifier.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+/// `resources` the one grant authz answered, in authz's serde shape. No family and no handle.
+/// Its audience, never a client's, keeps it from the gateway's verifier and `verify_access`;
+/// only [`Tokens::verify_for`] takes it, for a resource server's own audience.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ServiceClaims {
     pub(crate) iss: String,
     pub(crate) sub: String,
@@ -61,7 +62,7 @@ pub(crate) struct ServiceClaims {
     pub(crate) exp: i64,
     pub(crate) client_id: String,
     pub(crate) is_service_account: bool,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) root_domains: Vec<String>,
     pub(crate) resources: Vec<ResourceGrant>,
 }
@@ -498,20 +499,61 @@ impl Tokens {
         Some(claims)
     }
 
+    /// What `token` verifies as for a resource server of `audiences` under `snapshot` at `now`
+    /// (Unix seconds): an ES256 `at+jwt` signed by a key of `snapshot`, of its issuer and one
+    /// of `audiences`, not past `exp` by more than [`ACCESS_EXP_LEEWAY`]. A token with
+    /// `is_service_account` set decodes as [`ServiceClaims`] and only its client's cut-off
+    /// refuses it; any other decodes as [`AccessClaims`] and [`Tokens::cut_off`] refuses it.
+    /// Whether its player or client still exists is the caller's check.
+    pub(crate) fn verify_for(
+        snapshot: &TokenStateSnapshot,
+        token: &str,
+        audiences: &[String],
+        now: i64,
+    ) -> Option<Verified> {
+        let claims: serde_json::Value = Tokens::decode_as(snapshot, token, audiences)?;
+        let verified = if claims.get("is_service_account") == Some(&serde_json::Value::Bool(true)) {
+            let claims: ServiceClaims = serde_json::from_value(claims).ok()?;
+            if revoked_since(&snapshot.revoked_clients, &claims.client_id, claims.iat) {
+                return None;
+            }
+            Verified::Client(claims)
+        } else {
+            let claims: AccessClaims = serde_json::from_value(claims).ok()?;
+            if Tokens::cut_off(snapshot, &claims) {
+                return None;
+            }
+            Verified::Player(claims)
+        };
+        let exp = match &verified {
+            Verified::Player(claims) => claims.exp,
+            Verified::Client(claims) => claims.exp,
+        };
+        (now <= exp.saturating_add(ACCESS_EXP_LEEWAY.as_secs() as i64)).then_some(verified)
+    }
+
     /// Whether a revocation of `snapshot` refuses `claims`: its family is revoked, or its
     /// player or client was revoked at or after its `iat`.
     pub(crate) fn cut_off(snapshot: &TokenStateSnapshot, claims: &AccessClaims) -> bool {
-        let before = |list: &[Revoked], id: &str| {
-            list.iter().any(|r| r.id == id && claims.iat <= r.revoked_at_unix)
-        };
         snapshot.revoked_families.contains(&claims.sid)
-            || before(&snapshot.revoked_players, &claims.sub)
-            || before(&snapshot.revoked_clients, &claims.client_id)
+            || revoked_since(&snapshot.revoked_players, &claims.sub, claims.iat)
+            || revoked_since(&snapshot.revoked_clients, &claims.client_id, claims.iat)
     }
 
     /// The claims of `token` when it is an ES256 `at+jwt` signed by a key of `snapshot`, of
     /// its issuer and `audience`; neither expiry nor revocation is checked.
     fn decode_signed(snapshot: &TokenStateSnapshot, token: &str, audience: &str) -> Option<AccessClaims> {
+        Tokens::decode_as(snapshot, token, &[audience])
+    }
+
+    /// The claims of `token` as `C` when it is an ES256 `at+jwt` signed by a key of
+    /// `snapshot`, of its issuer and one of `audiences`; neither expiry nor revocation is
+    /// checked.
+    fn decode_as<C: DeserializeOwned, A: ToString>(
+        snapshot: &TokenStateSnapshot,
+        token: &str,
+        audiences: &[A],
+    ) -> Option<C> {
         if token.len() > MAX_ACCESS_TOKEN_BYTES {
             return None;
         }
@@ -524,15 +566,29 @@ impl Tokens {
         let key = DecodingKey::from_ec_components(&jwk.x, &jwk.y).ok()?;
         let mut validation = Validation::new(Algorithm::ES256);
         validation.set_issuer(&[&snapshot.issuer]);
-        validation.set_audience(&[audience]);
+        validation.set_audience(audiences);
         validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
         validation.validate_exp = false;
-        Some(jsonwebtoken::decode::<AccessClaims>(token, &key, &validation).ok()?.claims)
+        Some(jsonwebtoken::decode::<C>(token, &key, &validation).ok()?.claims)
     }
 
     pub(crate) fn unix_now() -> i64 {
         SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
     }
+}
+
+/// What [`Tokens::verify_for`] accepted: a player's token (a login or exchanged one) or a
+/// service client's.
+#[derive(Debug)]
+pub(crate) enum Verified {
+    Player(AccessClaims),
+    Client(ServiceClaims),
+}
+
+/// Whether `list` cuts off `id` for a token issued at `iat`: a revocation of `id` at or after
+/// `iat`.
+fn revoked_since(list: &[Revoked], id: &str, iat: i64) -> bool {
+    list.iter().any(|r| r.id == id && iat <= r.revoked_at_unix)
 }
 
 /// The `serde_json` bytes of `answer`'s audience, root domains and grant together, the measure

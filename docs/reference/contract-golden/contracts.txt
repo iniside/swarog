@@ -346,6 +346,7 @@ wire module=accountsapi::client_directory_rpc method=accounts.findClient retry=O
 wire module=accountsapi::directory_rpc method=accounts.findByHandle retry=OnceAfterReconnect
 wire module=accountsapi::directory_rpc method=accounts.playersById retry=OnceAfterReconnect
 wire module=accountsapi::token_state_rpc method=accounts.tokenState retry=OnceAfterReconnect
+wire module=accountsapi::token_verifier_rpc method=accounts.verifyAccessToken retry=OnceAfterReconnect
 wire module=apikeysapi::keys_rpc method=apikeys.lookupKey retry=OnceAfterReconnect
 wire module=authzapi::authz_catalog_rpc method=authz.declareKind retry=OnceAfterReconnect
 wire module=authzapi::authz_catalog_rpc method=authz.declareResourceServer retry=OnceAfterReconnect

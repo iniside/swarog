@@ -27,6 +27,7 @@ mod registration_gate;
 mod revoke;
 mod signing_keys;
 mod token;
+mod token_verifier;
 mod tokens;
 use crate::oauth_flow::Intent;
 use crate::oidc::{IssuerMatch, OidcVerifier};

@@ -69,6 +69,7 @@ fn rpc_modules() -> Vec<(&'static str, Vec<opsapi::RouteBinding>)> {
         ("accountsapi::client_directory_rpc", accountsapi::client_directory_rpc::route_bindings()),
         ("accountsapi::directory_rpc", accountsapi::directory_rpc::route_bindings()),
         ("accountsapi::token_state_rpc", accountsapi::token_state_rpc::route_bindings()),
+        ("accountsapi::token_verifier_rpc", accountsapi::token_verifier_rpc::route_bindings()),
         ("apikeysapi::keys_rpc", apikeysapi::keys_rpc::route_bindings()),
         ("authzapi::authz_catalog_rpc", authzapi::authz_catalog_rpc::route_bindings()),
         ("authzapi::authz_write_rpc", authzapi::authz_write_rpc::route_bindings()),

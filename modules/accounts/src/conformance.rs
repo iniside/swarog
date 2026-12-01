@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
-use accountsapi::{Auth as _, ClientDirectory as _, Directory as _};
+use accountsapi::{Auth as _, ClientDirectory as _, Directory as _, TokenVerifier as _};
 use controlplane::{EntityRef, InvokeCall, Provider as _};
 use opsapi::Identity;
 use sqlx::PgPool;
@@ -594,6 +594,29 @@ pub fn conformance_find_by_handle_rejected(len: usize) -> bool {
 pub fn conformance_find_client_rejected(len: usize) -> bool {
     let client_id = "c".repeat(len);
     directory_rejected(|svc| async move { svc.find_client(client_id).await })
+}
+
+/// `accountsapi::MAX_ACCESS_TOKEN_BYTES`, executed through `TokenVerifier::verify_access_token`
+/// itself with one valid audience. At the cap the token reaches the dead store's key read as
+/// `Unavailable`; over the cap only the size check answers `Ok(None)`, a refusal before any
+/// read. Delete it and the over-cap token reaches the store too, so the case goes red.
+#[doc(hidden)]
+pub fn conformance_verify_token_rejected(len: usize) -> bool {
+    let token = "t".repeat(len);
+    let outcome = on_dead_service(|svc| async move {
+        svc.verify_access_token(token, vec!["https://lore.example".to_string()]).await
+    });
+    matches!(outcome, Ok(None))
+}
+
+/// `accountsapi::MAX_VERIFY_AUDIENCES`, an ITEM count, executed through
+/// `TokenVerifier::verify_access_token` itself with `count` distinct audiences, none of them
+/// Swarog's, so the at-cap list reaches the dead store's key read as `Unavailable`; over the
+/// cap only the list bound answers `Invalid`.
+#[doc(hidden)]
+pub fn conformance_verify_audiences_rejected(count: usize) -> bool {
+    let audiences: Vec<String> = (0..count).map(|i| format!("https://rs{i}.example")).collect();
+    directory_rejected(|svc| async move { svc.verify_access_token("t".to_string(), audiences).await })
 }
 
 /// `accountsapi::MAX_LOOKUP_IDS`, an ITEM count, executed through
