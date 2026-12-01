@@ -63,6 +63,7 @@ url_host="$host"
 if [ -e .env ]; then
   echo "docker-install: .env exists, left unchanged"
 else
+  old_umask="$(umask)"
   umask 077
   db_password="$(openssl rand -hex 24)"
   # Standard base64 of exactly 32 bytes: what accounts' SigningKek::parse accepts.
@@ -78,15 +79,17 @@ else
     echo "ACCOUNTS_OIDC_ISSUER=https://$url_host/accounts/oidc"
     echo "LORE_LOGIN_AUDIENCE=lore-cli"
     echo "MAIL_PROVIDER=log"
-    echo "MAIL_FROM=noreply@$host"
+    # Mail goes to the log; an IP literal is not a routable sender domain.
+    echo "MAIL_FROM=noreply@localhost"
     if [ "$lore" = 1 ]; then
-      echo "LORE_AUDIENCE=https://$url_host"
-      echo "LORE_RESOURCE_TEMPLATE=https://$url_host/{id}"
+      echo "LORE_AUDIENCE=https://$url_host/lore"
+      echo "LORE_RESOURCE_TEMPLATE=https://$url_host/lore/repo/{id}"
       echo "LORE_ROOT_DOMAINS=$host"
     fi
   } > .env
   chmod 600 .env
-  unset db_password kek
+  umask "$old_umask"
+  unset db_password kek old_umask
   echo "docker-install: wrote .env (mode 600)"
 fi
 
@@ -95,6 +98,7 @@ if [ "$self_signed" = 1 ]; then
     echo "docker-install: tls/cert.pem or tls/key.pem exists, left unchanged"
   else
     mkdir -p tls
+    chmod 755 tls
     # CA:FALSE: webpki refuses a CA certificate as an end-entity certificate.
     ( umask 077
       openssl req -x509 -newkey rsa:3072 -sha256 -days 825 -nodes \
