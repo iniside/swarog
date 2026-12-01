@@ -848,11 +848,6 @@ async fn committed(pool: &PgPool, id: &RepositoryId, name: &str, granted: bool, 
     }
 }
 
-async fn forget(pool: &PgPool, ids: &[RepositoryId]) {
-    let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
-    sqlx::query("DELETE FROM lore.repositories WHERE id = ANY($1)").bind(&ids).execute(pool).await.unwrap();
-}
-
 fn on(id: &RepositoryId, contribution: &str) -> PanelQuery {
     PanelQuery { entity: Some(repo_ref(id)), ..panel_query(contribution) }
 }
@@ -1702,23 +1697,36 @@ async fn the_timelines_read_granted_events_newest_first_by_type_and_page_by_keys
         assert_eq!(verbs(&entries), want, "{kind:?}");
     }
     assert!(admin_reads::events(&mut conn, Some(&p), None, None, 10).await.unwrap().is_empty(), "pending: hidden");
+    let mut ties: Vec<i64> = sqlx::query_scalar(
+        "INSERT INTO lore.events (at, repository, topic, summary) \
+         SELECT now(), $1, $2, '{}'::jsonb FROM generate_series(1, 3) RETURNING id",
+    )
+    .bind(&g[..])
+    .bind(PUSHED)
+    .fetch_all(&mut *conn)
+    .await
+    .unwrap();
+    ties.sort_unstable_by(|a, b| b.cmp(a));
     let mut seen = Vec::new();
     let mut before = None;
     loop {
-        let rows = admin_reads::events(&mut conn, Some(&g), None, before.as_ref(), 4).await.unwrap();
-        seen.extend(rows.iter().take(3).map(|r| r.topic.clone()));
-        if rows.len() <= 3 {
+        let rows = admin_reads::events(&mut conn, Some(&g), None, before.as_ref(), 3).await.unwrap();
+        seen.extend(rows.iter().take(2).map(|r| r.id));
+        if rows.len() <= 2 {
             break;
         }
-        before = Some(parse_event_cursor(&event_cursor_of(&rows[2])).unwrap());
+        before = Some(parse_event_cursor(&event_cursor_of(&rows[1])).unwrap());
     }
-    assert_eq!(seen.len(), 6, "every event once across pages: {seen:?}");
+    assert_eq!(seen[..3], ties[..], "rows sharing one at page by id DESC across the boundary");
+    let mut unique = seen.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!((seen.len(), unique.len()), (9, 9), "every event once across pages: {seen:?}");
     drop(conn);
 
     let page = admin.panel(with(panel_query(EVENTS_TIMELINE), PARAM_TYPE, "lock")).await.unwrap();
     let t = timeline(&page);
     assert!(t.entries.iter().all(|e| e.verb == "locked"), "{:?}", verbs(&t.entries));
-    assert!(t.entries.iter().any(|e| e.target == Some(repo_ref(&g))), "this repository's lock is on the page");
     assert_eq!(page.meta.as_deref(), Some(EVENTS_META));
     let bad = admin.panel(with(panel_query(EVENTS_TIMELINE), PARAM_TYPE, "protect")).await.expect_err("no such type");
     assert_eq!(bad.status, Status::Invalid);

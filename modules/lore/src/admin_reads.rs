@@ -655,7 +655,7 @@ pub(crate) async fn events(
            AND ($2::text[] IS NULL OR e.topic = ANY($2)) \
            AND ($3::boolean IS NULL OR (e.summary->>'locked')::boolean = $3) \
            AND ($4::bigint IS NULL \
-             OR ((EXTRACT(EPOCH FROM e.at) * 1000000)::bigint, e.id) < ($4::bigint, $5::bigint)) \
+             OR (e.at, e.id) < ('epoch'::timestamptz + $4::bigint * interval '1 microsecond', $5::bigint)) \
          ORDER BY e.at DESC, e.id DESC \
          LIMIT $6"
     );
