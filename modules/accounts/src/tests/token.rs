@@ -262,6 +262,22 @@ async fn a_confidential_client_authenticates_with_its_secret() {
     assert_error(resp, 401, "invalid_client", "wrong basic secret").await;
     assert!(!redeemed(&pool, &code).await, "an unauthenticated request consumed the code");
 
+    // A secret over the cap is refused even when it is the client's own: digest it as the
+    // stored secret of a client of its own, so only the cap stands between it and a token.
+    let long = "s".repeat(accountsapi::MAX_CLIENT_SECRET_BYTES + 1);
+    let capped = token_client(&pool, &[AUTHORIZATION_CODE], true).await;
+    sqlx::query("UPDATE accounts.oidc_clients SET secret_digest = $2 WHERE client_id = $1")
+        .bind(&capped)
+        .bind(crate::secret::digest(&long))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let capped_code = issue(&svc, &capped, &pid, "openid", None).await;
+    let over = set(exchange(&capped, &capped_code), "client_secret", Some(&long));
+    assert_error(post(&base, &over, None).await, 401, "invalid_client", "secret over the cap").await;
+    assert!(!redeemed(&pool, &capped_code).await, "an over-cap secret consumed the code");
+    delete_client(&pool, &capped).await;
+
     let resp = post(&base, &set(exchange(&client_id, &code), "client_id", None), Some((&client_id, SECRET))).await;
     assert_eq!(resp.status(), 200);
     let body = json(resp).await;

@@ -110,11 +110,52 @@ async fn a_client_without_access_or_an_unknown_audience_gets_no_token() {
     let unknown = mint(&svc, &client_id, SECRET, &audience).await.unwrap_err();
     let asked = fake.asked_audience().len();
     let padded = mint(&svc, &client_id, SECRET, &format!(" {audience}")).await.unwrap_err();
-    let asked_after_padded = fake.asked_audience().len();
+    let belled = mint(&svc, &client_id, SECRET, &format!("{audience}\u{7}")).await.unwrap_err();
+    let asked_after = fake.asked_audience().len();
     delete_client(&pool, &client_id).await;
 
     assert_eq!(denied.status, Status::Forbidden);
     assert_eq!(unknown.status, Status::Invalid);
     assert_eq!(padded.status, Status::Invalid);
-    assert_eq!((asked, asked_after_padded), (2, 2), "the padded audience never reaches authz");
+    assert_eq!(belled.status, Status::Invalid);
+    assert_eq!((asked, asked_after), (2, 2), "a padded or control-character audience never reaches authz");
+}
+
+/// authz is asked outside the mint's transaction, which re-checks the client: a client deleted
+/// while authz answers is the client refusal, not a token.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_deleted_while_authz_answers_is_refused() {
+    let Some(pool) = test_pool().await else { return };
+    let audience = resource_audience();
+    let (_ctx, svc, fake, client_id) = setup(&pool, granted(&audience)).await;
+    let (hook_svc, hook_client) = (svc.clone(), client_id.clone());
+    fake.during(Arc::new(move || {
+        let (svc, client_id) = (hook_svc.clone(), hook_client.clone());
+        Box::pin(async move {
+            assert!(svc.delete_client(&client_id).await.unwrap(), "the client is deleted while authz answers");
+        })
+    }));
+
+    let refusal = mint(&svc, &client_id, SECRET, &audience).await.unwrap_err();
+
+    assert_eq!(fake.asked_audience().len(), 1, "authz answered before the mint's re-check");
+    assert_eq!((refusal.status, refusal.msg.as_str()), (Status::Unauthorized, "client refused"));
+}
+
+/// An authz that cannot answer, or a process that resolved no authz query, is `Unavailable`,
+/// never a token or a refusal of the client.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreachable_or_missing_authz_is_unavailable() {
+    let Some(pool) = test_pool().await else { return };
+    let audience = resource_audience();
+    let (_ctx, svc, fake, client_id) = setup(&pool, Answer::Fail(|| Error::unavailable("authz down"))).await;
+    let (_bare_ctx, bare) = wired(&pool).await;
+
+    let down = mint(&svc, &client_id, SECRET, &audience).await.unwrap_err();
+    let missing = mint(&bare, &client_id, SECRET, &audience).await.unwrap_err();
+    delete_client(&pool, &client_id).await;
+
+    assert_eq!(fake.asked_audience().len(), 1, "only the wired service asks authz");
+    assert_eq!(down.status, Status::Unavailable);
+    assert_eq!(missing.status, Status::Unavailable);
 }
