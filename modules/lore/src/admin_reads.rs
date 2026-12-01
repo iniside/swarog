@@ -1,6 +1,10 @@
-//! The SQL the Repositories page reads: its tiles, its table and its nav counter, all from
-//! lore's own tables. Each function is one statement on the caller's connection and writes
+//! The SQL the lore pages read: the Repositories tiles, table, nav counter and search, and a
+//! repository's page head, Branches tab and Protection form, all from lore's own tables. Each function is one statement on the caller's connection and writes
 //! nothing (the provider writes no lore table). Times and ages come from the database clock.
+
+// The repository page's provider code (step 9f, task a2) is the first caller of the
+// repository-page reads; it removes this.
+#![cfg_attr(not(test), expect(dead_code, reason = "the repository page's provider is not wired yet"))]
 
 use sqlx::{PgConnection, Row};
 
@@ -153,12 +157,8 @@ pub(crate) async fn repositories(conn: &mut PgConnection, q: &RepoQuery<'_>) -> 
         .await?;
     rows.iter()
         .map(|row| {
-            let id: Vec<u8> = row.try_get("id")?;
-            let id: RepositoryId = id
-                .try_into()
-                .map_err(|_| sqlx::Error::Decode("lore.repositories.id is not 16 bytes".into()))?;
             Ok(RepoRow {
-                id,
+                id: repository_id(row.try_get("id")?)?,
                 name: row.try_get("name")?,
                 last_push_us: row.try_get("last_us")?,
                 last_push_ago_s: row.try_get("ago_s")?,
@@ -169,6 +169,232 @@ pub(crate) async fn repositories(conn: &mut PgConnection, q: &RepoQuery<'_>) -> 
             })
         })
         .collect()
+}
+
+/// The `branch_pushed` and `branch_created` topics: the events that date a branch.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BranchTopics<'a> {
+    pub(crate) pushed: &'a str,
+    pub(crate) created: &'a str,
+}
+
+/// One granted repository's page head.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RepoDetail {
+    pub(crate) name: String,
+    /// The principal that registered it: a player id or a service client id.
+    pub(crate) registered_by: String,
+    /// `registered_at` in UTC, `YYYY-MM-DD HH:MM UTC`.
+    pub(crate) registered_at: String,
+    /// Seconds since the last push, by the database clock.
+    pub(crate) last_push_ago_s: Option<i64>,
+    /// Who made the last push, when its hint named a principal.
+    pub(crate) pusher: Option<String>,
+}
+
+/// The granted repository `id`, its last push being its newest `pushed` event; `None` for an
+/// unknown or pending one.
+pub(crate) async fn repository(
+    conn: &mut PgConnection,
+    id: &RepositoryId,
+    pushed: &str,
+) -> Result<Option<RepoDetail>, sqlx::Error> {
+    let row = sqlx::query(
+        "SELECT r.name, r.registered_by, \
+           to_char(r.registered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI \"UTC\"') AS registered_at, \
+           p.ago_s, p.actor \
+         FROM lore.repositories r \
+         LEFT JOIN LATERAL ( \
+           SELECT EXTRACT(EPOCH FROM now() - e.at)::bigint AS ago_s, e.actor \
+           FROM lore.events e WHERE e.repository = r.id AND e.topic = $2 \
+           ORDER BY e.at DESC, e.id DESC LIMIT 1 \
+         ) p ON true \
+         WHERE r.id = $1 AND r.granted",
+    )
+    .bind(&id[..])
+    .bind(pushed)
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.map(|row| {
+        Ok(RepoDetail {
+            name: row.try_get("name")?,
+            registered_by: row.try_get("registered_by")?,
+            registered_at: row.try_get("registered_at")?,
+            last_push_ago_s: row.try_get("ago_s")?,
+            pusher: row.try_get("actor")?,
+        })
+    })
+    .transpose()
+}
+
+/// The branches of repository `id`.
+pub(crate) async fn branch_count(conn: &mut PgConnection, id: &RepositoryId) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT count(*) FROM lore.branch_heads WHERE repository = $1")
+        .bind(&id[..])
+        .fetch_one(&mut *conn)
+        .await
+}
+
+/// Where a Branches page starts: after the branch with these keys, in the table's order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BranchAfter {
+    pub(crate) name: String,
+    pub(crate) branch: Vec<u8>,
+}
+
+/// One Branches row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BranchRow {
+    /// The branch's 16-byte id.
+    pub(crate) branch: Vec<u8>,
+    pub(crate) name: String,
+    pub(crate) head: Vec<u8>,
+    /// Seconds since the branch's newest push or creation event, by the database clock.
+    pub(crate) updated_ago_s: Option<i64>,
+    /// Who made that push; `None` when the newest event is the creation or names no principal.
+    pub(crate) pusher: Option<String>,
+    /// `lore.locks` rows on the branch.
+    pub(crate) locks: i64,
+}
+
+/// What the Branches table asks for.
+#[derive(Clone, Debug)]
+pub(crate) struct BranchQuery<'a> {
+    pub(crate) repository: &'a RepositoryId,
+    pub(crate) topics: BranchTopics<'a>,
+    /// Text the name contains, case-insensitively.
+    pub(crate) search: Option<&'a str>,
+    pub(crate) after: Option<&'a BranchAfter>,
+    pub(crate) limit: i64,
+}
+
+/// Up to `limit` branches of the repository ordered by name, then id, after `after`. The name
+/// search scans the repository's rows: no index serves `ILIKE '%...%'` on
+/// `lore.branch_heads.name`. Each row's newest event is read through
+/// `events_repository_at_idx`, filtered on branch and topic.
+pub(crate) async fn branches(conn: &mut PgConnection, q: &BranchQuery<'_>) -> Result<Vec<BranchRow>, sqlx::Error> {
+    let rows = sqlx::query(
+        "SELECT b.branch, b.name, b.head, u.ago_s, u.actor, \
+           (SELECT count(*) FROM lore.locks l WHERE l.repository = b.repository AND l.branch = b.branch) AS locks \
+         FROM lore.branch_heads b \
+         LEFT JOIN LATERAL ( \
+           SELECT EXTRACT(EPOCH FROM now() - e.at)::bigint AS ago_s, \
+                  CASE WHEN e.topic = $2 THEN e.actor END AS actor \
+           FROM lore.events e \
+           WHERE e.repository = b.repository AND e.branch = b.branch AND e.topic IN ($2, $3) \
+           ORDER BY e.at DESC, e.id DESC LIMIT 1 \
+         ) u ON true \
+         WHERE b.repository = $1 AND ($4::text IS NULL OR b.name ILIKE $4) \
+           AND ($5::text IS NULL OR (b.name, b.branch) > ($5, $6::bytea)) \
+         ORDER BY b.name, b.branch \
+         LIMIT $7",
+    )
+    .bind(&q.repository[..])
+    .bind(q.topics.pushed)
+    .bind(q.topics.created)
+    .bind(q.search.map(contains_pattern))
+    .bind(q.after.map(|a| a.name.as_str()))
+    .bind(q.after.map(|a| &a.branch[..]))
+    .bind(q.limit)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.iter()
+        .map(|row| {
+            Ok(BranchRow {
+                branch: row.try_get("branch")?,
+                name: row.try_get("name")?,
+                head: row.try_get("head")?,
+                updated_ago_s: row.try_get("ago_s")?,
+                pusher: row.try_get("actor")?,
+                locks: row.try_get("locks")?,
+            })
+        })
+        .collect()
+}
+
+/// The distinct branch names of repository `id` in name order.
+pub(crate) async fn branch_names(conn: &mut PgConnection, id: &RepositoryId) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT DISTINCT name FROM lore.branch_heads WHERE repository = $1 ORDER BY name")
+        .bind(&id[..])
+        .fetch_all(&mut *conn)
+        .await
+}
+
+/// The selected branch of repository `id`: `wanted` when a branch has that name, else the first
+/// by name; `None` when it has no branch.
+pub(crate) async fn selected_branch(
+    conn: &mut PgConnection,
+    id: &RepositoryId,
+    wanted: Option<&str>,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT name FROM lore.branch_heads WHERE repository = $1 \
+         ORDER BY (name IS NOT DISTINCT FROM $2) DESC, name, branch LIMIT 1",
+    )
+    .bind(&id[..])
+    .bind(wanted)
+    .fetch_optional(&mut *conn)
+    .await
+}
+
+/// The ids of the branches of repository `id` named `name`, in id order.
+pub(crate) async fn branch_ids(conn: &mut PgConnection, id: &RepositoryId, name: &str) -> Result<Vec<Vec<u8>>, sqlx::Error> {
+    sqlx::query_scalar("SELECT branch FROM lore.branch_heads WHERE repository = $1 AND name = $2 ORDER BY branch")
+        .bind(&id[..])
+        .bind(name)
+        .fetch_all(&mut *conn)
+        .await
+}
+
+/// One search hit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RepoHit {
+    pub(crate) id: RepositoryId,
+    pub(crate) name: String,
+    pub(crate) branches: i64,
+    pub(crate) locks: i64,
+}
+
+/// Up to `limit` granted repositories whose name contains `text`, case-insensitively, in name
+/// then id order. A scan, as the table's search.
+pub(crate) async fn search(conn: &mut PgConnection, text: &str, limit: i64) -> Result<Vec<RepoHit>, sqlx::Error> {
+    let rows = sqlx::query(
+        "SELECT r.id, r.name, \
+           (SELECT count(*) FROM lore.branch_heads b WHERE b.repository = r.id) AS branches, \
+           (SELECT count(*) FROM lore.locks l WHERE l.repository = r.id) AS locks \
+         FROM lore.repositories r \
+         WHERE r.granted AND r.name ILIKE $1 \
+         ORDER BY r.name, r.id \
+         LIMIT $2",
+    )
+    .bind(contains_pattern(text))
+    .bind(limit)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.iter()
+        .map(|row| {
+            Ok(RepoHit {
+                id: repository_id(row.try_get("id")?)?,
+                name: row.try_get("name")?,
+                branches: row.try_get("branches")?,
+                locks: row.try_get("locks")?,
+            })
+        })
+        .collect()
+}
+
+/// The names of the granted repositories among `ids`; an id naming none is left out.
+pub(crate) async fn names(conn: &mut PgConnection, ids: &[RepositoryId]) -> Result<Vec<(RepositoryId, String)>, sqlx::Error> {
+    let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
+    let rows = sqlx::query("SELECT id, name FROM lore.repositories WHERE granted AND id = ANY($1)")
+        .bind(&ids)
+        .fetch_all(&mut *conn)
+        .await?;
+    rows.iter().map(|row| Ok((repository_id(row.try_get("id")?)?, row.try_get("name")?))).collect()
+}
+
+fn repository_id(raw: Vec<u8>) -> Result<RepositoryId, sqlx::Error> {
+    raw.try_into().map_err(|_| sqlx::Error::Decode("lore.repositories.id is not 16 bytes".into()))
 }
 
 /// An `ILIKE` pattern matching names that contain `text` literally: each backslash, `%` and `_`
