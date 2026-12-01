@@ -26,8 +26,8 @@ pub(crate) struct Tiles {
 }
 
 /// None of these counts has an index to use: `lore.repositories` has none on `granted` or
-/// `registered_at`, `lore.locks` none on `locked_at`, and `lore.events` is indexed on `at`
-/// alone, not on `(topic, at)`, so each is an exact `count(*)`.
+/// `registered_at`, `lore.locks` none on `locked_at`, and no index on `lore.events` leads
+/// with `topic` or covers every topic by `at`, so each is an exact `count(*)`.
 pub(crate) async fn tiles(conn: &mut PgConnection, topic: &str) -> Result<Tiles, sqlx::Error> {
     let sql = format!(
         "SELECT \

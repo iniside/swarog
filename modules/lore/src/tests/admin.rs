@@ -765,9 +765,11 @@ async fn the_branches_read_dates_each_row_through_the_branch_dated_index() {
     let mut tx = pool.begin().await.unwrap();
     // A test database holds too few events for the planner to prefer an index on its own; with
     // sorts and bitmap scans off it takes the one plan that orders each branch's events itself.
+    // A generic plan, as a reused prepared statement gets, proves the topics are in the text.
     for off in ["enable_seqscan", "enable_bitmapscan", "enable_sort"] {
         sqlx::query(&format!("SET LOCAL {off} = off")).execute(&mut *tx).await.unwrap();
     }
+    sqlx::query("SET LOCAL plan_cache_mode = force_generic_plan").execute(&mut *tx).await.unwrap();
     let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {}", admin_reads::BRANCHES_SQL))
         .bind(vec![0u8; 16])
         .bind(None::<&str>)
