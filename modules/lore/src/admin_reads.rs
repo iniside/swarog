@@ -1,5 +1,5 @@
-//! The SQL the lore pages read: the Repositories tiles, table, nav counter and search, and a
-//! repository's page head, Branches tab and Protection form, all from lore's own tables. Each function is one statement on the caller's connection and writes
+//! The SQL the lore pages read: the Repositories tiles, table, nav counter and search, a
+//! repository's page head, Branches tab and Protection form, and the Locks tables, all from lore's own tables. Each function is one statement on the caller's connection and writes
 //! nothing (the provider writes no lore table). Times and ages come from the database clock.
 
 use sqlx::{PgConnection, Row};
@@ -9,6 +9,10 @@ use crate::store::RepositoryId;
 /// A lock older than this is stale; a lock with no `locked_at` never is.
 const STALE: &str = "interval '14 days'";
 
+/// An event `e` of a granted repository: an unregistered repository's events outlive its row,
+/// since `lore.events` has no foreign key.
+const GRANTED_EVENT: &str = "EXISTS (SELECT 1 FROM lore.repositories r WHERE r.id = e.repository AND r.granted)";
+
 /// The Repositories tiles' numbers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Tiles {
@@ -16,10 +20,10 @@ pub(crate) struct Tiles {
     pub(crate) repositories: i64,
     /// Granted repositories registered since the start of this month.
     pub(crate) created_this_month: i64,
-    /// Every row of `lore.locks`.
+    /// The locks of granted repositories.
     pub(crate) locks: i64,
     pub(crate) stale_locks: i64,
-    /// `topic` events of the last 24 hours.
+    /// `topic` events of granted repositories in the last 24 hours.
     pub(crate) pushes: i64,
     /// The same events in eight three-hour buckets, oldest first.
     pub(crate) spark: Vec<i64>,
@@ -34,13 +38,16 @@ pub(crate) async fn tiles(conn: &mut PgConnection, topic: &str) -> Result<Tiles,
            (SELECT count(*) FROM lore.repositories WHERE granted) AS repositories, \
            (SELECT count(*) FROM lore.repositories \
               WHERE granted AND registered_at >= date_trunc('month', now())) AS created, \
-           (SELECT count(*) FROM lore.locks) AS locks, \
-           (SELECT count(*) FROM lore.locks WHERE locked_at < now() - {STALE}) AS stale, \
-           (SELECT count(*) FROM lore.events \
-              WHERE topic = $1 AND at > now() - interval '24 hours') AS pushes, \
+           (SELECT count(*) FROM lore.locks l \
+              JOIN lore.repositories r ON r.id = l.repository AND r.granted) AS locks, \
+           (SELECT count(*) FROM lore.locks l \
+              JOIN lore.repositories r ON r.id = l.repository AND r.granted \
+              WHERE l.locked_at < now() - {STALE}) AS stale, \
+           (SELECT count(*) FROM lore.events e \
+              WHERE e.topic = $1 AND e.at > now() - interval '24 hours' AND {GRANTED_EVENT}) AS pushes, \
            ARRAY( \
              SELECT count(e.id) FROM generate_series(7, 0, -1) AS b(n) \
-             LEFT JOIN lore.events e ON e.topic = $1 \
+             LEFT JOIN lore.events e ON e.topic = $1 AND {GRANTED_EVENT} \
                AND e.at > now() - (b.n + 1) * interval '3 hours' \
                AND e.at <= now() - b.n * interval '3 hours' \
              GROUP BY b.n ORDER BY b.n DESC \
@@ -414,6 +421,153 @@ pub(crate) async fn names(conn: &mut PgConnection, ids: &[RepositoryId]) -> Resu
         .fetch_all(&mut *conn)
         .await?;
     rows.iter().map(|row| Ok((repository_id(row.try_get("id")?)?, row.try_get("name")?))).collect()
+}
+
+/// Which locks of granted repositories a Locks table, its count or a bulk unlock covers.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LockScope<'a> {
+    /// One repository's locks, the repository Locks tab's.
+    pub(crate) repository: Option<&'a RepositoryId>,
+    /// The locks of the repositories with this name.
+    pub(crate) repo_name: Option<&'a str>,
+    /// Stale locks only.
+    pub(crate) stale: bool,
+    /// Text the path contains, case-insensitively.
+    pub(crate) search: Option<&'a str>,
+}
+
+/// Where a Locks page starts: after the lock with these keys, in the table's order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LockAfter {
+    /// `locked_at` in microseconds since the epoch; `None` for a lock with no time.
+    pub(crate) locked_us: Option<i64>,
+    pub(crate) repository: RepositoryId,
+    pub(crate) branch: Vec<u8>,
+    pub(crate) hash: Vec<u8>,
+}
+
+/// One lock with its repository's name and its branch's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LockRow {
+    pub(crate) repository: RepositoryId,
+    pub(crate) repo_name: String,
+    pub(crate) branch: Vec<u8>,
+    pub(crate) hash: Vec<u8>,
+    pub(crate) path: String,
+    pub(crate) owner: String,
+    /// `None` when `lore.branch_heads` has no row for the branch.
+    pub(crate) branch_name: Option<String>,
+    /// The page key, as `LockAfter::locked_us`.
+    pub(crate) locked_us: Option<i64>,
+    /// Seconds since `locked_at`, by the database clock.
+    pub(crate) held_s: Option<i64>,
+    pub(crate) stale: bool,
+}
+
+const LOCK_COLUMNS: &str = "l.repository, r.name AS repo_name, l.branch, l.hash, l.path, l.owner, b.name AS branch_name, \
+     (EXTRACT(EPOCH FROM l.locked_at) * 1000000)::bigint AS locked_us, \
+     EXTRACT(EPOCH FROM now() - l.locked_at)::bigint AS held_s";
+
+const LOCK_FROM: &str = "FROM lore.locks l \
+     JOIN lore.repositories r ON r.id = l.repository AND r.granted \
+     LEFT JOIN lore.branch_heads b ON b.repository = l.repository AND b.branch = l.branch";
+
+/// `scope` as a condition on `$1` to `$4`.
+fn scope_sql() -> String {
+    format!(
+        "($1::bytea IS NULL OR l.repository = $1) AND ($2::text IS NULL OR r.name = $2) \
+         AND (NOT $3::boolean OR l.locked_at < now() - {STALE}) AND ($4::text IS NULL OR l.path ILIKE $4)"
+    )
+}
+
+fn lock_row(row: &sqlx::postgres::PgRow) -> Result<LockRow, sqlx::Error> {
+    Ok(LockRow {
+        repository: repository_id(row.try_get("repository")?)?,
+        repo_name: row.try_get("repo_name")?,
+        branch: row.try_get("branch")?,
+        hash: row.try_get("hash")?,
+        path: row.try_get("path")?,
+        owner: row.try_get("owner")?,
+        branch_name: row.try_get("branch_name")?,
+        locked_us: row.try_get("locked_us")?,
+        held_s: row.try_get("held_s")?,
+        stale: row.try_get("stale")?,
+    })
+}
+
+/// Up to `limit` locks in `scope`, longest held first and those with no time last, then by
+/// repository, branch and hash, after `after` in that order. No index on `lore.locks.locked_at`
+/// or `path`: the order and the path search scan the scope's locks.
+pub(crate) async fn locks(
+    conn: &mut PgConnection,
+    scope: &LockScope<'_>,
+    after: Option<&LockAfter>,
+    limit: i64,
+) -> Result<Vec<LockRow>, sqlx::Error> {
+    let sql = format!(
+        "SELECT q.* FROM ( \
+           SELECT {LOCK_COLUMNS}, COALESCE(l.locked_at < now() - {STALE}, false) AS stale \
+           {LOCK_FROM} WHERE {} \
+         ) q \
+         WHERE (NOT $5::boolean \
+           OR ($6::bigint IS NULL AND q.locked_us IS NULL \
+                 AND (q.repository, q.branch, q.hash) > ($7::bytea, $8::bytea, $9::bytea)) \
+           OR ($6::bigint IS NOT NULL AND (q.locked_us > $6 OR q.locked_us IS NULL \
+                 OR (q.locked_us = $6 AND (q.repository, q.branch, q.hash) > ($7, $8, $9))))) \
+         ORDER BY q.locked_us ASC NULLS LAST, q.repository, q.branch, q.hash \
+         LIMIT $10",
+        scope_sql()
+    );
+    let rows = sqlx::query(&sql)
+        .bind(scope.repository.map(|id| &id[..]))
+        .bind(scope.repo_name)
+        .bind(scope.stale)
+        .bind(scope.search.map(contains_pattern))
+        .bind(after.is_some())
+        .bind(after.and_then(|a| a.locked_us))
+        .bind(after.map(|a| &a.repository[..]))
+        .bind(after.map(|a| &a.branch[..]))
+        .bind(after.map(|a| &a.hash[..]))
+        .bind(limit)
+        .fetch_all(&mut *conn)
+        .await?;
+    rows.iter().map(lock_row).collect()
+}
+
+/// The locks in `scope`, an exact `count(*)` as `locks` scans.
+pub(crate) async fn lock_count(conn: &mut PgConnection, scope: &LockScope<'_>) -> Result<i64, sqlx::Error> {
+    let sql = format!(
+        "SELECT count(*) FROM lore.locks l JOIN lore.repositories r ON r.id = l.repository AND r.granted WHERE {}",
+        scope_sql()
+    );
+    sqlx::query_scalar(&sql)
+        .bind(scope.repository.map(|id| &id[..]))
+        .bind(scope.repo_name)
+        .bind(scope.stale)
+        .bind(scope.search.map(contains_pattern))
+        .fetch_one(&mut *conn)
+        .await
+}
+
+/// The lock of a granted repository with these keys; `None` when there is none.
+pub(crate) async fn lock(
+    conn: &mut PgConnection,
+    repository: &RepositoryId,
+    branch: &[u8],
+    hash: &[u8],
+) -> Result<Option<LockRow>, sqlx::Error> {
+    let sql = format!(
+        "SELECT {LOCK_COLUMNS}, COALESCE(l.locked_at < now() - {STALE}, false) AS stale \
+         {LOCK_FROM} WHERE l.repository = $1 AND l.branch = $2 AND l.hash = $3"
+    );
+    let row = sqlx::query(&sql).bind(&repository[..]).bind(branch).bind(hash).fetch_optional(&mut *conn).await?;
+    row.as_ref().map(lock_row).transpose()
+}
+
+/// The distinct names of the granted repositories in name order, the Locks page's repository
+/// filter options.
+pub(crate) async fn granted_names(conn: &mut PgConnection) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT DISTINCT name FROM lore.repositories WHERE granted ORDER BY name").fetch_all(&mut *conn).await
 }
 
 fn repository_id(raw: Vec<u8>) -> Result<RepositoryId, sqlx::Error> {

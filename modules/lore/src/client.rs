@@ -141,7 +141,6 @@ impl LoreClient {
     /// Releases the lock on `path` (`hash`) of `branch` in `repository` whoever holds it:
     /// loreserver skips the owner check for a caller holding `owner` or `admin` there, which the
     /// service client's global lore role gives. The resource is sent as the lock `Query` answered it.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no admin page calls it yet; the first caller removes this"))]
     pub(crate) async fn unlock(&self, repository: &RepositoryId, branch: &[u8], hash: &[u8], path: &str) -> anyhow::Result<()> {
         self.authorized("Unlock", |token| async move {
             let resource = Resource {

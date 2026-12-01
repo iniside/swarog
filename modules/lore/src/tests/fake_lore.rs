@@ -86,6 +86,10 @@ pub(super) struct FakeState {
     /// `BranchProtect` and `BranchUnprotect` answer `PERMISSION_DENIED`, as for a client without lore's
     /// global admin role.
     pub(super) deny_protect: bool,
+    /// `Unlock` answers `NOT_FOUND`, as for a lock no longer held.
+    pub(super) unlock_missing: bool,
+    /// `Unlock` answers `PERMISSION_DENIED`, as for a client without lore's global admin role.
+    pub(super) deny_unlock: bool,
     /// What `ServerInfo` answers.
     pub(super) info: ServerInfoResponse,
     /// The partition of each `Subscribe` that answered its headers.
@@ -307,7 +311,14 @@ impl LockService for FakeLore {
     async fn unlock(&self, request: Request<UnlockRequest>) -> Answer<UnlockResponse> {
         self.check("Unlock", &request)?;
         let resources = request.into_inner().resources;
-        self.state.lock().unwrap().unlocked.push(resources.clone());
+        let mut state = self.state.lock().unwrap();
+        if state.deny_unlock {
+            return Err(GrpcStatus::permission_denied("the fake denies the admin role"));
+        }
+        if state.unlock_missing {
+            return Err(GrpcStatus::not_found("the fake holds no such lock"));
+        }
+        state.unlocked.push(resources.clone());
         Ok(Response::new(UnlockResponse { resources }))
     }
 

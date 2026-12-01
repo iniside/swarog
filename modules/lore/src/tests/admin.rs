@@ -14,11 +14,17 @@ use crate::admin::{
     REPO_FACT_REGISTERED_BY, REPO_HEADER, REPO_LABEL, REPO_PROTECTION, REPO_PROTECTION_SAVE, REQUIRED, SECTION, SERVER,
     SEVERAL_BRANCHES, TAB_BRANCHES, WITHOUT_LOCKS, WITH_LOCKS,
 };
-use crate::admin_reads::{self, After, BranchAfter, BranchQuery, BranchRow, LockFilter, RepoQuery, RepoRow, Tiles};
+use crate::admin::{
+    lock_cursor_of, lock_item, locks_body, parse_lock_cursor, parse_lock_item, stale_message, ALREADY_RELEASED,
+    FORCE_UNLOCK, LOCKS_LIST, NOTHING_STALE, OLDER_THAN_14_D, PARAM_REPO, PARAM_STALE, REPO_FORCE_UNLOCK, REPO_LOCKS,
+    REPO_LOCKS_COUNT, REPO_UNLOCK_STALE, STALE_BATCH, TAB_LOCKS, UNLOCK_STALE,
+};
+use crate::admin_reads::{self, After, BranchAfter, BranchQuery, BranchRow, LockFilter, LockRow, RepoQuery, RepoRow, Tiles};
 use crate::bridge::Bridge;
 use controlplane::{
-    form_spec_errors, ActionPoint, Cell, CellKind, Emphasis, EntityRef, FieldKind, InvokeCall, InvokeOutcome, Link,
-    PanelBody, PanelQuery, Point, Primitive, Provider, Role, SearchQuery, SortDir, Then, Tone, PROVIDER_SLOT,
+    form_spec_errors, ActionPoint, Cell, CellKind, ConfirmTone, Emphasis, EntityRef, FieldKind, FilterKind, InvokeCall,
+    InvokeOutcome, Link, PanelBody, PanelQuery, Point, PrepareCall, Primitive, Provider, ReasonReq, Role, SearchQuery,
+    SortDir, Then, Tone, PROVIDER_SLOT,
 };
 use std::collections::BTreeMap;
 
@@ -99,7 +105,7 @@ fn the_repositories_page_declares_its_tiles_table_counter_and_create_form() {
         assert_eq!(c.min_role, Role::Viewer, "{} is read by a viewer", c.id);
     }
 
-    assert_eq!(m.actions.len(), 2);
+    assert_eq!(m.actions.len(), 6);
     let create = &m.actions[0];
     assert_eq!(create.id, REPOS_CREATE);
     assert_eq!(create.point, ActionPoint::PageHead(REPOS.into()));
@@ -120,6 +126,31 @@ fn the_repositories_page_declares_its_tiles_table_counter_and_create_form() {
     assert_eq!((save.label.as_str(), save.emphasis, save.min_role), ("Save", Emphasis::Default, Role::Operator));
     assert_eq!(save.then, Then::Invoke);
     assert_eq!(m.write_refusal(REPO_PROTECTION_SAVE), None);
+
+    let locks = m.pages.iter().find(|p| p.id == LOCKS).unwrap();
+    assert_eq!(locks.subtitle, "Every exclusive file lock across all repositories.");
+    assert_eq!(locks.layout.ids(), [LOCKS_LIST]);
+    assert_eq!(locks.params, [PARAM_REPO, PARAM_STALE]);
+    assert_eq!(m.contributions.iter().find(|c| c.id == LOCKS_LIST).unwrap().title, "", "no panel head");
+    let tab = m.contributions.iter().find(|c| c.id == REPO_LOCKS).unwrap();
+    let Point::EntityTab { kind, tab: id, tab_label, params, .. } = &tab.point else { panic!("{:?}", tab.point) };
+    assert_eq!((kind.as_str(), id.as_str(), tab_label.as_str(), params), (KIND, TAB_LOCKS, "Locks", &vec![PARAM_STALE.to_string()]));
+    let count = m.contributions.iter().find(|c| c.id == REPO_LOCKS_COUNT).unwrap();
+    assert_eq!(count.point, Point::EntityTabCount { kind: KIND.into(), tab: TAB_LOCKS.into() });
+    let lock_actions = [
+        (FORCE_UNLOCK, ActionPoint::TableRow(LOCKS_LIST.into()), ReasonReq::Optional),
+        (UNLOCK_STALE, ActionPoint::PanelTool(LOCKS_LIST.into()), ReasonReq::Required),
+        (REPO_FORCE_UNLOCK, ActionPoint::TableRow(REPO_LOCKS.into()), ReasonReq::Optional),
+        (REPO_UNLOCK_STALE, ActionPoint::PanelTool(REPO_LOCKS.into()), ReasonReq::Required),
+    ];
+    for (decl, (id, point, reason)) in m.actions[2..].iter().zip(lock_actions) {
+        assert_eq!((decl.id.as_str(), &decl.point), (id, &point));
+        assert!(decl.danger && decl.prepare && decl.implemented && !decl.multi, "{id}");
+        assert_eq!((decl.min_role, decl.emphasis, decl.icon.as_str()), (Role::Operator, Emphasis::Ghost, "unlock"), "{id}");
+        let Then::Confirm(spec) = &decl.then else { panic!("{id}: {:?}", decl.then) };
+        assert_eq!((spec.tone, spec.reason), (ConfirmTone::Danger, reason), "{id}");
+        assert_eq!(m.write_refusal(id), None, "{id}");
+    }
 
     let form = create_form();
     assert!(form_spec_errors(&form).is_empty(), "{:?}", form_spec_errors(&form));
@@ -146,10 +177,15 @@ async fn without_a_bridge_the_provider_builds_and_a_loreserver_write_is_unavaila
     let (ctx, _module) = try_wired(Arc::new(Silent), env(&[])).unwrap();
     let provider = provider(&ctx);
     assert_eq!(provider.manifest(), manifest());
-    for action in ["lock.force-unlock", REPOS_CREATE, REPO_PROTECTION_SAVE] {
+    let locks = [FORCE_UNLOCK, REPO_FORCE_UNLOCK, UNLOCK_STALE, REPO_UNLOCK_STALE];
+    for action in locks.into_iter().chain([REPOS_CREATE, REPO_PROTECTION_SAVE]) {
         let e = provider.invoke(call(action, &[(FIELD_NAME, "games/new")])).await.expect_err("no loreserver to call");
         assert_eq!(e.status, Status::Unavailable, "{action}: {e:?}");
         assert!(e.msg.contains(NO_LORESERVER), "{action}: {e:?}");
+    }
+    for action in locks {
+        let e = provider.prepare(prep(action, None, Some("x"))).await.expect_err("no loreserver to call");
+        assert_eq!((e.status, e.msg.contains(NO_LORESERVER)), (Status::Unavailable, true), "{action}: {e:?}");
     }
 }
 
@@ -420,6 +456,7 @@ async fn branch(conn: &mut sqlx::PgConnection, repo: &RepositoryId, branch: u8, 
 async fn the_tiles_count_granted_repositories_stale_locks_and_pushes_by_bucket() {
     let Some(pool) = migrated().await else { return };
     let (a, b, pending) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
+    let gone = fresh_id(&pool).await;
     let mut tx = pool.begin().await.unwrap();
     exec(&mut tx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ", &[]).await;
     let before = admin_reads::tiles(&mut tx, PUSHED).await.unwrap();
@@ -427,6 +464,9 @@ async fn the_tiles_count_granted_repositories_stale_locks_and_pushes_by_bucket()
     repo(&mut tx, &a, "tiles-a", true, "now()").await;
     repo(&mut tx, &b, "tiles-b", true, "date_trunc('month', now()) - interval '1 second'").await;
     repo(&mut tx, &pending, "tiles-p", false, "now()").await;
+    lock(&mut tx, &pending, 1, "now() - interval '15 days'").await;
+    event(&mut tx, &pending, PUSHED, "1 hour", None).await;
+    event(&mut tx, &gone, PUSHED, "1 hour", None).await;
     lock(&mut tx, &a, 1, "now() - interval '14 days' - interval '1 second'").await;
     lock(&mut tx, &a, 2, "now() - interval '14 days' + interval '1 second'").await;
     lock(&mut tx, &a, 3, "NULL").await;
@@ -440,9 +480,13 @@ async fn the_tiles_count_granted_repositories_stale_locks_and_pushes_by_bucket()
 
     assert_eq!(after.repositories - before.repositories, 2, "granted only");
     assert_eq!(after.created_this_month - before.created_this_month, 1, "registered since the month began");
-    assert_eq!(after.locks - before.locks, 3);
+    assert_eq!(after.locks - before.locks, 3, "a pending repository's lock is not counted");
     assert_eq!(after.stale_locks - before.stale_locks, 1, "past 14 days only; a null locked_at never");
-    assert_eq!(after.pushes - before.pushes, 3, "pushes of the last 24 hours");
+    assert_eq!(
+        after.pushes - before.pushes,
+        3,
+        "pushes of the last 24 hours, of granted repositories only: neither a pending one's nor an unregistered one's"
+    );
     let moved: Vec<i64> = after.spark.iter().zip(&before.spark).map(|(x, y)| x - y).collect();
     assert_eq!(moved, [1, 0, 0, 0, 0, 0, 1, 1], "three-hour buckets, oldest first");
     assert_eq!(after.spark.iter().sum::<i64>(), after.pushes, "the buckets cover the 24 hours");
@@ -922,4 +966,321 @@ async fn save_protects_or_unprotects_the_named_branch_and_names_the_missing_role
     assert!(e.msg.contains("global admin role") && e.msg.contains("lore-bridge"), "names the role and the client: {e:?}");
     assert_eq!(fake.state.lock().unwrap().protected.len(), 3);
     forget(&pool, &[g, p]).await;
+}
+
+
+fn prep(action: &str, entity: Option<EntityRef>, item: Option<&str>) -> PrepareCall {
+    PrepareCall { module: "lore".into(), action: action.into(), entity, item: item.map(Into::into), operator: "op".into() }
+}
+
+fn a_lock(hash: u8, path: &str, branch_name: Option<&str>, held_s: Option<i64>, stale: bool) -> LockRow {
+    LockRow {
+        repository: [7; 16],
+        repo_name: "games/a".into(),
+        branch: vec![1; 16],
+        hash: vec![hash],
+        path: path.into(),
+        owner: "player-1".into(),
+        branch_name: branch_name.map(Into::into),
+        locked_us: held_s.map(|s| 1_000_000 * (1_000 - s)),
+        held_s,
+        stale,
+    }
+}
+
+#[test]
+fn the_locks_table_draws_file_owner_branch_held_and_binds_each_row_to_its_lock() {
+    let rows = vec![
+        a_lock(1, "Content/Maps/Big.umap", Some("main"), Some(20 * 86_400), true),
+        a_lock(2, "README", None, Some(120), false),
+        a_lock(3, "a/b", Some("dev"), None, false),
+    ];
+    let page = locks_body(rows.clone(), 9, Some(vec!["games/a".into(), "games/b".into()]));
+    let t = table(&page);
+    let keys: Vec<&str> = t.columns.iter().map(|c| c.key.as_str()).collect();
+    assert_eq!(keys, ["file", "repository", "owner", "branch", "held"]);
+    assert_eq!(t.columns[4].sorted, Some(SortDir::Desc));
+    assert_eq!((t.page.total, t.page.next_cursor.as_deref(), t.selectable), (Some(9), None, false));
+    let filters: Vec<_> = t.filters.iter().map(|f| (f.key.as_str(), f.kind.clone())).collect();
+    assert_eq!(
+        filters,
+        [
+            (PARAM_REPO, FilterKind::Select(vec!["games/a".into(), "games/b".into()])),
+            (PARAM_STALE, FilterKind::Select(vec![OLDER_THAN_14_D.into()])),
+        ]
+    );
+    let big = &t.rows[0];
+    assert_eq!((big.cells[0].kind, big.cells[0].value.as_str()), (CellKind::Mono, "Big.umap"));
+    assert_eq!((big.cells[0].more[0].kind, big.cells[0].more[0].value.as_str()), (CellKind::MonoMuted, "Content/Maps"));
+    assert_eq!(big.cells[1].link, Some(Link::Entity(repo_ref(&[7; 16]))));
+    let owner = &big.cells[2];
+    assert_eq!((owner.kind, owner.value.as_str()), (CellKind::User, "player-1"));
+    assert_eq!(owner.label, Some(EntityRef { kind: "player".into(), id: "player-1".into() }), "the owner's handle");
+    assert_eq!((big.cells[3].kind, big.cells[3].value.as_str()), (CellKind::Label, "main"));
+    assert_eq!((big.cells[4].kind, big.cells[4].tone), (CellKind::Badge, Some(Tone::Warn)), "stale");
+    assert_eq!((big.entity.as_ref(), big.item.clone()), (None, Some(lock_item(&rows[0]))), "no row link; bound to the lock");
+    assert_eq!(big.actions, [FORCE_UNLOCK]);
+    let readme = &t.rows[1];
+    assert!(readme.cells[0].more.is_empty(), "no directory");
+    assert_eq!((readme.cells[3].kind, readme.cells[3].value.as_str()), (CellKind::Muted, "—"), "no branch head row");
+    assert_eq!((readme.cells[4].kind, readme.cells[4].tone), (CellKind::Dim, None));
+    let timeless = &t.rows[2].cells[4];
+    assert_eq!((timeless.kind, timeless.value.as_str(), timeless.tone), (CellKind::Muted, "—", None), "no locked_at");
+
+    let tab = locks_body(rows, 3, None);
+    let t = table(&tab);
+    assert_eq!(t.columns.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["file", "owner", "branch", "held"]);
+    assert_eq!(t.filters.iter().map(|f| f.key.as_str()).collect::<Vec<_>>(), [PARAM_STALE], "no repository select");
+    assert_eq!(t.rows[0].actions, [REPO_FORCE_UNLOCK]);
+
+    let full: Vec<LockRow> = (0..=PAGE_SIZE as u8).map(|h| a_lock(h, "f", None, Some(10), false)).collect();
+    let body = locks_body(full.clone(), 40, None);
+    assert_eq!(table(&body).rows.len(), PAGE_SIZE);
+    assert_eq!(table(&body).page.next_cursor, Some(lock_cursor_of(&full[PAGE_SIZE - 1])));
+}
+
+#[test]
+fn a_lock_cursor_and_item_round_trip_and_a_hand_edited_one_is_invalid() {
+    let timed = a_lock(0xab, "f", None, Some(5), false);
+    let after = parse_lock_cursor(&lock_cursor_of(&timed)).unwrap();
+    assert_eq!((after.locked_us, after.repository, &after.branch, &after.hash), (timed.locked_us, [7; 16], &vec![1; 16], &vec![0xab]));
+    let after = parse_lock_cursor(&lock_cursor_of(&a_lock(1, "f", None, None, false))).unwrap();
+    assert_eq!(after.locked_us, None);
+    assert_eq!(parse_lock_item(&lock_item(&timed)), Some(([7; 16], vec![1; 16], vec![0xab])));
+    let repo = to_hex(&[7; 16]);
+    for bad in [
+        String::new(),
+        "x".into(),
+        format!("1.{repo}.01"),
+        format!("1.{repo}.01.0"),
+        format!("1.{repo}.01.AB"),
+        format!("1.{repo}.01.ab.cd"),
+        format!("-1.{repo}.01.ab"),
+        format!("1.{}.01.ab", &repo[2..]),
+    ] {
+        let e = parse_lock_cursor(&bad).expect_err(&bad);
+        assert_eq!(e.status, Status::Invalid, "{bad}: {e:?}");
+    }
+}
+
+#[test]
+fn the_bulk_message_counts_sent_released_failed_and_left() {
+    assert_eq!(stale_message(2, 2, 0, &[], 2), "Sent 2 of 2. The table updates when the bridge next reconciles.");
+    assert_eq!(
+        stale_message(30, 17, 1, &["a.txt", "b.txt"], 20),
+        "Sent 17 of 30; 1 already released; 2 failed: a.txt, b.txt; 10 left, run again. The table updates when the \
+         bridge next reconciles."
+    );
+}
+
+/// A lock on `path` of the branch whose id is 16 bytes of `branch`, held by `owner`.
+async fn lock_at(pool: &PgPool, id: &RepositoryId, branch: u8, hash: u8, path: &str, owner: &str, locked_at: &str) {
+    let sql = format!(
+        "INSERT INTO lore.locks (repository, branch, hash, path, owner, locked_at) VALUES ($1, $2, $3, $4, $5, {locked_at})"
+    );
+    sqlx::query(&sql).bind(&id[..]).bind(vec![branch; 16]).bind(vec![hash]).bind(path).bind(owner).execute(pool).await.unwrap();
+}
+
+fn rows_of(body: &PanelBody) -> Vec<(String, String)> {
+    table(body).rows.iter().map(|r| (r.cells[0].value.clone(), r.cells.last().unwrap().value.clone())).collect()
+}
+
+fn with(mut q: PanelQuery, key: &str, value: &str) -> PanelQuery {
+    q.params.insert(key.into(), value.into());
+    q
+}
+
+#[tokio::test]
+async fn the_locks_tables_read_granted_locks_in_held_order_filtered_searched_and_paged() {
+    let Some(pool) = migrated().await else { return };
+    let (g, other, p) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
+    let name = format!("t9g-{}", to_hex(&g));
+    committed(&pool, &g, &name, true, &[(1, "main")]).await;
+    committed(&pool, &other, &format!("{name}-o"), true, &[]).await;
+    committed(&pool, &p, &name, false, &[]).await;
+    lock_at(&pool, &g, 1, 1, "Maps/new.umap", "p1", "now() - interval '1 hour'").await;
+    lock_at(&pool, &g, 1, 2, "Maps/old.umap", "p2", "now() - interval '20 days'").await;
+    lock_at(&pool, &g, 2, 3, "Docs/none.md", "p1", "NULL").await;
+    lock_at(&pool, &g, 1, 4, "Maps/mid.umap", "p1", "now() - interval '2 days'").await;
+    lock_at(&pool, &other, 1, 1, "Maps/other.umap", "p1", "now()").await;
+    lock_at(&pool, &p, 1, 1, "Maps/pending.umap", "p1", "now() - interval '30 days'").await;
+    let admin = LoreAdmin::new(pool.clone(), None, None, None);
+
+    let page = admin.panel(with(panel_query(LOCKS_LIST), PARAM_REPO, &name)).await.unwrap();
+    let files: Vec<String> = rows_of(&page).into_iter().map(|(f, _)| f).collect();
+    assert_eq!(files, ["old.umap", "mid.umap", "new.umap", "none.md"], "longest held first, no time last; one repository");
+    assert_eq!(table(&page).page.total, Some(4));
+    let t = table(&page);
+    let FilterKind::Select(options) = &t.filters[0].kind else { panic!("{:?}", t.filters[0]) };
+    assert!(options.contains(&name) && !options.contains(&format!("{name}-p")), "granted names");
+    assert_eq!(t.rows[0].cells[3].value, "main", "the branch name");
+    assert_eq!(t.rows[3].cells[3].value, "—", "a branch with no head row");
+    assert_eq!(t.rows[0].cells[4].kind, CellKind::Badge, "stale");
+
+    let stale = admin.panel(with(with(panel_query(LOCKS_LIST), PARAM_REPO, &name), PARAM_STALE, OLDER_THAN_14_D)).await.unwrap();
+    assert_eq!(rows_of(&stale).len(), 1);
+    assert_eq!(table(&stale).page.total, Some(1), "the total counts what the filters keep");
+    let mut search = with(panel_query(LOCKS_LIST), PARAM_REPO, &name);
+    search.search = Some(" maps/M ".into());
+    assert_eq!(rows_of(&admin.panel(search).await.unwrap()).into_iter().map(|(f, _)| f).collect::<Vec<_>>(), ["mid.umap"]);
+    let bad = admin.panel(with(panel_query(LOCKS_LIST), PARAM_STALE, "old")).await.expect_err("unknown option");
+    assert_eq!(bad.status, Status::Invalid);
+
+    let tab = admin.panel(on(&g, REPO_LOCKS)).await.unwrap();
+    assert_eq!(table(&tab).page.total, Some(4), "the tab holds its repository's locks only");
+    assert_eq!(table(&tab).columns.len(), 4);
+    let ignored = admin.panel(with(on(&g, REPO_LOCKS), PARAM_REPO, "nope")).await.unwrap();
+    assert_eq!(table(&ignored).page.total, Some(4), "the tab has no repository filter");
+    let tab_stale = admin.panel(with(on(&g, REPO_LOCKS), PARAM_STALE, OLDER_THAN_14_D)).await.unwrap();
+    assert_eq!(table(&tab_stale).page.total, Some(1));
+    assert_eq!(the_cell(&admin.panel(on(&g, REPO_LOCKS_COUNT)).await.unwrap()).value, "4");
+    for contribution in [REPO_LOCKS, REPO_LOCKS_COUNT] {
+        let e = admin.panel(on(&p, contribution)).await.expect_err("pending");
+        assert_eq!(e.status, Status::NotFound, "{contribution}: {e:?}");
+    }
+
+    let mut conn = pool.acquire().await.unwrap();
+    let scope = admin_reads::LockScope { repository: Some(&g), ..Default::default() };
+    let first = admin_reads::locks(&mut conn, &scope, None, 2).await.unwrap();
+    let after = parse_lock_cursor(&lock_cursor_of(&first[1])).unwrap();
+    let rest = admin_reads::locks(&mut conn, &scope, Some(&after), 2).await.unwrap();
+    let after = parse_lock_cursor(&lock_cursor_of(&rest[0])).unwrap();
+    let last = admin_reads::locks(&mut conn, &scope, Some(&after), 2).await.unwrap();
+    let paths: Vec<&str> = first.iter().chain(&rest).chain(&last).map(|l| l.path.as_str()).collect();
+    assert_eq!(paths, ["Maps/old.umap", "Maps/mid.umap", "Maps/new.umap", "Docs/none.md", "Docs/none.md"]);
+    let after = parse_lock_cursor(&lock_cursor_of(&last[0])).unwrap();
+    assert!(admin_reads::locks(&mut conn, &scope, Some(&after), 2).await.unwrap().is_empty(), "past the timeless last");
+    drop(conn);
+    forget(&pool, &[g, other, p]).await;
+}
+
+#[tokio::test]
+async fn force_unlock_prepares_from_the_row_and_sends_it_as_lore_locks_holds_it() {
+    let Some(pool) = migrated().await else { return };
+    let (g, h) = (fresh_id(&pool).await, fresh_id(&pool).await);
+    let name = format!("t9g-{}", to_hex(&g));
+    committed(&pool, &g, &name, true, &[(1, "main")]).await;
+    committed(&pool, &h, &format!("{name}-h"), true, &[]).await;
+    lock_at(&pool, &g, 1, 1, "Maps/Big.umap", "p1", "now() - interval '20 days'").await;
+    let fake = FakeLore::default();
+    let admin = provider_over(&fake, pool.clone()).await;
+    let item = format!("{}.{}.{}", to_hex(&g), to_hex(&[1; 16]), to_hex(&[1]));
+    let gone = format!("{}.{}.{}", to_hex(&g), to_hex(&[1; 16]), to_hex(&[9]));
+
+    let Then::Confirm(spec) = admin.prepare(prep(FORCE_UNLOCK, None, Some(&item))).await.unwrap() else { panic!() };
+    assert_eq!(spec.body, format!("{name}: Maps/Big.umap. The owner's local edits are kept but may conflict on push."));
+    assert_eq!((spec.tone, spec.reason, spec.confirm_label.as_str()), (ConfirmTone::Danger, ReasonReq::Optional, "Force unlock"));
+    let impact: Vec<_> = spec.impact.iter().map(|(k, c)| (k.as_str(), c.value.as_str())).collect();
+    assert_eq!(impact, [("Owner", "p1"), ("Branch", "main"), ("Held for", "20 d ago")]);
+    assert_eq!(spec.impact[0].1.label, Some(EntityRef { kind: "player".into(), id: "p1".into() }));
+    assert_eq!((spec.impact[2].1.more[0].value.as_str(), spec.impact[2].1.more[0].tone), ("stale", Some(Tone::Warn)));
+    let e = admin.prepare(prep(FORCE_UNLOCK, None, Some(&gone))).await.expect_err("released");
+    assert_eq!((e.status, e.msg.as_str()), (Status::NotFound, ALREADY_RELEASED));
+
+    let unlock = |action: &str, entity: Option<EntityRef>, item: &str| InvokeCall {
+        entity,
+        item: Some(item.to_string()),
+        ..call(action, &[])
+    };
+    let sent = admin.invoke(unlock(REPO_FORCE_UNLOCK, Some(repo_ref(&g)), &item)).await.unwrap();
+    let InvokeOutcome::Ok { message, .. } = sent else { panic!("{sent:?}") };
+    assert!(message.starts_with("Unlock sent for Maps/Big.umap"), "{message}");
+    {
+        let state = fake.state.lock().unwrap();
+        let resource = &state.unlocked[0][0];
+        assert_eq!(state.unlocked.len(), 1);
+        assert_eq!((&resource.branch[..], &resource.hash[..], resource.description.as_str()), (&[1; 16][..], &[1][..], "Maps/Big.umap"));
+    }
+    let unlocks: Vec<_> = fake.seen().into_iter().filter(|s| s.method == "Unlock").collect();
+    assert_eq!(unlocks[0].partition.as_deref(), Some(&g[..]), "partitioned by the repository");
+
+    let missing = admin.invoke(unlock(FORCE_UNLOCK, None, &gone)).await.unwrap();
+    assert_eq!(missing, InvokeOutcome::NoOp { message: ALREADY_RELEASED.into() });
+    for (what, entity, item) in [
+        ("another repository's lock", Some(repo_ref(&h)), item.as_str()),
+        ("a malformed item", None, "nope"),
+    ] {
+        let e = admin.invoke(unlock(REPO_FORCE_UNLOCK, entity.clone(), item)).await.expect_err(what);
+        assert_eq!(e.status, Status::Invalid, "{what}: {e:?}");
+        let e = admin.prepare(prep(REPO_FORCE_UNLOCK, entity, Some(item))).await.expect_err(what);
+        assert_eq!(e.status, Status::Invalid, "{what}: {e:?}");
+    }
+    assert_eq!(fake.state.lock().unwrap().unlocked.len(), 1, "none of these calls loreserver");
+
+    fake.state.lock().unwrap().unlock_missing = true;
+    let released = admin.invoke(unlock(FORCE_UNLOCK, None, &item)).await.unwrap();
+    assert_eq!(released, InvokeOutcome::NoOp { message: "Maps/Big.umap was already released.".into() }, "NOT_FOUND");
+    fake.state.lock().unwrap().deny_unlock = true;
+    let e = admin.invoke(unlock(FORCE_UNLOCK, None, &item)).await.expect_err("PERMISSION_DENIED");
+    assert_eq!(e.status, Status::Unavailable, "{e:?}");
+    assert!(e.msg.contains("global admin role") && e.msg.contains("lore-bridge"), "names the role and the client: {e:?}");
+    forget(&pool, &[g, h]).await;
+}
+
+#[tokio::test]
+async fn force_unlock_stale_sends_one_unlock_per_stale_lock_in_scope_and_counts_them() {
+    let Some(pool) = migrated().await else { return };
+    let (g, p) = (fresh_id(&pool).await, fresh_id(&pool).await);
+    let name = format!("t9g-{}", to_hex(&g));
+    committed(&pool, &g, &name, true, &[]).await;
+    committed(&pool, &p, &format!("{name}-p"), false, &[]).await;
+    lock_at(&pool, &g, 1, 1, "old.umap", "p1", "now() - interval '30 days'").await;
+    lock_at(&pool, &g, 1, 2, "older.umap", "p2", "now() - interval '40 days'").await;
+    lock_at(&pool, &g, 1, 3, "fresh.umap", "p1", "now()").await;
+    lock_at(&pool, &g, 1, 4, "timeless.umap", "p1", "NULL").await;
+    let fake = FakeLore::default();
+    let admin = provider_over(&fake, pool.clone()).await;
+    let on_tab = |action: &str, id: &RepositoryId| InvokeCall { entity: Some(repo_ref(id)), ..call(action, &[]) };
+
+    let Then::Confirm(spec) = admin.prepare(prep(REPO_UNLOCK_STALE, Some(repo_ref(&g)), None)).await.unwrap() else { panic!() };
+    let listed: Vec<String> = spec.impact.iter().map(|(k, _)| k.clone()).collect();
+    assert_eq!(listed, [format!("{name} · older.umap"), format!("{name} · old.umap")], "stale only, oldest first");
+    assert_eq!((spec.reason, spec.confirm_label.as_str()), (ReasonReq::Required, "Force unlock 2"));
+    assert!(spec.body.starts_with("2 locks held longer than 14 days."), "{}", spec.body);
+
+    let done = admin.invoke(on_tab(REPO_UNLOCK_STALE, &g)).await.unwrap();
+    let InvokeOutcome::Ok { message, .. } = done else { panic!("{done:?}") };
+    assert!(message.starts_with("Sent 2 of 2."), "{message}");
+    let sent: Vec<String> = fake.state.lock().unwrap().unlocked.iter().map(|r| r[0].description.clone()).collect();
+    assert_eq!(sent, ["older.umap", "old.umap"], "one Unlock per lock");
+
+    fake.state.lock().unwrap().unlock_missing = true;
+    let released = admin.invoke(on_tab(REPO_UNLOCK_STALE, &g)).await.unwrap();
+    let InvokeOutcome::Ok { message, .. } = released else { panic!("{released:?}") };
+    assert!(message.starts_with("Sent 0 of 2; 2 already released."), "{message}");
+    fake.state.lock().unwrap().deny_unlock = true;
+    let e = admin.invoke(on_tab(REPO_UNLOCK_STALE, &g)).await.expect_err("every send fails");
+    assert!(e.status == Status::Unavailable && e.msg.contains("global admin role"), "the first error: {e:?}");
+
+    let e = admin.invoke(on_tab(REPO_UNLOCK_STALE, &p)).await.expect_err("pending");
+    assert_eq!(e.status, Status::NotFound, "{e:?}");
+    sqlx::query("DELETE FROM lore.locks WHERE repository = $1 AND locked_at < now() - interval '14 days'")
+        .bind(&g[..])
+        .execute(&pool)
+        .await
+        .unwrap();
+    let none = admin.invoke(on_tab(REPO_UNLOCK_STALE, &g)).await.unwrap();
+    assert_eq!(none, InvokeOutcome::NoOp { message: NOTHING_STALE.into() });
+    let e = admin.prepare(prep(REPO_UNLOCK_STALE, Some(repo_ref(&g)), None)).await.expect_err("nothing stale");
+    assert_eq!((e.status, e.msg.as_str()), (Status::NotFound, NOTHING_STALE));
+    assert_eq!(fake.state.lock().unwrap().unlocked.len(), 2);
+    forget(&pool, &[g, p]).await;
+}
+
+#[tokio::test]
+async fn force_unlock_stale_on_the_page_sends_at_most_one_batch_and_says_what_is_left() {
+    let Some(pool) = migrated().await else { return };
+    let g = fresh_id(&pool).await;
+    committed(&pool, &g, &format!("t9g-{}", to_hex(&g)), true, &[]).await;
+    for hash in 0..=STALE_BATCH as u8 {
+        lock_at(&pool, &g, 1, hash, &format!("f{hash}"), "p1", "now() - interval '1000 days'").await;
+    }
+    let fake = FakeLore::default();
+    let admin = provider_over(&fake, pool.clone()).await;
+    let done = admin.invoke(call(UNLOCK_STALE, &[])).await.unwrap();
+    let InvokeOutcome::Ok { message, .. } = done else { panic!("{done:?}") };
+    let sent = fake.state.lock().unwrap().unlocked.len();
+    assert_eq!(sent, STALE_BATCH, "{message}");
+    assert!(message.contains(&format!("Sent {STALE_BATCH} of ")) && message.contains("left, run again"), "{message}");
+    forget(&pool, &[g]).await;
 }

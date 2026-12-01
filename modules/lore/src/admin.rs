@@ -10,21 +10,23 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use controlplane::{
-    ago, ActionDecl, ActionPoint, Align, Cell, CellKind, Column, ContributionDecl, DataTable, Delta, Emphasis,
-    EntityHeader, EntityKindDecl, EntityRef, Field, FieldKind, FilterDef, FilterKind, FormSpec, InvokeCall,
-    InvokeOutcome, KpiTile, Layout, Link, Manifest, NavEntry, NavSection, Noun, PageDecl, PageInfo, Palette,
-    PanelBody, PanelQuery, Point, Primitive, Provider, ReasonReq, Role, Row, SearchDecl, SearchHit, SearchQuery,
-    SortDir, Then, Tone, DEFAULT_PANEL_DEADLINE_MS, DEFAULT_SEARCH_DEADLINE_MS,
+    ago, ActionDecl, ActionPoint, Align, Cell, CellKind, Column, ConfirmSpec, ConfirmTone, ContributionDecl, DataTable,
+    Delta, Emphasis, EntityHeader, EntityKindDecl, EntityRef, Field, FieldKind, FilterDef, FilterKind, FormSpec,
+    InvokeCall, InvokeOutcome, KpiTile, Layout, Link, Manifest, NavEntry, NavSection, Noun, PageDecl, PageInfo,
+    Palette, PanelBody, PanelQuery, Point, PrepareCall, Primitive, Provider, ReasonReq, Role, Row, SearchDecl,
+    SearchHit, SearchQuery, SortDir, Then, Tone, DEFAULT_PANEL_DEADLINE_MS, DEFAULT_SEARCH_DEADLINE_MS,
 };
 use opsapi::Error;
 use sqlx::PgPool;
 use tonic::Code;
 
 use crate::admin_reads::{
-    self, After, BranchAfter, BranchQuery, BranchRow, LockFilter, RepoDetail, RepoHit, RepoQuery, RepoRow, Tiles,
+    self, After, BranchAfter, BranchQuery, BranchRow, LockAfter, LockFilter, LockRow, LockScope, RepoDetail, RepoHit,
+    RepoQuery, RepoRow, Tiles,
 };
 use crate::bridge::{Bridge, HealthTarget};
 use crate::client::{Answered, LoreClient, NewRepository};
@@ -47,7 +49,7 @@ pub(crate) const BILLING: &str = "billing";
 /// Each page as `(id, nav label, icon, nav order, title, subtitle, contribution)`, in nav order.
 pub(crate) const PAGES: [(&str, &str, &str, i32, &str, &str, &str); 5] = [
     (REPOS, "Repositories", "repo", 10, "Repositories", "Hosted Lore", REPOS_LIST),
-    (LOCKS, "Locks", "lock", 30, "Locks", "File locks held on every repository.", "locks.list"),
+    (LOCKS, "Locks", "lock", 30, "Locks", "Every exclusive file lock across all repositories.", LOCKS_LIST),
     (SERVER, "Server instance", "server", 40, "Server instance", "The loreserver this module talks to.", "server.status"),
     (EVENTS, "Events", "activity", 50, "Events", "Pushes, branches and locks as the bridge saw them.", "events.timeline"),
     (BILLING, "Billing & usage", "chart", 60, "Billing & usage", "Seats holding Lore access.", "billing.seats"),
@@ -99,6 +101,33 @@ pub(crate) const FIELD_PROTECTED: &str = "protected";
 pub(crate) const NO_SUCH_BRANCH: &str = "No branch of this repository has this name.";
 pub(crate) const SEVERAL_BRANCHES: &str = "Several branches of this repository have this name.";
 pub(crate) const PROTECTION_NOTE: &str = "Calls BranchProtect / BranchUnprotect on loreserver.";
+
+/// The Locks page's table and the repository page's Locks tab with its count.
+pub(crate) const LOCKS_LIST: &str = "locks.list";
+pub(crate) const TAB_LOCKS: &str = "locks";
+pub(crate) const REPO_LOCKS: &str = "repo.locks";
+pub(crate) const REPO_LOCKS_COUNT: &str = "repo.locks.count";
+
+/// Force unlock of one row of the Locks page and of the Locks tab.
+pub(crate) const FORCE_UNLOCK: &str = "lock.force-unlock";
+pub(crate) const REPO_FORCE_UNLOCK: &str = "repo.lock.force-unlock";
+/// Force unlock of the stale locks of the Locks page and of the Locks tab.
+pub(crate) const UNLOCK_STALE: &str = "locks.force-unlock-stale";
+pub(crate) const REPO_UNLOCK_STALE: &str = "repo.locks.force-unlock-stale";
+
+/// The Locks tables' filters: the repository name (page only) and the stale select.
+pub(crate) const PARAM_REPO: &str = "repo";
+pub(crate) const PARAM_STALE: &str = "stale";
+pub(crate) const OLDER_THAN_14_D: &str = "older than 14 d";
+
+/// The most stale locks one bulk invoke sends, and the time it spends sending: the portal ends
+/// the invoke at 10 s (`controlplane::INVOKE_DEADLINE`).
+pub(crate) const STALE_BATCH: usize = 20;
+const STALE_BUDGET: Duration = Duration::from_secs(8);
+
+pub(crate) const ALREADY_RELEASED: &str = "This lock was already released.";
+pub(crate) const NOTHING_STALE: &str = "No lock here is held longer than 14 days.";
+pub(crate) const UNLOCK_NOTE: &str = "The owner's local edits are kept but may conflict on push.";
 
 /// The search palette's hits per query.
 pub(crate) const SEARCH_LIMIT: u32 = 4;
@@ -341,6 +370,160 @@ impl LoreAdmin {
             Some(Code::InvalidArgument) => Error::invalid(format!("{e:#}")),
             _ => Error::unavailable(format!("{e:#}")),
         }
+    }
+
+    /// The Locks page's table (`repository` `None`) or a repository's Locks tab.
+    async fn locks(&self, req: &PanelQuery, repository: Option<&RepositoryId>) -> Result<PanelBody, Error> {
+        let search = req.search.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let stale = match req.params.get(PARAM_STALE).map(String::as_str).unwrap_or("") {
+            "" => false,
+            OLDER_THAN_14_D => true,
+            other => return Err(Error::invalid(format!("{MODULE}: no stale filter {other:?}"))),
+        };
+        let repo_name = match repository {
+            Some(_) => None,
+            None => req.params.get(PARAM_REPO).map(String::as_str).filter(|s| !s.is_empty()),
+        };
+        let after = req.cursor.as_deref().map(parse_lock_cursor).transpose()?;
+        let scope = LockScope { repository, repo_name, stale, search };
+        let mut conn = self.conn().await?;
+        let rows = admin_reads::locks(&mut conn, &scope, after.as_ref(), PAGE_SIZE as i64 + 1).await.map_err(db_error)?;
+        let total = admin_reads::lock_count(&mut conn, &scope).await.map_err(db_error)?;
+        let repos = match repository {
+            Some(_) => None,
+            None => Some(admin_reads::granted_names(&mut conn).await.map_err(db_error)?),
+        };
+        Ok(locks_body(rows, total, repos))
+    }
+
+    async fn lock_count(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
+        let (id, _) = self.detail(req.entity.as_ref()).await?;
+        let mut conn = self.conn().await?;
+        let scope = LockScope { repository: Some(&id), ..LockScope::default() };
+        let count = admin_reads::lock_count(&mut conn, &scope).await.map_err(db_error)?;
+        Ok(PanelBody::new(Primitive::Cell(cell(CellKind::Number, count.to_string()))))
+    }
+
+    /// The lock `item` names, read from `lore.locks` of a granted repository; Invalid for a
+    /// malformed item or one of another repository than `entity`, `None` once it is released.
+    async fn held(&self, entity: Option<&EntityRef>, item: Option<&str>) -> Result<Option<LockRow>, Error> {
+        let (repository, branch, hash) = item
+            .and_then(parse_lock_item)
+            .ok_or_else(|| Error::invalid(format!("{MODULE}: the lock item is malformed")))?;
+        if entity.is_some() && repository_of(entity)? != repository {
+            return Err(Error::invalid(format!("{MODULE}: the lock is not of this {KIND}")));
+        }
+        let mut conn = self.conn().await?;
+        admin_reads::lock(&mut conn, &repository, &branch, &hash).await.map_err(db_error)
+    }
+
+    async fn prepare_unlock(&self, req: &PrepareCall) -> Result<Then, Error> {
+        let lock = self.held(req.entity.as_ref(), req.item.as_deref()).await?;
+        let lock = lock.ok_or_else(|| Error::not_found(ALREADY_RELEASED))?;
+        Ok(Then::Confirm(unlock_spec(&lock)))
+    }
+
+    /// Sends one Unlock for the lock the row names, as `lore.locks` holds it.
+    async fn force_unlock(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
+        let lore = self.lore()?;
+        let Some(lock) = self.held(req.entity.as_ref(), req.item.as_deref()).await? else {
+            return Ok(InvokeOutcome::NoOp { message: ALREADY_RELEASED.to_string() });
+        };
+        match lore.unlock(&lock.repository, &lock.branch, &lock.hash, &lock.path).await {
+            Ok(()) => Ok(InvokeOutcome::Ok {
+                message: format!(
+                    "Unlock sent for {}; the table updates when the bridge next reconciles.",
+                    lock.path
+                ),
+                reveal: None,
+                redirect: None,
+            }),
+            Err(e) => match self.unlock_refusal(&e) {
+                None => Ok(InvokeOutcome::NoOp { message: format!("{} was already released.", lock.path) }),
+                Some(refusal) => Err(refusal),
+            },
+        }
+    }
+
+    /// What a failed Unlock answers; `None` for `NOT_FOUND`, a lock no longer held.
+    fn unlock_refusal(&self, e: &anyhow::Error) -> Option<Error> {
+        if is_setup_error(e) {
+            return Some(Error::unavailable(format!("{e:#}")));
+        }
+        match e.downcast_ref::<Answered>().map(|a| a.code) {
+            Some(Code::NotFound) => None,
+            Some(Code::PermissionDenied) => {
+                let client = self.bridge.as_ref().map_or("", |b| b.config.client_id.as_str());
+                Some(Error::unavailable(format!(
+                    "lore: the service client {client} needs lore's global admin role to force unlock a file \
+                     (docs/reference/lore.md): {e:#}"
+                )))
+            }
+            Some(Code::InvalidArgument) => Some(Error::invalid(format!("{e:#}"))),
+            _ => Some(Error::unavailable(format!("{e:#}"))),
+        }
+    }
+
+    /// The stale locks a bulk unlock covers: the tab's repository's, else every granted one's.
+    async fn stale_in(&self, entity: Option<&EntityRef>) -> Result<(Vec<LockRow>, i64), Error> {
+        let repository = match entity {
+            Some(_) => Some(self.detail(entity).await?.0),
+            None => None,
+        };
+        let scope = LockScope { repository: repository.as_ref(), stale: true, ..LockScope::default() };
+        let mut conn = self.conn().await?;
+        let rows = admin_reads::locks(&mut conn, &scope, None, STALE_BATCH as i64).await.map_err(db_error)?;
+        let total = admin_reads::lock_count(&mut conn, &scope).await.map_err(db_error)?;
+        Ok((rows, total))
+    }
+
+    async fn prepare_stale(&self, req: &PrepareCall) -> Result<Then, Error> {
+        let (rows, total) = self.stale_in(req.entity.as_ref()).await?;
+        if rows.is_empty() {
+            return Err(Error::not_found(NOTHING_STALE));
+        }
+        Ok(Then::Confirm(stale_spec(&rows, total)))
+    }
+
+    /// Sends one Unlock per stale lock, oldest first, at most `STALE_BATCH` within
+    /// `STALE_BUDGET`; the message counts what happened to each.
+    async fn unlock_stale(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
+        let lore = self.lore()?;
+        let (rows, total) = self.stale_in(req.entity.as_ref()).await?;
+        if rows.is_empty() {
+            return Ok(InvokeOutcome::NoOp { message: NOTHING_STALE.to_string() });
+        }
+        let deadline = tokio::time::Instant::now() + STALE_BUDGET;
+        let (mut sent, mut released, mut tried) = (0, 0, 0);
+        let mut failed: Vec<&str> = Vec::new();
+        let mut first: Option<Error> = None;
+        for lock in &rows {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            tried += 1;
+            let unlock = lore.unlock(&lock.repository, &lock.branch, &lock.hash, &lock.path);
+            let refusal = match tokio::time::timeout(left, unlock).await {
+                Ok(Ok(())) => {
+                    sent += 1;
+                    continue;
+                }
+                Ok(Err(e)) => self.unlock_refusal(&e),
+                Err(_) => Some(Error::unavailable(format!("{MODULE}: Unlock of {} did not answer in time", lock.path))),
+            };
+            match refusal {
+                None => released += 1,
+                Some(refusal) => {
+                    failed.push(&lock.path);
+                    first.get_or_insert(refusal);
+                }
+            }
+        }
+        if let Some(first) = first.filter(|_| failed.len() == tried) {
+            return Err(first);
+        }
+        Ok(InvokeOutcome::Ok { message: stale_message(total, sent, released, &failed, tried), reveal: None, redirect: None })
     }
 
     /// Granted repositories whose name contains the query, as palette hits.
@@ -625,8 +808,8 @@ pub(crate) fn manifest() -> Manifest {
         contributions: PAGES
             .iter()
             .map(|(id, _, _, _, title, _, list)| {
-                // The Repositories table has no head: an empty title draws none.
-                let title = if *id == REPOS { "" } else { title };
+                // The Repositories and Locks tables have no head: an empty title draws none.
+                let title = if *id == REPOS || *id == LOCKS { "" } else { title };
                 contribution(list, Point::Page(id.to_string()), if *id == REPOS { 20 } else { 10 }, title)
             })
             .chain([
@@ -670,7 +853,11 @@ pub(crate) fn manifest() -> Manifest {
                 when_empty: false,
                 prepare: false,
             },
-        ],
+        ]
+        .into_iter()
+        .chain(lock_actions(true))
+        .chain(lock_actions(false))
+        .collect(),
         search: vec![SearchDecl {
             kind: KIND.to_string(),
             label: "Lore repositories".to_string(),
@@ -690,7 +877,11 @@ fn page(id: &str, title: &str, subtitle: &str, contribution: &str) -> PageDecl {
         head_actions: if repos { vec![REPOS_CREATE.to_string()] } else { Vec::new() },
         tiles: if repos { vec![REPOS_TILES.to_string()] } else { Vec::new() },
         layout: Layout::Stack(vec![contribution.to_string()]),
-        params: if repos { vec![PARAM_LOCKS.to_string()] } else { Vec::new() },
+        params: match id {
+            REPOS => vec![PARAM_LOCKS.to_string()],
+            LOCKS => vec![PARAM_REPO.to_string(), PARAM_STALE.to_string()],
+            _ => Vec::new(),
+        },
     }
 }
 
@@ -708,7 +899,8 @@ fn contribution(id: &str, point: Point, order: i32, title: &str) -> Contribution
     }
 }
 
-/// The repository page: its head, five facts, the Branches tab with its count, and the label.
+/// The repository page: its head, five facts, the Branches and Locks tabs with their counts, and the
+/// label.
 fn repository_contributions() -> Vec<ContributionDecl> {
     let summary = Point::EntitySummary(KIND.to_string());
     let fact = |id: &str, order: i32, icon: &str| ContributionDecl {
@@ -721,6 +913,13 @@ fn repository_contributions() -> Vec<ContributionDecl> {
         tab_label: "Branches".to_string(),
         columns: 2,
         params: vec![PARAM_BRANCH.to_string()],
+    };
+    let locks_tab = || Point::EntityTab {
+        kind: KIND.to_string(),
+        tab: TAB_LOCKS.to_string(),
+        tab_label: "Locks".to_string(),
+        columns: 1,
+        params: vec![PARAM_STALE.to_string()],
     };
     vec![
         contribution(REPO_HEADER, Point::EntityHeader(KIND.to_string()), 0, ""),
@@ -737,7 +936,51 @@ fn repository_contributions() -> Vec<ContributionDecl> {
             0,
             "Branches",
         ),
+        contribution(REPO_LOCKS, locks_tab(), 10, ""),
+        contribution(
+            REPO_LOCKS_COUNT,
+            Point::EntityTabCount { kind: KIND.to_string(), tab: TAB_LOCKS.to_string() },
+            0,
+            "Locks",
+        ),
         contribution(REPO_LABEL, Point::EntityLabel { kind: KIND.to_string() }, 0, "Repository"),
+    ]
+}
+
+/// The Locks tables' row and tool actions: `page` the Locks page's, else the Locks tab's.
+fn lock_actions(page: bool) -> [ActionDecl; 2] {
+    let (table, row, stale) =
+        if page { (LOCKS_LIST, FORCE_UNLOCK, UNLOCK_STALE) } else { (REPO_LOCKS, REPO_FORCE_UNLOCK, REPO_UNLOCK_STALE) };
+    let decl = |id: &str, point: ActionPoint, label: &str, then: ConfirmSpec| ActionDecl {
+        id: id.to_string(),
+        point,
+        label: label.to_string(),
+        icon: "unlock".to_string(),
+        order: 10,
+        danger: true,
+        multi: false,
+        min_role: Role::Operator,
+        then: Then::Confirm(then),
+        implemented: true,
+        emphasis: Emphasis::Ghost,
+        trailing_icon: false,
+        icon_only: false,
+        when_empty: false,
+        prepare: true,
+    };
+    [
+        decl(
+            row,
+            ActionPoint::TableRow(table.to_string()),
+            "Force unlock…",
+            unlock_confirm(UNLOCK_NOTE.to_string(), Vec::new()),
+        ),
+        decl(
+            stale,
+            ActionPoint::PanelTool(table.to_string()),
+            "Force unlock stale…",
+            stale_confirm(UNLOCK_NOTE.to_string(), Vec::new(), 0),
+        ),
     ]
 }
 
@@ -870,15 +1113,17 @@ fn repo_row(row: &RepoRow) -> Row {
         },
         None => cell(CellKind::Muted, NONE),
     };
+    let tab = Link::EntityTab { entity: repo_ref(&row.id), tab: TAB_LOCKS.to_string(), params: BTreeMap::new() };
+    let count = Cell { link: Some(tab), ..cell(CellKind::Number, row.locks.to_string()) };
     let locks = if row.stale_locks > 0 {
         Cell {
             tone: Some(Tone::Warn),
             row: true,
-            more: vec![cell(CellKind::Number, row.locks.to_string())],
+            more: vec![count],
             ..cell(CellKind::Badge, format!("{} stale", row.stale_locks))
         }
     } else {
-        cell(CellKind::Number, row.locks.to_string())
+        count
     };
     Row {
         entity: Some(repo_ref(&row.id)),
@@ -930,6 +1175,210 @@ pub(crate) fn repos_body(mut rows: Vec<RepoRow>, total: Option<i64>) -> PanelBod
     PanelBody::new(Primitive::DataTable(table))
 }
 
+/// `bytes` of lowercase hex, two digits each; `None` for anything else.
+fn hex_bytes(text: &str) -> Option<Vec<u8>> {
+    let digits = text.as_bytes();
+    if digits.len() % 2 != 0 || !digits.iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
+    (0..digits.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok()).collect()
+}
+
+/// `"<repository hex>.<branch hex>.<hash hex>"`, a lock's whole key.
+pub(crate) fn lock_item(lock: &LockRow) -> String {
+    format!("{}.{}.{}", to_hex(&lock.repository), to_hex(&lock.branch), to_hex(&lock.hash))
+}
+
+pub(crate) fn parse_lock_item(item: &str) -> Option<(RepositoryId, Vec<u8>, Vec<u8>)> {
+    let mut parts = item.split('.');
+    let (repository, branch, hash) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((from_hex(repository)?, hex_bytes(branch)?, hex_bytes(hash)?))
+}
+
+/// `"<locked_at µs or ->.<lock item>"` of the last row shown.
+pub(crate) fn lock_cursor_of(lock: &LockRow) -> String {
+    let at = lock.locked_us.map_or_else(|| "-".to_string(), |us| us.to_string());
+    format!("{at}.{}", lock_item(lock))
+}
+
+/// A hand-edited cursor is `Invalid` here, never a database error from the page query.
+pub(crate) fn parse_lock_cursor(raw: &str) -> Result<LockAfter, Error> {
+    let invalid = || Error::invalid(format!("{MODULE}: the page cursor is malformed"));
+    let (at, item) = raw.split_once('.').ok_or_else(invalid)?;
+    let locked_us = match at {
+        "-" => None,
+        digits if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) => {
+            Some(digits.parse().map_err(|_| invalid())?)
+        }
+        _ => return Err(invalid()),
+    };
+    let (repository, branch, hash) = parse_lock_item(item).ok_or_else(invalid)?;
+    Ok(LockAfter { locked_us, repository, branch, hash })
+}
+
+/// The file's name, then its directory dimmed when it has one.
+fn file_cell(path: &str) -> Cell {
+    match path.rsplit_once('/') {
+        Some((dir, name)) => Cell { more: vec![cell(CellKind::MonoMuted, dir)], ..cell(CellKind::Mono, name) },
+        None => cell(CellKind::Mono, path),
+    }
+}
+
+/// How long the lock is held: a warning badge once stale, a dash with no `locked_at`.
+fn held_cell(lock: &LockRow) -> Cell {
+    match lock.held_s {
+        Some(secs) if lock.stale => Cell { tone: Some(Tone::Warn), ..cell(CellKind::Badge, ago(secs)) },
+        Some(secs) => cell(CellKind::Dim, ago(secs)),
+        None => cell(CellKind::Muted, NONE),
+    }
+}
+
+fn branch_cell(lock: &LockRow) -> Cell {
+    match &lock.branch_name {
+        Some(name) => cell(CellKind::Label, name.clone()),
+        None => cell(CellKind::Muted, NONE),
+    }
+}
+
+/// A Locks row; the Repository column only on the page (`page`). The row has no entity, so it
+/// is no repository link and its action binds the tab's repository, or none on the page.
+fn lock_table_row(lock: &LockRow, page: bool) -> Row {
+    let mut cells = vec![file_cell(&lock.path)];
+    if page {
+        let link = Link::Entity(repo_ref(&lock.repository));
+        cells.push(Cell { link: Some(link), ..cell(CellKind::Text, lock.repo_name.clone()) });
+    }
+    cells.extend([principal(CellKind::User, &lock.owner), branch_cell(lock), held_cell(lock)]);
+    Row {
+        entity: None,
+        cells,
+        highlight: false,
+        item: Some(lock_item(lock)),
+        actions: vec![if page { FORCE_UNLOCK } else { REPO_FORCE_UNLOCK }.to_string()],
+    }
+}
+
+/// A Locks table from up to `PAGE_SIZE + 1` rows, as `repos_body`; `total` counts the rows its
+/// filters keep. `repos` are the page's repository filter options; `None` draws the tab's table.
+pub(crate) fn locks_body(mut rows: Vec<LockRow>, total: i64, repos: Option<Vec<String>>) -> PanelBody {
+    let page = repos.is_some();
+    let next_cursor = if rows.len() > PAGE_SIZE {
+        rows.truncate(PAGE_SIZE);
+        rows.last().map(lock_cursor_of)
+    } else {
+        None
+    };
+    let mut columns = vec![column("file", "File", CellKind::Mono, Align::Left)];
+    if page {
+        columns.push(column("repository", "Repository", CellKind::Text, Align::Left));
+    }
+    columns.extend([
+        column("owner", "Owner", CellKind::User, Align::Left),
+        column("branch", "Branch", CellKind::Label, Align::Left),
+        Column { sorted: Some(SortDir::Desc), ..column("held", "Held", CellKind::Dim, Align::Left) },
+    ]);
+    let mut filters = Vec::new();
+    if let Some(repos) = repos {
+        filters.push(FilterDef { key: PARAM_REPO.to_string(), label: "Repository".to_string(), kind: FilterKind::Select(repos) });
+    }
+    filters.push(FilterDef {
+        key: PARAM_STALE.to_string(),
+        label: "Held".to_string(),
+        kind: FilterKind::Select(vec![OLDER_THAN_14_D.to_string()]),
+    });
+    let table = DataTable {
+        columns,
+        rows: rows.iter().map(|lock| lock_table_row(lock, page)).collect(),
+        page: PageInfo { next_cursor, size: PAGE_SIZE as u32, total: Some(total.max(0) as u64) },
+        filters,
+        search_placeholder: Some("Path contains…".to_string()),
+        selectable: false,
+        list_columns_for: None,
+        list_columns_at: 0,
+        item_noun: Some(Noun::new("lock", "locks")),
+    };
+    PanelBody::new(Primitive::DataTable(table))
+}
+
+/// The force unlock modal of one lock.
+pub(crate) fn unlock_spec(lock: &LockRow) -> ConfirmSpec {
+    let held = match lock.held_s {
+        Some(secs) if lock.stale => Cell {
+            row: true,
+            more: vec![Cell { tone: Some(Tone::Warn), ..cell(CellKind::Badge, "stale") }],
+            ..cell(CellKind::Dim, ago(secs))
+        },
+        _ => held_cell(lock),
+    };
+    let impact = vec![
+        ("Owner".to_string(), principal(CellKind::User, &lock.owner)),
+        ("Branch".to_string(), branch_cell(lock)),
+        ("Held for".to_string(), held),
+    ];
+    unlock_confirm(format!("{}: {}. {UNLOCK_NOTE}", lock.repo_name, lock.path), impact)
+}
+
+fn unlock_confirm(body: String, impact: Vec<(String, Cell)>) -> ConfirmSpec {
+    ConfirmSpec {
+        title: "Force unlock this file?".to_string(),
+        body,
+        tone: ConfirmTone::Danger,
+        impact,
+        reason: ReasonReq::Optional,
+        reason_hint: Some("e.g. owner offboarded, blocking release".to_string()),
+        type_to_confirm: None,
+        confirm_label: "Force unlock".to_string(),
+    }
+}
+
+/// The bulk modal: the stale locks the invoke sends first, of `total` stale in scope.
+pub(crate) fn stale_spec(rows: &[LockRow], total: i64) -> ConfirmSpec {
+    let noun = Noun::new("lock", "locks");
+    let rest = total - rows.len() as i64;
+    let more = if rest > 0 { format!(" Run it again for the other {rest}.") } else { String::new() };
+    let body = format!(
+        "{total} {} held longer than 14 days. This sends an unlock for the {} below, oldest first.{more} {UNLOCK_NOTE}",
+        noun.of(total.max(0) as u64),
+        rows.len()
+    );
+    let impact = rows.iter().map(|lock| (format!("{} · {}", lock.repo_name, lock.path), held_cell(lock))).collect();
+    stale_confirm(body, impact, rows.len())
+}
+
+/// The bulk modal sending `batch` unlocks; the declared one names no count.
+fn stale_confirm(body: String, impact: Vec<(String, Cell)>, batch: usize) -> ConfirmSpec {
+    ConfirmSpec {
+        title: "Force unlock stale locks?".to_string(),
+        body,
+        tone: ConfirmTone::Danger,
+        impact,
+        reason: ReasonReq::Required,
+        reason_hint: Some("e.g. owners offboarded, blocking release".to_string()),
+        type_to_confirm: None,
+        confirm_label: if batch > 0 { format!("Force unlock {batch}") } else { "Force unlock".to_string() },
+    }
+}
+
+/// What a bulk unlock did: `tried` of the batch were sent, of `total` stale in scope.
+pub(crate) fn stale_message(total: i64, sent: usize, released: usize, failed: &[&str], tried: usize) -> String {
+    let mut message = format!("Sent {sent} of {total}");
+    if released > 0 {
+        message.push_str(&format!("; {released} already released"));
+    }
+    if !failed.is_empty() {
+        message.push_str(&format!("; {} failed: {}", failed.len(), failed.join(", ")));
+    }
+    let left = total - tried as i64;
+    if left > 0 {
+        message.push_str(&format!("; {left} left, run again"));
+    }
+    message.push_str(". The table updates when the bridge next reconciles.");
+    message
+}
+
 #[async_trait]
 impl Provider for LoreAdmin {
     fn manifest(&self) -> Manifest {
@@ -959,6 +1408,12 @@ impl Provider for LoreAdmin {
             REPO_PROTECTION => self.protection(&req).await,
             REPO_BRANCHES_COUNT => self.branch_count(&req).await,
             REPO_LABEL => self.labels(&req).await,
+            LOCKS_LIST => self.locks(&req, None).await,
+            REPO_LOCKS => {
+                let (id, _) = self.detail(req.entity.as_ref()).await?;
+                self.locks(&req, Some(&id)).await
+            }
+            REPO_LOCKS_COUNT => self.lock_count(&req).await,
             other if PAGES.iter().any(|(_, _, _, _, _, _, contribution)| *contribution == other) => {
                 Ok(PanelBody::new(Primitive::Empty {
                     title: "Nothing to show".to_string(),
@@ -980,7 +1435,19 @@ impl Provider for LoreAdmin {
         match req.action.as_str() {
             REPOS_CREATE => self.create(&req.input).await,
             REPO_PROTECTION_SAVE => self.protect(&req).await,
+            FORCE_UNLOCK | REPO_FORCE_UNLOCK => self.force_unlock(&req).await,
+            UNLOCK_STALE | REPO_UNLOCK_STALE => self.unlock_stale(&req).await,
             other => Err(Error::not_found(format!("{MODULE} has no action {other:?}"))),
+        }
+    }
+
+    /// As `invoke`, Unavailable with no loreserver before it looks at the action.
+    async fn prepare(&self, req: PrepareCall) -> Result<Then, Error> {
+        self.lore()?;
+        match req.action.as_str() {
+            FORCE_UNLOCK | REPO_FORCE_UNLOCK => self.prepare_unlock(&req).await,
+            UNLOCK_STALE | REPO_UNLOCK_STALE => self.prepare_stale(&req).await,
+            other => Err(Error::not_found(format!("{MODULE} prepares no action {other:?}"))),
         }
     }
 }
