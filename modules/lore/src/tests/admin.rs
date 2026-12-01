@@ -15,9 +15,10 @@ use crate::admin::{
     SEVERAL_BRANCHES, TAB_BRANCHES, WITHOUT_LOCKS, WITH_LOCKS,
 };
 use crate::admin::{
-    lock_cursor_of, lock_item, locks_body, parse_lock_cursor, parse_lock_item, stale_message, ALREADY_RELEASED,
+    lock_cursor_of, lock_item, locks_body, parse_lock_cursor, parse_lock_item, send_stale, stale_message, StaleRun,
+    ALREADY_RELEASED,
     FORCE_UNLOCK, LOCKS_LIST, NOTHING_STALE, OLDER_THAN_14_D, PARAM_REPO, PARAM_STALE, REPO_FORCE_UNLOCK, REPO_LOCKS,
-    REPO_LOCKS_COUNT, REPO_UNLOCK_STALE, STALE_BATCH, TAB_LOCKS, UNLOCK_STALE,
+    REPO_LOCKS_COUNT, REPO_UNLOCK_STALE, STALE_BATCH, STALE_BUDGET, TAB_LOCKS, UNLOCK_STALE,
 };
 use crate::admin_reads::{self, After, BranchAfter, BranchQuery, BranchRow, LockFilter, LockRow, RepoQuery, RepoRow, Tiles};
 use crate::bridge::Bridge;
@@ -310,7 +311,7 @@ fn the_table_sorts_by_last_push_and_draws_pusher_stale_locks_and_dashes() {
     };
     let anonymous = repo_row(2, Some(5), "beta");
     let never = repo_row(3, None, "gamma");
-    let pushed_id = pushed.id;
+    let (pushed_id, anonymous_id) = (pushed.id, anonymous.id);
     let body = repos_body(vec![pushed, anonymous, never], Some(3));
     let t = table(&body);
     let sorted: Vec<_> = t.columns.iter().filter(|c| c.sorted.is_some()).map(|c| (c.key.as_str(), c.sorted)).collect();
@@ -340,10 +341,13 @@ fn the_table_sorts_by_last_push_and_draws_pusher_stale_locks_and_dashes() {
     assert_eq!(row[4].value, "—", "protection is not readable");
     assert_eq!((row[5].kind, row[5].value.as_str(), row[5].tone, row[5].row), (CellKind::Badge, "1 stale", Some(Tone::Warn), true));
     assert_eq!(row[5].more.iter().map(|c| (c.kind, c.value.as_str())).collect::<Vec<_>>(), [(CellKind::Number, "3")]);
+    let locks_tab = |id| Some(Link::EntityTab { entity: repo_ref(id), tab: TAB_LOCKS.into(), params: BTreeMap::new() });
+    assert_eq!(row[5].more[0].link, locks_tab(&pushed_id), "the count under the badge opens the Locks tab");
 
     let row = &t.rows[1].cells;
     assert!(row[2].more.is_empty(), "a push the sweep found names no pusher");
     assert_eq!((row[5].kind, row[5].value.as_str(), row[5].tone), (CellKind::Number, "0", None), "a zero count is a cell");
+    assert_eq!(row[5].link, locks_tab(&anonymous_id), "the count opens the Locks tab");
     let row = &t.rows[2].cells;
     assert_eq!((row[2].kind, row[2].value.as_str()), (CellKind::Muted, "—"), "never pushed");
 }
@@ -1065,12 +1069,70 @@ fn a_lock_cursor_and_item_round_trip_and_a_hand_edited_one_is_invalid() {
 
 #[test]
 fn the_bulk_message_counts_sent_released_failed_and_left() {
-    assert_eq!(stale_message(2, 2, 0, &[], 2), "Sent 2 of 2. The table updates when the bridge next reconciles.");
+    let all = StaleRun { sent: 2, tried: 2, ..StaleRun::default() };
+    assert_eq!(stale_message(2, &all), "Sent 2 of 2. The table updates when the bridge next reconciles.");
+    let mixed = StaleRun {
+        sent: 16,
+        released: 1,
+        failed: vec!["a.txt", "b.txt"],
+        unanswered: vec!["c.txt"],
+        tried: 20,
+        ..StaleRun::default()
+    };
     assert_eq!(
-        stale_message(30, 17, 1, &["a.txt", "b.txt"], 20),
-        "Sent 17 of 30; 1 already released; 2 failed: a.txt, b.txt; 10 left, run again. The table updates when the \
+        stale_message(30, &mixed),
+        "Sent 16 of 30; 1 already released; 2 failed: a.txt, b.txt; 1 no answer in time (outcome unknown): c.txt; \
+         10 left, run again. The table updates when the bridge next reconciles."
+    );
+}
+
+/// A send per lock path: `ok` answers at once, `slow` after 3 s, `denied` is refused, `hangs`
+/// never answers.
+async fn scripted(lock: &LockRow) -> anyhow::Result<()> {
+    match lock.path.as_str() {
+        "ok" => Ok(()),
+        "slow" => {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            Ok(())
+        }
+        "denied" => Err(anyhow::anyhow!("denied")),
+        _ => std::future::pending().await,
+    }
+}
+
+fn refused(_: &anyhow::Error) -> Option<opsapi::Error> {
+    Some(opsapi::Error::unavailable("refused"))
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_bulk_unlock_stops_at_the_budget_and_counts_a_cut_off_send_as_unknown() {
+    let rows: Vec<_> = ["ok", "slow", "hangs", "never"].iter().map(|p| a_lock(1, p, None, Some(0), true)).collect();
+    let started = tokio::time::Instant::now();
+    let run = send_stale(&rows, STALE_BUDGET, scripted, refused).await;
+    assert_eq!(started.elapsed(), STALE_BUDGET, "the hung send is cut off at the budget");
+    assert_eq!((run.sent, run.tried, run.failed.len(), &run.unanswered[..]), (2, 3, 0, &["hangs"][..]));
+    let Ok(InvokeOutcome::Ok { message, .. }) = run.outcome(4) else { panic!("a cut-off run answers Ok") };
+    assert_eq!(
+        message,
+        "Sent 2 of 4; 1 no answer in time (outcome unknown): hangs; 1 left, run again. The table updates when the \
          bridge next reconciles."
     );
+
+    let rows: Vec<_> = ["hangs", "ok"].iter().map(|p| a_lock(1, p, None, Some(0), true)).collect();
+    let run = send_stale(&rows, STALE_BUDGET, scripted, refused).await;
+    assert_eq!((run.sent, run.tried, &run.unanswered[..]), (0, 1, &["hangs"][..]));
+    let outcome = run.outcome(2);
+    assert!(matches!(outcome, Ok(InvokeOutcome::Ok { .. })), "no answer is not a refusal: {outcome:?}");
+
+    let rows: Vec<_> = ["denied", "hangs"].iter().map(|p| a_lock(1, p, None, Some(0), true)).collect();
+    let run = send_stale(&rows, STALE_BUDGET, scripted, refused).await;
+    assert_eq!((&run.failed[..], &run.unanswered[..]), (&["denied"][..], &["hangs"][..]));
+    let outcome = run.outcome(2);
+    assert!(matches!(outcome, Ok(InvokeOutcome::Ok { .. })), "one send may have landed: {outcome:?}");
+
+    let rows: Vec<_> = ["denied", "denied"].iter().map(|p| a_lock(1, p, None, Some(0), true)).collect();
+    let e = send_stale(&rows, STALE_BUDGET, scripted, refused).await.outcome(2).expect_err("every send refused");
+    assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, "refused"));
 }
 
 /// A lock on `path` of the branch whose id is 16 bytes of `branch`, held by `owner`.
@@ -1244,6 +1306,12 @@ async fn force_unlock_stale_sends_one_unlock_per_stale_lock_in_scope_and_counts_
     let sent: Vec<String> = fake.state.lock().unwrap().unlocked.iter().map(|r| r[0].description.clone()).collect();
     assert_eq!(sent, ["older.umap", "old.umap"], "one Unlock per lock");
 
+    fake.state.lock().unwrap().deny_unlock_paths = vec!["older.umap".into()];
+    let mixed = admin.invoke(on_tab(REPO_UNLOCK_STALE, &g)).await.unwrap();
+    let InvokeOutcome::Ok { message, .. } = mixed else { panic!("one sent, one refused: {mixed:?}") };
+    assert!(message.starts_with("Sent 1 of 2; 1 failed: older.umap."), "{message}");
+    fake.state.lock().unwrap().deny_unlock_paths.clear();
+
     fake.state.lock().unwrap().unlock_missing = true;
     let released = admin.invoke(on_tab(REPO_UNLOCK_STALE, &g)).await.unwrap();
     let InvokeOutcome::Ok { message, .. } = released else { panic!("{released:?}") };
@@ -1263,7 +1331,7 @@ async fn force_unlock_stale_sends_one_unlock_per_stale_lock_in_scope_and_counts_
     assert_eq!(none, InvokeOutcome::NoOp { message: NOTHING_STALE.into() });
     let e = admin.prepare(prep(REPO_UNLOCK_STALE, Some(repo_ref(&g)), None)).await.expect_err("nothing stale");
     assert_eq!((e.status, e.msg.as_str()), (Status::NotFound, NOTHING_STALE));
-    assert_eq!(fake.state.lock().unwrap().unlocked.len(), 2);
+    assert_eq!(fake.state.lock().unwrap().unlocked.len(), 3);
     forget(&pool, &[g, p]).await;
 }
 

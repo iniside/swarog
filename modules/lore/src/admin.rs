@@ -120,10 +120,11 @@ pub(crate) const PARAM_REPO: &str = "repo";
 pub(crate) const PARAM_STALE: &str = "stale";
 pub(crate) const OLDER_THAN_14_D: &str = "older than 14 d";
 
-/// The most stale locks one bulk invoke sends, and the time it spends sending: the portal ends
-/// the invoke at 10 s (`controlplane::INVOKE_DEADLINE`).
+/// The most stale locks one bulk invoke sends, and the time it spends sending: the portal's
+/// invoke deadline less a margin for the reads before the sends and the answer after them.
 pub(crate) const STALE_BATCH: usize = 20;
-const STALE_BUDGET: Duration = Duration::from_secs(8);
+pub(crate) const STALE_BUDGET: Duration = controlplane::INVOKE_DEADLINE.saturating_sub(Duration::from_secs(2));
+const _: () = assert!(!STALE_BUDGET.is_zero(), "the invoke deadline leaves no time to send");
 
 pub(crate) const ALREADY_RELEASED: &str = "This lock was already released.";
 pub(crate) const NOTHING_STALE: &str = "No lock here is held longer than 14 days.";
@@ -493,37 +494,14 @@ impl LoreAdmin {
         if rows.is_empty() {
             return Ok(InvokeOutcome::NoOp { message: NOTHING_STALE.to_string() });
         }
-        let deadline = tokio::time::Instant::now() + STALE_BUDGET;
-        let (mut sent, mut released, mut tried) = (0, 0, 0);
-        let mut failed: Vec<&str> = Vec::new();
-        let mut first: Option<Error> = None;
-        for lock in &rows {
-            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if left.is_zero() {
-                break;
-            }
-            tried += 1;
-            let unlock = lore.unlock(&lock.repository, &lock.branch, &lock.hash, &lock.path);
-            let refusal = match tokio::time::timeout(left, unlock).await {
-                Ok(Ok(())) => {
-                    sent += 1;
-                    continue;
-                }
-                Ok(Err(e)) => self.unlock_refusal(&e),
-                Err(_) => Some(Error::unavailable(format!("{MODULE}: Unlock of {} did not answer in time", lock.path))),
-            };
-            match refusal {
-                None => released += 1,
-                Some(refusal) => {
-                    failed.push(&lock.path);
-                    first.get_or_insert(refusal);
-                }
-            }
-        }
-        if let Some(first) = first.filter(|_| failed.len() == tried) {
-            return Err(first);
-        }
-        Ok(InvokeOutcome::Ok { message: stale_message(total, sent, released, &failed, tried), reveal: None, redirect: None })
+        let refusal = |e: &anyhow::Error| self.unlock_refusal(e);
+        let sends = send_stale(
+            &rows,
+            STALE_BUDGET,
+            |lock| lore.unlock(&lock.repository, &lock.branch, &lock.hash, &lock.path),
+            refusal,
+        );
+        sends.await.outcome(total)
     }
 
     /// Granted repositories whose name contains the query, as palette hits.
@@ -1363,15 +1341,77 @@ fn stale_confirm(body: String, impact: Vec<(String, Cell)>, batch: usize) -> Con
 }
 
 /// What a bulk unlock did: `tried` of the batch were sent, of `total` stale in scope.
-pub(crate) fn stale_message(total: i64, sent: usize, released: usize, failed: &[&str], tried: usize) -> String {
-    let mut message = format!("Sent {sent} of {total}");
-    if released > 0 {
-        message.push_str(&format!("; {released} already released"));
+/// What one bulk unlock did to each stale lock it tried.
+#[derive(Debug, Default)]
+pub(crate) struct StaleRun<'a> {
+    pub(crate) sent: usize,
+    pub(crate) released: usize,
+    /// Refused by loreserver, with the first refusal.
+    pub(crate) failed: Vec<&'a str>,
+    pub(crate) first: Option<Error>,
+    /// Cut off by the budget before loreserver answered: it may still apply them.
+    pub(crate) unanswered: Vec<&'a str>,
+    pub(crate) tried: usize,
+}
+
+impl StaleRun<'_> {
+    /// The first refusal when loreserver refused every lock tried, else the counts as a message.
+    pub(crate) fn outcome(mut self, total: i64) -> Result<InvokeOutcome, Error> {
+        if let Some(first) = self.first.take().filter(|_| self.failed.len() == self.tried) {
+            return Err(first);
+        }
+        Ok(InvokeOutcome::Ok { message: stale_message(total, &self), reveal: None, redirect: None })
     }
-    if !failed.is_empty() {
-        message.push_str(&format!("; {} failed: {}", failed.len(), failed.join(", ")));
+}
+
+/// Sends each lock in turn until `budget` runs out; `refusal` reads a failed send as `None` for
+/// a lock no longer held, else what refused it.
+pub(crate) async fn send_stale<'a, F, Fut>(
+    rows: &'a [LockRow],
+    budget: Duration,
+    mut send: F,
+    refusal: impl Fn(&anyhow::Error) -> Option<Error>,
+) -> StaleRun<'a>
+where
+    F: FnMut(&'a LockRow) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<()>>,
+{
+    let deadline = tokio::time::Instant::now() + budget;
+    let mut run = StaleRun::default();
+    for lock in rows {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        run.tried += 1;
+        match tokio::time::timeout(left, send(lock)).await {
+            Ok(Ok(())) => run.sent += 1,
+            Ok(Err(e)) => match refusal(&e) {
+                None => run.released += 1,
+                Some(refused) => {
+                    run.failed.push(&lock.path);
+                    run.first.get_or_insert(refused);
+                }
+            },
+            Err(_) => run.unanswered.push(&lock.path),
+        }
     }
-    let left = total - tried as i64;
+    run
+}
+
+pub(crate) fn stale_message(total: i64, run: &StaleRun<'_>) -> String {
+    let mut message = format!("Sent {} of {total}", run.sent);
+    if run.released > 0 {
+        message.push_str(&format!("; {} already released", run.released));
+    }
+    if !run.failed.is_empty() {
+        message.push_str(&format!("; {} failed: {}", run.failed.len(), run.failed.join(", ")));
+    }
+    if !run.unanswered.is_empty() {
+        let unanswered = run.unanswered.join(", ");
+        message.push_str(&format!("; {} no answer in time (outcome unknown): {unanswered}", run.unanswered.len()));
+    }
+    let left = total - run.tried as i64;
     if left > 0 {
         message.push_str(&format!("; {left} left, run again"));
     }
