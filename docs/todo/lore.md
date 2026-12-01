@@ -8,6 +8,37 @@ _None._
 
 ## Open
 
+### Known limits (lore-user-service step 6b)
+
+- [ ] **A stopped unregister whose only holder was deleted never burns the id**
+  `Service::unregister` (`modules/lore/src/service.rs`) answers Ok for an id with no row and no authz holders.
+  If an owner's unregister stopped after deleting the row and that owner has since been deleted, `holders` is
+  empty, so any caller gets Ok, `drop_resource` never runs and the id can be registered again. Only a global
+  owner finishes the drop.
+- [ ] **A global owner's unregister of an unknown id burns it**
+  A caller holding global `owner` who unregisters an id that was never registered calls `drop_resource`, so
+  that id can never be registered.
+- [ ] **Registry RPCs answer NOT_FOUND before the lore kind is declared**
+  `grpc.rs` maps NotFound to NOT_FOUND; until the catalog declaration lands authz answers `UNKNOWN_KIND`, so a
+  Lore client sees "unknown repository" instead of a retryable UNAVAILABLE.
+- [ ] **A large repository list can hit the request timeout**
+  `Service::list` makes one authz `actions` call per listed repository (up to 100 per page, an edge round trip
+  each in the split), and the first page is read before the response headers, inside
+  `HTTP_REQUEST_TIMEOUT_MS`. Every loreserver call also shares one per-IP rate-limit bucket.
+
+### Known limits (lore-user-service step 6a)
+
+- [ ] **Required boot env is copied into every launcher by hand**
+  `LORE_LOGIN_AUDIENCE` is set separately in processctl, both Weles manifests, both compose files,
+  `cmd/server/tests/tls_front.rs`, the verifyctl csharp `stage_env` and the install scripts; the next required
+  variable can miss a launcher, which then dies at `migrate`. A launcher missed this one in 95dbb8f8.
+- [ ] **Compose turns a blank LORE_LOGIN_AUDIENCE into the default**
+  `compose.yaml` uses `${LORE_LOGIN_AUDIENCE:-lore-cli}`, so a blank value skips lore's blank refusal, and the
+  install scripts' "unset refuses boot" does not hold under compose.
+- [ ] **lore-svc's default accounts address is a second copy**
+  `cmd/lore-svc` defaults `ACCOUNTS_EDGE_ADDR` to `127.0.0.1:9003`; no test ties it to accounts-svc's port in
+  processctl.
+
 ### Known limits (admin-second-pass step 5a)
 
 - [ ] **Audit of Lore operator actions**
