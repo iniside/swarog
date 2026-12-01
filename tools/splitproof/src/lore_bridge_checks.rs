@@ -29,6 +29,14 @@
 //! The pass deletes its repository (the cascade takes its branch and lock rows; nothing is emitted)
 //! and forgets it in the fake, whether or not it completed. A repository an earlier, crashed run
 //! left behind is deleted first, by its name prefix.
+//!
+//! Break runs (a full splitproof run, then reverted; 2026-12-01, step 5; the green run had every
+//! [LB] check green, 430 passed, 36 failed, all expected, no new or stale red):
+//! - the `BRANCH_PUSHED` `bus.emit_tx` in `apply_branches` and the `LOCK_CHANGED` one in
+//!   `emit_lock` (`modules/lore/src/reconcile.rs`) both made no-ops: LB2 and LB2m red
+//!   (`pushed=[] head_is_h2=true audit=None`), LB3 and LB3m red (`locked=[]` with the
+//!   `lore.locks` row present, `audit=None`); LB1 and LB1m green; 426 passed, 40 failed: 36
+//!   expected, 4 new, 0 stale.
 
 use std::collections::HashMap;
 use std::pin::Pin;
