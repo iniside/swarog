@@ -9,6 +9,7 @@ use crate::leader::{
     supervise, BridgeSession, Candidacy, Health, Lead, PgCandidacy, Session, Supervisor, IDLE_SESSION_TIMEOUT, LOCK_CLASS,
     PROBE_PERIOD,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -326,6 +327,53 @@ async fn only_a_lead_after_following_restarts_the_stall_clock() {
     health.follow();
     health.lead();
     assert_eq!(health.check(), Ok(()), "a lead after following starts afresh");
+}
+
+/// A candidacy that leads once on a connection whose probe fails, then finds the lock out of reach
+/// until `reachable` is set, then leads on a live connection.
+#[derive(Default)]
+struct LostThenUnreachable {
+    reachable: AtomicBool,
+    tries: Mutex<Vec<Instant>>,
+    tried: Notify,
+}
+
+#[async_trait]
+impl Candidacy for LostThenUnreachable {
+    async fn try_lead(&self) -> anyhow::Result<Option<Box<dyn Lead>>> {
+        let first = {
+            let mut tries = self.tries.lock().unwrap();
+            tries.push(Instant::now());
+            tries.len() == 1
+        };
+        self.tried.notify_one();
+        if first {
+            return Ok(Some(Box::new(FakeLead { lost: true })));
+        }
+        if self.reachable.load(Ordering::SeqCst) {
+            return Ok(Some(Box::new(FakeLead { lost: false })));
+        }
+        anyhow::bail!("database unreachable")
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_lead_with_the_lock_out_of_reach_is_green_until_it_leads_again() {
+    let supervisor = Supervisor::new(LostThenUnreachable::default(), Holding::default(), Duration::from_secs(60));
+    supervisor.start();
+    supervisor.candidacy.tried.notified().await;
+    tokio::time::sleep(Duration::from_secs(400)).await;
+    let tries = supervisor.candidacy.tries.lock().unwrap().len();
+    assert!(tries >= 3, "the lead was lost and the lock then stayed out of reach ({tries} tries)");
+    assert_eq!(supervisor.health.check(), Ok(()), "a process that lost its lead and cannot take the lock does not lead");
+    supervisor.candidacy.reachable.store(true, Ordering::SeqCst);
+    while supervisor.candidacy.tries.lock().unwrap().len() == tries {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let red = supervisor.health.check().expect_err("a re-lead keeps the stall clock of the lead lost 400 s ago");
+    assert!(red.contains("no complete sweep"), "{red}");
+    assert!(supervisor.stop().await, "the loop ends within the grace");
 }
 
 #[tokio::test(start_paused = true)]

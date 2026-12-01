@@ -9,17 +9,17 @@
 //! loop while lore runs marks the bridge dead. `stop` signals the loop, waits [`STOP_GRACE`], then
 //! aborts it.
 //!
-//! The `/readyz` check [`READY_CHECK`], contributed only with a bridge, is red once the loop died,
-//! or while this process leads and its last complete sweep, or its first taking the lead, is more
-//! than [`STALL_SWEEPS`] sweep periods old. A lead lost to a failed probe keeps that clock running
-//! until another process is seen holding the lock, so a flapping leader that never sweeps turns
-//! red. A follower is green.
+//! The `/readyz` check [`READY_CHECK`], contributed only with a bridge, is red when the loop died,
+//! or when this process leads and its last complete sweep, or its first taking the lead, is more
+//! than [`STALL_SWEEPS`] sweep periods old. A process that does not lead is green. A lead lost to a
+//! failed probe, or a lock out of reach, keeps that clock running until another process is seen
+//! holding the lock, so a flapping leader that never sweeps turns red on its next lead.
 
 use std::convert::Infallible;
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -195,40 +195,52 @@ pub(crate) struct Health {
     sweep: Duration,
     dead: AtomicBool,
     stopping: AtomicBool,
-    /// While leading, or since a lead lost to a failed probe with no other process seen holding the
-    /// lock: when the last complete sweep ended, or the lead was first taken.
-    leading: Mutex<Option<Instant>>,
+    lead: Mutex<LeadState>,
+}
+
+#[derive(Default)]
+struct LeadState {
+    /// This process holds the lock.
+    leading: bool,
+    /// When the last complete sweep ended, or the lead was first taken; kept across a lost lead
+    /// until another process is seen holding the lock or this one stops.
+    stall_since: Option<Instant>,
 }
 
 impl Health {
     pub(crate) fn new(sweep: Duration) -> Health {
-        Health { sweep, dead: AtomicBool::new(false), stopping: AtomicBool::new(false), leading: Mutex::new(None) }
+        Health { sweep, dead: AtomicBool::new(false), stopping: AtomicBool::new(false), lead: Mutex::default() }
     }
 
-    fn set_leading(&self, leading: Option<Instant>) {
-        *self.leading.lock().unwrap_or_else(|e| e.into_inner()) = leading;
+    fn state(&self) -> MutexGuard<'_, LeadState> {
+        self.lead.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Seeds the stall clock only on a lead taken first or after following; a re-lead after a lost
-    /// probe keeps it.
+    /// probe or a lock out of reach keeps it.
     pub(crate) fn lead(&self) {
-        let mut leading = self.leading.lock().unwrap_or_else(|e| e.into_inner());
-        if leading.is_none() {
-            *leading = Some(Instant::now());
-        }
+        let mut state = self.state();
+        state.leading = true;
+        state.stall_since.get_or_insert_with(Instant::now);
+    }
+
+    /// The lead was lost to a failed probe, or the lock is out of reach: no other process is known
+    /// to lead, so the stall clock keeps running.
+    pub(crate) fn unlead(&self) {
+        self.state().leading = false;
     }
 
     /// Another process holds the lock, or this one stopped.
     pub(crate) fn follow(&self) {
-        self.set_leading(None);
+        *self.state() = LeadState::default();
     }
 
     /// Records a complete sweep; a follower records none.
     #[cfg_attr(not(test), expect(dead_code, reason = "the sweep records each complete pass"))]
     pub(crate) fn swept(&self) {
-        let mut leading = self.leading.lock().unwrap_or_else(|e| e.into_inner());
-        if leading.is_some() {
-            *leading = Some(Instant::now());
+        let mut state = self.state();
+        if state.stall_since.is_some() {
+            state.stall_since = Some(Instant::now());
         }
     }
 
@@ -236,9 +248,12 @@ impl Health {
         if self.dead.load(Ordering::SeqCst) {
             return Err("lore bridge task died".into());
         }
-        let leading = *self.leading.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(since) = leading else {
-            return Ok(());
+        let since = {
+            let state = self.state();
+            match state.stall_since {
+                Some(since) if state.leading => since,
+                _ => return Ok(()),
+            }
         };
         let max = self.sweep * STALL_SWEEPS;
         let age = since.elapsed();
@@ -285,6 +300,7 @@ pub(crate) async fn supervise(
             }
             Err(e) => {
                 // Keeps the stall clock: a lock out of reach is no sign that another process leads.
+                health.unlead();
                 tracing::warn!(error = %format!("{e:#}"), retry_in = ?retry, "lore bridge: taking the leader lock failed");
                 if pause(&mut stop, retry).await {
                     return;
@@ -307,7 +323,10 @@ pub(crate) async fn supervise(
                 lead.release().await;
                 return;
             }
-            Some(e) => tracing::warn!(error = %format!("{e:#}"), "lore bridge: lost the leader connection, back to candidacy"),
+            Some(e) => {
+                health.unlead();
+                tracing::warn!(error = %format!("{e:#}"), "lore bridge: lost the leader connection, back to candidacy");
+            }
         }
     }
 }
