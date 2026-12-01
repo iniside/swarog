@@ -114,7 +114,8 @@ Lore paths are relative to the v0.14.0 checkout (tag 317f48b9, `github.com/EpicG
    the Subscribe stream itself.
 8. **Service token.** Minted for the configured client and lore's `LORE_AUDIENCE` passed explicitly (Q1), cached, renewed when under 2 minutes remain or on an
    `UNAUTHENTICATED` answer. The operator creates the confidential client in the portal and grants it a global lore role
-   holding `read`; the token then carries `urc-*`.
+   holding `read`; the token then carries `urc-*`. `Forbidden` from the mint (no global lore role) is a setup error: the
+   bridge logs it, stays red and retries only on the sweep period, never in a tight loop.
 9. **Both topologies.** The bridge lives in `modules/lore` and runs wherever lore is hosted: `cmd/server` and
    `cmd/lore-svc`. No `cmd/*` change beyond what Q1 needs.
 10. **repository_changed** is emitted in the same transaction that marks a row granted (registered) and that deletes a
@@ -138,7 +139,8 @@ per Q4. Unit tests: a register emits once, a repeat emits nothing, a failed gran
 **Step 3: service token for lore** `[opus]` core-implementer. Per Q1; for (a): a wire-only `accountsapi` method (no
 `#[http]`, so no secret exchange on the gateway), added to `accountsrpc::remote_factories()`, taking client id, secret and
 the audience. lore already requires accounts and lore-svc already runs its stub, so requirecheck is unaffected. Unit tests: wrong secret refused, a client without
-a lore grant gets no `urc-*`, a deleted client is refused.
+a lore grant gets no `urc-*`, a deleted client is refused. Erratum (2026-12-01, after the step): a client without access to the
+audience gets no token at all, `Forbidden` (authz `audience_access` answers `Denied`, as HTTP `/token` already does).
 
 **Step 4a: bridge state and reconcile** `[opus]` core-implementer.
 Tables (`migrate` DDL), the reconcile transaction behind a `LoreReads` trait (BranchList + Query for one repo), the
