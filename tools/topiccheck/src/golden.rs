@@ -341,9 +341,8 @@ fn event_samples() -> Vec<TopicSample> {
     event_samples_by_crate().into_iter().flat_map(|(_, samples)| samples).collect()
 }
 
-/// Text-scan tripwire input (the `parse_define_sites` pattern — comment-filtered line
-/// scan, NO lexer): every field declared `pub <name>: Option<` on one line. The same
-/// documented tolerance as the define-site scan applies: a `//`-leading line is
+/// Text-scan tripwire input (a comment-filtered line scan, NO lexer): every field
+/// declared `pub <name>: Option<` on one line. Its tolerance: a `//`-leading line is
 /// skipped (so `Option<` in a doc comment is not a phantom hit), and a multi-line
 /// field declaration or a `#[serde(rename)]`d Option field (whose sample key would
 /// differ from the Rust name) is out of scope — neither exists in any events crate
