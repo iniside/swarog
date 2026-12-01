@@ -154,7 +154,9 @@ impl ProxyTable {
     }
 
     /// The route serving `path`: the longest matching prefix across the HTTP and gRPC
-    /// routes, with the [`origin_for`](Self::origin_for) prefix semantics.
+    /// routes. A prefix matches the exact path or a subtree (`/admin` and `/admin/…`)
+    /// but NOT a longer sibling word (`/administrator`) — the same semantics as Go
+    /// registering both `prefix` and `prefix+"/"`.
     fn route_for(&self, path: &str) -> Option<(&str, &str, RouteKind)> {
         let http = self.routes.iter().map(|(p, o)| (p, o, RouteKind::Http));
         let grpc = self.grpc_routes.iter().map(|(p, o)| (p, o, RouteKind::Grpc));
@@ -162,16 +164,6 @@ impl ProxyTable {
             .filter(|(prefix, _, _)| prefix_matches(prefix, path))
             .max_by_key(|(prefix, _, _)| prefix.len())
             .map(|(prefix, origin, kind)| (prefix.as_str(), origin.as_str(), kind))
-    }
-
-    /// The origin serving `path`, if any. A prefix matches the exact path or a subtree
-    /// (`/admin` and `/admin/…`) but NOT a longer sibling word (`/administrator`) —
-    /// the same semantics as Go registering both `prefix` and `prefix+"/"`.
-    #[cfg(test)]
-    fn origin_for(&self, path: &str) -> Option<&str> {
-        self.routes
-            .iter()
-            .find_map(|(prefix, origin)| prefix_matches(prefix, path).then_some(origin.as_str()))
     }
 
     /// The metrics route-pattern LABEL for a proxied `path`: the matched prefix as a

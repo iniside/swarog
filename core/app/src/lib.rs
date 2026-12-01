@@ -33,6 +33,8 @@ const DEFAULT_MODULE_STOP_GRACE_MS: u64 = 5000;
 /// Whole-request inbound HTTP timeout (`HTTP_REQUEST_TIMEOUT_MS`, round 4 finding 3):
 /// bounds request-received → response-started for every process. Default ON at 30s
 /// (aligned with the proxy's `PROXY_READ_TIMEOUT`); explicit `0` disables the layer.
+/// On elapse a gRPC request gets a trailers-only UNAVAILABLE, anything else a 408
+/// ([`request_timeout`]).
 /// A process/topology knob read HERE in `core/app`, never by a module.
 const DEFAULT_HTTP_REQUEST_TIMEOUT_MS: u64 = 30000;
 /// Global cap on concurrent player-QUIC connections (`PLAYER_MAX_CONNS`) — the public
@@ -285,9 +287,9 @@ pub struct Config {
     /// HERE, never by a module — applied via [`App::with_stop_grace`].
     pub module_stop_grace: std::time::Duration,
     /// Whole-request inbound HTTP timeout applied to the served router (round 4,
-    /// finding 3). `Some(d)` wraps the surface in a `tower_http::timeout::TimeoutLayer`
-    /// that emits **408** once `d` elapses before the response starts; `None` disables
-    /// the layer. Default `Some(30s)` for every process (`HTTP_REQUEST_TIMEOUT_MS`,
+    /// finding 3). `Some(d)` wraps the surface in the [`request_timeout`] middleware,
+    /// which answers once `d` elapses before the response starts: **408**, or a
+    /// trailers-only gRPC UNAVAILABLE for a gRPC request; `None` disables the layer. Default `Some(30s)` for every process (`HTTP_REQUEST_TIMEOUT_MS`,
     /// `0` → `None`), overridable by [`Config::with_request_timeout_default`]. A
     /// process/topology knob read HERE, never by a module.
     pub http_request_timeout: Option<std::time::Duration>,
@@ -740,6 +742,46 @@ fn register_process_describe(ctx: &Context, server: &mut edge::Server) -> opsapi
     );
     server.register_describe(manifest.clone());
     manifest
+}
+
+/// gRPC status UNAVAILABLE (14), the code a gRPC client retries on.
+const GRPC_UNAVAILABLE: &str = "14";
+
+/// The whole-request timeout [`run`] wraps the served router in (`HTTP_REQUEST_TIMEOUT_MS`):
+/// it bounds request-received to response-started. A request whose `content-type` starts
+/// with `application/grpc` gets a trailers-only HTTP 200 with `grpc-status: 14`
+/// (UNAVAILABLE) on elapse, because a gRPC client maps a bare HTTP error status to UNKNOWN.
+/// Every other request gets an empty **408**: the request never produced an answer, it
+/// did not reach a failed upstream, so it is not a 504.
+async fn request_timeout(
+    axum::extract::State(timeout): axum::extract::State<std::time::Duration>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse as _;
+    let grpc = req
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("application/grpc"));
+    match tokio::time::timeout(timeout, next.run(req)).await {
+        Ok(resp) => resp,
+        Err(_) if grpc => {
+            let mut resp = axum::response::Response::new(axum::body::Body::empty());
+            let headers = resp.headers_mut();
+            headers.insert(
+                axum::http::header::CONTENT_TYPE,
+                axum::http::HeaderValue::from_static("application/grpc"),
+            );
+            headers.insert("grpc-status", axum::http::HeaderValue::from_static(GRPC_UNAVAILABLE));
+            headers.insert(
+                "grpc-message",
+                axum::http::HeaderValue::from_static("request timed out"),
+            );
+            resp
+        }
+        Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
+    }
 }
 
 /// Applies every [`httpmw::HttpLayer`] contributed to [`httpmw::LAYER_SLOT`] onto `router`,
@@ -1202,21 +1244,18 @@ pub async fn run(
         // passthrough's inbound-upload leg, because both resolve inside the handler future.
         //
         // The emitted status is **408 Request Timeout** and that is DELIBERATE — do NOT
-        // "fix" it to 504. tower-http's `TimeoutLayer` returns 408; the request never
-        // reached an upstream, so 408 (client didn't produce a request in time) is the
-        // honest code. The proxy passthrough's origin→client RESPONSE streaming resolves
+        // "fix" it to 504; a gRPC request gets a trailers-only UNAVAILABLE instead (see
+        // [`request_timeout`]). The proxy passthrough's origin→client RESPONSE streaming resolves
         // the handler future FIRST (`forward()` returns a streaming body), so that leg is
         // NOT bounded by this layer — the proxy's own per-chunk `read_timeout` covers it.
         // Default 30s (`HTTP_REQUEST_TIMEOUT_MS`, read in core/app); explicit `0` disables.
         let router = match cfg.http_request_timeout {
             Some(d) => {
-                tracing::info!(timeout_ms = %d.as_millis(), "http request timeout enabled (408 on elapse)");
-                // 408 spelled out explicitly (the deprecated `::new` defaulted to it) so
-                // the deliberate status is visible at the call site, not just in the comment.
-                router.layer(tower_http::timeout::TimeoutLayer::with_status_code(
-                    StatusCode::REQUEST_TIMEOUT,
-                    d,
-                ))
+                tracing::info!(
+                    timeout_ms = %d.as_millis(),
+                    "http request timeout enabled (408, or gRPC UNAVAILABLE, on elapse)"
+                );
+                router.layer(axum::middleware::from_fn_with_state(d, request_timeout))
             }
             None => {
                 tracing::info!("http request timeout disabled (HTTP_REQUEST_TIMEOUT_MS=0)");

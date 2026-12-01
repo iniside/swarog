@@ -88,3 +88,6 @@ ring = { workspace = true }
 hyper = { version = "1", default-features = false, features = ["client", "http2", "server"] }
 http-body-util = "0.1"
 axum-server = { workspace = true }
+# The request-timeout proof serves the front door through `app::run`, the layers every
+# process gets; `lifecycle::Module` mounts it there.
+app = { workspace = true }

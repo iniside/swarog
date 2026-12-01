@@ -1148,8 +1148,8 @@ async fn run_with_tls_files_serves_https() {
 
 // ============================================================================
 // Whole-request inbound HTTP timeout (round 4, finding 3): `run` wraps the served
-// router in a `tower_http::timeout::TimeoutLayer` (default 30s, `0` disables) that
-// emits 408 on elapse. Exercised through the REAL plain-HTTP boot path (`run`,
+// router in the `request_timeout` middleware (default 30s, `0` disables) that
+// emits 408 on elapse (a gRPC request: trailers-only UNAVAILABLE). Exercised through the REAL plain-HTTP boot path (`run`,
 // DB-less) with a route-mounting module — the same branch every process serves on.
 // ============================================================================
 
@@ -1242,6 +1242,54 @@ async fn run_http_request_timeout_zero_disables_the_layer() {
             let slow = get_when_up(&client, &format!("http://127.0.0.1:{port}/slow")).await;
             assert_eq!(slow.status(), reqwest::StatusCode::OK);
             assert_eq!(slow.text().await.unwrap(), "slow");
+        } => {}
+    }
+}
+
+/// A gRPC request the timeout cuts gets a trailers-only UNAVAILABLE (HTTP 200,
+/// `grpc-status: 14`) instead of the 408 a gRPC client would map to UNKNOWN; every
+/// `application/grpc*` content type counts, and a plain request still gets 408.
+#[tokio::test(flavor = "multi_thread")]
+async fn run_http_request_timeout_answers_grpc_with_unavailable() {
+    let port = free_port();
+    let mut cfg = Config::from_values(None, None, None, None, None, None, None, None, None, None)
+        .without_db();
+    cfg.listen_addr = format!("127.0.0.1:{port}");
+    cfg.http_request_timeout = Some(std::time::Duration::from_millis(150));
+
+    // Driven via `select!` on this task, not `tokio::spawn` — see
+    // `run_with_tls_files_serves_https` for why.
+    tokio::select! {
+        res = run(cfg, vec![Box::new(SlowRoutes { slow_ms: 5000 })], None, None) => {
+            panic!("server exited early: {res:?}")
+        }
+        _ = async {
+            let client = reqwest::Client::new();
+            let _ = get_when_up(&client, &format!("http://127.0.0.1:{port}/fast")).await;
+
+            for content_type in ["application/grpc", "application/grpc+proto"] {
+                let resp = client
+                    .get(format!("http://127.0.0.1:{port}/slow"))
+                    .header("content-type", content_type)
+                    .send()
+                    .await
+                    .expect("grpc request");
+                assert_eq!(resp.status(), reqwest::StatusCode::OK, "{content_type}");
+                let headers = resp.headers();
+                assert_eq!(headers.get("grpc-status").unwrap(), "14", "{content_type}");
+                assert_eq!(headers.get("content-type").unwrap(), "application/grpc");
+                assert!(headers.get("grpc-message").is_some(), "{content_type}");
+                assert!(resp.bytes().await.unwrap().is_empty(), "trailers-only: no body");
+            }
+
+            let plain = client
+                .get(format!("http://127.0.0.1:{port}/slow"))
+                .header("content-type", "application/json")
+                .send()
+                .await
+                .expect("plain request");
+            assert_eq!(plain.status(), reqwest::StatusCode::REQUEST_TIMEOUT);
+            assert!(plain.headers().get("grpc-status").is_none());
         } => {}
     }
 }
@@ -1755,11 +1803,11 @@ fn retention_readiness_message_preserves_plane_threshold_precision() {
 
 // ============================================================================
 // Step 9a — the WebSocket upgrade OUTLIVES the HTTP layer stack. The push hub's one
-// load-bearing premise: `TimeoutLayer` (and every layer around it) bounds
+// load-bearing premise: the request timeout (and every layer around it) bounds
 // request-received → response-STARTED, so the `101` resolves the timed service future
 // and the upgraded socket lives on OUTSIDE it. `modules/gateway`'s suite cannot see
 // this — its `oneshot` requests carry no `hyper::upgrade::OnUpgrade` extension, so no
-// upgrade happens there at all — and a hand-built router with its own `TimeoutLayer`
+// upgrade happens there at all — and a hand-built router with its own timeout layer
 // would prove a replica of the stack, not the stack. So this boots the real `run` on a
 // bound listener, with the SAME assembly a front process serves: the per-IP rate
 // limiter, the timeout layer, and a contributed `LAYER_SLOT` layer (`metrics`).

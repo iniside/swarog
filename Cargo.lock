@@ -293,7 +293,6 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tokio-tungstenite",
- "tower-http",
  "tracing",
 ]
 
@@ -1794,6 +1793,7 @@ dependencies = [
  "accountsapi",
  "anyhow",
  "apikeysapi",
+ "app",
  "async-trait",
  "axum",
  "axum-server",
@@ -5279,7 +5279,6 @@ dependencies = [
  "http",
  "http-body",
  "pin-project-lite",
- "tokio",
  "tower",
  "tower-layer",
  "tower-service",

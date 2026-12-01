@@ -23,24 +23,33 @@ fn table(routes: &[(&str, &str)]) -> ProxyTable {
     ProxyTable { routes, ..ProxyTable::from_routes(Vec::new()) }
 }
 
+/// The origin production's matcher (`route_for`) picks for `path`, asserting it is an
+/// HTTP route.
+fn origin<'a>(t: &'a ProxyTable, path: &str) -> Option<&'a str> {
+    t.route_for(path).map(|(_, origin, kind)| {
+        assert_eq!(kind, RouteKind::Http, "{path}");
+        origin
+    })
+}
+
 // ---- pure helpers -----------------------------------------------------------
 
 #[test]
 fn origin_matches_prefix_and_subtree_not_sibling() {
     let t = table(&[("/admin", "127.0.0.1:8085")]);
-    assert_eq!(t.origin_for("/admin"), Some("http://127.0.0.1:8085"));
-    assert_eq!(t.origin_for("/admin/characters"), Some("http://127.0.0.1:8085"));
-    assert_eq!(t.origin_for("/admin/theme.css"), Some("http://127.0.0.1:8085"));
+    assert_eq!(origin(&t, "/admin"), Some("http://127.0.0.1:8085"));
+    assert_eq!(origin(&t, "/admin/characters"), Some("http://127.0.0.1:8085"));
+    assert_eq!(origin(&t, "/admin/theme.css"), Some("http://127.0.0.1:8085"));
     // A longer sibling word is NOT under the prefix.
-    assert_eq!(t.origin_for("/administrator"), None);
-    assert_eq!(t.origin_for("/characters"), None);
+    assert_eq!(origin(&t, "/administrator"), None);
+    assert_eq!(origin(&t, "/characters"), None);
 }
 
 #[test]
 fn longest_prefix_wins() {
     let t = table(&[("/accounts", "127.0.0.1:1"), ("/accounts/epic", "127.0.0.1:2")]);
-    assert_eq!(t.origin_for("/accounts/epic/callback"), Some("http://127.0.0.1:2"));
-    assert_eq!(t.origin_for("/accounts/login"), Some("http://127.0.0.1:1"));
+    assert_eq!(origin(&t, "/accounts/epic/callback"), Some("http://127.0.0.1:2"));
+    assert_eq!(origin(&t, "/accounts/login"), Some("http://127.0.0.1:1"));
 }
 
 #[test]
@@ -52,16 +61,16 @@ fn from_routes_normalizes_sorts_and_skips_blank() {
         ("/accounts/epic".to_string(), "127.0.0.1:2".to_string()),
         ("/admin".to_string(), "   ".to_string()), // blank → dropped
     ]);
-    assert_eq!(t.origin_for("/accounts/epic/callback"), Some("http://127.0.0.1:2"));
-    assert_eq!(t.origin_for("/accounts/login"), Some("http://127.0.0.1:1"));
-    assert_eq!(t.origin_for("/admin"), None, "a blank origin proxies nothing");
+    assert_eq!(origin(&t, "/accounts/epic/callback"), Some("http://127.0.0.1:2"));
+    assert_eq!(origin(&t, "/accounts/login"), Some("http://127.0.0.1:1"));
+    assert_eq!(origin(&t, "/admin"), None, "a blank origin proxies nothing");
 }
 
 #[test]
 fn from_routes_empty_proxies_nothing() {
     let t = ProxyTable::from_routes(Vec::new());
-    assert_eq!(t.origin_for("/admin"), None);
-    assert_eq!(t.origin_for("/accounts/epic"), None);
+    assert_eq!(origin(&t, "/admin"), None);
+    assert_eq!(origin(&t, "/accounts/epic"), None);
 }
 
 #[test]
@@ -661,4 +670,98 @@ async fn grpc_h2c_through_the_front_listener_reaches_the_route() {
     let text = String::from_utf8_lossy(&collected.to_bytes()).into_owned();
     assert!(text.contains("te=trailers "), "got: {text}");
     assert!(text.contains("xff=127.0.0.1 "), "the front wires the peer address: {text}");
+}
+
+/// Mounts a front door's router, so `app::run` serves it under the layers every
+/// process gets (rate limiter, request timeout, contributed layers).
+struct FrontRoutes(Arc<crate::FrontDoor>);
+
+#[async_trait::async_trait]
+impl lifecycle::Module for FrontRoutes {
+    fn name(&self) -> &str {
+        "frontroutes"
+    }
+
+    fn init(&self, ctx: &lifecycle::Context) -> anyhow::Result<()> {
+        ctx.mount(self.0.router());
+        Ok(())
+    }
+}
+
+/// Through `app::run`, whose request timeout (here 300 ms) fires before the gRPC
+/// passthrough's own 30 s head wait: a gRPC call to an origin that never answers still
+/// ends UNAVAILABLE (a 408 would reach a gRPC client as UNKNOWN), while a plain request
+/// to a silent HTTP origin gets 408.
+#[tokio::test(flavor = "multi_thread")]
+async fn app_request_timeout_answers_a_silent_grpc_origin_with_unavailable() {
+    let grpc_origin = spawn_h2_upstream(Upstream::StallBeforeHead).await;
+    // An HTTP origin that accepts and never answers.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let http_origin = silent.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((stream, _)) = silent.accept().await {
+            held.push(stream);
+        }
+    });
+    let front = Arc::new(
+        crate::FrontDoor::new(
+            Arc::new(contrib::Slots::new()),
+            Arc::new(crate::DevSessionVerifier::new()),
+            Arc::new(crate::AllowAllKeyVerifier::new()),
+            vec![("/admin".to_string(), http_origin)],
+        )
+        .with_grpc_passthrough(vec![("/lore.user.v1.UserService".to_string(), grpc_origin)]),
+    );
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut cfg = app::Config::from_env().without_db();
+    cfg.listen_addr = format!("127.0.0.1:{port}");
+    cfg.http_request_timeout = Some(Duration::from_millis(300));
+
+    // Driven by `select!` on this task: `run` returns only on shutdown.
+    tokio::select! {
+        res = app::run(cfg, vec![Box::new(FrontRoutes(front))], None, None) => {
+            panic!("server exited early: {res:?}")
+        }
+        _ = async {
+            let plain = reqwest::Client::new();
+            let mut up = false;
+            for _ in 0..100 {
+                if plain.get(format!("http://127.0.0.1:{port}/healthz")).send().await.is_ok() {
+                    up = true;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            assert!(up, "the app never came up");
+
+            let client: Client<HttpConnector, http_body_util::Full<Bytes>> =
+                Client::builder(TokioExecutor::new()).http2_only(true).build_http();
+            let req = Request::builder()
+                .method("POST")
+                .uri(format!("http://127.0.0.1:{port}{USER_GET}"))
+                .header("content-type", "application/grpc")
+                .header("te", "trailers")
+                .body(http_body_util::Full::new(Bytes::from_static(b"payload")))
+                .unwrap();
+            let start = std::time::Instant::now();
+            let resp = tokio::time::timeout(Duration::from_secs(5), client.request(req))
+                .await
+                .expect("a response within 5 s")
+                .expect("the front listener speaks h2c");
+            assert!(start.elapsed() < Duration::from_secs(5), "cut late: {:?}", start.elapsed());
+            assert_eq!(resp.status(), StatusCode::OK);
+            assert_eq!(grpc_status_of(resp.headers()), Some("14"));
+            assert_eq!(resp.headers().get("content-type").unwrap(), "application/grpc");
+            let collected = resp.into_body().collect().await.unwrap();
+            assert!(collected.to_bytes().is_empty(), "trailers-only: no body follows");
+
+            let resp = plain
+                .get(format!("http://127.0.0.1:{port}/admin"))
+                .send()
+                .await
+                .expect("plain request");
+            assert_eq!(resp.status(), StatusCode::REQUEST_TIMEOUT);
+        } => {}
+    }
 }
