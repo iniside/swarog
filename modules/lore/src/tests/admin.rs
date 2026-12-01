@@ -1334,13 +1334,14 @@ fn the_access_tab_declares_its_table_and_the_edit_overrides_link() {
 
 /// `AuthzQuery` over fixed roles: `global` per principal, `grants` per resource and principal, and
 /// `roles` the actions of each role. `holders` and `holders_of_kind` answer two rows a page, so a
-/// reader must follow `next`; with `down` set every call is Unavailable.
+/// reader must follow `next`; with `down` set every call is Unavailable, with `actions_down` only `actions`.
 #[derive(Default)]
 struct RoleAuthz {
     global: Vec<(Principal, String)>,
     grants: Vec<(String, Principal, String)>,
     roles: HashMap<String, Vec<String>>,
     down: bool,
+    actions_down: bool,
     asked: Mutex<Vec<Principal>>,
 }
 
@@ -1368,6 +1369,9 @@ fn two_a_page(all: Vec<Holder>, cursor: Option<String>) -> HoldersPage {
 impl AuthzQuery for RoleAuthz {
     async fn actions(&self, principal: Principal, kind: String, resource: Option<String>) -> Result<Actions, Error> {
         self.check(&kind)?;
+        if self.actions_down {
+            return Err(Error::unavailable("authz unreachable"));
+        }
         self.asked.lock().unwrap().push(principal.clone());
         let global = self.global.iter().find(|(p, _)| *p == principal).map(|(_, role)| role);
         let on = resource.and_then(|res| self.grants.iter().find(|(r, p, _)| *r == res && *p == principal).map(|(_, _, role)| role));
@@ -1489,4 +1493,22 @@ async fn the_access_tab_merges_global_and_repository_holders_and_asks_each_shown
     let e = down.panel(on(&g, REPO_ACCESS)).await.expect_err("authz is down");
     assert_eq!(e.status, Status::Unavailable, "an unreachable authz never reads as no holders");
     forget(&pool, &[g, p]).await;
+}
+
+#[tokio::test]
+async fn an_authz_failure_on_effective_actions_fails_the_access_tab() {
+    let Some(pool) = migrated().await else { return };
+    let g = fresh_id(&pool).await;
+    committed(&pool, &g, &format!("t9h-{}", to_hex(&g)), true, &[]).await;
+    let authz = Arc::new(RoleAuthz {
+        roles: [("owner".to_string(), strings(&["read", "owner"]))].into_iter().collect(),
+        global: vec![(client("bridge"), "owner".to_string())],
+        grants: vec![(to_hex(&g), player("p1"), "owner".to_string())],
+        actions_down: true,
+        ..RoleAuthz::default()
+    });
+    let admin = LoreAdmin::new(pool.clone(), authz, None, None, None);
+    let e = admin.panel(on(&g, REPO_ACCESS)).await.expect_err("actions are unavailable");
+    assert_eq!(e.status, Status::Unavailable, "an unreachable actions read never renders a table");
+    forget(&pool, &[g]).await;
 }
