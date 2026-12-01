@@ -1019,6 +1019,10 @@ async fn action_modal(
     };
     if let StoredSpec::Form { form, .. } = &mut spec {
         if !form.modes.is_empty() {
+            if !items.is_empty() {
+                let msg = format!("This action cannot be opened: {module}/{action} prepared a form with modes for selected rows");
+                return toast(&p, StatusCode::SERVICE_UNAVAILABLE, msg);
+            }
             let errors = controlplane::form_mode_errors(found.manifest, &found.decl.point, form);
             if !errors.is_empty() {
                 let msg = format!("This action cannot be opened: {}", errors.join("; "));
@@ -1213,7 +1217,7 @@ async fn submit_form(s: &Submit<'_>, form_id: &str) -> Response {
         forms::settle(pool, &row, false).await;
         return toast(s.p, StatusCode::FORBIDDEN, refusal.hint());
     }
-    if !row.items.is_empty() && !decl.multi {
+    if !row.items.is_empty() && (!decl.multi || controlplane::multi_decl_error(decl).is_some()) {
         forms::settle(pool, &row, false).await;
         return toast(s.p, StatusCode::BAD_REQUEST, format!("{}/{} does not run on selected rows", row.module, decl.id));
     }

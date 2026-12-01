@@ -695,16 +695,20 @@ pub(super) fn table_row_icon_only_case() -> PanelCase {
 
 /// A lock table on a repository's entity page with two `multi` actions (a danger
 /// `Then::Confirm` and a plain one) and one whose `multi` is invalid (`Then::Invoke`), for
-/// an operator of `role`: the valid two draw in the bulk bar bound to the page entity, the
-/// invalid one only in its rows; a row without an item draws no checkbox.
-pub(super) fn table_multi_bulk_case(role: Role) -> PanelCase {
+/// an operator of `role`: over a `selectable` table the valid two draw in the bulk bar bound to
+/// the page entity, the invalid one only in its rows, and a row without an item draws no
+/// checkbox; a table that is not `selectable` draws no bulk bar and no checkboxes.
+pub(super) fn table_multi_bulk_case(role: Role, selectable: bool) -> PanelCase {
     let multi = |d: ActionDecl| table_row(ActionDecl { multi: true, min_role: Role::Operator, ..d });
     let unlock = multi(ActionDecl {
         danger: true,
         prepare: true,
         ..decl("unlock", "Force unlock", "unlock", Then::Confirm(confirm("Force unlock?", ConfirmTone::Danger)))
     });
-    let tag = multi(decl("tag", "Tag", "tag", Then::Confirm(confirm("Tag?", ConfirmTone::Info))));
+    let tag = multi(ActionDecl {
+        prepare: true,
+        ..decl("tag", "Tag", "tag", Then::Confirm(confirm("Tag?", ConfirmTone::Info)))
+    });
     let poke = multi(decl("poke", "Poke", "bolt", Then::Invoke));
     let row = |path: &str, item: Option<&str>| Row {
         entity: None,
@@ -719,7 +723,7 @@ pub(super) fn table_multi_bulk_case(role: Role) -> PanelCase {
         page: PageInfo { next_cursor: None, size: 25, total: None },
         filters: Vec::new(),
         search_placeholder: None,
-        selectable: true,
+        selectable,
         list_columns_for: None,
         list_columns_at: 0,
         item_noun: None,

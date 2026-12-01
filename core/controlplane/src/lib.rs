@@ -731,8 +731,9 @@ pub struct ActionDecl {
     pub order: i32,
     pub danger: bool,
     /// Runs on a set of selected rows through `InvokeCall::items`: valid only on an
-    /// `ActionPoint::TableRow` with `Then::Confirm` or `Then::Form` ([`multi_decl_error`]); the
-    /// portal draws it only over a `selectable` `DataTable`.
+    /// `ActionPoint::TableRow` with `prepare`, so its modal shows the set, and `Then::Confirm` or a
+    /// `Then::Form` without modes ([`multi_decl_error`]); the portal draws it only over a
+    /// `selectable` `DataTable`.
     pub multi: bool,
     pub min_role: Role,
     pub then: Then,
@@ -1107,8 +1108,8 @@ pub fn form_mode_error(manifest: &Manifest, point: &ActionPoint, mode: &FormMode
 }
 
 /// Why `decl` cannot run on a set of selected rows: it sets `multi` and is not an
-/// [`ActionPoint::TableRow`] action with `Then::Confirm` or `Then::Form`. `None` for a valid
-/// decl or one without `multi`.
+/// [`ActionPoint::TableRow`] action with `prepare` and `Then::Confirm` or a `Then::Form`
+/// without modes. `None` for a valid decl or one without `multi`.
 pub fn multi_decl_error(decl: &ActionDecl) -> Option<String> {
     if !decl.multi {
         return None;
@@ -1116,8 +1117,14 @@ pub fn multi_decl_error(decl: &ActionDecl) -> Option<String> {
     if !matches!(decl.point, ActionPoint::TableRow(_)) {
         return Some(format!("action {:?} is multi but not a TableRow action", decl.id));
     }
-    if !matches!(decl.then, Then::Confirm(_) | Then::Form(_)) {
-        return Some(format!("action {:?} is multi but opens no Then::Confirm or Then::Form modal", decl.id));
+    match &decl.then {
+        Then::Confirm(_) => {}
+        Then::Form(form) if form.modes.is_empty() => {}
+        Then::Form(_) => return Some(format!("action {:?} is multi but its Then::Form has modes", decl.id)),
+        _ => return Some(format!("action {:?} is multi but opens no Then::Confirm or Then::Form modal", decl.id)),
+    }
+    if !decl.prepare {
+        return Some(format!("action {:?} is multi but not prepare, so its modal never shows the set", decl.id));
     }
     None
 }
@@ -1474,6 +1481,7 @@ pub struct WorkQueue {
     pub page: PageInfo,
     pub filters: Vec<FilterDef>,
     pub search_placeholder: Option<String>,
+    /// Declared intent: the portal draws no queue checkboxes until `QueueRow` `multi` lands.
     pub selectable: bool,
 }
 

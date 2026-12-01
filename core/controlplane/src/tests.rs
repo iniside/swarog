@@ -476,7 +476,7 @@ fn multi_writer() -> Manifest {
 }
 
 #[test]
-fn multi_decl_error_takes_a_table_row_confirm_or_form_only() {
+fn multi_decl_error_takes_a_prepared_table_row_confirm_or_unmoded_form_only() {
     let m = multi_writer();
     let decl = |id: &str| m.actions.iter().find(|a| a.id == id).expect("decl").clone();
     assert_eq!(multi_decl_error(&decl("unlock")), None);
@@ -484,6 +484,25 @@ fn multi_decl_error_takes_a_table_row_confirm_or_form_only() {
     assert!(multi_decl_error(&decl("tool")).is_some_and(|e| e.contains("not a TableRow")));
     let invoke = ActionDecl { then: Then::Invoke, ..decl("unlock") };
     assert!(multi_decl_error(&invoke).is_some_and(|e| e.contains("no Then::Confirm or Then::Form")));
+    let unprepared = ActionDecl { prepare: false, ..decl("unlock") };
+    assert!(multi_decl_error(&unprepared).is_some_and(|e| e.contains("not prepare")), "a set the modal never shows");
+    let form = |modes: Vec<FormMode>| FormSpec {
+        fields: Vec::new(),
+        hidden: BTreeMap::new(),
+        submit_label: "Apply".into(),
+        note: None,
+        revision: None,
+        title: None,
+        modes,
+        reason: ReasonReq::None,
+        reason_label: None,
+        reason_hint: None,
+    };
+    let plain = ActionDecl { then: Then::Form(form(Vec::new())), ..decl("unlock") };
+    assert_eq!(multi_decl_error(&plain), None, "a prepared form without modes runs on a set");
+    let mode = FormMode { id: "a".into(), label: "A".into(), action: "a".into(), submit_label: "A".into() };
+    let moded = ActionDecl { then: Then::Form(form(vec![mode])), ..decl("unlock") };
+    assert!(multi_decl_error(&moded).is_some_and(|e| e.contains("has modes")), "a mode's action is not multi");
 }
 
 /// Each element-set rule of `LocalFace` refuses both an invoke and a prepare as Invalid before

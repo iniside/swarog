@@ -3632,10 +3632,10 @@ async fn one_form_instance_posted_twice_invokes_once() {
     cleanup_user(&pool, &user).await;
 }
 
-/// A `multi` `Then::Confirm` table-row action of no reason.
+/// A `multi` prepared `Then::Confirm` table-row action of no reason.
 fn multi_confirm(id: &str) -> ActionDecl {
     let point = ActionPoint::TableRow("locks".to_string());
-    ActionDecl { multi: true, then: Then::Confirm(confirm_spec(None)), ..action_decl(id, point, true) }
+    ActionDecl { multi: true, prepare: true, then: Then::Confirm(confirm_spec(None)), ..action_decl(id, point, true) }
 }
 
 /// The modal URL of `ledger/<action>` opened on `items`.
@@ -3653,6 +3653,7 @@ async fn a_multi_submit_invokes_on_the_stored_set_and_never_the_posted_one() {
     let user = uniq("t-multi-set");
     let cookie = operator_cookie(&pool, &user).await;
     let ledger = Held::new(player_owner(module("ledger", Vec::new(), vec![multi_confirm("unlock")], true)), &user);
+    *ledger.prepared.lock().unwrap() = Ok(Then::Confirm(confirm_spec(None)));
     let engine = Arc::new(sourced(vec![ledger.clone() as Arc<dyn controlplane::Provider>]).await);
     let post = "/admin/_action/ledger/unlock";
 
@@ -3723,6 +3724,7 @@ async fn an_item_set_on_a_non_multi_action_is_a_400_without_a_provider_call() {
     *plain.prepared.lock().unwrap() = Ok(Then::Confirm(confirm_spec(None)));
     let plain_engine = Arc::new(sourced(vec![plain.clone() as Arc<dyn controlplane::Provider>]).await);
     let multi = Held::new(player_owner(module("ledger", Vec::new(), vec![multi_confirm("unlock")], true)), &user);
+    *multi.prepared.lock().unwrap() = Ok(Then::Confirm(confirm_spec(None)));
     let multi_engine = Arc::new(sourced(vec![multi.clone() as Arc<dyn controlplane::Provider>]).await);
 
     let (status, raw) = portal_get(&plain_engine, &st, &cookie, &items_url("unlock", &["l-1"])).await;
@@ -3741,8 +3743,10 @@ async fn an_item_set_on_a_non_multi_action_is_a_400_without_a_provider_call() {
     cleanup_user(&pool, &user).await;
 }
 
-/// A `multi` action that is not a valid one (a `Then::Confirm` off a table row) answers 503 at
-/// modal open; a `multi` `Then::Invoke` opens no modal at all (400). Neither calls the provider.
+/// A `multi` action that is not a valid one (a `Then::Confirm` off a table row, one without
+/// `prepare`, a `Then::Form` with modes) answers 503 at modal open, and so does a prepared form
+/// with modes on a set; a `multi` `Then::Invoke` opens no modal at all (400). A modal opened
+/// while the action was valid is refused at submit once it is not. None invokes the provider.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_invalid_multi_decl_opens_no_modal() {
     let Some(pool) = test_pool().await else { return };
@@ -3750,9 +3754,12 @@ async fn an_invalid_multi_decl_opens_no_modal() {
     let user = uniq("t-multi-decl");
     let cookie = operator_cookie(&pool, &user).await;
     let row = ActionPoint::RowAction("player".to_string());
-    let off_table = ActionDecl { point: row, prepare: true, ..multi_confirm("wipe") };
+    let off_table = ActionDecl { point: row, ..multi_confirm("wipe") };
     let invoke = ActionDecl { then: Then::Invoke, ..multi_confirm("unlock") };
-    let ledger = Held::new(player_owner(module("ledger", Vec::new(), vec![off_table, invoke], true)), &user);
+    let unprepared = ActionDecl { prepare: false, ..multi_confirm("bare") };
+    let moded = ActionDecl { then: Then::Form(moded_spec(vec![form_mode("tag", "Tag")])), ..multi_confirm("tag") };
+    let actions = vec![off_table, invoke, unprepared, moded];
+    let ledger = Held::new(player_owner(module("ledger", Vec::new(), actions, true)), &user);
     *ledger.prepared.lock().unwrap() = Ok(Then::Confirm(confirm_spec(None)));
     let engine = Arc::new(sourced(vec![ledger.clone() as Arc<dyn controlplane::Provider>]).await);
 
@@ -3760,8 +3767,34 @@ async fn an_invalid_multi_decl_opens_no_modal() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{raw}");
     let (status, raw) = portal_get(&engine, &st, &cookie, &items_url("unlock", &["l-1"])).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{raw}");
+    assert!(raw.contains("has no modal"), "{raw}");
+    let (status, raw) = portal_get(&engine, &st, &cookie, &items_url("bare", &["l-1"])).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{raw}");
+    assert!(raw.contains("not prepare"), "{raw}");
+    let (status, raw) = portal_get(&engine, &st, &cookie, &items_url("tag", &["l-1"])).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{raw}");
+    assert!(raw.contains("has modes"), "{raw}");
     assert_eq!(ledger.prepares.load(Ordering::SeqCst), 0, "an invalid decl never prepares");
     assert!(ledger.calls().is_empty());
+
+    let pick = ActionDecl { then: Then::Form(moded_spec(Vec::new())), ..multi_confirm("pick") };
+    let picked = Held::new(player_owner(module("ledger", Vec::new(), vec![pick], true)), &user);
+    *picked.prepared.lock().unwrap() = Ok(Then::Form(moded_spec(vec![form_mode("pick", "Pick")])));
+    let picked_engine = Arc::new(sourced(vec![picked.clone() as Arc<dyn controlplane::Provider>]).await);
+    let (status, raw) = portal_get(&picked_engine, &st, &cookie, &items_url("pick", &["l-1"])).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{raw}");
+    assert!(raw.contains("prepared a form with modes for selected rows"), "{raw}");
+
+    let valid = Held::new(player_owner(module("ledger", Vec::new(), vec![multi_confirm("bare")], true)), &user);
+    *valid.prepared.lock().unwrap() = Ok(Then::Confirm(confirm_spec(None)));
+    let valid_engine = Arc::new(sourced(vec![valid.clone() as Arc<dyn controlplane::Provider>]).await);
+    let (status, raw) = portal_get(&valid_engine, &st, &cookie, &items_url("bare", &["l-1", "l-2"])).await;
+    assert_eq!(status, StatusCode::OK, "{raw}");
+    let body = format!("_csrf=csrf&_form={}", form_id_of(&raw));
+    let (status, raw) = portal_post(&engine, &st, &cookie, "/admin/_action/ledger/bare", &body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{raw}");
+    assert!(raw.contains("does not run on selected rows"), "the portal refuses the submit: {raw}");
+    assert!(ledger.calls().is_empty() && picked.calls().is_empty() && valid.calls().is_empty());
 
     cleanup_user(&pool, &user).await;
 }
@@ -3790,6 +3823,7 @@ async fn a_multi_invoke_records_one_audit_row_with_the_count_and_message() {
     let single = ActionDecl { multi: false, ..multi_confirm("wipe") };
     let actions = vec![multi_confirm("unlock"), single];
     let ledger = Held::new(player_owner(module("ledger", Vec::new(), actions, true)), &user);
+    *ledger.prepared.lock().unwrap() = Ok(Then::Confirm(confirm_spec(None)));
     let engine = Arc::new(sourced(vec![ledger.clone() as Arc<dyn controlplane::Provider>]).await);
 
     let (_, raw) = portal_get(&engine, &st, &cookie, &items_url("unlock", &["l-1", "l-2"])).await;
