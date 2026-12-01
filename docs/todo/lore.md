@@ -128,6 +128,12 @@ _None._
   `try_fast_forward_merge`) in Lore and send a PR upstream, instead of the
   Swarog worker. Stock `loreserver` stays unmodified locally either way.
 
+- [ ] **Push history in the lore event bridge**
+  Owner decision 2026-12-01 (lore-event-bridge Q5): the bridge emits state differences, so A→B→C between two reads
+  is one `lore.branch_pushed` A→C, and A→B→A or a lock plus unlock in one window emit nothing. Option (b), to weigh
+  later: apply each stream hint's revision in `revision_number` order and fill gaps with `RevisionList`
+  (`revision.proto:20-35` in Lore v0.14.0). Changing the event meaning is a DROP-and-boot-fresh contract change.
+
 - [ ] **Binary asset previews in the portal**
   Owner decision 2026-11-23: previews of maps, textures and meshes (the
   `AssetCard` thumbnails and the before/after previews in revision and merge
