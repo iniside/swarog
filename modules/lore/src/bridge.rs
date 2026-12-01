@@ -83,6 +83,7 @@ impl fmt::Debug for Tls {
 
 /// The configured bridge: its config and the token cache its calls take their bearer from.
 pub(crate) struct Bridge {
+    #[cfg_attr(not(test), expect(dead_code, reason = "the bridge's client dials it"))]
     pub(crate) config: BridgeConfig,
     pub(crate) tokens: Arc<TokenCache>,
 }

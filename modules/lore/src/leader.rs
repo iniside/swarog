@@ -1,0 +1,372 @@
+//! The event bridge's leader and its supervision. One process at a time leads: the one holding the
+//! session advisory lock (`LOCK_CLASS`, `LOCK_ID`) on a connection of its own, outside the pool. The
+//! leader probes that connection every [`PROBE_PERIOD`] and goes back to candidacy when a probe
+//! fails; a follower tries for the lock every [`CANDIDACY_PERIOD`]. Correctness never rests on the
+//! lock: it only spares the replicas doing the same work.
+//!
+//! While leading, the session runs and restarts after each failure with the catalog's backoff (1 s
+//! doubling to 30 s; a session that ran at least 30 s restarts after 1 s). A panic or an exit of the
+//! loop while lore runs marks the bridge dead. `stop` signals the loop, waits [`STOP_GRACE`], then
+//! aborts it.
+//!
+//! The `/readyz` check [`READY_CHECK`], contributed only with a bridge, is red once the loop died,
+//! or while this process leads and its last complete sweep, or its taking the lead, is more than
+//! [`STALL_SWEEPS`] sweep periods old. A follower is green.
+
+use std::convert::Infallible;
+use std::future::Future;
+use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use futures::FutureExt;
+use sqlx::{Connection, PgConnection, PgPool};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
+
+use crate::bridge::Bridge;
+use crate::catalog::{FIRST_BACKOFF, MAX_BACKOFF};
+
+/// The lock's class in the two-int form: "lore" in ASCII.
+pub(crate) const LOCK_CLASS: i32 = 0x6c6f_7265;
+pub(crate) const LOCK_ID: i32 = 1;
+pub(crate) const PROBE_PERIOD: Duration = Duration::from_secs(5);
+pub(crate) const CANDIDACY_PERIOD: Duration = Duration::from_secs(5);
+/// Bounds the dial with the lock query, a probe, and the close.
+pub(crate) const DB_DEADLINE: Duration = Duration::from_secs(5);
+pub(crate) const STOP_GRACE: Duration = Duration::from_secs(4);
+pub(crate) const READY_CHECK: &str = "lore-bridge";
+pub(crate) const STALL_SWEEPS: u32 = 3;
+
+/// Tries for the leader lock.
+#[async_trait]
+pub(crate) trait Candidacy: Send + Sync {
+    /// The lock when this process took it, `None` when another process holds it.
+    async fn try_lead(&self) -> anyhow::Result<Option<Box<dyn Lead>>>;
+}
+
+/// The held leader lock.
+#[async_trait]
+pub(crate) trait Lead: Send {
+    /// Fails once the lock's connection is gone.
+    async fn probe(&mut self) -> anyhow::Result<()>;
+
+    async fn release(self: Box<Self>);
+}
+
+/// What runs while this process leads.
+#[async_trait]
+pub(crate) trait Session: Send + Sync {
+    /// Runs until it fails, and answers why.
+    async fn run(&self, health: &Health) -> anyhow::Error;
+}
+
+/// The leader lock on Postgres, one dedicated connection per attempt.
+pub(crate) struct PgCandidacy {
+    pool: PgPool,
+    key: (i32, i32),
+}
+
+impl PgCandidacy {
+    pub(crate) fn new(pool: PgPool) -> PgCandidacy {
+        PgCandidacy::with_key(pool, (LOCK_CLASS, LOCK_ID))
+    }
+
+    pub(crate) fn with_key(pool: PgPool, key: (i32, i32)) -> PgCandidacy {
+        PgCandidacy { pool, key }
+    }
+}
+
+#[async_trait]
+impl Candidacy for PgCandidacy {
+    async fn try_lead(&self) -> anyhow::Result<Option<Box<dyn Lead>>> {
+        let (conn, locked) = within("taking the leader lock", async {
+            let mut conn = PgConnection::connect_with(&*self.pool.connect_options()).await?;
+            let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1, $2)")
+                .bind(self.key.0)
+                .bind(self.key.1)
+                .fetch_one(&mut conn)
+                .await?;
+            Ok((conn, locked))
+        })
+        .await?;
+        if !locked {
+            close(conn).await;
+            return Ok(None);
+        }
+        Ok(Some(Box::new(PgLead { conn })))
+    }
+}
+
+struct PgLead {
+    conn: PgConnection,
+}
+
+#[async_trait]
+impl Lead for PgLead {
+    async fn probe(&mut self) -> anyhow::Result<()> {
+        let conn = &mut self.conn;
+        within("probing the leader connection", async {
+            sqlx::query("SELECT 1").execute(conn).await?;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn release(self: Box<Self>) {
+        close(self.conn).await;
+    }
+}
+
+async fn close(conn: PgConnection) {
+    match tokio::time::timeout(DB_DEADLINE, conn.close()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::warn!(error = %e, "lore bridge: closing the leader connection failed"),
+        Err(_) => tracing::warn!("lore bridge: closing the leader connection timed out"),
+    }
+}
+
+async fn within<T>(what: &str, work: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+    tokio::time::timeout(DB_DEADLINE, work)
+        .await
+        .map_err(|_| anyhow::anyhow!("lore bridge: {what} took over {}s", DB_DEADLINE.as_secs()))?
+}
+
+/// The configured bridge's session.
+pub(crate) struct BridgeSession {
+    pub(crate) bridge: Bridge,
+}
+
+#[async_trait]
+impl Session for BridgeSession {
+    /// Takes the service token, which a refused setup fails at once, then holds the lead.
+    async fn run(&self, _health: &Health) -> anyhow::Error {
+        if let Err(e) = self.bridge.tokens.bearer().await {
+            return e;
+        }
+        std::future::pending().await
+    }
+}
+
+/// The bridge's `/readyz` verdict.
+pub(crate) struct Health {
+    sweep: Duration,
+    dead: AtomicBool,
+    stopping: AtomicBool,
+    /// While leading, when the last complete sweep ended, or the lead was taken.
+    leading: Mutex<Option<Instant>>,
+}
+
+impl Health {
+    pub(crate) fn new(sweep: Duration) -> Health {
+        Health { sweep, dead: AtomicBool::new(false), stopping: AtomicBool::new(false), leading: Mutex::new(None) }
+    }
+
+    fn set_leading(&self, leading: Option<Instant>) {
+        *self.leading.lock().unwrap_or_else(|e| e.into_inner()) = leading;
+    }
+
+    pub(crate) fn lead(&self) {
+        self.set_leading(Some(Instant::now()));
+    }
+
+    pub(crate) fn follow(&self) {
+        self.set_leading(None);
+    }
+
+    /// Records a complete sweep; a follower records none.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the sweep records each complete pass"))]
+    pub(crate) fn swept(&self) {
+        let mut leading = self.leading.lock().unwrap_or_else(|e| e.into_inner());
+        if leading.is_some() {
+            *leading = Some(Instant::now());
+        }
+    }
+
+    pub(crate) fn check(&self) -> Result<(), String> {
+        if self.dead.load(Ordering::SeqCst) {
+            return Err("lore bridge task died".into());
+        }
+        let leading = *self.leading.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(since) = leading else {
+            return Ok(());
+        };
+        let max = self.sweep * STALL_SWEEPS;
+        let age = since.elapsed();
+        if age > max && !self.stopping.load(Ordering::SeqCst) {
+            return Err(format!("lore bridge leads with no complete sweep in {}s (over {}s)", age.as_secs(), max.as_secs()));
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn readiness_check(health: Arc<Health>) -> httpmw::ReadyCheck {
+    httpmw::ReadyCheck::new(READY_CHECK, move || {
+        let health = health.clone();
+        async move { health.check() }
+    })
+}
+
+/// Tries for the lead until `stop` turns true, running `session` while it leads.
+pub(crate) async fn supervise(
+    candidacy: &dyn Candidacy,
+    session: &dyn Session,
+    health: &Health,
+    mut stop: watch::Receiver<bool>,
+) {
+    let mut retry = FIRST_BACKOFF;
+    loop {
+        let tried = tokio::select! {
+            biased;
+            () = stopped(&mut stop) => return,
+            tried = candidacy.try_lead() => tried,
+        };
+        let mut lead = match tried {
+            Ok(Some(lead)) => {
+                retry = FIRST_BACKOFF;
+                lead
+            }
+            Ok(None) => {
+                health.follow();
+                if pause(&mut stop, CANDIDACY_PERIOD).await {
+                    return;
+                }
+                continue;
+            }
+            Err(e) => {
+                tracing::warn!(error = %format!("{e:#}"), retry_in = ?retry, "lore bridge: taking the leader lock failed");
+                health.follow();
+                if pause(&mut stop, retry).await {
+                    return;
+                }
+                retry = (retry * 2).min(MAX_BACKOFF);
+                continue;
+            }
+        };
+        health.lead();
+        tracing::info!("lore bridge: this process leads");
+        let lost = tokio::select! {
+            biased;
+            () = stopped(&mut stop) => None,
+            e = lost(&mut *lead) => Some(e),
+            never = restarting(session, health) => match never {},
+        };
+        health.follow();
+        match lost {
+            None => {
+                lead.release().await;
+                return;
+            }
+            Some(e) => tracing::warn!(error = %format!("{e:#}"), "lore bridge: lost the leader connection, back to candidacy"),
+        }
+    }
+}
+
+async fn stopped(stop: &mut watch::Receiver<bool>) {
+    let _ = stop.wait_for(|stopping| *stopping).await;
+}
+
+/// Sleeps `period`; true when `stop` turned true first.
+async fn pause(stop: &mut watch::Receiver<bool>, period: Duration) -> bool {
+    tokio::select! {
+        biased;
+        () = stopped(stop) => true,
+        () = tokio::time::sleep(period) => false,
+    }
+}
+
+async fn lost(lead: &mut dyn Lead) -> anyhow::Error {
+    loop {
+        tokio::time::sleep(PROBE_PERIOD).await;
+        if let Err(e) = lead.probe().await {
+            return e;
+        }
+    }
+}
+
+async fn restarting(session: &dyn Session, health: &Health) -> Infallible {
+    let mut backoff = FIRST_BACKOFF;
+    loop {
+        let started = Instant::now();
+        let e = session.run(health).await;
+        if started.elapsed() >= MAX_BACKOFF {
+            backoff = FIRST_BACKOFF;
+        }
+        tracing::warn!(error = %format!("{e:#}"), retry_in = ?backoff, "lore bridge: the bridge failed, restarting it");
+        tokio::time::sleep(backoff).await;
+        backoff = (backoff * 2).min(MAX_BACKOFF);
+    }
+}
+
+/// The bridge's candidacy, session and health, and its loop once started.
+pub(crate) struct Supervisor<C, S> {
+    pub(crate) candidacy: Arc<C>,
+    pub(crate) session: Arc<S>,
+    pub(crate) health: Arc<Health>,
+    running: Mutex<Option<Running>>,
+}
+
+struct Running {
+    stop: watch::Sender<bool>,
+    task: JoinHandle<()>,
+}
+
+impl<C: Candidacy + 'static, S: Session + 'static> Supervisor<C, S> {
+    pub(crate) fn new(candidacy: C, session: S, sweep: Duration) -> Supervisor<C, S> {
+        Supervisor {
+            candidacy: Arc::new(candidacy),
+            session: Arc::new(session),
+            health: Arc::new(Health::new(sweep)),
+            running: Mutex::new(None),
+        }
+    }
+
+    /// Spawns the loop under a wrapper that marks the bridge dead when the loop panics or exits
+    /// while lore runs.
+    pub(crate) fn start(&self) {
+        let (stop, stopping) = watch::channel(false);
+        let (candidacy, session, health) = (self.candidacy.clone(), self.session.clone(), self.health.clone());
+        let task = tokio::spawn(async move {
+            let ended = AssertUnwindSafe(supervise(&*candidacy, &*session, &health, stopping)).catch_unwind().await;
+            if !health.stopping.load(Ordering::SeqCst) {
+                match ended {
+                    Ok(()) => tracing::error!("lore bridge: the bridge loop exited while lore runs"),
+                    Err(_) => tracing::error!("lore bridge: the bridge loop panicked"),
+                }
+                health.dead.store(true, Ordering::SeqCst);
+            }
+        });
+        *self.running.lock().unwrap_or_else(|e| e.into_inner()) = Some(Running { stop, task });
+    }
+
+    /// Signals the loop, waits [`STOP_GRACE`] for it, then aborts it. True when it ended within the
+    /// grace, or never ran.
+    pub(crate) async fn stop(&self) -> bool {
+        self.health.stopping.store(true, Ordering::SeqCst);
+        let running = self.running.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let Some(Running { stop, mut task }) = running else {
+            return true;
+        };
+        let _ = stop.send(true);
+        match tokio::time::timeout(STOP_GRACE, &mut task).await {
+            Ok(Ok(())) => true,
+            Ok(Err(e)) => {
+                tracing::error!(error = %e, "lore bridge: the bridge task ended abnormally");
+                false
+            }
+            Err(_) => {
+                tracing::error!(grace_secs = STOP_GRACE.as_secs(), "lore bridge: the bridge loop outlived the stop grace; aborting it");
+                task.abort();
+                if let Err(e) = task.await {
+                    if !e.is_cancelled() {
+                        tracing::error!(error = %e, "lore bridge: the aborted bridge task ended abnormally");
+                    }
+                }
+                false
+            }
+        }
+    }
+}

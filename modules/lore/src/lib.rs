@@ -29,21 +29,24 @@
 //! durable `lore.repository_changed` (`loreevents`) in the transaction that writes the row.
 //! Open limits: `docs/todo/lore.md`.
 //!
+//! With the event bridge configured (`bridge.rs`), `start` runs it under a Postgres leader lock
+//! with supervision (`leader.rs`), and the `/readyz` check `lore-bridge` is red when its loop
+//! died or this process leads with a stalled sweep.
+//!
 //! `migrate` refuses a `lore.repositories` without the `registered_by` and `granted` columns
 //! (`CREATE TABLE IF NOT EXISTS` keeps an older table): the remedy is `DROP SCHEMA lore
 //! CASCADE` and a fresh boot, no data migration.
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the bridge task (lore-event-bridge step 4c) reads the config"))]
 mod bridge;
 mod catalog;
-#[cfg_attr(not(test), expect(dead_code, reason = "the bridge task (lore-event-bridge step 4c) builds the client"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "the bridge's streams and sweep call loreserver"))]
 mod client;
 mod grpc;
+mod leader;
 #[cfg_attr(not(test), expect(dead_code, reason = "no bridge task calls the reconcile yet"))]
 mod reconcile;
 mod service;
 mod store;
-#[cfg_attr(not(test), expect(dead_code, reason = "the bridge task (lore-event-bridge step 4c) takes the token"))]
 mod token;
 
 use std::ffi::OsString;
@@ -100,7 +103,7 @@ pub struct Lore {
     catalog_state: Arc<CatalogState>,
     server_state: Arc<CatalogState>,
     declaring: Mutex<Option<JoinHandle<()>>>,
-    bridge: OnceLock<bridge::Bridge>,
+    bridge: OnceLock<leader::Supervisor<leader::PgCandidacy, leader::BridgeSession>>,
 }
 
 impl Default for Lore {
@@ -187,8 +190,12 @@ impl Module for Lore {
             Some(config) => {
                 tracing::info!(url = %config.url, "lore: the event bridge is configured");
                 let mint = registry.require::<dyn ServiceTokens>(accountsapi::service_tokens_rpc::REGISTRY_KEY);
+                let sweep = config.sweep;
+                let session = leader::BridgeSession { bridge: bridge::Bridge::new(config, mint) };
+                let supervisor = leader::Supervisor::new(leader::PgCandidacy::new(pool.clone()), session, sweep);
+                ctx.contribute(httpmw::READINESS_SLOT, leader::readiness_check(supervisor.health.clone()));
                 self.bridge
-                    .set(bridge::Bridge::new(config, mint))
+                    .set(supervisor)
                     .map_err(|_| anyhow::anyhow!("lore.init ran twice"))?;
             }
             None => tracing::info!("lore: LORE_GRPC_URL unset, so no event bridge"),
@@ -227,10 +234,16 @@ impl Module for Lore {
             }
         });
         *self.declaring.lock().unwrap_or_else(|e| e.into_inner()) = Some(task);
+        if let Some(bridge) = self.bridge.get() {
+            bridge.start();
+        }
         Ok(())
     }
 
     async fn stop(&self, _ctx: &Context) -> anyhow::Result<()> {
+        if let Some(bridge) = self.bridge.get() {
+            bridge.stop().await;
+        }
         let task = self.declaring.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(task) = task {
             task.abort();

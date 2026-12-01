@@ -122,7 +122,7 @@ impl LoreClient {
                         self.tokens.reject(&token).await;
                         renewed = true;
                     }
-                    Err(status) => anyhow::bail!("lore: {what}: {:?}: {}", status.code(), status.message()),
+                    Err(status) => anyhow::bail!("lore: {what}: {:?}: {}{}", status.code(), status.message(), causes(&status)),
                 }
             }
         };
@@ -160,6 +160,18 @@ impl LoreReads for LoreClient {
             .await?;
         Ok(locks.into_iter().filter_map(|lock| lock_of(repository, lock)).collect())
     }
+}
+
+/// The source chain of `status`, each cause after a colon: a transport failure's reason, such as
+/// a refused certificate, sits there, not in the message.
+fn causes(status: &tonic::Status) -> String {
+    let mut shown = String::new();
+    let mut cause = std::error::Error::source(status);
+    while let Some(e) = cause {
+        shown.push_str(&format!(": {e}"));
+        cause = e.source();
+    }
+    shown
 }
 
 /// A listed branch, or `None` (logged) when it has no branch or its id is not 16 bytes.

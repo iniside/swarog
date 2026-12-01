@@ -226,7 +226,7 @@ async fn init_fails_on_a_refused_bridge_and_wires_a_valid_one() {
     let module = Lore::with_env(pairs(&bridge_vars("http://lore.internal:41337")));
     module.register(&ctx).unwrap();
     module.init(&ctx).unwrap();
-    let bridge = module.bridge.get().expect("init keeps the bridge");
+    let bridge = &module.bridge.get().expect("init keeps the bridge").session.bridge;
     assert_eq!(bridge.config.audience, AUDIENCE);
     assert_eq!(Arc::strong_count(&bridge.tokens), 1);
 }

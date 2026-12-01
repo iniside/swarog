@@ -250,6 +250,7 @@ async fn https_refuses_a_server_another_ca_signed() {
     let lore = LoreClient::with_deadline(&config, tokens, Duration::from_secs(5), Duration::from_secs(5)).unwrap();
     let e = lore.branches(&REPO).await.expect_err("a server outside the CA is refused");
     assert!(!e.to_string().contains("past its deadline"), "the handshake must fail, not time out: {e}");
+    assert!(e.to_string().contains("UnknownIssuer"), "the refusal names the unknown issuer: {e}");
     assert!(fake.seen().is_empty(), "no call reached the server");
 }
 
@@ -285,6 +286,7 @@ async fn a_pinned_ca_never_falls_back_to_the_system_trust_store() {
     // The system store trusts the server's CA; only the pinned CA counts, so the handshake fails.
     let e = lore.branches(&REPO).await.expect_err("a server only the system store trusts is refused");
     assert!(!e.to_string().contains("past its deadline"), "the handshake must fail, not time out: {e}");
+    assert!(e.to_string().contains("UnknownIssuer"), "the refusal names the unknown issuer: {e}");
     assert!(fake.seen().is_empty(), "no call reached the server");
 }
 

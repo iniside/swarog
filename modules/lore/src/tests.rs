@@ -1889,6 +1889,7 @@ async fn user_get_and_user_find_answer_from_the_directory() {
 
 mod bridge_config;
 mod fake_lore;
+mod leader;
 mod lore_client;
 mod reconcile;
 mod token_cache;
