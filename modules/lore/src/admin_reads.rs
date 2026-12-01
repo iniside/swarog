@@ -423,7 +423,7 @@ pub(crate) async fn names(conn: &mut PgConnection, ids: &[RepositoryId]) -> Resu
     rows.iter().map(|row| Ok((repository_id(row.try_get("id")?)?, row.try_get("name")?))).collect()
 }
 
-/// Which locks of granted repositories a Locks table, its count or a bulk unlock covers.
+/// Which locks of granted repositories a Locks table or its count covers.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct LockScope<'a> {
     /// One repository's locks, the repository Locks tab's.
