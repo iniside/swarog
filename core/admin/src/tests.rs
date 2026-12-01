@@ -4835,6 +4835,7 @@ mod classify {
             contribution: None,
             entity: None,
             item: None,
+            items: Vec::new(),
             spec,
             generation: 0,
             incarnation: "i-1".to_string(),

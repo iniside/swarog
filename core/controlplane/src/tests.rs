@@ -449,6 +449,77 @@ async fn local_face_refuses_an_invoke_of_a_copy_action() {
     assert_eq!(echo.calls(), Vec::<&str>::new(), "a copy's invoke reached the provider");
 }
 
+fn confirm() -> Then {
+    Then::Confirm(ConfirmSpec {
+        title: "Unlock?".into(),
+        body: String::new(),
+        tone: ConfirmTone::Danger,
+        impact: Vec::new(),
+        reason: ReasonReq::Optional,
+        reason_hint: None,
+        type_to_confirm: None,
+        confirm_label: "Unlock".into(),
+    })
+}
+
+/// A writer whose `unlock` is a valid multi row action, `single` the same without `multi`,
+/// and `tool` a multi action at a panel tool.
+fn multi_writer() -> Manifest {
+    let row = ActionPoint::TableRow("locks".into());
+    let mut m = writer("m");
+    m.actions.extend([
+        ActionDecl { multi: true, then: confirm(), ..invoke_decl("unlock", row.clone()) },
+        ActionDecl { then: confirm(), ..invoke_decl("single", row) },
+        ActionDecl { multi: true, then: confirm(), ..invoke_decl("tool", ActionPoint::PanelTool("locks".into())) },
+    ]);
+    m
+}
+
+#[test]
+fn multi_decl_error_takes_a_table_row_confirm_or_form_only() {
+    let m = multi_writer();
+    let decl = |id: &str| m.actions.iter().find(|a| a.id == id).expect("decl").clone();
+    assert_eq!(multi_decl_error(&decl("unlock")), None);
+    assert_eq!(multi_decl_error(&decl("single")), None, "a decl without multi is never refused");
+    assert!(multi_decl_error(&decl("tool")).is_some_and(|e| e.contains("not a TableRow")));
+    let invoke = ActionDecl { then: Then::Invoke, ..decl("unlock") };
+    assert!(multi_decl_error(&invoke).is_some_and(|e| e.contains("no Then::Confirm or Then::Form")));
+}
+
+/// Each element-set rule of `LocalFace` refuses both an invoke and a prepare as Invalid before
+/// the provider runs; a valid set reaches it.
+#[tokio::test]
+async fn local_face_refuses_an_item_set_that_breaks_the_multi_rules() {
+    let echo = Echo::new(multi_writer());
+    let face = LocalFace::new(vec![as_provider(&echo)]);
+    let set = |n: usize| (0..n).map(|i| format!("i{i}")).collect::<Vec<String>>();
+    let cases: [(&str, &str, Option<String>, Vec<String>); 6] = [
+        ("single", "is not multi", None, set(1)),
+        ("ghost", "is not multi", None, set(1)),
+        ("tool", "not a TableRow", None, set(1)),
+        ("unlock", "both an item and an item set", Some("i0".into()), set(1)),
+        ("unlock", "over the cap of 25", None, set(MAX_SELECTED + 1)),
+        ("unlock", "over 512 bytes", None, vec!["x".repeat(MAX_ITEM_BYTES + 1)]),
+    ];
+    for (action, want, item, items) in cases {
+        let call = InvokeCall { item: item.clone(), items: items.clone(), ..invoke_call("m", action) };
+        let err = face.invoke(call).await.expect_err("the invoke is refused");
+        assert_eq!(err.status, opsapi::Status::Invalid, "{action}: {want}");
+        assert!(err.msg.contains(want), "{action}: {}", err.msg);
+        let call = PrepareCall { action: action.into(), item, items, ..prepare_call("m") };
+        let err = face.prepare(call).await.expect_err("the prepare is refused");
+        assert_eq!(err.status, opsapi::Status::Invalid, "{action}: {want}");
+        assert!(err.msg.contains(want), "{action}: {}", err.msg);
+    }
+    assert_eq!(echo.calls(), Vec::<&str>::new(), "a refused set reached the provider");
+
+    let call = InvokeCall { items: set(MAX_SELECTED), ..invoke_call("m", "unlock") };
+    face.invoke(call).await.expect("a full set is served");
+    let call = PrepareCall { action: "unlock".into(), items: set(MAX_SELECTED), ..prepare_call("m") };
+    face.prepare(call).await.expect("a full set is served");
+    assert_eq!(echo.calls(), ["invoke", "prepare"]);
+}
+
 // ---------------------------------------------------------------------------
 // Section merge
 // ---------------------------------------------------------------------------

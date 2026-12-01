@@ -66,6 +66,8 @@ pub(crate) const QUERY_STATE: &str = controlplane::PAGE_PARAM_QUEUE_STATE;
 pub(crate) const QUERY_TAB: &str = "tab";
 /// A modal URL's bound element.
 pub(crate) const QUERY_ITEM: &str = "item";
+/// A `multi` action's modal URL's selected elements, one key per element.
+pub(crate) const QUERY_ITEMS: &str = "items";
 
 /// `path` with `query` appended, `key` replaced by `value` (dropped when `value` is `None`).
 pub(crate) fn with_param(path: &str, query: &[(String, String)], key: &str, value: Option<&str>) -> String {

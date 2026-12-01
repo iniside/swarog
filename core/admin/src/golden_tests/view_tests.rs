@@ -24,7 +24,6 @@ fn queue_and_table_views_carry_the_work_queue_table_contract() {
             {"label": "Size", "num": true, "sorted": null, "contributed": false},
         ])
     );
-    assert_eq!(q["selectable"], true);
     assert_eq!(q["toolbar"], true);
     assert_eq!(q["search_placeholder"], "Recipient, template or message id");
     assert_eq!(q["q"], "anna");
@@ -72,7 +71,6 @@ fn queue_and_table_views_carry_the_work_queue_table_contract() {
     assert_eq!(q["total"], "2 of 27 jobs");
     assert_eq!(q["foot"], true);
     assert_eq!(q["toolbar"], false);
-    assert_eq!(q["selectable"], false);
     assert_eq!(q["item_label"], "Job");
     let view = queue_items_actions_case().view();
     assert_eq!(view["body"]["total"], "2 jobs");

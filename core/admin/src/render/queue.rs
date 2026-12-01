@@ -39,7 +39,6 @@ pub(crate) struct QueueView {
     /// The id column's header.
     pub(crate) item_label: String,
     pub(crate) columns: Vec<ColumnView>,
-    pub(crate) selectable: bool,
     pub(crate) toolbar: bool,
     pub(crate) search_placeholder: Option<String>,
     pub(crate) q: String,
@@ -126,7 +125,6 @@ pub(super) fn queue(q: &controlplane::WorkQueue, ctx: &Ctx<'_>) -> QueueView {
         has_payload: items.iter().any(|i| i.payload.is_some()),
         item_label: q.item_label.clone(),
         columns: column_views(&q.columns),
-        selectable: q.selectable,
         toolbar: !q.filters.is_empty() || q.search_placeholder.is_some(),
         search_placeholder: q.search_placeholder.clone(),
         q: ctx.input.search.unwrap_or_default().to_string(),

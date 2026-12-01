@@ -18,6 +18,7 @@ fn decode(row: &PgRow) -> anyhow::Result<FormRow> {
     let kind: Option<String> = row.try_get("entity_kind")?;
     let id: Option<String> = row.try_get("entity_id")?;
     let spec: String = row.try_get("spec")?;
+    let (item, items) = split_items(row.try_get("item")?);
     Ok(FormRow {
         id: row.try_get("id")?,
         login: row.try_get("login")?,
@@ -25,7 +26,8 @@ fn decode(row: &PgRow) -> anyhow::Result<FormRow> {
         action: row.try_get("action")?,
         contribution: row.try_get("contribution")?,
         entity: kind.zip(id).map(|(kind, id)| EntityRef { kind, id }),
-        item: row.try_get("item")?,
+        item,
+        items,
         spec: serde_json::from_str(&spec)?,
         generation: row.try_get("generation")?,
         incarnation: row.try_get("incarnation")?,
@@ -33,6 +35,22 @@ fn decode(row: &PgRow) -> anyhow::Result<FormRow> {
         consumed_at: row.try_get("consumed_us")?,
         expires_at: row.try_get("expires_us")?,
     })
+}
+
+// An item has no control characters (`validate_item`), so a newline ends each element of
+// a stored set, and a stored value without one is a single item.
+fn stored_item(item: Option<&str>, items: &[String]) -> Option<String> {
+    if items.is_empty() {
+        return item.map(str::to_string);
+    }
+    Some(items.iter().map(|i| format!("{i}\n")).collect())
+}
+
+fn split_items(stored: Option<String>) -> (Option<String>, Vec<String>) {
+    match stored {
+        Some(set) if set.contains('\n') => (None, set.split_terminator('\n').map(str::to_string).collect()),
+        single => (single, Vec::new()),
+    }
 }
 
 /// Deletes expired rows, except one claimed within [`CLAIM_WINDOW`], whose settle must find
@@ -56,6 +74,8 @@ pub(crate) struct Mint<'a> {
     pub(crate) contribution: Option<&'a str>,
     pub(crate) entity: Option<&'a EntityRef>,
     pub(crate) item: Option<&'a str>,
+    /// A `multi` modal's element set; stored in place of `item` when non-empty.
+    pub(crate) items: &'a [String],
     pub(crate) spec: &'a StoredSpec,
 }
 
@@ -78,7 +98,7 @@ pub(crate) async fn mint(pool: &PgPool, prefix: &str, m: &Mint<'_>) -> anyhow::R
         .bind(m.contribution)
         .bind(m.entity.map(|e| e.kind.as_str()))
         .bind(m.entity.map(|e| e.id.as_str()))
-        .bind(m.item)
+        .bind(stored_item(m.item, m.items))
         .bind(serde_json::to_string(m.spec)?)
         .bind(&token)
         .execute(pool)

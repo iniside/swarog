@@ -83,6 +83,7 @@ pub(super) const MACRO_CASES: &[MacroCase] = &[
     ),
     mc("primitives", "table_foot", "class=\"pager\"", &[], &["table_highlight_row_menu"]),
     mc("primitives", "table", "aria-label=\"Row actions\"", &[], &["table_highlight_row_menu"]),
+    mc("primitives", "bulk_bar", "data-bulkbar", &[], &["table_multi_bulk", "table_multi_bulk_viewer"]),
     mc(
         "primitives",
         "props",

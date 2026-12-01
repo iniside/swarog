@@ -32,6 +32,8 @@ pub(crate) struct RowView {
     pub(crate) href: Option<String>,
     pub(crate) menu_url: Option<String>,
     pub(crate) highlight: bool,
+    /// `Row::item`: the value of the row's checkbox.
+    pub(crate) item: Option<String>,
     pub(crate) actions: Vec<ActionItem>,
 }
 
@@ -70,7 +72,10 @@ pub(crate) struct OptionView {
 pub(crate) struct TableView {
     pub(crate) columns: Vec<ColumnView>,
     pub(crate) rows: Vec<RowView>,
+    /// `DataTable::selectable` with a `multi` action: rows draw checkboxes.
     pub(crate) selectable: bool,
+    /// The bulk bar's buttons: the panel's `multi` actions of a `selectable` table.
+    pub(crate) bulk: Vec<ActionItem>,
     pub(crate) row_menu: bool,
     /// Some row has `TableRow` actions: every row gets a trailing actions cell.
     pub(crate) row_actions: bool,
@@ -249,6 +254,7 @@ pub(super) fn table(t: &controlplane::DataTable, ctx: &Ctx<'_>) -> TableView {
                     .filter(|e| ctx.input.row_menu_kinds.contains(&e.kind))
                     .map(|e| format!("/admin/_menu/{}/{}", encode(&e.kind), encode(&e.id))),
                 highlight: r.highlight,
+                item: r.item.clone(),
                 actions: r
                     .actions
                     .iter()
@@ -269,12 +275,19 @@ pub(super) fn table(t: &controlplane::DataTable, ctx: &Ctx<'_>) -> TableView {
         }),
     );
     let total = table_total(t, rows.len() as u64, ctx);
+    let bulk: Vec<ActionItem> = if t.selectable {
+        let multi = ctx.input.actions.iter().filter(|a| a.table_row && a.multi);
+        multi.map(|a| bind(a, ctx.input.entity, None)).collect()
+    } else {
+        Vec::new()
+    };
     TableView {
         columns,
         row_menu: rows.iter().any(|r| r.menu_url.is_some()),
         row_actions: rows.iter().any(|r| !r.actions.is_empty()),
         rows,
-        selectable: t.selectable,
+        selectable: !bulk.is_empty(),
+        bulk,
         toolbar: !t.filters.is_empty() || t.search_placeholder.is_some(),
         search_placeholder: t.search_placeholder.clone(),
         q: ctx.input.search.unwrap_or_default().to_string(),

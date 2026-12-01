@@ -216,6 +216,7 @@ pub(crate) fn action_item(
         when_empty: decl.when_empty,
         queue_row: matches!(decl.point, ActionPoint::QueueRow(_)),
         table_row: matches!(decl.point, ActionPoint::TableRow(_)),
+        multi: decl.multi && controlplane::multi_decl_error(decl).is_none(),
         url,
         enabled,
         hint,
@@ -865,6 +866,7 @@ async fn panel_form_instance(
         contribution: Some(&decl.id),
         entity,
         item: None,
+        items: &[],
         spec: &stored,
     };
     match forms::mint(&p.st.pool, &decl.id, &mint).await {
@@ -932,15 +934,16 @@ fn modal_spec(spec: &StoredSpec) -> Option<ModalSpec<'_>> {
     }
 }
 
-/// `GET /admin/_action/{module}/{action}?entity=kind:id&item=` — the modal of a
-/// `Then::Form` or `Then::Confirm` action over a freshly minted form instance; a
-/// `prepare` action's spec comes from its provider for the bound item.
+/// `GET /admin/_action/{module}/{action}?entity=kind:id&item=` (or `&items=` repeated, for a
+/// `multi` action on selected rows) — the modal of a `Then::Form` or `Then::Confirm` action
+/// over a freshly minted form instance that stores the item or the set; a `prepare` action's
+/// spec comes from its provider for that item or set.
 async fn action_modal(
     State(p): State<Portal>,
     jar: CookieJar,
     headers: HeaderMap,
     Path((module, action)): Path<(String, String)>,
-    Query(query): Query<HashMap<String, String>>,
+    Query(query): Query<Vec<(String, String)>>,
 ) -> Response {
     let ctx = match authorize(&p, &jar, false).await {
         Ok(c) => c,
@@ -965,24 +968,42 @@ async fn action_modal(
     let Some(declared) = declared else {
         return toast(&p, StatusCode::BAD_REQUEST, format!("{module}/{action} has no modal"));
     };
-    let entity = match query.get("entity") {
+    let entity = match actions::first(&query, "entity") {
         None => None,
         Some(raw) => match actions::parse_entity(raw) {
             Some(e) => Some(e),
             None => return toast(&p, StatusCode::BAD_REQUEST, "entity must be kind:id".to_string()),
         },
     };
-    let item = query.get(render::QUERY_ITEM).map(String::as_str);
+    let item = actions::first(&query, render::QUERY_ITEM);
     if item.is_some_and(|i| !actions::validate_item(i)) {
         return toast(&p, StatusCode::BAD_REQUEST, "item is empty, too long or has control characters".to_string());
     }
+    let posted: Vec<&str> = query.iter().filter(|(k, _)| k == render::QUERY_ITEMS).map(|(_, v)| v.as_str()).collect();
+    let items = if posted.is_empty() {
+        Vec::new()
+    } else {
+        if !found.decl.multi {
+            return toast(&p, StatusCode::BAD_REQUEST, format!("{module}/{action} does not run on selected rows"));
+        }
+        if let Some(error) = controlplane::multi_decl_error(found.decl) {
+            return toast(&p, StatusCode::SERVICE_UNAVAILABLE, format!("This action cannot be opened: {error}"));
+        }
+        if item.is_some() {
+            return toast(&p, StatusCode::BAD_REQUEST, "an item and selected rows were both given".to_string());
+        }
+        match actions::item_set(posted) {
+            Ok(items) => items,
+            Err(msg) => return toast(&p, StatusCode::BAD_REQUEST, msg),
+        }
+    };
     let mut spec = if found.decl.prepare {
         let req = PrepareCall {
             module: module.clone(),
             action: action.clone(),
             entity: entity.clone(),
             item: item.map(str::to_string),
-            items: Vec::new(),
+            items: items.clone(),
             operator: ctx.operator.login.clone(),
         };
         let prepared = actions::prepare(found.face.as_ref(), req).await;
@@ -1018,6 +1039,7 @@ async fn action_modal(
         contribution: None,
         entity: entity.as_ref(),
         item,
+        items: &items,
         spec: &spec,
     };
     let form_id = match forms::mint(&p.st.pool, &action, &mint).await {
@@ -1191,6 +1213,10 @@ async fn submit_form(s: &Submit<'_>, form_id: &str) -> Response {
         forms::settle(pool, &row, false).await;
         return toast(s.p, StatusCode::FORBIDDEN, refusal.hint());
     }
+    if !row.items.is_empty() && !decl.multi {
+        forms::settle(pool, &row, false).await;
+        return toast(s.p, StatusCode::BAD_REQUEST, format!("{}/{} does not run on selected rows", row.module, decl.id));
+    }
     let submission = match actions::build_submission(&row.spec, s.body) {
         Ok(submission) => submission,
         Err(errors) => {
@@ -1207,7 +1233,7 @@ async fn submit_form(s: &Submit<'_>, form_id: &str) -> Response {
         reason: submission.reason,
         operator: s.operator.login.clone(),
         item: row.item.clone(),
-        items: Vec::new(),
+        items: row.items.clone(),
         request_id: Some(row.id.clone()),
     };
     let invoked = actions::invoke(s.found.face.as_ref(), req.clone()).await;

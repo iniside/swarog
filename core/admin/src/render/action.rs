@@ -30,6 +30,8 @@ pub(crate) struct ActionItem {
     /// An `ActionPoint::TableRow` action: drawn on the table rows listing it, never in the
     /// panel tools.
     pub(crate) table_row: bool,
+    /// A valid `multi` `TableRow` action: also drawn in its table's bulk bar.
+    pub(crate) multi: bool,
     /// `GET` opens the modal, `POST` invokes.
     pub(crate) url: String,
     pub(crate) enabled: bool,

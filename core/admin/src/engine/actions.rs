@@ -11,7 +11,7 @@ use axum::http::StatusCode;
 use controlplane::{
     decode_field, encode_field, ActionDecl, ActionPoint, Banner, ConfirmSpec, ControlPlane, EntityRef, Field, FieldKind,
     FormMode, FormSpec, InvokeOutcome, Link, Manifest, PanelBody, PrepareCall, Primitive, ReasonReq, SecretReveal, Then,
-    MAX_ITEM_BYTES,
+    MAX_ITEM_BYTES, MAX_SELECTED,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -167,6 +167,27 @@ pub(crate) fn validate_item(item: &str) -> bool {
     !item.is_empty() && item.len() <= MAX_ITEM_BYTES && !item.chars().any(char::is_control)
 }
 
+/// The element set a `multi` action's modal is opened on: each item valid
+/// ([`validate_item`]), repeats dropped in first-seen order, between 1 and [`MAX_SELECTED`].
+pub(crate) fn item_set<'a>(raw: impl IntoIterator<Item = &'a str>) -> Result<Vec<String>, String> {
+    let mut items: Vec<String> = Vec::new();
+    for item in raw {
+        if !validate_item(item) {
+            return Err("an item is empty, too long or has control characters".to_string());
+        }
+        if !items.iter().any(|i| i == item) {
+            items.push(item.to_string());
+        }
+    }
+    if items.is_empty() {
+        return Err("No rows selected".to_string());
+    }
+    if items.len() > MAX_SELECTED {
+        return Err(format!("{} rows selected; select at most {MAX_SELECTED}", items.len()));
+    }
+    Ok(items)
+}
+
 /// The body key of a Money field's currency; modules never see it.
 pub(crate) fn money_currency_key(key: &str) -> String {
     format!("{key}__currency")
@@ -281,6 +302,8 @@ pub(crate) struct FormRow {
     pub(crate) contribution: Option<String>,
     pub(crate) entity: Option<EntityRef>,
     pub(crate) item: Option<String>,
+    /// The element set a `multi` modal was confirmed on; empty otherwise.
+    pub(crate) items: Vec<String>,
     pub(crate) spec: StoredSpec,
     pub(crate) generation: i64,
     pub(crate) incarnation: String,
@@ -587,15 +610,20 @@ pub(crate) async fn record(
         actor: operator.login.clone(),
         action: format!("{}.{}", req.module, req.action),
         target: req.entity.as_ref().map(|e| format!("{}:{}", e.kind, e.id)).unwrap_or_default(),
-        detail: audit_detail(invoked, req.reason.as_deref()),
+        detail: audit_detail(invoked, req.items.len(), req.reason.as_deref()),
     };
     st.emit_action(&evt).await
 }
 
-/// The `admin.action` `detail` of one invoke attempt: the outcome, then ` — reason: <reason>`
-/// when the operator gave one, cut to [`DETAIL_MAX`] bytes on a char boundary (`…` marks a cut).
-pub(crate) fn audit_detail(invoked: &Invoked, reason: Option<&str>) -> String {
-    let mut detail = match invoked {
+/// The `admin.action` `detail` of one invoke attempt: `<n> items: ` for a call on `items`
+/// selected rows, the outcome (with an Ok's message too on such a call), then
+/// ` — reason: <reason>` when the operator gave one, cut to [`DETAIL_MAX`] bytes on a char
+/// boundary (`…` marks a cut).
+pub(crate) fn audit_detail(invoked: &Invoked, items: usize, reason: Option<&str>) -> String {
+    let outcome = match invoked {
+        Invoked::Outcome(InvokeOutcome::Ok { message, .. }) if items > 0 && !message.is_empty() => {
+            format!("ok: {message}")
+        }
         Invoked::Outcome(InvokeOutcome::Ok { .. }) => "ok".to_string(),
         Invoked::Outcome(InvokeOutcome::NoOp { message }) => format!("noop: {message}"),
         Invoked::TimedOut => format!("unknown: timeout after {}s", INVOKE_DEADLINE.as_secs()),
@@ -610,6 +638,7 @@ pub(crate) fn audit_detail(invoked: &Invoked, reason: Option<&str>) -> String {
         Invoked::Failed(error) if error.msg.is_empty() => format!("failed: {}", status_name(error.status)),
         Invoked::Failed(error) => format!("failed: {} {}", status_name(error.status), error.msg),
     };
+    let mut detail = if items > 0 { format!("{items} items: {outcome}") } else { outcome };
     if let Some(reason) = reason {
         detail.push_str(" — reason: ");
         detail.push_str(reason);

@@ -208,7 +208,7 @@ pub const MAX_INPUT_VALUE_BYTES: usize = 4096;
 /// every item it mints within it.
 pub const MAX_ITEM_BYTES: usize = 512;
 /// The most elements one [`InvokeCall::items`] / [`PrepareCall::items`] carries: the portal
-/// refuses a larger set before any provider runs, and a provider refuses one too.
+/// and [`LocalFace`] refuse a larger set before the provider runs.
 pub const MAX_SELECTED: usize = 25;
 /// The most entity ids one [`PanelQuery::refs`] carries. The portal splits a longer list
 /// into calls of at most this many; [`LocalFace`] refuses a longer one before the provider
@@ -298,6 +298,9 @@ impl ControlPlane for LocalFace {
                 req.action, req.module
             )));
         }
+        if let Some(msg) = items_refusal(&local.manifest, &req.action, req.item.as_ref(), &req.items) {
+            return Err(opsapi::Error::invalid(msg));
+        }
         // `Manifest::write_refusal` is the one write authority: an invoke it refuses never
         // reaches the provider.
         if let Some(refusal) = local.manifest.write_refusal(&req.action) {
@@ -312,7 +315,11 @@ impl ControlPlane for LocalFace {
     }
 
     async fn prepare(&self, req: PrepareCall) -> Result<Then, opsapi::Error> {
-        self.local(&req.module)?.provider.prepare(req).await
+        let local = self.local(&req.module)?;
+        if let Some(msg) = items_refusal(&local.manifest, &req.action, req.item.as_ref(), &req.items) {
+            return Err(opsapi::Error::invalid(msg));
+        }
+        local.provider.prepare(req).await
     }
 }
 
@@ -506,7 +513,8 @@ pub struct InvokeCall {
     /// module checks it against its own data.
     pub item: Option<String>,
     /// The elements a `multi` action was confirmed on, at most [`MAX_SELECTED`], each within
-    /// [`MAX_ITEM_BYTES`]; empty otherwise. `item` is `None` when this is non-empty.
+    /// [`MAX_ITEM_BYTES`]; empty otherwise. `item` is `None` when this is non-empty:
+    /// [`LocalFace`] refuses a call that breaks any of these.
     pub items: Vec<String>,
     /// The module's de-duplication key: equal for a repeat of one logical submit, new for
     /// a deliberate repeat.
@@ -722,8 +730,9 @@ pub struct ActionDecl {
     pub icon: String,
     pub order: i32,
     pub danger: bool,
-    /// Runs on a set of selected rows through `InvokeCall::items`; valid and honoured only on
-    /// an `ActionPoint::TableRow` whose table is a `selectable` `DataTable`.
+    /// Runs on a set of selected rows through `InvokeCall::items`: valid only on an
+    /// `ActionPoint::TableRow` with `Then::Confirm` or `Then::Form` ([`multi_decl_error`]); the
+    /// portal draws it only over a `selectable` `DataTable`.
     pub multi: bool,
     pub min_role: Role,
     pub then: Then,
@@ -1093,6 +1102,48 @@ pub fn form_mode_error(manifest: &Manifest, point: &ActionPoint, mode: &FormMode
     }
     if !matches!(point, ActionPoint::PanelForm(_)) && !manifest.is_mode_action(&action.id) {
         return Some(format!("{named}, which no declared Then::Form names as a mode"));
+    }
+    None
+}
+
+/// Why `decl` cannot run on a set of selected rows: it sets `multi` and is not an
+/// [`ActionPoint::TableRow`] action with `Then::Confirm` or `Then::Form`. `None` for a valid
+/// decl or one without `multi`.
+pub fn multi_decl_error(decl: &ActionDecl) -> Option<String> {
+    if !decl.multi {
+        return None;
+    }
+    if !matches!(decl.point, ActionPoint::TableRow(_)) {
+        return Some(format!("action {:?} is multi but not a TableRow action", decl.id));
+    }
+    if !matches!(decl.then, Then::Confirm(_) | Then::Form(_)) {
+        return Some(format!("action {:?} is multi but opens no Then::Confirm or Then::Form modal", decl.id));
+    }
+    None
+}
+
+/// Why the element set of a call to `action` of `manifest` cannot reach the provider: a
+/// non-empty `items` on an action that is not a valid `multi` one ([`multi_decl_error`]),
+/// both `item` and `items`, more than [`MAX_SELECTED`] items or one over [`MAX_ITEM_BYTES`].
+fn items_refusal(manifest: &Manifest, action: &str, item: Option<&String>, items: &[String]) -> Option<String> {
+    if items.is_empty() {
+        return None;
+    }
+    let named = format!("control-plane action {action:?} of module {:?}", manifest.module);
+    let Some(decl) = manifest.actions.iter().find(|a| a.id == action).filter(|a| a.multi) else {
+        return Some(format!("{named} is not multi and takes no item set"));
+    };
+    if let Some(error) = multi_decl_error(decl) {
+        return Some(error);
+    }
+    if item.is_some() {
+        return Some(format!("{named} got both an item and an item set"));
+    }
+    if items.len() > MAX_SELECTED {
+        return Some(format!("{named} got {} items, over the cap of {MAX_SELECTED}", items.len()));
+    }
+    if items.iter().any(|i| i.len() > MAX_ITEM_BYTES) {
+        return Some(format!("{named} got an item over {MAX_ITEM_BYTES} bytes"));
     }
     None
 }

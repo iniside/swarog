@@ -693,6 +693,47 @@ pub(super) fn table_row_icon_only_case() -> PanelCase {
     }
 }
 
+/// A lock table on a repository's entity page with two `multi` actions (a danger
+/// `Then::Confirm` and a plain one) and one whose `multi` is invalid (`Then::Invoke`), for
+/// an operator of `role`: the valid two draw in the bulk bar bound to the page entity, the
+/// invalid one only in its rows; a row without an item draws no checkbox.
+pub(super) fn table_multi_bulk_case(role: Role) -> PanelCase {
+    let multi = |d: ActionDecl| table_row(ActionDecl { multi: true, min_role: Role::Operator, ..d });
+    let unlock = multi(ActionDecl {
+        danger: true,
+        prepare: true,
+        ..decl("unlock", "Force unlock", "unlock", Then::Confirm(confirm("Force unlock?", ConfirmTone::Danger)))
+    });
+    let tag = multi(decl("tag", "Tag", "tag", Then::Confirm(confirm("Tag?", ConfirmTone::Info))));
+    let poke = multi(decl("poke", "Poke", "bolt", Then::Invoke));
+    let row = |path: &str, item: Option<&str>| Row {
+        entity: None,
+        cells: vec![cell(CellKind::Mono, path)],
+        highlight: false,
+        item: item.map(str::to_string),
+        actions: strings(&["unlock", "poke"]),
+    };
+    let table = DataTable {
+        columns: vec![column("file", "File", Align::Left)],
+        rows: vec![row("a.txt", Some("r1.b1.h1")), row("b.txt", Some("r1.b1.h2")), row("c.txt", None)],
+        page: PageInfo { next_cursor: None, size: 25, total: None },
+        filters: Vec::new(),
+        search_placeholder: None,
+        selectable: true,
+        list_columns_for: None,
+        list_columns_at: 0,
+        item_noun: None,
+    };
+    let actions = vec![unlock.clone(), tag.clone(), poke.clone()];
+    let manifest = Manifest { writes: true, actions, ..Manifest::default() };
+    let item = |d: &ActionDecl| routes::action_item(&operator(role), CSRF, MODULE, &manifest, d, None);
+    PanelCase {
+        entity: Some(entity("repository", "r1")),
+        actions: vec![item(&unlock), item(&tag), item(&poke)],
+        ..PanelCase::new(PanelState::Ok, Some(body(Primitive::DataTable(table))))
+    }
+}
+
 /// A first page of 1,234 players, 25 a page: the pager reads `"1 / 50"`.
 pub(super) fn table_first_page_case() -> PanelCase {
     PanelCase::new(
