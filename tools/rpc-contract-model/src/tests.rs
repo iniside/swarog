@@ -287,3 +287,105 @@ fn contract_only_violations_on_an_unscannable_root_is_loud() {
     );
     let _ = std::fs::remove_dir_all(root);
 }
+
+// --- parse_define_sites / union_define_sites -------------------------------------
+
+#[test]
+fn parse_define_sites_treats_additive_v2_beside_v1_as_two_clean_sites() {
+    // The point of this whole fix: a v1 define beside a legal additive v2 define for the
+    // SAME topic must NOT panic. Under the old topic-only dedup this fixture panicked.
+    let text = "define(\"x\", 1, HistoryPolicy::KeepForever);\ndefine(\"x\", 2, HistoryPolicy::KeepForever);\n";
+    let sites = parse_define_sites("fixture", text);
+    assert_eq!(
+        sites,
+        BTreeSet::from([("x".to_string(), 1), ("x".to_string(), 2)])
+    );
+}
+
+#[test]
+#[should_panic(expected = "defined more than once")]
+fn parse_define_sites_panics_on_a_genuine_duplicate_topic_version_pair() {
+    let text = "define(\"x\", 1, HistoryPolicy::KeepForever);\ndefine(\"x\", 1, HistoryPolicy::KeepForever);\n";
+    parse_define_sites("fixture", text);
+}
+
+#[test]
+#[should_panic(expected = "is not an integer literal")]
+fn parse_define_sites_panics_on_a_non_literal_version() {
+    // A const token (or any non-integer version argument) must fail loudly, never be
+    // silently skipped -- this scan is a gate, not a best-effort hint.
+    let text = "define(\"x\", VERSION, HistoryPolicy::KeepForever);\n";
+    parse_define_sites("fixture", text);
+}
+
+#[test]
+fn parse_define_sites_non_literal_panic_names_the_file_label() {
+    // The label pin, separate from the branch pin above: the panic must say WHICH file.
+    let text = "define(\"x\", VERSION, HistoryPolicy::KeepForever);\n";
+    let err = std::panic::catch_unwind(|| parse_define_sites("api/x/events/src/lib.rs", text))
+        .expect_err("non-literal version must panic");
+    let msg = err.downcast_ref::<String>().expect("panic payload is a String");
+    assert!(msg.contains("api/x/events/src/lib.rs"), "{msg}");
+    assert!(msg.contains("is not an integer literal"), "{msg}");
+}
+
+#[test]
+#[should_panic(expected = "not a plain decimal integer literal")]
+fn parse_define_sites_rejects_underscore_separated_version_instead_of_truncating() {
+    // `take_while(is_ascii_digit)` alone would read `1_0` as version 1 -- silently
+    // recording the wrong version. The boundary check must reject, not truncate.
+    let text = "define(\"x\", 1_0, HistoryPolicy::KeepForever);\n";
+    parse_define_sites("fixture", text);
+}
+
+#[test]
+#[should_panic(expected = "not a plain decimal integer literal")]
+fn parse_define_sites_rejects_hex_version_instead_of_truncating() {
+    // `0x10` would truncate to version 0 under take_while alone.
+    let text = "define(\"x\", 0x10, HistoryPolicy::KeepForever);\n";
+    parse_define_sites("fixture", text);
+}
+
+#[test]
+fn parse_define_sites_scans_every_define_on_one_line() {
+    // Two defines packed onto one physical line: a first-occurrence-only scan would
+    // silently drop the second site.
+    let text = "define(\"x\", 1, H::K); define(\"y\", 2, H::K);\n";
+    let sites = parse_define_sites("fixture", text);
+    assert_eq!(
+        sites,
+        BTreeSet::from([("x".to_string(), 1), ("y".to_string(), 2)])
+    );
+}
+
+#[test]
+fn union_define_sites_merges_distinct_sites_across_files() {
+    let got = union_define_sites([
+        ("file-a", "define(\"x\", 1, H::K);\n"),
+        ("file-b", "define(\"y\", 1, H::K);\ndefine(\"x\", 2, H::K);\n"),
+    ]);
+    assert_eq!(
+        got,
+        BTreeSet::from([
+            ("x".to_string(), 1),
+            ("x".to_string(), 2),
+            ("y".to_string(), 1),
+        ])
+    );
+}
+
+#[test]
+fn union_define_sites_panics_naming_both_files_on_a_cross_file_duplicate() {
+    // The cross-file duplicate path: same (topic, version) defined in two files must
+    // panic and name BOTH file labels.
+    let err = std::panic::catch_unwind(|| {
+        union_define_sites([
+            ("file-a", "define(\"x\", 1, H::K);\n"),
+            ("file-b", "define(\"x\", 1, H::K);\n"),
+        ])
+    })
+    .expect_err("cross-file duplicate (topic, version) must panic");
+    let msg = err.downcast_ref::<String>().expect("panic payload is a String");
+    assert!(msg.contains("file-a") && msg.contains("file-b"), "{msg}");
+    assert!(msg.contains("duplicate define-site across files"), "{msg}");
+}

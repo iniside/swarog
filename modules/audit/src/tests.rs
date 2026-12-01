@@ -69,7 +69,8 @@ async fn deliver_prune(pool: &PgPool, handler: &PruneHandler, name: &str) {
 
 // --- anti-drift (no DB) -----------------------------------------------------
 
-/// A topic an events crate DECLARES (via its own self-checked `golden_samples()`) but
+/// A topic an events crate DECLARES (a `define(` call under `api/*/events/src/` or
+/// `core/controlplane/src/`) but
 /// this module deliberately does NOT sink to the ledger — each entry names a reason, so
 /// the omission is a decision on record rather than a silent gap.
 const NOT_LOGGED: &[(&str, &str)] = &[
@@ -89,14 +90,14 @@ const NOT_LOGGED: &[(&str, &str)] = &[
     ),
 ];
 
-/// The anti-drift guard: [`DURABLE_TOPICS`] must equal EXACTLY the union of every
-/// events crate's own `golden_samples()` topics, MINUS [`NOT_LOGGED`]. `want` is
-/// machine-enumerated from each crate's self-checked sample list rather than hand-typed
-/// here — a hand-typed `want` edited in the SAME commit as [`DURABLE_TOPICS`] catches a
-/// rename on either side but can never catch a topic that exists and is subscribed
-/// nowhere, because an omission from one list is an omission from both (Go's
-/// `TestDurableTopicsMatchEvents`, adjusted to the single durable list and to a
-/// machine-derived `want`).
+/// The anti-drift guard: [`DURABLE_TOPICS`] must equal EXACTLY the set of topics every
+/// `define(` call under `api/*/events/src/` and `core/controlplane/src/` declares, MINUS
+/// [`NOT_LOGGED`]. `declared` is read from disk (`rpc_contract_model::event_define_sites`,
+/// the scan topiccheck's own drift test uses), not from a hand-kept list of events crates:
+/// a hand-kept list edited in the SAME commit as [`DURABLE_TOPICS`] catches a rename on
+/// either side but can never catch an events crate missing from both, because an omission
+/// from one list is an omission from both (Go's `TestDurableTopicsMatchEvents`, adjusted to
+/// the single durable list and to a disk-derived `declared`).
 #[test]
 fn durable_topics_match_events() {
     let got: HashSet<&str> = DURABLE_TOPICS.iter().copied().collect();
@@ -106,40 +107,9 @@ fn durable_topics_match_events() {
         "duplicate topic in DURABLE_TOPICS"
     );
 
-    let mut declared: HashSet<&'static str> = HashSet::new();
-    for (topic, _, _) in charactersevents::golden_samples() {
-        declared.insert(topic);
-    }
-    for (topic, _, _) in accountsevents::golden_samples() {
-        declared.insert(topic);
-    }
-    for (topic, _, _) in configevents::golden_samples() {
-        declared.insert(topic);
-    }
-    for (topic, _, _) in matchevents::golden_samples() {
-        declared.insert(topic);
-    }
-    for (topic, _, _) in controlplane::events::golden_samples() {
-        declared.insert(topic);
-    }
-    for (topic, _, _) in walletevents::golden_samples() {
-        declared.insert(topic);
-    }
-    for (topic, _, _) in friendsevents::golden_samples() {
-        declared.insert(topic);
-    }
-    for (topic, _, _) in groupsevents::golden_samples() {
-        declared.insert(topic);
-    }
-    for (topic, _, _) in loreevents::golden_samples() {
-        declared.insert(topic);
-    }
-    for (topic, _, _) in mailevents::golden_samples() {
-        declared.insert(topic);
-    }
-    for (topic, _, _) in schedulerevents::golden_samples() {
-        declared.insert(topic);
-    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let sites = rpc_contract_model::event_define_sites(&root);
+    let declared: HashSet<&str> = sites.iter().map(|(topic, _version)| topic.as_str()).collect();
 
     for (topic, _reason) in NOT_LOGGED {
         assert!(

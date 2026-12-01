@@ -41,8 +41,9 @@ mod store;
 
 /// The domain events audit records, each on the DURABLE plane via `on_tx_raw`. This is
 /// a conscious edit point (the bus has no wildcard subscribe). The anti-drift test
-/// (`tests.rs`) diffs this set against the producers' declared topics (including
-/// `matchevents::FINISHED`, Step 10), so a rename on either side fails the build.
+/// (`tests.rs`) diffs this set against every topic a `define(` call under
+/// `api/*/events/src/` and `core/controlplane/src/` declares, read from disk, so a rename
+/// on either side, or a new events crate, fails the test.
 const DURABLE_TOPICS: &[&str] = &[
     "character.created",
     "character.deleted",

@@ -619,5 +619,180 @@ fn result_ok_type(output: &ReturnType) -> syn::Result<Option<Type>> {
     }
 }
 
+// --- Event define-sites: the filesystem's answer to "which topics exist" -----------
+
+/// Every `(topic, version)` pair the `define(` calls in one source file declare, panicking
+/// (naming `file_label`) on a pair defined twice or a site it cannot parse. Comment-filtered
+/// text scan (skip lines whose trimmed content starts with `//`), same tolerance level as
+/// archcheck's text tripwires -- this is not a Rust parser, just a drift detector for the
+/// `(topic, version)` pair that follows each `define(` call.
+///
+/// Keyed on `(topic, version)`, NOT topic alone: a legal ADDITIVE v2 `define(...)` site
+/// living beside its v1 (CLAUDE.md hard constraint 6 -- evolve events additively, never
+/// mutate a published shape) is two distinct, valid define-sites for the same topic
+/// string. A topic-only key would treat the v2 site as a duplicate of v1 and panic on
+/// every additive event evolution -- exactly the dead-gate failure mode this scan must
+/// not repeat.
+///
+/// Tolerance (deliberate, no lexer): this is a text scan, not Rust parsing. A `define(`
+/// occurrence inside a string literal or a block comment WILL be picked up as a phantom
+/// site. That is acceptable because the failure mode is loud, never silent: a phantom
+/// site either fails version parsing (panic here) or surfaces as a drift-assert mismatch
+/// against the compiled `EventContract` values in `defined_topics()` -- it can never make
+/// the gate pass something it should have failed.
+pub fn parse_define_sites(file_label: &str, text: &str) -> BTreeSet<(String, u32)> {
+    let mut sites: BTreeSet<(String, u32)> = BTreeSet::new();
+    for line in text.lines() {
+        let t = line.trim_start();
+        if t.starts_with("//") {
+            continue;
+        }
+        // Scan EVERY `define(` occurrence on the line, not only the first -- two defines
+        // packed onto one line must both be recorded, or a real site would be silently
+        // skipped.
+        let mut remaining = t;
+        while let Some((_, rest)) = remaining.split_once("define(") {
+            remaining = rest;
+            let Some(start) = rest.find('"') else {
+                panic!(
+                    "{file_label}: a `define(` call has no string-literal first argument on \
+                     the same line -- the scan assumes `define(\"topic\", <version>, ...)` \
+                     on one line: {line:?}"
+                );
+            };
+            let after_quote = &rest[start + 1..];
+            let end = after_quote.find('"').unwrap_or_else(|| {
+                panic!(
+                    "{file_label}: unterminated string literal after `define(` in line {line:?}"
+                )
+            });
+            let topic = &after_quote[..end];
+
+            // Parse the version argument: skip whitespace, expect exactly one comma, skip
+            // whitespace, then take a run of ASCII digits as the u32 literal. A version
+            // token that is NOT a plain decimal integer literal -- a const name, a line
+            // wrap that puts the version on the next line, nothing at all, or a digit run
+            // glued to more token characters (`1_0`, `0x10`) -- MUST panic here, never
+            // silently skip or truncate the site. A silent skip is the same dead-gate
+            // class Step 1 of this remediation just closed (a check that looks like it
+            // validates something but quietly excludes the case that would fail it); this
+            // scan does not get to reintroduce that pattern for the version field.
+            let after_topic = &after_quote[end + 1..];
+            let after_comma = after_topic.trim_start().strip_prefix(',').unwrap_or_else(|| {
+                panic!(
+                    "{file_label}: `define(\"{topic}\", ...)` is not followed by a `,` and a \
+                     version literal on the same line -- cannot parse the version: {line:?}"
+                )
+            });
+            let version_field = after_comma.trim_start();
+            let digits: String =
+                version_field.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if digits.is_empty() {
+                panic!(
+                    "{file_label}: `define(\"{topic}\", ...)` version argument is not an \
+                     integer literal on the same line (found {version_field:?}) -- a const \
+                     name or a version wrapped onto the next line cannot be scanned by this \
+                     text-based drift check; keep `define(\"topic\", <u32 literal>, ...)` on \
+                     one line: {line:?}"
+                );
+            }
+            // Boundary check: the digit run must END the token. `take_while` alone would
+            // silently TRUNCATE `1_0` to 1 or `0x10` to 0 -- a wrong version recorded
+            // without a peep. The compiled-contract drift assert would still catch the
+            // mismatch loudly downstream, but this scan's own contract is loud failure at
+            // the site, same as the non-literal case.
+            if let Some(next) = version_field[digits.len()..].chars().next() {
+                if next == '_' || next.is_ascii_alphanumeric() {
+                    panic!(
+                        "{file_label}: `define(\"{topic}\", ...)` version token is not a \
+                         plain decimal integer literal (found {version_field:?}) -- \
+                         separators (`1_0`) and radix prefixes (`0x10`) are rejected, not \
+                         truncated: {line:?}"
+                    );
+                }
+            }
+            let version: u32 = digits.parse().unwrap_or_else(|e| {
+                panic!("{file_label}: version literal {digits:?} failed to parse as u32: {e}")
+            });
+
+            if !sites.insert((topic.to_string(), version)) {
+                panic!(
+                    "{file_label}: (topic, version) = ({topic:?}, {version}) is defined more \
+                     than once -- the define-site scan assumes one define per (topic, version) pair"
+                );
+            }
+        }
+    }
+    sites
+}
+
+/// Union of define-sites across files, panicking on a `(topic, version)` pair defined in
+/// two different files -- the cross-file half of the duplicate-define tripwire. Names BOTH
+/// files.
+pub fn union_define_sites<'a>(
+    files: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> BTreeSet<(String, u32)> {
+    let mut origin: std::collections::BTreeMap<(String, u32), String> =
+        std::collections::BTreeMap::new();
+    for (label, text) in files {
+        for site in parse_define_sites(label, text) {
+            if let Some(first) = origin.get(&site) {
+                panic!(
+                    "(topic, version) = {site:?} is defined in both {first} and {label} \
+                     (duplicate define-site across files) -- the define-site scan assumes one define \
+                     per (topic, version) pair"
+                );
+            }
+            origin.insert(site, label.to_string());
+        }
+    }
+    origin.into_keys().collect()
+}
+
+/// Every `(topic, version)` pair a `define(` call declares under
+/// `<workspace_root>/api/<domain>/events/src/` and `<workspace_root>/core/controlplane/src/`
+/// -- the repository's one filesystem answer to "which event topics exist". A gate that
+/// keeps its own topic list (topiccheck's `defined_topics()`, audit's `DURABLE_TOPICS` plus
+/// `NOT_LOGGED`) diffs that list against this set, so an events crate nobody added to the
+/// list fails the gate instead of being skipped by it. Every source file of each crate is
+/// scanned ([`contract_sources`]), not only `lib.rs`.
+///
+/// Panics, naming the path, on an unreadable directory or file, on finding no source file
+/// at all, and on any site [`parse_define_sites`] or [`union_define_sites`] rejects.
+pub fn event_define_sites(workspace_root: &Path) -> BTreeSet<(String, u32)> {
+    let api_dir = workspace_root.join("api");
+    let mut src_dirs = Vec::new();
+    for entry in std::fs::read_dir(&api_dir)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", api_dir.display()))
+    {
+        let entry = entry.expect("readable dir entry");
+        if !entry.file_type().expect("file type").is_dir() {
+            continue;
+        }
+        let src_dir = entry.path().join("events").join("src");
+        if !src_dir.is_dir() {
+            continue; // domain has no events crate -- nothing to scan
+        }
+        src_dirs.push(src_dir);
+    }
+    src_dirs.push(workspace_root.join("core").join("controlplane").join("src"));
+    let mut files: Vec<(String, String)> = Vec::new();
+    for src_dir in src_dirs {
+        for path in contract_sources(&src_dir)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", src_dir.display()))
+        {
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+            files.push((path.display().to_string(), text));
+        }
+    }
+    assert!(
+        !files.is_empty(),
+        "expected at least one api/*/events source file to scan under {}",
+        workspace_root.display()
+    );
+    union_define_sites(files.iter().map(|(l, t)| (l.as_str(), t.as_str())))
+}
+
 #[cfg(test)]
 mod tests;
