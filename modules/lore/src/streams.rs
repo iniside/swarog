@@ -42,6 +42,9 @@ struct Shared {
     pool: PgPool,
     bus: Arc<Bus>,
     lore: LoreClient,
+    /// The first wait before a failed hinted reconcile is asked for again; it doubles up to
+    /// [`MAX_BACKOFF`].
+    first_retry: Duration,
 }
 
 /// One repository's pending reconcile and what its stream and reconciles did.
@@ -133,7 +136,16 @@ pub(crate) struct Streams {
 
 impl Streams {
     pub(crate) fn new(pool: PgPool, bus: Arc<Bus>, lore: LoreClient) -> Streams {
-        Streams { shared: Arc::new(Shared { pool, bus, lore }), followers: BTreeMap::new(), scope: None, swept: 0 }
+        let shared = Arc::new(Shared { pool, bus, lore, first_retry: FIRST_BACKOFF });
+        Streams { shared, followers: BTreeMap::new(), scope: None, swept: 0 }
+    }
+
+    /// Hinted reconciles that wait `first_retry` after their first failure, so a test can order a
+    /// sweep before the retry without racing the clock. Set before any stream opens.
+    #[cfg(test)]
+    pub(crate) fn first_retry(mut self, first_retry: Duration) -> Streams {
+        Arc::get_mut(&mut self.shared).expect("set before any stream opens").first_retry = first_retry;
+        self
     }
 
     /// A sweep that sees only `repositories`, so a test's sweep leaves other tests' rows alone.
@@ -299,7 +311,7 @@ async fn listen(shared: &Shared, repository: &RepositoryId, activity: &Activity)
 /// Runs the reconciles `repository`'s stream asks for, one at a time; a failed one is asked for
 /// again after the backoff.
 async fn apply(shared: &Shared, repository: &RepositoryId, activity: &Activity) -> Infallible {
-    let mut retry = FIRST_BACKOFF;
+    let mut retry = shared.first_retry;
     loop {
         activity.wake.notified().await;
         activity.pending.store(false, Ordering::SeqCst);
@@ -307,7 +319,7 @@ async fn apply(shared: &Shared, repository: &RepositoryId, activity: &Activity) 
         let pushes: Vec<Hint> = taken.values().cloned().collect();
         match reconcile(&shared.pool, &shared.bus, &shared.lore, repository, &pushes).await {
             Ok(_) => {
-                retry = FIRST_BACKOFF;
+                retry = shared.first_retry;
                 activity.reconciles.fetch_add(1, Ordering::SeqCst);
             }
             Err(e) => {

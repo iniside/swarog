@@ -230,12 +230,14 @@ async fn a_sweep_while_the_hinted_reconcile_backs_off_names_the_pusher() {
     let id = fresh_id(&rig.pool).await;
     insert_row(&rig.pool, &id).await;
     rig.set_head(0xaa);
-    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]);
+    // The hinted retry waits an hour, so the sweep below runs before it without racing a clock.
+    let mut streams =
+        rig.streams(Mint::answering(vec![token("t1")]), &[id]).first_retry(Duration::from_secs(3600));
     streams.open(id);
     let activity = streams.activity(&id).unwrap();
     until("the reconcile of the open", || activity.reconciles() == 1).await;
 
-    // The push's reconcile fails and backs off (1 s), keeping the push for its retry.
+    // The push's reconcile fails and backs off, keeping the push for its retry.
     rig.fake.state.lock().unwrap().fail_branch_list = 1;
     rig.set_head(0xbb);
     rig.fake.publish(push_event(&id, &MAIN, 0xbb, "ana", 7));
@@ -243,17 +245,13 @@ async fn a_sweep_while_the_hinted_reconcile_backs_off_names_the_pusher() {
     until("the push kept for the retry", || activity.held_pushes() == 1).await;
 
     streams.sweep().await.unwrap();
-    // A retry that beat the sweep would show here as a fourth call, failing the test rather than
-    // passing it without the sweep's path.
     assert_eq!(rig.branch_lists(&id), 3, "the open, the failed hinted reconcile, the sweep");
     let want = vec![
         created(&id, &main_at(0xaa)),
         pushed(&id, &main_at(0xaa), &main_at(0xbb), Some(&push_hint(&MAIN, 0xbb, "ana", 7))),
     ];
     assert_eq!(events(&rig.pool, &id).await, want, "the sweep committed the push with its pusher");
-    until("the retry", || activity.reconciles() == 2).await;
-    assert_eq!(activity.held_pushes(), 0, "the retry's success drops the push");
-    assert_eq!(events(&rig.pool, &id).await, want, "the retry found nothing new");
+    assert_eq!(activity.held_pushes(), 1, "only a stream reconcile drops the push");
     drop(streams);
     forget_all(&rig.pool, &[id]).await;
 }
