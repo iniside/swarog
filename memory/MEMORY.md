@@ -41,6 +41,7 @@
 - [Proportional verification and scope](proportional-verification-and-scope.md) — smallest check that proves the step; no extra rounds or side work
 - [C# client: leave it alone](csharp-client-after-contract-is-final.md) — not in any plan; don't fix, schedule or raise it until the owner asks
 - [Plan while long tests run](plan-while-long-tests-run.md) — write the next plan during the plan-end verification, not after
+- [Report gaps, don't auto-todo](report-gaps-dont-auto-todo.md) — new gaps go to the owner as a decision list; todo only on owner say-so
 - [Team = solo + agents](team-is-solo-plus-agents-forever.md) — scaling means more agents; speak as we/our
 
 ## Project / architecture / decisions
