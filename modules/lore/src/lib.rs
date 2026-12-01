@@ -38,14 +38,20 @@
 //! It shares the bridge's config and token cache and builds its own loreserver client; with
 //! `LORE_GRPC_URL` unset its loreserver-backed calls answer Unavailable.
 //!
-//! `migrate` refuses a `lore.repositories` without the `registered_by` and `granted` columns
-//! (`CREATE TABLE IF NOT EXISTS` keeps an older table): the remedy is `DROP SCHEMA lore
-//! CASCADE` and a fresh boot, no data migration.
+//! Every `lore.*` event is also a `lore.events` row written in its transaction (`event_log.rs`),
+//! with no foreign key, so an unregister keeps its own event; the admin pages read it.
+//! `lore.locks.locked_at` is the time Lore took the lock, `NULL` when Lore sent none.
+//! `lore.billing_snapshots` holds the seat counts the billing page reads.
+//!
+//! `migrate` refuses a `lore.repositories` without the `registered_by` and `granted` columns and
+//! a `lore.locks` without `locked_at` (`CREATE TABLE IF NOT EXISTS` keeps an older table): the
+//! remedy is `DROP SCHEMA lore CASCADE` and a fresh boot, no data migration.
 
 mod admin;
 mod bridge;
 mod catalog;
 mod client;
+mod event_log;
 mod grpc;
 mod leader;
 mod reconcile;
@@ -91,7 +97,25 @@ CREATE TABLE IF NOT EXISTS lore.locks (
 	hash       bytea NOT NULL,
 	path       text  NOT NULL,
 	owner      text  NOT NULL,
+	locked_at  timestamptz,
 	CONSTRAINT locks_pkey PRIMARY KEY (repository, branch, hash)
+);
+
+CREATE TABLE IF NOT EXISTS lore.events (
+	id         bigserial   CONSTRAINT events_pkey PRIMARY KEY,
+	at         timestamptz NOT NULL DEFAULT now(),
+	repository bytea       NOT NULL CONSTRAINT events_repository_check CHECK (octet_length(repository) = 16),
+	topic      text        NOT NULL,
+	branch     bytea       CONSTRAINT events_branch_check CHECK (octet_length(branch) = 16),
+	actor      text,
+	summary    jsonb       NOT NULL
+);
+CREATE INDEX IF NOT EXISTS events_at_idx ON lore.events (at);
+CREATE INDEX IF NOT EXISTS events_repository_at_idx ON lore.events (repository, at);
+
+CREATE TABLE IF NOT EXISTS lore.billing_snapshots (
+	at    timestamptz CONSTRAINT billing_snapshots_pkey PRIMARY KEY DEFAULT now(),
+	seats integer     NOT NULL CONSTRAINT billing_snapshots_seats_check CHECK (seats >= 0)
 );"#;
 
 /// The audience of the Lore CLI login client's tokens.
@@ -163,7 +187,7 @@ impl Module for Lore {
         let pool = ctx
             .db()
             .ok_or_else(|| anyhow::anyhow!("lore requires a DB pool"))?;
-        refuse_stale_repositories(pool, "lore").await?;
+        refuse_stale_tables(pool, "lore").await?;
         Ddl::new(pool).sql(SCHEMA_DDL).run().await?;
         Ok(())
     }
@@ -297,24 +321,30 @@ fn login_audience(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow::Result<Opti
     Ok(Some(audience))
 }
 
-/// Refuses an existing `{schema}.repositories` without a column the registry writes:
-/// `CREATE TABLE IF NOT EXISTS` keeps an older table. An absent table passes; the DDL creates it.
-async fn refuse_stale_repositories(pool: &sqlx::PgPool, schema: &str) -> anyhow::Result<()> {
-    for column in ["registered_by", "granted"] {
+/// The columns added to a table after its first release, which `CREATE TABLE IF NOT EXISTS`
+/// never adds to an older table.
+const ADDED_COLUMNS: [(&str, &str); 3] =
+    [("repositories", "registered_by"), ("repositories", "granted"), ("locks", "locked_at")];
+
+/// Refuses an existing `{schema}` table without one of [`ADDED_COLUMNS`]. An absent table
+/// passes; the DDL creates it.
+async fn refuse_stale_tables(pool: &sqlx::PgPool, schema: &str) -> anyhow::Result<()> {
+    for (table, column) in ADDED_COLUMNS {
         let stale: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM information_schema.tables \
-                             WHERE table_schema = $1 AND table_name = 'repositories') \
+                             WHERE table_schema = $1 AND table_name = $2) \
                 AND NOT EXISTS (SELECT 1 FROM information_schema.columns \
-                                 WHERE table_schema = $1 AND table_name = 'repositories' \
-                                   AND column_name = $2)",
+                                 WHERE table_schema = $1 AND table_name = $2 \
+                                   AND column_name = $3)",
         )
         .bind(schema)
+        .bind(table)
         .bind(column)
         .fetch_one(pool)
         .await?;
         if stale {
             anyhow::bail!(
-                "lore: {schema}.repositories has no {column} column. \
+                "lore: {schema}.{table} has no {column} column. \
                  Remedy: DROP SCHEMA {schema} CASCADE; and reboot."
             );
         }

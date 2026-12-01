@@ -221,12 +221,34 @@ fn lock_of(repository: &RepositoryId, lock: lore_wire::urc::lock::Lock) -> Optio
         );
         return None;
     }
+    let locked_at = lock.locked_at.and_then(|at| {
+        let micros = micros(at.seconds, at.nanos);
+        if micros.is_none() {
+            tracing::warn!(repository = %to_hex(repository), seconds = at.seconds, "lore: kept a lock without its locked_at, out of range");
+        }
+        micros
+    });
     Some(Lock {
         branch: resource.branch.to_vec(),
         hash: resource.hash.to_vec(),
         path: resource.description,
         owner: lock.owner,
+        locked_at,
     })
+}
+
+/// The first and last second of years 1 to 9999 since the Unix epoch, the range
+/// `reconcile::timestamp` writes.
+const MIN_SECONDS: i64 = -62_135_596_800;
+const MAX_SECONDS: i64 = 253_402_300_799;
+
+/// A protobuf `Timestamp` in microseconds since the Unix epoch, sub-microsecond digits dropped;
+/// `None` outside years 1 to 9999 or with `nanos` outside 0 to 999 999 999.
+pub(crate) fn micros(seconds: i64, nanos: i32) -> Option<i64> {
+    if !(MIN_SECONDS..=MAX_SECONDS).contains(&seconds) || !(0..1_000_000_000).contains(&nanos) {
+        return None;
+    }
+    Some(seconds * 1_000_000 + i64::from(nanos / 1_000))
 }
 
 trait Io: AsyncRead + AsyncWrite + Send + Unpin {}

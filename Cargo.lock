@@ -2764,6 +2764,7 @@ dependencies = [
  "registry",
  "rustls",
  "rustls-platform-verifier",
+ "serde",
  "serde_json",
  "sqlx",
  "testdb",

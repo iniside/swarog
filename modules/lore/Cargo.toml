@@ -29,6 +29,9 @@ lore-wire = { workspace = true }
 # transaction that settles a registration.
 bus = { workspace = true }
 loreevents = { workspace = true }
+# `lore.events` keeps each emitted event's payload as its summary (`event_log.rs`).
+serde = { workspace = true }
+serde_json = { workspace = true }
 tonic = { workspace = true }
 # The event bridge's https dial to loreserver through its own connector: rustls on the ring
 # provider (tokio-rustls), the OS trust store (rustls-platform-verifier), and hyper-util's
@@ -49,7 +52,6 @@ tracing = { workspace = true }
 testdb = { workspace = true }
 # A real durable plane over the test pool, so an emitted event is a real `asyncevents.events` row.
 asyncevents = { workspace = true }
-serde_json = { workspace = true }
 # The fake loreserver: a loopback HTTP/2 server (over TLS with an rcgen test CA) serving
 # lore-wire's server side.
 rcgen = { workspace = true }

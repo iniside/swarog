@@ -570,7 +570,7 @@ async fn the_schema_runs_twice_and_holds_16_byte_ids() {
 }
 
 #[tokio::test]
-async fn migrate_refuses_a_repositories_table_without_the_grant_columns() {
+async fn migrate_refuses_tables_without_their_added_columns() {
     let Some(pool) = test_pool().await else { return };
     let schema: String = sqlx::query_scalar("SELECT 'lore_stale_' || replace(gen_random_uuid()::text, '-', '')")
         .fetch_one(&pool)
@@ -580,17 +580,22 @@ async fn migrate_refuses_a_repositories_table_without_the_grant_columns() {
         let pool = pool.clone();
         async move { sqlx::query(&sql).execute(&pool).await.unwrap() }
     };
-    refuse_stale_repositories(&pool, &schema).await.expect("an absent table passes");
+    refuse_stale_tables(&pool, &schema).await.expect("an absent table passes");
     run(format!("CREATE SCHEMA {schema}")).await;
     run(format!("CREATE TABLE {schema}.repositories (id bytea PRIMARY KEY, name text NOT NULL)")).await;
-    let refused = refuse_stale_repositories(&pool, &schema).await.unwrap_err().to_string();
+    let refused = refuse_stale_tables(&pool, &schema).await.unwrap_err().to_string();
     let remedy = format!("DROP SCHEMA {schema} CASCADE");
-    assert!(refused.contains("no registered_by column") && refused.contains(&remedy), "{refused}");
+    assert!(refused.contains("repositories has no registered_by column") && refused.contains(&remedy), "{refused}");
     run(format!("ALTER TABLE {schema}.repositories ADD COLUMN registered_by text NOT NULL")).await;
-    let refused = refuse_stale_repositories(&pool, &schema).await.unwrap_err().to_string();
-    assert!(refused.contains("no granted column") && refused.contains(&remedy), "{refused}");
+    let refused = refuse_stale_tables(&pool, &schema).await.unwrap_err().to_string();
+    assert!(refused.contains("repositories has no granted column") && refused.contains(&remedy), "{refused}");
     run(format!("ALTER TABLE {schema}.repositories ADD COLUMN granted boolean NOT NULL DEFAULT false")).await;
-    refuse_stale_repositories(&pool, &schema).await.expect("a current table passes");
+    refuse_stale_tables(&pool, &schema).await.expect("current repositories and an absent locks pass");
+    run(format!("CREATE TABLE {schema}.locks (repository bytea, branch bytea, hash bytea, path text, owner text)")).await;
+    let refused = refuse_stale_tables(&pool, &schema).await.unwrap_err().to_string();
+    assert!(refused.contains("locks has no locked_at column") && refused.contains(&remedy), "{refused}");
+    run(format!("ALTER TABLE {schema}.locks ADD COLUMN locked_at timestamptz")).await;
+    refuse_stale_tables(&pool, &schema).await.expect("current tables pass");
     run(format!("DROP SCHEMA {schema} CASCADE")).await;
 }
 
@@ -830,7 +835,8 @@ async fn registry(gate: Option<(Arc<Notify>, Arc<Notify>)>) -> Option<(PgPool, A
     Some((pool, fake, svc))
 }
 
-/// The `lore.repository_changed` events of `id`, oldest first, as `(change, name, by)`.
+/// The `lore.repository_changed` events of `id`, oldest first, as `(change, name, by)`, after
+/// asserting that `lore.events` holds the same events with `by` as their actor.
 async fn changes(pool: &PgPool, id: &RepositoryId) -> Vec<(String, String, String)> {
     let payloads: Vec<serde_json::Value> = sqlx::query_scalar(
         "SELECT payload FROM asyncevents.events WHERE topic = $1 AND payload->>'repository' = $2 ORDER BY tie_breaker",
@@ -840,6 +846,18 @@ async fn changes(pool: &PgPool, id: &RepositoryId) -> Vec<(String, String, Strin
     .fetch_all(pool)
     .await
     .unwrap();
+    let rows: Vec<(serde_json::Value, Option<String>)> =
+        sqlx::query_as("SELECT summary, actor FROM lore.events WHERE topic = $1 AND repository = $2 ORDER BY id")
+            .bind(loreevents::REPOSITORY_CHANGED.topic())
+            .bind(&id[..])
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    let want: Vec<(serde_json::Value, Option<String>)> = payloads
+        .iter()
+        .map(|payload| (payload.clone(), payload["by"].as_str().map(str::to_owned)))
+        .collect();
+    assert_eq!(rows, want, "lore.events holds exactly the emitted changes");
     payloads
         .into_iter()
         .map(|payload| {
@@ -898,12 +916,17 @@ async fn granted(pool: &PgPool, id: &RepositoryId) -> Option<bool> {
         .unwrap()
 }
 
-/// Deletes the rows of `ids`, and their `lore.repository_changed` events.
+/// Deletes the rows of `ids`, their `lore.events` rows and their `lore.repository_changed` events.
 async fn forget(pool: &PgPool, ids: &[RepositoryId]) {
     let hex: Vec<String> = ids.iter().map(|id| to_hex(id)).collect();
     let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
     sqlx::query("DELETE FROM lore.repositories WHERE id = ANY($1)")
-        .bind(ids)
+        .bind(&ids)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM lore.events WHERE repository = ANY($1)")
+        .bind(&ids)
         .execute(pool)
         .await
         .unwrap();
@@ -1889,6 +1912,7 @@ async fn user_get_and_user_find_answer_from_the_directory() {
 
 mod admin;
 mod bridge_config;
+mod event_log;
 mod fake_lore;
 mod leader;
 mod lore_client;

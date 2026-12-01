@@ -47,6 +47,8 @@ async fn the_reads_carry_partition_bearer_and_deadline() {
         let mut state = fake.state.lock().unwrap();
         state.branches = vec![wire_branch(&MAIN, "main", b"head-a"), wire_branch(&DEV, "dev", b"head-b")];
         state.locks = vec![wire_lock(&MAIN, b"hash", "Content/Map.umap", "ana")];
+        let at = state.locks[0].locked_at.get_or_insert_with(Default::default);
+        (at.seconds, at.nanos) = (1_700_000_000, 123_456_789);
         state.accept = Some("t1".into());
     }
     let addr = fake.serve(None).await;
@@ -63,7 +65,13 @@ async fn the_reads_carry_partition_bearer_and_deadline() {
     let locks = lore.locks(&REPO).await.unwrap();
     assert_eq!(
         locks,
-        vec![Lock { branch: MAIN.to_vec(), hash: b"hash".to_vec(), path: "Content/Map.umap".into(), owner: "ana".into() }]
+        vec![Lock {
+            branch: MAIN.to_vec(),
+            hash: b"hash".to_vec(),
+            path: "Content/Map.umap".into(),
+            owner: "ana".into(),
+            locked_at: Some(1_700_000_000_123_456),
+        }]
     );
     let seen = fake.seen();
     assert_eq!(seen.iter().map(|s| s.method).collect::<Vec<_>>(), vec!["BranchList", "Query"]);
@@ -102,7 +110,7 @@ async fn ids_that_are_not_16_bytes_are_skipped() {
     );
     assert_eq!(
         lore.locks(&REPO).await.unwrap(),
-        vec![Lock { branch: DEV.to_vec(), hash: b"hash".to_vec(), path: "b.txt".into(), owner: "bo".into() }]
+        vec![Lock { branch: DEV.to_vec(), hash: b"hash".to_vec(), path: "b.txt".into(), owner: "bo".into(), locked_at: None }]
     );
 }
 

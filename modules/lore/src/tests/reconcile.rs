@@ -89,6 +89,7 @@ fn lock(owner: &str) -> Lock {
         hash: HASH.to_vec(),
         path: "Content/Maps/Level1.umap".into(),
         owner: owner.into(),
+        locked_at: None,
     }
 }
 
@@ -138,14 +139,44 @@ fn lock_changed(id: &RepositoryId, l: &Lock, locked: bool) -> (String, serde_jso
     (loreevents::LOCK_CHANGED.topic().to_string(), serde_json::to_value(changed).unwrap())
 }
 
-/// Every `lore.*` event of `id` other than `repository_changed`, oldest first.
+/// Every `lore.*` event of `id` other than `repository_changed`, oldest first, after asserting
+/// that `lore.events` holds the same events in the same order: each emit wrote its row.
 pub(super) async fn events(pool: &PgPool, id: &RepositoryId) -> Vec<(String, serde_json::Value)> {
-    sqlx::query_as(
+    let emitted: Vec<(String, serde_json::Value)> = sqlx::query_as(
         "SELECT topic, payload FROM asyncevents.events
          WHERE topic LIKE 'lore.%' AND topic <> $1 AND payload->>'repository' = $2 ORDER BY tie_breaker",
     )
     .bind(loreevents::REPOSITORY_CHANGED.topic())
     .bind(to_hex(id))
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let rows: Vec<(String, serde_json::Value)> =
+        sqlx::query_as("SELECT topic, summary FROM lore.events WHERE repository = $1 AND topic <> $2 ORDER BY id")
+            .bind(&id[..])
+            .bind(loreevents::REPOSITORY_CHANGED.topic())
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    assert_eq!(rows, emitted, "lore.events holds exactly the emitted events");
+    emitted
+}
+
+/// The `lore.events` rows of `id` as `(topic, branch, actor)`, oldest first.
+async fn event_rows(pool: &PgPool, id: &RepositoryId) -> Vec<(String, Option<Vec<u8>>, Option<String>)> {
+    sqlx::query_as("SELECT topic, branch, actor FROM lore.events WHERE repository = $1 ORDER BY id")
+        .bind(&id[..])
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+/// The `locked_at` of each lock of `id`, in microseconds since the Unix epoch.
+async fn locked_at(pool: &PgPool, id: &RepositoryId) -> Vec<Option<i64>> {
+    sqlx::query_scalar(
+        "SELECT (extract(epoch FROM locked_at) * 1000000)::bigint FROM lore.locks WHERE repository = $1 ORDER BY branch, hash",
+    )
+    .bind(&id[..])
     .fetch_all(pool)
     .await
     .unwrap()
@@ -167,12 +198,18 @@ async fn held(pool: &PgPool, id: &RepositoryId) -> Vec<(Vec<u8>, Vec<u8>, String
         .unwrap()
 }
 
-/// Deletes the rows of `ids` (their state cascades) and every `lore.*` event of them.
+/// Deletes the rows of `ids` (their state cascades), their `lore.events` rows and every
+/// `lore.*` event of them.
 pub(super) async fn forget_all(pool: &PgPool, ids: &[RepositoryId]) {
     let hex: Vec<String> = ids.iter().map(|id| to_hex(id)).collect();
     let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
     sqlx::query("DELETE FROM lore.repositories WHERE id = ANY($1)")
-        .bind(ids)
+        .bind(&ids)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM lore.events WHERE repository = ANY($1)")
+        .bind(&ids)
         .execute(pool)
         .await
         .unwrap();
@@ -352,6 +389,7 @@ async fn a_failure_after_an_emit_rolls_back_the_state_and_the_emits() {
     reads.set_locks(vec![malformed]);
     reconcile(&pool, &bus, &reads, &id, &[]).await.expect_err("a lock on a 3-byte branch id breaks its CHECK");
     assert!(events(&pool, &id).await.is_empty(), "the branch_created emitted before the failure rolled back");
+    assert!(event_rows(&pool, &id).await.is_empty(), "its lore.events row rolled back with it");
     assert!(heads(&pool, &id).await.is_empty());
 
     reads.set_locks(vec![]);
@@ -467,5 +505,61 @@ async fn an_unregister_during_a_reconcile_waits_and_leaves_no_state_or_later_eve
 
     assert_eq!(reconcile(&pool, &bus, &*reads, &id, &[]).await.unwrap(), Reconciled::Absent);
     assert_eq!(events(&pool, &id).await.len(), 2, "nothing after the unregister");
+    forget_all(&pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn each_event_row_names_its_branch_and_actor() {
+    let _serial = SERIAL.lock().await;
+    let Some((pool, bus, fake, svc)) = bridge().await else { return };
+    let id = fresh_id(&pool).await;
+    insert_row(&pool, &id).await;
+    let reads = FakeReads::default();
+    let (a, b) = (branch(MAIN, "main", 0xaa), branch(MAIN, "main", 0xbb));
+    reads.set_branches(vec![a.clone(), branch(DEV, "dev", 0xcc)]);
+    reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap();
+    let hint = Hint { branch: MAIN.to_vec(), revision: b.head.clone(), pushed_by: "p1".into(), revision_number: 2 };
+    reads.set_branches(vec![b.clone()]);
+    reads.set_locks(vec![lock("p2")]);
+    reconcile(&pool, &bus, &reads, &id, std::slice::from_ref(&hint)).await.unwrap();
+    fake.holds_globally("p3", &["owner"]);
+    svc.unregister(player("p3"), id.to_vec()).await.unwrap();
+
+    let some = |s: &str| Some(s.to_string());
+    let want = vec![
+        ("lore.branch_created".to_string(), Some(MAIN.to_vec()), None),
+        ("lore.branch_created".to_string(), Some(DEV.to_vec()), None),
+        ("lore.branch_pushed".to_string(), Some(MAIN.to_vec()), some("p1")),
+        ("lore.branch_deleted".to_string(), Some(DEV.to_vec()), None),
+        ("lore.lock_changed".to_string(), Some(MAIN.to_vec()), some("p2")),
+        ("lore.repository_changed".to_string(), None, some("p3")),
+    ];
+    assert_eq!(event_rows(&pool, &id).await, want, "the unregister's row outlives the repository's");
+    forget_all(&pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn locked_at_follows_the_query_answer() {
+    let _serial = SERIAL.lock().await;
+    let Some((pool, bus, _, _)) = bridge().await else { return };
+    let id = fresh_id(&pool).await;
+    insert_row(&pool, &id).await;
+    let reads = FakeReads::default();
+    let (first, later) = (1_700_000_000_123_456, 1_700_000_100_000_001);
+    reads.set_locks(vec![Lock { locked_at: Some(first), ..lock("p1") }]);
+    assert_eq!(reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap(), Reconciled::Applied(1));
+    assert_eq!(locked_at(&pool, &id).await, vec![Some(first)]);
+    assert_eq!(
+        reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap(),
+        Reconciled::Applied(0),
+        "the stored time reads back exactly, so an unchanged lock is unchanged"
+    );
+
+    reads.set_locks(vec![Lock { locked_at: Some(later), ..lock("p1") }]);
+    assert_eq!(reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap(), Reconciled::Applied(2), "a release and a new lock");
+    assert_eq!(locked_at(&pool, &id).await, vec![Some(later)]);
+    reads.set_locks(vec![lock("p1")]);
+    reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap();
+    assert_eq!(locked_at(&pool, &id).await, vec![None], "Lore sent no time");
     forget_all(&pool, &[id]).await;
 }

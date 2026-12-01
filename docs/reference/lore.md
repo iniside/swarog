@@ -144,7 +144,11 @@ Operations:
 - `/readyz` check `lore-bridge` (only with the bridge) is red when the bridge loop died, or when this process leads
   and its last complete sweep, or its taking the lead, is more than 3 sweep periods old. A follower is green.
 - A repository registered before the bridge existed emits its whole current state once, on its first reconcile.
-- Schema change: `lore.branch_heads` and `lore.locks` are created by `migrate`; the contract is DROP and boot fresh.
+- Schema change: `lore.branch_heads`, `lore.locks` (with `locked_at`, Lore's lock time), `lore.events` and
+  `lore.billing_snapshots` are created by `migrate`; the contract is DROP and boot fresh. `migrate` refuses a
+  `lore.locks` without `locked_at` with the `DROP SCHEMA lore CASCADE` remedy.
+- Every emitted `lore.*` event is also a `lore.events` row (repository, topic, branch, actor, the payload as
+  `summary`) written in the same transaction; the table has no foreign key, so an unregister keeps its event.
 
 ## Rate limit
 

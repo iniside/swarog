@@ -10,20 +10,21 @@
 //! its inserting caller as [`registrant`], so a player and a client are never the same caller.
 //!
 //! Marking a row granted and deleting a granted row each emit `lore.repository_changed`
-//! (`registered`/`unregistered`) in the same transaction, so the event is durable iff the change
-//! is. A repeat that finds the row granted, a failed grant and the removal of a pending row emit
+//! (`registered`/`unregistered`) and write its `lore.events` row (`event_log.rs`) in the same
+//! transaction, so the event is durable iff the change is. A repeat that finds the row granted, a failed grant and the removal of a pending row emit
 //! nothing: only a granted row was ever announced.
 
 use std::fmt::Display;
 use std::sync::Arc;
 
 use authzapi::{Actions, AuthzQuery, AuthzWrite, Principal, PrincipalKind, Resources, MAX_CURSOR_BYTES};
-use bus::{AnyTx, Bus};
+use bus::Bus;
 use loreevents::{RepositoryChanged, CHANGE_REGISTERED, CHANGE_UNREGISTERED, REPOSITORY_CHANGED};
 use opsapi::{Error, Status};
 use sqlx::PgPool;
 
 use crate::catalog::{ACTIONS, KIND};
+use crate::event_log::{record, Row};
 use crate::store::{Marked, Registration, RepositoryId, Store};
 
 /// The global action that allows registering a repository. Swarog's own: never listed to Lore.
@@ -325,9 +326,10 @@ async fn emit_changed(
         change: change.to_string(),
         by,
     };
-    bus.emit_tx(AnyTx::new(&mut *conn), &REPOSITORY_CHANGED, &changed)
+    let row = Row { repository: id, branch: None, actor: Some(&changed.by) };
+    record(conn, bus, &REPOSITORY_CHANGED, &changed, row)
         .await
-        .map_err(internal)
+        .map_err(|e| Error::internal(e.to_string()))
 }
 
 fn internal(e: impl Display) -> Error {

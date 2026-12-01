@@ -1,18 +1,19 @@
 //! The bridge's state and its reconcile: what Lore last showed of a repository's branches and
 //! locks, in `lore.branch_heads` and `lore.locks`, and the transaction that diffs a fresh read
-//! of Lore against it and emits one durable `loreevents` event per difference. The state is the
-//! authority; the events are its diffs.
+//! of Lore against it and emits one durable `loreevents` event per difference, each with its
+//! `lore.events` row (`event_log.rs`). The state is the authority; the events are its diffs.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use bus::{AnyTx, Bus};
+use bus::Bus;
 use loreevents::{
     BranchCreated, BranchDeleted, BranchPushed, LockChanged, BRANCH_CREATED, BRANCH_DELETED, BRANCH_PUSHED, LOCK_CHANGED,
 };
 use sqlx::{PgConnection, PgPool};
 
+use crate::event_log::{record, Row};
 use crate::service::to_hex;
 use crate::store::RepositoryId;
 
@@ -27,13 +28,17 @@ pub(crate) struct Branch {
     pub(crate) head: Vec<u8>,
 }
 
-/// A held lock as Lore's lock `Query` shows it; `path` is the resource's description.
+/// A held lock as Lore's lock `Query` shows it; `path` is the resource's description and
+/// `locked_at` the time Lore took it, in microseconds since the Unix epoch, within years 1 to
+/// 9999 (`client::micros`), so it round-trips through `timestamptz` exactly and an unchanged
+/// lock compares equal. A changed `locked_at` is a release and a new lock.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Lock {
     pub(crate) branch: Vec<u8>,
     pub(crate) hash: Vec<u8>,
     pub(crate) path: String,
     pub(crate) owner: String,
+    pub(crate) locked_at: Option<i64>,
 }
 
 /// What Lore's stream said of a push: who pushed `revision` to `branch`, and its number.
@@ -65,6 +70,8 @@ pub(crate) enum Reconciled {
 
 type BranchKey = Vec<u8>;
 type LockKey = (Vec<u8>, Vec<u8>);
+/// A `lore.locks` row: branch, hash, path, owner and `locked_at` in microseconds.
+type LockRow = (Vec<u8>, Vec<u8>, String, String, Option<i64>);
 
 /// Reconciles `repository` in one transaction: locks its granted row, reads Lore while holding
 /// that lock, writes the new state and emits one event per difference. Reconciles and
@@ -142,9 +149,8 @@ async fn apply_branches(
                     branch_name: branch.name.clone(),
                     head: to_hex(&branch.head),
                 };
-                bus.emit_tx(AnyTx::new(&mut *conn), &BRANCH_CREATED, &created)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("lore: {e}"))?;
+                let row = Row { repository, branch: Some(&id[..]), actor: None };
+                record(conn, bus, &BRANCH_CREATED, &created, row).await?;
                 emitted += 1;
             }
             Some((name, head)) => {
@@ -171,9 +177,8 @@ async fn apply_branches(
                     pushed_by: hint.map(|hint| hint.pushed_by.clone()),
                     revision_number: hint.map(|hint| hint.revision_number),
                 };
-                bus.emit_tx(AnyTx::new(&mut *conn), &BRANCH_PUSHED, &pushed)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("lore: {e}"))?;
+                let row = Row { repository, branch: Some(&id[..]), actor: pushed.pushed_by.as_deref() };
+                record(conn, bus, &BRANCH_PUSHED, &pushed, row).await?;
                 emitted += 1;
             }
         }
@@ -190,23 +195,26 @@ async fn apply_branches(
             branch_name: name,
             last_head: to_hex(&head),
         };
-        bus.emit_tx(AnyTx::new(&mut *conn), &BRANCH_DELETED, &deleted)
-            .await
-            .map_err(|e| anyhow::anyhow!("lore: {e}"))?;
+        let row = Row { repository, branch: Some(&id[..]), actor: None };
+        record(conn, bus, &BRANCH_DELETED, &deleted, row).await?;
         emitted += 1;
     }
     Ok(emitted)
 }
 
 async fn apply_locks(conn: &mut PgConnection, bus: &Bus, repository: &RepositoryId, locks: Vec<Lock>) -> anyhow::Result<usize> {
-    let rows: Vec<(Vec<u8>, Vec<u8>, String, String)> =
-        sqlx::query_as("SELECT branch, hash, path, owner FROM lore.locks WHERE repository = $1")
-            .bind(&repository[..])
-            .fetch_all(&mut *conn)
-            .await?;
+    let rows: Vec<LockRow> = sqlx::query_as(
+        "SELECT branch, hash, path, owner, (extract(epoch FROM locked_at) * 1000000)::bigint
+           FROM lore.locks WHERE repository = $1",
+    )
+    .bind(&repository[..])
+    .fetch_all(&mut *conn)
+    .await?;
     let mut known: BTreeMap<LockKey, Lock> = rows
         .into_iter()
-        .map(|(branch, hash, path, owner)| ((branch.clone(), hash.clone()), Lock { branch, hash, path, owner }))
+        .map(|(branch, hash, path, owner, locked_at)| {
+            ((branch.clone(), hash.clone()), Lock { branch, hash, path, owner, locked_at })
+        })
         .collect();
     let seen: BTreeMap<LockKey, Lock> =
         locks.into_iter().map(|lock| ((lock.branch.clone(), lock.hash.clone()), lock)).collect();
@@ -219,14 +227,18 @@ async fn apply_locks(conn: &mut PgConnection, bus: &Bus, repository: &Repository
             release(conn, bus, repository, &held).await?;
             emitted += 1;
         }
-        sqlx::query("INSERT INTO lore.locks (repository, branch, hash, path, owner) VALUES ($1, $2, $3, $4, $5)")
-            .bind(&repository[..])
-            .bind(&lock.branch)
-            .bind(&lock.hash)
-            .bind(&lock.path)
-            .bind(&lock.owner)
-            .execute(&mut *conn)
-            .await?;
+        sqlx::query(
+            "INSERT INTO lore.locks (repository, branch, hash, path, owner, locked_at)
+             VALUES ($1, $2, $3, $4, $5, $6::timestamptz)",
+        )
+        .bind(&repository[..])
+        .bind(&lock.branch)
+        .bind(&lock.hash)
+        .bind(&lock.path)
+        .bind(&lock.owner)
+        .bind(lock.locked_at.map(timestamp))
+        .execute(&mut *conn)
+        .await?;
         emit_lock(conn, bus, repository, lock, true).await?;
         emitted += 1;
     }
@@ -256,8 +268,25 @@ async fn emit_lock(conn: &mut PgConnection, bus: &Bus, repository: &RepositoryId
         owner: lock.owner.clone(),
         locked,
     };
-    bus.emit_tx(AnyTx::new(&mut *conn), &LOCK_CHANGED, &changed)
-        .await
-        .map_err(|e| anyhow::anyhow!("lore: {e}"))?;
-    Ok(())
+    let row = Row { repository, branch: Some(&lock.branch[..]), actor: Some(&lock.owner) };
+    record(conn, bus, &LOCK_CHANGED, &changed, row).await
+}
+
+/// `micros` since the Unix epoch as a `timestamptz` literal in UTC with six fraction digits,
+/// exact where a float conversion would round. `micros` lies within years 1 to 9999.
+pub(crate) fn timestamp(micros: i64) -> String {
+    let (seconds, fraction) = (micros.div_euclid(1_000_000), micros.rem_euclid(1_000_000));
+    let (days, second) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+    // Days to the civil date (H. Hinnant, `civil_from_days`), in eras of 400 years from 0000-03-01.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let (hour, minute, sec) = (second / 3_600, second % 3_600 / 60, second % 60);
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{sec:02}.{fraction:06}+00")
 }
