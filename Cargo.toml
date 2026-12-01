@@ -257,12 +257,14 @@ url = "2"
 # tree through rustls; aws-lc-rs must stay out.
 ring = "0.17"
 
-# gRPC for Lore's user service (`vendor/lore-wire`). tonic without its defaults: `codegen`
-# and `channel` are what the generated stubs use; `router` (axum 0.8) and every TLS feature
-# stay off. The `dep-invariants` verify stage holds the lock to one axum and no aws-lc.
+# gRPC for Lore's services (`vendor/lore-wire`). tonic without its defaults: `codegen`
+# and `channel` are what the generated stubs use; `router` (axum 0.8) and TLS stay off
+# here, and only `modules/lore` enables `tls-ring` on its own dependency line. The
+# `dep-invariants` verify stage holds the lock to one axum and no aws-lc.
 tonic = { version = "0.14.6", default-features = false, features = ["codegen", "channel"] }
 tonic-prost = "0.14.6"
 prost = "0.14"
+prost-types = "0.14"
 
 # SHA-256 for the apikeys module: API-key secrets are high-entropy, so they are
 # stored as a deterministic SHA-256 digest (indexable O(1) lookup + show-once +

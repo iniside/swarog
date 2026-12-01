@@ -23,7 +23,8 @@ authzapi = { workspace = true }
 accountsapi = { workspace = true }
 # `lore.user.v1`: Lore's vendored wire types and stubs, served on the process router.
 lore-wire = { workspace = true }
-tonic = { workspace = true }
+# The lore event bridge dials loreserver over https when configured: ring only, aws-lc-rs must stay out.
+tonic = { workspace = true, features = ["tls-ring"] }
 axum = { workspace = true }
 futures = { workspace = true }
 sqlx = { workspace = true }
