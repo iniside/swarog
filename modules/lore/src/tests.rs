@@ -900,7 +900,7 @@ async fn granted(pool: &PgPool, id: &RepositoryId) -> Option<bool> {
 
 /// Deletes the rows of `ids`, and their `lore.repository_changed` events.
 async fn forget(pool: &PgPool, ids: &[RepositoryId]) {
-    let hex: Vec<String> = ids.iter().map(to_hex).collect();
+    let hex: Vec<String> = ids.iter().map(|id| to_hex(id)).collect();
     let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
     sqlx::query("DELETE FROM lore.repositories WHERE id = ANY($1)")
         .bind(ids)
@@ -1814,7 +1814,7 @@ async fn repository_list_streams_every_page_to_each_caller() {
         fake.holds_on("client ci", &id, &["read"]);
         ids.push(id);
     }
-    *fake.only.lock().unwrap() = ids.iter().map(to_hex).collect();
+    *fake.only.lock().unwrap() = ids.iter().map(|id| to_hex(id)).collect();
 
     for (token, held) in [(LOGIN_P1, names(&["read", "owner"])), (EXCHANGED_P1, names(&["read", "owner"])), (SERVICE_CI, names(&["read"]))] {
         let listed = list_all(&router, token).await.unwrap();
@@ -1886,3 +1886,5 @@ async fn user_get_and_user_find_answer_from_the_directory() {
     let found = users(&router).user_find(bearing(find(Some(Query::Username("Ada#1234".into()))), LOGIN_P1)).await;
     assert_code(found, Code::Unavailable, "accounts unreachable");
 }
+
+mod reconcile;

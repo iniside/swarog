@@ -35,6 +35,8 @@
 
 mod catalog;
 mod grpc;
+#[cfg_attr(not(test), expect(dead_code, reason = "no bridge task calls the reconcile yet"))]
+mod reconcile;
 mod service;
 mod store;
 
@@ -59,6 +61,23 @@ CREATE TABLE IF NOT EXISTS lore.repositories (
 	registered_by text        NOT NULL,
 	granted       boolean     NOT NULL DEFAULT false,
 	registered_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS lore.branch_heads (
+	repository bytea NOT NULL REFERENCES lore.repositories (id) ON DELETE CASCADE,
+	branch     bytea NOT NULL CONSTRAINT branch_heads_branch_check CHECK (octet_length(branch) = 16),
+	name       text  NOT NULL,
+	head       bytea NOT NULL,
+	CONSTRAINT branch_heads_pkey PRIMARY KEY (repository, branch)
+);
+
+CREATE TABLE IF NOT EXISTS lore.locks (
+	repository bytea NOT NULL REFERENCES lore.repositories (id) ON DELETE CASCADE,
+	branch     bytea NOT NULL CONSTRAINT locks_branch_check CHECK (octet_length(branch) = 16),
+	hash       bytea NOT NULL,
+	path       text  NOT NULL,
+	owner      text  NOT NULL,
+	CONSTRAINT locks_pkey PRIMARY KEY (repository, branch, hash)
 );"#;
 
 /// The audience of the Lore CLI login client's tokens.

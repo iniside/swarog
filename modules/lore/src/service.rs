@@ -378,9 +378,9 @@ fn parse_cursor(cursor: &str) -> Result<Cursor, Error> {
     }
 }
 
-/// The authz resource of a repository: its id as 32 lowercase hex characters.
-pub(crate) fn to_hex(id: &RepositoryId) -> String {
-    id.iter().map(|b| format!("{b:02x}")).collect()
+/// `bytes` as lowercase hex; a repository id's is its authz resource, 32 characters.
+pub(crate) fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The id a resource names, `None` unless it is 32 lowercase hex characters.
