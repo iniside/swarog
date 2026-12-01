@@ -111,7 +111,7 @@ fn contains_pattern_takes_the_needle_literally() {
     assert_eq!(contains_pattern(r"a%b_c\d"), r"%a\%b\_c\\d%");
 }
 
-/// H11: each of the 16 topics derives actor, action, target and detail from its payload
+/// H11: each logged topic derives actor, action, target and detail from its payload
 /// (field names from `api/*/events` and `controlplane::events::AdminAction`); the config
 /// value never shows.
 #[tokio::test(flavor = "multi_thread")]

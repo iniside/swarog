@@ -15,13 +15,8 @@
 //! topics are DURABLE here: audit subscribes with [`bus::Bus::on_tx_raw`] (untyped
 //! durable), and the transport hands the raw JSON and runs the ledger insert inside its
 //! per-`(event_id,"audit")` delivery tx (effect + checkpoint commit together) —
-//! exactly-once in BOTH topologies. The
-//! producers each emit durably by their respective steps (characters today; config
-//! Step 5; accounts Step 6; match Step 10; wallet Step 3 of the wallet-module plan;
-//! friends Step 3 of the friends-module plan; groups Step 5 of the groups-membership
-//! plan; lore's `repository_changed` Step 2 of the lore-event-bridge plan, its branch and
-//! lock topics by the bridge's later steps) — each topic in [`DURABLE_TOPICS`] gets a real producer by its own step: the
-//! owning module `emit_tx`'s it atomic with its own domain write,
+//! exactly-once in BOTH topologies. Each topic in [`DURABLE_TOPICS`] is emitted by its
+//! owning module with `emit_tx`, atomic with its own domain write,
 //! landing it in the shared event log, and audit's own pull subscription drains it
 //! from its checkpoint — no relay, no HTTP hop.
 //!

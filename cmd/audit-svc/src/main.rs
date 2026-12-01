@@ -6,7 +6,7 @@
 //!
 //! Unlike the pure aggregators (gateway-svc/admin-svc) audit OWNS a schema (`audit`),
 //! so this process needs a DB pool and thus hosts the durable-events plane (app-owned,
-//! DB ⇒ plane). Its pull workers drain audit's sixteen consumer-owned ledger
+//! DB ⇒ plane). Its pull workers drain audit's consumer-owned ledger
 //! subscriptions (`audit.<topic-kebab>.v1`) and its prune subscription from the shared
 //! XID-ordered log; audit's `on_tx_raw` handlers record each event on the handed
 //! delivery tx, atomically with the cursor
