@@ -2,10 +2,6 @@
 //! repository's page head, Branches tab and Protection form, all from lore's own tables. Each function is one statement on the caller's connection and writes
 //! nothing (the provider writes no lore table). Times and ages come from the database clock.
 
-// The repository page's provider code (step 9f, task a2) is the first caller of the
-// repository-page reads; it removes this.
-#![cfg_attr(not(test), expect(dead_code, reason = "the repository page's provider is not wired yet"))]
-
 use sqlx::{PgConnection, Row};
 
 use crate::store::RepositoryId;

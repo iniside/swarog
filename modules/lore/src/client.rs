@@ -159,7 +159,6 @@ impl LoreClient {
 
     /// Protects `branch` of `repository` (`on`) or lifts its protection, through the legacy
     /// `urc.rpc.RevisionService`, which needs repository administration. No RPC reads the bit back.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no admin page calls it yet; the first caller removes this"))]
     pub(crate) async fn protect(&self, repository: &RepositoryId, branch: &[u8], on: bool) -> anyhow::Result<()> {
         let what = if on { "BranchProtect" } else { "BranchUnprotect" };
         self.authorized(what, |token| async move {

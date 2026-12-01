@@ -18,6 +18,12 @@ _None._
 
 ## Open
 
+### Known limits (lore-admin-pages step 9f)
+
+- [ ] **No copy carrier for the clone URL outside a panel's code block**
+  The repository header's Clone URL and the Repositories row menu's "Copy clone URL" cannot be copied:
+  `Then::Copy` copies only a panel's `PropertyList::code` (`core/controlplane`), and neither place is one.
+
 ### Known limits (lore-event-bridge step 4d)
 
 - [ ] **A setup error in the stream loops warns once per repository**

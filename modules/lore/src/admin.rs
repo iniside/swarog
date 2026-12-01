@@ -14,18 +14,23 @@ use std::sync::{Arc, OnceLock};
 use async_trait::async_trait;
 use controlplane::{
     ago, ActionDecl, ActionPoint, Align, Cell, CellKind, Column, ContributionDecl, DataTable, Delta, Emphasis,
-    Field, FieldKind, FilterDef, FilterKind, FormSpec, InvokeCall, InvokeOutcome, KpiTile, Layout, Link, Manifest,
-    NavEntry, NavSection, Noun, PageDecl, PageInfo, Palette, PanelBody, PanelQuery, Point, Primitive, Provider,
-    ReasonReq, Role, Row, SearchHit, SearchQuery, SortDir, Then, Tone, DEFAULT_PANEL_DEADLINE_MS,
+    EntityHeader, EntityKindDecl, EntityRef, Field, FieldKind, FilterDef, FilterKind, FormSpec, InvokeCall,
+    InvokeOutcome, KpiTile, Layout, Link, Manifest, NavEntry, NavSection, Noun, PageDecl, PageInfo, Palette,
+    PanelBody, PanelQuery, Point, Primitive, Provider, ReasonReq, Role, Row, SearchDecl, SearchHit, SearchQuery,
+    SortDir, Then, Tone, DEFAULT_PANEL_DEADLINE_MS, DEFAULT_SEARCH_DEADLINE_MS,
 };
 use opsapi::Error;
 use sqlx::PgPool;
 use tonic::Code;
 
-use crate::admin_reads::{self, After, LockFilter, RepoQuery, RepoRow, Tiles};
+use crate::admin_reads::{
+    self, After, BranchAfter, BranchQuery, BranchRow, BranchTopics, LockFilter, RepoDetail, RepoHit, RepoQuery, RepoRow,
+    Tiles,
+};
 use crate::bridge::{Bridge, HealthTarget};
 use crate::client::{Answered, LoreClient, NewRepository};
 use crate::service::{from_hex, to_hex};
+use crate::store::RepositoryId;
 use crate::token::is_setup_error;
 
 const MODULE: &str = "lore";
@@ -68,6 +73,37 @@ pub(crate) const PARAM_LOCKS: &str = "locks";
 pub(crate) const WITH_LOCKS: &str = "with locks";
 pub(crate) const WITHOUT_LOCKS: &str = "without locks";
 
+/// The entity kind of a repository; its id is the 32-character lowercase hex id, the authz
+/// resource form.
+pub(crate) const KIND: &str = "repository";
+
+/// The repository page's head, facts, Branches tab and label.
+pub(crate) const REPO_HEADER: &str = "repo.header";
+pub(crate) const REPO_FACT_LAST_PUSH: &str = "repo.fact.last_push";
+pub(crate) const REPO_FACT_CLONE: &str = "repo.fact.clone";
+pub(crate) const REPO_FACT_ID: &str = "repo.fact.id";
+pub(crate) const REPO_FACT_REGISTERED: &str = "repo.fact.registered";
+pub(crate) const REPO_FACT_REGISTERED_BY: &str = "repo.fact.registered_by";
+pub(crate) const TAB_BRANCHES: &str = "branches";
+pub(crate) const REPO_BRANCHES: &str = "repo.branches";
+pub(crate) const REPO_PROTECTION: &str = "repo.protection";
+pub(crate) const REPO_BRANCHES_COUNT: &str = "repo.branches.count";
+pub(crate) const REPO_LABEL: &str = "repo.label";
+
+/// The Branches tab's URL key naming the selected branch, which a branch name links to.
+pub(crate) const PARAM_BRANCH: &str = "branch";
+
+/// The Protection form's Save and its fields.
+pub(crate) const REPO_PROTECTION_SAVE: &str = "repo.protection.save";
+pub(crate) const FIELD_BRANCH: &str = "branch";
+pub(crate) const FIELD_PROTECTED: &str = "protected";
+pub(crate) const NO_SUCH_BRANCH: &str = "No branch of this repository has this name.";
+pub(crate) const SEVERAL_BRANCHES: &str = "Several branches of this repository have this name.";
+pub(crate) const PROTECTION_NOTE: &str = "Calls BranchProtect / BranchUnprotect on loreserver.";
+
+/// The search palette's hits per query.
+pub(crate) const SEARCH_LIMIT: u32 = 4;
+
 /// Rows per table page.
 pub(crate) const PAGE_SIZE: usize = 25;
 
@@ -87,11 +123,18 @@ pub(crate) struct LoreAdmin {
     /// `LORE_HTTP_URL`, the health check's target; `None` when unset.
     #[expect(dead_code, reason = "no admin page reads it yet; the first reader removes this")]
     health: Option<HealthTarget>,
+    /// `LORE_CLONE_HOST`, the host of a repository's clone URL; `None` when unset.
+    clone_host: Option<String>,
 }
 
 impl LoreAdmin {
-    pub(crate) fn new(pool: PgPool, bridge: Option<Arc<Bridge>>, health: Option<HealthTarget>) -> LoreAdmin {
-        LoreAdmin { pool, bridge, client: OnceLock::new(), health }
+    pub(crate) fn new(
+        pool: PgPool,
+        bridge: Option<Arc<Bridge>>,
+        health: Option<HealthTarget>,
+        clone_host: Option<String>,
+    ) -> LoreAdmin {
+        LoreAdmin { pool, bridge, client: OnceLock::new(), health, clone_host }
     }
 
     /// The provider's loreserver client, built once over the bridge's token cache.
@@ -187,6 +230,132 @@ impl LoreAdmin {
             _ => Err(Error::unavailable(format!("{e:#}"))),
         }
     }
+
+    /// The granted repository `entity` names with its page head, or NotFound.
+    async fn detail(&self, entity: Option<&EntityRef>) -> Result<(RepositoryId, RepoDetail), Error> {
+        let id = repository_of(entity)?;
+        let mut conn = self.conn().await?;
+        let repo = admin_reads::repository(&mut conn, &id, loreevents::BRANCH_PUSHED.topic()).await.map_err(db_error)?;
+        Ok((id, repo.ok_or_else(|| no_repository(&id))?))
+    }
+
+    /// One fact of the repository page's head.
+    async fn fact(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
+        let (id, repo) = self.detail(req.entity.as_ref()).await?;
+        let cell = match req.contribution.as_str() {
+            REPO_FACT_LAST_PUSH => last_push_fact(&repo),
+            REPO_FACT_CLONE => clone_fact(self.clone_host.as_deref(), &repo.name),
+            REPO_FACT_ID => cell(CellKind::Mono, to_hex(&id)),
+            REPO_FACT_REGISTERED => cell(CellKind::Text, format!("registered {}", repo.registered_at)),
+            _ => registered_by_fact(&repo.registered_by),
+        };
+        Ok(PanelBody::new(Primitive::Cell(cell)))
+    }
+
+    async fn branch_count(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
+        let (id, _) = self.detail(req.entity.as_ref()).await?;
+        let mut conn = self.conn().await?;
+        let count = admin_reads::branch_count(&mut conn, &id).await.map_err(db_error)?;
+        Ok(PanelBody::new(Primitive::Cell(cell(CellKind::Number, count.to_string()))))
+    }
+
+    /// The Branches table; the selected branch (`PARAM_BRANCH`, else the first) is highlighted.
+    async fn branches(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
+        let (id, _) = self.detail(req.entity.as_ref()).await?;
+        let search = req.search.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let after = req.cursor.as_deref().map(parse_branch_cursor).transpose()?;
+        let query = BranchQuery {
+            repository: &id,
+            topics: branch_topics(),
+            search,
+            after: after.as_ref(),
+            limit: PAGE_SIZE as i64 + 1,
+        };
+        let mut conn = self.conn().await?;
+        let rows = admin_reads::branches(&mut conn, &query).await.map_err(db_error)?;
+        let all = admin_reads::branch_count(&mut conn, &id).await.map_err(db_error)?;
+        let wanted = req.params.get(PARAM_BRANCH).map(String::as_str);
+        let selected = admin_reads::selected_branch(&mut conn, &id, wanted).await.map_err(db_error)?;
+        Ok(branches_body(&id, rows, all, search.is_some(), selected.as_deref()))
+    }
+
+    /// The Protection form on the selected branch (`PARAM_BRANCH`, else the first).
+    async fn protection(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
+        let (id, _) = self.detail(req.entity.as_ref()).await?;
+        let mut conn = self.conn().await?;
+        let names = admin_reads::branch_names(&mut conn, &id).await.map_err(db_error)?;
+        Ok(protection_body(names, req.params.get(PARAM_BRANCH).map(String::as_str)))
+    }
+
+    /// Each requested repository's name, keyed by its id; an id naming no granted repository is
+    /// left out.
+    async fn labels(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
+        let ids: Vec<RepositoryId> = req.refs.iter().filter_map(|r| from_hex(r)).collect();
+        if ids.is_empty() {
+            return Ok(PanelBody::new(Primitive::ColumnCells(BTreeMap::new())));
+        }
+        let mut conn = self.conn().await?;
+        let names = admin_reads::names(&mut conn, &ids).await.map_err(db_error)?;
+        let cells = names.into_iter().map(|(id, name)| (to_hex(&id), cell(CellKind::Text, name)));
+        Ok(PanelBody::new(Primitive::ColumnCells(cells.collect())))
+    }
+
+    /// Protects or unprotects the branch the form names: its id is looked up by name in
+    /// `lore.branch_heads`. Loreserver reports no state back, so the answer says only what was sent.
+    async fn protect(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
+        let lore = self.lore()?;
+        let (id, _) = self.detail(req.entity.as_ref()).await?;
+        let (name, on) = match protection_input(&req.input) {
+            Ok(input) => input,
+            Err(errors) => return Ok(InvokeOutcome::FieldErrors(errors)),
+        };
+        let mut conn = self.conn().await?;
+        let ids = admin_reads::branch_ids(&mut conn, &id, &name).await.map_err(db_error)?;
+        drop(conn);
+        let branch = match ids.as_slice() {
+            [branch] => branch,
+            [] => return Ok(field_error(FIELD_BRANCH, NO_SUCH_BRANCH)),
+            _ => return Ok(field_error(FIELD_BRANCH, SEVERAL_BRANCHES)),
+        };
+        let what = if on { "BranchProtect" } else { "BranchUnprotect" };
+        match lore.protect(&id, branch, on).await {
+            Ok(()) => Ok(InvokeOutcome::Ok {
+                message: format!("Sent {what} for {name}; loreserver does not report the state back."),
+                reveal: None,
+                redirect: None,
+            }),
+            Err(e) => Err(self.protect_error(e)),
+        }
+    }
+
+    fn protect_error(&self, e: anyhow::Error) -> Error {
+        if is_setup_error(&e) {
+            return Error::unavailable(format!("{e:#}"));
+        }
+        match e.downcast_ref::<Answered>().map(|a| a.code) {
+            Some(Code::PermissionDenied) => {
+                let client = self.bridge.as_ref().map_or("", |b| b.config.client_id.as_str());
+                Error::unavailable(format!(
+                    "lore: the service client {client} needs lore's global admin role to protect a branch \
+                     (docs/reference/lore.md): {e:#}"
+                ))
+            }
+            Some(Code::InvalidArgument) => Error::invalid(format!("{e:#}")),
+            _ => Error::unavailable(format!("{e:#}")),
+        }
+    }
+
+    /// Granted repositories whose name contains the query, as palette hits.
+    async fn search_repositories(&self, req: &SearchQuery) -> Result<Vec<SearchHit>, Error> {
+        let q = req.q.trim();
+        if req.kind != KIND || q.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut conn = self.conn().await?;
+        let limit = i64::from(req.limit.min(SEARCH_LIMIT));
+        let hits = admin_reads::search(&mut conn, q, limit).await.map_err(db_error)?;
+        Ok(hits.iter().map(search_hit).collect())
+    }
 }
 
 /// The form's input as a repository to create, or the errors of each field.
@@ -215,6 +384,228 @@ fn db_error(e: sqlx::Error) -> Error {
     Error::internal(format!("{MODULE}: {e}"))
 }
 
+/// The repository an entity names: Invalid for no entity or another kind, NotFound for an id
+/// that is not 32 lowercase hex characters.
+fn repository_of(entity: Option<&EntityRef>) -> Result<RepositoryId, Error> {
+    let entity = entity.ok_or_else(|| Error::invalid(format!("{MODULE}: no {KIND} named")))?;
+    if entity.kind != KIND {
+        return Err(Error::invalid(format!("{MODULE}: {:?} is not a {KIND}", entity.kind)));
+    }
+    from_hex(&entity.id).ok_or_else(|| Error::not_found(format!("{MODULE}: no {KIND} {:?}", entity.id)))
+}
+
+/// An unknown repository, or one whose registration is not granted yet.
+fn no_repository(id: &RepositoryId) -> Error {
+    Error::not_found(format!("{MODULE}: no {KIND} {}", to_hex(id)))
+}
+
+pub(crate) fn repo_ref(id: &RepositoryId) -> EntityRef {
+    EntityRef { kind: KIND.to_string(), id: to_hex(id) }
+}
+
+/// A principal's cell, labelled as a player: the portal draws the player's handle, and a
+/// service client's id, which names no player, as it is.
+fn principal(kind: CellKind, id: &str) -> Cell {
+    Cell { label: Some(EntityRef { kind: "player".to_string(), id: id.to_string() }), ..cell(kind, id) }
+}
+
+fn branch_topics() -> BranchTopics<'static> {
+    BranchTopics { pushed: loreevents::BRANCH_PUSHED.topic(), created: loreevents::BRANCH_CREATED.topic() }
+}
+
+fn field_error(key: &str, message: &str) -> InvokeOutcome {
+    InvokeOutcome::FieldErrors(BTreeMap::from([(key.to_string(), message.to_string())]))
+}
+
+/// "last push 2 h ago by <pusher>", the pusher when the push named one; a dash with no push.
+pub(crate) fn last_push_fact(repo: &RepoDetail) -> Cell {
+    let Some(secs) = repo.last_push_ago_s else {
+        return cell(CellKind::Muted, NONE);
+    };
+    let by = repo.pusher.iter().flat_map(|p| [cell(CellKind::Text, "by"), principal(CellKind::Text, p)]);
+    Cell { row: true, more: by.collect(), ..cell(CellKind::Text, format!("last push {}", ago(secs))) }
+}
+
+/// `lore://<host>/<name>`; a dash without `LORE_CLONE_HOST`.
+pub(crate) fn clone_fact(host: Option<&str>, name: &str) -> Cell {
+    match host {
+        Some(host) => cell(CellKind::Mono, format!("lore://{host}/{name}")),
+        None => cell(CellKind::Muted, NONE),
+    }
+}
+
+pub(crate) fn registered_by_fact(by: &str) -> Cell {
+    Cell { row: true, more: vec![principal(CellKind::Text, by)], ..cell(CellKind::Text, "registered by") }
+}
+
+/// `"<branch id hex>.<name>"` of the last row shown; the name goes last, since it may hold dots.
+pub(crate) fn branch_cursor_of(row: &BranchRow) -> String {
+    format!("{}.{}", to_hex(&row.branch), row.name)
+}
+
+/// A hand-edited cursor is `Invalid` here, never a database error from the page query.
+pub(crate) fn parse_branch_cursor(raw: &str) -> Result<BranchAfter, Error> {
+    let invalid = || Error::invalid(format!("{MODULE}: the page cursor is malformed"));
+    let (branch, name) = raw.split_once('.').ok_or_else(invalid)?;
+    let branch = from_hex(branch).ok_or_else(invalid)?;
+    Ok(BranchAfter { name: name.to_string(), branch: branch.to_vec() })
+}
+
+fn branch_row(repo: &RepositoryId, row: &BranchRow, selected: Option<&str>) -> Row {
+    let params = BTreeMap::from([(PARAM_BRANCH.to_string(), row.name.clone())]);
+    let select = Link::EntityTab { entity: repo_ref(repo), tab: TAB_BRANCHES.to_string(), params };
+    let updated = match row.updated_ago_s {
+        Some(secs) => Cell {
+            row: true,
+            more: row.pusher.iter().map(|p| principal(CellKind::User, p)).collect(),
+            ..cell(CellKind::Dim, ago(secs))
+        },
+        None => cell(CellKind::Muted, NONE),
+    };
+    Row {
+        entity: None,
+        cells: vec![
+            Cell { link: Some(select), ..cell(CellKind::Text, row.name.clone()) },
+            cell(CellKind::Mono, to_hex(&row.head)),
+            updated,
+            cell(CellKind::Muted, NONE),
+            cell(CellKind::Muted, NONE),
+            cell(CellKind::Number, row.locks.to_string()),
+        ],
+        highlight: selected == Some(row.name.as_str()),
+        item: None,
+        actions: Vec::new(),
+    }
+}
+
+/// The Branches table from up to `PAGE_SIZE + 1` rows, as `repos_body`; `all` is the
+/// repository's branch count, the meta's total and, unless `narrowed`, the pager's.
+pub(crate) fn branches_body(
+    repo: &RepositoryId,
+    mut rows: Vec<BranchRow>,
+    all: i64,
+    narrowed: bool,
+    selected: Option<&str>,
+) -> PanelBody {
+    let next_cursor = if rows.len() > PAGE_SIZE {
+        rows.truncate(PAGE_SIZE);
+        rows.last().map(branch_cursor_of)
+    } else {
+        None
+    };
+    let table = DataTable {
+        columns: vec![
+            column("branch", "Branch", CellKind::Text, Align::Left),
+            column("head", "Head", CellKind::Mono, Align::Left),
+            column("updated", "Updated", CellKind::Dim, Align::Left),
+            column("vs_default", "vs default", CellKind::Muted, Align::Left),
+            column("protected", "Protected", CellKind::Muted, Align::Left),
+            column("locks", "Locks", CellKind::Number, Align::Right),
+        ],
+        rows: rows.iter().map(|row| branch_row(repo, row, selected)).collect(),
+        page: PageInfo {
+            next_cursor,
+            size: PAGE_SIZE as u32,
+            total: (!narrowed).then_some(all.max(0) as u64),
+        },
+        filters: Vec::new(),
+        search_placeholder: Some("Branch name".to_string()),
+        selectable: false,
+        list_columns_for: None,
+        list_columns_at: 0,
+        item_noun: Some(Noun::new("branch", "branches")),
+    };
+    PanelBody { meta: Some(format!("{} of {all}", rows.len())), ..PanelBody::new(Primitive::DataTable(table)) }
+}
+
+/// The Protection form on `wanted` when a branch has that name, else on the first; an empty
+/// state when the repository has no branch. The protected switch starts off: no RPC reads it.
+pub(crate) fn protection_body(names: Vec<String>, wanted: Option<&str>) -> PanelBody {
+    let selected = match wanted.filter(|w| names.iter().any(|n| n == w)) {
+        Some(w) => w.to_string(),
+        None => match names.first() {
+            Some(first) => first.clone(),
+            None => {
+                return PanelBody::new(Primitive::Empty {
+                    title: "No branches".to_string(),
+                    detail: "The bridge has seen no branch of this repository.".to_string(),
+                })
+            }
+        },
+    };
+    let field = |key: &str, label: &str, kind: FieldKind| Field {
+        key: key.to_string(),
+        label: label.to_string(),
+        kind,
+        required: false,
+        help: None,
+        default: None,
+        readonly: false,
+        mono: false,
+        placeholder: None,
+    };
+    let form = FormSpec {
+        fields: vec![
+            Field {
+                required: true,
+                mono: true,
+                default: Some(selected.clone()),
+                ..field(FIELD_BRANCH, "Branch", FieldKind::Enum(names))
+            },
+            Field {
+                help: Some(
+                    "Protection is a per-branch flag on loreserver. No call reads it back, so this switch \
+                     does not show the branch's current state."
+                        .to_string(),
+                ),
+                ..field(FIELD_PROTECTED, "Protected", FieldKind::Bool)
+            },
+        ],
+        hidden: BTreeMap::new(),
+        submit_label: "Save".to_string(),
+        note: Some(PROTECTION_NOTE.to_string()),
+        revision: None,
+        title: None,
+        modes: Vec::new(),
+        reason: ReasonReq::None,
+        reason_label: None,
+        reason_hint: None,
+    };
+    PanelBody { heading: Some(selected), ..PanelBody::new(Primitive::Form(form)) }
+}
+
+/// The Protection form's branch name and switch, or the errors of each field. An absent switch
+/// is off, as an unchecked box posts nothing.
+pub(crate) fn protection_input(input: &BTreeMap<String, String>) -> Result<(String, bool), BTreeMap<String, String>> {
+    let mut errors = BTreeMap::new();
+    let name = input.get(FIELD_BRANCH).map(|v| v.trim().to_string()).unwrap_or_default();
+    if name.is_empty() {
+        errors.insert(FIELD_BRANCH.to_string(), REQUIRED.to_string());
+    }
+    let on = match input.get(FIELD_PROTECTED).map(String::as_str) {
+        Some("true") => true,
+        Some("false") | None => false,
+        Some(_) => {
+            errors.insert(FIELD_PROTECTED.to_string(), "must be true or false".to_string());
+            false
+        }
+    };
+    if errors.is_empty() {
+        Ok((name, on))
+    } else {
+        Err(errors)
+    }
+}
+
+pub(crate) fn search_hit(hit: &RepoHit) -> SearchHit {
+    SearchHit {
+        link: Link::Entity(repo_ref(&hit.id)),
+        title: hit.name.clone(),
+        subtitle: format!("{} {}", hit.branches, Noun::new("branch", "branches").of(hit.branches.max(0) as u64)),
+        badge: Some(format!("{} {}", hit.locks, Noun::new("lock", "locks").of(hit.locks.max(0) as u64))),
+    }
+}
+
 pub(crate) fn manifest() -> Manifest {
     Manifest {
         module: MODULE.to_string(),
@@ -232,7 +623,11 @@ pub(crate) fn manifest() -> Manifest {
             })
             .collect(),
         pages: PAGES.iter().map(|(id, _, _, _, title, subtitle, contribution)| page(id, title, subtitle, contribution)).collect(),
-        entity_kinds: Vec::new(),
+        entity_kinds: vec![EntityKindDecl {
+            kind: KIND.to_string(),
+            label: "Repository".to_string(),
+            icon: "repo".to_string(),
+        }],
         contributions: PAGES
             .iter()
             .map(|(id, _, _, _, title, _, list)| {
@@ -244,25 +639,50 @@ pub(crate) fn manifest() -> Manifest {
                 contribution(REPOS_TILES, Point::Page(REPOS.to_string()), 10, "Repositories"),
                 contribution(REPOS_COUNT, Point::NavCounter, 0, "Repositories"),
             ])
+            .chain(repository_contributions())
             .collect(),
-        actions: vec![ActionDecl {
-            id: REPOS_CREATE.to_string(),
-            point: ActionPoint::PageHead(REPOS.to_string()),
-            label: "New repository".to_string(),
-            icon: "plus".to_string(),
-            order: 10,
-            danger: false,
-            multi: false,
-            min_role: Role::Operator,
-            then: Then::Form(create_form()),
-            implemented: true,
-            emphasis: Emphasis::Primary,
-            trailing_icon: false,
-            icon_only: false,
-            when_empty: false,
-            prepare: false,
+        actions: vec![
+            ActionDecl {
+                id: REPOS_CREATE.to_string(),
+                point: ActionPoint::PageHead(REPOS.to_string()),
+                label: "New repository".to_string(),
+                icon: "plus".to_string(),
+                order: 10,
+                danger: false,
+                multi: false,
+                min_role: Role::Operator,
+                then: Then::Form(create_form()),
+                implemented: true,
+                emphasis: Emphasis::Primary,
+                trailing_icon: false,
+                icon_only: false,
+                when_empty: false,
+                prepare: false,
+            },
+            ActionDecl {
+                id: REPO_PROTECTION_SAVE.to_string(),
+                point: ActionPoint::PanelForm(REPO_PROTECTION.to_string()),
+                label: "Save".to_string(),
+                icon: String::new(),
+                order: 10,
+                danger: false,
+                multi: false,
+                min_role: Role::Operator,
+                then: Then::Invoke,
+                implemented: true,
+                emphasis: Emphasis::Default,
+                trailing_icon: false,
+                icon_only: false,
+                when_empty: false,
+                prepare: false,
+            },
+        ],
+        search: vec![SearchDecl {
+            kind: KIND.to_string(),
+            label: "Lore repositories".to_string(),
+            icon: "repo".to_string(),
+            deadline_ms: DEFAULT_SEARCH_DEADLINE_MS,
         }],
-        search: Vec::new(),
         writes: true,
     }
 }
@@ -292,6 +712,39 @@ fn contribution(id: &str, point: Point, order: i32, title: &str) -> Contribution
         deadline_ms: DEFAULT_PANEL_DEADLINE_MS,
         readonly: None,
     }
+}
+
+/// The repository page: its head, five facts, the Branches tab with its count, and the label.
+fn repository_contributions() -> Vec<ContributionDecl> {
+    let summary = Point::EntitySummary(KIND.to_string());
+    let fact = |id: &str, order: i32, icon: &str| ContributionDecl {
+        icon: icon.to_string(),
+        ..contribution(id, summary.clone(), order, "")
+    };
+    let tab = || Point::EntityTab {
+        kind: KIND.to_string(),
+        tab: TAB_BRANCHES.to_string(),
+        tab_label: "Branches".to_string(),
+        columns: 2,
+        params: vec![PARAM_BRANCH.to_string()],
+    };
+    vec![
+        contribution(REPO_HEADER, Point::EntityHeader(KIND.to_string()), 0, ""),
+        fact(REPO_FACT_LAST_PUSH, 10, "clock"),
+        fact(REPO_FACT_CLONE, 20, "download"),
+        fact(REPO_FACT_ID, 30, "hash"),
+        fact(REPO_FACT_REGISTERED, 40, "plus"),
+        fact(REPO_FACT_REGISTERED_BY, 50, "user"),
+        contribution(REPO_BRANCHES, tab(), 10, "Branches"),
+        contribution(REPO_PROTECTION, tab(), 20, "Protection"),
+        contribution(
+            REPO_BRANCHES_COUNT,
+            Point::EntityTabCount { kind: KIND.to_string(), tab: TAB_BRANCHES.to_string() },
+            0,
+            "Branches",
+        ),
+        contribution(REPO_LABEL, Point::EntityLabel { kind: KIND.to_string() }, 0, "Repository"),
+    ]
 }
 
 pub(crate) fn create_form() -> FormSpec {
@@ -418,7 +871,7 @@ fn repo_row(row: &RepoRow) -> Row {
     let last_push = match row.last_push_ago_s {
         Some(secs) => Cell {
             row: true,
-            more: row.pusher.iter().map(|p| cell(CellKind::User, p.clone())).collect(),
+            more: row.pusher.iter().map(|p| principal(CellKind::User, p)).collect(),
             ..cell(CellKind::Dim, ago(secs))
         },
         None => cell(CellKind::Muted, NONE),
@@ -434,9 +887,9 @@ fn repo_row(row: &RepoRow) -> Row {
         cell(CellKind::Number, row.locks.to_string())
     };
     Row {
-        entity: None,
+        entity: Some(repo_ref(&row.id)),
         cells: vec![
-            cell(CellKind::Text, row.name.clone()),
+            Cell { link: Some(Link::Entity(repo_ref(&row.id))), ..cell(CellKind::Text, row.name.clone()) },
             cell(CellKind::Muted, NONE),
             last_push,
             cell(CellKind::Number, row.branches.to_string()),
@@ -494,6 +947,24 @@ impl Provider for LoreAdmin {
             REPOS_TILES => self.tiles().await,
             REPOS_LIST => self.list(&req).await,
             REPOS_COUNT => self.count().await,
+            REPO_HEADER => {
+                let (_, repo) = self.detail(req.entity.as_ref()).await?;
+                Ok(PanelBody::new(Primitive::EntityHeader(EntityHeader {
+                    title: repo.name.clone(),
+                    crumb: Some(repo.name.clone()),
+                    subtitle: String::new(),
+                    status: None,
+                    badges: Vec::new(),
+                    avatar_seed: repo.name,
+                })))
+            }
+            REPO_FACT_LAST_PUSH | REPO_FACT_CLONE | REPO_FACT_ID | REPO_FACT_REGISTERED | REPO_FACT_REGISTERED_BY => {
+                self.fact(&req).await
+            }
+            REPO_BRANCHES => self.branches(&req).await,
+            REPO_PROTECTION => self.protection(&req).await,
+            REPO_BRANCHES_COUNT => self.branch_count(&req).await,
+            REPO_LABEL => self.labels(&req).await,
             other if PAGES.iter().any(|(_, _, _, _, _, _, contribution)| *contribution == other) => {
                 Ok(PanelBody::new(Primitive::Empty {
                     title: "Nothing to show".to_string(),
@@ -504,8 +975,8 @@ impl Provider for LoreAdmin {
         }
     }
 
-    async fn search(&self, _req: SearchQuery) -> Result<Vec<SearchHit>, Error> {
-        Ok(Vec::new())
+    async fn search(&self, req: SearchQuery) -> Result<Vec<SearchHit>, Error> {
+        self.search_repositories(&req).await
     }
 
     /// Every lore write calls loreserver, so a provider with no loreserver answers Unavailable
@@ -514,6 +985,7 @@ impl Provider for LoreAdmin {
         self.lore()?;
         match req.action.as_str() {
             REPOS_CREATE => self.create(&req.input).await,
+            REPO_PROTECTION_SAVE => self.protect(&req).await,
             other => Err(Error::not_found(format!("{MODULE} has no action {other:?}"))),
         }
     }

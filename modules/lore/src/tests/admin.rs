@@ -7,8 +7,9 @@ use super::token_cache::{token, Mint};
 use super::*;
 use crate::admin::{
     create_form, cursor_of, manifest, parse_cursor, repos_body, tiles_body, LoreAdmin, BILLING, EVENTS,
-    FIELD_DEFAULT_BRANCH, FIELD_DESCRIPTION, FIELD_NAME, LOCKS, NAME_TAKEN, NO_LORESERVER, PARAM_LOCKS, REPOS,
-    REPOS_COUNT, REPOS_CREATE, REPOS_LIST, REPOS_TILES, REQUIRED, SECTION, SERVER, WITHOUT_LOCKS, WITH_LOCKS,
+    FIELD_DEFAULT_BRANCH, FIELD_DESCRIPTION, FIELD_NAME, KIND, LOCKS, NAME_TAKEN, NO_LORESERVER, PARAM_LOCKS,
+    REPOS, REPOS_COUNT, REPOS_CREATE, REPOS_LIST, REPOS_TILES, REPO_PROTECTION, REPO_PROTECTION_SAVE, REQUIRED,
+    SECTION, SERVER, WITHOUT_LOCKS, WITH_LOCKS,
 };
 use crate::admin_reads::{self, After, LockFilter, RepoQuery, RepoRow, Tiles};
 use crate::bridge::Bridge;
@@ -94,7 +95,7 @@ fn the_repositories_page_declares_its_tiles_table_counter_and_create_form() {
         assert_eq!(c.min_role, Role::Viewer, "{} is read by a viewer", c.id);
     }
 
-    assert_eq!(m.actions.len(), 1);
+    assert_eq!(m.actions.len(), 2);
     let create = &m.actions[0];
     assert_eq!(create.id, REPOS_CREATE);
     assert_eq!(create.point, ActionPoint::PageHead(REPOS.into()));
@@ -104,6 +105,17 @@ fn the_repositories_page_declares_its_tiles_table_counter_and_create_form() {
     assert!(create.implemented && !create.prepare && !create.danger);
     assert_eq!(create.then, Then::Form(create_form()));
     assert_eq!(m.write_refusal(REPOS_CREATE), None);
+
+    let kinds: Vec<_> = m.entity_kinds.iter().map(|k| (k.kind.as_str(), k.label.as_str(), k.icon.as_str())).collect();
+    assert_eq!(kinds, [(KIND, "Repository", "repo")]);
+    let search: Vec<_> = m.search.iter().map(|s| (s.kind.as_str(), s.label.as_str(), s.icon.as_str())).collect();
+    assert_eq!(search, [(KIND, "Lore repositories", "repo")]);
+    let save = &m.actions[1];
+    assert_eq!(save.id, REPO_PROTECTION_SAVE);
+    assert_eq!(save.point, ActionPoint::PanelForm(REPO_PROTECTION.into()));
+    assert_eq!((save.label.as_str(), save.emphasis, save.min_role), ("Save", Emphasis::Default, Role::Operator));
+    assert_eq!(save.then, Then::Invoke);
+    assert_eq!(m.write_refusal(REPO_PROTECTION_SAVE), None);
 
     let form = create_form();
     assert!(form_spec_errors(&form).is_empty(), "{:?}", form_spec_errors(&form));
@@ -142,7 +154,7 @@ async fn provider_on(fake: &FakeLore) -> LoreAdmin {
     let addr = fake.serve(None).await;
     let config = config_of(&bridge_vars(&format!("http://{addr}"))).unwrap().unwrap();
     let bridge = Bridge::new(config, Mint::answering(vec![token("t1"), token("t2")]));
-    LoreAdmin::new(lazy_pool(), Some(Arc::new(bridge)), None)
+    LoreAdmin::new(lazy_pool(), Some(Arc::new(bridge)), None, None)
 }
 
 #[tokio::test]
@@ -253,6 +265,7 @@ fn the_table_sorts_by_last_push_and_draws_pusher_stale_locks_and_dashes() {
     };
     let anonymous = repo_row(2, Some(5), "beta");
     let never = repo_row(3, None, "gamma");
+    let pushed_id = pushed.id;
     let body = repos_body(vec![pushed, anonymous, never], Some(3));
     let t = table(&body);
     let sorted: Vec<_> = t.columns.iter().filter(|c| c.sorted.is_some()).map(|c| (c.key.as_str(), c.sorted)).collect();
@@ -266,13 +279,18 @@ fn the_table_sorts_by_last_push_and_draws_pusher_stale_locks_and_dashes() {
     assert_eq!(t.item_noun, Some(controlplane::Noun::new("repository", "repositories")));
     assert_eq!(t.page.total, Some(3));
     assert_eq!(t.page.next_cursor, None);
-    assert!(t.rows.iter().all(|r| r.entity.is_none() && r.actions.is_empty()), "no row link or menu in 9e");
+    assert!(t.rows.iter().all(|r| r.actions.is_empty()), "no row menu");
 
+    let opened = crate::admin::repo_ref(&pushed_id);
+    assert_eq!(t.rows[0].entity.as_ref(), Some(&opened), "a row opens its repository");
     let row = &t.rows[0].cells;
     assert_eq!((row[0].kind, row[0].value.as_str()), (CellKind::Text, "alpha"));
+    assert_eq!(row[0].link, Some(Link::Entity(opened)), "the name links to the repository");
     assert_eq!(row[1].value, "—", "the default branch is not bridged");
     assert_eq!((row[2].kind, row[2].value.as_str(), row[2].row), (CellKind::Dim, "2 h ago", true));
     assert_eq!(row[2].more.iter().map(|c| (c.kind, c.value.as_str())).collect::<Vec<_>>(), [(CellKind::User, "player-1")]);
+    let pusher = row[2].more[0].label.as_ref().map(|l| (l.kind.as_str(), l.id.as_str()));
+    assert_eq!(pusher, Some(("player", "player-1")), "the pusher is labelled as a player");
     assert_eq!(row[3].value, "2");
     assert_eq!(row[4].value, "—", "protection is not readable");
     assert_eq!((row[5].kind, row[5].value.as_str(), row[5].tone, row[5].row), (CellKind::Badge, "1 stale", Some(Tone::Warn), true));
@@ -456,7 +474,7 @@ async fn the_table_orders_by_last_push_filters_by_locks_and_pages() {
 #[tokio::test]
 async fn the_page_draws_from_the_tables_without_a_bridge() {
     let Some(pool) = migrated().await else { return };
-    let admin = LoreAdmin::new(pool, None, None);
+    let admin = LoreAdmin::new(pool, None, None, None);
     let tiles = admin.panel(panel_query(REPOS_TILES)).await.unwrap();
     assert!(matches!(&tiles.primitive, Primitive::KpiTiles(t) if t.len() == 3), "{tiles:?}");
     let list = admin.panel(panel_query(REPOS_LIST)).await.unwrap();

@@ -38,6 +38,8 @@
 //! It shares the bridge's config and token cache and builds its own loreserver client; with
 //! `LORE_GRPC_URL` unset its loreserver-backed calls answer Unavailable. `LORE_HTTP_URL`
 //! (optional, `bridge::health_target`) is loreserver's HTTP listener, its health check's target.
+//! `LORE_CLONE_HOST` (optional) is the host of the repository page's clone URL
+//! `lore://<host>/<name>`; unset, the page shows none, and a value that is not a bare host fails `init`.
 //!
 //! Every `lore.*` event is also a `lore.events` row written in its transaction (`event_log.rs`),
 //! with no foreign key, so an unregister keeps its own event; the admin pages read it.
@@ -122,6 +124,7 @@ CREATE TABLE IF NOT EXISTS lore.billing_snapshots (
 
 /// The audience of the Lore CLI login client's tokens.
 const LOGIN_AUDIENCE_VAR: &str = "LORE_LOGIN_AUDIENCE";
+const CLONE_HOST_VAR: &str = "LORE_CLONE_HOST";
 
 /// Reads one process environment variable.
 type Env = Box<dyn Fn(&str) -> Option<OsString> + Send + Sync>;
@@ -204,6 +207,7 @@ impl Module for Lore {
         let login_audience = login_audience(&*self.env)?;
         let bridge = bridge::config(&*self.env, server.as_ref())?;
         let health = bridge::health_target(&*self.env)?;
+        let clone_host = clone_host(&*self.env)?;
         match &server {
             Some(server) => tracing::info!(
                 audience = %server.audience,
@@ -261,7 +265,7 @@ impl Module for Lore {
             );
         }
         // No topology condition: the `cp.*` face serves it wherever lore runs.
-        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::LoreAdmin::new(pool, bridge, health));
+        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::LoreAdmin::new(pool, bridge, health, clone_host));
         ctx.contribute(controlplane::PROVIDER_SLOT, provider);
         let _ = self.server.set(server);
         Ok(())
@@ -296,6 +300,23 @@ impl Module for Lore {
         }
         Ok(())
     }
+}
+
+/// The clone URL's host, read from [`CLONE_HOST_VAR`] through `env`: `None` when it is unset, an
+/// error when it is not UTF-8, blank, or holds whitespace, a control character, `/`, `@`, `?` or
+/// `#`, any of which would make `lore://<host>/<name>` name another host or path.
+fn clone_host(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow::Result<Option<String>> {
+    let Some(raw) = env(CLONE_HOST_VAR) else {
+        return Ok(None);
+    };
+    let host = raw.into_string().map_err(|_| anyhow::anyhow!("invalid {CLONE_HOST_VAR}: value is not valid UTF-8"))?;
+    if host.is_empty() {
+        anyhow::bail!("invalid {CLONE_HOST_VAR}: blank");
+    }
+    if host.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '/' | '@' | '?' | '#')) {
+        anyhow::bail!("invalid {CLONE_HOST_VAR}: a host holds no whitespace, control character, '/', '@', '?' or '#'");
+    }
+    Ok(Some(host))
 }
 
 /// The Lore CLI login audience, read from [`LOGIN_AUDIENCE_VAR`] through `env`: `None` when it is
