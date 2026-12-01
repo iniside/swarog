@@ -3,13 +3,22 @@
 //! `lib.rs` is the same-named file of `lore-proto/src/grpc/` of that commit byte for byte
 //! (client and server modules both): `lore.user.v1.rs`, `lore.notification.rs`,
 //! `lore.revision.v1.rs`, `lore.model.v1.rs` (which `lore.revision.v1` references),
-//! `urc.lock.rs` and `urc.model.rs` (which `lore.notification` references). Refresh them by
-//! copying the files again from a newer tag, never by editing them. Lore's MIT licence is
+//! `urc.lock.rs` and `urc.model.rs` (which `lore.notification` references),
+//! `lore.repository.v1.rs` (references `crate::lore::model`) and `urc.rpc.rs` (references
+//! `super::super::model`, so it sits in `urc` beside `model`). `urc.rpc.legacy.rs` is the
+//! file `lore-server/src/legacy/generated/urc.rpc.rs` of that commit, byte for byte, under a
+//! different local name because it is a different file with the same package; it names its
+//! types `::lore_proto::model::*`, which the `lore_proto` alias and root `model` re-export
+//! below resolve to `urc::model`. Refresh them by copying the files again from a newer
+//! tag, never by editing them. Lore's MIT licence is
 //! in `LICENSE` beside `Cargo.toml`.
 //!
 //! The module nesting mirrors Lore's own: the generated code reaches its siblings by
 //! `super::super::urc::*` and `crate::lore::model::v1`, so `urc` must sit at the crate root
 //! and `model` / `notification` directly under `lore`.
+
+// Lore's own crate name, which the legacy generated code spells out as an absolute path.
+extern crate self as lore_proto;
 
 pub mod lore {
     pub mod user {
@@ -30,7 +39,14 @@ pub mod lore {
     pub mod notification {
         include!("lore.notification.rs");
     }
+    pub mod repository {
+        pub mod v1 {
+            include!("lore.repository.v1.rs");
+        }
+    }
 }
+
+pub use urc::model;
 
 pub mod urc {
     pub mod lock {
@@ -38,5 +54,11 @@ pub mod urc {
     }
     pub mod model {
         include!("urc.model.rs");
+    }
+    pub mod rpc {
+        include!("urc.rpc.rs");
+    }
+    pub mod rpc_legacy {
+        include!("urc.rpc.legacy.rs");
     }
 }
