@@ -21,6 +21,11 @@ authzapi = { workspace = true }
 # The accounts CONTRACT traits only: the token verifier and the player directory, provided in the
 # split by a `remote::Stub` under the same registry keys.
 accountsapi = { workspace = true }
+# `lore.user.v1`: Lore's vendored wire types and stubs, served on the process router.
+lore-wire = { workspace = true }
+tonic = { workspace = true }
+axum = { workspace = true }
+futures = { workspace = true }
 sqlx = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
 anyhow = { workspace = true }

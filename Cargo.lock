@@ -2738,13 +2738,17 @@ dependencies = [
  "anyhow",
  "async-trait",
  "authzapi",
+ "axum",
+ "futures",
  "httpmw",
  "lifecycle",
+ "lore-wire",
  "opsapi",
  "registry",
  "sqlx",
  "testdb",
  "tokio",
+ "tonic",
  "tracing",
 ]
 

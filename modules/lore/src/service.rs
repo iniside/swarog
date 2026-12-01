@@ -119,7 +119,10 @@ impl Service {
     /// Unregisters `id`; the caller must hold [`OWNER_ACTION`] on it, globally or on the repository.
     /// The row goes first, then authz drops the resource. An unregistered id only drops it, for a
     /// caller holding [`OWNER_ACTION`] globally or on the resource, which finishes an unregister
-    /// that stopped between the two (the creator keeps its grant until the drop lands). A row
+    /// that stopped between the two (the creator keeps its grant until the drop lands). For any
+    /// other caller an unregistered id nobody holds a role on is unknown and Ok, as Lore's
+    /// registry contract answers it; one somebody holds a role on is Forbidden, so a stopped
+    /// unregister is never finished by a caller who may not delete the repository. A row
     /// whose creator grant is not settled is Unavailable [`REGISTRATION_PENDING`], except for a
     /// caller holding [`OWNER_ACTION`] globally: it deletes the row while it is still not
     /// granted, then drops the resource, which removes a pending row nobody repairs (an in-flight
@@ -130,10 +133,14 @@ impl Service {
         let resource = to_hex(&id);
         let Some(registration) = self.store.registration(&id).await.map_err(internal)? else {
             let held = self.query.actions(caller, KIND.into(), Some(resource.clone())).await?;
-            if !holds(&held, OWNER_ACTION) {
-                return Err(Error::forbidden(MAY_NOT_UNREGISTER));
+            if holds(&held, OWNER_ACTION) {
+                return self.write.drop_resource(KIND.into(), resource).await;
             }
-            return self.write.drop_resource(KIND.into(), resource).await;
+            let holders = self.query.holders(KIND.into(), resource, None, 1).await?;
+            if holders.holders.is_empty() {
+                return Ok(());
+            }
+            return Err(Error::forbidden(MAY_NOT_UNREGISTER));
         };
         if !registration.granted {
             let held = self.query.actions(caller, KIND.into(), None).await?;

@@ -1,6 +1,6 @@
 # Lore
 
-Last updated: 2026-11-29
+Last updated: 2026-12-01
 
 ## In progress
 
@@ -44,9 +44,6 @@ _None._
   error, so a transient authz Internal loses the registration.
 - [ ] **A creator grant can outlive its row**
   A grant made after the row was deleted (an unregister or an undo racing the winner) is not revoked by lore.
-- [ ] **An unregister retried after a lost answer gets Forbidden**
-  The retry finds no row and needs `owner` on global or the resource, which the dropped resource no longer
-  grants. Relevant to `#[retry_safe]` on the unregister op in roadmap Step 6.
 - [ ] **Unregister reveals pending ids**
   A pending row answers Unavailable `REGISTRATION_PENDING` to an unregister by any caller, which tells the
   caller the id is registered.

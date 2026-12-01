@@ -75,8 +75,9 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   role, and set, change or clear global roles and grants. Role and creator-role edits are
   compare-and-set on the revision the form showed, and the Effective tab answers what a
   player may do on a kind or resource.
-- **lore** — the Swarog side of a Lore server (`modules/lore`, `cmd/lore-svc`, schema `lore`); no HTTP
-  op, edge face or admin page yet, so the registry `Service` is reached by tests only. `start` declares kind
+- **lore** — the Swarog side of a Lore server (`modules/lore`, `cmd/lore-svc`, schema `lore`); no op,
+  edge face or admin page; it serves the registry and user lookups as `lore.user.v1` gRPC on its router
+  (`modules/lore/src/grpc.rs`), each caller's bearer token checked by accounts' `TokenVerifier`. `start` declares kind
   `lore` (nine actions, `modules/lore/src/catalog.rs`) with authz in the background, retrying with a backoff
   capped at 30 s; the `/readyz` check `lore-catalog` is red until it lands and `start` never waits. A
   repository is Lore's 16-byte id (authz resource: 32 lowercase hex) plus a name; lore keeps no permission
@@ -85,7 +86,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   another name is Conflict, another caller's repeat while the grant is pending is Unavailable
   `REGISTRATION_PENDING`, the inserting caller's repeat finishes the grant). `unregister` needs `owner`
   (global or on the resource), deletes the row, then `drop_resource`; a pending row answers Unavailable
-  unless the caller holds global `owner`. `list` pages the granted rows on which the caller holds `read`.
+  unless the caller holds global `owner`; an id with no row and no holder is unknown and Ok. `list` pages the granted rows on which the caller holds `read`.
   Every authz error passes through (an unreachable authz is Unavailable, never allow); a caller is a player
   or a service client, each authorized as itself. `LORE_LOGIN_AUDIENCE` (the Lore CLI login client's token
   audience) is required: unset fails `migrate`; blank, malformed, web or `swarog` fails `init`. lore

@@ -23,23 +23,17 @@
 //!
 //! The registry (`service.rs`) registers, unregisters and lists repositories for a player or a
 //! service client, each checked with authz; an unreachable authz answers Unavailable, never allow.
-//! No op serves it yet. `init` resolves accounts' `TokenVerifier` and `Directory`, which that op
-//! will check its callers and resolve users through. Open limits: `docs/todo/lore.md`.
+//! `grpc.rs` serves it as `lore.user.v1` on the process router, beside the user lookups, and
+//! checks every caller's token with accounts' `TokenVerifier` for the login audience and, when
+//! set, `LORE_AUDIENCE`. Open limits: `docs/todo/lore.md`.
 //!
 //! `migrate` refuses a `lore.repositories` without the `registered_by` and `granted` columns
 //! (`CREATE TABLE IF NOT EXISTS` keeps an older table): the remedy is `DROP SCHEMA lore
 //! CASCADE` and a fresh boot, no data migration.
 
 mod catalog;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no op serves the registry yet; lore-skeleton Step 6 mounts it behind lore.user.v1")
-)]
+mod grpc;
 mod service;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no op serves the registry yet; lore-skeleton Step 6 mounts it behind lore.user.v1")
-)]
 mod store;
 
 use std::ffi::OsString;
@@ -71,24 +65,10 @@ const LOGIN_AUDIENCE_VAR: &str = "LORE_LOGIN_AUDIENCE";
 /// Reads one process environment variable.
 type Env = Box<dyn Fn(&str) -> Option<OsString> + Send + Sync>;
 
-/// What lore.user.v1 checks its callers with: the accepted login audience and accounts' token
-/// verifier, and the player directory `UserGet`/`UserFind` resolve through.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no op serves lore.user.v1 yet; lore-user-service Step 6b mounts it")
-)]
-struct Callers {
-    login_audience: Option<String>,
-    verifier: Arc<dyn TokenVerifier>,
-    directory: Arc<dyn Directory>,
-}
-
-/// The lore module. It serves no edge face and no HTTP op.
+/// The lore module. It serves no edge face and no op; it mounts `lore.user.v1` (`grpc.rs`).
 pub struct Lore {
     env: Env,
     catalog: OnceLock<Arc<dyn AuthzCatalog>>,
-    svc: OnceLock<Arc<Service>>,
-    callers: OnceLock<Callers>,
     server: OnceLock<Option<ResourceServer>>,
     catalog_state: Arc<CatalogState>,
     server_state: Arc<CatalogState>,
@@ -110,8 +90,6 @@ impl Lore {
         Lore {
             env,
             catalog: OnceLock::new(),
-            svc: OnceLock::new(),
-            callers: OnceLock::new(),
             server: OnceLock::new(),
             catalog_state: Arc::new(CatalogState::new("lore resource kind not declared yet".into())),
             server_state: Arc::new(CatalogState::new("lore resource server not declared yet".into())),
@@ -178,12 +156,11 @@ impl Module for Lore {
         self.catalog
             .set(catalog)
             .map_err(|_| anyhow::anyhow!("lore.init ran twice"))?;
-        let _ = self.svc.set(Arc::new(Service::new(pool, write, query)));
-        let _ = self.callers.set(Callers {
-            login_audience,
-            verifier,
-            directory,
-        });
+        // Unset only where `migrate` never runs; such a boot accepts the resource server's
+        // audience alone, or no token.
+        let audiences = login_audience.into_iter().chain(server.iter().map(|s| s.audience.clone())).collect();
+        let svc = Arc::new(Service::new(pool, write, query));
+        ctx.mount(grpc::router(grpc::Api::new(svc, verifier, directory, audiences)));
         ctx.contribute(
             httpmw::READINESS_SLOT,
             catalog::readiness_check(catalog::READY_CHECK, self.catalog_state.clone()),
