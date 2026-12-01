@@ -1,20 +1,16 @@
 ---
 name: hetzner-installer-test-host
-description: "Installer test target — ssh alias hetzner (CentOS Stream 10, Docker), native loreserver; Swarog replaces arc-lore-auth there"
+description: "Installer test host — ssh alias hetzner (CentOS Stream 10, Docker); Swarog monolith in Docker is loreserver's IdP there; live run passed 2026-12-01"
 metadata:
   node_type: memory
   type: project
   originSessionId: 8214c2ca-dbe5-496f-9b45-71068b5bf051
-  modified: 2026-12-01T08:16:20.371Z
+  modified: 2026-12-01T11:26:25.420Z
 ---
 
-Before the next roadmap step the owner wants an installer, tested on another machine that already runs Lore (decided 2026-12-01). The installer is Docker-based (compose.yaml + Dockerfile); the owner leaned that way and I recommended it.
+Host: `ssh hetzner` (159.69.137.186), CentOS Stream 10 with Docker. Swarog monolith runs from /opt/swarog (compose, self-signed cert on the bare IP, TLS_MODE=files). loreserver runs natively (systemd `loreserver`, /opt/loreserver/config/local.toml, ports 41337/41339) with Swarog as its IdP; setup is in docs/reference/lore.md. p4d (1666) and forgejo (3000) are not ours.
 
-Host: `ssh hetzner` — CentOS Stream 10 with Docker 29 and Compose v5. loreserver runs natively (systemd `loreserver`, config /opt/loreserver/config, ports 41337/41339). It also runs p4d (port 1666) and forgejo (port 3000), which are not ours.
+State 2026-12-01: lore-live-monolith plan done (d545edc5); the live monolith run passed (writer push, reader push refused). arc-lore-auth and arcloreweb are deleted (owner approved). The test-register API key and "Test game" client stay until the owner's full redeploy. Admin password is in /root/swarog-admin.pw; helper scripts /root/portal-act.sh. Test players: iniside@test.local and reader@test.local, password qwerty (test host; owner allowed sharing).
 
-The owner decided: `arc-lore-auth` (systemd, ports 8080/8443, its JWKS + gRPC auth for Lore) and `arcloreweb` (port 41380) are replaced by Swarog and may be removed. The ~40 commits in the Lore repo there have no value, so Lore data may be reset.
-
-No domain yet (decided 2026-12-01): Swarog is exposed on the bare IP with a self-signed cert (SAN = IP, TLS_MODE=files), the same way arc-lore-auth does it today: loreserver trusts it through /opt/loreserver/auth-ca-bundle.crt, and its config has auth_url, jwt_audience and jwt_issuer. ACME and a domain come later. loreserver is 0.14.0; check its wire against vendor/lore-wire (Lore 317f48b9) first.
-
-**Why:** an end-to-end test of the Lore user-service against a real loreserver on a clean host.
-**How to apply:** plan the installer after the lore-user-service plan finishes. Switch loreserver's user_url/jwt_audience/JWKS over to Swarog. Ask before stopping or deleting anything on the host. Leave p4d and forgejo alone. Related: [[lore-integration-decisions]], [[docker-is-distribution-and-multihost-bench]].
+**Why:** the test host for live Lore runs; the owner plans a full redeploy later.
+**How to apply:** ask before stopping or deleting anything on the host; leave p4d and forgejo alone. The split live run is an open owner check in docs/todo/lore.md. Related: [[lore-integration-decisions]], [[docker-is-distribution-and-multihost-bench]].
