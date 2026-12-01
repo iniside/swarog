@@ -126,6 +126,12 @@ async fn an_unauthenticated_answer_renews_the_token_once() {
     let e = lore.locks(&REPO).await.expect_err("a refused renewal fails the call");
     assert!(e.to_string().contains("Unauthenticated"), "{e}");
     assert_eq!(mint.calls(), 2);
+    // A setup error until the sweep period passed: the next call asks neither the mint nor loreserver.
+    let calls = fake.seen().len();
+    let e = lore.branches(&REPO).await.expect_err("the refused token's cool-down fails the call");
+    assert!(e.to_string().contains("refused a fresh service token"), "{e}");
+    assert_eq!(mint.calls(), 2, "no mint within the cool-down");
+    assert_eq!(fake.seen().len(), calls, "no call within the cool-down");
 }
 
 #[tokio::test]

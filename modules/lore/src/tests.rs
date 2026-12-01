@@ -1892,4 +1892,5 @@ mod fake_lore;
 mod leader;
 mod lore_client;
 mod reconcile;
+mod streams;
 mod token_cache;

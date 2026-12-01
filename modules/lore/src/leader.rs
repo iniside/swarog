@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use bus::Bus;
 use futures::FutureExt;
 use sqlx::{Connection, PgConnection, PgPool};
 use tokio::sync::watch;
@@ -31,6 +32,8 @@ use tokio::time::Instant;
 
 use crate::bridge::Bridge;
 use crate::catalog::{FIRST_BACKOFF, MAX_BACKOFF};
+use crate::client::LoreClient;
+use crate::streams::Streams;
 
 /// The lock's class in the two-int form: "lore" in ASCII.
 pub(crate) const LOCK_CLASS: i32 = 0x6c6f_7265;
@@ -174,19 +177,28 @@ async fn within<T>(what: &str, work: impl Future<Output = anyhow::Result<T>>) ->
         .map_err(|_| anyhow::anyhow!("lore bridge: {what} took over {}s", DB_DEADLINE.as_secs()))?
 }
 
-/// The configured bridge's session.
+/// The configured bridge's session: the repositories' streams and the sweep, over the state's pool
+/// and bus.
 pub(crate) struct BridgeSession {
     pub(crate) bridge: Bridge,
+    pub(crate) pool: PgPool,
+    pub(crate) bus: Arc<Bus>,
 }
 
 #[async_trait]
 impl Session for BridgeSession {
-    /// Takes the service token, which a refused setup fails at once, then holds the lead.
-    async fn run(&self, _health: &Health) -> anyhow::Error {
+    /// Takes the service token, which a refused setup fails at once, then follows the streams and
+    /// sweeps over a client and channel of this run's own; ending the run closes them.
+    async fn run(&self, health: &Health) -> anyhow::Error {
         if let Err(e) = self.bridge.tokens.bearer().await {
             return e;
         }
-        std::future::pending().await
+        let lore = match LoreClient::new(&self.bridge.config, self.bridge.tokens.clone()) {
+            Ok(lore) => lore,
+            Err(e) => return e,
+        };
+        let mut streams = Streams::new(self.pool.clone(), self.bus.clone(), lore);
+        match streams.run(self.bridge.config.sweep, health).await {}
     }
 }
 
@@ -235,13 +247,19 @@ impl Health {
         *self.state() = LeadState::default();
     }
 
-    /// Records a complete sweep; a follower records none.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the sweep records each complete pass"))]
+    /// Records a complete sweep; only a process that leads records one, so a sweep that ends after
+    /// the lead was lost never hides the stall of the next lead.
     pub(crate) fn swept(&self) {
         let mut state = self.state();
-        if state.stall_since.is_some() {
+        if state.leading {
             state.stall_since = Some(Instant::now());
         }
+    }
+
+    /// When the stall clock started: the last complete sweep, or the first lead.
+    #[cfg(test)]
+    pub(crate) fn stall_since(&self) -> Option<Instant> {
+        self.state().stall_since
     }
 
     pub(crate) fn check(&self) -> Result<(), String> {

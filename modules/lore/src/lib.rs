@@ -30,8 +30,9 @@
 //! Open limits: `docs/todo/lore.md`.
 //!
 //! With the event bridge configured (`bridge.rs`), `start` runs it under a Postgres leader lock
-//! with supervision (`leader.rs`), and the `/readyz` check `lore-bridge` is red when its loop
-//! died or this process leads with a stalled sweep.
+//! with supervision (`leader.rs`): while this process leads, one loreserver stream per granted
+//! repository asks for reconciles and a periodic sweep reconciles them all (`streams.rs`). The
+//! `/readyz` check `lore-bridge` is red when its loop died or this process leads with a stalled sweep.
 //!
 //! `migrate` refuses a `lore.repositories` without the `registered_by` and `granted` columns
 //! (`CREATE TABLE IF NOT EXISTS` keeps an older table): the remedy is `DROP SCHEMA lore
@@ -39,14 +40,13 @@
 
 mod bridge;
 mod catalog;
-#[cfg_attr(not(test), expect(dead_code, reason = "the bridge's streams and sweep call loreserver"))]
 mod client;
 mod grpc;
 mod leader;
-#[cfg_attr(not(test), expect(dead_code, reason = "no bridge task calls the reconcile yet"))]
 mod reconcile;
 mod service;
 mod store;
+mod streams;
 mod token;
 
 use std::ffi::OsString;
@@ -191,7 +191,11 @@ impl Module for Lore {
                 tracing::info!(url = %config.url, "lore: the event bridge is configured");
                 let mint = registry.require::<dyn ServiceTokens>(accountsapi::service_tokens_rpc::REGISTRY_KEY);
                 let sweep = config.sweep;
-                let session = leader::BridgeSession { bridge: bridge::Bridge::new(config, mint) };
+                let session = leader::BridgeSession {
+                    bridge: bridge::Bridge::new(config, mint),
+                    pool: pool.clone(),
+                    bus: ctx.bus().clone(),
+                };
                 let supervisor = leader::Supervisor::new(leader::PgCandidacy::new(pool.clone()), session, sweep);
                 ctx.contribute(httpmw::READINESS_SLOT, leader::readiness_check(supervisor.health.clone()));
                 self.bridge

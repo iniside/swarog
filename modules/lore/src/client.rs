@@ -1,7 +1,9 @@
 //! The bridge's gRPC client to loreserver over one shared channel: `BranchList` and the lock
 //! `Query` behind [`LoreReads`], and `Subscribe`. Every call names its repository in
 //! `lore-partition-bin` and carries the service token as its bearer; an `UNAUTHENTICATED` answer
-//! renews the token and retries the call once.
+//! renews the token and retries the call once, and a renewed token refused again is a setup error
+//! the token cache answers until the sweep period has passed. HTTP/2 keepalive pings on the channel
+//! notice a dead connection under a stream that stays quiet.
 
 use std::future::Future;
 use std::io;
@@ -37,6 +39,11 @@ use crate::token::TokenCache;
 /// The request metadata loreserver reads a call's repository from.
 pub(crate) const PARTITION_KEY: &str = "lore-partition-bin";
 
+/// How often the channel pings loreserver, idle or not, and how long it waits for the answer
+/// before it drops the connection and every stream on it.
+pub(crate) const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
+pub(crate) const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(10);
+
 pub(crate) struct LoreClient {
     channel: Channel,
     tokens: Arc<TokenCache>,
@@ -71,6 +78,9 @@ impl LoreClient {
         let channel = Endpoint::from(plain)
             .origin(config.url.clone())
             .connect_timeout(connect)
+            .http2_keep_alive_interval(KEEPALIVE_INTERVAL)
+            .keep_alive_timeout(KEEPALIVE_TIMEOUT)
+            .keep_alive_while_idle(true)
             .connect_with_connector_lazy(connector);
         Ok(LoreClient { channel, tokens, deadline })
     }
@@ -106,7 +116,8 @@ impl LoreClient {
     }
 
     /// Runs `call` with the cached token, and once more with a renewed one when loreserver answers
-    /// `UNAUTHENTICATED`; the whole of it, the mint included, within the deadline.
+    /// `UNAUTHENTICATED`; the whole of it, the mint included, within the deadline. A renewed token
+    /// refused again is a setup error: the cache answers it without minting until the sweep period.
     async fn authorized<T, F, Fut>(&self, what: &str, call: F) -> anyhow::Result<T>
     where
         F: Fn(Secret) -> Fut,
@@ -121,6 +132,10 @@ impl LoreClient {
                     Err(status) if status.code() == Code::Unauthenticated && !renewed => {
                         self.tokens.reject(&token).await;
                         renewed = true;
+                    }
+                    Err(status) if status.code() == Code::Unauthenticated => {
+                        self.tokens.refuse(&token).await;
+                        anyhow::bail!("lore: {what}: {:?}: {}{}", status.code(), status.message(), causes(&status))
                     }
                     Err(status) => anyhow::bail!("lore: {what}: {:?}: {}{}", status.code(), status.message(), causes(&status)),
                 }

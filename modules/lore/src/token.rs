@@ -86,6 +86,21 @@ impl TokenCache {
         }
     }
 
+    /// loreserver refused `token`, a renewed one, again: a setup error (a token for an audience
+    /// loreserver does not take, say). Answered like a refused mint, without minting, until the
+    /// sweep period has passed.
+    pub(crate) async fn refuse(&self, token: &Secret) {
+        let mut state = self.state.lock().await;
+        if matches!(&*state, State::Cached { token: cached, .. } if cached == token) {
+            let reason = format!(
+                "lore bridge: loreserver refused a fresh service token of client {} for {}: check that it takes that audience",
+                self.client_id, self.audience
+            );
+            tracing::error!("{reason}");
+            *state = State::Refused { reason, until: Instant::now() + self.setup_retry };
+        }
+    }
+
     /// Drops `token` when it is still the cached one: loreserver answered it `UNAUTHENTICATED`.
     pub(crate) async fn reject(&self, token: &Secret) {
         let mut state = self.state.lock().await;

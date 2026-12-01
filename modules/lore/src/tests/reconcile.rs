@@ -62,7 +62,7 @@ impl LoreReads for FakeReads {
 }
 
 /// The registry over a migrated pool with a real durable plane, and the bus it emits on.
-async fn bridge() -> Option<(PgPool, Arc<Bus>, Arc<FakeAuthz>, Service)> {
+pub(super) async fn bridge() -> Option<(PgPool, Arc<Bus>, Arc<FakeAuthz>, Service)> {
     let pool = test_pool().await?;
     let dsn = std::env::var("DATABASE_URL")
         .unwrap_or_else(|_| "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable".into());
@@ -93,7 +93,7 @@ fn lock(owner: &str) -> Lock {
 }
 
 
-fn created(id: &RepositoryId, b: &Branch) -> (String, serde_json::Value) {
+pub(super) fn created(id: &RepositoryId, b: &Branch) -> (String, serde_json::Value) {
     let created = BranchCreated {
         repository: to_hex(id),
         branch: to_hex(&b.id),
@@ -103,7 +103,7 @@ fn created(id: &RepositoryId, b: &Branch) -> (String, serde_json::Value) {
     (loreevents::BRANCH_CREATED.topic().to_string(), serde_json::to_value(created).unwrap())
 }
 
-fn pushed(id: &RepositoryId, from: &Branch, to: &Branch, hint: Option<&Hint>) -> (String, serde_json::Value) {
+pub(super) fn pushed(id: &RepositoryId, from: &Branch, to: &Branch, hint: Option<&Hint>) -> (String, serde_json::Value) {
     let pushed = BranchPushed {
         repository: to_hex(id),
         branch: to_hex(&to.id),
@@ -139,7 +139,7 @@ fn lock_changed(id: &RepositoryId, l: &Lock, locked: bool) -> (String, serde_jso
 }
 
 /// Every `lore.*` event of `id` other than `repository_changed`, oldest first.
-async fn events(pool: &PgPool, id: &RepositoryId) -> Vec<(String, serde_json::Value)> {
+pub(super) async fn events(pool: &PgPool, id: &RepositoryId) -> Vec<(String, serde_json::Value)> {
     sqlx::query_as(
         "SELECT topic, payload FROM asyncevents.events
          WHERE topic LIKE 'lore.%' AND topic <> $1 AND payload->>'repository' = $2 ORDER BY tie_breaker",
@@ -168,7 +168,7 @@ async fn held(pool: &PgPool, id: &RepositoryId) -> Vec<(Vec<u8>, Vec<u8>, String
 }
 
 /// Deletes the rows of `ids` (their state cascades) and every `lore.*` event of them.
-async fn forget_all(pool: &PgPool, ids: &[RepositoryId]) {
+pub(super) async fn forget_all(pool: &PgPool, ids: &[RepositoryId]) {
     let hex: Vec<String> = ids.iter().map(|id| to_hex(id)).collect();
     let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
     sqlx::query("DELETE FROM lore.repositories WHERE id = ANY($1)")

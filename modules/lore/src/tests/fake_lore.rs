@@ -23,6 +23,8 @@ use tonic::codegen::{Bytes, Service};
 use tonic::{Request, Response, Status as GrpcStatus};
 
 type Answer<T> = Result<Response<T>, GrpcStatus>;
+/// A subscription's repository and the sender of its stream.
+type Subscriber = (Vec<u8>, mpsc::UnboundedSender<Result<Event, GrpcStatus>>);
 type Boxed<T> = Pin<Box<dyn Stream<Item = Result<T, GrpcStatus>> + Send>>;
 
 /// The `:scheme` of the HTTP request, handed to the gRPC handlers as an extension.
@@ -38,6 +40,8 @@ pub(super) struct Seen {
     pub(super) partition: Option<Vec<u8>>,
     pub(super) bearer: Option<String>,
     pub(super) timeout: Option<String>,
+    /// How many `Subscribe` calls of this call's partition had answered their headers before it.
+    pub(super) answered: usize,
 }
 
 #[derive(Default)]
@@ -50,10 +54,16 @@ pub(super) struct FakeState {
     pub(super) stall: bool,
     /// `Subscribe` never answers its headers.
     pub(super) stall_subscribe: bool,
+    /// `Subscribe` answers its headers once this is notified.
+    pub(super) hold_subscribe: Option<Arc<Notify>>,
+    /// The next `BranchList` notifies the first, then waits for the second before it answers.
+    pub(super) hold_branch_list: Option<(Arc<Notify>, Arc<Notify>)>,
+    /// The partition of each `Subscribe` that answered its headers.
+    answered: Vec<Vec<u8>>,
     pub(super) seen: Vec<Seen>,
     /// The `repository` of each `Subscribe` body.
     pub(super) subscribed: Vec<Vec<u8>>,
-    subscribers: Vec<mpsc::UnboundedSender<Result<Event, GrpcStatus>>>,
+    subscribers: Vec<Subscriber>,
 }
 
 #[derive(Clone, Default)]
@@ -91,22 +101,31 @@ impl FakeLore {
 
     /// Sends `event` to every open subscription.
     pub(super) fn publish(&self, event: Event) {
-        for subscriber in &self.state.lock().unwrap().subscribers {
+        for (_, subscriber) in &self.state.lock().unwrap().subscribers {
             let _ = subscriber.send(Ok(event.clone()));
         }
+    }
+
+    /// The subscriptions of `repository` whose client still holds the stream.
+    pub(super) fn open_streams(&self, repository: &[u8]) -> usize {
+        let state = self.state.lock().unwrap();
+        state.subscribers.iter().filter(|(subscribed, sender)| subscribed == repository && !sender.is_closed()).count()
     }
 
     /// Records the call and refuses a bearer other than the accepted one.
     fn check<M>(&self, method: &'static str, request: &Request<M>) -> Result<(), GrpcStatus> {
         let metadata = request.metadata();
+        let partition = metadata.get_bin(crate::client::PARTITION_KEY).and_then(|v| v.to_bytes().ok()).map(|b| b.to_vec());
+        let mut state = self.state.lock().unwrap();
+        let answered = state.answered.iter().filter(|answered| Some(*answered) == partition.as_ref()).count();
         let seen = Seen {
             method,
             scheme: request.extensions().get::<RequestScheme>().and_then(|s| s.0.clone()),
-            partition: metadata.get_bin(crate::client::PARTITION_KEY).and_then(|v| v.to_bytes().ok()).map(|b| b.to_vec()),
+            partition,
             bearer: metadata.get("authorization").and_then(|v| v.to_str().ok()).map(str::to_owned),
             timeout: metadata.get("grpc-timeout").and_then(|v| v.to_str().ok()).map(str::to_owned),
+            answered,
         };
-        let mut state = self.state.lock().unwrap();
         let accepted = match &state.accept {
             Some(token) => seen.bearer.as_deref() == Some(format!("Bearer {token}").as_str()),
             None => true,
@@ -182,10 +201,15 @@ impl RevisionService for FakeLore {
 
     async fn branch_list(&self, request: Request<BranchListRequest>) -> Answer<Self::BranchListStream> {
         self.check("BranchList", &request)?;
-        let (stall, branches) = {
-            let state = self.state.lock().unwrap();
-            (state.stall, state.branches.clone())
+        let (stall, hold) = {
+            let mut state = self.state.lock().unwrap();
+            (state.stall, state.hold_branch_list.take())
         };
+        if let Some((entered, release)) = hold {
+            entered.notify_one();
+            release.notified().await;
+        }
+        let branches = self.state.lock().unwrap().branches.clone();
         if stall {
             std::future::pending::<()>().await;
         }
@@ -239,14 +263,26 @@ impl NotificationService for FakeLore {
 
     async fn subscribe(&self, request: Request<SubscribeRequest>) -> Answer<Self::SubscribeStream> {
         self.check("Subscribe", &request)?;
-        if self.state.lock().unwrap().stall_subscribe {
+        let (stall, hold) = {
+            let state = self.state.lock().unwrap();
+            (state.stall_subscribe, state.hold_subscribe.clone())
+        };
+        if stall {
             std::future::pending::<()>().await;
         }
+        if let Some(hold) = hold {
+            hold.notified().await;
+        }
+        let partition = request.metadata().get_bin(crate::client::PARTITION_KEY).and_then(|v| v.to_bytes().ok());
         let (sender, receiver) = mpsc::unbounded_channel();
         {
             let mut state = self.state.lock().unwrap();
-            state.subscribed.push(request.into_inner().repository.to_vec());
-            state.subscribers.push(sender);
+            let repository = request.into_inner().repository.to_vec();
+            state.subscribed.push(repository.clone());
+            state.subscribers.push((repository, sender));
+            if let Some(partition) = partition {
+                state.answered.push(partition.to_vec());
+            }
         }
         let stream = futures::stream::unfold(receiver, |mut receiver| async move {
             receiver.recv().await.map(|event| (event, receiver))

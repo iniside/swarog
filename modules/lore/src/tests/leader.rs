@@ -212,7 +212,10 @@ async fn a_refused_mint_backs_off_instead_of_spinning() {
     vars.push((SWEEP_SECS_VAR, "60".into()));
     let config = config_of(&vars).unwrap().unwrap();
     let mint = Mint::answering(vec![Err(Error::new(Status::Unauthorized, "unknown client"))]);
-    let session = Counting::new(BridgeSession { bridge: Bridge::new(config, mint.clone()) });
+    // Never dialed: the refused mint ends each run first.
+    let pool = sqlx::postgres::PgPoolOptions::new().connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap();
+    let session =
+        Counting::new(BridgeSession { bridge: Bridge::new(config, mint.clone()), pool, bus: Arc::new(bus::Bus::new()) });
     let supervisor = run_until(Granting::default(), session, |s| s.session.starts().len() >= 4).await;
     assert_eq!(offsets(&supervisor.session.starts()[..4]), [0, 1, 3, 7]);
     assert_eq!(mint.calls(), 1, "a refused setup is not minted again within the sweep period");
@@ -314,6 +317,18 @@ async fn readiness_is_red_on_a_stalled_sweep_and_green_on_a_follower() {
     health.swept();
     tokio::time::advance(Duration::from_secs(1000)).await;
     assert_eq!(health.check(), Ok(()), "a follower stays green with no sweep");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sweep_ending_after_a_lost_lead_records_nothing() {
+    let health = Health::new(Duration::from_secs(60));
+    health.lead();
+    tokio::time::advance(Duration::from_secs(181)).await;
+    health.check().expect_err("a stalled leader is red");
+    health.unlead();
+    health.swept();
+    health.lead();
+    health.check().expect_err("a sweep recorded while not leading would hide the stall");
 }
 
 #[tokio::test(start_paused = true)]
