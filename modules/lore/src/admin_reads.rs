@@ -566,6 +566,23 @@ pub(crate) async fn lock(
     row.as_ref().map(lock_row).transpose()
 }
 
+/// The rows of the locks `keys` name that a granted repository still holds, in no order.
+pub(crate) async fn locks_by_key(
+    conn: &mut PgConnection,
+    keys: &[(RepositoryId, Vec<u8>, Vec<u8>)],
+) -> Result<Vec<LockRow>, sqlx::Error> {
+    let sql = format!(
+        "SELECT {LOCK_COLUMNS}, COALESCE(l.locked_at < now() - {STALE}, false) AS stale {LOCK_FROM} \
+         JOIN UNNEST($1::bytea[], $2::bytea[], $3::bytea[]) AS k(repository, branch, hash) \
+         ON k.repository = l.repository AND k.branch = l.branch AND k.hash = l.hash"
+    );
+    let repositories: Vec<Vec<u8>> = keys.iter().map(|(repository, _, _)| repository.to_vec()).collect();
+    let branches: Vec<Vec<u8>> = keys.iter().map(|(_, branch, _)| branch.clone()).collect();
+    let hashes: Vec<Vec<u8>> = keys.iter().map(|(_, _, hash)| hash.clone()).collect();
+    let rows = sqlx::query(&sql).bind(repositories).bind(branches).bind(hashes).fetch_all(&mut *conn).await?;
+    rows.iter().map(lock_row).collect()
+}
+
 /// The distinct names of the granted repositories in name order, the Locks page's repository
 /// filter options.
 pub(crate) async fn granted_names(conn: &mut PgConnection) -> Result<Vec<String>, sqlx::Error> {

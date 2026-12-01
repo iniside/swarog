@@ -90,6 +90,8 @@ pub(super) struct FakeState {
     pub(super) unlock_missing: bool,
     /// `Unlock` answers `PERMISSION_DENIED`, as for a client without lore's global admin role.
     pub(super) deny_unlock: bool,
+    /// `Unlock` of a resource whose hash is listed answers that code.
+    pub(super) unlock_answers: Vec<(Vec<u8>, tonic::Code)>,
     /// What `ServerInfo` answers.
     pub(super) info: ServerInfoResponse,
     /// The partition of each `Subscribe` that answered its headers.
@@ -324,6 +326,10 @@ impl LockService for FakeLore {
         }
         if state.unlock_missing {
             return Err(GrpcStatus::not_found("the fake holds no such lock"));
+        }
+        let answer = state.unlock_answers.iter().find(|(hash, _)| resources.iter().any(|r| r.hash[..] == hash[..]));
+        if let Some((_, code)) = answer {
+            return Err(GrpcStatus::new(*code, "the fake answers this lock so"));
         }
         state.unlocked.push(resources.clone());
         Ok(Response::new(UnlockResponse { resources }))

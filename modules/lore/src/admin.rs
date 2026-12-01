@@ -12,11 +12,14 @@
 //! notification streams while it leads the bridge.
 
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::ops::Bound;
+use std::pin::pin;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures::StreamExt;
 use authzapi::{AuthzQuery, Principal, PrincipalKind, MAX_PAGE_LIMIT};
 use controlplane::{
     ago, ActionDecl, ActionPoint, Align, Cell, CellKind, Column, ConfirmSpec, ConfirmTone, ContributionDecl, DataTable,
@@ -25,7 +28,7 @@ use controlplane::{
     Palette, PanelBody, PanelQuery, Point, PrepareCall, Primitive, PropertyList, Provider, ReasonReq, Role, Row,
     SearchDecl, SearchHit, SearchQuery, ServiceItem, ServiceState, ServiceStatus, SortDir, Then, Timeline,
     TimelineEntry, Tone, DEFAULT_PANEL_DEADLINE_MS,
-    DEFAULT_SEARCH_DEADLINE_MS, EVENT_LOG_PAGE, EVENT_LOG_PAGE_MODULE,
+    DEFAULT_SEARCH_DEADLINE_MS, EVENT_LOG_PAGE, EVENT_LOG_PAGE_MODULE, MAX_SELECTED,
 };
 use lore_wire::urc::rpc::ServerInfoResponse;
 use loreevents::{BRANCH_CREATED, BRANCH_DELETED, BRANCH_PUSHED, LOCK_CHANGED};
@@ -147,6 +150,10 @@ pub(crate) const OLDER_THAN_14_D: &str = "older than 14 d";
 
 pub(crate) const ALREADY_RELEASED: &str = "This lock was already released.";
 pub(crate) const UNLOCK_NOTE: &str = "The owner's local edits are kept but may conflict on push.";
+pub(crate) const ALL_RELEASED: &str = "These locks were already released.";
+/// The bound on a selection's Unlock calls, below the portal's `controlplane::INVOKE_DEADLINE`.
+pub(crate) const UNLOCK_BUDGET: Duration = Duration::from_secs(8);
+pub(crate) const UNLOCK_CONCURRENCY: usize = 8;
 
 /// The Events page's timeline and its last 24 hours' counts, and the repository page's Events
 /// tab.
@@ -607,16 +614,48 @@ impl LoreAdmin {
         admin_reads::lock(&mut conn, &repository, &branch, &hash).await.map_err(db_error)
     }
 
+    /// The still-held locks of `keys` in `keys` order, `None` for each one released, read from
+    /// `lore.locks` of granted repositories in one query.
+    async fn held_set(&self, keys: &[LockKey]) -> Result<Vec<Option<LockRow>>, Error> {
+        let mut conn = self.conn().await?;
+        let rows = admin_reads::locks_by_key(&mut conn, keys).await.map_err(db_error)?;
+        let find = |(repository, branch, hash): &LockKey| {
+            rows.iter().find(|l| l.repository == *repository && l.branch == *branch && l.hash == *hash).cloned()
+        };
+        Ok(keys.iter().map(find).collect())
+    }
+
+    /// A selection of one prepares as its row alone.
     async fn prepare_unlock(&self, req: &PrepareCall) -> Result<Then, Error> {
-        let lock = self.held(req.entity.as_ref(), req.item.as_deref()).await?;
+        let item = match selection(req.item.as_deref(), &req.items)? {
+            Selection::One(item) => item,
+            Selection::Set(items) => return self.prepare_unlock_set(req.entity.as_ref(), items).await,
+        };
+        let lock = self.held(req.entity.as_ref(), Some(item)).await?;
         let lock = lock.ok_or_else(|| Error::not_found(ALREADY_RELEASED))?;
         Ok(Then::Confirm(unlock_spec(&lock)))
     }
 
-    /// Sends one Unlock for the lock the row names, as `lore.locks` holds it.
+    async fn prepare_unlock_set(&self, entity: Option<&EntityRef>, items: &[String]) -> Result<Then, Error> {
+        let keys = lock_keys(entity, items)?;
+        let found = self.held_set(&keys).await?;
+        let released = found.iter().filter(|lock| lock.is_none()).count();
+        let held: Vec<LockRow> = found.into_iter().flatten().collect();
+        if held.is_empty() {
+            return Err(Error::not_found(ALL_RELEASED));
+        }
+        Ok(Then::Confirm(bulk_unlock_spec(&held, released)))
+    }
+
+    /// Sends one Unlock per lock the call names, as `lore.locks` holds it; a selection of one
+    /// answers as its row alone.
     async fn force_unlock(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let lore = self.lore()?;
-        let Some(lock) = self.held(req.entity.as_ref(), req.item.as_deref()).await? else {
+        let item = match selection(req.item.as_deref(), &req.items)? {
+            Selection::One(item) => item,
+            Selection::Set(items) => return self.force_unlock_set(lore, req.entity.as_ref(), items).await,
+        };
+        let Some(lock) = self.held(req.entity.as_ref(), Some(item)).await? else {
             return Ok(InvokeOutcome::NoOp { message: ALREADY_RELEASED.to_string() });
         };
         match lore.unlock(&lock.repository, &lock.branch, &lock.hash, &lock.path).await {
@@ -633,6 +672,37 @@ impl LoreAdmin {
                 Some(refusal) => Err(refusal),
             },
         }
+    }
+
+    /// Unlocks only the confirmed `items`, at most `UNLOCK_CONCURRENCY` at a time within
+    /// `UNLOCK_BUDGET`; a lock `lore.locks` no longer holds counts as already released.
+    async fn force_unlock_set(
+        &self,
+        lore: &LoreClient,
+        entity: Option<&EntityRef>,
+        items: &[String],
+    ) -> Result<InvokeOutcome, Error> {
+        let keys = lock_keys(entity, items)?;
+        let found = self.held_set(&keys).await?;
+        let released = found.iter().filter(|lock| lock.is_none()).count();
+        let held: Vec<LockRow> = found.into_iter().flatten().collect();
+        let unlock = unlock_within(&held, UNLOCK_BUDGET, |lock| {
+            lore.unlock(&lock.repository, &lock.branch, &lock.hash, &lock.path)
+        });
+        let answers = unlock.await;
+        let results = held
+            .iter()
+            .zip(answers)
+            .map(|(lock, answer)| {
+                let result = match answer {
+                    None => UnlockResult::NotSent,
+                    Some(Ok(())) => UnlockResult::Sent,
+                    Some(Err(e)) => self.unlock_refusal(&e).map_or(UnlockResult::Released, UnlockResult::Refused),
+                };
+                (lock.path.clone(), result)
+            })
+            .collect();
+        bulk_unlock_outcome(items.len(), released, results)
     }
 
     /// What a failed Unlock answers; `None` for `NOT_FOUND`, a lock no longer held.
@@ -701,6 +771,120 @@ fn repository_of(entity: Option<&EntityRef>) -> Result<RepositoryId, Error> {
         return Err(Error::invalid(format!("{MODULE}: {:?} is not a {KIND}", entity.kind)));
     }
     from_hex(&entity.id).ok_or_else(|| Error::not_found(format!("{MODULE}: no {KIND} {:?}", entity.id)))
+}
+
+/// A lock's whole key: repository, branch and hash.
+type LockKey = (RepositoryId, Vec<u8>, Vec<u8>);
+
+/// What a force unlock names: its row's `item`, or a selection.
+enum Selection<'a> {
+    One(&'a str),
+    Set(&'a [String]),
+}
+
+/// A selection of one reads as that one item; Invalid for neither `item` nor `items`, or both.
+fn selection<'a>(item: Option<&'a str>, items: &'a [String]) -> Result<Selection<'a>, Error> {
+    match (item, items) {
+        (Some(item), []) => Ok(Selection::One(item)),
+        (None, [item]) => Ok(Selection::One(item)),
+        (None, []) => Err(Error::invalid(format!("{MODULE}: no lock named"))),
+        (None, items) => Ok(Selection::Set(items)),
+        (Some(_), _) => Err(Error::invalid(format!("{MODULE}: both a lock and a selection named"))),
+    }
+}
+
+/// The keys of `items` in order; Invalid over `MAX_SELECTED`, for any malformed item, or for one
+/// of another repository than `entity`.
+fn lock_keys(entity: Option<&EntityRef>, items: &[String]) -> Result<Vec<LockKey>, Error> {
+    if items.len() > MAX_SELECTED {
+        return Err(Error::invalid(format!("{MODULE}: {} locks, over the cap of {MAX_SELECTED}", items.len())));
+    }
+    let tab = entity.map(|entity| repository_of(Some(entity))).transpose()?;
+    let key = |item: &String| {
+        let key = parse_lock_item(item).ok_or_else(|| Error::invalid(format!("{MODULE}: the lock item is malformed")))?;
+        if tab.as_ref().is_some_and(|repository| *repository != key.0) {
+            return Err(Error::invalid(format!("{MODULE}: the lock is not of this {KIND}")));
+        }
+        Ok(key)
+    };
+    items.iter().map(key).collect()
+}
+
+/// Runs `unlock` on each of `locks`, at most `UNLOCK_CONCURRENCY` at a time, until `budget` runs
+/// out: each answer by position, `None` for one not finished in time.
+pub(crate) async fn unlock_within<'a, F, Fut>(
+    locks: &'a [LockRow],
+    budget: Duration,
+    unlock: F,
+) -> Vec<Option<anyhow::Result<()>>>
+where
+    F: Fn(&'a LockRow) -> Fut,
+    Fut: Future<Output = anyhow::Result<()>>,
+{
+    let deadline = Instant::now() + budget;
+    let mut answers: Vec<Option<anyhow::Result<()>>> = locks.iter().map(|_| None).collect();
+    let calls: Vec<_> = locks.iter().map(unlock).enumerate().map(|(i, call)| async move { (i, call.await) }).collect();
+    let mut calls = pin!(futures::stream::iter(calls).buffer_unordered(UNLOCK_CONCURRENCY));
+    while let Ok(Some((i, answer))) = tokio::time::timeout_at(deadline, calls.next()).await {
+        answers[i] = Some(answer);
+    }
+    answers
+}
+
+/// How the Unlock of one lock of a selection ended.
+#[derive(Debug)]
+pub(crate) enum UnlockResult {
+    Sent,
+    /// `NOT_FOUND`: the lock was no longer held.
+    Released,
+    Refused(Error),
+    /// Not finished within `UNLOCK_BUDGET`.
+    NotSent,
+}
+
+/// A selection's answer over the `n` locks named, `released` of which `lore.locks` no longer
+/// held, and each other one's result by path: Ok with the counts once one Unlock was sent, NoOp
+/// when every lock was already released, else the first refusal.
+pub(crate) fn bulk_unlock_outcome(
+    n: usize,
+    mut released: usize,
+    results: Vec<(String, UnlockResult)>,
+) -> Result<InvokeOutcome, Error> {
+    let (mut sent, mut failed, mut not_sent, mut refusal) = (0, Vec::new(), Vec::new(), None);
+    for (path, result) in results {
+        match result {
+            UnlockResult::Sent => sent += 1,
+            UnlockResult::Released => released += 1,
+            UnlockResult::Refused(e) => {
+                refusal.get_or_insert(e);
+                failed.push(path);
+            }
+            UnlockResult::NotSent => not_sent.push(path),
+        }
+    }
+    if sent == 0 {
+        if let Some(e) = refusal {
+            return Err(e);
+        }
+        if let Some(path) = not_sent.first() {
+            let secs = UNLOCK_BUDGET.as_secs();
+            let message = format!("{MODULE}: loreserver did not answer the Unlock of {path} within {secs} s");
+            return Err(Error::unavailable(message));
+        }
+        return Ok(InvokeOutcome::NoOp { message: ALL_RELEASED.to_string() });
+    }
+    let mut parts = vec![format!("Unlock sent for {sent} of {n}")];
+    if released > 0 {
+        parts.push(format!("{released} already released"));
+    }
+    if !failed.is_empty() {
+        parts.push(format!("{} failed: {}", failed.len(), failed.join(", ")));
+    }
+    if !not_sent.is_empty() {
+        parts.push(format!("{} not sent in time: {}", not_sent.len(), not_sent.join(", ")));
+    }
+    let message = format!("{}. The table updates when the bridge next reconciles.", parts.join("; "));
+    Ok(InvokeOutcome::Ok { message, reveal: None, redirect: None })
 }
 
 /// An unknown repository, or one whose registration is not granted yet.
@@ -1009,9 +1193,7 @@ pub(crate) fn manifest() -> Manifest {
             },
         ]
         .into_iter()
-        .chain(lock_actions(true))
-        .chain(lock_actions(false))
-        .chain([edit_overrides()])
+        .chain([lock_action(true), lock_action(false), edit_overrides()])
         .chain(event_actions())
         .collect(),
         search: vec![SearchDecl {
@@ -1130,34 +1312,27 @@ fn repository_contributions() -> Vec<ContributionDecl> {
     ]
 }
 
-/// The Locks table's row action: `page` the Locks page's, else the Locks tab's.
-fn lock_actions(page: bool) -> [ActionDecl; 1] {
-    let (table, row) = if page { (LOCKS_LIST, FORCE_UNLOCK) } else { (REPO_LOCKS, REPO_FORCE_UNLOCK) };
-    let decl = |id: &str, point: ActionPoint, label: &str, then: ConfirmSpec| ActionDecl {
+/// The Locks table's Force unlock of a row or a selection: `page` the Locks page's, else the
+/// Locks tab's.
+fn lock_action(page: bool) -> ActionDecl {
+    let (table, id) = if page { (LOCKS_LIST, FORCE_UNLOCK) } else { (REPO_LOCKS, REPO_FORCE_UNLOCK) };
+    ActionDecl {
         id: id.to_string(),
-        point,
-        label: label.to_string(),
+        point: ActionPoint::TableRow(table.to_string()),
+        label: "Force unlock…".to_string(),
         icon: "unlock".to_string(),
         order: 10,
         danger: true,
-        multi: false,
+        multi: true,
         min_role: Role::Operator,
-        then: Then::Confirm(then),
+        then: Then::Confirm(unlock_confirm(UNLOCK_NOTE.to_string(), Vec::new())),
         implemented: true,
         emphasis: Emphasis::Ghost,
         trailing_icon: false,
         icon_only: false,
         when_empty: false,
         prepare: true,
-    };
-    [
-        decl(
-            row,
-            ActionPoint::TableRow(table.to_string()),
-            "Force unlock…",
-            unlock_confirm(UNLOCK_NOTE.to_string(), Vec::new()),
-        ),
-    ]
+    }
 }
 
 /// The Access tab's tool: authz's Grants tab of the lore kind, where an override is set.
@@ -1882,7 +2057,7 @@ pub(crate) fn locks_body(mut rows: Vec<LockRow>, total: i64, repos: Option<Vec<S
         page: PageInfo { next_cursor, size: PAGE_SIZE as u32, total: Some(total.max(0) as u64) },
         filters,
         search_placeholder: Some("Path contains…".to_string()),
-        selectable: false,
+        selectable: true,
         list_columns_for: None,
         list_columns_at: 0,
         item_noun: Some(Noun::new("lock", "locks")),
@@ -1993,6 +2168,36 @@ pub(crate) fn unlock_spec(lock: &LockRow) -> ConfirmSpec {
         ("Held for".to_string(), held),
     ];
     unlock_confirm(format!("{}: {}. {UNLOCK_NOTE}", lock.repo_name, lock.path), impact)
+}
+
+/// The force unlock modal of a selection: one row per lock still `held`, in selection order, and
+/// the count of the selected locks already `released`.
+pub(crate) fn bulk_unlock_spec(held: &[LockRow], released: usize) -> ConfirmSpec {
+    let n = held.len();
+    let impact = held
+        .iter()
+        .map(|lock| {
+            let value = format!("{} · {}", lock.path, lock.held_s.map_or_else(|| NONE.to_string(), ago));
+            let file = match lock.held_s {
+                Some(_) if lock.stale => Cell {
+                    row: true,
+                    more: vec![Cell { tone: Some(Tone::Warn), ..cell(CellKind::Badge, "stale") }],
+                    ..cell(CellKind::Dim, value)
+                },
+                _ => cell(CellKind::Dim, value),
+            };
+            (lock.repo_name.clone(), file)
+        })
+        .collect();
+    let mut body = format!("Releases the locks listed. {UNLOCK_NOTE}");
+    if released > 0 {
+        body.push_str(&format!(" {released} already released."));
+    }
+    ConfirmSpec {
+        title: format!("Force unlock {n} {}?", if n == 1 { "lock" } else { "locks" }),
+        confirm_label: format!("Force unlock {n}"),
+        ..unlock_confirm(body, impact)
+    }
 }
 
 fn unlock_confirm(body: String, impact: Vec<(String, Cell)>) -> ConfirmSpec {

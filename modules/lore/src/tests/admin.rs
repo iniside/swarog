@@ -16,6 +16,9 @@ use crate::admin::{
     SEVERAL_BRANCHES, TAB_BRANCHES, WITHOUT_LOCKS, WITH_LOCKS,
 };
 use crate::admin::{
+    bulk_unlock_outcome, unlock_within, UnlockResult, ALL_RELEASED, UNLOCK_BUDGET, UNLOCK_CONCURRENCY, UNLOCK_NOTE,
+};
+use crate::admin::{
     lock_cursor_of, lock_item, locks_body, parse_lock_cursor, parse_lock_item, ALREADY_RELEASED,
     FORCE_UNLOCK, LOCKS_LIST, OLDER_THAN_14_D, PARAM_REPO, PARAM_STALE, REPO_FORCE_UNLOCK, REPO_LOCKS,
     REPO_LOCKS_COUNT, TAB_LOCKS,
@@ -41,7 +44,7 @@ use crate::leader::Health;
 use crate::streams::Activity;
 use super::lore_client::{health_target, http_listener};
 use super::reconcile::forget_all;
-use controlplane::{ServiceState, ServiceStatus};
+use controlplane::{ServiceState, ServiceStatus, MAX_SELECTED};
 use lore_wire::urc::rpc::{HostInfo, ServerInfoResponse};
 use controlplane::{
     form_spec_errors, ActionPoint, Cell, CellKind, ConfirmTone, Emphasis, EntityRef, FieldKind, FilterKind, InvokeCall,
@@ -161,15 +164,16 @@ fn the_repositories_page_declares_its_tiles_table_counter_and_create_form() {
     let count = m.contributions.iter().find(|c| c.id == REPO_LOCKS_COUNT).unwrap();
     assert_eq!(count.point, Point::EntityTabCount { kind: KIND.into(), tab: TAB_LOCKS.into() });
     let lock_actions = [
-        (FORCE_UNLOCK, ActionPoint::TableRow(LOCKS_LIST.into()), ReasonReq::Optional),
-        (REPO_FORCE_UNLOCK, ActionPoint::TableRow(REPO_LOCKS.into()), ReasonReq::Optional),
+        (FORCE_UNLOCK, ActionPoint::TableRow(LOCKS_LIST.into())),
+        (REPO_FORCE_UNLOCK, ActionPoint::TableRow(REPO_LOCKS.into())),
     ];
-    for (decl, (id, point, reason)) in m.actions[2..].iter().zip(lock_actions) {
+    for (decl, (id, point)) in m.actions[2..].iter().zip(lock_actions) {
         assert_eq!((decl.id.as_str(), &decl.point), (id, &point));
-        assert!(decl.danger && decl.prepare && decl.implemented && !decl.multi, "{id}");
+        assert!(decl.danger && decl.prepare && decl.implemented && decl.multi, "{id}");
+        assert_eq!(controlplane::multi_decl_error(decl), None, "{id}");
         assert_eq!((decl.min_role, decl.emphasis, decl.icon.as_str()), (Role::Operator, Emphasis::Ghost, "unlock"), "{id}");
         let Then::Confirm(spec) = &decl.then else { panic!("{id}: {:?}", decl.then) };
-        assert_eq!((spec.tone, spec.reason), (ConfirmTone::Danger, reason), "{id}");
+        assert_eq!((spec.tone, spec.reason), (ConfirmTone::Danger, ReasonReq::Optional), "{id}");
         assert_eq!(m.write_refusal(id), None, "{id}");
     }
 
@@ -1026,7 +1030,7 @@ fn the_locks_table_draws_file_owner_branch_held_and_binds_each_row_to_its_lock()
     let keys: Vec<&str> = t.columns.iter().map(|c| c.key.as_str()).collect();
     assert_eq!(keys, ["file", "repository", "owner", "branch", "held"]);
     assert_eq!(t.columns[4].sorted, Some(SortDir::Desc));
-    assert_eq!((t.page.total, t.page.next_cursor.as_deref(), t.selectable), (Some(9), None, false));
+    assert_eq!((t.page.total, t.page.next_cursor.as_deref(), t.selectable), (Some(9), None, true));
     let filters: Vec<_> = t.filters.iter().map(|f| (f.key.as_str(), f.kind.clone())).collect();
     assert_eq!(
         filters,
@@ -1253,6 +1257,164 @@ async fn force_unlock_of_a_lock_on_a_pending_repository_reads_as_already_release
     assert!(fake.state.lock().unwrap().unlocked.is_empty(), "no Unlock reaches loreserver");
     assert!(fake.seen().iter().all(|s| s.method != "Unlock"));
     forget(&pool, &[g]).await;
+}
+
+#[tokio::test]
+async fn force_unlock_of_a_selection_sends_the_held_locks_and_counts_the_rest() {
+    let Some(pool) = migrated().await else { return };
+    let (g, h) = (fresh_id(&pool).await, fresh_id(&pool).await);
+    let name = format!("t9k2-{}", to_hex(&g));
+    committed(&pool, &g, &name, true, &[(1, "main")]).await;
+    committed(&pool, &h, &format!("{name}-h"), true, &[]).await;
+    lock_at(&pool, &g, 1, 1, "Maps/a.umap", "p1", "now() - interval '20 days'").await;
+    lock_at(&pool, &g, 1, 2, "Maps/b.umap", "p2", "now() - interval '2 hours'").await;
+    lock_at(&pool, &g, 1, 3, "Maps/c.umap", "p3", "now() - interval '3 hours'").await;
+    lock_at(&pool, &h, 1, 1, "Other.umap", "p4", "now()").await;
+    let fake = FakeLore::default();
+    fake.state.lock().unwrap().unlock_answers =
+        vec![(vec![2], tonic::Code::NotFound), (vec![3], tonic::Code::PermissionDenied)];
+    let admin = provider_over(&fake, pool.clone()).await;
+    let item = |repo: &RepositoryId, hash: u8| format!("{}.{}.{}", to_hex(repo), to_hex(&[1; 16]), to_hex(&[hash]));
+    let set = vec![item(&g, 3), item(&g, 9), item(&g, 1), item(&g, 2)];
+    let prep_set = |action: &str, entity: Option<EntityRef>, items: Vec<String>| PrepareCall {
+        items,
+        ..prep(action, entity, None)
+    };
+    let invoke_set = |action: &str, entity: Option<EntityRef>, items: Vec<String>| InvokeCall {
+        entity,
+        items,
+        ..call(action, &[])
+    };
+
+    for (action, entity) in [(FORCE_UNLOCK, None), (REPO_FORCE_UNLOCK, Some(repo_ref(&g)))] {
+        let Then::Confirm(spec) = admin.prepare(prep_set(action, entity.clone(), set.clone())).await.unwrap() else {
+            panic!("{action}")
+        };
+        let labels = (spec.title.as_str(), spec.confirm_label.as_str());
+        assert_eq!(labels, ("Force unlock 3 locks?", "Force unlock 3"), "{action}");
+        assert_eq!(spec.body, format!("Releases the locks listed. {UNLOCK_NOTE} 1 already released."), "{action}");
+        assert_eq!((spec.tone, spec.reason), (ConfirmTone::Danger, ReasonReq::Optional), "{action}");
+        assert_eq!(spec.reason_hint.as_deref(), Some("e.g. owner offboarded, blocking release"), "{action}");
+        let impact: Vec<_> = spec
+            .impact
+            .iter()
+            .map(|(k, c)| (k.as_str(), c.value.as_str(), c.more.iter().map(|m| m.value.as_str()).collect::<Vec<_>>()))
+            .collect();
+        let expected = [
+            (name.as_str(), "Maps/c.umap · 3 h ago", vec![]),
+            (name.as_str(), "Maps/a.umap · 20 d ago", vec!["stale"]),
+            (name.as_str(), "Maps/b.umap · 2 h ago", vec![]),
+        ];
+        assert_eq!(impact, expected, "{action}: the held ones in selection order");
+
+        fake.state.lock().unwrap().unlocked.clear();
+        let out = admin.invoke(invoke_set(action, entity, set.clone())).await.unwrap();
+        let message = "Unlock sent for 1 of 4; 2 already released; 1 failed: Maps/c.umap. \
+                       The table updates when the bridge next reconciles.";
+        assert_eq!(out, InvokeOutcome::Ok { message: message.into(), reveal: None, redirect: None }, "{action}");
+        let unlocked: Vec<Vec<u8>> = fake.state.lock().unwrap().unlocked.iter().map(|r| r[0].hash.to_vec()).collect();
+        assert_eq!(unlocked, [vec![1u8]], "{action}: only the lock loreserver accepts");
+    }
+
+    fake.state.lock().unwrap().unlocked.clear();
+    let across = vec![item(&g, 1), item(&h, 1)];
+    let out = admin.invoke(invoke_set(FORCE_UNLOCK, None, across.clone())).await.unwrap();
+    let message = "Unlock sent for 2 of 2. The table updates when the bridge next reconciles.";
+    let sent = InvokeOutcome::Ok { message: message.into(), reveal: None, redirect: None };
+    assert_eq!(out, sent, "the page spans repositories");
+    let mut partitions: Vec<Vec<u8>> =
+        fake.seen().into_iter().filter(|s| s.method == "Unlock").filter_map(|s| s.partition).collect();
+    partitions.dedup();
+    assert!(partitions.contains(&g.to_vec()) && partitions.contains(&h.to_vec()), "each Unlock in its repository");
+
+    let over: Vec<String> = (0..=MAX_SELECTED as u8).map(|n| item(&g, n)).collect();
+    fake.state.lock().unwrap().unlocked.clear();
+    for (what, entity, items) in [
+        ("another repository's lock on the tab", Some(repo_ref(&g)), across),
+        ("over the cap", None, over),
+        ("a malformed item", None, vec![item(&g, 1), "nope".into()]),
+        ("neither an item nor a selection", None, Vec::new()),
+    ] {
+        let action = if entity.is_some() { REPO_FORCE_UNLOCK } else { FORCE_UNLOCK };
+        let e = admin.prepare(prep_set(action, entity.clone(), items.clone())).await.expect_err(what);
+        assert_eq!(e.status, Status::Invalid, "{what}: {e:?}");
+        let e = admin.invoke(invoke_set(action, entity, items)).await.expect_err(what);
+        assert_eq!(e.status, Status::Invalid, "{what}: {e:?}");
+    }
+    let both = InvokeCall { item: Some(item(&g, 1)), ..invoke_set(FORCE_UNLOCK, None, vec![item(&g, 2), item(&g, 3)]) };
+    assert_eq!(admin.invoke(both).await.expect_err("both").status, Status::Invalid);
+    assert!(fake.state.lock().unwrap().unlocked.is_empty(), "none of these calls loreserver");
+
+    let gone = vec![item(&g, 8), item(&g, 9)];
+    let e = admin.prepare(prep_set(FORCE_UNLOCK, None, gone.clone())).await.expect_err("all released");
+    assert_eq!((e.status, e.msg.as_str()), (Status::NotFound, ALL_RELEASED));
+    let out = admin.invoke(invoke_set(FORCE_UNLOCK, None, gone)).await.unwrap();
+    assert_eq!(out, InvokeOutcome::NoOp { message: ALL_RELEASED.into() });
+
+    let one = Some(item(&g, 1));
+    let single = admin.prepare(prep(FORCE_UNLOCK, None, one.as_deref())).await.unwrap();
+    let selected = admin.prepare(prep_set(FORCE_UNLOCK, None, vec![item(&g, 1)])).await.unwrap();
+    assert_eq!(selected, single, "a selection of one prepares as its row");
+    let single = admin.invoke(InvokeCall { item: one, ..call(FORCE_UNLOCK, &[]) }).await.unwrap();
+    let selected = admin.invoke(invoke_set(FORCE_UNLOCK, None, vec![item(&g, 1)])).await.unwrap();
+    assert_eq!(selected, single, "a selection of one answers as its row");
+    assert_eq!(fake.state.lock().unwrap().unlocked.len(), 2);
+
+    fake.state.lock().unwrap().deny_unlock = true;
+    let denied = vec![item(&g, 1), item(&g, 9), item(&g, 2)];
+    let e = admin.invoke(invoke_set(FORCE_UNLOCK, None, denied)).await.expect_err("denied");
+    assert_eq!(e.status, Status::Unavailable, "every send failed: {e:?}");
+    assert!(e.msg.contains("global admin role"), "the first refusal keeps its role hint: {e:?}");
+    forget(&pool, &[g, h]).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_selection_unlocks_eight_at_a_time_and_counts_the_unfinished_ones_not_sent_at_the_budget() {
+    let locks: Vec<LockRow> = (0..10).map(|n| a_lock(n, &format!("f{n}"), None, Some(60), false)).collect();
+    let started = std::sync::atomic::AtomicUsize::new(0);
+    let hang = |_: &LockRow| async {
+        started.fetch_add(1, Ordering::SeqCst);
+        std::future::pending::<anyhow::Result<()>>().await
+    };
+    let at = tokio::time::Instant::now();
+    let answers = unlock_within(&locks, UNLOCK_BUDGET, hang).await;
+    assert_eq!(at.elapsed(), UNLOCK_BUDGET);
+    assert!(answers.iter().all(Option::is_none));
+    assert_eq!(started.load(Ordering::SeqCst), UNLOCK_CONCURRENCY, "the rest never start");
+
+    let first_hangs = |lock: &LockRow| {
+        let hang = lock.hash == [0];
+        async move {
+            if hang {
+                std::future::pending::<()>().await;
+            }
+            Ok(())
+        }
+    };
+    let answers = unlock_within(&locks, UNLOCK_BUDGET, first_hangs).await;
+    assert!(answers[0].is_none() && answers[1..].iter().all(|a| matches!(a, Some(Ok(())))));
+    let results = locks
+        .iter()
+        .zip(answers)
+        .map(|(lock, a)| (lock.path.clone(), if a.is_some() { UnlockResult::Sent } else { UnlockResult::NotSent }))
+        .collect();
+    let message = "Unlock sent for 9 of 11; 1 already released; 1 not sent in time: f0. \
+                   The table updates when the bridge next reconciles.";
+    let out = bulk_unlock_outcome(11, 1, results).unwrap();
+    assert_eq!(out, InvokeOutcome::Ok { message: message.into(), reveal: None, redirect: None });
+
+    let e = bulk_unlock_outcome(2, 0, vec![("a".into(), UnlockResult::NotSent), ("b".into(), UnlockResult::NotSent)])
+        .expect_err("nothing sent");
+    let timed_out = "lore: loreserver did not answer the Unlock of a within 8 s";
+    assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, timed_out));
+    let refused = vec![
+        ("a".into(), UnlockResult::Released),
+        ("b".into(), UnlockResult::Refused(Error::invalid("bad"))),
+        ("c".into(), UnlockResult::NotSent),
+    ];
+    assert_eq!(bulk_unlock_outcome(4, 1, refused).expect_err("refused").msg, "bad", "the first refusal");
+    let released = bulk_unlock_outcome(2, 1, vec![("a".into(), UnlockResult::Released)]).unwrap();
+    assert_eq!(released, InvokeOutcome::NoOp { message: ALL_RELEASED.into() });
 }
 
 fn access_row(p: Principal, global: Option<&str>, grant: Option<&str>, actions: &[&str]) -> AccessRow {
