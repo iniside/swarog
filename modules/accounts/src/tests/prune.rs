@@ -376,6 +376,13 @@ async fn prune_retires_a_retiring_signing_key_only_past_the_retire_bound() {
         async move { sqlx::query(&query).bind(by.as_secs_f64()).execute(&pool).await.unwrap() }
     };
 
+    sqlx::query(&format!(
+        "UPDATE {schema}.signing_keys SET created_at = now() - interval '1 day' WHERE kid = $1"
+    ))
+    .bind(&rotated.retiring_kid)
+    .execute(&pool)
+    .await
+    .unwrap();
     age_active(RETIRE_AFTER - Duration::from_secs(5)).await;
     deliver_prune(&pool, &handler, PRUNE_SCHEDULE_NAME).await;
     let inside = (status().await, published_kids(&svc.tokens, &elapsed).await);

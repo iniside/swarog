@@ -279,7 +279,8 @@ impl Tokens {
 
     /// The key the signer uses: the newest `active` or `retiring` key whose `created_at` is at
     /// least [`signing_keys::PUBLISH_WINDOW`] old, so every verifier holds it before a token
-    /// carries its `kid`; the oldest live key when none is that old yet (a first boot).
+    /// carries its `kid`; the oldest live key when none is that old yet (a first boot). The age
+    /// is measured at this statement, not at the start of a caller's longer transaction.
     async fn read_active_key(&self, conn: &mut PgConnection) -> anyhow::Result<ActiveKey> {
         let kek = self
             .kek
@@ -288,8 +289,9 @@ impl Tokens {
         let (kid, sealed, nonce): (String, Vec<u8>, Vec<u8>) = sqlx::query_as(&format!(
             "SELECT kid, sealed_key, nonce FROM {}.signing_keys \
              WHERE status IN ('active', 'retiring') \
-             ORDER BY created_at <= now() - make_interval(secs => $1) DESC, \
-             CASE WHEN created_at <= now() - make_interval(secs => $1) THEN created_at END \
+             ORDER BY created_at <= statement_timestamp() - make_interval(secs => $1) DESC, \
+             CASE WHEN created_at <= statement_timestamp() - make_interval(secs => $1) \
+             THEN created_at END \
              DESC NULLS LAST, created_at, kid LIMIT 1",
             self.schema
         ))

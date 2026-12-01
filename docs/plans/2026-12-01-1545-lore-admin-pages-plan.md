@@ -159,12 +159,14 @@ The checklist of each page step reads this table; a cell not listed here is a ga
    says so; other replicas show "not the bridge leader".
 10. **Signing-key rotation, no schema change.** One transaction inserts the new key as `active` and turns the old
     `active` into `retiring` (one active row stays, `signing_keys.rs:41`). Both are in the JWKS and
-    `token_state`. Publish window P = `SNAPSHOT_MAX_AGE` (60 s, `modules/gateway/src/verifier.rs:98`) + 30 s,
-    because a gateway verifies with a snapshot up to 60 s old and never refreshes on an unknown kid
-    (`verifier.rs:187`). The signer (`modules/accounts/src/jwt.rs:286`, today `status = 'active'`) signs with the
-    newest key in (`active`, `retiring`) whose `created_at` is at least P old, so the old key keeps signing
-    during the window. A `retiring` key becomes `retired` when the current active key's `created_at` is older than
-    P + the access TTL (15 min) + 60 s, on the existing `accounts-sessions-prune` fire; the active key's
+    `token_state`. Publish window P = `PUBLISH_WINDOW` = `accountsapi::TOKEN_STATE_MAX_AGE` (60 s) + `JWKS_CACHE_TTL` (60 s)
+    + 30 s = 150 s, because a gateway verifies with a snapshot up to 60 s old, pulled through a JWKS read up to
+    60 s old, and never refreshes on an unknown kid (`verifier.rs:187`). The signer (`modules/accounts/src/jwt.rs:286`, today `status = 'active'`) signs with the
+    newest key in (`active`, `retiring`) whose `created_at` is at least P old at the signing statement
+    (`statement_timestamp()`), else the oldest live key, so the old key keeps signing during the window. A
+    rotation stamps the new key's `created_at` with `clock_timestamp()` after its table lock. A `retiring` key
+    older than the active key becomes `retired` when the active key's `created_at` is older than `RETIRE_AFTER` =
+    P + `ACTIVE_KEY_CACHE_TTL` (60 s) + the access TTL (15 min) + `ACCESS_EXP_LEEWAY` (30 s), on the existing `accounts-sessions-prune` fire; the active key's
     `created_at` is the rotation time, so no "retiring since" column is needed. All times in SQL.
 11. **KEK rotation**: `cargo run -p accountsctl -- rotate-kek` (new tool crate) reads the old and new KEK from env
     (never argv), re-seals every `accounts.signing_keys` row in one transaction, and refuses when any row does not
@@ -300,7 +302,9 @@ archcheck's known crate shapes. Unit test: re-seal round trip, refusal on a row 
 `[sonnet]` docs-writer: `docs/reference/lore.md` (admin pages, `LORE_HTTP_URL`, D7, known limits),
 `.claude/rules/domain-modules.md` lore entry (it now has an admin page), `docs/todo/lore.md` Known limits
 (protected state, store size, process logs), `docs/todo/accounts.md` rotation items closed, roadmap Step 9
-"Scope as landed".
+"Scope as landed". `docs/reference/accounts-oidc.md` states the publish window (`PUBLISH_WINDOW`, 150 s: a new
+key signs only once it is that old) and that a relying party must refetch the JWKS on an unknown `kid` (stock
+loreserver does: `lore-server/src/auth/jwk.rs` `get_key` refetches, throttled to once per 10 s).
 
 Execution order: 9a, 9b, 9c, 9d, 9e, 9f, 9g, 9h, 9i, 9j, 9k, 9m-a, 9n, then 9l together with 9m-b, then 9o. The
 split proof runs only once the code is final, so 9l and 9m-b come after every step that changes code.

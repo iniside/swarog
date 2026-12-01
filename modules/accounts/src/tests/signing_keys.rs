@@ -614,3 +614,199 @@ async fn rotations_keep_exactly_one_active_key_and_need_one() {
     assert!(err.contains("holds 0 active keys"), "{err}");
     assert_eq!(kept.len(), 3, "a refused rotation inserted a key: {kept:?}");
 }
+
+/// Waits until `want` statements queue for a lock on `{schema}.signing_keys` behind a held one.
+async fn wait_for_parked_locks(pool: &PgPool, schema: &str, want: i64) {
+    let parked = async {
+        loop {
+            let (n,): (i64,) = sqlx::query_as(
+                "SELECT count(*) FROM pg_locks WHERE relation = $1::regclass AND NOT granted",
+            )
+            .bind(format!("{schema}.signing_keys"))
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            if n == want {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(60), parked)
+        .await
+        .expect("the rotations never queued behind the held lock");
+}
+
+/// `(kid, status, created_at as epoch seconds)` of every row, oldest first.
+async fn rows_by_age(pool: &PgPool, schema: &str) -> Vec<(String, String, f64)> {
+    sqlx::query_as(&format!(
+        "SELECT kid, status, extract(epoch FROM created_at)::float8 FROM {schema}.signing_keys \
+         ORDER BY created_at, kid"
+    ))
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// A signer with an empty key cache over `schema`.
+fn fresh_tokens(pool: &PgPool, schema: &str) -> Tokens {
+    Tokens::new(
+        pool.clone(),
+        schema,
+        accountsapi::DEFAULT_OIDC_ISSUER.to_string(),
+        Arc::new(OnceLock::from(dev_kek())),
+    )
+}
+
+/// Two rotations whose transactions began while a held lock parked them both: each new key's
+/// `created_at` is after the lock was released, `created_at` order is status order (old keys
+/// retiring, the newest active) and the second rotation retires the first one's key.
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_rotations_stamp_their_keys_after_the_lock_in_status_order() {
+    let Some(pool) = test_pool().await else { return };
+    let schema = booted_schema(&pool, "concur").await;
+    let old = key_rows(&pool, &schema).await.remove(0).0;
+    age_key(&pool, &schema, &old, Duration::from_secs(86_400)).await;
+    let mut gate = pool.begin().await.unwrap();
+    sqlx::query(&format!("LOCK TABLE {schema}.signing_keys IN SHARE ROW EXCLUSIVE MODE"))
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    let rotate = || {
+        let (pool, schema) = (pool.clone(), schema.clone());
+        tokio::spawn(async move {
+            signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await
+        })
+    };
+    let (a, b) = (rotate(), rotate());
+    wait_for_parked_locks(&pool, &schema, 2).await;
+    let (released,): (f64,) =
+        sqlx::query_as("SELECT extract(epoch FROM clock_timestamp())::float8")
+            .fetch_one(&mut *gate)
+            .await
+            .unwrap();
+    gate.commit().await.unwrap();
+    let (a, b) = (a.await.unwrap(), b.await.unwrap());
+    let rows = rows_by_age(&pool, &schema).await;
+    drop_schema(&pool, &schema).await;
+
+    let (a, b) = (a.expect("rotation a"), b.expect("rotation b"));
+    let (first, second) = if a.retiring_kid == old { (a, b) } else { (b, a) };
+    assert_eq!(first.retiring_kid, old, "neither rotation retired the old key");
+    assert_eq!(
+        second.retiring_kid, first.active_kid,
+        "the rotations did not run one after the other"
+    );
+    let order: Vec<(&str, &str)> = rows.iter().map(|r| (r.0.as_str(), r.1.as_str())).collect();
+    assert_eq!(
+        order,
+        [
+            (old.as_str(), "retiring"),
+            (first.active_kid.as_str(), "retiring"),
+            (second.active_kid.as_str(), "active"),
+        ],
+        "created_at order is not status order: {rows:?}"
+    );
+    for (kid, _, created) in &rows[1..] {
+        assert!(*created > released, "{kid} was stamped before the lock was released: {rows:?}");
+    }
+}
+
+/// With no live key `PUBLISH_WINDOW` old (a first boot, or rotations inside the window) the
+/// oldest live key signs.
+#[tokio::test(flavor = "multi_thread")]
+async fn with_no_key_past_the_window_the_oldest_live_key_signs() {
+    let Some(pool) = test_pool().await else { return };
+    let schema = booted_schema(&pool, "firstboot").await;
+    let first = key_rows(&pool, &schema).await.remove(0).0;
+    let alone = signing_kid(&pool, &fresh_tokens(&pool, &schema)).await;
+    signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await.unwrap();
+    signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await.unwrap();
+    let three = signing_kid(&pool, &fresh_tokens(&pool, &schema)).await;
+    drop_schema(&pool, &schema).await;
+
+    assert_eq!(alone, first, "a lone fresh key did not sign");
+    assert_eq!(three, first, "of three fresh keys the oldest did not sign");
+}
+
+/// Of several live keys past `PUBLISH_WINDOW` the newest signs, whether it is the active key or,
+/// with the active key still inside the window, a retiring one.
+#[tokio::test(flavor = "multi_thread")]
+async fn of_several_keys_past_the_window_the_newest_signs() {
+    let Some(pool) = test_pool().await else { return };
+    let schema = booted_schema(&pool, "newest").await;
+    let k0 = key_rows(&pool, &schema).await.remove(0).0;
+    let kek = dev_kek();
+    let rotate = || signing_keys::rotate_signing_key(&pool, &schema, &kek);
+    let k1 = rotate().await.unwrap().active_kid;
+    let k2 = rotate().await.unwrap().active_kid;
+    age_key(&pool, &schema, &k0, Duration::from_secs(2 * 86_400)).await;
+    age_key(&pool, &schema, &k1, Duration::from_secs(86_400)).await;
+    age_key(&pool, &schema, &k2, PUBLISH_WINDOW + Duration::from_secs(5)).await;
+    let all_past = signing_kid(&pool, &fresh_tokens(&pool, &schema)).await;
+    age_key(&pool, &schema, &k2, PUBLISH_WINDOW - Duration::from_secs(5)).await;
+    let active_inside = signing_kid(&pool, &fresh_tokens(&pool, &schema)).await;
+    drop_schema(&pool, &schema).await;
+
+    assert_eq!(all_past, k2, "the active key past the window did not sign");
+    assert_eq!(active_inside, k1, "the newest retiring key past the window did not sign");
+}
+
+/// The signer measures a key's age at its own statement: inside a transaction that began
+/// before the new key was `PUBLISH_WINDOW` old, the new key signs once it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_signer_measures_the_window_at_its_statement_not_its_transaction() {
+    let Some(pool) = test_pool().await else { return };
+    let schema = booted_schema(&pool, "stmt").await;
+    let old = key_rows(&pool, &schema).await.remove(0).0;
+    age_key(&pool, &schema, &old, Duration::from_secs(86_400)).await;
+    let new = signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await.unwrap();
+    let new = new.active_kid;
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT now()").execute(&mut *tx).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    sqlx::query(&format!(
+        "UPDATE {schema}.signing_keys \
+         SET created_at = clock_timestamp() - make_interval(secs => $2) WHERE kid = $1"
+    ))
+    .bind(&new)
+    .bind((PUBLISH_WINDOW + Duration::from_secs(1)).as_secs_f64())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let claims = serde_json::json!({ "sub": "k" });
+    let token = fresh_tokens(&pool, &schema).sign_typed(&mut tx, "JWT", &claims).await.unwrap();
+    tx.rollback().await.unwrap();
+    drop_schema(&pool, &schema).await;
+
+    let kid = jsonwebtoken::decode_header(&token).unwrap().kid.unwrap();
+    assert_eq!(kid, new, "the signer measured the window at its transaction's start");
+}
+
+/// The prune retires a `retiring` key only when it is older than the active key, so a key
+/// newer than the active one is never retired while it may still sign.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_prune_retires_only_retiring_keys_older_than_the_active_key() {
+    let Some(pool) = test_pool().await else { return };
+    let schema = booted_schema(&pool, "retire").await;
+    let older = key_rows(&pool, &schema).await.remove(0).0;
+    let active = signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await.unwrap();
+    let active = active.active_kid;
+    let newer = NewKey::generate(&dev_kek()).unwrap();
+    insert_key(&pool, &schema, &newer, "retiring", &newer.public_jwk).await;
+    let retire_after = signing_keys::RETIRE_AFTER;
+    age_key(&pool, &schema, &older, Duration::from_secs(2 * 86_400)).await;
+    age_key(&pool, &schema, &active, retire_after + Duration::from_secs(60)).await;
+    age_key(&pool, &schema, &newer.kid, retire_after).await;
+    let mut conn = pool.acquire().await.unwrap();
+    let retired = signing_keys::retire_signing_keys(&mut conn, &schema).await.unwrap();
+    drop(conn);
+    let after = statuses(&pool, &schema).await;
+    drop_schema(&pool, &schema).await;
+
+    assert_eq!(retired, 1, "{after:?}");
+    let status = |kid: &str| after.iter().find(|r| r.0 == kid).unwrap().1.clone();
+    assert_eq!(status(&older), "retired");
+    assert_eq!(status(&active), "active");
+    assert_eq!(status(&newer.kid), "retiring", "a key newer than the active key was retired");
+}

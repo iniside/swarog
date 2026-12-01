@@ -336,8 +336,9 @@ pub(crate) struct Rotated {
 
 /// In one transaction turns the `active` key into `retiring` and inserts a new ES256 key sealed
 /// under `kek` as `active`. A table lock serializes it with other rotations and boot inserts,
-/// so two concurrent rotations both succeed, one after the other. A table with no active row
-/// is an error and writes nothing.
+/// so two concurrent rotations both succeed, one after the other. The new key's `created_at`
+/// is read after the lock, so a later rotation's key is always the newer one. A table with no
+/// active row is an error and writes nothing.
 pub(crate) async fn rotate_signing_key(
     pool: &sqlx::PgPool,
     schema: &str,
@@ -357,8 +358,9 @@ pub(crate) async fn rotate_signing_key(
         anyhow::anyhow!("accounts: {schema}.signing_keys holds {} active keys, not one", rows.len())
     })?;
     sqlx::query(&format!(
-        "INSERT INTO {schema}.signing_keys (kid, alg, sealed_key, nonce, public_jwk, status) \
-         VALUES ($1, 'ES256', $2, $3, $4::jsonb, 'active')"
+        "INSERT INTO {schema}.signing_keys \
+         (kid, alg, sealed_key, nonce, public_jwk, status, created_at) \
+         VALUES ($1, 'ES256', $2, $3, $4::jsonb, 'active', clock_timestamp())"
     ))
     .bind(&key.kid)
     .bind(&key.sealed_key)
@@ -370,16 +372,17 @@ pub(crate) async fn rotate_signing_key(
     Ok(Rotated { retiring_kid, active_kid: key.kid })
 }
 
-/// Turns every `retiring` key `retired` once the active key's `created_at` is older than
-/// [`RETIRE_AFTER`]; the number of keys retired.
+/// Turns every `retiring` key older than the active key `retired` once the active key's
+/// `created_at` is older than [`RETIRE_AFTER`]; the number of keys retired.
 pub(crate) async fn retire_signing_keys(
     conn: &mut sqlx::PgConnection,
     schema: &str,
 ) -> sqlx::Result<u64> {
     let retired = sqlx::query(&format!(
-        "UPDATE {schema}.signing_keys SET status = 'retired' WHERE status = 'retiring' \
-         AND EXISTS (SELECT 1 FROM {schema}.signing_keys WHERE status = 'active' \
-         AND created_at < now() - make_interval(secs => $1))"
+        "UPDATE {schema}.signing_keys r SET status = 'retired' WHERE r.status = 'retiring' \
+         AND EXISTS (SELECT 1 FROM {schema}.signing_keys a WHERE a.status = 'active' \
+         AND a.created_at < now() - make_interval(secs => $1) \
+         AND r.created_at < a.created_at)"
     ))
     .bind(RETIRE_AFTER.as_secs_f64())
     .execute(conn)
