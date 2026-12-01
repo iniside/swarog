@@ -16,8 +16,9 @@
 //!   authz page's Global tab, by its client id -> 303 `Global role set for <display name>` and the
 //!   `authz.global_roles` row (`principal_kind` `client`). Its grant naming `audience`
 //!   `PROOF_LORE_AUDIENCE` -> 200, a Bearer `at+jwt` living 15 minutes and no refresh token, whose
-//!   claims are exactly `iss sub aud iat exp client_id is_service_account resources`: `sub` and
-//!   `client_id` the client, `aud` the audience, `is_service_account` true and `resources` the one
+//!   claims are exactly `iss sub aud iat exp client_id is_service_account resources root_domains`:
+//!   `sub` and `client_id` the client, `aud` the audience, `is_service_account` true, `root_domains`
+//!   exactly `[PROOF_LORE_ROOT_DOMAINS]` (lore-user-service step 2b) and `resources` the one
 //!   wildcard entry `urc-*` with the eight actions. The creator role holds the whole catalog, so
 //!   `create-repo` absent is authz's intersection with the server's actions.
 //! - [CC2] the same client's grant naming `resource`, the URL of a fresh repository it holds no
@@ -55,7 +56,7 @@
 use accountsapi::grant_types::CLIENT_CREDENTIALS;
 use anyhow::{bail, Context as _, Result};
 use authzapi::CREATOR_ROLE;
-use processctl::{PROOF_LORE_AUDIENCE, PROOF_LORE_RESOURCE_TEMPLATE};
+use processctl::{PROOF_LORE_AUDIENCE, PROOF_LORE_RESOURCE_TEMPLATE, PROOF_LORE_ROOT_DOMAINS};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -80,7 +81,8 @@ const CLIENTS_PAGE: &str = "/admin/p/accounts/clients";
 const GLOBAL_PANEL: &str = "/admin/_panel/authz/authzkind.global?entity=authzkind%3Alore";
 const GLOBAL_TAB: &str = "/admin/e/authzkind/lore?tab=global";
 /// Every claim of a service token, sorted: no `sid`, no `preferred_username`.
-const SERVICE_CLAIMS: [&str; 8] = ["aud", "client_id", "exp", "iat", "is_service_account", "iss", "resources", "sub"];
+const SERVICE_CLAIMS: [&str; 9] =
+    ["aud", "client_id", "exp", "iat", "is_service_account", "iss", "resources", "root_domains", "sub"];
 
 /// A confidential client the pass created through the portal.
 struct ServiceClient {
@@ -133,7 +135,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let want = json!([{ "resource_id": RESOURCE_WILDCARD, "permission": token_actions() }]);
     let (minted, detail) = service_token(code, &body, &service.id, &want);
     p.check(
-        &format!("[CC1{tag}] a confidential client given lore's creator role on the authz Global tab by its client id -> 303 and the client's authz.global_roles row; its client_credentials grant for audience {PROOF_LORE_AUDIENCE} -> 200, a 15-minute Bearer at+jwt, no refresh token, claims exactly iss sub aud iat exp client_id is_service_account resources: sub and client_id the client, is_service_account true, resources [{RESOURCE_WILDCARD}: the eight actions, no {CREATE_REPO}]"),
+        &format!("[CC1{tag}] a confidential client given lore's creator role on the authz Global tab by its client id -> 303 and the client's authz.global_roles row; its client_credentials grant for audience {PROOF_LORE_AUDIENCE} -> 200, a 15-minute Bearer at+jwt, no refresh token, claims exactly iss sub aud iat exp client_id is_service_account resources root_domains: sub and client_id the client, is_service_account true, root_domains [{PROOF_LORE_ROOT_DOMAINS}], resources [{RESOURCE_WILDCARD}: the eight actions, no {CREATE_REPO}]"),
         set == (303, format!("Global role set for {}", service.display)) && role.as_deref() == Some(CREATOR_ROLE) && minted,
         format!("set={set:?} role={role:?} {detail}"),
     );
@@ -300,6 +302,7 @@ fn service_token(code: u16, body: &Value, client_id: &str, want: &Value) -> (boo
         && body["expires_in"].as_i64() == ttl
         && s(&header, "typ") == "at+jwt"
         && keys == SERVICE_CLAIMS
+        && claims["root_domains"] == json!([PROOF_LORE_ROOT_DOMAINS])
         && !s(&claims, "iss").is_empty()
         && s(&claims, "sub") == client_id
         && s(&claims, "client_id") == client_id
@@ -309,7 +312,7 @@ fn service_token(code: u16, body: &Value, client_id: &str, want: &Value) -> (boo
         && resources == *want;
     let detail = format!(
         "token={code} error={:?} token_type={:?} refresh={} expires_in={} typ={:?} claims={keys:?} sub_is_client={} \
-         client_is_client={} aud={:?} is_service_account={} lifetime={lifetime:?} resources={resources} client={client_id}",
+         client_is_client={} aud={:?} is_service_account={} root_domains={} lifetime={lifetime:?} resources={resources} client={client_id}",
         s(body, "error"),
         s(body, "token_type"),
         !s(body, "refresh_token").is_empty(),
@@ -319,6 +322,7 @@ fn service_token(code: u16, body: &Value, client_id: &str, want: &Value) -> (boo
         s(&claims, "client_id") == client_id,
         s(&claims, "aud"),
         claims["is_service_account"],
+        claims["root_domains"],
     );
     (ok, detail)
 }

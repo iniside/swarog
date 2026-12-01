@@ -61,6 +61,10 @@ accountsapi = { workspace = true }
 # `[AZ*e]`/`[DL15]` take authz's message constants and answer types from the contract crate, so
 # a renamed refusal or a reshaped answer breaks the proof instead of a restated literal drifting.
 authzapi = { workspace = true }
+# `[LU*]` call Lore's `user_url` services with the vendored `lore-wire` client, the generated code
+# lore serves, over tonic's h2c channel (the workspace's tonic: no TLS stack, no axum 0.8).
+lore-wire = { workspace = true }
+tonic = { workspace = true }
 
 # The fleet-liveness tests drive processctl's production spawn path, which on unix
 # re-execs `current_exe --__processctl-guardian-v1`; only a `harness = false`

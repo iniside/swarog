@@ -4585,6 +4585,7 @@ dependencies = [
  "edge",
  "futures",
  "jsonwebtoken",
+ "lore-wire",
  "notificationsapi",
  "partyapi",
  "processctl",
@@ -4598,6 +4599,7 @@ dependencies = [
  "storageapi",
  "tokio",
  "tokio-tungstenite",
+ "tonic",
 ]
 
 [[package]]

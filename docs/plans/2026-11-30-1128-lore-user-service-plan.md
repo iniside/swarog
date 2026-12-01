@@ -1,6 +1,6 @@
 # Lore user service at user_url (lore roadmap step 6)
 
-Status: approved (owner, 2026-11-30); Step 6b done, Step 7 next
+Status: approved (owner, 2026-11-30); Step 7 done, Step 8 next
 
 Parent: `docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md` (Step 6). Also amends
 `docs/plans/2026-11-29-1950-service-client-credentials-plan.md` (5d) decision D1 (Step 1 below).

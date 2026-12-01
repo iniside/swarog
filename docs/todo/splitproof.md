@@ -1,6 +1,6 @@
 # Splitproof
 
-Last updated: 2026-11-30
+Last updated: 2026-12-01
 
 ## In progress
 
@@ -38,15 +38,6 @@ _None._
   SPLITPROOF-02. The `Err` arm does `e.to_string().contains(want)` (tools/splitproof/src/main.rs:7109,
   2026-07-11). Typed edge codes (audit-remediation step 16) allow re-pointing it.
   Source: docs/plans/2026-07-13-1415-audit-remediation-plan.md:204.
-
-### Known limits (lore-user-service step 2b)
-
-- [ ] **No split run checks root_domains in an exchanged token**
-  LX2 (tools/splitproof/src/lore_exchange_checks.rs) checks `aud` and `resources` only, and nothing has shown that
-  the Lore client (lore-credential/src/jwt.rs:248-268) matches a host against the IP-literal root domain
-  `127.0.0.1` the fleet declares. Fix: assert `root_domains == [PROOF_LORE_ROOT_DOMAINS]` in both topologies in
-  Step 7, and switch the fleet to `localhost` if the client refuses an IP literal. Source: implementer and
-  proof-auditor of bf559175 (2026-11-30).
 
 ### Known limits (service-client-credentials step 7)
 

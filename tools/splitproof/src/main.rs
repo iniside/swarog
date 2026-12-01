@@ -47,6 +47,7 @@ mod idp;
 mod inventory_admin_checks;
 mod lore_checks;
 mod lore_exchange_checks;
+mod lore_user_checks;
 mod notifications_admin_checks;
 mod oidc_code_checks;
 mod oidc_device_checks;
@@ -552,6 +553,8 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> 
     lore_checks::assertions(ctx, pool, p, &m, &m, None, "m").await;
     // [LX1m]-[LX3m] the Lore token exchange on the monolith's own router; [LX4] is split-only.
     Box::pin(lore_exchange_checks::assertions(ctx, pool, p, &m, &jar, lore_exchange_checks::Topology::Monolith, "m")).await;
+    // [LU1m]-[LU8m] Lore's user_url gRPC services over h2c on the monolith's own router.
+    Box::pin(lore_user_checks::assertions(ctx, pool, p, &m, &jar, "m")).await;
     // [CC1m]-[CC4m] the client_credentials grant on the monolith's own router, every call in-process.
     Box::pin(client_credentials_checks::assertions(ctx, pool, p, &m, &jar, "m")).await;
     // Boxed: keeps `run`'s future small.
@@ -6058,6 +6061,11 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> Resul
         .parse()
         .context("authz edge address")?;
     Box::pin(lore_exchange_checks::assertions(ctx, pool, p, &g, &cfg, lore_exchange_checks::Topology::Split { authz_edge }, "")).await;
+
+    // --- [LU1]-[LU8] Lore's user_url: lore.user.v1 over h2c through gateway-svc's gRPC passthrough
+    // into lore-svc, each token checked over accounts-svc's edge and the registry authorized over
+    // lore-svc's authz stub.
+    Box::pin(lore_user_checks::assertions(ctx, pool, p, &g, &cfg, "")).await;
 
     // --- [CC1]-[CC4] the client_credentials grant: the client's global role set through admin-svc
     // into authz-svc, which checks the client over accounts-svc's edge; the grant through
