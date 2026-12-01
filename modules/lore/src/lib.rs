@@ -16,9 +16,15 @@
 //! the `/readyz` check `lore-resource-server` is red until it lands. Unset, lore declares no
 //! server and has no such check.
 //!
-//! The registry (`service.rs`) registers, unregisters and lists repositories, each checked
-//! with authz; an unreachable authz answers Unavailable, never allow. No op serves it yet.
-//! Open limits: `docs/todo/lore.md`.
+//! `LORE_LOGIN_AUDIENCE` is the audience of the Lore CLI login client's tokens, which the Lore
+//! server forwards to the registry. Required: `migrate` fails startup when it is unset, and `init`
+//! when it is not UTF-8, blank, has surrounding whitespace or a control character, is an `http` or
+//! `https` audience (a resource server's, never a client's) or is the Swarog audience.
+//!
+//! The registry (`service.rs`) registers, unregisters and lists repositories for a player or a
+//! service client, each checked with authz; an unreachable authz answers Unavailable, never allow.
+//! No op serves it yet. `init` resolves accounts' `TokenVerifier` and `Directory`, which that op
+//! will check its callers and resolve users through. Open limits: `docs/todo/lore.md`.
 //!
 //! `migrate` refuses a `lore.repositories` without the `registered_by` and `granted` columns
 //! (`CREATE TABLE IF NOT EXISTS` keeps an older table): the remedy is `DROP SCHEMA lore
@@ -39,8 +45,9 @@ mod store;
 use std::ffi::OsString;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use accountsapi::{Directory, TokenVerifier, SWAROG_AUDIENCE};
 use async_trait::async_trait;
-use authzapi::{AuthzCatalog, AuthzQuery, AuthzWrite, ResourceServer};
+use authzapi::{is_web_audience, AuthzCatalog, AuthzQuery, AuthzWrite, ResourceServer};
 use catalog::CatalogState;
 use lifecycle::{Context, Ddl, Module};
 use service::Service;
@@ -58,14 +65,30 @@ CREATE TABLE IF NOT EXISTS lore.repositories (
 	registered_at timestamptz NOT NULL DEFAULT now()
 );"#;
 
+/// The audience of the Lore CLI login client's tokens.
+const LOGIN_AUDIENCE_VAR: &str = "LORE_LOGIN_AUDIENCE";
+
 /// Reads one process environment variable.
 type Env = Box<dyn Fn(&str) -> Option<OsString> + Send + Sync>;
+
+/// What lore.user.v1 checks its callers with: the accepted login audience and accounts' token
+/// verifier, and the player directory `UserGet`/`UserFind` resolve through.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no op serves lore.user.v1 yet; lore-user-service Step 6b mounts it")
+)]
+struct Callers {
+    login_audience: Option<String>,
+    verifier: Arc<dyn TokenVerifier>,
+    directory: Arc<dyn Directory>,
+}
 
 /// The lore module. It serves no edge face and no HTTP op.
 pub struct Lore {
     env: Env,
     catalog: OnceLock<Arc<dyn AuthzCatalog>>,
     svc: OnceLock<Arc<Service>>,
+    callers: OnceLock<Callers>,
     server: OnceLock<Option<ResourceServer>>,
     catalog_state: Arc<CatalogState>,
     server_state: Arc<CatalogState>,
@@ -88,6 +111,7 @@ impl Lore {
             env,
             catalog: OnceLock::new(),
             svc: OnceLock::new(),
+            callers: OnceLock::new(),
             server: OnceLock::new(),
             catalog_state: Arc::new(CatalogState::new("lore resource kind not declared yet".into())),
             server_state: Arc::new(CatalogState::new("lore resource server not declared yet".into())),
@@ -110,12 +134,17 @@ impl Module for Lore {
     }
 
     /// `authz`: the catalog the kind and its resource server are declared in, and the grants on a
-    /// repository.
+    /// repository. `accounts`: the token verifier and the player directory.
     fn requires(&self) -> Vec<String> {
-        vec!["authz".into()]
+        vec!["authz".into(), "accounts".into()]
     }
 
     async fn migrate(&self, ctx: &Context) -> anyhow::Result<()> {
+        // Checked here, not in `init`: the tools that run `register` + `init` alone boot without
+        // it. Before the pool is touched, so it fails even where no pool is wired.
+        if login_audience(&*self.env)?.is_none() {
+            anyhow::bail!("{LOGIN_AUDIENCE_VAR} is not set: lore needs the audience of the Lore CLI login client");
+        }
         let pool = ctx
             .db()
             .ok_or_else(|| anyhow::anyhow!("lore requires a DB pool"))?;
@@ -131,6 +160,7 @@ impl Module for Lore {
             .ok_or_else(|| anyhow::anyhow!("lore requires a DB pool"))?
             .clone();
         let server = catalog::resource_server(&*self.env)?;
+        let login_audience = login_audience(&*self.env)?;
         match &server {
             Some(server) => tracing::info!(
                 audience = %server.audience,
@@ -143,10 +173,17 @@ impl Module for Lore {
         let catalog = registry.require::<dyn AuthzCatalog>(authzapi::authz_catalog_rpc::REGISTRY_KEY);
         let write = registry.require::<dyn AuthzWrite>(authzapi::authz_write_rpc::REGISTRY_KEY);
         let query = registry.require::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY);
+        let verifier = registry.require::<dyn TokenVerifier>(accountsapi::token_verifier_rpc::REGISTRY_KEY);
+        let directory = registry.require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY);
         self.catalog
             .set(catalog)
             .map_err(|_| anyhow::anyhow!("lore.init ran twice"))?;
         let _ = self.svc.set(Arc::new(Service::new(pool, write, query)));
+        let _ = self.callers.set(Callers {
+            login_audience,
+            verifier,
+            directory,
+        });
         ctx.contribute(
             httpmw::READINESS_SLOT,
             catalog::readiness_check(catalog::READY_CHECK, self.catalog_state.clone()),
@@ -184,6 +221,32 @@ impl Module for Lore {
         }
         Ok(())
     }
+}
+
+/// The Lore CLI login audience, read from [`LOGIN_AUDIENCE_VAR`] through `env`: `None` when it is
+/// unset, an error when it is not UTF-8, blank, has surrounding whitespace or a control character,
+/// is an `http` or `https` audience, which names a resource server and which no client's tokens
+/// carry, or is [`SWAROG_AUDIENCE`], which the gateway verifies and `TokenVerifier` refuses.
+fn login_audience(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow::Result<Option<String>> {
+    let Some(raw) = env(LOGIN_AUDIENCE_VAR) else {
+        return Ok(None);
+    };
+    let audience = raw
+        .into_string()
+        .map_err(|_| anyhow::anyhow!("invalid {LOGIN_AUDIENCE_VAR}: value is not valid UTF-8"))?;
+    if audience.trim().is_empty() {
+        anyhow::bail!("invalid {LOGIN_AUDIENCE_VAR}: blank");
+    }
+    if audience.trim() != audience || audience.chars().any(char::is_control) {
+        anyhow::bail!("invalid {LOGIN_AUDIENCE_VAR}: surrounding whitespace or a control character");
+    }
+    if audience == SWAROG_AUDIENCE {
+        anyhow::bail!("invalid {LOGIN_AUDIENCE_VAR}: the Swarog audience is the game API's");
+    }
+    if is_web_audience(&audience) {
+        anyhow::bail!("invalid {LOGIN_AUDIENCE_VAR}: an http:// or https:// audience names a resource server, not a client");
+    }
+    Ok(Some(audience))
 }
 
 /// Refuses an existing `{schema}.repositories` without a column the registry writes:

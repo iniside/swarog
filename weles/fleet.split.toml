@@ -72,11 +72,16 @@ pkg = "lore-svc"
 provider = "lore"
 http_port = 8101
 edge_port = 9019
-env = { LORE_AUDIENCE = "http://lore.localhost", LORE_RESOURCE_TEMPLATE = "http://lore.localhost/repo/{id}", LORE_ROOT_DOMAINS = "127.0.0.1", DATABASE_POOL_MAX_CONNECTIONS = "3", EDGE_CA_CERT = "run/weles/edge-ca.crt", EDGE_CA_KEY = "run/weles/edge-ca.key" }
+env = { LORE_AUDIENCE = "http://lore.localhost", LORE_RESOURCE_TEMPLATE = "http://lore.localhost/repo/{id}", LORE_ROOT_DOMAINS = "127.0.0.1", LORE_LOGIN_AUDIENCE = "lore-cli", DATABASE_POOL_MAX_CONNECTIONS = "3", EDGE_CA_CERT = "run/weles/edge-ca.crt", EDGE_CA_KEY = "run/weles/edge-ca.key" }
 
   [[service.peer]]
   env_key = "AUTHZ_EDGE_ADDR"
   provider = "authz"
+  kind = "edge"
+
+  [[service.peer]]
+  env_key = "ACCOUNTS_EDGE_ADDR"
+  provider = "accounts"
   kind = "edge"
 
 [[service]]

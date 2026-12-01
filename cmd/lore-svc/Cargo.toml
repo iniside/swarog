@@ -8,7 +8,8 @@ publish = false
 # The lore fortress process. Hosts lore and stands up one shared QUIC edge server, installing
 # whatever lore contributes to `edge::EDGE_SLOT`. It fills lore's `authz` dependency (the
 # catalog, grant writes and queries) with a `remote::Stub` dialing authz-svc, with `authzrpc`
-# glue. It hosts NO gateway.
+# glue, and its `accounts` dependency (the token verifier and the player directory) with one
+# dialing accounts-svc, with `accountsrpc` glue. It hosts NO gateway.
 [[bin]]
 name = "lore-svc"
 path = "src/main.rs"
@@ -23,6 +24,8 @@ remote = { workspace = true }
 # The authz glue: this cmd/ root passes authz's `remote_factories()` into the generic
 # `remote::Stub`; it never names the authz IMPL crate.
 authzrpc = { workspace = true }
+# The accounts glue, the same way: `accountsrpc::remote_factories()` into a generic `remote::Stub`.
+accountsrpc = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 anyhow = { workspace = true }
 tracing-subscriber = { workspace = true }

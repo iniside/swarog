@@ -5,7 +5,7 @@ use crate::{
     game_backend_monolith, EnvironmentSnapshot, FleetError, FleetFlavor, FleetInputs, FleetSpec,
     PgSessionCapacity, PoolBudget, ServiceSpec, HARNESS_RESERVE, PG_SESSION_BUDGET,
     PROOF_ACCOUNTS_ISSUER_MONOLITH, PROOF_ACCOUNTS_ISSUER_SPLIT, PROOF_GATEWAY_RATE_LIMIT_BURST,
-    PROOF_GATEWAY_RATE_LIMIT_RPS, PROOF_GOOGLE_CLIENT_ID, PROOF_LORE_AUDIENCE,
+    PROOF_GATEWAY_RATE_LIMIT_RPS, PROOF_GOOGLE_CLIENT_ID, PROOF_LORE_AUDIENCE, PROOF_LORE_LOGIN_AUDIENCE,
     PROOF_LORE_RESOURCE_TEMPLATE, PROOF_LORE_ROOT_DOMAINS, PROOF_OIDC_CLIENT_ID, PROOF_OIDC_ISSUER,
     PROOF_OIDC_JWKS_URL, REQUIRED_MAX_CONNECTIONS,
 };
@@ -199,7 +199,7 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
     let expected: Vec<ServiceRow> = vec![
         ("accounts-svc", "accounts-svc", 8084, Some(9003), None, vec![]),
         ("authz-svc", "authz-svc", 8100, Some(9018), None, vec!["accounts-svc"]),
-        ("lore-svc", "lore-svc", 8101, Some(9019), None, vec!["authz-svc"]),
+        ("lore-svc", "lore-svc", 8101, Some(9019), None, vec!["authz-svc", "accounts-svc"]),
         ("apikeys-svc", "apikeys-svc", 8091, Some(9009), None, vec![]),
         ("audit-svc", "audit-svc", 8086, Some(9004), None, vec![]),
         ("scheduler-svc", "scheduler-svc", 8087, Some(9005), None, vec![]),
@@ -393,13 +393,17 @@ fn provider_allowlists_match_the_accounts_provider_keys() {
 /// (lore's `init` fails on a pair it refuses), and an ambient `LORE_*` reaches neither.
 /// accounts-svc gets authz-svc's edge address and no `deps` entry, since authz-svc depends on
 /// accounts-svc. A key dropped from either builder, or a pair the validator refuses, fails here.
+/// Both also carry the pinned `LORE_LOGIN_AUDIENCE`, which lore's `migrate` requires, and lore-svc
+/// waits on accounts-svc and dials its edge for the token verifier and the player directory.
 #[test]
 fn lore_resource_server_env_in_both_topologies() {
-    let environment = ambient(&["LORE_AUDIENCE", "LORE_RESOURCE_TEMPLATE", "LORE_ROOT_DOMAINS"]);
+    let environment =
+        ambient(&["LORE_AUDIENCE", "LORE_RESOURCE_TEMPLATE", "LORE_ROOT_DOMAINS", "LORE_LOGIN_AUDIENCE"]);
     let pinned = [
         ("LORE_AUDIENCE", PROOF_LORE_AUDIENCE),
         ("LORE_RESOURCE_TEMPLATE", PROOF_LORE_RESOURCE_TEMPLATE),
         ("LORE_ROOT_DOMAINS", PROOF_LORE_ROOT_DOMAINS),
+        ("LORE_LOGIN_AUDIENCE", PROOF_LORE_LOGIN_AUDIENCE),
     ];
     for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
         let fleet = game_backend_fleet_with_environment(&inputs(), flavor, &environment);
@@ -411,6 +415,17 @@ fn lore_resource_server_env_in_both_topologies() {
         }
         let authz_edge = fleet.service("authz-svc").unwrap().edge_port.unwrap();
         let accounts = fleet.service("accounts-svc").unwrap();
+        let lore_svc = fleet.service("lore-svc").unwrap();
+        assert!(
+            lore_svc.dependencies.contains(&"accounts-svc"),
+            "{flavor:?}: lore-svc must wait on accounts-svc: {:?}",
+            lore_svc.dependencies
+        );
+        assert_eq!(
+            lore.get("ACCOUNTS_EDGE_ADDR"),
+            Some(&format!("127.0.0.1:{}", accounts.edge_port.unwrap())),
+            "{flavor:?} lore-svc ACCOUNTS_EDGE_ADDR"
+        );
         assert_eq!(
             accounts.env.get("AUTHZ_EDGE_ADDR"),
             Some(&format!("127.0.0.1:{authz_edge}")),

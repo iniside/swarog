@@ -1,14 +1,15 @@
 //! Library half of `lore-svc`'s composition root: the real module list, extracted so
 //! `tools/checkmodules` can build the SAME set the process boots without hand-mirroring
-//! it. `main.rs` resolves the authz peer edge address from env into a [`ProcessWiring`]
+//! it. `main.rs` resolves the authz and accounts peer edge addresses from env into a [`ProcessWiring`]
 //! and calls `modules(&wiring)`; the checker harness builds an empty `ProcessWiring` and
 //! gets the same default back from [`ProcessWiring::peer_or`]. This crate never touches I/O.
 
 use lifecycle::{Module, ProcessWiring};
 
-/// lore-svc hosts lore and fills its `authz` dependency with a `remote::Stub` that dials
-/// authz-svc over the QUIC edge: `Lore::requires` declares `authz` and its `init` resolves
-/// the catalog, write and query capabilities under the `authz` keys the stub `provide`s.
+/// lore-svc hosts lore and fills its `authz` and `accounts` dependencies with `remote::Stub`s
+/// that dial authz-svc and accounts-svc over the QUIC edge: `Lore::requires` declares both and
+/// its `init` resolves the catalog, write and query capabilities under the `authz` keys, and the
+/// token verifier and player directory under the `accounts` keys, that the stubs `provide`.
 pub fn modules(wiring: &ProcessWiring) -> Vec<Box<dyn Module>> {
     vec![
         Box::new(metrics::Metrics::new()), // core-infra: mounts GET /metrics + contributes the record layer
@@ -19,6 +20,11 @@ pub fn modules(wiring: &ProcessWiring) -> Vec<Box<dyn Module>> {
             "authz",
             wiring.peer_or("authz", "127.0.0.1:9018"),
             authzrpc::remote_factories(),
+        )),
+        Box::new(remote::Stub::new(
+            "accounts",
+            wiring.peer_or("accounts", "127.0.0.1:9003"),
+            accountsrpc::remote_factories(),
         )),
     ]
 }

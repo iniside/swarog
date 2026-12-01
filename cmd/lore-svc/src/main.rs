@@ -3,7 +3,8 @@
 //!
 //! lore owns schema `lore`, so this process needs a DB pool and thus hosts the durable-events
 //! plane (app-owned, DB ⇒ plane). It dials authz-svc for lore's authz capabilities: the
-//! catalog its resource kind is declared in, grant writes and queries.
+//! catalog its resource kind is declared in, grant writes and queries; and accounts-svc for the
+//! token verifier and the player directory.
 //!
 //! It hosts NO gateway (FrontDoor). HTTP here is just the infra surface (`/healthz`,
 //! `/readyz`, `/metrics`).
@@ -28,7 +29,9 @@ async fn main() -> anyhow::Result<()> {
 
     let edge_server = Arc::new(Mutex::new(edge::Server::new()));
 
-    let wiring = ProcessWiring::new().with_peer("authz", env_addr("AUTHZ_EDGE_ADDR", "127.0.0.1:9018"));
+    let wiring = ProcessWiring::new()
+        .with_peer("authz", env_addr("AUTHZ_EDGE_ADDR", "127.0.0.1:9018"))
+        .with_peer("accounts", env_addr("ACCOUNTS_EDGE_ADDR", "127.0.0.1:9003"));
     let mods = lore_svc::modules(&wiring);
 
     app::run(app::Config::from_env(), mods, Some(edge_server), None).await

@@ -188,6 +188,10 @@ pub const PROOF_LORE_RESOURCE_TEMPLATE: &str = "http://lore.localhost/repo/{id}"
 /// (gateway-svc's origin in the split, [`PROOF_ACCOUNTS_ISSUER_MONOLITH`]'s in the monolith), where
 /// a Lore client sends such a token.
 pub const PROOF_LORE_ROOT_DOMAINS: &str = "127.0.0.1";
+/// lore's `LORE_LOGIN_AUDIENCE` in every fleet flavor, in both topologies: the audience of the Lore
+/// CLI login client's tokens, which lore accepts beside [`PROOF_LORE_AUDIENCE`]. Not a web audience
+/// and not `swarog`, so lore boots; the portal accepts it as a client's audience.
+pub const PROOF_LORE_LOGIN_AUDIENCE: &str = "lore-cli";
 
 /// The party lease the `Proof` flavor pins (the module's floor, `MIN_LEASE_SECS`) so the
 /// harness can watch a lease expire inside its budget; Development keeps the module default.
@@ -863,9 +867,12 @@ pub fn game_backend_fleet_with_environment(
     // accounts-svc serves the `Directory` a grant checks its player against.
     let mut authz = service("authz-svc", 8100, Some(9018), vec!["accounts-svc"]);
     peer(&mut authz.env, "ACCOUNTS", 9003);
-    // authz-svc holds the catalog the lore kind is declared in and the grants on a repository.
-    let mut lore = service("lore-svc", 8101, Some(9019), vec!["authz-svc"]);
+    // authz-svc holds the catalog the lore kind is declared in and the grants on a repository;
+    // accounts-svc serves the token verifier and the player directory lore resolves at init.
+    let mut lore = service("lore-svc", 8101, Some(9019), vec!["authz-svc", "accounts-svc"]);
     peer(&mut lore.env, "AUTHZ", 9018);
+    peer(&mut lore.env, "ACCOUNTS", 9003);
+    lore.env.insert("LORE_LOGIN_AUDIENCE".into(), PROOF_LORE_LOGIN_AUDIENCE.into());
     lore.env.insert("LORE_AUDIENCE".into(), PROOF_LORE_AUDIENCE.into());
     lore.env.insert("LORE_RESOURCE_TEMPLATE".into(), PROOF_LORE_RESOURCE_TEMPLATE.into());
     lore.env.insert("LORE_ROOT_DOMAINS".into(), PROOF_LORE_ROOT_DOMAINS.into());
@@ -1145,6 +1152,7 @@ pub fn game_backend_monolith(
         ("LORE_AUDIENCE", PROOF_LORE_AUDIENCE.into()),
         ("LORE_RESOURCE_TEMPLATE", PROOF_LORE_RESOURCE_TEMPLATE.into()),
         ("LORE_ROOT_DOMAINS", PROOF_LORE_ROOT_DOMAINS.into()),
+        ("LORE_LOGIN_AUDIENCE", PROOF_LORE_LOGIN_AUDIENCE.into()),
     ] { env.insert(key.into(), value); }
     let overrideable_env = MONOLITH_OVERRIDEABLE_ENV;
     for key in overrideable_env {

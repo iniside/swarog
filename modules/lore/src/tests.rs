@@ -12,8 +12,9 @@ use catalog::{
     ROOT_DOMAINS_VAR, SERVER_READY_CHECK,
 };
 use opsapi::{Error, Status};
+use accountsapi::{PlayerSummary, VerifiedSubject};
 use service::{
-    from_hex, to_hex, Listed, CLIENT_PRINCIPALS_NOT_YET, CREATE_REPO, MALFORMED_CURSOR, MALFORMED_ID, MALFORMED_NAME,
+    from_hex, registrant, to_hex, Listed, CREATE_REPO, MALFORMED_CURSOR, MALFORMED_ID, MALFORMED_NAME,
     MAX_PAGE_LIMIT, MAY_NOT_REGISTER, MAY_NOT_UNREGISTER, REGISTERED_ELSEWHERE, REGISTER_RACED, REGISTRATION_PENDING,
     ZERO_LIMIT,
 };
@@ -125,8 +126,27 @@ impl AuthzCatalog for Silent {
     }
 }
 
-/// The write and query handles `init` resolves; the kind loop calls neither.
+/// The write and query handles and the accounts capabilities `init` resolves; the kind loop
+/// calls none of them.
 struct Unused;
+
+#[async_trait]
+impl TokenVerifier for Unused {
+    async fn verify_access_token(&self, _: String, _: Vec<String>) -> Result<Option<VerifiedSubject>, Error> {
+        unreachable!("no op verifies a token yet")
+    }
+}
+
+#[async_trait]
+impl Directory for Unused {
+    async fn players_by_id(&self, _: Vec<String>) -> Result<Vec<PlayerSummary>, Error> {
+        unreachable!("no op resolves a player yet")
+    }
+
+    async fn find_by_handle(&self, _: String) -> Result<Option<PlayerSummary>, Error> {
+        unreachable!("no op resolves a player yet")
+    }
+}
 
 #[async_trait]
 impl AuthzWrite for Unused {
@@ -190,6 +210,8 @@ fn try_wired(catalog: Arc<dyn AuthzCatalog>, vars: Env) -> anyhow::Result<(Conte
     registry.provide::<dyn AuthzCatalog>(authzapi::authz_catalog_rpc::REGISTRY_KEY, catalog);
     registry.provide::<dyn AuthzWrite>(authzapi::authz_write_rpc::REGISTRY_KEY, Arc::new(Unused));
     registry.provide::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY, Arc::new(Unused));
+    registry.provide::<dyn TokenVerifier>(accountsapi::token_verifier_rpc::REGISTRY_KEY, Arc::new(Unused));
+    registry.provide::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY, Arc::new(Unused));
     let module = Lore::with_env(vars);
     module.register(&ctx)?;
     module.init(&ctx)?;
@@ -355,7 +377,7 @@ async fn a_lore_variable_that_is_not_utf8_fails_init() {
     let raw: OsString = std::os::windows::ffi::OsStringExt::from_wide(&[0xD800]);
     #[cfg(unix)]
     let raw: OsString = std::os::unix::ffi::OsStringExt::from_vec(vec![0xff]);
-    for var in [AUDIENCE_VAR, RESOURCE_TEMPLATE_VAR, ROOT_DOMAINS_VAR] {
+    for var in [AUDIENCE_VAR, RESOURCE_TEMPLATE_VAR, ROOT_DOMAINS_VAR, LOGIN_AUDIENCE_VAR] {
         let raw = raw.clone();
         let vars: Env = Box::new(move |asked| if asked == var { Some(raw.clone()) } else { None });
         let err = try_wired(FakeCatalog::new([]), vars).err().expect(var);
@@ -503,7 +525,7 @@ fn the_declaration_lore_builds_passes_validate() {
 async fn the_schema_runs_twice_and_holds_16_byte_ids() {
     let Some(pool) = test_pool().await else { return };
     let ctx = Context::with_db(pool.clone());
-    let module = Lore::new();
+    let module = Lore::with_env(login_env());
     module.migrate(&ctx).await.unwrap();
     module.migrate(&ctx).await.unwrap();
 
@@ -571,8 +593,8 @@ enum Call {
     Drop(String, bool),
 }
 
-/// `AuthzWrite` + `AuthzQuery` over in-memory grants: `global` per player, `on` per player
-/// and resource. `resources_for` answers `All` when the player's global actions hold the
+/// `AuthzWrite` + `AuthzQuery` over in-memory grants: `global` per principal, `on` per principal
+/// and resource, each principal keyed by [`who`]. `resources_for` answers `All` when the player's global actions hold the
 /// action, else pages `only` with the index as the cursor.
 struct FakeAuthz {
     pool: PgPool,
@@ -657,11 +679,11 @@ impl AuthzWrite for FakeAuthz {
             release.notified().await;
         }
         let row = self.has_row(&resource).await;
-        self.record(Call::GrantCreator(resource.clone(), principal.id.clone(), row))?;
+        self.record(Call::GrantCreator(resource.clone(), who(&principal), row))?;
         if let Some(e) = self.grant_fails.lock().unwrap().clone() {
             return Err(e);
         }
-        self.on.lock().unwrap().insert((principal.id, resource), lore_actions());
+        self.on.lock().unwrap().insert((who(&principal), resource), lore_actions());
         Ok(())
     }
 
@@ -681,10 +703,10 @@ impl AuthzWrite for FakeAuthz {
 impl AuthzQuery for FakeAuthz {
     async fn actions(&self, principal: Principal, kind: String, resource: Option<String>) -> Result<Actions, Error> {
         assert_eq!(kind, KIND);
-        self.record(Call::Actions(principal.id.clone(), resource.clone()))?;
-        let global = self.global.lock().unwrap().get(&principal.id).cloned().unwrap_or_default();
+        self.record(Call::Actions(who(&principal), resource.clone()))?;
+        let global = self.global.lock().unwrap().get(&who(&principal)).cloned().unwrap_or_default();
         let on = match resource {
-            Some(resource) => self.on.lock().unwrap().get(&(principal.id, resource)).cloned().unwrap_or_default(),
+            Some(resource) => self.on.lock().unwrap().get(&(who(&principal), resource)).cloned().unwrap_or_default(),
             None => Vec::new(),
         };
         Ok(Actions { global, resource: on })
@@ -700,7 +722,7 @@ impl AuthzQuery for FakeAuthz {
     ) -> Result<Resources, Error> {
         assert_eq!((kind.as_str(), action.as_str()), (KIND, "read"));
         self.record(Call::ResourcesFor(cursor.clone(), limit))?;
-        let global = self.global.lock().unwrap().get(&principal.id).cloned().unwrap_or_default();
+        let global = self.global.lock().unwrap().get(&who(&principal)).cloned().unwrap_or_default();
         if global.contains(&action) {
             return Ok(Resources::All);
         }
@@ -737,11 +759,27 @@ fn player(id: &str) -> Principal {
     }
 }
 
+fn client(id: &str) -> Principal {
+    Principal {
+        kind: PrincipalKind::Client,
+        id: id.into(),
+    }
+}
+
+/// The fake's key for `principal`: a player by its id, a client as `client <id>`, so a grant
+/// made to one kind is never found for the other.
+fn who(principal: &Principal) -> String {
+    match principal.kind {
+        PrincipalKind::User => principal.id.clone(),
+        PrincipalKind::Client => format!("client {}", principal.id),
+    }
+}
+
 /// A migrated pool, the authz double and the registry over both; `None` without a local
 /// Postgres.
 async fn registry(gate: Option<(Arc<Notify>, Arc<Notify>)>) -> Option<(PgPool, Arc<FakeAuthz>, Service)> {
     let pool = test_pool().await?;
-    Lore::new().migrate(&Context::with_db(pool.clone())).await.unwrap();
+    Lore::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
     let mut fake = FakeAuthz::new(&pool);
     fake.gate = Mutex::new(gate);
     let fake = Arc::new(fake);
@@ -1228,31 +1266,123 @@ async fn an_unreachable_authz_answers_unavailable_everywhere() {
 }
 
 #[tokio::test]
-async fn malformed_input_and_client_principals_are_invalid_before_authz() {
+async fn malformed_input_is_invalid_before_authz() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
     fake.holds_globally("p1", &[CREATE_REPO, "read", "owner"]);
-    let client = Principal {
-        kind: PrincipalKind::Client,
-        id: "p1".into(),
-    };
     let malformed = [
         (player("p1"), vec![7; 15], "alpha".to_string(), MALFORMED_ID),
         (player("p1"), vec![7; 17], "alpha".to_string(), MALFORMED_ID),
         (player("p1"), vec![7; 16], String::new(), MALFORMED_NAME),
         (player("p1"), vec![7; 16], "n".repeat(256), MALFORMED_NAME),
         (player("p1"), vec![7; 16], "al\npha".to_string(), MALFORMED_NAME),
-        (client.clone(), vec![7; 16], "alpha".to_string(), CLIENT_PRINCIPALS_NOT_YET),
     ];
     for (caller, id, name, msg) in malformed {
         assert_error(svc.register(caller, id, name).await, Status::Invalid, msg);
     }
     assert_error(svc.unregister(player("p1"), vec![7; 15]).await, Status::Invalid, MALFORMED_ID);
-    assert_error(svc.unregister(client.clone(), vec![7; 16]).await, Status::Invalid, CLIENT_PRINCIPALS_NOT_YET);
-    assert_error(svc.list(client, None, 10).await, Status::Invalid, CLIENT_PRINCIPALS_NOT_YET);
     assert!(fake.calls().is_empty(), "no authz call: {:?}", fake.calls());
 
     let id = fresh_id(&pool).await;
     svc.register(player("p1"), id.to_vec(), "n".repeat(255)).await.unwrap();
     assert_eq!(stored_name(&pool, &id).await.map(|name| name.len()), Some(255), "a 255-byte name registers");
+    forget(&pool, &[id]).await;
+}
+
+// The callers' configuration.
+
+/// The Lore CLI login client's audience the registry tests boot with.
+const LOGIN_AUDIENCE: &str = "lore-cli";
+
+fn login_env() -> Env {
+    env(&[(LOGIN_AUDIENCE_VAR, LOGIN_AUDIENCE)])
+}
+
+#[tokio::test]
+async fn a_malformed_login_audience_fails_init() {
+    for (value, expect) in [
+        ("", "invalid LORE_LOGIN_AUDIENCE: blank"),
+        ("   ", "invalid LORE_LOGIN_AUDIENCE: blank"),
+        (" lore-cli", "invalid LORE_LOGIN_AUDIENCE: surrounding whitespace or a control character"),
+        ("lore-cli\n", "invalid LORE_LOGIN_AUDIENCE: surrounding whitespace or a control character"),
+        ("lore\u{7}cli", "invalid LORE_LOGIN_AUDIENCE: surrounding whitespace or a control character"),
+        ("swarog", "invalid LORE_LOGIN_AUDIENCE: the Swarog audience is the game API's"),
+        ("https://lore.example.com", "invalid LORE_LOGIN_AUDIENCE: an http:// or https:// audience names a resource server"),
+        ("HTTP://lore.example.com", "invalid LORE_LOGIN_AUDIENCE: an http:// or https:// audience names a resource server"),
+    ] {
+        let err = try_wired(FakeCatalog::new([]), env(&[(LOGIN_AUDIENCE_VAR, value)])).err().expect(value);
+        assert!(err.to_string().contains(expect), "{value:?}: {err:#}");
+    }
+}
+
+/// Unset passes `init`, which the tools that boot `register` + `init` alone rely on, and fails
+/// `migrate` before any pool is touched.
+#[tokio::test]
+async fn an_unset_login_audience_fails_migrate() {
+    let (_ctx, module) = try_wired(FakeCatalog::new([]), env(&[])).unwrap();
+    let err = module.migrate(&Context::new()).await.unwrap_err();
+    assert!(err.to_string().contains("LORE_LOGIN_AUDIENCE is not set"), "{err:#}");
+}
+
+#[tokio::test]
+async fn init_keeps_the_login_audience_and_resolves_accounts() {
+    let (ctx, module) = try_wired(FakeCatalog::new([]), login_env()).unwrap();
+    let callers = module.callers.get().expect("init resolved the callers' capabilities");
+    assert_eq!(callers.login_audience.as_deref(), Some(LOGIN_AUDIENCE));
+    let registry = ctx.registry();
+    let verifier = registry.require::<dyn TokenVerifier>(accountsapi::token_verifier_rpc::REGISTRY_KEY);
+    let directory = registry.require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY);
+    assert!(Arc::ptr_eq(&callers.verifier, &verifier), "the verifier under accounts' key");
+    assert!(Arc::ptr_eq(&callers.directory, &directory), "the directory under accounts' key");
+}
+
+// Client principals.
+
+#[tokio::test]
+async fn a_client_registers_lists_and_unregisters_as_itself() {
+    let Some((pool, fake, svc)) = registry(None).await else { return };
+    let ci = client("c_lore_ci");
+    fake.holds_globally("client c_lore_ci", &[CREATE_REPO]);
+    let id = fresh_id(&pool).await;
+
+    svc.register(ci.clone(), id.to_vec(), "alpha".into()).await.unwrap();
+    assert_eq!(granted(&pool, &id).await, Some(true));
+    let granted = vec![Call::GrantCreator(to_hex(&id), "client c_lore_ci".into(), true)];
+    assert_eq!(fake.grants(), granted, "the creator role goes to the client");
+    svc.register(ci.clone(), id.to_vec(), "alpha".into()).await.unwrap();
+    assert_eq!(fake.grants(), granted, "its repeat grants nothing");
+
+    *fake.only.lock().unwrap() = vec![to_hex(&id)];
+    let page = svc.list(ci.clone(), None, 10).await.unwrap();
+    let listed: Vec<RepositoryId> = page.repositories.iter().map(|listed| listed.id).collect();
+    assert_eq!(listed, vec![id], "the client's repository is listed to it");
+
+    let same_id = svc.unregister(player("c_lore_ci"), id.to_vec()).await;
+    assert_error(same_id, Status::Forbidden, MAY_NOT_UNREGISTER);
+    assert!(fake.drops().is_empty(), "a player with the client's id holds nothing");
+    svc.unregister(ci, id.to_vec()).await.unwrap();
+    assert_eq!(stored_name(&pool, &id).await, None);
+    assert_eq!(fake.drops(), vec![Call::Drop(to_hex(&id), false)]);
+}
+
+/// A pending row keeps its inserting caller with its kind: a client whose id is a player's is
+/// another caller, and the inserting client's repeat settles its own grant.
+#[tokio::test]
+async fn a_pending_row_tells_a_client_from_a_player_with_its_id() {
+    let Some((pool, fake, svc)) = registry(None).await else { return };
+    fake.holds_globally("client p9", &[CREATE_REPO]);
+    let id = fresh_id(&pool).await;
+    insert_pending(&pool, &id, "p9").await;
+
+    let other = svc.register(client("p9"), id.to_vec(), "alpha".into()).await;
+    assert_error(other, Status::Unavailable, REGISTRATION_PENDING);
+    assert!(fake.grants().is_empty(), "no grant for the player's pending row");
+    assert_eq!(granted(&pool, &id).await, Some(false));
+    forget(&pool, &[id]).await;
+
+    let id = fresh_id(&pool).await;
+    insert_pending(&pool, &id, &registrant(&client("p9"))).await;
+    svc.register(client("p9"), id.to_vec(), "alpha".into()).await.unwrap();
+    assert_eq!(fake.grants(), vec![Call::GrantCreator(to_hex(&id), "client p9".into(), true)]);
+    assert_eq!(granted(&pool, &id).await, Some(true), "the inserting client settled its grant");
     forget(&pool, &[id]).await;
 }

@@ -5,6 +5,9 @@
 //! lore-side lock is held across an authz call. A row is marked granted once that grant is made,
 //! and register answers Ok only for a granted row. Every authz error passes through unchanged, so
 //! an unreachable authz answers Unavailable: nothing is allowed without an authz answer.
+//!
+//! A caller is a player or a service client, each authorized by authz as itself. The row keeps
+//! its inserting caller as [`registrant`], so a player and a client are never the same caller.
 
 use std::fmt::Display;
 use std::sync::Arc;
@@ -34,8 +37,6 @@ const ALL_TAG: &str = "a:";
 /// The tag of a cursor paging the repositories authz lists for the caller.
 const ONLY_TAG: &str = "o:";
 
-/// Invalid: a `Client` principal; service-client principals are not accepted yet.
-pub(crate) const CLIENT_PRINCIPALS_NOT_YET: &str = "lore: client principals not yet";
 /// Invalid: the repository id is not 16 bytes.
 pub(crate) const MALFORMED_ID: &str = "lore: malformed repository id";
 /// Invalid: the name is empty, over [`MAX_NAME_BYTES`] or holds a control character.
@@ -101,7 +102,6 @@ impl Service {
     /// repairs a register that stopped before marking; a failed grant other than Unavailable
     /// deletes the row as above) and another caller's is Unavailable [`REGISTRATION_PENDING`].
     pub(crate) async fn register(&self, caller: Principal, id: Vec<u8>, name: String) -> Result<(), Error> {
-        let caller = user(caller)?;
         let id = repository_id(&id)?;
         check_name(&name)?;
         let held = self.query.actions(caller.clone(), KIND.into(), None).await?;
@@ -126,7 +126,6 @@ impl Service {
     /// grant of it then fails or misses its mark). A row granted or gone meanwhile is Unavailable
     /// [`UNREGISTER_RACED`] and drops nothing.
     pub(crate) async fn unregister(&self, caller: Principal, id: Vec<u8>) -> Result<(), Error> {
-        let caller = user(caller)?;
         let id = repository_id(&id)?;
         let resource = to_hex(&id);
         let Some(registration) = self.store.registration(&id).await.map_err(internal)? else {
@@ -172,7 +171,6 @@ impl Service {
     /// never listed. A resource authz lists that is not 32 lowercase hex characters, not
     /// registered or not granted is skipped, so a page can be short.
     pub(crate) async fn list(&self, caller: Principal, cursor: Option<String>, limit: u32) -> Result<Page, Error> {
-        let caller = user(caller)?;
         if limit == 0 {
             return Err(Error::invalid(ZERO_LIMIT));
         }
@@ -232,7 +230,7 @@ async fn insert_and_grant(
 ) -> Result<(), Error> {
     let resource = to_hex(&id);
     for _ in 0..INSERT_ATTEMPTS {
-        if store.insert(&id, &name, &caller.id).await.map_err(internal)? {
+        if store.insert(&id, &name, &registrant(&caller)).await.map_err(internal)? {
             if let Err(e) = write.grant_creator(KIND.into(), resource.clone(), caller.clone()).await {
                 undo_insert(store, &id, &caller, &resource).await;
                 return Err(e);
@@ -247,7 +245,7 @@ async fn insert_and_grant(
             // The inserting caller again, its grant not marked: the grant is idempotent. An
             // unreachable authz leaves the row for the next repeat; any other error is terminal
             // (Conflict `RESOURCE_DROPPED` once a global owner removed the row), so it goes.
-            Some(Registration { registered_by, .. }) if registered_by == caller.id => {
+            Some(Registration { registered_by, .. }) if registered_by == registrant(&caller) => {
                 if let Err(e) = write.grant_creator(KIND.into(), resource.clone(), caller.clone()).await {
                     if e.status != Status::Unavailable {
                         undo_insert(store, &id, &caller, &resource).await;
@@ -266,7 +264,7 @@ async fn insert_and_grant(
 
 /// Deletes the row `caller` inserted while it is not granted, after its grant failed.
 async fn undo_insert(store: &Store, id: &RepositoryId, caller: &Principal, resource: &str) {
-    if let Err(undo) = store.delete_pending(id, &caller.id).await {
+    if let Err(undo) = store.delete_pending(id, &registrant(caller)).await {
         tracing::error!(%resource, error = %undo, "lore: a repository whose creator grant failed stays registered without an owner");
     }
 }
@@ -274,7 +272,7 @@ async fn undo_insert(store: &Store, id: &RepositoryId, caller: &Principal, resou
 /// Marks the row `caller` inserted granted, after its creator grant; Unavailable
 /// [`REGISTER_RACED`] when the row is gone.
 async fn mark_granted(store: &Store, id: &RepositoryId, caller: &Principal) -> Result<(), Error> {
-    if store.mark_granted(id, &caller.id).await.map_err(internal)? {
+    if store.mark_granted(id, &registrant(caller)).await.map_err(internal)? {
         return Ok(());
     }
     Err(Error::unavailable(REGISTER_RACED))
@@ -284,10 +282,12 @@ fn internal(e: impl Display) -> Error {
     Error::internal(format!("lore: {e}"))
 }
 
-fn user(caller: Principal) -> Result<Principal, Error> {
+/// How `registered_by` names `caller`: a player by its id, a client by its id after `client:`. A
+/// player id is a uuid, so the two never meet, whatever ids accounts gives its clients.
+pub(crate) fn registrant(caller: &Principal) -> String {
     match caller.kind {
-        PrincipalKind::User => Ok(caller),
-        PrincipalKind::Client => Err(Error::invalid(CLIENT_PRINCIPALS_NOT_YET)),
+        PrincipalKind::User => caller.id.clone(),
+        PrincipalKind::Client => format!("client:{}", caller.id),
     }
 }
 

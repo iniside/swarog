@@ -1700,6 +1700,25 @@ fn lore() -> Entry {
                         bad_value: "lore.example.com",
                         expect: "LORE_ROOT_DOMAINS is set but LORE_AUDIENCE and LORE_RESOURCE_TEMPLATE are not",
                     },
+                    // LORE_LOGIN_AUDIENCE alone: init parses it on its own. Blank rather than
+                    // empty because std::env::set_var("") REMOVES the variable on Windows. Unset
+                    // fails migrate, which this boot never reaches: lore's tests pin that branch
+                    // (an_unset_login_audience_fails_migrate).
+                    EnvCase {
+                        var: "LORE_LOGIN_AUDIENCE",
+                        bad_value: "   ",
+                        expect: "invalid LORE_LOGIN_AUDIENCE: blank",
+                    },
+                    EnvCase {
+                        var: "LORE_LOGIN_AUDIENCE",
+                        bad_value: "swarog",
+                        expect: "invalid LORE_LOGIN_AUDIENCE: the Swarog audience is the game API's",
+                    },
+                    EnvCase {
+                        var: "LORE_LOGIN_AUDIENCE",
+                        bad_value: "https://lore.example.com",
+                        expect: "invalid LORE_LOGIN_AUDIENCE: an http:// or https:// audience names a resource server",
+                    },
                 ])),
             ),
             (Convention::InputByteCaps, na("lore serves no op, so it takes no caller-supplied field")),

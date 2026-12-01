@@ -86,8 +86,10 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   `REGISTRATION_PENDING`, the inserting caller's repeat finishes the grant). `unregister` needs `owner`
   (global or on the resource), deletes the row, then `drop_resource`; a pending row answers Unavailable
   unless the caller holds global `owner`. `list` pages the granted rows on which the caller holds `read`.
-  Every authz error passes through (an unreachable authz is Unavailable, never allow); a client principal
-  is Invalid for lore's own ops. A configured resource server declares the wildcard `urc-*`
+  Every authz error passes through (an unreachable authz is Unavailable, never allow); a caller is a player
+  or a service client, each authorized as itself. `LORE_LOGIN_AUDIENCE` (the Lore CLI login client's token
+  audience) is required: unset fails `migrate`; blank, malformed, web or `swarog` fails `init`. lore
+  requires `accounts` and resolves its `TokenVerifier` and `Directory` at `init` (lore-svc dials accounts-svc). A configured resource server declares the wildcard `urc-*`
   (`modules/lore/src/catalog.rs`), the `resource_id` of a service token for the whole server. `migrate` refuses a `lore.repositories` without `registered_by`/`granted`: `DROP SCHEMA lore
   CASCADE` and reboot. Open limits: `docs/todo/lore.md`.
 - **characters / inventory** — the modularity reference case: plain-id relations,
