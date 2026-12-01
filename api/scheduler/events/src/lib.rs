@@ -75,6 +75,9 @@ pub mod schedule_names {
     /// ids older than its `OPERATOR_GRANT_RETENTION_DAYS`. The scheduler seeds this schedule
     /// (86400s); inventory reacts to `scheduler.fired{name}` matching it.
     pub const INVENTORY_GRANTS_PRUNE: &str = "inventory-grants-prune";
+    /// The daily cadence on which `lore` deletes `lore.events` rows older than 90 days. The
+    /// scheduler seeds this schedule (86400s); lore reacts to `scheduler.fired{name}` matching it.
+    pub const LORE_EVENTS_PRUNE: &str = "lore-events-prune";
     /// The cadence on which EVERY module holding `<schema>.purged_players` tombstones
     /// drains them — ONE schedule for all of them, not one per module: the
     /// deletion-latency promise is the MAXIMUM over those modules, so changing the drain

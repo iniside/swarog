@@ -213,7 +213,19 @@ fn try_wired_with(
     verifier: Arc<dyn TokenVerifier>,
     directory: Arc<dyn Directory>,
 ) -> anyhow::Result<(Context, Lore)> {
-    let ctx = Context::with_db(lazy_pool());
+    let ctx = Context::with_db_and_transport(lazy_pool(), asyncevents::testing::transport(lazy_pool()).handle());
+    let module = init_on(&ctx, catalog, vars, verifier, directory)?;
+    Ok((ctx, module))
+}
+
+/// Runs `register` + `init` on `ctx` with the authz and accounts doubles under their keys.
+fn init_on(
+    ctx: &Context,
+    catalog: Arc<dyn AuthzCatalog>,
+    vars: Env,
+    verifier: Arc<dyn TokenVerifier>,
+    directory: Arc<dyn Directory>,
+) -> anyhow::Result<Lore> {
     let registry = ctx.registry();
     registry.provide::<dyn AuthzCatalog>(authzapi::authz_catalog_rpc::REGISTRY_KEY, catalog);
     registry.provide::<dyn AuthzWrite>(authzapi::authz_write_rpc::REGISTRY_KEY, Arc::new(Unused));
@@ -221,9 +233,9 @@ fn try_wired_with(
     registry.provide::<dyn TokenVerifier>(accountsapi::token_verifier_rpc::REGISTRY_KEY, verifier);
     registry.provide::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY, directory);
     let module = Lore::with_env(vars);
-    module.register(&ctx)?;
-    module.init(&ctx)?;
-    Ok((ctx, module))
+    module.register(ctx)?;
+    module.init(ctx)?;
+    Ok(module)
 }
 
 /// A pool that never connects, for code that holds a pool and never uses it.
@@ -1916,6 +1928,7 @@ mod event_log;
 mod fake_lore;
 mod leader;
 mod lore_client;
+mod prune;
 mod reconcile;
 mod streams;
 mod token_cache;

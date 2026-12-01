@@ -98,7 +98,8 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   requires `accounts` and resolves its `TokenVerifier` and `Directory` at `init` (lore-svc dials accounts-svc). A configured resource server declares the wildcard `urc-*`
   (`modules/lore/src/catalog.rs`), the `resource_id` of a service token for the whole server; `LORE_ROOT_DOMAINS` gives that server's tokens
   their `root_domains`. `migrate` refuses a `lore.repositories` without `registered_by`/`granted`: `DROP SCHEMA lore
-  CASCADE` and reboot. The event bridge (`bridge.rs`, `leader.rs`, `reconcile.rs`, `streams.rs`) turns loreserver's
+  CASCADE` and reboot. `scheduler.fired{lore-events-prune}` (daily) deletes `lore.events` rows older than
+  90 days. The event bridge (`bridge.rs`, `leader.rs`, `reconcile.rs`, `streams.rs`) turns loreserver's
   lossy `Subscribe` hints into durable `lore.branch_pushed/branch_created/branch_deleted/lock_changed`: a reconcile
   reads `BranchList` and lock `Query`, diffs against `lore.branch_heads`/`lore.locks` and `emit_tx`s the differences
   in one transaction, so A→B→C between reads is one push A→C. It runs only when `LORE_GRPC_URL`,

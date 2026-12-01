@@ -42,7 +42,8 @@
 //! `lore://<host>/<name>`; unset, the page shows none, and a value that is not a bare host fails `init`.
 //!
 //! Every `lore.*` event is also a `lore.events` row written in its transaction (`event_log.rs`),
-//! with no foreign key, so an unregister keeps its own event; the admin pages read it.
+//! with no foreign key, so an unregister keeps its own event; the admin pages read it. Each
+//! `scheduler.fired{lore-events-prune}` deletes the rows older than 90 days (`prune.rs`).
 //! `lore.locks.locked_at` is the time Lore took the lock, `NULL` when Lore sent none.
 //! `lore.billing_snapshots` holds the seat counts the billing page reads.
 //!
@@ -58,6 +59,7 @@ mod client;
 mod event_log;
 mod grpc;
 mod leader;
+mod prune;
 mod reconcile;
 mod service;
 mod store;
@@ -277,6 +279,7 @@ impl Module for Lore {
         }
         let provider: Arc<dyn controlplane::Provider> = Arc::new(admin);
         ctx.contribute(controlplane::PROVIDER_SLOT, provider);
+        ctx.bus().on_tx_raw(prune::PRUNE_SUB, schedulerevents::FIRED.topic(), Arc::new(prune::PruneHandler));
         let _ = self.server.set(server);
         Ok(())
     }

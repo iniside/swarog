@@ -256,7 +256,7 @@ async fn init_fails_on_a_refused_bridge_and_wires_a_valid_one() {
         .expect("a bridge without LORE_AUDIENCE fails init");
     assert!(format!("{e:#}").contains("LORE_GRPC_URL is set but LORE_AUDIENCE is not"), "{e:#}");
 
-    let ctx = Context::with_db(lazy_pool());
+    let ctx = Context::with_db_and_transport(lazy_pool(), asyncevents::testing::transport(lazy_pool()).handle());
     let registry = ctx.registry();
     registry.provide::<dyn AuthzCatalog>(authzapi::authz_catalog_rpc::REGISTRY_KEY, Arc::new(Silent));
     registry.provide::<dyn AuthzWrite>(authzapi::authz_write_rpc::REGISTRY_KEY, Arc::new(Unused));

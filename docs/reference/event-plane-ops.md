@@ -106,6 +106,10 @@ the same outcome as a resubmit after the prune. The claim is the grant's first s
 so the waiting grant holds no lock the prune could need, and the prune never waits on a
 row, so no deadlock is possible.
 
+`lore`'s events prune (`modules/lore/src/prune.rs`, `scheduler.fired{lore-events-prune}`)
+is one `DELETE` of the `lore.events` rows older than 90 days, cut off by the database's
+`now()`. A redelivered or concurrent fire deletes nothing more.
+
 ## A paused purge subscription: what an operator sees, and why `/readyz` stays green
 
 The account-deletion purge (seven `player.deleted` purge consumers plus `player-purge` sweeps) can

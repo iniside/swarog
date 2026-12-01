@@ -29,6 +29,8 @@ lore-wire = { workspace = true }
 # transaction that settles a registration.
 bus = { workspace = true }
 loreevents = { workspace = true }
+# The scheduler EVENT contract only: the `lore.events` prune is a raw sink on `scheduler.fired`.
+schedulerevents = { workspace = true }
 # `lore.events` keeps each emitted event's payload as its summary (`event_log.rs`).
 serde = { workspace = true }
 serde_json = { workspace = true }
