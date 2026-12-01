@@ -210,6 +210,8 @@ async fn init_fails_on_a_refused_bridge_and_wires_a_valid_one() {
         let vars: HashMap<String, OsString> = vars.iter().map(|(var, value)| (var.to_string(), value.into())).collect();
         Box::new(move |var| vars.get(var).cloned())
     };
+    let (ctx, _) = try_wired(Arc::new(Silent), pairs(&[])).unwrap();
+    assert!(ready_checks(&ctx, crate::leader::READY_CHECK).is_empty(), "no bridge, no lore-bridge check");
     let e = try_wired(Arc::new(Silent), pairs(&[(GRPC_URL_VAR, "http://lore.internal:41337".into())]))
         .err()
         .expect("a bridge without LORE_AUDIENCE fails init");
@@ -229,6 +231,7 @@ async fn init_fails_on_a_refused_bridge_and_wires_a_valid_one() {
     let bridge = &module.bridge.get().expect("init keeps the bridge").session.bridge;
     assert_eq!(bridge.config.audience, AUDIENCE);
     assert_eq!(Arc::strong_count(&bridge.tokens), 1);
+    assert_eq!(ready_checks(&ctx, crate::leader::READY_CHECK).len(), 1, "a configured bridge contributes lore-bridge");
 }
 
 /// A test CA and its key, minted by rcgen.

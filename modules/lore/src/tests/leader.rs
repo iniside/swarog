@@ -6,7 +6,8 @@ use super::token_cache::Mint;
 use super::*;
 use crate::bridge::{Bridge, SWEEP_SECS_VAR};
 use crate::leader::{
-    supervise, BridgeSession, Candidacy, Health, Lead, PgCandidacy, Session, Supervisor, LOCK_CLASS, PROBE_PERIOD,
+    supervise, BridgeSession, Candidacy, Health, Lead, PgCandidacy, Session, Supervisor, IDLE_SESSION_TIMEOUT, LOCK_CLASS,
+    PROBE_PERIOD,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -55,6 +56,15 @@ async fn a_killed_leader_connection_hands_over() {
     lead.probe().await.expect_err("the probe of a killed connection fails");
     let lead = b.try_lead().await.unwrap().expect("the lock of a killed leader goes to the next candidate");
     lead.release().await;
+}
+
+#[tokio::test]
+async fn the_lock_connection_bounds_an_idle_session() {
+    let Some(pool) = test_pool().await else { return };
+    let mut conn = candidacy(&pool, 1004).connect().await.unwrap();
+    let timeout: String = sqlx::query_scalar("SHOW idle_session_timeout").fetch_one(&mut conn).await.unwrap();
+    assert_eq!(timeout, IDLE_SESSION_TIMEOUT, "the server ends a vanished leader's session and frees its lock");
+    sqlx::Connection::close(conn).await.unwrap();
 }
 
 /// A session that signals each start, then holds the lead.
@@ -217,6 +227,51 @@ async fn a_failed_probe_returns_to_candidacy() {
     assert_eq!(supervisor.session.starts().len(), 3, "each lead starts the session afresh");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_flapping_leader_with_no_sweep_turns_red() {
+    let granting = Granting { lost: true, ..Granting::default() };
+    let supervisor = Supervisor::new(granting, Holding::default(), Duration::from_secs(60));
+    supervisor.start();
+    supervisor.candidacy.tried.notified().await;
+    tokio::time::sleep(Duration::from_secs(179)).await;
+    assert_eq!(supervisor.health.check(), Ok(()), "under three sweep periods since the first lead");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(supervisor.candidacy.tries.lock().unwrap().len() >= 30, "the lead was lost and retaken every probe");
+    let red = supervisor.health.check().expect_err("a re-lead after a lost probe keeps the stall clock");
+    assert!(red.contains("no complete sweep"), "{red}");
+    assert!(supervisor.stop().await, "the loop ends within the grace");
+}
+
+/// A candidacy answering each try from `answers` (an error, or `None` for another process
+/// leading), then following.
+#[derive(Default)]
+struct Scripted {
+    answers: Mutex<VecDeque<Option<&'static str>>>,
+    tries: Mutex<Vec<Instant>>,
+}
+
+#[async_trait]
+impl Candidacy for Scripted {
+    async fn try_lead(&self) -> anyhow::Result<Option<Box<dyn Lead>>> {
+        self.tries.lock().unwrap().push(Instant::now());
+        let answer = self.answers.lock().unwrap().pop_front();
+        match answer {
+            Some(Some(e)) => Err(anyhow::anyhow!(e)),
+            _ => Ok(None),
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_follower_answer_resets_the_error_retry() {
+    let answers = [Some("database unreachable"), Some("database unreachable"), None, Some("database unreachable")];
+    let scripted = Scripted { answers: Mutex::new(answers.into()), ..Scripted::default() };
+    let supervisor = run_until(scripted, Holding::default(), |s| s.candidacy.tries.lock().unwrap().len() >= 5).await;
+    let tries = supervisor.candidacy.tries.lock().unwrap().clone();
+    // 0 fails, 1 s; 1 fails, 2 s; 3 follows, 5 s; 8 fails, 1 s again; 9.
+    assert_eq!(offsets(&tries[..5]), [0, 1, 3, 8, 9]);
+}
+
 /// A session that panics.
 struct Panicking;
 
@@ -258,6 +313,19 @@ async fn readiness_is_red_on_a_stalled_sweep_and_green_on_a_follower() {
     health.swept();
     tokio::time::advance(Duration::from_secs(1000)).await;
     assert_eq!(health.check(), Ok(()), "a follower stays green with no sweep");
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_a_lead_after_following_restarts_the_stall_clock() {
+    let health = Health::new(Duration::from_secs(60));
+    health.lead();
+    tokio::time::advance(Duration::from_secs(170)).await;
+    health.lead();
+    tokio::time::advance(Duration::from_secs(11)).await;
+    health.check().expect_err("a re-lead keeps the first lead's stamp");
+    health.follow();
+    health.lead();
+    assert_eq!(health.check(), Ok(()), "a lead after following starts afresh");
 }
 
 #[tokio::test(start_paused = true)]

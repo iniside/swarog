@@ -10,8 +10,10 @@
 //! aborts it.
 //!
 //! The `/readyz` check [`READY_CHECK`], contributed only with a bridge, is red once the loop died,
-//! or while this process leads and its last complete sweep, or its taking the lead, is more than
-//! [`STALL_SWEEPS`] sweep periods old. A follower is green.
+//! or while this process leads and its last complete sweep, or its first taking the lead, is more
+//! than [`STALL_SWEEPS`] sweep periods old. A lead lost to a failed probe keeps that clock running
+//! until another process is seen holding the lock, so a flapping leader that never sweeps turns
+//! red. A follower is green.
 
 use std::convert::Infallible;
 use std::future::Future;
@@ -35,9 +37,17 @@ pub(crate) const LOCK_CLASS: i32 = 0x6c6f_7265;
 pub(crate) const LOCK_ID: i32 = 1;
 pub(crate) const PROBE_PERIOD: Duration = Duration::from_secs(5);
 pub(crate) const CANDIDACY_PERIOD: Duration = Duration::from_secs(5);
-/// Bounds the dial with the lock query, a probe, and the close.
+/// Bounds the dial with the lock query, a probe, and the close of a follower's connection.
 pub(crate) const DB_DEADLINE: Duration = Duration::from_secs(5);
+/// Bounds the release: the unlock and the close together.
+pub(crate) const RELEASE_DEADLINE: Duration = Duration::from_secs(3);
+/// Over [`RELEASE_DEADLINE`], so a stop that releases the lock never aborts, and under the app's
+/// default 5 s module stop grace.
 pub(crate) const STOP_GRACE: Duration = Duration::from_secs(4);
+const _: () = assert!(STOP_GRACE.as_millis() > RELEASE_DEADLINE.as_millis());
+/// The lock connection's `idle_session_timeout`; the probes every [`PROBE_PERIOD`] keep a live
+/// leader's session far from it.
+pub(crate) const IDLE_SESSION_TIMEOUT: &str = "30s";
 pub(crate) const READY_CHECK: &str = "lore-bridge";
 pub(crate) const STALL_SWEEPS: u32 = 3;
 
@@ -78,13 +88,23 @@ impl PgCandidacy {
     pub(crate) fn with_key(pool: PgPool, key: (i32, i32)) -> PgCandidacy {
         PgCandidacy { pool, key }
     }
+
+    /// The lock's own connection, outside the pool. A leader cut off from Postgres stops probing,
+    /// but its server backend would keep the lock until the OS's TCP keepalive gives up (about
+    /// 2 h), with no replica leading and every one green; `idle_session_timeout` (PostgreSQL 14+)
+    /// makes the server end that session, and free the lock, [`IDLE_SESSION_TIMEOUT`] after its
+    /// last query.
+    pub(crate) async fn connect(&self) -> sqlx::Result<PgConnection> {
+        let options = (*self.pool.connect_options()).clone().options([("idle_session_timeout", IDLE_SESSION_TIMEOUT)]);
+        PgConnection::connect_with(&options).await
+    }
 }
 
 #[async_trait]
 impl Candidacy for PgCandidacy {
     async fn try_lead(&self) -> anyhow::Result<Option<Box<dyn Lead>>> {
         let (conn, locked) = within("taking the leader lock", async {
-            let mut conn = PgConnection::connect_with(&*self.pool.connect_options()).await?;
+            let mut conn = self.connect().await?;
             let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1, $2)")
                 .bind(self.key.0)
                 .bind(self.key.1)
@@ -97,12 +117,13 @@ impl Candidacy for PgCandidacy {
             close(conn).await;
             return Ok(None);
         }
-        Ok(Some(Box::new(PgLead { conn })))
+        Ok(Some(Box::new(PgLead { conn, key: self.key })))
     }
 }
 
 struct PgLead {
     conn: PgConnection,
+    key: (i32, i32),
 }
 
 #[async_trait]
@@ -116,8 +137,26 @@ impl Lead for PgLead {
         .await
     }
 
+    /// Unlocks, then closes, so the next candidate finds the lock free at once; a failed or late
+    /// release drops the connection, which frees the lock once the server sees it gone.
     async fn release(self: Box<Self>) {
-        close(self.conn).await;
+        let PgLead { mut conn, key } = *self;
+        let released = tokio::time::timeout(RELEASE_DEADLINE, async move {
+            let unlocked: bool = sqlx::query_scalar("SELECT pg_advisory_unlock($1, $2)")
+                .bind(key.0)
+                .bind(key.1)
+                .fetch_one(&mut conn)
+                .await?;
+            conn.close().await?;
+            anyhow::Ok(unlocked)
+        })
+        .await;
+        match released {
+            Ok(Ok(true)) => {}
+            Ok(Ok(false)) => tracing::warn!("lore bridge: the leader lock was not held at its release"),
+            Ok(Err(e)) => tracing::warn!(error = %e, "lore bridge: releasing the leader lock failed"),
+            Err(_) => tracing::warn!("lore bridge: releasing the leader lock timed out"),
+        }
     }
 }
 
@@ -156,7 +195,8 @@ pub(crate) struct Health {
     sweep: Duration,
     dead: AtomicBool,
     stopping: AtomicBool,
-    /// While leading, when the last complete sweep ended, or the lead was taken.
+    /// While leading, or since a lead lost to a failed probe with no other process seen holding the
+    /// lock: when the last complete sweep ended, or the lead was first taken.
     leading: Mutex<Option<Instant>>,
 }
 
@@ -169,10 +209,16 @@ impl Health {
         *self.leading.lock().unwrap_or_else(|e| e.into_inner()) = leading;
     }
 
+    /// Seeds the stall clock only on a lead taken first or after following; a re-lead after a lost
+    /// probe keeps it.
     pub(crate) fn lead(&self) {
-        self.set_leading(Some(Instant::now()));
+        let mut leading = self.leading.lock().unwrap_or_else(|e| e.into_inner());
+        if leading.is_none() {
+            *leading = Some(Instant::now());
+        }
     }
 
+    /// Another process holds the lock, or this one stopped.
     pub(crate) fn follow(&self) {
         self.set_leading(None);
     }
@@ -230,6 +276,7 @@ pub(crate) async fn supervise(
                 lead
             }
             Ok(None) => {
+                retry = FIRST_BACKOFF;
                 health.follow();
                 if pause(&mut stop, CANDIDACY_PERIOD).await {
                     return;
@@ -237,8 +284,8 @@ pub(crate) async fn supervise(
                 continue;
             }
             Err(e) => {
+                // Keeps the stall clock: a lock out of reach is no sign that another process leads.
                 tracing::warn!(error = %format!("{e:#}"), retry_in = ?retry, "lore bridge: taking the leader lock failed");
-                health.follow();
                 if pause(&mut stop, retry).await {
                     return;
                 }
@@ -254,9 +301,9 @@ pub(crate) async fn supervise(
             e = lost(&mut *lead) => Some(e),
             never = restarting(session, health) => match never {},
         };
-        health.follow();
         match lost {
             None => {
+                health.follow();
                 lead.release().await;
                 return;
             }
