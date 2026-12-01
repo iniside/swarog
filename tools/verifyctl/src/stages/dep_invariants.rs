@@ -2,7 +2,8 @@
 //!
 //! * `Cargo.lock` (every target) holds one `axum` version and no `aws-lc-rs` or
 //!   `aws-lc-sys`. tonic's `router` feature would pull axum 0.8 beside the workspace's
-//!   axum 0.7, and a TLS feature would pull aws-lc, a second rustls provider with a C build.
+//!   axum 0.7, and a TLS feature other than `tls-ring` (`tls-aws-lc`) would pull aws-lc, a
+//!   second rustls provider with a C build.
 //! * `vendor/lore-wire`'s normal and build dependencies on every target build no C:
 //!   no `cc` and no `*-sys` crate other than [`RUST_ONLY_SYS`].
 

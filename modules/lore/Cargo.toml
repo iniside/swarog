@@ -27,7 +27,8 @@ lore-wire = { workspace = true }
 # transaction that settles a registration.
 bus = { workspace = true }
 loreevents = { workspace = true }
-# The lore event bridge dials loreserver over https when configured: ring only, aws-lc-rs must stay out.
+# `tls-ring`: for the lore event bridge's https dial to loreserver (lore-event-bridge step 4).
+# ring only; aws-lc-rs must stay out.
 tonic = { workspace = true, features = ["tls-ring"] }
 axum = { workspace = true }
 futures = { workspace = true }

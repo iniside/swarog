@@ -2,7 +2,7 @@
 name = "lore-wire"
 version = "0.1.0"
 edition.workspace = true
-# The vendored file is Lore's, under Lore's licence (LICENSE beside this manifest).
+# The vendored files are Lore's, under Lore's licence (LICENSE beside this manifest).
 license = "MIT"
 publish = false
 
