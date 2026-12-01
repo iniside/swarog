@@ -2,9 +2,10 @@
 //! a stream reconciles once its headers arrived, hints coalesce and carry the pusher, pushes on two
 //! branches each keep their pusher, a stream reconcile that succeeds drops the pushes it committed,
 //! the sweep catches a dropped event, names the pusher of a push whose hinted reconcile is backed
-//! off, opens a new repository's stream and closes an unregistered one's, a complete sweep is recorded in the readiness, and a refused setup costs one
-//! mint and ends the sweep at its first repository. Each test's sweep is scoped to its own
-//! repositories. Waits poll for a state with a ceiling; none races a clock.
+//! off, opens a new repository's stream and closes an unregistered one's, a complete sweep is
+//! recorded in the readiness, and a refused setup costs one mint and ends the sweep at its first
+//! repository. Each test's sweep is scoped to its own repositories. Waits poll for a state with a
+//! ceiling; none races a clock.
 
 use super::bridge_config::{bridge_vars, config_of};
 use super::fake_lore::{wire_branch, FakeLore};
@@ -274,6 +275,7 @@ async fn a_retried_reconcile_that_succeeds_drops_the_push() {
     rig.set_head(0xbb);
     rig.fake.publish(push_event(&id, &MAIN, 0xbb, "ana", 7));
     until("the retried reconcile of the push", || activity.reconciles() == 2 && !activity.pending()).await;
+    assert_eq!(rig.fake.state.lock().unwrap().fail_branch_list, 0, "the first reconcile of the push failed");
 
     assert_eq!(activity.held_pushes(), 0, "the successful retry dropped the push");
     let want = vec![
