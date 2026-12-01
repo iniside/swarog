@@ -46,13 +46,15 @@ pub(crate) struct LoreClient {
 impl LoreClient {
     /// A client whose calls each have [`READ_DEADLINE`]. Connects on first use; needs a runtime.
     pub(crate) fn new(config: &BridgeConfig, tokens: Arc<TokenCache>) -> anyhow::Result<LoreClient> {
-        LoreClient::with_deadline(config, tokens, READ_DEADLINE)
+        LoreClient::with_deadline(config, tokens, READ_DEADLINE, READ_DEADLINE)
     }
 
+    /// A client whose calls each have `deadline` and whose connect is bounded by `connect`.
     pub(crate) fn with_deadline(
         config: &BridgeConfig,
         tokens: Arc<TokenCache>,
         deadline: Duration,
+        connect: Duration,
     ) -> anyhow::Result<LoreClient> {
         let authority = config
             .url
@@ -68,7 +70,7 @@ impl LoreClient {
         };
         let channel = Endpoint::from(plain)
             .origin(config.url.clone())
-            .connect_timeout(deadline)
+            .connect_timeout(connect)
             .connect_with_connector_lazy(connector);
         Ok(LoreClient { channel, tokens, deadline })
     }

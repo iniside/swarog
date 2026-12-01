@@ -2,7 +2,7 @@
 //! deadline on each call, malformed ids skipped, one renewal on `UNAUTHENTICATED`, a Subscribe
 //! stream without a deadline, and TLS trusting exactly the configured CA.
 
-use super::bridge_config::{bridge_vars, config_of, test_ca, TempFile, TestCa};
+use super::bridge_config::{bridge_vars, config_of, config_trusting_of, test_ca, TempFile, TestCa};
 use super::fake_lore::{wire_branch, wire_lock, FakeLore};
 use super::token_cache::{token, Mint};
 use super::*;
@@ -11,6 +11,7 @@ use crate::client::LoreClient;
 use crate::reconcile::{Branch, Lock, LoreReads, READ_DEADLINE};
 use crate::token::TokenCache;
 use lore_wire::lore::notification::{event, BranchCreated as WireBranchCreated, Event};
+use std::sync::atomic::AtomicUsize;
 
 const REPO: RepositoryId = [7; 16];
 const MAIN: [u8; 16] = [1; 16];
@@ -69,6 +70,7 @@ async fn the_reads_carry_partition_bearer_and_deadline() {
     for call in seen {
         assert_eq!(call.partition.as_deref(), Some(&REPO[..]), "{}", call.method);
         assert_eq!(call.bearer.as_deref(), Some("Bearer t1"), "{}", call.method);
+        assert_eq!(call.scheme.as_deref(), Some("http"), "{}: a plain call names http as its scheme", call.method);
         let timeout = call.timeout.unwrap_or_else(|| panic!("{} carries no grpc-timeout", call.method));
         assert_eq!(grpc_timeout(&timeout), READ_DEADLINE, "{}", call.method);
     }
@@ -133,7 +135,7 @@ async fn a_read_past_its_deadline_fails() {
     let addr = fake.serve(None).await;
     let config = http_config(addr);
     let tokens = Arc::new(TokenCache::new(Mint::answering(vec![token("t1")]), &config));
-    let lore = LoreClient::with_deadline(&config, tokens, Duration::from_millis(200)).unwrap();
+    let lore = LoreClient::with_deadline(&config, tokens, Duration::from_millis(200), Duration::from_millis(200)).unwrap();
     let e = lore.branches(&REPO).await.expect_err("a stalled BranchList fails");
     // The client's own timeout and tonic's grpc-timeout share the deadline; either may end it.
     let shown = e.to_string();
@@ -153,7 +155,7 @@ async fn a_mint_past_the_deadline_fails_the_call() {
     let config = http_config("127.0.0.1:1".parse().unwrap());
     let mint = Mint::stalled();
     let tokens = Arc::new(TokenCache::new(mint.clone(), &config));
-    let lore = LoreClient::with_deadline(&config, tokens, Duration::from_millis(200)).unwrap();
+    let lore = LoreClient::with_deadline(&config, tokens, Duration::from_millis(200), Duration::from_millis(200)).unwrap();
     let e = ends(lore.branches(&REPO)).await.expect_err("a stalled mint fails the call");
     assert_eq!(e.to_string(), "lore: BranchList past its deadline");
     assert_eq!(mint.calls(), 1);
@@ -166,7 +168,8 @@ async fn a_subscribe_past_the_deadline_fails() {
     let addr = fake.serve(None).await;
     let config = http_config(addr);
     let tokens = Arc::new(TokenCache::new(Mint::answering(vec![token("t1")]), &config));
-    let lore = LoreClient::with_deadline(&config, tokens, Duration::from_millis(500)).unwrap();
+    // The connect bound outlasts the deadline, so a slow loopback connect cannot end the call first.
+    let lore = LoreClient::with_deadline(&config, tokens, Duration::from_millis(500), Duration::from_secs(10)).unwrap();
     // The fake never answers, so the deadline is the only way the call ends.
     let e = ends(lore.subscribe(&REPO)).await.expect_err("a stalled Subscribe fails");
     assert_eq!(e.to_string(), "lore: Subscribe past its deadline");
@@ -244,8 +247,58 @@ async fn https_refuses_a_server_another_ca_signed() {
     let addr = fake.serve(Some(server_tls(&other))).await;
     let (config, _file) = https_config(addr, &trusted, "pinned-ca.pem");
     let tokens = Arc::new(TokenCache::new(Mint::answering(vec![token("t1")]), &config));
-    let lore = LoreClient::with_deadline(&config, tokens, Duration::from_secs(5)).unwrap();
+    let lore = LoreClient::with_deadline(&config, tokens, Duration::from_secs(5), Duration::from_secs(5)).unwrap();
     let e = lore.branches(&REPO).await.expect_err("a server outside the CA is refused");
     assert!(!e.to_string().contains("past its deadline"), "the handshake must fail, not time out: {e}");
     assert!(fake.seen().is_empty(), "no call reached the server");
+}
+
+/// A stand-in for the OS trust store trusting only `ca`, counting each time the bridge asks for it.
+fn system_trusting(
+    ca: &TestCa,
+    asked: Arc<AtomicUsize>,
+) -> impl Fn(Arc<rustls::crypto::CryptoProvider>) -> anyhow::Result<Arc<dyn rustls::client::danger::ServerCertVerifier>> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(ca.cert.der().clone()).unwrap();
+    let roots = Arc::new(roots);
+    move |provider| {
+        asked.fetch_add(1, Ordering::SeqCst);
+        let verifier = rustls::client::WebPkiServerVerifier::builder_with_provider(roots.clone(), provider).build()?;
+        Ok(verifier)
+    }
+}
+
+#[tokio::test]
+async fn a_pinned_ca_never_falls_back_to_the_system_trust_store() {
+    let pinned = test_ca("pinned-only");
+    let system = test_ca("system");
+    let fake = FakeLore::default();
+    let addr = fake.serve(Some(server_tls(&system))).await;
+    let file = TempFile::new("pinned-only-ca.pem", pinned.cert.pem().as_bytes());
+    let mut vars = bridge_vars(&format!("https://{addr}"));
+    vars.push((CA_FILE_VAR, file.path().into()));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let config = config_trusting_of(&vars, &system_trusting(&system, asked.clone())).unwrap().unwrap();
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "a pinned CA never asks for the system trust store");
+    let tokens = Arc::new(TokenCache::new(Mint::answering(vec![token("t1")]), &config));
+    let lore = LoreClient::with_deadline(&config, tokens, Duration::from_secs(5), Duration::from_secs(5)).unwrap();
+    // The system store trusts the server's CA; only the pinned CA counts, so the handshake fails.
+    let e = lore.branches(&REPO).await.expect_err("a server only the system store trusts is refused");
+    assert!(!e.to_string().contains("past its deadline"), "the handshake must fail, not time out: {e}");
+    assert!(fake.seen().is_empty(), "no call reached the server");
+}
+
+#[tokio::test]
+async fn without_a_ca_file_the_system_trust_store_decides() {
+    let system = test_ca("system-decides");
+    let fake = FakeLore::default();
+    fake.state.lock().unwrap().branches = vec![wire_branch(&MAIN, "main", b"head-a")];
+    let addr = fake.serve(Some(server_tls(&system))).await;
+    let asked = Arc::new(AtomicUsize::new(0));
+    let vars = bridge_vars(&format!("https://{addr}"));
+    let config = config_trusting_of(&vars, &system_trusting(&system, asked.clone())).unwrap().unwrap();
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "an https URL with no CA file asks the system trust store once");
+    let lore = client(&config, Mint::answering(vec![token("t1")]));
+    assert_eq!(lore.branches(&REPO).await.unwrap().len(), 1);
+    assert_eq!(fake.seen()[0].scheme.as_deref(), Some("https"));
 }

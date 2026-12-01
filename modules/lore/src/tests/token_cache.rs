@@ -71,6 +71,20 @@ async fn a_token_is_reused_until_two_minutes_remain() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_token_under_twice_the_margin_is_reused_for_half_its_life() {
+    // 200 s is under 2 * RENEW_MARGIN: reused for 100 s, not until RENEW_MARGIN remains (80 s).
+    let mint = Mint::answering(vec![Ok(ServiceToken { token: "t1".into(), expires_in_secs: 200 }), token("t2")]);
+    let cache = TokenCache::new(mint.clone(), &bridge_config(60));
+    assert_eq!(shown(cache.bearer().await), "t1");
+    tokio::time::advance(Duration::from_secs(99)).await;
+    assert_eq!(shown(cache.bearer().await), "t1");
+    assert_eq!(mint.calls(), 1);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert_eq!(shown(cache.bearer().await), "t2");
+    assert_eq!(mint.calls(), 2);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_short_lived_token_is_reused_for_half_its_life() {
     let short = |value: &str, secs: i64| Ok(ServiceToken { token: value.into(), expires_in_secs: secs });
     let mint = Mint::answering(vec![short("t1", 60), short("t2", 0), short("t3", 60)]);

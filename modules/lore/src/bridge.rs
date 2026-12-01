@@ -15,10 +15,11 @@ use std::time::Duration;
 
 use accountsapi::{ServiceTokens, MAX_CLIENT_ID_BYTES, MAX_CLIENT_SECRET_BYTES};
 use authzapi::ResourceServer;
+use rustls::client::danger::ServerCertVerifier;
+use rustls::crypto::CryptoProvider;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::RootCertStore;
-use rustls_platform_verifier::BuilderVerifierExt;
 use tonic::codegen::http::Uri;
 
 use crate::catalog::AUDIENCE_VAR;
@@ -101,11 +102,29 @@ enum Trust {
     System,
 }
 
+/// The verifier `Trust::System` gets for the TLS provider: the OS's ([`platform_trust`]) outside
+/// tests. `Trust::Anchor` never asks for it.
+pub(crate) type SystemTrust = dyn Fn(Arc<CryptoProvider>) -> anyhow::Result<Arc<dyn ServerCertVerifier>>;
+
+/// The OS's own verifier and trust store.
+fn platform_trust(provider: Arc<CryptoProvider>) -> anyhow::Result<Arc<dyn ServerCertVerifier>> {
+    Ok(Arc::new(rustls_platform_verifier::Verifier::new(provider)?))
+}
+
 /// The bridge config from `env`, or `None` when none of its variables is set. `server` is lore's
 /// resource server, whose audience the service token is minted for.
 pub(crate) fn config(
     env: &dyn Fn(&str) -> Option<OsString>,
     server: Option<&ResourceServer>,
+) -> anyhow::Result<Option<BridgeConfig>> {
+    config_trusting(env, server, &platform_trust)
+}
+
+/// [`config`] with `system` as the trust store of an `https` URL without `LORE_GRPC_CA_FILE`.
+pub(crate) fn config_trusting(
+    env: &dyn Fn(&str) -> Option<OsString>,
+    server: Option<&ResourceServer>,
+    system: &SystemTrust,
 ) -> anyhow::Result<Option<BridgeConfig>> {
     let url = var(env, GRPC_URL_VAR)?.map(|raw| parse_url(&raw)).transpose()?;
     let client_id = var(env, CLIENT_ID_VAR)?.map(parse_client_id).transpose()?;
@@ -141,7 +160,7 @@ pub(crate) fn config(
         );
     };
     let tls = if url.scheme_str() == Some("https") {
-        Some(tls(&url, anchor.map_or(Trust::System, Trust::Anchor))?)
+        Some(tls(&url, anchor.map_or(Trust::System, Trust::Anchor), system)?)
     } else {
         if anchor.is_some() {
             anyhow::bail!("{CA_FILE_VAR} is set but {GRPC_URL_VAR} is http://, which uses no TLS");
@@ -247,20 +266,22 @@ fn parse_sweep(raw: &str) -> anyhow::Result<Duration> {
     }
 }
 
-/// The client TLS of `url`: the ring provider, ALPN `h2`, verified against `trust`.
-fn tls(url: &Uri, trust: Trust) -> anyhow::Result<Tls> {
+/// The client TLS of `url`: the ring provider, ALPN `h2`, verified against `trust`; `system` is
+/// asked only for `Trust::System`.
+fn tls(url: &Uri, trust: Trust, system: &SystemTrust) -> anyhow::Result<Tls> {
     let host = url.host().unwrap_or_default().trim_start_matches('[').trim_end_matches(']');
     let server_name = ServerName::try_from(host.to_owned())
         .map_err(|e| anyhow::anyhow!("invalid {GRPC_URL_VAR}: {host} is no TLS server name: {e}"))?;
     let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let builder = rustls::ClientConfig::builder_with_provider(provider)
+    let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|e| anyhow::anyhow!("lore bridge TLS: {e}"))?;
     let builder = match trust {
         Trust::Anchor(roots) => builder.with_root_certificates(roots),
-        Trust::System => builder
-            .with_platform_verifier()
-            .map_err(|e| anyhow::anyhow!("lore bridge TLS: the OS trust store: {e}"))?,
+        Trust::System => {
+            let verifier = system(provider).map_err(|e| anyhow::anyhow!("lore bridge TLS: the OS trust store: {e}"))?;
+            builder.dangerous().with_custom_certificate_verifier(verifier)
+        }
     };
     let mut config = builder.with_no_client_auth();
     config.alpn_protocols = vec![b"h2".to_vec()];

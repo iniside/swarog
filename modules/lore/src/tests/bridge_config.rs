@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::bridge::{
-    config, BridgeConfig, Secret, CA_FILE_VAR, CLIENT_ID_VAR, CLIENT_SECRET_VAR, DEFAULT_SWEEP, GRPC_URL_VAR,
+    config, config_trusting, BridgeConfig, Secret, SystemTrust, CA_FILE_VAR, CLIENT_ID_VAR, CLIENT_SECRET_VAR, DEFAULT_SWEEP, GRPC_URL_VAR,
     SWEEP_SECS_VAR,
 };
 use accountsapi::{ServiceToken, ServiceTokens};
@@ -49,6 +49,14 @@ pub(super) fn config_of(vars: &[(&str, String)]) -> anyhow::Result<Option<Bridge
     let env = env(&pairs);
     let server = catalog::resource_server(&*env)?;
     config(&*env, server.as_ref())
+}
+
+/// [`config_of`] with `system` standing in for the OS trust store.
+pub(super) fn config_trusting_of(vars: &[(&str, String)], system: &SystemTrust) -> anyhow::Result<Option<BridgeConfig>> {
+    let pairs: Vec<(&str, &str)> = vars.iter().map(|(var, value)| (*var, value.as_str())).collect();
+    let env = env(&pairs);
+    let server = catalog::resource_server(&*env)?;
+    config_trusting(&*env, server.as_ref(), system)
 }
 
 fn with(vars: &[(&'static str, String)], var: &'static str, value: &str) -> Vec<(&'static str, String)> {
