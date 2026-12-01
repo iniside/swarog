@@ -52,9 +52,10 @@ type KeyRow = (String, String, String, Vec<u8>, Vec<u8>);
 
 /// Every row, by kid.
 async fn key_rows(pool: &PgPool, schema: &str) -> Vec<KeyRow> {
+    // COLLATE "C" orders kids byte-wise, as Rust sorts them, under any database collation.
     sqlx::query_as(&format!(
         "SELECT kid, status, public_jwk::text, sealed_key, nonce FROM {schema}.signing_keys \
-         ORDER BY kid"
+         ORDER BY kid COLLATE \"C\""
     ))
     .fetch_all(pool)
     .await

@@ -1709,10 +1709,13 @@ async fn rotating_admin(pool: &PgPool, kek_resolved: bool) -> (AccountsAdmin, St
 
 /// `(kid, status)` of every key in `schema`, by kid.
 async fn key_statuses(pool: &PgPool, schema: &str) -> Vec<(String, String)> {
-    sqlx::query_as(&format!("SELECT kid, status FROM {schema}.signing_keys ORDER BY kid"))
-        .fetch_all(pool)
-        .await
-        .unwrap()
+    // COLLATE "C" orders kids byte-wise, as Rust sorts them, under any database collation.
+    sqlx::query_as(&format!(
+        r#"SELECT kid, status FROM {schema}.signing_keys ORDER BY kid COLLATE "C""#
+    ))
+    .fetch_all(pool)
+    .await
+    .unwrap()
 }
 
 /// An Operator's Rotate turns the one active key retiring beside one new active key and the
