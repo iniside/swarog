@@ -597,6 +597,10 @@ impl core::panic::unwind_safe::RefUnwindSafe for controlplane::Layout
 impl core::panic::unwind_safe::UnwindSafe for controlplane::Layout
 pub enum controlplane::Link
 pub controlplane::Link::Entity(controlplane::EntityRef)
+pub controlplane::Link::EntityTab
+pub controlplane::Link::EntityTab::entity: controlplane::EntityRef
+pub controlplane::Link::EntityTab::params: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub controlplane::Link::EntityTab::tab: alloc::string::String
 pub controlplane::Link::Page
 pub controlplane::Link::Page::module: alloc::string::String
 pub controlplane::Link::Page::page: alloc::string::String

@@ -698,6 +698,11 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
     panel!("fact_tone_accent", in_mode("fact", PanelState::Ok, one_cell(toned(CellKind::Label, "beta", Tone::Accent))));
     let linked_mono = Cell { link: Some(Link::Entity(entity("build", "1.4.2"))), ..cell(CellKind::Mono, "1.4.2") };
     panel!("fact_linked_mono", in_mode("fact", PanelState::Ok, one_cell(linked_mono)));
+    // A link to an entity tab carries its params after the tab, a `tab` param dropped.
+    let params = BTreeMap::from([("path".to_string(), "bin/x y".to_string()), ("tab".to_string(), "other".to_string())]);
+    let tab_link = Link::EntityTab { entity: entity("build", "1.4.2"), tab: "files".to_string(), params };
+    let tab_linked_mono = Cell { link: Some(tab_link), ..cell(CellKind::Mono, "1.4.2") };
+    panel!("fact_tab_linked_mono", in_mode("fact", PanelState::Ok, one_cell(tab_linked_mono)));
     // Another kind's label on an unlinked cell keeps the cell's tag (pages-core.js:132); one
     // that does not resolve draws the raw id.
     let labelled_mono = || Cell { label: Some(entity("character", "c-7")), ..cell(CellKind::Mono, "c-7") };

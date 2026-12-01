@@ -3344,6 +3344,52 @@ async fn only_an_entity_tabs_declared_params_reach_its_panel_query() {
     cleanup_user(&pool, &user).await;
 }
 
+/// A `Link::EntityTab` URL's params reach the selected tab's panel URL when the tab declares
+/// them, and that URL's panel gets them as `PanelQuery.params`; an undeclared key, and another
+/// tab's declared key, reach no panel URL.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_entity_pages_query_reaches_the_selected_tabs_panel_through_its_declared_params() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, st) = wired(&pool, false, true).await;
+    let user = uniq("t-tab-link");
+    let cookie = operator_cookie(&pool, &user).await;
+    let tab = |id: &str, params: &[&str]| {
+        let (kind, tab, tab_label) = ("player".to_string(), id.to_string(), id.to_string());
+        let params = params.iter().map(|k| k.to_string()).collect();
+        contribution(id, Point::EntityTab { kind, tab, tab_label, columns: 1, params }, Role::Viewer)
+    };
+    let kind = EntityKindDecl { kind: "player".to_string(), label: "Player".to_string(), icon: String::new() };
+    let manifest = Manifest {
+        entity_kinds: vec![kind],
+        ..module("players", vec![tab("items", &["owner"]), tab("notes", &["note"])], Vec::new(), false)
+    };
+    let table = || answer(players_table(vec![table_row(None, "Anna")]));
+    let recording = Recording::new(manifest, &[("items", table()), ("notes", table())]);
+    let engine = Arc::new(sourced(vec![recording.clone() as Arc<dyn controlplane::Provider>]).await);
+
+    let mut params = BTreeMap::from([("owner".to_string(), "c1".to_string())]);
+    params.insert("type".to_string(), "sword".to_string());
+    params.insert("note".to_string(), "nzq".to_string());
+    let entity = EntityRef { kind: "player".to_string(), id: "p-1".to_string() };
+    let link = controlplane::Link::EntityTab { entity, tab: "items".to_string(), params };
+    let uri = crate::render::link_url(&link);
+    assert_eq!(uri, "/admin/e/player/p-1?tab=items&note=nzq&owner=c1&type=sword");
+    let (status, raw) = portal_get(&engine, &st, &cookie, &uri).await;
+    assert_eq!(status, StatusCode::OK, "{raw}");
+    let panel = "&#x2f;admin&#x2f;_panel&#x2f;players&#x2f;items?entity=player%3Ap-1&amp;owner=c1";
+    assert!(raw.contains(panel), "the tab's declared key reaches its panel URL: {raw}");
+    assert!(!raw.contains("sword") && !raw.contains("nzq"), "an undeclared key reaches no panel URL: {raw}");
+
+    let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/_panel/players/items?entity=player%3Ap-1&owner=c1").await;
+    assert_eq!(status, StatusCode::OK, "{raw}");
+    let calls = recording.calls();
+    let req = calls.last().expect("the tab panel reaches its provider");
+    assert_eq!(req.contribution, "items");
+    assert_eq!(req.params, BTreeMap::from([("owner".to_string(), "c1".to_string())]));
+
+    cleanup_user(&pool, &user).await;
+}
+
 // ---- claim and click-claim concurrency and windows -----------------------------------
 //
 // No test races a real clock: a window is crossed by setting `claimed_at` or `consumed_at`

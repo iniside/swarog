@@ -15,7 +15,7 @@ pub(crate) type Labels = BTreeMap<(String, String), String>;
 /// text.
 pub(crate) fn drawn_ref(c: &Cell) -> Option<&EntityRef> {
     let e = match (&c.link, &c.label) {
-        (Some(Link::Entity(e)), _) | (None, Some(e)) => e,
+        (Some(Link::Entity(e) | Link::EntityTab { entity: e, .. }), _) | (None, Some(e)) => e,
         _ => return None,
     };
     (c.value == e.id).then_some(e)

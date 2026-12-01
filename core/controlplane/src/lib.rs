@@ -381,6 +381,10 @@ variants! {
     pub enum Link {
         Page { module: String, page: String, params: BTreeMap<String, String> },
         Entity(EntityRef),
+        /// The `tab` of `entity`'s page with `params` in its URL; the keys the tab's
+        /// `Point::EntityTab::params` declare reach its panels' `PanelQuery::params`. A
+        /// `tab` key in `params` is dropped: `tab` names the tab.
+        EntityTab { entity: EntityRef, tab: String, params: BTreeMap<String, String> },
     }
 }
 

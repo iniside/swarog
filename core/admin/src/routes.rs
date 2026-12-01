@@ -557,7 +557,7 @@ async fn entity(
                     t.readonly |= readonly;
                 }
                 None => {
-                    let url = format!("{}?tab={}", render::entity_url(&entity), render::encode(tab));
+                    let url = render::entity_tab_url(&entity, tab, &BTreeMap::new());
                     let counts = Vec::new();
                     tabs.push(TabView { id: tab.clone(), label: tab_label.clone(), url, counts, down, readonly });
                 }
@@ -572,7 +572,7 @@ async fn entity(
         }
     }
     let selected_tab = query
-        .get("tab")
+        .get(render::QUERY_TAB)
         .filter(|t| tabs.iter().any(|x| &&x.id == t))
         .cloned()
         .or_else(|| tabs.first().map(|t| t.id.clone()));
@@ -583,7 +583,22 @@ async fn entity(
     let tab_grid = selected
         .first()
         .is_some_and(|(_, c)| matches!(c.point, Point::EntityTab { columns: 2, .. }));
-    let tab_panels = selected.iter().map(|(m, c)| slot(op, m, c, Some(&entity), false)).collect();
+    // A `Link::EntityTab` reaches each panel of the selected tab through the keys that panel's
+    // `Point::EntityTab::params` declare.
+    let tab_panels = selected
+        .iter()
+        .map(|(m, c)| {
+            let mut s = slot(op, m, c, Some(&entity), false);
+            if let Point::EntityTab { params, .. } = &c.point {
+                let entity_key = ("entity".to_string(), render::entity_param(&entity));
+                let forwarded: Vec<(String, String)> = std::iter::once(entity_key)
+                    .chain(params.iter().filter_map(|key| query.get(key).map(|value| (key.clone(), value.clone()))))
+                    .collect();
+                s.url = render::with_param(&panel_url(m, &c.id), &forwarded, "", None);
+            }
+            s
+        })
+        .collect();
     let on_tab = |k: &String, tab: &String| *k == kind && Some(tab) == selected_tab.as_ref();
     let tab_tiles = snapshot
         .contributions(|pt| matches!(pt, Point::EntityTabTile { kind: k, tab } if on_tab(k, tab)))
