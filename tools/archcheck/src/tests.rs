@@ -2202,7 +2202,7 @@ fn api_transport_rule_refuses_edge_and_passes_a_clean_contract() {
 /// One member at each `OTHER_PLACES` place under `ws`, so a fixture is not refused for a
 /// stale place.
 fn place_members(ws: &str) -> Vec<serde_json::Value> {
-    ["tools/t", "weles", "weles/w", "opscatalog"]
+    ["tools/t", "weles", "weles/w", "opscatalog", "vendor/v"]
         .iter()
         .map(|dir| {
             let manifest = format!("{ws}/{dir}/Cargo.toml");
@@ -2278,6 +2278,7 @@ fn a_member_in_a_new_top_level_folder_is_refused() {
     assert_refused("/repo/services/x/Cargo.toml", "services/x/Cargo.toml");
     assert_refused("/repo/opscatalog/inner/Cargo.toml", "opscatalog/inner/Cargo.toml");
     assert_refused("/repo/tools/Cargo.toml", "tools/Cargo.toml");
+    assert_refused("/repo/vendor/Cargo.toml", "vendor/Cargo.toml");
     // The workspace root package itself is at no place.
     assert_refused("/repo/Cargo.toml", "Cargo.toml");
 }
@@ -2341,6 +2342,7 @@ fn known_shapes_and_listed_places_are_not_refused() {
         "/repo/weles/Cargo.toml",
         "/repo/weles/master/Cargo.toml",
         "/repo/opscatalog/Cargo.toml",
+        "/repo/vendor/lore-wire/Cargo.toml",
     ] {
         assert!(shape_violations(manifest).is_empty(), "{manifest}");
     }
@@ -2408,6 +2410,7 @@ fn workspace_violations_runs_every_rule() {
         member(&ws, "tool", "tools/t", &[]),
         member(&ws, "weles", "weles", &[]),
         member(&ws, "master", "weles/w", &[]),
+        member(&ws, "vendored", "vendor/v", &[]),
         member(&ws, "conformancecheck", "tools/conformancecheck", &[]),
         member(&ws, "gateway", "tools/gateway", &[]),
         member(&ws, "server", "cmd/server", &["conformancecheck", "metrics"]),

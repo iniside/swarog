@@ -289,7 +289,7 @@ enum Kind {
     /// or one outside them at no [`OTHER_PLACES`] place. Refused by rule 23, so no other
     /// rule misjudges or skips it.
     Unknown(String),
-    /// A member at an [`OTHER_PLACES`] place (tools, weles, opscatalog).
+    /// A member at an [`OTHER_PLACES`] place (tools, weles, opscatalog, vendor).
     Other,
 }
 
@@ -299,7 +299,7 @@ const MEMBER_FOLDERS: [&str; 5] = ["api", "modules", "cmd", "demos", "core"];
 /// The places a member outside [`MEMBER_FOLDERS`] may live: its manifest directory
 /// relative to the workspace root, where a trailing `/*` stands for one or more
 /// segments. Rule 23 refuses a member at no place and a place with no member.
-const OTHER_PLACES: [&str; 4] = ["tools/*", "weles", "weles/*", "opscatalog"];
+const OTHER_PLACES: [&str; 5] = ["tools/*", "weles", "weles/*", "opscatalog", "vendor/*"];
 
 /// The [`OTHER_PLACES`] entry the root-relative manifest directory `dir` matches.
 fn other_place(dir: &str) -> Option<&'static str> {

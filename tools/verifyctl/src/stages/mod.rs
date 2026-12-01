@@ -7,6 +7,7 @@ mod command_tests;
 pub mod conformance;
 pub mod contract_golden;
 pub mod csharp;
+pub mod dep_invariants;
 pub mod docs_current;
 pub(crate) mod fake_http;
 pub mod fortress;
@@ -76,6 +77,12 @@ pub const BLOCKING: &[Stage] = &[
         class: StageClass::Blocking,
         not_applicable_on: &[],
         run: audit::run,
+    },
+    Stage {
+        id: StageId::DepInvariants,
+        class: StageClass::Blocking,
+        not_applicable_on: &[],
+        run: dep_invariants::run,
     },
     Stage {
         id: StageId::Fortress,
@@ -346,6 +353,7 @@ mod tests {
                 "clippy",
                 "test",
                 "audit",
+                "dep-invariants",
                 "fortress",
                 "routecheck",
                 "codegen-freshness",
@@ -361,11 +369,11 @@ mod tests {
             ]
         );
         assert_eq!(
-            &names(crate::cli::Level::All)[16..],
+            &names(crate::cli::Level::All)[17..],
             &["public-api", "fuzz", "csharp-client", "topiccheck"]
         );
         assert_eq!(names(crate::cli::Level::Slow).last(), Some(&"mutants"));
-        assert_eq!(manifest(crate::cli::Level::Fast, true).len(), 20);
+        assert_eq!(manifest(crate::cli::Level::Fast, true).len(), 21);
     }
 
     #[test]

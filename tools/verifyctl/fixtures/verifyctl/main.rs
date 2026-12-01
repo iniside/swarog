@@ -128,6 +128,9 @@ fn tree(args: &[String]) -> ExitCode {
     if args.iter().any(|arg| arg == "libsqlite3-sys") {
         return sqlite_premise(args);
     }
+    if args.iter().any(|arg| arg == "lore-wire") {
+        return lore_wire_tree(args);
+    }
     if args.iter().any(|arg| arg == "--workspace") {
         // `cargo tree -i tokio`: who enables tokio, and with what features.
         println!("tokio v1.52.3");
@@ -149,6 +152,40 @@ fn tree(args: &[String]) -> ExitCode {
     println!("└── tokio feature \"rt-multi-thread\"");
     if control("island-weles-signal") {
         println!("├── tokio feature \"signal\"");
+    }
+    ExitCode::SUCCESS
+}
+
+/// Fake `cargo tree -p lore-wire` for the `dep-invariants` stage, argv pinned exactly.
+/// By default a pure-Rust tree; `dep-native` adds a C-building `-sys` crate and
+/// `dep-tree-error` fails the way a stale lock under `--locked` does.
+fn lore_wire_tree(args: &[String]) -> ExitCode {
+    if args
+        != [
+            "tree",
+            "-p",
+            "lore-wire",
+            "--target",
+            "all",
+            "-e",
+            "normal,build",
+            "--locked",
+            "--prefix",
+            "none",
+        ]
+    {
+        record("cargo tree lore-wire argv mismatch");
+        return ExitCode::FAILURE;
+    }
+    if control("dep-tree-error") {
+        eprintln!("error: the lock file needs to be updated but --locked was passed");
+        return ExitCode::from(101);
+    }
+    println!("lore-wire v0.1.0 (fake/vendor/lore-wire)");
+    println!("tonic v0.14.9");
+    println!("windows-sys v0.61.2");
+    if control("dep-native") {
+        println!("libz-sys v1.1.22");
     }
     ExitCode::SUCCESS
 }

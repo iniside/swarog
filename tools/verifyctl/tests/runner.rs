@@ -40,6 +40,8 @@ impl FakeRun {
         std::fs::create_dir_all(target.join("debug")).unwrap();
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
+        // The lock the dep-invariants stage reads: one axum, no aws-lc.
+        std::fs::write(root.join("Cargo.lock"), ONE_AXUM_LOCK).unwrap();
         for document in ["README.md", "CLAUDE.md", "AGENTS.md"] {
             std::fs::write(root.join(document), "").unwrap();
         }
@@ -691,5 +693,41 @@ fn audit_fails_without_running_cargo_audit_when_the_sqlite_premise_breaks() {
             !record.lines().any(|line| line.starts_with("cargo audit")),
             "{control}: cargo audit ran on a broken premise:\n{record}"
         );
+    }
+}
+
+const ONE_AXUM_LOCK: &str = "version = 4\n\n[[package]]\nname = \"axum\"\nversion = \"0.7.9\"\n";
+
+/// The `dep-invariants` stage is wired in and blocking: a second axum in the lock, a
+/// C-building crate under lore-wire and a failing `cargo tree` each make it, and only
+/// it beside the live-only stages, FAIL with its own reason.
+#[test]
+fn dep_invariants_fails_on_each_broken_invariant() {
+    // Poison-tolerant: see `fake_path_covers_outcomes_audit_install_lease_and_summary_exits`.
+    let _serial = VERIFY_RUN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let two_axum = format!("{ONE_AXUM_LOCK}\n[[package]]\nname = \"axum\"\nversion = \"0.8.4\"\n");
+    for (control, lock, reason) in [
+        ("dep-lock", two_axum.as_str(), "Cargo.lock holds 2 axum versions (0.7.9, 0.8.4)"),
+        ("dep-native", ONE_AXUM_LOCK, "lore-wire depends on libz-sys, which builds C"),
+        ("dep-tree-error", ONE_AXUM_LOCK, "cargo tree -p lore-wire failed"),
+    ] {
+        let run = FakeRun::new(control, true);
+        std::fs::write(run.root.join("Cargo.lock"), lock).unwrap();
+        let output = run.command(&[]).env("RUSTFLAGS", control).output().unwrap();
+        assert_exit(&output, 1);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            fail_rows(&stdout),
+            ["dep-invariants", LIVE_ONLY_STAGE_2, LIVE_ONLY_STAGE],
+            "{control}: stdout:\n{stdout}"
+        );
+        assert!(
+            stderr.lines().any(|line| line.starts_with("verifyctl: dep-invariants: ")
+                && line.contains(reason)),
+            "{control}: stderr:\n{stderr}"
+        );
+        let record = std::fs::read_to_string(&run.record).unwrap();
+        assert!(!record.contains("argv mismatch"), "{control}: record:\n{record}");
     }
 }

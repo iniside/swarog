@@ -173,6 +173,9 @@ members = [
     # loader/validator, persisted state schema). Split out to draw the internal
     # master/agent boundary compiler-enforced; imported only by `weles`.
     "weles/master",
+    # Third-party code kept byte for byte (archcheck place `vendor/*`): Lore's generated
+    # `lore.user.v1` gRPC bindings, which lore-svc serves.
+    "vendor/lore-wire",
     # Process entrypoints (Go's cmd/).
     "cmd/server",
     "cmd/characters-svc",
@@ -253,6 +256,13 @@ url = "2"
 # The OIDC signing keys: ES256 generation and AES-256-GCM sealing. ring is already in the
 # tree through rustls; aws-lc-rs must stay out.
 ring = "0.17"
+
+# gRPC for Lore's user service (`vendor/lore-wire`). tonic without its defaults: `codegen`
+# and `channel` are what the generated stubs use; `router` (axum 0.8) and every TLS feature
+# stay off. The `dep-invariants` verify stage holds the lock to one axum and no aws-lc.
+tonic = { version = "0.14.6", default-features = false, features = ["codegen", "channel"] }
+tonic-prost = "0.14.6"
+prost = "0.14"
 
 # SHA-256 for the apikeys module: API-key secrets are high-entropy, so they are
 # stored as a deterministic SHA-256 digest (indexable O(1) lookup + show-once +
@@ -409,6 +419,7 @@ storage = { path = "modules/storage" }
 party = { path = "modules/party" }
 authz = { path = "modules/authz" }
 lore = { path = "modules/lore" }
+lore-wire = { path = "vendor/lore-wire" }
 # ---- Demo crates (demos/): non-shipping, importable ONLY by cmd/server (archcheck). ----
 webui = { path = "demos/webui" }
 
