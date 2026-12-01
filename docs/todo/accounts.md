@@ -1,6 +1,6 @@
 # Accounts
 
-Last updated: 2026-11-30
+Last updated: 2026-12-01
 
 ## In progress
 
@@ -316,6 +316,22 @@ _None._
   `CLIENT_COLUMNS` (`modules/accounts/src/lib.rs:448-449`) is not checked against the table definition
   (`lib.rs:249-265`) or the SELECT column list (`clients.rs:87-89`). If a column the code reads is missing
   from the const, or is removed from it, nothing catches it, because the boot test loops over the same const.
+
+### Known limits (lore-user-service step 5)
+
+- [ ] **Each token verification reads the store fresh**
+  `verify_access_token` (modules/accounts/src/lib.rs, `Tokens::verify_for` in jwt.rs) reads the signing keys, every
+  live revocation and the subject row on each call; from Step 6b that is every lore gRPC request. Same cause as
+  "`verify_subject` reads every token revocation on each exchange". Source: implementer and core-reviewer of 4df32538
+  (2026-12-01).
+- [ ] **Token verifier tests miss three branches**
+  modules/accounts/src/tests/token_verifier.rs has no expired service token, no player token refused by a client
+  cut-off, and no failed row read after a good snapshot; its "over-cap token" row is not a JWT, so it would pass with
+  the service-level size check deleted (the conformance case pins that check). Source: proof-auditor of 4df32538
+  (2026-12-01).
+- [ ] **Verified audience strings have no byte cap**
+  `MAX_VERIFY_AUDIENCES` bounds the count only; each string is compared in memory and bounded by the edge frame.
+  Source: core-reviewer of 4df32538 (2026-12-01).
 
 ### Known limits (lore-user-service step 2b)
 
