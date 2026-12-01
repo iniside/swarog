@@ -1,6 +1,6 @@
 //! Lore's wire types and gRPC stubs, vendored from Lore v0.14.0 (tag commit
 //! 317f48b918f0b4d43de104d99e80ac4a57b697df). Every `*.rs` file beside this one except
-//! `lib.rs` is the same-named file of `lore-proto/src/grpc/` of that commit byte for byte
+//! `lib.rs` and `urc.rpc.legacy.rs` is the same-named file of `lore-proto/src/grpc/` of that commit byte for byte
 //! (client and server modules both): `lore.user.v1.rs`, `lore.notification.rs`,
 //! `lore.revision.v1.rs`, `lore.model.v1.rs` (which `lore.revision.v1` references),
 //! `urc.lock.rs` and `urc.model.rs` (which `lore.notification` references),
@@ -15,7 +15,8 @@
 //!
 //! The module nesting mirrors Lore's own: the generated code reaches its siblings by
 //! `super::super::urc::*` and `crate::lore::model::v1`, so `urc` must sit at the crate root
-//! and `model` / `notification` directly under `lore`.
+//! and `model` / `notification` directly under `lore`; the legacy code reaches the model by
+//! `::lore_proto::model`, so the `lore_proto` alias and the root `model` re-export must stay.
 
 // Lore's own crate name, which the legacy generated code spells out as an absolute path.
 extern crate self as lore_proto;
