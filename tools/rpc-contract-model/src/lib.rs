@@ -637,8 +637,10 @@ fn result_ok_type(output: &ReturnType) -> syn::Result<Option<Type>> {
 /// Tolerance (deliberate, no lexer): this is a text scan, not Rust parsing. A `define(`
 /// occurrence inside a string literal or a block comment WILL be picked up as a phantom
 /// site. That is acceptable because the failure mode is loud, never silent: a phantom
-/// site either fails version parsing (panic here) or surfaces as a drift-assert mismatch
-/// against the compiled `EventContract` values in `defined_topics()` -- it can never make
+/// site either fails version parsing (panic here) or surfaces as an extra declared topic
+/// that each caller's exact-set assert rejects (topiccheck compares against the compiled
+/// `EventContract` values in `defined_topics()`, audit against `DURABLE_TOPICS` plus
+/// `NOT_LOGGED`) -- it can never make
 /// the gate pass something it should have failed.
 pub fn parse_define_sites(file_label: &str, text: &str) -> BTreeSet<(String, u32)> {
     let mut sites: BTreeSet<(String, u32)> = BTreeSet::new();
