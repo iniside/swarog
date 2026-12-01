@@ -26,7 +26,7 @@ async-trait = { workspace = true }
 anyhow = { workspace = true }
 serde_json = { workspace = true }
 # One shared answer to "which files make up a contract crate" (contract_sources), so the
-# define-site and #[rpc]-trait scans below cannot go blind on a crate split out of lib.rs.
+# #[rpc]-trait scan below cannot go blind on a crate split out of lib.rs.
 rpc-contract-model = { workspace = true }
 
 # The DEFINE sites — the canonical `bus::define` statics, referenced directly so a
@@ -77,3 +77,6 @@ checkmodules = { workspace = true }
 # #[serde(rename)] to prove the flattener reads the serde WIRE key, not the Rust field
 # name. Only the tests need the derive crate; the tool itself uses serde_json alone.
 serde = { workspace = true }
+# The defined_topics() drift test diffs the hand list against every `bus::define` call
+# site on disk.
+define-sites = { workspace = true }

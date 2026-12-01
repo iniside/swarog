@@ -34,6 +34,10 @@ members = [
     # Tooling — codegen + the dev-CA minter (Go's tools/).
     "tools/rpc-macro",
     "tools/rpc-contract-model",
+    # The define-site scan (every `bus::define` call in the workspace), used only by
+    # topiccheck's and audit's drift tests; kept out of rpc-contract-model so its syn
+    # features stay out of the rpc-macro build.
+    "tools/define-sites",
     "tools/rpc-macro-tests",
     "tools/edgeca",
     "tools/playercli",
@@ -350,6 +354,7 @@ admin = { path = "core/admin" }
 # ---- Tooling (tools/): the #[rpc] codegen. ----
 rpc-macro = { path = "tools/rpc-macro" }
 rpc-contract-model = { path = "tools/rpc-contract-model" }
+define-sites = { path = "tools/define-sites" }
 checkmodules = { path = "tools/checkmodules" }
 # Test support, dev-dependency ONLY: the single authority deciding whether an
 # unreachable Postgres skips a test (strict by default) or fails the run.

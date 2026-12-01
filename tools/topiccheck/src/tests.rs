@@ -246,12 +246,12 @@ fn allowance_with_no_subscriber_anywhere_is_not_stale() {
 /// `checkmodules::split_fleet_matches_cmd_dirs`'s pattern (drift tripwire against the
 /// filesystem) so a NEW define site anywhere under `api/<domain>/events/src/` that nobody
 /// added to `defined_topics()` fails loudly here instead of silently never being checked
-/// by any profile. The scan is `rpc_contract_model::event_define_sites`, shared with
+/// by any profile. The scan is `define_sites::event_define_sites`, shared with
 /// audit's `durable_topics_match_events`.
 #[test]
 fn defined_topics_matches_every_define_site_on_disk() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let from_fs = rpc_contract_model::event_define_sites(&root);
+    let from_fs = define_sites::event_define_sites(&root);
 
     let from_defined: BTreeSet<(String, u32)> =
         defined_topics().into_iter().map(|c| (c.topic, c.version)).collect();

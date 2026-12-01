@@ -92,7 +92,7 @@ const NOT_LOGGED: &[(&str, &str)] = &[
 
 /// The anti-drift guard: [`DURABLE_TOPICS`] must equal EXACTLY the set of topics every
 /// `define(` call under `api/*/events/src/` and `core/controlplane/src/` declares, MINUS
-/// [`NOT_LOGGED`]. `declared` is read from disk (`rpc_contract_model::event_define_sites`,
+/// [`NOT_LOGGED`]. `declared` is read from disk (`define_sites::event_define_sites`,
 /// the scan topiccheck's own drift test uses), not from a hand-kept list of events crates:
 /// a hand-kept list edited in the SAME commit as [`DURABLE_TOPICS`] catches a rename on
 /// either side but can never catch an events crate missing from both, because an omission
@@ -108,7 +108,7 @@ fn durable_topics_match_events() {
     );
 
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let sites = rpc_contract_model::event_define_sites(&root);
+    let sites = define_sites::event_define_sites(&root);
     let declared: HashSet<&str> = sites.iter().map(|(topic, _version)| topic.as_str()).collect();
 
     for (topic, _reason) in NOT_LOGGED {

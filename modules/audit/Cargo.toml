@@ -35,9 +35,9 @@ opsapi = { workspace = true }
 
 [dev-dependencies]
 testdb = { workspace = true }
-# The anti-drift test reads the producers' declared topics from disk (every `define(`
-# under api/*/events/src and core/controlplane/src) through the scan topiccheck shares.
-rpc-contract-model = { workspace = true }
+# The anti-drift test reads the producers' declared topics from disk (every
+# `bus::define` call in the workspace) through the scan topiccheck shares.
+define-sites = { workspace = true }
 # The store tests build real producer payloads, so a field rename fails the build.
 charactersevents = { workspace = true }
 accountsevents = { workspace = true }
