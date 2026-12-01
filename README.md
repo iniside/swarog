@@ -272,6 +272,14 @@ password of URL-safe characters (it is embedded in `DATABASE_URL`), then:
 docker compose up
 ```
 
+On a Linux host, `scripts/docker-install.sh <host> [--self-signed] [--lore-audience] [--admin <name>]`
+does the steps below in one go: it writes `.env` with a random database password and signing KEK
+(and the TLS and OIDC issuer settings for `<host>`), creates a self-signed certificate under `tls/`
+on request (run as root: the key is chowned to uid 65532), builds, starts, waits for `/readyz` and
+can seed one admin with a prompted password. It never overwrites an existing `.env` or certificate.
+The same admin can be created later with
+`docker compose --profile seed run --rm -T -e ADMINCTL_PASSWORD admin-seed` (set `ADMINCTL_USER` for the name).
+
 Do not write a `KEY=` line with an empty value in `.env`: the mail settings fail
 startup when set but empty, and other keys read blank as unset. Nothing is seeded in this variant: no dev keys, no admin login,
 and `/readyz` stays red until `MAIL_PROVIDER` and `MAIL_FROM` are configured (by

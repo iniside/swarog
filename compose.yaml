@@ -16,6 +16,25 @@ services:
       retries: 12
     restart: unless-stopped
 
+  # Creates one admin login. Only under --profile seed; up never runs it. The
+  # password is passed by name (-e ADMINCTL_PASSWORD), never stored in a file:
+  #   docker compose --profile seed run --rm -T -e ADMINCTL_PASSWORD admin-seed
+  admin-seed:
+    profiles: [seed]
+    image: swarog:local
+    entrypoint: ["/usr/local/bin/adminctl"]
+    command: ["create-user", "${ADMINCTL_USER:-admin}", "--role", "admin"]
+    environment:
+      - DATABASE_URL=postgres://gamebackend:${SWAROG_DB_PASSWORD:-}@postgres:5432/gamebackend?sslmode=disable
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
   server:
     build: .
     image: swarog:local
@@ -37,6 +56,9 @@ services:
       - ACCOUNTS_SIGNING_KEK
       - ACCOUNTS_OIDC_ISSUER
       - LORE_LOGIN_AUDIENCE=${LORE_LOGIN_AUDIENCE:-lore-cli}
+      - LORE_AUDIENCE
+      - LORE_RESOURCE_TEMPLATE
+      - LORE_ROOT_DOMAINS
       - MAIL_PROVIDER
       - MAIL_FROM
       - MAIL_SMTP_HOST

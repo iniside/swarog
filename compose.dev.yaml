@@ -7,6 +7,7 @@ services:
 
   # Seeds the admin login before the server starts, as devctl does.
   admin-seed:
+    profiles: !reset []
     image: swarog:local
     entrypoint: ["/usr/local/bin/adminctl"]
     command: ["create-user", "admin", "--role", "admin"]
