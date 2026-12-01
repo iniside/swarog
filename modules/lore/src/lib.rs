@@ -34,10 +34,15 @@
 //! repository asks for reconciles and a periodic sweep reconciles them all (`streams.rs`). The
 //! `/readyz` check `lore-bridge` is red when its loop died or this process leads with a stalled sweep.
 //!
+//! `init` contributes the admin provider (`admin.rs`, the Lore section's pages) in both topologies.
+//! It shares the bridge's config and token cache and builds its own loreserver client; with
+//! `LORE_GRPC_URL` unset its loreserver-backed calls answer Unavailable.
+//!
 //! `migrate` refuses a `lore.repositories` without the `registered_by` and `granted` columns
 //! (`CREATE TABLE IF NOT EXISTS` keeps an older table): the remedy is `DROP SCHEMA lore
 //! CASCADE` and a fresh boot, no data migration.
 
+mod admin;
 mod bridge;
 mod catalog;
 mod client;
@@ -186,13 +191,15 @@ impl Module for Lore {
         let query = registry.require::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY);
         let verifier = registry.require::<dyn TokenVerifier>(accountsapi::token_verifier_rpc::REGISTRY_KEY);
         let directory = registry.require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY);
-        match bridge {
+        // The config and token cache are shared with the admin provider; nothing else is.
+        let bridge = match bridge {
             Some(config) => {
                 tracing::info!(url = %config.url, "lore: the event bridge is configured");
                 let mint = registry.require::<dyn ServiceTokens>(accountsapi::service_tokens_rpc::REGISTRY_KEY);
                 let sweep = config.sweep;
+                let bridge = Arc::new(bridge::Bridge::new(config, mint));
                 let session = leader::BridgeSession {
-                    bridge: bridge::Bridge::new(config, mint),
+                    bridge: bridge.clone(),
                     pool: pool.clone(),
                     bus: ctx.bus().clone(),
                 };
@@ -201,9 +208,13 @@ impl Module for Lore {
                 self.bridge
                     .set(supervisor)
                     .map_err(|_| anyhow::anyhow!("lore.init ran twice"))?;
+                Some(bridge)
             }
-            None => tracing::info!("lore: LORE_GRPC_URL unset, so no event bridge"),
-        }
+            None => {
+                tracing::info!("lore: LORE_GRPC_URL unset, so no event bridge");
+                None
+            }
+        };
         self.catalog
             .set(catalog)
             .map_err(|_| anyhow::anyhow!("lore.init ran twice"))?;
@@ -222,6 +233,9 @@ impl Module for Lore {
                 catalog::readiness_check(catalog::SERVER_READY_CHECK, self.server_state.clone()),
             );
         }
+        // No topology condition: the `cp.*` face serves it wherever lore runs.
+        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::LoreAdmin::new(bridge));
+        ctx.contribute(controlplane::PROVIDER_SLOT, provider);
         let _ = self.server.set(server);
         Ok(())
     }

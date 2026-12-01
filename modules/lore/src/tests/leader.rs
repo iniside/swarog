@@ -215,7 +215,7 @@ async fn a_refused_mint_backs_off_instead_of_spinning() {
     // Never dialed: the refused mint ends each run first.
     let pool = sqlx::postgres::PgPoolOptions::new().connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap();
     let session =
-        Counting::new(BridgeSession { bridge: Bridge::new(config, mint.clone()), pool, bus: Arc::new(bus::Bus::new()) });
+        Counting::new(BridgeSession { bridge: Arc::new(Bridge::new(config, mint.clone())), pool, bus: Arc::new(bus::Bus::new()) });
     let supervisor = run_until(Granting::default(), session, |s| s.session.starts().len() >= 4).await;
     assert_eq!(offsets(&supervisor.session.starts()[..4]), [0, 1, 3, 7]);
     assert_eq!(mint.calls(), 1, "a refused setup is not minted again within the sweep period");

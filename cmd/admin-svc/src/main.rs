@@ -5,9 +5,9 @@
 //! GameOps identity, argon2id session login, lockout, CSRF), and the DB brings the
 //! app-owned durable plane with it, so the `admin.action` audit events append here like
 //! anywhere else. It hosts NO edge server and no `gateway` module: a browser reaches
-//! `/admin` through gateway-svc's HTTP passthrough. It only DIALS the fourteen peers'
+//! `/admin` through gateway-svc's HTTP passthrough. It only DIALS the fifteen peers'
 //! `cp.*` faces (characters, inventory, config, accounts, audit, scheduler, apikeys,
-//! wallet, notifications, mail, friends, groups, storage, authz).
+//! wallet, notifications, mail, friends, groups, storage, authz, lore).
 //!
 //! Peer edge addresses come from `<PEER>_EDGE_ADDR` (defaulting to the split-proof
 //! ports); the shared dev CA (`EDGE_CA_CERT`/`EDGE_CA_KEY`) authenticates the dials.
@@ -41,7 +41,8 @@ async fn main() -> anyhow::Result<()> {
         .with_peer("friends", env_addr("FRIENDS_EDGE_ADDR", "127.0.0.1:9014"))
         .with_peer("groups", env_addr("GROUPS_EDGE_ADDR", "127.0.0.1:9015"))
         .with_peer("storage", env_addr("STORAGE_EDGE_ADDR", "127.0.0.1:9016"))
-        .with_peer("authz", env_addr("AUTHZ_EDGE_ADDR", "127.0.0.1:9018"));
+        .with_peer("authz", env_addr("AUTHZ_EDGE_ADDR", "127.0.0.1:9018"))
+        .with_peer("lore", env_addr("LORE_EDGE_ADDR", "127.0.0.1:9019"));
     let mods = admin_svc::modules(&wiring);
 
     // DB on (the core admin portal owns schema `admin`; DB ⇒ durable plane); no edge server.

@@ -180,7 +180,7 @@ async fn within<T>(what: &str, work: impl Future<Output = anyhow::Result<T>>) ->
 /// The configured bridge's session: the repositories' streams and the sweep, over the state's pool
 /// and bus.
 pub(crate) struct BridgeSession {
-    pub(crate) bridge: Bridge,
+    pub(crate) bridge: Arc<Bridge>,
     pub(crate) pool: PgPool,
     pub(crate) bus: Arc<Bus>,
 }

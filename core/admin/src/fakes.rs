@@ -45,7 +45,6 @@ pub(crate) fn services() -> Vec<ServiceItem> {
         ("scheduler-svc", Running, "0.42.1", Some(RUNNING), "6 ms", None),
         ("audit-svc", Running, "0.42.1", Some(RUNNING), "10 ms", None),
         ("apikeys-svc", Running, "0.42.1", Some(RUNNING), "5 ms", None),
-        ("lore-svc", Running, "0.1.0", Some("1 d 2 h"), "33 ms", None),
     ];
     rows.into_iter()
         .map(|(name, state, version, uptime, value, note)| ServiceItem {

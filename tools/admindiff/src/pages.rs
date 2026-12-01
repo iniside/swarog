@@ -453,7 +453,13 @@ pub const PAGE_MAP: &[Page] = &[
     },
 ];
 
-const NO_LORE: &str = "no Lore module exists yet";
+const NO_LORE: &str = "the lore module draws no such page or action yet";
+
+/// Not built: lore grants are edited on the authz page (lore roadmap step 9a).
+const NO_LORE_PERMISSIONS: &str = "not built: lore grants are edited on the Access control page (lore roadmap 9a)";
+
+/// No player-side Lore page exists or is planned.
+const NO_PLAYER_LORE: &str = "no player-side Lore page";
 
 /// The portal module the Lore openers wait for ([`PortalModal::Absent`]).
 const LORE: &str = "lore";
@@ -463,7 +469,7 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("catalog", "Declared deviation D3: no catalog page; the golden render test pins every primitive"),
     ("lore-repos", NO_LORE),
     ("lore-repo", NO_LORE),
-    ("lore-permissions", NO_LORE),
+    ("lore-permissions", NO_LORE_PERMISSIONS),
     ("lore-locks", NO_LORE),
     ("lore-server", NO_LORE),
     ("lore-events", NO_LORE),
@@ -473,7 +479,7 @@ pub const EXCLUDED: &[(&str, &str)] = &[
 /// Tabs the mockup draws on a `FirstRow` page that no `PAGE_MAP` tab entry diffs, as
 /// `<page>.<tab>` with the reason. [`validate_tabs`] holds it to the mockup render.
 pub const EXCLUDED_TABS: &[(&str, &str)] = &[
-    ("player.lore", NO_LORE),
+    ("player.lore", NO_PLAYER_LORE),
 ];
 
 /// Menus the portal draws on a compared page or tab ([`Page::is_compared_host`]) that no

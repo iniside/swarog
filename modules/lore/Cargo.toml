@@ -15,6 +15,8 @@ lifecycle = { workspace = true }
 registry = { workspace = true }
 httpmw = { workspace = true }
 opsapi = { workspace = true }
+# The admin pages: a `controlplane::Provider` contributed to `controlplane::PROVIDER_SLOT`.
+controlplane = { workspace = true }
 # The authz CONTRACT traits only (never `authzrpc` glue): in the split a `remote::Stub`
 # provides edge-backed clients under the same registry keys.
 authzapi = { workspace = true }
