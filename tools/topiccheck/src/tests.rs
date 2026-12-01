@@ -281,3 +281,21 @@ fn define_site_drift_fails_the_strict_run() {
     assert!(fails_run(false, true, drifted, false), "--durability-strict must fail on drift");
     assert!(!fails_run(false, false, drifted, false), "advisory run exits 0");
 }
+
+/// The other half of the fold: agreeing define sites but an allowance whose topic is
+/// subscribed in every profile is a stale allowance, so still a run-wide seam.
+#[test]
+fn stale_allowance_alone_fails_the_strict_run() {
+    let on_disk = contracts(&[("a", 1), ("b", 2)]);
+    let per_profile = vec![contracts(&[("a", 1)]), contracts(&[("a", 1)])];
+    let stale = run_wide_seams(&on_disk, &defs(&[("a", 1), ("b", 2)]), &["a"], &per_profile);
+    assert!(stale, "an allowance subscribed in every profile must be a seam");
+    assert!(fails_run(false, true, stale, false), "--durability-strict must fail on it");
+}
+
+/// An advisory finding with no seam fails only `--strict`.
+#[test]
+fn advisory_finding_fails_only_the_strict_run() {
+    assert!(fails_run(true, false, false, true), "--strict must fail on an advisory finding");
+    assert!(!fails_run(false, true, false, true), "--durability-strict ignores advisories");
+}
