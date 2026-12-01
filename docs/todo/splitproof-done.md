@@ -2,6 +2,11 @@
 
 Last updated: 2026-12-01
 
+- [x] **The real Lore client's acceptance of an IP-literal root domain is unverified** (2026-12-01, lore-live-monolith step 4)
+  Lore CLI 0.14.0 logged in via device code against Swarog at `https://159.69.137.186`
+  (`root_domains = [159.69.137.186]`) and pushed to loreserver at `lore://159.69.137.186` as a writer; the token
+  was accepted.
+
 - [x] **The harness can overflow the main thread's stack** (2026-11-29, lore-token-exchange step 7)
   `runtime.block_on(run(root, run_dir))` polled the whole check future on the main thread
   (1 MB on Windows). The step 7 red run overflowed it in the split pass after [PH3]; `main`

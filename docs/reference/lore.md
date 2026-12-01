@@ -44,8 +44,62 @@ The accepted audiences are `LORE_LOGIN_AUDIENCE` plus `LORE_AUDIENCE` when set. 
 Names are Lore v0.14.0's (see the Step 7 list of the
 [roadmap plan](../plans/2026-11-24-0004-lore-integration-roadmap-plan.md) and the
 [integration summary](../research/2026-11-23-2308-lore-v0-14-integration-summary.md)); they are not read from this
-repository's code. `jwt_audience` must include `LORE_AUDIENCE`, the `aud` of the tokens exchanged for a
-repository; `jwt_typ = ["at+jwt"]` is advised in [accounts-oidc.md](accounts-oidc.md).
+repository's code. Verified live on one host (2026-12-01, monolith); `<host>` is the public IP or name:
+
+```toml
+[server.quic.certificate]
+cert_file = "<Swarog's tls/cert.pem, copied to the loreserver host>"
+pkey_file = "<Swarog's tls/key.pem, copied>"
+
+[environment.endpoint]
+user_url = "https://<host>"
+
+[server.auth]
+jwt_issuer = ["https://<host>/accounts/oidc"]
+jwt_audience = ["https://<host>/lore", "lore-cli"]
+jwt_typ = ["at+jwt"]
+resource_claim = "resources"
+
+[server.auth.oidc]
+client_id = "<the Lore CLI client's id>"
+scopes = []
+resource_template = "https://<host>/lore/repo/{id}"
+```
+
+- `auth_url` is removed; the issuer is `jwt_issuer` and `[server.auth.oidc]` replaces it.
+- `jwt_audience` needs both audiences: `LORE_AUDIENCE` (the `aud` of tokens exchanged for a repository) and
+  `LORE_LOGIN_AUDIENCE` (the CLI's login token). `jwt_typ = ["at+jwt"]` is advised in
+  [accounts-oidc.md](accounts-oidc.md).
+- loreserver's QUIC certificate is Swarog's, so its SAN must hold `<host>`.
+
+## The Lore CLI client
+
+Create in the portal a public client with grants `device_code`, `refresh_token` and
+`urn:ietf:params:oauth:grant-type:token-exchange`, audience equal to `LORE_LOGIN_AUDIENCE` (`lore-cli`), scope
+`offline_access`, and root domain `<host>` (an IP literal works). Its id is `client_id` above.
+
+## Certificate trust
+
+- loreserver's systemd unit sets `SSL_CERT_FILE` to a CA bundle that includes Swarog's certificate, so it trusts
+  `user_url`.
+- The CLI host trusts the certificate system-wide (anchors directory plus `update-ca-trust`); a Windows client
+  imports it into the user Root store.
+
+## Install and login
+
+`scripts/docker-install.sh <host> [--self-signed] [--lore-audience] [--admin <name>]` installs the monolith. It
+always writes `LORE_LOGIN_AUDIENCE=lore-cli`; `--lore-audience` additionally writes `LORE_AUDIENCE`,
+`LORE_RESOURCE_TEMPLATE` and `LORE_ROOT_DOMAINS` derived from `<host>`. `--self-signed` needs root.
+
+The CLI dials loreserver by a host in `root_domains`: `lore login lore://<host>`, then
+`lore clone lore://<host>/<repo>`. `lore login` does not accept an `https://` URL.
+
+## Authz setup
+
+Define a role holding lore's create-repository action and grant it globally to repository creators;
+`creator_role = owner` applies to the repositories they create. Readers get a per-repository grant (resource =
+the repository's 32-hex id). A reader can clone; a push is refused by loreserver with
+`Not authorized to access repository`.
 
 ## The Lore service client
 

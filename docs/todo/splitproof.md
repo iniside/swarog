@@ -16,14 +16,6 @@ _None._
   Source: docs/status/2026-07-17-2348-macos-port-complete-status.md:71,
   docs/plans/2026-07-17-1601-macos-rollout-port-plan.md:879 (2026-07-17).
 
-- [ ] **The real Lore client's acceptance of an IP-literal root domain is unverified**
-  The `root_domains` claim is pinned: `[LU4]`/`[LU4m]`, `[LU8]`/`[LU8m]` and `[CC1]`/`[CC2]` assert it is
-  exactly `[PROOF_LORE_ROOT_DOMAINS]` (`tools/splitproof/src/lore_user_checks.rs`). LU4's `covers`/`lore_host`
-  half re-implements Lore v0.14.0's matcher (`lore-credential/src/jwt.rs:238-246` `domain_in_root_domains`),
-  so it does not prove that the real Lore client sends the token to an IP-literal host such as `127.0.0.1`.
-  Check by hand with the real Lore CLI against the IP-only test host. Source: proof audit of f2dddf16
-  (lore-user-service step 7, 2026-12-01).
-
 ## Open
 
 - [ ] **A missing edge port drops the rest of the split pass**

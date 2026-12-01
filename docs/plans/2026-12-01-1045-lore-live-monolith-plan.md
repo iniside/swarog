@@ -1,6 +1,6 @@
 # Lore live test on hetzner, monolith via Docker (lore roadmap step 7)
 
-Status: approved (owner, 2026-12-01)
+Status: done
 
 Parent: `docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md` (Step 7).
 

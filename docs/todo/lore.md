@@ -6,6 +6,12 @@ Last updated: 2026-12-01
 
 _None._
 
+## Owner checks
+
+- [ ] **Live Lore run against the split topology**
+  Run the 2026-12-01 sequence (device-code login, repository create, push as a writer, reader clone allowed and
+  push refused) with Swarog as `cmd/*-svc` processes behind gateway-svc. Only the monolith run has been done.
+
 ## Open
 
 ### Known limits (lore-user-service step 6b)
