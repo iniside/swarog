@@ -52,6 +52,13 @@ futures = { workspace = true }
 # response body back (`bytes_stream`). The request body streams via `Body::wrap` (axum
 # `Body` is an `http_body::Body`), no extra crate needed.
 reqwest = { workspace = true, features = ["stream"] }
+# The gRPC passthrough (`Gateway::with_grpc_passthrough`): reqwest has no HTTP/2 here and
+# drops trailers, so gRPC routes go through hyper-util's legacy client, HTTP/2 only over
+# h2c. Both crates and h2 are already in the lock (axum and tonic build them), so these
+# add no lock entry; no TLS feature, so no second rustls provider.
+hyper = { version = "1", default-features = false, features = ["client", "http2"] }
+hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http2", "tokio"] }
+http-body = "1"
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -75,3 +82,9 @@ tokio-tungstenite = "0.24"
 # Generates the P-256 test signing keys the JwtVerifier tests mint tokens with (the ring
 # jsonwebtoken already builds on).
 ring = { workspace = true }
+# The gRPC passthrough proofs: a loopback h2c upstream (hyper's HTTP/2 server), test
+# bodies that end in trailers (http-body-util), and the front listener served the way
+# `app::run` serves it (axum-server). All already in the lock.
+hyper = { version = "1", default-features = false, features = ["client", "http2", "server"] }
+http-body-util = "0.1"
+axum-server = { workspace = true }

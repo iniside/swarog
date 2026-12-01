@@ -25,6 +25,9 @@ pub struct ProcessWiring {
     /// a one-element set — byte-identical to the old single path.
     peer_sets: HashMap<String, Vec<String>>,
     passthrough: Vec<(String, String)>,
+    /// The gRPC passthrough origins (gateway front door, carried over HTTP/2), kept apart
+    /// from `passthrough` because the two take different carriers.
+    grpc_passthrough: Vec<(String, String)>,
     /// The front door's credential-admission budget (`CREDENTIAL_ADMISSION_TIMEOUT_MS`),
     /// parsed from env by the front processes' `main.rs` (the same place passthrough
     /// origins are resolved). `None` when unset — the gateway module then applies its
@@ -87,6 +90,18 @@ impl ProcessWiring {
     /// Every recorded passthrough `(prefix, origin)` pair, in registration order.
     pub fn passthrough(&self) -> &[(String, String)] {
         &self.passthrough
+    }
+
+    /// Records a gRPC passthrough origin (gateway front door: a bare service path such
+    /// as `/lore.user.v1.UserService`) for `prefix`.
+    pub fn with_grpc_passthrough(mut self, prefix: &str, origin: impl Into<String>) -> Self {
+        self.grpc_passthrough.push((prefix.to_string(), origin.into()));
+        self
+    }
+
+    /// Every recorded gRPC passthrough `(prefix, origin)` pair, in registration order.
+    pub fn grpc_passthrough(&self) -> &[(String, String)] {
+        &self.grpc_passthrough
     }
 
     /// Records the front door's credential-admission budget (`main.rs` calls this once

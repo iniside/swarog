@@ -64,6 +64,9 @@ pub fn modules(
     for (prefix, origin) in wiring.passthrough() {
         gw = gw.with_passthrough(prefix, origin);
     }
+    for (prefix, origin) in wiring.grpc_passthrough() {
+        gw = gw.with_grpc_passthrough(prefix, origin);
+    }
     // The credential-admission budget (`CREDENTIAL_ADMISSION_TIMEOUT_MS`) is parsed in
     // `main.rs` like the passthrough origins; unset leaves the module's 5s default.
     if let Some(budget) = wiring.admission_budget() {

@@ -20,15 +20,7 @@ fn table(routes: &[(&str, &str)]) -> ProxyTable {
         .map(|(p, o)| (p.to_string(), normalize_origin(o)))
         .collect();
     routes.sort_by_key(|(prefix, _)| std::cmp::Reverse(prefix.len()));
-    ProxyTable {
-        routes,
-        client: reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(PROXY_CONNECT_TIMEOUT)
-            .read_timeout(PROXY_READ_TIMEOUT)
-            .build()
-            .expect("proxy client"),
-    }
+    ProxyTable { routes, ..ProxyTable::from_routes(Vec::new()) }
 }
 
 // ---- pure helpers -----------------------------------------------------------
@@ -355,4 +347,318 @@ async fn stalled_origin_times_out_as_502() {
     // The read-timeout fires (~300ms) and the send Err maps to 502, well within 1s.
     assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
     assert!(elapsed < Duration::from_secs(1), "timed out too slowly: {elapsed:?}");
+}
+
+// ---- gRPC passthrough --------------------------------------------------------
+
+use std::convert::Infallible;
+use std::sync::Arc;
+
+use futures::channel::mpsc;
+use http_body_util::{BodyExt, StreamBody};
+use hyper_util::rt::TokioIo;
+
+const USER_GET: &str = "/lore.user.v1.UserService/UserGet";
+
+type UpstreamBody = StreamBody<mpsc::UnboundedReceiver<Result<Frame<Bytes>, Infallible>>>;
+
+/// What the loopback h2c upstream does with a call.
+#[derive(Clone)]
+enum Upstream {
+    /// One data frame naming the path, `te`, `x-forwarded-for` and the request body,
+    /// then trailers `grpc-status: 0` and `x-upstream-trailer: kept`.
+    Echo,
+    /// Data frame `one`; data frame `two` and the OK trailers only after `release` is
+    /// notified, so the test sees `one` while `two` does not exist yet.
+    Stream { release: Arc<tokio::sync::Notify> },
+    /// The response head and data frame `one`, then nothing, with the stream held open.
+    StallAfterHead,
+    /// No response head at all, the stream held open.
+    StallBeforeHead,
+}
+
+fn grpc_trailers(status: &'static str) -> HeaderMap {
+    let mut trailers = HeaderMap::new();
+    trailers.insert("grpc-status", HeaderValue::from_static(status));
+    trailers
+}
+
+async fn upstream_call(
+    behaviour: Upstream,
+    req: Request<hyper::body::Incoming>,
+) -> Result<axum::http::Response<UpstreamBody>, Infallible> {
+    let (tx, rx) = mpsc::unbounded();
+    let head = |body| {
+        let mut resp = axum::http::Response::new(body);
+        resp.headers_mut()
+            .insert("content-type", HeaderValue::from_static("application/grpc"));
+        Ok(resp)
+    };
+    match behaviour {
+        Upstream::Echo => {
+            let header = |name: &str| {
+                req.headers()
+                    .get(name)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string()
+            };
+            let line = format!(
+                "path={} te={} xff={}",
+                req.uri().path(),
+                header("te"),
+                header("x-forwarded-for")
+            );
+            let body = req.into_body().collect().await.unwrap().to_bytes();
+            let line = format!("{line} body={}", String::from_utf8_lossy(&body));
+            let mut trailers = grpc_trailers("0");
+            trailers.insert("x-upstream-trailer", HeaderValue::from_static("kept"));
+            tx.unbounded_send(Ok(Frame::data(Bytes::from(line)))).unwrap();
+            tx.unbounded_send(Ok(Frame::trailers(trailers))).unwrap();
+            head(StreamBody::new(rx))
+        }
+        Upstream::Stream { release } => {
+            tx.unbounded_send(Ok(Frame::data(Bytes::from_static(b"one")))).unwrap();
+            tokio::spawn(async move {
+                release.notified().await;
+                let _ = tx.unbounded_send(Ok(Frame::data(Bytes::from_static(b"two"))));
+                let _ = tx.unbounded_send(Ok(Frame::trailers(grpc_trailers("0"))));
+            });
+            head(StreamBody::new(rx))
+        }
+        Upstream::StallAfterHead => {
+            tx.unbounded_send(Ok(Frame::data(Bytes::from_static(b"one")))).unwrap();
+            tokio::spawn(async move {
+                let _held = tx;
+                tokio::time::sleep(Duration::from_secs(600)).await;
+            });
+            head(StreamBody::new(rx))
+        }
+        Upstream::StallBeforeHead => {
+            tokio::time::sleep(Duration::from_secs(600)).await;
+            head(StreamBody::new(rx))
+        }
+    }
+}
+
+/// Spawns a loopback HTTP/2-only (h2c prior knowledge) upstream, returning its
+/// `host:port`.
+async fn spawn_h2_upstream(behaviour: Upstream) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                return;
+            };
+            let behaviour = behaviour.clone();
+            tokio::spawn(async move {
+                let svc =
+                    hyper::service::service_fn(move |req| upstream_call(behaviour.clone(), req));
+                let _ = hyper::server::conn::http2::Builder::new(TokioExecutor::new())
+                    .serve_connection(TokioIo::new(stream), svc)
+                    .await;
+            });
+        }
+    });
+    addr.to_string()
+}
+
+/// A table whose only route is gRPC `/lore.user.v1.UserService` → `origin`, with the
+/// idle bound injected.
+fn grpc_table(origin: &str, idle: Duration) -> ProxyTable {
+    ProxyTable::from_routes_with_timeouts(Vec::new(), Duration::from_secs(5), idle)
+        .with_grpc_routes(vec![("/lore.user.v1.UserService".to_string(), origin.to_string())])
+}
+
+fn grpc_request(te: bool) -> (Parts, Body) {
+    let mut req = Request::builder()
+        .method("POST")
+        .uri(USER_GET)
+        .header("content-type", "application/grpc");
+    if te {
+        req = req.header("te", "trailers");
+    }
+    req.body(Body::from("payload")).unwrap().into_parts()
+}
+
+/// The next frame of `body`, failing the test after 5 s.
+async fn next_frame(body: &mut Body) -> Option<Frame<Bytes>> {
+    tokio::time::timeout(Duration::from_secs(5), body.frame())
+        .await
+        .expect("a frame within 5 s")
+        .map(|frame| frame.expect("the relayed body never errors"))
+}
+
+fn grpc_status_of(headers: &HeaderMap) -> Option<&str> {
+    headers.get("grpc-status").and_then(|v| v.to_str().ok())
+}
+
+#[test]
+fn grpc_routes_match_like_http_routes_and_drop_blank_origins() {
+    let t = ProxyTable::from_routes(vec![("/admin".to_string(), "127.0.0.1:1".to_string())])
+        .with_grpc_routes(vec![
+            ("/lore.user.v1.UserService".to_string(), "127.0.0.1:2".to_string()),
+            ("/lore.user.v1.RepositoryRegistryService".to_string(), " ".to_string()),
+        ]);
+    assert_eq!(
+        t.route_for(USER_GET),
+        Some(("/lore.user.v1.UserService", "http://127.0.0.1:2", RouteKind::Grpc))
+    );
+    assert_eq!(t.route_for("/lore.user.v1.UserServiceX/UserGet"), None, "no sibling word");
+    assert_eq!(t.route_for("/lore.user.v1.RepositoryRegistryService/RepositoryList"), None);
+    assert_eq!(t.route_for("/admin/x").map(|r| r.2), Some(RouteKind::Http));
+    assert_eq!(t.pattern_for(USER_GET).as_deref(), Some("/lore.user.v1.UserService/*"));
+}
+
+/// Trailers (`grpc-status` and a custom one) reach the client, `te: trailers` survives
+/// the hop-by-hop strip, the request body streams through and XFF is extended.
+#[tokio::test(flavor = "multi_thread")]
+async fn grpc_trailers_and_te_reach_across() {
+    let origin = spawn_h2_upstream(Upstream::Echo).await;
+    let t = grpc_table(&origin, PROXY_READ_TIMEOUT);
+    let (parts, body) = grpc_request(true);
+    let peer: SocketAddr = "203.0.113.9:4000".parse().unwrap();
+
+    let resp = t.forward(parts, body, Some(peer)).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(grpc_status_of(resp.headers()), None, "not a trailers-only answer");
+    let mut body = resp.into_body();
+    let data = next_frame(&mut body).await.unwrap().into_data().unwrap();
+    let text = String::from_utf8_lossy(&data);
+    assert!(text.contains(&format!("path={USER_GET} ")), "got: {text}");
+    assert!(text.contains("te=trailers "), "te must survive the hop-by-hop strip: {text}");
+    assert!(text.contains("xff=203.0.113.9 "), "got: {text}");
+    assert!(text.contains("body=payload"), "got: {text}");
+    let trailers = next_frame(&mut body).await.unwrap().into_trailers().unwrap();
+    assert_eq!(grpc_status_of(&trailers), Some("0"));
+    assert_eq!(trailers.get("x-upstream-trailer").unwrap(), "kept");
+    assert!(next_frame(&mut body).await.is_none());
+}
+
+/// A client that sent no `te` gets none invented, and the HTTP route still strips it.
+#[tokio::test(flavor = "multi_thread")]
+async fn grpc_te_is_kept_only_when_the_client_sent_it() {
+    let origin = spawn_h2_upstream(Upstream::Echo).await;
+    let t = grpc_table(&origin, PROXY_READ_TIMEOUT);
+    let (parts, body) = grpc_request(false);
+    let mut body = t.forward(parts, body, None).await.into_body();
+    let data = next_frame(&mut body).await.unwrap().into_data().unwrap();
+    assert!(String::from_utf8_lossy(&data).contains("te= "), "{data:?}");
+}
+
+/// A server stream arrives frame by frame: `one` reaches the client while `two` has
+/// not been produced, so nothing waits for the whole response.
+#[tokio::test(flavor = "multi_thread")]
+async fn grpc_server_stream_arrives_frame_by_frame() {
+    let release = Arc::new(tokio::sync::Notify::new());
+    let origin = spawn_h2_upstream(Upstream::Stream { release: release.clone() }).await;
+    let t = grpc_table(&origin, PROXY_READ_TIMEOUT);
+    let (parts, body) = grpc_request(true);
+    let mut body = t.forward(parts, body, None).await.into_body();
+
+    let first = next_frame(&mut body).await.unwrap().into_data().unwrap();
+    assert_eq!(&first[..], b"one");
+    release.notify_one();
+    let second = next_frame(&mut body).await.unwrap().into_data().unwrap();
+    assert_eq!(&second[..], b"two");
+    let trailers = next_frame(&mut body).await.unwrap().into_trailers().unwrap();
+    assert_eq!(grpc_status_of(&trailers), Some("0"));
+}
+
+/// An origin nobody listens on answers a trailers-only UNAVAILABLE, not a 502.
+#[tokio::test(flavor = "multi_thread")]
+async fn grpc_unreachable_origin_is_trailers_only_unavailable() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = listener.local_addr().unwrap().to_string();
+    drop(listener);
+    let t = grpc_table(&origin, PROXY_READ_TIMEOUT);
+    let (parts, body) = grpc_request(true);
+
+    let resp = t.forward(parts, body, None).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(grpc_status_of(resp.headers()), Some("14"));
+    assert_eq!(resp.headers().get("content-type").unwrap(), "application/grpc");
+    assert!(http_body::Body::is_end_stream(resp.body()), "trailers-only: no body follows");
+}
+
+/// An origin that sends its head and one frame and then stalls ends the stream with an
+/// UNAVAILABLE trailers frame once the idle bound passes.
+#[tokio::test(flavor = "multi_thread")]
+async fn grpc_stalled_stream_ends_unavailable() {
+    let origin = spawn_h2_upstream(Upstream::StallAfterHead).await;
+    let t = grpc_table(&origin, Duration::from_millis(300));
+    let (parts, body) = grpc_request(true);
+    let mut body = t.forward(parts, body, None).await.into_body();
+
+    let first = next_frame(&mut body).await.unwrap().into_data().unwrap();
+    assert_eq!(&first[..], b"one");
+    let start = std::time::Instant::now();
+    let trailers = next_frame(&mut body).await.unwrap().into_trailers().unwrap();
+    assert_eq!(grpc_status_of(&trailers), Some("14"));
+    assert!(start.elapsed() < Duration::from_secs(2), "stall cut late: {:?}", start.elapsed());
+    assert!(next_frame(&mut body).await.is_none());
+}
+
+/// An origin that never sends a response head answers a trailers-only UNAVAILABLE once
+/// the idle bound passes.
+#[tokio::test(flavor = "multi_thread")]
+async fn grpc_origin_without_a_head_is_unavailable() {
+    let origin = spawn_h2_upstream(Upstream::StallBeforeHead).await;
+    let t = grpc_table(&origin, Duration::from_millis(300));
+    let (parts, body) = grpc_request(true);
+
+    let start = std::time::Instant::now();
+    let resp = t.forward(parts, body, None).await;
+    assert_eq!(grpc_status_of(resp.headers()), Some("14"));
+    assert!(start.elapsed() < Duration::from_secs(2), "stall cut late: {:?}", start.elapsed());
+}
+
+/// An h2c prior-knowledge request through the front listener — the front door's router
+/// served by axum-server with connection info, as `app::run` serves it — reaches the gRPC
+/// route and gets the upstream's trailers back.
+#[tokio::test(flavor = "multi_thread")]
+async fn grpc_h2c_through_the_front_listener_reaches_the_route() {
+    let origin = spawn_h2_upstream(Upstream::Echo).await;
+    let front = Arc::new(
+        crate::FrontDoor::new(
+            Arc::new(contrib::Slots::new()),
+            Arc::new(crate::DevSessionVerifier::new()),
+            Arc::new(crate::AllowAllKeyVerifier::new()),
+            Vec::new(),
+        )
+        .with_grpc_passthrough(vec![("/lore.user.v1.UserService".to_string(), origin)]),
+    );
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = front.router();
+    tokio::spawn(async move {
+        let _ = axum_server::from_tcp(listener)
+            .unwrap()
+            .serve(router.into_make_service_with_connect_info::<SocketAddr>())
+            .await;
+    });
+
+    let client: Client<HttpConnector, http_body_util::Full<Bytes>> =
+        Client::builder(TokioExecutor::new()).http2_only(true).build_http();
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!("http://{addr}{USER_GET}"))
+        .header("content-type", "application/grpc")
+        .header("te", "trailers")
+        .body(http_body_util::Full::new(Bytes::from_static(b"payload")))
+        .unwrap();
+    let resp = tokio::time::timeout(Duration::from_secs(5), client.request(req))
+        .await
+        .expect("a response within 5 s")
+        .expect("the front listener speaks h2c");
+    assert_eq!(resp.version(), Version::HTTP_2);
+    assert_eq!(resp.status(), StatusCode::OK);
+    let collected = resp.into_body().collect().await.unwrap();
+    let trailers = collected.trailers().cloned().expect("trailers reach the client");
+    assert_eq!(grpc_status_of(&trailers), Some("0"));
+    let text = String::from_utf8_lossy(&collected.to_bytes()).into_owned();
+    assert!(text.contains("te=trailers "), "got: {text}");
+    assert!(text.contains("xff=127.0.0.1 "), "the front wires the peer address: {text}");
 }

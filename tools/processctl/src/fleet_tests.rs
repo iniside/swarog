@@ -282,6 +282,23 @@ fn split_gateway_origin_is_the_gateway_port() {
     }
 }
 
+/// gateway-svc's gRPC passthrough origin for Lore's `user_url` is lore-svc's own HTTP port
+/// in every flavor, so a lore-svc moved off it goes red here rather than as an UNAVAILABLE
+/// in a split proof.
+#[test]
+fn split_gateway_grpc_origin_is_lore_svc_http_port() {
+    for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
+        let fleet = game_backend_fleet(&inputs(), flavor);
+        let lore = fleet.service("lore-svc").unwrap();
+        let gateway = fleet.service("gateway-svc").unwrap();
+        assert_eq!(
+            gateway.env.get("LORE_HTTP_ADDR").map(String::as_str),
+            Some(format!("127.0.0.1:{}", lore.http_port).as_str()),
+            "{flavor:?}: gateway-svc's LORE_HTTP_ADDR"
+        );
+    }
+}
+
 #[test]
 fn proof_overlay_is_explicit_and_name_lookup_is_stable() {
     let development = game_backend_fleet(&inputs(), FleetFlavor::Development);

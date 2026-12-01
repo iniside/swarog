@@ -47,6 +47,7 @@ const FLEET: &[(&str, &str)] = &[
     ("PARTY_EDGE_ADDR", "127.0.0.1:9017"),
     ("ADMIN_HTTP_ADDR", "127.0.0.1:8085"),
     ("ACCOUNTS_HTTP_ADDR", "127.0.0.1:8084"),
+    ("LORE_HTTP_ADDR", "127.0.0.1:8101"),
 ];
 
 fn addr(env_key: &str) -> String {
@@ -116,6 +117,7 @@ impl FakeAgent {
             (("party", AddrKind::Edge), Ok(vec![addr("PARTY_EDGE_ADDR")])),
             (("admin", AddrKind::Http), Ok(vec![addr("ADMIN_HTTP_ADDR")])),
             (("accounts", AddrKind::Http), Ok(vec![addr("ACCOUNTS_HTTP_ADDR")])),
+            (("lore", AddrKind::Http), Ok(vec![addr("LORE_HTTP_ADDR")])),
         ];
         Self { answers, asked: RefCell::new(Vec::new()) }
     }
@@ -187,6 +189,11 @@ fn passthroughs(addrs: &ResolvedAddrs) -> Vec<(String, String)> {
     addrs.to_wiring().passthrough().to_vec()
 }
 
+/// The gRPC passthrough pairs the gateway module is handed, in registration order.
+fn grpc_passthroughs(addrs: &ResolvedAddrs) -> Vec<(String, String)> {
+    addrs.to_wiring().grpc_passthrough().to_vec()
+}
+
 // ---------------------------------------------------------------------------
 // The mode switch
 // ---------------------------------------------------------------------------
@@ -248,6 +255,14 @@ async fn standalone_unset_env_is_todays_defaults() {
             ("/accounts/oidc".to_string(), String::new()),
         ],
         "an unset origin stays BLANK — the proxy table drops the route and it 404s",
+    );
+    assert_eq!(
+        grpc_passthroughs(&addrs),
+        vec![
+            ("/lore.user.v1.UserService".to_string(), String::new()),
+            ("/lore.user.v1.RepositoryRegistryService".to_string(), String::new()),
+        ],
+        "an unset LORE_HTTP_ADDR stays BLANK — both gRPC service paths 404",
     );
 }
 
@@ -319,6 +334,38 @@ async fn managed_resolves_the_same_pairs_as_env() {
             ("party", AddrKind::Edge),
             ("admin", AddrKind::Http),
             ("accounts", AddrKind::Http),
+            ("lore", AddrKind::Http),
+        ],
+    );
+}
+
+/// lore-svc's HTTP origin serves both `user_url` services as GRPC routes, never as HTTP
+/// passthroughs (the HTTP client carries no trailers): both modes hand the gateway one
+/// gRPC pair per service path on that one origin, and an `unknown_peer` blanks both.
+#[tokio::test]
+async fn the_lore_origin_serves_both_user_url_services_as_grpc_routes() {
+    let expected = vec![
+        ("/lore.user.v1.UserService".to_string(), "127.0.0.1:8101".to_string()),
+        ("/lore.user.v1.RepositoryRegistryService".to_string(), "127.0.0.1:8101".to_string()),
+    ];
+    let agent = FakeAgent::healthy();
+    let from_agent = resolve_managed(&agent).await.unwrap();
+    assert_eq!(grpc_passthroughs(&from_agent), expected, "managed");
+    let from_env = resolve_env(FLEET).await;
+    assert_eq!(grpc_passthroughs(&from_env), expected, "standalone");
+    assert!(
+        passthroughs(&from_env).iter().all(|(prefix, _)| !prefix.starts_with("/lore.")),
+        "a gRPC service path must never be an HTTP passthrough"
+    );
+
+    let refusing =
+        FakeAgent::healthy().with("lore", AddrKind::Http, refused(ErrorCode::UnknownPeer));
+    let blanked = resolve_managed(&refusing).await.expect("a missing origin is not fatal");
+    assert_eq!(
+        grpc_passthroughs(&blanked),
+        vec![
+            ("/lore.user.v1.UserService".to_string(), String::new()),
+            ("/lore.user.v1.RepositoryRegistryService".to_string(), String::new()),
         ],
     );
 }
@@ -426,7 +473,9 @@ async fn unknown_peer_on_a_passthrough_is_an_empty_origin() {
 /// answered the question.
 #[tokio::test]
 async fn unknown_route_is_fatal_even_for_a_passthrough() {
-    for (provider, kind) in [("admin", AddrKind::Http), ("accounts", AddrKind::Http)] {
+    for (provider, kind) in
+        [("admin", AddrKind::Http), ("accounts", AddrKind::Http), ("lore", AddrKind::Http)]
+    {
         let agent = FakeAgent::healthy().with(provider, kind, refused(ErrorCode::UnknownRoute));
         let error = resolve_managed(&agent)
             .await
@@ -452,7 +501,9 @@ async fn every_other_failure_is_fatal_for_both_classes() {
             Err(ResolveError::Malformed("200 body is not {\"addrs\":[…]}".into())),
         ]
     };
-    for (provider, kind) in [("characters", AddrKind::Edge), ("admin", AddrKind::Http)] {
+    for (provider, kind) in
+        [("characters", AddrKind::Edge), ("admin", AddrKind::Http), ("lore", AddrKind::Http)]
+    {
         for answer in cases() {
             let agent = FakeAgent::healthy().with(provider, kind, answer);
             resolve_managed(&agent)

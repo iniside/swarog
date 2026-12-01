@@ -98,6 +98,10 @@ pub(crate) enum AddrClass {
     /// one address, resolved once, handed to `ProcessWiring::with_passthrough` once
     /// per prefix (so a provider serving two browser trees stays one address).
     Passthrough { prefixes: &'static [&'static str] },
+    /// ONE gRPC origin serving every service path under each of `prefixes`: resolved
+    /// exactly like [`AddrClass::Passthrough`] (an HTTP address), handed to
+    /// `ProcessWiring::with_grpc_passthrough` once per prefix.
+    GrpcPassthrough { prefixes: &'static [&'static str] },
 }
 
 impl AddrClass {
@@ -107,7 +111,7 @@ impl AddrClass {
     fn kind(self) -> AddrKind {
         match self {
             AddrClass::Edge => AddrKind::Edge,
-            AddrClass::Passthrough { .. } => AddrKind::Http,
+            AddrClass::Passthrough { .. } | AddrClass::GrpcPassthrough { .. } => AddrKind::Http,
         }
     }
 }
@@ -247,6 +251,17 @@ const ADDR_SPECS: &[AddrSpec] = &[
         },
         env_default: "",
     },
+    // lore-svc's HTTP origin serves Lore's `user_url` gRPC services, which the stock
+    // loreserver and the Lore client reach through this front door. Blank by default like
+    // the passthroughs above: unset leaves both service paths a 404.
+    AddrSpec {
+        env_key: "LORE_HTTP_ADDR",
+        provider: "lore",
+        class: AddrClass::GrpcPassthrough {
+            prefixes: &["/lore.user.v1.UserService", "/lore.user.v1.RepositoryRegistryService"],
+        },
+        env_default: "",
+    },
 ];
 
 /// The decided source of the addresses. Two variants, no third: there is
@@ -350,6 +365,12 @@ impl ResolvedAddrs {
                         acc.with_passthrough(prefix, origin.clone())
                     })
                 }
+                AddrClass::GrpcPassthrough { prefixes } => {
+                    let origin = addrs.first().cloned().unwrap_or_default();
+                    prefixes.iter().fold(wiring, |acc, prefix| {
+                        acc.with_grpc_passthrough(prefix, origin.clone())
+                    })
+                }
             };
         }
         wiring
@@ -396,7 +417,7 @@ fn env_addrs(spec: &AddrSpec, raw: Option<String>) -> Vec<String> {
     let addr = addr_or_default(raw, spec.env_default);
     match spec.class {
         AddrClass::Edge => vec![addr],
-        AddrClass::Passthrough { .. } => {
+        AddrClass::Passthrough { .. } | AddrClass::GrpcPassthrough { .. } => {
             if addr.trim().is_empty() {
                 Vec::new()
             } else {
@@ -428,7 +449,9 @@ fn managed_addrs(spec: &AddrSpec, answer: WireAnswer) -> Result<Vec<String>> {
         // across it); a passthrough collapses to its single reverse-proxy origin.
         Ok(addrs) => match spec.class {
             AddrClass::Edge => nonempty_list(spec, addrs),
-            AddrClass::Passthrough { .. } => exactly_one(spec, addrs).map(|a| vec![a]),
+            AddrClass::Passthrough { .. } | AddrClass::GrpcPassthrough { .. } => {
+                exactly_one(spec, addrs).map(|a| vec![a])
+            }
         },
         // The ONE code the per-class policy branches on: a fact about the fleet.
         Err(ResolveError::Refused { code: ErrorCode::UnknownPeer, status, message }) => {
@@ -448,7 +471,8 @@ fn managed_addrs(spec: &AddrSpec, answer: WireAnswer) -> Result<Vec<String>> {
                 // a thing in this topology — which is the same fact an unset env var
                 // states.
                 // A ZERO-element set is that blank origin.
-                AddrClass::Passthrough { prefixes } => {
+                AddrClass::Passthrough { prefixes }
+                | AddrClass::GrpcPassthrough { prefixes } => {
                     tracing::warn!(
                         ?prefixes,
                         provider = spec.provider,

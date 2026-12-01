@@ -301,6 +301,11 @@ pub struct Gateway {
     /// monolith (no split peers to proxy to), so every unmatched route stays a 404 —
     /// exactly the prior behaviour. Topology lives in `cmd/*`, never read from env here.
     passthroughs: Vec<(String, String)>,
+    /// gRPC reverse-proxy routes `(prefix, origin)` the composition root wired via
+    /// [`Gateway::with_grpc_passthrough`] (e.g. `("/lore.user.v1.UserService",
+    /// "127.0.0.1:8101")`): carried over HTTP/2 with trailers. Empty on the monolith, whose
+    /// gRPC services mount on the same router.
+    grpc_passthroughs: Vec<(String, String)>,
     /// The credential-admission budget the composition root parsed from
     /// `CREDENTIAL_ADMISSION_TIMEOUT_MS` (via [`Gateway::with_admission_budget`]).
     /// `None` (the [`Gateway::new`] default) leaves the [`FrontDoor`] on
@@ -355,6 +360,7 @@ impl Gateway {
             key_verifier: None,
             player_edge: None,
             passthroughs: Vec::new(),
+            grpc_passthroughs: Vec::new(),
             admission_budget: None,
             push_limits: None,
             describe_routing: false,
@@ -375,6 +381,7 @@ impl Gateway {
             key_verifier: None,
             player_edge: None,
             passthroughs: Vec::new(),
+            grpc_passthroughs: Vec::new(),
             admission_budget: None,
             push_limits: None,
             describe_routing: false,
@@ -414,6 +421,15 @@ impl Gateway {
     /// the prefix stays a 404 — mirroring the old `from_env` skip-empty semantics.
     pub fn with_passthrough(mut self, prefix: &str, origin: &str) -> Self {
         self.passthroughs.push((prefix.to_string(), origin.to_string()));
+        self
+    }
+
+    /// Adds one gRPC passthrough: an unmatched request under `prefix` (a bare service
+    /// path such as `/lore.user.v1.UserService`) is proxied to `origin` over HTTP/2
+    /// (h2c) with its trailers, and a failure answers gRPC UNAVAILABLE. A blank origin is
+    /// dropped as on [`Gateway::with_passthrough`], so the prefix stays a 404.
+    pub fn with_grpc_passthrough(mut self, prefix: &str, origin: &str) -> Self {
+        self.grpc_passthroughs.push((prefix.to_string(), origin.to_string()));
         self
     }
 
@@ -498,7 +514,8 @@ impl Module for Gateway {
             verifier,
             key_verifier,
             self.passthroughs.clone(),
-        );
+        )
+        .with_grpc_passthrough(self.grpc_passthroughs.clone());
         if let Some(budget) = self.admission_budget {
             front_door = front_door.with_admission_budget(budget);
         }
@@ -718,6 +735,12 @@ impl FrontDoor {
     pub fn with_admission_budget(mut self, budget: Duration) -> FrontDoor {
         self.admission_budget = budget;
         self
+    }
+
+    /// Adds the gRPC passthrough routes (builder-style). Called by [`Gateway::init`]
+    /// with the routes wired via [`Gateway::with_grpc_passthrough`].
+    pub fn with_grpc_passthrough(self, routes: Vec<(String, String)>) -> FrontDoor {
+        FrontDoor { proxy: self.proxy.with_grpc_routes(routes), ..self }
     }
 
     /// Overrides the `/push` bounds (builder-style). Called by [`Gateway::init`] when the

@@ -11,14 +11,27 @@
 //! table is supplied by the composition root (`Gateway::with_passthrough` → `cmd/*`),
 //! so a process wired with no passthrough proxies nothing (every unmatched route is
 //! still 404 — the exact prior behaviour).
+//!
+//! A **gRPC** route (`Gateway::with_grpc_passthrough`) is the same prefix match with a
+//! different carrier: HTTP/2 over h2c to the origin, request and response streamed frame
+//! by frame with their trailers, `te: trailers` kept. Every failure on that route answers
+//! in gRPC's own terms — a trailers-only `grpc-status: 14` (UNAVAILABLE), never a 502 —
+//! because a gRPC client reads the status from the trailers, not the HTTP status.
 
+use std::future::Future;
 use std::net::SocketAddr;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Request, StatusCode, Uri, Version};
 use axum::response::{IntoResponse, Response};
+use http_body::Frame;
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::client::legacy::Client;
+use hyper_util::rt::{TokioExecutor, TokioTimer};
 
 /// Cap on establishing the TCP+TLS connection to an origin. Hardcoded by design: a
 /// module never reads env, and nobody tunes a passthrough dial budget — threading a
@@ -58,6 +71,23 @@ pub struct ProxyTable {
     /// `/accounts`.
     routes: Vec<(String, String)>,
     client: reqwest::Client,
+    /// The gRPC routes, same shape and order as `routes`, e.g.
+    /// `("/lore.user.v1.UserService", "http://127.0.0.1:8101")`. Empty unless the
+    /// composition root wired one (`Gateway::with_grpc_passthrough`).
+    grpc_routes: Vec<(String, String)>,
+    /// HTTP/2-only (h2c) client for `grpc_routes`, dialing within the same connect budget
+    /// as `client`.
+    grpc_client: Client<HttpConnector, Body>,
+    /// The longest wait for the next frame of a gRPC response, the response head
+    /// included: the same bound as `client`'s read timeout.
+    grpc_idle: Duration,
+}
+
+/// Which carrier a matched prefix uses.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RouteKind {
+    Http,
+    Grpc,
 }
 
 impl ProxyTable {
@@ -89,6 +119,9 @@ impl ProxyTable {
             })
             .collect();
         routes.sort_by_key(|(prefix, _)| std::cmp::Reverse(prefix.len()));
+        let mut connector = HttpConnector::new();
+        connector.set_connect_timeout(Some(connect));
+        connector.set_nodelay(true);
         ProxyTable {
             routes,
             client: reqwest::Client::builder()
@@ -97,40 +130,72 @@ impl ProxyTable {
                 .read_timeout(read)
                 .build()
                 .expect("proxy client"),
+            grpc_routes: Vec::new(),
+            grpc_client: Client::builder(TokioExecutor::new())
+                .http2_only(true)
+                .pool_timer(TokioTimer::new())
+                .timer(TokioTimer::new())
+                .build(connector),
+            grpc_idle: read,
         }
+    }
+
+    /// Adds the gRPC routes the composition root wired via
+    /// `Gateway::with_grpc_passthrough`, with the same rules as
+    /// [`from_routes`](Self::from_routes): a blank origin drops the prefix, a bare
+    /// `host:port` gets `http://`, longest prefix first.
+    pub fn with_grpc_routes(mut self, routes: Vec<(String, String)>) -> ProxyTable {
+        self.grpc_routes.extend(routes.into_iter().filter_map(|(prefix, origin)| {
+            let origin = origin.trim();
+            (!origin.is_empty()).then(|| (prefix, normalize_origin(origin)))
+        }));
+        self.grpc_routes.sort_by_key(|(prefix, _)| std::cmp::Reverse(prefix.len()));
+        self
+    }
+
+    /// The route serving `path`: the longest matching prefix across the HTTP and gRPC
+    /// routes, with the [`origin_for`](Self::origin_for) prefix semantics.
+    fn route_for(&self, path: &str) -> Option<(&str, &str, RouteKind)> {
+        let http = self.routes.iter().map(|(p, o)| (p, o, RouteKind::Http));
+        let grpc = self.grpc_routes.iter().map(|(p, o)| (p, o, RouteKind::Grpc));
+        http.chain(grpc)
+            .filter(|(prefix, _, _)| prefix_matches(prefix, path))
+            .max_by_key(|(prefix, _, _)| prefix.len())
+            .map(|(prefix, origin, kind)| (prefix.as_str(), origin.as_str(), kind))
     }
 
     /// The origin serving `path`, if any. A prefix matches the exact path or a subtree
     /// (`/admin` and `/admin/…`) but NOT a longer sibling word (`/administrator`) —
     /// the same semantics as Go registering both `prefix` and `prefix+"/"`.
+    #[cfg(test)]
     fn origin_for(&self, path: &str) -> Option<&str> {
-        self.routes.iter().find_map(|(prefix, origin)| {
-            let subtree = format!("{prefix}/");
-            (path == prefix || path.starts_with(&subtree)).then_some(origin.as_str())
-        })
+        self.routes
+            .iter()
+            .find_map(|(prefix, origin)| prefix_matches(prefix, path).then_some(origin.as_str()))
     }
 
     /// The metrics route-pattern LABEL for a proxied `path`: the matched prefix as a
     /// wildcard subtree (e.g. `/admin` → `"/admin/*"`), so every proxied request records
     /// under one bounded series instead of the raw (attacker-controlled) URL. `None` when
     /// no prefix matches — the request stays a 404 and records under `"unmatched"`. Uses
-    /// the SAME prefix-match semantics as [`origin_for`].
+    /// the SAME route choice as [`forward`](Self::forward), gRPC routes included.
     pub fn pattern_for(&self, path: &str) -> Option<String> {
-        self.routes.iter().find_map(|(prefix, _)| {
-            let subtree = format!("{prefix}/");
-            (path == prefix || path.starts_with(&subtree)).then(|| format!("{prefix}/*"))
-        })
+        self.route_for(path).map(|(prefix, _, _)| format!("{prefix}/*"))
     }
 
     /// Proxies an unmatched request to its origin, or returns 404 when no prefix
     /// matches (the prior fallback behaviour). Streams the body both ways, preserves
     /// the method + headers (minus hop-by-hop), and extends `X-Forwarded-For` with the
-    /// direct peer. An upstream dial/transport failure is a 502.
+    /// direct peer. An upstream dial/transport failure is a 502. A gRPC route goes to
+    /// [`forward_grpc`](Self::forward_grpc) instead.
     pub async fn forward(&self, parts: Parts, body: Body, peer: Option<SocketAddr>) -> Response {
-        let path = parts.uri.path();
-        let Some(origin) = self.origin_for(path) else {
+        let Some((_, origin, kind)) = self.route_for(parts.uri.path()) else {
             return (StatusCode::NOT_FOUND, "not found").into_response();
         };
+        if kind == RouteKind::Grpc {
+            return self.forward_grpc(origin, parts, body, peer).await;
+        }
+        let path = parts.uri.path();
 
         // origin + path + query, preserved verbatim (Go's target URL has no base path).
         let tail = parts
@@ -164,6 +229,171 @@ impl ProxyTable {
                 (StatusCode::BAD_GATEWAY, "upstream unavailable").into_response()
             }
         }
+    }
+
+    /// Proxies a gRPC call to `origin` over HTTP/2 (h2c): method, path and headers kept
+    /// (hop-by-hop stripped, `te: trailers` put back when the client sent it), the
+    /// request body streamed as it arrives, `X-Forwarded-For` extended as on the HTTP
+    /// route. The response relays frame by frame, trailers included, through
+    /// [`GrpcRelayBody`]. A dial failure, an origin that answers no head within
+    /// `grpc_idle`, or a bad origin URL answers a trailers-only UNAVAILABLE.
+    async fn forward_grpc(
+        &self,
+        origin: &str,
+        parts: Parts,
+        body: Body,
+        peer: Option<SocketAddr>,
+    ) -> Response {
+        let tail = parts
+            .uri
+            .path_and_query()
+            .map(|pq| pq.as_str())
+            .unwrap_or(parts.uri.path());
+        let url = format!("{origin}{tail}");
+        let Ok(uri) = url.parse::<Uri>() else {
+            tracing::warn!(url = %url, "gateway grpc passthrough origin is not a URI");
+            return grpc_unavailable("upstream address invalid");
+        };
+
+        let wants_trailers = parts.headers.get_all("te").iter().any(|v| {
+            v.to_str().is_ok_and(|v| {
+                v.split(',').any(|tok| tok.trim().eq_ignore_ascii_case("trailers"))
+            })
+        });
+        let mut headers = parts.headers.clone();
+        strip_hop_by_hop(&mut headers);
+        if wants_trailers {
+            headers.insert(axum::http::header::TE, HeaderValue::from_static("trailers"));
+        }
+        if let Some(xff) = build_xff(&parts.headers, peer) {
+            headers.insert(HeaderName::from_static("x-forwarded-for"), xff);
+        }
+
+        let mut req = Request::new(body);
+        *req.method_mut() = parts.method;
+        *req.uri_mut() = uri;
+        *req.version_mut() = Version::HTTP_2;
+        *req.headers_mut() = headers;
+
+        match tokio::time::timeout(self.grpc_idle, self.grpc_client.request(req)).await {
+            Ok(Ok(upstream)) => {
+                let (mut head, incoming) = upstream.into_parts();
+                strip_hop_by_hop(&mut head.headers);
+                let relay = GrpcRelayBody::new(incoming, self.grpc_idle, url);
+                Response::from_parts(head, Body::new(relay))
+            }
+            Ok(Err(e)) => {
+                tracing::warn!(url = %url, err = %e, "gateway grpc passthrough upstream failed");
+                grpc_unavailable("upstream unavailable")
+            }
+            Err(_) => {
+                tracing::warn!(
+                    url = %url,
+                    idle = ?self.grpc_idle,
+                    "gateway grpc passthrough upstream sent no response head in time"
+                );
+                grpc_unavailable("upstream timed out")
+            }
+        }
+    }
+}
+
+/// The `grpc-status` code for UNAVAILABLE.
+const GRPC_UNAVAILABLE: &str = "14";
+
+/// A trailers-only gRPC answer: HTTP 200 with `grpc-status: 14` in the one HEADERS frame
+/// that ends the stream, which is how a gRPC client reads a call that never reached its
+/// server.
+fn grpc_unavailable(message: &'static str) -> Response {
+    let mut resp = Response::new(Body::empty());
+    let headers = resp.headers_mut();
+    headers.insert(
+        axum::http::header::CONTENT_TYPE,
+        HeaderValue::from_static("application/grpc"),
+    );
+    headers.insert("grpc-status", HeaderValue::from_static(GRPC_UNAVAILABLE));
+    headers.insert("grpc-message", HeaderValue::from_static(message));
+    resp
+}
+
+/// The trailers frame that ends a relayed gRPC stream the origin stopped feeding.
+fn unavailable_trailers(message: &'static str) -> Frame<Bytes> {
+    let mut trailers = HeaderMap::new();
+    trailers.insert("grpc-status", HeaderValue::from_static(GRPC_UNAVAILABLE));
+    trailers.insert("grpc-message", HeaderValue::from_static(message));
+    Frame::trailers(trailers)
+}
+
+/// The relayed body of a gRPC response: the origin's frames, data and trailers, passed
+/// on one by one as they arrive. A gap longer than `idle` between two frames, or an
+/// origin stream that breaks, ends the stream with an UNAVAILABLE trailers frame rather
+/// than an error, so the client gets a gRPC status instead of a reset stream.
+struct GrpcRelayBody {
+    inner: hyper::body::Incoming,
+    idle: Duration,
+    deadline: Pin<Box<tokio::time::Sleep>>,
+    /// For the warn line only.
+    url: String,
+    done: bool,
+}
+
+impl GrpcRelayBody {
+    fn new(inner: hyper::body::Incoming, idle: Duration, url: String) -> GrpcRelayBody {
+        GrpcRelayBody {
+            inner,
+            idle,
+            deadline: Box::pin(tokio::time::sleep(idle)),
+            url,
+            done: false,
+        }
+    }
+}
+
+impl http_body::Body for GrpcRelayBody {
+    type Data = Bytes;
+    type Error = std::convert::Infallible;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+        let this = self.get_mut();
+        if this.done {
+            return Poll::Ready(None);
+        }
+        match Pin::new(&mut this.inner).poll_frame(cx) {
+            Poll::Ready(Some(Ok(frame))) => {
+                this.done = frame.is_trailers();
+                let next = tokio::time::Instant::now() + this.idle;
+                this.deadline.as_mut().reset(next);
+                Poll::Ready(Some(Ok(frame)))
+            }
+            Poll::Ready(Some(Err(e))) => {
+                tracing::warn!(url = %this.url, err = %e, "gateway grpc passthrough stream broke");
+                this.done = true;
+                Poll::Ready(Some(Ok(unavailable_trailers("upstream stream broke"))))
+            }
+            Poll::Ready(None) => {
+                this.done = true;
+                Poll::Ready(None)
+            }
+            Poll::Pending => match this.deadline.as_mut().poll(cx) {
+                Poll::Ready(()) => {
+                    tracing::warn!(
+                        url = %this.url,
+                        idle = ?this.idle,
+                        "gateway grpc passthrough stream stalled"
+                    );
+                    this.done = true;
+                    Poll::Ready(Some(Ok(unavailable_trailers("upstream stalled"))))
+                }
+                Poll::Pending => Poll::Pending,
+            },
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.done || self.inner.is_end_stream()
     }
 }
 
@@ -225,6 +455,12 @@ fn build_xff(headers: &HeaderMap, peer: Option<SocketAddr>) -> Option<HeaderValu
         (None, None) => return None,
     };
     HeaderValue::from_str(&chain).ok()
+}
+
+/// Whether `prefix` serves `path`: the exact path or its subtree (`/admin`, `/admin/…`),
+/// never a longer sibling word (`/administrator`).
+fn prefix_matches(prefix: &str, path: &str) -> bool {
+    path.strip_prefix(prefix).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 /// Prepends `http://` to a bare `host:port` origin; leaves a full URL (with scheme)

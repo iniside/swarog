@@ -682,6 +682,7 @@ fn a_managed_service_is_handed_the_agent_url_and_no_peer_addresses() {
         "APIKEYS_EDGE_ADDR",
         "ADMIN_HTTP_ADDR",
         "ACCOUNTS_HTTP_ADDR",
+        "LORE_HTTP_ADDR",
     ] {
         assert!(
             !env.contains_key(&OsString::from(key)),
