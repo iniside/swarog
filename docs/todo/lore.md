@@ -18,6 +18,14 @@ _None._
 
 ## Open
 
+### Known limits (lore-admin-pages step 9k)
+
+- [ ] **No Billing page data**
+  Owner 2026-12-01 deferred the Billing page: no `lore-billing-snapshot` schedule, no snapshot writes to
+  `lore.billing_snapshots`, and the page's `billing.seats` panel is still a placeholder (seats tile, last
+  snapshot, seats series, seat holders). Plan step 9k text before the change:
+  docs/plans/2026-12-01-1545-lore-admin-pages-plan.md (git history).
+
 ### Known limits (lore-admin-pages step 9j)
 
 - [ ] **No supervisor data for loreserver**

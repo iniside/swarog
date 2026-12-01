@@ -143,7 +143,7 @@ The checklist of each page step reads this table; a cell not listed here is a ga
    `emit_tx` in the same transaction; the five sites (`reconcile.rs:145,174,193,259`, `service.rs:328`) call only
    the helper, and a test fails when any bare `emit_tx` remains in `modules/lore/src` outside it. Rows older than
    90 days (owner-visible retention, matching no other module; set in this plan) are deleted on each
-   `lore-billing-snapshot` fire. Counts (pushes 24 h, last push and pusher) are SQL over this table.
+   `lore-events-prune` fire (Step 9k). Counts (pushes 24 h, last push and pusher) are SQL over this table.
 5. **`lore.locks.locked_at`** is copied from `Lock.locked_at`; a migrate that finds `lore.locks` without it
    refuses with the DROP SCHEMA lore message (like `registered_by`/`granted`). Stale means `locked_at` older
    than 14 days, computed in SQL.
@@ -256,11 +256,11 @@ Parts `a` `[opus]`, `b` `[sonnet]`.
 Health checks (probe), version and host from `ServerInfo`, notification streams (invariant 9). Accept entries:
 ProcessStatus, Restart, Logs, process history, store (known limits). Parts `a` `[opus]`, `b` `[sonnet]`.
 
-### Step 9k: Billing
+### Step 9k: events prune
 
-`lore-billing-snapshot` (3600 s) added to `api/scheduler/events` names and the scheduler seed; lore subscribes to
-`scheduler.fired` for it (snapshot, events prune). Page: seats tile, last snapshot, seats series, seat holders
-(user, role). Accept entries: store, growth, since, last activity. Parts `a` `[opus]`, `b` `[sonnet]`.
+Owner 2026-12-01: the Billing page is deferred to `docs/todo/lore.md`; this step keeps only the prune.
+`lore-events-prune` (86400 s) added to `api/scheduler/events` names and the scheduler seed; lore subscribes to
+`scheduler.fired` for it and deletes `lore.events` rows older than 90 days (invariant 4). `[opus]` core-implementer.
 
 ### Step 9k2: row selection and bulk Force unlock
 
