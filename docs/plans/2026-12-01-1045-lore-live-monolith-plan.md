@@ -131,7 +131,7 @@ Lore paths are relative to the v0.14.0 checkout.
     SAN. The login token's `root_domains` is `[159.69.137.186]`, and the CLI refuses to send it to any other
     host (`lore-credential/src/jwt.rs:238-268`). So the CLI must dial loreserver by the IP.
 5. **Ship the source:** `ssh hetzner mkdir -p /opt/swarog`, then `git archive HEAD | ssh hetzner tar -x -C /opt/swarog`.
-6. **Install** (under `ssh -t`, because the admin password prompt needs a terminal): `scripts/docker-install.sh 159.69.137.186 --self-signed --lore-audience https://159.69.137.186/lore --admin <name>`.
+6. **Install** (under `ssh -t`, because the admin password prompt needs a terminal): `scripts/docker-install.sh 159.69.137.186 --self-signed --lore-audience --admin <name>`.
 7. **Trust the certificate system-wide** (H2): copy it to the anchors directory, then `update-ca-trust`.
 
 **Step 3: Swarog and loreserver configuration.** `[main session]`.
