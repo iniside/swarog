@@ -1,5 +1,4 @@
 use super::*;
-use std::path::Path;
 
 /// Helper: a defined contract from a topic + version (history irrelevant to most diffs).
 fn contract(topic: &str, version: u32) -> Contract {
@@ -242,25 +241,27 @@ fn allowance_with_no_subscriber_anywhere_is_not_stale() {
 
 // --- Define-site self-check: defined_topics() matches every `bus::define(` call ----
 
-/// `defined_topics()` (main.rs) is a hand-maintained list of statics -- this mirrors
-/// `checkmodules::split_fleet_matches_cmd_dirs`'s pattern (drift tripwire against the
-/// filesystem) so a NEW define site anywhere under `api/<domain>/events/src/` that nobody
-/// added to `defined_topics()` fails loudly here instead of silently never being checked
-/// by any profile. The scan is `define_sites::event_define_sites`, shared with
-/// audit's `durable_topics_match_events`.
+/// `defined_topics()` (main.rs) is a hand-maintained list of statics, so a NEW define site
+/// that nobody added to it fails here (and in the `--strict`/`--durability-strict` run,
+/// which calls the same [`define_site_drift`]) instead of never being checked by any
+/// profile. The scan is `define_sites::event_define_sites`, shared with audit's
+/// `durable_topics_match_events`.
 #[test]
 fn defined_topics_matches_every_define_site_on_disk() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let from_fs = define_sites::event_define_sites(&root);
+    let on_disk = define_sites::event_define_sites(&workspace_root());
+    let drift = define_site_drift(&on_disk, &defined_topics());
+    assert!(drift.is_empty(), "defined_topics() has drifted from the define sites: {drift:#?}");
+}
 
-    let from_defined: BTreeSet<(String, u32)> =
-        defined_topics().into_iter().map(|c| (c.topic, c.version)).collect();
-
-    assert_eq!(
-        from_fs, from_defined,
-        "tools/topiccheck::defined_topics() has drifted from the real `bus::define(` call \
-         sites under api/*/events/src/ and core/controlplane/src/ (filesystem scan found {from_fs:?}, \
-         defined_topics() returns {from_defined:?}) -- add/remove the missing/orphaned \
-         Contract in defined_topics() (tools/topiccheck/src/main.rs)"
-    );
+#[test]
+fn define_site_drift_names_a_missing_and_a_stale_contract() {
+    let on_disk: BTreeSet<(String, u32)> =
+        [("a".to_string(), 1), ("b".to_string(), 2)].into_iter().collect();
+    // Green: the same pairs agree.
+    assert!(define_site_drift(&on_disk, &[contract("a", 1), contract("b", 2)]).is_empty());
+    // Red: b v2 is declared but not listed; c v1 is listed but not declared.
+    let drift = define_site_drift(&on_disk, &[contract("a", 1), contract("c", 1)]);
+    assert_eq!(drift.len(), 2, "{drift:#?}");
+    assert!(drift[0].starts_with("b v2:") && drift[0].contains("lacks it"), "{drift:#?}");
+    assert!(drift[1].starts_with("c v1:") && drift[1].contains("no `bus::define`"), "{drift:#?}");
 }

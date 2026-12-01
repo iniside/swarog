@@ -48,10 +48,13 @@
 //! everything-strict gate) additionally exits non-zero on any advisory finding; the
 //! advisory bucket is empty today (unsubscribed became a seam), so the two flags are
 //! momentarily equivalent — `--strict` survives as the gate for any future advisory.
+//! Both also fail on define-site drift ([`define_site_drift`]): a `bus::define` call on
+//! disk that `defined_topics()` lacks, or a listed contract no call declares.
 
 mod golden;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use bus::{AnyTx, Error, EventContract, HistoryPolicy, SubscriptionSpec, Transport, TxHandler};
@@ -216,6 +219,27 @@ fn defined_topics() -> Vec<Contract> {
         of(loreevents::LOCK_CHANGED.contract()),
         of(loreevents::REPOSITORY_CHANGED.contract()),
     ]
+}
+
+/// The repository root, which the define-site scan walks.
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// The drift between the `(topic, version)` pairs `bus::define` calls declare on disk
+/// and the contracts [`defined_topics`] lists, one finding per pair. A pair missing from
+/// the hand list would never be checked by any profile; a listed pair no call declares is
+/// stale. Empty when the two agree.
+fn define_site_drift(on_disk: &BTreeSet<(String, u32)>, defined: &[Contract]) -> Vec<String> {
+    let listed: BTreeSet<(String, u32)> =
+        defined.iter().map(|c| (c.topic.clone(), c.version)).collect();
+    let missing = on_disk.difference(&listed).map(|(topic, version)| {
+        format!("{topic} v{version}: a `bus::define` call declares it; defined_topics() lacks it")
+    });
+    let extra = listed.difference(on_disk).map(|(topic, version)| {
+        format!("{topic} v{version}: defined_topics() lists it; no `bus::define` call declares it")
+    });
+    missing.chain(extra).collect()
 }
 
 /// Check 1 — every durable subscription's `(topic, version)` matches a defined contract.
@@ -576,6 +600,19 @@ async fn main() -> anyhow::Result<()> {
 
     let mut any_seam = false;
     let mut any_advisory = false;
+
+    let drift = define_site_drift(&define_sites::event_define_sites(&workspace_root()), &defined);
+    if !drift.is_empty() {
+        any_seam = true;
+        eprintln!(
+            "topiccheck: DEFINE-SITE DRIFT (SEAM) — defined_topics() \
+             (tools/topiccheck/src/main.rs) disagrees with the `bus::define` calls on disk:"
+        );
+        for d in &drift {
+            eprintln!("  - {d}");
+        }
+    }
+
     let mut per_profile = Vec::new();
     for (name, profile) in [
         ("Monolith", DeploymentProfile::Monolith),

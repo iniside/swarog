@@ -2,7 +2,7 @@
 //! workspace's non-test source, the repository's one filesystem answer to "which event
 //! topics exist". topiccheck's `defined_topics()` and audit's `DURABLE_TOPICS` plus
 //! `NOT_LOGGED` are diffed against it, so an events crate nobody added to those lists
-//! fails their tests instead of being skipped by them.
+//! fails topiccheck's strict run and audit's test instead of being skipped by them.
 //!
 //! The files scanned are those of every workspace member `cargo metadata` reports. A
 //! path ending in `define` that the resolver cannot prove is or is not `bus::define`
@@ -36,7 +36,7 @@ fn load_workspace(workspace_root: &Path) -> Workspace {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
     let manifest = workspace_root.join("Cargo.toml");
     let out = Command::new(cargo)
-        .args(["metadata", "--no-deps", "--format-version", "1", "--manifest-path"])
+        .args(["metadata", "--no-deps", "--offline", "--format-version", "1", "--manifest-path"])
         .arg(&manifest)
         .output()
         .unwrap_or_else(|e| panic!("failed to run cargo metadata for {}: {e}", manifest.display()));

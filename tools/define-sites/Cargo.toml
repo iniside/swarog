@@ -6,8 +6,8 @@ license.workspace = true
 publish = false
 
 # The define-site scan: every `bus::define` call in the workspace's non-test source,
-# parsed with syn. Only topiccheck's and audit's drift tests use it (dev-dependencies), so
-# syn's `visit` and proc-macro2's `span-locations` stay out of the rpc-macro build.
+# parsed with syn. Only the topiccheck tool and audit's drift test use it, so syn's
+# `visit` and proc-macro2's `span-locations` stay out of the rpc-macro build.
 [dependencies]
 proc-macro2 = { workspace = true, features = ["span-locations"] }
 syn = { workspace = true, features = ["visit"] }

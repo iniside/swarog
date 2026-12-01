@@ -105,6 +105,15 @@ fn parse_define_sites_reads_every_call_form() {
 }
 
 #[test]
+fn an_aliased_define_inside_a_macro_body_is_a_site() {
+    // The body names only the alias `d`, never `define`: the macro is read because `d`
+    // is bound to `bus::define`.
+    let text = "use bus::define as d;\nfn f() { let _ = vec![d(\"m\", 3, H::K)]; }\n";
+    let sites = parse_define_sites("f.rs", text);
+    assert_eq!(sites, BTreeSet::from([("m".to_string(), 3)]));
+}
+
+#[test]
 fn parse_define_sites_ignores_comments_strings_and_unrelated_defines() {
     // Not `bus::define`: a comment, a string, a method and a free fn with no `use`.
     let text = "// define(\"a\", 1, H::K);\n\
