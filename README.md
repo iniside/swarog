@@ -351,7 +351,8 @@ cargo run -p verifyctl -- --slow
 non-zero on any applicable blocking failure.
 
 - **Blocking** (`--fast`, the default): build, clippy with warnings denied, tests,
-  dependency audit, `fortress`, `routecheck`, `codegen-freshness`,
+  dependency audit, `dep-invariants` (one `axum` and no `aws-lc` in `Cargo.lock`,
+  no `cc` or `*-sys` crate under `vendor/lore-wire`), `fortress`, `routecheck`, `codegen-freshness`,
   `contract-golden`, `conformance`, control-plane manifest checks (`admincheck`),
   `docs-current`, `supported-targets`, three `weles` contract and boot stages, and
   `split-proof`.

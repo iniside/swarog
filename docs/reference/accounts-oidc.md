@@ -187,14 +187,29 @@ Claims: `iss`, `sub` (player id), `aud` (the client's audience), `client_id`, `s
 family), `iat`, `exp`, `jti`, `preferred_username` (the player's handle, always present), and
 `root_domains` when the client has any.
 
+**Exchanged token** (token exchange for a resource): the claims of the subject token with `aud`,
+`root_domains` and `resources` (one entry) taken from authz's answer for the resource's server, and an
+`exp` never past the subject token's.
+
 **Service access token** (`client_credentials`): ES256 JWT, header `typ=at+jwt`, 15 minutes. Claims: `iss`,
 `sub` and `client_id` (both the client id), `aud` (the resource server's audience as authz answered it),
-`iat`, `exp`, `is_service_account: true` and `resources` (one entry). There is no `sid`, `jti`,
+`iat`, `exp`, `is_service_account: true`, `root_domains` (the server's, absent when it declares none) and
+`resources` (one entry). There is no `sid`, `jti`,
 `preferred_username` or refresh token.
 
 **ID token:** the same key, header `typ=JWT`, `aud` = `client_id`, the same lifetime. Claims:
 `iss`, `sub`, `aud`, `iat`, `exp`, `auth_time`, `nonce` (when the request sent one),
 `preferred_username`. Swarog's verifiers refuse it as an access token by its `typ`.
+
+## Verifying a resource server's tokens inside Swarog
+
+The gateway verifies only `swarog`-audience tokens. A module that serves another audience (lore) asks
+accounts' wire-only `accountsapi::TokenVerifier` (`verify_access_token(token, audiences)`). The caller names
+1 to `MAX_VERIFY_AUDIENCES` (8) audiences, never `swarog` (`Invalid`). The answer is the subject, a player or
+a client (a token with `is_service_account` is a client's), or no subject for any failed check: signature,
+`typ`, issuer, audience, expiry, revocation, or a player or client that no longer exists. Keys, revocations
+and the row are read from the store on every call, not from the gateway's 5 s pull; an unreadable store is
+`Unavailable`.
 
 ## Relying parties outside Swarog (Lore)
 
@@ -205,5 +220,6 @@ loreserver verifies access tokens itself against the JWKS.
 - loreserver does not pull Swarog's revocations. A revoked Lore-audience token stays valid there
   until its `exp`, at most 15 minutes. The same holds for a service token after its client is deleted: the
   delete purges the client's grants and stops new tokens, but loreserver honours a token already minted
-  until its `exp`. Inside Swarog the gateway refuses it within one
-  `token_state` pull (5 s).
+  until its `exp`. Inside Swarog lore asks `TokenVerifier` on every call, which sees a revocation or a
+  deleted player or client on the next call; the gateway's 5 s `token_state` pull covers only
+  `swarog`-audience tokens. Setup: [lore.md](lore.md).

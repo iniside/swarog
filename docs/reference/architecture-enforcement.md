@@ -21,12 +21,18 @@ logs, and reports one authoritative result table.
 
 ## Blocking architecture gates
 
+- **dep-invariants** reads `Cargo.lock` and `cargo tree -p lore-wire --target all`: it
+  fails on a second `axum` version, on `aws-lc-rs` or `aws-lc-sys` anywhere in the
+  lock, on `cc` or a `*-sys` crate (except `windows-sys`) among `lore-wire`'s normal
+  and build dependencies, and when `cargo tree` itself cannot run.
 - **fortress** discovers and builds `server` plus every on-disk `cmd/*-svc`, then
   runs `archcheck`, `requirecheck --strict`, and
   `topiccheck --durability-strict`. `archcheck` rejects foundation-to-domain
   dependencies, module-to-module implementation dependencies, foreign RPC-glue
   dependencies, topology-aware transport state inside modules, missing service
-  composition roots, and illegal consumers of `demos/*`.
+  composition roots, illegal consumers of `demos/*`, and (rule 23) a workspace
+  member outside the known shapes and places, the places being `tools/*`, `weles`,
+  `weles/*`, `opscatalog` and `vendor/*`, or a place with no member.
 - **routecheck** compares the declared HTTP/player route surface with the process
   profiles that host it, catching missing, duplicate, or wrongly exposed routes.
 - **codegen-freshness** regenerates the committed external C# client output in a

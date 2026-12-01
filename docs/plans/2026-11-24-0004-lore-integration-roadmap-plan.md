@@ -405,6 +405,10 @@ split proof checks its endpoints through gateway-svc.
 
   Licence and notice for the vendored code follow Lore's `about.toml`/`notices`.
 - (d) `[opus]`.
+- Scope as landed (2026-12-01, [plan](2026-11-30-1128-lore-user-service-plan.md)): `user_url` is reached through the gateway,
+  whose passthrough now carries gRPC, not at lore-svc directly; the token check is `accountsapi::TokenVerifier`,
+  not `verify_lore_token`; `UserFind` by display name answers empty; a timed-out gRPC request answers
+  `grpc-status: 14`; no notice tooling. Setup: [lore.md](../reference/lore.md).
 
 **Step 7: Live milestone (owner check).**
 - (a) No code. A manually installed loreserver v0.14.0 configured with:

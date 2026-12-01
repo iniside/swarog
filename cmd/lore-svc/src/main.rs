@@ -6,8 +6,9 @@
 //! catalog its resource kind is declared in, grant writes and queries; and accounts-svc for the
 //! token verifier and the player directory.
 //!
-//! It hosts NO gateway (FrontDoor). HTTP here is just the infra surface (`/healthz`,
-//! `/readyz`, `/metrics`).
+//! It hosts NO gateway (FrontDoor). Its HTTP port serves the infra surface (`/healthz`,
+//! `/readyz`, `/metrics`) and lore's `lore.user.v1` gRPC services, which gateway-svc
+//! reaches through its gRPC passthrough (`LORE_HTTP_ADDR`).
 
 use std::sync::{Arc, Mutex};
 

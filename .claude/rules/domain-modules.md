@@ -89,9 +89,11 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   unless the caller holds global `owner`; an id with no row and no holder is unknown and Ok. `list` pages the granted rows on which the caller holds `read`.
   Every authz error passes through (an unreachable authz is Unavailable, never allow); a caller is a player
   or a service client, each authorized as itself. `LORE_LOGIN_AUDIENCE` (the Lore CLI login client's token
-  audience) is required: unset fails `migrate`; blank, malformed, web or `swarog` fails `init`. lore
+  audience) is required: unset fails `migrate`; blank, malformed, web or `swarog` fails `init`
+  (setup: `docs/reference/lore.md`). lore
   requires `accounts` and resolves its `TokenVerifier` and `Directory` at `init` (lore-svc dials accounts-svc). A configured resource server declares the wildcard `urc-*`
-  (`modules/lore/src/catalog.rs`), the `resource_id` of a service token for the whole server. `migrate` refuses a `lore.repositories` without `registered_by`/`granted`: `DROP SCHEMA lore
+  (`modules/lore/src/catalog.rs`), the `resource_id` of a service token for the whole server; `LORE_ROOT_DOMAINS` gives that server's tokens
+  their `root_domains`. `migrate` refuses a `lore.repositories` without `registered_by`/`granted`: `DROP SCHEMA lore
   CASCADE` and reboot. Open limits: `docs/todo/lore.md`.
 - **characters / inventory** — the modularity reference case: plain-id relations,
   sync `Ownership` authz over the wire, starter-grant/wipe via durable
@@ -239,7 +241,12 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
 - **gateway** — Local vs Remote is decided purely by slot presence; peer addresses
   are injected by `cmd/*` via `remote::Stub` → `opsapi::PEER_SLOT` contributions and
   the module never reads env. Passthrough origins (`/admin`, `/accounts/epic`, `/accounts/oidc`) are
-  passed in by `cmd/gateway-svc` via `Gateway::with_passthrough`. A `/push` hub is
+  passed in by `cmd/gateway-svc` via `Gateway::with_passthrough`. `LORE_HTTP_ADDR` (blank = 404) is a gRPC
+  passthrough for `/lore.user.v1.UserService` and `/lore.user.v1.RepositoryRegistryService`
+  (`Gateway::with_grpc_passthrough`): HTTP/2 over h2c to lore-svc, frames and trailers streamed, a 5 s
+  connect bound and 30 s for the response head and between frames; every failure, and the 30 s
+  `HTTP_REQUEST_TIMEOUT_MS` of `core/app` on an `application/grpc` request, answers a trailers-only
+  `grpc-status: 14`, never 502 or 408 (`modules/gateway/src/proxy.rs`). A `/push` hub is
   just a topic-prefix label (no per-hub subscription or authz); a client may `invoke`
   any `#[http]`-bound player op over the socket under the same API-key policy and
   session check. It contributes the inbound `push.deliver` face to `edge::EDGE_SLOT`
