@@ -84,6 +84,45 @@
       });
   }
 
+  // ---------- row selection ----------
+  function syncSelection(wrap) {
+    var rows = wrap.querySelectorAll("[data-select=row]");
+    var n = 0;
+    rows.forEach(function (c) {
+      var tr = c.closest("tr");
+      if (c.checked) {
+        n++;
+        tr.classList.add("sel");
+        tr.dataset.picked = "";
+      } else if (tr.hasAttribute("data-picked")) {
+        // Only a row this script marked loses .sel; a server highlight stays.
+        tr.classList.remove("sel");
+        tr.removeAttribute("data-picked");
+      }
+    });
+    var all = wrap.querySelector("[data-select=all]");
+    if (all) {
+      all.checked = n > 0 && n === rows.length;
+      all.indeterminate = n > 0 && n < rows.length;
+    }
+    var bar = wrap.previousElementSibling;
+    if (bar && bar.matches("[data-bulkbar]")) {
+      bar.hidden = n === 0;
+      bar.querySelector("[data-selected]").textContent = n + " selected";
+    }
+  }
+
+  function openBulk(btn) {
+    var wrap = btn.closest(".bulkbar").nextElementSibling;
+    var url = btn.dataset.bulkUrl;
+    var sep = url.indexOf("?") >= 0 ? "&" : "?";
+    wrap.querySelectorAll("[data-select=row]:checked").forEach(function (c) {
+      url += sep + "items=" + encodeURIComponent(c.value);
+      sep = "&";
+    });
+    htmx.ajax("GET", url, { source: btn, target: "#modal-root", swap: "innerHTML" });
+  }
+
   // ---------- modals ----------
   var modalRoot = function () { return document.getElementById("modal-root"); };
 
@@ -332,6 +371,10 @@
       openMenu(el);
       return;
     }
+    if ((el = t.closest("[data-bulk-url]"))) {
+      openBulk(el);
+      return;
+    }
     if ((el = t.closest("[data-scope]"))) {
       setScope(el);
       return;
@@ -415,6 +458,14 @@
     if (t.matches("[data-ack]")) {
       var done = t.closest(".modal").querySelector("[data-ack-done]");
       if (done) done.disabled = !t.checked;
+      return;
+    }
+    if (t.matches("[data-select]")) {
+      var wrap = t.closest(".tbl-wrap");
+      if (t.dataset.select === "all") {
+        wrap.querySelectorAll("[data-select=row]").forEach(function (c) { c.checked = t.checked; });
+      }
+      syncSelection(wrap);
     }
   });
 
