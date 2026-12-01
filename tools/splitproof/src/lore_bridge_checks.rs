@@ -285,7 +285,8 @@ pub(super) async fn seed_client(pool: &PgPool) -> Result<()> {
 /// (its codes and tokens go with it, by cascade), so a run leaves no client with a known secret
 /// holding lore's creator role on the shared database. Called once after the proof phase, the
 /// monolith phase needing both rows; best-effort and never fatal, like the wallet knobs' clear:
-/// it runs on the failure path too, and each delete runs whether or not the other failed.
+/// it runs on the failure path too, and each delete runs whether or not the other failed. An
+/// early return while the fleet starts, before the proof phase, skips it and leaves both rows.
 pub(super) async fn clear_client(pool: &PgPool) {
     let role = sqlx::query(
         "DELETE FROM authz.global_roles WHERE kind = 'lore' AND principal_kind = 'client' AND principal_id = $1",
