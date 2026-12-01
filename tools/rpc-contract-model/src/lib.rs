@@ -21,7 +21,7 @@ use syn::{
 ///
 /// Test modules (`tests.rs`, `*_tests.rs` — the repo's only sanctioned test-file
 /// shapes) are excluded: the consumers are text/`syn` scans that cannot tell a
-/// fixture `#[rpc(` or `define(` inside a test from a real declaration.
+/// fixture `#[rpc(` inside a test from a real declaration.
 pub fn contract_sources(src_dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut pending = vec![src_dir.to_path_buf()];
     let mut files = Vec::new();
@@ -621,108 +621,217 @@ fn result_ok_type(output: &ReturnType) -> syn::Result<Option<Type>> {
 
 // --- Event define-sites: the filesystem's answer to "which topics exist" -----------
 
-/// Every `(topic, version)` pair the `define(` calls in one source file declare, panicking
-/// (naming `file_label`) on a pair defined twice or a site it cannot parse. Comment-filtered
-/// text scan (skip lines whose trimmed content starts with `//`), same tolerance level as
-/// archcheck's text tripwires -- this is not a Rust parser, just a drift detector for the
-/// `(topic, version)` pair that follows each `define(` call.
+/// The workspace directories [`event_define_sites`] walks for `bus::define` calls.
+const DEFINE_SCAN_ROOTS: [&str; 7] = ["api", "core", "modules", "cmd", "demos", "tools", "weles"];
+
+/// One call to `bus::define` in a source file: its 1-based line and its arguments.
+struct DefineCall {
+    line: usize,
+    args: Vec<syn::Expr>,
+}
+
+/// Finds the `bus::define` calls of one parsed file. A call counts when its path is
+/// `bus::define` or a single name the file's `use` items bind to `bus::define` (the plain
+/// name, an `as` alias or a `bus::*` glob); a turbofish does not change the path.
+/// Items under `#[cfg(test)]` are skipped.
+struct DefineFinder<'a> {
+    file_label: &'a str,
+    names: BTreeSet<String>,
+    calls: Vec<DefineCall>,
+}
+
+fn is_cfg_test(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| match &attr.meta {
+        syn::Meta::List(list) => list.path.is_ident("cfg") && list.tokens.to_string() == "test",
+        _ => false,
+    })
+}
+
+fn item_attrs(item: &syn::Item) -> &[syn::Attribute] {
+    use syn::Item;
+    match item {
+        Item::Const(i) => &i.attrs,
+        Item::Enum(i) => &i.attrs,
+        Item::ExternCrate(i) => &i.attrs,
+        Item::Fn(i) => &i.attrs,
+        Item::ForeignMod(i) => &i.attrs,
+        Item::Impl(i) => &i.attrs,
+        Item::Macro(i) => &i.attrs,
+        Item::Mod(i) => &i.attrs,
+        Item::Static(i) => &i.attrs,
+        Item::Struct(i) => &i.attrs,
+        Item::Trait(i) => &i.attrs,
+        Item::TraitAlias(i) => &i.attrs,
+        Item::Type(i) => &i.attrs,
+        Item::Union(i) => &i.attrs,
+        Item::Use(i) => &i.attrs,
+        _ => &[],
+    }
+}
+
+/// `true` when `path` (leading `::` dropped) names `bus::define`.
+fn is_bus_define(path: &[String]) -> bool {
+    path.len() == 2 && path[0] == "bus" && path[1] == "define"
+}
+
+impl DefineFinder<'_> {
+    /// Binds the local names a `use` tree gives `bus::define`, panicking on a `pub`
+    /// re-export: a second path to `bus::define` would hide its callers from this scan.
+    fn bind_use(&mut self, tree: &syn::UseTree, prefix: &mut Vec<String>, public: bool) {
+        let (full, local) = match tree {
+            syn::UseTree::Path(p) => {
+                prefix.push(p.ident.to_string());
+                self.bind_use(&p.tree, prefix, public);
+                prefix.pop();
+                return;
+            }
+            syn::UseTree::Group(g) => {
+                for tree in &g.items {
+                    self.bind_use(tree, prefix, public);
+                }
+                return;
+            }
+            syn::UseTree::Name(n) => (n.ident.to_string(), n.ident.to_string()),
+            syn::UseTree::Rename(r) => (r.ident.to_string(), r.rename.to_string()),
+            syn::UseTree::Glob(_) => {
+                if prefix.len() == 1 && prefix[0] == "bus" {
+                    self.names.insert("define".to_string());
+                }
+                return;
+            }
+        };
+        let mut path = prefix.clone();
+        path.push(full);
+        if is_bus_define(&path) {
+            assert!(
+                !public,
+                "{}: re-exports `bus::define` -- call `bus::define` directly so the \
+                 define-site scan sees every call",
+                self.file_label
+            );
+            self.names.insert(local);
+        }
+    }
+
+    /// Records the call when `func` is `bus::define`.
+    fn record(&mut self, func: &syn::Expr, args: Vec<syn::Expr>) {
+        let syn::Expr::Path(p) = func else { return };
+        let path: Vec<String> = p.path.segments.iter().map(|s| s.ident.to_string()).collect();
+        if is_bus_define(&path) || (path.len() == 1 && self.names.contains(&path[0])) {
+            let line = p.path.segments[0].ident.span().start().line;
+            self.calls.push(DefineCall { line, args });
+        }
+    }
+}
+
+impl<'ast> syn::visit::Visit<'ast> for DefineFinder<'_> {
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        if !is_cfg_test(item_attrs(item)) {
+            syn::visit::visit_item(self, item);
+        }
+    }
+
+    fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+        if !is_cfg_test(&item.attrs) {
+            syn::visit::visit_impl_item_fn(self, item);
+        }
+    }
+
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        let public = !matches!(item.vis, syn::Visibility::Inherited);
+        self.bind_use(&item.tree, &mut Vec::new(), public);
+    }
+
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        self.record(&call.func, call.args.iter().cloned().collect());
+        syn::visit::visit_expr_call(self, call);
+    }
+
+    /// A macro body is opaque to syn: one that mentions a define name is parsed as
+    /// comma-separated expressions, and one that does not parse that way panics rather
+    /// than hide a call.
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        fn mentions(tokens: proc_macro2::TokenStream, names: &BTreeSet<String>) -> bool {
+            tokens.into_iter().any(|tree| match tree {
+                proc_macro2::TokenTree::Ident(i) => i == "define" || names.contains(&i.to_string()),
+                proc_macro2::TokenTree::Group(g) => mentions(g.stream(), names),
+                _ => false,
+            })
+        }
+        if !mentions(mac.tokens.clone(), &self.names) {
+            return;
+        }
+        let parser = syn::punctuated::Punctuated::<syn::Expr, Token![,]>::parse_terminated;
+        let exprs = mac.parse_body_with(parser).unwrap_or_else(|e| {
+            panic!(
+                "{}:{}: a macro body mentions `define` and is not a list of expressions -- \
+                 the define-site scan cannot read it: {e}",
+                self.file_label,
+                mac.path.segments[0].ident.span().start().line
+            )
+        });
+        for expr in &exprs {
+            syn::visit::Visit::visit_expr(self, expr);
+        }
+    }
+}
+
+/// Every non-test `bus::define` call in one source file. The file's top-level `use` items
+/// are bound before any call is matched, so a `use` below its first call still counts.
+fn define_calls(file_label: &str, text: &str) -> Vec<DefineCall> {
+    let file = syn::parse_file(text)
+        .unwrap_or_else(|e| panic!("{file_label}: not parseable as Rust: {e}"));
+    let mut finder = DefineFinder { file_label, names: BTreeSet::new(), calls: Vec::new() };
+    for item in &file.items {
+        if let syn::Item::Use(u) = item {
+            if !is_cfg_test(&u.attrs) {
+                syn::visit::Visit::visit_item_use(&mut finder, u);
+            }
+        }
+    }
+    syn::visit::Visit::visit_file(&mut finder, &file);
+    finder.calls
+}
+
+/// Every `(topic, version)` pair the `bus::define` calls in one source file declare,
+/// panicking (naming `file_label` and the line) on a pair defined twice or on a topic or
+/// version that is not a literal. The file is parsed with syn, so a call in a comment or
+/// a string is not a site, and the turbofish, `bus::define` and aliased forms are.
 ///
 /// Keyed on `(topic, version)`, NOT topic alone: a legal ADDITIVE v2 `define(...)` site
 /// living beside its v1 (CLAUDE.md hard constraint 6 -- evolve events additively, never
 /// mutate a published shape) is two distinct, valid define-sites for the same topic
 /// string. A topic-only key would treat the v2 site as a duplicate of v1 and panic on
-/// every additive event evolution -- exactly the dead-gate failure mode this scan must
-/// not repeat.
-///
-/// Tolerance (deliberate, no lexer): this is a text scan, not Rust parsing. A `define(`
-/// occurrence inside a string literal or a block comment WILL be picked up as a phantom
-/// site. That is acceptable because the failure mode is loud, never silent: a phantom
-/// site either fails version parsing (panic here) or surfaces as an extra declared topic
-/// that each caller's exact-set assert rejects (topiccheck compares against the compiled
-/// `EventContract` values in `defined_topics()`, audit against `DURABLE_TOPICS` plus
-/// `NOT_LOGGED`) -- it can never make
-/// the gate pass something it should have failed.
+/// every additive event evolution.
 pub fn parse_define_sites(file_label: &str, text: &str) -> BTreeSet<(String, u32)> {
     let mut sites: BTreeSet<(String, u32)> = BTreeSet::new();
-    for line in text.lines() {
-        let t = line.trim_start();
-        if t.starts_with("//") {
-            continue;
+    for DefineCall { line, args } in define_calls(file_label, text) {
+        let at = format!("{file_label}:{line}");
+        let Some(syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(topic), .. })) = args.first()
+        else {
+            panic!("{at}: a `define` call's topic is not a string literal");
+        };
+        let topic = topic.value();
+        let Some(syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Int(version), .. })) = args.get(1)
+        else {
+            panic!("{at}: `define(\"{topic}\", ...)` version argument is not an integer literal");
+        };
+        // syn reads `1_0` as 10 and `0x10` as 16; the gate takes the literal as written.
+        let written = version.to_string();
+        if !written.chars().all(|c| c.is_ascii_digit()) {
+            panic!(
+                "{at}: `define(\"{topic}\", ...)` version token {written:?} is not a plain \
+                 decimal integer literal"
+            );
         }
-        // Scan EVERY `define(` occurrence on the line, not only the first -- two defines
-        // packed onto one line must both be recorded, or a real site would be silently
-        // skipped.
-        let mut remaining = t;
-        while let Some((_, rest)) = remaining.split_once("define(") {
-            remaining = rest;
-            let Some(start) = rest.find('"') else {
-                panic!(
-                    "{file_label}: a `define(` call has no string-literal first argument on \
-                     the same line -- the scan assumes `define(\"topic\", <version>, ...)` \
-                     on one line: {line:?}"
-                );
-            };
-            let after_quote = &rest[start + 1..];
-            let end = after_quote.find('"').unwrap_or_else(|| {
-                panic!(
-                    "{file_label}: unterminated string literal after `define(` in line {line:?}"
-                )
-            });
-            let topic = &after_quote[..end];
-
-            // Parse the version argument: skip whitespace, expect exactly one comma, skip
-            // whitespace, then take a run of ASCII digits as the u32 literal. A version
-            // token that is NOT a plain decimal integer literal -- a const name, a line
-            // wrap that puts the version on the next line, nothing at all, or a digit run
-            // glued to more token characters (`1_0`, `0x10`) -- MUST panic here, never
-            // silently skip or truncate the site. A silent skip is the same dead-gate
-            // class Step 1 of this remediation just closed (a check that looks like it
-            // validates something but quietly excludes the case that would fail it); this
-            // scan does not get to reintroduce that pattern for the version field.
-            let after_topic = &after_quote[end + 1..];
-            let after_comma = after_topic.trim_start().strip_prefix(',').unwrap_or_else(|| {
-                panic!(
-                    "{file_label}: `define(\"{topic}\", ...)` is not followed by a `,` and a \
-                     version literal on the same line -- cannot parse the version: {line:?}"
-                )
-            });
-            let version_field = after_comma.trim_start();
-            let digits: String =
-                version_field.chars().take_while(|c| c.is_ascii_digit()).collect();
-            if digits.is_empty() {
-                panic!(
-                    "{file_label}: `define(\"{topic}\", ...)` version argument is not an \
-                     integer literal on the same line (found {version_field:?}) -- a const \
-                     name or a version wrapped onto the next line cannot be scanned by this \
-                     text-based drift check; keep `define(\"topic\", <u32 literal>, ...)` on \
-                     one line: {line:?}"
-                );
-            }
-            // Boundary check: the digit run must END the token. `take_while` alone would
-            // silently TRUNCATE `1_0` to 1 or `0x10` to 0 -- a wrong version recorded
-            // without a peep. The compiled-contract drift assert would still catch the
-            // mismatch loudly downstream, but this scan's own contract is loud failure at
-            // the site, same as the non-literal case.
-            if let Some(next) = version_field[digits.len()..].chars().next() {
-                if next == '_' || next.is_ascii_alphanumeric() {
-                    panic!(
-                        "{file_label}: `define(\"{topic}\", ...)` version token is not a \
-                         plain decimal integer literal (found {version_field:?}) -- \
-                         separators (`1_0`) and radix prefixes (`0x10`) are rejected, not \
-                         truncated: {line:?}"
-                    );
-                }
-            }
-            let version: u32 = digits.parse().unwrap_or_else(|e| {
-                panic!("{file_label}: version literal {digits:?} failed to parse as u32: {e}")
-            });
-
-            if !sites.insert((topic.to_string(), version)) {
-                panic!(
-                    "{file_label}: (topic, version) = ({topic:?}, {version}) is defined more \
-                     than once -- the define-site scan assumes one define per (topic, version) pair"
-                );
-            }
+        let version: u32 = written.parse().unwrap_or_else(|e| {
+            panic!("{at}: version literal {written:?} failed to parse as u32: {e}")
+        });
+        if !sites.insert((topic.clone(), version)) {
+            panic!(
+                "{at}: (topic, version) = ({topic:?}, {version}) is defined more than once -- \
+                 the define-site scan assumes one define per (topic, version) pair"
+            );
         }
     }
     sites
@@ -734,8 +843,7 @@ pub fn parse_define_sites(file_label: &str, text: &str) -> BTreeSet<(String, u32
 pub fn union_define_sites<'a>(
     files: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> BTreeSet<(String, u32)> {
-    let mut origin: std::collections::BTreeMap<(String, u32), String> =
-        std::collections::BTreeMap::new();
+    let mut origin: BTreeMap<(String, u32), String> = BTreeMap::new();
     for (label, text) in files {
         for site in parse_define_sites(label, text) {
             if let Some(first) = origin.get(&site) {
@@ -751,49 +859,86 @@ pub fn union_define_sites<'a>(
     origin.into_keys().collect()
 }
 
-/// Every `(topic, version)` pair a `define(` call declares under
-/// `<workspace_root>/api/<domain>/events/src/` and `<workspace_root>/core/controlplane/src/`
-/// -- the repository's one filesystem answer to "which event topics exist". A gate that
-/// keeps its own topic list (topiccheck's `defined_topics()`, audit's `DURABLE_TOPICS` plus
-/// `NOT_LOGGED`) diffs that list against this set, so an events crate nobody added to the
-/// list fails the gate instead of being skipped by it. Every source file of each crate is
-/// scanned ([`contract_sources`]), not only `lib.rs`.
-///
-/// Panics, naming the path, on an unreadable directory or file, on finding no source file
-/// at all, and on any site [`parse_define_sites`] or [`union_define_sites`] rejects.
-pub fn event_define_sites(workspace_root: &Path) -> BTreeSet<(String, u32)> {
-    let api_dir = workspace_root.join("api");
-    let mut src_dirs = Vec::new();
-    for entry in std::fs::read_dir(&api_dir)
-        .unwrap_or_else(|e| panic!("failed to read {}: {e}", api_dir.display()))
-    {
-        let entry = entry.expect("readable dir entry");
-        if !entry.file_type().expect("file type").is_dir() {
-            continue;
+/// `true` for a path (relative to the workspace root) under `api/<domain>/events/src/` or
+/// `core/controlplane/src/`, the only places an event may be declared.
+fn is_define_home(rel: &Path) -> bool {
+    let parts: Vec<&str> = rel.iter().filter_map(|p| p.to_str()).collect();
+    matches!(parts.as_slice(), ["api", _, "events", "src", ..])
+        || matches!(parts.as_slice(), ["core", "controlplane", "src", ..])
+}
+
+/// Every non-test `.rs` file under the [`DEFINE_SCAN_ROOTS`] of `workspace_root`, sorted,
+/// skipping `target/`, `tests/`, dot directories and `core/bus` (which defines `define`).
+fn define_scan_files(workspace_root: &Path) -> Vec<PathBuf> {
+    let mut pending: Vec<PathBuf> = DEFINE_SCAN_ROOTS
+        .iter()
+        .map(|root| workspace_root.join(root))
+        .filter(|dir| dir.is_dir())
+        .collect();
+    let bus = workspace_root.join("core").join("bus");
+    let mut files = Vec::new();
+    while let Some(dir) = pending.pop() {
+        let entries = std::fs::read_dir(&dir)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", dir.display()));
+        for entry in entries {
+            let path = entry.expect("readable dir entry").path();
+            if path.is_dir() {
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                let skip = name == "target" || name == "tests" || name.starts_with('.');
+                if !skip && path != bus {
+                    pending.push(path);
+                }
+            } else if is_contract_source(&path) {
+                files.push(path);
+            }
         }
-        let src_dir = entry.path().join("events").join("src");
-        if !src_dir.is_dir() {
-            continue; // domain has no events crate -- nothing to scan
-        }
-        src_dirs.push(src_dir);
     }
-    src_dirs.push(workspace_root.join("core").join("controlplane").join("src"));
-    let mut files: Vec<(String, String)> = Vec::new();
-    for src_dir in src_dirs {
-        for path in contract_sources(&src_dir)
-            .unwrap_or_else(|e| panic!("failed to read {}: {e}", src_dir.display()))
-        {
-            let text = std::fs::read_to_string(&path)
-                .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
-            files.push((path.display().to_string(), text));
+    files.sort();
+    files
+}
+
+/// Every `(topic, version)` pair a `bus::define` call declares -- the repository's one
+/// filesystem answer to "which event topics exist". A gate that keeps its own topic list
+/// (topiccheck's `defined_topics()`, audit's `DURABLE_TOPICS` plus `NOT_LOGGED`) diffs
+/// that list against this set, so an events crate nobody added to the list fails the gate
+/// instead of being skipped by it.
+///
+/// Every non-test source file of the workspace is parsed ([`define_scan_files`]), and a
+/// `bus::define` call outside `api/<domain>/events/src/` and `core/controlplane/src/`
+/// panics with its file and line, so every topic comes from those two homes.
+///
+/// Panics, naming the path, on an unreadable directory or file, on a file syn cannot
+/// parse, on finding no define site at all, and on any site [`parse_define_sites`] or
+/// [`union_define_sites`] rejects.
+pub fn event_define_sites(workspace_root: &Path) -> BTreeSet<(String, u32)> {
+    let mut homes: Vec<(String, String)> = Vec::new();
+    let mut strays: Vec<String> = Vec::new();
+    for path in define_scan_files(workspace_root) {
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        let label = path.display().to_string();
+        let rel = path.strip_prefix(workspace_root).expect("scanned file under the root");
+        if is_define_home(rel) {
+            homes.push((label, text));
+        } else {
+            for call in define_calls(&label, &text) {
+                strays.push(format!("{label}:{}", call.line));
+            }
         }
     }
     assert!(
-        !files.is_empty(),
-        "expected at least one api/*/events source file to scan under {}",
+        strays.is_empty(),
+        "`bus::define` called outside api/<domain>/events/src and core/controlplane/src -- \
+         declare the event in its domain's events crate: {}",
+        strays.join(", ")
+    );
+    let sites = union_define_sites(homes.iter().map(|(l, t)| (l.as_str(), t.as_str())));
+    assert!(
+        !sites.is_empty(),
+        "expected at least one event define site under {}",
         workspace_root.display()
     );
-    union_define_sites(files.iter().map(|(l, t)| (l.as_str(), t.as_str())))
+    sites
 }
 
 #[cfg(test)]

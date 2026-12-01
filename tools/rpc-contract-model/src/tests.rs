@@ -290,12 +290,16 @@ fn contract_only_violations_on_an_unscannable_root_is_loud() {
 
 // --- parse_define_sites / union_define_sites -------------------------------------
 
+/// A source file that imports `bus::define` and runs `body` inside a function.
+fn defines(body: &str) -> String {
+    format!("use bus::{{define, HistoryPolicy}};\nfn declare() {{\n{body}}}\n")
+}
+
 #[test]
 fn parse_define_sites_treats_additive_v2_beside_v1_as_two_clean_sites() {
-    // The point of this whole fix: a v1 define beside a legal additive v2 define for the
-    // SAME topic must NOT panic. Under the old topic-only dedup this fixture panicked.
-    let text = "define(\"x\", 1, HistoryPolicy::KeepForever);\ndefine(\"x\", 2, HistoryPolicy::KeepForever);\n";
-    let sites = parse_define_sites("fixture", text);
+    // A v1 define beside a legal additive v2 define for the SAME topic must NOT panic.
+    let text = defines("define(\"x\", 1, HistoryPolicy::KeepForever);\ndefine(\"x\", 2, HistoryPolicy::KeepForever);\n");
+    let sites = parse_define_sites("fixture", &text);
     assert_eq!(
         sites,
         BTreeSet::from([("x".to_string(), 1), ("x".to_string(), 2)])
@@ -305,8 +309,8 @@ fn parse_define_sites_treats_additive_v2_beside_v1_as_two_clean_sites() {
 #[test]
 #[should_panic(expected = "defined more than once")]
 fn parse_define_sites_panics_on_a_genuine_duplicate_topic_version_pair() {
-    let text = "define(\"x\", 1, HistoryPolicy::KeepForever);\ndefine(\"x\", 1, HistoryPolicy::KeepForever);\n";
-    parse_define_sites("fixture", text);
+    let text = defines("define(\"x\", 1, HistoryPolicy::KeepForever);\ndefine(\"x\", 1, HistoryPolicy::KeepForever);\n");
+    parse_define_sites("fixture", &text);
 }
 
 #[test]
@@ -314,56 +318,95 @@ fn parse_define_sites_panics_on_a_genuine_duplicate_topic_version_pair() {
 fn parse_define_sites_panics_on_a_non_literal_version() {
     // A const token (or any non-integer version argument) must fail loudly, never be
     // silently skipped -- this scan is a gate, not a best-effort hint.
-    let text = "define(\"x\", VERSION, HistoryPolicy::KeepForever);\n";
-    parse_define_sites("fixture", text);
+    let text = defines("define(\"x\", VERSION, HistoryPolicy::KeepForever);\n");
+    parse_define_sites("fixture", &text);
 }
 
 #[test]
-fn parse_define_sites_non_literal_panic_names_the_file_label() {
-    // The label pin, separate from the branch pin above: the panic must say WHICH file.
-    let text = "define(\"x\", VERSION, HistoryPolicy::KeepForever);\n";
-    let err = std::panic::catch_unwind(|| parse_define_sites("api/x/events/src/lib.rs", text))
+#[should_panic(expected = "topic is not a string literal")]
+fn parse_define_sites_panics_on_a_non_literal_topic() {
+    let text = defines("define(TOPIC, 1, HistoryPolicy::KeepForever);\n");
+    parse_define_sites("fixture", &text);
+}
+
+#[test]
+fn parse_define_sites_non_literal_panic_names_the_file_and_line() {
+    // The label pin, separate from the branch pin above: the panic must say WHERE.
+    let text = defines("define(\"x\", VERSION, HistoryPolicy::KeepForever);\n");
+    let err = std::panic::catch_unwind(|| parse_define_sites("api/x/events/src/lib.rs", &text))
         .expect_err("non-literal version must panic");
     let msg = err.downcast_ref::<String>().expect("panic payload is a String");
-    assert!(msg.contains("api/x/events/src/lib.rs"), "{msg}");
+    assert!(msg.contains("api/x/events/src/lib.rs:3"), "{msg}");
     assert!(msg.contains("is not an integer literal"), "{msg}");
 }
 
 #[test]
 #[should_panic(expected = "not a plain decimal integer literal")]
 fn parse_define_sites_rejects_underscore_separated_version_instead_of_truncating() {
-    // `take_while(is_ascii_digit)` alone would read `1_0` as version 1 -- silently
-    // recording the wrong version. The boundary check must reject, not truncate.
-    let text = "define(\"x\", 1_0, HistoryPolicy::KeepForever);\n";
-    parse_define_sites("fixture", text);
+    // syn reads `1_0` as 10: the literal as written must be rejected, not normalized.
+    let text = defines("define(\"x\", 1_0, HistoryPolicy::KeepForever);\n");
+    parse_define_sites("fixture", &text);
 }
 
 #[test]
 #[should_panic(expected = "not a plain decimal integer literal")]
 fn parse_define_sites_rejects_hex_version_instead_of_truncating() {
-    // `0x10` would truncate to version 0 under take_while alone.
-    let text = "define(\"x\", 0x10, HistoryPolicy::KeepForever);\n";
-    parse_define_sites("fixture", text);
+    let text = defines("define(\"x\", 0x10, HistoryPolicy::KeepForever);\n");
+    parse_define_sites("fixture", &text);
 }
 
 #[test]
-fn parse_define_sites_scans_every_define_on_one_line() {
-    // Two defines packed onto one physical line: a first-occurrence-only scan would
-    // silently drop the second site.
-    let text = "define(\"x\", 1, H::K); define(\"y\", 2, H::K);\n";
-    let sites = parse_define_sites("fixture", text);
-    assert_eq!(
-        sites,
-        BTreeSet::from([("x".to_string(), 1), ("y".to_string(), 2)])
+fn parse_define_sites_reads_every_call_form() {
+    // One line holding two calls, a qualified path, a turbofish, a call nested in a
+    // closure and one inside a macro body.
+    let text = defines(
+        "define(\"a\", 1, H::K); define(\"b\", 1, H::K);\n\
+         bus::define::<u8>(\"c\", 1, H::K);\n\
+         let _ = LazyLock::new(|| define::<u8>(\"d\", 1, H::K));\n\
+         let _ = vec![define::<u8>(\"e\", 1, H::K)];\n",
     );
+    let sites = parse_define_sites("fixture", &text);
+    let topics: Vec<&str> = sites.iter().map(|(t, _)| t.as_str()).collect();
+    assert_eq!(topics, ["a", "b", "c", "d", "e"]);
+}
+
+#[test]
+fn parse_define_sites_ignores_comments_strings_and_unrelated_defines() {
+    // Not `bus::define`: a comment, a string, a method and a free fn with no `use`.
+    let text = "// define(\"a\", 1, H::K);\n\
+                fn f() { let _ = \"define(\\\"b\\\", 1, H::K)\"; x.define(\"c\", 1); define(\"d\", 1); }\n";
+    assert!(parse_define_sites("fixture", text).is_empty());
+}
+
+#[test]
+fn parse_define_sites_follows_a_use_alias_and_a_glob() {
+    let aliased = "use bus::define as declare;\nfn f() { declare::<u8>(\"a\", 1, H::K); }\n";
+    let globbed = "use bus::*;\nfn f() { define(\"b\", 1, H::K); }\n";
+    assert_eq!(parse_define_sites("a", aliased), BTreeSet::from([("a".to_string(), 1)]));
+    assert_eq!(parse_define_sites("b", globbed), BTreeSet::from([("b".to_string(), 1)]));
+}
+
+#[test]
+fn parse_define_sites_skips_cfg_test_items() {
+    let text = "use bus::define;\n\
+                #[cfg(test)]\nmod tests { fn f() { define(\"a\", 1, H::K); } }\n\
+                #[cfg(test)]\nfn g() { define(\"b\", 1, H::K); }\n\
+                struct S;\nimpl S {\n#[cfg(test)]\nfn h() { define(\"c\", 1, H::K); }\n}\n";
+    assert!(parse_define_sites("fixture", text).is_empty());
+}
+
+#[test]
+#[should_panic(expected = "re-exports `bus::define`")]
+fn parse_define_sites_rejects_a_reexport() {
+    // A `pub use` would let other crates call `define` under a path this scan cannot see.
+    parse_define_sites("fixture", "pub use bus::define;\n");
 }
 
 #[test]
 fn union_define_sites_merges_distinct_sites_across_files() {
-    let got = union_define_sites([
-        ("file-a", "define(\"x\", 1, H::K);\n"),
-        ("file-b", "define(\"y\", 1, H::K);\ndefine(\"x\", 2, H::K);\n"),
-    ]);
+    let a = defines("define(\"x\", 1, H::K);\n");
+    let b = defines("define(\"y\", 1, H::K);\ndefine(\"x\", 2, H::K);\n");
+    let got = union_define_sites([("file-a", a.as_str()), ("file-b", b.as_str())]);
     assert_eq!(
         got,
         BTreeSet::from([
@@ -378,14 +421,97 @@ fn union_define_sites_merges_distinct_sites_across_files() {
 fn union_define_sites_panics_naming_both_files_on_a_cross_file_duplicate() {
     // The cross-file duplicate path: same (topic, version) defined in two files must
     // panic and name BOTH file labels.
+    let text = defines("define(\"x\", 1, H::K);\n");
     let err = std::panic::catch_unwind(|| {
-        union_define_sites([
-            ("file-a", "define(\"x\", 1, H::K);\n"),
-            ("file-b", "define(\"x\", 1, H::K);\n"),
-        ])
+        union_define_sites([("file-a", text.as_str()), ("file-b", text.as_str())])
     })
     .expect_err("cross-file duplicate (topic, version) must panic");
     let msg = err.downcast_ref::<String>().expect("panic payload is a String");
     assert!(msg.contains("file-a") && msg.contains("file-b"), "{msg}");
     assert!(msg.contains("duplicate define-site across files"), "{msg}");
+}
+
+// --- event_define_sites on a fixture workspace -------------------------------------
+
+/// A workspace root holding an empty `core/controlplane/src/lib.rs` plus `files`.
+fn define_root(label: &str, files: &[(&str, &str)]) -> PathBuf {
+    let root = temp_dir(label);
+    let mut all = vec![("core/controlplane/src/lib.rs", "")];
+    all.extend_from_slice(files);
+    for (rel, text) in all {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    root
+}
+
+/// The turbofish form compiles and declares an event; a scan for the literal `define(`
+/// never saw it, so the topic was missing from every gate's declared set.
+#[test]
+fn a_turbofish_define_in_a_new_events_crate_is_a_site() {
+    let root = define_root(
+        "turbofish",
+        &[(
+            "api/z/events/src/lib.rs",
+            "use bus::{define, EventType, HistoryPolicy};\n\
+             pub static MADE: LazyLock<EventType<Made>> =\n\
+                 LazyLock::new(|| define::<Made>(\"z.made\", 1, HistoryPolicy::KeepForever));\n",
+        )],
+    );
+    let got = event_define_sites(&root);
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(got, BTreeSet::from([("z.made".to_string(), 1)]));
+}
+
+#[test]
+fn an_aliased_define_in_an_events_module_is_a_site() {
+    let root = define_root(
+        "alias",
+        &[(
+            "api/z/events/src/topics/more.rs",
+            "use bus::define as d;\nfn f() { d(\"z.aliased\", 2, H::K); }\n",
+        )],
+    );
+    let got = event_define_sites(&root);
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(got, BTreeSet::from([("z.aliased".to_string(), 2)]));
+}
+
+/// A define outside the two homes would declare a topic no gate reads.
+#[test]
+fn a_define_in_a_module_crate_panics_naming_file_and_line() {
+    let root = define_root(
+        "stray",
+        &[
+            ("api/z/events/src/lib.rs", "use bus::define;\nfn f() { define(\"z.a\", 1, H::K); }\n"),
+            ("modules/x/src/lib.rs", "use bus::define;\n\nfn f() { define(\"x.a\", 1, H::K); }\n"),
+        ],
+    );
+    let err = std::panic::catch_unwind(|| event_define_sites(&root))
+        .expect_err("a define outside the homes must panic");
+    let _ = std::fs::remove_dir_all(&root);
+    let msg = err.downcast_ref::<String>().expect("panic payload is a String");
+    assert!(msg.contains("called outside api/<domain>/events/src"), "{msg}");
+    let stray = Path::new("modules").join("x").join("src").join("lib.rs");
+    assert!(msg.contains(&format!("{}:3", stray.display())), "{msg}");
+}
+
+#[test]
+fn cfg_test_and_test_file_defines_are_ignored() {
+    let root = define_root(
+        "cfgtest",
+        &[
+            ("api/z/events/src/lib.rs", "use bus::define;\nfn f() { define(\"z.a\", 1, H::K); }\n"),
+            (
+                "modules/x/src/lib.rs",
+                "#[cfg(test)]\nmod t { use bus::define; fn f() { define(\"x.a\", 1, H::K); } }\n",
+            ),
+            ("modules/x/src/tests.rs", "use bus::define;\nfn f() { define(\"x.b\", 1, H::K); }\n"),
+            ("modules/x/tests/it.rs", "use bus::define;\nfn f() { define(\"x.c\", 1, H::K); }\n"),
+        ],
+    );
+    let got = event_define_sites(&root);
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(got, BTreeSet::from([("z.a".to_string(), 1)]));
 }
