@@ -1,6 +1,6 @@
 # Admin
 
-Last updated: 2026-11-28
+Last updated: 2026-12-01
 
 ## In progress
 
@@ -480,6 +480,20 @@ _None._
   run the player shows "Last seen —" and drops out of the 24h count. Fix options: keep stale
   families 24h before pruning them, or stamp a `players.last_seen_at` column on every mint
   (modules/accounts/src/store.rs).
+
+### Known limits (lore-admin-pages step 9f)
+
+- [ ] **Declared params are not checked against the portal's reserved query keys**
+  `PageDecl::params` and `Point::EntityTab::params` are not checked at manifest admission against the
+  keys the portal itself uses (`entity`, `tab`, `q`, `cursor`, `before`, `range`, state), so a
+  declared `cursor` or `q` would be overwritten or collide (core/admin/src/routes.rs ~:458-462,
+  :593-596, :669, :678-681). No manifest declares one today. Owner decision 2026-12-01: leave as is.
+- [ ] **No per-row link carrier for a row action**
+  A `Then::Link` on `ActionPoint::RowAction` is drawn as one fixed URL from the manifest
+  (core/admin/src/routes.rs:224-227); `render::bind` (core/admin/src/render/action.rs:74-87) adds the
+  row's entity only to the action URL, never to `href`. So a row menu cannot open each row's entity or
+  tab; the Lore Repositories row menu (Open, Protected branches) and the repository header More menu are
+  left out. Owner decision 2026-12-01: leave as is.
 
 ### Deferred
 

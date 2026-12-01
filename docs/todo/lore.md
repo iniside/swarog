@@ -23,6 +23,13 @@ _None._
 - [ ] **No copy carrier for the clone URL outside a panel's code block**
   The repository header's Clone URL and the Repositories row menu's "Copy clone URL" cannot be copied:
   `Then::Copy` copies only a panel's `PropertyList::code` (`core/controlplane`), and neither place is one.
+- [ ] **The Protection switch always starts off**
+  loreserver has no call that reads a branch's protection back, so the repository's Protection form
+  (`modules/lore/src/admin.rs`) cannot show the current state; its help text says so. Needs a loreserver API.
+  Owner decision 2026-12-01: leave as is.
+- [ ] **No row menu on the Repositories table or More menu on the repository header**
+  The mockup's Open and Protected branches row actions need a per-row link carrier the portal lacks; see
+  `docs/todo/admin.md` (lore-admin-pages step 9f). The name cell links to the repository instead.
 
 ### Known limits (lore-event-bridge step 4d)
 
