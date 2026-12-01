@@ -14,7 +14,7 @@ use controlplane::{
     FieldKind, FilterDef, FilterKind, FormSpec, InvokeCall, InvokeOutcome, KpiTile, Layout, Link,
     Manifest, NavEntry, Noun, PageDecl, PageInfo, Palette, PanelBody, PanelQuery, Point,
     PrepareCall, Primitive, PropertyList, Provider, ReasonReq, Role, Row, SearchDecl, SearchHit,
-    SearchQuery, SecretReveal, SortDir, Then, DEFAULT_PANEL_DEADLINE_MS,
+    SearchQuery, SecretReveal, SortDir, Then, Tone, DEFAULT_PANEL_DEADLINE_MS,
     DEFAULT_SEARCH_DEADLINE_MS,
 };
 use controlplane::{decode_field, duration_secs, encode_field, order, FieldValue};
@@ -28,7 +28,7 @@ use crate::clients::{
     MAX_REDIRECT_URIS, MAX_ROOT_DOMAINS, MIN_DEVICE_CODE_TTL_SECS,
 };
 use crate::secret;
-use crate::signing_keys::{RotateRefusal, PUBLISH_WINDOW, RETIRE_AFTER};
+use crate::signing_keys::{KeyRow, RotateRefusal, KEYS_SHOWN, PUBLISH_WINDOW, RETIRE_AFTER};
 use crate::web::token::exact_audience;
 
 use crate::providers::{EPIC, GOOGLE, GUEST, PASSWORD};
@@ -70,6 +70,8 @@ pub(crate) const SET_DEVICE_CODE_TTL: &str = "device-code-ttl";
 /// The OIDC clients page, its table and the client entity its rows bind.
 pub(crate) const CLIENTS_PAGE: &str = "clients";
 pub(crate) const CLIENTS: &str = "clients";
+/// The signing keys panel under the clients table.
+pub(crate) const SIGNING_KEYS: &str = "signing-keys";
 const CLIENT_KIND: &str = "oidc_client";
 
 /// Create client's fields; its display name is [`FIELD_DISPLAY_NAME`].
@@ -526,6 +528,51 @@ pub(crate) fn clients_body(rows: &[ClientRow]) -> PanelBody {
     }
 }
 
+/// The signing keys, newest first, each status a tag: active ok, retiring warn, retired plain.
+pub(crate) fn signing_keys_body(rows: &[KeyRow]) -> PanelBody {
+    if rows.is_empty() {
+        return PanelBody::new(Primitive::Empty { title: NO_SIGNING_KEYS.to_string(), detail: String::new() });
+    }
+    let row = |key: &KeyRow| {
+        let tone = match key.status.as_str() {
+            "active" => Some(Tone::Ok),
+            "retiring" => Some(Tone::Warn),
+            _ => None,
+        };
+        Row {
+            entity: None,
+            cells: vec![
+                text(CellKind::Mono, key.kid.clone()),
+                Cell { tone, ..text(CellKind::Label, key.status.clone()) },
+                text(CellKind::Dim, key.created.clone()),
+            ],
+            highlight: false,
+            item: None,
+            actions: Vec::new(),
+        }
+    };
+    let table = DataTable {
+        columns: vec![
+            column("kid", "Kid", CellKind::Mono),
+            column("status", "Status", CellKind::Label),
+            column("created", "Created", CellKind::Dim),
+        ],
+        rows: rows.iter().map(row).collect(),
+        page: PageInfo { next_cursor: None, size: 0, total: None },
+        filters: Vec::new(),
+        search_placeholder: None,
+        selectable: false,
+        list_columns_for: None,
+        list_columns_at: 0,
+        item_noun: Some(Noun::new("key", "keys")),
+    };
+    let meta = if rows.len() as i64 >= KEYS_SHOWN { format!("newest {KEYS_SHOWN}") } else { rows.len().to_string() };
+    PanelBody { meta: Some(meta), ..PanelBody::new(Primitive::DataTable(table)) }
+}
+
+/// The signing keys panel's title when the table holds none.
+pub(crate) const NO_SIGNING_KEYS: &str = "No signing keys";
+
 fn player_ref(id: &str) -> EntityRef {
     EntityRef {
         kind: KIND.to_string(),
@@ -780,7 +827,7 @@ fn manifest() -> Manifest {
                     .to_string(),
                 head_actions: vec![ROTATE_SIGNING_KEY.to_string(), CREATE_CLIENT.to_string()],
                 tiles: Vec::new(),
-                layout: Layout::Stack(vec![CLIENTS.to_string()]),
+                layout: Layout::Stack(vec![CLIENTS.to_string(), SIGNING_KEYS.to_string()]),
                 params: Vec::new(),
             },
         ],
@@ -830,6 +877,7 @@ fn manifest() -> Manifest {
             tab(SESSIONS, order::player_tab::ACCOUNTS_SESSIONS, "Active sessions"),
             contribution(LABEL, Point::EntityLabel { kind: KIND.to_string() }, 0, "Player", "", None),
             contribution(CLIENTS, Point::Page(CLIENTS_PAGE.to_string()), 10, "Clients", "", None),
+            contribution(SIGNING_KEYS, Point::Page(CLIENTS_PAGE.to_string()), 20, "Signing keys", "", None),
         ],
         actions: vec![
             ActionDecl {
@@ -1300,6 +1348,11 @@ impl AccountsAdmin {
         Ok(clients_body(&rows))
     }
 
+    async fn signing_keys(&self) -> Result<PanelBody, Error> {
+        let rows = self.svc.tokens.keys().listing().await.map_err(internal)?;
+        Ok(signing_keys_body(&rows))
+    }
+
     /// Create client: a generated id, named in the message. Grants and scopes are stored in
     /// their contract order. A confidential client's secret is revealed once and only its
     /// digest stored. Refuses a client whose longest token would be over
@@ -1602,6 +1655,7 @@ impl Provider for AccountsAdmin {
             SESSIONS => self.sessions(&req).await,
             LABEL => self.labels(&req).await.map(PanelBody::new),
             CLIENTS => self.clients().await,
+            SIGNING_KEYS => self.signing_keys().await,
             other => Err(Error::not_found(format!(
                 "{MODULE} has no contribution {other:?}"
             ))),

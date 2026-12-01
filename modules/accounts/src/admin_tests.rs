@@ -18,8 +18,9 @@ use super::{
     FIELD_DISPLAY_NAME,
     FIELD_EMAIL, FIELD_GRANTS, FIELD_REDIRECT_URIS, FIELD_ROOT_DOMAINS, MAX_NEEDLE_BYTES,
     PAGE_SIZE, RESET_PASSWORD, REVOKE_ALL, REVOKE_SESSION, ROTATE_SIGNING_KEY, SESSIONS_SHOWN,
-    SET_DEVICE_CODE_TTL, CLIENTS_PAGE,
+    SET_DEVICE_CODE_TTL, CLIENTS, CLIENTS_PAGE, NO_SIGNING_KEYS, SIGNING_KEYS,
 };
+use crate::signing_keys::KeyRow;
 use crate::store::FamilyRow;
 use crate::web::session::BrowserSessionRow;
 use crate::tests::{
@@ -1759,6 +1760,75 @@ async fn rotate_refuses_an_unresolved_kek_and_a_table_without_one_active_key() {
     assert_eq!(early_keys.len(), 1, "an early rotate writes nothing: {early_keys:?}");
     assert_eq!(none_active.unwrap_err().status, Status::Conflict, "no active key is a Conflict");
     assert_eq!(none_keys.len(), 1, "a refused rotate writes nothing: {none_keys:?}");
+}
+
+/// The clients page stacks the signing keys panel under the clients table, contributed on that
+/// page with its title.
+#[test]
+fn clients_page_shows_the_signing_keys_panel_under_the_clients() {
+    let m = super::manifest();
+    let page = m.pages.iter().find(|p| p.id == CLIENTS_PAGE).unwrap();
+    assert!(
+        matches!(&page.layout, controlplane::Layout::Stack(ids) if ids == &[CLIENTS.to_string(), SIGNING_KEYS.to_string()]),
+        "{:?}",
+        page.layout
+    );
+    let keys = m.contributions.iter().find(|c| c.id == SIGNING_KEYS).expect("the panel is contributed");
+    assert!(matches!(&keys.point, controlplane::Point::Page(p) if p == CLIENTS_PAGE));
+    assert_eq!(keys.title, "Signing keys");
+}
+
+/// Each status is a tag (active ok, retiring warn, retired plain), the kid is whole, and no
+/// key is an empty panel.
+#[test]
+fn signing_keys_body_tags_each_status_and_names_the_empty_table() {
+    let key = |kid: &str, status: &str| KeyRow {
+        kid: kid.to_string(),
+        status: status.to_string(),
+        created: "2026-12-01 10:00".to_string(),
+    };
+    let body = super::signing_keys_body(&[key("k-new", "active"), key("k-old", "retiring"), key("k-gone", "retired")]);
+    let Primitive::DataTable(table) = &body.primitive else { panic!("a table: {:?}", body.primitive) };
+    let cells: Vec<(&str, &str, Option<controlplane::Tone>)> = table
+        .rows
+        .iter()
+        .map(|r| (r.cells[0].value.as_str(), r.cells[1].value.as_str(), r.cells[1].tone))
+        .collect();
+    assert_eq!(
+        cells,
+        [
+            ("k-new", "active", Some(controlplane::Tone::Ok)),
+            ("k-old", "retiring", Some(controlplane::Tone::Warn)),
+            ("k-gone", "retired", None),
+        ]
+    );
+    assert_eq!(table.rows[0].cells[2].value, "2026-12-01 10:00");
+    assert_eq!(body.meta.as_deref(), Some("3"));
+    let empty = super::signing_keys_body(&[]);
+    assert!(matches!(&empty.primitive, Primitive::Empty { title, .. } if title == NO_SIGNING_KEYS));
+}
+
+/// After a rotate the panel lists the new key active above the old one retiring, each by its
+/// full kid.
+#[tokio::test]
+async fn signing_keys_panel_lists_the_new_active_key_above_the_retiring_one() {
+    let Some(pool) = test_pool().await else { return };
+    let (admin, schema) = rotating_admin(&pool, true).await;
+    let rotated = admin.invoke(revoke(ROTATE_SIGNING_KEY, None, None)).await;
+    let keys = key_statuses(&pool, &schema).await;
+    let body = admin.panel(query(SIGNING_KEYS)).await;
+    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE")).execute(&pool).await.unwrap();
+
+    rotated.unwrap();
+    let body = body.unwrap();
+    let Primitive::DataTable(table) = &body.primitive else { panic!("a table: {:?}", body.primitive) };
+    let shown: Vec<(String, String)> =
+        table.rows.iter().map(|r| (r.cells[0].value.clone(), r.cells[1].value.clone())).collect();
+    let statuses: Vec<&str> = shown.iter().map(|r| r.1.as_str()).collect();
+    assert_eq!(statuses, ["active", "retiring"], "newest first: {shown:?}");
+    let mut sorted = shown.clone();
+    sorted.sort();
+    assert_eq!(sorted, keys, "every key by its full kid");
 }
 
 async fn client_families(pool: &PgPool, client_id: &str) -> i64 {

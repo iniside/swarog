@@ -232,6 +232,30 @@ impl SigningKeys {
             .collect::<Result<Vec<PublicJwk>, _>>()?;
         Ok(JwkSet { keys })
     }
+
+    /// The newest [`KEYS_SHOWN`] keys of every status, newest first; no secret column is read.
+    pub(crate) async fn listing(&self) -> Result<Vec<KeyRow>, sqlx::Error> {
+        let rows: Vec<(String, String, String)> = sqlx::query_as(&format!(
+            "SELECT kid, status, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') \
+             FROM {}.signing_keys ORDER BY created_at DESC, kid LIMIT $1",
+            self.schema
+        ))
+        .bind(KEYS_SHOWN)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(|(kid, status, created)| KeyRow { kid, status, created }).collect())
+    }
+}
+
+/// The most keys [`SigningKeys::listing`] returns.
+pub(crate) const KEYS_SHOWN: i64 = 20;
+
+/// One signing key as the admin lists it: its kid, status and UTC creation minute.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct KeyRow {
+    pub(crate) kid: String,
+    pub(crate) status: String,
+    pub(crate) created: String,
 }
 
 /// The base64url `x` and `y` of an uncompressed SEC1 P-256 point.
