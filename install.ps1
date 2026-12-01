@@ -69,4 +69,6 @@ Write-Host "  - ACCOUNTS_SIGNING_KEK=<openssl rand -base64 32>   on the process 
 Write-Host "      that seals its token-signing keys. Keep it; a changed KEK refuses boot until"
 Write-Host "      accounts.signing_keys is dropped, which invalidates every issued token."
 Write-Host "  - ACCOUNTS_OIDC_ISSUER=https://<your-domain>/accounts/oidc   (the public issuer URL)."
+Write-Host "  - LORE_LOGIN_AUDIENCE=lore-cli   on the process hosting lore: the audience of the Lore CLI"
+Write-Host "      login client's tokens. Required; unset refuses boot."
 Write-Host "  - Log in at https://<your-domain>/admin with the credentials you just set."

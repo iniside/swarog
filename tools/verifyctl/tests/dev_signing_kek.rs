@@ -1,13 +1,14 @@
 //! Pins every launcher copy of the dev `ACCOUNTS_SIGNING_KEK` to
 //! `testdb::DEV_ACCOUNTS_SIGNING_KEK`, and every launcher's `ACCOUNTS_OIDC_ISSUER` to its own
 //! front door. verifyctl sees testdb, processctl's fleet builders and weles's own fleet loader;
-//! none of those launchers can depend on testdb themselves.
+//! none of those launchers can depend on testdb themselves. Both compose files also give the
+//! server the `LORE_LOGIN_AUDIENCE` lore's `migrate` requires.
 
 use std::path::{Path, PathBuf};
 
 use processctl::{
     game_backend_fleet_with_environment, game_backend_monolith, EnvironmentSnapshot, FleetFlavor,
-    FleetInputs, ServiceSpec,
+    FleetInputs, ServiceSpec, PROOF_LORE_LOGIN_AUDIENCE,
 };
 use weles::manifest::{Port, ServiceDef};
 
@@ -151,6 +152,21 @@ fn compose_passes_both_accounts_keys_through() {
     let items = server_environment("compose.yaml");
     for key in ["ACCOUNTS_SIGNING_KEK", "ACCOUNTS_OIDC_ISSUER"] {
         assert!(items.iter().any(|item| item == key), "compose.yaml server does not pass {key}");
+    }
+}
+
+/// lore's `migrate` refuses an unset `LORE_LOGIN_AUDIENCE`, so both compose files give the
+/// server one: compose.yaml defaults it, compose.dev.yaml pins it.
+#[test]
+fn compose_files_give_the_server_the_lore_login_audience() {
+    let operator =
+        format!("LORE_LOGIN_AUDIENCE=${{LORE_LOGIN_AUDIENCE:-{PROOF_LORE_LOGIN_AUDIENCE}}}");
+    let dev = format!("LORE_LOGIN_AUDIENCE={PROOF_LORE_LOGIN_AUDIENCE}");
+    for (file, expect) in [("compose.yaml", operator), ("compose.dev.yaml", dev)] {
+        let items = server_environment(file);
+        let audience: Vec<&String> =
+            items.iter().filter(|item| item.starts_with("LORE_LOGIN_AUDIENCE")).collect();
+        assert_eq!(audience, [&expect], "{file}");
     }
 }
 

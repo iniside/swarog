@@ -14,7 +14,7 @@ use catalog::{
 use opsapi::{Error, Status};
 use accountsapi::{PlayerSummary, VerifiedSubject};
 use service::{
-    from_hex, registrant, to_hex, Listed, CREATE_REPO, MALFORMED_CURSOR, MALFORMED_ID, MALFORMED_NAME,
+    from_hex, to_hex, Listed, CREATE_REPO, MALFORMED_CURSOR, MALFORMED_ID, MALFORMED_NAME,
     MAX_PAGE_LIMIT, MAY_NOT_REGISTER, MAY_NOT_UNREGISTER, REGISTERED_ELSEWHERE, REGISTER_RACED, REGISTRATION_PENDING,
     ZERO_LIMIT,
 };
@@ -1380,7 +1380,7 @@ async fn a_pending_row_tells_a_client_from_a_player_with_its_id() {
     forget(&pool, &[id]).await;
 
     let id = fresh_id(&pool).await;
-    insert_pending(&pool, &id, &registrant(&client("p9"))).await;
+    insert_pending(&pool, &id, "client:p9").await;
     svc.register(client("p9"), id.to_vec(), "alpha".into()).await.unwrap();
     assert_eq!(fake.grants(), vec![Call::GrantCreator(to_hex(&id), "client p9".into(), true)]);
     assert_eq!(granted(&pool, &id).await, Some(true), "the inserting client settled its grant");

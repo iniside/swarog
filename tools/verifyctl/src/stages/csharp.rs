@@ -8,6 +8,7 @@ use std::{
 use anyhow::Result;
 use processctl::{
     OutputDestination, OwnedChild, ProcessGroupPolicy, ShutdownPolicy, SpawnSpec, WorkspaceLayout,
+    PROOF_LORE_LOGIN_AUDIENCE,
 };
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
@@ -218,6 +219,7 @@ fn stage_env(database_url: &str) -> Vec<(&'static str, String)> {
         ("ACCOUNTS_SIGNING_KEK", testdb::DEV_ACCOUNTS_SIGNING_KEK.into()),
         ("ACCOUNTS_OIDC_ISSUER", format!("http://localhost:{HTTP_PORT}/accounts/oidc")),
         ("INVENTORY_DEV_GRANT", "1".into()),
+        ("LORE_LOGIN_AUDIENCE", PROOF_LORE_LOGIN_AUDIENCE.into()),
     ]
 }
 

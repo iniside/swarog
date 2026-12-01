@@ -7,7 +7,8 @@ fn health_client_builds_without_an_ambient_runtime() {
     health_client(&runtime).unwrap();
 }
 
-/// The fixture server seals with the testdb KEK and names its own HTTP port as issuer.
+/// The fixture server seals with the testdb KEK, names its own HTTP port as issuer and
+/// carries the login audience lore's migrate requires.
 #[test]
 fn stage_env_pins_the_kek_and_names_the_fixture_port_as_issuer() {
     let env = stage_env("postgres://pin");
@@ -21,6 +22,7 @@ fn stage_env_pins_the_kek_and_names_the_fixture_port_as_issuer() {
     assert_eq!(issuer[0], format!("http://localhost:{HTTP_PORT}/accounts/oidc"));
     assert_eq!(port[0], format!("127.0.0.1:{HTTP_PORT}"));
     assert_eq!(value("ACCOUNTS_SIGNING_KEK"), [testdb::DEV_ACCOUNTS_SIGNING_KEK]);
+    assert_eq!(value("LORE_LOGIN_AUDIENCE"), [PROOF_LORE_LOGIN_AUDIENCE]);
 }
 
 #[test]
