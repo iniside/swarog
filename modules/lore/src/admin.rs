@@ -852,6 +852,7 @@ where
 /// How the Unlock of one lock of a selection ended.
 #[derive(Debug)]
 pub(crate) enum UnlockResult {
+    /// loreserver confirmed the Unlock.
     Sent,
     /// `NOT_FOUND`: the lock was no longer held.
     Released,
@@ -863,7 +864,7 @@ pub(crate) enum UnlockResult {
 }
 
 /// A selection's answer over the `n` locks named, `released` of which `lore.locks` no longer
-/// held, and each other one's result by path: Ok with the counts once one Unlock was sent, NoOp
+/// held, and each other one's result by path: Ok with the counts once one Unlock was confirmed, NoOp
 /// when every lock was already released, the first refusal when every other one was refused, else
 /// Unavailable with the counts.
 pub(crate) fn bulk_unlock_outcome(
@@ -906,9 +907,9 @@ pub(crate) fn bulk_unlock_outcome(
         parts.push(format!("{} not sent: {}", not_sent.len(), not_sent.join(", ")));
     }
     if sent == 0 {
-        return Err(Error::unavailable(format!("{MODULE}: no Unlock sent for {n}; {}.", parts.join("; "))));
+        return Err(Error::unavailable(format!("{MODULE}: no Unlock confirmed for {n}; {}.", parts.join("; "))));
     }
-    parts.insert(0, format!("Unlock sent for {sent} of {n}"));
+    parts.insert(0, format!("Unlock confirmed for {sent} of {n}"));
     let message = format!("{}. The table updates when the bridge next reconciles.", parts.join("; "));
     Ok(InvokeOutcome::Ok { message, reveal: None, redirect: None })
 }
