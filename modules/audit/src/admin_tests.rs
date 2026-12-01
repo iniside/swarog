@@ -56,6 +56,7 @@ fn call(action: &str) -> InvokeCall {
         reason: None,
         operator: "tester".into(),
         item: None,
+        items: Vec::new(),
         request_id: None,
     }
 }

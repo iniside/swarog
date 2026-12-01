@@ -2403,6 +2403,7 @@ fn remove_call(edge_id: &str) -> InvokeCall {
         reason: None,
         operator: "op".into(),
         item: None,
+        items: Vec::new(),
         request_id: None,
     }
 }
@@ -2413,6 +2414,7 @@ fn remove_prepare(edge_id: &str) -> PrepareCall {
         action: admin::FRIENDSHIP_REMOVE.into(),
         entity: friendship(edge_id),
         item: None,
+        items: Vec::new(),
         operator: "op".into(),
     }
 }

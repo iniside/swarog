@@ -67,6 +67,7 @@ fn call(action: &str, input: &[(&str, &str)]) -> InvokeCall {
         reason: None,
         operator: "op".into(),
         item: None,
+        items: Vec::new(),
         request_id: None,
     }
 }
@@ -988,7 +989,14 @@ async fn save_protects_or_unprotects_the_named_branch_and_names_the_missing_role
 
 
 fn prep(action: &str, entity: Option<EntityRef>, item: Option<&str>) -> PrepareCall {
-    PrepareCall { module: "lore".into(), action: action.into(), entity, item: item.map(Into::into), operator: "op".into() }
+    PrepareCall {
+        module: "lore".into(),
+        action: action.into(),
+        entity,
+        item: item.map(Into::into),
+        items: Vec::new(),
+        operator: "op".into(),
+    }
 }
 
 fn a_lock(hash: u8, path: &str, branch_name: Option<&str>, held_s: Option<i64>, stale: bool) -> LockRow {

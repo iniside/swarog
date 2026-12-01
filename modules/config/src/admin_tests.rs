@@ -541,6 +541,7 @@ fn call(action: &str, input: &[(&str, &str)], expected_revision: Option<u64>) ->
         reason: None,
         operator: "tester".into(),
         item: None,
+        items: Vec::new(),
         request_id: None,
     }
 }

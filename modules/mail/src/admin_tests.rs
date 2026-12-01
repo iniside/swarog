@@ -98,6 +98,7 @@ fn call(action: &str, input: &[(&str, &str)], item: Option<&str>, request_id: Op
         reason: None,
         operator: "admin_tests".to_string(),
         item: item.map(str::to_string),
+        items: Vec::new(),
         request_id: request_id.map(str::to_string),
     }
 }
@@ -112,6 +113,7 @@ fn prepare_action(action: &str, item: Option<&str>) -> PrepareCall {
         action: action.to_string(),
         entity: None,
         item: item.map(str::to_string),
+        items: Vec::new(),
         operator: "admin_tests".to_string(),
     }
 }

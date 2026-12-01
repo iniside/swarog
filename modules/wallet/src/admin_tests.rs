@@ -660,6 +660,7 @@ fn call(action: &str, entity: Option<&str>, rid: Option<&str>, input: &[(&str, &
         reason: None,
         operator: "ops-tester".to_string(),
         item: None,
+        items: Vec::new(),
         request_id: rid.map(str::to_string),
     }
 }
@@ -820,6 +821,7 @@ async fn the_panel_form_takes_its_player_from_the_input_and_lists_the_catalog() 
         action: action.to_string(),
         entity,
         item: None,
+        items: Vec::new(),
         operator: "ops-tester".to_string(),
     };
     let player = || Some(EntityRef { kind: "player".to_string(), id: pid.clone() });

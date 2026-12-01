@@ -160,6 +160,7 @@ fn call(action: &str, input: BTreeMap<String, String>, item: Option<String>, req
         reason: None,
         operator: "conformance".to_string(),
         item,
+        items: Vec::new(),
         request_id,
     }
 }

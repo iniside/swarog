@@ -44,6 +44,7 @@ pub fn conformance_core_events_input_rejected(len: usize) -> bool {
         reason: None,
         operator: "conformance".to_string(),
         item: None,
+        items: Vec::new(),
         request_id: None,
     };
     let outcome: Result<InvokeOutcome, opsapi::Error> = rt.block_on(provider.invoke(call));

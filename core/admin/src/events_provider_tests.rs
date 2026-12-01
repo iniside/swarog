@@ -54,6 +54,7 @@ fn invoke_call(action: &str, id: &str) -> InvokeCall {
         reason: Some("operator reason".to_string()),
         operator: "tester".to_string(),
         item: Some(poison_item(id, "0123abcd-0000-0000-0000-000000000000")),
+        items: Vec::new(),
         request_id: None,
     }
 }

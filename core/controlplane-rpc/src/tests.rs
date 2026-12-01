@@ -237,6 +237,7 @@ fn invoke_call() -> InvokeCall {
         reason: Some("spam".into()),
         operator: "op".into(),
         item: Some("evt-7".into()),
+        items: Vec::new(),
         request_id: Some("req-1".into()),
     }
 }
@@ -247,6 +248,7 @@ fn prepare_call() -> PrepareCall {
         action: "kick".into(),
         entity: None,
         item: Some("evt-7".into()),
+        items: Vec::new(),
         operator: "op".into(),
     }
 }

@@ -982,6 +982,7 @@ async fn action_modal(
             action: action.clone(),
             entity: entity.clone(),
             item: item.map(str::to_string),
+            items: Vec::new(),
             operator: ctx.operator.login.clone(),
         };
         let prepared = actions::prepare(found.face.as_ref(), req).await;
@@ -1206,6 +1207,7 @@ async fn submit_form(s: &Submit<'_>, form_id: &str) -> Response {
         reason: submission.reason,
         operator: s.operator.login.clone(),
         item: row.item.clone(),
+        items: Vec::new(),
         request_id: Some(row.id.clone()),
     };
     let invoked = actions::invoke(s.found.face.as_ref(), req.clone()).await;
@@ -1258,6 +1260,7 @@ async fn submit_click(s: &Submit<'_>) -> Response {
         reason: None,
         operator: s.operator.login.clone(),
         item: item.map(str::to_string),
+        items: Vec::new(),
         request_id: Some(actions::click_request_id(&row)),
     };
     let invoked = actions::invoke(s.found.face.as_ref(), req.clone()).await;

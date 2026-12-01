@@ -350,12 +350,20 @@ fn invoke_call(module: &str, action: &str) -> InvokeCall {
         reason: None,
         operator: "op".into(),
         item: None,
+        items: Vec::new(),
         request_id: None,
     }
 }
 
 fn prepare_call(module: &str) -> PrepareCall {
-    PrepareCall { module: module.into(), action: "kick".into(), entity: None, item: None, operator: "op".into() }
+    PrepareCall {
+        module: module.into(),
+        action: "kick".into(),
+        entity: None,
+        item: None,
+        items: Vec::new(),
+        operator: "op".into(),
+    }
 }
 
 fn as_provider(echo: &Arc<Echo>) -> Arc<dyn Provider> {

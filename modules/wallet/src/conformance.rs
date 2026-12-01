@@ -187,6 +187,7 @@ fn call(input: BTreeMap<String, String>, request_id: String) -> InvokeCall {
         reason: None,
         operator: "conformance".to_string(),
         item: None,
+        items: Vec::new(),
         request_id: Some(request_id),
     }
 }

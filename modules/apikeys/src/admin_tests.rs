@@ -70,6 +70,7 @@ fn prepare_call(action: &str, key: Option<&str>) -> PrepareCall {
         action: action.into(),
         entity: key.map(|id| EntityRef { kind: KEY_KIND.into(), id: id.into() }),
         item: None,
+        items: Vec::new(),
         operator: "tester".into(),
     }
 }
@@ -101,6 +102,7 @@ fn call(action: &str, input: BTreeMap<String, String>) -> InvokeCall {
         reason: None,
         operator: "tester".into(),
         item: None,
+        items: Vec::new(),
         request_id: None,
     }
 }

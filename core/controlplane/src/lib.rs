@@ -207,6 +207,9 @@ pub const MAX_INPUT_VALUE_BYTES: usize = 4096;
 /// forwards, in bytes; it refuses a longer one before any provider runs, so a provider keeps
 /// every item it mints within it.
 pub const MAX_ITEM_BYTES: usize = 512;
+/// The most elements one [`InvokeCall::items`] / [`PrepareCall::items`] carries: the portal
+/// refuses a larger set before any provider runs, and a provider refuses one too.
+pub const MAX_SELECTED: usize = 25;
 /// The most entity ids one [`PanelQuery::refs`] carries. The portal splits a longer list
 /// into calls of at most this many; [`LocalFace`] refuses a longer one before the provider
 /// runs.
@@ -502,6 +505,9 @@ pub struct InvokeCall {
     /// The bound element: a `PropertyList::item` or a `QueueItem::id`. Unverified: the
     /// module checks it against its own data.
     pub item: Option<String>,
+    /// The elements a `multi` action was confirmed on, at most [`MAX_SELECTED`], each within
+    /// [`MAX_ITEM_BYTES`]; empty otherwise. `item` is `None` when this is non-empty.
+    pub items: Vec<String>,
     /// The module's de-duplication key: equal for a repeat of one logical submit, new for
     /// a deliberate repeat.
     pub request_id: Option<String>,
@@ -522,6 +528,8 @@ pub struct PrepareCall {
     /// As `InvokeCall::item`; the provider builds the text from it, never from a fresh read
     /// of the element current now.
     pub item: Option<String>,
+    /// As `InvokeCall::items`.
+    pub items: Vec<String>,
     /// The calling operator's login, set by the portal from the session, at most
     /// [`MAX_OPERATOR_BYTES`].
     pub operator: String,
@@ -714,6 +722,8 @@ pub struct ActionDecl {
     pub icon: String,
     pub order: i32,
     pub danger: bool,
+    /// Runs on a set of selected rows through `InvokeCall::items`; valid and honoured only on
+    /// an `ActionPoint::TableRow` whose table is a `selectable` `DataTable`.
     pub multi: bool,
     pub min_role: Role,
     pub then: Then,
@@ -1268,6 +1278,7 @@ pub struct DataTable {
     pub page: PageInfo,
     pub filters: Vec<FilterDef>,
     pub search_placeholder: Option<String>,
+    /// Draws a row checkbox only when the panel also has a `multi` action.
     pub selectable: bool,
     /// The entity kind whose `EntityListColumn` contributions apply to this table.
     pub list_columns_for: Option<String>,

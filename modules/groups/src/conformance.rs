@@ -220,6 +220,7 @@ fn promote_refused(input: BTreeMap<String, String>, player: String, group: Strin
         reason: None,
         operator: "conformance".to_string(),
         item: Some(group),
+        items: Vec::new(),
         request_id: None,
     };
     matches!(rt.block_on(admin.invoke(call)), Err(e) if e.status == opsapi::Status::Invalid)

@@ -45,6 +45,7 @@ fn call(action: &str, entity: Option<EntityRef>, input: BTreeMap<String, String>
         reason: None,
         operator: "tester".to_string(),
         item: None,
+        items: Vec::new(),
         request_id: request_id.map(String::from),
     }
 }
@@ -62,7 +63,14 @@ fn grant_call(player: &str, character: &str, item: &str, qty: &str, request_id: 
 }
 
 fn prepare_call(action: &str, entity: Option<EntityRef>) -> PrepareCall {
-    PrepareCall { module: "inventory".to_string(), action: action.to_string(), entity, item: None, operator: "tester".to_string() }
+    PrepareCall {
+        module: "inventory".to_string(),
+        action: action.to_string(),
+        entity,
+        item: None,
+        items: Vec::new(),
+        operator: "tester".to_string(),
+    }
 }
 
 fn assert_ok(outcome: Result<InvokeOutcome, Error>, what: &str) {

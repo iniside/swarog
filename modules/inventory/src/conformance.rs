@@ -70,6 +70,7 @@ fn grant_refused(value: String, request_id: String) -> bool {
         reason: None,
         operator: "conformance".to_string(),
         item: None,
+        items: Vec::new(),
         request_id: Some(request_id),
     };
     matches!(rt.block_on(admin.invoke(call)), Err(e) if e.status == opsapi::Status::Invalid)

@@ -258,6 +258,7 @@ fn send_call(action: &str, entity: Option<EntityRef>, title: &str, body: &str, r
         reason: None,
         operator: "tester".into(),
         item: None,
+        items: Vec::new(),
         request_id: request_id.map(String::from),
     }
 }

@@ -3039,6 +3039,7 @@ async fn the_local_face_refuses_a_write_on_a_readonly_contribution() {
         reason: None,
         operator: "ops".to_string(),
         item: None,
+        items: Vec::new(),
         request_id: None,
     };
     let refused = face.invoke(call("wipe")).await.expect_err("a read-only contribution's action is refused");

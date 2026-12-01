@@ -310,6 +310,7 @@ async fn sessions_panel_lists_the_families_revoke_all_counts_newest_first() {
             action: REVOKE_ALL.to_string(),
             entity: Some(EntityRef { kind: "player".to_string(), id: id.clone() }),
             item: None,
+            items: Vec::new(),
             operator: "op".to_string(),
         })
         .await;
@@ -418,6 +419,7 @@ async fn a_removed_action_is_not_found_and_a_declared_one_is_forbidden() {
         reason: None,
         operator: "op".to_string(),
         item: None,
+        items: Vec::new(),
         request_id: None,
     };
     for gone in ["export-csv", "edit-profile", "link-identity", "unlink-identity"] {
@@ -509,6 +511,7 @@ fn revoke(action: &str, player: Option<&str>, item: Option<&str>) -> InvokeCall 
         reason: None,
         operator: "op".to_string(),
         item: item.map(str::to_string),
+        items: Vec::new(),
         request_id: None,
     }
 }
@@ -706,6 +709,7 @@ async fn revoke_all_prepare_names_the_player_and_counts_live_sessions() {
         action: REVOKE_ALL.to_string(),
         entity: Some(EntityRef { kind: "player".to_string(), id: id.to_string() }),
         item: None,
+        items: Vec::new(),
         operator: "op".to_string(),
     };
     let admin = AccountsAdmin::new(Arc::clone(&svc));
@@ -832,6 +836,7 @@ async fn revoke_all_counts_and_revokes_only_families_that_still_grant_access() {
             action: REVOKE_ALL.to_string(),
             entity: Some(EntityRef { kind: "player".to_string(), id: id.clone() }),
             item: None,
+            items: Vec::new(),
             operator: "op".to_string(),
         })
         .await;
@@ -864,6 +869,7 @@ async fn revoke_all_counts_and_ends_a_browser_session() {
             action: REVOKE_ALL.to_string(),
             entity: Some(EntityRef { kind: "player".to_string(), id: id.clone() }),
             item: None,
+            items: Vec::new(),
             operator: "op".to_string(),
         })
         .await;
@@ -941,6 +947,7 @@ fn prepare_call(action: &str, player: Option<&str>) -> PrepareCall {
         action: action.to_string(),
         entity: player.map(|id| EntityRef { kind: "player".to_string(), id: id.to_string() }),
         item: None,
+        items: Vec::new(),
         operator: "op".to_string(),
     }
 }

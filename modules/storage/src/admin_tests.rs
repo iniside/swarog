@@ -347,6 +347,7 @@ async fn invoke_refuses_any_action_and_leaves_the_object() {
             reason: None,
             operator: "ops".into(),
             item: Some("saves/slot-1".into()),
+            items: Vec::new(),
             request_id: None,
         };
         let err = rejected(provider.invoke(call).await, Status::NotFound);

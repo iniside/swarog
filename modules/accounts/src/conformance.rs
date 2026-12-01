@@ -461,6 +461,7 @@ fn revoke_refused(input: BTreeMap<String, String>, player: String, family: Strin
         reason: None,
         operator: "conformance".to_string(),
         item: Some(family),
+        items: Vec::new(),
         request_id: None,
     };
     matches!(rt.block_on(admin.invoke(call)), Err(e) if e.status == opsapi::Status::Invalid)
@@ -511,6 +512,7 @@ fn create_field_refused(field: &str, email: String, display: String) -> bool {
         reason: None,
         operator: "conformance".to_string(),
         item: None,
+        items: Vec::new(),
         request_id: None,
     };
     matches!(

@@ -1479,6 +1479,7 @@ pub controlplane::InvokeCall::entity: core::option::Option<controlplane::EntityR
 pub controlplane::InvokeCall::expected_revision: core::option::Option<u64>
 pub controlplane::InvokeCall::input: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub controlplane::InvokeCall::item: core::option::Option<alloc::string::String>
+pub controlplane::InvokeCall::items: alloc::vec::Vec<alloc::string::String>
 pub controlplane::InvokeCall::module: alloc::string::String
 pub controlplane::InvokeCall::operator: alloc::string::String
 pub controlplane::InvokeCall::reason: core::option::Option<alloc::string::String>
@@ -1834,6 +1835,7 @@ pub struct controlplane::PrepareCall
 pub controlplane::PrepareCall::action: alloc::string::String
 pub controlplane::PrepareCall::entity: core::option::Option<controlplane::EntityRef>
 pub controlplane::PrepareCall::item: core::option::Option<alloc::string::String>
+pub controlplane::PrepareCall::items: alloc::vec::Vec<alloc::string::String>
 pub controlplane::PrepareCall::module: alloc::string::String
 pub controlplane::PrepareCall::operator: alloc::string::String
 impl core::clone::Clone for controlplane::PrepareCall
@@ -2309,6 +2311,7 @@ pub const controlplane::MAX_INPUT_VALUE_BYTES: usize
 pub const controlplane::MAX_ITEM_BYTES: usize
 pub const controlplane::MAX_OPERATOR_BYTES: usize
 pub const controlplane::MAX_PANEL_REFS: usize
+pub const controlplane::MAX_SELECTED: usize
 pub const controlplane::PAGE_PARAM_QUEUE_STATE: &str
 pub const controlplane::PAGE_PARAM_SEARCH: &str
 pub const controlplane::PROVIDER_SLOT: contrib::Slot<alloc::rcs::arc::Arc<dyn controlplane::Provider>>

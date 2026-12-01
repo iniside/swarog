@@ -330,6 +330,7 @@ pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
             reason: None,
             operator: "conformance".to_string(),
             item: Some(PROBE_ROLE.to_string()),
+            items: Vec::new(),
             request_id: None,
         };
         AuthzAdmin::new(svc).invoke(call).await

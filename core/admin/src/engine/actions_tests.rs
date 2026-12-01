@@ -282,6 +282,7 @@ async fn prepare_times_out_at_the_invoke_deadline_and_passes_an_error_through() 
         action: "skip".to_string(),
         entity: None,
         item: Some("sub-1".to_string()),
+        items: Vec::new(),
         operator: "ops".to_string(),
     };
     let started = tokio::time::Instant::now();

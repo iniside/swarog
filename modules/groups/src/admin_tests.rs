@@ -399,6 +399,7 @@ fn promote_call(player: &str, group: &str, input: BTreeMap<String, String>) -> I
         reason: None,
         operator: "op".into(),
         item: Some(group.into()),
+        items: Vec::new(),
         request_id: Some("form-1".into()),
     }
 }
@@ -409,6 +410,7 @@ fn prepare_call(player: &str, group: &str) -> PrepareCall {
         action: admin::PROMOTE.into(),
         entity: Some(EntityRef { kind: "player".into(), id: player.into() }),
         item: Some(group.into()),
+        items: Vec::new(),
         operator: "op".into(),
     }
 }
