@@ -1481,7 +1481,8 @@ pub struct WorkQueue {
     pub page: PageInfo,
     pub filters: Vec<FilterDef>,
     pub search_placeholder: Option<String>,
-    /// Declared intent: the portal draws no queue checkboxes until `QueueRow` `multi` lands.
+    /// Declared intent only: the portal draws no checkboxes on a queue, because `multi` is
+    /// honoured on `TableRow` actions only.
     pub selectable: bool,
 }
 
