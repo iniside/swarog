@@ -1,12 +1,26 @@
 # Dependencies
 
-Last updated: 2026-11-30
+Last updated: 2026-12-01
 
 ## In progress
 
 _None._
 
 ## Open
+
+### Known limits (lore-user-service step 3)
+
+- [ ] **dep-invariants sees C only through cc or a -sys name**
+  `tree_findings` (tools/verifyctl/src/stages/dep_invariants.rs) passes a build dependency that compiles C through
+  `cmake` or `bindgen` alone, and it walks lore-wire's own feature resolution, so a `-sys` crate switched on by
+  another member's features is not seen. Source: core-reviewer and proof-auditor of c0e6e1c9 (2026-12-01).
+- [ ] **The windows-sys allowance is by name only**
+  `RUST_ONLY_SYS` allows every windows-sys version, and nothing checks that the crate still has no build script.
+  Source: core-reviewer of c0e6e1c9 (2026-12-01).
+- [ ] **The runner test for dep-invariants does not prove it blocks**
+  `dep_invariants_fails_on_each_broken_invariant` (tools/verifyctl/tests/runner.rs) exits 1 anyway on the two
+  live-only failures, so it shows the stage fails, not that its failure blocks; the error branch of `ctx.cargo` in
+  `lore_wire_tree_findings` has no test. Source: proof-auditor of c0e6e1c9 (2026-12-01).
 
 ### Known limits (service-client-credentials step 3a)
 
