@@ -383,7 +383,8 @@ variants! {
         Entity(EntityRef),
         /// The `tab` of `entity`'s page with `params` in its URL; the keys the tab's
         /// `Point::EntityTab::params` declare reach its panels' `PanelQuery::params`. A
-        /// `tab` key in `params` is dropped: `tab` names the tab.
+        /// `tab` key in `params` is dropped: `tab` names the tab. A `tab` the page does not
+        /// have opens its first tab, which receives the params only if it declares them.
         EntityTab { entity: EntityRef, tab: String, params: BTreeMap<String, String> },
     }
 }
