@@ -14,4 +14,4 @@ _None._
   requirecheck log; it had to be killed. The stall follows a child's exit, in the `OwnedChild` spawn and
   `try_wait` loop (`tools/verifyctl/src/runner.rs` `command_at` / `wait_owned`); the cause is not diagnosed and
   the run never reached SplitProof or WelesManagedGateway.
-  Source: lore-user-service plan-end verification (2026-12-01).
+  Source: lore-user-service plan-end verification (2026-12-01); owner asked to investigate it (2026-12-01).
