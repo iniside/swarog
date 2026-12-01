@@ -272,6 +272,12 @@ async fn init_fails_on_a_refused_bridge_and_wires_a_valid_one() {
     assert_eq!(Arc::strong_count(&bridge.tokens), 1);
     assert_eq!(Arc::strong_count(bridge), 2, "the bridge's session and the admin provider share it");
     assert_eq!(ready_checks(&ctx, crate::leader::READY_CHECK).len(), 1, "a configured bridge contributes lore-bridge");
+    let streams = super::admin::provider(&ctx)
+        .panel(super::admin::server_query(crate::admin::SERVER_STREAMS))
+        .await
+        .expect("the provider knows the bridge's lead");
+    let controlplane::Primitive::Empty { title, .. } = &streams.primitive else { panic!("{streams:?}") };
+    assert_eq!(title, crate::admin::NOT_LEADER, "a bridge that never led shows no streams");
 }
 
 /// A test CA and its key, minted by rcgen.

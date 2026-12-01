@@ -51,7 +51,7 @@ use controlplane::{
 use std::collections::BTreeMap;
 
 /// The one provider `init` contributed.
-fn provider(ctx: &Context) -> Arc<dyn Provider> {
+pub(super) fn provider(ctx: &Context) -> Arc<dyn Provider> {
     let mut providers = ctx.contributions(PROVIDER_SLOT);
     assert_eq!(providers.len(), 1, "lore contributes one provider");
     providers.remove(0)
@@ -1790,7 +1790,7 @@ async fn the_counts_read_the_last_24_hours_of_granted_events_by_kind() {
     );
 }
 
-fn server_query(contribution: &str) -> PanelQuery {
+pub(super) fn server_query(contribution: &str) -> PanelQuery {
     panel_query(contribution)
 }
 
@@ -1927,6 +1927,22 @@ async fn a_server_info_that_never_answers_is_unavailable_at_the_provider_bound()
     let e = admin.panel(server_query(SERVER_STATUS)).await.expect_err("no answer");
     assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, "loreserver did not answer ServerInfo within 4 s"));
     assert!(started.elapsed() >= SERVER_INFO_BOUND);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hung_server_info_and_health_check_answer_within_the_server_deadline() {
+    let (silent, _heads) = http_listener(None).await;
+    let (silent_http, _http_heads) = http_listener(None).await;
+    let config = config_of(&bridge_vars(&format!("http://{silent}"))).unwrap().unwrap();
+    let bridge = Bridge::new(config, Mint::answering(vec![token("t1")]));
+    let health = Some(health_target(silent_http));
+    let admin = LoreAdmin::new(lazy_pool(), Arc::new(Unused), Some(Arc::new(bridge)), health, None);
+    let started = tokio::time::Instant::now();
+    let e = admin.panel(server_query(SERVER_STATUS)).await.expect_err("no answer");
+    let took = started.elapsed();
+    assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, "loreserver did not answer ServerInfo within 4 s"));
+    assert!(took >= HEALTH_DEADLINE, "the health check ran to its deadline: {took:?}");
+    assert!(took < Duration::from_millis(SERVER_DEADLINE_MS.into()), "the two probes run side by side: {took:?}");
 }
 
 fn stream(name: &str, open: bool, opens: usize, last_error: Option<&str>, hints: usize) -> StreamRow {
