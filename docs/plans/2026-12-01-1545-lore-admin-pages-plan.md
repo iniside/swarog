@@ -302,7 +302,8 @@ archcheck's known crate shapes. Unit test: re-seal round trip, refusal on a row 
 (protected state, store size, process logs), `docs/todo/accounts.md` rotation items closed, roadmap Step 9
 "Scope as landed".
 
-Execution order: 9a, 9b, 9c, 9d, 9e, 9f, 9g, 9h, 9i, 9j, 9k, 9l, 9m, 9n, 9o.
+Execution order: 9a, 9b, 9c, 9d, 9e, 9f, 9g, 9h, 9i, 9j, 9k, 9m-a, 9n, then 9l together with 9m-b, then 9o. The
+split proof runs only once the code is final, so 9l and 9m-b come after every step that changes code.
 
 ## Verification
 
