@@ -131,6 +131,9 @@ fn durable_topics_match_events() {
     for (topic, _, _) in groupsevents::golden_samples() {
         declared.insert(topic);
     }
+    for (topic, _, _) in loreevents::golden_samples() {
+        declared.insert(topic);
+    }
     for (topic, _, _) in mailevents::golden_samples() {
         declared.insert(topic);
     }

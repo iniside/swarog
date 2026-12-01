@@ -210,6 +210,11 @@ fn defined_topics() -> Vec<Contract> {
         of(groupsevents::MEMBER_JOINED.contract()),
         of(groupsevents::MEMBER_LEFT.contract()),
         of(groupsevents::ROLE_CHANGED.contract()),
+        of(loreevents::BRANCH_PUSHED.contract()),
+        of(loreevents::BRANCH_CREATED.contract()),
+        of(loreevents::BRANCH_DELETED.contract()),
+        of(loreevents::LOCK_CHANGED.contract()),
+        of(loreevents::REPOSITORY_CHANGED.contract()),
     ]
 }
 

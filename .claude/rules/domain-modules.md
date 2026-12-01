@@ -85,7 +85,8 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   to the inserting caller, then marks the row `granted`; it answers Ok only for a granted row (an id under
   another name is Conflict, another caller's repeat while the grant is pending is Unavailable
   `REGISTRATION_PENDING`, the inserting caller's repeat finishes the grant). `unregister` needs `owner`
-  (global or on the resource), deletes the row, then `drop_resource`; a pending row answers Unavailable
+  (global or on the resource), deletes the row, then `drop_resource`; marking a row granted and deleting a granted one each emit durable
+  `lore.repository_changed` in the same transaction; a pending row answers Unavailable
   unless the caller holds global `owner`; an id with no row and no holder is unknown and Ok. `list` pages the granted rows on which the caller holds `read`.
   Every authz error passes through (an unreachable authz is Unavailable, never allow); a caller is a player
   or a service client, each authorized as itself. `LORE_LOGIN_AUDIENCE` (the Lore CLI login client's token
@@ -136,12 +137,13 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   (`controlplanerpc::register_face` / `remote_factory`; providers contribute to
   `controlplane::PROVIDER_SLOT`). admin-svc has a DB (schema `admin` + the
   durable plane).
-- **audit** — zero-coupling raw durable sinks for the 16 ledger topics
+- **audit** — zero-coupling raw durable sinks for the 21 ledger topics
   (`character.created/deleted`, `player.registered`, `player.promoted`,
   `player.deleted`, `config.changed`, `match.finished`, `admin.action`,
   `wallet.changed`, `friend.requested/accepted/removed`,
-  `group.created/member_joined/member_left/role_changed`): sixteen independent
-  subscriptions (`audit.<topic-kebab>.v1`) plus a 17th reacting to
+  `group.created/member_joined/member_left/role_changed`,
+  `lore.branch_pushed/branch_created/branch_deleted/lock_changed/repository_changed`):
+  twenty-one independent subscriptions (`audit.<topic-kebab>.v1`) plus a 22nd reacting to
   `scheduler.fired{audit-prune}` (`AUDIT_RETENTION_DAYS`, default 30). A new logged
   topic is a required edit to `DURABLE_TOPICS`.
 - **scheduler** — each fire runs on its own DEDICATED connection so an abort can

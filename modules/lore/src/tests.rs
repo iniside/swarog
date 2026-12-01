@@ -813,16 +813,44 @@ fn who(principal: &Principal) -> String {
     }
 }
 
-/// A migrated pool, the authz double and the registry over both; `None` without a local
-/// Postgres.
+/// A migrated pool, the authz double and the registry over both and a real durable plane, so
+/// an emitted event is a real `asyncevents.events` row; `None` without a local Postgres.
 async fn registry(gate: Option<(Arc<Notify>, Arc<Notify>)>) -> Option<(PgPool, Arc<FakeAuthz>, Service)> {
     let pool = test_pool().await?;
+    let dsn = std::env::var("DATABASE_URL")
+        .unwrap_or_else(|_| "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable".into());
+    asyncevents::Plane::new(pool.clone(), dsn).unwrap().migrate().await.unwrap();
     Lore::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
+    let transport = asyncevents::testing::transport(pool.clone());
+    let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     let mut fake = FakeAuthz::new(&pool);
     fake.gate = Mutex::new(gate);
     let fake = Arc::new(fake);
-    let svc = Service::new(pool.clone(), fake.clone(), fake.clone());
+    let svc = Service::new(pool.clone(), ctx.bus().clone(), fake.clone(), fake.clone());
     Some((pool, fake, svc))
+}
+
+/// The `lore.repository_changed` events of `id`, oldest first, as `(change, name, by)`.
+async fn changes(pool: &PgPool, id: &RepositoryId) -> Vec<(String, String, String)> {
+    let payloads: Vec<serde_json::Value> = sqlx::query_scalar(
+        "SELECT payload FROM asyncevents.events WHERE topic = $1 AND payload->>'repository' = $2 ORDER BY tie_breaker",
+    )
+    .bind(loreevents::REPOSITORY_CHANGED.topic())
+    .bind(to_hex(id))
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    payloads
+        .into_iter()
+        .map(|payload| {
+            let changed: loreevents::RepositoryChanged = serde_json::from_value(payload).unwrap();
+            (changed.change, changed.name, changed.by)
+        })
+        .collect()
+}
+
+fn change(change: &str, name: &str, by: &str) -> (String, String, String) {
+    (change.into(), name.into(), by.into())
 }
 
 /// A random repository id, never registered before.
@@ -870,10 +898,18 @@ async fn granted(pool: &PgPool, id: &RepositoryId) -> Option<bool> {
         .unwrap()
 }
 
+/// Deletes the rows of `ids`, and their `lore.repository_changed` events.
 async fn forget(pool: &PgPool, ids: &[RepositoryId]) {
+    let hex: Vec<String> = ids.iter().map(to_hex).collect();
     let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
     sqlx::query("DELETE FROM lore.repositories WHERE id = ANY($1)")
         .bind(ids)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM asyncevents.events WHERE topic = $1 AND payload->>'repository' = ANY($2)")
+        .bind(loreevents::REPOSITORY_CHANGED.topic())
+        .bind(hex)
         .execute(pool)
         .await
         .unwrap();
@@ -911,6 +947,8 @@ async fn register_inserts_then_grants_and_a_repeat_grants_nothing() {
     assert_eq!(granted(&pool, &id).await, Some(true), "marked granted after the grant");
     let granted = vec![Call::GrantCreator(to_hex(&id), "p1".into(), true)];
     assert_eq!(fake.grants(), granted, "one creator grant, made after the insert");
+    let registered = vec![change(loreevents::CHANGE_REGISTERED, "alpha", "p1")];
+    assert_eq!(changes(&pool, &id).await, registered, "the mark emitted once");
 
     svc.register(player("p1"), id.to_vec(), "alpha".into()).await.unwrap();
     svc.register(player("p2"), id.to_vec(), "alpha".into()).await.unwrap();
@@ -920,6 +958,7 @@ async fn register_inserts_then_grants_and_a_repeat_grants_nothing() {
     assert_error(other, Status::Conflict, REGISTERED_ELSEWHERE);
     assert_eq!(fake.grants(), granted, "another name grants nothing");
     assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("alpha"));
+    assert_eq!(changes(&pool, &id).await, registered, "a repeat or a conflict emits nothing");
     forget(&pool, &[id]).await;
 }
 
@@ -935,6 +974,7 @@ async fn a_failed_grant_deletes_the_row_and_answers_its_error() {
         assert_error(answer, failure.status, &failure.msg);
         assert!(fake.grants().contains(&Call::GrantCreator(to_hex(&id), "p1".into(), true)), "the grant ran after the insert");
         assert_eq!(stored_name(&pool, &id).await, None, "the row this call inserted is gone");
+        assert_eq!(changes(&pool, &id).await, vec![], "a failed grant emits nothing");
     }
 }
 
@@ -1024,6 +1064,8 @@ async fn the_inserting_callers_repeat_settles_a_failed_or_interrupted_grant() {
     svc.register(player("p1"), id.to_vec(), "alpha".into()).await.unwrap();
     svc.register(player("p2"), id.to_vec(), "alpha".into()).await.unwrap();
     assert_eq!(grants_on(&id), 2, "the failed grant and the one that held, none after the mark");
+    let registered = vec![change(loreevents::CHANGE_REGISTERED, "alpha", "p1")];
+    assert_eq!(changes(&pool, &id).await, registered, "only the mark that settled the grant emitted");
     assert!(fake.grants().iter().all(|call| matches!(call, Call::GrantCreator(_, by, _) if by == "p1")), "p2 is never granted");
 
     // Failed: the row went with the grant, so the repeat inserts and grants again.
@@ -1053,6 +1095,25 @@ async fn the_winners_undo_keeps_a_row_its_repeat_marked_granted() {
     release.notify_one();
     assert_error(first.await, Status::Unavailable, "authz unreachable");
     assert_eq!(granted(&pool, &id).await, Some(true), "the winner's undo keeps a granted row");
+    assert_eq!(changes(&pool, &id).await, vec![change(loreevents::CHANGE_REGISTERED, "alpha", "p1")]);
+    forget(&pool, &[id]).await;
+}
+
+/// Two marks of one row: the winner's grant is held while its repeat grants and marks, then the
+/// winner's mark finds the row granted, answers Ok and emits nothing.
+#[tokio::test]
+async fn a_mark_that_finds_the_row_granted_emits_nothing() {
+    let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let Some((pool, fake, svc)) = registry(Some((entered.clone(), release.clone()))).await else { return };
+    fake.holds_globally("p1", &[CREATE_REPO]);
+    let id = fresh_id(&pool).await;
+
+    let first = held_at_the_grant(&svc, &entered, "p1", &id).await;
+    svc.register(player("p1"), id.to_vec(), "alpha".into()).await.unwrap();
+    release.notify_one();
+    first.await.unwrap();
+    assert_eq!(granted(&pool, &id).await, Some(true));
+    assert_eq!(changes(&pool, &id).await, vec![change(loreevents::CHANGE_REGISTERED, "alpha", "p1")], "one mark emitted");
     forget(&pool, &[id]).await;
 }
 
@@ -1069,6 +1130,7 @@ async fn a_repeat_whose_row_goes_before_the_mark_is_unavailable() {
     release.notify_one();
     assert_error(repeat.await, Status::Unavailable, REGISTER_RACED);
     assert_eq!(stored_name(&pool, &id).await, None);
+    assert_eq!(changes(&pool, &id).await, vec![], "a mark that finds no row emits nothing");
 }
 
 #[tokio::test]
@@ -1097,10 +1159,17 @@ async fn unregister_refuses_without_owner_then_deletes_and_drops() {
     assert_error(svc.unregister(player("p2"), id.to_vec()).await, Status::Forbidden, MAY_NOT_UNREGISTER);
     assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("alpha"), "the row stays");
     assert!(fake.drops().is_empty(), "nothing dropped");
+    let registered = change(loreevents::CHANGE_REGISTERED, "alpha", "p1");
+    assert_eq!(changes(&pool, &id).await, vec![registered.clone()], "a refused unregister emits nothing");
 
     svc.unregister(player("p1"), id.to_vec()).await.unwrap();
     assert_eq!(stored_name(&pool, &id).await, None);
     assert_eq!(fake.drops(), vec![Call::Drop(to_hex(&id), false)], "dropped after the row went");
+    let unregistered = change(loreevents::CHANGE_UNREGISTERED, "alpha", "p1");
+    assert_eq!(changes(&pool, &id).await, vec![registered.clone(), unregistered.clone()], "the delete emitted once");
+    svc.unregister(player("p1"), id.to_vec()).await.unwrap();
+    assert_eq!(changes(&pool, &id).await, vec![registered, unregistered], "an unregister with no row emits nothing");
+    let first = id;
 
     // A global owner unregisters a repository it holds nothing on.
     let id = fresh_id(&pool).await;
@@ -1108,6 +1177,8 @@ async fn unregister_refuses_without_owner_then_deletes_and_drops() {
     fake.holds_globally("p3", &["owner"]);
     svc.unregister(player("p3"), id.to_vec()).await.unwrap();
     assert_eq!(stored_name(&pool, &id).await, None);
+    assert_eq!(changes(&pool, &id).await, vec![change(loreevents::CHANGE_UNREGISTERED, "repo", "p3")], "by the caller");
+    forget(&pool, &[first, id]).await;
 }
 
 #[tokio::test]
@@ -1162,6 +1233,7 @@ async fn a_global_owner_removes_a_pending_row_and_drops_it() {
     svc.unregister(player("p3"), id.to_vec()).await.unwrap();
     assert_eq!(stored_name(&pool, &id).await, None, "the pending row is gone");
     assert_eq!(fake.drops(), vec![Call::Drop(to_hex(&id), false)], "dropped after the row went");
+    assert_eq!(changes(&pool, &id).await, vec![], "a pending row was never announced, so its removal emits nothing");
 }
 
 #[tokio::test]
@@ -1390,6 +1462,10 @@ async fn a_client_registers_lists_and_unregisters_as_itself() {
     svc.unregister(ci, id.to_vec()).await.unwrap();
     assert_eq!(stored_name(&pool, &id).await, None);
     assert_eq!(fake.drops(), vec![Call::Drop(to_hex(&id), false)]);
+    let by = "client:c_lore_ci";
+    let want = vec![change(loreevents::CHANGE_REGISTERED, "alpha", by), change(loreevents::CHANGE_UNREGISTERED, "alpha", by)];
+    assert_eq!(changes(&pool, &id).await, want, "a client is named as its registrant");
+    forget(&pool, &[id]).await;
 }
 
 /// A pending row keeps its inserting caller with its kind: a client whose id is a player's is
@@ -1536,7 +1612,7 @@ fn grpc_router(svc: Service, verifier: Arc<FakeVerifier>, directory: Arc<FakeDir
 
 /// A registry whose authz is never asked, for the RPCs that fail before it.
 fn idle_registry() -> Service {
-    Service::new(lazy_pool(), Arc::new(Unused), Arc::new(Unused))
+    Service::new(lazy_pool(), Arc::new(bus::Bus::new()), Arc::new(Unused), Arc::new(Unused))
 }
 
 /// `message` with `authorization: <value>`, or none.

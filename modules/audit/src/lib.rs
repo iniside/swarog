@@ -19,7 +19,8 @@
 //! producers each emit durably by their respective steps (characters today; config
 //! Step 5; accounts Step 6; match Step 10; wallet Step 3 of the wallet-module plan;
 //! friends Step 3 of the friends-module plan; groups Step 5 of the groups-membership
-//! plan) — each topic in [`DURABLE_TOPICS`] gets a real producer by its own step: the
+//! plan; lore's `repository_changed` Step 2 of the lore-event-bridge plan, its branch and
+//! lock topics by the bridge's later steps) — each topic in [`DURABLE_TOPICS`] gets a real producer by its own step: the
 //! owning module `emit_tx`'s it atomic with its own domain write,
 //! landing it in the shared event log, and audit's own pull subscription drains it
 //! from its checkpoint — no relay, no HTTP hop.
@@ -64,6 +65,11 @@ const DURABLE_TOPICS: &[&str] = &[
     "group.member_joined",
     "group.member_left",
     "group.role_changed",
+    "lore.branch_pushed",
+    "lore.branch_created",
+    "lore.branch_deleted",
+    "lore.lock_changed",
+    "lore.repository_changed",
 ];
 
 /// The per-topic subscription ids, zipped positionally with [`DURABLE_TOPICS`]:
@@ -87,6 +93,11 @@ const DURABLE_SPEC_IDS: &[&str] = &[
     "audit.group-member-joined.v1",
     "audit.group-member-left.v1",
     "audit.group-role-changed.v1",
+    "audit.lore-branch-pushed.v1",
+    "audit.lore-branch-created.v1",
+    "audit.lore-branch-deleted.v1",
+    "audit.lore-lock-changed.v1",
+    "audit.lore-repository-changed.v1",
 ];
 
 /// The `scheduler.fired` `name` audit prunes on. Shared vocabulary (a string, like a

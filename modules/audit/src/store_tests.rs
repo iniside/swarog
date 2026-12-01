@@ -102,7 +102,7 @@ fn filter<'a>(topic: Option<&'a str>, actor: Option<&'a str>, search: &'a str) -
 #[test]
 fn topic_options_are_the_logged_topics() {
     assert_eq!(topic_options(), DURABLE_TOPICS);
-    assert_eq!(topic_options().len(), 16);
+    assert_eq!(topic_options().len(), 21);
 }
 
 #[test]
@@ -253,6 +253,73 @@ async fn derives_every_logged_topic() {
                 actor_id: "op".into(),
             }),
             [SYSTEM_ACTOR.into(), "role_changed".into(), format!("group:g-{m}"), format!("player:{p} → officer")],
+        ),
+        (
+            "lore.branch_pushed",
+            payload(loreevents::BranchPushed {
+                repository: format!("r-{m}"),
+                branch: "b1".into(),
+                branch_name: "main".into(),
+                previous_head: "h1".into(),
+                head: "h2".into(),
+                pushed_by: Some(p.clone()),
+                revision_number: Some(3),
+            }),
+            [SYSTEM_ACTOR.into(), "branch_pushed".into(), format!("repository:r-{m}"), "main → h2".into()],
+        ),
+        (
+            "lore.branch_created",
+            payload(loreevents::BranchCreated {
+                repository: format!("r-{m}"),
+                branch: "b1".into(),
+                branch_name: "main".into(),
+                head: "h1".into(),
+            }),
+            [SYSTEM_ACTOR.into(), "branch_created".into(), format!("repository:r-{m}"), "main · h1".into()],
+        ),
+        (
+            "lore.branch_deleted",
+            payload(loreevents::BranchDeleted {
+                repository: format!("r-{m}"),
+                branch: "b1".into(),
+                branch_name: "feature".into(),
+                last_head: "h3".into(),
+            }),
+            [SYSTEM_ACTOR.into(), "branch_deleted".into(), format!("repository:r-{m}"), "feature · h3".into()],
+        ),
+        (
+            "lore.lock_changed",
+            payload(loreevents::LockChanged {
+                repository: format!("r-{m}"),
+                branch: "b1".into(),
+                path: "a/b.umap".into(),
+                hash: "h4".into(),
+                owner: p.clone(),
+                locked: true,
+            }),
+            [SYSTEM_ACTOR.into(), "lock_changed".into(), format!("repository:r-{m}"), format!("locked · a/b.umap · {p}")],
+        ),
+        (
+            "lore.lock_changed",
+            payload(loreevents::LockChanged {
+                repository: format!("r-{m}"),
+                branch: "b1".into(),
+                path: "a/b.umap".into(),
+                hash: "h4".into(),
+                owner: p.clone(),
+                locked: false,
+            }),
+            [SYSTEM_ACTOR.into(), "lock_changed".into(), format!("repository:r-{m}"), format!("unlocked · a/b.umap · {p}")],
+        ),
+        (
+            "lore.repository_changed",
+            payload(loreevents::RepositoryChanged {
+                repository: format!("r-{m}"),
+                name: "game".into(),
+                change: loreevents::CHANGE_UNREGISTERED.into(),
+                by: p.clone(),
+            }),
+            [SYSTEM_ACTOR.into(), "repository_changed".into(), format!("repository:r-{m}"), format!("unregistered · game · {p}")],
         ),
     ];
     let covered: HashSet<&str> = cases.iter().map(|(t, _, _)| *t).collect();

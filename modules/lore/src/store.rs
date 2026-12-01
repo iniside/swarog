@@ -1,10 +1,23 @@
-//! The SQL layer over `lore.repositories`. Each method is one statement; the rules live in
-//! `service.rs`.
+//! The SQL layer over `lore.repositories`. Each method is one statement, except
+//! [`Store::mark_granted`]; the rules live in `service.rs`. The two writes that settle a
+//! registration, [`Store::mark_granted`] and [`Store::delete_granted`], run on the caller's
+//! transaction, which emits `lore.repository_changed` beside them.
 
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 /// A repository id: Lore's 16-byte `Partition`.
 pub(crate) type RepositoryId = [u8; 16];
+
+/// What [`Store::mark_granted`] found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Marked {
+    /// This call marked the row granted; the repository's name.
+    Now(String),
+    /// The row `registered_by` inserted was granted already.
+    Already,
+    /// No row `registered_by` inserted is there.
+    Gone,
+}
 
 /// One registered repository. `granted` is set once `registered_by` holds the creator grant.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,14 +66,36 @@ impl Store {
         }))
     }
 
-    /// Marks the repository granted; true when `registered_by` inserted a row that is still there.
-    pub(crate) async fn mark_granted(&self, id: &RepositoryId, registered_by: &str) -> Result<bool, sqlx::Error> {
-        let done = sqlx::query("UPDATE lore.repositories SET granted = true WHERE id = $1 AND registered_by = $2")
-            .bind(&id[..])
-            .bind(registered_by)
-            .execute(&self.pool)
-            .await?;
-        Ok(done.rows_affected() > 0)
+    /// Marks the row `registered_by` inserted granted, on `conn`. Only a row not granted yet is
+    /// updated, so of two concurrent marks one answers [`Marked::Now`]: the other waits on the
+    /// row lock, then finds it granted.
+    pub(crate) async fn mark_granted(
+        &self,
+        conn: &mut PgConnection,
+        id: &RepositoryId,
+        registered_by: &str,
+    ) -> Result<Marked, sqlx::Error> {
+        let name: Option<String> = sqlx::query_scalar(
+            "UPDATE lore.repositories SET granted = true
+             WHERE id = $1 AND registered_by = $2 AND NOT granted RETURNING name",
+        )
+        .bind(&id[..])
+        .bind(registered_by)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if let Some(name) = name {
+            return Ok(Marked::Now(name));
+        }
+        let granted: Option<bool> =
+            sqlx::query_scalar("SELECT granted FROM lore.repositories WHERE id = $1 AND registered_by = $2")
+                .bind(&id[..])
+                .bind(registered_by)
+                .fetch_optional(&mut *conn)
+                .await?;
+        Ok(match granted {
+            Some(true) => Marked::Already,
+            _ => Marked::Gone,
+        })
     }
 
     /// Deletes the row `registered_by` inserted while it is not granted; true when it was deleted.
@@ -83,13 +118,12 @@ impl Store {
         Ok(done.rows_affected() > 0)
     }
 
-    /// Deletes the repository while it is granted; true when it was deleted.
-    pub(crate) async fn delete_granted(&self, id: &RepositoryId) -> Result<bool, sqlx::Error> {
-        let done = sqlx::query("DELETE FROM lore.repositories WHERE id = $1 AND granted")
+    /// Deletes the repository while it is granted, on `conn`; its name when it was deleted.
+    pub(crate) async fn delete_granted(&self, conn: &mut PgConnection, id: &RepositoryId) -> Result<Option<String>, sqlx::Error> {
+        sqlx::query_scalar("DELETE FROM lore.repositories WHERE id = $1 AND granted RETURNING name")
             .bind(&id[..])
-            .execute(&self.pool)
-            .await?;
-        Ok(done.rows_affected() > 0)
+            .fetch_optional(&mut *conn)
+            .await
     }
 
     /// Up to `limit` granted ids in id order, after `after` when given.

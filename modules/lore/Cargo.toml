@@ -23,6 +23,10 @@ authzapi = { workspace = true }
 accountsapi = { workspace = true }
 # `lore.user.v1`: Lore's vendored wire types and stubs, served on the process router.
 lore-wire = { workspace = true }
+# The durable plane, and lore's own event contract: `lore.repository_changed` is emitted in the
+# transaction that settles a registration.
+bus = { workspace = true }
+loreevents = { workspace = true }
 # The lore event bridge dials loreserver over https when configured: ring only, aws-lc-rs must stay out.
 tonic = { workspace = true, features = ["tls-ring"] }
 axum = { workspace = true }
@@ -35,4 +39,7 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 testdb = { workspace = true }
+# A real durable plane over the test pool, so an emitted event is a real `asyncevents.events` row.
+asyncevents = { workspace = true }
+serde_json = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }

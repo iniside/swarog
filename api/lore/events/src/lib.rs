@@ -1,0 +1,197 @@
+//! `loreevents` — the published event vocabulary of the "lore" domain: what happened to a
+//! Lore repository's branches, locks and registration. Anyone who reacts to it imports this;
+//! nobody imports the lore implementation.
+//!
+//! Every id is lowercase hex: a repository is 32 characters, the form of its authz resource.
+//! The topics ride the **durable** plane. [`REPOSITORY_CHANGED`] is emitted INSIDE the
+//! transaction that marks a `lore.repositories` row granted or deletes a granted one, so the
+//! event is durable iff the registration change is.
+//!
+//! A branch's first sighting emits [`BRANCH_CREATED`] only, its `head` being the state; a later
+//! head change emits [`BRANCH_PUSHED`].
+
+use std::sync::LazyLock;
+
+use bus::{define, EventType, HistoryPolicy};
+use serde::{Deserialize, Serialize};
+
+/// [`RepositoryChanged::change`] when a repository's registration settled: its creator grant
+/// is made and the row marked granted.
+pub const CHANGE_REGISTERED: &str = "registered";
+/// [`RepositoryChanged::change`] when a granted repository was unregistered.
+pub const CHANGE_UNREGISTERED: &str = "unregistered";
+
+/// A known branch's head moved from `previous_head` to `head`. `pushed_by` and
+/// `revision_number` come from Lore's push hint and are set only when the hint's revision is
+/// `head`; `None` otherwise.
+///
+/// Evolve additively (constraint #6): a new field needs `#[serde(default)]` or must be
+/// `Option` — a retained pre-change event has no key for it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchPushed {
+    pub repository: String,
+    pub branch: String,
+    pub branch_name: String,
+    pub previous_head: String,
+    pub head: String,
+    pub pushed_by: Option<String>,
+    pub revision_number: Option<u64>,
+}
+
+/// A branch was seen for the first time, at `head`.
+///
+/// Evolve additively — see [`BranchPushed`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchCreated {
+    pub repository: String,
+    pub branch: String,
+    pub branch_name: String,
+    pub head: String,
+}
+
+/// A known branch is gone; `last_head` is the head it was last seen at.
+///
+/// Evolve additively — see [`BranchPushed`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchDeleted {
+    pub repository: String,
+    pub branch: String,
+    pub branch_name: String,
+    pub last_head: String,
+}
+
+/// A file lock on `path` in a branch was taken (`locked`) or released by `owner`.
+///
+/// Evolve additively — see [`BranchPushed`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LockChanged {
+    pub repository: String,
+    pub branch: String,
+    pub path: String,
+    pub hash: String,
+    pub owner: String,
+    pub locked: bool,
+}
+
+/// A repository named `name` was registered or unregistered (`change` is
+/// [`CHANGE_REGISTERED`]/[`CHANGE_UNREGISTERED`]). `by` is the caller: a player by its id, a
+/// service client as `client:<id>`. For `registered` it is the caller whose insert created the
+/// row, which is the one that settles the grant.
+///
+/// Evolve additively — see [`BranchPushed`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepositoryChanged {
+    pub repository: String,
+    pub name: String,
+    pub change: String,
+    pub by: String,
+}
+
+/// `MinRetention { days: 30 }` on every lore topic: the durable log is the DELIVERY path, not
+/// the archive — the authority is the Lore server and `lore.repositories`. The history policy
+/// is IMMUTABLE after the first emit.
+pub static BRANCH_PUSHED: LazyLock<EventType<BranchPushed>> =
+    LazyLock::new(|| define("lore.branch_pushed", 1, HistoryPolicy::MinRetention { days: 30 }));
+
+/// Retention as [`BRANCH_PUSHED`].
+pub static BRANCH_CREATED: LazyLock<EventType<BranchCreated>> =
+    LazyLock::new(|| define("lore.branch_created", 1, HistoryPolicy::MinRetention { days: 30 }));
+
+/// Retention as [`BRANCH_PUSHED`].
+pub static BRANCH_DELETED: LazyLock<EventType<BranchDeleted>> =
+    LazyLock::new(|| define("lore.branch_deleted", 1, HistoryPolicy::MinRetention { days: 30 }));
+
+/// Retention as [`BRANCH_PUSHED`].
+pub static LOCK_CHANGED: LazyLock<EventType<LockChanged>> =
+    LazyLock::new(|| define("lore.lock_changed", 1, HistoryPolicy::MinRetention { days: 30 }));
+
+/// Retention as [`BRANCH_PUSHED`].
+pub static REPOSITORY_CHANGED: LazyLock<EventType<RepositoryChanged>> =
+    LazyLock::new(|| define("lore.repository_changed", 1, HistoryPolicy::MinRetention { days: 30 }));
+
+/// Fully-POPULATED wire sample per defined `(topic, version)`: every field set, so
+/// serde's actual JSON keys land in the golden and a silent `#[serde(rename)]` or a
+/// reshaped field fails the blocking stage instead of poisoning retained durable JSON.
+/// [`BranchPushed`] has a second sample with its `Option` fields `None`, pinning their
+/// `null` shape (the Option-None convention).
+#[doc(hidden)]
+pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
+    const REPOSITORY: &str = "0123456789abcdef0123456789abcdef";
+    const BRANCH: &str = "fedcba9876543210fedcba9876543210";
+    vec![
+        (
+            "lore.branch_pushed",
+            1,
+            serde_json::to_value(BranchPushed {
+                repository: REPOSITORY.to_string(),
+                branch: BRANCH.to_string(),
+                branch_name: "main".to_string(),
+                previous_head: "aa".repeat(32),
+                head: "bb".repeat(32),
+                pushed_by: Some("player-1".to_string()),
+                revision_number: Some(7),
+            })
+            .expect("BranchPushed serializes to json"),
+        ),
+        (
+            "lore.branch_pushed",
+            1,
+            serde_json::to_value(BranchPushed {
+                repository: REPOSITORY.to_string(),
+                branch: BRANCH.to_string(),
+                branch_name: "main".to_string(),
+                previous_head: "bb".repeat(32),
+                head: "cc".repeat(32),
+                pushed_by: None,
+                revision_number: None,
+            })
+            .expect("BranchPushed serializes to json"),
+        ),
+        (
+            "lore.branch_created",
+            1,
+            serde_json::to_value(BranchCreated {
+                repository: REPOSITORY.to_string(),
+                branch: BRANCH.to_string(),
+                branch_name: "main".to_string(),
+                head: "aa".repeat(32),
+            })
+            .expect("BranchCreated serializes to json"),
+        ),
+        (
+            "lore.branch_deleted",
+            1,
+            serde_json::to_value(BranchDeleted {
+                repository: REPOSITORY.to_string(),
+                branch: BRANCH.to_string(),
+                branch_name: "feature".to_string(),
+                last_head: "cc".repeat(32),
+            })
+            .expect("BranchDeleted serializes to json"),
+        ),
+        (
+            "lore.lock_changed",
+            1,
+            serde_json::to_value(LockChanged {
+                repository: REPOSITORY.to_string(),
+                branch: BRANCH.to_string(),
+                path: "Content/Maps/Level1.umap".to_string(),
+                hash: "dd".repeat(32),
+                owner: "player-1".to_string(),
+                locked: true,
+            })
+            .expect("LockChanged serializes to json"),
+        ),
+        (
+            "lore.repository_changed",
+            1,
+            serde_json::to_value(RepositoryChanged {
+                repository: REPOSITORY.to_string(),
+                name: "game".to_string(),
+                change: CHANGE_REGISTERED.to_string(),
+                by: "player-1".to_string(),
+            })
+            .expect("RepositoryChanged serializes to json"),
+        ),
+    ]
+}

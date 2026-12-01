@@ -8,16 +8,23 @@
 //!
 //! A caller is a player or a service client, each authorized by authz as itself. The row keeps
 //! its inserting caller as [`registrant`], so a player and a client are never the same caller.
+//!
+//! Marking a row granted and deleting a granted row each emit `lore.repository_changed`
+//! (`registered`/`unregistered`) in the same transaction, so the event is durable iff the change
+//! is. A repeat that finds the row granted, a failed grant and the removal of a pending row emit
+//! nothing: only a granted row was ever announced.
 
 use std::fmt::Display;
 use std::sync::Arc;
 
 use authzapi::{Actions, AuthzQuery, AuthzWrite, Principal, PrincipalKind, Resources, MAX_CURSOR_BYTES};
+use bus::{AnyTx, Bus};
+use loreevents::{RepositoryChanged, CHANGE_REGISTERED, CHANGE_UNREGISTERED, REPOSITORY_CHANGED};
 use opsapi::{Error, Status};
 use sqlx::PgPool;
 
 use crate::catalog::{ACTIONS, KIND};
-use crate::store::{Registration, RepositoryId, Store};
+use crate::store::{Marked, Registration, RepositoryId, Store};
 
 /// The global action that allows registering a repository. Swarog's own: never listed to Lore.
 pub(crate) const CREATE_REPO: &str = "create-repo";
@@ -80,14 +87,16 @@ enum Cursor {
 
 pub(crate) struct Service {
     store: Store,
+    bus: Arc<Bus>,
     write: Arc<dyn AuthzWrite>,
     query: Arc<dyn AuthzQuery>,
 }
 
 impl Service {
-    pub(crate) fn new(pool: PgPool, write: Arc<dyn AuthzWrite>, query: Arc<dyn AuthzQuery>) -> Service {
+    pub(crate) fn new(pool: PgPool, bus: Arc<Bus>, write: Arc<dyn AuthzWrite>, query: Arc<dyn AuthzQuery>) -> Service {
         Service {
             store: Store::new(pool),
+            bus,
             write,
             query,
         }
@@ -110,8 +119,8 @@ impl Service {
         }
         // Spawned so a caller that goes away after the insert cannot strand the row without
         // its grant: the insert, the grant and its undo run to the end.
-        let (store, write) = (self.store.clone(), self.write.clone());
-        tokio::spawn(async move { insert_and_grant(&store, &*write, caller, id, name).await })
+        let (store, bus, write) = (self.store.clone(), self.bus.clone(), self.write.clone());
+        tokio::spawn(async move { insert_and_grant(&store, &bus, &*write, caller, id, name).await })
             .await
             .map_err(internal)?
     }
@@ -158,14 +167,15 @@ impl Service {
             .await
             .map_err(internal)?;
         }
+        let by = registrant(&caller);
         let held = self.query.actions(caller, KIND.into(), Some(resource.clone())).await?;
         if !holds(&held, OWNER_ACTION) {
             return Err(Error::forbidden(MAY_NOT_UNREGISTER));
         }
         // Spawned so a caller that goes away after the delete cannot leave the grants behind.
-        let (store, write) = (self.store.clone(), self.write.clone());
+        let (store, bus, write) = (self.store.clone(), self.bus.clone(), self.write.clone());
         tokio::spawn(async move {
-            store.delete_granted(&id).await.map_err(internal)?;
+            delete_granted(&store, &bus, &id, by).await?;
             write.drop_resource(KIND.into(), resource).await
         })
         .await
@@ -230,6 +240,7 @@ impl Service {
 /// it granted meanwhile. When the row was there, see [`Service::register`].
 async fn insert_and_grant(
     store: &Store,
+    bus: &Bus,
     write: &dyn AuthzWrite,
     caller: Principal,
     id: RepositoryId,
@@ -242,7 +253,7 @@ async fn insert_and_grant(
                 undo_insert(store, &id, &caller, &resource).await;
                 return Err(e);
             }
-            return mark_granted(store, &id, &caller).await;
+            return mark_granted(store, bus, &id, &caller).await;
         }
         match store.registration(&id).await.map_err(internal)? {
             Some(Registration { name: registered, .. }) if registered != name => {
@@ -259,7 +270,7 @@ async fn insert_and_grant(
                     }
                     return Err(e);
                 }
-                return mark_granted(store, &id, &caller).await;
+                return mark_granted(store, bus, &id, &caller).await;
             }
             Some(_) => return Err(Error::unavailable(REGISTRATION_PENDING)),
             // Unregistered between the insert and the read: insert again.
@@ -276,13 +287,47 @@ async fn undo_insert(store: &Store, id: &RepositoryId, caller: &Principal, resou
     }
 }
 
-/// Marks the row `caller` inserted granted, after its creator grant; Unavailable
-/// [`REGISTER_RACED`] when the row is gone.
-async fn mark_granted(store: &Store, id: &RepositoryId, caller: &Principal) -> Result<(), Error> {
-    if store.mark_granted(id, &registrant(caller)).await.map_err(internal)? {
-        return Ok(());
+/// Marks the row `caller` inserted granted, after its creator grant, and emits
+/// `lore.repository_changed` `registered` in the same transaction; a row granted already emits
+/// nothing. Unavailable [`REGISTER_RACED`] when the row is gone.
+async fn mark_granted(store: &Store, bus: &Bus, id: &RepositoryId, caller: &Principal) -> Result<(), Error> {
+    let by = registrant(caller);
+    let mut tx = store.pool.begin().await.map_err(internal)?;
+    match store.mark_granted(&mut tx, id, &by).await.map_err(internal)? {
+        Marked::Now(name) => emit_changed(bus, &mut tx, id, name, CHANGE_REGISTERED, by).await?,
+        Marked::Already => {}
+        Marked::Gone => return Err(Error::unavailable(REGISTER_RACED)),
     }
-    Err(Error::unavailable(REGISTER_RACED))
+    tx.commit().await.map_err(internal)
+}
+
+/// Deletes the granted row of `id` and emits `lore.repository_changed` `unregistered` by `by`
+/// in the same transaction; a row granted or gone meanwhile deletes and emits nothing.
+async fn delete_granted(store: &Store, bus: &Bus, id: &RepositoryId, by: String) -> Result<(), Error> {
+    let mut tx = store.pool.begin().await.map_err(internal)?;
+    if let Some(name) = store.delete_granted(&mut tx, id).await.map_err(internal)? {
+        emit_changed(bus, &mut tx, id, name, CHANGE_UNREGISTERED, by).await?;
+    }
+    tx.commit().await.map_err(internal)
+}
+
+async fn emit_changed(
+    bus: &Bus,
+    conn: &mut sqlx::PgConnection,
+    id: &RepositoryId,
+    name: String,
+    change: &str,
+    by: String,
+) -> Result<(), Error> {
+    let changed = RepositoryChanged {
+        repository: to_hex(id),
+        name,
+        change: change.to_string(),
+        by,
+    };
+    bus.emit_tx(AnyTx::new(&mut *conn), &REPOSITORY_CHANGED, &changed)
+        .await
+        .map_err(internal)
 }
 
 fn internal(e: impl Display) -> Error {

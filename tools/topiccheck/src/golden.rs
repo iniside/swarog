@@ -326,6 +326,7 @@ fn event_samples_by_crate() -> Vec<CrateSamples> {
         ("mail", mailevents::golden_samples()),
         ("friends", friendsevents::golden_samples()),
         ("groups", groupsevents::golden_samples()),
+        ("lore", loreevents::golden_samples()),
     ]
 }
 

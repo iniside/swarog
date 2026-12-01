@@ -504,6 +504,7 @@ dependencies = [
  "futures",
  "groupsevents",
  "lifecycle",
+ "loreevents",
  "mailevents",
  "matchevents",
  "opsapi",
@@ -2737,14 +2738,18 @@ dependencies = [
  "accountsapi",
  "anyhow",
  "async-trait",
+ "asyncevents",
  "authzapi",
  "axum",
+ "bus",
  "futures",
  "httpmw",
  "lifecycle",
  "lore-wire",
+ "loreevents",
  "opsapi",
  "registry",
+ "serde_json",
  "sqlx",
  "testdb",
  "tokio",
@@ -2777,6 +2782,15 @@ dependencies = [
  "prost-types",
  "tonic",
  "tonic-prost",
+]
+
+[[package]]
+name = "loreevents"
+version = "0.1.0"
+dependencies = [
+ "bus",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -5249,6 +5263,7 @@ dependencies = [
  "inventoryapi",
  "leaderboardapi",
  "lifecycle",
+ "loreevents",
  "mailevents",
  "matchapi",
  "matchevents",

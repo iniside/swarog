@@ -25,7 +25,9 @@
 //! service client, each checked with authz; an unreachable authz answers Unavailable, never allow.
 //! `grpc.rs` serves it as `lore.user.v1` on the process router, beside the user lookups, and
 //! checks every caller's token with accounts' `TokenVerifier` for the login audience and, when
-//! set, `LORE_AUDIENCE`. Open limits: `docs/todo/lore.md`.
+//! set, `LORE_AUDIENCE`. Settling a registration and deleting a registered repository each emit
+//! durable `lore.repository_changed` (`loreevents`) in the transaction that writes the row.
+//! Open limits: `docs/todo/lore.md`.
 //!
 //! `migrate` refuses a `lore.repositories` without the `registered_by` and `granted` columns
 //! (`CREATE TABLE IF NOT EXISTS` keeps an older table): the remedy is `DROP SCHEMA lore
@@ -159,7 +161,7 @@ impl Module for Lore {
         // Unset only where `migrate` never runs; such a boot accepts the resource server's
         // audience alone, or no token.
         let audiences = login_audience.into_iter().chain(server.iter().map(|s| s.audience.clone())).collect();
-        let svc = Arc::new(Service::new(pool, write, query));
+        let svc = Arc::new(Service::new(pool, ctx.bus().clone(), write, query));
         ctx.mount(grpc::router(grpc::Api::new(svc, verifier, directory, audiences)));
         ctx.contribute(
             httpmw::READINESS_SLOT,

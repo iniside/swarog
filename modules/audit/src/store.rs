@@ -122,6 +122,8 @@ fn derived_columns() -> String {
         "coalesce(CASE WHEN payload->>'delta' LIKE '-%' THEN payload->>'delta' \
          ELSE '+' || nullif(payload->>'delta', '') END, '{MISSING}')"
     );
+    let lock_state =
+        format!("CASE payload->>'locked' WHEN 'true' THEN 'locked' WHEN 'false' THEN 'unlocked' ELSE '{MISSING}' END");
     let actor = format!(
         "CASE WHEN topic = 'admin.action' THEN {} ELSE '{SYSTEM_ACTOR}' END",
         field("actor")
@@ -150,6 +152,11 @@ fn derived_columns() -> String {
          WHEN 'group.member_joined' THEN {group} \
          WHEN 'group.member_left' THEN {group} \
          WHEN 'group.role_changed' THEN {group} \
+         WHEN 'lore.branch_pushed' THEN {repository} \
+         WHEN 'lore.branch_created' THEN {repository} \
+         WHEN 'lore.branch_deleted' THEN {repository} \
+         WHEN 'lore.lock_changed' THEN {repository} \
+         WHEN 'lore.repository_changed' THEN {repository} \
          ELSE '{MISSING}' END",
         admin = field("target"),
         character = subject("character", "character_id"),
@@ -157,6 +164,7 @@ fn derived_columns() -> String {
         match_ = subject("match", "match_id"),
         edge = subject("friendship", "edge_id"),
         group = subject("group", "group_id"),
+        repository = subject("repository", "repository"),
     );
     let detail = format!(
         "CASE topic \
@@ -178,6 +186,11 @@ fn derived_columns() -> String {
          WHEN 'group.member_joined' THEN {member} || ' · ' || {role} \
          WHEN 'group.member_left' THEN {member} || ' · ' || {reason} \
          WHEN 'group.role_changed' THEN {member} || ' → ' || {role} \
+         WHEN 'lore.branch_pushed' THEN {branch_name} || ' → ' || {head} \
+         WHEN 'lore.branch_created' THEN {branch_name} || ' · ' || {head} \
+         WHEN 'lore.branch_deleted' THEN {branch_name} || ' · ' || {last_head} \
+         WHEN 'lore.lock_changed' THEN {lock_state} || ' · ' || {path} || ' · ' || {lock_owner} \
+         WHEN 'lore.repository_changed' THEN {change} || ' · ' || {name} || ' · ' || {by} \
          ELSE '{MISSING}' END",
         admin = field("detail"),
         name = field("name"),
@@ -201,6 +214,13 @@ fn derived_columns() -> String {
         join_policy = field("join_policy"),
         member = subject("player", "player_id"),
         role = field("role"),
+        branch_name = field("branch_name"),
+        head = field("head"),
+        last_head = field("last_head"),
+        path = field("path"),
+        lock_owner = field("owner"),
+        change = field("change"),
+        by = field("by"),
     );
     format!(
         "CASE WHEN (at AT TIME ZONE 'UTC')::date = (now() AT TIME ZONE 'UTC')::date \
