@@ -86,6 +86,13 @@
     { module: "lore", id: "access", label: "Access", prim: "DataTable" },
     { module: "lore", id: "events", label: "Events", prim: "Timeline" },
   ];
+  // header facts: id (32 hex), registered at, registered by (player handle Name#1234)
+  const repoMeta = r => {
+    let h = 0; for (const ch of r.name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    const hex = n => (n >>> 0).toString(16).padStart(8, "0");
+    const i = D.repos.indexOf(r);
+    return { id: hex(h) + hex(h * 7 + 1) + hex(h * 13 + 2) + hex(h * 17 + 3), at: ["2026-02-03", "2026-02-03", "2026-03-11", "2026-01-20", "2026-04-02", "2026-09-18"][i] + " 10:12", by: `${r.pushBy}#${1000 + (h % 9000)}` };
+  };
   P.loreRepo = {
     meta: { nav: "lore.repos", crumbs: [] },
     render: () => {
@@ -95,7 +102,7 @@
       const active = repoTabs.some(t => t.id === wanted) ? wanted : "branches";
       P.loreRepo.meta.crumbs = [loreCrumb, ["Repositories", "lore-repos.html"], [r.name]];
       const tabs = repoTabs.map(t => frag({ module: t.module, point: "entity.repository.tab", prim: t.prim }, `<button class="tab ${t.id === active ? "on" : ""}" onclick="PAGES.repoTab='${t.id}';REG.render()">${t.label}${t.count ? ` <span class="count">${t.count(r)}</span>` : ""}</button>`, { inline: true, tag: "span" })).join("");
-      const header = frag({ module: "portal", point: "entity.repository (host)", prim: "EntityDetail" }, `<section class="panel" style="margin-bottom:12px"><div class="entity-head"><span class="modal-icon" style="width:44px;height:44px;background:var(--accent-soft);color:var(--accent-fg)">${icon("repo")}</span><div class="grow"><div class="row"><h1>${r.name}</h1>${badge("healthy", "ok")}</div><div class="entity-facts"><span>${esc(r.desc)}</span><span>${icon("branch")} default <span class="tag">${r.branch}</span></span><span>${icon("clock")} last push ${r.lastPush} by ${esc(r.pushBy)}</span><span class="mono">lore://lore.emberline.gg/${r.name}</span></div></div><div class="page-actions"><button class="btn">${icon("copy")} Clone URL</button><button class="btn icon" onclick="UI.openMenu(event,'repo','${r.name}')">${icon("more")}</button></div></div><div class="tabs">${tabs}</div></section>`, { left: true });
+      const header = frag({ module: "portal", point: "entity.repository (host)", prim: "EntityDetail" }, `<section class="panel" style="margin-bottom:12px"><div class="entity-head"><span class="modal-icon" style="width:44px;height:44px;background:var(--accent-soft);color:var(--accent-fg)">${icon("repo")}</span><div class="grow"><div class="row"><h1>${r.name}</h1></div><div class="entity-facts"><span>${esc(r.desc)}</span><span>${icon("branch")} default <span class="tag">${r.branch}</span></span><span>${icon("clock")} last push ${r.lastPush} by ${esc(r.pushBy)}</span><span class="mono">lore://lore.emberline.gg/${r.name}</span><span class="mono">${repoMeta(r).id}</span><span>registered ${repoMeta(r).at}</span><span>registered by ${repoMeta(r).by}</span></div></div><div class="page-actions"><button class="btn">${icon("copy")} Clone URL</button><button class="btn icon" onclick="UI.openMenu(event,'repo','${r.name}')">${icon("more")}</button></div></div><div class="tabs">${tabs}</div></section>`, { left: true });
       let body = "";
       if (active === "branches") {
         const list = branchesFor(r);
