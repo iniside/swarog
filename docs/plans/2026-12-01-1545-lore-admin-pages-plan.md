@@ -235,8 +235,8 @@ Parts `a` `[opus]`, `b` `[sonnet]`.
 ### Step 9g: Locks page and the repo Locks tab with force unlock
 
 Mockup `lore-locks` and the Locks tab: file, repo, owner, branch, held (`locked_at`), description; stale filter as
-`FilterKind::Select` in place of the FacetBar (contract gap accept); row and bulk Force unlock with a confirm
-modal. Accept entries: Export, "Ask owner to release". Parts `a` `[opus]`, `b` `[sonnet]`.
+`FilterKind::Select` in place of the FacetBar (contract gap accept); row Force unlock with a confirm
+modal (bulk moved to Step 9k2). Accept entries: Export, "Ask owner to release". Parts `a` `[opus]`, `b` `[sonnet]`.
 
 ### Step 9h: repo Access tab
 
@@ -261,6 +261,15 @@ ProcessStatus, Restart, Logs, process history, store (known limits). Parts `a` `
 `lore-billing-snapshot` (3600 s) added to `api/scheduler/events` names and the scheduler seed; lore subscribes to
 `scheduler.fired` for it (snapshot, events prune). Page: seats tile, last snapshot, seats series, seat holders
 (user, role). Accept entries: store, growth, since, last activity. Parts `a` `[opus]`, `b` `[sonnet]`.
+
+### Step 9k2: row selection and bulk Force unlock
+
+Owner 2026-12-01: the portal's selection carrier, then the mockup's bulk bar on the Locks page and tab. `core/admin`
+implements the existing `ActionDecl.multi` and `DataTable.selectable` (`core/controlplane` vocabulary already
+declares both, nothing reads them): checked rows' `Row.item` values reach one invoke, and the confirm modal lists
+exactly the selected rows, so the invoke acts only on what the operator confirmed. Lore then declares a `multi`
+Force unlock ("N selected, Force unlock N"). Replaces the rule-based "Force unlock stale" tool, removed in 9g.
+Needs its own checklist and research before dispatch. Parts `a` `[opus]` (portal carrier), `b` `[opus]` (lore action).
 
 ### Step 9l: split proof
 

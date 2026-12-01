@@ -346,3 +346,7 @@ Both are proven against `fake_lore`. Extend `fake_lore.rs:307` so it can answer 
 ## 8. Owner decisions (2026-12-01)
 
 All proposed defaults accepted: G1 omit Description; G2 omit Owner/Branch filters; G3 PanelTool "Force unlock stale…" (prepare lists stale locks in scope, reason Required, at most 20 per invoke, summary message, selectable false); G4 omit the foot note until 9j; G5 the Locks count cell links to the repository Locks tab, no row menu; G6 Operator; G7 leave the audit target as it is. K2: lore.lock_changed unchanged, the operator is in admin.action. K3: NoOp "already released" for a missing row and for NOT_FOUND (H8 checked live).
+
+Owner, after the 9g review (2026-12-01): S1, the bulk unlock sends only the locks the confirmed modal listed (overrides G3's "invoke re-reads"); S2, the Locks page modal says the bulk unlock covers all repositories (the tool ignores the page filters).
+
+Owner, after S1 found no prepare-to-invoke carrier (2026-12-01): the rule-based "Force unlock stale" tool (G3) is removed; S1 and S2 are moot. 9g keeps the single row Force unlock. Bulk unlock by row selection, as in the mockup, is its own step (plan Step 9k2).

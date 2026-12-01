@@ -90,8 +90,6 @@ pub(super) struct FakeState {
     pub(super) unlock_missing: bool,
     /// `Unlock` answers `PERMISSION_DENIED`, as for a client without lore's global admin role.
     pub(super) deny_unlock: bool,
-    /// File paths whose `Unlock` answers `PERMISSION_DENIED`, the other paths' as usual.
-    pub(super) deny_unlock_paths: Vec<String>,
     /// What `ServerInfo` answers.
     pub(super) info: ServerInfoResponse,
     /// The partition of each `Subscribe` that answered its headers.
@@ -314,7 +312,7 @@ impl LockService for FakeLore {
         self.check("Unlock", &request)?;
         let resources = request.into_inner().resources;
         let mut state = self.state.lock().unwrap();
-        if state.deny_unlock || resources.iter().any(|r| state.deny_unlock_paths.contains(&r.description)) {
+        if state.deny_unlock {
             return Err(GrpcStatus::permission_denied("the fake denies the admin role"));
         }
         if state.unlock_missing {

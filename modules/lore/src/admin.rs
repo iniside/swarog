@@ -10,7 +10,6 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
 
 use async_trait::async_trait;
 use controlplane::{
@@ -111,23 +110,12 @@ pub(crate) const REPO_LOCKS_COUNT: &str = "repo.locks.count";
 /// Force unlock of one row of the Locks page and of the Locks tab.
 pub(crate) const FORCE_UNLOCK: &str = "lock.force-unlock";
 pub(crate) const REPO_FORCE_UNLOCK: &str = "repo.lock.force-unlock";
-/// Force unlock of the stale locks of the Locks page and of the Locks tab.
-pub(crate) const UNLOCK_STALE: &str = "locks.force-unlock-stale";
-pub(crate) const REPO_UNLOCK_STALE: &str = "repo.locks.force-unlock-stale";
-
 /// The Locks tables' filters: the repository name (page only) and the stale select.
 pub(crate) const PARAM_REPO: &str = "repo";
 pub(crate) const PARAM_STALE: &str = "stale";
 pub(crate) const OLDER_THAN_14_D: &str = "older than 14 d";
 
-/// The most stale locks one bulk invoke sends, and the time it spends sending: the portal's
-/// invoke deadline less a margin for the reads before the sends and the answer after them.
-pub(crate) const STALE_BATCH: usize = 20;
-pub(crate) const STALE_BUDGET: Duration = controlplane::INVOKE_DEADLINE.saturating_sub(Duration::from_secs(2));
-const _: () = assert!(!STALE_BUDGET.is_zero(), "the invoke deadline leaves no time to send");
-
 pub(crate) const ALREADY_RELEASED: &str = "This lock was already released.";
-pub(crate) const NOTHING_STALE: &str = "No lock here is held longer than 14 days.";
 pub(crate) const UNLOCK_NOTE: &str = "The owner's local edits are kept but may conflict on push.";
 
 /// The search palette's hits per query.
@@ -463,45 +451,6 @@ impl LoreAdmin {
             Some(Code::InvalidArgument) => Some(Error::invalid(format!("{e:#}"))),
             _ => Some(Error::unavailable(format!("{e:#}"))),
         }
-    }
-
-    /// The stale locks a bulk unlock covers: the tab's repository's, else every granted one's.
-    async fn stale_in(&self, entity: Option<&EntityRef>) -> Result<(Vec<LockRow>, i64), Error> {
-        let repository = match entity {
-            Some(_) => Some(self.detail(entity).await?.0),
-            None => None,
-        };
-        let scope = LockScope { repository: repository.as_ref(), stale: true, ..LockScope::default() };
-        let mut conn = self.conn().await?;
-        let rows = admin_reads::locks(&mut conn, &scope, None, STALE_BATCH as i64).await.map_err(db_error)?;
-        let total = admin_reads::lock_count(&mut conn, &scope).await.map_err(db_error)?;
-        Ok((rows, total))
-    }
-
-    async fn prepare_stale(&self, req: &PrepareCall) -> Result<Then, Error> {
-        let (rows, total) = self.stale_in(req.entity.as_ref()).await?;
-        if rows.is_empty() {
-            return Err(Error::not_found(NOTHING_STALE));
-        }
-        Ok(Then::Confirm(stale_spec(&rows, total)))
-    }
-
-    /// Sends one Unlock per stale lock, oldest first, at most `STALE_BATCH` within
-    /// `STALE_BUDGET`; the message counts what happened to each.
-    async fn unlock_stale(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
-        let lore = self.lore()?;
-        let (rows, total) = self.stale_in(req.entity.as_ref()).await?;
-        if rows.is_empty() {
-            return Ok(InvokeOutcome::NoOp { message: NOTHING_STALE.to_string() });
-        }
-        let refusal = |e: &anyhow::Error| self.unlock_refusal(e);
-        let sends = send_stale(
-            &rows,
-            STALE_BUDGET,
-            |lock| lore.unlock(&lock.repository, &lock.branch, &lock.hash, &lock.path),
-            refusal,
-        );
-        sends.await.outcome(total)
     }
 
     /// Granted repositories whose name contains the query, as palette hits.
@@ -925,10 +874,9 @@ fn repository_contributions() -> Vec<ContributionDecl> {
     ]
 }
 
-/// The Locks tables' row and tool actions: `page` the Locks page's, else the Locks tab's.
-fn lock_actions(page: bool) -> [ActionDecl; 2] {
-    let (table, row, stale) =
-        if page { (LOCKS_LIST, FORCE_UNLOCK, UNLOCK_STALE) } else { (REPO_LOCKS, REPO_FORCE_UNLOCK, REPO_UNLOCK_STALE) };
+/// The Locks table's row action: `page` the Locks page's, else the Locks tab's.
+fn lock_actions(page: bool) -> [ActionDecl; 1] {
+    let (table, row) = if page { (LOCKS_LIST, FORCE_UNLOCK) } else { (REPO_LOCKS, REPO_FORCE_UNLOCK) };
     let decl = |id: &str, point: ActionPoint, label: &str, then: ConfirmSpec| ActionDecl {
         id: id.to_string(),
         point,
@@ -952,12 +900,6 @@ fn lock_actions(page: bool) -> [ActionDecl; 2] {
             ActionPoint::TableRow(table.to_string()),
             "Force unlock…",
             unlock_confirm(UNLOCK_NOTE.to_string(), Vec::new()),
-        ),
-        decl(
-            stale,
-            ActionPoint::PanelTool(table.to_string()),
-            "Force unlock stale…",
-            stale_confirm(UNLOCK_NOTE.to_string(), Vec::new(), 0),
         ),
     ]
 }
@@ -1312,113 +1254,6 @@ fn unlock_confirm(body: String, impact: Vec<(String, Cell)>) -> ConfirmSpec {
     }
 }
 
-/// The bulk modal: the stale locks the invoke sends first, of `total` stale in scope.
-pub(crate) fn stale_spec(rows: &[LockRow], total: i64) -> ConfirmSpec {
-    let noun = Noun::new("lock", "locks");
-    let rest = total - rows.len() as i64;
-    let more = if rest > 0 { format!(" Run it again for the other {rest}.") } else { String::new() };
-    let body = format!(
-        "{total} {} held longer than 14 days. This sends an unlock for the {} below, oldest first.{more} {UNLOCK_NOTE}",
-        noun.of(total.max(0) as u64),
-        rows.len()
-    );
-    let impact = rows.iter().map(|lock| (format!("{} · {}", lock.repo_name, lock.path), held_cell(lock))).collect();
-    stale_confirm(body, impact, rows.len())
-}
-
-/// The bulk modal sending `batch` unlocks; the declared one names no count.
-fn stale_confirm(body: String, impact: Vec<(String, Cell)>, batch: usize) -> ConfirmSpec {
-    ConfirmSpec {
-        title: "Force unlock stale locks?".to_string(),
-        body,
-        tone: ConfirmTone::Danger,
-        impact,
-        reason: ReasonReq::Required,
-        reason_hint: Some("e.g. owners offboarded, blocking release".to_string()),
-        type_to_confirm: None,
-        confirm_label: if batch > 0 { format!("Force unlock {batch}") } else { "Force unlock".to_string() },
-    }
-}
-
-/// What a bulk unlock did: `tried` of the batch were sent, of `total` stale in scope.
-/// What one bulk unlock did to each stale lock it tried.
-#[derive(Debug, Default)]
-pub(crate) struct StaleRun<'a> {
-    pub(crate) sent: usize,
-    pub(crate) released: usize,
-    /// Refused by loreserver, with the first refusal.
-    pub(crate) failed: Vec<&'a str>,
-    pub(crate) first: Option<Error>,
-    /// Cut off by the budget before loreserver answered: it may still apply them.
-    pub(crate) unanswered: Vec<&'a str>,
-    pub(crate) tried: usize,
-}
-
-impl StaleRun<'_> {
-    /// The first refusal when loreserver refused every lock tried, else the counts as a message.
-    pub(crate) fn outcome(mut self, total: i64) -> Result<InvokeOutcome, Error> {
-        if let Some(first) = self.first.take().filter(|_| self.failed.len() == self.tried) {
-            return Err(first);
-        }
-        Ok(InvokeOutcome::Ok { message: stale_message(total, &self), reveal: None, redirect: None })
-    }
-}
-
-/// Sends each lock in turn until `budget` runs out; `refusal` reads a failed send as `None` for
-/// a lock no longer held, else what refused it.
-pub(crate) async fn send_stale<'a, F, Fut>(
-    rows: &'a [LockRow],
-    budget: Duration,
-    mut send: F,
-    refusal: impl Fn(&anyhow::Error) -> Option<Error>,
-) -> StaleRun<'a>
-where
-    F: FnMut(&'a LockRow) -> Fut,
-    Fut: std::future::Future<Output = anyhow::Result<()>>,
-{
-    let deadline = tokio::time::Instant::now() + budget;
-    let mut run = StaleRun::default();
-    for lock in rows {
-        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if left.is_zero() {
-            break;
-        }
-        run.tried += 1;
-        match tokio::time::timeout(left, send(lock)).await {
-            Ok(Ok(())) => run.sent += 1,
-            Ok(Err(e)) => match refusal(&e) {
-                None => run.released += 1,
-                Some(refused) => {
-                    run.failed.push(&lock.path);
-                    run.first.get_or_insert(refused);
-                }
-            },
-            Err(_) => run.unanswered.push(&lock.path),
-        }
-    }
-    run
-}
-
-pub(crate) fn stale_message(total: i64, run: &StaleRun<'_>) -> String {
-    let mut message = format!("Sent {} of {total}", run.sent);
-    if run.released > 0 {
-        message.push_str(&format!("; {} already released", run.released));
-    }
-    if !run.failed.is_empty() {
-        message.push_str(&format!("; {} failed: {}", run.failed.len(), run.failed.join(", ")));
-    }
-    if !run.unanswered.is_empty() {
-        let unanswered = run.unanswered.join(", ");
-        message.push_str(&format!("; {} no answer in time (outcome unknown): {unanswered}", run.unanswered.len()));
-    }
-    let left = total - run.tried as i64;
-    if left > 0 {
-        message.push_str(&format!("; {left} left, run again"));
-    }
-    message.push_str(". The table updates when the bridge next reconciles.");
-    message
-}
-
 #[async_trait]
 impl Provider for LoreAdmin {
     fn manifest(&self) -> Manifest {
@@ -1476,7 +1311,6 @@ impl Provider for LoreAdmin {
             REPOS_CREATE => self.create(&req.input).await,
             REPO_PROTECTION_SAVE => self.protect(&req).await,
             FORCE_UNLOCK | REPO_FORCE_UNLOCK => self.force_unlock(&req).await,
-            UNLOCK_STALE | REPO_UNLOCK_STALE => self.unlock_stale(&req).await,
             other => Err(Error::not_found(format!("{MODULE} has no action {other:?}"))),
         }
     }
@@ -1486,7 +1320,6 @@ impl Provider for LoreAdmin {
         self.lore()?;
         match req.action.as_str() {
             FORCE_UNLOCK | REPO_FORCE_UNLOCK => self.prepare_unlock(&req).await,
-            UNLOCK_STALE | REPO_UNLOCK_STALE => self.prepare_stale(&req).await,
             other => Err(Error::not_found(format!("{MODULE} prepares no action {other:?}"))),
         }
     }

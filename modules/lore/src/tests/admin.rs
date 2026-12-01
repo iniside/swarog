@@ -15,10 +15,9 @@ use crate::admin::{
     SEVERAL_BRANCHES, TAB_BRANCHES, WITHOUT_LOCKS, WITH_LOCKS,
 };
 use crate::admin::{
-    lock_cursor_of, lock_item, locks_body, parse_lock_cursor, parse_lock_item, send_stale, stale_message, StaleRun,
-    ALREADY_RELEASED,
-    FORCE_UNLOCK, LOCKS_LIST, NOTHING_STALE, OLDER_THAN_14_D, PARAM_REPO, PARAM_STALE, REPO_FORCE_UNLOCK, REPO_LOCKS,
-    REPO_LOCKS_COUNT, REPO_UNLOCK_STALE, STALE_BATCH, STALE_BUDGET, TAB_LOCKS, UNLOCK_STALE,
+    lock_cursor_of, lock_item, locks_body, parse_lock_cursor, parse_lock_item, ALREADY_RELEASED,
+    FORCE_UNLOCK, LOCKS_LIST, OLDER_THAN_14_D, PARAM_REPO, PARAM_STALE, REPO_FORCE_UNLOCK, REPO_LOCKS,
+    REPO_LOCKS_COUNT, TAB_LOCKS,
 };
 use crate::admin_reads::{self, After, BranchAfter, BranchQuery, BranchRow, LockFilter, LockRow, RepoQuery, RepoRow, Tiles};
 use crate::bridge::Bridge;
@@ -106,7 +105,7 @@ fn the_repositories_page_declares_its_tiles_table_counter_and_create_form() {
         assert_eq!(c.min_role, Role::Viewer, "{} is read by a viewer", c.id);
     }
 
-    assert_eq!(m.actions.len(), 6);
+    assert_eq!(m.actions.len(), 4);
     let create = &m.actions[0];
     assert_eq!(create.id, REPOS_CREATE);
     assert_eq!(create.point, ActionPoint::PageHead(REPOS.into()));
@@ -140,9 +139,7 @@ fn the_repositories_page_declares_its_tiles_table_counter_and_create_form() {
     assert_eq!(count.point, Point::EntityTabCount { kind: KIND.into(), tab: TAB_LOCKS.into() });
     let lock_actions = [
         (FORCE_UNLOCK, ActionPoint::TableRow(LOCKS_LIST.into()), ReasonReq::Optional),
-        (UNLOCK_STALE, ActionPoint::PanelTool(LOCKS_LIST.into()), ReasonReq::Required),
         (REPO_FORCE_UNLOCK, ActionPoint::TableRow(REPO_LOCKS.into()), ReasonReq::Optional),
-        (REPO_UNLOCK_STALE, ActionPoint::PanelTool(REPO_LOCKS.into()), ReasonReq::Required),
     ];
     for (decl, (id, point, reason)) in m.actions[2..].iter().zip(lock_actions) {
         assert_eq!((decl.id.as_str(), &decl.point), (id, &point));
@@ -178,7 +175,7 @@ async fn without_a_bridge_the_provider_builds_and_a_loreserver_write_is_unavaila
     let (ctx, _module) = try_wired(Arc::new(Silent), env(&[])).unwrap();
     let provider = provider(&ctx);
     assert_eq!(provider.manifest(), manifest());
-    let locks = [FORCE_UNLOCK, REPO_FORCE_UNLOCK, UNLOCK_STALE, REPO_UNLOCK_STALE];
+    let locks = [FORCE_UNLOCK, REPO_FORCE_UNLOCK];
     for action in locks.into_iter().chain([REPOS_CREATE, REPO_PROTECTION_SAVE]) {
         let e = provider.invoke(call(action, &[(FIELD_NAME, "games/new")])).await.expect_err("no loreserver to call");
         assert_eq!(e.status, Status::Unavailable, "{action}: {e:?}");
@@ -1067,74 +1064,6 @@ fn a_lock_cursor_and_item_round_trip_and_a_hand_edited_one_is_invalid() {
     }
 }
 
-#[test]
-fn the_bulk_message_counts_sent_released_failed_and_left() {
-    let all = StaleRun { sent: 2, tried: 2, ..StaleRun::default() };
-    assert_eq!(stale_message(2, &all), "Sent 2 of 2. The table updates when the bridge next reconciles.");
-    let mixed = StaleRun {
-        sent: 16,
-        released: 1,
-        failed: vec!["a.txt", "b.txt"],
-        unanswered: vec!["c.txt"],
-        tried: 20,
-        ..StaleRun::default()
-    };
-    assert_eq!(
-        stale_message(30, &mixed),
-        "Sent 16 of 30; 1 already released; 2 failed: a.txt, b.txt; 1 no answer in time (outcome unknown): c.txt; \
-         10 left, run again. The table updates when the bridge next reconciles."
-    );
-}
-
-/// A send per lock path: `ok` answers at once, `slow` after 3 s, `denied` is refused, `hangs`
-/// never answers.
-async fn scripted(lock: &LockRow) -> anyhow::Result<()> {
-    match lock.path.as_str() {
-        "ok" => Ok(()),
-        "slow" => {
-            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-            Ok(())
-        }
-        "denied" => Err(anyhow::anyhow!("denied")),
-        _ => std::future::pending().await,
-    }
-}
-
-fn refused(_: &anyhow::Error) -> Option<opsapi::Error> {
-    Some(opsapi::Error::unavailable("refused"))
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_bulk_unlock_stops_at_the_budget_and_counts_a_cut_off_send_as_unknown() {
-    let rows: Vec<_> = ["ok", "slow", "hangs", "never"].iter().map(|p| a_lock(1, p, None, Some(0), true)).collect();
-    let started = tokio::time::Instant::now();
-    let run = send_stale(&rows, STALE_BUDGET, scripted, refused).await;
-    assert_eq!(started.elapsed(), STALE_BUDGET, "the hung send is cut off at the budget");
-    assert_eq!((run.sent, run.tried, run.failed.len(), &run.unanswered[..]), (2, 3, 0, &["hangs"][..]));
-    let Ok(InvokeOutcome::Ok { message, .. }) = run.outcome(4) else { panic!("a cut-off run answers Ok") };
-    assert_eq!(
-        message,
-        "Sent 2 of 4; 1 no answer in time (outcome unknown): hangs; 1 left, run again. The table updates when the \
-         bridge next reconciles."
-    );
-
-    let rows: Vec<_> = ["hangs", "ok"].iter().map(|p| a_lock(1, p, None, Some(0), true)).collect();
-    let run = send_stale(&rows, STALE_BUDGET, scripted, refused).await;
-    assert_eq!((run.sent, run.tried, &run.unanswered[..]), (0, 1, &["hangs"][..]));
-    let outcome = run.outcome(2);
-    assert!(matches!(outcome, Ok(InvokeOutcome::Ok { .. })), "no answer is not a refusal: {outcome:?}");
-
-    let rows: Vec<_> = ["denied", "hangs"].iter().map(|p| a_lock(1, p, None, Some(0), true)).collect();
-    let run = send_stale(&rows, STALE_BUDGET, scripted, refused).await;
-    assert_eq!((&run.failed[..], &run.unanswered[..]), (&["denied"][..], &["hangs"][..]));
-    let outcome = run.outcome(2);
-    assert!(matches!(outcome, Ok(InvokeOutcome::Ok { .. })), "one send may have landed: {outcome:?}");
-
-    let rows: Vec<_> = ["denied", "denied"].iter().map(|p| a_lock(1, p, None, Some(0), true)).collect();
-    let e = send_stale(&rows, STALE_BUDGET, scripted, refused).await.outcome(2).expect_err("every send refused");
-    assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, "refused"));
-}
-
 /// A lock on `path` of the branch whose id is 16 bytes of `branch`, held by `owner`.
 async fn lock_at(pool: &PgPool, id: &RepositoryId, branch: u8, hash: u8, path: &str, owner: &str, locked_at: &str) {
     let sql = format!(
@@ -1277,78 +1206,4 @@ async fn force_unlock_prepares_from_the_row_and_sends_it_as_lore_locks_holds_it(
     assert_eq!(e.status, Status::Unavailable, "{e:?}");
     assert!(e.msg.contains("global admin role") && e.msg.contains("lore-bridge"), "names the role and the client: {e:?}");
     forget(&pool, &[g, h]).await;
-}
-
-#[tokio::test]
-async fn force_unlock_stale_sends_one_unlock_per_stale_lock_in_scope_and_counts_them() {
-    let Some(pool) = migrated().await else { return };
-    let (g, p) = (fresh_id(&pool).await, fresh_id(&pool).await);
-    let name = format!("t9g-{}", to_hex(&g));
-    committed(&pool, &g, &name, true, &[]).await;
-    committed(&pool, &p, &format!("{name}-p"), false, &[]).await;
-    lock_at(&pool, &g, 1, 1, "old.umap", "p1", "now() - interval '30 days'").await;
-    lock_at(&pool, &g, 1, 2, "older.umap", "p2", "now() - interval '40 days'").await;
-    lock_at(&pool, &g, 1, 3, "fresh.umap", "p1", "now()").await;
-    lock_at(&pool, &g, 1, 4, "timeless.umap", "p1", "NULL").await;
-    let fake = FakeLore::default();
-    let admin = provider_over(&fake, pool.clone()).await;
-    let on_tab = |action: &str, id: &RepositoryId| InvokeCall { entity: Some(repo_ref(id)), ..call(action, &[]) };
-
-    let Then::Confirm(spec) = admin.prepare(prep(REPO_UNLOCK_STALE, Some(repo_ref(&g)), None)).await.unwrap() else { panic!() };
-    let listed: Vec<String> = spec.impact.iter().map(|(k, _)| k.clone()).collect();
-    assert_eq!(listed, [format!("{name} · older.umap"), format!("{name} · old.umap")], "stale only, oldest first");
-    assert_eq!((spec.reason, spec.confirm_label.as_str()), (ReasonReq::Required, "Force unlock 2"));
-    assert!(spec.body.starts_with("2 locks held longer than 14 days."), "{}", spec.body);
-
-    let done = admin.invoke(on_tab(REPO_UNLOCK_STALE, &g)).await.unwrap();
-    let InvokeOutcome::Ok { message, .. } = done else { panic!("{done:?}") };
-    assert!(message.starts_with("Sent 2 of 2."), "{message}");
-    let sent: Vec<String> = fake.state.lock().unwrap().unlocked.iter().map(|r| r[0].description.clone()).collect();
-    assert_eq!(sent, ["older.umap", "old.umap"], "one Unlock per lock");
-
-    fake.state.lock().unwrap().deny_unlock_paths = vec!["older.umap".into()];
-    let mixed = admin.invoke(on_tab(REPO_UNLOCK_STALE, &g)).await.unwrap();
-    let InvokeOutcome::Ok { message, .. } = mixed else { panic!("one sent, one refused: {mixed:?}") };
-    assert!(message.starts_with("Sent 1 of 2; 1 failed: older.umap."), "{message}");
-    fake.state.lock().unwrap().deny_unlock_paths.clear();
-
-    fake.state.lock().unwrap().unlock_missing = true;
-    let released = admin.invoke(on_tab(REPO_UNLOCK_STALE, &g)).await.unwrap();
-    let InvokeOutcome::Ok { message, .. } = released else { panic!("{released:?}") };
-    assert!(message.starts_with("Sent 0 of 2; 2 already released."), "{message}");
-    fake.state.lock().unwrap().deny_unlock = true;
-    let e = admin.invoke(on_tab(REPO_UNLOCK_STALE, &g)).await.expect_err("every send fails");
-    assert!(e.status == Status::Unavailable && e.msg.contains("global admin role"), "the first error: {e:?}");
-
-    let e = admin.invoke(on_tab(REPO_UNLOCK_STALE, &p)).await.expect_err("pending");
-    assert_eq!(e.status, Status::NotFound, "{e:?}");
-    sqlx::query("DELETE FROM lore.locks WHERE repository = $1 AND locked_at < now() - interval '14 days'")
-        .bind(&g[..])
-        .execute(&pool)
-        .await
-        .unwrap();
-    let none = admin.invoke(on_tab(REPO_UNLOCK_STALE, &g)).await.unwrap();
-    assert_eq!(none, InvokeOutcome::NoOp { message: NOTHING_STALE.into() });
-    let e = admin.prepare(prep(REPO_UNLOCK_STALE, Some(repo_ref(&g)), None)).await.expect_err("nothing stale");
-    assert_eq!((e.status, e.msg.as_str()), (Status::NotFound, NOTHING_STALE));
-    assert_eq!(fake.state.lock().unwrap().unlocked.len(), 3);
-    forget(&pool, &[g, p]).await;
-}
-
-#[tokio::test]
-async fn force_unlock_stale_on_the_page_sends_at_most_one_batch_and_says_what_is_left() {
-    let Some(pool) = migrated().await else { return };
-    let g = fresh_id(&pool).await;
-    committed(&pool, &g, &format!("t9g-{}", to_hex(&g)), true, &[]).await;
-    for hash in 0..=STALE_BATCH as u8 {
-        lock_at(&pool, &g, 1, hash, &format!("f{hash}"), "p1", "now() - interval '1000 days'").await;
-    }
-    let fake = FakeLore::default();
-    let admin = provider_over(&fake, pool.clone()).await;
-    let done = admin.invoke(call(UNLOCK_STALE, &[])).await.unwrap();
-    let InvokeOutcome::Ok { message, .. } = done else { panic!("{done:?}") };
-    let sent = fake.state.lock().unwrap().unlocked.len();
-    assert_eq!(sent, STALE_BATCH, "{message}");
-    assert!(message.contains(&format!("Sent {STALE_BATCH} of ")) && message.contains("left, run again"), "{message}");
-    forget(&pool, &[g]).await;
 }
