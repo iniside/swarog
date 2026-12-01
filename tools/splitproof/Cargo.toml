@@ -29,7 +29,8 @@ base64 = { workspace = true }
 # only production link path is a verified id_token — so the harness generates an RSA key,
 # serves its JWKS at `PROOF_OIDC_JWKS_URL` and mints RS256 tokens the Proof fleet's `epic`
 # provider accepts. No live identity provider is ever contacted.
-axum = { workspace = true }
+# `http2`: the [LB*] fake loreserver serves gRPC over h2c, which `axum::serve` answers only with it.
+axum = { workspace = true, features = ["http2"] }
 jsonwebtoken = { workspace = true }
 rand = { workspace = true }
 rsa = { version = "0.9", features = ["pem"] }

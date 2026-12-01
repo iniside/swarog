@@ -192,6 +192,40 @@ pub const PROOF_LORE_ROOT_DOMAINS: &str = "127.0.0.1";
 /// CLI login client's tokens, which lore accepts beside [`PROOF_LORE_AUDIENCE`]. Not a web audience
 /// and not `swarog`, so lore boots; the portal accepts it as a client's audience.
 pub const PROOF_LORE_LOGIN_AUDIENCE: &str = "lore-cli";
+/// lore's `LORE_GRPC_URL` in the `Proof` flavor, in both topologies: the fake loreserver
+/// `tools/splitproof` serves on loopback h2c, so the event bridge runs in the proof fleet. Plain
+/// http: the bridge's TLS dial is proven by lore's unit tests, not here.
+pub const PROOF_LORE_GRPC_URL: &str = "http://127.0.0.1:8102";
+/// The confidential client the `Proof` lore bridge mints its service token as
+/// (`LORE_BRIDGE_CLIENT_ID`). `tools/splitproof` seeds it and its global role on kind `lore`
+/// by SQL; nothing else creates it, and the `Development` flavor runs no bridge.
+pub const PROOF_LORE_BRIDGE_CLIENT_ID: &str = "splitproof-lore-bridge";
+/// The secret of [`PROOF_LORE_BRIDGE_CLIENT_ID`] (`LORE_BRIDGE_CLIENT_SECRET`), seeded as its
+/// digest. A fixed dev value, like the signing KEK: it guards a client that only exists in a
+/// proof database.
+pub const PROOF_LORE_BRIDGE_CLIENT_SECRET: &str = "cs_splitproof-lore-bridge-secret";
+/// The `Proof` bridge's sweep period (`LORE_BRIDGE_SWEEP_SECS`), so a new repository and a
+/// change the fake makes are reconciled within seconds instead of the 60 s default.
+pub const PROOF_LORE_BRIDGE_SWEEP_SECS: &str = "5";
+
+/// The port [`PROOF_LORE_GRPC_URL`] names, for the harness to bind.
+pub fn proof_lore_grpc_port() -> u16 {
+    PROOF_LORE_GRPC_URL
+        .rsplit(':')
+        .next()
+        .and_then(|port| port.parse().ok())
+        .expect("PROOF_LORE_GRPC_URL carries an explicit port")
+}
+
+/// The lore event bridge's four variables in the `Proof` flavor, the same in both topologies.
+fn proof_lore_bridge_env() -> [(&'static str, &'static str); 4] {
+    [
+        ("LORE_GRPC_URL", PROOF_LORE_GRPC_URL),
+        ("LORE_BRIDGE_CLIENT_ID", PROOF_LORE_BRIDGE_CLIENT_ID),
+        ("LORE_BRIDGE_CLIENT_SECRET", PROOF_LORE_BRIDGE_CLIENT_SECRET),
+        ("LORE_BRIDGE_SWEEP_SECS", PROOF_LORE_BRIDGE_SWEEP_SECS),
+    ]
+}
 
 /// The party lease the `Proof` flavor pins (the module's floor, `MIN_LEASE_SECS`) so the
 /// harness can watch a lease expire inside its budget; Development keeps the module default.
@@ -1109,6 +1143,9 @@ pub fn game_backend_fleet_with_environment(
             }
             mail.env.insert("MAIL_PROVIDER".into(), PROOF_MAIL_PROVIDER.into());
             mail.env.insert("MAIL_FROM".into(), PROOF_MAIL_FROM.into());
+            for (key, value) in proof_lore_bridge_env() {
+                lore.env.insert(key.into(), value.into());
+            }
     }
 
     FleetSpec::new(vec![
@@ -1181,6 +1218,9 @@ pub fn game_backend_monolith(
         env.insert("PARTY_LEASE_SECS".into(), PROOF_PARTY_LEASE_SECS.into());
         env.insert("MAIL_PROVIDER".into(), PROOF_MAIL_PROVIDER.into());
         env.insert("MAIL_FROM".into(), PROOF_MAIL_FROM.into());
+        for (key, value) in proof_lore_bridge_env() {
+            env.insert(key.into(), value.into());
+        }
     }
     ServiceSpec {
         name: "monolith", executable_package: "server", http_port,

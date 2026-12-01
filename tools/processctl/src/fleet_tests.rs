@@ -7,7 +7,8 @@ use crate::{
     PROOF_ACCOUNTS_ISSUER_MONOLITH, PROOF_ACCOUNTS_ISSUER_SPLIT, PROOF_GATEWAY_RATE_LIMIT_BURST,
     PROOF_GATEWAY_RATE_LIMIT_RPS, PROOF_GOOGLE_CLIENT_ID, PROOF_LORE_AUDIENCE, PROOF_LORE_LOGIN_AUDIENCE,
     PROOF_LORE_RESOURCE_TEMPLATE, PROOF_LORE_ROOT_DOMAINS, PROOF_OIDC_CLIENT_ID, PROOF_OIDC_ISSUER,
-    PROOF_OIDC_JWKS_URL, REQUIRED_MAX_CONNECTIONS,
+    PROOF_OIDC_JWKS_URL, REQUIRED_MAX_CONNECTIONS, PROOF_LORE_BRIDGE_CLIENT_ID, PROOF_LORE_BRIDGE_CLIENT_SECRET,
+    PROOF_LORE_BRIDGE_SWEEP_SECS, PROOF_LORE_GRPC_URL,
 };
 use crate::fleet::{
     ACCOUNTS_OVERRIDEABLE_ENV, DEV_ACCOUNTS_ISSUER_SPLIT, DEV_ACCOUNTS_SIGNING_KEK,
@@ -446,6 +447,39 @@ fn lore_resource_server_env_in_both_topologies() {
     for (issuer, front) in [(PROOF_ACCOUNTS_ISSUER_SPLIT, "split"), (PROOF_ACCOUNTS_ISSUER_MONOLITH, "monolith")] {
         let host = issuer.split("://").nth(1).and_then(|rest| rest.split(':').next());
         assert_eq!(host, Some(PROOF_LORE_ROOT_DOMAINS), "the root domain is the {front} front's host");
+    }
+}
+
+/// The lore event bridge runs only in the `Proof` flavor, in both topologies, at the fake
+/// loreserver `tools/splitproof` serves, and an ambient value reaches no flavor: a `Development`
+/// fleet dialing a fake nobody serves would fail its sweeps.
+#[test]
+fn lore_bridge_env_only_in_the_proof_flavor() {
+    let keys = ["LORE_GRPC_URL", "LORE_BRIDGE_CLIENT_ID", "LORE_BRIDGE_CLIENT_SECRET", "LORE_BRIDGE_SWEEP_SECS"];
+    let environment = ambient(&keys);
+    let pinned = [
+        PROOF_LORE_GRPC_URL,
+        PROOF_LORE_BRIDGE_CLIENT_ID,
+        PROOF_LORE_BRIDGE_CLIENT_SECRET,
+        PROOF_LORE_BRIDGE_SWEEP_SECS,
+    ];
+    for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
+        let fleet = game_backend_fleet_with_environment(&inputs(), flavor, &environment);
+        let lore = &fleet.service("lore-svc").unwrap().env;
+        let monolith = game_backend_monolith(&inputs(), flavor, &environment).env;
+        for (key, value) in keys.into_iter().zip(pinned) {
+            let want = (flavor == FleetFlavor::Proof).then_some(value);
+            assert_eq!(lore.get(key).map(String::as_str), want, "{flavor:?} lore-svc {key}");
+            assert_eq!(monolith.get(key).map(String::as_str), want, "{flavor:?} monolith {key}");
+        }
+        for svc in fleet.services().iter().filter(|svc| svc.name != "lore-svc") {
+            assert!(keys.iter().all(|key| !svc.env.contains_key(*key)), "{flavor:?} {} carries a bridge key", svc.name);
+        }
+    }
+    let fleet = game_backend_fleet(&inputs(), FleetFlavor::Proof);
+    let port = crate::proof_lore_grpc_port();
+    for svc in fleet.services() {
+        assert!(svc.http_port != port && svc.edge_port != Some(port), "{} holds the fake loreserver's :{port}", svc.name);
     }
 }
 

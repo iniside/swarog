@@ -45,6 +45,7 @@ mod friends_admin_checks;
 mod groups_admin_checks;
 mod idp;
 mod inventory_admin_checks;
+mod lore_bridge_checks;
 mod lore_checks;
 mod lore_exchange_checks;
 mod lore_user_checks;
@@ -274,13 +275,17 @@ fn extract_form_fields(html: &str) -> Vec<(String, String)> {
 
 /// Monolith-parity phase: boot cmd/server (all modules Local) on the split's player
 /// front and re-prove register/QUIC/auth/admin work identically (M0-M3).
-async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> Result<()> {
+async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lore_bridge_checks::FakeLore, p: &mut Proof)
+    -> Result<()> {
     println!("\n[splitproof] === MONOLITH PARITY (cmd/server, all Local) ===");
     sqlx::query("DELETE FROM admin.sessions").execute(pool).await.ok();
     sqlx::query("DELETE FROM admin.login_attempts").execute(pool).await.ok();
     // [LX1m]: the split's lore-svc wrote lore's resource-server row; only the monolith's lore may
     // write it back.
     lore_exchange_checks::forget_declaration(pool).await?;
+    // [LB*m]: the split's seed holds; written again so the monolith's bridge never meets a
+    // refused setup.
+    lore_bridge_checks::seed_client(pool).await.context("seed the lore bridge's client")?;
     let bin = ctx.layout.binary("debug", "server");
     if !bin.exists() {
         bail!("monolith binary not found: {}", bin.display());
@@ -557,6 +562,8 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> 
     Box::pin(lore_user_checks::assertions(ctx, pool, p, &m, &jar, "m")).await;
     // [CC1m]-[CC4m] the client_credentials grant on the monolith's own router, every call in-process.
     Box::pin(client_credentials_checks::assertions(ctx, pool, p, &m, &jar, "m")).await;
+    // [LB1m]-[LB3m] the lore bridge in-process: the token minted, the events emitted and audited.
+    Box::pin(lore_bridge_checks::assertions(pool, p, lore, processctl::PROOF_ACCOUNTS_ISSUER_MONOLITH, "m")).await;
     // Boxed: keeps `run`'s future small.
     Box::pin(scheduler_admin_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
     Box::pin(audit_admin_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
@@ -779,11 +786,17 @@ async fn run(root: PathBuf, run_dir: PathBuf) -> Result<u32> {
     // `config` schema does not exist yet, so the write is retried once config-svc has
     // migrated it — still ahead of wallet-svc, which boots later in the canonical order.
     let mut wallet_knobs_seeded = seed_wallet_starter_config(&pool).await.is_ok();
+    // [LB*]: the lore bridge's client and its global role on kind lore. The role row needs lore's
+    // creator role, which lore's declaration writes, so on a DB that has never booted lore the
+    // seed is retried once lore-svc is ready; the bridge meanwhile answers its refused setup.
+    let mut lore_bridge_seeded = lore_bridge_checks::seed_client(&pool).await.is_ok();
 
     // The loopback identity provider, up BEFORE any accounts process: its JWKS url is
     // baked into the Proof fleet's `epic` configuration, and the first federated verify
     // fetches it. Dropped with `run`, so the split and the monolith share one key.
     let idp = Idp::start().await.context("start the loopback OIDC fixture")?;
+    // The fake loreserver the Proof fleet's lore bridge dials, in both topologies ([LB*]).
+    let lore = lore_bridge_checks::FakeLore::start().await.context("start the fake loreserver")?;
 
     // Boot the fleet; each guard lives in `fleet` so a `?` below drops them all (kill).
     let mut fleet: Vec<Running> = Vec::new();
@@ -803,6 +816,10 @@ async fn run(root: PathBuf, run_dir: PathBuf) -> Result<u32> {
                 .context("seed the wallet starter-grant knobs")?;
             wallet_knobs_seeded = true;
         }
+        if !lore_bridge_seeded && svc.name == "lore-svc" {
+            lore_bridge_checks::seed_client(&pool).await.context("seed the lore bridge's client")?;
+            lore_bridge_seeded = true;
+        }
     }
     println!("[splitproof] fleet up: {}/{} processes healthy\n", fleet.len(), ctx.fleet.services().len());
 
@@ -811,7 +828,7 @@ async fn run(root: PathBuf, run_dir: PathBuf) -> Result<u32> {
     // starter-grant knobs are a config write this harness made, and they must be undone on
     // the failure path too — a run that dies mid-proof otherwise leaves the box granting
     // every later `devctl up monolith` registration 100 gold.
-    let phase = proof_phase(&ctx, &pool, &idp, fleet, &mut p).await;
+    let phase = proof_phase(&ctx, &pool, &idp, &lore.fake, fleet, &mut p).await;
     clear_wallet_starter_config(&pool).await;
 
     let sorted = match expected_red::sort(&expected_red, &p.names, &p.fail) {
@@ -857,6 +874,7 @@ async fn proof_phase(
     ctx: &Ctx,
     pool: &PgPool,
     idp: &Idp,
+    lore: &lore_bridge_checks::FakeLore,
     mut fleet: Vec<Running>,
     p: &mut Proof,
 ) -> Result<()> {
@@ -869,7 +887,7 @@ async fn proof_phase(
         lv1_dead.is_empty(),
         if lv1_dead.is_empty() { "all processes alive".to_string() } else { lv1_dead.join("; ") },
     );
-    assertions(ctx, pool, idp, p).await?;
+    assertions(ctx, pool, idp, lore, p).await?;
 
     // [I-GATE] live security proof: the harness boots the whole fleet with
     // INVENTORY_DEV_GRANT=1 (see the centralized Proof fleet above), so
@@ -914,7 +932,7 @@ async fn proof_phase(
     // the same player front, and re-prove a subset (never-monolith-only-features). ---
     drop(fleet);
     tokio::time::sleep(Duration::from_millis(800)).await;
-    if let Err(e) = monolith_parity(ctx, pool, idp, p).await {
+    if let Err(e) = monolith_parity(ctx, pool, idp, lore, p).await {
         p.check("[M0-M3] monolith parity phase", false, format!("fatal: {e:#}"));
     }
     Ok(())
@@ -4372,7 +4390,8 @@ async fn push_invoke_assertions(
     Ok(())
 }
 
-async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> Result<()> {
+async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lore_bridge_checks::FakeLore, p: &mut Proof)
+    -> Result<()> {
     let g = format!("http://127.0.0.1:{}", ctx.http_port("gateway-svc"));
     let suffix = std::process::id();
 
@@ -6072,6 +6091,11 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, p: &mut Proof) -> Resul
     // gateway-svc into accounts-svc and over its authz stub to authz-svc; the client delete's
     // client.deleted over the plane to authz-svc's purge.
     Box::pin(client_credentials_checks::assertions(ctx, pool, p, &g, &cfg, "")).await;
+
+    // --- [LB1]-[LB3] the lore event bridge: lore-svc mints its service token from accounts-svc
+    // over its edge, reads the fake loreserver, emits lore.* on the durable plane, and audit-svc's
+    // sinks record them.
+    Box::pin(lore_bridge_checks::assertions(pool, p, lore, processctl::PROOF_ACCOUNTS_ISSUER_SPLIT, "")).await;
 
     // --- [AZA1]-[AZA8] the authz admin page through admin-svc's `authz` peer into authz-svc,
     // its player cells labelled through admin-svc's `accounts` peer; the kind is declared over
