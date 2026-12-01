@@ -362,7 +362,7 @@ fn holds(held: &Actions, action: &str) -> bool {
 
 /// The lore actions `held` holds, global and on the resource, in catalog order, without
 /// [`CREATE_REPO`].
-fn permissions(held: &Actions) -> Vec<String> {
+pub(crate) fn permissions(held: &Actions) -> Vec<String> {
     ACTIONS
         .iter()
         .filter(|action| **action != CREATE_REPO && holds(held, action))

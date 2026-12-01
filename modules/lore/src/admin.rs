@@ -7,11 +7,14 @@
 //! `LORE_GRPC_URL` unset there is no bridge and every loreserver-backed call answers Unavailable;
 //! the table-backed panels still draw.
 //! The health check goes to `LORE_HTTP_URL`, which needs no bridge.
+//! A repository's Access tab reads its holders and their actions from authz.
 
 use std::collections::BTreeMap;
+use std::ops::Bound;
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
+use authzapi::{AuthzQuery, Principal, PrincipalKind, MAX_PAGE_LIMIT};
 use controlplane::{
     ago, ActionDecl, ActionPoint, Align, Cell, CellKind, Column, ConfirmSpec, ConfirmTone, ContributionDecl, DataTable,
     Delta, Emphasis, EntityHeader, EntityKindDecl, EntityRef, Field, FieldKind, FilterDef, FilterKind, FormSpec,
@@ -29,7 +32,8 @@ use crate::admin_reads::{
 };
 use crate::bridge::{Bridge, HealthTarget};
 use crate::client::{Answered, LoreClient, NewRepository};
-use crate::service::{from_hex, to_hex};
+use crate::catalog::KIND as AUTHZ_KIND;
+use crate::service::{from_hex, permissions, to_hex};
 use crate::store::RepositoryId;
 use crate::token::is_setup_error;
 
@@ -110,6 +114,22 @@ pub(crate) const REPO_LOCKS_COUNT: &str = "repo.locks.count";
 /// Force unlock of one row of the Locks page and of the Locks tab.
 pub(crate) const FORCE_UNLOCK: &str = "lock.force-unlock";
 pub(crate) const REPO_FORCE_UNLOCK: &str = "repo.lock.force-unlock";
+
+/// The repository page's Access tab, and its Edit overrides tool.
+pub(crate) const TAB_ACCESS: &str = "access";
+pub(crate) const REPO_ACCESS: &str = "repo.access";
+pub(crate) const EDIT_OVERRIDES: &str = "repo.access.edit-overrides";
+/// One `actions` call per row on the page, each two hops in the split.
+pub(crate) const ACCESS_DEADLINE_MS: u32 = 5000;
+pub(crate) const ACCESS_META: &str = "global role + override = effective";
+pub(crate) const INHERIT: &str = "inherit";
+pub(crate) const NO_ACCESS: &str = "no access";
+/// authz's page of a resource kind, its Grants tab and that tab's filters: where an override is
+/// edited.
+pub(crate) const AUTHZ_ENTITY: &str = "authzkind";
+pub(crate) const GRANTS_TAB: &str = "grants";
+pub(crate) const GRANTS_RESOURCE: &str = "resource";
+pub(crate) const GRANTS_PLAYER: &str = "player";
 /// The Locks tables' filters: the repository name (page only) and the stale select.
 pub(crate) const PARAM_REPO: &str = "repo";
 pub(crate) const PARAM_STALE: &str = "stale";
@@ -133,6 +153,8 @@ pub(crate) const NO_LORESERVER: &str = "LORE_GRPC_URL is not set: lore has no lo
 pub(crate) struct LoreAdmin {
     /// Lore's schema, read by the table-backed panels.
     pool: PgPool,
+    /// authz's holders and actions, read by the Access tab.
+    query: Arc<dyn AuthzQuery>,
     /// The configured bridge, shared with the leader's session for its config and token cache.
     bridge: Option<Arc<Bridge>>,
     /// Built on the first loreserver-backed call; the channel connects lazily.
@@ -147,11 +169,12 @@ pub(crate) struct LoreAdmin {
 impl LoreAdmin {
     pub(crate) fn new(
         pool: PgPool,
+        query: Arc<dyn AuthzQuery>,
         bridge: Option<Arc<Bridge>>,
         health: Option<HealthTarget>,
         clone_host: Option<String>,
     ) -> LoreAdmin {
-        LoreAdmin { pool, bridge, client: OnceLock::new(), health, clone_host }
+        LoreAdmin { pool, query, bridge, client: OnceLock::new(), health, clone_host }
     }
 
     /// The provider's loreserver client, built once over the bridge's token cache.
@@ -393,6 +416,53 @@ impl LoreAdmin {
         Ok(PanelBody::new(Primitive::Cell(cell(CellKind::Number, count.to_string()))))
     }
 
+    /// The Access table: every principal holding a lore role globally or on this repository, a
+    /// page of them with the actions each holds here.
+    async fn access(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
+        let (id, _) = self.detail(req.entity.as_ref()).await?;
+        let after = req.cursor.as_deref().map(parse_access_cursor).transpose()?;
+        let resource = to_hex(&id);
+        let mut held: BTreeMap<(String, String), AccessRow> = BTreeMap::new();
+        let mut cursor = None;
+        loop {
+            let page = self.query.holders(AUTHZ_KIND.into(), resource.clone(), cursor, MAX_PAGE_LIMIT).await?;
+            for holder in page.holders {
+                access_entry(&mut held, holder.principal).grant = Some(holder.role);
+            }
+            match page.next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        let mut cursor = None;
+        loop {
+            let page = self.query.holders_of_kind(AUTHZ_KIND.into(), cursor, MAX_PAGE_LIMIT).await?;
+            for holder in page.holders.into_iter().filter(|h| h.global) {
+                access_entry(&mut held, holder.principal).global = Some(holder.role);
+            }
+            match page.next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        let total = held.len();
+        let start = after.map_or(Bound::Unbounded, Bound::Excluded);
+        let mut rows: Vec<AccessRow> =
+            held.range((start, Bound::Unbounded)).take(PAGE_SIZE + 1).map(|(_, row)| row.clone()).collect();
+        let next_cursor = if rows.len() > PAGE_SIZE {
+            rows.truncate(PAGE_SIZE);
+            rows.last().map(|row| access_cursor_of(&row.principal))
+        } else {
+            None
+        };
+        let asks = rows.iter().map(|row| self.query.actions(row.principal.clone(), AUTHZ_KIND.into(), Some(resource.clone())));
+        let held_actions = futures::future::try_join_all(asks).await?;
+        for (row, actions) in rows.iter_mut().zip(held_actions) {
+            row.actions = permissions(&actions);
+        }
+        Ok(access_body(rows, total as u64, next_cursor, &resource))
+    }
+
     /// The lock `item` names, read from `lore.locks` of a granted repository; Invalid for a
     /// malformed item or one of another repository than `entity`, `None` once it is released.
     async fn held(&self, entity: Option<&EntityRef>, item: Option<&str>) -> Result<Option<LockRow>, Error> {
@@ -509,6 +579,14 @@ fn no_repository(id: &RepositoryId) -> Error {
 
 pub(crate) fn repo_ref(id: &RepositoryId) -> EntityRef {
     EntityRef { kind: KIND.to_string(), id: to_hex(id) }
+}
+
+/// A holder's cell: a player labelled with its handle, a service client as its raw id.
+fn holder_cell(p: &Principal) -> Cell {
+    match p.kind {
+        PrincipalKind::User => principal(CellKind::User, &p.id),
+        PrincipalKind::Client => cell(CellKind::Mono, p.id.clone()),
+    }
 }
 
 /// A principal's cell, labelled as a player: the portal draws the player's handle, and a
@@ -784,6 +862,7 @@ pub(crate) fn manifest() -> Manifest {
         .into_iter()
         .chain(lock_actions(true))
         .chain(lock_actions(false))
+        .chain([edit_overrides()])
         .collect(),
         search: vec![SearchDecl {
             kind: KIND.to_string(),
@@ -826,8 +905,8 @@ fn contribution(id: &str, point: Point, order: i32, title: &str) -> Contribution
     }
 }
 
-/// The repository page: its head, five facts, the Branches and Locks tabs with their counts, and the
-/// label.
+/// The repository page: its head, five facts, the Branches and Locks tabs with their counts, the
+/// Access tab, and the label.
 fn repository_contributions() -> Vec<ContributionDecl> {
     let summary = Point::EntitySummary(KIND.to_string());
     let fact = |id: &str, order: i32, icon: &str| ContributionDecl {
@@ -847,6 +926,13 @@ fn repository_contributions() -> Vec<ContributionDecl> {
         tab_label: "Locks".to_string(),
         columns: 1,
         params: vec![PARAM_STALE.to_string()],
+    };
+    let access_tab = Point::EntityTab {
+        kind: KIND.to_string(),
+        tab: TAB_ACCESS.to_string(),
+        tab_label: "Access".to_string(),
+        columns: 1,
+        params: Vec::new(),
     };
     vec![
         contribution(REPO_HEADER, Point::EntityHeader(KIND.to_string()), 0, ""),
@@ -870,6 +956,10 @@ fn repository_contributions() -> Vec<ContributionDecl> {
             0,
             "Locks",
         ),
+        ContributionDecl {
+            deadline_ms: ACCESS_DEADLINE_MS,
+            ..contribution(REPO_ACCESS, access_tab, 10, "Who can access this repository")
+        },
         contribution(REPO_LABEL, Point::EntityLabel { kind: KIND.to_string() }, 0, "Repository"),
     ]
 }
@@ -902,6 +992,36 @@ fn lock_actions(page: bool) -> [ActionDecl; 1] {
             unlock_confirm(UNLOCK_NOTE.to_string(), Vec::new()),
         ),
     ]
+}
+
+/// The Access tab's tool: authz's Grants tab of the lore kind, where an override is set.
+fn edit_overrides() -> ActionDecl {
+    ActionDecl {
+        id: EDIT_OVERRIDES.to_string(),
+        point: ActionPoint::PanelTool(REPO_ACCESS.to_string()),
+        label: "Edit overrides".to_string(),
+        icon: String::new(),
+        order: 10,
+        danger: false,
+        multi: false,
+        min_role: Role::Viewer,
+        then: Then::Link(overrides_link(BTreeMap::new())),
+        implemented: true,
+        emphasis: Emphasis::Default,
+        trailing_icon: false,
+        icon_only: false,
+        when_empty: true,
+        prepare: false,
+    }
+}
+
+/// authz's Grants tab of the lore kind, filtered by `params`.
+pub(crate) fn overrides_link(params: BTreeMap<String, String>) -> Link {
+    Link::EntityTab {
+        entity: EntityRef { kind: AUTHZ_ENTITY.to_string(), id: AUTHZ_KIND.to_string() },
+        tab: GRANTS_TAB.to_string(),
+        params,
+    }
 }
 
 pub(crate) fn create_form() -> FormSpec {
@@ -1098,7 +1218,7 @@ pub(crate) fn repos_body(mut rows: Vec<RepoRow>, total: Option<i64>) -> PanelBod
 /// `bytes` of lowercase hex, two digits each; `None` for anything else.
 fn hex_bytes(text: &str) -> Option<Vec<u8>> {
     let digits = text.as_bytes();
-    if digits.len() % 2 != 0 || !digits.iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
+    if !digits.len().is_multiple_of(2) || !digits.iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
         return None;
     }
     (0..digits.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok()).collect()
@@ -1223,6 +1343,93 @@ pub(crate) fn locks_body(mut rows: Vec<LockRow>, total: i64, repos: Option<Vec<S
     PanelBody::new(Primitive::DataTable(table))
 }
 
+/// One principal of the Access tab: its global role, its role on the repository, and the lore
+/// actions both give it there.
+#[derive(Clone, Debug)]
+pub(crate) struct AccessRow {
+    pub(crate) principal: Principal,
+    pub(crate) global: Option<String>,
+    pub(crate) grant: Option<String>,
+    pub(crate) actions: Vec<String>,
+}
+
+/// A principal's place in authz's holder order: its stored kind text, then its id, bytewise.
+fn access_key(p: &Principal) -> (String, String) {
+    let kind = match p.kind {
+        PrincipalKind::User => "user",
+        PrincipalKind::Client => "client",
+    };
+    (kind.to_string(), p.id.clone())
+}
+
+fn access_entry(held: &mut BTreeMap<(String, String), AccessRow>, principal: Principal) -> &mut AccessRow {
+    held.entry(access_key(&principal)).or_insert_with(|| AccessRow { principal, global: None, grant: None, actions: Vec::new() })
+}
+
+/// `"<kind>:<id>"` of the last principal shown; the id goes last, since a client id may hold colons.
+pub(crate) fn access_cursor_of(p: &Principal) -> String {
+    let (kind, id) = access_key(p);
+    format!("{kind}:{id}")
+}
+
+pub(crate) fn parse_access_cursor(raw: &str) -> Result<(String, String), Error> {
+    match raw.split_once(':') {
+        Some((kind @ ("user" | "client"), id)) if !id.is_empty() => Ok((kind.to_string(), id.to_string())),
+        _ => Err(Error::invalid(format!("{MODULE}: malformed cursor {raw:?}"))),
+    }
+}
+
+fn access_row(row: &AccessRow, resource: &str) -> Row {
+    let global = match &row.global {
+        Some(role) => cell(CellKind::Label, role.clone()),
+        None => cell(CellKind::Muted, NONE),
+    };
+    let mut params = BTreeMap::from([(GRANTS_RESOURCE.to_string(), resource.to_string())]);
+    if row.principal.kind == PrincipalKind::User {
+        params.insert(GRANTS_PLAYER.to_string(), row.principal.id.clone());
+    }
+    let grant = match &row.grant {
+        Some(role) => Cell { tone: Some(Tone::Accent), ..cell(CellKind::Label, role.clone()) },
+        None => cell(CellKind::Muted, INHERIT),
+    };
+    let effective = match row.actions.split_first() {
+        Some((first, rest)) => Cell {
+            row: true,
+            more: rest.iter().map(|action| cell(CellKind::Ref, action.clone())).collect(),
+            ..cell(CellKind::Ref, first.clone())
+        },
+        None => Cell { tone: Some(Tone::Err), ..cell(CellKind::Text, NO_ACCESS) },
+    };
+    Row {
+        entity: None,
+        cells: vec![holder_cell(&row.principal), global, Cell { link: Some(overrides_link(params)), ..grant }, effective],
+        highlight: false,
+        item: None,
+        actions: Vec::new(),
+    }
+}
+
+/// The Access table of `rows`, one page of `total` principals of the repository `resource`.
+pub(crate) fn access_body(rows: Vec<AccessRow>, total: u64, next_cursor: Option<String>, resource: &str) -> PanelBody {
+    let table = DataTable {
+        columns: vec![
+            column("user", "User", CellKind::User, Align::Left),
+            column("global", "Global role", CellKind::Label, Align::Left),
+            column("override", "Override", CellKind::Label, Align::Left),
+            Column { wrap: true, ..column("actions", "Effective actions", CellKind::Ref, Align::Left) },
+        ],
+        rows: rows.iter().map(|row| access_row(row, resource)).collect(),
+        page: PageInfo { next_cursor, size: PAGE_SIZE as u32, total: Some(total) },
+        filters: Vec::new(),
+        search_placeholder: None,
+        selectable: false,
+        list_columns_for: None,
+        list_columns_at: 0,
+        item_noun: Some(Noun::new("user", "users")),
+    };
+    PanelBody { meta: Some(ACCESS_META.to_string()), ..PanelBody::new(Primitive::DataTable(table)) }
+}
+
 /// The force unlock modal of one lock.
 pub(crate) fn unlock_spec(lock: &LockRow) -> ConfirmSpec {
     let held = match lock.held_s {
@@ -1289,6 +1496,7 @@ impl Provider for LoreAdmin {
                 self.locks(&req, Some(&id)).await
             }
             REPO_LOCKS_COUNT => self.lock_count(&req).await,
+            REPO_ACCESS => self.access(&req).await,
             other if PAGES.iter().any(|(_, _, _, _, _, _, contribution)| *contribution == other) => {
                 Ok(PanelBody::new(Primitive::Empty {
                     title: "Nothing to show".to_string(),

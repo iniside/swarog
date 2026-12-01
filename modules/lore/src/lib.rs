@@ -256,7 +256,7 @@ impl Module for Lore {
         // Unset only where `migrate` never runs; such a boot accepts the resource server's
         // audience alone, or no token.
         let audiences = login_audience.into_iter().chain(server.iter().map(|s| s.audience.clone())).collect();
-        let svc = Arc::new(Service::new(pool.clone(), ctx.bus().clone(), write, query));
+        let svc = Arc::new(Service::new(pool.clone(), ctx.bus().clone(), write, query.clone()));
         ctx.mount(grpc::router(grpc::Api::new(svc, verifier, directory, audiences)));
         ctx.contribute(
             httpmw::READINESS_SLOT,
@@ -269,7 +269,7 @@ impl Module for Lore {
             );
         }
         // No topology condition: the `cp.*` face serves it wherever lore runs.
-        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::LoreAdmin::new(pool, bridge, health, clone_host));
+        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::LoreAdmin::new(pool, query, bridge, health, clone_host));
         ctx.contribute(controlplane::PROVIDER_SLOT, provider);
         let _ = self.server.set(server);
         Ok(())
