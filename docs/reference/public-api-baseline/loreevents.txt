@@ -1,0 +1,139 @@
+# cargo-public-api 0.52.0 -- regenerate via cargo run -p verifyctl -- --bless-public-api
+pub mod loreevents
+pub struct loreevents::BranchCreated
+pub loreevents::BranchCreated::branch: alloc::string::String
+pub loreevents::BranchCreated::branch_name: alloc::string::String
+pub loreevents::BranchCreated::head: alloc::string::String
+pub loreevents::BranchCreated::repository: alloc::string::String
+impl core::clone::Clone for loreevents::BranchCreated
+pub fn loreevents::BranchCreated::clone(&self) -> Self
+impl core::cmp::Eq for loreevents::BranchCreated
+impl core::cmp::PartialEq for loreevents::BranchCreated
+pub fn loreevents::BranchCreated::eq(&self, &Self) -> bool
+impl core::fmt::Debug for loreevents::BranchCreated
+pub fn loreevents::BranchCreated::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for loreevents::BranchCreated
+impl serde_core::ser::Serialize for loreevents::BranchCreated
+pub fn loreevents::BranchCreated::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for loreevents::BranchCreated
+pub fn loreevents::BranchCreated::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for loreevents::BranchCreated
+impl core::marker::Freeze for loreevents::BranchCreated
+impl core::marker::Send for loreevents::BranchCreated
+impl core::marker::Sync for loreevents::BranchCreated
+impl core::marker::Unpin for loreevents::BranchCreated
+impl core::marker::UnsafeUnpin for loreevents::BranchCreated
+impl core::panic::unwind_safe::RefUnwindSafe for loreevents::BranchCreated
+impl core::panic::unwind_safe::UnwindSafe for loreevents::BranchCreated
+pub struct loreevents::BranchDeleted
+pub loreevents::BranchDeleted::branch: alloc::string::String
+pub loreevents::BranchDeleted::branch_name: alloc::string::String
+pub loreevents::BranchDeleted::last_head: alloc::string::String
+pub loreevents::BranchDeleted::repository: alloc::string::String
+impl core::clone::Clone for loreevents::BranchDeleted
+pub fn loreevents::BranchDeleted::clone(&self) -> Self
+impl core::cmp::Eq for loreevents::BranchDeleted
+impl core::cmp::PartialEq for loreevents::BranchDeleted
+pub fn loreevents::BranchDeleted::eq(&self, &Self) -> bool
+impl core::fmt::Debug for loreevents::BranchDeleted
+pub fn loreevents::BranchDeleted::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for loreevents::BranchDeleted
+impl serde_core::ser::Serialize for loreevents::BranchDeleted
+pub fn loreevents::BranchDeleted::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for loreevents::BranchDeleted
+pub fn loreevents::BranchDeleted::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for loreevents::BranchDeleted
+impl core::marker::Freeze for loreevents::BranchDeleted
+impl core::marker::Send for loreevents::BranchDeleted
+impl core::marker::Sync for loreevents::BranchDeleted
+impl core::marker::Unpin for loreevents::BranchDeleted
+impl core::marker::UnsafeUnpin for loreevents::BranchDeleted
+impl core::panic::unwind_safe::RefUnwindSafe for loreevents::BranchDeleted
+impl core::panic::unwind_safe::UnwindSafe for loreevents::BranchDeleted
+pub struct loreevents::BranchPushed
+pub loreevents::BranchPushed::branch: alloc::string::String
+pub loreevents::BranchPushed::branch_name: alloc::string::String
+pub loreevents::BranchPushed::head: alloc::string::String
+pub loreevents::BranchPushed::previous_head: alloc::string::String
+pub loreevents::BranchPushed::pushed_by: core::option::Option<alloc::string::String>
+pub loreevents::BranchPushed::repository: alloc::string::String
+pub loreevents::BranchPushed::revision_number: core::option::Option<u64>
+impl core::clone::Clone for loreevents::BranchPushed
+pub fn loreevents::BranchPushed::clone(&self) -> Self
+impl core::cmp::Eq for loreevents::BranchPushed
+impl core::cmp::PartialEq for loreevents::BranchPushed
+pub fn loreevents::BranchPushed::eq(&self, &Self) -> bool
+impl core::fmt::Debug for loreevents::BranchPushed
+pub fn loreevents::BranchPushed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for loreevents::BranchPushed
+impl serde_core::ser::Serialize for loreevents::BranchPushed
+pub fn loreevents::BranchPushed::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for loreevents::BranchPushed
+pub fn loreevents::BranchPushed::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for loreevents::BranchPushed
+impl core::marker::Freeze for loreevents::BranchPushed
+impl core::marker::Send for loreevents::BranchPushed
+impl core::marker::Sync for loreevents::BranchPushed
+impl core::marker::Unpin for loreevents::BranchPushed
+impl core::marker::UnsafeUnpin for loreevents::BranchPushed
+impl core::panic::unwind_safe::RefUnwindSafe for loreevents::BranchPushed
+impl core::panic::unwind_safe::UnwindSafe for loreevents::BranchPushed
+pub struct loreevents::LockChanged
+pub loreevents::LockChanged::branch: alloc::string::String
+pub loreevents::LockChanged::hash: alloc::string::String
+pub loreevents::LockChanged::locked: bool
+pub loreevents::LockChanged::owner: alloc::string::String
+pub loreevents::LockChanged::path: alloc::string::String
+pub loreevents::LockChanged::repository: alloc::string::String
+impl core::clone::Clone for loreevents::LockChanged
+pub fn loreevents::LockChanged::clone(&self) -> Self
+impl core::cmp::Eq for loreevents::LockChanged
+impl core::cmp::PartialEq for loreevents::LockChanged
+pub fn loreevents::LockChanged::eq(&self, &Self) -> bool
+impl core::fmt::Debug for loreevents::LockChanged
+pub fn loreevents::LockChanged::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for loreevents::LockChanged
+impl serde_core::ser::Serialize for loreevents::LockChanged
+pub fn loreevents::LockChanged::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for loreevents::LockChanged
+pub fn loreevents::LockChanged::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for loreevents::LockChanged
+impl core::marker::Freeze for loreevents::LockChanged
+impl core::marker::Send for loreevents::LockChanged
+impl core::marker::Sync for loreevents::LockChanged
+impl core::marker::Unpin for loreevents::LockChanged
+impl core::marker::UnsafeUnpin for loreevents::LockChanged
+impl core::panic::unwind_safe::RefUnwindSafe for loreevents::LockChanged
+impl core::panic::unwind_safe::UnwindSafe for loreevents::LockChanged
+pub struct loreevents::RepositoryChanged
+pub loreevents::RepositoryChanged::by: alloc::string::String
+pub loreevents::RepositoryChanged::change: alloc::string::String
+pub loreevents::RepositoryChanged::name: alloc::string::String
+pub loreevents::RepositoryChanged::repository: alloc::string::String
+impl core::clone::Clone for loreevents::RepositoryChanged
+pub fn loreevents::RepositoryChanged::clone(&self) -> Self
+impl core::cmp::Eq for loreevents::RepositoryChanged
+impl core::cmp::PartialEq for loreevents::RepositoryChanged
+pub fn loreevents::RepositoryChanged::eq(&self, &Self) -> bool
+impl core::fmt::Debug for loreevents::RepositoryChanged
+pub fn loreevents::RepositoryChanged::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for loreevents::RepositoryChanged
+impl serde_core::ser::Serialize for loreevents::RepositoryChanged
+pub fn loreevents::RepositoryChanged::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for loreevents::RepositoryChanged
+pub fn loreevents::RepositoryChanged::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for loreevents::RepositoryChanged
+impl core::marker::Freeze for loreevents::RepositoryChanged
+impl core::marker::Send for loreevents::RepositoryChanged
+impl core::marker::Sync for loreevents::RepositoryChanged
+impl core::marker::Unpin for loreevents::RepositoryChanged
+impl core::marker::UnsafeUnpin for loreevents::RepositoryChanged
+impl core::panic::unwind_safe::RefUnwindSafe for loreevents::RepositoryChanged
+impl core::panic::unwind_safe::UnwindSafe for loreevents::RepositoryChanged
+pub const loreevents::CHANGE_REGISTERED: &str
+pub const loreevents::CHANGE_UNREGISTERED: &str
+pub static loreevents::BRANCH_CREATED: std::sync::lazy_lock::LazyLock<bus::EventType<loreevents::BranchCreated>>
+pub static loreevents::BRANCH_DELETED: std::sync::lazy_lock::LazyLock<bus::EventType<loreevents::BranchDeleted>>
+pub static loreevents::BRANCH_PUSHED: std::sync::lazy_lock::LazyLock<bus::EventType<loreevents::BranchPushed>>
+pub static loreevents::LOCK_CHANGED: std::sync::lazy_lock::LazyLock<bus::EventType<loreevents::LockChanged>>
+pub static loreevents::REPOSITORY_CHANGED: std::sync::lazy_lock::LazyLock<bus::EventType<loreevents::RepositoryChanged>>
