@@ -7,6 +7,9 @@
 //! fallback; unset, an `https` URL is verified against the OS trust store. `LORE_BRIDGE_SWEEP_SECS`
 //! is the sweep period. Each variable's own value is checked before the combination, and any
 //! failure fails startup.
+//!
+//! `LORE_HTTP_URL`, loreserver's HTTP listener, is the health check's target and needs no bridge;
+//! an `https` one trusts what the bridge trusts.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -30,6 +33,7 @@ pub(crate) const CLIENT_ID_VAR: &str = "LORE_BRIDGE_CLIENT_ID";
 pub(crate) const CLIENT_SECRET_VAR: &str = "LORE_BRIDGE_CLIENT_SECRET";
 pub(crate) const CA_FILE_VAR: &str = "LORE_GRPC_CA_FILE";
 pub(crate) const SWEEP_SECS_VAR: &str = "LORE_BRIDGE_SWEEP_SECS";
+pub(crate) const HTTP_URL_VAR: &str = "LORE_HTTP_URL";
 
 pub(crate) const DEFAULT_SWEEP: Duration = Duration::from_secs(60);
 pub(crate) const MAX_SWEEP_SECS: u64 = 86_400;
@@ -94,6 +98,15 @@ impl Bridge {
     }
 }
 
+/// loreserver's HTTP listener as configured, the target of the health check.
+#[derive(Clone, Debug)]
+pub(crate) struct HealthTarget {
+    /// Scheme `http` or `https`, with its port.
+    pub(crate) url: Uri,
+    /// Set exactly when `url` is `https`; ALPN `http/1.1`.
+    pub(crate) tls: Option<Tls>,
+}
+
 /// What an `https` URL is verified against.
 enum Trust {
     /// Exactly the certificates of `LORE_GRPC_CA_FILE`.
@@ -120,13 +133,41 @@ pub(crate) fn config(
     config_trusting(env, server, &platform_trust)
 }
 
+/// `LORE_HTTP_URL`, or `None` when it is unset. An `https` URL is verified against
+/// `LORE_GRPC_CA_FILE` when set (set without the bridge, [`config`] already failed startup), else
+/// against the OS trust store.
+pub(crate) fn health_target(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow::Result<Option<HealthTarget>> {
+    health_target_trusting(env, &platform_trust)
+}
+
+/// [`health_target`] with `system` as the trust store of an `https` URL without `LORE_GRPC_CA_FILE`.
+pub(crate) fn health_target_trusting(
+    env: &dyn Fn(&str) -> Option<OsString>,
+    system: &SystemTrust,
+) -> anyhow::Result<Option<HealthTarget>> {
+    let Some(raw) = var(env, HTTP_URL_VAR)? else {
+        return Ok(None);
+    };
+    let url = parse_url(HTTP_URL_VAR, &raw)?;
+    let tls = if url.scheme_str() == Some("https") {
+        let trust = match var(env, CA_FILE_VAR)? {
+            Some(path) => Trust::Anchor(read_ca(&path)?),
+            None => Trust::System,
+        };
+        Some(tls(HTTP_URL_VAR, &url, trust, system, b"http/1.1")?)
+    } else {
+        None
+    };
+    Ok(Some(HealthTarget { url, tls }))
+}
+
 /// [`config`] with `system` as the trust store of an `https` URL without `LORE_GRPC_CA_FILE`.
 pub(crate) fn config_trusting(
     env: &dyn Fn(&str) -> Option<OsString>,
     server: Option<&ResourceServer>,
     system: &SystemTrust,
 ) -> anyhow::Result<Option<BridgeConfig>> {
-    let url = var(env, GRPC_URL_VAR)?.map(|raw| parse_url(&raw)).transpose()?;
+    let url = var(env, GRPC_URL_VAR)?.map(|raw| parse_url(GRPC_URL_VAR, &raw)).transpose()?;
     let client_id = var(env, CLIENT_ID_VAR)?.map(parse_client_id).transpose()?;
     let client_secret = var(env, CLIENT_SECRET_VAR)?.map(parse_client_secret).transpose()?;
     let anchor = var(env, CA_FILE_VAR)?.map(|path| read_ca(&path)).transpose()?;
@@ -160,7 +201,7 @@ pub(crate) fn config_trusting(
         );
     };
     let tls = if url.scheme_str() == Some("https") {
-        Some(tls(&url, anchor.map_or(Trust::System, Trust::Anchor), system)?)
+        Some(tls(GRPC_URL_VAR, &url, anchor.map_or(Trust::System, Trust::Anchor), system, b"h2")?)
     } else {
         if anchor.is_some() {
             anyhow::bail!("{CA_FILE_VAR} is set but {GRPC_URL_VAR} is http://, which uses no TLS");
@@ -187,29 +228,29 @@ fn var(env: &dyn Fn(&str) -> Option<OsString>, name: &str) -> anyhow::Result<Opt
         .transpose()
 }
 
-/// An `http` or `https` URL with a host and no path, query or credentials; the port defaults to
-/// the scheme's.
-fn parse_url(raw: &str) -> anyhow::Result<Uri> {
-    let uri: Uri = raw.parse().map_err(|e| anyhow::anyhow!("invalid {GRPC_URL_VAR}: {e}"))?;
+/// The value of `name`, an `http` or `https` URL with a host and no path, query or credentials;
+/// the port defaults to the scheme's.
+fn parse_url(name: &str, raw: &str) -> anyhow::Result<Uri> {
+    let uri: Uri = raw.parse().map_err(|e| anyhow::anyhow!("invalid {name}: {e}"))?;
     let default_port = match uri.scheme_str() {
         Some("http") => 80,
         Some("https") => 443,
-        _ => anyhow::bail!("invalid {GRPC_URL_VAR}: the scheme must be http or https"),
+        _ => anyhow::bail!("invalid {name}: the scheme must be http or https"),
     };
     let Some(authority) = uri.authority() else {
-        anyhow::bail!("invalid {GRPC_URL_VAR}: no host");
+        anyhow::bail!("invalid {name}: no host");
     };
     if authority.as_str().contains('@') {
-        anyhow::bail!("invalid {GRPC_URL_VAR}: credentials in the URL are not allowed");
+        anyhow::bail!("invalid {name}: credentials in the URL are not allowed");
     }
     if uri.path_and_query().is_some_and(|p| p.as_str() != "/") {
-        anyhow::bail!("invalid {GRPC_URL_VAR}: a path or query is not allowed");
+        anyhow::bail!("invalid {name}: a path or query is not allowed");
     }
     let port = authority.port_u16().unwrap_or(default_port);
     let scheme = uri.scheme_str().unwrap_or_default();
     format!("{scheme}://{}:{port}", authority.host())
         .parse()
-        .map_err(|e| anyhow::anyhow!("invalid {GRPC_URL_VAR}: {e}"))
+        .map_err(|e| anyhow::anyhow!("invalid {name}: {e}"))
 }
 
 fn parse_client_id(raw: String) -> anyhow::Result<String> {
@@ -266,24 +307,24 @@ fn parse_sweep(raw: &str) -> anyhow::Result<Duration> {
     }
 }
 
-/// The client TLS of `url`: the ring provider, ALPN `h2`, verified against `trust`; `system` is
-/// asked only for `Trust::System`.
-fn tls(url: &Uri, trust: Trust, system: &SystemTrust) -> anyhow::Result<Tls> {
+/// The client TLS of `url`, the value of `name`: the ring provider, ALPN `alpn`, verified against
+/// `trust`; `system` is asked only for `Trust::System`.
+fn tls(name: &str, url: &Uri, trust: Trust, system: &SystemTrust, alpn: &[u8]) -> anyhow::Result<Tls> {
     let host = url.host().unwrap_or_default().trim_start_matches('[').trim_end_matches(']');
     let server_name = ServerName::try_from(host.to_owned())
-        .map_err(|e| anyhow::anyhow!("invalid {GRPC_URL_VAR}: {host} is no TLS server name: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("invalid {name}: {host} is no TLS server name: {e}"))?;
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
-        .map_err(|e| anyhow::anyhow!("lore bridge TLS: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("{name} TLS: {e}"))?;
     let builder = match trust {
         Trust::Anchor(roots) => builder.with_root_certificates(roots),
         Trust::System => {
-            let verifier = system(provider).map_err(|e| anyhow::anyhow!("lore bridge TLS: the OS trust store: {e}"))?;
+            let verifier = system(provider).map_err(|e| anyhow::anyhow!("{name} TLS: the OS trust store: {e}"))?;
             builder.dangerous().with_custom_certificate_verifier(verifier)
         }
     };
     let mut config = builder.with_no_client_auth();
-    config.alpn_protocols = vec![b"h2".to_vec()];
+    config.alpn_protocols = vec![alpn.to_vec()];
     Ok(Tls { config: Arc::new(config), server_name })
 }

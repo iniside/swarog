@@ -145,3 +145,13 @@ async fn an_outage_is_minted_again_on_the_next_call() {
     assert_eq!(shown(cache.bearer().await), "t1");
     assert_eq!(mint.calls(), 2);
 }
+
+#[tokio::test(start_paused = true)]
+async fn concurrent_callers_without_a_token_wait_for_one_mint() {
+    // The mint answers once; a second mint would panic the test.
+    let mint = Mint::answering(vec![token("t1")]);
+    let cache = TokenCache::new(mint.clone(), &bridge_config(60));
+    let (a, b) = tokio::join!(cache.bearer(), cache.bearer());
+    assert_eq!((shown(a), shown(b)), ("t1".to_string(), "t1".to_string()));
+    assert_eq!(mint.calls(), 1);
+}

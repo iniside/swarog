@@ -1,6 +1,7 @@
-//! The bridge's service token: minted through accounts' `ServiceTokens` for the bridge client and
-//! lore's audience, cached, and renewed when under [`RENEW_MARGIN`] remains (half the life of a short
-//! token, see `reuse_for`) or loreserver refuses it.
+//! lore's service token: minted through accounts' `ServiceTokens` for the bridge client and lore's
+//! audience, cached, and renewed when under [`RENEW_MARGIN`] remains (half the life of a short
+//! token, see `reuse_for`) or loreserver refuses it. One cache serves the bridge's leader runs and
+//! the admin provider (see [`TokenCache`]).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -36,6 +37,19 @@ pub(crate) const RENEW_MARGIN: Duration = Duration::from_secs(120);
 /// The least time a minted token is reused, however short its life.
 pub(crate) const MIN_REUSE: Duration = Duration::from_secs(1);
 
+/// The one token of lore's service client, shared on purpose by every caller in the process: the
+/// bridge's leader runs and the admin provider's writes.
+///
+/// A refusal is a fact about the token, not about the call that met it: every caller sends the
+/// same client's token for the same audience, so a mint refusal (`bearer`) or loreserver refusing
+/// a renewed token (`refuse`) would meet every other caller too. So whichever caller meets it puts
+/// [`State::Refused`] in place for all: an operator's write that hits it stops the bridge's runs
+/// until the sweep period has passed, and a refusal the bridge met answers the operator's write at
+/// once with the same setup error, without a mint or a loreserver call. A per-caller state would
+/// let each one mint again on every call into a setup the operator must fix anyway.
+///
+/// The state lock is held across the mint, so concurrent callers that find no usable token wait
+/// for one mint instead of each minting; each caller's own deadline bounds that wait.
 pub(crate) struct TokenCache {
     mint: Arc<dyn ServiceTokens>,
     client_id: String,

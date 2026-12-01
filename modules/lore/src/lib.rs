@@ -36,7 +36,8 @@
 //!
 //! `init` contributes the admin provider (`admin.rs`, the Lore section's pages) in both topologies.
 //! It shares the bridge's config and token cache and builds its own loreserver client; with
-//! `LORE_GRPC_URL` unset its loreserver-backed calls answer Unavailable.
+//! `LORE_GRPC_URL` unset its loreserver-backed calls answer Unavailable. `LORE_HTTP_URL`
+//! (optional, `bridge::health_target`) is loreserver's HTTP listener, its health check's target.
 //!
 //! Every `lore.*` event is also a `lore.events` row written in its transaction (`event_log.rs`),
 //! with no foreign key, so an unregister keeps its own event; the admin pages read it.
@@ -201,6 +202,7 @@ impl Module for Lore {
         let server = catalog::resource_server(&*self.env)?;
         let login_audience = login_audience(&*self.env)?;
         let bridge = bridge::config(&*self.env, server.as_ref())?;
+        let health = bridge::health_target(&*self.env)?;
         match &server {
             Some(server) => tracing::info!(
                 audience = %server.audience,
@@ -258,7 +260,7 @@ impl Module for Lore {
             );
         }
         // No topology condition: the `cp.*` face serves it wherever lore runs.
-        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::LoreAdmin::new(bridge));
+        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::LoreAdmin::new(bridge, health));
         ctx.contribute(controlplane::PROVIDER_SLOT, provider);
         let _ = self.server.set(server);
         Ok(())

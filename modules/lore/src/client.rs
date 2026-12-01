@@ -1,9 +1,13 @@
-//! The bridge's gRPC client to loreserver over one shared channel: `BranchList` and the lock
-//! `Query` behind [`LoreReads`], and `Subscribe`. Every call names its repository in
-//! `lore-partition-bin` and carries the service token as its bearer; an `UNAUTHENTICATED` answer
-//! renews the token and retries the call once, and a renewed token refused again is a setup error
-//! the token cache answers until the sweep period has passed. HTTP/2 keepalive pings on the channel
-//! notice a dead connection under a stream that stays quiet.
+//! lore's gRPC client to loreserver over one channel: the bridge's `BranchList` and lock `Query`
+//! behind [`LoreReads`] and `Subscribe`; the admin provider's force `Unlock`, legacy
+//! `BranchProtect`/`BranchUnprotect`, `RepositoryCreate` and `ServerInfo`. Every call but
+//! `ServerInfo` carries the service token as its bearer, and every call on a repository names it in
+//! `lore-partition-bin`; an `UNAUTHENTICATED` answer renews the token and retries the call once,
+//! and a renewed token refused again is a setup error the token cache answers until the sweep
+//! period has passed. Any other refusal keeps its gRPC code ([`Answered`]). HTTP/2 keepalive pings
+//! on the channel notice a dead connection under a stream that stays quiet.
+//!
+//! [`health`] is the one HTTP call: `GET /health_check` on loreserver's HTTP listener.
 
 use std::future::Future;
 use std::io;
@@ -18,8 +22,14 @@ use lore_wire::lore::notification::notification_service_client::NotificationServ
 use lore_wire::lore::notification::{Event, SubscribeRequest};
 use lore_wire::lore::revision::v1::revision_service_client::RevisionServiceClient;
 use lore_wire::lore::revision::v1::{BranchListRequest, BranchListResponse};
+use lore_wire::lore::repository::v1::repository_service_client::RepositoryServiceClient;
+use lore_wire::lore::repository::v1::RepositoryCreateRequest;
 use lore_wire::urc::lock::lock_service_client::LockServiceClient;
-use lore_wire::urc::lock::QueryRequest;
+use lore_wire::urc::lock::{QueryRequest, Resource, UnlockRequest};
+use lore_wire::urc::model::{BranchProtectRequest, BranchUnprotectRequest};
+use lore_wire::urc::rpc::admin_service_client::AdminServiceClient;
+use lore_wire::urc::rpc::{ServerInfoRequest, ServerInfoResponse};
+use lore_wire::urc::rpc_legacy::revision_service_client::RevisionServiceClient as LegacyRevisionServiceClient;
 use rustls::pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
@@ -30,7 +40,7 @@ use tonic::metadata::{AsciiMetadataValue, BinaryMetadataValue};
 use tonic::transport::{Channel, Endpoint};
 use tonic::{Code, Request, Streaming};
 
-use crate::bridge::{BridgeConfig, Secret};
+use crate::bridge::{BridgeConfig, HealthTarget, Secret};
 use crate::reconcile::{Branch, Lock, LoreReads, READ_DEADLINE};
 use crate::service::to_hex;
 use crate::store::RepositoryId;
@@ -43,6 +53,39 @@ pub(crate) const PARTITION_KEY: &str = "lore-partition-bin";
 /// before it drops the connection and every stream on it.
 pub(crate) const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 pub(crate) const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// loreserver's health endpoint on its HTTP listener, and how long the check waits for its answer.
+pub(crate) const HEALTH_PATH: &str = "/health_check";
+pub(crate) const HEALTH_DEADLINE: Duration = Duration::from_secs(5);
+
+/// loreserver answered a call with a status other than `OK` or `UNAUTHENTICATED`; the code is kept
+/// so a caller tells a name clash (`ALREADY_EXISTS`) or a missing role (`PERMISSION_DENIED`) from an
+/// outage.
+#[derive(Debug)]
+pub(crate) struct Answered {
+    #[cfg_attr(not(test), expect(dead_code, reason = "no caller reads the code yet; the first one removes this"))]
+    pub(crate) code: Code,
+    shown: String,
+}
+
+impl std::fmt::Display for Answered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.shown)
+    }
+}
+
+impl std::error::Error for Answered {}
+
+/// A repository to create: both ids caller-generated, so a retry with the same request is
+/// idempotent on loreserver.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NewRepository {
+    pub(crate) id: RepositoryId,
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) default_branch_id: [u8; 16],
+    pub(crate) default_branch_name: String,
+}
 
 pub(crate) struct LoreClient {
     channel: Channel,
@@ -90,21 +133,100 @@ impl LoreClient {
     pub(crate) async fn subscribe(&self, repository: &RepositoryId) -> anyhow::Result<Streaming<Event>> {
         self.authorized("Subscribe", |token| async move {
             let message = SubscribeRequest { repository: Bytes::copy_from_slice(repository) };
-            let request = self.request(message, repository, &token, None)?;
+            let request = self.request(message, Some(repository), &token, None)?;
             Ok(NotificationServiceClient::new(self.channel.clone()).subscribe(request).await?.into_inner())
         })
         .await
     }
 
+    /// Releases the lock on `path` (`hash`) of `branch` in `repository` whoever holds it:
+    /// loreserver skips the owner check for a caller holding `owner` or `admin` there, which the
+    /// service client's global lore role gives. The resource is sent as the lock `Query` answered it.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no admin page calls it yet; the first caller removes this"))]
+    pub(crate) async fn unlock(&self, repository: &RepositoryId, branch: &[u8], hash: &[u8], path: &str) -> anyhow::Result<()> {
+        self.authorized("Unlock", |token| async move {
+            let resource = Resource {
+                branch: Bytes::copy_from_slice(branch),
+                hash: Bytes::copy_from_slice(hash),
+                description: path.to_owned(),
+            };
+            let message = UnlockRequest { resources: vec![resource] };
+            let request = self.request(message, Some(repository), &token, Some(self.deadline))?;
+            LockServiceClient::new(self.channel.clone()).unlock(request).await?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Protects `branch` of `repository` (`on`) or lifts its protection, through the legacy
+    /// `urc.rpc.RevisionService`, which needs repository administration. No RPC reads the bit back.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no admin page calls it yet; the first caller removes this"))]
+    pub(crate) async fn protect(&self, repository: &RepositoryId, branch: &[u8], on: bool) -> anyhow::Result<()> {
+        let what = if on { "BranchProtect" } else { "BranchUnprotect" };
+        self.authorized(what, |token| async move {
+            let branch = Bytes::copy_from_slice(branch);
+            let mut client = LegacyRevisionServiceClient::new(self.channel.clone());
+            if on {
+                let request = self.request(BranchProtectRequest { branch }, Some(repository), &token, Some(self.deadline))?;
+                client.branch_protect(request).await?;
+            } else {
+                let request = self.request(BranchUnprotectRequest { branch }, Some(repository), &token, Some(self.deadline))?;
+                client.branch_unprotect(request).await?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// Creates `new` on loreserver, which registers it with lore's `RepositoryRegister` under the
+    /// caller's bearer: the creator is the service client, which needs lore's global `create-repo`
+    /// and receives the creator grant (D7, `docs/reference/lore.md`). No partition: the repository
+    /// does not exist yet. A name clash is `ALREADY_EXISTS` in [`Answered`].
+    #[cfg_attr(not(test), expect(dead_code, reason = "no admin page calls it yet; the first caller removes this"))]
+    pub(crate) async fn create_repository(&self, new: &NewRepository) -> anyhow::Result<()> {
+        self.authorized("RepositoryCreate", |token| async move {
+            let message = RepositoryCreateRequest {
+                id: Bytes::copy_from_slice(&new.id),
+                name: new.name.clone(),
+                description: new.description.clone(),
+                default_branch_id: Bytes::copy_from_slice(&new.default_branch_id),
+                default_branch_name: new.default_branch_name.clone(),
+                creator: None,
+            };
+            let request = self.request(message, None, &token, Some(self.deadline))?;
+            RepositoryServiceClient::new(self.channel.clone()).repository_create(request).await?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// loreserver's version, features, settings and host. `ServerInfo` needs no token and no
+    /// partition, so it sends neither and answers whatever state the token cache is in.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no admin page calls it yet; the first caller removes this"))]
+    pub(crate) async fn server_info(&self) -> anyhow::Result<ServerInfoResponse> {
+        let call = async {
+            let mut request = Request::new(ServerInfoRequest {});
+            request.set_timeout(self.deadline);
+            AdminServiceClient::new(self.channel.clone()).server_info(request).await
+        };
+        match tokio::time::timeout(self.deadline, call).await {
+            Err(_) => anyhow::bail!("lore: ServerInfo past its deadline"),
+            Ok(Ok(answer)) => Ok(answer.into_inner()),
+            Ok(Err(status)) => Err(answered("ServerInfo", &status).into()),
+        }
+    }
+
     fn request<M>(
         &self,
         message: M,
-        repository: &RepositoryId,
+        repository: Option<&RepositoryId>,
         token: &Secret,
         timeout: Option<Duration>,
     ) -> Result<Request<M>, tonic::Status> {
         let mut request = Request::new(message);
-        request.metadata_mut().insert_bin(PARTITION_KEY, BinaryMetadataValue::from_bytes(repository));
+        if let Some(repository) = repository {
+            request.metadata_mut().insert_bin(PARTITION_KEY, BinaryMetadataValue::from_bytes(repository));
+        }
         let mut bearer = AsciiMetadataValue::try_from(format!("Bearer {}", token.expose()))
             .map_err(|_| tonic::Status::internal("the service token is no valid header value"))?;
         bearer.set_sensitive(true);
@@ -138,7 +260,7 @@ impl LoreClient {
                         let refused = format!("lore: {what}: {:?}: {}{}", status.code(), status.message(), causes(&status));
                         return Err(SetupError(refused).into());
                     }
-                    Err(status) => anyhow::bail!("lore: {what}: {:?}: {}{}", status.code(), status.message(), causes(&status)),
+                    Err(status) => return Err(answered(what, &status).into()),
                 }
             }
         };
@@ -154,7 +276,7 @@ impl LoreReads for LoreClient {
         let listed = self
             .authorized("BranchList", |token| async move {
                 let message = BranchListRequest { creator: None, include_deleted: false };
-                let request = self.request(message, repository, &token, Some(self.deadline))?;
+                let request = self.request(message, Some(repository), &token, Some(self.deadline))?;
                 let mut stream = RevisionServiceClient::new(self.channel.clone()).branch_list(request).await?.into_inner();
                 let mut listed = Vec::new();
                 while let Some(item) = stream.message().await? {
@@ -170,11 +292,19 @@ impl LoreReads for LoreClient {
         let locks = self
             .authorized("lock Query", |token| async move {
                 let message = QueryRequest { branch: None, owner: None, description: None };
-                let request = self.request(message, repository, &token, Some(self.deadline))?;
+                let request = self.request(message, Some(repository), &token, Some(self.deadline))?;
                 Ok(LockServiceClient::new(self.channel.clone()).query(request).await?.into_inner().result)
             })
             .await?;
         Ok(locks.into_iter().filter_map(|lock| lock_of(repository, lock)).collect())
+    }
+}
+
+/// `status` as the [`Answered`] error of the call `what`.
+fn answered(what: &str, status: &tonic::Status) -> Answered {
+    Answered {
+        code: status.code(),
+        shown: format!("lore: {what}: {:?}: {}{}", status.code(), status.message(), causes(status)),
     }
 }
 
@@ -249,6 +379,37 @@ pub(crate) fn micros(seconds: i64, nanos: i32) -> Option<i64> {
         return None;
     }
     Some(seconds * 1_000_000 + i64::from(nanos / 1_000))
+}
+
+/// The status loreserver's `GET /health_check` answered at `target` (200 healthy; 503 only with
+/// its store check on), within [`HEALTH_DEADLINE`] from the dial on. No token: the endpoint needs none.
+#[cfg_attr(not(test), expect(dead_code, reason = "no admin page calls it yet; the first caller removes this"))]
+pub(crate) async fn health(target: &HealthTarget) -> anyhow::Result<u16> {
+    let probe = async {
+        let mut connector = Connector {
+            tls: target.tls.as_ref().map(|tls| (TlsConnector::from(tls.config.clone()), tls.server_name.clone())),
+        };
+        let io = connector.call(target.url.clone()).await?;
+        let (mut sender, connection) = hyper::client::conn::http1::handshake::<_, String>(io).await?;
+        let host = target.url.authority().map(|a| a.as_str().to_owned()).unwrap_or_default();
+        let request = hyper::Request::get(HEALTH_PATH).header(hyper::header::HOST, host).body(String::new())?;
+        // The connection is driven until the answer's head arrives, then dropped with it. A server
+        // that closes right after answering ends the connection first, with the answer delivered.
+        let mut connection = std::pin::pin!(connection);
+        let mut answer = std::pin::pin!(sender.send_request(request));
+        let answer = tokio::select! {
+            answer = &mut answer => answer?,
+            ended = &mut connection => {
+                ended?;
+                answer.await?
+            }
+        };
+        anyhow::Ok(answer.status().as_u16())
+    };
+    tokio::time::timeout(HEALTH_DEADLINE, probe)
+        .await
+        .map_err(|_| anyhow::anyhow!("lore: {HEALTH_PATH} past its deadline"))?
+        .map_err(|e| anyhow::anyhow!("lore: {HEALTH_PATH} at {}: {e:#}", target.url))
 }
 
 trait Io: AsyncRead + AsyncWrite + Send + Unpin {}

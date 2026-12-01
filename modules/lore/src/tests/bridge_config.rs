@@ -3,8 +3,8 @@
 
 use super::*;
 use crate::bridge::{
-    config, config_trusting, BridgeConfig, Secret, SystemTrust, CA_FILE_VAR, CLIENT_ID_VAR, CLIENT_SECRET_VAR, DEFAULT_SWEEP, GRPC_URL_VAR,
-    SWEEP_SECS_VAR,
+    config, config_trusting, health_target, health_target_trusting, BridgeConfig, Secret, SystemTrust, CA_FILE_VAR, CLIENT_ID_VAR,
+    CLIENT_SECRET_VAR, DEFAULT_SWEEP, GRPC_URL_VAR, HTTP_URL_VAR, SWEEP_SECS_VAR,
 };
 use accountsapi::{ServiceToken, ServiceTokens};
 
@@ -192,6 +192,45 @@ fn a_ca_file_with_an_http_url_is_refused() {
         &with(&bridge_vars("http://lore.internal:41337"), CA_FILE_VAR, file.path()),
         "LORE_GRPC_CA_FILE is set but LORE_GRPC_URL is http://",
     );
+}
+
+/// The health target `init` reads from `vars`.
+fn health_of(vars: &[(&str, &str)]) -> anyhow::Result<Option<crate::bridge::HealthTarget>> {
+    health_target(&*env(vars))
+}
+
+#[test]
+fn the_health_target_needs_no_bridge_and_refuses_a_malformed_url() {
+    assert!(health_of(&[]).unwrap().is_none(), "unset is no health check");
+    let target = health_of(&[(HTTP_URL_VAR, "http://lore.internal")]).unwrap().expect("set without the bridge");
+    assert_eq!(target.url, "http://lore.internal:80");
+    assert!(target.tls.is_none());
+    for (value, expect) in [
+        ("ftp://lore.internal", "invalid LORE_HTTP_URL: the scheme must be http or https"),
+        ("http://lore.internal/health_check", "invalid LORE_HTTP_URL: a path or query is not allowed"),
+        ("http://user:pw@lore.internal", "invalid LORE_HTTP_URL: credentials in the URL are not allowed"),
+    ] {
+        let e = health_of(&[(HTTP_URL_VAR, value)]).err().unwrap_or_else(|| panic!("{value} is refused"));
+        assert!(e.to_string().contains(expect), "{value}: {e}");
+    }
+}
+
+#[test]
+fn an_https_health_target_speaks_http1_and_trusts_the_bridge_ca() {
+    let refuse_system: &SystemTrust = &|_| panic!("a pinned CA never asks the system trust store");
+    let ca = test_ca("health");
+    let file = TempFile::new("health-ca.pem", ca.cert.pem().as_bytes());
+    let pairs = [(HTTP_URL_VAR, "https://lore.internal"), (CA_FILE_VAR, file.path())];
+    let target = health_target_trusting(&*env(&pairs), refuse_system).unwrap().unwrap();
+    assert_eq!(target.url.port_u16(), Some(443));
+    let tls = target.tls.expect("https takes TLS");
+    assert_eq!(tls.config.alpn_protocols, vec![b"http/1.1".to_vec()], "the health listener is HTTP/1.1, not gRPC's h2");
+}
+
+#[tokio::test]
+async fn init_fails_on_a_malformed_lore_http_url() {
+    let e = try_wired(Arc::new(Silent), env(&[(HTTP_URL_VAR, "lore.internal")])).err().expect("init refuses it");
+    assert!(format!("{e:#}").contains("invalid LORE_HTTP_URL"), "{e:#}");
 }
 
 /// A `ServiceTokens` `init` resolves; nothing calls it here.

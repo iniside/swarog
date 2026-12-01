@@ -5,6 +5,7 @@
 //! Loreserver is reached over one lazily built client of the provider's own, on the bridge's
 //! token cache: only the token is shared, the bridge's leader runs keep their own client. With
 //! `LORE_GRPC_URL` unset there is no bridge and every loreserver-backed call answers Unavailable.
+//! The health check goes to `LORE_HTTP_URL`, which needs no bridge.
 
 use std::sync::{Arc, OnceLock};
 
@@ -15,7 +16,7 @@ use controlplane::{
 };
 use opsapi::Error;
 
-use crate::bridge::Bridge;
+use crate::bridge::{Bridge, HealthTarget};
 use crate::client::LoreClient;
 
 const MODULE: &str = "lore";
@@ -47,11 +48,14 @@ pub(crate) struct LoreAdmin {
     bridge: Option<Arc<Bridge>>,
     /// Built on the first loreserver-backed call; the channel connects lazily.
     client: OnceLock<LoreClient>,
+    /// `LORE_HTTP_URL`, the health check's target; `None` when unset.
+    #[expect(dead_code, reason = "no admin page reads it yet; the first reader removes this")]
+    health: Option<HealthTarget>,
 }
 
 impl LoreAdmin {
-    pub(crate) fn new(bridge: Option<Arc<Bridge>>) -> LoreAdmin {
-        LoreAdmin { bridge, client: OnceLock::new() }
+    pub(crate) fn new(bridge: Option<Arc<Bridge>>, health: Option<HealthTarget>) -> LoreAdmin {
+        LoreAdmin { bridge, client: OnceLock::new(), health }
     }
 
     /// The provider's loreserver client, built once over the bridge's token cache.

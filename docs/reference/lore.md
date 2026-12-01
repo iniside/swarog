@@ -108,7 +108,6 @@ For loreserver's own calls, create in the portal a confidential client holding `
 client's Lore config must list no scopes: `/token` refuses any `scope` parameter with `invalid_scope`. The
 client needs lore's creator role as a global role in authz to register repositories. Its token carries the
 server's `root_domains`.
-
 ## The event bridge
 
 lore follows loreserver's notification stream and publishes durable `lore.branch_pushed`, `lore.branch_created`,
@@ -131,10 +130,20 @@ Setup, on the process hosting lore (monolith or lore-svc):
 | `LORE_BRIDGE_CLIENT_ID`, `LORE_BRIDGE_CLIENT_SECRET` | The client above. These two and `LORE_GRPC_URL` are set together or not at all, and need `LORE_AUDIENCE`; otherwise startup fails. |
 | `LORE_GRPC_CA_FILE` | Optional, `https` only: PEM file whose certificates are the only ones trusted, with no system fallback. Unset, an `https` URL is verified against the OS trust store. Set without the bridge or with `http`, startup fails. |
 | `LORE_BRIDGE_SWEEP_SECS` | Whole seconds, 1 to 86400, default 60. |
+| `LORE_HTTP_URL` | Optional, needs no bridge: loreserver's HTTP listener (`[server.http] port`), same URL form as `LORE_GRPC_URL`; the health check calls `GET /health_check` there with a 5 s timeout. An `https` URL is verified like `LORE_GRPC_URL`. A malformed value fails startup. |
 
 The token comes from `accounts.service_tokens` (wire-only, no HTTP), so lore needs no issuer URL. It is cached and
 renewed when under 2 minutes remain. A wrong or revoked secret, or a client without access to the audience, is a
 setup error: the bridge logs it, stays red and asks the mint again only on the next sweep.
+
+The portal's writes (force unlock, branch protection, New repository) are made with the bridge client's service
+token, so that client's global lore role must hold `admin` and `create-repo` besides `read`: `admin` lets loreserver
+release another owner's lock and protect a branch, `create-repo` lets lore register a new repository. A
+repository made by New repository is registered under the service client, so the creator grant goes to that client,
+not to the operator; operators grant access to people on the authz page.
+
+The admin provider shares this token cache: a refusal either one meets holds for both until the sweep period has
+passed (`modules/lore/src/token.rs`).
 
 Operations:
 

@@ -1,7 +1,8 @@
-//! A fake loreserver for the bridge's tests: lore-wire's server side of `RevisionService`,
-//! `LockService` and `NotificationService` on a loopback HTTP/2 listener, in clear or over TLS. It
-//! records each call's scheme, partition, bearer and `grpc-timeout`, and answers `UNAUTHENTICATED`
-//! to a bearer other than the accepted one.
+//! A fake loreserver for the client's tests: lore-wire's server side of `RevisionService`,
+//! `LockService`, `NotificationService`, `RepositoryService`, `urc.rpc.AdminService` and the legacy
+//! `urc.rpc.RevisionService` on a loopback HTTP/2 listener, in clear or over TLS. It records each
+//! call's scheme, partition, bearer and `grpc-timeout`, and answers `UNAUTHENTICATED` to a bearer
+//! other than the accepted one, except on `ServerInfo`, which needs no token.
 
 use super::*;
 use futures::Stream;
@@ -9,9 +10,21 @@ use hyper_util::rt::{TokioExecutor, TokioIo};
 use lore_wire::lore::model::v1::Branch as WireBranch;
 use lore_wire::lore::notification::notification_service_server::{NotificationService, NotificationServiceServer};
 use lore_wire::lore::notification::{Event, PublishRequest, SubscribeRequest};
+use lore_wire::lore::repository::v1::repository_service_server::{RepositoryService, RepositoryServiceServer};
+use lore_wire::lore::repository::v1::{
+    RepositoryCreateRequest, RepositoryCreateResponse, RepositoryDeleteRequest, RepositoryDeleteResponse, RepositoryGetRequest,
+    RepositoryGetResponse, RepositoryListRequest, RepositoryListResponse, RepositoryMetadataGetRequest,
+    RepositoryMetadataGetResponse, RepositoryMetadataSetRequest, RepositoryMetadataSetResponse,
+};
 use lore_wire::lore::revision::v1::revision_service_server::{RevisionService, RevisionServiceServer};
 use lore_wire::lore::revision::v1::*;
 use lore_wire::urc::lock::lock_service_server::{LockService, LockServiceServer};
+use lore_wire::urc::model as legacy;
+use lore_wire::urc::rpc::admin_service_server::{AdminService, AdminServiceServer};
+use lore_wire::urc::rpc::{ServerInfoRequest, ServerInfoResponse};
+use lore_wire::urc::rpc_legacy::revision_service_server::{
+    RevisionService as LegacyRevisionService, RevisionServiceServer as LegacyRevisionServiceServer,
+};
 use lore_wire::urc::lock::{
     AdminLockRequest, AdminLockResponse, Lock as WireLock, LockRequest, LockResponse, QueryRequest, QueryResponse,
     Resource, StatusRequest, StatusResponse, UnlockRequest, UnlockResponse,
@@ -60,6 +73,16 @@ pub(super) struct FakeState {
     pub(super) fail_branch_list: usize,
     /// The next `BranchList` notifies the first, then waits for the second before it answers.
     pub(super) hold_branch_list: Option<(Arc<Notify>, Arc<Notify>)>,
+    /// The resources of each `Unlock` the fake answered.
+    pub(super) unlocked: Vec<Vec<Resource>>,
+    /// The branch of each `BranchProtect` (`true`) and `BranchUnprotect` (`false`) it answered.
+    pub(super) protected: Vec<(Vec<u8>, bool)>,
+    /// Each `RepositoryCreate` request it answered.
+    pub(super) created: Vec<RepositoryCreateRequest>,
+    /// Repository names a `RepositoryCreate` answers `ALREADY_EXISTS` to.
+    pub(super) taken: Vec<String>,
+    /// What `ServerInfo` answers.
+    pub(super) info: ServerInfoResponse,
     /// The partition of each `Subscribe` that answered its headers.
     answered: Vec<Vec<u8>>,
     pub(super) seen: Vec<Seen>,
@@ -116,6 +139,15 @@ impl FakeLore {
 
     /// Records the call and refuses a bearer other than the accepted one.
     fn check<M>(&self, method: &'static str, request: &Request<M>) -> Result<(), GrpcStatus> {
+        if self.record(method, request) {
+            Ok(())
+        } else {
+            Err(GrpcStatus::unauthenticated("the fake refuses this bearer"))
+        }
+    }
+
+    /// Records the call; whether its bearer is the accepted one.
+    fn record<M>(&self, method: &'static str, request: &Request<M>) -> bool {
         let metadata = request.metadata();
         let partition = metadata.get_bin(crate::client::PARTITION_KEY).and_then(|v| v.to_bytes().ok()).map(|b| b.to_vec());
         let mut state = self.state.lock().unwrap();
@@ -133,22 +165,24 @@ impl FakeLore {
             None => true,
         };
         state.seen.push(seen);
-        if accepted {
-            Ok(())
-        } else {
-            Err(GrpcStatus::unauthenticated("the fake refuses this bearer"))
-        }
+        accepted
     }
 
-    /// The three services under their `/<package>.<Service>/` paths.
+    /// The services under their `/<package>.<Service>/` paths.
     pub(super) fn router(&self) -> axum::Router {
         use lore_wire::lore::notification::notification_service_server::SERVICE_NAME as NOTIFICATION;
         use lore_wire::lore::revision::v1::revision_service_server::SERVICE_NAME as REVISION;
+        use lore_wire::lore::repository::v1::repository_service_server::SERVICE_NAME as REPOSITORY;
         use lore_wire::urc::lock::lock_service_server::SERVICE_NAME as LOCK;
+        use lore_wire::urc::rpc::admin_service_server::SERVICE_NAME as ADMIN;
+        use lore_wire::urc::rpc_legacy::revision_service_server::SERVICE_NAME as LEGACY_REVISION;
         axum::Router::new()
             .route_service(&format!("/{REVISION}/*method"), RevisionServiceServer::new(self.clone()))
             .route_service(&format!("/{LOCK}/*method"), LockServiceServer::new(self.clone()))
             .route_service(&format!("/{NOTIFICATION}/*method"), NotificationServiceServer::new(self.clone()))
+            .route_service(&format!("/{REPOSITORY}/*method"), RepositoryServiceServer::new(self.clone()))
+            .route_service(&format!("/{ADMIN}/*method"), AdminServiceServer::new(self.clone()))
+            .route_service(&format!("/{LEGACY_REVISION}/*method"), LegacyRevisionServiceServer::new(self.clone()))
     }
 
     /// Serves the fake on a loopback port, over TLS when `tls` is set.
@@ -254,8 +288,11 @@ impl LockService for FakeLore {
         Err(GrpcStatus::unimplemented("fake"))
     }
 
-    async fn unlock(&self, _: Request<UnlockRequest>) -> Answer<UnlockResponse> {
-        Err(GrpcStatus::unimplemented("fake"))
+    async fn unlock(&self, request: Request<UnlockRequest>) -> Answer<UnlockResponse> {
+        self.check("Unlock", &request)?;
+        let resources = request.into_inner().resources;
+        self.state.lock().unwrap().unlocked.push(resources.clone());
+        Ok(Response::new(UnlockResponse { resources }))
     }
 
     async fn admin_lock(&self, _: Request<AdminLockRequest>) -> Answer<AdminLockResponse> {
@@ -297,6 +334,130 @@ impl NotificationService for FakeLore {
     }
 
     async fn publish(&self, _: Request<PublishRequest>) -> Answer<()> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+}
+
+#[tonic::async_trait]
+impl RepositoryService for FakeLore {
+    async fn repository_create(&self, request: Request<RepositoryCreateRequest>) -> Answer<RepositoryCreateResponse> {
+        self.check("RepositoryCreate", &request)?;
+        let request = request.into_inner();
+        let mut state = self.state.lock().unwrap();
+        if state.taken.contains(&request.name) {
+            return Err(GrpcStatus::already_exists("the fake holds a repository of that name"));
+        }
+        state.created.push(request);
+        Ok(Response::new(RepositoryCreateResponse { repository: None }))
+    }
+
+    async fn repository_delete(&self, _: Request<RepositoryDeleteRequest>) -> Answer<RepositoryDeleteResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn repository_get(&self, _: Request<RepositoryGetRequest>) -> Answer<RepositoryGetResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    type RepositoryListStream = Boxed<RepositoryListResponse>;
+
+    async fn repository_list(&self, _: Request<RepositoryListRequest>) -> Answer<Self::RepositoryListStream> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn repository_metadata_get(&self, _: Request<RepositoryMetadataGetRequest>) -> Answer<RepositoryMetadataGetResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn repository_metadata_set(&self, _: Request<RepositoryMetadataSetRequest>) -> Answer<RepositoryMetadataSetResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+}
+
+#[tonic::async_trait]
+impl AdminService for FakeLore {
+    /// Answers any bearer or none: loreserver's `ServerInfo` needs no token.
+    async fn server_info(&self, request: Request<ServerInfoRequest>) -> Answer<ServerInfoResponse> {
+        self.record("ServerInfo", &request);
+        Ok(Response::new(self.state.lock().unwrap().info.clone()))
+    }
+
+    async fn obliterate(&self, _: Request<legacy::ObliterateRequest>) -> Answer<legacy::ObliterateResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+}
+
+#[tonic::async_trait]
+impl LegacyRevisionService for FakeLore {
+    async fn branch_protect(&self, request: Request<legacy::BranchProtectRequest>) -> Answer<legacy::BranchProtectResponse> {
+        self.check("BranchProtect", &request)?;
+        self.state.lock().unwrap().protected.push((request.into_inner().branch.to_vec(), true));
+        Ok(Response::new(legacy::BranchProtectResponse {}))
+    }
+
+    async fn branch_unprotect(&self, request: Request<legacy::BranchUnprotectRequest>) -> Answer<legacy::BranchUnprotectResponse> {
+        self.check("BranchUnprotect", &request)?;
+        self.state.lock().unwrap().protected.push((request.into_inner().branch.to_vec(), false));
+        Ok(Response::new(legacy::BranchUnprotectResponse {}))
+    }
+
+    async fn branch_create(&self, _: Request<legacy::BranchCreateRequest>) -> Answer<legacy::BranchCreateResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn branch_delete(&self, _: Request<legacy::BranchDeleteRequest>) -> Answer<legacy::BranchDeleteResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn branch_query(&self, _: Request<legacy::BranchQueryRequest>) -> Answer<legacy::BranchQueryResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn branch_get(&self, _: Request<legacy::BranchGetRequest>) -> Answer<legacy::BranchGetResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn branch_list(&self, _: Request<legacy::BranchListRequest>) -> Answer<legacy::BranchListResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn branch_push(&self, _: Request<legacy::BranchPushRequest>) -> Answer<legacy::BranchPushResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn branch_diff(&self, _: Request<legacy::BranchDiffRequest>) -> Answer<legacy::BranchDiffResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn branch_revision_list(&self, _: Request<legacy::BranchRevisionListRequest>) -> Answer<legacy::BranchRevisionListResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn branch_metadata_get(&self, _: Request<legacy::BranchMetadataGetRequest>) -> Answer<legacy::BranchMetadataGetResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn branch_metadata_set(&self, _: Request<legacy::BranchMetadataSetRequest>) -> Answer<legacy::BranchMetadataSetResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn revision_describe(&self, _: Request<legacy::RevisionDescribeRequest>) -> Answer<legacy::RevisionDescribeResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn revision_diff(&self, _: Request<legacy::RevisionDiffRequest>) -> Answer<legacy::RevisionDiffResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn revision_state_history(&self, _: Request<legacy::RevisionStateHistoryRequest>) -> Answer<legacy::RevisionStateHistoryResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn revision_tree(&self, _: Request<legacy::RevisionTreeRequest>) -> Answer<legacy::RevisionTreeResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn revision_list(&self, _: Request<legacy::RevisionListRequest>) -> Answer<legacy::RevisionListResponse> {
         Err(GrpcStatus::unimplemented("fake"))
     }
 }

@@ -40,6 +40,8 @@ rustls = { workspace = true }
 rustls-platform-verifier = { workspace = true }
 tokio-rustls = { workspace = true }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+# The health check's `GET /health_check` on loreserver's HTTP listener, over the same connector.
+hyper = { version = "1", default-features = false, features = ["client", "http1"] }
 axum = { workspace = true }
 futures = { workspace = true }
 sqlx = { workspace = true }
