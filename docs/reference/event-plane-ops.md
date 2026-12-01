@@ -107,8 +107,10 @@ so the waiting grant holds no lock the prune could need, and the prune never wai
 row, so no deadlock is possible.
 
 `lore`'s events prune (`modules/lore/src/prune.rs`, `scheduler.fired{lore-events-prune}`)
-is one `DELETE` of the `lore.events` rows older than 90 days, cut off by the database's
-`now()`. A redelivered or concurrent fire deletes nothing more.
+deletes the `lore.events` rows older than 90 days, cut off by the database's `now()`, in the
+same watermarked `FOR UPDATE SKIP LOCKED` batches of 256 inside the delivery transaction; a
+fire that spends its 5 s budget keeps its batches and the next fire resumes. A redelivered or
+concurrent fire repeats the same delete and finds nothing left to remove.
 
 ## A paused purge subscription: what an operator sees, and why `/readyz` stays green
 

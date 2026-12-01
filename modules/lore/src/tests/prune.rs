@@ -2,8 +2,8 @@
 //! subscription `init` registers.
 
 use super::*;
-use bus::AnyTx;
-use crate::prune::{prune, PRUNE_SCHEDULE_NAME, PRUNE_SUB};
+use bus::{AnyTx, Delivery, TxHandler};
+use crate::prune::{prune, PruneHandler, PRUNE_BATCH, PRUNE_SCHEDULE_NAME, PRUNE_SUB};
 
 /// A migrated pool and a context over a real durable plane on which `init` ran, with every
 /// earlier `scheduler.fired` already delivered; `None` without a local Postgres.
@@ -87,7 +87,7 @@ async fn a_prune_fire_deletes_only_rows_older_than_ninety_days() {
     assert!(kept(&pool, young).await, "the 89-day-old row must stay");
     assert_unpoisoned(&pool).await;
 
-    // A redelivery or a second replica's fire finds nothing left to delete.
+    // A redelivery or a second replica's fire repeats the delete and finds nothing left to remove.
     fire(&ctx, &pool, &transport, PRUNE_SCHEDULE_NAME).await;
     assert!(kept(&pool, young).await);
     assert_unpoisoned(&pool).await;
@@ -99,4 +99,71 @@ async fn a_prune_fire_deletes_only_rows_older_than_ninety_days() {
         .execute(&pool)
         .await
         .unwrap();
+}
+
+/// The watermarked loop, measured by a statement-level trigger counting every DELETE: no single
+/// statement exceeds `PRUNE_BATCH`, and one fire keeps going until a short batch. Everything runs
+/// in one transaction that is rolled back, so the table is untouched.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_fire_loops_batched_deletes_and_never_exceeds_the_batch_per_statement() {
+    let Some(pool) = test_pool().await else { return };
+    Lore::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
+    let seeded = PRUNE_BATCH * 2 + 7;
+    let repository: RepositoryId = rand::random();
+
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::raw_sql(
+        // `CREATE TRIGGER` takes SHARE ROW EXCLUSIVE on the table: bounded, so a concurrent long
+        // transaction fails this test instead of hanging every other writer.
+        "SET LOCAL lock_timeout = '5s'; SET LOCAL statement_timeout = '60s'; \
+         CREATE TEMP TABLE lore_prune_probe (seq serial, n bigint) ON COMMIT DROP; \
+         CREATE FUNCTION pg_temp.lore_prune_probe_log() RETURNS trigger LANGUAGE plpgsql AS $fn$ \
+           BEGIN INSERT INTO lore_prune_probe (n) SELECT count(*) FROM removed; RETURN NULL; END $fn$; \
+         CREATE TRIGGER lore_events_prune_probe AFTER DELETE ON lore.events \
+           REFERENCING OLD TABLE AS removed FOR EACH STATEMENT \
+           EXECUTE FUNCTION pg_temp.lore_prune_probe_log();",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    // Each row has its own `at` (row n is n ms older than the base), so the watermark round-trips
+    // a real timestamp between batches. Row `seeded - PRUNE_BATCH` is the 257th oldest; it shares
+    // the 256th oldest's `at`, so the tie straddles the first batch boundary and only a `>=` floor
+    // reaches the row left behind.
+    sqlx::query(
+        "INSERT INTO lore.events (repository, topic, at, summary) \
+         SELECT $3, 'lore.prune_test', now() - make_interval(days => 99) \
+                  - make_interval(secs => (CASE WHEN n = $2 THEN n + 1 ELSE n END) / 1000.0), '{}'::jsonb \
+           FROM generate_series(1, $1) AS n",
+    )
+    .bind(seeded)
+    .bind(seeded - PRUNE_BATCH)
+    .bind(&repository[..])
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+
+    let payload = serde_json::to_vec(&schedulerevents::Fired { name: PRUNE_SCHEDULE_NAME.into() }).unwrap();
+    PruneHandler
+        .call(Delivery { event_id: "lore-prune-probe-event", tx: AnyTx::new(&mut *tx) }, payload)
+        .await
+        .expect("the prune must answer Ok");
+
+    let counts: Vec<i64> = sqlx::query_scalar("SELECT n FROM lore_prune_probe ORDER BY seq")
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM lore.events WHERE repository = $1")
+        .bind(&repository[..])
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert!(
+        counts.len() >= 3,
+        "{seeded} stale rows at {PRUNE_BATCH} per statement take at least 3 statements; got {counts:?}"
+    );
+    assert!(counts.iter().all(|n| *n <= PRUNE_BATCH), "no statement deletes more than PRUNE_BATCH rows; got {counts:?}");
+    assert!(*counts.last().unwrap() < PRUNE_BATCH, "the loop ends on a short batch; got {counts:?}");
+    assert_eq!(left, 0, "every stale row goes in the one fire; got {counts:?}");
+    tx.rollback().await.unwrap();
 }
