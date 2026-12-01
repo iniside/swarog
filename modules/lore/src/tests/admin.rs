@@ -1309,9 +1309,12 @@ async fn force_unlock_of_a_selection_sends_the_held_locks_and_counts_the_rest() 
 
         fake.state.lock().unwrap().unlocked.clear();
         let out = admin.invoke(invoke_set(action, entity, set.clone())).await.unwrap();
-        let message = "Unlock sent for 1 of 4; 2 already released; 1 failed: Maps/c.umap. \
-                       The table updates when the bridge next reconciles.";
-        assert_eq!(out, InvokeOutcome::Ok { message: message.into(), reveal: None, redirect: None }, "{action}");
+        let InvokeOutcome::Ok { message, reveal: None, redirect: None } = out else { panic!("{action}: {out:?}") };
+        let head = "Unlock sent for 1 of 4; 2 already released; 1 failed: Maps/c.umap (lore: the service client \
+                    lore-bridge needs lore's global admin role to force unlock a file";
+        assert!(message.starts_with(head), "{action}: the refusal keeps its role hint: {message}");
+        let tail = "). The table updates when the bridge next reconciles.";
+        assert!(message.ends_with(tail), "{action}: {message}");
         let unlocked: Vec<Vec<u8>> = fake.state.lock().unwrap().unlocked.iter().map(|r| r[0].hash.to_vec()).collect();
         assert_eq!(unlocked, [vec![1u8]], "{action}: only the lock loreserver accepts");
     }
@@ -1369,18 +1372,25 @@ async fn force_unlock_of_a_selection_sends_the_held_locks_and_counts_the_rest() 
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_selection_unlocks_eight_at_a_time_and_counts_the_unfinished_ones_not_sent_at_the_budget() {
+async fn a_selection_unlocks_eight_at_a_time_and_tells_unanswered_from_never_started_at_the_deadline() {
     let locks: Vec<LockRow> = (0..10).map(|n| a_lock(n, &format!("f{n}"), None, Some(60), false)).collect();
+    let no_refusal = |_: &anyhow::Error| None::<Error>;
     let started = std::sync::atomic::AtomicUsize::new(0);
     let hang = |_: &LockRow| async {
         started.fetch_add(1, Ordering::SeqCst);
         std::future::pending::<anyhow::Result<()>>().await
     };
     let at = tokio::time::Instant::now();
-    let answers = unlock_within(&locks, UNLOCK_BUDGET, hang).await;
+    let results = unlock_within(&locks, at + UNLOCK_BUDGET, hang, no_refusal).await;
     assert_eq!(at.elapsed(), UNLOCK_BUDGET);
-    assert!(answers.iter().all(Option::is_none));
     assert_eq!(started.load(Ordering::SeqCst), UNLOCK_CONCURRENCY, "the rest never start");
+    let kinds: Vec<_> = results.iter().map(|(_, r)| matches!(r, UnlockResult::Unknown)).collect();
+    assert_eq!(kinds, [[true; 8].as_slice(), &[false; 2]].concat(), "the started ones are unknown: {results:?}");
+    assert!(results[8..].iter().all(|(_, r)| matches!(r, UnlockResult::NotSent)), "{results:?}");
+    let e = bulk_unlock_outcome(11, 1, results).expect_err("nothing answered");
+    let message = "lore: no Unlock answered for 11; 1 already released; \
+                   8 no answer within 8 s, outcome unknown: f0, f1, f2, f3, f4, f5, f6, f7; 2 not sent: f8, f9.";
+    assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, message));
 
     let first_hangs = |lock: &LockRow| {
         let hang = lock.hash == [0];
@@ -1391,28 +1401,28 @@ async fn a_selection_unlocks_eight_at_a_time_and_counts_the_unfinished_ones_not_
             Ok(())
         }
     };
-    let answers = unlock_within(&locks, UNLOCK_BUDGET, first_hangs).await;
-    assert!(answers[0].is_none() && answers[1..].iter().all(|a| matches!(a, Some(Ok(())))));
-    let results = locks
-        .iter()
-        .zip(answers)
-        .map(|(lock, a)| (lock.path.clone(), if a.is_some() { UnlockResult::Sent } else { UnlockResult::NotSent }))
-        .collect();
-    let message = "Unlock sent for 9 of 11; 1 already released; 1 not sent in time: f0. \
+    let deadline = tokio::time::Instant::now() + UNLOCK_BUDGET;
+    let results = unlock_within(&locks, deadline, first_hangs, no_refusal).await;
+    assert!(matches!(results[0].1, UnlockResult::Unknown), "{results:?}");
+    assert!(results[1..].iter().all(|(_, r)| matches!(r, UnlockResult::Sent)), "{results:?}");
+    let message = "Unlock sent for 9 of 11; 1 already released; 1 no answer within 8 s, outcome unknown: f0. \
                    The table updates when the bridge next reconciles.";
     let out = bulk_unlock_outcome(11, 1, results).unwrap();
     assert_eq!(out, InvokeOutcome::Ok { message: message.into(), reveal: None, redirect: None });
 
     let e = bulk_unlock_outcome(2, 0, vec![("a".into(), UnlockResult::NotSent), ("b".into(), UnlockResult::NotSent)])
         .expect_err("nothing sent");
-    let timed_out = "lore: loreserver did not answer the Unlock of a within 8 s";
-    assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, timed_out));
-    let refused = vec![
+    let not_sent = "lore: no Unlock answered for 2; 2 not sent: a, b.";
+    assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, not_sent));
+    let refused = vec![("a".into(), UnlockResult::Released), ("b".into(), UnlockResult::Refused(Error::invalid("bad")))];
+    assert_eq!(bulk_unlock_outcome(3, 1, refused).expect_err("refused").msg, "bad", "the first refusal");
+    let refused_late = vec![
         ("a".into(), UnlockResult::Released),
         ("b".into(), UnlockResult::Refused(Error::invalid("bad"))),
         ("c".into(), UnlockResult::NotSent),
     ];
-    assert_eq!(bulk_unlock_outcome(4, 1, refused).expect_err("refused").msg, "bad", "the first refusal");
+    let e = bulk_unlock_outcome(4, 1, refused_late).expect_err("refused and not sent");
+    assert_eq!(e.msg, "lore: no Unlock answered for 4; 2 already released; 1 failed: b (bad); 1 not sent: c.");
     let released = bulk_unlock_outcome(2, 1, vec![("a".into(), UnlockResult::Released)]).unwrap();
     assert_eq!(released, InvokeOutcome::NoOp { message: ALL_RELEASED.into() });
 }

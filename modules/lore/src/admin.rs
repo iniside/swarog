@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::ops::Bound;
 use std::pin::pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -151,8 +152,10 @@ pub(crate) const OLDER_THAN_14_D: &str = "older than 14 d";
 pub(crate) const ALREADY_RELEASED: &str = "This lock was already released.";
 pub(crate) const UNLOCK_NOTE: &str = "The owner's local edits are kept but may conflict on push.";
 pub(crate) const ALL_RELEASED: &str = "These locks were already released.";
-/// The bound on a selection's Unlock calls, below the portal's `controlplane::INVOKE_DEADLINE`.
+/// The bound on a selection's whole force unlock, its read and its Unlock calls, below the
+/// portal's `controlplane::INVOKE_DEADLINE`.
 pub(crate) const UNLOCK_BUDGET: Duration = Duration::from_secs(8);
+const _: () = assert!(UNLOCK_BUDGET.as_nanos() < controlplane::INVOKE_DEADLINE.as_nanos());
 pub(crate) const UNLOCK_CONCURRENCY: usize = 8;
 
 /// The Events page's timeline and its last 24 hours' counts, and the repository page's Events
@@ -674,34 +677,31 @@ impl LoreAdmin {
         }
     }
 
-    /// Unlocks only the confirmed `items`, at most `UNLOCK_CONCURRENCY` at a time within
-    /// `UNLOCK_BUDGET`; a lock `lore.locks` no longer holds counts as already released.
+    /// Unlocks only the confirmed `items`, at most `UNLOCK_CONCURRENCY` at a time, the read and
+    /// the calls all within `UNLOCK_BUDGET`; a lock `lore.locks` no longer holds counts as
+    /// already released.
     async fn force_unlock_set(
         &self,
         lore: &LoreClient,
         entity: Option<&EntityRef>,
         items: &[String],
     ) -> Result<InvokeOutcome, Error> {
+        let deadline = Instant::now() + UNLOCK_BUDGET;
         let keys = lock_keys(entity, items)?;
-        let found = self.held_set(&keys).await?;
+        let read = tokio::time::timeout_at(deadline, self.held_set(&keys)).await;
+        let found = read.map_err(|_| {
+            let secs = UNLOCK_BUDGET.as_secs();
+            Error::unavailable(format!("{MODULE}: the locks were not read within {secs} s; no Unlock was sent"))
+        })??;
         let released = found.iter().filter(|lock| lock.is_none()).count();
         let held: Vec<LockRow> = found.into_iter().flatten().collect();
-        let unlock = unlock_within(&held, UNLOCK_BUDGET, |lock| {
-            lore.unlock(&lock.repository, &lock.branch, &lock.hash, &lock.path)
-        });
-        let answers = unlock.await;
-        let results = held
-            .iter()
-            .zip(answers)
-            .map(|(lock, answer)| {
-                let result = match answer {
-                    None => UnlockResult::NotSent,
-                    Some(Ok(())) => UnlockResult::Sent,
-                    Some(Err(e)) => self.unlock_refusal(&e).map_or(UnlockResult::Released, UnlockResult::Refused),
-                };
-                (lock.path.clone(), result)
-            })
-            .collect();
+        let unlock = unlock_within(
+            &held,
+            deadline,
+            |lock| lore.unlock(&lock.repository, &lock.branch, &lock.hash, &lock.path),
+            |e| self.unlock_refusal(e),
+        );
+        let results = unlock.await;
         bulk_unlock_outcome(items.len(), released, results)
     }
 
@@ -810,25 +810,43 @@ fn lock_keys(entity: Option<&EntityRef>, items: &[String]) -> Result<Vec<LockKey
     items.iter().map(key).collect()
 }
 
-/// Runs `unlock` on each of `locks`, at most `UNLOCK_CONCURRENCY` at a time, until `budget` runs
-/// out: each answer by position, `None` for one not finished in time.
-pub(crate) async fn unlock_within<'a, F, Fut>(
+/// Runs `unlock` on each of `locks`, at most `UNLOCK_CONCURRENCY` at a time, until `deadline`:
+/// each lock's path and result in `locks` order, a failed call judged by `refusal` (`None` for a
+/// lock no longer held).
+pub(crate) async fn unlock_within<'a, F, Fut, R>(
     locks: &'a [LockRow],
-    budget: Duration,
+    deadline: Instant,
     unlock: F,
-) -> Vec<Option<anyhow::Result<()>>>
+    refusal: R,
+) -> Vec<(String, UnlockResult)>
 where
     F: Fn(&'a LockRow) -> Fut,
     Fut: Future<Output = anyhow::Result<()>>,
+    R: Fn(&anyhow::Error) -> Option<Error>,
 {
-    let deadline = Instant::now() + budget;
+    let started: Vec<AtomicBool> = locks.iter().map(|_| AtomicBool::new(false)).collect();
     let mut answers: Vec<Option<anyhow::Result<()>>> = locks.iter().map(|_| None).collect();
-    let calls: Vec<_> = locks.iter().map(unlock).enumerate().map(|(i, call)| async move { (i, call.await) }).collect();
+    let started_ref = &started;
+    let calls: Vec<_> = locks
+        .iter()
+        .map(unlock)
+        .enumerate()
+        .map(|(i, call)| async move {
+            started_ref[i].store(true, Ordering::Relaxed);
+            (i, call.await)
+        })
+        .collect();
     let mut calls = pin!(futures::stream::iter(calls).buffer_unordered(UNLOCK_CONCURRENCY));
     while let Ok(Some((i, answer))) = tokio::time::timeout_at(deadline, calls.next()).await {
         answers[i] = Some(answer);
     }
-    answers
+    let result = |(i, answer): (usize, Option<anyhow::Result<()>>)| match answer {
+        Some(Ok(())) => UnlockResult::Sent,
+        Some(Err(e)) => refusal(&e).map_or(UnlockResult::Released, UnlockResult::Refused),
+        None if started[i].load(Ordering::Relaxed) => UnlockResult::Unknown,
+        None => UnlockResult::NotSent,
+    };
+    locks.iter().map(|lock| lock.path.clone()).zip(answers.into_iter().enumerate().map(result)).collect()
 }
 
 /// How the Unlock of one lock of a selection ended.
@@ -838,19 +856,22 @@ pub(crate) enum UnlockResult {
     /// `NOT_FOUND`: the lock was no longer held.
     Released,
     Refused(Error),
-    /// Not finished within `UNLOCK_BUDGET`.
+    /// Started but not answered by the deadline: loreserver may have applied it.
+    Unknown,
+    /// Not started by the deadline.
     NotSent,
 }
 
 /// A selection's answer over the `n` locks named, `released` of which `lore.locks` no longer
 /// held, and each other one's result by path: Ok with the counts once one Unlock was sent, NoOp
-/// when every lock was already released, else the first refusal.
+/// when every lock was already released, the first refusal when every other one was refused, else
+/// Unavailable with the counts.
 pub(crate) fn bulk_unlock_outcome(
     n: usize,
     mut released: usize,
     results: Vec<(String, UnlockResult)>,
 ) -> Result<InvokeOutcome, Error> {
-    let (mut sent, mut failed, mut not_sent, mut refusal) = (0, Vec::new(), Vec::new(), None);
+    let (mut sent, mut failed, mut unknown, mut not_sent, mut refusal) = (0, Vec::new(), Vec::new(), Vec::new(), None);
     for (path, result) in results {
         match result {
             UnlockResult::Sent => sent += 1,
@@ -859,30 +880,34 @@ pub(crate) fn bulk_unlock_outcome(
                 refusal.get_or_insert(e);
                 failed.push(path);
             }
+            UnlockResult::Unknown => unknown.push(path),
             UnlockResult::NotSent => not_sent.push(path),
         }
     }
-    if sent == 0 {
-        if let Some(e) = refusal {
-            return Err(e);
-        }
-        if let Some(path) = not_sent.first() {
-            let secs = UNLOCK_BUDGET.as_secs();
-            let message = format!("{MODULE}: loreserver did not answer the Unlock of {path} within {secs} s");
-            return Err(Error::unavailable(message));
-        }
-        return Ok(InvokeOutcome::NoOp { message: ALL_RELEASED.to_string() });
+    if sent == 0 && unknown.is_empty() && not_sent.is_empty() {
+        return match refusal {
+            Some(e) => Err(e),
+            None => Ok(InvokeOutcome::NoOp { message: ALL_RELEASED.to_string() }),
+        };
     }
-    let mut parts = vec![format!("Unlock sent for {sent} of {n}")];
+    let mut parts = Vec::new();
     if released > 0 {
         parts.push(format!("{released} already released"));
     }
-    if !failed.is_empty() {
-        parts.push(format!("{} failed: {}", failed.len(), failed.join(", ")));
+    if let Some(e) = &refusal {
+        parts.push(format!("{} failed: {} ({})", failed.len(), failed.join(", "), e.msg));
+    }
+    if !unknown.is_empty() {
+        let secs = UNLOCK_BUDGET.as_secs();
+        parts.push(format!("{} no answer within {secs} s, outcome unknown: {}", unknown.len(), unknown.join(", ")));
     }
     if !not_sent.is_empty() {
-        parts.push(format!("{} not sent in time: {}", not_sent.len(), not_sent.join(", ")));
+        parts.push(format!("{} not sent: {}", not_sent.len(), not_sent.join(", ")));
     }
+    if sent == 0 {
+        return Err(Error::unavailable(format!("{MODULE}: no Unlock answered for {n}; {}.", parts.join("; "))));
+    }
+    parts.insert(0, format!("Unlock sent for {sent} of {n}"));
     let message = format!("{}. The table updates when the bridge next reconciles.", parts.join("; "));
     Ok(InvokeOutcome::Ok { message, reveal: None, redirect: None })
 }
