@@ -226,7 +226,7 @@ impl Module for Lore {
         let query = registry.require::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY);
         let verifier = registry.require::<dyn TokenVerifier>(accountsapi::token_verifier_rpc::REGISTRY_KEY);
         let directory = registry.require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY);
-        // The config and token cache are shared with the admin provider; nothing else is.
+        // The config, token cache and lead state are shared with the admin provider; nothing else is.
         let bridge = match bridge {
             Some(config) => {
                 tracing::info!(url = %config.url, "lore: the event bridge is configured");
@@ -239,11 +239,12 @@ impl Module for Lore {
                     bus: ctx.bus().clone(),
                 };
                 let supervisor = leader::Supervisor::new(leader::PgCandidacy::new(pool.clone()), session, sweep);
-                ctx.contribute(httpmw::READINESS_SLOT, leader::readiness_check(supervisor.health.clone()));
+                let lead = supervisor.health.clone();
+                ctx.contribute(httpmw::READINESS_SLOT, leader::readiness_check(lead.clone()));
                 self.bridge
                     .set(supervisor)
                     .map_err(|_| anyhow::anyhow!("lore.init ran twice"))?;
-                Some(bridge)
+                Some((bridge, lead))
             }
             None => {
                 tracing::info!("lore: LORE_GRPC_URL unset, so no event bridge");
@@ -269,7 +270,12 @@ impl Module for Lore {
             );
         }
         // No topology condition: the `cp.*` face serves it wherever lore runs.
-        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::LoreAdmin::new(pool, query, bridge, health, clone_host));
+        let (bridge, lead) = bridge.unzip();
+        let mut admin = admin::LoreAdmin::new(pool, query, bridge, health, clone_host);
+        if let Some(lead) = lead {
+            admin = admin.leading_by(lead);
+        }
+        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin);
         ctx.contribute(controlplane::PROVIDER_SLOT, provider);
         let _ = self.server.set(server);
         Ok(())

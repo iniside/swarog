@@ -151,6 +151,13 @@ impl FakeLore {
         }
     }
 
+    /// Ends every open subscription with `UNAVAILABLE`.
+    pub(super) fn fail_streams(&self) {
+        for (_, subscriber) in self.state.lock().unwrap().subscribers.drain(..) {
+            let _ = subscriber.send(Err(GrpcStatus::unavailable("the fake ends this stream")));
+        }
+    }
+
     /// The subscriptions of `repository` whose client still holds the stream.
     pub(super) fn open_streams(&self, repository: &[u8]) -> usize {
         let state = self.state.lock().unwrap();

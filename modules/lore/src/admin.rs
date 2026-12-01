@@ -8,10 +8,13 @@
 //! the table-backed panels still draw.
 //! The health check goes to `LORE_HTTP_URL`, which needs no bridge.
 //! A repository's Access tab reads its holders and their actions from authz.
+//! The Server instance page probes loreserver on each render and shows this replica's
+//! notification streams while it leads the bridge.
 
 use std::collections::BTreeMap;
 use std::ops::Bound;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use authzapi::{AuthzQuery, Principal, PrincipalKind, MAX_PAGE_LIMIT};
@@ -20,12 +23,16 @@ use controlplane::{
     Delta, Emphasis, EntityHeader, EntityKindDecl, EntityRef, Field, FieldKind, FilterDef, FilterKind, FormSpec,
     InvokeCall, InvokeOutcome, KpiTile, Layout, Link, Manifest, NavEntry, NavSection, Noun, PageDecl, PageInfo,
     Palette, PanelBody, PanelQuery, Point, PrepareCall, Primitive, PropertyList, Provider, ReasonReq, Role, Row,
-    SearchDecl, SearchHit, SearchQuery, SortDir, Then, Timeline, TimelineEntry, Tone, DEFAULT_PANEL_DEADLINE_MS,
+    SearchDecl, SearchHit, SearchQuery, ServiceItem, ServiceState, ServiceStatus, SortDir, Then, Timeline,
+    TimelineEntry, Tone, DEFAULT_PANEL_DEADLINE_MS,
     DEFAULT_SEARCH_DEADLINE_MS, EVENT_LOG_PAGE, EVENT_LOG_PAGE_MODULE,
 };
+use lore_wire::urc::rpc::ServerInfoResponse;
 use loreevents::{BRANCH_CREATED, BRANCH_DELETED, BRANCH_PUSHED, LOCK_CHANGED};
 use opsapi::Error;
 use sqlx::PgPool;
+use tokio::time::Instant;
+use tonic::codegen::http::Uri;
 use tonic::Code;
 
 use crate::admin_reads::{
@@ -33,8 +40,9 @@ use crate::admin_reads::{
     LockFilter, LockRow, LockScope, RepoDetail, RepoHit, RepoQuery, RepoRow, Tiles,
 };
 use crate::bridge::{Bridge, HealthTarget};
-use crate::client::{Answered, LoreClient, NewRepository};
+use crate::client::{health, Answered, LoreClient, NewRepository, HEALTH_DEADLINE, HEALTH_PATH};
 use crate::catalog::KIND as AUTHZ_KIND;
+use crate::leader::Health;
 use crate::service::{from_hex, permissions, to_hex};
 use crate::store::RepositoryId;
 use crate::token::is_setup_error;
@@ -55,7 +63,7 @@ pub(crate) const BILLING: &str = "billing";
 pub(crate) const PAGES: [(&str, &str, &str, i32, &str, &str, &str); 5] = [
     (REPOS, "Repositories", "repo", 10, "Repositories", "Hosted Lore", REPOS_LIST),
     (LOCKS, "Locks", "lock", 30, "Locks", "Every exclusive file lock across all repositories.", LOCKS_LIST),
-    (SERVER, "Server instance", "server", 40, "Server instance", "The loreserver this module talks to.", "server.status"),
+    (SERVER, "Server instance", "server", 40, "Server instance", "One loreserver per deployment.", SERVER_STATUS),
     (EVENTS, "Events", "activity", 50, "Events", "Pushes, branch changes and locks across all repositories.", EVENTS_TIMELINE),
     (BILLING, "Billing & usage", "chart", 60, "Billing & usage", "Seats holding Lore access.", "billing.seats"),
 ];
@@ -158,6 +166,22 @@ pub(crate) const NO_EVENTS_MATCH: &str = "No events match";
 /// Entries per timeline page.
 pub(crate) const EVENTS_PAGE_SIZE: usize = 50;
 
+/// The Server instance page: loreserver's info, this replica's notification streams and the
+/// health check.
+pub(crate) const SERVER_STATUS: &str = "server.status";
+pub(crate) const SERVER_STREAMS: &str = "server.streams";
+pub(crate) const SERVER_HEALTH: &str = "server.health";
+/// Above the health check's deadline and the ServerInfo bound, so the provider's own answer
+/// arrives before the portal cuts the panel.
+pub(crate) const SERVER_DEADLINE_MS: u32 = 7000;
+pub(crate) const SERVER_INFO_BOUND: Duration = Duration::from_secs(4);
+pub(crate) const STREAMS_META: &str = "NotificationService.Subscribe, one per repository";
+pub(crate) const STREAMS_FOOT: &str = "Stream events are hints: a reconcile copies what changed onto the durable lore.* topics.";
+pub(crate) const NOT_LEADER: &str = "Not the bridge leader";
+pub(crate) const NO_STREAMS: &str = "No repository streams";
+/// The Unavailable answer of the health check when no HTTP URL is configured.
+pub(crate) const NO_HEALTH_URL: &str = "LORE_HTTP_URL is not set: lore has no health endpoint to probe";
+
 /// The search palette's hits per query.
 pub(crate) const SEARCH_LIMIT: u32 = 4;
 
@@ -180,8 +204,9 @@ pub(crate) struct LoreAdmin {
     /// Built on the first loreserver-backed call; the channel connects lazily.
     client: OnceLock<LoreClient>,
     /// `LORE_HTTP_URL`, the health check's target; `None` when unset.
-    #[expect(dead_code, reason = "no admin page reads it yet; the first reader removes this")]
     health: Option<HealthTarget>,
+    /// The bridge's lead and streams in this process; `None` without a bridge.
+    lead: Option<Arc<Health>>,
     /// `LORE_CLONE_HOST`, the host of a repository's clone URL; `None` when unset.
     clone_host: Option<String>,
 }
@@ -194,7 +219,12 @@ impl LoreAdmin {
         health: Option<HealthTarget>,
         clone_host: Option<String>,
     ) -> LoreAdmin {
-        LoreAdmin { pool, query, bridge, client: OnceLock::new(), health, clone_host }
+        LoreAdmin { pool, query, bridge, client: OnceLock::new(), health, lead: None, clone_host }
+    }
+
+    /// Shows the streams of the bridge whose lead `lead` records.
+    pub(crate) fn leading_by(self, lead: Arc<Health>) -> LoreAdmin {
+        LoreAdmin { lead: Some(lead), ..self }
     }
 
     /// The provider's loreserver client, built once over the bridge's token cache.
@@ -208,6 +238,64 @@ impl LoreAdmin {
         // A concurrent first call may have set it; either client is equivalent.
         let _ = self.client.set(client);
         Ok(self.client.get().expect("set above"))
+    }
+
+    /// ServerInfo and, with an HTTP URL, a health check, side by side.
+    async fn server_status(&self) -> Result<PanelBody, Error> {
+        let bridge = self.bridge.as_ref().ok_or_else(|| Error::unavailable(NO_LORESERVER))?;
+        let lore = self.lore()?;
+        let probe = async {
+            match &self.health {
+                Some(target) => Some(Probe::of(target).await),
+                None => None,
+            }
+        };
+        let (info, probe) = tokio::join!(tokio::time::timeout(SERVER_INFO_BOUND, lore.server_info()), probe);
+        let info = info
+            .map_err(|_| {
+                Error::unavailable(format!(
+                    "loreserver did not answer ServerInfo within {} s",
+                    SERVER_INFO_BOUND.as_secs()
+                ))
+            })?
+            .map_err(|e| Error::unavailable(format!("{e:#}")))?;
+        let http = self.health.as_ref().map(|target| authority(&target.url));
+        Ok(status_body(&info, &authority(&bridge.config.url), http.as_deref(), probe.as_ref()))
+    }
+
+    /// The streams of this replica's lead; another replica's lead shows on that replica's page.
+    async fn server_streams(&self) -> Result<PanelBody, Error> {
+        let lead = self.lead.as_ref().ok_or_else(|| Error::unavailable(NO_LORESERVER))?;
+        if !lead.leading() {
+            return Ok(PanelBody::new(Primitive::Empty {
+                title: NOT_LEADER.to_string(),
+                detail: "This replica does not run the bridge; the leader's streams show on its own page.".to_string(),
+            }));
+        }
+        let board = lead.streams().snapshot();
+        let names: BTreeMap<RepositoryId, String> = if board.is_empty() {
+            BTreeMap::new()
+        } else {
+            let ids: Vec<RepositoryId> = board.iter().map(|(id, _)| *id).collect();
+            let mut conn = self.conn().await?;
+            admin_reads::names(&mut conn, &ids).await.map_err(db_error)?.into_iter().collect()
+        };
+        let rows = board
+            .iter()
+            .map(|(id, activity)| StreamRow {
+                name: names.get(id).cloned().unwrap_or_else(|| to_hex(id)),
+                open: activity.is_open(),
+                opens: activity.opens(),
+                last_error: activity.last_error(),
+                hints: activity.hints(),
+            })
+            .collect();
+        Ok(streams_body(rows))
+    }
+
+    async fn server_health(&self) -> Result<PanelBody, Error> {
+        let target = self.health.as_ref().ok_or_else(|| Error::unavailable(NO_HEALTH_URL))?;
+        Ok(health_body(&authority(&target.url), &Probe::of(target).await))
     }
 
     async fn conn(&self) -> Result<sqlx::pool::PoolConnection<sqlx::Postgres>, Error> {
@@ -860,14 +948,27 @@ pub(crate) fn manifest() -> Manifest {
                 let title = match *id {
                     REPOS | LOCKS => "",
                     EVENTS => "Timeline",
+                    SERVER => "loreserver",
                     _ => title,
                 };
-                contribution(list, Point::Page(id.to_string()), if *id == REPOS { 20 } else { 10 }, title)
+                let decl = contribution(list, Point::Page(id.to_string()), if *id == REPOS { 20 } else { 10 }, title);
+                match *id {
+                    SERVER => ContributionDecl { deadline_ms: SERVER_DEADLINE_MS, ..decl },
+                    _ => decl,
+                }
             })
             .chain([
                 contribution(REPOS_TILES, Point::Page(REPOS.to_string()), 10, "Repositories"),
                 contribution(REPOS_COUNT, Point::NavCounter, 0, "Repositories"),
                 contribution(EVENTS_COUNTS, Point::Page(EVENTS.to_string()), 20, "Last 24 h"),
+                ContributionDecl {
+                    deadline_ms: SERVER_DEADLINE_MS,
+                    ..contribution(SERVER_STREAMS, Point::Page(SERVER.to_string()), 20, "Notification streams")
+                },
+                ContributionDecl {
+                    deadline_ms: SERVER_DEADLINE_MS,
+                    ..contribution(SERVER_HEALTH, Point::Page(SERVER.to_string()), 30, "Health checks")
+                },
             ])
             .chain(repository_contributions())
             .collect(),
@@ -933,6 +1034,10 @@ fn page(id: &str, title: &str, subtitle: &str, contribution: &str) -> PageDecl {
         tiles: if repos { vec![REPOS_TILES.to_string()] } else { Vec::new() },
         layout: match id {
             EVENTS => Layout::Grid21(vec![contribution.to_string()], vec![EVENTS_COUNTS.to_string()]),
+            SERVER => Layout::Rows(vec![
+                Layout::Stack(vec![contribution.to_string()]),
+                Layout::Grid2(vec![SERVER_STREAMS.to_string()], vec![SERVER_HEALTH.to_string()]),
+            ]),
             _ => Layout::Stack(vec![contribution.to_string()]),
         },
         params: match id {
@@ -1494,6 +1599,198 @@ pub(crate) fn counts_body(c: &EventCounts) -> PanelBody {
     }))
 }
 
+/// One health check: loreserver's status code or why there was none, and how long it took.
+#[derive(Clone, Debug)]
+pub(crate) struct Probe {
+    pub(crate) answer: Result<u16, String>,
+    pub(crate) took: Duration,
+}
+
+impl Probe {
+    pub(crate) async fn of(target: &HealthTarget) -> Probe {
+        let started = Instant::now();
+        let answer = health(target).await.map_err(|e| format!("{e:#}"));
+        Probe { answer, took: started.elapsed() }
+    }
+
+    /// An error ends the check before its deadline; only the deadline itself takes this long.
+    fn timed_out(&self) -> bool {
+        self.answer.is_err() && self.took >= HEALTH_DEADLINE
+    }
+
+    fn result(&self) -> Cell {
+        let fail = |why: Option<String>| Cell {
+            tone: Some(Tone::Err),
+            more: why.into_iter().map(|why| cell(CellKind::Dim, why)).collect(),
+            ..cell(CellKind::Badge, "fail")
+        };
+        match &self.answer {
+            Ok(200) => Cell { tone: Some(Tone::Ok), ..cell(CellKind::Badge, "ok") },
+            Ok(code) => fail(Some(format!("HTTP {code}"))),
+            Err(_) if self.timed_out() => fail(None),
+            Err(e) => fail(Some(e.clone())),
+        }
+    }
+
+    fn latency(&self) -> String {
+        if self.timed_out() {
+            "timeout".to_string()
+        } else {
+            format!("{} ms", self.took.as_millis())
+        }
+    }
+}
+
+fn authority(url: &Uri) -> String {
+    url.authority().map_or_else(|| url.to_string(), |a| a.to_string())
+}
+
+fn or_none(value: &str) -> &str {
+    if value.is_empty() { NONE } else { value }
+}
+
+/// loreserver's version, host, the configured endpoints, the last health check and what else
+/// ServerInfo tells; `settings` are never shown.
+pub(crate) fn status_body(info: &ServerInfoResponse, grpc: &str, http: Option<&str>, probe: Option<&Probe>) -> PanelBody {
+    let host = info.host.clone().unwrap_or_default();
+    let version = if info.version.is_empty() { NONE.to_string() } else { format!("loreserver {}", info.version) };
+    let endpoints = Cell {
+        more: http.map(|http| cell(CellKind::Label, format!("HTTP {http}"))).into_iter().collect(),
+        row: true,
+        ..cell(CellKind::Label, format!("gRPC {grpc}"))
+    };
+    let checked = match probe {
+        Some(probe) => {
+            let mut checked = probe.result();
+            checked.more.extend([
+                cell(CellKind::Mono, format!("GET {HEALTH_PATH}")),
+                cell(CellKind::Dim, format!("just now · {}", probe.latency())),
+            ]);
+            Cell { row: true, ..checked }
+        }
+        None => cell(CellKind::Dim, "LORE_HTTP_URL is not set"),
+    };
+    let features = match info.features.split_first() {
+        Some((first, rest)) => Cell {
+            more: rest.iter().map(|f| cell(CellKind::Label, f.clone())).collect(),
+            row: true,
+            ..cell(CellKind::Label, first.clone())
+        },
+        None => cell(CellKind::Dim, NONE),
+    };
+    let platform: Vec<&str> = [&host.arch, &host.cpu, &host.ram, &host.environment]
+        .into_iter()
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut body = PanelBody::new(Primitive::PropertyList(PropertyList {
+        items: vec![
+            ("Version".to_string(), cell(CellKind::Mono, version)),
+            ("Host".to_string(), cell(CellKind::Mono, or_none(&host.hostname))),
+            ("Endpoints".to_string(), endpoints),
+            ("Last health check".to_string(), checked),
+            ("Features".to_string(), features),
+            ("Platform".to_string(), cell(CellKind::Text, or_none(&platform.join(" · ")))),
+        ],
+        columns: 1,
+        item: None,
+        code: None,
+    }));
+    body.meta = Some(or_none(&host.hostname).to_string());
+    body
+}
+
+/// One row: this render's health check.
+pub(crate) fn health_body(http: &str, probe: &Probe) -> PanelBody {
+    let table = DataTable {
+        columns: vec![
+            column("time", "Time", CellKind::Dim, Align::Left),
+            column("probe", "Probe", CellKind::Mono, Align::Left),
+            column("result", "Result", CellKind::Badge, Align::Left),
+            column("latency", "Latency", CellKind::Number, Align::Right),
+        ],
+        rows: vec![Row {
+            entity: None,
+            cells: vec![
+                cell(CellKind::Dim, "just now"),
+                cell(CellKind::Mono, format!("GET {HEALTH_PATH}")),
+                probe.result(),
+                cell(CellKind::Number, probe.latency()),
+            ],
+            highlight: false,
+            item: None,
+            actions: Vec::new(),
+        }],
+        page: PageInfo { next_cursor: None, size: 1, total: Some(1) },
+        filters: Vec::new(),
+        search_placeholder: None,
+        selectable: false,
+        list_columns_for: None,
+        list_columns_at: 0,
+        item_noun: Some(Noun::new("probe", "probes")),
+    };
+    let mut body = PanelBody::new(Primitive::DataTable(table));
+    body.meta = Some(format!("HTTP {http} · on page load"));
+    body
+}
+
+/// One repository's stream as the Notification streams panel draws it.
+#[derive(Clone, Debug)]
+pub(crate) struct StreamRow {
+    pub(crate) name: String,
+    pub(crate) open: bool,
+    pub(crate) opens: usize,
+    pub(crate) last_error: Option<String>,
+    pub(crate) hints: usize,
+}
+
+/// Open is Running, closed after an open is Degraded (reopening), never opened is Down.
+fn stream_item(row: &StreamRow) -> ServiceItem {
+    let state = match (row.open, row.opens) {
+        (true, _) => ServiceState::Running,
+        (false, 0) => ServiceState::Down,
+        (false, _) => ServiceState::Degraded,
+    };
+    let mut note = Vec::new();
+    if row.opens > 1 {
+        note.push(format!("reopened {}× since this replica took the lead", row.opens - 1));
+    }
+    match &row.last_error {
+        Some(e) => note.push(format!("last error: {e}")),
+        None if state == ServiceState::Down => note.push("waiting for its first open".to_string()),
+        None => {}
+    }
+    let hints = row.hints as u64;
+    ServiceItem {
+        name: row.name.clone(),
+        state,
+        version: None,
+        value: Some(format!("{hints} {}", Noun::new("event", "events").of(hints))),
+        uptime: None,
+        note: (!note.is_empty()).then(|| note.join("; ")),
+        history: Vec::new(),
+    }
+}
+
+pub(crate) fn streams_body(mut rows: Vec<StreamRow>) -> PanelBody {
+    let mut body = if rows.is_empty() {
+        PanelBody::new(Primitive::Empty {
+            title: NO_STREAMS.to_string(),
+            detail: "Streams open for registered, granted repositories.".to_string(),
+        })
+    } else {
+        rows.sort_by(|a, b| a.name.cmp(&b.name));
+        PanelBody::new(Primitive::ServiceStatus(ServiceStatus {
+            items: rows.iter().map(stream_item).collect(),
+            columns: 1,
+            value_label: Some("events".to_string()),
+        }))
+    };
+    body.meta = Some(STREAMS_META.to_string());
+    body.foot = Some(STREAMS_FOOT.to_string());
+    body
+}
+
 /// A hand-edited cursor is `Invalid` here, never a database error from the page query.
 pub(crate) fn parse_lock_cursor(raw: &str) -> Result<LockAfter, Error> {
     let invalid = || Error::invalid(format!("{MODULE}: the page cursor is malformed"));
@@ -1753,6 +2050,9 @@ impl Provider for LoreAdmin {
                 let (id, _) = self.detail(req.entity.as_ref()).await?;
                 self.events(&req, Some(&id)).await
             }
+            SERVER_STATUS => self.server_status().await,
+            SERVER_STREAMS => self.server_streams().await,
+            SERVER_HEALTH => self.server_health().await,
             other if PAGES.iter().any(|(_, _, _, _, _, _, contribution)| *contribution == other) => {
                 Ok(PanelBody::new(Primitive::Empty {
                     title: "Nothing to show".to_string(),

@@ -245,6 +245,13 @@ modules/audit/src/admin.rs, as committed in admin-control-plane-redesign step 24
   segmented type filter and no Repository or User chips. Its type filter is five link tools on the
   panel (a `type` page param) with no selected state.
 
+### Known limits (lore-admin-pages step 9j)
+
+- [ ] **No ProcessStatus primitive**
+  `Primitive` has no ProcessStatus (`core/controlplane`), so the lore Server instance page draws
+  loreserver as a PropertyList with no state block (big dot with Running) and no supervisor
+  segment (running, restarting, crashed). Supervisor data is a separate lore item.
+
 ## Accepted contract gaps
 
 One item per `contract gap` entry in `tools/admindiff/accept/*.txt`; remaining mockup

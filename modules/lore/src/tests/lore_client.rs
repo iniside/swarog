@@ -463,7 +463,7 @@ async fn a_refusal_the_provider_meets_holds_for_the_bridge_and_the_reverse() {
 
 /// An HTTP/1.1 listener answering each connection's first request with `status`, sending the
 /// request head it read to the returned channel; with `None` it reads and never answers.
-async fn http_listener(status: Option<&'static str>) -> (std::net::SocketAddr, tokio::sync::mpsc::UnboundedReceiver<String>) {
+pub(super) async fn http_listener(status: Option<&'static str>) -> (std::net::SocketAddr, tokio::sync::mpsc::UnboundedReceiver<String>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let (heads, received) = tokio::sync::mpsc::unbounded_channel();
@@ -493,7 +493,7 @@ async fn http_listener(status: Option<&'static str>) -> (std::net::SocketAddr, t
     (addr, received)
 }
 
-fn health_target(addr: std::net::SocketAddr) -> crate::bridge::HealthTarget {
+pub(super) fn health_target(addr: std::net::SocketAddr) -> crate::bridge::HealthTarget {
     let url = format!("http://{addr}");
     let env = env(&[(HTTP_URL_VAR, url.as_str())]);
     crate::bridge::health_target(&*env).unwrap().unwrap()

@@ -198,7 +198,6 @@ impl LoreClient {
 
     /// loreserver's version, features, settings and host. `ServerInfo` needs no token and no
     /// partition, so it sends neither and answers whatever state the token cache is in.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no admin page calls it yet; the first caller removes this"))]
     pub(crate) async fn server_info(&self) -> anyhow::Result<ServerInfoResponse> {
         let call = async {
             let mut request = Request::new(ServerInfoRequest {});
@@ -379,7 +378,6 @@ pub(crate) fn micros(seconds: i64, nanos: i32) -> Option<i64> {
 
 /// The status loreserver's `GET /health_check` answered at `target` (200 healthy; 503 only with
 /// its store check on), within [`HEALTH_DEADLINE`] from the dial on. No token: the endpoint needs none.
-#[cfg_attr(not(test), expect(dead_code, reason = "no admin page calls it yet; the first caller removes this"))]
 pub(crate) async fn health(target: &HealthTarget) -> anyhow::Result<u16> {
     let probe = async {
         let mut connector = Connector {

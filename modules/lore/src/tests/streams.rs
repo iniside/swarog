@@ -4,7 +4,8 @@
 //! the sweep catches a dropped event, names the pusher of a push whose hinted reconcile is backed
 //! off, opens a new repository's stream and closes an unregistered one's, a complete sweep is
 //! recorded in the readiness, and a refused setup costs one mint and ends the sweep at its first
-//! repository. Each test's sweep is scoped to its own repositories. Waits poll for a state with a
+//! repository; the board shows each stream's opens and last error, drops a closed stream and
+//! empties when the streams drop. Each test's sweep is scoped to its own repositories. Waits poll for a state with a
 //! ceiling; none races a clock.
 
 use super::bridge_config::{bridge_vars, config_of};
@@ -16,7 +17,7 @@ use crate::bridge::BridgeConfig;
 use crate::client::LoreClient;
 use crate::leader::Health;
 use crate::reconcile::{Branch, Hint};
-use crate::streams::Streams;
+use crate::streams::{StreamBoard, Streams};
 use crate::token::{is_setup_error, TokenCache};
 use bus::Bus;
 use lore_wire::lore::notification::{event, BranchPushed as WirePushed, Event, ResourceLocked};
@@ -42,9 +43,14 @@ async fn rig() -> Option<Rig> {
 impl Rig {
     /// Streams scoped to `ids`, over a client whose token cache asks `mint`.
     fn streams(&self, mint: Arc<Mint>, ids: &[RepositoryId]) -> Streams {
+        self.streams_on(mint, ids, Arc::default())
+    }
+
+    /// `streams` showing on `board`.
+    fn streams_on(&self, mint: Arc<Mint>, ids: &[RepositoryId], board: Arc<StreamBoard>) -> Streams {
         let tokens = Arc::new(TokenCache::new(mint, &self.config));
         let lore = LoreClient::new(&self.config, tokens).unwrap();
-        Streams::new(self.pool.clone(), self.bus.clone(), lore).scoped(ids.iter().copied())
+        Streams::new(self.pool.clone(), self.bus.clone(), lore, board).scoped(ids.iter().copied())
     }
 
     fn set_head(&self, head: u8) {
@@ -335,17 +341,47 @@ async fn the_sweep_closes_an_unregistered_repository_s_stream() {
     let (kept, gone) = (fresh_id(&rig.pool).await, fresh_id(&rig.pool).await);
     insert_row(&rig.pool, &kept).await;
     insert_row(&rig.pool, &gone).await;
-    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[kept, gone]);
+    let board = Arc::new(StreamBoard::default());
+    let mut streams = rig.streams_on(Mint::answering(vec![token("t1")]), &[kept, gone], board.clone());
     streams.sweep().await.unwrap();
     until("both streams", || rig.fake.open_streams(&kept) == 1 && rig.fake.open_streams(&gone) == 1).await;
+    let shown = |board: &StreamBoard| board.snapshot().into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+    let mut both = vec![kept, gone];
+    both.sort();
+    assert_eq!(shown(&board), both);
 
     sqlx::query("DELETE FROM lore.repositories WHERE id = $1").bind(&gone[..]).execute(&rig.pool).await.unwrap();
     streams.sweep().await.unwrap();
     assert!(streams.activity(&gone).is_none());
+    assert_eq!(shown(&board), vec![kept], "the closed stream leaves the board");
     until("the unregistered repository's stream closed", || rig.fake.open_streams(&gone) == 0).await;
     assert_eq!(rig.fake.open_streams(&kept), 1, "the other stream stays open");
     drop(streams);
     forget_all(&rig.pool, &[kept, gone]).await;
+}
+
+#[tokio::test]
+async fn the_board_shows_opens_and_the_last_error_and_empties_when_the_streams_drop() {
+    let Some(rig) = rig().await else { return };
+    let id = fresh_id(&rig.pool).await;
+    insert_row(&rig.pool, &id).await;
+    rig.set_head(0xaa);
+    let board = Arc::new(StreamBoard::default());
+    let mut streams = rig.streams_on(Mint::answering(vec![token("t1")]), &[id], board.clone());
+    streams.open(id);
+    let activity = streams.activity(&id).unwrap();
+    until("the stream open", || activity.is_open()).await;
+    let shown = board.snapshot();
+    assert_eq!(shown.len(), 1);
+    assert!(shown[0].0 == id && Arc::ptr_eq(&shown[0].1, &activity), "the board holds the stream's activity");
+    assert_eq!((activity.opens(), activity.last_error()), (1, None));
+
+    rig.fake.fail_streams();
+    until("the stream reopened", || activity.opens() == 2 && activity.is_open()).await;
+    assert_eq!(activity.last_error().as_deref(), Some("lore: Subscribe: Unavailable: the fake ends this stream"));
+    drop(streams);
+    assert!(board.snapshot().is_empty(), "a dropped lead leaves no rows");
+    forget_all(&rig.pool, &[id]).await;
 }
 
 #[tokio::test]

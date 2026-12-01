@@ -33,7 +33,7 @@ use tokio::time::Instant;
 use crate::bridge::Bridge;
 use crate::catalog::{FIRST_BACKOFF, MAX_BACKOFF};
 use crate::client::LoreClient;
-use crate::streams::Streams;
+use crate::streams::{StreamBoard, Streams};
 
 /// The lock's class in the two-int form: "lore" in ASCII.
 pub(crate) const LOCK_CLASS: i32 = 0x6c6f_7265;
@@ -197,17 +197,18 @@ impl Session for BridgeSession {
             Ok(lore) => lore,
             Err(e) => return e,
         };
-        let mut streams = Streams::new(self.pool.clone(), self.bus.clone(), lore);
+        let mut streams = Streams::new(self.pool.clone(), self.bus.clone(), lore, health.streams().clone());
         match streams.run(self.bridge.config.sweep, health).await {}
     }
 }
 
-/// The bridge's `/readyz` verdict.
+/// The bridge's `/readyz` verdict, and the lead and streams the admin page shows.
 pub(crate) struct Health {
     sweep: Duration,
     dead: AtomicBool,
     stopping: AtomicBool,
     lead: Mutex<LeadState>,
+    streams: Arc<StreamBoard>,
 }
 
 #[derive(Default)]
@@ -221,7 +222,23 @@ struct LeadState {
 
 impl Health {
     pub(crate) fn new(sweep: Duration) -> Health {
-        Health { sweep, dead: AtomicBool::new(false), stopping: AtomicBool::new(false), lead: Mutex::default() }
+        Health {
+            sweep,
+            dead: AtomicBool::new(false),
+            stopping: AtomicBool::new(false),
+            lead: Mutex::default(),
+            streams: Arc::default(),
+        }
+    }
+
+    /// This process holds the lock.
+    pub(crate) fn leading(&self) -> bool {
+        self.state().leading
+    }
+
+    /// The streams of this process's current lead run.
+    pub(crate) fn streams(&self) -> &Arc<StreamBoard> {
+        &self.streams
     }
 
     fn state(&self) -> MutexGuard<'_, LeadState> {

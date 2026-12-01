@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use bus::Bus;
@@ -60,6 +60,12 @@ pub(crate) struct Activity {
     hints: AtomicUsize,
     /// Reconciles the stream asked for that ended without an error.
     reconciles: AtomicUsize,
+    /// The stream has its headers and has not ended since.
+    open: AtomicBool,
+    /// Times the stream got its headers.
+    opens: AtomicUsize,
+    /// Why the stream last ended or failed to open.
+    last_error: Mutex<Option<String>>,
 }
 
 impl Activity {
@@ -100,6 +106,28 @@ impl Activity {
         self.reconciles.load(Ordering::SeqCst)
     }
 
+    fn opened(&self) {
+        self.open.store(true, Ordering::SeqCst);
+        self.opens.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn ended(&self, error: &anyhow::Error) {
+        self.open.store(false, Ordering::SeqCst);
+        *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!("{error:#}"));
+    }
+
+    pub(crate) fn is_open(&self) -> bool {
+        self.open.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn opens(&self) -> usize {
+        self.opens.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn last_error(&self) -> Option<String> {
+        self.last_error.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     #[cfg(test)]
     pub(crate) fn pending(&self) -> bool {
         self.pending.load(Ordering::SeqCst)
@@ -124,10 +152,31 @@ struct Follower {
     task: JoinHandle<()>,
 }
 
+/// The streams of this process's lead, by repository, as the admin page reads them.
+#[derive(Default)]
+pub(crate) struct StreamBoard(Mutex<BTreeMap<RepositoryId, Arc<Activity>>>);
+
+impl StreamBoard {
+    fn map(&self) -> MutexGuard<'_, BTreeMap<RepositoryId, Arc<Activity>>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn snapshot(&self) -> Vec<(RepositoryId, Arc<Activity>)> {
+        self.map().iter().map(|(id, activity)| (*id, activity.clone())).collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn show(&self, repository: RepositoryId, activity: Arc<Activity>) {
+        self.map().insert(repository, activity);
+    }
+}
+
 /// The open streams, one per granted repository; dropping it closes them all.
 pub(crate) struct Streams {
     shared: Arc<Shared>,
     followers: BTreeMap<RepositoryId, Follower>,
+    /// Holds an entry per follower while the follower lives.
+    board: Arc<StreamBoard>,
     /// Confines the sweep to these repositories; `None` (every granted repository) outside tests.
     scope: Option<BTreeSet<RepositoryId>>,
     /// Reconciles the sweeps started.
@@ -135,9 +184,9 @@ pub(crate) struct Streams {
 }
 
 impl Streams {
-    pub(crate) fn new(pool: PgPool, bus: Arc<Bus>, lore: LoreClient) -> Streams {
+    pub(crate) fn new(pool: PgPool, bus: Arc<Bus>, lore: LoreClient, board: Arc<StreamBoard>) -> Streams {
         let shared = Arc::new(Shared { pool, bus, lore, first_retry: FIRST_BACKOFF });
-        Streams { shared, followers: BTreeMap::new(), scope: None, swept: 0 }
+        Streams { shared, followers: BTreeMap::new(), board, scope: None, swept: 0 }
     }
 
     /// Hinted reconciles that wait `first_retry` after their first failure, so a test can order a
@@ -195,14 +244,17 @@ impl Streams {
     /// and is returned, for the one warning of the pass.
     pub(crate) async fn sweep(&mut self) -> anyhow::Result<()> {
         let listed = self.granted().await?;
+        let board = self.board.clone();
         self.followers.retain(|repository, follower| {
             if follower.task.is_finished() {
                 tracing::error!(repository = %to_hex(repository), "lore bridge: a repository's stream task ended; reopening it");
+                board.map().remove(repository);
                 return false;
             }
             if listed.contains(repository) {
                 return true;
             }
+            board.map().remove(repository);
             tracing::info!(
                 repository = %to_hex(repository),
                 hints = follower.activity.hints(),
@@ -244,6 +296,7 @@ impl Streams {
         self.followers.entry(repository).or_insert_with(|| {
             let activity = Arc::new(Activity::default());
             let task = tokio::spawn(follow(shared.clone(), repository, activity.clone()));
+            self.board.map().insert(repository, activity.clone());
             Follower { activity, task }
         });
     }
@@ -263,8 +316,12 @@ impl Streams {
 
 impl Drop for Streams {
     fn drop(&mut self) {
-        for follower in self.followers.values() {
+        let mut board = self.board.map();
+        for (repository, follower) in &self.followers {
             follower.task.abort();
+            if board.get(repository).is_some_and(|shown| Arc::ptr_eq(shown, &follower.activity)) {
+                board.remove(repository);
+            }
         }
     }
 }
@@ -283,6 +340,7 @@ async fn listen(shared: &Shared, repository: &RepositoryId, activity: &Activity)
         let opened = Instant::now();
         let ended = match shared.lore.subscribe(repository).await {
             Ok(mut stream) => {
+                activity.opened();
                 activity.ask();
                 loop {
                     match stream.message().await {
@@ -294,6 +352,7 @@ async fn listen(shared: &Shared, repository: &RepositoryId, activity: &Activity)
             }
             Err(e) => e,
         };
+        activity.ended(&ended);
         if opened.elapsed() >= MAX_BACKOFF {
             retry = FIRST_BACKOFF;
         }

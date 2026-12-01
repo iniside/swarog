@@ -18,6 +18,26 @@ _None._
 
 ## Open
 
+### Known limits (lore-admin-pages step 9j)
+
+- [ ] **No supervisor data for loreserver**
+  `ServerInfo` carries version, features, settings and host only, and nothing supervises
+  loreserver for Swarog, so the Server instance page shows no PID, uptime, restart count,
+  "stock binary" badge or auth mode.
+- [ ] **No Store panel**
+  No source gives loreserver's store path, used and measured size or lock store, so the page has no
+  Store panel (no volume bar, no "locks held in RAM" warning).
+- [ ] **No process history, Restart or Logs**
+  No supervisor or event source records loreserver starts, crashes, restarts or upgrades, and no
+  action restarts it or fetches its logs, so the page has no Process history timeline, no Restart
+  tool (or its confirm modal) and no Logs tool.
+- [ ] **No stream lag**
+  `Subscribe` events carry no sequence or server time lore reads (`modules/lore/src/streams.rs`), so
+  the Notification streams panel shows each stream's event count, not its lag.
+- [ ] **No stored probe history**
+  The health check runs once per page load and nothing stores its result, so the Health checks
+  panel has one "just now" row, not a probe history.
+
 ### Known limits (lore-admin-pages step 9i)
 
 - [ ] **No protection topic**

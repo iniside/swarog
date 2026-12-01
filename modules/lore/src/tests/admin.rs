@@ -1,5 +1,6 @@
 //! The admin provider: its manifest, the Repositories page's tiles, table and counter read from
-//! lore's tables, and the New repository action against the fake loreserver.
+//! lore's tables, the New repository action against the fake loreserver, and the Server instance
+//! page's three panels.
 
 use super::bridge_config::{bridge_vars, config_of};
 use super::fake_lore::FakeLore;
@@ -30,7 +31,18 @@ use crate::admin::{
 };
 use crate::admin_reads::{self, After, BranchAfter, BranchQuery, BranchRow, LockFilter, LockRow, RepoQuery, RepoRow, Tiles};
 use crate::admin_reads::{EventCounts, EventKind, EventRow};
-use crate::bridge::Bridge;
+use crate::admin::{
+    health_body, status_body, streams_body, Probe, StreamRow, NOT_LEADER, NO_HEALTH_URL, NO_STREAMS, SERVER_DEADLINE_MS,
+    SERVER_HEALTH, SERVER_INFO_BOUND, SERVER_STATUS, SERVER_STREAMS, STREAMS_FOOT, STREAMS_META,
+};
+use crate::bridge::{Bridge, HealthTarget, HTTP_URL_VAR};
+use crate::client::HEALTH_DEADLINE;
+use crate::leader::Health;
+use crate::streams::Activity;
+use super::lore_client::{health_target, http_listener};
+use super::reconcile::forget_all;
+use controlplane::{ServiceState, ServiceStatus};
+use lore_wire::urc::rpc::{HostInfo, ServerInfoResponse};
 use controlplane::{
     form_spec_errors, ActionPoint, Cell, CellKind, ConfirmTone, Emphasis, EntityRef, FieldKind, FilterKind, InvokeCall,
     InvokeOutcome, Layout, Link, PanelBody, PanelQuery, Point, PrepareCall, Primitive, Provider, ReasonReq, Role,
@@ -1776,4 +1788,209 @@ async fn the_counts_read_the_last_24_hours_of_granted_events_by_kind() {
         EventCounts { pushes: 2, created: 1, deleted: 1, taken: 2, released: 1 },
         "the last 24 hours of granted repositories only"
     );
+}
+
+fn server_query(contribution: &str) -> PanelQuery {
+    panel_query(contribution)
+}
+
+#[test]
+fn the_server_page_lays_out_status_then_streams_beside_health_under_one_deadline() {
+    let m = manifest();
+    let page = m.pages.iter().find(|p| p.id == SERVER).unwrap();
+    assert_eq!(page.subtitle, "One loreserver per deployment.");
+    assert_eq!(
+        page.layout,
+        Layout::Rows(vec![
+            Layout::Stack(vec![SERVER_STATUS.to_string()]),
+            Layout::Grid2(vec![SERVER_STREAMS.to_string()], vec![SERVER_HEALTH.to_string()]),
+        ])
+    );
+    for (id, order, title) in [(SERVER_STATUS, 10, "loreserver"), (SERVER_STREAMS, 20, "Notification streams"), (SERVER_HEALTH, 30, "Health checks")] {
+        let decl = m.contributions.iter().find(|c| c.id == id).unwrap();
+        assert_eq!((decl.order, decl.title.as_str(), decl.deadline_ms), (order, title, SERVER_DEADLINE_MS), "{id}");
+    }
+    let portal_cut = Duration::from_millis(SERVER_DEADLINE_MS.into());
+    assert!(SERVER_INFO_BOUND < portal_cut, "ServerInfo's own message wins over the portal's cut");
+    assert!(HEALTH_DEADLINE < portal_cut, "the health check's own message wins over the portal's cut");
+}
+
+#[tokio::test]
+async fn without_a_bridge_or_http_url_the_server_panels_are_unavailable() {
+    let (ctx, _module) = try_wired(Arc::new(Silent), env(&[])).unwrap();
+    let provider = provider(&ctx);
+    for (id, message) in [(SERVER_STATUS, NO_LORESERVER), (SERVER_STREAMS, NO_LORESERVER), (SERVER_HEALTH, NO_HEALTH_URL)] {
+        let e = provider.panel(server_query(id)).await.expect_err(id);
+        assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, message), "{id}");
+    }
+}
+
+#[tokio::test]
+async fn the_health_check_needs_only_the_http_url_and_draws_an_ok_or_a_fail_row() {
+    for (status, result, more) in [("200 OK", "ok", None), ("503 Service Unavailable", "fail", Some("HTTP 503"))] {
+        let (addr, _heads) = http_listener(Some(status)).await;
+        let url = format!("http://{addr}");
+        let (ctx, _module) = try_wired(Arc::new(Silent), env(&[(HTTP_URL_VAR, url.as_str())])).unwrap();
+        let body = provider(&ctx).panel(server_query(SERVER_HEALTH)).await.unwrap();
+        assert_eq!(body.meta.as_deref(), Some(format!("HTTP {addr} · on page load").as_str()));
+        let t = table(&body);
+        assert_eq!(t.rows.len(), 1);
+        let cells = &t.rows[0].cells;
+        assert_eq!((cells[0].value.as_str(), cells[1].value.as_str()), ("just now", "GET /health_check"));
+        assert_eq!(cells[2].value, result, "{status}");
+        assert_eq!(cells[2].tone, Some(if result == "ok" { Tone::Ok } else { Tone::Err }), "{status}");
+        assert_eq!(cells[2].more.first().map(|c| c.value.as_str()), more, "{status}");
+        assert!(cells[3].value.ends_with(" ms"), "{status}: {:?}", cells[3]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_health_check_past_its_deadline_draws_a_timeout_row() {
+    let (addr, _heads) = http_listener(None).await;
+    let admin = LoreAdmin::new(lazy_pool(), Arc::new(Unused), None, Some(health_target(addr)), None);
+    let body = admin.panel(server_query(SERVER_HEALTH)).await.unwrap();
+    let cells = &table(&body).rows[0].cells;
+    assert_eq!((cells[2].value.as_str(), cells[2].tone), ("fail", Some(Tone::Err)));
+    assert!(cells[2].more.is_empty(), "the latency says why: {:?}", cells[2]);
+    assert_eq!(cells[3].value, "timeout");
+}
+
+#[test]
+fn a_failed_health_check_names_its_error() {
+    let probe = Probe { answer: Err("lore: /health_check at http://x: refused".into()), took: Duration::from_millis(3) };
+    let body = health_body("x", &probe);
+    let cells = &table(&body).rows[0].cells;
+    assert_eq!(cells[2].more[0].value, "lore: /health_check at http://x: refused");
+    assert_eq!(cells[3].value, "3 ms");
+}
+
+/// A provider over `fake`'s bridge, probing `health`.
+async fn status_provider(fake: &FakeLore, health: Option<HealthTarget>) -> (LoreAdmin, String) {
+    let addr = fake.serve(None).await;
+    let config = config_of(&bridge_vars(&format!("http://{addr}"))).unwrap().unwrap();
+    let bridge = Bridge::new(config, Mint::answering(vec![token("t1")]));
+    (LoreAdmin::new(lazy_pool(), Arc::new(Unused), Some(Arc::new(bridge)), health, None), addr.to_string())
+}
+
+fn property<'a>(body: &'a PanelBody, label: &str) -> &'a Cell {
+    let Primitive::PropertyList(list) = &body.primitive else { panic!("{body:?}") };
+    &list.items.iter().find(|(l, _)| l == label).unwrap_or_else(|| panic!("{label}: {list:?}")).1
+}
+
+#[tokio::test]
+async fn the_status_panel_draws_server_info_endpoints_and_the_health_check() {
+    let fake = FakeLore::default();
+    fake.state.lock().unwrap().info = ServerInfoResponse {
+        version: "0.1.0".into(),
+        features: vec!["locks".into(), "lfs".into()],
+        settings: [("secret".to_string(), "hidden".to_string())].into(),
+        host: Some(HostInfo { arch: "x86_64".into(), hostname: "lore-1".into(), environment: "prod".into(), ..Default::default() }),
+    };
+    let (http, _heads) = http_listener(Some("200 OK")).await;
+    let (admin, grpc) = status_provider(&fake, Some(health_target(http))).await;
+    let body = admin.panel(server_query(SERVER_STATUS)).await.unwrap();
+    assert_eq!(body.meta.as_deref(), Some("lore-1"));
+    assert_eq!(property(&body, "Version").value, "loreserver 0.1.0");
+    assert_eq!(property(&body, "Host").value, "lore-1");
+    let endpoints = property(&body, "Endpoints");
+    assert_eq!(endpoints.value, format!("gRPC {grpc}"));
+    assert_eq!(endpoints.more.iter().map(|c| c.value.clone()).collect::<Vec<_>>(), [format!("HTTP {http}")]);
+    let checked = property(&body, "Last health check");
+    assert_eq!((checked.value.as_str(), checked.tone), ("ok", Some(Tone::Ok)));
+    assert_eq!(checked.more[0].value, "GET /health_check");
+    assert!(checked.more[1].value.starts_with("just now · "), "{checked:?}");
+    let features = property(&body, "Features");
+    assert_eq!((features.value.as_str(), features.more[0].value.as_str()), ("locks", "lfs"));
+    assert_eq!(property(&body, "Platform").value, "x86_64 · prod");
+    assert!(!format!("{body:?}").contains("hidden"), "settings are never shown");
+}
+
+#[test]
+fn the_status_panel_without_an_http_url_or_host_draws_dashes() {
+    let body = status_body(&ServerInfoResponse::default(), "g:1", None, None);
+    assert_eq!(body.meta.as_deref(), Some("—"));
+    assert_eq!(property(&body, "Version").value, "—");
+    assert_eq!(property(&body, "Host").value, "—");
+    assert!(property(&body, "Endpoints").more.is_empty());
+    assert_eq!(property(&body, "Last health check").value, "LORE_HTTP_URL is not set");
+    assert_eq!(property(&body, "Features").value, "—");
+    assert_eq!(property(&body, "Platform").value, "—");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_info_that_never_answers_is_unavailable_at_the_provider_bound() {
+    let (silent, _heads) = http_listener(None).await;
+    let config = config_of(&bridge_vars(&format!("http://{silent}"))).unwrap().unwrap();
+    let bridge = Bridge::new(config, Mint::answering(vec![token("t1")]));
+    let admin = LoreAdmin::new(lazy_pool(), Arc::new(Unused), Some(Arc::new(bridge)), None, None);
+    let started = tokio::time::Instant::now();
+    let e = admin.panel(server_query(SERVER_STATUS)).await.expect_err("no answer");
+    assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, "loreserver did not answer ServerInfo within 4 s"));
+    assert!(started.elapsed() >= SERVER_INFO_BOUND);
+}
+
+fn stream(name: &str, open: bool, opens: usize, last_error: Option<&str>, hints: usize) -> StreamRow {
+    StreamRow { name: name.into(), open, opens, last_error: last_error.map(Into::into), hints }
+}
+
+#[test]
+fn the_streams_panel_draws_running_degraded_and_down_rows_by_name() {
+    let body = streams_body(vec![
+        stream("b-reopened", true, 3, Some("lore: Subscribe: Unavailable: gone"), 1),
+        stream("a-open", true, 1, None, 12),
+        stream("c-reopening", false, 1, Some("lore: the Subscribe stream ended"), 0),
+        stream("d-never", false, 0, None, 0),
+    ]);
+    assert_eq!((body.meta.as_deref(), body.foot.as_deref()), (Some(STREAMS_META), Some(STREAMS_FOOT)));
+    let Primitive::ServiceStatus(ServiceStatus { items, columns, value_label }) = &body.primitive else { panic!("{body:?}") };
+    assert_eq!((*columns, value_label.as_deref()), (1, Some("events")));
+    let drawn: Vec<(&str, ServiceState, Option<&str>, Option<&str>)> =
+        items.iter().map(|i| (i.name.as_str(), i.state, i.value.as_deref(), i.note.as_deref())).collect();
+    assert_eq!(
+        drawn,
+        [
+            ("a-open", ServiceState::Running, Some("12 events"), None),
+            (
+                "b-reopened",
+                ServiceState::Running,
+                Some("1 event"),
+                Some("reopened 2× since this replica took the lead; last error: lore: Subscribe: Unavailable: gone"),
+            ),
+            ("c-reopening", ServiceState::Degraded, Some("0 events"), Some("last error: lore: the Subscribe stream ended")),
+            ("d-never", ServiceState::Down, Some("0 events"), Some("waiting for its first open")),
+        ]
+    );
+    assert!(items.iter().all(|i| i.history.is_empty()), "no history bars");
+}
+
+#[tokio::test]
+async fn the_streams_panel_shows_only_the_leader_s_streams_by_repository_name() {
+    let Some(pool) = migrated().await else { return };
+    let (named, unknown) = (fresh_id(&pool).await, fresh_id(&pool).await);
+    let name = format!("t9j-{}", to_hex(&named));
+    committed(&pool, &named, &name, true, &[]).await;
+    let lead = Arc::new(Health::new(Duration::from_secs(60)));
+    let admin = LoreAdmin::new(pool.clone(), Arc::new(Unused), None, None, None).leading_by(lead.clone());
+
+    let body = admin.panel(server_query(SERVER_STREAMS)).await.unwrap();
+    let Primitive::Empty { title, .. } = &body.primitive else { panic!("{body:?}") };
+    assert_eq!(title, NOT_LEADER, "a follower shows no streams");
+
+    lead.lead();
+    let body = admin.panel(server_query(SERVER_STREAMS)).await.unwrap();
+    let Primitive::Empty { title, .. } = &body.primitive else { panic!("{body:?}") };
+    assert_eq!(title, NO_STREAMS);
+
+    lead.streams().show(named, Arc::new(Activity::default()));
+    lead.streams().show(unknown, Arc::new(Activity::default()));
+    let body = admin.panel(server_query(SERVER_STREAMS)).await.unwrap();
+    let Primitive::ServiceStatus(status) = &body.primitive else { panic!("{body:?}") };
+    let mut names: Vec<&str> = status.items.iter().map(|i| i.name.as_str()).collect();
+    names.sort();
+    let hex = to_hex(&unknown);
+    let mut want = vec![name.as_str(), hex.as_str()];
+    want.sort();
+    assert_eq!(names, want, "a repository with no granted row shows its id");
+    assert!(status.items.iter().all(|i| i.state == ServiceState::Down));
+    forget_all(&pool, &[named, unknown]).await;
 }
