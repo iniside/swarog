@@ -185,25 +185,32 @@ pub(crate) async fn authenticate_client(
             (id.clone(), body_secret.cloned(), false)
         }
     };
-    let refused = TokenError::InvalidClient { basic };
-    if !client_id_within_cap(&client_id) {
-        return Err(refused);
+    client_by_credentials(svc, &client_id, secret.as_deref()).await?.ok_or(TokenError::InvalidClient { basic })
+}
+
+/// The client `client_id` names when `secret` authenticates it: a confidential client's secret,
+/// or none for a public client. `None` for an id over the cap, a secret over
+/// [`accountsapi::MAX_CLIENT_SECRET_BYTES`], an unknown client, a wrong secret, a missing one or
+/// one sent for a public client.
+async fn client_by_credentials(
+    svc: &Service,
+    client_id: &str,
+    secret: Option<&str>,
+) -> Result<Option<TokenClient>, TokenError> {
+    if !client_id_within_cap(client_id) || secret.is_some_and(|s| s.len() > accountsapi::MAX_CLIENT_SECRET_BYTES) {
+        return Ok(None);
     }
-    let client = match svc.store.token_client(&client_id).await {
+    let client = match svc.store.token_client(client_id).await {
         Ok(Some(client)) => client,
-        Ok(None) => return Err(refused),
+        Ok(None) => return Ok(None),
         Err(e) => return Err(unavailable("client lookup", e)),
     };
-    let authenticated = match (&client.secret_digest, &secret) {
+    let authenticated = match (&client.secret_digest, secret) {
         (Some(stored), Some(secret)) => ct_eq(digest(secret).as_bytes(), stored.as_bytes()),
         (None, None) => true,
         _ => false,
     };
-    if authenticated {
-        Ok(client)
-    } else {
-        Err(refused)
-    }
+    Ok(authenticated.then_some(client))
 }
 
 #[derive(Serialize)]
@@ -413,10 +420,7 @@ pub(crate) fn exact_audience(audience: &str) -> bool {
 /// The client credentials grant (RFC 6749 §4.4) by a confidential client: a service token of the
 /// client itself for the resource server of the `resource` or of the `audience` (RFC 8693's
 /// parameter) the request names, never both, or of the client's default audience when it names
-/// neither. authz answers for the client principal OUTSIDE any
-/// accounts transaction, so no accounts row stays locked while authz is asked; then
-/// [`mint_service_tx`] re-checks the client and mints in one transaction. The token carries
-/// authz's audience, root domains and grant as answered. No refresh token.
+/// neither, minted by [`service_token`]. No refresh token.
 async fn client_credentials_grant(
     svc: &Service,
     client: &TokenClient,
@@ -436,6 +440,27 @@ async fn client_credentials_grant(
             _ => return Err(TokenError::InvalidTarget),
         },
     };
+    let (token, claims) = service_token(svc, client, target).await?;
+    Ok(TokenResponse {
+        access_token: token,
+        token_type: "Bearer",
+        expires_in: claims.exp.saturating_sub(claims.iat),
+        refresh_token: None,
+        scope: None,
+        id_token: None,
+        issued_token_type: None,
+    })
+}
+
+/// The service token of `client`, already authenticated and confidential, for `target`. authz
+/// answers for the client principal OUTSIDE any accounts transaction, so no accounts row stays
+/// locked while authz is asked; then [`mint_service_tx`] re-checks the client and mints in one
+/// transaction. The token carries authz's audience, root domains and grant as answered.
+async fn service_token(
+    svc: &Service,
+    client: &TokenClient,
+    target: Target<'_>,
+) -> Result<(String, ServiceClaims), TokenError> {
     let Some(authz) = svc.authz.get() else {
         tracing::error!("token: a client credentials grant needs authz, and this process resolved no authz query");
         return Err(TokenError::Unavailable);
@@ -461,15 +486,44 @@ async fn client_credentials_grant(
         }
     };
     tx.commit().await.map_err(|e| unavailable("service commit", e))?;
-    Ok(TokenResponse {
-        access_token: token,
-        token_type: "Bearer",
-        expires_in: claims.exp.saturating_sub(claims.iat),
-        refresh_token: None,
-        scope: None,
-        id_token: None,
-        issued_token_type: None,
-    })
+    Ok((token, claims))
+}
+
+/// [`accountsapi::ServiceTokens::mint_service_token`]: the client credentials grant of
+/// `client_id` authenticated by `client_secret` for `audience`, answered as an [`Error`]. Every
+/// refusal of the client, before or inside the mint, is the one `Unauthorized`.
+pub(crate) async fn wire_service_token(
+    svc: &Service,
+    client_id: &str,
+    client_secret: &str,
+    audience: &str,
+) -> Result<accountsapi::ServiceToken, Error> {
+    if !exact_audience(audience) {
+        return Err(Error::invalid("audience must be a resource server's audience as declared"));
+    }
+    let refused = || Error::unauthorized("client refused");
+    let Some(client) = client_by_credentials(svc, client_id, Some(client_secret)).await.map_err(wire_error)? else {
+        return Err(refused());
+    };
+    if !client.grant_types.iter().any(|g| g == CLIENT_CREDENTIALS) {
+        return Err(refused());
+    }
+    let (token, claims) = service_token(svc, &client, Target::Audience(audience)).await.map_err(wire_error)?;
+    Ok(accountsapi::ServiceToken { token, expires_in_secs: claims.exp.saturating_sub(claims.iat) })
+}
+
+/// A [`TokenError`] of the client credentials path as the wire's [`Error`].
+fn wire_error(e: TokenError) -> Error {
+    match e {
+        TokenError::InvalidClient { .. } | TokenError::UnauthorizedClient => Error::unauthorized("client refused"),
+        TokenError::InvalidTarget => Error::invalid("audience names no resource server"),
+        TokenError::AccessDenied => Error::forbidden("the client holds no access to the audience"),
+        TokenError::Unavailable => Error::unavailable("service token unavailable"),
+        other => {
+            tracing::error!(?other, "token: the client credentials path answered an error it never makes");
+            Error::internal("service token failed")
+        }
+    }
 }
 
 /// Takes the client row FOR KEY SHARE, so a client delete, which takes it FOR UPDATE, either

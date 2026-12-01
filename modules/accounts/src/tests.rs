@@ -25,6 +25,7 @@ mod prune;
 mod refresh;
 mod registration_gate;
 mod revoke;
+mod service_tokens;
 mod signing_keys;
 mod token;
 mod token_verifier;

@@ -11,6 +11,9 @@ accounts.login	password	external
 accounts.loginFederated	clientId	external
 accounts.loginFederated	credential	external
 accounts.loginFederated	provider	external
+accounts.mintServiceToken	audience	wire
+accounts.mintServiceToken	client_id	wire
+accounts.mintServiceToken	client_secret	wire
 accounts.playersById	ids	wire
 accounts.refresh	refresh_token	external
 accounts.register	clientId	external

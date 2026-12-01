@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
-use accountsapi::{Auth as _, ClientDirectory as _, Directory as _, TokenVerifier as _};
+use accountsapi::{Auth as _, ClientDirectory as _, Directory as _, ServiceTokens as _, TokenVerifier as _};
 use controlplane::{EntityRef, InvokeCall, Provider as _};
 use opsapi::Identity;
 use sqlx::PgPool;
@@ -617,6 +617,41 @@ pub fn conformance_verify_token_rejected(len: usize) -> bool {
 pub fn conformance_verify_audiences_rejected(count: usize) -> bool {
     let audiences: Vec<String> = (0..count).map(|i| format!("https://rs{i}.example")).collect();
     directory_rejected(|svc| async move { svc.verify_access_token("t".to_string(), audiences).await })
+}
+
+/// `ServiceTokens::mint_service_token` itself on the dead store with `client_id`, `secret` and
+/// `audience`: true iff it answers `status`, a refusal before any read.
+fn mint_refused(client_id: String, secret: String, audience: String, status: opsapi::Status) -> bool {
+    let outcome = on_dead_service(|svc| async move { svc.mint_service_token(client_id, secret, audience).await });
+    matches!(outcome, Err(error) if error.status == status)
+}
+
+/// `accountsapi::MAX_CLIENT_ID_BYTES`, executed through `ServiceTokens::mint_service_token`. At
+/// the cap the client lookup reaches the dead store as `Unavailable`; over it the cap check
+/// answers the client refusal, `Unauthorized`, first.
+#[doc(hidden)]
+pub fn conformance_mint_client_id_rejected(len: usize) -> bool {
+    let audience = "https://lore.example".to_string();
+    mint_refused("c".repeat(len), "cs_secret".to_string(), audience, opsapi::Status::Unauthorized)
+}
+
+/// `accountsapi::MAX_CLIENT_SECRET_BYTES`, executed through `ServiceTokens::mint_service_token`.
+/// At the cap the client lookup reaches the dead store as `Unavailable`; over it the cap check
+/// answers `Unauthorized` before the secret is hashed or the store read.
+#[doc(hidden)]
+pub fn conformance_mint_client_secret_rejected(len: usize) -> bool {
+    let audience = "https://lore.example".to_string();
+    mint_refused("c_svc".to_string(), "s".repeat(len), audience, opsapi::Status::Unauthorized)
+}
+
+/// `authzapi::MAX_RESOURCE_AUDIENCE_BYTES`, executed through `ServiceTokens::mint_service_token`
+/// with an audience of exactly `len` bytes. At the cap the client lookup reaches the dead store as
+/// `Unavailable`; over it the audience check answers `Invalid` before any read.
+#[doc(hidden)]
+pub fn conformance_mint_audience_rejected(len: usize) -> bool {
+    let prefix = "https://lore.example/";
+    let audience = format!("{prefix}{}", "a".repeat(len.saturating_sub(prefix.len())));
+    mint_refused("c_svc".to_string(), "cs_secret".to_string(), audience, opsapi::Status::Invalid)
 }
 
 /// `accountsapi::MAX_LOOKUP_IDS`, an ITEM count, executed through

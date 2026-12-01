@@ -80,6 +80,10 @@ pub const MAX_ACCESS_TOKEN_BYTES: usize = 4096;
 /// any key or store read.
 pub const MAX_VERIFY_AUDIENCES: usize = 8;
 
+/// Most bytes of a client secret [`ServiceTokens::mint_service_token`] compares; a generated
+/// secret is 46.
+pub const MAX_CLIENT_SECRET_BYTES: usize = 256;
+
 /// The JOSE `typ` of an access token (RFC 9068): the accounts verifier and the gateway's
 /// both refuse a token whose header says anything else, so another JWT signed by the same
 /// key is never taken for an access token.
@@ -379,6 +383,44 @@ pub trait TokenVerifier: Send + Sync {
         token: String,
         audiences: Vec<String>,
     ) -> Result<Option<VerifiedSubject>, Error>;
+}
+
+/// A service token [`ServiceTokens`] minted and how many seconds it lives from the mint.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceToken {
+    pub token: String,
+    pub expires_in_secs: i64,
+}
+
+impl std::fmt::Debug for ServiceToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ServiceToken")
+            .field("token", &"<redacted>")
+            .field("expires_in_secs", &self.expires_in_secs)
+            .finish()
+    }
+}
+
+/// Mints a confidential client's own service token for a process that calls a resource server
+/// as that client. WIRE-ONLY, like [`Directory`]: no `#[http]`, so the gateway never takes a
+/// client secret on it.
+#[rpc(prefix = "accounts")]
+#[async_trait]
+pub trait ServiceTokens: Send + Sync {
+    /// The token `POST /token` with `grant_type=client_credentials` mints for `client_id`
+    /// authenticated by `client_secret` and the resource server of `audience`: its `resources`
+    /// are what authz answers the client principal for that audience. An `audience` over
+    /// authz's `MAX_RESOURCE_AUDIENCE_BYTES`, padded or holding a control character, or no
+    /// resource server's, is `Invalid`. An unknown, deleted or public client, a wrong secret, an
+    /// id over [`MAX_CLIENT_ID_BYTES`], a secret over [`MAX_CLIENT_SECRET_BYTES`] and a client not
+    /// listing `client_credentials` are all the one `Unauthorized`; a client holding no access to
+    /// the audience is `Forbidden`; an unreadable store or authz is `Unavailable`.
+    async fn mint_service_token(
+        &self,
+        client_id: String,
+        client_secret: String,
+        audience: String,
+    ) -> Result<ServiceToken, Error>;
 }
 
 /// The verification state of player access tokens, which a verifier pulls and refreshes.

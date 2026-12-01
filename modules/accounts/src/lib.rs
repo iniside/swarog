@@ -25,6 +25,8 @@
 //!     client lookup by id, for authz to check a client principal before a write.
 //!   - `accounts.token_verifier` ([`accountsapi::TokenVerifier`]) — wire-only verification of
 //!     an access token for a resource server's own audiences (a player's or a service client's).
+//!   - `accounts.service_tokens` ([`accountsapi::ServiceTokens`]) — wire-only mint of a confidential
+//!     client's service token, the `client_credentials` grant of `/accounts/oidc/token` without HTTP.
 //!   - `/accounts/oidc/token` grant `client_credentials` — a confidential client's service token, its
 //!     `resources` answered by authz (`web/token.rs`); deleting a client emits durable `client.deleted`.
 //!   - Epic web OAuth — two HTTP-NATIVE browser routes (`POST /accounts/epic/start`,
@@ -1579,6 +1581,18 @@ impl accountsapi::ClientDirectory for Service {
 }
 
 #[async_trait]
+impl accountsapi::ServiceTokens for Service {
+    async fn mint_service_token(
+        &self,
+        client_id: String,
+        client_secret: String,
+        audience: String,
+    ) -> Result<accountsapi::ServiceToken, Error> {
+        web::token::wire_service_token(self, &client_id, &client_secret, &audience).await
+    }
+}
+
+#[async_trait]
 impl accountsapi::TokenVerifier for Service {
     /// The audiences are checked first, then the token's size, both before any key or store
     /// read; the existence of the token's player or client row is read last.
@@ -2219,6 +2233,7 @@ impl Accounts {
                 accountsrpc::directory_rpc::register_server(server, svc.clone());
                 accountsrpc::client_directory_rpc::register_server(server, svc.clone());
                 accountsrpc::token_verifier_rpc::register_server(server, svc.clone());
+                accountsrpc::service_tokens_rpc::register_server(server, svc.clone());
                 accountsrpc::auth_rpc::register_server(server, svc);
             }),
         );
@@ -2228,8 +2243,8 @@ impl Accounts {
         // every module's manifest and serves the union under the ONE reserved
         // `__describe` op iff this process serves an edge. `auth_rpc` carries the
         // register/login/loginFederated/me HTTP ops; `token_state_rpc`, `directory_rpc`,
-        // `client_directory_rpc` and `token_verifier_rpc` are wire-only (empty `describe()`) —
-        // concatenated so a future `#[http]` op on any of them flows through.
+        // `client_directory_rpc`, `token_verifier_rpc` and `service_tokens_rpc` are wire-only (empty
+        // `describe()`) — concatenated so a future `#[http]` op on any of them flows through.
         ctx.contribute(
             opsapi::DESCRIBE_SLOT,
             opsapi::DescribeManifest::concat([
@@ -2238,6 +2253,7 @@ impl Accounts {
                 accountsrpc::directory_rpc::describe(),
                 accountsrpc::client_directory_rpc::describe(),
                 accountsrpc::token_verifier_rpc::describe(),
+                accountsrpc::service_tokens_rpc::describe(),
             ]),
         );
         Ok(())
@@ -2251,9 +2267,9 @@ impl Module for Accounts {
     }
 
     /// Phase 1, BEFORE any `init`: builds the store-backed service and offers it
-    /// under all five capability keys — `accounts.token_state` (the gateway's verifier
-    /// resolves it), `accounts.auth`, `accounts.directory`, `accounts.client_directory` and
-    /// `accounts.token_verifier` — so a dependent's `require` resolves regardless of
+    /// under all six capability keys — `accounts.token_state` (the gateway's verifier
+    /// resolves it), `accounts.auth`, `accounts.directory`, `accounts.client_directory`,
+    /// `accounts.token_verifier` and `accounts.service_tokens` — so a dependent's `require` resolves regardless of
     /// registration order.
     fn register(&self, ctx: &Context) -> anyhow::Result<()> {
         let issuer = signing_keys::oidc_issuer(std::env::var_os(signing_keys::ISSUER_ENV))?;
@@ -2298,6 +2314,10 @@ impl Module for Accounts {
         );
         ctx.registry().provide::<dyn accountsapi::TokenVerifier>(
             accountsapi::token_verifier_rpc::REGISTRY_KEY,
+            svc.clone(),
+        );
+        ctx.registry().provide::<dyn accountsapi::ServiceTokens>(
+            accountsapi::service_tokens_rpc::REGISTRY_KEY,
             svc,
         );
         Ok(())
@@ -2313,7 +2333,7 @@ impl Module for Accounts {
     /// browser routes and the OIDC discovery and JWKS, contributes the player
     /// operations (all unconditional — the dev/epic gating lives at the impl), takes the authz
     /// query when the registry holds one, and contributes the generated TokenState, Directory,
-    /// ClientDirectory, TokenVerifier and Auth RPC faces to the edge slot.
+    /// ClientDirectory, TokenVerifier, ServiceTokens and Auth RPC faces to the edge slot.
     fn init(&self, ctx: &Context) -> anyhow::Result<()> {
         // Federated credential providers, parsed and VALIDATED by the one typed
         // authority. A present-but-malformed provider is an `Err` here and fails

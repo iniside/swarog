@@ -117,7 +117,7 @@ fn remote_factories_still_bundles_provide_and_auth_routes() {
 
 #[test]
 fn registry_key_is_the_key_provide_remote_uses() {
-    use accountsapi::{ClientDirectory, Directory, TokenVerifier};
+    use accountsapi::{ClientDirectory, Directory, ServiceTokens, TokenVerifier};
 
     // Each generated `REGISTRY_KEY` is the key `registry::key(prefix, snake_trait)` builds.
     assert_eq!(accountsapi::auth_rpc::REGISTRY_KEY, registry::key("accounts", "auth"));
@@ -131,6 +131,7 @@ fn registry_key_is_the_key_provide_remote_uses() {
         accountsapi::token_verifier_rpc::REGISTRY_KEY,
         registry::key("accounts", "token_verifier")
     );
+    assert_eq!(accountsapi::service_tokens_rpc::REGISTRY_KEY, registry::key("accounts", "service_tokens"));
 
     // And the generated `provide_remote` provides each client under that same key.
     let ctx = apply(crate::remote_factories());
@@ -143,5 +144,8 @@ fn registry_key_is_the_key_provide_remote_uses() {
     assert!(reg.try_require::<dyn TokenState>(accountsapi::token_state_rpc::REGISTRY_KEY).is_some());
     assert!(reg
         .try_require::<dyn TokenVerifier>(accountsapi::token_verifier_rpc::REGISTRY_KEY)
+        .is_some());
+    assert!(reg
+        .try_require::<dyn ServiceTokens>(accountsapi::service_tokens_rpc::REGISTRY_KEY)
         .is_some());
 }
