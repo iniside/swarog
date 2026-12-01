@@ -2,14 +2,6 @@
 
 Last updated: 2026-12-01
 
-- [x] **No split run checks root_domains in an exchanged token** (2026-12-01, lore-user-service step 7)
-  `[LU4]`/`[LU4m]` (tools/splitproof/src/lore_user_checks.rs) assert the exchanged token's `root_domains` is
-  exactly `[PROOF_LORE_ROOT_DOMAINS]` and covers the front's host under the Lore client's send rule, restated
-  from Lore v0.14.0: the URL's domain, else its host (`lore-credential/src/util.rs` `domain_from_url_or_url`),
-  matched equal or on a label boundary (`lore-credential/src/jwt.rs:238-246`). For `http://127.0.0.1:<port>`
-  the host is `127.0.0.1`, equal to the declared domain, so the IP literal is accepted and the fleet keeps it.
-  `[LU8]`/`[LU8m]` and `[CC1]`/`[CC2]` assert the same `root_domains` on the service token.
-
 - [x] **The harness can overflow the main thread's stack** (2026-11-29, lore-token-exchange step 7)
   `runtime.block_on(run(root, run_dir))` polled the whole check future on the main thread
   (1 MB on Windows). The step 7 red run overflowed it in the split pass after [PH3]; `main`

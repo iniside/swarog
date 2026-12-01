@@ -20,8 +20,12 @@
 //!   `PROOF_LORE_AUDIENCE`, `root_domains` exactly `[PROOF_LORE_ROOT_DOMAINS]`, and that list covers the
 //!   host this pass dials the front at under the Lore client's send rule, restated from Lore v0.14.0:
 //!   the URL's domain, else its host (an IP literal), matched equal or on a label boundary
-//!   (`lore-credential/src/util.rs` `domain_from_url_or_url`, `lore-credential/src/jwt.rs:238-269`).
-//! - [LU5] Unregister with the exchanged token -> OK, the row and the repository's grants gone. The
+//!   (`lore-credential/src/util.rs` `domain_from_url_or_url`, `lore-credential/src/jwt.rs:238-246`
+//!   `domain_in_root_domains`). That half is a copy of Lore's matcher, not the Lore client: it pins
+//!   the claim, it does not prove a real Lore client sends the token to an IP-literal host
+//!   (`docs/todo/splitproof.md`).
+//! - [LU5] the row LU2 registered present, then Unregister with the exchanged token -> OK, the row and
+//!   the repository's grants gone. The
 //!   exchanged token's audience is lore's resource server's, so this is the check that fails when
 //!   lore stops accepting `LORE_AUDIENCE`.
 //! - [LU6] with the exchanged token: UserGet for the player and a uuid naming nobody -> exactly the
@@ -29,7 +33,9 @@
 //!   handle -> the same user; UserFind by display name -> nobody.
 //! - [LU7] Register of a fresh id with an empty `authorization` (what a Lore server forwards for a
 //!   caller without one) and with the player's `swarog`-audience login token -> UNAUTHENTICATED both,
-//!   no row. The player holds the global creator role here, so an accepted token would register.
+//!   no row, and the two refusals' messages differ, so the swarog-audience token was refused after
+//!   it was read, not as a missing one. The player holds the global creator role here, so an
+//!   accepted token would register.
 //! - [LU8] a confidential client created through the portal with `client_credentials` and the default
 //!   audience `PROOF_LORE_AUDIENCE`, holding the global creator role: its grant naming no target -> 200,
 //!   a service token for that audience with `root_domains` `[PROOF_LORE_ROOT_DOMAINS]`; Register with it
@@ -37,7 +43,10 @@
 //! - [LU0] / [LU0m] report only a fault no check records: a transport error, a failed database
 //!   read or write, or a fixture (a client, the player, a login token) missing.
 //!
-//! Every global role, grant and repository row the pass made is deleted at its end, whatever failed.
+//! At its end the pass deletes every global role, repository grant and `lore.repositories` row it
+//! made, whatever failed, running every delete and reporting all their errors. It leaves behind its
+//! two OIDC clients (the Lore CLI login client and the service client), its player, and the two
+//! `authz.dropped_resources` tombstones LU5's and LU8's Unregister write.
 //!
 //! Break runs (each a full splitproof run, then reverted; 2026-12-01, step 7; the green run had
 //! every [LU] check green in both topologies, its only new reds [CC1]/[CC2] and their twins, whose
@@ -103,30 +112,40 @@ struct Made {
 }
 
 impl Made {
+    /// Runs every delete, one failing not skipping the rest, and reports all failures as one error.
     async fn delete(&self, pool: &PgPool) -> Result<()> {
+        let mut failed = Vec::new();
         for (kind, id) in &self.principals {
-            sqlx::query("DELETE FROM authz.global_roles WHERE kind = $1 AND principal_kind = $2 AND principal_id = $3")
-                .bind(KIND)
-                .bind(kind)
-                .bind(id)
-                .execute(pool)
-                .await
-                .context("delete the pass's global roles")?;
+            let deleted =
+                sqlx::query("DELETE FROM authz.global_roles WHERE kind = $1 AND principal_kind = $2 AND principal_id = $3")
+                    .bind(KIND)
+                    .bind(kind)
+                    .bind(id)
+                    .execute(pool)
+                    .await;
+            if let Err(e) = deleted {
+                failed.push(format!("delete the global role of {kind}:{id}: {e}"));
+            }
         }
         for id in &self.repositories {
-            sqlx::query("DELETE FROM authz.grants WHERE kind = $1 AND resource = $2")
+            let deleted = sqlx::query("DELETE FROM authz.grants WHERE kind = $1 AND resource = $2")
                 .bind(KIND)
                 .bind(hex(id))
                 .execute(pool)
-                .await
-                .context("delete the pass's repository grants")?;
-            sqlx::query("DELETE FROM lore.repositories WHERE id = $1")
-                .bind(id)
-                .execute(pool)
-                .await
-                .context("delete the pass's repository rows")?;
+                .await;
+            if let Err(e) = deleted {
+                failed.push(format!("delete the grants of repository {}: {e}", hex(id)));
+            }
+            let deleted = sqlx::query("DELETE FROM lore.repositories WHERE id = $1").bind(id).execute(pool).await;
+            if let Err(e) = deleted {
+                failed.push(format!("delete the lore.repositories row {}: {e}", hex(id)));
+            }
         }
-        Ok(())
+        if failed.is_empty() {
+            Ok(())
+        } else {
+            bail!("the pass's cleanup: {}", failed.join("; "))
+        }
     }
 }
 
@@ -237,13 +256,14 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     );
 
     // ---- [LU5] unregister with the exchanged token -----------------------------------------------------
+    let before = registration(pool, &repo).await?;
     let gone = lore.registry.repository_unregister(bearing(RepositoryUnregisterRequest { id: repo.clone().into() }, &exchanged)?).await;
     let row = registration(pool, &repo).await?;
     let grants = grants(pool, &repo).await?;
     p.check(
-        &format!("[LU5{tag}] RepositoryUnregister with the exchanged token (aud {PROOF_LORE_AUDIENCE}) -> OK, the row and the repository's grants gone"),
-        code(&gone) == Code::Ok && row.is_none() && grants == 0,
-        format!("answer={} row={row:?} grants={grants} repository={}", status(&gone), hex(&repo)),
+        &format!("[LU5{tag}] the registered row present, then RepositoryUnregister with the exchanged token (aud {PROOF_LORE_AUDIENCE}) -> OK, the row and the repository's grants gone"),
+        before.is_some() && code(&gone) == Code::Ok && row.is_none() && grants == 0,
+        format!("row_before={before:?} answer={} row={row:?} grants={grants} repository={}", status(&gone), hex(&repo)),
     );
 
     // ---- [LU6] the user lookups -------------------------------------------------------------------------
@@ -286,9 +306,10 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let web_aud = s(&jwt_parts(&player.token).1, "aud");
     let row = registration(pool, &refused).await?;
     p.check(
-        &format!("[LU7{tag}] RepositoryRegister by the global creator with an empty authorization and with its {} login token -> UNAUTHENTICATED both, no row", accountsapi::SWAROG_AUDIENCE),
+        &format!("[LU7{tag}] RepositoryRegister by the global creator with an empty authorization and with its {} login token -> UNAUTHENTICATED both with different messages (no token vs a token refused), no row", accountsapi::SWAROG_AUDIENCE),
         code(&empty) == Code::Unauthenticated
             && code(&web) == Code::Unauthenticated
+            && message(&empty) != message(&web)
             && web_aud == accountsapi::SWAROG_AUDIENCE
             && row.is_none(),
         format!("empty={} web={} web_aud={web_aud:?} row={row:?}", status(&empty), status(&web)),
@@ -389,6 +410,14 @@ fn status<T>(answer: &std::result::Result<tonic::Response<T>, tonic::Status>) ->
     }
 }
 
+/// The refusal's message; empty for an answer that is not a refusal.
+fn message<T>(answer: &std::result::Result<tonic::Response<T>, tonic::Status>) -> &str {
+    match answer {
+        Ok(_) => "",
+        Err(e) => e.message(),
+    }
+}
+
 /// The repository's `lore.repositories` row as (name, registered_by, granted).
 async fn registration(pool: &PgPool, id: &[u8]) -> Result<Option<(String, String, bool)>> {
     sqlx::query_as("SELECT name, registered_by, granted FROM lore.repositories WHERE id = $1")
@@ -452,7 +481,8 @@ fn lore_host(url: &str) -> String {
 
 /// Whether a Lore client sends a token whose root domains are `domains` to `host`: equal to one, or
 /// under it on a label boundary, a leading `.` ignored. Restated from Lore v0.14.0
-/// `lore-credential/src/jwt.rs:238-246` `domain_in_root_domains`.
+/// `lore-credential/src/jwt.rs:238-246` `domain_in_root_domains`; a copy, so it pins the claim, not
+/// the real client's behaviour.
 fn covers(domains: &[String], host: &str) -> bool {
     domains.iter().any(|domain| {
         let apex = domain.strip_prefix('.').unwrap_or(domain);
