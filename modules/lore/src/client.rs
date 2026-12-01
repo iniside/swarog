@@ -34,7 +34,7 @@ use crate::bridge::{BridgeConfig, Secret};
 use crate::reconcile::{Branch, Lock, LoreReads, READ_DEADLINE};
 use crate::service::to_hex;
 use crate::store::RepositoryId;
-use crate::token::TokenCache;
+use crate::token::{SetupError, TokenCache};
 
 /// The request metadata loreserver reads a call's repository from.
 pub(crate) const PARTITION_KEY: &str = "lore-partition-bin";
@@ -135,7 +135,8 @@ impl LoreClient {
                     }
                     Err(status) if status.code() == Code::Unauthenticated => {
                         self.tokens.refuse(&token).await;
-                        anyhow::bail!("lore: {what}: {:?}: {}{}", status.code(), status.message(), causes(&status))
+                        let refused = format!("lore: {what}: {:?}: {}{}", status.code(), status.message(), causes(&status));
+                        return Err(SetupError(refused).into());
                     }
                     Err(status) => anyhow::bail!("lore: {what}: {:?}: {}{}", status.code(), status.message(), causes(&status)),
                 }

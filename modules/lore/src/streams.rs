@@ -7,8 +7,14 @@
 //! closes the streams of the ones gone, opens the new ones, and reconciles every repository: it is
 //! the only catch for an event dropped while a stream stays open.
 //!
+//! A push event is kept per branch until a reconcile of the stream commits it, so two pushes on two
+//! branches each name their pusher; the sweep reads a copy of those pushes, so a push the sweep
+//! commits first still names its pusher.
+//!
 //! A failed subscribe, stream or reconcile retries with the catalog's backoff (1 s doubling to
-//! 30 s); a failed sweep is tried again after that backoff, never later than the sweep period.
+//! 30 s); a failed sweep is tried again after that backoff, never later than the sweep period. A
+//! setup error (the token refused) ends a sweep at the first repository that meets it and is tried
+//! again after the sweep period, the only time the token cache asks the mint again.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
@@ -29,6 +35,7 @@ use crate::leader::Health;
 use crate::reconcile::{reconcile, Hint};
 use crate::service::to_hex;
 use crate::store::RepositoryId;
+use crate::token::is_setup_error;
 
 /// What the streams and the sweep share: the state's pool and bus, and the client to loreserver.
 struct Shared {
@@ -43,8 +50,9 @@ pub(crate) struct Activity {
     wake: Notify,
     /// A reconcile is asked for and has not started yet.
     pending: AtomicBool,
-    /// The latest push the stream reported, handed to the next reconcile.
-    hint: Mutex<Option<Hint>>,
+    /// The latest push the stream reported on each branch, by branch id, until a stream reconcile
+    /// commits it.
+    pushes: Mutex<BTreeMap<Vec<u8>, Hint>>,
     /// Stream events received.
     hints: AtomicUsize,
     /// Reconciles the stream asked for that ended without an error.
@@ -60,14 +68,29 @@ impl Activity {
 
     fn heard(&self, event: &Event) {
         if let Some(hint) = hint_of(event) {
-            *self.hint.lock().unwrap_or_else(|e| e.into_inner()) = Some(hint);
+            self.lock_pushes().insert(hint.branch.clone(), hint);
         }
         self.hints.fetch_add(1, Ordering::SeqCst);
         self.ask();
     }
 
+    fn lock_pushes(&self) -> std::sync::MutexGuard<'_, BTreeMap<Vec<u8>, Hint>> {
+        self.pushes.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The pushes heard and not yet committed by a stream reconcile, left in place.
+    fn pushes(&self) -> Vec<Hint> {
+        self.lock_pushes().values().cloned().collect()
+    }
+
     pub(crate) fn hints(&self) -> usize {
         self.hints.load(Ordering::SeqCst)
+    }
+
+    /// Pushes heard and not yet committed by a stream reconcile.
+    #[cfg(test)]
+    pub(crate) fn held_pushes(&self) -> usize {
+        self.lock_pushes().len()
     }
 
     pub(crate) fn reconciles(&self) -> usize {
@@ -104,11 +127,13 @@ pub(crate) struct Streams {
     followers: BTreeMap<RepositoryId, Follower>,
     /// Confines the sweep to these repositories; `None` (every granted repository) outside tests.
     scope: Option<BTreeSet<RepositoryId>>,
+    /// Reconciles the sweeps started.
+    swept: usize,
 }
 
 impl Streams {
     pub(crate) fn new(pool: PgPool, bus: Arc<Bus>, lore: LoreClient) -> Streams {
-        Streams { shared: Arc::new(Shared { pool, bus, lore }), followers: BTreeMap::new(), scope: None }
+        Streams { shared: Arc::new(Shared { pool, bus, lore }), followers: BTreeMap::new(), scope: None, swept: 0 }
     }
 
     /// A sweep that sees only `repositories`, so a test's sweep leaves other tests' rows alone.
@@ -124,6 +149,12 @@ impl Streams {
         self.followers.get(repository).map(|follower| follower.activity.clone())
     }
 
+    /// Reconciles the sweeps started.
+    #[cfg(test)]
+    pub(crate) fn swept(&self) -> usize {
+        self.swept
+    }
+
     /// Sweeps every `sweep` period, records each complete sweep in `health`, and tries a failed
     /// one again after the backoff, never later than the period.
     pub(crate) async fn run(&mut self, sweep: Duration, health: &Health) -> Infallible {
@@ -136,7 +167,7 @@ impl Streams {
                     tokio::time::sleep(sweep).await;
                 }
                 Err(e) => {
-                    let wait = retry.min(sweep);
+                    let wait = if is_setup_error(&e) { sweep } else { retry.min(sweep) };
                     tracing::warn!(error = %format!("{e:#}"), retry_in = ?wait, "lore bridge: the sweep failed");
                     tokio::time::sleep(wait).await;
                     retry = (retry * 2).min(MAX_BACKOFF);
@@ -146,8 +177,10 @@ impl Streams {
     }
 
     /// One sweep: closes the streams of repositories no longer granted, opens one for each new
-    /// granted repository, and reconciles every granted repository. Complete when every reconcile
-    /// succeeded; a failed one is logged and the others still run.
+    /// granted repository, and reconciles every granted repository with the pushes its stream
+    /// heard. Complete when every reconcile succeeded; a failed one is logged and the others still
+    /// run, except a setup error, which every other repository would meet too: it ends the sweep
+    /// and is returned, for the one warning of the pass.
     pub(crate) async fn sweep(&mut self) -> anyhow::Result<()> {
         let listed = self.granted().await?;
         self.followers.retain(|repository, follower| {
@@ -173,7 +206,12 @@ impl Streams {
         let shared = &self.shared;
         let mut failed = 0;
         for repository in &listed {
-            if let Err(e) = reconcile(&shared.pool, &shared.bus, &shared.lore, repository, None).await {
+            let pushes = self.followers.get(repository).map(|follower| follower.activity.pushes()).unwrap_or_default();
+            self.swept += 1;
+            if let Err(e) = reconcile(&shared.pool, &shared.bus, &shared.lore, repository, &pushes).await {
+                if is_setup_error(&e) {
+                    return Err(e);
+                }
                 failed += 1;
                 tracing::warn!(
                     repository = %to_hex(repository),
@@ -265,8 +303,9 @@ async fn apply(shared: &Shared, repository: &RepositoryId, activity: &Activity) 
     loop {
         activity.wake.notified().await;
         activity.pending.store(false, Ordering::SeqCst);
-        let hint = activity.hint.lock().unwrap_or_else(|e| e.into_inner()).take();
-        match reconcile(&shared.pool, &shared.bus, &shared.lore, repository, hint.as_ref()).await {
+        let taken = std::mem::take(&mut *activity.lock_pushes());
+        let pushes: Vec<Hint> = taken.values().cloned().collect();
+        match reconcile(&shared.pool, &shared.bus, &shared.lore, repository, &pushes).await {
             Ok(_) => {
                 retry = FIRST_BACKOFF;
                 activity.reconciles.fetch_add(1, Ordering::SeqCst);
@@ -278,8 +317,12 @@ async fn apply(shared: &Shared, repository: &RepositoryId, activity: &Activity) 
                     retry_in = ?retry,
                     "lore bridge: a hinted reconcile failed"
                 );
-                if let Some(hint) = hint {
-                    activity.hint.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(hint);
+                {
+                    // A push heard since the take is newer than the taken one of its branch.
+                    let mut kept = activity.lock_pushes();
+                    for (branch, hint) in taken {
+                        kept.entry(branch).or_insert(hint);
+                    }
                 }
                 tokio::time::sleep(retry).await;
                 retry = (retry * 2).min(MAX_BACKOFF);

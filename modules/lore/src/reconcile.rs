@@ -75,9 +75,9 @@ pub(crate) async fn reconcile(
     bus: &Bus,
     reads: &dyn LoreReads,
     repository: &RepositoryId,
-    hint: Option<&Hint>,
+    hints: &[Hint],
 ) -> anyhow::Result<Reconciled> {
-    reconcile_within(pool, bus, reads, repository, hint, READ_DEADLINE).await
+    reconcile_within(pool, bus, reads, repository, hints, READ_DEADLINE).await
 }
 
 pub(crate) async fn reconcile_within(
@@ -85,7 +85,7 @@ pub(crate) async fn reconcile_within(
     bus: &Bus,
     reads: &dyn LoreReads,
     repository: &RepositoryId,
-    hint: Option<&Hint>,
+    hints: &[Hint],
     deadline: Duration,
 ) -> anyhow::Result<Reconciled> {
     let mut tx = pool.begin().await?;
@@ -103,7 +103,7 @@ pub(crate) async fn reconcile_within(
     let locks = tokio::time::timeout(deadline, reads.locks(repository))
         .await
         .map_err(|_| anyhow::anyhow!("lore: lock Query past its deadline"))??;
-    let mut emitted = apply_branches(&mut tx, bus, repository, branches, hint).await?;
+    let mut emitted = apply_branches(&mut tx, bus, repository, branches, hints).await?;
     emitted += apply_locks(&mut tx, bus, repository, locks).await?;
     tx.commit().await?;
     Ok(Reconciled::Applied(emitted))
@@ -114,7 +114,7 @@ async fn apply_branches(
     bus: &Bus,
     repository: &RepositoryId,
     branches: Vec<Branch>,
-    hint: Option<&Hint>,
+    hints: &[Hint],
 ) -> anyhow::Result<usize> {
     let rows: Vec<(Vec<u8>, String, Vec<u8>)> =
         sqlx::query_as("SELECT branch, name, head FROM lore.branch_heads WHERE repository = $1")
@@ -161,7 +161,7 @@ async fn apply_branches(
                 if head == branch.head {
                     continue;
                 }
-                let hint = hint.filter(|hint| hint.branch == *id && hint.revision == branch.head);
+                let hint = hints.iter().find(|hint| hint.branch == *id && hint.revision == branch.head);
                 let pushed = BranchPushed {
                     repository: repo.clone(),
                     branch: to_hex(id),

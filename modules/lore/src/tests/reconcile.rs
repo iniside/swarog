@@ -216,12 +216,12 @@ async fn a_first_sighting_emits_branch_created_only_and_a_repeat_nothing() {
     let (main, dev) = (branch(MAIN, "main", 0xaa), branch(DEV, "dev", 0xbb));
     reads.set_branches(vec![main.clone(), dev.clone()]);
 
-    assert_eq!(reconcile(&pool, &bus, &reads, &id, None).await.unwrap(), Reconciled::Applied(2));
+    assert_eq!(reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap(), Reconciled::Applied(2));
     assert_eq!(events(&pool, &id).await, vec![created(&id, &main), created(&id, &dev)], "created only, no push");
     let stored = vec![(MAIN.to_vec(), "main".to_string(), vec![0xaa; 32]), (DEV.to_vec(), "dev".to_string(), vec![0xbb; 32])];
     assert_eq!(heads(&pool, &id).await, stored);
 
-    assert_eq!(reconcile(&pool, &bus, &reads, &id, None).await.unwrap(), Reconciled::Applied(0));
+    assert_eq!(reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap(), Reconciled::Applied(0));
     assert_eq!(events(&pool, &id).await.len(), 2, "an unchanged state emits nothing");
     forget_all(&pool, &[id]).await;
 }
@@ -235,11 +235,11 @@ async fn a_head_change_emits_one_push_and_a_return_another() {
     let reads = FakeReads::default();
     let (a, b) = (branch(MAIN, "main", 0xaa), branch(MAIN, "main", 0xbb));
     reads.set_branches(vec![a.clone()]);
-    reconcile(&pool, &bus, &reads, &id, None).await.unwrap();
+    reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap();
     reads.set_branches(vec![b.clone()]);
-    assert_eq!(reconcile(&pool, &bus, &reads, &id, None).await.unwrap(), Reconciled::Applied(1));
+    assert_eq!(reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap(), Reconciled::Applied(1));
     reads.set_branches(vec![a.clone()]);
-    assert_eq!(reconcile(&pool, &bus, &reads, &id, None).await.unwrap(), Reconciled::Applied(1));
+    assert_eq!(reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap(), Reconciled::Applied(1));
 
     let want = vec![created(&id, &a), pushed(&id, &a, &b, None), pushed(&id, &b, &a, None)];
     assert_eq!(events(&pool, &id).await, want, "A to B to A: two pushes, each with its previous head");
@@ -256,9 +256,9 @@ async fn a_gone_branch_emits_branch_deleted_with_its_last_head() {
     let reads = FakeReads::default();
     let (main, dev) = (branch(MAIN, "main", 0xaa), branch(DEV, "dev", 0xbb));
     reads.set_branches(vec![main.clone(), dev.clone()]);
-    reconcile(&pool, &bus, &reads, &id, None).await.unwrap();
+    reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap();
     reads.set_branches(vec![main.clone()]);
-    assert_eq!(reconcile(&pool, &bus, &reads, &id, None).await.unwrap(), Reconciled::Applied(1));
+    assert_eq!(reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap(), Reconciled::Applied(1));
 
     assert_eq!(events(&pool, &id).await, vec![created(&id, &main), created(&id, &dev), deleted(&id, &dev)]);
     assert_eq!(heads(&pool, &id).await, vec![(MAIN.to_vec(), "main".to_string(), vec![0xaa; 32])]);
@@ -274,7 +274,7 @@ async fn a_hint_fills_pushed_by_only_when_its_revision_is_the_new_head() {
     let reads = FakeReads::default();
     let (a, b, c) = (branch(MAIN, "main", 0xaa), branch(MAIN, "main", 0xbb), branch(MAIN, "main", 0xcc));
     reads.set_branches(vec![a.clone()]);
-    reconcile(&pool, &bus, &reads, &id, None).await.unwrap();
+    reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap();
 
     let matching = Hint {
         branch: MAIN.to_vec(),
@@ -283,9 +283,9 @@ async fn a_hint_fills_pushed_by_only_when_its_revision_is_the_new_head() {
         revision_number: 7,
     };
     reads.set_branches(vec![b.clone()]);
-    reconcile(&pool, &bus, &reads, &id, Some(&matching)).await.unwrap();
+    reconcile(&pool, &bus, &reads, &id, std::slice::from_ref(&matching)).await.unwrap();
     reads.set_branches(vec![c.clone()]);
-    reconcile(&pool, &bus, &reads, &id, Some(&matching)).await.unwrap();
+    reconcile(&pool, &bus, &reads, &id, std::slice::from_ref(&matching)).await.unwrap();
 
     let want = vec![created(&id, &a), pushed(&id, &a, &b, Some(&matching)), pushed(&id, &b, &c, None)];
     assert_eq!(events(&pool, &id).await, want, "a hint for an older revision fills nothing");
@@ -301,12 +301,12 @@ async fn a_lock_emits_locked_its_release_unlocked_and_an_owner_change_both() {
     let reads = FakeReads::default();
     let (mine, theirs) = (lock("p1"), lock("p2"));
     reads.set_locks(vec![mine.clone()]);
-    assert_eq!(reconcile(&pool, &bus, &reads, &id, None).await.unwrap(), Reconciled::Applied(1));
+    assert_eq!(reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap(), Reconciled::Applied(1));
     reads.set_locks(vec![theirs.clone()]);
-    assert_eq!(reconcile(&pool, &bus, &reads, &id, None).await.unwrap(), Reconciled::Applied(2));
+    assert_eq!(reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap(), Reconciled::Applied(2));
     assert_eq!(held(&pool, &id).await, vec![(MAIN.to_vec(), HASH.to_vec(), theirs.path.clone(), "p2".to_string())]);
     reads.set_locks(vec![]);
-    assert_eq!(reconcile(&pool, &bus, &reads, &id, None).await.unwrap(), Reconciled::Applied(1));
+    assert_eq!(reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap(), Reconciled::Applied(1));
 
     let want = vec![
         lock_changed(&id, &mine, true),
@@ -330,7 +330,7 @@ async fn a_pending_or_absent_repository_reads_nothing_and_emits_nothing() {
     reads.hang.store(true, Ordering::SeqCst);
 
     for id in [pending, absent] {
-        assert_eq!(reconcile(&pool, &bus, &reads, &id, None).await.unwrap(), Reconciled::Absent, "no read: it would hang");
+        assert_eq!(reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap(), Reconciled::Absent, "no read: it would hang");
         assert!(events(&pool, &id).await.is_empty());
         assert!(heads(&pool, &id).await.is_empty());
     }
@@ -350,16 +350,16 @@ async fn a_failure_after_an_emit_rolls_back_the_state_and_the_emits() {
         ..lock("p1")
     };
     reads.set_locks(vec![malformed]);
-    reconcile(&pool, &bus, &reads, &id, None).await.expect_err("a lock on a 3-byte branch id breaks its CHECK");
+    reconcile(&pool, &bus, &reads, &id, &[]).await.expect_err("a lock on a 3-byte branch id breaks its CHECK");
     assert!(events(&pool, &id).await.is_empty(), "the branch_created emitted before the failure rolled back");
     assert!(heads(&pool, &id).await.is_empty());
 
     reads.set_locks(vec![]);
     reads.hang.store(true, Ordering::SeqCst);
-    let past = reconcile_within(&pool, &bus, &reads, &id, None, Duration::ZERO).await;
+    let past = reconcile_within(&pool, &bus, &reads, &id, &[], Duration::ZERO).await;
     assert!(past.expect_err("a read past its deadline fails").to_string().contains("deadline"));
     reads.hang.store(false, Ordering::SeqCst);
-    assert_eq!(reconcile(&pool, &bus, &reads, &id, None).await.unwrap(), Reconciled::Applied(1), "the row lock was released");
+    assert_eq!(reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap(), Reconciled::Applied(1), "the row lock was released");
     forget_all(&pool, &[id]).await;
 }
 
@@ -372,18 +372,18 @@ async fn two_reconciles_racing_on_one_change_emit_once() {
     let reads = Arc::new(FakeReads::default());
     let (a, b) = (branch(MAIN, "main", 0xaa), branch(MAIN, "main", 0xbb));
     reads.set_branches(vec![a.clone()]);
-    reconcile(&pool, &bus, &*reads, &id, None).await.unwrap();
+    reconcile(&pool, &bus, &*reads, &id, &[]).await.unwrap();
 
     reads.set_branches(vec![b.clone()]);
     let (entered, release) = reads.park();
     let first = tokio::spawn({
         let (pool, bus, reads) = (pool.clone(), bus.clone(), reads.clone());
-        async move { reconcile(&pool, &bus, &*reads, &id, None).await.unwrap() }
+        async move { reconcile(&pool, &bus, &*reads, &id, &[]).await.unwrap() }
     });
     entered.notified().await;
     let second = tokio::spawn({
         let (pool, bus, reads) = (pool.clone(), bus.clone(), reads.clone());
-        async move { reconcile(&pool, &bus, &*reads, &id, None).await.unwrap() }
+        async move { reconcile(&pool, &bus, &*reads, &id, &[]).await.unwrap() }
     });
     blocked_on_lock(&pool, RECONCILE_LOCK).await;
     release.notify_one();
@@ -407,13 +407,13 @@ async fn a_newer_snapshot_waiting_on_the_row_lock_commits_after_the_older_one() 
     let (entered, release) = reads.park();
     let older = tokio::spawn({
         let (pool, bus, reads) = (pool.clone(), bus.clone(), reads.clone());
-        async move { reconcile(&pool, &bus, &*reads, &id, None).await.unwrap() }
+        async move { reconcile(&pool, &bus, &*reads, &id, &[]).await.unwrap() }
     });
     entered.notified().await;
     reads.set_branches(vec![b.clone()]);
     let newer = tokio::spawn({
         let (pool, bus, reads) = (pool.clone(), bus.clone(), reads.clone());
-        async move { reconcile(&pool, &bus, &*reads, &id, None).await.unwrap() }
+        async move { reconcile(&pool, &bus, &*reads, &id, &[]).await.unwrap() }
     });
     blocked_on_lock(&pool, RECONCILE_LOCK).await;
     release.notify_one();
@@ -440,7 +440,7 @@ async fn an_unregister_during_a_reconcile_waits_and_leaves_no_state_or_later_eve
     let (entered, release) = reads.park();
     let running = tokio::spawn({
         let (pool, bus, reads) = (pool.clone(), bus.clone(), reads.clone());
-        async move { reconcile(&pool, &bus, &*reads, &id, None).await.unwrap() }
+        async move { reconcile(&pool, &bus, &*reads, &id, &[]).await.unwrap() }
     });
     entered.notified().await;
     let svc = Arc::new(svc);
@@ -465,7 +465,7 @@ async fn an_unregister_during_a_reconcile_waits_and_leaves_no_state_or_later_eve
     let order = vec!["lore.branch_created", "lore.lock_changed", "lore.repository_changed"];
     assert_eq!(all, order, "the reconcile committed before the unregister");
 
-    assert_eq!(reconcile(&pool, &bus, &*reads, &id, None).await.unwrap(), Reconciled::Absent);
+    assert_eq!(reconcile(&pool, &bus, &*reads, &id, &[]).await.unwrap(), Reconciled::Absent);
     assert_eq!(events(&pool, &id).await.len(), 2, "nothing after the unregister");
     forget_all(&pool, &[id]).await;
 }

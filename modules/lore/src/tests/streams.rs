@@ -1,8 +1,10 @@
 //! The bridge's streams and sweep against the fake loreserver on loopback, over live Postgres:
-//! a stream reconciles once its headers arrived, hints coalesce and carry the pusher, the sweep
-//! catches a dropped event, opens a new repository's stream and closes an unregistered one's, a
-//! complete sweep is recorded in the readiness, and a refused setup costs one mint. Each test's
-//! sweep is scoped to its own repositories. Waits poll for a state with a ceiling; none races a clock.
+//! a stream reconciles once its headers arrived, hints coalesce and carry the pusher, pushes on two
+//! branches each keep their pusher, the sweep catches a dropped event, names the pusher of a push
+//! whose hinted reconcile is backed off, opens a new repository's stream and closes an
+//! unregistered one's, a complete sweep is recorded in the readiness, and a refused setup costs one
+//! mint and ends the sweep at its first repository. Each test's sweep is scoped to its own
+//! repositories. Waits poll for a state with a ceiling; none races a clock.
 
 use super::bridge_config::{bridge_vars, config_of};
 use super::fake_lore::{wire_branch, FakeLore};
@@ -14,11 +16,12 @@ use crate::client::LoreClient;
 use crate::leader::Health;
 use crate::reconcile::{Branch, Hint};
 use crate::streams::Streams;
-use crate::token::TokenCache;
+use crate::token::{is_setup_error, TokenCache};
 use bus::Bus;
 use lore_wire::lore::notification::{event, BranchPushed as WirePushed, Event, ResourceLocked};
 
 const MAIN: [u8; 16] = [1; 16];
+const SIDE: [u8; 16] = [2; 16];
 
 struct Rig {
     pool: PgPool,
@@ -47,6 +50,18 @@ impl Rig {
         self.fake.state.lock().unwrap().branches = vec![wire_branch(&MAIN, "main", &[head; 32])];
     }
 
+    fn set_heads(&self, main: u8, side: u8) {
+        self.fake.state.lock().unwrap().branches =
+            vec![wire_branch(&MAIN, "main", &[main; 32]), wire_branch(&SIDE, "side", &[side; 32])];
+    }
+
+    /// The next `BranchList` parks: the first is notified once it entered, the second releases it.
+    fn hold_branch_list(&self) -> (Arc<Notify>, Arc<Notify>) {
+        let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        self.fake.state.lock().unwrap().hold_branch_list = Some((entered.clone(), release.clone()));
+        (entered, release)
+    }
+
     /// The `BranchList` calls of `id` the fake saw.
     fn branch_lists(&self, id: &RepositoryId) -> usize {
         self.fake.seen().iter().filter(|s| s.method == "BranchList" && s.partition.as_deref() == Some(&id[..])).count()
@@ -55,6 +70,28 @@ impl Rig {
 
 fn main_at(head: u8) -> Branch {
     Branch { id: MAIN.to_vec(), name: "main".into(), head: vec![head; 32] }
+}
+
+fn side_at(head: u8) -> Branch {
+    Branch { id: SIDE.to_vec(), name: "side".into(), head: vec![head; 32] }
+}
+
+/// The stream's report that `by` pushed revision `number` of `head` to `branch`.
+fn push_event(id: &RepositoryId, branch: &[u8; 16], head: u8, by: &str, number: u64) -> Event {
+    Event {
+        repository: id.to_vec().into(),
+        event: Some(event::Event::BranchPushed(WirePushed {
+            revision: vec![head; 32].into(),
+            revision_number: number,
+            branch: branch.to_vec().into(),
+            user_id: by.into(),
+        })),
+        ..Default::default()
+    }
+}
+
+fn push_hint(branch: &[u8; 16], head: u8, by: &str, number: u64) -> Hint {
+    Hint { branch: branch.to_vec(), revision: vec![head; 32], pushed_by: by.into(), revision_number: number }
 }
 
 fn lock_event(id: &RepositoryId) -> Event {
@@ -150,6 +187,78 @@ async fn hints_coalesce_into_one_reconcile_and_a_push_names_its_pusher() {
 }
 
 #[tokio::test]
+async fn pushes_on_two_branches_before_one_reconcile_each_name_their_pusher() {
+    let Some(rig) = rig().await else { return };
+    let id = fresh_id(&rig.pool).await;
+    insert_row(&rig.pool, &id).await;
+    rig.set_heads(0xaa, 0xaa);
+    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]);
+    streams.open(id);
+    let activity = streams.activity(&id).unwrap();
+    until("the reconcile of the open", || activity.reconciles() == 1).await;
+
+    // A lock event's reconcile parks inside BranchList while a push on each branch arrives.
+    let (entered, release) = rig.hold_branch_list();
+    rig.fake.publish(lock_event(&id));
+    entered.notified().await;
+    rig.fake.publish(push_event(&id, &MAIN, 0xbb, "ana", 7));
+    rig.fake.publish(push_event(&id, &SIDE, 0xcc, "bob", 9));
+    until("three hints heard", || activity.hints() == 3).await;
+    // The parked one reads the old heads; the next one, which holds both pushes, parks until the
+    // heads moved, so it alone commits both.
+    let (entered, next) = rig.hold_branch_list();
+    release.notify_one();
+    entered.notified().await;
+    rig.set_heads(0xbb, 0xcc);
+    next.notify_one();
+    until("the reconcile of both pushes", || activity.reconciles() == 3 && !activity.pending()).await;
+
+    let want = vec![
+        created(&id, &main_at(0xaa)),
+        created(&id, &side_at(0xaa)),
+        pushed(&id, &main_at(0xaa), &main_at(0xbb), Some(&push_hint(&MAIN, 0xbb, "ana", 7))),
+        pushed(&id, &side_at(0xaa), &side_at(0xcc), Some(&push_hint(&SIDE, 0xcc, "bob", 9))),
+    ];
+    assert_eq!(events(&rig.pool, &id).await, want);
+    drop(streams);
+    forget_all(&rig.pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn a_sweep_while_the_hinted_reconcile_backs_off_names_the_pusher() {
+    let Some(rig) = rig().await else { return };
+    let id = fresh_id(&rig.pool).await;
+    insert_row(&rig.pool, &id).await;
+    rig.set_head(0xaa);
+    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]);
+    streams.open(id);
+    let activity = streams.activity(&id).unwrap();
+    until("the reconcile of the open", || activity.reconciles() == 1).await;
+
+    // The push's reconcile fails and backs off (1 s), keeping the push for its retry.
+    rig.fake.state.lock().unwrap().fail_branch_list = 1;
+    rig.set_head(0xbb);
+    rig.fake.publish(push_event(&id, &MAIN, 0xbb, "ana", 7));
+    until("the hinted reconcile failed", || rig.fake.state.lock().unwrap().fail_branch_list == 0).await;
+    until("the push kept for the retry", || activity.held_pushes() == 1).await;
+
+    streams.sweep().await.unwrap();
+    // A retry that beat the sweep would show here as a fourth call, failing the test rather than
+    // passing it without the sweep's path.
+    assert_eq!(rig.branch_lists(&id), 3, "the open, the failed hinted reconcile, the sweep");
+    let want = vec![
+        created(&id, &main_at(0xaa)),
+        pushed(&id, &main_at(0xaa), &main_at(0xbb), Some(&push_hint(&MAIN, 0xbb, "ana", 7))),
+    ];
+    assert_eq!(events(&rig.pool, &id).await, want, "the sweep committed the push with its pusher");
+    until("the retry", || activity.reconciles() == 2).await;
+    assert_eq!(activity.held_pushes(), 0, "the retry's success drops the push");
+    assert_eq!(events(&rig.pool, &id).await, want, "the retry found nothing new");
+    drop(streams);
+    forget_all(&rig.pool, &[id]).await;
+}
+
+#[tokio::test]
 async fn the_sweep_catches_a_dropped_event() {
     let Some(rig) = rig().await else { return };
     let id = fresh_id(&rig.pool).await;
@@ -230,17 +339,21 @@ async fn a_complete_sweep_restarts_the_stall_clock() {
 }
 
 #[tokio::test]
-async fn a_refused_mint_costs_one_mint_per_sweep_period() {
+async fn a_refused_mint_costs_one_mint_per_sweep_period_and_ends_each_sweep() {
     let Some(rig) = rig().await else { return };
-    let id = fresh_id(&rig.pool).await;
-    insert_row(&rig.pool, &id).await;
+    let (first, second) = (fresh_id(&rig.pool).await, fresh_id(&rig.pool).await);
+    insert_row(&rig.pool, &first).await;
+    insert_row(&rig.pool, &second).await;
     let mint = Mint::answering(vec![Err(Error::new(Status::Forbidden, "no lore role"))]);
-    let mut streams = rig.streams(mint.clone(), &[id]);
+    let mut streams = rig.streams(mint.clone(), &[first, second]);
     let e = streams.sweep().await.expect_err("a refused setup fails the sweep");
-    assert!(e.to_string().contains("1 of 1 repositories"), "{e}");
-    streams.sweep().await.expect_err("and the next one");
-    assert_eq!(mint.calls(), 1, "the sweeps and the stream share one refused mint");
+    assert!(is_setup_error(&e), "{e:#}");
+    assert_eq!(streams.swept(), 1, "the sweep ended at its first repository");
+    let e = streams.sweep().await.expect_err("and the next one");
+    assert!(is_setup_error(&e), "{e:#}");
+    assert_eq!(streams.swept(), 2, "one reconcile per sweep");
+    assert_eq!(mint.calls(), 1, "the sweeps and the streams share one refused mint");
     assert!(rig.fake.seen().is_empty(), "nothing reached loreserver");
     drop(streams);
-    forget_all(&rig.pool, &[id]).await;
+    forget_all(&rig.pool, &[first, second]).await;
 }

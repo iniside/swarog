@@ -56,6 +56,8 @@ pub(super) struct FakeState {
     pub(super) stall_subscribe: bool,
     /// `Subscribe` answers its headers once this is notified.
     pub(super) hold_subscribe: Option<Arc<Notify>>,
+    /// The next this many `BranchList` calls answer `UNAVAILABLE`.
+    pub(super) fail_branch_list: usize,
     /// The next `BranchList` notifies the first, then waits for the second before it answers.
     pub(super) hold_branch_list: Option<(Arc<Notify>, Arc<Notify>)>,
     /// The partition of each `Subscribe` that answered its headers.
@@ -203,6 +205,10 @@ impl RevisionService for FakeLore {
         self.check("BranchList", &request)?;
         let (stall, hold) = {
             let mut state = self.state.lock().unwrap();
+            if state.fail_branch_list > 0 {
+                state.fail_branch_list -= 1;
+                return Err(GrpcStatus::unavailable("the fake fails this BranchList"));
+            }
             (state.stall, state.hold_branch_list.take())
         };
         if let Some((entered, release)) = hold {

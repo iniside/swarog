@@ -12,6 +12,24 @@ use tokio::time::Instant;
 
 use crate::bridge::{BridgeConfig, Secret, CLIENT_ID_VAR, CLIENT_SECRET_VAR};
 
+/// The bridge's setup is refused: the mint refused the client, or loreserver refused a renewed
+/// token. Every call meets it until the operator fixes the setup, so a sweep stops at it.
+#[derive(Debug)]
+pub(crate) struct SetupError(pub(crate) String);
+
+impl std::fmt::Display for SetupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for SetupError {}
+
+/// Whether `e` is a [`SetupError`].
+pub(crate) fn is_setup_error(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<SetupError>().is_some()
+}
+
 /// A cached token is renewed once less than this remains of its life.
 pub(crate) const RENEW_MARGIN: Duration = Duration::from_secs(120);
 
@@ -55,7 +73,7 @@ impl TokenCache {
         let now = Instant::now();
         match &*state {
             State::Cached { token, renew_at } if now < *renew_at => return Ok(token.clone()),
-            State::Refused { reason, until } if now < *until => anyhow::bail!("{reason}"),
+            State::Refused { reason, until } if now < *until => return Err(SetupError(reason.clone()).into()),
             _ => {}
         }
         let minted = self
@@ -80,7 +98,7 @@ impl TokenCache {
                 };
                 tracing::error!("{reason}");
                 *state = State::Refused { reason: reason.clone(), until: now + self.setup_retry };
-                Err(anyhow::anyhow!(reason))
+                Err(SetupError(reason).into())
             }
             Err(e) => Err(anyhow::anyhow!("lore bridge: minting the service token failed: {e}")),
         }
