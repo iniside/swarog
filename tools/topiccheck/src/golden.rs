@@ -32,9 +32,11 @@
 //! `api/*/api/src/lib.rs` — and the run dies with a per-entry fix if the two drift.
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use bus::HistoryPolicy;
+
+use crate::workspace_root;
 
 /// Header written at the top of the golden file; `#`-prefixed lines are ignored when
 /// comparing, so the header never participates in the diff.
@@ -84,12 +86,6 @@ const GOLDEN_HEADER: &str = "\
 /// Repo-relative location of the committed golden (mirrors
 /// `docs/reference/public-api-baseline/`).
 const GOLDEN_REL: &str = "docs/reference/contract-golden/contracts.txt";
-
-/// The workspace root, derived from this crate's manifest dir (`tools/topiccheck`), so
-/// the check finds the committed golden from both `cargo run` and `cargo test`.
-fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
-}
 
 /// The generated rpc modules, each referenced DIRECTLY (so a renamed/removed trait
 /// breaks this tool at compile time, the `defined_topics` idiom) and labeled with its

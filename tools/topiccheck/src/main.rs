@@ -221,7 +221,9 @@ fn defined_topics() -> Vec<Contract> {
     ]
 }
 
-/// The repository root, which the define-site scan walks.
+/// The repository root, derived from this crate's manifest dir (`tools/topiccheck`) so it
+/// holds under both `cargo run` and `cargo test`: the define-site scan walks it and
+/// `golden` finds the committed golden under it.
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -565,6 +567,45 @@ fn run_profile(
     Ok((seam, advisory, subscribed))
 }
 
+/// The seams that span the whole run rather than one profile: drift between the
+/// `bus::define` pairs `on_disk` and the `defined` list, and entries of `allow` that
+/// every profile in `per_profile` now subscribes. Prints each finding to stderr; true
+/// when any exists, which fails both `--strict` and `--durability-strict`.
+fn run_wide_seams(
+    on_disk: &BTreeSet<(String, u32)>,
+    defined: &[Contract],
+    allow: &[&str],
+    per_profile: &[SubscribedKeys],
+) -> bool {
+    let drift = define_site_drift(on_disk, defined);
+    if !drift.is_empty() {
+        eprintln!(
+            "topiccheck: DEFINE-SITE DRIFT (SEAM) — defined_topics() \
+             (tools/topiccheck/src/main.rs) disagrees with the `bus::define` calls on disk:"
+        );
+        for d in &drift {
+            eprintln!("  - {d}");
+        }
+    }
+    let stale = stale_allowances(allow, per_profile);
+    if !stale.is_empty() {
+        eprintln!(
+            "topiccheck: STALE ALLOWANCE (SEAM) — topic(s) in ALLOW_UNSUBSCRIBED now have a \
+             durable subscriber in every profile; remove the entry:"
+        );
+        for t in &stale {
+            eprintln!("  - {t}");
+        }
+    }
+    !drift.is_empty() || !stale.is_empty()
+}
+
+/// Whether the run exits non-zero: `--durability-strict` on any seam, `--strict` on any
+/// seam or advisory finding.
+fn fails_run(strict: bool, durability_strict: bool, any_seam: bool, any_advisory: bool) -> bool {
+    (durability_strict && any_seam) || (strict && (any_seam || any_advisory))
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // No auth env needed: Admin::init no longer reads ADMIN_USER/ADMIN_PASS — session
@@ -601,18 +642,6 @@ async fn main() -> anyhow::Result<()> {
     let mut any_seam = false;
     let mut any_advisory = false;
 
-    let drift = define_site_drift(&define_sites::event_define_sites(&workspace_root()), &defined);
-    if !drift.is_empty() {
-        any_seam = true;
-        eprintln!(
-            "topiccheck: DEFINE-SITE DRIFT (SEAM) — defined_topics() \
-             (tools/topiccheck/src/main.rs) disagrees with the `bus::define` calls on disk:"
-        );
-        for d in &drift {
-            eprintln!("  - {d}");
-        }
-    }
-
     let mut per_profile = Vec::new();
     for (name, profile) in [
         ("Monolith", DeploymentProfile::Monolith),
@@ -624,17 +653,12 @@ async fn main() -> anyhow::Result<()> {
         per_profile.push(subscribed);
     }
 
-    let stale = stale_allowances(ALLOW_UNSUBSCRIBED, &per_profile);
-    if !stale.is_empty() {
-        any_seam = true;
-        eprintln!(
-            "topiccheck: STALE ALLOWANCE (SEAM) — topic(s) in ALLOW_UNSUBSCRIBED now have a \
-             durable subscriber in every profile; remove the entry:"
-        );
-        for t in &stale {
-            eprintln!("  - {t}");
-        }
-    }
+    any_seam |= run_wide_seams(
+        &define_sites::event_define_sites(&workspace_root()),
+        &defined,
+        ALLOW_UNSUBSCRIBED,
+        &per_profile,
+    );
 
     if !any_seam && !any_advisory {
         println!(
@@ -645,10 +669,7 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
-    if durability_strict && any_seam {
-        std::process::exit(1);
-    }
-    if strict && (any_seam || any_advisory) {
+    if fails_run(strict, durability_strict, any_seam, any_advisory) {
         std::process::exit(1);
     }
     Ok(())

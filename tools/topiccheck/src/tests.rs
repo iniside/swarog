@@ -265,3 +265,19 @@ fn define_site_drift_names_a_missing_and_a_stale_contract() {
     assert!(drift[0].starts_with("b v2:") && drift[0].contains("lacks it"), "{drift:#?}");
     assert!(drift[1].starts_with("c v1:") && drift[1].contains("no `bus::define`"), "{drift:#?}");
 }
+
+/// The fold `main` uses: drift alone, with no stale allowance, is a run-wide seam and
+/// fails both strict flags; the agreeing set is not.
+#[test]
+fn define_site_drift_fails_the_strict_run() {
+    let on_disk = contracts(&[("a", 1), ("b", 2)]);
+    let per_profile = vec![contracts(&[("a", 1)]), contracts(&[("a", 1)])];
+    let agreeing = run_wide_seams(&on_disk, &defs(&[("a", 1), ("b", 2)]), &[], &per_profile);
+    assert!(!agreeing, "an agreeing define-site set is no seam");
+    assert!(!fails_run(true, true, agreeing, false));
+    let drifted = run_wide_seams(&on_disk, &defs(&[("a", 1)]), &[], &per_profile);
+    assert!(drifted, "a define site missing from defined_topics() must be a seam");
+    assert!(fails_run(true, false, drifted, false), "--strict must fail on drift");
+    assert!(fails_run(false, true, drifted, false), "--durability-strict must fail on drift");
+    assert!(!fails_run(false, false, drifted, false), "advisory run exits 0");
+}
