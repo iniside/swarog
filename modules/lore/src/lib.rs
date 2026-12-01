@@ -187,7 +187,9 @@ impl Module for Lore {
             Some(config) => {
                 tracing::info!(url = %config.url, "lore: the event bridge is configured");
                 let mint = registry.require::<dyn ServiceTokens>(accountsapi::service_tokens_rpc::REGISTRY_KEY);
-                let _ = self.bridge.set(bridge::Bridge::new(config, mint));
+                self.bridge
+                    .set(bridge::Bridge::new(config, mint))
+                    .map_err(|_| anyhow::anyhow!("lore.init ran twice"))?;
             }
             None => tracing::info!("lore: LORE_GRPC_URL unset, so no event bridge"),
         }

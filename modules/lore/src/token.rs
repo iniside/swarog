@@ -1,5 +1,6 @@
 //! The bridge's service token: minted through accounts' `ServiceTokens` for the bridge client and
-//! lore's audience, cached, and renewed when under [`RENEW_MARGIN`] remains or loreserver refuses it.
+//! lore's audience, cached, and renewed when under [`RENEW_MARGIN`] remains (half the life of a short
+//! token, see `reuse_for`) or loreserver refuses it.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,6 +14,9 @@ use crate::bridge::{BridgeConfig, Secret, CLIENT_ID_VAR, CLIENT_SECRET_VAR};
 
 /// A cached token is renewed once less than this remains of its life.
 pub(crate) const RENEW_MARGIN: Duration = Duration::from_secs(120);
+
+/// The least time a minted token is reused, however short its life.
+pub(crate) const MIN_REUSE: Duration = Duration::from_secs(1);
 
 pub(crate) struct TokenCache {
     mint: Arc<dyn ServiceTokens>,
@@ -62,7 +66,7 @@ impl TokenCache {
             Ok(minted) => {
                 let life = Duration::from_secs(u64::try_from(minted.expires_in_secs).unwrap_or(0));
                 let token = Secret::new(minted.token);
-                *state = State::Cached { token: token.clone(), renew_at: now + life.saturating_sub(RENEW_MARGIN) };
+                *state = State::Cached { token: token.clone(), renew_at: now + reuse_for(life) };
                 Ok(token)
             }
             Err(e) if matches!(e.status, Status::Forbidden | Status::Unauthorized) => {
@@ -89,4 +93,12 @@ impl TokenCache {
             *state = State::Empty;
         }
     }
+}
+
+/// How long a token with `life` left is reused: until [`RENEW_MARGIN`] remains, or half its life when
+/// that is no more than twice the margin, and never less than [`MIN_REUSE`], so a short-lived token
+/// is not minted again on every call.
+fn reuse_for(life: Duration) -> Duration {
+    let reuse = if life > 2 * RENEW_MARGIN { life - RENEW_MARGIN } else { life / 2 };
+    reuse.max(MIN_REUSE)
 }

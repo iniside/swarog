@@ -81,11 +81,13 @@ async fn ids_that_are_not_16_bytes_are_skipped() {
         let mut state = fake.state.lock().unwrap();
         state.branches = vec![
             wire_branch(&[1; 15], "short", b"h"),
+            wire_branch(&[3; 17], "long", b"h"),
             wire_branch(&MAIN, "main", b"head-a"),
             lore_wire::lore::revision::v1::BranchListResponse { branch: None },
         ];
         state.locks = vec![
             wire_lock(&[2; 3], b"hash", "a.txt", "ana"),
+            wire_lock(&[4; 17], b"hash", "c.txt", "cy"),
             lore_wire::urc::lock::Lock { resource: None, owner: "ana".into(), locked_at: None },
             wire_lock(&DEV, b"hash", "b.txt", "bo"),
         ];
@@ -139,6 +141,35 @@ async fn a_read_past_its_deadline_fails() {
         shown.contains("BranchList past its deadline") || shown.contains("BranchList: Cancelled") || shown.contains("BranchList: DeadlineExceeded"),
         "{shown}"
     );
+}
+
+/// A guard over a call that must end by itself: a hang fails the test instead of the run.
+async fn ends<T>(call: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(10), call).await.expect("the call never ended")
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_mint_past_the_deadline_fails_the_call() {
+    let config = http_config("127.0.0.1:1".parse().unwrap());
+    let mint = Mint::stalled();
+    let tokens = Arc::new(TokenCache::new(mint.clone(), &config));
+    let lore = LoreClient::with_deadline(&config, tokens, Duration::from_millis(200)).unwrap();
+    let e = ends(lore.branches(&REPO)).await.expect_err("a stalled mint fails the call");
+    assert_eq!(e.to_string(), "lore: BranchList past its deadline");
+    assert_eq!(mint.calls(), 1);
+}
+
+#[tokio::test]
+async fn a_subscribe_past_the_deadline_fails() {
+    let fake = FakeLore::default();
+    fake.state.lock().unwrap().stall_subscribe = true;
+    let addr = fake.serve(None).await;
+    let config = http_config(addr);
+    let tokens = Arc::new(TokenCache::new(Mint::answering(vec![token("t1")]), &config));
+    let lore = LoreClient::with_deadline(&config, tokens, Duration::from_millis(500)).unwrap();
+    // The fake never answers, so the deadline is the only way the call ends.
+    let e = ends(lore.subscribe(&REPO)).await.expect_err("a stalled Subscribe fails");
+    assert_eq!(e.to_string(), "lore: Subscribe past its deadline");
 }
 
 #[tokio::test]
@@ -200,7 +231,9 @@ async fn https_with_the_configured_ca_reads_lore() {
     let (config, _file) = https_config(addr, &ca, "trusted-ca.pem");
     let lore = client(&config, Mint::answering(vec![token("t1")]));
     assert_eq!(lore.branches(&REPO).await.unwrap().len(), 1);
-    assert_eq!(fake.seen()[0].bearer.as_deref(), Some("Bearer t1"));
+    let seen = fake.seen();
+    assert_eq!(seen[0].bearer.as_deref(), Some("Bearer t1"));
+    assert_eq!(seen[0].scheme.as_deref(), Some("https"), "a TLS call names https as its scheme");
 }
 
 #[tokio::test]

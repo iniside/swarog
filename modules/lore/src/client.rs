@@ -59,12 +59,17 @@ impl LoreClient {
             .authority()
             .ok_or_else(|| anyhow::anyhow!("lore bridge: {} has no host", config.url))?;
         // Built with any tonic TLS feature, tonic's connector refuses an https URI that has no tonic
-        // TLS config (tonic 0.14.9 src/transport/channel/service/connector.rs:79-93); TLS is ours.
+        // TLS config (tonic 0.14.9 src/transport/channel/service/connector.rs:79-93); TLS is ours, so
+        // the endpoint dials the plain URI. The origin is the configured URL: every request carries
+        // its scheme and authority, not the plain URI's (tonic's AddOrigin rewrites each request).
         let plain: Uri = format!("http://{authority}").parse()?;
         let connector = Connector {
             tls: config.tls.as_ref().map(|tls| (TlsConnector::from(tls.config.clone()), tls.server_name.clone())),
         };
-        let channel = Endpoint::from(plain).connect_timeout(deadline).connect_with_connector_lazy(connector);
+        let channel = Endpoint::from(plain)
+            .origin(config.url.clone())
+            .connect_timeout(deadline)
+            .connect_with_connector_lazy(connector);
         Ok(LoreClient { channel, tokens, deadline })
     }
 

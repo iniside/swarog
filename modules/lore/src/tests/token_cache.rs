@@ -1,22 +1,29 @@
-//! The token cache on a paused clock: reuse until two minutes remain, renewal on
+//! The token cache on a paused clock: reuse until two minutes remain (half the life of a short
+//! token, never less than [`MIN_REUSE`]), renewal on
 //! `UNAUTHENTICATED`, a setup error answered without minting until the sweep period passed.
 
 use super::bridge_config::{bridge_vars, config_of, AUDIENCE, SECRET};
 use super::*;
 use crate::bridge::{BridgeConfig, Secret, SWEEP_SECS_VAR};
-use crate::token::{TokenCache, RENEW_MARGIN};
+use crate::token::{TokenCache, MIN_REUSE, RENEW_MARGIN};
 use accountsapi::{ServiceToken, ServiceTokens};
 
 /// A `ServiceTokens` answering from `answers` in order and recording each request.
 #[derive(Default)]
 pub(super) struct Mint {
     answers: Mutex<VecDeque<Result<ServiceToken, Error>>>,
+    /// The mint records the request and never answers.
+    stalled: bool,
     requests: Mutex<Vec<(String, String, String)>>,
 }
 
 impl Mint {
     pub(super) fn answering(answers: Vec<Result<ServiceToken, Error>>) -> Arc<Mint> {
-        Arc::new(Mint { answers: Mutex::new(answers.into()), requests: Mutex::default() })
+        Arc::new(Mint { answers: Mutex::new(answers.into()), ..Mint::default() })
+    }
+
+    pub(super) fn stalled() -> Arc<Mint> {
+        Arc::new(Mint { stalled: true, ..Mint::default() })
     }
 
     pub(super) fn calls(&self) -> usize {
@@ -32,6 +39,9 @@ pub(super) fn token(value: &str) -> Result<ServiceToken, Error> {
 impl ServiceTokens for Mint {
     async fn mint_service_token(&self, client_id: String, secret: String, audience: String) -> Result<ServiceToken, Error> {
         self.requests.lock().unwrap().push((client_id, secret, audience));
+        if self.stalled {
+            std::future::pending::<()>().await;
+        }
         self.answers.lock().unwrap().pop_front().expect("the mint was asked more often than the test allows")
     }
 }
@@ -58,6 +68,25 @@ async fn a_token_is_reused_until_two_minutes_remain() {
     tokio::time::advance(Duration::from_secs(1)).await;
     assert_eq!(shown(cache.bearer().await), "t2");
     assert_eq!(mint.calls(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_short_lived_token_is_reused_for_half_its_life() {
+    let short = |value: &str, secs: i64| Ok(ServiceToken { token: value.into(), expires_in_secs: secs });
+    let mint = Mint::answering(vec![short("t1", 60), short("t2", 0), short("t3", 60)]);
+    let cache = TokenCache::new(mint.clone(), &bridge_config(60));
+    assert_eq!(shown(cache.bearer().await), "t1");
+    tokio::time::advance(Duration::from_secs(29)).await;
+    assert_eq!(shown(cache.bearer().await), "t1");
+    assert_eq!(mint.calls(), 1);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert_eq!(shown(cache.bearer().await), "t2");
+    // A token with no life left is still reused for the floor, not minted again on every call.
+    assert_eq!(shown(cache.bearer().await), "t2");
+    assert_eq!(mint.calls(), 2);
+    tokio::time::advance(MIN_REUSE).await;
+    assert_eq!(shown(cache.bearer().await), "t3");
+    assert_eq!(mint.calls(), 3);
 }
 
 #[tokio::test(start_paused = true)]

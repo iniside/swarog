@@ -1,7 +1,7 @@
 //! A fake loreserver for the bridge's tests: lore-wire's server side of `RevisionService`,
 //! `LockService` and `NotificationService` on a loopback HTTP/2 listener, in clear or over TLS. It
-//! records each call's partition, bearer and `grpc-timeout`, and answers `UNAUTHENTICATED` to a
-//! bearer other than the accepted one.
+//! records each call's scheme, partition, bearer and `grpc-timeout`, and answers `UNAUTHENTICATED`
+//! to a bearer other than the accepted one.
 
 use super::*;
 use futures::Stream;
@@ -25,10 +25,16 @@ use tonic::{Request, Response, Status as GrpcStatus};
 type Answer<T> = Result<Response<T>, GrpcStatus>;
 type Boxed<T> = Pin<Box<dyn Stream<Item = Result<T, GrpcStatus>> + Send>>;
 
+/// The `:scheme` of the HTTP request, handed to the gRPC handlers as an extension.
+#[derive(Clone)]
+struct RequestScheme(Option<String>);
+
 /// One call the fake answered or refused.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Seen {
     pub(super) method: &'static str,
+    /// The request's `:scheme`.
+    pub(super) scheme: Option<String>,
     pub(super) partition: Option<Vec<u8>>,
     pub(super) bearer: Option<String>,
     pub(super) timeout: Option<String>,
@@ -42,6 +48,8 @@ pub(super) struct FakeState {
     pub(super) accept: Option<String>,
     /// `BranchList` never answers.
     pub(super) stall: bool,
+    /// `Subscribe` never answers its headers.
+    pub(super) stall_subscribe: bool,
     pub(super) seen: Vec<Seen>,
     /// The `repository` of each `Subscribe` body.
     pub(super) subscribed: Vec<Vec<u8>>,
@@ -93,6 +101,7 @@ impl FakeLore {
         let metadata = request.metadata();
         let seen = Seen {
             method,
+            scheme: request.extensions().get::<RequestScheme>().and_then(|s| s.0.clone()),
             partition: metadata.get_bin(crate::client::PARTITION_KEY).and_then(|v| v.to_bytes().ok()).map(|b| b.to_vec()),
             bearer: metadata.get("authorization").and_then(|v| v.to_str().ok()).map(str::to_owned),
             timeout: metadata.get("grpc-timeout").and_then(|v| v.to_str().ok()).map(str::to_owned),
@@ -131,7 +140,9 @@ impl FakeLore {
                 let router = router.clone();
                 let tls = tls.clone();
                 tokio::spawn(async move {
-                    let svc = hyper::service::service_fn(move |req| {
+                    let svc = hyper::service::service_fn(move |mut req: hyper::Request<hyper::body::Incoming>| {
+                        let scheme = RequestScheme(req.uri().scheme_str().map(str::to_owned));
+                        req.extensions_mut().insert(scheme);
                         let mut router = router.clone();
                         async move { router.call(req).await }
                     });
@@ -228,6 +239,9 @@ impl NotificationService for FakeLore {
 
     async fn subscribe(&self, request: Request<SubscribeRequest>) -> Answer<Self::SubscribeStream> {
         self.check("Subscribe", &request)?;
+        if self.state.lock().unwrap().stall_subscribe {
+            std::future::pending::<()>().await;
+        }
         let (sender, receiver) = mpsc::unbounded_channel();
         {
             let mut state = self.state.lock().unwrap();
