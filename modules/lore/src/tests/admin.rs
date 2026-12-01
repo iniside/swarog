@@ -1207,3 +1207,25 @@ async fn force_unlock_prepares_from_the_row_and_sends_it_as_lore_locks_holds_it(
     assert!(e.msg.contains("global admin role") && e.msg.contains("lore-bridge"), "names the role and the client: {e:?}");
     forget(&pool, &[g, h]).await;
 }
+
+#[tokio::test]
+async fn force_unlock_of_a_lock_on_a_pending_repository_reads_as_already_released() {
+    let Some(pool) = migrated().await else { return };
+    let g = fresh_id(&pool).await;
+    committed(&pool, &g, &format!("t9g-pending-{}", to_hex(&g)), false, &[(1, "main")]).await;
+    lock_at(&pool, &g, 1, 1, "Maps/Big.umap", "p1", "now() - interval '1 day'").await;
+    let fake = FakeLore::default();
+    let admin = provider_over(&fake, pool.clone()).await;
+    let item = format!("{}.{}.{}", to_hex(&g), to_hex(&[1; 16]), to_hex(&[1]));
+
+    for (action, entity) in [(FORCE_UNLOCK, None), (REPO_FORCE_UNLOCK, Some(repo_ref(&g)))] {
+        let e = admin.prepare(prep(action, entity.clone(), Some(&item))).await.expect_err("not granted");
+        assert_eq!((e.status, e.msg.as_str()), (Status::NotFound, ALREADY_RELEASED), "{action}");
+        let call = InvokeCall { entity, item: Some(item.clone()), ..call(action, &[]) };
+        let out = admin.invoke(call).await.unwrap();
+        assert_eq!(out, InvokeOutcome::NoOp { message: ALREADY_RELEASED.into() }, "{action}");
+    }
+    assert!(fake.state.lock().unwrap().unlocked.is_empty(), "no Unlock reaches loreserver");
+    assert!(fake.seen().iter().all(|s| s.method != "Unlock"));
+    forget(&pool, &[g]).await;
+}
