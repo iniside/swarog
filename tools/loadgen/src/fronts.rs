@@ -405,8 +405,6 @@ pub fn classify_envelope_bytes(bytes: &[u8]) -> Outcome {
     }
 }
 
-/// A QUIC call that never reached a domain outcome. The edge's per-connection limiter answers an
-/// `ok:false` envelope, which arrives as `Remote`.
 pub fn classify_quic_error(err: &edge::Error) -> Failure {
     match err {
         edge::Error::Remote(message) if message.contains("rate limit") => Failure::RateLimited,
@@ -618,8 +616,6 @@ impl WsConn {
     }
 }
 
-/// Dials `/push` with the bearer and API key as headers, which spares the `hello` frame, and waits
-/// for the `ack`. A refusal at bind time is the server's typed close.
 async fn open_ws(url: &str, token: &str) -> Result<(SplitSink<WsSocket, Message>, SplitStream<WsSocket>), Failure> {
     let mut request = url.into_client_request().map_err(|_| Failure::ConnectFailed)?;
     let bearer = HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| Failure::ConnectFailed)?;
