@@ -343,6 +343,10 @@ It runs as the separate project `swarog-dev` with its own containers and data, s
 it never shares a database with the secure variant. The smoke test above works
 against it.
 
+A third overlay, `compose.loadgen.yaml`, is the load profile for `loadgen run`; it
+is used only with the other two, in the separate project `swarog-loadgen`
+(see [docs/reference/loadtest.md](docs/reference/loadtest.md)).
+
 Per-platform details (Linux, macOS, Windows) are in
 [docs/reference/platform-notes.md](docs/reference/platform-notes.md).
 
