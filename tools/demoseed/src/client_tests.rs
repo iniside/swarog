@@ -67,33 +67,54 @@ fn gateway(base: &str) -> Gateway {
 fn route_gives_verb_and_fills_an_id_template() {
     let row = route("characters.delete");
     assert_eq!((row.verb, row.path), ("DELETE", "/characters/{id}"));
-    assert_eq!(fill_path(row.method, row.path, &[("id", "c-1")]), "/characters/c-1");
+    assert_eq!(fill_path(row, &[("character_id", "c-1")]), "/characters/c-1");
 }
 
 #[test]
 fn route_fills_a_two_param_template() {
     let row = route("storage.get");
     assert_eq!(row.verb, "POST");
-    let path = fill_path(row.method, row.path, &[("key", "slot1"), ("collection", "saves")]);
+    let path = fill_path(row, &[("key", "slot1"), ("collection", "saves")]);
     assert_eq!(path, "/storage/saves/slot1/get");
 }
 
 #[test]
 fn route_without_params_is_the_template() {
     let row = route("characters.list");
-    assert_eq!(fill_path(row.method, row.path, &[]), "/characters");
+    assert_eq!(fill_path(row, &[]), "/characters");
+}
+
+/// The row's own `path_args` resolve each wildcard to the rpc param the caller names, so an
+/// op's call site names the param, never the wildcard.
+#[test]
+fn fill_path_resolves_wildcards_through_the_rows_path_args() {
+    let row = OpInfo {
+        method: "things.rename",
+        verb: "POST",
+        path: "/things/{id}/owners/{owner}",
+        auth: "player",
+        success: 200,
+        path_args: &[("owner_id", "owner"), ("thing_id", "id")],
+    };
+    assert_eq!(fill_path(&row, &[("owner_id", "o2"), ("thing_id", "t1")]), "/things/t1/owners/o2");
 }
 
 #[test]
-#[should_panic(expected = "missing path param \"id\"")]
+#[should_panic(expected = "missing path param \"edge_id\"")]
 fn missing_path_param_panics() {
-    fill_path("friends.accept", route("friends.accept").path, &[]);
+    fill_path(route("friends.accept"), &[]);
+}
+
+#[test]
+#[should_panic(expected = "missing path param \"edge_id\"")]
+fn a_path_param_named_by_its_wildcard_panics() {
+    fill_path(route("friends.accept"), &[("id", "e1")]);
 }
 
 #[test]
 #[should_panic(expected = "extra path param \"id\"")]
 fn extra_path_param_panics() {
-    fill_path("characters.list", route("characters.list").path, &[("id", "x")]);
+    fill_path(route("characters.list"), &[("id", "x")]);
 }
 
 #[test]
@@ -153,10 +174,10 @@ async fn call_returns_the_body_and_counts_the_op_covered() {
 async fn call_records_an_unexpected_status_and_does_not_abort() {
     let (base, lines) = canned(vec![(500, "boom"), (204, "")]);
     let gateway = gateway(&base);
-    let failed = gateway.call("characters.delete", &[("id", "c-9")], Caller::Player("t"), None, &[204]).await;
+    let failed = gateway.call("characters.delete", &[("character_id", "c-9")], Caller::Player("t"), None, &[204]).await;
     assert_eq!(failed, CallResult::Failed);
     assert_eq!(lines.recv().unwrap(), "DELETE /characters/c-9 HTTP/1.1");
-    let next = gateway.call("characters.delete", &[("id", "c-9")], Caller::Player("t"), None, &[204]).await;
+    let next = gateway.call("characters.delete", &[("character_id", "c-9")], Caller::Player("t"), None, &[204]).await;
     assert_eq!(next, CallResult::Ok { status: 204, body: Value::Null });
     let report = gateway.take_report();
     assert_eq!(

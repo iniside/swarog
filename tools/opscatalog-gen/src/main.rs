@@ -62,37 +62,38 @@ fn workspace_root() -> PathBuf {
 /// tool at compile time) with its `crate::module` label for the filesystem self-check.
 /// The hand-list mirrors topiccheck's `rpc_modules()`; wire-only modules (empty
 /// `route_bindings()`) are LISTED so a newly `#[http]`-bound method lands automatically and
-/// the self-check's completeness holds.
-fn rpc_modules() -> Vec<(&'static str, Vec<opsapi::RouteBinding>)> {
+/// the self-check's completeness holds. Each module's `describe()` manifest carries the
+/// per-arg path mapping `route_bindings()` does not.
+fn rpc_modules() -> Vec<(&'static str, Vec<opsapi::RouteBinding>, opsapi::DescribeManifest)> {
     vec![
-        ("accountsapi::auth_rpc", accountsapi::auth_rpc::route_bindings()),
-        ("accountsapi::client_directory_rpc", accountsapi::client_directory_rpc::route_bindings()),
-        ("accountsapi::directory_rpc", accountsapi::directory_rpc::route_bindings()),
-        ("accountsapi::service_tokens_rpc", accountsapi::service_tokens_rpc::route_bindings()),
-        ("accountsapi::token_state_rpc", accountsapi::token_state_rpc::route_bindings()),
-        ("accountsapi::token_verifier_rpc", accountsapi::token_verifier_rpc::route_bindings()),
-        ("apikeysapi::keys_rpc", apikeysapi::keys_rpc::route_bindings()),
-        ("authzapi::authz_catalog_rpc", authzapi::authz_catalog_rpc::route_bindings()),
-        ("authzapi::authz_write_rpc", authzapi::authz_write_rpc::route_bindings()),
-        ("authzapi::authz_query_rpc", authzapi::authz_query_rpc::route_bindings()),
-        ("charactersapi::ownership_rpc", charactersapi::ownership_rpc::route_bindings()),
-        ("charactersapi::player_rpc", charactersapi::player_rpc::route_bindings()),
-        ("configapi::config_snapshot_rpc", configapi::config_snapshot_rpc::route_bindings()),
-        ("inventoryapi::holdings_rpc", inventoryapi::holdings_rpc::route_bindings()),
-        ("leaderboardapi::leaderboard_rpc", leaderboardapi::leaderboard_rpc::route_bindings()),
-        ("loreapi::revisions_rpc", loreapi::revisions_rpc::route_bindings()),
-        ("matchapi::match_rpc", matchapi::match_rpc::route_bindings()),
-        ("ratingapi::mmr_reader_rpc", ratingapi::mmr_reader_rpc::route_bindings()),
-        ("walletapi::wallet_rpc", walletapi::wallet_rpc::route_bindings()),
-        ("walletapi::player_rpc", walletapi::player_rpc::route_bindings()),
-        ("notificationsapi::player_rpc", notificationsapi::player_rpc::route_bindings()),
-        ("friendsapi::player_rpc", friendsapi::player_rpc::route_bindings()),
-        ("groupsapi::membership_rpc", groupsapi::membership_rpc::route_bindings()),
-        ("groupsapi::player_rpc", groupsapi::player_rpc::route_bindings()),
-        ("storageapi::player_rpc", storageapi::player_rpc::route_bindings()),
-        ("partyapi::player_rpc", partyapi::player_rpc::route_bindings()),
-        ("reviewapi::player_rpc", reviewapi::player_rpc::route_bindings()),
-        ("controlplane::control_plane_rpc", controlplane::control_plane_rpc::route_bindings()),
+        ("accountsapi::auth_rpc", accountsapi::auth_rpc::route_bindings(), accountsapi::auth_rpc::describe()),
+        ("accountsapi::client_directory_rpc", accountsapi::client_directory_rpc::route_bindings(), accountsapi::client_directory_rpc::describe()),
+        ("accountsapi::directory_rpc", accountsapi::directory_rpc::route_bindings(), accountsapi::directory_rpc::describe()),
+        ("accountsapi::service_tokens_rpc", accountsapi::service_tokens_rpc::route_bindings(), accountsapi::service_tokens_rpc::describe()),
+        ("accountsapi::token_state_rpc", accountsapi::token_state_rpc::route_bindings(), accountsapi::token_state_rpc::describe()),
+        ("accountsapi::token_verifier_rpc", accountsapi::token_verifier_rpc::route_bindings(), accountsapi::token_verifier_rpc::describe()),
+        ("apikeysapi::keys_rpc", apikeysapi::keys_rpc::route_bindings(), apikeysapi::keys_rpc::describe()),
+        ("authzapi::authz_catalog_rpc", authzapi::authz_catalog_rpc::route_bindings(), authzapi::authz_catalog_rpc::describe()),
+        ("authzapi::authz_write_rpc", authzapi::authz_write_rpc::route_bindings(), authzapi::authz_write_rpc::describe()),
+        ("authzapi::authz_query_rpc", authzapi::authz_query_rpc::route_bindings(), authzapi::authz_query_rpc::describe()),
+        ("charactersapi::ownership_rpc", charactersapi::ownership_rpc::route_bindings(), charactersapi::ownership_rpc::describe()),
+        ("charactersapi::player_rpc", charactersapi::player_rpc::route_bindings(), charactersapi::player_rpc::describe()),
+        ("configapi::config_snapshot_rpc", configapi::config_snapshot_rpc::route_bindings(), configapi::config_snapshot_rpc::describe()),
+        ("inventoryapi::holdings_rpc", inventoryapi::holdings_rpc::route_bindings(), inventoryapi::holdings_rpc::describe()),
+        ("leaderboardapi::leaderboard_rpc", leaderboardapi::leaderboard_rpc::route_bindings(), leaderboardapi::leaderboard_rpc::describe()),
+        ("loreapi::revisions_rpc", loreapi::revisions_rpc::route_bindings(), loreapi::revisions_rpc::describe()),
+        ("matchapi::match_rpc", matchapi::match_rpc::route_bindings(), matchapi::match_rpc::describe()),
+        ("ratingapi::mmr_reader_rpc", ratingapi::mmr_reader_rpc::route_bindings(), ratingapi::mmr_reader_rpc::describe()),
+        ("walletapi::wallet_rpc", walletapi::wallet_rpc::route_bindings(), walletapi::wallet_rpc::describe()),
+        ("walletapi::player_rpc", walletapi::player_rpc::route_bindings(), walletapi::player_rpc::describe()),
+        ("notificationsapi::player_rpc", notificationsapi::player_rpc::route_bindings(), notificationsapi::player_rpc::describe()),
+        ("friendsapi::player_rpc", friendsapi::player_rpc::route_bindings(), friendsapi::player_rpc::describe()),
+        ("groupsapi::membership_rpc", groupsapi::membership_rpc::route_bindings(), groupsapi::membership_rpc::describe()),
+        ("groupsapi::player_rpc", groupsapi::player_rpc::route_bindings(), groupsapi::player_rpc::describe()),
+        ("storageapi::player_rpc", storageapi::player_rpc::route_bindings(), storageapi::player_rpc::describe()),
+        ("partyapi::player_rpc", partyapi::player_rpc::route_bindings(), partyapi::player_rpc::describe()),
+        ("reviewapi::player_rpc", reviewapi::player_rpc::route_bindings(), reviewapi::player_rpc::describe()),
+        ("controlplane::control_plane_rpc", controlplane::control_plane_rpc::route_bindings(), controlplane::control_plane_rpc::describe()),
     ]
 }
 
@@ -103,6 +104,8 @@ struct Row {
     path: String,
     auth: &'static str,
     success: u16,
+    /// `(rpc param, wildcard)`, sorted by param.
+    path_args: Vec<(String, String)>,
 }
 
 /// `opsapi::AuthReq` → the wire string `OpInfo::auth` carries (matches csharp-client-gen).
@@ -117,17 +120,32 @@ fn auth_str(a: opsapi::AuthReq) -> &'static str {
 /// self-check FIRST so a missing provider fails loudly before any output.
 fn collect_rows() -> Result<Vec<Row>> {
     let modules = rpc_modules();
-    self_check_rpc_list(&modules.iter().map(|(l, _)| *l).collect::<Vec<_>>())?;
+    self_check_rpc_list(&modules.iter().map(|(l, _, _)| *l).collect::<Vec<_>>())?;
     let mut rows: Vec<Row> = Vec::new();
-    for (_, bindings) in modules {
+    for (label, bindings, manifest) in modules {
         for rb in bindings {
             let op = rb.operation;
+            let described = manifest
+                .ops
+                .iter()
+                .find(|described| described.method == op.method)
+                .with_context(|| format!("{label}: {} has a route binding but no describe() entry", op.method))?;
+            let mut path_args: Vec<(String, String)> = described
+                .args
+                .iter()
+                .filter_map(|arg| match &arg.source {
+                    opsapi::ArgSource::Path { wildcard } => Some((arg.param.clone(), wildcard.clone())),
+                    opsapi::ArgSource::Body => None,
+                })
+                .collect();
+            path_args.sort();
             rows.push(Row {
                 method: op.method,
                 verb: op.verb,
                 path: op.path,
                 auth: auth_str(op.auth),
                 success: op.success,
+                path_args,
             });
         }
     }
@@ -150,9 +168,15 @@ fn render_rows(rows: &[Row]) -> String {
          pub const OPERATIONS: &[OpInfo] = &[\n",
     );
     for r in rows {
+        let path_args: Vec<String> = r.path_args.iter().map(|(param, wildcard)| format!("({param:?}, {wildcard:?})")).collect();
         out.push_str(&format!(
-            "    OpInfo {{ method: {:?}, verb: {:?}, path: {:?}, auth: {:?}, success: {} }},\n",
-            r.method, r.verb, r.path, r.auth, r.success
+            "    OpInfo {{ method: {:?}, verb: {:?}, path: {:?}, auth: {:?}, success: {}, path_args: &[{}] }},\n",
+            r.method,
+            r.verb,
+            r.path,
+            r.auth,
+            r.success,
+            path_args.join(", ")
         ));
     }
     out.push_str("];\n");
@@ -289,7 +313,7 @@ fn self_check_rpc_list_at(root: &Path, listed: &[&'static str]) -> Result<()> {
     let mut drift = Vec::new();
     for m in expected.served.difference(&listed) {
         drift.push(format!(
-            "MISSING from rpc_modules(): {m} -- add `(\"{m}\", {m}::route_bindings())` to \
+            "MISSING from rpc_modules(): {m} -- add `(\"{m}\", {m}::route_bindings(), {m}::describe())` to \
              tools/opscatalog-gen/src/main.rs"
         ));
     }

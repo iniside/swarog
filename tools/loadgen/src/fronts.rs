@@ -32,16 +32,6 @@ pub const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// The client API key `--api-key` defaults to: the dev stack's seeded client key.
 pub const DEFAULT_API_KEY: &str = "dev-key-client";
 
-/// (op, path wildcard, rpc param) for every `#[http(path_args(...))]` op loadgen calls.
-pub const PATH_ARGS: &[(&str, &str, &str)] = &[
-    ("storage.get", "collection", "collection"),
-    ("storage.get", "key", "key"),
-    ("storage.put", "collection", "collection"),
-    ("storage.put", "key", "key"),
-    ("notifications.markRead", "id", "notification_id"),
-    ("friends.accept", "id", "edge_id"),
-];
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Front {
@@ -313,7 +303,7 @@ pub struct HttpConn {
 impl HttpConn {
     async fn call(&self, op: &'static str, mut body: Value) -> Outcome {
         let row = route(op);
-        let path = fill_path(op, row.path, &mut body);
+        let path = fill_path(row, &mut body);
         let method = Method::from_bytes(row.verb.as_bytes())
             .unwrap_or_else(|_| panic!("loadgen: {op} has an invalid verb {:?}", row.verb));
         let mut request = self.client.request(method, format!("{}{path}", self.base)).header("X-Api-Key", &*self.api_key);
@@ -770,19 +760,22 @@ pub fn route(op: &str) -> &'static OpInfo {
         .unwrap_or_else(|| panic!("loadgen: op {op:?} is not in opscatalog::OPERATIONS"))
 }
 
-/// Fills each `{wildcard}` of `template` from the body field [`PATH_ARGS`] names and removes that
-/// field from the body. A wildcard without a row or a body without the field is a programming error.
-pub fn fill_path(op: &str, template: &str, body: &mut Value) -> String {
+/// Fills each `{wildcard}` of `row.path` from the body field of the rpc param
+/// [`OpInfo::path_args`] maps to it and removes that field from the body. A wildcard without a
+/// mapping or a body without the field is a programming error.
+pub fn fill_path(row: &OpInfo, body: &mut Value) -> String {
+    let (op, template) = (row.method, row.path);
     let mut path = String::with_capacity(template.len() + 32);
     for segment in template.split('/').skip(1) {
         path.push('/');
         match segment.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
             Some(wildcard) => {
-                let field = PATH_ARGS
+                let field = row
+                    .path_args
                     .iter()
-                    .find(|(o, w, _)| *o == op && *w == wildcard)
-                    .map(|(_, _, field)| *field)
-                    .unwrap_or_else(|| panic!("loadgen: {op} {template}: no PATH_ARGS row for {{{wildcard}}}"));
+                    .find(|(_, w)| *w == wildcard)
+                    .map(|(param, _)| *param)
+                    .unwrap_or_else(|| panic!("loadgen: {op} {template}: no path_args entry for {{{wildcard}}}"));
                 let value = body
                     .as_object_mut()
                     .and_then(|object| object.remove(field))

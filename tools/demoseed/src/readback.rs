@@ -142,7 +142,7 @@ pub(crate) async fn all_pages<T: DeserializeOwned>(
 pub(crate) async fn starter_items(gateway: &Gateway, session: &Session, characters: &[crate::CharacterRow], timeout: Duration) {
     let caller = Caller::Player(&session.token);
     for character in characters {
-        let id = [("id", character.id.as_str())];
+        let id = [("character_id", character.id.as_str())];
         let deadline = Deadline::after(timeout);
         loop {
             let held = gateway
@@ -298,7 +298,7 @@ pub(crate) async fn friend_listed(gateway: &Gateway, viewer: &Session, friend: &
 /// As the owner: the member list must show `joined` and the pending list `requested` as
 /// join requests.
 pub(crate) async fn group_rows(gateway: &Gateway, group_id: &str, owner: &Session, joined: &[&Session], requested: &[&Session]) {
-    let (caller, id) = (Caller::Player(&owner.token), [("id", group_id)]);
+    let (caller, id) = (Caller::Player(&owner.token), [("group_id", group_id)]);
     if let Some(rows) =
         all_pages::<MemberRow>(gateway, ops::GROUPS_MEMBERS, &id, caller, json!({}), expect::GROUPS_MEMBERS).await
     {
@@ -365,7 +365,7 @@ pub(crate) async fn inbox(gateway: &Gateway, session: &Session, baseline: usize,
         }
     };
     if let Some(row) = first_unread(&rows) {
-        let id = [("id", row.id.as_str())];
+        let id = [("notification_id", row.id.as_str())];
         gateway.call(ops::NOTIFICATIONS_MARK_READ, &id, caller, None, expect::NOTIFICATIONS_MARK_READ).await;
     }
 }

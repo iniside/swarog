@@ -81,15 +81,23 @@ pub fn check_expect(op: &str, row: &OpInfo, expect: &[u16]) {
     }
 }
 
-/// Fills every `{name}` segment of `template` from `params`. A missing or an extra param is a
-/// programming error.
-pub fn fill_path(op: &str, template: &str, params: &[(&str, &str)]) -> String {
+/// Fills every `{wildcard}` segment of `row.path` from `params`, keyed by the rpc param
+/// [`OpInfo::path_args`] maps to that wildcard. A wildcard without a mapping, a missing param or
+/// an extra param is a programming error.
+pub fn fill_path(row: &OpInfo, params: &[(&str, &str)]) -> String {
+    let (op, template) = (row.method, row.path);
     let mut used = vec![false; params.len()];
     let mut path = String::with_capacity(template.len());
     for segment in template.split('/').skip(1) {
         path.push('/');
         match segment.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
-            Some(name) => {
+            Some(wildcard) => {
+                let name = row
+                    .path_args
+                    .iter()
+                    .find(|(_, w)| *w == wildcard)
+                    .map(|(param, _)| *param)
+                    .unwrap_or_else(|| panic!("demoseed: {op} {template}: no path_args entry for {{{wildcard}}}"));
                 let index = params
                     .iter()
                     .position(|(key, _)| *key == name)
@@ -159,7 +167,7 @@ impl Gateway {
     ) -> CallResult {
         let row = route(op);
         check_expect(op, row, expect);
-        let path = fill_path(op, row.path, path_params);
+        let path = fill_path(row, path_params);
         let method = Method::from_bytes(row.verb.as_bytes())
             .unwrap_or_else(|_| panic!("demoseed: {op} has an invalid verb {:?}", row.verb));
         let url = format!("{}{path}", self.shared.base);

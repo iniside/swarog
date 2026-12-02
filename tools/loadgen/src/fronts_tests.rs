@@ -97,16 +97,40 @@ fn labels_follow_the_outcome_grammar() {
 #[test]
 fn fill_path_moves_path_args_out_of_the_body() {
     let mut body = json!({"collection": "loadgen", "key": "save", "owner_id": ""});
-    assert_eq!(fill_path("storage.get", "/storage/{collection}/{key}/get", &mut body), "/storage/loadgen/save/get");
+    assert_eq!(fill_path(route("storage.get"), &mut body), "/storage/loadgen/save/get");
     assert_eq!(body, json!({"owner_id": ""}));
     let mut body = json!({"edge_id": "e7"});
-    assert_eq!(fill_path("friends.accept", "/friends/requests/{id}/accept", &mut body), "/friends/requests/e7/accept");
+    assert_eq!(fill_path(route("friends.accept"), &mut body), "/friends/requests/e7/accept");
+}
+
+/// The row's own `path_args` name the body field of each wildcard: an op no hand table knows
+/// fills from its catalog row alone.
+#[test]
+fn fill_path_reads_the_rows_path_args() {
+    let row = OpInfo {
+        method: "things.rename",
+        verb: "POST",
+        path: "/things/{id}/owners/{owner}",
+        auth: "player",
+        success: 200,
+        path_args: &[("owner_id", "owner"), ("thing_id", "id")],
+    };
+    let mut body = json!({"thing_id": "t1", "owner_id": "o2", "name": "x"});
+    assert_eq!(fill_path(&row, &mut body), "/things/t1/owners/o2");
+    assert_eq!(body, json!({"name": "x"}));
 }
 
 #[test]
 #[should_panic(expected = "body has no \"notification_id\"")]
 fn fill_path_refuses_a_body_without_the_path_arg() {
-    fill_path("notifications.markRead", "/notifications/{id}/read", &mut json!({}));
+    fill_path(route("notifications.markRead"), &mut json!({}));
+}
+
+#[test]
+#[should_panic(expected = "no path_args entry for {id}")]
+fn fill_path_refuses_a_wildcard_the_row_does_not_map() {
+    let row = OpInfo { method: "things.get", verb: "GET", path: "/things/{id}", auth: "none", success: 200, path_args: &[] };
+    fill_path(&row, &mut json!({"id": "t1"}));
 }
 
 #[test]

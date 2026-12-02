@@ -1,9 +1,9 @@
 use super::*;
 
 const CATALOG: &[OpInfo] = &[
-    OpInfo { method: "a.one", verb: "GET", path: "/one", auth: "none", success: 200 },
-    OpInfo { method: "a.two", verb: "POST", path: "/two", auth: "player", success: 200 },
-    OpInfo { method: "a.three", verb: "GET", path: "/three", auth: "player", success: 200 },
+    OpInfo { method: "a.one", verb: "GET", path: "/one", auth: "none", success: 200, path_args: &[] },
+    OpInfo { method: "a.two", verb: "POST", path: "/two", auth: "player", success: 200, path_args: &[] },
+    OpInfo { method: "a.three", verb: "GET", path: "/three", auth: "player", success: 200, path_args: &[] },
 ];
 
 fn error(op: &'static str, got: Got) -> CallError {

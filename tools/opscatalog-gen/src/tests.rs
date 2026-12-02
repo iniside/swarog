@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 /// so it also proves `rpc_modules_from_fs_at` still sees every served domain's traits.
 #[test]
 fn a_served_domain_dropped_from_the_hand_list_still_fails() {
-    let all: Vec<&'static str> = rpc_modules().iter().map(|(label, _)| *label).collect();
+    let all: Vec<&'static str> = rpc_modules().iter().map(|(label, _, _)| *label).collect();
     for dropped in &all {
         let kept: Vec<&'static str> = all.iter().copied().filter(|l| l != dropped).collect();
         let error = self_check_rpc_list(&kept)
@@ -25,7 +25,7 @@ fn a_served_domain_dropped_from_the_hand_list_still_fails() {
 /// The complement: the real hand-list matches the real served tree.
 #[test]
 fn the_committed_hand_list_matches_the_served_tree() {
-    let all: Vec<&'static str> = rpc_modules().iter().map(|(label, _)| *label).collect();
+    let all: Vec<&'static str> = rpc_modules().iter().map(|(label, _, _)| *label).collect();
     self_check_rpc_list(&all).expect("committed hand-list must match api/*/api of served domains");
 }
 
@@ -108,21 +108,23 @@ fn a_contract_only_domain_lands_in_unserved_not_demanded_as_missing() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// A row renders its declared success status next to the route, so `OpInfo::success` is the
-/// gateway's `#[http(success = …)]` and not a hand copy.
+/// A row renders its declared success status and its path args next to the route, so
+/// `OpInfo::success` is the gateway's `#[http(success = …)]` and `OpInfo::path_args` its
+/// `#[http(path_args(…))]`, not hand copies.
 #[test]
-fn a_row_renders_its_declared_success_status() {
+fn a_row_renders_its_declared_success_status_and_path_args() {
     let rows = [Row {
         method: "demo.create".to_string(),
         verb: "POST".to_string(),
         path: "/demo/{id}".to_string(),
         auth: "player",
         success: 201,
+        path_args: vec![("demo_id".to_string(), "id".to_string())],
     }];
     let rendered = render_rows(&rows);
     let expected = concat!(
         "    OpInfo { method: \"demo.create\", verb: \"POST\", path: \"/demo/{id}\", ",
-        "auth: \"player\", success: 201 },\n",
+        "auth: \"player\", success: 201, path_args: &[(\"demo_id\", \"id\")] },\n",
     );
     assert!(rendered.contains(expected), "{rendered}");
 }
@@ -135,5 +137,24 @@ fn every_collected_row_has_a_2xx_success_status() {
     assert!(!rows.is_empty());
     for row in &rows {
         assert!((200..300).contains(&row.success), "{} has success {}", row.method, row.success);
+    }
+}
+
+/// Every served op's path args name exactly the `{wildcard}` segments of its path, sorted by
+/// param, so a client filling the path from `OpInfo::path_args` never misses or invents one.
+#[test]
+fn every_collected_row_maps_each_path_wildcard_once() {
+    let rows = collect_rows().expect("collect the served ops");
+    for row in &rows {
+        let mut wildcards: Vec<&str> = row
+            .path
+            .split('/')
+            .filter_map(|segment| segment.strip_prefix('{').and_then(|s| s.strip_suffix('}')))
+            .collect();
+        let mut mapped: Vec<&str> = row.path_args.iter().map(|(_, wildcard)| wildcard.as_str()).collect();
+        wildcards.sort_unstable();
+        mapped.sort_unstable();
+        assert_eq!(mapped, wildcards, "{} {}", row.method, row.path);
+        assert!(row.path_args.windows(2).all(|pair| pair[0].0 < pair[1].0), "{} path_args unsorted", row.method);
     }
 }

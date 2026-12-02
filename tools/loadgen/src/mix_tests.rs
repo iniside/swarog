@@ -41,7 +41,7 @@ fn every_read_body_fills_its_route() {
         if let Action::Read { op, body } = entry.action {
             let row = route(op);
             let mut body = body();
-            fill_path(op, row.path, &mut body);
+            fill_path(row, &mut body);
             assert_eq!(body.is_null(), row.verb == "GET", "{op}: a GET sends no body, any other verb sends one");
         }
     }
@@ -61,7 +61,7 @@ fn every_write_and_setup_body_fills_its_route() {
         ("notifications.list", newest_notification_body()),
     ];
     for (op, mut body) in bodies {
-        let path = fill_path(op, route(op).path, &mut body);
+        let path = fill_path(route(op), &mut body);
         assert!(!path.contains('{'), "{op}: {path}");
         assert!(body.is_object(), "{op}");
     }

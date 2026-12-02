@@ -854,7 +854,7 @@ async fn seed_friendship(gateway: &Gateway, requester: &Session, target: &Sessio
         return Some(false);
     }
     let accepted_now = if pending {
-        let id = [("id", friend.edge_id.as_str())];
+        let id = [("edge_id", friend.edge_id.as_str())];
         let (status, _) = gateway
             .call(ops::FRIENDS_ACCEPT, &id, Caller::Player(&target.token), None, expect::FRIENDS_ACCEPT)
             .await
@@ -933,7 +933,7 @@ async fn seed_membership(
     owner: &Session,
     member: &Session,
 ) -> Option<Outcome> {
-    let id = [("id", group_id)];
+    let id = [("group_id", group_id)];
     match group.join_policy.as_str() {
         "open" => join(gateway, group_id, member).await,
         "request" => {
@@ -987,7 +987,7 @@ async fn seed_membership(
 
 async fn join(gateway: &Gateway, group_id: &str, member: &Session) -> Option<Outcome> {
     let (status, _) = gateway
-        .call(ops::GROUPS_JOIN, &[("id", group_id)], Caller::Player(&member.token), Some(&json!({})), expect::GROUPS_JOIN)
+        .call(ops::GROUPS_JOIN, &[("group_id", group_id)], Caller::Player(&member.token), Some(&json!({})), expect::GROUPS_JOIN)
         .await
         .ok()?;
     Some(Outcome::from_status(status))

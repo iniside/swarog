@@ -302,7 +302,7 @@ async fn characters(gateway: &Gateway, client: &Client, a: &Session) {
         return;
     };
     readback::starter_items(gateway, a, std::slice::from_ref(&character), client.timeout).await;
-    let id = [("id", character.id.as_str())];
+    let id = [("character_id", character.id.as_str())];
     let deleted = gateway.call(ops::CHARACTERS_DELETE, &id, caller, None, expect::CHARACTERS_DELETE).await.ok();
     if or_skip(gateway, deleted, "character list after the delete skipped: the delete failed").is_none() {
         return;
@@ -353,7 +353,7 @@ async fn friends(gateway: &Gateway, client: &Client, a: &Session, b: &Session, c
             // own request answered pending, which a re-run never does (I3).
             let listed = readback::incoming_request(gateway, b, edge).await;
             if or_skip(gateway, listed, "decline skipped: B's pending list does not show the request").is_some() {
-                let id = [("id", edge.as_str())];
+                let id = [("edge_id", edge.as_str())];
                 gateway.call(ops::FRIENDS_DECLINE, &id, Caller::Player(&b.token), None, expect::FRIENDS_DECLINE).await;
             }
         }
@@ -361,7 +361,7 @@ async fn friends(gateway: &Gateway, client: &Client, a: &Session, b: &Session, c
     }
     match request(gateway, a, c).await {
         Some(edge) => {
-            let id = [("id", edge.as_str())];
+            let id = [("edge_id", edge.as_str())];
             let accepted =
                 gateway.call(ops::FRIENDS_ACCEPT, &id, Caller::Player(&c.token), None, expect::FRIENDS_ACCEPT).await.ok();
             if or_skip(gateway, accepted, "accepted-row read and unfriend skipped: the accept failed").is_some() {
@@ -379,7 +379,7 @@ async fn friends(gateway: &Gateway, client: &Client, a: &Session, b: &Session, c
         gateway.skip("mark read and delete skipped: B's inbox does not show the request");
         return;
     };
-    let id = [("id", row.id.as_str())];
+    let id = [("notification_id", row.id.as_str())];
     let caller = Caller::Player(&b.token);
     gateway.call(ops::NOTIFICATIONS_MARK_READ, &id, caller, None, expect::NOTIFICATIONS_MARK_READ).await;
     gateway.call(ops::NOTIFICATIONS_DELETE, &id, caller, None, expect::NOTIFICATIONS_DELETE).await;
@@ -434,7 +434,7 @@ async fn groups(gateway: &Gateway, client: &Client, a: &Session, b: &Session, c:
         leave_all(gateway, &id, a, &holders).await;
     }
     if let Some(id) = create_group(gateway, client, a, "invite").await {
-        let path = [("id", id.as_str())];
+        let path = [("group_id", id.as_str())];
         let invite = json!({"target_handle": c.handle});
         let invited = gateway
             .call(ops::GROUPS_INVITE, &path, Caller::Player(&a.token), Some(&invite), expect::GROUPS_INVITE_FRESH)
@@ -455,7 +455,7 @@ async fn groups(gateway: &Gateway, client: &Client, a: &Session, b: &Session, c:
         leave_all(gateway, &id, a, &holders).await;
     }
     if let Some(id) = create_group(gateway, client, a, "request").await {
-        let path = [("id", id.as_str())];
+        let path = [("group_id", id.as_str())];
         let mut holders = Vec::new();
         match join(gateway, &id, b, STATE_REQUESTED).await {
             Some(()) => {
@@ -484,7 +484,7 @@ async fn create_group(gateway: &Gateway, client: &Client, owner: &Session, polic
 /// `member` joins; `Some` when it now holds a row, which must be in `state`.
 async fn join(gateway: &Gateway, group_id: &str, member: &Session, state: &str) -> Option<()> {
     let (_, body) = gateway
-        .call(ops::GROUPS_JOIN, &[("id", group_id)], Caller::Player(&member.token), None, expect::GROUPS_JOIN_FRESH)
+        .call(ops::GROUPS_JOIN, &[("group_id", group_id)], Caller::Player(&member.token), None, expect::GROUPS_JOIN_FRESH)
         .await
         .ok()?;
     if let Some(joined) = gateway.typed::<JoinBody>(ops::GROUPS_JOIN, body) {
@@ -498,7 +498,7 @@ async fn join(gateway: &Gateway, group_id: &str, member: &Session, state: &str) 
 /// Every holder leaves, then the owner; the owner's leave is skipped while a holder's leave
 /// failed, since the last admin of a group with other members gets 409.
 async fn leave_all(gateway: &Gateway, group_id: &str, owner: &Session, holders: &[&Session]) {
-    let path = [("id", group_id)];
+    let path = [("group_id", group_id)];
     let mut all_left = true;
     for holder in holders {
         let left =

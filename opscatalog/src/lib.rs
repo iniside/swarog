@@ -21,7 +21,7 @@
 //! deliberately absent — they are not part of the player/operator-facing op vocabulary.
 
 /// One gateway-dispatched operation, as a static row in [`OPERATIONS`]. Mirrors the
-/// diffable fields of `opsapi::Operation` (method/verb/path/auth/success), flattened to
+/// diffable fields of `opsapi::Operation` (method/verb/path/auth/success/path_args), flattened to
 /// `&'static str` so this crate depends on nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OpInfo {
@@ -36,6 +36,10 @@ pub struct OpInfo {
     /// HTTP status the gateway writes when the op succeeds (`opsapi::Operation::success`,
     /// from the method's `#[http(success = …)]`), e.g. `201`.
     pub success: u16,
+    /// Every rpc param the gateway lifts from a `{wildcard}` of [`OpInfo::path`], as
+    /// `(rpc param, wildcard)` sorted by param (`opsapi::Operation::path_args`), e.g.
+    /// `[("character_id", "id")]` for `/characters/{id}`. A param not listed is a body arg.
+    pub path_args: &'static [(&'static str, &'static str)],
 }
 
 // The generated `pub const OPERATIONS: &[OpInfo]` table. `OpInfo` is in scope here, so the
