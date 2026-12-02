@@ -2715,7 +2715,7 @@ async fn cursor_at_or_past(pool: &PgPool, subscription_id: &str, event_id: &str)
 }
 
 /// The EARLIEST `scheduler.fired{player-purge}` appended after `event_id` — the anchor the
-/// eight sweep cursors are measured against, since a sweep subscription rides
+/// nine sweep cursors are measured against, since a sweep subscription rides
 /// `scheduler.fired`, not `player.deleted`. Any fire that could have done this pass's work
 /// was appended after the tombstone committed, hence after `player.deleted`; the cursor is
 /// monotone and equals the delivered position, so `>=` this earliest one is exactly the
@@ -2740,7 +2740,7 @@ async fn first_purge_fire_after(pool: &PgPool, event_id: &str) -> Option<String>
 
 /// Polls a POSITIVE count predicate while re-forcing the shared `player-purge` schedule due
 /// on every attempt. One fire sweeps a bounded slice — `groups` caps at 64 groups per fire
-/// and all eight sweeps carry a 5s budget — so a backlog left by an earlier run would defer
+/// and all nine sweeps carry a 5s budget — so a backlog left by an earlier run would defer
 /// this pass's player to the next scheduled fire, beyond what the poll waits. The UPDATE is the
 /// `[GR6]`/`[SP2]` force, idempotent, and an extra fire is a committed no-op for every
 /// module with nothing left to sweep.
@@ -3167,7 +3167,7 @@ async fn deletion_checks(
             .await,
         );
     }
-    // Each sweep gets its OWN poll, and therefore its own full budget: eight sweeps each
+    // Each sweep gets its OWN poll, and therefore its own full budget: nine sweeps each
     // holding a 5s budget can serialize behind one fire, and a single shared poll would go
     // red on timing rather than on correctness.
     let mut swept: BTreeMap<&str, bool> = BTreeMap::new();
@@ -3483,7 +3483,7 @@ async fn deletion_checks(
     // waits for it), so the guard is reached the only way it can
     // be: a `player.deleted` appended straight onto the plane through `asyncevents.append_event`
     // for a player still LIVE in accounts (the `[ML1]` producer shape). That synthetic event
-    // fires all eight sweeps against a live player, so `w` is dedicated, consumed once, and never
+    // fires all nine sweeps against a live player, so `w` is dedicated, consumed once, and never
     // used again. The assertion is that NOTHING was written — a guard that answers 409 after
     // inserting is exactly the failure this check exists for.
     let w = friends_player(ctx, front, &format!("dl-w-{nonce}@test.local"), &format!("DlW{nonce}")).await?;
