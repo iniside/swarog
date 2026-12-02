@@ -73,7 +73,7 @@ fn throughput_is_the_counter_delta_per_window() {
 #[test]
 fn pg_delta_subtracts_statements_by_queryid_and_sorts_by_time() {
     let before = json!({
-        "database": {"xact_commit": 100, "blks_hit": 1000, "datname": "gamebackend"},
+        "database": {"xact_commit": 100, "blks_hit": 1000, "numbackends": 40, "datname": "gamebackend"},
         "statements": [
             {"queryid": -42, "query": "SELECT 1", "calls": 10, "total_exec_time": 5.0, "rows": 10, "shared_blks_hit": 1, "shared_blks_read": 0, "max_exec_time": 1.0},
             {"queryid": 7, "query": "UPDATE t", "calls": 3, "total_exec_time": 30.0, "rows": 3, "shared_blks_hit": 0, "shared_blks_read": 0, "max_exec_time": 9.0}
@@ -81,7 +81,7 @@ fn pg_delta_subtracts_statements_by_queryid_and_sorts_by_time() {
         "activity": {"idle": 3}
     });
     let after = json!({
-        "database": {"xact_commit": 350, "blks_hit": 1500, "datname": "gamebackend"},
+        "database": {"xact_commit": 350, "blks_hit": 1500, "numbackends": 12, "datname": "gamebackend"},
         "statements": [
             {"queryid": -42, "query": "SELECT 1", "calls": 110, "total_exec_time": 105.0, "rows": 110, "shared_blks_hit": 11, "shared_blks_read": 2, "max_exec_time": 4.0},
             {"queryid": 7, "query": "UPDATE t", "calls": 3, "total_exec_time": 30.0, "rows": 3, "shared_blks_hit": 0, "shared_blks_read": 0, "max_exec_time": 9.0},
@@ -93,6 +93,8 @@ fn pg_delta_subtracts_statements_by_queryid_and_sorts_by_time() {
     assert_eq!(delta.database["xact_commit"], 250.0);
     assert_eq!(delta.database["blks_hit"], 500.0);
     assert!(!delta.database.contains_key("datname"));
+    assert!(!delta.database.contains_key("numbackends"), "a gauge is not a delta");
+    assert_eq!(delta.gauges["numbackends"], Gauge { before: 40.0, after: 12.0 });
     assert_eq!(delta.statements.len(), 2);
     assert_eq!(delta.statements[0].query, "INSERT");
     assert_eq!(delta.statements[0].mean_ms, 200.0);
@@ -161,11 +163,13 @@ fn generator(host: &str, ws_stopped: &[(&str, u64)], quic_micros: &[u64]) -> Gen
         players_planned: 10,
         players_started: 9,
         players_setup: 8,
-        fronts: vec![front(Front::Http, 4, &[]), front(Front::Ws, 3, ws_stopped)],
+        fronts: vec![front(Front::Quic, 4, &[]), front(Front::Ws, 3, ws_stopped)],
         ops: vec![
             op(Front::Http, "wallet.get", &[1000, 2000], &[("ok", 2)]),
             op(Front::Quic, "storage.put", quic_micros, &[("ok", quic_micros.len() as u64 - 1), ("http_429", 1)]),
+            op(Front::Ws, "setup.createGuest", &[500], &[("ok", 1)]),
         ],
+        refresh: vec![RefreshReport { retries: 1, calls: op(Front::Ws, "accounts.refresh", &[700, 900], &[("ok", 1), ("rate_limited", 1)]) }],
     }
 }
 
@@ -190,6 +194,9 @@ fn merge_generators_sums_counts_and_merges_histograms() {
     assert!(quic.max_us >= 50_000);
     assert_eq!(quic.decode_histogram().unwrap().len(), 5);
     assert_eq!(merged.ops.iter().find(|op| op.front == Front::Http).unwrap().count, 4);
+    assert_eq!(merged.refresh.len(), 1);
+    assert_eq!((merged.refresh[0].calls.count, merged.refresh[0].retries), (4, 2));
+    assert_eq!(merged.refresh[0].calls.outcomes, BTreeMap::from([("ok".to_string(), 2), ("rate_limited".to_string(), 2)]));
 }
 
 #[test]
@@ -205,7 +212,7 @@ fn load_builds_the_report_from_a_run_directory() {
     write("metrics-after.txt", AFTER.to_string());
     write("metrics-samples.jsonl", "{\"t\":0.0,\"http_requests_total\":15}\n{\"t\":5.0,\"http_requests_total\":65}\n".to_string());
     write("generators.json", serde_json::to_string(&vec![GenExit { name: "swarog-loadgen-loadgen-1".to_string(), state: "exited".to_string(), exit_code: Some(0) }]).unwrap());
-    write("config.json", json!({"args": {"players": 20}}).to_string());
+    write("config.json", json!({"args": {"players": 20}, "server_cpus": 1.0}).to_string());
     let report = load(&dir).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(report.load.generators, vec!["a", "b"]);
@@ -220,4 +227,10 @@ fn load_builds_the_report_from_a_run_directory() {
     assert_eq!(report.docker.server, None);
     let markdown = markdown("test", &report);
     assert!(markdown.contains("| quic | storage.put | 3 | http_429=2 ok=1 |"), "{markdown}");
+    assert!(markdown.contains("Server CPU limit: 1.0."), "{markdown}");
+    assert!(markdown.contains("| ws | setup.createGuest | 2 | ok=2 |"), "{markdown}");
+    assert!(markdown.contains("A `setup.*` op is a player's setup call"), "{markdown}");
+    assert!(markdown.contains("## Session refresh (client-side ms)"), "{markdown}");
+    assert!(markdown.contains("| ws | 4 | 2 | ok=2 rate_limited=2 |"), "{markdown}");
+    assert!(!markdown.contains("| ws | accounts.refresh |"), "a refresh is not an op row: {markdown}");
 }

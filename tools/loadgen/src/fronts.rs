@@ -272,7 +272,8 @@ impl Conn {
         }
     }
 
-    /// The close that ended a WS socket for good; `None` while it is open, reconnectable, or not WS.
+    /// The close that ended a WS socket, or refused its handshake, for good; `None` while it is open,
+    /// reconnectable, or not WS.
     pub fn final_close(&self) -> Option<WsClose> {
         match self {
             Conn::Ws(conn) => conn.final_close(),
@@ -578,6 +579,8 @@ pub struct WsConn {
     stats: Arc<Stats>,
     token: Option<String>,
     link: Option<WsLink>,
+    // The non-retryable close a handshake got instead of its ack: no socket is left to carry it.
+    refused: Option<WsClose>,
     next_id: i64,
 }
 
@@ -606,16 +609,22 @@ impl Drop for Waiting {
 
 impl WsConn {
     fn new(url: Arc<str>, stats: Arc<Stats>) -> WsConn {
-        WsConn { url, stats, token: None, link: None, next_id: 1 }
+        WsConn { url, stats, token: None, link: None, refused: None, next_id: 1 }
     }
 
     async fn bind(&mut self, token: &str) -> Result<(), Failure> {
+        if let Some(close) = &self.refused {
+            return Err(close.failure());
+        }
         let dial = if self.token.is_some() { Dial::Rebind } else { Dial::Open };
         self.token = Some(token.to_string());
         self.connect(dial).await
     }
 
     fn final_close(&self) -> Option<WsClose> {
+        if let Some(close) = &self.refused {
+            return Some(close.clone());
+        }
         self.link.as_ref()?.pending.closed().filter(|close| !close.retryable)
     }
 
@@ -626,7 +635,7 @@ impl WsConn {
         let token = self.token.clone().expect("loadgen: a WS socket connects only with a bearer");
         let opened = match tokio::time::timeout(CALL_TIMEOUT, open_ws(&self.url, &token)).await {
             Ok(opened) => opened,
-            Err(_) => Err(Failure::Timeout),
+            Err(_) => Err(Unopened::Failed(Failure::Timeout)),
         };
         dial.record(self.stats.front(Front::Ws), opened.is_ok());
         match opened {
@@ -636,15 +645,24 @@ impl WsConn {
                 self.link = Some(WsLink { sink, pending, reader });
                 Ok(())
             }
-            Err(failure) => Err(failure),
+            Err(Unopened::Failed(failure)) => Err(failure),
+            Err(Unopened::Closed(close)) => {
+                let failure = close.failure();
+                if !close.retryable {
+                    self.refused = Some(close);
+                }
+                Err(failure)
+            }
         }
     }
 
     async fn call(&mut self, op: &'static str, body: Value) -> Outcome {
+        if let Some(close) = self.final_close() {
+            return Outcome::Failed(close.failure());
+        }
         let closed = self.link.as_ref().map(|link| link.pending.closed());
         match closed {
             Some(None) => {}
-            Some(Some(close)) if !close.retryable => return Outcome::Failed(close.failure()),
             Some(Some(_)) | None => {
                 if self.token.is_none() {
                     return Outcome::Failed(Failure::ConnectFailed);
@@ -676,24 +694,33 @@ impl WsConn {
     }
 }
 
-async fn open_ws(url: &str, token: &str) -> Result<(SplitSink<WsSocket, Message>, SplitStream<WsSocket>), Failure> {
-    let mut request = url.into_client_request().map_err(|_| Failure::ConnectFailed)?;
-    let bearer = HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| Failure::ConnectFailed)?;
+/// How a `/push` upgrade ended without its ack: a dial that failed, or the server's close.
+enum Unopened {
+    Failed(Failure),
+    Closed(WsClose),
+}
+
+async fn open_ws(url: &str, token: &str) -> Result<(SplitSink<WsSocket, Message>, SplitStream<WsSocket>), Unopened> {
+    let mut request = url.into_client_request().map_err(|_| Unopened::Failed(Failure::ConnectFailed))?;
+    let bearer = HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| Unopened::Failed(Failure::ConnectFailed))?;
     request.headers_mut().insert(AUTHORIZATION, bearer);
     request.headers_mut().insert(HeaderName::from_static("x-api-key"), HeaderValue::from_static(API_KEY));
-    let (socket, _) = tokio_tungstenite::connect_async(request).await.map_err(|_| Failure::ConnectFailed)?;
+    let (socket, _) = tokio_tungstenite::connect_async(request).await.map_err(|_| Unopened::Failed(Failure::ConnectFailed))?;
     let (sink, mut stream) = socket.split();
     loop {
         let text = match stream.next().await {
             Some(Ok(Message::Text(text))) => text,
             Some(Ok(Message::Binary(bytes))) => String::from_utf8_lossy(&bytes).into_owned(),
-            Some(Ok(Message::Close(frame))) => return Err(Failure::WsClosed(protocol_close(frame.as_ref()))),
+            // As on an open socket (read_frames), a protocol close without a typed one is final.
+            Some(Ok(Message::Close(frame))) => {
+                return Err(Unopened::Closed(WsClose { code: protocol_close(frame.as_ref()), retryable: false }));
+            }
             Some(Ok(_)) => continue,
-            Some(Err(_)) | None => return Err(Failure::ConnectFailed),
+            Some(Err(_)) | None => return Err(Unopened::Failed(Failure::ConnectFailed)),
         };
         match parse_frame(&text) {
             Frame::Ack => return Ok((sink, stream)),
-            Frame::Close(close) => return Err(close.failure()),
+            Frame::Close(close) => return Err(Unopened::Closed(close)),
             Frame::Result { .. } | Frame::Push | Frame::Other => {}
         }
     }

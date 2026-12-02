@@ -14,7 +14,7 @@ use crate::drive::FrontRatio;
 use crate::report::{self, GenExit, PROJECT};
 
 pub const USAGE: &str = "loadgen run --players <n> --duration-secs <d> [--generators <g>] [--ramp-per-sec <r>] \
-[--fronts <http,quic,ws>] [--smoke-only] [--fresh] [--down]";
+[--fronts <http,quic,ws>] [--server-cpus <cpus>] [--smoke-only] [--fresh] [--down]";
 
 pub const PLAYERS_PER_GENERATOR: u64 = 25_000;
 pub const QUIC_PER_GENERATOR: u64 = 10_000;
@@ -44,6 +44,8 @@ pub struct RunArgs {
     pub duration_secs: u64,
     pub ramp_per_sec: u64,
     pub fronts: String,
+    /// The server container's CPU limit; the generators and postgres are not limited.
+    pub server_cpus: String,
     pub smoke_only: bool,
     pub fresh: bool,
     pub down: bool,
@@ -55,6 +57,7 @@ pub struct RunArgs {
 pub fn parse(args: &[String]) -> Result<RunArgs, String> {
     let (mut players, mut generators, mut duration, mut ramp) = (None, None, None, None);
     let mut fronts = "40,30,30".to_string();
+    let mut server_cpus = "1".to_string();
     let (mut smoke_only, mut fresh, mut down) = (false, false, false);
     let mut rest = args.iter();
     while let Some(flag) = rest.next() {
@@ -62,13 +65,14 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
             "--smoke-only" => smoke_only = true,
             "--fresh" => fresh = true,
             "--down" => down = true,
-            "--players" | "--generators" | "--duration-secs" | "--ramp-per-sec" | "--fronts" => {
+            "--players" | "--generators" | "--duration-secs" | "--ramp-per-sec" | "--fronts" | "--server-cpus" => {
                 let value = rest.next().ok_or_else(|| format!("loadgen: {flag} needs a value\nusage: {USAGE}"))?;
                 match flag.as_str() {
                     "--players" => players = Some(number(flag, value)?),
                     "--generators" => generators = Some(number(flag, value)?),
                     "--duration-secs" => duration = Some(number(flag, value)?),
                     "--ramp-per-sec" => ramp = Some(number(flag, value)?),
+                    "--server-cpus" => server_cpus = cpus(value)?,
                     _ => fronts = value.clone(),
                 }
             }
@@ -82,6 +86,7 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
         duration_secs: 0,
         ramp_per_sec: 0,
         fronts,
+        server_cpus,
         smoke_only,
         fresh,
         down,
@@ -123,6 +128,13 @@ raise --ramp-per-sec or --duration-secs",
         ));
     }
     Ok(run)
+}
+
+fn cpus(value: &str) -> Result<String, String> {
+    match value.trim().parse::<f64>() {
+        Ok(cpus) if cpus.is_finite() && cpus > 0.0 => Ok(value.trim().to_string()),
+        _ => Err(format!("loadgen: --server-cpus {value:?} is not a positive number of CPUs")),
+    }
 }
 
 fn number(flag: &str, value: &str) -> Result<u64, String> {
@@ -459,6 +471,7 @@ fn drive_generators(compose: &Compose, http: &Http, dir: &Path, args: &RunArgs) 
     let start = Instant::now();
     let deadline = start + Duration::from_secs(args.duration_secs) + DRAIN_GRACE;
     let mut stopped = false;
+    let mut replicas = Vec::new();
     loop {
         let tick = Instant::now();
         let at = start.elapsed().as_secs_f64();
@@ -468,7 +481,11 @@ fn drive_generators(compose: &Compose, http: &Http, dir: &Path, args: &RunArgs) 
         if let Err(err) = sample_metrics(http, at, &mut samples) {
             eprintln!("{err}");
         }
-        let replicas = parse_compose_ps(&compose.output(&["ps", "-a", "--format", "json", "loadgen"])?)?;
+        // A failed poll is a missed sample: the last states stand until a poll succeeds or the deadline stops the run.
+        match compose.output(&["ps", "-a", "--format", "json", "loadgen"]).and_then(|text| parse_compose_ps(&text)) {
+            Ok(polled) => replicas = polled,
+            Err(err) => eprintln!("{err}"),
+        }
         let finished = replicas.len() as u64 >= args.generators && replicas.iter().all(|replica| replica.state == "exited");
         if finished || stopped {
             return Ok(replicas);
@@ -483,8 +500,12 @@ fn drive_generators(compose: &Compose, http: &Http, dir: &Path, args: &RunArgs) 
     }
 }
 
-fn generator_env(args: &RunArgs) -> Vec<(String, String)> {
-    let mut env = vec![("LOADGEN_FRONTS".to_string(), args.fronts.clone())];
+/// The variables compose.loadgen.yaml reads: the generators' load and the server's CPU limit.
+fn compose_env(args: &RunArgs) -> Vec<(String, String)> {
+    let mut env = vec![
+        ("LOADGEN_FRONTS".to_string(), args.fronts.clone()),
+        ("LOADGEN_SERVER_CPUS".to_string(), args.server_cpus.clone()),
+    ];
     if !args.smoke_only {
         env.push(("LOADGEN_PLAYERS".to_string(), args.players_per_generator.to_string()));
         env.push(("LOADGEN_RAMP_PER_SEC".to_string(), args.ramp_per_generator.to_string()));
@@ -515,7 +536,7 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     let _lock = RunLock::acquire(&out_root.join(".lock"))?;
     ensure_ca(&root.join("run").join("loadgen-ca"))?;
     let http_port = std::env::var("LOADGEN_HTTP_PORT").ok().filter(|port| !port.trim().is_empty()).unwrap_or_else(|| DEFAULT_HTTP_PORT.to_string());
-    let compose = Compose { root, env: generator_env(args) };
+    let compose = Compose { root, env: compose_env(args) };
     let http = Http::new(&http_port)?;
     if args.fresh {
         compose.status(&["down", "-v"])?;
@@ -524,7 +545,7 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     compose.status(&["up", "-d", "postgres", "server"])?;
     http.wait_ready()?;
     compose
-        .psql("CREATE EXTENSION IF NOT EXISTS pg_stat_statements; SELECT pg_stat_statements_reset();")
+        .psql("CREATE EXTENSION IF NOT EXISTS pg_stat_statements;")
         .map_err(|err| format!("{err}\nloadgen run: pg_stat_statements is not usable in the postgres container"))?;
     let current = out_root.join("current");
     prepare_current(&current, &out_root)?;
@@ -541,13 +562,27 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
             "postgres_command": services.pointer("/postgres/command"),
         }),
     )?;
-    snapshot(&compose, &http, &current, "before")?;
     let smoke_out = if args.smoke_only { "/out" } else { "/out/smoke" };
     if let Err(err) = compose.status(&["run", "--rm", "--no-deps", "loadgen", "--smoke", "--out-dir", smoke_out]) {
         let kept = rename_free(&current, &out_root, &format!("{}-smoke-failed", now_stamp()))?;
         return Err(format!("{err}\nloadgen run: the smoke generator failed; its files are in {}", kept.display()));
     }
-    let exits = if args.smoke_only { Vec::new() } else { drive_generators(&compose, &http, &current, args)? };
+    // After the smoke, so its traffic and its cold-cache calls (max_ms is not a delta) stay out of the report.
+    compose.psql("SELECT pg_stat_statements_reset();")?;
+    snapshot(&compose, &http, &current, "before")?;
+    let exits = if args.smoke_only {
+        Vec::new()
+    } else {
+        match drive_generators(&compose, &http, &current, args) {
+            Ok(exits) => exits,
+            Err(err) => {
+                if let Err(stop) = compose.status(&["rm", "-f", "-s", "loadgen"]) {
+                    eprintln!("{stop}");
+                }
+                return Err(err);
+            }
+        }
+    };
     snapshot(&compose, &http, &current, "after")?;
     write_json(&current.join("generators.json"), &exits)?;
     if !args.smoke_only {

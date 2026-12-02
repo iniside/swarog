@@ -33,7 +33,8 @@ services:
       nofile:
         soft: 262144
         hard: 262144
-    cpus: ${LOADGEN_SERVER_CPUS:-4}
+    # `loadgen run --server-cpus` (default 1) sets it; the generators and postgres are not limited.
+    cpus: ${LOADGEN_SERVER_CPUS:-1}
     mem_limit: ${LOADGEN_SERVER_MEM:-8g}
 
   loadgen:

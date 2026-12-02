@@ -80,12 +80,36 @@ fn each_connect_failure_counts_once_and_counters_stay_per_front() {
     assert_eq!((stats.failures(), stats.players_stopped()), (2, 2));
     let report = stats.report("gen-a", 2);
     let fronts: Vec<Front> = report.fronts.iter().map(|front| front.front).collect();
-    assert_eq!(fronts, [Front::Http, Front::Quic, Front::Ws], "a WS run creates its guests over HTTP");
-    let (quic, ws) = (&report.fronts[1], &report.fronts[2]);
+    assert_eq!(fronts, [Front::Quic, Front::Ws]);
+    let (quic, ws) = (&report.fronts[0], &report.fronts[1]);
     assert_eq!((quic.redials, quic.reconnects_after_close, quic.connect_failures_outside_calls), (1, 0, 0));
     assert_eq!((ws.redials, ws.reconnects_after_close, ws.connect_failures_outside_calls), (0, 1, 1));
     assert_eq!(ws.players_stopped_by_close, BTreeMap::from([("unauthorized".to_string(), 2)]));
     assert!(quic.players_stopped_by_close.is_empty());
+}
+
+#[test]
+fn http_has_no_connection_counters_to_report() {
+    let report = Stats::with_cells(mix::cells(&Front::ALL)).report("gen-a", 1);
+    let fronts: Vec<Front> = report.fronts.iter().map(|front| front.front).collect();
+    assert_eq!(fronts, [Front::Quic, Front::Ws]);
+}
+
+#[test]
+fn refreshes_are_reported_apart_from_the_op_cells() {
+    let stats = Stats::with_cells(mix::cells(&[Front::Http]));
+    stats.record(Front::Http, mix::REFRESH_OP, &Outcome::Failed(Failure::RateLimited), Duration::from_micros(10));
+    stats.refresh_retried(Front::Http);
+    stats.record(Front::Http, mix::REFRESH_OP, &Outcome::Ok(Value::Null), Duration::from_micros(10));
+    stats.record(Front::Http, "accounts.me", &Outcome::Ok(Value::Null), Duration::from_micros(10));
+    let report = stats.report("gen-a", 1);
+    let ops: Vec<&str> = report.ops.iter().map(|op| op.op.as_str()).collect();
+    assert_eq!(ops, ["accounts.me"]);
+    assert_eq!(report.refresh.len(), 1);
+    let refresh = &report.refresh[0];
+    assert_eq!((refresh.calls.front, refresh.calls.count, refresh.retries), (Front::Http, 2, 1));
+    assert_eq!(refresh.calls.outcomes, BTreeMap::from([("ok".to_string(), 1), ("rate_limited".to_string(), 1)]));
+    assert_eq!(stats.failures(), 1, "a failed refresh still fails the run's failure total");
 }
 
 #[test]

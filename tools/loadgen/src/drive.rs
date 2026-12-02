@@ -377,12 +377,13 @@ impl Player {
         let mut http = Conn::Http(fronts.http_conn());
         let started = Instant::now();
         let outcome = http.call("accounts.createGuest", mix::create_guest_body()).await;
-        self.record(Front::Http, "accounts.createGuest", &outcome, started);
+        self.record(Front::Ws, mix::WS_SETUP_GUEST, &outcome, started);
         outcome
     }
 
-    /// Rotates the session when it is due, or now when `force`d. A failed refresh leaves no token
-    /// to present, so the player runs on until its access token expires and its calls say so.
+    /// Rotates the session when it is due, or now when `force`d. A refresh whose outcome proves the
+    /// token was not consumed is tried once more with it; any other failed refresh leaves no token to
+    /// present, so the player runs on until its access token expires and its calls say so.
     async fn keep_session(&mut self, force: bool) {
         let presented = match self.session.as_mut() {
             Some(keeper) if force || keeper.due(Instant::now()) => keeper.take_refresh_token(),
@@ -391,7 +392,11 @@ impl Player {
         let Some(presented) = presented else {
             return;
         };
-        let refreshed = self.call(mix::REFRESH_OP, mix::refresh_body(&presented)).await;
+        let mut refreshed = self.call(mix::REFRESH_OP, mix::refresh_body(&presented)).await;
+        if refresh_unconsumed(&refreshed) && self.ended().is_none() {
+            self.stats.refresh_retried(self.conn.front());
+            refreshed = self.call(mix::REFRESH_OP, mix::refresh_body(&presented)).await;
+        }
         if self.ended().is_some() {
             return;
         }
@@ -417,6 +422,7 @@ impl Player {
             if self.smoke {
                 eprintln!("loadgen smoke: player {} could not connect its {} front: {}", self.index, self.conn.front().name(), failure.label());
             }
+            let _ = self.ended();
             return false;
         }
         self.session = Some(SessionKeeper::new(session, Instant::now()));
@@ -505,6 +511,12 @@ impl Player {
         self.storage_version = storage_version_after("storage.put", &written, self.storage_version);
         matches!(written, Outcome::Ok(_))
     }
+}
+
+/// Whether a failed refresh left its token unspent, so presenting it again cannot revoke the
+/// session: the server refused it before reading it, or the call never reached the server.
+pub fn refresh_unconsumed(outcome: &Outcome) -> bool {
+    matches!(outcome, Outcome::Failed(Failure::RateLimited | Failure::ConnectFailed))
 }
 
 /// The version the player's next `storage.put` expects: the one a successful `storage.get` or

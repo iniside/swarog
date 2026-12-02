@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::fronts::Front;
-use crate::stats::{FrontReport, GenReport, OpReport};
+use crate::stats::{FrontReport, GenReport, OpReport, RefreshReport};
 
 pub const PROJECT: &str = "swarog-loadgen";
 pub const HTTP_REQUESTS: &str = "http_requests_total";
@@ -171,10 +171,21 @@ pub struct StatementDelta {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PgDelta {
     pub database: BTreeMap<String, f64>,
+    pub gauges: BTreeMap<String, Gauge>,
     pub statements: Vec<StatementDelta>,
     pub activity_before: Value,
     pub activity_after: Value,
 }
+
+/// A `pg_stat_database` field read at both snapshots rather than subtracted.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Gauge {
+    pub before: f64,
+    pub after: f64,
+}
+
+/// The `pg_stat_database` fields that hold a current value, not a running count.
+const PG_GAUGES: &[&str] = &["numbackends"];
 
 fn number(value: &Value, field: &str) -> f64 {
     value.get(field).and_then(Value::as_f64).unwrap_or(0.0)
@@ -182,10 +193,14 @@ fn number(value: &Value, field: &str) -> f64 {
 
 pub fn pg_delta(before: &Value, after: &Value) -> PgDelta {
     let mut database = BTreeMap::new();
+    let mut gauges = BTreeMap::new();
     if let Some(fields) = after.get("database").and_then(Value::as_object) {
         let base = before.get("database").cloned().unwrap_or(Value::Null);
         for (field, value) in fields {
-            if let Some(value) = value.as_f64() {
+            let Some(value) = value.as_f64() else { continue };
+            if PG_GAUGES.contains(&field.as_str()) {
+                gauges.insert(field.clone(), Gauge { before: number(&base, field), after: value });
+            } else {
                 database.insert(field.clone(), value - number(&base, field));
             }
         }
@@ -217,6 +232,7 @@ pub fn pg_delta(before: &Value, after: &Value) -> PgDelta {
     statements.sort_by(|a, b| b.total_ms.total_cmp(&a.total_ms));
     PgDelta {
         database,
+        gauges,
         statements,
         activity_before: before.get("activity").cloned().unwrap_or(Value::Null),
         activity_after: after.get("activity").cloned().unwrap_or(Value::Null),
@@ -310,12 +326,22 @@ pub struct Merged {
     pub players_setup: u64,
     pub fronts: Vec<FrontReport>,
     pub ops: Vec<OpReport>,
+    pub refresh: Vec<RefreshReport>,
 }
 
 pub fn merge_generators(reports: &[GenReport]) -> Result<Merged, String> {
-    let mut merged = Merged { generators: Vec::new(), players_planned: 0, players_started: 0, players_setup: 0, fronts: Vec::new(), ops: Vec::new() };
+    let mut merged = Merged {
+        generators: Vec::new(),
+        players_planned: 0,
+        players_started: 0,
+        players_setup: 0,
+        fronts: Vec::new(),
+        ops: Vec::new(),
+        refresh: Vec::new(),
+    };
     let mut fronts: BTreeMap<Front, FrontReport> = BTreeMap::new();
     let mut ops: BTreeMap<(Front, String), OpReport> = BTreeMap::new();
+    let mut refresh: BTreeMap<Front, RefreshReport> = BTreeMap::new();
     for report in reports {
         merged.generators.push(report.host.clone());
         merged.players_planned += report.players_planned;
@@ -344,9 +370,21 @@ pub fn merge_generators(reports: &[GenReport]) -> Result<Merged, String> {
                 }
             }
         }
+        for front in &report.refresh {
+            match refresh.get_mut(&front.calls.front) {
+                Some(total) => {
+                    total.calls.merge(&front.calls)?;
+                    total.retries += front.retries;
+                }
+                None => {
+                    refresh.insert(front.calls.front, front.clone());
+                }
+            }
+        }
     }
     merged.fronts = fronts.into_values().collect();
     merged.ops = ops.into_values().collect();
+    merged.refresh = refresh.into_values().collect();
     Ok(merged)
 }
 
@@ -436,6 +474,15 @@ fn us(value: u64) -> String {
     format!("{:.1}", value as f64 / 1000.0)
 }
 
+/// The server container's CPU limit as `docker compose config` resolved it into config.json.
+fn server_cpus(config: &Value) -> String {
+    match config.get("server_cpus") {
+        Some(Value::String(cpus)) => cpus.clone(),
+        Some(Value::Number(cpus)) => cpus.to_string(),
+        _ => "-".to_string(),
+    }
+}
+
 fn mib(bytes: f64) -> String {
     format!("{:.0} MiB", bytes / (1024.0 * 1024.0))
 }
@@ -444,11 +491,12 @@ pub fn markdown(title: &str, report: &Report) -> String {
     let mut out = format!("# Load run {title}\n\n");
     let load = &report.load;
     out.push_str(&format!(
-        "Generators: {}. Players planned {}, started {}, set up {}.\n\n",
+        "Generators: {}. Players planned {}, started {}, set up {}. Server CPU limit: {}.\n\n",
         load.generators.len(),
         load.players_planned,
         load.players_started,
-        load.players_setup
+        load.players_setup,
+        server_cpus(&report.config)
     ));
     if !report.generator_exits.is_empty() {
         out.push_str("## Generator exits\n\n| container | state | exit code |\n| --- | --- | --- |\n");
@@ -488,6 +536,26 @@ pub fn markdown(title: &str, report: &Report) -> String {
             us(op.max_us)
         ));
     }
+    if load.ops.iter().any(|op| op.op.starts_with("setup.")) {
+        out.push_str("\nA `setup.*` op is a player's setup call recorded apart from the front it went over: a WS player's guest goes over HTTP.\n");
+    }
+    out.push_str("\n## Session refresh (client-side ms)\n\n| front | attempts | retries | outcomes | p50 | p90 | p95 | p99 | max |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
+    for front in &load.refresh {
+        let calls = &front.calls;
+        let outcomes: Vec<String> = calls.outcomes.iter().map(|(label, count)| format!("{label}={count}")).collect();
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            calls.front.name(),
+            calls.count,
+            front.retries,
+            outcomes.join(" "),
+            us(calls.p50_us),
+            us(calls.p90_us),
+            us(calls.p95_us),
+            us(calls.p99_us),
+            us(calls.max_us)
+        ));
+    }
     let http = &report.http_server_duration;
     out.push_str(&format!(
         "\n## HTTP server-side duration (/metrics delta)\n\nRequests {}, mean {} ms, p50 <= {} ms, p95 <= {} ms, p99 <= {} ms.\n",
@@ -517,6 +585,10 @@ pub fn markdown(title: &str, report: &Report) -> String {
     out.push_str("\n## Postgres database delta\n\n| field | delta |\n| --- | --- |\n");
     for (field, delta) in &report.pg.database {
         out.push_str(&format!("| {field} | {delta} |\n"));
+    }
+    out.push_str("\n## Postgres database gauges\n\n| field | before | after |\n| --- | --- | --- |\n");
+    for (field, gauge) in &report.pg.gauges {
+        out.push_str(&format!("| {field} | {} | {} |\n", gauge.before, gauge.after));
     }
     out.push_str("\n## Top statements by total time delta\n\n| calls | total ms | mean ms | max ms | rows | blks hit | blks read | query |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n");
     for statement in report.pg.statements.iter().take(20) {

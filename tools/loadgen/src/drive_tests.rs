@@ -289,3 +289,147 @@ async fn a_final_ws_close_stops_the_player_and_is_recorded_once() {
     assert_eq!(stats.players_stopped(), 1);
     assert!(!smoke_passed(stats));
 }
+
+/// Answers one HTTP request on `listener` with `status` and `body`.
+async fn answer_http(listener: &tokio::net::TcpListener, status: u16, body: &str) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (mut stream, _) = listener.accept().await.expect("accept");
+    let mut request = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let read = stream.read(&mut buf).await.expect("read");
+        request.extend_from_slice(&buf[..read]);
+        let text = String::from_utf8_lossy(&request).to_string();
+        let complete = text.find("\r\n\r\n").is_some_and(|end| {
+            let length = text
+                .lines()
+                .find_map(|line| line.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+                .unwrap_or(0);
+            request.len() >= end + 4 + length
+        });
+        if complete || read == 0 {
+            break;
+        }
+    }
+    let response = format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+    stream.write_all(response.as_bytes()).await.expect("write");
+}
+
+const GUEST: &str = r#"{"token":"t","refresh_token":"r","access_expires_in_secs":900}"#;
+
+fn ws_player_run(deadline: Instant) -> PlayerRun {
+    PlayerRun { index: 0, front: Front::Ws, partner: Partner::Alone, deadline, smoke: false, think: Duration::ZERO }
+}
+
+#[tokio::test]
+async fn a_player_whose_socket_closes_for_good_leaves_its_loop_before_the_deadline() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let server = tokio::spawn(async move {
+        answer_http(&listener, route("accounts.createGuest").success, GUEST).await;
+        let (stream, _) = listener.accept().await.expect("accept");
+        let mut socket = tokio_tungstenite::accept_async(stream).await.expect("upgrade");
+        socket.send(Message::Text(json!({"type": "ack", "connection_id": 1}).to_string())).await.expect("ack");
+        let mut answered = 0;
+        while let Some(Ok(frame)) = socket.next().await {
+            let Message::Text(text) = frame else { continue };
+            let id = serde_json::from_str::<Value>(&text).expect("json")["id"].clone();
+            if answered < 2 {
+                let result = json!({"type": "result", "id": id, "response": {"status": "Ok", "value": {"version": 1}}});
+                socket.send(Message::Text(result.to_string())).await.expect("result");
+                answered += 1;
+                continue;
+            }
+            let close = json!({"type": "close", "code": "unauthorized", "retryable": false, "reason": "unauthorized"});
+            socket.send(Message::Text(close.to_string())).await.expect("close");
+            let _ = socket.close(None).await;
+            break;
+        }
+    });
+    let fronts = Arc::new(fronts_for(&base, Front::Ws));
+    let started = Instant::now();
+    ws_player_run(started + Duration::from_secs(10)).run(Arc::clone(&fronts)).await;
+    assert!(started.elapsed() < Duration::from_secs(5), "the loop ended at the final close, not at the deadline");
+    server.await.expect("server");
+    let stats = fronts.stats();
+    assert_eq!(stats.players_setup.load(Ordering::Relaxed), 1, "the setup ran over the socket before the close");
+    assert_eq!(stats.players_stopped(), 1);
+    let report = stats.report("gen", 1);
+    assert_eq!(op_count(&report, mix::WS_SETUP_GUEST), 1, "the WS player's guest is a setup cell, not an HTTP op");
+    assert!(report.ops.iter().all(|op| op.front == Front::Ws));
+}
+
+#[tokio::test]
+async fn a_final_close_at_the_handshake_counts_a_stopped_player() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let server = tokio::spawn(async move {
+        answer_http(&listener, route("accounts.createGuest").success, GUEST).await;
+        let (stream, _) = listener.accept().await.expect("accept");
+        let mut socket = tokio_tungstenite::accept_async(stream).await.expect("upgrade");
+        let close = json!({"type": "close", "code": "unauthorized", "retryable": false, "reason": "unauthorized"});
+        socket.send(Message::Text(close.to_string())).await.expect("close");
+        let _ = socket.close(None).await;
+    });
+    let fronts = Arc::new(fronts_for(&base, Front::Ws));
+    ws_player_run(Instant::now() + Duration::from_secs(10)).run(Arc::clone(&fronts)).await;
+    server.await.expect("server");
+    let report = fronts.stats().report("gen", 1);
+    let ws = report.fronts.iter().find(|counters| counters.front == Front::Ws).expect("ws counters");
+    assert_eq!(ws.players_stopped_by_close, BTreeMap::from([("unauthorized".to_string(), 1)]));
+    assert_eq!(ws.connect_failures_outside_calls, 1);
+}
+
+#[test]
+fn only_an_outcome_that_proves_the_token_unspent_retries_a_refresh() {
+    let retried = |failure: Failure| refresh_unconsumed(&Outcome::Failed(failure));
+    assert!(retried(Failure::RateLimited));
+    assert!(retried(Failure::ConnectFailed));
+    for spent in [
+        Failure::Http(401),
+        Failure::Http(500),
+        Failure::Domain("Unauthenticated".to_string()),
+        Failure::Transport,
+        Failure::Timeout,
+        Failure::WsClosed("1006".to_string()),
+    ] {
+        assert!(!retried(spent.clone()), "{spent:?}");
+    }
+    assert!(!refresh_unconsumed(&Outcome::Ok(Value::Null)));
+}
+
+fn refresh_of(report: &GenReport) -> (u64, u64) {
+    report.refresh.iter().find(|row| row.calls.front == Front::Http).map_or((0, 0), |row| (row.calls.count, row.retries))
+}
+
+#[tokio::test]
+async fn a_rate_limited_refresh_is_retried_once_with_the_same_token() {
+    let next = r#"{"token":"t2","refresh_token":"r2","access_expires_in_secs":900}"#;
+    let (base, requests) = serve(vec![(429, String::new()), success(mix::REFRESH_OP, next)]);
+    let fronts = fronts_for(&base, Front::Http);
+    let mut player = player(&fronts, Front::Http, false).await;
+    let first = Session { token: "t1".to_string(), refresh_token: "r1".to_string(), access_expires_in_secs: 900 };
+    player.session = Some(SessionKeeper::new(first, Instant::now()));
+    player.keep_session(true).await;
+    for _ in 0..2 {
+        let request = requests.recv_timeout(Duration::from_secs(5)).expect("request");
+        assert!(request.contains(r#""refresh_token":"r1""#), "{request}");
+    }
+    assert_eq!(player.session.as_ref().expect("session").session().token, "t2");
+    let report = fronts.stats().report("gen", 1);
+    assert_eq!(refresh_of(&report), (2, 1));
+    assert_eq!(op_count(&report, mix::REFRESH_OP), 0, "a refresh is not an op cell");
+}
+
+#[tokio::test]
+async fn a_refused_refresh_is_not_retried() {
+    let (base, _requests) = serve(vec![(401, String::new())]);
+    let fronts = fronts_for(&base, Front::Http);
+    let mut player = player(&fronts, Front::Http, false).await;
+    let first = Session { token: "t1".to_string(), refresh_token: "r1".to_string(), access_expires_in_secs: 900 };
+    player.session = Some(SessionKeeper::new(first, Instant::now()));
+    player.keep_session(true).await;
+    let keeper = player.session.as_ref().expect("session");
+    assert_eq!((keeper.session().token.as_str(), keeper.session().refresh_token.as_str()), ("t1", ""));
+    assert_eq!(refresh_of(&fronts.stats().report("gen", 1)), (1, 0));
+}

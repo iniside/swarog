@@ -13,6 +13,7 @@ use hdrhistogram::Histogram;
 use serde::{Deserialize, Serialize};
 
 use crate::fronts::{Failure, Front, Outcome};
+use crate::mix::REFRESH_OP;
 
 // Microseconds, so a sub-millisecond loopback call keeps its resolution; the 60 s bound leaves room
 // above the 30 s per-call timeout, and a larger value saturates at it instead of being dropped.
@@ -95,10 +96,12 @@ impl FrontCounters {
 }
 
 /// One generator's counters. The cells are built up front for every (front, op) the run can call,
-/// so recording takes one lock and allocates nothing beyond a first-seen failure kind.
+/// so recording takes one lock and allocates nothing beyond a first-seen failure kind. HTTP holds no
+/// connection of its own, so only QUIC and WS have [`FrontCounters`].
 pub struct Stats {
     cells: HashMap<(Front, &'static str), Mutex<Cell>>,
     fronts: HashMap<Front, FrontCounters>,
+    refresh_retries: HashMap<Front, AtomicU64>,
     pub players_started: AtomicU64,
     pub players_setup: AtomicU64,
 }
@@ -107,12 +110,18 @@ impl Stats {
     pub fn with_cells(keys: impl IntoIterator<Item = (Front, &'static str)>) -> Stats {
         let mut cells = HashMap::new();
         let mut fronts = HashMap::new();
+        let mut refresh_retries = HashMap::new();
         for key in keys {
             let cell = Cell { histogram: new_histogram(), ok: 0, failures: Vec::new() };
             cells.insert(key, Mutex::new(cell));
-            fronts.entry(key.0).or_insert_with(FrontCounters::default);
+            if key.0 != Front::Http {
+                fronts.entry(key.0).or_insert_with(FrontCounters::default);
+            }
+            if key.1 == REFRESH_OP {
+                refresh_retries.insert(key.0, AtomicU64::new(0));
+            }
         }
-        Stats { cells, fronts, players_started: AtomicU64::new(0), players_setup: AtomicU64::new(0) }
+        Stats { cells, fronts, refresh_retries, players_started: AtomicU64::new(0), players_setup: AtomicU64::new(0) }
     }
 
     pub fn front(&self, front: Front) -> &FrontCounters {
@@ -121,6 +130,12 @@ impl Stats {
 
     pub fn player_stopped(&self, front: Front, close_code: &str) {
         *self.front(front).stopped().entry(close_code.to_string()).or_insert(0) += 1;
+    }
+
+    /// A refresh attempt repeated after an outcome that proves its token was not consumed.
+    pub fn refresh_retried(&self, front: Front) {
+        let retries = self.refresh_retries.get(&front).unwrap_or_else(|| panic!("loadgen: no refresh cell for front {}", front.name()));
+        retries.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn players_stopped(&self) -> u64 {
@@ -135,7 +150,7 @@ impl Stats {
         cell.lock().expect("loadgen: stats cell poisoned").record(outcome, elapsed);
     }
 
-    /// Failed calls plus failed connects no call recorded, so each failure counts once.
+    /// Failed calls (ops and refreshes) plus failed connects no call recorded, so each failure counts once.
     pub fn failures(&self) -> u64 {
         let calls: u64 = self.cells.values().map(|cell| cell.lock().expect("loadgen: stats cell poisoned").failed()).sum();
         let connects: u64 = self.fronts.values().map(|counters| counters.connect_failures_outside_calls.load(Ordering::Relaxed)).sum();
@@ -156,14 +171,22 @@ impl Stats {
 
     pub fn report(&self, host: &str, players_planned: u64) -> GenReport {
         let mut ops = Vec::new();
+        let mut refresh = Vec::new();
         for ((front, op), cell) in &self.cells {
             let cell = cell.lock().expect("loadgen: stats cell poisoned");
             if cell.histogram.is_empty() {
                 continue;
             }
-            ops.push(OpReport::new(*front, op, &cell.histogram, cell.outcomes()));
+            let calls = OpReport::new(*front, op, &cell.histogram, cell.outcomes());
+            if *op == REFRESH_OP {
+                let retries = self.refresh_retries.get(front).map_or(0, |retries| retries.load(Ordering::Relaxed));
+                refresh.push(RefreshReport { retries, calls });
+            } else {
+                ops.push(calls);
+            }
         }
         ops.sort_by(|a, b| (a.front, &a.op).cmp(&(b.front, &b.op)));
+        refresh.sort_by_key(|report| report.calls.front);
         let mut fronts: Vec<FrontReport> = self.fronts.iter().map(|(front, counters)| counters.report(*front)).collect();
         fronts.sort_by_key(|report| report.front);
         GenReport {
@@ -173,6 +196,7 @@ impl Stats {
             players_setup: self.players_setup.load(Ordering::Relaxed),
             fronts,
             ops,
+            refresh,
         }
     }
 }
@@ -185,6 +209,16 @@ pub struct GenReport {
     pub players_setup: u64,
     pub fronts: Vec<FrontReport>,
     pub ops: Vec<OpReport>,
+    pub refresh: Vec<RefreshReport>,
+}
+
+/// One front's session refreshes, kept apart from the op cells: every attempt's outcome and latency
+/// in `calls`, and `retries`, the attempts repeated after an outcome that proves the token was not
+/// consumed (`rate_limited`, `connect_failed`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RefreshReport {
+    pub retries: u64,
+    pub calls: OpReport,
 }
 
 /// One front's connections. `connect_failures_outside_calls` are failed dials no op recorded (a

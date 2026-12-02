@@ -39,13 +39,28 @@ fn smoke_only_needs_no_load_size() {
     let run = parse(&args("--smoke-only --fresh --fronts 1,0,1")).unwrap();
     assert!(run.smoke_only && run.fresh && !run.down);
     assert_eq!(run.generators, 0);
-    assert_eq!(generator_env(&run), vec![("LOADGEN_FRONTS".to_string(), "1,0,1".to_string())]);
+    assert_eq!(
+        compose_env(&run),
+        vec![("LOADGEN_FRONTS".to_string(), "1,0,1".to_string()), ("LOADGEN_SERVER_CPUS".to_string(), "1".to_string())]
+    );
+}
+
+#[test]
+fn the_server_is_limited_to_one_cpu_unless_told_otherwise() {
+    assert_eq!(parse(&args("--smoke-only")).unwrap().server_cpus, "1");
+    let run = parse(&args("--players 10 --duration-secs 10 --server-cpus 2.5")).unwrap();
+    assert_eq!(run.server_cpus, "2.5");
+    assert!(compose_env(&run).contains(&("LOADGEN_SERVER_CPUS".to_string(), "2.5".to_string())));
+    for bad in ["0", "-1", "many", "NaN"] {
+        let err = parse(&args(&format!("--smoke-only --server-cpus {bad}"))).unwrap_err();
+        assert!(err.contains("--server-cpus"), "{err}");
+    }
 }
 
 #[test]
 fn generator_env_carries_the_per_generator_share() {
     let run = parse(&args("--players 30 --generators 4 --duration-secs 60 --ramp-per-sec 9")).unwrap();
-    let env = generator_env(&run);
+    let env = compose_env(&run);
     assert!(env.contains(&("LOADGEN_PLAYERS".to_string(), "8".to_string())));
     assert!(env.contains(&("LOADGEN_RAMP_PER_SEC".to_string(), "3".to_string())));
     assert!(env.contains(&("LOADGEN_DURATION_SECS".to_string(), "60".to_string())));

@@ -76,6 +76,10 @@ pub const ANONYMOUS_OPS: &[&str] = &["accounts.createGuest", "accounts.refresh",
 /// The op that rotates a player's session at 80% of its access token's lifetime.
 pub const REFRESH_OP: &str = "accounts.refresh";
 
+/// The stats cell of a WS player's `accounts.createGuest`. It goes over HTTP but is the WS player's
+/// setup, so it is kept out of the HTTP front's `accounts.createGuest` cell.
+pub const WS_SETUP_GUEST: &str = "setup.createGuest";
+
 pub fn total_weight() -> u32 {
     MIX.iter().map(|entry| entry.weight).sum()
 }
@@ -153,8 +157,8 @@ pub fn refresh_body(refresh_token: &str) -> Value {
     json!({"refresh_token": refresh_token})
 }
 
-/// Every (front, op) a run over `used` can call. A WS player creates its guest over HTTP: the socket
-/// admits only a bearer, and the guest call is what mints one.
+/// Every (front, op) a run over `used` can call. A WS player creates its guest over HTTP (the socket
+/// admits only a bearer, and the guest call is what mints one), recorded under [`WS_SETUP_GUEST`].
 pub fn cells(used: &[Front]) -> Vec<(Front, &'static str)> {
     let mut cells = Vec::new();
     for front in used {
@@ -163,9 +167,9 @@ pub fn cells(used: &[Front]) -> Vec<(Front, &'static str)> {
                 cells.push((*front, op));
             }
         }
-    }
-    if used.contains(&Front::Ws) && !used.contains(&Front::Http) {
-        cells.push((Front::Http, "accounts.createGuest"));
+        if *front == Front::Ws {
+            cells.push((Front::Ws, WS_SETUP_GUEST));
+        }
     }
     cells
 }

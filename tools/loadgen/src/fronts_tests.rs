@@ -417,3 +417,53 @@ async fn a_failed_ws_connect_counts_once_outside_a_call_and_as_the_outcome_insid
     assert_eq!((ws.connections, ws.connect_failures_outside_calls), (0, 1));
     assert_eq!(fronts.stats().failures(), 1, "the call's own outcome is recorded by its caller");
 }
+
+#[test]
+fn a_failed_dial_counts_outside_calls_only_when_no_call_records_it() {
+    for (dial, outside) in [(Dial::Open, 1), (Dial::Rebind, 1), (Dial::AfterClose, 0), (Dial::Redial, 0)] {
+        let counters = FrontCounters::default();
+        dial.record(&counters, false);
+        let count = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+        assert_eq!(count(&counters.connect_failures_outside_calls), outside, "{dial:?}");
+        assert_eq!(count(&counters.connections), 0, "{dial:?}");
+    }
+    for (dial, rebinds, after_close, redials) in [(Dial::Open, 0, 0, 0), (Dial::Rebind, 1, 0, 0), (Dial::AfterClose, 0, 1, 0), (Dial::Redial, 0, 0, 1)] {
+        let counters = FrontCounters::default();
+        dial.record(&counters, true);
+        let count = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+        let got = (count(&counters.connections), count(&counters.session_rebinds), count(&counters.reconnects_after_close), count(&counters.redials));
+        assert_eq!(got, (1, rebinds, after_close, redials), "{dial:?}");
+        assert_eq!(count(&counters.connect_failures_outside_calls), 0, "{dial:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_final_close_at_the_handshake_ends_the_socket_and_a_retryable_one_does_not() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let server = tokio::spawn(async move {
+        let (mut first, _, _) = ws_accept(&listener).await;
+        send(&mut first, json!({"type": "close", "code": "session_expired", "retryable": true, "reason": "again"})).await;
+        let _ = first.close(None).await;
+        let (mut second, _, _) = ws_accept(&listener).await;
+        send(&mut second, json!({"type": "close", "code": "unauthorized", "retryable": false, "reason": "unauthorized"})).await;
+        let _ = second.close(None).await;
+        let redial = tokio::time::timeout(Duration::from_millis(300), listener.accept()).await;
+        assert!(redial.is_err(), "a socket refused for good is not dialed again");
+    });
+    let fronts = fronts(&base, &[Front::Ws]).expect("fronts");
+    let mut conn = fronts.open(Front::Ws).await.expect("open");
+    let expired = Failure::WsClosed("session_expired".to_string());
+    assert_eq!(conn.authenticate(&session("a", "r")).await, Err(expired));
+    assert_eq!(conn.final_close(), None, "a retryable close at the handshake is not final");
+    let refused = Failure::WsClosed("unauthorized".to_string());
+    assert_eq!(conn.call("party.get", Value::Null).await, Outcome::Failed(refused.clone()));
+    let close = WsClose { code: "unauthorized".to_string(), retryable: false };
+    assert_eq!(conn.final_close(), Some(close));
+    assert_eq!(conn.call("party.get", Value::Null).await, Outcome::Failed(refused.clone()));
+    assert_eq!(conn.authenticate(&session("b", "r2")).await, Err(refused));
+    server.await.expect("server");
+    let report = fronts.stats().report("gen", 1);
+    let ws = report.fronts.iter().find(|counters| counters.front == Front::Ws).expect("ws counters");
+    assert_eq!((ws.connections, ws.connect_failures_outside_calls), (0, 1), "only the first dial was outside a call");
+}
