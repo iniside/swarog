@@ -129,17 +129,19 @@ pub(super) fn wire_branch(id: &[u8], name: &str, head: &[u8]) -> BranchListRespo
 /// How many chain revisions one `RevisionList` page holds, as loreserver's.
 pub(super) const PAGE_ITEMS: usize = 100;
 
-/// A revision whose state is Lore's 320-byte `StateData` with `parents`, and whose signature is
-/// that state's `blake3`. `number` makes otherwise equal states distinct.
+/// A revision whose state is Lore's `StateData` with `parents`, and whose signature is that
+/// state's `blake3`. `number` (its `revision_number`) makes otherwise equal states distinct.
+///
+/// Built from Lore's own layout, not the decoder's constants, so a wrong constant fails here
+/// (`lore-revision/src/state.rs:1320-1364`): `#[repr(C)]` 320 bytes, `magic` 0xD37A208E at 0,
+/// `format` at 4 (`LowerCaseHash` = 2), `revision_number` at 24, `parent: [Hash; 2]` at 32 and 64.
 pub(super) fn revision_item(number: u64, parents: [[u8; 32]; 2]) -> RevisionItem {
-    let mut state = vec![0u8; crate::ancestry::STATE_SIZE];
-    state[0..4].copy_from_slice(&crate::ancestry::STATE_MAGIC.to_le_bytes());
+    let mut state = vec![0u8; 320];
+    state[0..4].copy_from_slice(&0xD37A208Eu32.to_le_bytes());
     state[4..8].copy_from_slice(&2u32.to_le_bytes());
     state[24..32].copy_from_slice(&number.to_le_bytes());
-    for (i, parent) in parents.iter().enumerate() {
-        let at = crate::ancestry::PARENTS_AT + 32 * i;
-        state[at..at + 32].copy_from_slice(parent);
-    }
+    state[32..64].copy_from_slice(&parents[0]);
+    state[64..96].copy_from_slice(&parents[1]);
     signed(number, state)
 }
 

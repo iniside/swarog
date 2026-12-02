@@ -263,3 +263,8 @@ Execution order: 10a1, 10a2, 10b, 10c, 10d1, 10d2, 10d3, 10e, 10f, 10g, 10h, 10i
   branch of the walk it is found on (as a revision or a parent). One budget covers the whole request: `MAX_WALK` = 500
   revisions visited, a cap on `RevisionList` calls and an overall deadline; spending any of them answers
   `truncated: true` with what was found. 10i's known limits name these bounds instead of `MERGE_HOPS`.
+- 2026-12-02, the 10a2 review fix: the bounds are `MAX_WALK` = 500, `MAX_CALLS` = 32 and `WALK_DEADLINE` = 30 s
+  (`modules/lore/src/ancestry.rs` says why). `stop_at`'s first-parent history, as far as the pages read hold it, ends
+  the walk like `stop_at` itself, so a branch forked below `stop_at` does not lead the walk down the old history; the
+  walk ends early once every candidate is reached. 10a2's tests add an indirect merge, a branch forked below `stop_at`
+  and each budget spent; the reversed-parents case now reaches the source's older revisions too (they are merged).

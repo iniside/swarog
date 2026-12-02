@@ -1,31 +1,44 @@
 //! The ancestry walk behind `loreapi::Revisions::merged_heads`, over loreserver's `RevisionList`.
 //!
 //! Lore has no ancestry call: `RevisionList` anchored at a revision answers a page holding that
-//! revision and its first-parent history, and may hold newer revisions too. The walk follows
-//! parent links from the anchor's own item only, so a revision on the page but off the chain is
-//! never tested. From `head` it follows `parent[0]`; a candidate is reached when it is a walked
-//! revision or either parent of one. A revision with a `parent[1]` gets up to [`MERGE_HOPS`] hops
-//! along `parent[1]`, each hopped revision and both its parents tested: a server fast-forward merge
-//! wraps the pushed revision, so the source head sits one hop further, and either may have its
-//! parents reversed. The walk ends at the first revision, at a revision that is `stop_at` or has it
-//! as a parent, or after [`MAX_WALK`] revisions, answering truncated.
+//! revision and its first-parent history, and may hold newer revisions too. The walk goes
+//! breadth-first over BOTH parents from `head` with a visited set, so a source merged into another
+//! branch that was merged later (any depth) is reached. A revision is reached only through parent
+//! links from `head`; a page's other items are kept by signature and used only once a link reaches
+//! them, each state hash-checked first. A candidate is reached when the walk reaches it.
+//!
+//! `stop_at` and its first-parent history as far as the walk's pages hold it are reached but not
+//! walked: they were in the branch before, and without this a side branch forked below `stop_at`
+//! would lead the walk down the old history to the first revision. The walk ends when every
+//! candidate is reached, when nothing is left to walk, or when the request's [`Budget`] is spent,
+//! answering truncated.
 //!
 //! Every state used is decoded fail-closed ([`parents`]): a state that does not check out is
 //! Internal naming its revision, never a walk that misses a candidate.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::Duration;
 
 use opsapi::Error;
+use tokio::time::Instant;
 
 use crate::client::{LoreClient, Revision};
 use crate::service::to_hex;
 use crate::store::RepositoryId;
 
-/// The first-parent revisions one walk reads before it answers truncated.
+/// The revisions one request walks before it answers truncated.
 pub(crate) const MAX_WALK: usize = 500;
 
-/// The `parent[1]` hops taken from each revision that has one.
-pub(crate) const MERGE_HOPS: usize = 2;
+/// The `RevisionList` calls one request makes before it answers truncated. A page holds up to 100
+/// first-parent revisions, so a straight history of [`MAX_WALK`] costs 5 calls and each merged side
+/// no earlier page held costs one more: 32 covers a push merging some 25 branches at once, and
+/// keeps one request to 32 sequential calls rather than one per revision.
+pub(crate) const MAX_CALLS: usize = 32;
+
+/// One request's time. Each call has `READ_DEADLINE` (10 s) of its own, so [`MAX_CALLS`] alone
+/// would let a slow loreserver hold the caller (review's merge-check worker) for minutes; 30 s is
+/// three slow calls, after which the walk answers truncated with what it found.
+pub(crate) const WALK_DEADLINE: Duration = Duration::from_secs(30);
 
 /// A revision's signature, `blake3` of its state.
 pub(crate) type Signature = [u8; 32];
@@ -40,6 +53,23 @@ pub(crate) const STATE_SIZE: usize = 320;
 pub(crate) const STATE_MAGIC: u32 = 0xD37A_208E;
 pub(crate) const STATE_FORMATS: [u32; 2] = [1, 2];
 pub(crate) const PARENTS_AT: usize = 32;
+
+/// What one request may spend; spending any of it answers truncated.
+pub(crate) struct Budget {
+    /// Revisions walked.
+    pub(crate) revisions: usize,
+    /// `RevisionList` calls made.
+    pub(crate) calls: usize,
+    /// When an unanswered call is given up.
+    pub(crate) deadline: Instant,
+}
+
+impl Budget {
+    /// [`MAX_WALK`], [`MAX_CALLS`] and [`WALK_DEADLINE`] from now.
+    pub(crate) fn per_request() -> Budget {
+        Budget { revisions: MAX_WALK, calls: MAX_CALLS, deadline: Instant::now() + WALK_DEADLINE }
+    }
+}
 
 /// The parents of `signature` from its `state`, accepted only when the state is Lore's size,
 /// carries its magic and a known format, and hashes to `signature`.
@@ -66,86 +96,130 @@ pub(crate) fn parents(signature: &Signature, state: &[u8]) -> Result<[Signature;
     Ok(parents)
 }
 
-/// Which `candidates` the history from `head` holds, by index, and whether the walk stopped at
-/// [`MAX_WALK`]. `stop_at` [`NONE`] walks to the first revision; `head` [`NONE`] holds nothing.
+/// Which `candidates` the history from `head` holds, by index, and whether `budget` ran out
+/// first. `stop_at` [`NONE`] walks to the first revision; `head` [`NONE`] holds nothing.
 pub(crate) async fn merged(
     lore: &LoreClient,
     repository: &RepositoryId,
     head: Signature,
     stop_at: Signature,
     candidates: &[Signature],
+    budget: Budget,
 ) -> Result<(Vec<bool>, bool), Error> {
     let mut reached = vec![false; candidates.len()];
     if head == NONE {
         return Ok((reached, false));
     }
-    let mut pages = Pages { lore, repository, states: HashMap::new() };
-    let mut current = head;
-    for _ in 0..MAX_WALK {
-        let [first, merged] = pages.parents(&current, true).await?;
-        mark(&mut reached, candidates, [current, first, merged]);
-        let stops = stop_at != NONE && (current == stop_at || first == stop_at || merged == stop_at);
-        // The other side of a merge, unless it is the stop: what `stop_at` holds was tested before.
-        if merged != NONE && merged != stop_at && current != stop_at {
-            let mut hop = merged;
-            for _ in 0..MERGE_HOPS {
-                let [hop_first, hop_merged] = pages.parents(&hop, false).await?;
-                mark(&mut reached, candidates, [hop, hop_first, hop_merged]);
-                if hop_merged == NONE {
-                    break;
-                }
-                hop = hop_merged;
-            }
+    let mut pages = Pages { lore, repository, budget, calls: 0, states: HashMap::new(), verified: HashMap::new() };
+    let mut below = HashSet::new();
+    if stop_at != NONE {
+        below.insert(stop_at);
+        // `head`'s page first: it usually holds `stop_at` too, which then costs no call.
+        if head != stop_at && (pages.parents(&head).await?.is_none() || !pages.history(stop_at, &mut below).await?) {
+            mark(&mut reached, candidates, head);
+            return Ok((reached, true));
         }
-        if stops || first == NONE {
+    }
+    let mut queue = VecDeque::from([head]);
+    let mut seen = HashSet::from([head]);
+    let mut walked = 0;
+    while let Some(revision) = queue.pop_front() {
+        mark(&mut reached, candidates, revision);
+        if reached.iter().all(|reached| *reached) {
             return Ok((reached, false));
         }
-        current = first;
+        if below.contains(&revision) {
+            continue;
+        }
+        if walked == pages.budget.revisions {
+            return Ok((reached, true));
+        }
+        walked += 1;
+        let Some(parents) = pages.parents(&revision).await? else {
+            return Ok((reached, true));
+        };
+        for parent in parents {
+            if parent != NONE && seen.insert(parent) {
+                queue.push_back(parent);
+            }
+        }
     }
-    Ok((reached, true))
+    Ok((reached, false))
 }
 
-/// Marks the candidates among `revisions`; [`NONE`] is never one.
-fn mark(reached: &mut [bool], candidates: &[Signature], revisions: [Signature; 3]) {
+/// Marks `revision` if it is a candidate; [`NONE`] is never one.
+fn mark(reached: &mut [bool], candidates: &[Signature], revision: Signature) {
     for (reached, candidate) in reached.iter_mut().zip(candidates) {
-        if *candidate != NONE && revisions.contains(candidate) {
+        if *candidate != NONE && *candidate == revision {
             *reached = true;
         }
     }
 }
 
-/// The states the walk has read, by signature.
+/// The states one request has read, by signature, and the budget it reads them under.
 struct Pages<'a> {
     lore: &'a LoreClient,
     repository: &'a RepositoryId,
+    budget: Budget,
+    calls: usize,
+    /// Page items not yet used, unchecked.
     states: HashMap<Signature, Vec<u8>>,
+    /// The parents of each state that checked out.
+    verified: HashMap<Signature, [Signature; 2]>,
 }
 
 impl Pages<'_> {
-    /// The parents of `signature`, read from a page anchored at it unless an earlier page held
-    /// it. A first-parent page (`keep`) is kept whole, since the walk goes on down it; a hop's
-    /// page keeps only its anchor, bounding what one walk holds.
-    async fn parents(&mut self, signature: &Signature, keep: bool) -> Result<[Signature; 2], Error> {
+    /// The parents of `signature`, read from a page anchored at it unless an earlier page held it;
+    /// `None` once the budget's calls or deadline are spent.
+    async fn parents(&mut self, signature: &Signature) -> Result<Option<[Signature; 2]>, Error> {
+        if let Some(parents) = self.verified.get(signature) {
+            return Ok(Some(*parents));
+        }
         if !self.states.contains_key(signature) {
-            let page = self
-                .lore
-                .revision_list(self.repository, signature)
-                .await
+            if self.calls == self.budget.calls {
+                return Ok(None);
+            }
+            self.calls += 1;
+            let read = self.lore.revision_list(self.repository, signature);
+            let Ok(page) = tokio::time::timeout_at(self.budget.deadline, read).await else {
+                return Ok(None);
+            };
+            let page = page
                 .map_err(|e| Error::unavailable(format!("{e:#}")))?
                 .ok_or_else(|| Error::internal(format!("lore: loreserver knows no revision {}", to_hex(signature))))?;
             for Revision { signature: listed, state } in page {
                 let Ok(listed) = Signature::try_from(listed.as_slice()) else { continue };
-                if keep || listed == *signature {
+                if !self.verified.contains_key(&listed) {
                     self.states.entry(listed).or_insert(state);
                 }
             }
         }
-        let state = self.states.get(signature).ok_or_else(|| {
+        let state = self.states.remove(signature).ok_or_else(|| {
             Error::internal(format!(
                 "lore: loreserver's RevisionList page anchored at {} lacks that revision",
                 to_hex(signature)
             ))
         })?;
-        parents(signature, state)
+        let parents = parents(signature, &state)?;
+        self.verified.insert(*signature, parents);
+        Ok(Some(parents))
+    }
+
+    /// Adds `stop_at` and its first-parent history to `below`, as far as the pages read so far
+    /// (and `stop_at`'s own, if none held it) hold it; `false` once the budget is spent.
+    async fn history(&mut self, stop_at: Signature, below: &mut HashSet<Signature>) -> Result<bool, Error> {
+        let Some([mut first, _]) = self.parents(&stop_at).await? else {
+            return Ok(false);
+        };
+        while first != NONE
+            && below.insert(first)
+            && (self.verified.contains_key(&first) || self.states.contains_key(&first))
+        {
+            let Some([next, _]) = self.parents(&first).await? else {
+                return Ok(false);
+            };
+            first = next;
+        }
+        Ok(true)
     }
 }

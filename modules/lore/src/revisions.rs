@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use loreapi::{BranchHead, MergedHeads, Revisions, MAX_CANDIDATES, NO_HEAD, UNKNOWN_BRANCH};
 use opsapi::Error;
 
-use crate::ancestry::{self, Signature, NONE};
+use crate::ancestry::{self, Budget, Signature, NONE};
 use crate::bridge::Bridge;
 use crate::client::{LazyClient, LoreClient};
 use crate::service::{from_hex, hex_array, to_hex};
@@ -54,11 +54,11 @@ impl Revisions for LoreRevisions {
             Ok(None) => return Err(Error::not_found(UNKNOWN_BRANCH)),
             Err(e) => return Err(Error::unavailable(format!("{e:#}"))),
         };
-        // loreserver answers a branch no revision was pushed to with an all-zero `latest`.
+        // loreserver answers a branch no revision was pushed to with an all-zero `latest`; any other
+        // `latest` that is not a signature, an empty one included, is not one loreserver answers.
         match Signature::try_from(found.head.as_slice()) {
             Ok(NONE) => Err(Error::not_found(NO_HEAD)),
             Ok(head) => Ok(BranchHead { name: found.name, head: to_hex(&head) }),
-            Err(_) if found.head.is_empty() => Err(Error::not_found(NO_HEAD)),
             Err(_) => Err(Error::internal(format!(
                 "lore: loreserver answered a {}-byte head for branch {}",
                 found.head.len(),
@@ -84,7 +84,8 @@ impl Revisions for LoreRevisions {
             .iter()
             .map(|candidate| revision("a candidate", candidate))
             .collect::<Result<Vec<_>, _>>()?;
-        let (reached, truncated) = ancestry::merged(self.lore()?, &repository, head, stop_at, &wanted).await?;
+        let budget = Budget::per_request();
+        let (reached, truncated) = ancestry::merged(self.lore()?, &repository, head, stop_at, &wanted, budget).await?;
         let merged = candidates
             .into_iter()
             .zip(reached)
