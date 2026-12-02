@@ -1,6 +1,6 @@
 # Loadgen: long-lived two-member parties (`--party-hold-secs`)
 
-Status: approved 2026-12-02, step 1 in progress
+Status: done
 
 ## Context
 
