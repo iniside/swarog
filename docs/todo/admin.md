@@ -499,7 +499,8 @@ _None._
 
 - [ ] **NUL bytes in admin filters and search may answer Internal**
   The portal passes query values through as decoded (core/admin/src/routes.rs:680), and PostgreSQL rejects a NUL byte
-  in a text value. Step 10d1d refuses control characters only in cursor parsers. Filters and searches that bind text,
+  in a text value. Step 10d1d refuses NUL only in the apikeys, lore repository and lore branch cursor parsers; the
+  inventory cursor (modules/inventory/src/admin.rs:333, bound as text at store.rs:269) still answers Internal. Filters and searches that bind text,
   such as the apikeys `role` filter (modules/apikeys/src/admin.rs:93, length-checked only) and lore's `search`
   through `contains_pattern`, probably answer Internal for `%00`; also the apikeys search box (admin.rs:81) and
   lore's `PARAM_REPO`/`PARAM_TYPE` (modules/lore/src/admin.rs:506, :534). Not verified. One fix point would be
