@@ -143,7 +143,7 @@ for setup.
 | `gen-<container id>.json` | one per generator: per (front, op) counts, outcomes and latency percentiles, per-front connection counters, refresh cells, per-front 5 s windows |
 | `generators.json` | final state and exit code of each generator |
 | `metrics-before.txt`, `metrics-after.txt` | raw `/metrics` |
-| `metrics-samples.jsonl` | `http_requests_total` sum every 5 s |
+| `metrics-samples.jsonl` | `http_requests_total` sum every 5 s, stamped with the Unix ms it was read at |
 | `pg-before.json`, `pg-after.json` | `pg_stat_database` row, top 50 `pg_stat_statements` by total time, `pg_stat_activity` counts by state |
 | `docker-stats.jsonl` | `docker stats` of every container of the project every 5 s |
 | `smoke/` | the smoke generator's own output |
@@ -176,8 +176,10 @@ for setup.
   the full 5 s, so the first and last windows, cut by the ramp and the
   deadline, read low. No percentiles per window.
 - **HTTP throughput per 5 s window:** requests and per-second rate from the
-  sampled `http_requests_total` (server-side, seconds since the sampler
-  started, so its windows do not line up with the client-side ones). HTTP only.
+  sampled `http_requests_total` (server-side). Each window runs between two
+  consecutive samples, shown as UTC `hh:mm:ss` read times, the same axis as
+  the client-side table; its edges fall where the sampler read, not on the
+  client-side 5 s boundaries. HTTP only.
 - **Containers:** server, postgres and generators; samples, CPU peak and mean
   (docker's % of one core, so above 100 on several cores), memory peak and mean.
 - **Postgres database delta and gauges:** `pg_stat_database` counters

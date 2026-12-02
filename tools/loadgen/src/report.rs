@@ -136,21 +136,28 @@ pub fn http_duration(delta: &[Series]) -> HttpDuration {
     }
 }
 
+/// The key of a metrics sample's read time, in Unix ms.
+pub const SAMPLE_UNIX_MS: &str = "unix_ms";
+
+/// The server-side request count between two consecutive metrics samples, bounded by their Unix ms
+/// read times.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Window {
-    pub start_secs: f64,
-    pub end_secs: f64,
+    pub start_unix_ms: u64,
+    pub end_unix_ms: u64,
     pub requests: f64,
     pub per_sec: f64,
 }
 
-pub fn throughput(samples: &[(f64, f64)]) -> Vec<Window> {
+/// One window per consecutive pair of `(unix ms, request counter)` samples.
+pub fn throughput(samples: &[(u64, f64)]) -> Vec<Window> {
     samples
         .windows(2)
         .filter(|pair| pair[1].0 > pair[0].0)
         .map(|pair| {
             let requests = pair[1].1 - pair[0].1;
-            Window { start_secs: pair[0].0, end_secs: pair[1].0, requests, per_sec: requests / (pair[1].0 - pair[0].0) }
+            let secs = (pair[1].0 - pair[0].0) as f64 / 1000.0;
+            Window { start_unix_ms: pair[0].0, end_unix_ms: pair[1].0, requests, per_sec: requests / secs }
         })
         .collect()
 }
@@ -453,10 +460,10 @@ pub fn load(dir: &Path) -> Result<Report, String> {
     } else {
         serde_json::from_str(&exits).map_err(|err| format!("loadgen report: generators.json: {err}"))?
     };
-    let samples: Vec<(f64, f64)> = read_optional(dir, "metrics-samples.jsonl")?
+    let samples: Vec<(u64, f64)> = read_optional(dir, "metrics-samples.jsonl")?
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .map(|sample| (number(&sample, "t"), number(&sample, HTTP_REQUESTS)))
+        .filter_map(|sample| Some((sample.get(SAMPLE_UNIX_MS)?.as_u64()?, number(&sample, HTTP_REQUESTS))))
         .collect();
     let delta = prometheus_delta(&parse_prometheus(&read_optional(dir, "metrics-before.txt")?), &parse_prometheus(&read_optional(dir, "metrics-after.txt")?));
     let counters_delta = delta
@@ -496,6 +503,12 @@ fn server_cpus(config: &Value) -> String {
     }
 }
 
+/// The UTC time of day of `unix_ms`, as `hh:mm:ss`: the one axis both throughput tables share.
+fn utc_clock(unix_ms: u64) -> String {
+    let secs = unix_ms / 1000 % 86_400;
+    format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
+}
+
 fn mib(bytes: f64) -> String {
     format!("{:.0} MiB", bytes / (1024.0 * 1024.0))
 }
@@ -508,7 +521,6 @@ fn windows_table(out: &mut String, windows: &[WindowReport]) {
         WINDOW_MS / 1000
     ));
     for window in windows {
-        let secs = window.start_unix_ms / 1000 % 86_400;
         let (failure_pct, mean_ms) = if window.calls == 0 {
             ("-".to_string(), "-".to_string())
         } else {
@@ -516,10 +528,8 @@ fn windows_table(out: &mut String, windows: &[WindowReport]) {
             (format!("{:.1}", window.failures as f64 * 100.0 / calls), format!("{:.1}", window.latency_us_sum as f64 / calls / 1000.0))
         };
         out.push_str(&format!(
-            "| {:02}:{:02}:{:02} | {} | {} | {:.1} | {} | {} |\n",
-            secs / 3600,
-            secs / 60 % 60,
-            secs % 60,
+            "| {} | {} | {} | {:.1} | {} | {} |\n",
+            utc_clock(window.start_unix_ms),
             window.front.name(),
             window.calls,
             window.calls as f64 * 1000.0 / WINDOW_MS as f64,
@@ -608,9 +618,15 @@ pub fn markdown(title: &str, report: &Report) -> String {
         ms(http.p95_ms_at_most),
         ms(http.p99_ms_at_most)
     ));
-    out.push_str("\n## HTTP throughput per 5 s window (server-side http_requests_total)\n\n| from s | to s | requests | per s |\n| --- | --- | --- | --- |\n");
+    out.push_str("\n## HTTP throughput per 5 s window (server-side http_requests_total)\n\n| from (UTC) | to (UTC) | requests | per s |\n| --- | --- | --- | --- |\n");
     for window in &report.http_throughput {
-        out.push_str(&format!("| {:.0} | {:.0} | {:.0} | {:.1} |\n", window.start_secs, window.end_secs, window.requests, window.per_sec));
+        out.push_str(&format!(
+            "| {} | {} | {:.0} | {:.1} |\n",
+            utc_clock(window.start_unix_ms),
+            utc_clock(window.end_unix_ms),
+            window.requests,
+            window.per_sec
+        ));
     }
     out.push_str("\n## Containers (docker stats)\n\n| role | samples | CPU peak % | CPU mean % | memory peak | memory mean |\n| --- | --- | --- | --- | --- | --- |\n");
     for (role, usage) in [("server", &report.docker.server), ("postgres", &report.docker.postgres), ("generators", &report.docker.generators)] {

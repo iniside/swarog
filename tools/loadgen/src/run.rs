@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use crate::drive::FrontRatio;
 use crate::fronts::DEFAULT_API_KEY;
 use crate::report::{self, GenExit, PROJECT};
+use crate::stats::unix_ms_now;
 
 pub const USAGE: &str = "loadgen run --players <n> --duration-secs <d> [--generators <g>] [--ramp-per-sec <r>] \
 [--fronts <http,quic,ws>] [--server-cpus <cpus>] [--api-key <key>] [--smoke-only] [--fresh] [--down]";
@@ -481,10 +482,12 @@ fn sample_docker(compose: &Compose, at: f64, out: &mut std::fs::File) -> Result<
     Ok(())
 }
 
-fn sample_metrics(http: &Http, at: f64, out: &mut std::fs::File) -> Result<(), String> {
+/// Appends the server's request counter, stamped with the Unix ms it was read at, so the report
+/// labels server-side windows on the same UTC axis as the client-side ones.
+fn sample_metrics(http: &Http, out: &mut std::fs::File) -> Result<(), String> {
     let requests = report::counter_sum(&report::parse_prometheus(&http.metrics()?), report::HTTP_REQUESTS);
     let mut sample = serde_json::Map::new();
-    sample.insert("t".to_string(), json!(at));
+    sample.insert(report::SAMPLE_UNIX_MS.to_string(), json!(unix_ms_now()));
     sample.insert(report::HTTP_REQUESTS.to_string(), json!(requests));
     append_line(out, &Value::Object(sample))
 }
@@ -509,7 +512,7 @@ fn drive_generators(compose: &Compose, http: &Http, dir: &Path, args: &RunArgs) 
         if let Err(err) = sample_docker(compose, at, &mut stats) {
             eprintln!("{err}");
         }
-        if let Err(err) = sample_metrics(http, at, &mut samples) {
+        if let Err(err) = sample_metrics(http, &mut samples) {
             eprintln!("{err}");
         }
         // A failed poll is a missed sample: before the stop the next poll decides; after it the states are only

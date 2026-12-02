@@ -445,7 +445,7 @@ type WsSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// How a socket ended: the typed close's `code` and `retryable`, or the RFC 6455 close code when
 /// the server sent no typed close. A protocol close frame without a typed close is final; a socket
-/// that dropped without any close frame (`1006`: a network drop, a server restart) is retryable, so
+/// that dropped without any close frame (`1006`) is retryable, so
 /// the player's next call redials.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WsClose {

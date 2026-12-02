@@ -63,7 +63,7 @@ fn http_duration_reads_mean_and_bucket_bounds_from_the_delta() {
 
 #[test]
 fn throughput_is_the_counter_delta_per_window() {
-    let windows = throughput(&[(0.0, 100.0), (5.0, 600.0), (10.0, 600.0)]);
+    let windows = throughput(&[(0, 100.0), (5_000, 600.0), (10_000, 600.0)]);
     assert_eq!(windows.len(), 2);
     assert_eq!(windows[0].requests, 500.0);
     assert_eq!(windows[0].per_sec, 100.0);
@@ -235,7 +235,8 @@ fn load_builds_the_report_from_a_run_directory() {
     write("smoke/gen-c.json", serde_json::to_string(&generator("c", &[], &[1])).unwrap());
     write("metrics-before.txt", BEFORE.to_string());
     write("metrics-after.txt", AFTER.to_string());
-    write("metrics-samples.jsonl", "{\"t\":0.0,\"http_requests_total\":15}\n{\"t\":5.0,\"http_requests_total\":65}\n".to_string());
+    // 2026-12-02 12:00:00 and 12:00:05 UTC.
+    write("metrics-samples.jsonl", "{\"unix_ms\":1764676800000,\"http_requests_total\":15}\n{\"unix_ms\":1764676805000,\"http_requests_total\":65}\n".to_string());
     write("generators.json", serde_json::to_string(&vec![GenExit { name: "swarog-loadgen-loadgen-1".to_string(), state: "exited".to_string(), exit_code: Some(0) }]).unwrap());
     write("config.json", json!({"args": {"players": 20}, "server_cpus": 1.0}).to_string());
     let report = load(&dir).unwrap();
@@ -252,6 +253,7 @@ fn load_builds_the_report_from_a_run_directory() {
     assert_eq!(report.docker.server, None);
     let markdown = markdown("test", &report);
     assert!(markdown.contains("| quic | storage.put | 3 | http_429=2 ok=1 |"), "{markdown}");
+    assert!(markdown.contains("| from (UTC) | to (UTC) | requests | per s |\n| --- | --- | --- | --- |\n| 12:00:00 | 12:00:05 | 50 | 10.0 |\n"), "{markdown}");
     assert!(markdown.contains("Server CPU limit: 1.0."), "{markdown}");
     assert!(markdown.contains("| ws | setup.createGuest | 2 | ok=2 |"), "{markdown}");
     assert!(markdown.contains("A `setup.*` op is a player's setup call"), "{markdown}");
