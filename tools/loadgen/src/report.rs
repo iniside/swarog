@@ -173,6 +173,55 @@ pub struct StatementDelta {
     pub rows: f64,
     pub shared_blks_hit: f64,
     pub shared_blks_read: f64,
+    /// `shared_blk_read_time` (the PG17 name) delta in ms; zero unless `track_io_timing` is on.
+    #[serde(default)]
+    pub blk_read_time_ms: f64,
+}
+
+impl StatementDelta {
+    pub fn rows_per_call(&self) -> f64 {
+        if self.calls > 0.0 { self.rows / self.calls } else { 0.0 }
+    }
+
+    /// Shared blocks touched: hit plus read.
+    pub fn blocks(&self) -> f64 {
+        self.shared_blks_hit + self.shared_blks_read
+    }
+
+    pub fn blocks_per_call(&self) -> f64 {
+        if self.calls > 0.0 { self.blocks() / self.calls } else { 0.0 }
+    }
+
+    /// Blocks per returned row; `None` when the statement returned no rows, where the ratio is undefined.
+    pub fn blocks_per_row(&self) -> Option<f64> {
+        (self.rows > 0.0).then(|| self.blocks() / self.rows)
+    }
+}
+
+/// One table's `pg_stat_user_tables` counters as a delta over the drive window.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TableDelta {
+    pub name: String,
+    pub seq_scan: f64,
+    pub seq_tup_read: f64,
+    pub idx_scan: f64,
+    pub idx_tup_fetch: f64,
+    pub n_tup_ins: f64,
+    pub n_tup_upd: f64,
+    pub n_tup_del: f64,
+    pub n_tup_hot_upd: f64,
+    /// A gauge: the value after the run, not a delta.
+    pub n_dead_tup: f64,
+}
+
+/// One index's `pg_stat_user_indexes` counters as a delta over the drive window.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct IndexDelta {
+    pub name: String,
+    pub table: String,
+    pub idx_scan: f64,
+    pub idx_tup_read: f64,
+    pub idx_tup_fetch: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -180,6 +229,12 @@ pub struct PgDelta {
     pub database: BTreeMap<String, f64>,
     pub gauges: BTreeMap<String, Gauge>,
     pub statements: Vec<StatementDelta>,
+    /// Sorted by `seq_tup_read`, largest first.
+    #[serde(default)]
+    pub tables: Vec<TableDelta>,
+    /// Sorted by `idx_scan`, largest first.
+    #[serde(default)]
+    pub indexes: Vec<IndexDelta>,
     pub activity_before: Value,
     pub activity_after: Value,
 }
@@ -232,18 +287,108 @@ pub fn pg_delta(before: &Value, after: &Value) -> PgDelta {
                 rows: delta("rows"),
                 shared_blks_hit: delta("shared_blks_hit"),
                 shared_blks_read: delta("shared_blks_read"),
+                blk_read_time_ms: delta("shared_blk_read_time"),
             }
         })
         .filter(|statement| statement.calls > 0.0)
         .collect();
     statements.sort_by(|a, b| b.total_ms.total_cmp(&a.total_ms));
+    let (tables, indexes) = table_and_index_deltas(before, after);
     PgDelta {
         database,
         gauges,
         statements,
+        tables,
+        indexes,
         activity_before: before.get("activity").cloned().unwrap_or(Value::Null),
         activity_after: after.get("activity").cloned().unwrap_or(Value::Null),
     }
+}
+
+fn rows_of(snapshot: &Value, key: &str) -> Vec<Value> {
+    snapshot.get(key).and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+fn name_of(row: &Value, field: &str) -> String {
+    row.get(field).and_then(Value::as_str).unwrap_or_default().to_string()
+}
+
+fn table_and_index_deltas(before: &Value, after: &Value) -> (Vec<TableDelta>, Vec<IndexDelta>) {
+    let base_tables: HashMap<String, Value> = rows_of(before, "tables").into_iter().map(|row| (name_of(&row, "name"), row)).collect();
+    let mut tables: Vec<TableDelta> = rows_of(after, "tables")
+        .iter()
+        .map(|row| {
+            let name = name_of(row, "name");
+            let prior = base_tables.get(&name).cloned().unwrap_or(Value::Null);
+            let delta = |field: &str| number(row, field) - number(&prior, field);
+            TableDelta {
+                seq_scan: delta("seq_scan"),
+                seq_tup_read: delta("seq_tup_read"),
+                idx_scan: delta("idx_scan"),
+                idx_tup_fetch: delta("idx_tup_fetch"),
+                n_tup_ins: delta("n_tup_ins"),
+                n_tup_upd: delta("n_tup_upd"),
+                n_tup_del: delta("n_tup_del"),
+                n_tup_hot_upd: delta("n_tup_hot_upd"),
+                n_dead_tup: number(row, "n_dead_tup"),
+                name,
+            }
+        })
+        .collect();
+    tables.sort_by(|a, b| b.seq_tup_read.total_cmp(&a.seq_tup_read).then_with(|| a.name.cmp(&b.name)));
+    let base_indexes: HashMap<String, Value> = rows_of(before, "indexes").into_iter().map(|row| (name_of(&row, "name"), row)).collect();
+    let mut indexes: Vec<IndexDelta> = rows_of(after, "indexes")
+        .iter()
+        .map(|row| {
+            let name = name_of(row, "name");
+            let prior = base_indexes.get(&name).cloned().unwrap_or(Value::Null);
+            let delta = |field: &str| number(row, field) - number(&prior, field);
+            IndexDelta { table: name_of(row, "tbl"), idx_scan: delta("idx_scan"), idx_tup_read: delta("idx_tup_read"), idx_tup_fetch: delta("idx_tup_fetch"), name }
+        })
+        .collect();
+    indexes.sort_by(|a, b| b.idx_scan.total_cmp(&a.idx_scan).then_with(|| a.name.cmp(&b.name)));
+    (tables, indexes)
+}
+
+/// How many backends sat in one (state, wait event) over every wait sample.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WaitCount {
+    pub state: String,
+    pub wait_event_type: String,
+    pub wait_event: String,
+    pub count: u64,
+}
+
+/// What `wait-samples.jsonl` holds: one line per tick, `{"t": secs, "rows": [{state, wait_event_type, wait_event, n}]}`.
+/// Returns the counts summed per (state, wait_event_type, wait_event), largest first, and the number of ticks read.
+pub fn wait_totals(jsonl: &str) -> (Vec<WaitCount>, u64) {
+    let mut totals: BTreeMap<(String, String, String), u64> = BTreeMap::new();
+    let mut ticks = 0;
+    for line in jsonl.lines().filter(|line| !line.trim().is_empty()) {
+        let Ok(sample) = serde_json::from_str::<Value>(line) else { continue };
+        ticks += 1;
+        for row in sample.get("rows").and_then(Value::as_array).into_iter().flatten() {
+            let part = |field: &str| row.get(field).and_then(Value::as_str).unwrap_or("-").to_string();
+            let count = row.get("n").and_then(Value::as_u64).unwrap_or(0);
+            *totals.entry((part("state"), part("wait_event_type"), part("wait_event"))).or_insert(0) += count;
+        }
+    }
+    let mut counts: Vec<WaitCount> = totals
+        .into_iter()
+        .map(|((state, wait_event_type, wait_event), count)| WaitCount { state, wait_event_type, wait_event, count })
+        .collect();
+    counts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| (&a.state, &a.wait_event_type, &a.wait_event).cmp(&(&b.state, &b.wait_event_type, &b.wait_event))));
+    (counts, ticks)
+}
+
+/// One statement's entry in `pg-plans.txt`: its plan, or the error that kept it from being explained.
+pub fn plan_entry(rank: usize, statement: &StatementDelta, plan: &Result<String, String>) -> String {
+    let query = statement.query.split_whitespace().collect::<Vec<_>>().join(" ");
+    let body = match plan {
+        Ok(plan) => plan.trim_end().to_string(),
+        Err(err) => format!("EXPLAIN failed: {}", err.trim()),
+    };
+    format!("-- #{rank}: {:.1} ms over {} calls\n-- {query}\n{body}\n\n", statement.total_ms, statement.calls)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -425,7 +570,17 @@ pub struct Report {
     pub counters_delta: BTreeMap<String, f64>,
     pub pg: PgDelta,
     pub docker: DockerUsage,
+    /// Backend wait samples summed over the run (see `wait_totals`).
+    #[serde(default)]
+    pub waits: Vec<WaitCount>,
+    #[serde(default)]
+    pub wait_ticks: u64,
+    /// The file name of the generic plans in the run directory, when the explain pass wrote one.
+    #[serde(default)]
+    pub plans_file: Option<String>,
 }
+
+pub const PLANS_FILE: &str = "pg-plans.txt";
 
 fn read_optional(dir: &Path, name: &str) -> Result<String, String> {
     match std::fs::read_to_string(dir.join(name)) {
@@ -471,7 +626,11 @@ pub fn load(dir: &Path) -> Result<Report, String> {
         .filter(|series| series.name.ends_with("_total") && series.value != 0.0)
         .map(|series| (series.key(), series.value))
         .collect();
+    let (waits, wait_ticks) = wait_totals(&read_optional(dir, "wait-samples.jsonl")?);
     Ok(Report {
+        waits,
+        wait_ticks,
+        plans_file: dir.join(PLANS_FILE).is_file().then(|| PLANS_FILE.to_string()),
         config: json_or_null(&read_optional(dir, "config.json")?, "config.json")?,
         load: merge_generators(&generators)?,
         generator_exits,
@@ -535,6 +694,36 @@ fn windows_table(out: &mut String, windows: &[WindowReport]) {
             window.calls as f64 * 1000.0 / WINDOW_MS as f64,
             failure_pct,
             mean_ms
+        ));
+    }
+}
+
+/// Statements with at least this many calls and fewer than `EMPTY_ROWS_PER_CALL` rows per call are "mostly empty".
+const EMPTY_MIN_CALLS: f64 = 100.0;
+const EMPTY_ROWS_PER_CALL: f64 = 0.1;
+/// How many statements get a generic plan in `pg-plans.txt`.
+pub const PLAN_TOP: usize = 10;
+
+fn statement_table(out: &mut String, title: &str, statements: &[&StatementDelta]) {
+    out.push_str(&format!(
+        "\n## {title}\n\n| calls | total ms | mean ms | max ms | rows | rows/call | blks hit | blks read | blks/call | blks/row | read ms | query |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
+    ));
+    for statement in statements {
+        let query: String = statement.query.split_whitespace().collect::<Vec<_>>().join(" ").replace('|', "\\|").chars().take(160).collect();
+        out.push_str(&format!(
+            "| {} | {:.1} | {:.3} | {:.1} | {} | {:.2} | {} | {} | {:.1} | {} | {:.1} | {} |\n",
+            statement.calls,
+            statement.total_ms,
+            statement.mean_ms,
+            statement.max_ms,
+            statement.rows,
+            statement.rows_per_call(),
+            statement.shared_blks_hit,
+            statement.shared_blks_read,
+            statement.blocks_per_call(),
+            statement.blocks_per_row().map(|blocks| format!("{blocks:.1}")).unwrap_or_else(|| "-".to_string()),
+            statement.blk_read_time_ms,
+            query
         ));
     }
 }
@@ -649,20 +838,45 @@ pub fn markdown(title: &str, report: &Report) -> String {
     for (field, gauge) in &report.pg.gauges {
         out.push_str(&format!("| {field} | {} | {} |\n", gauge.before, gauge.after));
     }
-    out.push_str("\n## Top statements by total time delta\n\n| calls | total ms | mean ms | max ms | rows | blks hit | blks read | query |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n");
-    for statement in report.pg.statements.iter().take(20) {
-        let query: String = statement.query.split_whitespace().collect::<Vec<_>>().join(" ").replace('|', "\\|").chars().take(160).collect();
+    out.push_str("\nStatistics views and the wait samples are read with `track_io_timing` on, so `read ms` is real I/O time and every I/O pays a clock read.\n");
+    let statements = &report.pg.statements;
+    statement_table(&mut out, "Top statements by total time delta", &statements.iter().take(20).collect::<Vec<_>>());
+    let mut by_blocks: Vec<&StatementDelta> = statements.iter().collect();
+    by_blocks.sort_by(|a, b| b.blocks().total_cmp(&a.blocks()));
+    statement_table(&mut out, "Top statements by total shared blocks (hit + read)", &by_blocks[..by_blocks.len().min(20)]);
+    let mut empty: Vec<&StatementDelta> = statements.iter().filter(|s| s.calls >= EMPTY_MIN_CALLS && s.rows_per_call() < EMPTY_ROWS_PER_CALL).collect();
+    empty.sort_by(|a, b| b.calls.total_cmp(&a.calls));
+    statement_table(
+        &mut out,
+        &format!("Mostly empty statements ({EMPTY_MIN_CALLS}+ calls, under {EMPTY_ROWS_PER_CALL} rows per call, by calls)"),
+        &empty[..empty.len().min(20)],
+    );
+    match &report.plans_file {
+        Some(file) => out.push_str(&format!("\nGeneric plans of the top {PLAN_TOP} statements by total time: [{file}]({file}). `EXPLAIN (GENERIC_PLAN)`, never executed.\n")),
+        None => out.push_str("\nNo generic plans were written for this run.\n"),
+    }
+    out.push_str("\n## Tables by seq_tup_read delta\n\n| table | seq scans | seq tup read | idx scans | idx tup fetch | ins | upd | del | hot upd | dead tup after |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
+    for table in report.pg.tables.iter().take(20) {
         out.push_str(&format!(
-            "| {} | {:.1} | {:.3} | {:.1} | {} | {} | {} | {} |\n",
-            statement.calls,
-            statement.total_ms,
-            statement.mean_ms,
-            statement.max_ms,
-            statement.rows,
-            statement.shared_blks_hit,
-            statement.shared_blks_read,
-            query
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            table.name, table.seq_scan, table.seq_tup_read, table.idx_scan, table.idx_tup_fetch, table.n_tup_ins, table.n_tup_upd, table.n_tup_del, table.n_tup_hot_upd, table.n_dead_tup
         ));
+    }
+    out.push_str("\n## Indexes by scan delta\n\n| index | table | idx scans | idx tup read | idx tup fetch |\n| --- | --- | --- | --- | --- |\n");
+    for index in report.pg.indexes.iter().take(20) {
+        out.push_str(&format!("| {} | {} | {} | {} | {} |\n", index.name, index.table, index.idx_scan, index.idx_tup_read, index.idx_tup_fetch));
+    }
+    let unused: Vec<&str> = report.pg.indexes.iter().filter(|index| index.idx_scan == 0.0).map(|index| index.name.as_str()).collect();
+    out.push_str(&format!("\nIndexes with zero scans during the run (information only): {}.\n", unused.len()));
+    for name in unused.iter().take(40) {
+        out.push_str(&format!("- {name}\n"));
+    }
+    out.push_str(&format!(
+        "\n## Backend waits ({} samples, one every 5 s)\n\nEach sample counts the backends of this database by state and wait event, excluding the sampler. A 5 s sample under-counts short waits. `track_io_timing` is on.\n\n| state | wait event type | wait event | count |\n| --- | --- | --- | --- |\n",
+        report.wait_ticks
+    ));
+    for wait in &report.waits {
+        out.push_str(&format!("| {} | {} | {} | {} |\n", wait.state, wait.wait_event_type, wait.wait_event, wait.count));
     }
     out
 }

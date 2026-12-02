@@ -106,6 +106,128 @@ fn pg_delta_subtracts_statements_by_queryid_and_sorts_by_time() {
     assert!(pg_delta(&serde_json::Value::Null, &serde_json::Value::Null).statements.is_empty());
 }
 
+fn statement(calls: f64, rows: f64, hit: f64, read: f64) -> StatementDelta {
+    StatementDelta {
+        queryid: "1".to_string(),
+        query: "SELECT x".to_string(),
+        calls,
+        total_ms: calls,
+        mean_ms: 1.0,
+        max_ms: 1.0,
+        rows,
+        shared_blks_hit: hit,
+        shared_blks_read: read,
+        blk_read_time_ms: 0.0,
+    }
+}
+
+#[test]
+fn statement_ratios_are_per_call_and_per_row() {
+    let s = statement(10.0, 4.0, 60.0, 20.0);
+    assert_eq!(s.rows_per_call(), 0.4);
+    assert_eq!(s.blocks(), 80.0);
+    assert_eq!(s.blocks_per_call(), 8.0);
+    assert_eq!(s.blocks_per_row(), Some(20.0));
+    assert_eq!(statement(10.0, 0.0, 5.0, 0.0).blocks_per_row(), None);
+}
+
+#[test]
+fn pg_delta_reads_read_time_tables_and_indexes_as_deltas() {
+    let before = json!({
+        "statements": [{"queryid": 1, "query": "Q", "calls": 1, "total_exec_time": 1.0, "rows": 1, "shared_blks_hit": 1, "shared_blks_read": 1, "shared_blk_read_time": 2.0}],
+        "tables": [
+            {"name": "public.a", "seq_scan": 1, "seq_tup_read": 100, "idx_scan": 5, "idx_tup_fetch": 5, "n_tup_ins": 1, "n_tup_upd": 0, "n_tup_del": 0, "n_tup_hot_upd": 0, "n_dead_tup": 9},
+            {"name": "public.b", "seq_scan": 0, "seq_tup_read": 0, "idx_scan": 0, "idx_tup_fetch": 0, "n_tup_ins": 0, "n_tup_upd": 0, "n_tup_del": 0, "n_tup_hot_upd": 0, "n_dead_tup": 0}
+        ],
+        "indexes": [{"name": "public.a_pkey", "tbl": "a", "idx_scan": 5, "idx_tup_read": 5, "idx_tup_fetch": 5}]
+    });
+    let after = json!({
+        "statements": [{"queryid": 1, "query": "Q", "calls": 3, "total_exec_time": 3.0, "rows": 3, "shared_blks_hit": 5, "shared_blks_read": 3, "shared_blk_read_time": 7.5}],
+        "tables": [
+            {"name": "public.a", "seq_scan": 2, "seq_tup_read": 150, "idx_scan": 8, "idx_tup_fetch": 8, "n_tup_ins": 4, "n_tup_upd": 2, "n_tup_del": 1, "n_tup_hot_upd": 1, "n_dead_tup": 3},
+            {"name": "public.b", "seq_scan": 10, "seq_tup_read": 9000, "idx_scan": 0, "idx_tup_fetch": 0, "n_tup_ins": 0, "n_tup_upd": 0, "n_tup_del": 0, "n_tup_hot_upd": 0, "n_dead_tup": 0}
+        ],
+        "indexes": [
+            {"name": "public.a_pkey", "tbl": "a", "idx_scan": 8, "idx_tup_read": 9, "idx_tup_fetch": 8},
+            {"name": "public.b_idx", "tbl": "b", "idx_scan": 0, "idx_tup_read": 0, "idx_tup_fetch": 0}
+        ]
+    });
+    let delta = pg_delta(&before, &after);
+    assert_eq!(delta.statements[0].blk_read_time_ms, 5.5);
+    assert_eq!(delta.tables[0].name, "public.b", "sorted by seq_tup_read");
+    assert_eq!(delta.tables[0].seq_tup_read, 9000.0);
+    assert_eq!(delta.tables[1].seq_tup_read, 50.0);
+    assert_eq!(delta.tables[1].n_tup_ins, 3.0);
+    assert_eq!(delta.tables[1].n_dead_tup, 3.0, "dead tuples are the value after the run");
+    assert_eq!(delta.indexes[0].name, "public.a_pkey");
+    assert_eq!(delta.indexes[0].idx_scan, 3.0);
+    assert_eq!(delta.indexes[1].idx_scan, 0.0);
+    assert_eq!(delta.indexes[1].table, "b");
+}
+
+#[test]
+fn wait_totals_sum_samples_per_state_and_event() {
+    let lines = [
+        json!({"t": 0.0, "rows": [{"state": "active", "wait_event_type": "IO", "wait_event": "DataFileRead", "n": 2}, {"state": "idle", "wait_event_type": null, "wait_event": null, "n": 7}]}),
+        json!({"t": 5.0, "rows": [{"state": "active", "wait_event_type": "IO", "wait_event": "DataFileRead", "n": 3}]}),
+        json!({"t": 10.0, "rows": []}),
+    ];
+    let text = format!("{}\nnot json\n", lines.iter().map(|line| line.to_string()).collect::<Vec<_>>().join("\n"));
+    let (counts, ticks) = wait_totals(&text);
+    assert_eq!(ticks, 3);
+    assert_eq!(counts.len(), 2);
+    assert_eq!(counts[0], WaitCount { state: "idle".to_string(), wait_event_type: "-".to_string(), wait_event: "-".to_string(), count: 7 });
+    assert_eq!(counts[1].count, 5);
+    assert_eq!(wait_totals(""), (Vec::new(), 0));
+}
+
+#[test]
+fn plan_entry_records_the_plan_or_the_error() {
+    let s = statement(4.0, 0.0, 0.0, 0.0);
+    let ok = plan_entry(1, &s, &Ok("Index Scan using x\n".to_string()));
+    assert!(ok.starts_with("-- #1: 4.0 ms over 4 calls\n-- SELECT x\nIndex Scan using x\n"), "{ok}");
+    let failed = plan_entry(2, &s, &Err("ERROR: syntax error\n".to_string()));
+    assert!(failed.contains("EXPLAIN failed: ERROR: syntax error\n"), "{failed}");
+}
+
+#[test]
+fn markdown_ranks_statements_and_lists_the_diagnostic_sections() {
+    let dir = std::env::temp_dir().join(format!("loadgen-report-{}-{}", std::process::id(), line!()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |name: &str, text: String| std::fs::write(dir.join(name), text).unwrap();
+    let row = |id: u64, query: &str, calls: u64, rows: u64, hit: u64, ms: f64| {
+        json!({"queryid": id, "query": query, "calls": calls, "total_exec_time": ms, "rows": rows, "shared_blks_hit": hit, "shared_blks_read": 0, "max_exec_time": 1.0, "shared_blk_read_time": 0.0})
+    };
+    write(
+        "pg-after.json",
+        json!({
+            "statements": [row(1, "SELECT busy", 1000, 1000, 10, 900.0), row(2, "SELECT empty", 5000, 0, 90000, 50.0), row(3, "SELECT few", 50, 0, 1, 1.0)],
+            "tables": [{"name": "public.t", "seq_scan": 3, "seq_tup_read": 77, "idx_scan": 0, "idx_tup_fetch": 0, "n_tup_ins": 0, "n_tup_upd": 0, "n_tup_del": 0, "n_tup_hot_upd": 0, "n_dead_tup": 12}],
+            "indexes": [{"name": "public.t_unused", "tbl": "t", "idx_scan": 0, "idx_tup_read": 0, "idx_tup_fetch": 0}]
+        })
+        .to_string(),
+    );
+    write("wait-samples.jsonl", json!({"t": 0.0, "rows": [{"state": "active", "wait_event_type": "IO", "wait_event": "DataFileRead", "n": 4}]}).to_string());
+    write(PLANS_FILE, "plans".to_string());
+    let report = load(&dir).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(report.plans_file.as_deref(), Some("pg-plans.txt"));
+    let markdown = markdown("test", &report);
+    let blocks = markdown.split("## Top statements by total shared blocks").nth(1).expect("the blocks ranking");
+    assert!(blocks.find("SELECT empty").unwrap() < blocks.find("SELECT busy").unwrap(), "ranked by blocks: {markdown}");
+    let empty = markdown.split("## Mostly empty statements").nth(1).expect("the mostly empty listing");
+    let empty = empty.split("\n## ").next().unwrap();
+    assert!(empty.contains("SELECT empty"), "{markdown}");
+    assert!(!empty.contains("SELECT busy") && !empty.contains("SELECT few"), "{markdown}");
+    assert!(markdown.contains("| public.t | 3 | 77 |"), "{markdown}");
+    assert!(markdown.contains("- public.t_unused"), "{markdown}");
+    assert!(markdown.contains("| active | IO | DataFileRead | 4 |"), "{markdown}");
+    assert!(markdown.contains("A 5 s sample under-counts short waits"), "{markdown}");
+    assert!(markdown.contains("[pg-plans.txt](pg-plans.txt)"), "{markdown}");
+    assert!(markdown.contains("track_io_timing"), "{markdown}");
+}
+
 #[test]
 fn docker_usage_groups_by_role_and_sums_generators_per_sample() {
     let lines = [

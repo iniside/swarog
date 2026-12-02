@@ -127,3 +127,22 @@ fn redact_hides_secrets_in_the_server_environment() {
     assert_eq!(redacted["MAIL_SMTP_PASSWORD"], Value::Null);
     assert_eq!(redacted["PORT"], ":8080");
 }
+
+#[test]
+fn snapshot_sql_reads_every_statement_and_the_table_and_index_views() {
+    assert!(!PG_SNAPSHOT_SQL.contains("LIMIT"), "every statement of the database is collected");
+    for needle in ["shared_blk_read_time", "pg_stat_user_tables", "pg_stat_user_indexes", "seq_tup_read", "n_dead_tup", "idx_tup_read"] {
+        assert!(PG_SNAPSHOT_SQL.contains(needle), "{needle}");
+    }
+}
+
+#[test]
+fn wait_sample_excludes_the_sampling_backend() {
+    assert!(PG_WAIT_SQL.contains("pid <> pg_backend_pid()"));
+    assert!(PG_WAIT_SQL.contains("datname = current_database()"));
+}
+
+#[test]
+fn the_load_profile_turns_on_track_io_timing() {
+    assert!(include_str!("../../../compose.loadgen.yaml").contains("track_io_timing=on"));
+}

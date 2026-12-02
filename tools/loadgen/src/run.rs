@@ -37,11 +37,17 @@ const PG_SNAPSHOT_SQL: &str = "SELECT json_build_object(\
 tup_returned, tup_fetched, tup_inserted, tup_updated, tup_deleted, conflicts, temp_files, temp_bytes, deadlocks, \
 blk_read_time, blk_write_time FROM pg_stat_database WHERE datname = current_database()) d), \
 'statements', (SELECT coalesce(json_agg(s), '[]'::json) FROM (SELECT queryid, query, calls, total_exec_time, \
-mean_exec_time, max_exec_time, rows, shared_blks_hit, shared_blks_read FROM pg_stat_statements \
-WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database()) \
-ORDER BY total_exec_time DESC LIMIT 50) s), \
+mean_exec_time, max_exec_time, rows, shared_blks_hit, shared_blks_read, shared_blk_read_time FROM pg_stat_statements \
+WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())) s), \
+'tables', (SELECT coalesce(json_agg(t), '[]'::json) FROM (SELECT schemaname || '.' || relname AS name, seq_scan, seq_tup_read, \
+idx_scan, idx_tup_fetch, n_tup_ins, n_tup_upd, n_tup_del, n_tup_hot_upd, n_dead_tup FROM pg_stat_user_tables) t), \
+'indexes', (SELECT coalesce(json_agg(i), '[]'::json) FROM (SELECT schemaname || '.' || indexrelname AS name, relname AS tbl, \
+idx_scan, idx_tup_read, idx_tup_fetch FROM pg_stat_user_indexes) i), \
 'activity', (SELECT coalesce(json_object_agg(state, n), '{}'::json) FROM (SELECT coalesce(state, 'none') AS state, \
 count(*) AS n FROM pg_stat_activity WHERE datname = current_database() GROUP BY 1) a))";
+/// One wait sample: this database's backends by state and wait event, without the sampling backend itself.
+const PG_WAIT_SQL: &str = "SELECT coalesce(json_agg(w), '[]'::json) FROM (SELECT coalesce(state, 'none') AS state, wait_event_type, wait_event, \
+count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() GROUP BY 1, 2, 3) w";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RunArgs {
@@ -449,12 +455,33 @@ fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
     std::fs::write(path, text).map_err(|err| format!("loadgen run: write {}: {err}", path.display()))
 }
 
-fn snapshot(compose: &Compose, http: &Http, dir: &Path, phase: &str) -> Result<(), String> {
+fn snapshot(compose: &Compose, http: &Http, dir: &Path, phase: &str) -> Result<Value, String> {
     let metrics = http.metrics()?;
     std::fs::write(dir.join(format!("metrics-{phase}.txt")), metrics).map_err(|err| format!("loadgen run: write metrics-{phase}.txt: {err}"))?;
     let pg = compose.psql(PG_SNAPSHOT_SQL)?;
     let pg: Value = serde_json::from_str(pg.trim()).map_err(|err| format!("loadgen run: the pg snapshot is not JSON: {err}"))?;
-    write_json(&dir.join(format!("pg-{phase}.json")), &pg)
+    write_json(&dir.join(format!("pg-{phase}.json")), &pg)?;
+    Ok(pg)
+}
+
+/// Appends this tick's backend wait counts, stamped with the seconds since the drive started.
+fn sample_waits(compose: &Compose, at: f64, out: &mut std::fs::File) -> Result<(), String> {
+    let rows: Value = serde_json::from_str(compose.psql(PG_WAIT_SQL)?.trim()).map_err(|err| format!("loadgen run: the wait sample is not JSON: {err}"))?;
+    append_line(out, &json!({"t": at, "rows": rows}))
+}
+
+/// Writes `pg-plans.txt`: `EXPLAIN (GENERIC_PLAN)` of the top statements by total time over the drive window. Never
+/// `ANALYZE`, so no captured statement runs. A statement that cannot be explained gets its error in the file; the
+/// caller reports a failure to write the file and goes on.
+fn explain_top(compose: &Compose, dir: &Path, before: &Value, after: &Value) -> Result<(), String> {
+    let delta = report::pg_delta(before, after);
+    let mut text = String::new();
+    for (index, statement) in delta.statements.iter().take(report::PLAN_TOP).enumerate() {
+        let plan = compose.psql(&format!("EXPLAIN (GENERIC_PLAN) {}", statement.query));
+        text.push_str(&report::plan_entry(index + 1, statement, &plan));
+    }
+    let path = dir.join(report::PLANS_FILE);
+    std::fs::write(&path, text).map_err(|err| format!("loadgen run: write {}: {err}", path.display()))
 }
 
 fn append_line(file: &mut std::fs::File, value: &Value) -> Result<(), String> {
@@ -502,6 +529,7 @@ fn drive_generators(compose: &Compose, http: &Http, dir: &Path, args: &RunArgs) 
     compose.status(&["up", "-d", "--no-build", "--no-deps", "--scale", &scale, "loadgen"])?;
     let mut stats = open_append(&dir.join("docker-stats.jsonl"))?;
     let mut samples = open_append(&dir.join("metrics-samples.jsonl"))?;
+    let mut waits = open_append(&dir.join("wait-samples.jsonl"))?;
     let start = Instant::now();
     let deadline = start + Duration::from_secs(args.duration_secs) + DRAIN_GRACE;
     let mut stop_polls = 0;
@@ -513,6 +541,9 @@ fn drive_generators(compose: &Compose, http: &Http, dir: &Path, args: &RunArgs) 
             eprintln!("{err}");
         }
         if let Err(err) = sample_metrics(http, &mut samples) {
+            eprintln!("{err}");
+        }
+        if let Err(err) = sample_waits(compose, at, &mut waits) {
             eprintln!("{err}");
         }
         // A failed poll is a missed sample: before the stop the next poll decides; after it the states are only
@@ -610,6 +641,7 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
             "postgres_command": services.pointer("/postgres/command"),
         }),
     )?;
+    let mut before_pg = Value::Null;
     let smoke_out = if args.smoke_only { "/out" } else { "/out/smoke" };
     for setup in setup_order(args.smoke_only) {
         match setup {
@@ -621,7 +653,7 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
             }
             Setup::Baseline => {
                 compose.psql("SELECT pg_stat_statements_reset();")?;
-                snapshot(&compose, &http, &current, "before")?;
+                before_pg = snapshot(&compose, &http, &current, "before")?;
             }
         }
     }
@@ -638,7 +670,10 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
             }
         }
     };
-    snapshot(&compose, &http, &current, "after")?;
+    let after_pg = snapshot(&compose, &http, &current, "after")?;
+    if let Err(err) = explain_top(&compose, &current, &before_pg, &after_pg) {
+        eprintln!("{err}");
+    }
     write_json(&current.join("generators.json"), &exits)?;
     if !args.smoke_only {
         compose.status(&["rm", "-f", "-s", "loadgen"])?;
