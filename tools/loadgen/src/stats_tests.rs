@@ -54,8 +54,11 @@ fn stats_tally_every_outcome_and_saturate_past_the_bound() {
     stats.record(Front::Http, "accounts.me", &refused, Duration::from_micros(500));
     stats.record(Front::Http, "accounts.me", &refused, Duration::from_secs(120));
     assert_eq!(stats.failures(), 2);
-    let report = stats.report("gen-a");
+    stats.players_started.fetch_add(2, Ordering::Relaxed);
+    stats.players_setup.fetch_add(1, Ordering::Relaxed);
+    let report = stats.report("gen-a", 5);
     assert_eq!(report.host, "gen-a");
+    assert_eq!((report.players_planned, report.players_started, report.players_setup), (5, 2, 1));
     assert_eq!(report.ops.len(), 1);
     let op = &report.ops[0];
     assert_eq!(op.count, 3);

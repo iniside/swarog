@@ -1,8 +1,10 @@
 //! `loadgen drive`: ramps virtual players at a fixed rate, pins each to one front by ratio, runs its
 //! setup once and then the op mix until the deadline, and writes `<out-dir>/gen-<HOSTNAME>.json`.
-//! `--smoke` instead runs two players per front through every op once and fails on any non-success.
+//! `--smoke` instead runs two players per front through every op once and fails on any non-success
+//! or on any op of an enabled front that was never called.
 
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -150,6 +152,16 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Dr
             return Err(format!("loadgen: {flag} must be positive"));
         }
     }
+    if !drive.smoke && drive.players as u128 >= u128::from(drive.ramp_per_sec) * u128::from(drive.duration_secs) {
+        return Err(format!(
+            "loadgen: {} players at --ramp-per-sec {} need {}s or more to start, which does not fit in --duration-secs {}; \
+raise --ramp-per-sec or --duration-secs, or lower --players",
+            drive.players,
+            drive.ramp_per_sec,
+            drive.players as u64 / drive.ramp_per_sec,
+            drive.duration_secs
+        ));
+    }
     drive.host = env("HOSTNAME").or_else(|| env("COMPUTERNAME")).filter(|host| !host.is_empty()).unwrap_or_else(|| "local".to_string());
     Ok(drive)
 }
@@ -158,7 +170,8 @@ fn number<T: std::str::FromStr>(flag: &str, value: &str) -> Result<T, String> {
     value.trim().parse().map_err(|_| format!("loadgen: {flag} {value:?} is not a whole number"))
 }
 
-/// Runs the generator and writes its report. `Ok(false)` is a smoke run that saw a non-success.
+/// Runs the generator and writes its report. `Ok(false)` is a smoke run that saw a non-success or
+/// left an op of an enabled front uncalled.
 pub async fn run(args: DriveArgs) -> Result<bool, String> {
     let used = args.fronts.used();
     let stats = Arc::new(Stats::new(&used, &mix::all_ops()));
@@ -191,15 +204,25 @@ pub async fn run(args: DriveArgs) -> Result<bool, String> {
             smoke: args.smoke,
             think: Duration::from_millis(args.think_ms),
         };
+        stats.players_started.fetch_add(1, Ordering::Relaxed);
         players.spawn(player.run(Arc::clone(&fronts)));
     }
     drop(partners);
     while let Some(joined) = players.join_next().await {
         joined.map_err(|err| format!("loadgen: a player task failed: {err}"))?;
     }
-    let report = stats.report(&args.host);
+    let report = stats.report(&args.host, assignment.len() as u64);
     write_report(&args.out_dir, &report)?;
-    Ok(!args.smoke || stats.failures() == 0)
+    Ok(!args.smoke || smoke_passed(&stats))
+}
+
+/// A smoke run passes when no call failed and every (front, op) it could call was called.
+pub fn smoke_passed(stats: &Stats) -> bool {
+    let uncalled = stats.uncalled();
+    for (front, op) in &uncalled {
+        eprintln!("loadgen smoke: {} {op} was never called", front.name());
+    }
+    stats.failures() == 0 && uncalled.is_empty()
 }
 
 fn write_report(out_dir: &std::path::Path, report: &GenReport) -> Result<(), String> {
@@ -323,8 +346,11 @@ impl Player {
             return false;
         };
         self.conn.authenticate(session);
-        self.call("characters.create", mix::create_character_body(self.index)).await;
-        self.storage_put().await;
+        let character = self.call("characters.create", mix::create_character_body(self.index)).await;
+        let stored = self.storage_put().await;
+        if matches!(character, Outcome::Ok(_)) && stored {
+            self.stats.players_setup.fetch_add(1, Ordering::Relaxed);
+        }
         self.befriend(partner, deadline).await;
         true
     }
@@ -361,9 +387,12 @@ impl Player {
     async fn act(&mut self, action: &Action) {
         match action {
             Action::Read { op, body } => {
-                self.call(op, body()).await;
+                let read = self.call(op, body()).await;
+                self.storage_version = storage_version_after(op, &read, self.storage_version);
             }
-            Action::StoragePut => self.storage_put().await,
+            Action::StoragePut => {
+                self.storage_put().await;
+            }
             Action::PartyCycle => {
                 match self.call("party.create", mix::empty_body()).await {
                     Outcome::Ok(_) => {
@@ -385,13 +414,21 @@ impl Player {
         }
     }
 
-    async fn storage_put(&mut self) {
+    async fn storage_put(&mut self) -> bool {
         self.writes += 1;
         let written = self.call("storage.put", mix::storage_put_body(self.storage_version, self.writes)).await;
-        if let Some(version) = written.body().and_then(|body| body.get("version")).and_then(Value::as_i64) {
-            self.storage_version = version;
-        }
+        self.storage_version = storage_version_after("storage.put", &written, self.storage_version);
+        matches!(written, Outcome::Ok(_))
     }
+}
+
+/// The version the player's next `storage.put` expects: the one a successful `storage.get` or
+/// `storage.put` returned, so a write that timed out but committed is picked up by the next read.
+pub fn storage_version_after(op: &str, outcome: &Outcome, current: i64) -> i64 {
+    if op != "storage.get" && op != "storage.put" {
+        return current;
+    }
+    outcome.body().and_then(|body| body.get("version")).and_then(Value::as_i64).unwrap_or(current)
 }
 
 fn string_at(outcome: &Outcome, path: &[&str]) -> Option<String> {

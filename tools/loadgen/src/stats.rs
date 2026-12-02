@@ -70,6 +70,8 @@ pub struct Stats {
     pub connect_failures: AtomicU64,
     pub reconnects: AtomicU64,
     pub push_messages: AtomicU64,
+    pub players_started: AtomicU64,
+    pub players_setup: AtomicU64,
 }
 
 impl Stats {
@@ -87,6 +89,8 @@ impl Stats {
             connect_failures: AtomicU64::new(0),
             reconnects: AtomicU64::new(0),
             push_messages: AtomicU64::new(0),
+            players_started: AtomicU64::new(0),
+            players_setup: AtomicU64::new(0),
         }
     }
 
@@ -103,7 +107,19 @@ impl Stats {
         calls + self.connect_failures.load(Ordering::Relaxed)
     }
 
-    pub fn report(&self, host: &str) -> GenReport {
+    /// Every (front, op) with a cell that recorded no call, in (front, op) order.
+    pub fn uncalled(&self) -> Vec<(Front, &'static str)> {
+        let mut uncalled: Vec<(Front, &'static str)> = self
+            .cells
+            .iter()
+            .filter(|(_, cell)| cell.lock().expect("loadgen: stats cell poisoned").histogram.is_empty())
+            .map(|(key, _)| *key)
+            .collect();
+        uncalled.sort();
+        uncalled
+    }
+
+    pub fn report(&self, host: &str, players_planned: u64) -> GenReport {
         let mut ops = Vec::new();
         for ((front, op), cell) in &self.cells {
             let cell = cell.lock().expect("loadgen: stats cell poisoned");
@@ -115,6 +131,9 @@ impl Stats {
         ops.sort_by(|a, b| (a.front, &a.op).cmp(&(b.front, &b.op)));
         GenReport {
             host: host.to_string(),
+            players_planned,
+            players_started: self.players_started.load(Ordering::Relaxed),
+            players_setup: self.players_setup.load(Ordering::Relaxed),
             connections: self.connections.load(Ordering::Relaxed),
             connect_failures: self.connect_failures.load(Ordering::Relaxed),
             reconnects: self.reconnects.load(Ordering::Relaxed),
@@ -127,6 +146,9 @@ impl Stats {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GenReport {
     pub host: String,
+    pub players_planned: u64,
+    pub players_started: u64,
+    pub players_setup: u64,
     pub connections: u64,
     pub connect_failures: u64,
     pub reconnects: u64,
