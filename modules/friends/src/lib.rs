@@ -133,6 +133,11 @@ impl Module for Friends {
                 "CREATE INDEX friends_high_idx \
                  ON friends.edges (high_id, state, created_at DESC, id DESC)",
             )
+            // Serves count_authored_pending_tx (the MAX_PENDING_OUTSTANDING cap); not partial, the state is a bind.
+            .index(
+                "friends.friends_requester_idx",
+                "CREATE INDEX friends_requester_idx ON friends.edges (requester_id, state)",
+            )
             .index(
                 "friends.purged_players_pending_idx",
                 "CREATE INDEX purged_players_pending_idx \
