@@ -38,6 +38,21 @@
 //! grants and repository (nothing is emitted) and forgets it in the fake, whether or not it
 //! completed; a repository an earlier, crashed run left behind is deleted first, by its name
 //! prefix.
+//!
+//! Break run (a full splitproof run, then reverted; 2026-12-02, step 10h; the green run had every
+//! [RV] and [DL16] check green, 442 passed, 36 failed, all expected, no new or stale red):
+//! - the `review.merged` `bus.emit_tx` in `mark_merged` (`modules/review/src/merge_checks.rs`)
+//!   made a no-op: RV5 and RV5m red (`merged=[]` with MR1's row `merged` and MR2 open, one
+//!   `lore.branch_pushed`); RV1-RV4 and DL16 in both topologies green; 440 passed, 38 failed: 36
+//!   expected, 2 new, 0 stale.
+//!
+//! Not break-run, each by its assertion: RV1 catches an `open` that stores heads it did not read
+//! from lore's `Revisions` (the fake's `BranchGet` with a bearer), drops the named reviewer or
+//! skips `review.opened`; RV2 a comment without the directory's handle snapshot or its
+//! `review.commented`; RV3 an approve that leaves the reviewer row `requested`, skips
+//! `review.reviewed`, also emits its body as a second `review.commented`, or a `get` that
+//! miscounts approvals or comments; RV4 a close or reopen that leaves the row's state or skips
+//! `review.closed` / `review.reopened`.
 
 use std::time::{Duration, Instant};
 
