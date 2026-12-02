@@ -58,9 +58,9 @@ idx_scan, idx_tup_fetch, n_tup_ins, n_tup_upd, n_tup_del, n_tup_hot_upd, n_dead_
 idx_scan, idx_tup_read, idx_tup_fetch FROM pg_stat_user_indexes) i), \
 'activity', (SELECT coalesce(json_object_agg(state, n), '{}'::json) FROM (SELECT coalesce(state, 'none') AS state, \
 count(*) AS n FROM pg_stat_activity WHERE datname = current_database() GROUP BY 1) a))";
-/// One wait sample: this database's backends by state and wait event, without the sampling backend itself.
 /// The session options of the explain pass: the statements come from pg_stat_statements, so none of them may write.
 const PG_READ_ONLY_OPTIONS: &str = "PGOPTIONS=-c default_transaction_read_only=on";
+/// One wait sample: this database's backends by state and wait event, without the sampling backend itself.
 const PG_WAIT_SQL: &str = "SELECT coalesce(json_agg(w), '[]'::json) FROM (SELECT coalesce(state, 'none') AS state, wait_event_type, wait_event, \
 count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() GROUP BY 1, 2, 3) w";
 

@@ -283,6 +283,20 @@ fn a_recorded_plans_failure_shows_in_the_report() {
 }
 
 #[test]
+fn a_plans_failure_shows_even_when_a_partial_plans_file_exists() {
+    let dir = std::env::temp_dir().join(format!("loadgen-report-{}-{}", std::process::id(), line!()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(PLANS_FILE), "partial").unwrap();
+    std::fs::write(dir.join(PLANS_ERROR_FILE), "loadgen run: write pg-plans.txt: disk full\n").unwrap();
+    let report = load(&dir).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(report.plans_file.as_deref(), Some("pg-plans.txt"));
+    let markdown = markdown("test", &report);
+    assert!(markdown.contains("the explain pass failed") && markdown.contains("disk full") && markdown.contains("partial or incomplete"), "{markdown}");
+}
+
+#[test]
 fn docker_usage_groups_by_role_and_sums_generators_per_sample() {
     let lines = [
         json!({"t": 0.0, "Name": "swarog-loadgen-server-1", "CPUPerc": "100.00%", "MemUsage": "1GiB / 8GiB"}),

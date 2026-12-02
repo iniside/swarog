@@ -943,12 +943,18 @@ pub fn markdown(title: &str, report: &Report) -> String {
         &format!("Mostly empty statements ({EMPTY_MIN_CALLS}+ calls, under {EMPTY_ROWS_PER_CALL} rows per call, by calls)"),
         &empty[..empty.len().min(20)],
     );
-    match &report.plans_file {
-        Some(file) => out.push_str(&format!("\nGeneric plans of the top {PLAN_TOP} statements by total time: [{file}]({file}). `EXPLAIN (GENERIC_PLAN)`, never executed.\n")),
-        None => match &report.plans_error {
-            Some(error) => out.push_str(&format!("\nNo generic plans were written for this run: the explain pass failed.\n\n```\n{error}\n```\n")),
-            None => out.push_str("\nNo generic plans were written for this run.\n"),
-        },
+    // A failed write can leave a partial plans file, so the error is shown whether or not the file exists.
+    match (&report.plans_file, &report.plans_error) {
+        (_, Some(error)) => {
+            out.push_str("\nGeneric plans: the explain pass failed");
+            match &report.plans_file {
+                Some(file) => out.push_str(&format!("; [{file}]({file}) is partial or incomplete.")),
+                None => out.push_str(", so no plans were written for this run."),
+            }
+            out.push_str(&format!("\n\n```\n{error}\n```\n"));
+        }
+        (Some(file), None) => out.push_str(&format!("\nGeneric plans of the top {PLAN_TOP} statements by total time: [{file}]({file}). `EXPLAIN (GENERIC_PLAN)`, never executed.\n")),
+        (None, None) => out.push_str("\nNo generic plans were written for this run.\n"),
     }
     out.push_str("\n## Tables by seq_tup_read delta\n\n| table | seq scans | seq tup read | idx scans | idx tup fetch | ins | upd | del | hot upd | dead tup after |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
     for table in report.pg.tables.iter().take(20) {
