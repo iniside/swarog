@@ -1,6 +1,6 @@
 # Load test diagnostics: the event-poll generic plan, Postgres cost breakdown, CPU flamegraph
 
-Status: approved by the owner 2026-12-02 ("zaczynaj"); Q1-Q2 take the recommendations
+Status: done
 
 ## Context
 
