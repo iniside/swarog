@@ -93,7 +93,7 @@ pub(crate) async fn run_pass(svc: &Service, stop: &watch::Receiver<bool>) -> Res
         let Some(check) = svc.store.claim_merge_check(LEASE).await.map_err(internal)? else {
             break;
         };
-        let outcome = match (&check.merge_request_id, &check.expected_head) {
+        let outcome = match (&check.merge_request_id, check.expected_pushes) {
             (Some(id), Some(expected)) => recheck_source(svc, &check, id, expected).await?,
             _ => check_one(svc, &check).await?,
         };
@@ -132,10 +132,11 @@ fn dropped_as_invalid(check: &MergeCheck, e: &Error) {
 }
 
 /// A source re-check of the merge request `id`, queued by `create`, whose head read may predate a
-/// push delivered before its insert: reads the source head and sets it only while the merge request
-/// still holds `expected`, then queues a check of an open request's target from its base head, which
-/// also covers a target push delivered in that window.
-async fn recheck_source(svc: &Service, check: &MergeCheck, id: &str, expected: &str) -> Result<Outcome, Error> {
+/// push delivered before its insert: reads the source head and sets it only while the merge request's
+/// push counter is still `expected` (no push delivery moved it since `create`), then queues a check
+/// of an open request's target from its base head, which also covers a target push delivered in
+/// that window.
+async fn recheck_source(svc: &Service, check: &MergeCheck, id: &str, expected: i64) -> Result<Outcome, Error> {
     let Some(merge_request) = svc.store.merge_request(id).await.map_err(internal)? else {
         return finish(svc, check, Outcome::Rechecked { moved: false }).await;
     };
@@ -159,7 +160,7 @@ async fn recheck_source(svc: &Service, check: &MergeCheck, id: &str, expected: &
     let mut moved = false;
     if !svc.store.repository_purged_tx(&mut tx, &check.repository).await.map_err(internal)? {
         let state = svc.store.lock_state_tx(&mut tx, id).await.map_err(internal)?;
-        if let Some(head) = head.as_deref().filter(|head| *head != expected) {
+        if let Some(head) = head.as_deref() {
             moved = svc.store.recheck_source_tx(&mut tx, id, expected, head).await.map_err(internal)?;
         }
         if state.as_deref() == Some(STATE_OPEN) {

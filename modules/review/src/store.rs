@@ -117,8 +117,9 @@ pub(crate) fn is_unique_violation(e: &sqlx::Error) -> bool {
 
 /// A queued merge check as a worker claimed it; `previous_head` is where the walk stops. With a
 /// `merge_request_id` it is a source re-check of that merge request instead, which sets the source
-/// head lore reports only while the request still holds `expected_head`. `claim` is the token of
-/// this claim: a delay or delete under another token touches nothing.
+/// head lore reports only while the request's push counter is still `expected_pushes`, the count
+/// `create` stored. `claim` is the token of this claim: a delay or delete under another token
+/// touches nothing.
 #[derive(sqlx::FromRow)]
 pub(crate) struct MergeCheck {
     pub(crate) id: String,
@@ -127,7 +128,7 @@ pub(crate) struct MergeCheck {
     pub(crate) previous_head: String,
     pub(crate) head: String,
     pub(crate) merge_request_id: Option<String>,
-    pub(crate) expected_head: Option<String>,
+    pub(crate) expected_pushes: Option<i64>,
     pub(crate) claim: String,
     pub(crate) attempts: i32,
 }
@@ -555,7 +556,7 @@ impl Store {
     }
 
     /// Queues a source re-check of `merge_request`, which holds the source head `create` read before
-    /// its transaction.
+    /// its transaction; the row stores the request's push counter as `create` saw it.
     pub(crate) async fn queue_source_recheck_tx(
         &self,
         conn: &mut PgConnection,
@@ -563,30 +564,30 @@ impl Store {
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
             "INSERT INTO review.merge_checks \
-             (id, repository, target_branch, previous_head, head, merge_request_id, expected_head) \
-             VALUES (gen_random_uuid(), $1, $2, '', '', $3::uuid, $4)",
+             (id, repository, target_branch, previous_head, head, merge_request_id, expected_pushes) \
+             SELECT gen_random_uuid(), repository, target_branch, '', '', id, source_pushes \
+             FROM review.merge_requests WHERE id = $1::uuid",
         )
-        .bind(&merge_request.repository)
-        .bind(&merge_request.target_branch)
         .bind(&merge_request.id)
-        .bind(&merge_request.source_head)
         .execute(conn)
         .await?;
         Ok(())
     }
 
-    /// Sets `head` as the source head of merge request `id` only while it holds `expected` and is not
-    /// merged, so a newer push delivery is never overwritten by an older read; answers whether it moved.
+    /// Sets `head` as the source head of merge request `id` only while its push counter is still
+    /// `expected` and it is not merged, so a push delivery since `create`, even one that moved the head
+    /// back to the head `create` stored, is never overwritten by an older read; answers whether it moved.
     pub(crate) async fn recheck_source_tx(
         &self,
         conn: &mut PgConnection,
         id: &str,
-        expected: &str,
+        expected: i64,
         head: &str,
     ) -> Result<bool, sqlx::Error> {
         let moved = sqlx::query(
-            "UPDATE review.merge_requests SET source_head = $3, updated_at = clock_timestamp() \
-             WHERE id = $1::uuid AND source_head = $2 AND state <> $4",
+            "UPDATE review.merge_requests SET source_head = $3, source_pushes = source_pushes + 1, \
+             updated_at = clock_timestamp() \
+             WHERE id = $1::uuid AND source_pushes = $2 AND source_head <> $3 AND state <> $4",
         )
         .bind(id)
         .bind(expected)
@@ -598,9 +599,9 @@ impl Store {
     }
 
     /// A push of `branch`: every open or closed merge request from it takes `head` as its source head
-    /// (a merged one never moves) and each open one queues a check of its target from its base head; a
-    /// branch some open merge request targets queues a check of this push. Nothing in a purged
-    /// repository.
+    /// and counts the push (a merged one never moves) and each open one queues a check of its target
+    /// from its base head; a branch some open merge request targets queues a check of this push.
+    /// Nothing in a purged repository.
     pub(crate) async fn track_push_tx(
         &self,
         conn: &mut PgConnection,
@@ -614,7 +615,8 @@ impl Store {
             return Ok(());
         }
         let moved: Vec<(String, String, String)> = sqlx::query_as(
-            "UPDATE review.merge_requests SET source_head = $3, updated_at = clock_timestamp() \
+            "UPDATE review.merge_requests SET source_head = $3, source_pushes = source_pushes + 1, \
+             updated_at = clock_timestamp() \
              WHERE repository = $1 AND source_branch = $2 AND state <> $4 RETURNING state, target_branch, base_head",
         )
         .bind(repository)
@@ -650,7 +652,7 @@ impl Store {
              WHERE id = (SELECT id FROM review.merge_checks WHERE not_before <= now() \
                          ORDER BY not_before, id LIMIT 1 FOR UPDATE SKIP LOCKED) \
              RETURNING id::text, repository, target_branch, previous_head, head, merge_request_id::text, \
-             expected_head, claim::text, attempts",
+             expected_pushes, claim::text, attempts",
         )
         .bind(lease.as_secs_f64())
         .fetch_optional(&self.pool)

@@ -35,8 +35,10 @@ use tokio::task::JoinHandle;
 /// still order by time. `viewed_files.file` is `COLLATE "C"`: the contract pages it in byte order.
 /// A `merge_checks` row walks the target's history from `head` back to `previous_head`; `head` is
 /// empty when the check reads the target's head from lore at check time. A row with a
-/// `merge_request_id` is a source re-check of that merge request, set only while it still holds
-/// `expected_head`. `claim` is the token of the worker's current claim.
+/// `merge_request_id` is a source re-check of that merge request, set only while its
+/// `source_pushes` is still `expected_pushes`, the count `create` stored. `source_pushes` counts
+/// every move of the source head: a forced push can move a branch back to an earlier head, so the
+/// head value cannot tell whether it moved. `claim` is the token of the worker's current claim.
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS review;
 CREATE TABLE IF NOT EXISTS review.merge_requests (
@@ -45,6 +47,7 @@ CREATE TABLE IF NOT EXISTS review.merge_requests (
     source_branch text NOT NULL,
     target_branch text NOT NULL,
     source_head   text NOT NULL,
+    source_pushes bigint NOT NULL DEFAULT 0,
     base_head     text NOT NULL,
     title         text NOT NULL,
     description   text NOT NULL,
@@ -95,12 +98,12 @@ CREATE TABLE IF NOT EXISTS review.merge_checks (
     previous_head text NOT NULL,
     head          text NOT NULL,
     merge_request_id uuid,
-    expected_head text,
+    expected_pushes bigint,
     claim         uuid,
     attempts      int NOT NULL DEFAULT 0,
     not_before    timestamptz NOT NULL DEFAULT now(),
     created_at    timestamptz NOT NULL DEFAULT now(),
-    CONSTRAINT merge_checks_recheck CHECK ((merge_request_id IS NULL) = (expected_head IS NULL))
+    CONSTRAINT merge_checks_recheck CHECK ((merge_request_id IS NULL) = (expected_pushes IS NULL))
 );
 CREATE TABLE IF NOT EXISTS review.purged_players (
     player_id  text PRIMARY KEY,

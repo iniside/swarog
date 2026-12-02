@@ -71,10 +71,10 @@ fn calls(f: &Fixture) -> Vec<(String, String, usize)> {
     f.lore.calls.lock().unwrap().clone()
 }
 
-/// `repository`'s queued source re-checks: `(merge_request_id, expected_head)`.
-async fn rechecks(pool: &PgPool, repository: &str) -> Vec<(String, String)> {
+/// `repository`'s queued source re-checks: `(merge_request_id, expected_pushes)`.
+async fn rechecks(pool: &PgPool, repository: &str) -> Vec<(String, i64)> {
     sqlx::query_as(
-        "SELECT merge_request_id::text, expected_head FROM review.merge_checks \
+        "SELECT merge_request_id::text, expected_pushes FROM review.merge_checks \
          WHERE repository = $1 AND merge_request_id IS NOT NULL ORDER BY created_at",
     )
     .bind(repository)
@@ -406,7 +406,7 @@ async fn a_push_between_creates_head_read_and_its_insert_ends_as_the_head() {
         let _serial = PASSES.lock().await;
         // create read head_of(source); the push to d is delivered before its insert, so it moves nothing.
         let mr = create_request(&f, &repository, &source, &target).await;
-        assert_eq!(rechecks(&p, &repository).await, vec![(mr.id.clone(), head_of(&source))]);
+        assert_eq!(rechecks(&p, &repository).await, vec![(mr.id.clone(), 0)]);
         f.lore.heads.lock().unwrap().insert(source.clone(), rev('d'));
         f.lore.merged.lock().unwrap().push(rev('d'));
 
@@ -454,6 +454,197 @@ async fn the_source_recheck_never_overwrites_a_newer_head() {
         f.lore.heads.lock().unwrap().insert(merged.source_branch.clone(), rev('c'));
         assert_eq!(pass(&f, &repository).await, vec![Outcome::Rechecked { moved: false }], "a merged request never moves");
         assert_eq!(stored(&f, &merged.id).await.source_head, merged.source_head);
+    })
+    .await;
+}
+
+/// A forced push can move a branch back to an earlier head: `create` stored the source's head, a
+/// push to d landed before its insert, the re-check read d, and a forced push back to the stored head
+/// was delivered before the re-check committed. The re-check compares the push counter, not the head,
+/// so it leaves the delivered head in place.
+#[tokio::test]
+async fn the_source_recheck_never_overwrites_a_forced_push_back_to_the_created_head() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, source, target) = (lore_id(), lore_id(), lore_id());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        let _serial = PASSES.lock().await;
+        let mr = create_request(&f, &repository, &source, &target).await;
+        f.lore.heads.lock().unwrap().insert(source.clone(), rev('d'));
+        push(&f, &p, &repository, &source, &rev('d'), &head_of(&source)).await;
+        assert_eq!(stored(&f, &mr.id).await.source_head, head_of(&source));
+
+        let outcomes = pass(&f, &repository).await;
+        assert!(outcomes.contains(&Outcome::Rechecked { moved: false }), "{outcomes:?}");
+        assert_eq!(stored(&f, &mr.id).await.source_head, head_of(&source), "the delivered head stays");
+        assert!(rechecks(&p, &repository).await.is_empty());
+    })
+    .await;
+}
+
+/// An Invalid `branch_head` answer drops the row, whether a target check read the target's head or a
+/// source re-check read the source's; a dropped re-check moves nothing and queues no target check.
+#[tokio::test]
+async fn an_invalid_branch_head_answer_drops_the_target_check_and_the_source_recheck() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, source, target) = (lore_id(), lore_id(), lore_id());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        let _serial = PASSES.lock().await;
+        let mr = open_request(&f, &repository, &source, &target).await;
+        *f.lore.head_failure.lock().unwrap() = Some(|| Error::invalid("fake lore: bad branch"));
+        push(&f, &p, &repository, &source, &head_of(&source), &rev('e')).await;
+        assert_eq!(checks(&p, &repository, &target).await.len(), 1);
+        assert_eq!(pass(&f, &repository).await, vec![Outcome::Dropped]);
+        assert!(checks(&p, &repository, &target).await.is_empty(), "an Invalid target head read drops the check");
+        assert!(calls(&f).is_empty(), "nothing is walked");
+        assert_eq!(stored(&f, &mr.id).await.state, STATE_OPEN);
+
+        *f.lore.head_failure.lock().unwrap() = None;
+        let created = create_request(&f, &repository, &lore_id(), &target).await;
+        f.lore.heads.lock().unwrap().insert(created.source_branch.clone(), rev('c'));
+        *f.lore.head_failure.lock().unwrap() = Some(|| Error::invalid("fake lore: bad branch"));
+        assert_eq!(pass(&f, &repository).await, vec![Outcome::Dropped]);
+        assert!(rechecks(&p, &repository).await.is_empty(), "an Invalid source head read drops the re-check");
+        assert!(checks(&p, &repository, &target).await.is_empty(), "a dropped re-check queues no target check");
+        assert_eq!(stored(&f, &created.id).await.source_head, created.source_head);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_unavailable_source_recheck_backs_off_and_runs_again() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, source, target) = (lore_id(), lore_id(), lore_id());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        let _serial = PASSES.lock().await;
+        let mr = create_request(&f, &repository, &source, &target).await;
+        f.lore.heads.lock().unwrap().insert(source.clone(), rev('d'));
+        *f.lore.head_failure.lock().unwrap() = Some(|| Error::unavailable("fake lore down"));
+        assert_eq!(pass(&f, &repository).await, vec![Outcome::Retry]);
+        let row: (i32, bool) = sqlx::query_as(
+            "SELECT attempts, not_before <= now() FROM review.merge_checks \
+             WHERE repository = $1 AND merge_request_id IS NOT NULL",
+        )
+        .bind(&repository)
+        .fetch_one(&p)
+        .await
+        .expect("the re-check is kept");
+        assert_eq!(row, (1, false), "the re-check backs off");
+        assert!(checks(&p, &repository, &target).await.is_empty());
+        assert_eq!(stored(&f, &mr.id).await.source_head, head_of(&source));
+
+        *f.lore.head_failure.lock().unwrap() = None;
+        make_due(&p, &repository).await;
+        let outcomes = pass(&f, &repository).await;
+        assert_eq!(outcomes, vec![Outcome::Rechecked { moved: true }, Outcome::Done { merged: 0, truncated: false }]);
+        assert_eq!(stored(&f, &mr.id).await.source_head, rev('d'));
+    })
+    .await;
+}
+
+/// A source with no revision, or deleted, keeps the head the merge request holds; an open request
+/// still queues a check of its target.
+#[tokio::test]
+async fn a_source_with_no_head_or_deleted_keeps_the_stored_head() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        let _serial = PASSES.lock().await;
+        let no_head = create_request(&f, &repository, &lore_id(), &target).await;
+        f.lore.no_head.lock().unwrap().push(no_head.source_branch.clone());
+        let deleted = create_request(&f, &repository, &lore_id(), &target).await;
+        f.lore.unknown.lock().unwrap().push(deleted.source_branch.clone());
+
+        let outcomes = pass(&f, &repository).await;
+        let rechecked = outcomes.iter().filter(|o| **o == Outcome::Rechecked { moved: false }).count();
+        let checked = outcomes.iter().filter(|o| **o == Outcome::Done { merged: 0, truncated: false }).count();
+        assert_eq!((rechecked, checked, outcomes.len()), (2, 2, 4), "{outcomes:?}");
+        assert!(rechecks(&p, &repository).await.is_empty());
+        assert_eq!(stored(&f, &no_head.id).await.source_head, no_head.source_head);
+        assert_eq!(stored(&f, &deleted.id).await.source_head, deleted.source_head);
+    })
+    .await;
+}
+
+/// A re-check of a merge request that is gone asks lore nothing, drops its row and queues no target check.
+#[tokio::test]
+async fn a_source_recheck_of_a_missing_request_drops_the_row() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, source, target) = (lore_id(), lore_id(), lore_id());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        let _serial = PASSES.lock().await;
+        let mr = create_request(&f, &repository, &source, &target).await;
+        sqlx::query("DELETE FROM review.merge_requests WHERE id = $1::uuid").bind(&mr.id).execute(&p).await.unwrap();
+        // A lore call would retry; the missing request must not make one.
+        *f.lore.head_failure.lock().unwrap() = Some(|| Error::unavailable("fake lore down"));
+        assert_eq!(pass(&f, &repository).await, vec![Outcome::Rechecked { moved: false }]);
+        assert!(rechecks(&p, &repository).await.is_empty());
+        assert!(checks(&p, &repository, &target).await.is_empty());
+    })
+    .await;
+}
+
+/// A worker whose claim was taken while it waited on the repository lock, after its lease renewal:
+/// its in-transaction delete finds no row under its claim, so it answers Lost and its transaction,
+/// the head move and the target check with it, rolls back.
+#[tokio::test]
+async fn a_source_recheck_that_lost_its_claim_rolls_back() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, source, target) = (lore_id(), lore_id(), lore_id());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        let _serial = PASSES.lock().await;
+        let mr = create_request(&f, &repository, &source, &target).await;
+        f.lore.heads.lock().unwrap().insert(source.clone(), rev('d'));
+        let mut holder = p.begin().await.unwrap();
+        f.svc.store.lock_repository_tx(&mut holder, &repository).await.unwrap();
+
+        let worker = {
+            let (f, repository) = (f.clone(), repository.clone());
+            tokio::spawn(async move { pass(&f, &repository).await })
+        };
+        let mut waited = 0;
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted \
+                 AND objid = hashtext($1)::oid AND objsubid = 2)",
+            )
+            .bind(&repository)
+            .fetch_one(&p)
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            waited += 1;
+            assert!(waited < 500, "the worker never waited on the repository lock");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let taken = sqlx::query(
+            "UPDATE review.merge_checks SET claim = gen_random_uuid() \
+             WHERE repository = $1 AND merge_request_id IS NOT NULL",
+        )
+        .bind(&repository)
+        .execute(&p)
+        .await
+        .unwrap();
+        assert_eq!(taken.rows_affected(), 1);
+        holder.commit().await.unwrap();
+
+        assert_eq!(worker.await.unwrap(), vec![Outcome::Lost]);
+        assert_eq!(stored(&f, &mr.id).await.source_head, head_of(&source), "the head move rolled back");
+        assert!(checks(&p, &repository, &target).await.is_empty(), "the target check rolled back");
+        assert_eq!(rechecks(&p, &repository).await.len(), 1, "the other claim's row is untouched");
     })
     .await;
 }

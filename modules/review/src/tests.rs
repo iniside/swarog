@@ -164,6 +164,8 @@ struct FakeLore {
     unavailable: Mutex<bool>,
     /// What `merged_heads` answers instead of its walk.
     failure: Mutex<Option<fn() -> Error>>,
+    /// What `branch_head` answers instead of a head.
+    head_failure: Mutex<Option<fn() -> Error>>,
     truncated: Mutex<bool>,
     /// `(head, stop_at, candidates)` of each answered `merged_heads`.
     calls: Mutex<Vec<(String, String, usize)>>,
@@ -182,6 +184,9 @@ impl Revisions for FakeLore {
         let repositories = self.repositories.lock().unwrap().clone();
         if *self.unavailable.lock().unwrap() || !(repositories.is_empty() || repositories.contains(&repository)) {
             return Err(Error::unavailable("fake lore down"));
+        }
+        if let Some(failure) = *self.head_failure.lock().unwrap() {
+            return Err(failure());
         }
         if self.unknown.lock().unwrap().contains(&branch) {
             return Err(Error::not_found(UNKNOWN_BRANCH));
