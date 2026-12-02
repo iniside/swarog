@@ -1,12 +1,19 @@
 # Processctl
 
-Last updated: 2026-11-29
+Last updated: 2026-12-02
 
 ## In progress
 
 _None._
 
 ## Open
+
+- [ ] **Fleet services are hand-listed in code**
+  `split_fleet` in tools/processctl/src/fleet.rs lists every svc, its ports, peers and dependencies by hand
+  (gateway-svc's peer list at :968-981, its dependencies at :994-998, admin-svc's at :1009-1033), and
+  fleet_tests.rs:200-222 repeats them. A new module needs edits in both, and nothing fails when gateway-svc's
+  `ADDR_SPECS` name a provider the fleet does not run (step 10d1c of review-module shipped exactly that). Investigate
+  deriving the fleet from the module and svc metadata instead. Source: owner, core-reviewer of 508fbd39 (2026-12-02).
 
 - [ ] **`BUILD_ENV_ALLOWLIST` lacks SYSTEMDRIVE and ProgramData**
   PROCESSCTL-01. tools/processctl/src/fleet.rs:9-15 lacks both (re-checked: Grep of tools/processctl/src

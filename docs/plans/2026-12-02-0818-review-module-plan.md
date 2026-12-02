@@ -268,11 +268,9 @@ Per-step verification is the touched crates' tests or a build (owner 2026-12-01)
 
 ### Step 10g: composition and fleet
 
-- (a) What 10d1c did not take: gateway-svc's fleet dependency row (`tools/processctl/src/fleet_tests.rs:220`),
-  review-svc's HTTP port (8102 is taken), processctl fleet (review-svc
-  dependencies authz-svc, lore-svc, accounts-svc) and snapshot, weles fleet and env golden, public-api baselines for
-  the three review crates.
-- (c) Builds and the gate binaries; fleet snapshot tests.
+- (a) What 10d1c did not take: public-api baselines for the three review crates. The weles fleet is outside the
+  current roadmap and is not touched.
+- (c) Builds and the public-api check.
 - (d) `[sonnet]` core-implementer; proof-auditor reviews.
 
 ### Step 10h: split proof
@@ -346,3 +344,7 @@ Execution order: 10a1, 10a2, 10b, 10c, 10d1, 10d1b, 10d1c, 10d1d, 10d2, 10d3, 10
   moved from 10g) and 10d1d (bounded keyset cursors in mail, accounts, audit, apikeys and lore) run before 10d2;
   10d2 and 10d3 add their ops' conformance policy; 10e may reshape `merge_checks`; 10f answers Unavailable for a
   tombstoned `create`.
+- 2026-12-02, owner ruling on the 10d1c reviews: the processctl fleet (review-svc, gateway-svc's `REVIEW` peer and
+  dependency, the fleet snapshot) moves from 10g into the 10d1c review fix; the weles fleet and env golden leave the
+  plan (weles is outside the current roadmap); `conformancecheck` stays red on the input-policy drift of the nine
+  unimplemented ops until 10d3, with no placeholder rows committed.
