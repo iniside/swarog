@@ -1667,6 +1667,10 @@ pub(crate) fn event_cursor_of(row: &EventRow) -> String {
     format!("{}.{}", row.at_us, row.id)
 }
 
+/// The largest `at` an older-events cursor may carry: 9999-12-31T23:59:59.999999Z in microseconds
+/// since the epoch, so the timeline query's timestamp never leaves PostgreSQL's range.
+pub(crate) const MAX_EVENT_CURSOR_MICROS: i64 = 253_402_300_799_999_999;
+
 /// A hand-edited cursor is `Invalid` here, never a database error from the timeline query.
 pub(crate) fn parse_event_cursor(raw: &str) -> Result<EventBefore, Error> {
     let invalid = || Error::invalid(format!("{MODULE}: the older-events cursor is malformed"));
@@ -1675,7 +1679,11 @@ pub(crate) fn parse_event_cursor(raw: &str) -> Result<EventBefore, Error> {
         digits.then(|| s.parse::<i64>().ok()).flatten().ok_or_else(invalid)
     };
     let (at, id) = raw.split_once('.').ok_or_else(invalid)?;
-    Ok(EventBefore { at_us: number(at)?, id: number(id)? })
+    let at_us = number(at)?;
+    if at_us > MAX_EVENT_CURSOR_MICROS {
+        return Err(invalid());
+    }
+    Ok(EventBefore { at_us, id: number(id)? })
 }
 
 /// A timeline from up to `EVENT_PAGE_SIZE + 1` rows, newest first; the extra row only says an

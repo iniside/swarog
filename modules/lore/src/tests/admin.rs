@@ -31,7 +31,7 @@ use crate::admin::{
 };
 use crate::admin::{
     counts_body, event_cursor_of, events_body, events_link, parse_event_cursor, EVENT_ALL, EVENT_COUNTS, EVENT_META,
-    EVENT_PAGE_SIZE, EVENT_PLANE, EVENT_TIMELINE, EVENT_TYPES, NO_EVENTS_MATCH, PARAM_TYPE, REPO_EVENTS, TAB_EVENTS,
+    EVENT_PAGE_SIZE, EVENT_PLANE, EVENT_TIMELINE, EVENT_TYPES, MAX_EVENT_CURSOR_MICROS, NO_EVENTS_MATCH, PARAM_TYPE, REPO_EVENTS, TAB_EVENTS,
 };
 use crate::admin_reads::{self, After, BranchAfter, BranchQuery, BranchRow, LockFilter, LockRow, RepoQuery, RepoRow, Tiles};
 use crate::admin_reads::{EventCounts, EventKind, EventRow};
@@ -1799,8 +1799,12 @@ fn a_timeline_pages_by_its_oldest_shown_entry_and_a_narrowed_empty_one_says_no_e
 
     let before = parse_event_cursor(&event_cursor_of(&rows[3])).unwrap();
     assert_eq!((before.at_us, before.id), (rows[3].at_us, rows[3].id));
-    for bad in ["", "12", "a.1", "1.", "1.-2", "1.2.3"] {
+    let over = format!("{}.1", MAX_EVENT_CURSOR_MICROS + 1);
+    for bad in ["", "12", "a.1", "1.", "1.-2", "1.2.3", "-1.1", over.as_str(), "9223372036854775808.1"] {
         assert_eq!(parse_event_cursor(bad).expect_err(bad).status, Status::Invalid, "{bad:?}");
+    }
+    for at_us in [0, MAX_EVENT_CURSOR_MICROS] {
+        assert_eq!(parse_event_cursor(&format!("{at_us}.1")).unwrap().at_us, at_us);
     }
 
     let counts = counts_body(&EventCounts { pushes: 4, created: 3, deleted: 1, taken: 29, released: 22 });
@@ -1933,6 +1937,17 @@ async fn the_timelines_read_granted_events_newest_first_by_type_and_page_by_keys
     let mut older = panel_query(EVENT_TIMELINE);
     older.before = Some("yesterday".into());
     assert_eq!(admin.panel(older).await.expect_err("malformed").status, Status::Invalid);
+    for at_us in [i64::MAX, MAX_EVENT_CURSOR_MICROS + 1] {
+        let mut far = panel_query(EVENT_TIMELINE);
+        far.before = Some(format!("{at_us}.1"));
+        let status = admin.panel(far).await.map(|_| ()).map_err(|e| e.status);
+        assert_eq!(status, Err(Status::Invalid), "a cursor at {at_us}");
+    }
+    for at_us in [0, MAX_EVENT_CURSOR_MICROS] {
+        let mut edge = panel_query(EVENT_TIMELINE);
+        edge.before = Some(format!("{at_us}.{}", i64::MAX));
+        admin.panel(edge).await.unwrap_or_else(|e| panic!("the edge {at_us} reaches the query: {e:?}"));
+    }
     forget(&pool, &[g, p]).await;
 }
 
