@@ -268,3 +268,5 @@ Execution order: 10a1, 10a2, 10b, 10c, 10d1, 10d2, 10d3, 10e, 10f, 10g, 10h, 10i
   the walk like `stop_at` itself, so a branch forked below `stop_at` does not lead the walk down the old history; the
   walk ends early once every candidate is reached. 10a2's tests add an indirect merge, a branch forked below `stop_at`
   and each budget spent; the reversed-parents case now reaches the source's older revisions too (they are merged).
+- 2026-12-02, the second 10a2 review fix (owner: "ok to zrob"): a spent `WALK_DEADLINE` answers Unavailable, nothing
+  merged, so the merge-check worker retries it; `truncated: true` now means only `MAX_WALK` or `MAX_CALLS` spent.

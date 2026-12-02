@@ -312,9 +312,13 @@ async fn the_walk_answers_truncated_after_max_walk_revisions() {
     assert_eq!(answer, found(&[&long[1]], true), "the {walk}th revision's parent is tested, the first is past it");
     assert!(fake.state.lock().unwrap().revision_starts.len() > 1, "the walk reads page after page");
 
+    // A candidate outside the history keeps the walk going: it spends exactly the budget and
+    // finds the queue empty.
     let exact = chain(walk);
+    let elsewhere = revision_item(9999, [ZERO, ZERO]);
     let (_fake, revisions) = history(exact.clone(), vec![]).await;
-    let answer = merged_heads(&revisions, exact.last().unwrap(), "0".repeat(64), &[&exact[0]]).await.unwrap();
+    let answer =
+        merged_heads(&revisions, exact.last().unwrap(), "0".repeat(64), &[&exact[0], &elsewhere]).await.unwrap();
     assert_eq!(answer, found(&[&exact[0]], false), "a history of exactly {walk} revisions is whole");
 }
 
@@ -410,8 +414,10 @@ async fn the_walk_answers_truncated_when_its_calls_are_spent() {
     assert_eq!(answer, (vec![false, true, true], true), "the second branch is reached, not read");
     assert_eq!(fake.state.lock().unwrap().revision_starts.len(), 2);
 
+    // The third call reads the first branch's page; the last branch is reached, not read.
     let answer = ancestry::merged(&lore, &REPO, sig(&head), ZERO, &wanted, budget(MAX_WALK, 4)).await.unwrap();
-    assert_eq!(answer, (vec![true; 3], false), "four calls read the whole history");
+    assert_eq!(answer, (vec![true; 3], false), "three calls reach every branch");
+    assert_eq!(fake.state.lock().unwrap().revision_starts.len(), 2 + 3);
 }
 
 #[tokio::test]
@@ -426,13 +432,13 @@ async fn the_walk_answers_truncated_when_its_revisions_are_spent() {
 }
 
 #[tokio::test]
-async fn the_walk_answers_truncated_past_its_deadline() {
+async fn the_walk_is_unavailable_past_its_deadline() {
     let c = chain(2);
     let (_fake, lore) = history_client(c.clone()).await;
     // A deadline already passed gives up the first call: no page answers before it.
     let spent = Budget { revisions: MAX_WALK, calls: MAX_CALLS, deadline: Instant::now() };
-    let answer = ancestry::merged(&lore, &REPO, sig(&c[1]), ZERO, &[sig(&c[0])], spent).await.unwrap();
-    assert_eq!(answer, (vec![false], true));
+    let e = ancestry::merged(&lore, &REPO, sig(&c[1]), ZERO, &[sig(&c[0])], spent).await.unwrap_err();
+    assert_eq!(e.status, Status::Unavailable, "a slow loreserver is retried, not a size limit: {e:?}");
     let answer = ancestry::merged(&lore, &REPO, sig(&c[1]), ZERO, &[sig(&c[0])], Budget::per_request()).await.unwrap();
     assert_eq!(answer, (vec![true], false));
 }

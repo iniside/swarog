@@ -10,8 +10,9 @@
 //! `stop_at` and its first-parent history as far as the walk's pages hold it are reached but not
 //! walked: they were in the branch before, and without this a side branch forked below `stop_at`
 //! would lead the walk down the old history to the first revision. The walk ends when every
-//! candidate is reached, when nothing is left to walk, or when the request's [`Budget`] is spent,
-//! answering truncated.
+//! candidate is reached, when nothing is left to walk, or when the request's [`Budget`] of revisions
+//! or calls is spent, answering truncated. A walk that runs past the budget's deadline is
+//! Unavailable, so the caller retries it rather than reading a slow loreserver as a size limit.
 //!
 //! Every state used is decoded fail-closed ([`parents`]): a state that does not check out is
 //! Internal naming its revision, never a walk that misses a candidate.
@@ -37,7 +38,7 @@ pub(crate) const MAX_CALLS: usize = 32;
 
 /// One request's time. Each call has `READ_DEADLINE` (10 s) of its own, so [`MAX_CALLS`] alone
 /// would let a slow loreserver hold the caller (review's merge-check worker) for minutes; 30 s is
-/// three slow calls, after which the walk answers truncated with what it found.
+/// three slow calls, after which the walk is Unavailable and finds nothing.
 pub(crate) const WALK_DEADLINE: Duration = Duration::from_secs(30);
 
 /// A revision's signature, `blake3` of its state.
@@ -54,7 +55,8 @@ pub(crate) const STATE_MAGIC: u32 = 0xD37A_208E;
 pub(crate) const STATE_FORMATS: [u32; 2] = [1, 2];
 pub(crate) const PARENTS_AT: usize = 32;
 
-/// What one request may spend; spending any of it answers truncated.
+/// What one request may spend; spending its revisions or calls answers truncated, passing its
+/// deadline is Unavailable.
 pub(crate) struct Budget {
     /// Revisions walked.
     pub(crate) revisions: usize,
@@ -96,8 +98,8 @@ pub(crate) fn parents(signature: &Signature, state: &[u8]) -> Result<[Signature;
     Ok(parents)
 }
 
-/// Which `candidates` the history from `head` holds, by index, and whether `budget` ran out
-/// first. `stop_at` [`NONE`] walks to the first revision; `head` [`NONE`] holds nothing.
+/// Which `candidates` the history from `head` holds, by index, and whether `budget`'s revisions
+/// or calls ran out first; past its deadline the walk is Unavailable. `stop_at` [`NONE`] walks to the first revision; `head` [`NONE`] holds nothing.
 pub(crate) async fn merged(
     lore: &LoreClient,
     repository: &RepositoryId,
@@ -170,7 +172,7 @@ struct Pages<'a> {
 
 impl Pages<'_> {
     /// The parents of `signature`, read from a page anchored at it unless an earlier page held it;
-    /// `None` once the budget's calls or deadline are spent.
+    /// `None` once the budget's calls are spent; Unavailable once its deadline passes.
     async fn parents(&mut self, signature: &Signature) -> Result<Option<[Signature; 2]>, Error> {
         if let Some(parents) = self.verified.get(signature) {
             return Ok(Some(*parents));
@@ -182,7 +184,10 @@ impl Pages<'_> {
             self.calls += 1;
             let read = self.lore.revision_list(self.repository, signature);
             let Ok(page) = tokio::time::timeout_at(self.budget.deadline, read).await else {
-                return Ok(None);
+                return Err(Error::unavailable(format!(
+                    "lore: the ancestry walk ran past its {} s deadline",
+                    WALK_DEADLINE.as_secs()
+                )));
             };
             let page = page
                 .map_err(|e| Error::unavailable(format!("{e:#}")))?
@@ -206,7 +211,7 @@ impl Pages<'_> {
     }
 
     /// Adds `stop_at` and its first-parent history to `below`, as far as the pages read so far
-    /// (and `stop_at`'s own, if none held it) hold it; `false` once the budget is spent.
+    /// (and `stop_at`'s own, if none held it) hold it; `false` once the budget's calls are spent.
     async fn history(&mut self, stop_at: Signature, below: &mut HashSet<Signature>) -> Result<bool, Error> {
         let Some([mut first, _]) = self.parents(&stop_at).await? else {
             return Ok(false);

@@ -34,8 +34,9 @@ pub struct BranchHead {
 pub struct MergedHeads {
     /// The candidates the walk reached.
     pub merged: Vec<String>,
-    /// The walk spent its budget (revisions, loreserver calls or time) before it reached
-    /// `stop_at` or the branch's first revision; `merged` holds what it found until then.
+    /// The walk spent its revisions or loreserver calls before it reached `stop_at` or the
+    /// branch's first revision; `merged` holds what it found until then. Time is not a size
+    /// limit: a walk past its deadline is Unavailable.
     pub truncated: bool,
 }
 
@@ -58,7 +59,8 @@ pub trait Revisions: Send + Sync {
     /// not check out, is Internal naming it, never an answer without that candidate. The walk
     /// ends once every candidate is reached, so a call whose candidates are all `head` reads no
     /// revision and answers them merged. An ancestor of `stop_at` is outside the asked range: it
-    /// may be reported (reached through a merge parent) or not.
+    /// may be reported (reached through a merge parent) or not. A walk that runs past its deadline
+    /// (a slow loreserver) is Unavailable, never a truncated answer.
     #[retry_safe]
     async fn merged_heads(
         &self,
