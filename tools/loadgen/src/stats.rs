@@ -62,38 +62,69 @@ impl Cell {
     }
 }
 
+/// One front's connection counters; [`FrontReport`] says what each counts.
+#[derive(Default)]
+pub struct FrontCounters {
+    pub connections: AtomicU64,
+    pub connect_failures_outside_calls: AtomicU64,
+    pub reconnects_after_close: AtomicU64,
+    pub redials: AtomicU64,
+    pub session_rebinds: AtomicU64,
+    pub push_messages: AtomicU64,
+    players_stopped_by_close: Mutex<BTreeMap<String, u64>>,
+}
+
+impl FrontCounters {
+    fn report(&self, front: Front) -> FrontReport {
+        let count = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+        FrontReport {
+            front,
+            connections: count(&self.connections),
+            connect_failures_outside_calls: count(&self.connect_failures_outside_calls),
+            reconnects_after_close: count(&self.reconnects_after_close),
+            redials: count(&self.redials),
+            session_rebinds: count(&self.session_rebinds),
+            push_messages: count(&self.push_messages),
+            players_stopped_by_close: self.stopped().clone(),
+        }
+    }
+
+    fn stopped(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, u64>> {
+        self.players_stopped_by_close.lock().expect("loadgen: stopped-player tally poisoned")
+    }
+}
+
 /// One generator's counters. The cells are built up front for every (front, op) the run can call,
 /// so recording takes one lock and allocates nothing beyond a first-seen failure kind.
 pub struct Stats {
     cells: HashMap<(Front, &'static str), Mutex<Cell>>,
-    pub connections: AtomicU64,
-    pub connect_failures: AtomicU64,
-    pub reconnects: AtomicU64,
-    pub push_messages: AtomicU64,
+    fronts: HashMap<Front, FrontCounters>,
     pub players_started: AtomicU64,
     pub players_setup: AtomicU64,
 }
 
 impl Stats {
-    pub fn new(fronts: &[Front], ops: &[&'static str]) -> Stats {
-        Stats::with_cells(fronts.iter().flat_map(|front| ops.iter().map(move |op| (*front, *op))))
-    }
-
     pub fn with_cells(keys: impl IntoIterator<Item = (Front, &'static str)>) -> Stats {
         let mut cells = HashMap::new();
+        let mut fronts = HashMap::new();
         for key in keys {
             let cell = Cell { histogram: new_histogram(), ok: 0, failures: Vec::new() };
             cells.insert(key, Mutex::new(cell));
+            fronts.entry(key.0).or_insert_with(FrontCounters::default);
         }
-        Stats {
-            cells,
-            connections: AtomicU64::new(0),
-            connect_failures: AtomicU64::new(0),
-            reconnects: AtomicU64::new(0),
-            push_messages: AtomicU64::new(0),
-            players_started: AtomicU64::new(0),
-            players_setup: AtomicU64::new(0),
-        }
+        Stats { cells, fronts, players_started: AtomicU64::new(0), players_setup: AtomicU64::new(0) }
+    }
+
+    pub fn front(&self, front: Front) -> &FrontCounters {
+        self.fronts.get(&front).unwrap_or_else(|| panic!("loadgen: no counters for front {}", front.name()))
+    }
+
+    pub fn player_stopped(&self, front: Front, close_code: &str) {
+        *self.front(front).stopped().entry(close_code.to_string()).or_insert(0) += 1;
+    }
+
+    pub fn players_stopped(&self) -> u64 {
+        self.fronts.values().map(|counters| counters.stopped().values().sum::<u64>()).sum()
     }
 
     pub fn record(&self, front: Front, op: &'static str, outcome: &Outcome, elapsed: Duration) {
@@ -104,9 +135,11 @@ impl Stats {
         cell.lock().expect("loadgen: stats cell poisoned").record(outcome, elapsed);
     }
 
+    /// Failed calls plus failed connects no call recorded, so each failure counts once.
     pub fn failures(&self) -> u64 {
         let calls: u64 = self.cells.values().map(|cell| cell.lock().expect("loadgen: stats cell poisoned").failed()).sum();
-        calls + self.connect_failures.load(Ordering::Relaxed)
+        let connects: u64 = self.fronts.values().map(|counters| counters.connect_failures_outside_calls.load(Ordering::Relaxed)).sum();
+        calls + connects
     }
 
     /// Every (front, op) with a cell that recorded no call, in (front, op) order.
@@ -131,15 +164,14 @@ impl Stats {
             ops.push(OpReport::new(*front, op, &cell.histogram, cell.outcomes()));
         }
         ops.sort_by(|a, b| (a.front, &a.op).cmp(&(b.front, &b.op)));
+        let mut fronts: Vec<FrontReport> = self.fronts.iter().map(|(front, counters)| counters.report(*front)).collect();
+        fronts.sort_by_key(|report| report.front);
         GenReport {
             host: host.to_string(),
             players_planned,
             players_started: self.players_started.load(Ordering::Relaxed),
             players_setup: self.players_setup.load(Ordering::Relaxed),
-            connections: self.connections.load(Ordering::Relaxed),
-            connect_failures: self.connect_failures.load(Ordering::Relaxed),
-            reconnects: self.reconnects.load(Ordering::Relaxed),
-            push_messages: self.push_messages.load(Ordering::Relaxed),
+            fronts,
             ops,
         }
     }
@@ -151,11 +183,26 @@ pub struct GenReport {
     pub players_planned: u64,
     pub players_started: u64,
     pub players_setup: u64,
-    pub connections: u64,
-    pub connect_failures: u64,
-    pub reconnects: u64,
-    pub push_messages: u64,
+    pub fronts: Vec<FrontReport>,
     pub ops: Vec<OpReport>,
+}
+
+/// One front's connections. `connect_failures_outside_calls` are failed dials no op recorded (a
+/// player's first connect, a WS rebind after a refresh); a dial inside a call is that call's
+/// `connect_failed` outcome instead. `reconnects_after_close` follow a retryable WS close,
+/// `redials` replace a connection that failed or dropped, `session_rebinds` reconnect a WS socket
+/// with a refreshed token, and `players_stopped_by_close` counts, by close code, the players a final
+/// WS close ended.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FrontReport {
+    pub front: Front,
+    pub connections: u64,
+    pub connect_failures_outside_calls: u64,
+    pub reconnects_after_close: u64,
+    pub redials: u64,
+    pub session_rebinds: u64,
+    pub push_messages: u64,
+    pub players_stopped_by_close: BTreeMap<String, u64>,
 }
 
 /// One (front, op): its call count, outcome tally, the base64 of its V2-serialized histogram,

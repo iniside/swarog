@@ -4,6 +4,7 @@
 //! bearer binds at the upgrade.
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicU64;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -25,7 +26,7 @@ use tokio_tungstenite::tungstenite::http::header::{HeaderName, HeaderValue, AUTH
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-use crate::stats::Stats;
+use crate::stats::{FrontCounters, Stats};
 
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 pub const API_KEY: &str = "dev-key-client";
@@ -219,7 +220,7 @@ impl Fronts {
             Front::Http => Ok(Conn::Http(self.http_conn())),
             Front::Quic => {
                 let target = Arc::clone(self.quic.as_ref().expect("loadgen: Fronts::new loads the QUIC target of a run that uses it"));
-                let client = dial_quic(&target, &self.stats).await?;
+                let client = dial_quic(&target, self.stats.front(Front::Quic), Dial::Open).await?;
                 Ok(Conn::Quic(QuicConn { target, client: Some(client), token: None, stats: Arc::clone(&self.stats) }))
             }
             Front::Ws => {
@@ -268,6 +269,14 @@ impl Conn {
                 Ok(())
             }
             Conn::Ws(conn) => conn.bind(&session.token).await,
+        }
+    }
+
+    /// The close that ended a WS socket for good; `None` while it is open, reconnectable, or not WS.
+    pub fn final_close(&self) -> Option<WsClose> {
+        match self {
+            Conn::Ws(conn) => conn.final_close(),
+            Conn::Http(_) | Conn::Quic(_) => None,
         }
     }
 
@@ -330,11 +339,8 @@ pub struct QuicConn {
 impl QuicConn {
     async fn call(&mut self, op: &'static str, body: Value) -> Outcome {
         if self.client.is_none() {
-            match dial_quic(&self.target, &self.stats).await {
-                Ok(client) => {
-                    self.stats.reconnects.fetch_add(1, Ordering::Relaxed);
-                    self.client = Some(client);
-                }
+            match dial_quic(&self.target, self.stats.front(Front::Quic), Dial::Redial).await {
+                Ok(client) => self.client = Some(client),
                 Err(failure) => return Outcome::Failed(failure),
             }
         }
@@ -352,7 +358,38 @@ impl QuicConn {
     }
 }
 
-async fn dial_quic(target: &QuicTarget, stats: &Stats) -> Result<PlayerClient, Failure> {
+/// Why a front dials, which decides the counter a success adds to and whether a failure is left to
+/// the call that dialed to record as its outcome.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Dial {
+    Open,
+    Rebind,
+    AfterClose,
+    Redial,
+}
+
+impl Dial {
+    fn record(self, counters: &FrontCounters, connected: bool) {
+        let bump = |counter: &AtomicU64| {
+            counter.fetch_add(1, Ordering::Relaxed);
+        };
+        if !connected {
+            if matches!(self, Dial::Open | Dial::Rebind) {
+                bump(&counters.connect_failures_outside_calls);
+            }
+            return;
+        }
+        bump(&counters.connections);
+        match self {
+            Dial::Open => {}
+            Dial::Rebind => bump(&counters.session_rebinds),
+            Dial::AfterClose => bump(&counters.reconnects_after_close),
+            Dial::Redial => bump(&counters.redials),
+        }
+    }
+}
+
+async fn dial_quic(target: &QuicTarget, counters: &FrontCounters, dial: Dial) -> Result<PlayerClient, Failure> {
     let dialed = async {
         let addrs = tokio::net::lookup_host(target.addr.as_str()).await.ok()?;
         for addr in addrs {
@@ -362,16 +399,9 @@ async fn dial_quic(target: &QuicTarget, stats: &Stats) -> Result<PlayerClient, F
         }
         None
     };
-    match dialed.await {
-        Some(client) => {
-            stats.connections.fetch_add(1, Ordering::Relaxed);
-            Ok(client)
-        }
-        None => {
-            stats.connect_failures.fetch_add(1, Ordering::Relaxed);
-            Err(Failure::ConnectFailed)
-        }
-    }
+    let client = dialed.await;
+    dial.record(counters, client.is_some());
+    client.ok_or(Failure::ConnectFailed)
 }
 
 /// The rpc arguments as the player envelope carries them: an op without arguments sends `{}`.
@@ -384,23 +414,24 @@ pub fn invoke_payload(body: Value) -> Vec<u8> {
 
 /// The player envelope `{status, err, value}` a QUIC call answers and a WS `result` frame carries
 /// verbatim. Success is `status == "Ok"`; a rate-limit refusal is `Unavailable` naming the limit.
-pub fn classify_envelope(envelope: &Value) -> Outcome {
-    let Some(status) = envelope.get("status").and_then(Value::as_str) else {
-        return Outcome::Failed(Failure::Transport);
-    };
-    if status == "Ok" {
-        return Outcome::Ok(envelope.get("value").cloned().unwrap_or(Value::Null));
+pub fn classify_envelope(mut envelope: Value) -> Outcome {
+    match envelope.get("status").and_then(Value::as_str) {
+        None => return Outcome::Failed(Failure::Transport),
+        Some("Ok") => {}
+        Some(status) => {
+            let err = envelope.get("err").and_then(Value::as_str).unwrap_or("");
+            if status == "Unavailable" && err.contains("rate limit") {
+                return Outcome::Failed(Failure::RateLimited);
+            }
+            return Outcome::Failed(Failure::Domain(status.to_string()));
+        }
     }
-    let err = envelope.get("err").and_then(Value::as_str).unwrap_or("");
-    if status == "Unavailable" && err.contains("rate limit") {
-        return Outcome::Failed(Failure::RateLimited);
-    }
-    Outcome::Failed(Failure::Domain(status.to_string()))
+    Outcome::Ok(envelope.get_mut("value").map_or(Value::Null, Value::take))
 }
 
 pub fn classify_envelope_bytes(bytes: &[u8]) -> Outcome {
     match serde_json::from_slice::<Value>(bytes) {
-        Ok(envelope) => classify_envelope(&envelope),
+        Ok(envelope) => classify_envelope(envelope),
         Err(_) => Outcome::Failed(Failure::Transport),
     }
 }
@@ -438,24 +469,38 @@ pub enum Frame {
     Other,
 }
 
+#[derive(Deserialize)]
+struct FrameTag<'a> {
+    #[serde(rename = "type")]
+    kind: Option<&'a str>,
+}
+
+#[derive(Deserialize)]
+struct ResultFrame {
+    id: Option<i64>,
+    response: Option<Value>,
+}
+
 pub fn parse_frame(text: &str) -> Frame {
-    let Ok(frame) = serde_json::from_str::<Value>(text) else {
+    let Ok(tag) = serde_json::from_str::<FrameTag<'_>>(text) else {
         return Frame::Other;
     };
-    match frame.get("type").and_then(Value::as_str) {
+    match tag.kind {
         Some("ack") => Frame::Ack,
         Some("message") => Frame::Push,
-        Some("result") => match frame.get("id").and_then(Value::as_i64) {
-            Some(id) => {
-                let outcome = frame.get("response").map_or(Outcome::Failed(Failure::Transport), classify_envelope);
-                Frame::Result { id, outcome }
+        Some("result") => match serde_json::from_str::<ResultFrame>(text) {
+            Ok(ResultFrame { id: Some(id), response }) => {
+                Frame::Result { id, outcome: response.map_or(Outcome::Failed(Failure::Transport), classify_envelope) }
             }
-            None => Frame::Other,
+            Ok(ResultFrame { id: None, .. }) | Err(_) => Frame::Other,
         },
-        Some("close") => Frame::Close(WsClose {
-            code: frame.get("code").and_then(Value::as_str).unwrap_or("unknown").to_string(),
-            retryable: frame.get("retryable").and_then(Value::as_bool).unwrap_or(false),
-        }),
+        Some("close") => match serde_json::from_str::<Value>(text) {
+            Ok(frame) => Frame::Close(WsClose {
+                code: frame.get("code").and_then(Value::as_str).unwrap_or("unknown").to_string(),
+                retryable: frame.get("retryable").and_then(Value::as_bool).unwrap_or(false),
+            }),
+            Err(_) => Frame::Other,
+        },
         _ => Frame::Other,
     }
 }
@@ -494,18 +539,23 @@ impl Pending {
     }
 
     /// Routes one server frame: a result to its waiter, a typed close to [`Pending::close`].
-    pub fn dispatch(&self, text: &str) -> Frame {
-        let frame = parse_frame(text);
-        match &frame {
+    /// `true` when the frame was a push.
+    pub fn dispatch(&self, text: &str) -> bool {
+        match parse_frame(text) {
             Frame::Result { id, outcome } => {
-                if let Some(waiter) = self.lock().waiters.remove(id) {
-                    let _ = waiter.send(outcome.clone());
+                let waiter = self.lock().waiters.remove(&id);
+                if let Some(waiter) = waiter {
+                    let _ = waiter.send(outcome);
                 }
+                false
             }
-            Frame::Close(close) => self.close(close.clone()),
-            Frame::Ack | Frame::Push | Frame::Other => {}
+            Frame::Close(close) => {
+                self.close(close);
+                false
+            }
+            Frame::Push => true,
+            Frame::Ack | Frame::Other => false,
         }
-        frame
     }
 
     /// Ends the socket. The first close wins, so the protocol close frame that follows a typed close
@@ -543,18 +593,33 @@ impl Drop for WsLink {
     }
 }
 
+struct Waiting {
+    pending: Arc<Pending>,
+    id: i64,
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.pending.forget(self.id);
+    }
+}
+
 impl WsConn {
     fn new(url: Arc<str>, stats: Arc<Stats>) -> WsConn {
         WsConn { url, stats, token: None, link: None, next_id: 1 }
     }
 
     async fn bind(&mut self, token: &str) -> Result<(), Failure> {
-        let reconnect = self.token.is_some();
+        let dial = if self.token.is_some() { Dial::Rebind } else { Dial::Open };
         self.token = Some(token.to_string());
-        self.connect(reconnect).await
+        self.connect(dial).await
     }
 
-    async fn connect(&mut self, reconnect: bool) -> Result<(), Failure> {
+    fn final_close(&self) -> Option<WsClose> {
+        self.link.as_ref()?.pending.closed().filter(|close| !close.retryable)
+    }
+
+    async fn connect(&mut self, dial: Dial) -> Result<(), Failure> {
         if let Some(mut old) = self.link.take() {
             let _ = tokio::time::timeout(Duration::from_secs(1), old.sink.close()).await;
         }
@@ -563,21 +628,15 @@ impl WsConn {
             Ok(opened) => opened,
             Err(_) => Err(Failure::Timeout),
         };
+        dial.record(self.stats.front(Front::Ws), opened.is_ok());
         match opened {
             Ok((sink, stream)) => {
-                self.stats.connections.fetch_add(1, Ordering::Relaxed);
-                if reconnect {
-                    self.stats.reconnects.fetch_add(1, Ordering::Relaxed);
-                }
                 let pending = Arc::new(Pending::default());
                 let reader = tokio::spawn(read_frames(stream, Arc::clone(&pending), Arc::clone(&self.stats)));
                 self.link = Some(WsLink { sink, pending, reader });
                 Ok(())
             }
-            Err(failure) => {
-                self.stats.connect_failures.fetch_add(1, Ordering::Relaxed);
-                Err(failure)
-            }
+            Err(failure) => Err(failure),
         }
     }
 
@@ -590,7 +649,8 @@ impl WsConn {
                 if self.token.is_none() {
                     return Outcome::Failed(Failure::ConnectFailed);
                 }
-                if let Err(failure) = self.connect(true).await {
+                let dial = if closed.is_some() { Dial::AfterClose } else { Dial::Redial };
+                if let Err(failure) = self.connect(dial).await {
                     return Outcome::Failed(failure);
                 }
             }
@@ -603,10 +663,10 @@ impl WsConn {
             Ok(receiver) => receiver,
             Err(close) => return Outcome::Failed(close.failure()),
         };
+        let _waiting = Waiting { pending: Arc::clone(&pending), id };
         let payload = if body.is_null() { json!({}) } else { body };
         let frame = json!({"type": "invoke", "id": id, "method": op, "payload": payload}).to_string();
         if link.sink.send(Message::Text(frame)).await.is_err() {
-            pending.forget(id);
             return Outcome::Failed(pending.closed().map_or(Failure::Transport, |close| close.failure()));
         }
         match receiver.await {
@@ -658,8 +718,8 @@ async fn read_frames(mut stream: SplitStream<WsSocket>, pending: Arc<Pending>, s
                 return;
             }
         };
-        if pending.dispatch(&text) == Frame::Push {
-            stats.push_messages.fetch_add(1, Ordering::Relaxed);
+        if pending.dispatch(&text) {
+            stats.front(Front::Ws).push_messages.fetch_add(1, Ordering::Relaxed);
         }
     }
 }

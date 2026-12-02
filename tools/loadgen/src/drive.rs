@@ -13,7 +13,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use crate::fronts::{Conn, Failure, Front, Fronts, FrontsConfig, Outcome, Session, SessionKeeper};
+use crate::fronts::{Conn, Failure, Front, Fronts, FrontsConfig, Outcome, Session, SessionKeeper, WsClose};
 use crate::mix::{self, Action};
 use crate::stats::{GenReport, Stats};
 
@@ -21,6 +21,7 @@ pub const USAGE: &str = "loadgen drive [--http-base <url>] [--quic-addr <host:po
 [--players <n>] [--ramp-per-sec <r>] [--duration-secs <d>] [--think-ms <t>] [--fronts <http,quic,ws>] [--out-dir <dir>] [--smoke]";
 
 const SMOKE_BUDGET: Duration = Duration::from_secs(120);
+const SMOKE_POLL: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrontRatio {
@@ -152,14 +153,11 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Dr
             return Err(format!("loadgen: {flag} must be positive"));
         }
     }
-    if !drive.smoke && drive.players as u128 >= u128::from(drive.ramp_per_sec) * u128::from(drive.duration_secs) {
+    if !drive.smoke && drive.players as u128 > u128::from(drive.ramp_per_sec) * u128::from(drive.duration_secs) {
         return Err(format!(
-            "loadgen: {} players at --ramp-per-sec {} need {}s or more to start, which does not fit in --duration-secs {}; \
+            "loadgen: {} players at --ramp-per-sec {} start their last player after --duration-secs {} ends; \
 raise --ramp-per-sec or --duration-secs, or lower --players",
-            drive.players,
-            drive.ramp_per_sec,
-            drive.players as u64 / drive.ramp_per_sec,
-            drive.duration_secs
+            drive.players, drive.ramp_per_sec, drive.duration_secs
         ));
     }
     drive.host = env("HOSTNAME").or_else(|| env("COMPUTERNAME")).filter(|host| !host.is_empty()).unwrap_or_else(|| "local".to_string());
@@ -216,13 +214,14 @@ pub async fn run(args: DriveArgs) -> Result<bool, String> {
     Ok(!args.smoke || smoke_passed(&stats))
 }
 
-/// A smoke run passes when no call failed and every (front, op) it could call was called.
+/// A smoke run passes when no call or connect failed, no player was stopped by a final WS close,
+/// and every (front, op) it could call was called.
 pub fn smoke_passed(stats: &Stats) -> bool {
     let uncalled = stats.uncalled();
     for (front, op) in &uncalled {
         eprintln!("loadgen smoke: {} {op} was never called", front.name());
     }
-    stats.failures() == 0 && uncalled.is_empty()
+    stats.failures() == 0 && stats.players_stopped() == 0 && uncalled.is_empty()
 }
 
 fn write_report(out_dir: &std::path::Path, report: &GenReport) -> Result<(), String> {
@@ -269,9 +268,11 @@ struct Player {
     stats: Arc<Stats>,
     smoke: bool,
     index: usize,
+    deadline: Instant,
     storage_version: i64,
     writes: u64,
     rng: u64,
+    ended: Option<WsClose>,
 }
 
 impl PlayerRun {
@@ -288,9 +289,11 @@ impl PlayerRun {
             stats: Arc::clone(fronts.stats()),
             smoke: self.smoke,
             index: self.index,
+            deadline: self.deadline,
             storage_version: 0,
             writes: 0,
             rng: 0x9E37_79B9_7F4A_7C15 ^ self.index as u64,
+            ended: None,
         };
         if !player.setup(&fronts, self.partner, self.deadline).await {
             return;
@@ -298,11 +301,15 @@ impl PlayerRun {
         if self.smoke {
             player.keep_session(true).await;
             for entry in mix::MIX {
+                if player.ended().is_some() {
+                    return;
+                }
                 player.act(&entry.action).await;
             }
+            let _ = player.ended();
             return;
         }
-        while Instant::now() < self.deadline {
+        while player.ended().is_none() && Instant::now() < self.deadline {
             player.keep_session(false).await;
             let action = mix::pick(player.next_random());
             player.act(action).await;
@@ -330,7 +337,24 @@ impl Player {
         z ^ (z >> 31)
     }
 
+    /// The close that ended the player's WS socket for good. The first time it is seen it is
+    /// counted as a stopped player; after that every call fails at once and is not recorded.
+    fn ended(&mut self) -> Option<WsClose> {
+        if self.ended.is_none() {
+            let close = self.conn.final_close()?;
+            self.stats.player_stopped(self.conn.front(), &close.code);
+            if self.smoke {
+                eprintln!("loadgen smoke: player {} {} stopped: {}", self.index, self.conn.front().name(), close.failure().label());
+            }
+            self.ended = Some(close);
+        }
+        self.ended.clone()
+    }
+
     async fn call(&mut self, op: &'static str, body: Value) -> Outcome {
+        if let Some(close) = self.ended() {
+            return Outcome::Failed(close.failure());
+        }
         let started = Instant::now();
         let outcome = self.conn.call(op, body).await;
         self.record(self.conn.front(), op, &outcome, started);
@@ -368,6 +392,9 @@ impl Player {
             return;
         };
         let refreshed = self.call(mix::REFRESH_OP, mix::refresh_body(&presented)).await;
+        if self.ended().is_some() {
+            return;
+        }
         let (Some(next), Some(keeper)) = (refreshed.body().and_then(Session::from_body), self.session.as_mut()) else {
             return;
         };
@@ -451,13 +478,24 @@ impl Player {
                 }
                 self.call("party.leave", mix::empty_body()).await;
             }
-            Action::MarkNewestRead => {
-                let page = self.call("notifications.list", mix::newest_notification_body()).await;
-                if let Some(id) = page.body().and_then(|body| body.get("items")).and_then(|items| items.get(0)).and_then(|row| row.get("id")).and_then(Value::as_str) {
-                    let body = mix::mark_read_body(id);
-                    self.call("notifications.markRead", body).await;
-                }
+            Action::MarkNewestRead => self.mark_newest_read().await,
+        }
+    }
+
+    /// A smoke player polls an empty inbox until a row arrives or the budget ends, because its
+    /// friends notifications land through the async event plane; each poll is a recorded call.
+    async fn mark_newest_read(&mut self) {
+        loop {
+            let page = self.call("notifications.list", mix::newest_notification_body()).await;
+            let newest = page.body().and_then(|body| body.get("items")?.get(0)?.get("id")?.as_str()).map(str::to_string);
+            if let Some(id) = newest {
+                self.call("notifications.markRead", mix::mark_read_body(&id)).await;
+                return;
             }
+            if !self.smoke || !matches!(page, Outcome::Ok(_)) || Instant::now() + SMOKE_POLL >= self.deadline {
+                return;
+            }
+            tokio::time::sleep(SMOKE_POLL).await;
         }
     }
 

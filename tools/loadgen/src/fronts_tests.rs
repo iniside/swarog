@@ -13,7 +13,7 @@ fn fronts(base: &str, used: &[Front]) -> Result<Fronts, String> {
         server_name: "localhost".to_string(),
         ca: None,
     };
-    Fronts::new(&config, used, Arc::new(Stats::new(used, &crate::mix::all_ops())))
+    Fronts::new(&config, used, Arc::new(Stats::with_cells(crate::mix::cells(used))))
 }
 
 /// Answers one HTTP request with `status` and `body`, and hands back the raw request it read.
@@ -172,18 +172,18 @@ fn session(token: &str, refresh_token: &str) -> Session {
 
 #[test]
 fn a_player_envelope_is_ok_only_on_status_ok() {
-    assert_eq!(classify_envelope(&json!({"status": "Ok", "value": {"id": "c1"}})), Outcome::Ok(json!({"id": "c1"})));
-    assert_eq!(classify_envelope(&json!({"status": "Ok"})), Outcome::Ok(Value::Null));
+    assert_eq!(classify_envelope(json!({"status": "Ok", "value": {"id": "c1"}})), Outcome::Ok(json!({"id": "c1"})));
+    assert_eq!(classify_envelope(json!({"status": "Ok"})), Outcome::Ok(Value::Null));
     assert_eq!(
-        classify_envelope(&json!({"status": "Unauthorized", "err": "bad token"})),
+        classify_envelope(json!({"status": "Unauthorized", "err": "bad token"})),
         Outcome::Failed(Failure::Domain("Unauthorized".to_string()))
     );
-    assert_eq!(classify_envelope(&json!({"status": "Unavailable", "err": "rate limited"})), Outcome::Failed(Failure::RateLimited));
+    assert_eq!(classify_envelope(json!({"status": "Unavailable", "err": "rate limited"})), Outcome::Failed(Failure::RateLimited));
     assert_eq!(
-        classify_envelope(&json!({"status": "Unavailable", "err": "invoke timed out"})),
+        classify_envelope(json!({"status": "Unavailable", "err": "invoke timed out"})),
         Outcome::Failed(Failure::Domain("Unavailable".to_string()))
     );
-    assert_eq!(classify_envelope(&json!({"value": 1})), Outcome::Failed(Failure::Transport));
+    assert_eq!(classify_envelope(json!({"value": 1})), Outcome::Failed(Failure::Transport));
     assert_eq!(classify_envelope_bytes(br#"{"status":"Conflict"}"#), Outcome::Failed(Failure::Domain("Conflict".to_string())));
     assert_eq!(classify_envelope_bytes(b"not json"), Outcome::Failed(Failure::Transport));
 }
@@ -237,7 +237,7 @@ async fn ws_results_reach_their_caller_by_id_in_any_order_between_pushes() {
         r#"{"type":"message","hub":"party","topic":"party.state","payload":"e30="}"#,
         r#"{"type":"result","id":2,"response":{"status":"Ok","value":"second"}}"#,
     ];
-    let pushes = frames.iter().filter(|frame| pending.dispatch(frame) == Frame::Push).count();
+    let pushes = frames.iter().filter(|frame| pending.dispatch(frame)).count();
     assert_eq!(pushes, 2);
     let mut outcomes = Vec::new();
     for receiver in receivers {
@@ -373,10 +373,47 @@ async fn a_ws_player_binds_by_headers_reconnects_on_a_retryable_close_and_stops_
     assert_eq!(conn.call("party.get", Value::Null).await, refused);
     assert_eq!(conn.call("party.get", Value::Null).await, refused, "a non-retryable close does not reconnect");
     server.await.expect("server");
-    let stats = fronts.stats();
-    let count = |counter: &std::sync::atomic::AtomicU64| counter.load(Ordering::Relaxed);
-    assert_eq!(count(&stats.connections), 3);
-    assert_eq!(count(&stats.reconnects), 2);
-    assert_eq!(count(&stats.connect_failures), 0);
-    assert_eq!(count(&stats.push_messages), 1);
+    let report = fronts.stats().report("gen", 1);
+    let ws = report.fronts.iter().find(|counters| counters.front == Front::Ws).expect("ws counters");
+    assert_eq!((ws.connections, ws.reconnects_after_close, ws.session_rebinds, ws.redials), (3, 1, 1, 0));
+    assert_eq!((ws.connect_failures_outside_calls, ws.push_messages), (0, 1));
+}
+
+#[tokio::test]
+async fn a_ws_call_cut_off_by_its_timeout_forgets_its_waiter() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let (done_tx, done_rx) = oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        let (mut socket, _, _) = ws_accept(&listener).await;
+        send(&mut socket, json!({"type": "ack", "connection_id": 1})).await;
+        next_invoke(&mut socket).await;
+        let _ = done_rx.await;
+    });
+    let fronts = fronts(&base, &[Front::Ws]).expect("fronts");
+    let mut conn = fronts.open(Front::Ws).await.expect("open");
+    conn.authenticate(&session("a", "r")).await.expect("bind");
+    let cut = tokio::time::timeout(Duration::from_millis(200), conn.call("party.get", Value::Null)).await;
+    assert!(cut.is_err(), "the server never answers");
+    let Conn::Ws(ws) = &conn else { panic!("a WS conn") };
+    let pending = &ws.link.as_ref().expect("still connected").pending;
+    assert!(pending.lock().waiters.is_empty());
+    let _ = done_tx.send(());
+    server.await.expect("server");
+}
+
+#[tokio::test]
+async fn a_failed_ws_connect_counts_once_outside_a_call_and_as_the_outcome_inside_one() {
+    let base = {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        format!("http://{}", listener.local_addr().expect("addr"))
+    };
+    let fronts = fronts(&base, &[Front::Ws]).expect("fronts");
+    let mut conn = fronts.open(Front::Ws).await.expect("open");
+    assert_eq!(conn.authenticate(&session("a", "r")).await, Err(Failure::ConnectFailed));
+    assert_eq!(conn.call("party.get", Value::Null).await, Outcome::Failed(Failure::ConnectFailed));
+    let report = fronts.stats().report("gen", 1);
+    let ws = report.fronts.iter().find(|counters| counters.front == Front::Ws).expect("ws counters");
+    assert_eq!((ws.connections, ws.connect_failures_outside_calls), (0, 1));
+    assert_eq!(fronts.stats().failures(), 1, "the call's own outcome is recorded by its caller");
 }

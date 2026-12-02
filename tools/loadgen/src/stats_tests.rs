@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use super::*;
+use crate::mix;
 
 fn histogram(values: &[u64]) -> Histogram<u64> {
     let mut histogram = new_histogram();
@@ -47,7 +48,7 @@ fn merge_refuses_another_front_or_op() {
 
 #[test]
 fn stats_tally_every_outcome_and_saturate_past_the_bound() {
-    let stats = Stats::new(&[Front::Http], &["accounts.me"]);
+    let stats = Stats::with_cells(mix::cells(&[Front::Http]));
     let ok = Outcome::Ok(Value::Null);
     let refused = Outcome::Failed(Failure::Http(409));
     stats.record(Front::Http, "accounts.me", &ok, Duration::from_micros(250));
@@ -67,15 +68,29 @@ fn stats_tally_every_outcome_and_saturate_past_the_bound() {
 }
 
 #[test]
-fn connect_failures_count_as_failures() {
-    let stats = Stats::new(&[Front::Http], &["accounts.me"]);
-    stats.connect_failures.fetch_add(1, Ordering::Relaxed);
-    assert_eq!(stats.failures(), 1);
+fn each_connect_failure_counts_once_and_counters_stay_per_front() {
+    let stats = Stats::with_cells(mix::cells(&[Front::Quic, Front::Ws]));
+    stats.front(Front::Ws).connect_failures_outside_calls.fetch_add(1, Ordering::Relaxed);
+    stats.record(Front::Quic, "accounts.me", &Outcome::Failed(Failure::ConnectFailed), Duration::from_micros(300));
+    stats.front(Front::Quic).redials.fetch_add(1, Ordering::Relaxed);
+    stats.front(Front::Ws).reconnects_after_close.fetch_add(1, Ordering::Relaxed);
+    assert_eq!(stats.failures(), 2);
+    stats.player_stopped(Front::Ws, "unauthorized");
+    stats.player_stopped(Front::Ws, "unauthorized");
+    assert_eq!((stats.failures(), stats.players_stopped()), (2, 2));
+    let report = stats.report("gen-a", 2);
+    let fronts: Vec<Front> = report.fronts.iter().map(|front| front.front).collect();
+    assert_eq!(fronts, [Front::Http, Front::Quic, Front::Ws], "a WS run creates its guests over HTTP");
+    let (quic, ws) = (&report.fronts[1], &report.fronts[2]);
+    assert_eq!((quic.redials, quic.reconnects_after_close, quic.connect_failures_outside_calls), (1, 0, 0));
+    assert_eq!((ws.redials, ws.reconnects_after_close, ws.connect_failures_outside_calls), (0, 1, 1));
+    assert_eq!(ws.players_stopped_by_close, BTreeMap::from([("unauthorized".to_string(), 2)]));
+    assert!(quic.players_stopped_by_close.is_empty());
 }
 
 #[test]
-#[should_panic(expected = "no stats cell for (http, friends.list)")]
+#[should_panic(expected = "no stats cell for (ws, accounts.createGuest)")]
 fn recording_an_op_without_a_cell_is_a_programming_error() {
-    let stats = Stats::new(&[Front::Http], &["accounts.me"]);
-    stats.record(Front::Http, "friends.list", &Outcome::Ok(Value::Null), Duration::from_micros(1));
+    let stats = Stats::with_cells(mix::cells(&[Front::Ws]));
+    stats.record(Front::Ws, "accounts.createGuest", &Outcome::Ok(Value::Null), Duration::from_micros(1));
 }

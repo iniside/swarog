@@ -48,7 +48,7 @@ const fn read(op: &'static str, body: fn() -> Value, weight: u32) -> Entry {
     Entry { action: Action::Read { op, body }, weight }
 }
 
-pub const MIX: &[Entry] = &[
+pub static MIX: &[Entry] = &[
     read("accounts.me", no_body, 6),
     read("characters.list", no_body, 6),
     read("inventory.listMine", no_body, 6),

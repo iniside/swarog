@@ -1,9 +1,13 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::io::{Read, Write};
+use std::sync::mpsc;
 
+use futures::{SinkExt, StreamExt};
 use serde_json::json;
+use tokio_tungstenite::tungstenite::Message;
 
 use super::*;
-use crate::fronts::Failure;
+use crate::fronts::{route, Failure};
 
 fn args(text: &str) -> Vec<String> {
     text.split_whitespace().map(str::to_string).collect()
@@ -80,10 +84,10 @@ fn think_time_is_jittered_around_its_mean() {
 
 #[test]
 fn a_ramp_that_cannot_start_every_player_in_the_duration_is_refused() {
-    let err = parse(&args("--players 100 --ramp-per-sec 10 --duration-secs 10"), &env(&[])).expect_err("refused");
+    let err = parse(&args("--players 101 --ramp-per-sec 10 --duration-secs 10"), &env(&[])).expect_err("refused");
     assert!(err.contains("--duration-secs 10"), "{err}");
-    assert!(parse(&args("--players 99 --ramp-per-sec 10 --duration-secs 10"), &env(&[])).is_ok());
-    assert!(parse(&args("--players 100 --ramp-per-sec 10 --duration-secs 10 --smoke"), &env(&[])).is_ok());
+    assert!(parse(&args("--players 100 --ramp-per-sec 10 --duration-secs 10"), &env(&[])).is_ok(), "the last player starts at 9.9 s");
+    assert!(parse(&args("--players 101 --ramp-per-sec 10 --duration-secs 10 --smoke"), &env(&[])).is_ok());
 }
 
 #[test]
@@ -98,7 +102,7 @@ fn a_successful_storage_read_resyncs_the_expected_version() {
 #[test]
 fn smoke_fails_on_an_op_that_never_ran() {
     let ops = mix::all_ops();
-    let stats = Stats::new(&[Front::Http], &ops);
+    let stats = Stats::with_cells(mix::cells(&[Front::Http]));
     let ok = Outcome::Ok(Value::Null);
     for op in ops.iter().filter(|op| **op != "notifications.markRead") {
         stats.record(Front::Http, op, &ok, Duration::from_micros(1));
@@ -127,4 +131,161 @@ async fn the_report_counts_planned_started_and_set_up_players() {
     let report: GenReport = serde_json::from_slice(&std::fs::read(&path).expect("read report")).expect("decode report");
     let _ = std::fs::remove_dir_all(&out_dir);
     assert_eq!((report.players_planned, report.players_started, report.players_setup), (3, 3, 0));
+}
+
+/// Answers one HTTP request per response, in order, each on its own connection, and hands back
+/// each raw request it read.
+fn serve(responses: Vec<(u16, String)>) -> (String, mpsc::Receiver<String>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for (status, body) in responses {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut request = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let read = stream.read(&mut buf).expect("read");
+                request.extend_from_slice(&buf[..read]);
+                let text = String::from_utf8_lossy(&request).to_string();
+                let complete = text.find("\r\n\r\n").is_some_and(|end| {
+                    let length = text
+                        .lines()
+                        .find_map(|line| line.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+                        .unwrap_or(0);
+                    request.len() >= end + 4 + length
+                });
+                if complete || read == 0 {
+                    break;
+                }
+            }
+            let response = format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            stream.write_all(response.as_bytes()).expect("write");
+            let _ = tx.send(String::from_utf8_lossy(&request).to_string());
+        }
+    });
+    (base, rx)
+}
+
+fn success(op: &str, body: &str) -> (u16, String) {
+    (route(op).success, body.to_string())
+}
+
+fn fronts_for(base: &str, front: Front) -> Fronts {
+    let config = FrontsConfig {
+        http_base: base.to_string(),
+        quic_addr: "127.0.0.1:9100".to_string(),
+        server_name: "localhost".to_string(),
+        ca: None,
+    };
+    Fronts::new(&config, &[front], Arc::new(Stats::with_cells(mix::cells(&[front])))).expect("fronts")
+}
+
+async fn player(fronts: &Fronts, front: Front, smoke: bool) -> Player {
+    Player {
+        conn: fronts.open(front).await.expect("open"),
+        session: None,
+        stats: Arc::clone(fronts.stats()),
+        smoke,
+        index: 0,
+        deadline: Instant::now() + Duration::from_secs(20),
+        storage_version: 0,
+        writes: 0,
+        rng: 1,
+        ended: None,
+    }
+}
+
+fn op_count(report: &GenReport, op: &str) -> u64 {
+    report.ops.iter().find(|row| row.op == op).map_or(0, |row| row.count)
+}
+
+#[tokio::test]
+async fn a_storage_read_in_the_loop_resyncs_the_version_the_next_write_expects() {
+    let (base, requests) = serve(vec![success("storage.get", r#"{"version":7}"#), success("storage.put", r#"{"version":8}"#)]);
+    let fronts = fronts_for(&base, Front::Http);
+    let mut player = player(&fronts, Front::Http, false).await;
+    player.storage_version = 3;
+    let read = mix::MIX
+        .iter()
+        .map(|entry| &entry.action)
+        .find(|action| matches!(action, Action::Read { op: "storage.get", .. }))
+        .expect("the mix reads storage.get");
+    player.act(read).await;
+    player.act(&Action::StoragePut).await;
+    requests.recv().expect("get");
+    let put = requests.recv().expect("put");
+    let body: Value = serde_json::from_str(put.split("\r\n\r\n").nth(1).expect("body")).expect("json body");
+    assert_eq!(body["expected_version"], 7);
+    assert_eq!(player.storage_version, 8);
+}
+
+#[tokio::test]
+async fn a_completed_setup_counts_a_set_up_player() {
+    let guest = r#"{"token":"t","refresh_token":"r","access_expires_in_secs":900}"#;
+    let (base, _requests) = serve(vec![
+        success("accounts.createGuest", guest),
+        success("characters.create", "{}"),
+        success("storage.put", r#"{"version":1}"#),
+    ]);
+    let fronts = fronts_for(&base, Front::Http);
+    let mut player = player(&fronts, Front::Http, false).await;
+    let deadline = player.deadline;
+    assert!(player.setup(&fronts, Partner::Alone, deadline).await);
+    assert_eq!(fronts.stats().players_setup.load(Ordering::Relaxed), 1);
+    assert_eq!(player.storage_version, 1);
+}
+
+#[tokio::test]
+async fn a_smoke_player_polls_an_empty_inbox_until_a_row_arrives_then_marks_it_read() {
+    let (base, requests) = serve(vec![
+        success("notifications.list", r#"{"items":[]}"#),
+        success("notifications.list", r#"{"items":[{"id":"n1"}]}"#),
+        success("notifications.markRead", ""),
+    ]);
+    let fronts = fronts_for(&base, Front::Http);
+    let mut player = player(&fronts, Front::Http, true).await;
+    player.act(&Action::MarkNewestRead).await;
+    let lines: Vec<String> = (0..3)
+        .map(|_| requests.recv_timeout(Duration::from_secs(5)).expect("request").lines().next().unwrap_or("").to_string())
+        .collect();
+    assert!(lines[2].contains("n1"), "{lines:?}");
+    let report = fronts.stats().report("gen", 1);
+    assert_eq!((op_count(&report, "notifications.list"), op_count(&report, "notifications.markRead")), (2, 1));
+    assert!(!fronts.stats().uncalled().contains(&(Front::Http, "notifications.markRead")));
+}
+
+#[tokio::test]
+async fn a_final_ws_close_stops_the_player_and_is_recorded_once() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("accept");
+        let mut socket = tokio_tungstenite::accept_async(stream).await.expect("upgrade");
+        socket.send(Message::Text(json!({"type": "ack", "connection_id": 1}).to_string())).await.expect("ack");
+        while let Some(Ok(frame)) = socket.next().await {
+            if frame.is_text() {
+                break;
+            }
+        }
+        let close = json!({"type": "close", "code": "unauthorized", "retryable": false, "reason": "unauthorized"});
+        socket.send(Message::Text(close.to_string())).await.expect("close");
+        let _ = socket.close(None).await;
+    });
+    let fronts = fronts_for(&base, Front::Ws);
+    let mut player = player(&fronts, Front::Ws, false).await;
+    let session = Session { token: "a".to_string(), refresh_token: "r".to_string(), access_expires_in_secs: 900 };
+    player.conn.authenticate(&session).await.expect("bind");
+    let refused = Outcome::Failed(Failure::WsClosed("unauthorized".to_string()));
+    assert_eq!(player.call("party.get", Value::Null).await, refused);
+    assert!(player.ended().is_some());
+    assert_eq!(player.call("party.get", Value::Null).await, refused);
+    server.await.expect("server");
+    let stats = fronts.stats();
+    let report = stats.report("gen", 1);
+    assert_eq!(op_count(&report, "party.get"), 1, "the call that saw the close records it, and no later call is timed");
+    let ws = report.fronts.iter().find(|counters| counters.front == Front::Ws).expect("ws counters");
+    assert_eq!(ws.players_stopped_by_close, BTreeMap::from([("unauthorized".to_string(), 1)]));
+    assert_eq!(stats.players_stopped(), 1);
+    assert!(!smoke_passed(stats));
 }
