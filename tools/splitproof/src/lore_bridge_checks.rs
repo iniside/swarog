@@ -47,7 +47,7 @@ use anyhow::{Context as _, Result};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use futures::Stream;
-use lore_wire::lore::model::v1::Branch as WireBranch;
+use lore_wire::lore::model::v1::{Branch as WireBranch, RevisionItem};
 use lore_wire::lore::notification::notification_service_server::{NotificationService, NotificationServiceServer};
 use lore_wire::lore::notification::{Event, PublishRequest, SubscribeRequest};
 use lore_wire::lore::revision::v1::revision_service_server::{RevisionService, RevisionServiceServer};
@@ -81,17 +81,19 @@ type Boxed<T> = Pin<Box<dyn Stream<Item = Result<T, GrpcStatus>> + Send>>;
 
 /// One call the fake answered.
 #[derive(Clone, Debug)]
-struct Seen {
-    method: &'static str,
+pub(super) struct Seen {
+    pub(super) method: &'static str,
     partition: Option<Vec<u8>>,
-    bearer: Option<String>,
+    pub(super) bearer: Option<String>,
 }
 
-/// What `BranchList` and lock `Query` answer for one repository.
+/// What `BranchList`, `BranchGet`, `RevisionList` and lock `Query` answer for one repository.
 #[derive(Clone, Default)]
-struct Repo {
-    branches: Vec<BranchListResponse>,
-    locks: Vec<WireLock>,
+pub(super) struct Repo {
+    pub(super) branches: Vec<BranchListResponse>,
+    pub(super) locks: Vec<WireLock>,
+    /// `(signature, state)` of every revision, oldest first; `RevisionList` answers them all.
+    pub(super) revisions: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
 #[derive(Default)]
@@ -141,11 +143,11 @@ impl FakeLore {
         Ok(FakeLoreServer { fake, server })
     }
 
-    fn set(&self, repository: &[u8], repo: Repo) {
+    pub(super) fn set(&self, repository: &[u8], repo: Repo) {
         self.state.lock().unwrap().repos.insert(repository.to_vec(), repo);
     }
 
-    fn forget(&self, repository: &[u8]) {
+    pub(super) fn forget(&self, repository: &[u8]) {
         self.state.lock().unwrap().repos.remove(repository);
     }
 
@@ -155,7 +157,7 @@ impl FakeLore {
     }
 
     /// The calls naming `repository` as their partition.
-    fn seen(&self, repository: &[u8]) -> Vec<Seen> {
+    pub(super) fn seen(&self, repository: &[u8]) -> Vec<Seen> {
         let state = self.state.lock().unwrap();
         state.seen.iter().filter(|seen| seen.partition.as_deref() == Some(repository)).cloned().collect()
     }
@@ -180,8 +182,23 @@ impl RevisionService for FakeLore {
         Err(GrpcStatus::unimplemented("fake"))
     }
 
-    async fn branch_get(&self, _: Request<BranchGetRequest>) -> Answer<BranchGetResponse> {
-        Err(GrpcStatus::unimplemented("fake"))
+    /// A branch of the partition's repository by id, as review's `branch_head` reads it over lore
+    /// ([RV1]); NOT_FOUND for an id the repository does not hold.
+    async fn branch_get(&self, request: Request<BranchGetRequest>) -> Answer<BranchGetResponse> {
+        let partition = self.record("BranchGet", &request);
+        let Some(branch_get_request::Query::Id(wanted)) = request.into_inner().query else {
+            return Err(GrpcStatus::unimplemented("fake: BranchGet by id only"));
+        };
+        let found = self
+            .repo(partition.as_deref())
+            .branches
+            .into_iter()
+            .filter_map(|listed| listed.branch)
+            .find(|branch| branch.id == wanted);
+        match found {
+            Some(branch) => Ok(Response::new(BranchGetResponse { branch: Some(branch) })),
+            None => Err(GrpcStatus::not_found("fake: no such branch")),
+        }
     }
 
     type BranchListStream = Boxed<BranchListResponse>;
@@ -204,8 +221,28 @@ impl RevisionService for FakeLore {
         Err(GrpcStatus::unimplemented("fake"))
     }
 
-    async fn revision_list(&self, _: Request<RevisionListRequest>) -> Answer<RevisionListResponse> {
-        Err(GrpcStatus::unimplemented("fake"))
+    /// Every revision of the partition's repository as one page, newest first, when it holds the
+    /// anchor, so the page also holds revisions newer than the anchor, as loreserver's may
+    /// (`RevisionListResponse`); NOT_FOUND otherwise. lore's ancestry walk reads it for [RV5].
+    async fn revision_list(&self, request: Request<RevisionListRequest>) -> Answer<RevisionListResponse> {
+        let partition = self.record("RevisionList", &request);
+        let Some(revision_list_request::Start::Signature(anchor)) = request.into_inner().start else {
+            return Err(GrpcStatus::unimplemented("fake: RevisionList by signature only"));
+        };
+        let revisions = self.repo(partition.as_deref()).revisions;
+        if !revisions.iter().any(|(signature, _)| signature[..] == anchor[..]) {
+            return Err(GrpcStatus::not_found("fake: no such revision"));
+        }
+        let items = revisions
+            .into_iter()
+            .rev()
+            .map(|(signature, state)| RevisionItem {
+                signature: Bytes::from(signature),
+                state: Bytes::from(state),
+                ..Default::default()
+            })
+            .collect();
+        Ok(Response::new(RevisionListResponse { items, ..Default::default() }))
     }
 }
 
@@ -338,7 +375,7 @@ async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, non
     let repo = hex(repository);
 
     // ---- [LB1] the first sighting, read with the bridge's service token ---------------------
-    fake.set(repository, Repo { branches: vec![wire_branch(&branch, "main", &h1)], locks: vec![] });
+    fake.set(repository, Repo { branches: vec![wire_branch(&branch, "main", &h1)], ..Default::default() });
     sqlx::query("INSERT INTO lore.repositories (id, name, registered_by, granted) VALUES ($1, $2, 'splitproof', true)")
         .bind(repository)
         .bind(format!("{NAME_PREFIX}{nonce}"))
@@ -384,7 +421,11 @@ async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, non
     // ---- [LB2]/[LB3] a push and a lock, seen by one sweep ---------------------------------------
     fake.set(
         repository,
-        Repo { branches: vec![wire_branch(&branch, "main", &h2)], locks: vec![wire_lock(&branch, &lock_hash, path, &owner)] },
+        Repo {
+            branches: vec![wire_branch(&branch, "main", &h2)],
+            locks: vec![wire_lock(&branch, &lock_hash, path, &owner)],
+            ..Default::default()
+        },
     );
     let pushed = poll_events(pool, "lore.branch_pushed", &repo, 1).await?;
     let locked = poll_events(pool, "lore.lock_changed", &repo, 1).await?;
@@ -457,7 +498,7 @@ fn service_token(bearer: &str, issuer: &str) -> (bool, String) {
 }
 
 /// The `(event_id, payload)` of every `topic` event naming `repository`.
-async fn events(pool: &PgPool, topic: &str, repository: &str) -> Result<Vec<(String, Value)>> {
+pub(super) async fn events(pool: &PgPool, topic: &str, repository: &str) -> Result<Vec<(String, Value)>> {
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT event_id, payload::text FROM asyncevents.events WHERE topic = $1 AND payload->>'repository' = $2 \
          ORDER BY event_id",
@@ -471,7 +512,7 @@ async fn events(pool: &PgPool, topic: &str, repository: &str) -> Result<Vec<(Str
 }
 
 /// [`events`] once at least `want` are there, or what is there after [`WAIT`].
-async fn poll_events(pool: &PgPool, topic: &str, repository: &str, want: usize) -> Result<Vec<(String, Value)>> {
+pub(super) async fn poll_events(pool: &PgPool, topic: &str, repository: &str, want: usize) -> Result<Vec<(String, Value)>> {
     let deadline = Instant::now() + WAIT;
     loop {
         let found = events(pool, topic, repository).await?;
@@ -506,7 +547,7 @@ async fn audited(pool: &PgPool, topic: &str, event: Option<&(String, Value)>) ->
     }
 }
 
-fn wire_branch(id: &[u8], name: &str, head: &[u8]) -> BranchListResponse {
+pub(super) fn wire_branch(id: &[u8], name: &str, head: &[u8]) -> BranchListResponse {
     BranchListResponse {
         branch: Some(WireBranch {
             id: Bytes::copy_from_slice(id),
@@ -530,10 +571,10 @@ fn wire_lock(branch: &[u8], hash: &[u8], path: &str, owner: &str) -> WireLock {
 }
 
 /// A 16-byte id (a Lore repository or branch id) derived from `seed`.
-fn id(seed: &str) -> Vec<u8> {
+pub(super) fn id(seed: &str) -> Vec<u8> {
     Sha256::digest(seed.as_bytes())[..16].to_vec()
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }

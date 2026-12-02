@@ -62,6 +62,10 @@ accountsapi = { workspace = true }
 # `[AZ*e]`/`[DL15]` take authz's message constants and answer types from the contract crate, so
 # a renamed refusal or a reshaped answer breaks the proof instead of a restated literal drifting.
 authzapi = { workspace = true }
+# `[RV*]` take review's state and verdict names from the contract crate; `blake3` signs the fake
+# loreserver's revisions as Lore does, which lore's ancestry walk checks before it trusts a parent.
+reviewapi = { workspace = true }
+blake3 = { workspace = true }
 # `[LU*]` call Lore's `user_url` services with the vendored `lore-wire` client, the generated code
 # lore serves, over tonic's h2c channel (the workspace's tonic: no TLS stack, no axum 0.8).
 lore-wire = { workspace = true }

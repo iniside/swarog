@@ -1,0 +1,457 @@
+//! `[RV1]`-`[RV5]` (tag `m` in the monolith): review's merge requests (review-module step 10h),
+//! and `[DL16]`: review's purge of a deleted player.
+//!
+//! The at-risk path is the split's crossings. Every op goes through gateway-svc's front door
+//! Remote to review-svc, which asks authz-svc for `read` on the repository, accounts-svc's
+//! directory for handles and lore-svc's `loreapi::Revisions` for branch heads, each over its
+//! edge; lore-svc reads the [`FakeLore`] loreserver with the bridge's service token. Merged
+//! detection is four processes: lore-svc's bridge sees the target move in the fake and emits
+//! `lore.branch_pushed` on the durable plane, review-svc's delivery queues a merge check, its
+//! worker asks lore-svc's `merged_heads`, whose ancestry walk reads the fake's `RevisionList`
+//! and decodes the blake3-checked state headers, and review-svc marks the request merged with
+//! `review.merged`. The monolith runs the same pass in-process.
+//!
+//! - [RV1] two players with lore's creator role on a repository the bridge has reconciled: the
+//!   author opens MR1 (feature -> main, the other player its reviewer) and MR2 (other -> main)
+//!   -> 201 each; the rows hold the heads the fake answers over `BranchGet` (source head S1 or
+//!   S2, base head T0), MR1's reviewer is requested, two `review.opened`, and the fake saw
+//!   `BranchGet` for the repository with a bearer.
+//! - [RV2] the reviewer comments on a file at S1 -> 201, the `review.comments` row with the
+//!   reviewer's handle snapshot, one `review.commented` naming the comment.
+//! - [RV3] the reviewer approves with a body -> 200 `approved`, the reviewer row approved, one
+//!   `review.reviewed` and still one `review.commented` (the body is not a second comment
+//!   event); the author's `get` answers MR1 open with 1 approval and both comments.
+//! - [RV4] the author closes and reopens MR2 -> 200 `closed`, then 200 `open`, the row open
+//!   again, one `review.closed` and one `review.reopened` naming MR2.
+//! - [RV5] the fake's main moves T0 -> M, a merge revision with parents [T0, S1] -> one
+//!   `lore.branch_pushed`, then exactly one `review.merged` naming MR1 (source head S1, target
+//!   head M), MR1 merged with `merged_at` set, MR2 still open, the fake saw `RevisionList` with
+//!   a bearer, and the author's `get` through the front door answers MR1 merged. MR2's source
+//!   head S2 is a decoy by construction: a child of T0 that no merge reached, a candidate in the
+//!   same `merged_heads` call as S1, so a walk that marked every candidate, or one that read past
+//!   `stop_at` T0, turns RV5 red on MR2.
+//! - [RV0] / [RV0m] report a fault no check records: a refused fixture write or a failed read.
+//!
+//! The revisions are built here with Lore's state header (restated from
+//! `modules/lore/src/ancestry.rs`, so a decoder that drifts from Lore's layout fails RV5) and
+//! signed with blake3 as Lore signs them. The pass deletes its merge requests, merge checks,
+//! grants and repository (nothing is emitted) and forgets it in the fake, whether or not it
+//! completed; a repository an earlier, crashed run left behind is deleted first, by its name
+//! prefix.
+
+use std::time::{Duration, Instant};
+
+use anyhow::{bail, Context as _, Result};
+use authzapi::CREATOR_ROLE;
+use reqwest::Method;
+use reviewapi::{REVIEWER_APPROVED, REVIEWER_REQUESTED, STATE_CLOSED, STATE_MERGED, STATE_OPEN, VERDICT_APPROVE};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+
+use crate::lore_bridge_checks::{events, hex, id, poll_events, wire_branch, FakeLore, Repo};
+use crate::{cursor_at_or_past, friends_call, friends_player, pass_nonce, Ctx, FriendPlayer, Proof};
+
+/// The authz kind of a Lore repository, whose `read` every review op needs.
+const KIND: &str = "lore";
+/// The name prefix of the pass's repositories, which the next run deletes when one is left over.
+const NAME_PREFIX: &str = "splitproof-review-";
+/// How long a database read waits for a merge request to reach a state.
+const WAIT: Duration = Duration::from_secs(45);
+
+/// Lore's `StateData` header, restated from `modules/lore/src/ancestry.rs`: the state's size, its
+/// magic and a format the walk reads, little-endian; `parent[0]` and `parent[1]` follow the
+/// 32-byte header.
+const STATE_SIZE: usize = 320;
+const STATE_MAGIC: u32 = 0xD37A_208E;
+const STATE_FORMAT: u32 = 1;
+const PARENTS_AT: usize = 32;
+/// No revision: a first revision's parents, the `parent[1]` of one that merged nothing.
+const NONE: [u8; 32] = [0; 32];
+
+/// A revision `(signature, state)` with `parents`, its signature the blake3 of its state as Lore
+/// signs it; `salt` fills the state past the parents, so two revisions with one parent differ.
+fn revision(parents: [&[u8]; 2], salt: &str) -> (Vec<u8>, Vec<u8>) {
+    let mut state = vec![0u8; STATE_SIZE];
+    state[..4].copy_from_slice(&STATE_MAGIC.to_le_bytes());
+    state[4..8].copy_from_slice(&STATE_FORMAT.to_le_bytes());
+    for (i, parent) in parents.into_iter().enumerate() {
+        let at = PARENTS_AT + 32 * i;
+        state[at..at + 32].copy_from_slice(parent);
+    }
+    let salt_at = PARENTS_AT + 64;
+    state[salt_at..salt_at + 32].copy_from_slice(&Sha256::digest(salt.as_bytes()));
+    (blake3::hash(&state).as_bytes().to_vec(), state)
+}
+
+fn text<'a>(v: &'a Value, pointer: &str) -> &'a str {
+    v.pointer(pointer).and_then(Value::as_str).unwrap_or_default()
+}
+
+/// `[RV1{tag}]`-`[RV5{tag}]` through `front`, the fake answering lore's reads. A fault is ONE
+/// named failing check, `[RV0{tag}]`.
+pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front: &str, tag: &str) {
+    let nonce = pass_nonce(tag);
+    let repository = id(&format!("rv-repo-{nonce}"));
+    let outcome = checks(ctx, pool, p, fake, front, &nonce, &repository, tag).await;
+    fake.forget(&repository);
+    let cleanup = cleanup(pool, &repository).await;
+    if let Err(e) = outcome.and(cleanup) {
+        p.check(&format!("[RV0{tag}] the review pass ran to completion"), false, format!("{e:#}"));
+    }
+}
+
+/// Deletes the repository's merge requests (their reviewers, comments and viewed files by
+/// cascade), merge checks and lore grants, then the repository; nothing is emitted.
+async fn cleanup(pool: &PgPool, repository: &[u8]) -> Result<()> {
+    let repo = hex(repository);
+    for sql in [
+        "DELETE FROM review.merge_requests WHERE repository = $1",
+        "DELETE FROM review.merge_checks WHERE repository = $1",
+        "DELETE FROM authz.grants WHERE kind = 'lore' AND resource = $1",
+    ] {
+        sqlx::query(sql).bind(&repo).execute(pool).await.with_context(|| format!("clean up: {sql}"))?;
+    }
+    sqlx::query("DELETE FROM lore.repositories WHERE id = $1")
+        .bind(repository)
+        .execute(pool)
+        .await
+        .context("delete the pass's repository")?;
+    Ok(())
+}
+
+/// `(state, source_head, base_head, author_id, merged_at set)` of one merge request.
+async fn merge_request(pool: &PgPool, id: &str) -> Result<Option<(String, String, String, String, bool)>> {
+    sqlx::query_as(
+        "SELECT state, source_head, base_head, author_id, merged_at IS NOT NULL FROM review.merge_requests \
+         WHERE id::text = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .context("read a merge request")
+}
+
+/// `(player_id, handle, state)` of a merge request's reviewers, in order.
+async fn reviewers(pool: &PgPool, id: &str) -> Result<Vec<(String, String, String)>> {
+    sqlx::query_as("SELECT player_id, handle, state FROM review.reviewers WHERE merge_request_id::text = $1 ORDER BY ord")
+        .bind(id)
+        .fetch_all(pool)
+        .await
+        .context("read a merge request's reviewers")
+}
+
+/// How many calls named `method` the fake answered for `repository` with a bearer.
+fn calls(fake: &FakeLore, repository: &[u8], method: &str) -> usize {
+    fake.seen(repository).iter().filter(|seen| seen.method == method && seen.bearer.is_some()).count()
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front: &str, nonce: &str, repository: &[u8],
+    tag: &str) -> Result<()> {
+    let leftovers: Vec<Vec<u8>> = sqlx::query_scalar("SELECT id FROM lore.repositories WHERE name LIKE $1")
+        .bind(format!("{NAME_PREFIX}%"))
+        .fetch_all(pool)
+        .await
+        .context("find a repository an earlier run left behind")?;
+    for leftover in &leftovers {
+        cleanup(pool, leftover).await?;
+    }
+    let a = friends_player(ctx, front, &format!("rv-a-{nonce}@test.local"), &format!("RvA{nonce}")).await?;
+    let b = friends_player(ctx, front, &format!("rv-b-{nonce}@test.local"), &format!("RvB{nonce}")).await?;
+    let repo = hex(repository);
+    let (main, feature, other) = (id(&format!("rv-main-{nonce}")), id(&format!("rv-feature-{nonce}")), id(&format!("rv-other-{nonce}")));
+    let t0 = revision([&NONE, &NONE], &format!("rv-t0-{nonce}"));
+    let s1 = revision([&t0.0, &NONE], &format!("rv-s1-{nonce}"));
+    let s2 = revision([&t0.0, &NONE], &format!("rv-s2-{nonce}"));
+    let m = revision([&t0.0, &s1.0], &format!("rv-m-{nonce}"));
+
+    // ---- fixtures: the fake's three branches, the registration and both players' grants -------
+    fake.set(
+        repository,
+        Repo {
+            branches: vec![wire_branch(&main, "main", &t0.0), wire_branch(&feature, "feature", &s1.0), wire_branch(&other, "other", &s2.0)],
+            revisions: vec![t0.clone(), s1.clone(), s2.clone()],
+            ..Default::default()
+        },
+    );
+    sqlx::query("INSERT INTO lore.repositories (id, name, registered_by, granted) VALUES ($1, $2, 'splitproof', true)")
+        .bind(repository)
+        .bind(format!("{NAME_PREFIX}{nonce}"))
+        .execute(pool)
+        .await
+        .context("register the pass's repository")?;
+    for player in [&a, &b] {
+        sqlx::query(
+            "INSERT INTO authz.grants (kind, resource, principal_kind, principal_id, role) \
+             VALUES ($1, $2, 'user', $3::uuid::text, $4)",
+        )
+        .bind(KIND)
+        .bind(&repo)
+        .bind(&player.player_id)
+        .bind(CREATOR_ROLE)
+        .execute(pool)
+        .await
+        .context("grant a player lore's creator role on the repository")?;
+    }
+    // The bridge's first reconcile, so main's later move is a push and not a first sighting.
+    let created = poll_events(pool, "lore.branch_created", &repo, 3).await?;
+    if created.len() != 3 {
+        bail!("the bridge reconciled {} of the repository's 3 branches", created.len());
+    }
+
+    // ---- [RV1] create, both heads read from the fake through lore ---------------------------
+    let create = |source: &[u8], title: &str, reviewers: Vec<String>| {
+        json!({
+            "repository": repo, "source_branch": hex(source), "target_branch": hex(&main), "title": title,
+            "description": "opened by the split proof", "draft": 0, "labels": ["splitproof"], "reviewers": reviewers,
+        })
+    };
+    let (mr1_code, mr1_body) = friends_call(ctx, front, &a.token, Method::POST, "/review/merge-requests",
+        Some(create(&feature, "Merge feature", vec![b.handle.clone()]))).await?;
+    let (mr2_code, mr2_body) = friends_call(ctx, front, &a.token, Method::POST, "/review/merge-requests",
+        Some(create(&other, "Merge other", vec![]))).await?;
+    let (mr1, mr2) = (text(&mr1_body, "/id").to_string(), text(&mr2_body, "/id").to_string());
+    let mr1_row = merge_request(pool, &mr1).await?;
+    let mr2_row = merge_request(pool, &mr2).await?;
+    let mr1_reviewers = reviewers(pool, &mr1).await?;
+    let opened = poll_events(pool, "review.opened", &repo, 2).await?;
+    let opened_mr1 = opened.iter().find(|(_, e)| text(e, "/merge_request_id") == mr1);
+    let branch_gets = calls(fake, repository, "BranchGet");
+    let row = |source: &[u8]| Some((STATE_OPEN.to_string(), hex(source), hex(&t0.0), a.player_id.clone(), false));
+    p.check(
+        &format!("[RV1{tag}] the author opens two merge requests into main -> 201 each, rows with the source heads and base head the fake answers over BranchGet, the named reviewer requested, two review.opened, and lore read the heads with a bearer"),
+        mr1_code == 201
+            && mr2_code == 201
+            && mr1_row == row(&s1.0)
+            && mr2_row == row(&s2.0)
+            && mr1_reviewers == vec![(b.player_id.clone(), b.handle.clone(), REVIEWER_REQUESTED.to_string())]
+            && opened.len() == 2
+            && opened_mr1.is_some_and(|(_, e)| text(e, "/author_handle") == a.handle && e["reviewer_ids"] == json!([b.player_id]))
+            && branch_gets >= 4,
+        format!("codes={mr1_code}/{mr2_code} mr1={mr1_row:?} mr2={mr2_row:?} reviewers={mr1_reviewers:?} opened={opened:?} branch_gets={branch_gets} body={mr1_body}"),
+    );
+    if mr1.is_empty() || mr2.is_empty() {
+        bail!("no merge request to go on with: {mr1_body} {mr2_body}");
+    }
+
+    // ---- [RV2] a comment by the reviewer ---------------------------------------------------
+    let (comment_code, comment_body) = friends_call(ctx, front, &b.token, Method::POST, &format!("/review/merge-requests/{mr1}/comments"),
+        Some(json!({ "body": "Check the lighting here", "file": "Content/Maps/Splitproof.umap", "line": 7, "revision": hex(&s1.0), "thread_root": "" }))).await?;
+    let comment = text(&comment_body, "/id").to_string();
+    let comment_row: Option<(String, String, String, i64, String)> = sqlx::query_as(
+        "SELECT author_id, author_handle, file, line, revision FROM review.comments WHERE id::text = $1 AND merge_request_id::text = $2",
+    )
+    .bind(&comment)
+    .bind(&mr1)
+    .fetch_optional(pool)
+    .await
+    .context("read the comment")?;
+    let commented = poll_events(pool, "review.commented", &repo, 1).await?;
+    p.check(
+        &format!("[RV2{tag}] the reviewer comments on a file at S1 -> 201, the review.comments row with the reviewer's handle snapshot, one review.commented naming the comment"),
+        comment_code == 201
+            && comment_row
+                == Some((b.player_id.clone(), b.handle.clone(), "Content/Maps/Splitproof.umap".to_string(), 7, hex(&s1.0)))
+            && commented.len() == 1
+            && text(&commented[0].1, "/comment_id") == comment
+            && text(&commented[0].1, "/actor_handle") == b.handle,
+        format!("code={comment_code} row={comment_row:?} commented={commented:?} body={comment_body}"),
+    );
+
+    // ---- [RV3] an approval with a body, then the author's read ---------------------------------
+    let (review_code, review_body) = friends_call(ctx, front, &b.token, Method::POST, &format!("/review/merge-requests/{mr1}/review"),
+        Some(json!({ "verdict": VERDICT_APPROVE, "body": "Looks good" }))).await?;
+    let approved = reviewers(pool, &mr1).await?;
+    let reviewed = poll_events(pool, "review.reviewed", &repo, 1).await?;
+    let commented_after = events(pool, "review.commented", &repo).await?;
+    let (get_code, view) = friends_call(ctx, front, &a.token, Method::POST, &format!("/review/merge-requests/{mr1}/get"),
+        Some(json!({ "cursor": "", "limit": 0 }))).await?;
+    let view_comments = view["comments"].as_array().map_or(0, Vec::len);
+    p.check(
+        &format!("[RV3{tag}] the reviewer approves with a body -> 200 approved, the reviewer row approved, one review.reviewed and still one review.commented; the author's get answers MR1 open with 1 approval and both comments"),
+        review_code == 200
+            && text(&review_body, "/state") == REVIEWER_APPROVED
+            && approved == vec![(b.player_id.clone(), b.handle.clone(), REVIEWER_APPROVED.to_string())]
+            && reviewed.len() == 1
+            && text(&reviewed[0].1, "/verdict") == VERDICT_APPROVE
+            && text(&reviewed[0].1, "/actor_id") == b.player_id
+            && commented_after.len() == 1
+            && get_code == 200
+            && text(&view, "/merge_request/state") == STATE_OPEN
+            && view["approvals"] == json!(1)
+            && view_comments == 2,
+        format!("code={review_code} body={review_body} reviewers={approved:?} reviewed={reviewed:?} commented={} get={get_code} view={view}", commented_after.len()),
+    );
+
+    // ---- [RV4] close and reopen MR2 ------------------------------------------------------------
+    let (close_code, close_body) =
+        friends_call(ctx, front, &a.token, Method::POST, &format!("/review/merge-requests/{mr2}/close"), None).await?;
+    let closed_row = merge_request(pool, &mr2).await?.map(|row| row.0);
+    let (reopen_code, reopen_body) =
+        friends_call(ctx, front, &a.token, Method::POST, &format!("/review/merge-requests/{mr2}/reopen"), None).await?;
+    let reopened_row = merge_request(pool, &mr2).await?.map(|row| row.0);
+    let closed = poll_events(pool, "review.closed", &repo, 1).await?;
+    let reopened = poll_events(pool, "review.reopened", &repo, 1).await?;
+    p.check(
+        &format!("[RV4{tag}] the author closes and reopens MR2 -> 200 closed, then 200 open, the row open again, one review.closed and one review.reopened naming MR2"),
+        close_code == 200
+            && text(&close_body, "/state") == STATE_CLOSED
+            && closed_row.as_deref() == Some(STATE_CLOSED)
+            && reopen_code == 200
+            && text(&reopen_body, "/state") == STATE_OPEN
+            && reopened_row.as_deref() == Some(STATE_OPEN)
+            && closed.len() == 1
+            && text(&closed[0].1, "/merge_request_id") == mr2
+            && reopened.len() == 1
+            && text(&reopened[0].1, "/merge_request_id") == mr2,
+        format!("close={close_code} {closed_row:?} reopen={reopen_code} {reopened_row:?} closed={closed:?} reopened={reopened:?}"),
+    );
+
+    // ---- [RV5] main moves to a merge of S1; S2 is the decoy -----------------------------------
+    fake.set(
+        repository,
+        Repo {
+            branches: vec![wire_branch(&main, "main", &m.0), wire_branch(&feature, "feature", &s1.0), wire_branch(&other, "other", &s2.0)],
+            revisions: vec![t0.clone(), s1.clone(), s2.clone(), m.clone()],
+            ..Default::default()
+        },
+    );
+    let pushed = poll_events(pool, "lore.branch_pushed", &repo, 1).await?;
+    let merged = poll_events(pool, "review.merged", &repo, 1).await?;
+    let deadline = Instant::now() + WAIT;
+    let mut mr1_merged = merge_request(pool, &mr1).await?;
+    while mr1_merged.as_ref().is_some_and(|row| row.0 != STATE_MERGED) && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        mr1_merged = merge_request(pool, &mr1).await?;
+    }
+    let mr2_after = merge_request(pool, &mr2).await?.map(|row| row.0);
+    let revision_lists = calls(fake, repository, "RevisionList");
+    let (merged_get_code, merged_view) = friends_call(ctx, front, &a.token, Method::POST, &format!("/review/merge-requests/{mr1}/get"),
+        Some(json!({ "cursor": "", "limit": 0 }))).await?;
+    p.check(
+        &format!("[RV5{tag}] the fake's main moves T0 -> M (parents T0, S1) -> one lore.branch_pushed, exactly one review.merged naming MR1 (source S1, target head M), MR1 merged with merged_at, the decoy MR2 (S2) still open, lore walked RevisionList with a bearer, and get through the front door answers merged"),
+        pushed.len() == 1
+            && text(&pushed[0].1, "/head") == hex(&m.0)
+            && merged.len() == 1
+            && text(&merged[0].1, "/merge_request_id") == mr1
+            && text(&merged[0].1, "/source_head") == hex(&s1.0)
+            && text(&merged[0].1, "/target_head") == hex(&m.0)
+            && mr1_merged.as_ref().is_some_and(|row| row.0 == STATE_MERGED && row.4)
+            && mr2_after.as_deref() == Some(STATE_OPEN)
+            && revision_lists >= 1
+            && merged_get_code == 200
+            && text(&merged_view, "/merge_request/state") == STATE_MERGED,
+        format!("pushed={pushed:?} merged={merged:?} mr1={mr1_merged:?} mr2={mr2_after:?} revision_lists={revision_lists} get={merged_get_code}"),
+    );
+    Ok(())
+}
+
+/// The `[DL16]` fixture, seeded by SQL BEFORE the delete in a repository of this pass: `s`
+/// (deleted) authors one merge request and `t` (the survivor) another; on `t`'s, `s` and `t`
+/// each comment and mark a file viewed, and `s` is an approved reviewer. Returns the repository.
+pub(super) async fn seed_purge(pool: &PgPool, s: &FriendPlayer, t: &FriendPlayer, tag: &str) -> Result<String> {
+    let repo = hex(&id(&format!("dl-review-{}", pass_nonce(tag))));
+    let mut tx = pool.begin().await?;
+    let mut ids = Vec::new();
+    for (player, source) in [(s, "aa"), (t, "bb")] {
+        let id: String = sqlx::query_scalar(
+            "INSERT INTO review.merge_requests (id, repository, source_branch, target_branch, source_head, base_head, \
+                     title, description, author_id, author_handle, state, draft, labels) \
+             VALUES (gen_random_uuid(), $1, repeat($2, 16), repeat('cc', 16), repeat('1', 64), repeat('2', 64), \
+                     'purge fixture', '', $3::uuid::text, $4, 'open', false, '{}') \
+             RETURNING id::text",
+        )
+        .bind(&repo)
+        .bind(source)
+        .bind(&player.player_id)
+        .bind(&player.handle)
+        .fetch_one(&mut *tx)
+        .await
+        .context("seed a review purge merge request")?;
+        ids.push(id);
+    }
+    let survivor = &ids[1];
+    for player in [s, t] {
+        sqlx::query(
+            "INSERT INTO review.comments (id, merge_request_id, author_id, author_handle, body, file, line, revision) \
+             VALUES (gen_random_uuid(), $1::uuid, $2::uuid::text, $3, 'purge fixture', '', 0, '')",
+        )
+        .bind(survivor)
+        .bind(&player.player_id)
+        .bind(&player.handle)
+        .execute(&mut *tx)
+        .await
+        .context("seed a review purge comment")?;
+        sqlx::query(
+            "INSERT INTO review.viewed_files (merge_request_id, player_id, file, revision) \
+             VALUES ($1::uuid, $2::uuid::text, 'Content/Fixture.umap', repeat('1', 64))",
+        )
+        .bind(survivor)
+        .bind(&player.player_id)
+        .execute(&mut *tx)
+        .await
+        .context("seed a review purge viewed file")?;
+    }
+    sqlx::query(
+        "INSERT INTO review.reviewers (merge_request_id, player_id, handle, state, ord) \
+         VALUES ($1::uuid, $2::uuid::text, $3, 'approved', 0)",
+    )
+    .bind(survivor)
+    .bind(&s.player_id)
+    .bind(&s.handle)
+    .execute(&mut *tx)
+    .await
+    .context("seed a review purge reviewer")?;
+    tx.commit().await?;
+    Ok(repo)
+}
+
+/// `[DL16]`: `s`'s merge request and viewed file gone, `s`'s comment and reviewer row on `t`'s
+/// merge request kept with the handle cleared, `t`'s rows untouched, the tombstone planted and
+/// swept, and both cursors at or past the event that drove them. Deletes the fixture.
+pub(super) async fn check_purge(pool: &PgPool, p: &mut Proof, (s, t): (&FriendPlayer, &FriendPlayer), repo: &str,
+    (planted, swept): (bool, bool), (deleted, fire): (&str, &str), tag: &str) -> Result<()> {
+    let authored: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT author_id, count(*) FROM review.merge_requests WHERE repository = $1 GROUP BY author_id ORDER BY author_id",
+    )
+    .bind(repo)
+    .fetch_all(pool)
+    .await
+    .context("count the purge fixture's merge requests")?;
+    let mut handles: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT 'comment', c.author_id, c.author_handle FROM review.comments c JOIN review.merge_requests m ON m.id = c.merge_request_id \
+          WHERE m.repository = $1 \
+         UNION ALL SELECT 'reviewer', r.player_id, r.handle FROM review.reviewers r JOIN review.merge_requests m ON m.id = r.merge_request_id \
+          WHERE m.repository = $1 \
+         UNION ALL SELECT 'viewed', v.player_id, v.file FROM review.viewed_files v JOIN review.merge_requests m ON m.id = v.merge_request_id \
+          WHERE m.repository = $1",
+    )
+    .bind(repo)
+    .fetch_all(pool)
+    .await
+    .context("read the purge fixture's rows")?;
+    handles.sort();
+    let tomb = cursor_at_or_past(pool, "review.player-deleted.v1", deleted).await;
+    let sweep = cursor_at_or_past(pool, "review.purge-on-scheduler.v1", fire).await;
+    let canonical = |id: &str| id.to_lowercase();
+    let (sid, tid) = (canonical(&s.player_id), canonical(&t.player_id));
+    let mut want = vec![
+        ("comment".to_string(), sid.clone(), String::new()),
+        ("comment".to_string(), tid.clone(), t.handle.clone()),
+        ("reviewer".to_string(), sid.clone(), String::new()),
+        ("viewed".to_string(), tid.clone(), "Content/Fixture.umap".to_string()),
+    ];
+    want.sort();
+    p.check(
+        &format!("[DL16{tag}] review: the subject's merge request and viewed file gone, the subject's comment and reviewer row on the survivor's merge request kept with the handle cleared, the survivor's rows untouched, both cursors advanced"),
+        authored == vec![(tid.clone(), 1)] && handles == want && planted && swept && tomb == 1 && sweep == 1,
+        format!("authored={authored:?} rows={handles:?} planted={planted} swept={swept} tomb={tomb} sweep={sweep} repository={repo}"),
+    );
+    sqlx::query("DELETE FROM review.merge_requests WHERE repository = $1")
+        .bind(repo)
+        .execute(pool)
+        .await
+        .context("delete the purge fixture")?;
+    Ok(())
+}

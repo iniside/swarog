@@ -55,6 +55,7 @@ mod oidc_device_checks;
 mod oidc_discovery_checks;
 mod party_checks;
 mod pushws;
+mod review_checks;
 mod scheduler_admin_checks;
 mod storage_admin_checks;
 mod storage_checks;
@@ -564,6 +565,8 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lore_bridge
     Box::pin(client_credentials_checks::assertions(ctx, pool, p, &m, &jar, "m")).await;
     // [LB1m]-[LB3m] the lore bridge in-process: the token minted, the events emitted and audited.
     Box::pin(lore_bridge_checks::assertions(pool, p, lore, processctl::PROOF_ACCOUNTS_ISSUER_MONOLITH, "m")).await;
+    // [RV1m]-[RV5m] review's merge requests and merged detection, every call in-process.
+    Box::pin(review_checks::assertions(ctx, pool, p, lore, &m, "m")).await;
     // Boxed: keeps `run`'s future small.
     Box::pin(scheduler_admin_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
     Box::pin(audit_admin_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
@@ -2912,6 +2915,7 @@ async fn deletion_checks(
 
     let storage_before = storage_checks::seed_purge(ctx, pool, front, &s, &t).await?;
     let authz_kind = authz_checks::seed_purge(pool, &s, &t, tag).await?;
+    let review_repository = review_checks::seed_purge(pool, &s, &t, tag).await?;
 
     // ---- the exact pre-counts, captured BEFORE the delete ------------------------------
     let before_chars = count_of(
@@ -3146,12 +3150,12 @@ async fn deletion_checks(
         format!("handle={} reserved={reserved:?} sqlstate={sqlstate:?} players_holding={still_held}", s.handle),
     );
 
-    // ---- the eight tombstones, then the sweeps -----------------------------------------
+    // ---- the nine tombstones, then the sweeps -----------------------------------------
     // The tombstone plants are polled FIRST, before any fire is forced: the sweep reads
     // `purged_players`, so a fire that arrives before the plant does nothing and the next
     // one is a full cadence (300s) away.
     let mut planted: BTreeMap<&str, bool> = BTreeMap::new();
-    for schema in ["characters", "inventory", "wallet", "notifications", "friends", "groups", "storage", "authz"] {
+    for schema in ["characters", "inventory", "wallet", "notifications", "friends", "groups", "storage", "authz", "review"] {
         planted.insert(
             schema,
             poll_count(
@@ -3167,7 +3171,7 @@ async fn deletion_checks(
     // holding a 5s budget can serialize behind one fire, and a single shared poll would go
     // red on timing rather than on correctness.
     let mut swept: BTreeMap<&str, bool> = BTreeMap::new();
-    for schema in ["characters", "inventory", "wallet", "notifications", "friends", "groups", "storage", "authz"] {
+    for schema in ["characters", "inventory", "wallet", "notifications", "friends", "groups", "storage", "authz", "review"] {
         swept.insert(
             schema,
             poll_swept(
@@ -3449,6 +3453,12 @@ async fn deletion_checks(
     // ---- [DL15] authz: SQL-seeded, so the same in both topologies ----------------------------
     authz_checks::check_purge(
         pool, p, (&s, &t), &authz_kind, (planted["authz"], swept["authz"]),
+        (&deleted_event_id, &fire), tag,
+    ).await?;
+
+    // ---- [DL16] review: SQL-seeded, so the same in both topologies ---------------------------
+    review_checks::check_purge(
+        pool, p, (&s, &t), &review_repository, (planted["review"], swept["review"]),
         (&deleted_event_id, &fire), tag,
     ).await?;
 
@@ -6099,6 +6109,11 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lore_bridge_chec
     // over its edge, reads the fake loreserver, emits lore.* on the durable plane, and audit-svc's
     // sinks record them.
     Box::pin(lore_bridge_checks::assertions(pool, p, lore, processctl::PROOF_ACCOUNTS_ISSUER_SPLIT, "")).await;
+
+    // --- [RV1]-[RV5] review: player ops through gateway-svc into review-svc, which reads grants
+    // from authz-svc, handles from accounts-svc and heads from lore-svc over their edges; a target
+    // push the lore-svc bridge emits drives review-svc's merge check through lore-svc's walk.
+    Box::pin(review_checks::assertions(ctx, pool, p, lore, &g, "")).await;
 
     // --- [AZA1]-[AZA8] the authz admin page through admin-svc's `authz` peer into authz-svc,
     // its player cells labelled through admin-svc's `accounts` peer; the kind is declared over
