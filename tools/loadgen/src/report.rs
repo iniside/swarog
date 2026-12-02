@@ -991,10 +991,11 @@ fn is_mostly_empty(statement: &StatementDelta) -> bool {
 
 fn cpu_profile_section(out: &mut String, profile: &CpuProfile) {
     out.push_str(&format!(
-        "\n## Server CPU profile (perf, {} s after the ramp)\n\n`perf record -F 99 --call-graph dwarf` on the server from a sidecar. Dwarf \
+        "\n## Server CPU profile (perf, a {} s window from {} s after the ramp)\n\n`perf record -F 99 --call-graph dwarf` on the server from a sidecar. Dwarf \
 unwinding copies each sampled stack on the server's CPU, so do not compare this run's latency or throughput with an \
 unprofiled run.\n\n",
-        profile.window_secs
+        profile.window_secs,
+        crate::run::PROFILE_AFTER_RAMP_SECS
     ));
     if let Some(error) = &profile.error {
         out.push_str(&format!("No usable profile: {}\n", error.replace('\n', "\n    ")));

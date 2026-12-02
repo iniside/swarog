@@ -420,7 +420,7 @@ fn cpu_profile_reports_the_graph_or_the_perf_failure() {
     write(PERF_SVG_FILE, "<svg/>");
     let markdown_of = |dir: &std::path::Path| markdown("test", &load(dir).unwrap());
     let ok = markdown_of(&dir);
-    assert!(ok.contains("## Server CPU profile (perf, 20 s after the ramp)"), "{ok}");
+    assert!(ok.contains("## Server CPU profile (perf, a 20 s window from 10 s after the ramp)"), "{ok}");
     assert!(ok.contains("[perf-cpu.svg](perf-cpu.svg)") && ok.contains("Total samples: 4."), "{ok}");
     assert!(ok.contains("| `poll` | 3 | 75.0 |") && ok.contains("| `a\\|b` | 1 | 25.0 |"), "{ok}");
     assert!(!ok.contains("No usable profile"), "{ok}");

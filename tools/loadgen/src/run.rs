@@ -37,6 +37,9 @@ pub const PROFILE_DEFAULT_SECS: u64 = 60;
 /// The perf window opens this long after the last generator's ramp ends, so the ramp is not in the profile.
 pub const PROFILE_AFTER_RAMP_SECS: u64 = 10;
 /// How long after the drive the perf sidecar may still take to symbolise and draw before it is stopped.
+/// The perf sidecar's delay counts from its own start, after the generators' `up` returned and the sidecar was created;
+/// the fit check reserves this much so a window that fits exactly still ends inside the drive.
+pub const PROFILE_START_SLACK_SECS: u64 = 30;
 const PERF_GRACE: Duration = Duration::from_secs(600);
 /// The cargo profile of the server image (Dockerfile `SERVER_PROFILE`) without and with `--profile-cpu`.
 const SERVER_PROFILE_DEFAULT: &str = "release";
@@ -169,10 +172,10 @@ raise --ramp-per-sec or --duration-secs",
     }
     if let Some(secs) = run.profile_cpu_secs {
         let delay = profile_delay_secs(&run);
-        if delay.saturating_add(secs) > run.duration_secs {
+        if delay.saturating_add(secs).saturating_add(PROFILE_START_SLACK_SECS) > run.duration_secs {
             return Err(format!(
-                "loadgen: --profile-cpu {secs} starts {delay} s into the drive (the ramp plus {PROFILE_AFTER_RAMP_SECS} s) and \
-does not end within --duration-secs {}; raise --duration-secs or shorten the window",
+                "loadgen: --profile-cpu {secs} starts {delay} s into the drive (the ramp plus {PROFILE_AFTER_RAMP_SECS} s), and the sidecar starts up to {PROFILE_START_SLACK_SECS} s \
+after the generators, so the window does not end within --duration-secs {}; raise --duration-secs or shorten the window",
                 run.duration_secs
             ));
         }
@@ -180,7 +183,7 @@ does not end within --duration-secs {}; raise --duration-secs or shorten the win
     Ok(run)
 }
 
-/// Seconds from the generators' start to the perf window: a generator's ramp, then `PROFILE_AFTER_RAMP_SECS`.
+/// Seconds from the generators' start to the perf window (the sidecar starts a little after the generators; see `PROFILE_START_SLACK_SECS`): a generator's ramp, then `PROFILE_AFTER_RAMP_SECS`.
 pub fn profile_delay_secs(run: &RunArgs) -> u64 {
     run.players_per_generator.div_ceil(run.ramp_per_generator.max(1)) + PROFILE_AFTER_RAMP_SECS
 }
@@ -675,11 +678,20 @@ fn start_perf(compose: &Compose, dir: &Path) {
 /// Waits for the perf sidecar to finish its recording, `perf script` and inferno while the server still runs, and
 /// writes `PERF_ERROR_FILE` when it did not end cleanly within `PERF_GRACE`.
 fn finish_perf(compose: &Compose, dir: &Path) {
-    if dir.join(report::PERF_ERROR_FILE).is_file() {
-        return;
+    // A sidecar that failed to start may still exist (created, not running) and holds its bind mount, so the
+    // removal below runs whatever the outcome.
+    let outcome = if dir.join(report::PERF_ERROR_FILE).is_file() { Ok(()) } else { wait_perf(compose) };
+    if let Err(err) = outcome {
+        perf_failed(dir, &err);
     }
+    if let Err(err) = compose.status(&["rm", "-f", "-s", "perf"]) {
+        eprintln!("{err}");
+    }
+}
+
+fn wait_perf(compose: &Compose) -> Result<(), String> {
     let deadline = Instant::now() + PERF_GRACE;
-    let outcome = loop {
+    loop {
         match compose.output(&["ps", "-a", "--format", "json", "perf"]).and_then(|text| parse_compose_ps(&text)) {
             Ok(rows) => match rows.first() {
                 Some(row) if row.state == "exited" => {
@@ -698,13 +710,24 @@ fn finish_perf(compose: &Compose, dir: &Path) {
             break Err(format!("the perf sidecar still ran {} s after the drive; stopped", PERF_GRACE.as_secs()));
         }
         std::thread::sleep(SAMPLE_EVERY);
-    };
-    if let Err(err) = outcome {
-        perf_failed(dir, &err);
     }
-    if let Err(err) = compose.status(&["rm", "-f", "-s", "perf"]) {
-        eprintln!("{err}");
+}
+
+/// What follows the drive, in order. The perf wait comes last: it is idle time, and the Postgres after-snapshot and
+/// the plans must not include it, yet it still runs before the run directory is renamed (the sidecar's bind mount).
+#[derive(Debug, PartialEq)]
+enum PostDrive {
+    SnapshotAfter,
+    ExplainTop,
+    FinishPerf,
+}
+
+fn post_drive_order(profiling: bool) -> Vec<PostDrive> {
+    let mut order = vec![PostDrive::SnapshotAfter, PostDrive::ExplainTop];
+    if profiling {
+        order.push(PostDrive::FinishPerf);
     }
+    order
 }
 
 /// The variables compose.loadgen.yaml reads: the generators' load and API key, the server's CPU limit and cargo
@@ -810,12 +833,17 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
             }
         }
     };
-    if args.profile_cpu_secs.is_some() {
-        finish_perf(&compose, &current);
-    }
-    let after_pg = snapshot(&compose, &http, &current, "after")?;
-    if let Err(err) = explain_top(&compose, &current, &before_pg, &after_pg) {
-        plans_failed(&current, &err);
+    let mut after_pg = Value::Null;
+    for step in post_drive_order(args.profile_cpu_secs.is_some()) {
+        match step {
+            PostDrive::SnapshotAfter => after_pg = snapshot(&compose, &http, &current, "after")?,
+            PostDrive::ExplainTop => {
+                if let Err(err) = explain_top(&compose, &current, &before_pg, &after_pg) {
+                    plans_failed(&current, &err);
+                }
+            }
+            PostDrive::FinishPerf => finish_perf(&compose, &current),
+        }
     }
     write_json(&current.join("generators.json"), &exits)?;
     if !args.smoke_only {
