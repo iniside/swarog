@@ -329,14 +329,15 @@ pub(crate) fn holding_id(key: &HoldingKey) -> String {
 }
 
 /// The cursor a page handed out, [`holding_id`] of its last row; the owner id is checked
-/// by the query (22P02).
+/// by the query (22P02). A NUL is the one character PostgreSQL text cannot hold, so no stored
+/// item id has one; the catalog refuses no other character, so nothing else is refused here.
 pub(crate) fn parse_cursor(raw: &str) -> Result<HoldingKey, Error> {
     let invalid = || Error::invalid(format!("{MODULE}: the page cursor is malformed"));
     let mut parts = raw.splitn(3, ':');
     let (Some(owner_type), Some(owner_id), Some(item_id)) = (parts.next(), parts.next(), parts.next()) else {
         return Err(invalid());
     };
-    if !OWNER_TYPES.contains(&owner_type) || owner_id.is_empty() || item_id.is_empty() {
+    if !OWNER_TYPES.contains(&owner_type) || owner_id.is_empty() || item_id.is_empty() || item_id.contains('\0') {
         return Err(invalid());
     }
     Ok(HoldingKey { owner_type: owner_type.to_string(), owner_id: owner_id.to_string(), item_id: item_id.to_string() })
