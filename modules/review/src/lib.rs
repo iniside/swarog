@@ -8,7 +8,10 @@
 //!
 //! Each write and its durable `review.*` event commit in ONE transaction, which first takes the
 //! repository's advisory lock (`store::lock_repository_tx`) and checks the repository's purge
-//! tombstone under it. `purge` plants the tombstones and drains them on the `player-purge` fire.
+//! tombstone under it; a write storing a row for a player first takes that player's lock
+//! (`store::lock_players_tx`) and refuses a purged one. `create` meeting a swept tombstone is
+//! NotFound, a pending one or one marked to clear Unavailable. `purge` plants the tombstones and
+//! drains them on the `player-purge` fire.
 
 pub mod conformance;
 mod merge_checks;
@@ -41,7 +44,8 @@ use tokio::task::JoinHandle;
 /// every move of the source head: a forced push can move a branch back to an earlier head, so the
 /// head value cannot tell whether it moved. `claim` is the token of the worker's current claim.
 /// A repository tombstone whose rows are gone is stamped `swept_at` and kept, or deleted when
-/// `clear_after_sweep` (the repository was registered again).
+/// `clear_after_sweep` (the repository was registered again). A `repository_generations` row is never
+/// deleted: `create` compares it to refuse an insert under a registration it did not check access in.
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS review;
 CREATE TABLE IF NOT EXISTS review.merge_requests (
@@ -118,6 +122,10 @@ CREATE TABLE IF NOT EXISTS review.purged_repositories (
     clear_after_sweep boolean NOT NULL DEFAULT false,
     created_at        timestamptz NOT NULL DEFAULT now(),
     swept_at          timestamptz
+);
+CREATE TABLE IF NOT EXISTS review.repository_generations (
+    repository text PRIMARY KEY,
+    generation bigint NOT NULL
 );"#;
 
 pub(crate) fn internal<E: std::fmt::Display>(e: E) -> opsapi::Error {

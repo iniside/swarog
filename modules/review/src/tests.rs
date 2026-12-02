@@ -354,6 +354,10 @@ async fn cleanup(pool: &PgPool, repositories: &[String]) {
         .bind(repositories)
         .execute(pool)
         .await;
+    let _ = sqlx::query("DELETE FROM review.repository_generations WHERE repository = ANY($1)")
+        .bind(repositories)
+        .execute(pool)
+        .await;
 }
 
 /// Runs `body` on its own task, cleans up even when it panicked, then re-raises the panic.

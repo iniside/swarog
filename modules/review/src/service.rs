@@ -26,7 +26,8 @@ pub(crate) const NO_MERGE_REQUEST: &str = "merge request not found";
 /// What `list` and `create` answer for a repository the caller cannot read.
 pub(crate) const NO_REPOSITORY: &str = "repository not found";
 
-/// What `create` answers past the read check while the repository's purge tombstone stands.
+/// What `create` answers past the read check while the repository's purge is pending or its
+/// tombstone is marked to clear, or once the repository was unregistered after its read check.
 pub(crate) const REPOSITORY_PURGING: &str = "the repository is being removed; retry later";
 
 pub(crate) const UNKNOWN_REVIEWER: &str = "no player with that reviewer handle";
@@ -349,16 +350,53 @@ impl Service {
         Ok(merge_request)
     }
 
-    /// A write on an open merge request; see [`Service::begin_in`].
-    async fn begin_write(&self, merge_request: &MergeRequest) -> Result<Transaction<'static, Postgres>, Error> {
-        self.begin_in(merge_request, STATE_OPEN).await
+    /// Takes the locks of `writer`, the player a row is stored for, and of the `named` reviewers,
+    /// before any repository lock. A purged writer is NotFound `gone`; a purged named player is
+    /// Invalid like an unknown handle.
+    async fn lock_players(
+        &self,
+        tx: &mut Transaction<'static, Postgres>,
+        writer: Option<&str>,
+        named: &[&str],
+        gone: &'static str,
+    ) -> Result<(), Error> {
+        let players: Vec<&str> = writer.into_iter().chain(named.iter().copied()).collect();
+        if players.is_empty() {
+            return Ok(());
+        }
+        let purged = self.store.lock_players_tx(tx, &players).await.map_err(internal)?;
+        if writer.is_some_and(|writer| purged.iter().any(|p| p == writer)) {
+            return Err(Error::not_found(gone));
+        }
+        if !purged.is_empty() {
+            return Err(Error::invalid(UNKNOWN_REVIEWER));
+        }
+        Ok(())
     }
 
-    /// A write on a merge request in state `required`: the repository's lock and tombstone, then
-    /// the merge request's row lock, so its state cannot change before the commit. Every write,
-    /// `close` and `reopen` included, locks the same row. Any other state is Conflict.
-    async fn begin_in(&self, merge_request: &MergeRequest, required: &str) -> Result<Transaction<'static, Postgres>, Error> {
+    /// A write on an open merge request; see [`Service::begin_in`].
+    async fn begin_write(
+        &self,
+        merge_request: &MergeRequest,
+        writer: Option<&str>,
+        named: &[&str],
+    ) -> Result<Transaction<'static, Postgres>, Error> {
+        self.begin_in(merge_request, STATE_OPEN, writer, named).await
+    }
+
+    /// A write on a merge request in state `required`: the players' locks (see
+    /// [`Service::lock_players`]), the repository's lock and tombstone, then the merge request's row
+    /// lock, so its state cannot change before the commit. Every write, `close` and `reopen`
+    /// included, locks the same row. Any other state is Conflict.
+    async fn begin_in(
+        &self,
+        merge_request: &MergeRequest,
+        required: &str,
+        writer: Option<&str>,
+        named: &[&str],
+    ) -> Result<Transaction<'static, Postgres>, Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
+        self.lock_players(&mut tx, writer, named, NO_MERGE_REQUEST).await?;
         self.store.lock_repository_tx(&mut tx, &merge_request.repository).await.map_err(internal)?;
         if self.store.repository_purged_tx(&mut tx, &merge_request.repository).await.map_err(internal)? {
             return Err(Error::not_found(NO_MERGE_REQUEST));
@@ -470,6 +508,7 @@ impl Player for Service {
             return Err(Error::invalid("source and target branch must differ"));
         }
         check_create_bounds(&title, &description, draft, &labels, &reviewers)?;
+        let generation = self.store.registration_generation(&self.store.pool, &repository).await.map_err(internal)?;
         if !self.may_read(&caller, &repository).await? {
             return Err(Error::not_found(NO_REPOSITORY));
         }
@@ -479,8 +518,15 @@ impl Player for Service {
         let target = self.revisions().branch_head(repository.clone(), target_branch.clone()).await?;
 
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
+        let named: Vec<&str> = reviewers.iter().map(|(player_id, _)| player_id.as_str()).collect();
+        self.lock_players(&mut tx, Some(&caller), &named, NO_REPOSITORY).await?;
         self.store.lock_repository_tx(&mut tx, &repository).await.map_err(internal)?;
-        if self.store.repository_purged_tx(&mut tx, &repository).await.map_err(internal)? {
+        match self.store.repository_tombstone_tx(&mut tx, &repository).await.map_err(internal)? {
+            Some((true, false)) => return Err(Error::not_found(NO_REPOSITORY)),
+            Some(_) => return Err(Error::unavailable(REPOSITORY_PURGING)),
+            None => {}
+        }
+        if self.store.registration_generation(&mut *tx, &repository).await.map_err(internal)? != generation {
             return Err(Error::unavailable(REPOSITORY_PURGING));
         }
         let new = NewMergeRequest {
@@ -538,7 +584,7 @@ impl Player for Service {
         }
         let actor_handle = self.handle_of(&caller).await?;
 
-        let mut tx = self.begin_write(&merge_request).await?;
+        let mut tx = self.begin_write(&merge_request, None, &[]).await?;
         let Some(ready) = self.store.clear_draft_tx(&mut tx, &id).await.map_err(internal)? else {
             return Err(Error::invalid(NOT_A_DRAFT));
         };
@@ -575,7 +621,8 @@ impl Player for Service {
         let named = self.resolve_reviewers(&caller, &reviewers).await?;
         let actor_handle = self.handle_of(&caller).await?;
 
-        let mut tx = self.begin_write(&merge_request).await?;
+        let reviewer_ids: Vec<&str> = named.iter().map(|(player_id, _)| player_id.as_str()).collect();
+        let mut tx = self.begin_write(&merge_request, None, &reviewer_ids).await?;
         let before = self.store.reviewers_tx(&mut tx, &id).await.map_err(internal)?;
         let before_ids: HashSet<&str> = before.iter().map(|r| r.player_id.as_str()).collect();
         let named_ids: HashSet<&str> = named.iter().map(|(player_id, _)| player_id.as_str()).collect();
@@ -637,7 +684,7 @@ impl Player for Service {
         let merge_request = self.readable(&caller, &id).await?;
         let actor_handle = self.handle_of(&caller).await?;
 
-        let mut tx = self.begin_write(&merge_request).await?;
+        let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
         if let Some(root) = &thread_root {
             self.check_thread_root(&mut tx, &id, root).await?;
         }
@@ -679,7 +726,7 @@ impl Player for Service {
         let id = self::merge_request_id(&merge_request_id)?;
         let comment_id = self::comment_id("comment_id", &comment_id)?;
         let merge_request = self.readable(&caller, &id).await?;
-        let mut tx = self.begin_write(&merge_request).await?;
+        let mut tx = self.begin_write(&merge_request, None, &[]).await?;
         self.check_thread_root(&mut tx, &id, &comment_id).await?;
         self.store.resolve_tx(&mut tx, &comment_id).await.map_err(internal)?;
         tx.commit().await.map_err(internal)?;
@@ -702,7 +749,7 @@ impl Player for Service {
         }
         let actor_handle = self.handle_of(&caller).await?;
 
-        let mut tx = self.begin_write(&merge_request).await?;
+        let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
         let comment_id = if body.is_empty() {
             String::new()
         } else {
@@ -758,7 +805,7 @@ impl Player for Service {
             return Err(Error::invalid("viewed must be 0 or 1"));
         }
         let merge_request = self.readable(&caller, &id).await?;
-        let mut tx = self.begin_write(&merge_request).await?;
+        let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
         if viewed == 1 {
             let (marked, has_file) = self.store.viewed_count_tx(&mut tx, &id, &caller, &file).await.map_err(internal)?;
             if !has_file && marked >= MAX_VIEWED_FILES as i64 {
@@ -799,7 +846,7 @@ impl Player for Service {
         let merge_request = self.readable(&caller, &id).await?;
         let actor_handle = self.handle_of(&caller).await?;
 
-        let mut tx = self.begin_write(&merge_request).await?;
+        let mut tx = self.begin_write(&merge_request, None, &[]).await?;
         let closed = self.store.set_state_tx(&mut tx, &id, STATE_CLOSED).await.map_err(internal)?;
         let event = reviewevents::Closed {
             merge_request_id: id,
@@ -823,7 +870,7 @@ impl Player for Service {
         let merge_request = self.readable(&caller, &id).await?;
         let actor_handle = self.handle_of(&caller).await?;
 
-        let mut tx = self.begin_in(&merge_request, STATE_CLOSED).await?;
+        let mut tx = self.begin_in(&merge_request, STATE_CLOSED, None, &[]).await?;
         let reopened = match self.store.reopen_tx(&mut tx, &id).await {
             Ok(mr) => mr,
             Err(e) if is_unique_violation(&e) => return Err(Error::conflict(OPEN_EXISTS)),

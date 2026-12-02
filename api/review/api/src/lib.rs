@@ -232,7 +232,9 @@ pub trait Player: Send + Sync {
 
     /// Opens a merge request of `source_branch` into `target_branch`, authored by the caller,
     /// with both heads read from lore (an unknown branch is NotFound, lore unreachable is
-    /// Unavailable). An unregistered repository that passes the read check is Unavailable.
+    /// Unavailable). An unregistered repository that passes the read check is NotFound once its
+    /// merge requests are deleted, Unavailable before that, while it is registered again, or when
+    /// it was unregistered after the read check.
     /// `source_branch == target_branch` is Invalid; a second open merge request
     /// for the same repository, source and target is [`opsapi::Status::Conflict`].
     /// `reviewers` are handles; an unknown handle, or the caller's own, is Invalid. `draft`

@@ -6,6 +6,7 @@ use bus::{AnyTx, Delivery};
 use super::*;
 use crate::purge::{on_fired, on_player_deleted, on_repository_changed, MRS_PER_FIRE};
 use crate::service::REPOSITORY_PURGING;
+use crate::store::{NewComment, NewMergeRequest};
 
 pub(super) async fn repository_changed(f: &Fixture, pool: &PgPool, repository: &str, change: &str) {
     let mut tx = pool.begin().await.unwrap();
@@ -146,7 +147,7 @@ async fn an_unregister_sweeps_every_request_and_check_of_the_repository() {
         assert!(f.svc.store.merge_request(&survivor.id).await.unwrap().is_some());
 
         let refused = create_plain(&f, &author, &repository, &lore_id(), &target).await;
-        assert_err(refused, Status::Unavailable, REPOSITORY_PURGING, "create after the sweep");
+        assert_err(refused, Status::NotFound, NO_REPOSITORY, "create after the sweep");
         assert_eq!(rows_in(&p, &repository).await, 0);
     })
     .await;
@@ -225,6 +226,39 @@ async fn a_fire_deletes_at_most_its_bound() {
     .await;
 }
 
+/// The test transaction plants the tombstone under the repository's lock; `create` waits on that
+/// lock and then sees the tombstone.
+#[tokio::test]
+async fn a_create_waiting_on_the_planter_sees_the_tombstone() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let p = pool.clone();
+    with_purge_cleanup(&pool, vec![repository.clone()], Vec::new(), async move {
+        let _purges = PURGES.lock().await;
+        let author = reader(&f, &repository, "Ann#0001");
+        create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+
+        let mut planting = p.begin().await.unwrap();
+        let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *planting).await.unwrap();
+        f.svc.store.plant_purged_repository_tx(&mut planting, &repository).await.unwrap();
+        let racer = f.clone();
+        let (r, a, t) = (repository.clone(), author.clone(), target.clone());
+        let create = tokio::spawn(async move { create_plain(&racer, &a, &r, &lore_id(), &t).await });
+        wait_blocked_by(&p, blocker, &create, "create").await;
+        planting.commit().await.unwrap();
+
+        assert_err(create.await.unwrap(), Status::Unavailable, REPOSITORY_PURGING, "create behind the planter");
+        sweep(&f, &p, MRS_PER_FIRE).await;
+        assert_eq!(rows_in(&p, &repository).await, 0);
+        assert_eq!(checks_in(&p, &repository).await, 0);
+        assert_eq!(opened_events(&p, &repository).await.len(), 1, "only the swept merge request opened");
+    })
+    .await;
+}
+
+/// The test transaction is `create`'s window: it holds the repository's lock, finds no tombstone
+/// and inserts. The planter waits on that lock, so the next sweep sees the insert.
 #[tokio::test]
 async fn a_create_racing_a_repository_sweep_leaves_nothing_live() {
     let Some(pool) = test_pool().await else { return };
@@ -234,22 +268,201 @@ async fn a_create_racing_a_repository_sweep_leaves_nothing_live() {
     with_purge_cleanup(&pool, vec![repository.clone()], Vec::new(), async move {
         let _purges = PURGES.lock().await;
         let author = reader(&f, &repository, "Ann#0001");
-        create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
-        repository_changed(&f, &p, &repository, loreevents::CHANGE_UNREGISTERED).await;
 
-        let mut sweeping = p.begin().await.unwrap();
-        let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *sweeping).await.unwrap();
-        f.svc.sweep_purged(&mut sweeping, MRS_PER_FIRE).await.unwrap();
+        let mut creating = p.begin().await.unwrap();
+        let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *creating).await.unwrap();
+        f.svc.store.lock_repository_tx(&mut creating, &repository).await.unwrap();
+        assert!(!f.svc.store.repository_purged_tx(&mut creating, &repository).await.unwrap());
+        let source = lore_id();
+        let new = NewMergeRequest {
+            repository: &repository,
+            source_branch: &source,
+            target_branch: &target,
+            source_head: &rev('a'),
+            base_head: &rev('b'),
+            title: "Add the thing",
+            description: "",
+            author_id: &author,
+            author_handle: "Ann#0001",
+            draft: false,
+            labels: &[],
+        };
+        f.svc.store.insert_merge_request_tx(&mut creating, &new).await.unwrap();
+        let planter = f.clone();
+        let (pp, r) = (p.clone(), repository.clone());
+        let planting = tokio::spawn(async move {
+            repository_changed(&planter, &pp, &r, loreevents::CHANGE_UNREGISTERED).await;
+        });
+        wait_blocked_by(&p, blocker, &planting, "the planter").await;
+        creating.commit().await.unwrap();
+        planting.await.unwrap();
+
+        assert_eq!(rows_in(&p, &repository).await, 1, "the insert committed before the tombstone");
+        sweep(&f, &p, MRS_PER_FIRE).await;
+        assert_eq!(rows_in(&p, &repository).await, 0, "the next sweep leaves nothing live");
+        assert_eq!(tombstone(&p, &repository).await, Some((false, true)));
+    })
+    .await;
+}
+
+/// `create` checks access, then waits on the repository's lock while the test transaction
+/// unregisters, registers again and sweeps; the raised generation refuses the insert.
+#[tokio::test]
+async fn a_create_that_checked_access_before_an_unregister_and_re_register_inserts_nothing() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let p = pool.clone();
+    with_purge_cleanup(&pool, vec![repository.clone()], Vec::new(), async move {
+        let _purges = PURGES.lock().await;
+        let author = reader(&f, &repository, "Ann#0001");
+
+        let mut cycling = p.begin().await.unwrap();
+        let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *cycling).await.unwrap();
+        f.svc.store.lock_repository_tx(&mut cycling, &repository).await.unwrap();
         let racer = f.clone();
         let (r, a, t) = (repository.clone(), author.clone(), target.clone());
         let create = tokio::spawn(async move { create_plain(&racer, &a, &r, &lore_id(), &t).await });
         wait_blocked_by(&p, blocker, &create, "create").await;
-        sweeping.commit().await.unwrap();
+        f.svc.store.plant_purged_repository_tx(&mut cycling, &repository).await.unwrap();
+        f.svc.store.clear_after_sweep_tx(&mut cycling, &repository).await.unwrap();
+        f.svc.sweep_purged(&mut cycling, MRS_PER_FIRE).await.unwrap();
+        cycling.commit().await.unwrap();
 
-        assert_err(create.await.unwrap(), Status::Unavailable, REPOSITORY_PURGING, "create behind the sweep");
+        assert_eq!(tombstone(&p, &repository).await, None, "the sweep cleared the re-registered tombstone");
+        assert_err(create.await.unwrap(), Status::Unavailable, REPOSITORY_PURGING, "create across a re-registration");
         assert_eq!(rows_in(&p, &repository).await, 0);
-        assert_eq!(checks_in(&p, &repository).await, 0);
-        assert_eq!(opened_events(&p, &repository).await.len(), 1, "only the swept merge request opened");
+        create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        assert_eq!(rows_in(&p, &repository).await, 1, "a create that checks access afresh inserts");
+    })
+    .await;
+}
+
+/// What the test transaction does under the repository's lock while a player sweep waits.
+enum Holder {
+    SetReviewers,
+    Resolve,
+}
+
+/// Two purged players: the first commented on and reviews a merge request in the repository, the
+/// second authored one there. The test transaction takes the repository's lock as
+/// `set_reviewers` or `resolve` does, the sweep waits on it, then the transaction writes the
+/// first player's row; the sweep must not hold that row while it waits.
+async fn sweep_waits_without_a_cycle(holder: Holder) {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let p = pool.clone();
+    let mut gone = vec![player(), player()];
+    gone.sort();
+    with_purge_cleanup(&pool, vec![repository.clone()], gone.clone(), async move {
+        let _purges = PURGES.lock().await;
+        let author = reader(&f, &repository, "Ann#0001");
+        f.authz.grant_read(&gone[0], &repository);
+        f.directory.insert(&gone[0], "Gus#0003");
+        f.authz.grant_read(&gone[1], &repository);
+        f.directory.insert(&gone[1], "Gil#0004");
+        let reviewed = create_with(&f, &author, &repository, &target, 0, &["Gus#0003"]).await;
+        let said = comment_on(&f, &gone[0], &reviewed.id, "from the first", "").await.unwrap();
+        create_plain(&f, &gone[1], &repository, &lore_id(), &target).await.unwrap();
+        player_deleted(&f, &p, &gone[0]).await;
+        player_deleted(&f, &p, &gone[1]).await;
+
+        let mut holding = p.begin().await.unwrap();
+        let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *holding).await.unwrap();
+        f.svc.store.lock_repository_tx(&mut holding, &repository).await.unwrap();
+        let sweeper = f.clone();
+        let sp = p.clone();
+        let sweeping = tokio::spawn(async move { sweep(&sweeper, &sp, MRS_PER_FIRE).await });
+        wait_blocked_by(&p, blocker, &sweeping, "the sweep").await;
+        match holder {
+            Holder::SetReviewers => f.svc.store.replace_reviewers_tx(&mut holding, &reviewed.id, &[]).await.unwrap(),
+            Holder::Resolve => f.svc.store.resolve_tx(&mut holding, &said.id).await.unwrap(),
+        }
+        holding.commit().await.unwrap();
+
+        assert!(sweeping.await.unwrap() >= 2);
+        assert!(player_swept(&p, &gone[0]).await && player_swept(&p, &gone[1]).await);
+        assert_eq!(authored(&p, &gone[1]).await, 0);
+        let handle: String = sqlx::query_scalar("SELECT author_handle FROM review.comments WHERE id = $1::uuid")
+            .bind(&said.id)
+            .fetch_one(&p)
+            .await
+            .unwrap();
+        assert_eq!(handle, "", "the sweep cleared the handle after the holder committed");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_player_sweep_and_set_reviewers_form_no_wait_cycle() {
+    sweep_waits_without_a_cycle(Holder::SetReviewers).await;
+}
+
+#[tokio::test]
+async fn a_player_sweep_and_resolve_form_no_wait_cycle() {
+    sweep_waits_without_a_cycle(Holder::Resolve).await;
+}
+
+/// The test transaction is a comment that took the player's lock before the tombstone committed;
+/// the sweep waits on that lock, so the comment's handle is cleared. Every write after that is refused.
+#[tokio::test]
+async fn a_write_by_a_purged_player_is_refused() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let p = pool.clone();
+    let gone = player();
+    with_purge_cleanup(&pool, vec![repository.clone()], vec![gone.clone()], async move {
+        let _purges = PURGES.lock().await;
+        let author = reader(&f, &repository, "Ann#0001");
+        f.authz.grant_read(&gone, &repository);
+        f.directory.insert(&gone, "Gus#0003");
+        let open = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+
+        let mut writing = p.begin().await.unwrap();
+        let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *writing).await.unwrap();
+        assert!(f.svc.store.lock_players_tx(&mut writing, &[&gone]).await.unwrap().is_empty());
+        let new = NewComment {
+            merge_request_id: &open.id,
+            author_id: &gone,
+            author_handle: "Gus#0003",
+            body: "in flight",
+            file: "",
+            line: 0,
+            revision: "",
+            thread_root: None,
+        };
+        let late = f.svc.store.insert_comment_tx(&mut writing, &new).await.unwrap();
+        player_deleted(&f, &p, &gone).await;
+        let sweeper = f.clone();
+        let sp = p.clone();
+        let sweeping = tokio::spawn(async move { sweep(&sweeper, &sp, MRS_PER_FIRE).await });
+        wait_blocked_by(&p, blocker, &sweeping, "the sweep").await;
+        writing.commit().await.unwrap();
+        sweeping.await.unwrap();
+        assert!(player_swept(&p, &gone).await);
+        let handle: String = sqlx::query_scalar("SELECT author_handle FROM review.comments WHERE id = $1::uuid")
+            .bind(&late.id)
+            .fetch_one(&p)
+            .await
+            .unwrap();
+        assert_eq!(handle, "", "a write in flight across the deletion is swept");
+
+        let commented = comment_on(&f, &gone, &open.id, "after", "").await;
+        assert_err(commented, Status::NotFound, NO_MERGE_REQUEST, "comment");
+        let reviewed = f.svc.review(Identity::player(&gone), open.id.clone(), "approve".into(), String::new()).await;
+        assert_err(reviewed, Status::NotFound, NO_MERGE_REQUEST, "review");
+        assert_err(mark(&f, &gone, &open.id, "src/a.rs", &rev('a'), 1).await, Status::NotFound, NO_MERGE_REQUEST, "viewed");
+        let created = create_plain(&f, &gone, &repository, &lore_id(), &target).await;
+        assert_err(created, Status::NotFound, NO_REPOSITORY, "create");
+        let named = f.svc.set_reviewers(Identity::player(&author), open.id.clone(), vec!["Gus#0003".into()]).await;
+        assert_err(named, Status::Invalid, UNKNOWN_REVIEWER, "a purged reviewer");
+        let comments = count(&p, "SELECT count(*) FROM review.comments WHERE author_id = $1", &gone).await;
+        let reviewers = count(&p, "SELECT count(*) FROM review.reviewers WHERE player_id = $1", &gone).await;
+        let viewed = count(&p, "SELECT count(*) FROM review.viewed_files WHERE player_id = $1", &gone).await;
+        assert_eq!((comments, reviewers, viewed), (1, 0, 0), "nothing after the sweep is stored");
+        assert_eq!(sweep(&f, &p, MRS_PER_FIRE).await, 0);
     })
     .await;
 }

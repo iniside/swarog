@@ -9,6 +9,9 @@ use sqlx::{PgConnection, PgPool, Row};
 /// key is `hashtext(repository)`.
 const REPOSITORY_LOCK_NS: i32 = 0x7265_7669;
 
+/// The advisory-lock namespace of a player's lock; the key is `hashtext(player_id)`.
+const PLAYER_LOCK_NS: i32 = 0x7265_7670;
+
 /// RFC3339 in UTC with microseconds; the workspace's `sqlx` carries no date/time feature.
 fn rfc3339(column: &str) -> String {
     format!(r#"to_char({column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')"#)
@@ -149,11 +152,58 @@ impl Store {
         Ok(())
     }
 
+    /// The players' locks in sorted order, held to the end of the transaction and taken before any
+    /// repository lock; answers which of `players` are purged. Every write storing a row attributed
+    /// to a player and the player sweep take them, and the sweep reads a player's rows only under the
+    /// lock, so a write that saw no tombstone commits before the sweep reads its rows.
+    pub(crate) async fn lock_players_tx(&self, conn: &mut PgConnection, players: &[&str]) -> Result<Vec<String>, sqlx::Error> {
+        let mut sorted = players.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        for player_id in &sorted {
+            sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
+                .bind(PLAYER_LOCK_NS)
+                .bind(player_id)
+                .execute(&mut *conn)
+                .await?;
+        }
+        sqlx::query_scalar("SELECT player_id FROM review.purged_players WHERE player_id = ANY($1)")
+            .bind(&sorted)
+            .fetch_all(conn)
+            .await
+    }
+
     pub(crate) async fn repository_purged_tx(&self, conn: &mut PgConnection, repository: &str) -> Result<bool, sqlx::Error> {
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM review.purged_repositories WHERE repository = $1)")
             .bind(repository)
             .fetch_one(conn)
             .await
+    }
+
+    /// `(swept, clear_after_sweep)` of the repository's tombstone, `None` without one.
+    pub(crate) async fn repository_tombstone_tx(
+        &self,
+        conn: &mut PgConnection,
+        repository: &str,
+    ) -> Result<Option<(bool, bool)>, sqlx::Error> {
+        sqlx::query_as("SELECT swept_at IS NOT NULL, clear_after_sweep FROM review.purged_repositories WHERE repository = $1")
+            .bind(repository)
+            .fetch_optional(conn)
+            .await
+    }
+
+    /// The repository's registration generation: `0` until its first unregister, which raises it.
+    pub(crate) async fn registration_generation<'c>(
+        &self,
+        conn: impl sqlx::PgExecutor<'c>,
+        repository: &str,
+    ) -> Result<i64, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT COALESCE((SELECT generation FROM review.repository_generations WHERE repository = $1), 0)",
+        )
+        .bind(repository)
+        .fetch_one(conn)
+        .await
     }
 
     /// The merge request's state, its row locked to the end of the transaction.
@@ -747,12 +797,20 @@ impl Store {
         Ok(())
     }
 
-    /// Tombstones an unregistered repository under its lock, to be swept and then kept.
+    /// Tombstones an unregistered repository under its lock, to be swept and then kept, and raises
+    /// its registration generation.
     pub(crate) async fn plant_purged_repository_tx(&self, conn: &mut PgConnection, repository: &str) -> Result<(), sqlx::Error> {
         self.lock_repository_tx(conn, repository).await?;
         sqlx::query(
             "INSERT INTO review.purged_repositories (repository) VALUES ($1) \
              ON CONFLICT (repository) DO UPDATE SET clear_after_sweep = false, swept_at = NULL",
+        )
+        .bind(repository)
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query(
+            "INSERT INTO review.repository_generations (repository, generation) VALUES ($1, 1) \
+             ON CONFLICT (repository) DO UPDATE SET generation = review.repository_generations.generation + 1",
         )
         .bind(repository)
         .execute(conn)
@@ -833,6 +891,53 @@ impl Store {
             .await
     }
 
+    /// Up to `limit` repositories, in order, holding a comment or reviewer row of `player_id` that
+    /// still carries a handle.
+    pub(crate) async fn handle_repositories_tx(
+        &self,
+        conn: &mut PgConnection,
+        player_id: &str,
+        limit: i64,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT DISTINCT repository FROM review.merge_requests WHERE id IN \
+               (SELECT merge_request_id FROM review.comments WHERE author_id = $1 AND author_handle <> '' \
+                UNION SELECT merge_request_id FROM review.reviewers WHERE player_id = $1 AND handle <> '') \
+             ORDER BY repository LIMIT $2",
+        )
+        .bind(player_id)
+        .bind(limit)
+        .fetch_all(conn)
+        .await
+    }
+
+    /// Clears `player_id`'s handle on their comments and reviewer rows in `repositories` (the ids
+    /// stay). The caller holds those repositories' locks.
+    pub(crate) async fn clear_handles_tx(
+        &self,
+        conn: &mut PgConnection,
+        player_id: &str,
+        repositories: &[String],
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE review.comments c SET author_handle = '' FROM review.merge_requests m \
+             WHERE c.merge_request_id = m.id AND m.repository = ANY($2) AND c.author_id = $1 AND c.author_handle <> ''",
+        )
+        .bind(player_id)
+        .bind(repositories)
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query(
+            "UPDATE review.reviewers r SET handle = '' FROM review.merge_requests m \
+             WHERE r.merge_request_id = m.id AND m.repository = ANY($2) AND r.player_id = $1 AND r.handle <> ''",
+        )
+        .bind(player_id)
+        .bind(repositories)
+        .execute(conn)
+        .await?;
+        Ok(())
+    }
+
     pub(crate) async fn delete_merge_requests_tx(&self, conn: &mut PgConnection, ids: &[String]) -> Result<i64, sqlx::Error> {
         let deleted = sqlx::query("DELETE FROM review.merge_requests WHERE id = ANY($1::uuid[])")
             .bind(ids)
@@ -841,18 +946,9 @@ impl Store {
         Ok(deleted.rows_affected() as i64)
     }
 
-    /// Deletes a purged player's viewed files, clears the handle on their comments and reviewer rows
-    /// (the ids stay) and stamps the tombstone swept.
+    /// Deletes a purged player's viewed files and stamps the tombstone swept.
     pub(crate) async fn finish_purged_player_tx(&self, conn: &mut PgConnection, player_id: &str) -> Result<(), sqlx::Error> {
         sqlx::query("DELETE FROM review.viewed_files WHERE player_id = $1")
-            .bind(player_id)
-            .execute(&mut *conn)
-            .await?;
-        sqlx::query("UPDATE review.comments SET author_handle = '' WHERE author_id = $1 AND author_handle <> ''")
-            .bind(player_id)
-            .execute(&mut *conn)
-            .await?;
-        sqlx::query("UPDATE review.reviewers SET handle = '' WHERE player_id = $1 AND handle <> ''")
             .bind(player_id)
             .execute(&mut *conn)
             .await?;
