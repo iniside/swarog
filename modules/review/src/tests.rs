@@ -22,8 +22,8 @@ use sqlx::PgPool;
 use testdb::test_pool;
 
 use crate::service::{
-    decode_cursor, encode_cursor, resolve_limit, MALFORMED_CURSOR, MAX_CURSOR_MICROS, NO_MERGE_REQUEST, NO_REPOSITORY,
-    OPEN_EXISTS, UNKNOWN_REVIEWER,
+    cursor_over_cap, decode_cursor, encode_cursor, resolve_limit, MALFORMED_CURSOR, MAX_CURSOR_MICROS, NO_MERGE_REQUEST,
+    NO_REPOSITORY, OPEN_EXISTS, UNKNOWN_REVIEWER,
 };
 use crate::{Review, Service};
 
@@ -42,7 +42,9 @@ fn malformed_or_oversized_cursor_is_invalid() {
         assert_eq!(decode_cursor(bad).unwrap_err().status, opsapi::Status::Invalid, "{bad}");
     }
     let long = "A".repeat(MAX_CURSOR_BYTES + 1);
-    assert_eq!(decode_cursor(&long).unwrap_err().status, opsapi::Status::Invalid);
+    let e = decode_cursor(&long).unwrap_err();
+    assert_eq!(e.status, opsapi::Status::Invalid);
+    assert_eq!(e.msg, cursor_over_cap());
     // A position Postgres cannot turn into a timestamp is malformed, not an Internal from the store.
     for micros in [-1, i64::MIN, MAX_CURSOR_MICROS + 1, i64::MAX] {
         let e = decode_cursor(&encode_cursor(&(micros, ID.to_string()))).unwrap_err();
