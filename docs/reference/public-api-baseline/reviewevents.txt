@@ -1,0 +1,217 @@
+# cargo-public-api 0.52.0 -- regenerate via cargo run -p verifyctl -- --bless-public-api
+pub mod reviewevents
+pub struct reviewevents::Closed
+pub reviewevents::Closed::actor_handle: alloc::string::String
+pub reviewevents::Closed::actor_id: alloc::string::String
+pub reviewevents::Closed::author_id: alloc::string::String
+pub reviewevents::Closed::merge_request_id: alloc::string::String
+pub reviewevents::Closed::repository: alloc::string::String
+pub reviewevents::Closed::title: alloc::string::String
+impl core::clone::Clone for reviewevents::Closed
+pub fn reviewevents::Closed::clone(&self) -> Self
+impl core::cmp::Eq for reviewevents::Closed
+impl core::cmp::PartialEq for reviewevents::Closed
+pub fn reviewevents::Closed::eq(&self, &Self) -> bool
+impl core::fmt::Debug for reviewevents::Closed
+pub fn reviewevents::Closed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for reviewevents::Closed
+impl serde_core::ser::Serialize for reviewevents::Closed
+pub fn reviewevents::Closed::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewevents::Closed
+pub fn reviewevents::Closed::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewevents::Closed
+impl core::marker::Freeze for reviewevents::Closed
+impl core::marker::Send for reviewevents::Closed
+impl core::marker::Sync for reviewevents::Closed
+impl core::marker::Unpin for reviewevents::Closed
+impl core::marker::UnsafeUnpin for reviewevents::Closed
+impl core::panic::unwind_safe::RefUnwindSafe for reviewevents::Closed
+impl core::panic::unwind_safe::UnwindSafe for reviewevents::Closed
+pub struct reviewevents::Commented
+pub reviewevents::Commented::actor_handle: alloc::string::String
+pub reviewevents::Commented::actor_id: alloc::string::String
+pub reviewevents::Commented::author_id: alloc::string::String
+pub reviewevents::Commented::body: alloc::string::String
+pub reviewevents::Commented::comment_id: alloc::string::String
+pub reviewevents::Commented::file: alloc::string::String
+pub reviewevents::Commented::line: i64
+pub reviewevents::Commented::merge_request_id: alloc::string::String
+pub reviewevents::Commented::repository: alloc::string::String
+pub reviewevents::Commented::revision: alloc::string::String
+pub reviewevents::Commented::thread_root: alloc::string::String
+pub reviewevents::Commented::title: alloc::string::String
+impl core::clone::Clone for reviewevents::Commented
+pub fn reviewevents::Commented::clone(&self) -> Self
+impl core::cmp::Eq for reviewevents::Commented
+impl core::cmp::PartialEq for reviewevents::Commented
+pub fn reviewevents::Commented::eq(&self, &Self) -> bool
+impl core::fmt::Debug for reviewevents::Commented
+pub fn reviewevents::Commented::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for reviewevents::Commented
+impl serde_core::ser::Serialize for reviewevents::Commented
+pub fn reviewevents::Commented::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewevents::Commented
+pub fn reviewevents::Commented::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewevents::Commented
+impl core::marker::Freeze for reviewevents::Commented
+impl core::marker::Send for reviewevents::Commented
+impl core::marker::Sync for reviewevents::Commented
+impl core::marker::Unpin for reviewevents::Commented
+impl core::marker::UnsafeUnpin for reviewevents::Commented
+impl core::panic::unwind_safe::RefUnwindSafe for reviewevents::Commented
+impl core::panic::unwind_safe::UnwindSafe for reviewevents::Commented
+pub struct reviewevents::Merged
+pub reviewevents::Merged::author_id: alloc::string::String
+pub reviewevents::Merged::merge_request_id: alloc::string::String
+pub reviewevents::Merged::repository: alloc::string::String
+pub reviewevents::Merged::source_head: alloc::string::String
+pub reviewevents::Merged::target_branch: alloc::string::String
+pub reviewevents::Merged::target_head: alloc::string::String
+pub reviewevents::Merged::title: alloc::string::String
+impl core::clone::Clone for reviewevents::Merged
+pub fn reviewevents::Merged::clone(&self) -> Self
+impl core::cmp::Eq for reviewevents::Merged
+impl core::cmp::PartialEq for reviewevents::Merged
+pub fn reviewevents::Merged::eq(&self, &Self) -> bool
+impl core::fmt::Debug for reviewevents::Merged
+pub fn reviewevents::Merged::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for reviewevents::Merged
+impl serde_core::ser::Serialize for reviewevents::Merged
+pub fn reviewevents::Merged::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewevents::Merged
+pub fn reviewevents::Merged::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewevents::Merged
+impl core::marker::Freeze for reviewevents::Merged
+impl core::marker::Send for reviewevents::Merged
+impl core::marker::Sync for reviewevents::Merged
+impl core::marker::Unpin for reviewevents::Merged
+impl core::marker::UnsafeUnpin for reviewevents::Merged
+impl core::panic::unwind_safe::RefUnwindSafe for reviewevents::Merged
+impl core::panic::unwind_safe::UnwindSafe for reviewevents::Merged
+pub struct reviewevents::Opened
+pub reviewevents::Opened::author_handle: alloc::string::String
+pub reviewevents::Opened::author_id: alloc::string::String
+pub reviewevents::Opened::draft: i64
+pub reviewevents::Opened::merge_request_id: alloc::string::String
+pub reviewevents::Opened::repository: alloc::string::String
+pub reviewevents::Opened::reviewer_ids: alloc::vec::Vec<alloc::string::String>
+pub reviewevents::Opened::source_branch: alloc::string::String
+pub reviewevents::Opened::target_branch: alloc::string::String
+pub reviewevents::Opened::title: alloc::string::String
+impl core::clone::Clone for reviewevents::Opened
+pub fn reviewevents::Opened::clone(&self) -> Self
+impl core::cmp::Eq for reviewevents::Opened
+impl core::cmp::PartialEq for reviewevents::Opened
+pub fn reviewevents::Opened::eq(&self, &Self) -> bool
+impl core::fmt::Debug for reviewevents::Opened
+pub fn reviewevents::Opened::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for reviewevents::Opened
+impl serde_core::ser::Serialize for reviewevents::Opened
+pub fn reviewevents::Opened::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewevents::Opened
+pub fn reviewevents::Opened::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewevents::Opened
+impl core::marker::Freeze for reviewevents::Opened
+impl core::marker::Send for reviewevents::Opened
+impl core::marker::Sync for reviewevents::Opened
+impl core::marker::Unpin for reviewevents::Opened
+impl core::marker::UnsafeUnpin for reviewevents::Opened
+impl core::panic::unwind_safe::RefUnwindSafe for reviewevents::Opened
+impl core::panic::unwind_safe::UnwindSafe for reviewevents::Opened
+pub struct reviewevents::Reopened
+pub reviewevents::Reopened::actor_handle: alloc::string::String
+pub reviewevents::Reopened::actor_id: alloc::string::String
+pub reviewevents::Reopened::author_id: alloc::string::String
+pub reviewevents::Reopened::merge_request_id: alloc::string::String
+pub reviewevents::Reopened::repository: alloc::string::String
+pub reviewevents::Reopened::title: alloc::string::String
+impl core::clone::Clone for reviewevents::Reopened
+pub fn reviewevents::Reopened::clone(&self) -> Self
+impl core::cmp::Eq for reviewevents::Reopened
+impl core::cmp::PartialEq for reviewevents::Reopened
+pub fn reviewevents::Reopened::eq(&self, &Self) -> bool
+impl core::fmt::Debug for reviewevents::Reopened
+pub fn reviewevents::Reopened::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for reviewevents::Reopened
+impl serde_core::ser::Serialize for reviewevents::Reopened
+pub fn reviewevents::Reopened::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewevents::Reopened
+pub fn reviewevents::Reopened::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewevents::Reopened
+impl core::marker::Freeze for reviewevents::Reopened
+impl core::marker::Send for reviewevents::Reopened
+impl core::marker::Sync for reviewevents::Reopened
+impl core::marker::Unpin for reviewevents::Reopened
+impl core::marker::UnsafeUnpin for reviewevents::Reopened
+impl core::panic::unwind_safe::RefUnwindSafe for reviewevents::Reopened
+impl core::panic::unwind_safe::UnwindSafe for reviewevents::Reopened
+pub struct reviewevents::Reviewed
+pub reviewevents::Reviewed::actor_handle: alloc::string::String
+pub reviewevents::Reviewed::actor_id: alloc::string::String
+pub reviewevents::Reviewed::author_id: alloc::string::String
+pub reviewevents::Reviewed::body: alloc::string::String
+pub reviewevents::Reviewed::comment_id: alloc::string::String
+pub reviewevents::Reviewed::merge_request_id: alloc::string::String
+pub reviewevents::Reviewed::repository: alloc::string::String
+pub reviewevents::Reviewed::title: alloc::string::String
+pub reviewevents::Reviewed::verdict: alloc::string::String
+impl core::clone::Clone for reviewevents::Reviewed
+pub fn reviewevents::Reviewed::clone(&self) -> Self
+impl core::cmp::Eq for reviewevents::Reviewed
+impl core::cmp::PartialEq for reviewevents::Reviewed
+pub fn reviewevents::Reviewed::eq(&self, &Self) -> bool
+impl core::fmt::Debug for reviewevents::Reviewed
+pub fn reviewevents::Reviewed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for reviewevents::Reviewed
+impl serde_core::ser::Serialize for reviewevents::Reviewed
+pub fn reviewevents::Reviewed::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewevents::Reviewed
+pub fn reviewevents::Reviewed::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewevents::Reviewed
+impl core::marker::Freeze for reviewevents::Reviewed
+impl core::marker::Send for reviewevents::Reviewed
+impl core::marker::Sync for reviewevents::Reviewed
+impl core::marker::Unpin for reviewevents::Reviewed
+impl core::marker::UnsafeUnpin for reviewevents::Reviewed
+impl core::panic::unwind_safe::RefUnwindSafe for reviewevents::Reviewed
+impl core::panic::unwind_safe::UnwindSafe for reviewevents::Reviewed
+pub struct reviewevents::Updated
+pub reviewevents::Updated::actor_handle: alloc::string::String
+pub reviewevents::Updated::actor_id: alloc::string::String
+pub reviewevents::Updated::added_reviewer_ids: alloc::vec::Vec<alloc::string::String>
+pub reviewevents::Updated::author_id: alloc::string::String
+pub reviewevents::Updated::change: alloc::string::String
+pub reviewevents::Updated::draft: i64
+pub reviewevents::Updated::merge_request_id: alloc::string::String
+pub reviewevents::Updated::repository: alloc::string::String
+pub reviewevents::Updated::reviewer_ids: alloc::vec::Vec<alloc::string::String>
+pub reviewevents::Updated::title: alloc::string::String
+impl core::clone::Clone for reviewevents::Updated
+pub fn reviewevents::Updated::clone(&self) -> Self
+impl core::cmp::Eq for reviewevents::Updated
+impl core::cmp::PartialEq for reviewevents::Updated
+pub fn reviewevents::Updated::eq(&self, &Self) -> bool
+impl core::fmt::Debug for reviewevents::Updated
+pub fn reviewevents::Updated::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for reviewevents::Updated
+impl serde_core::ser::Serialize for reviewevents::Updated
+pub fn reviewevents::Updated::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewevents::Updated
+pub fn reviewevents::Updated::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewevents::Updated
+impl core::marker::Freeze for reviewevents::Updated
+impl core::marker::Send for reviewevents::Updated
+impl core::marker::Sync for reviewevents::Updated
+impl core::marker::Unpin for reviewevents::Updated
+impl core::marker::UnsafeUnpin for reviewevents::Updated
+impl core::panic::unwind_safe::RefUnwindSafe for reviewevents::Updated
+impl core::panic::unwind_safe::UnwindSafe for reviewevents::Updated
+pub const reviewevents::CHANGE_READY: &str
+pub const reviewevents::CHANGE_REVIEWERS: &str
+pub static reviewevents::CLOSED: std::sync::lazy_lock::LazyLock<bus::EventType<reviewevents::Closed>>
+pub static reviewevents::COMMENTED: std::sync::lazy_lock::LazyLock<bus::EventType<reviewevents::Commented>>
+pub static reviewevents::MERGED: std::sync::lazy_lock::LazyLock<bus::EventType<reviewevents::Merged>>
+pub static reviewevents::OPENED: std::sync::lazy_lock::LazyLock<bus::EventType<reviewevents::Opened>>
+pub static reviewevents::REOPENED: std::sync::lazy_lock::LazyLock<bus::EventType<reviewevents::Reopened>>
+pub static reviewevents::REVIEWED: std::sync::lazy_lock::LazyLock<bus::EventType<reviewevents::Reviewed>>
+pub static reviewevents::UPDATED: std::sync::lazy_lock::LazyLock<bus::EventType<reviewevents::Updated>>
