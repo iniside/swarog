@@ -102,15 +102,17 @@ Lore paths are relative to the read-only v0.14.0 clone.
    reviewers) enforced in the op and mapped in the conformance input policy. Ids are opaque, not sequential.
 3. **Authorization**: every op asks `AuthzQuery::actions(caller, "lore", repository)` and needs `read`; an MR in a
    repository the caller cannot read is NotFound, never Forbidden. Authz unreachable is Unavailable. Only the author
-   runs `update`; anyone with `read` comments, reviews, closes and reopens (R2). A merged MR cannot be reopened.
+   runs `ready` and `set_reviewers`; anyone with `read` comments, reviews, closes and reopens (R2). A merged MR
+   cannot be reopened.
 4. **Player ops** (`#[http]`): `list` (by repository and state, keyset cursor in the body), `get` (MR with reviewers,
    approvals count and comments page), `create`, `ready` (clear draft), `set_reviewers` (replace the list),
    `comment` (optional file/line/revision, optional thread root), `resolve` (thread), `review`
-   (approve | request changes, optional body), `viewed` (mark/unmark a file at a revision), `close`, `reopen`.
+   (approve | request changes, optional body), `viewed` (mark/unmark a file at a revision), `viewed_files` (the
+   caller's own marks, keyset-paged), `close`, `reopen`.
    Requirements beyond the roadmap's six: `get` is the only read of comments and reviewer states; `resolve` writes
-   the roadmap's `resolved` column; `viewed` writes its viewed-files table; `ready` and `set_reviewers` exist only
-   to clear `draft` and to change reviewers after create (title, description and labels are set at create and not
-   editable).
+   the roadmap's `resolved` column; `viewed` writes its viewed-files table and `viewed_files` reads it back; `ready`
+   and `set_reviewers` exist only to clear `draft` and to change reviewers after create (title, description and
+   labels are set at create and not editable).
    Reviewers are named by handle and resolved through `accountsapi::Directory` (unknown handle Invalid); handles are
    stored as a snapshot. `create` reads the source and target heads over `loreapi::branch_head`; source == target is
    Invalid; one open MR per (repository, source, target), a second is Conflict.
@@ -194,11 +196,14 @@ Per-step verification is the touched crates' tests or a build (owner 2026-12-01)
 - (c) Tests per op: refusals, thread root in another MR refused, resolve of a non-root refused, emits.
 - (d) `[opus]` core-implementer.
 
-### Step 10d3: update, close, reopen, audit sinks
+### Step 10d3: ready, set_reviewers, close, reopen, audit sinks
 
-- (a) the three ops and `review.updated/closed/reopened`; `modules/audit` seven sinks and its drift test
+- (a) the four ops and `review.updated/closed/reopened`; `modules/audit` seven sinks and its drift test
   (`modules/audit/src/tests.rs`).
-- (c) Tests: only the author updates; reopen of a merged MR refused; audit sinks store each topic.
+- (c) Tests: a non-author gets Forbidden on `ready` and on `set_reviewers`; `ready` on a non-draft is Invalid;
+  `ready` or `set_reviewers` on a closed or merged MR is Conflict; the author's own handle in `set_reviewers` is
+  Invalid; `[]` clears every reviewer; an unchanged list emits no event; reopen of a merged MR refused; audit sinks
+  store each topic.
 - (d) `[opus]` core-implementer.
 
 ### Step 10e: source tracking and merged detection
@@ -272,10 +277,15 @@ Execution order: 10a1, 10a2, 10b, 10c, 10d1, 10d2, 10d3, 10e, 10f, 10g, 10h, 10i
 - 2026-12-02, the second 10a2 review fix (owner: "ok to zrob"): a spent `WALK_DEADLINE` answers Unavailable, nothing
   merged, so the merge-check worker retries it; `truncated: true` now means only `MAX_WALK` or `MAX_CALLS` spent.
 - 2026-12-02, the 10c review fix (owner ruled on the review findings): `update` is split into `ready` (author only,
-  clears `draft`, Invalid when not a draft) and `set_reviewers` (wire `review.setReviewers`; author only, replaces the whole list and answers it;
-  the author's own handle is Invalid); both, `comment` and `resolve` act only on an open MR (closed or merged is
-  Conflict), so the author-only rule of invariant 3 covers both new ops. `review.reviewed` carries the review body; a
-  review with a body emits only `review.reviewed`, never `review.commented`. `review.commented` carries `revision`.
-  `get` no longer returns viewed files and no op reads them back; `MAX_VIEWED_FILES` stays, and re-marking an
-  already-viewed file at the cap is not Conflict. `list` with an unknown state is Invalid. The player ops are now
-  eleven.
+  clears `draft`, Invalid when not a draft) and `set_reviewers` (wire `review.setReviewers`; author only, replaces
+  the whole list and answers it; the author's own handle is Invalid); `ready`, `set_reviewers`, `comment` and
+  `resolve` act only on an open MR (closed or merged is Conflict), so the author-only rule of invariant 3 covers both
+  new ops. `review.reviewed` carries the review body; a review with a body emits only `review.reviewed`, never
+  `review.commented`. `review.commented` carries `revision`. `get` no longer returns viewed files and no op reads
+  them back; `MAX_VIEWED_FILES` stays, and re-marking an already-viewed file at the cap is not Conflict. `list` with
+  an unknown state is Invalid. The player ops are now eleven.
+- 2026-12-02, the second 10c review fix (owner: viewed marks get a paged reader, option A): `viewed_files` (wire
+  `review.viewedFiles`, `#[retry_safe]`, success 200) pages the caller's own marks on one MR by `file` with the
+  body cursor and `MAX_PAGE_LIMIT`; 10d2 implements it with `viewed`, so the player ops are twelve. `viewed` on a
+  closed or merged MR is Conflict and its `revision` is exactly `REVISION_LEN`. `review.updated` carries `change`
+  (`ready` or `reviewers`); a `set_reviewers` with an unchanged list emits nothing.

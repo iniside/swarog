@@ -33,12 +33,21 @@ pub struct Opened {
     pub reviewer_ids: Vec<String>,
 }
 
-/// The author marked a draft ready (`reviewapi::Player::ready`) or set the reviewers
-/// (`reviewapi::Player::set_reviewers`). `reviewer_ids` is the whole new set,
-/// `added_reviewer_ids` the players in it who were not reviewers before.
+/// [`Updated::change`] when the author marked a draft ready (`reviewapi::Player::ready`).
+pub const CHANGE_READY: &str = "ready";
+
+/// [`Updated::change`] when the author set the reviewers (`reviewapi::Player::set_reviewers`).
+pub const CHANGE_REVIEWERS: &str = "reviewers";
+
+/// The author marked a draft ready or set the reviewers; `change` says which,
+/// [`CHANGE_READY`] or [`CHANGE_REVIEWERS`]. `reviewer_ids` is the whole current set,
+/// `added_reviewer_ids` the players in it who were not reviewers before (always empty on
+/// [`CHANGE_READY`]). A `set_reviewers` naming the same reviewers as before changes
+/// nothing and emits no `Updated`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Updated {
     pub merge_request_id: String,
+    pub change: String,
     pub repository: String,
     pub title: String,
     pub author_id: String,
@@ -159,7 +168,8 @@ const AUTHOR: &str = "player-1";
 /// Fully-POPULATED wire sample per defined `(topic, version)`: every field set, so serde's
 /// actual JSON keys land in the golden. Once topiccheck registers `reviewevents`, a silent
 /// `#[serde(rename)]` or a reshaped field fails its golden stage instead of poisoning
-/// retained durable JSON; until then no gate reads these samples.
+/// retained durable JSON; until then only this crate's unit test reads these samples and
+/// no blocking gate does.
 #[doc(hidden)]
 pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
     vec![
@@ -184,6 +194,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             1,
             serde_json::to_value(Updated {
                 merge_request_id: MR.to_string(),
+                change: CHANGE_REVIEWERS.to_string(),
                 repository: REPO.to_string(),
                 title: TITLE.to_string(),
                 author_id: AUTHOR.to_string(),

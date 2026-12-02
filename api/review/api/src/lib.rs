@@ -159,14 +159,30 @@ pub struct ReviewComment {
 
 /// The answer of [`Player::get`]: the merge request, its reviewers, the number of
 /// [`REVIEWER_APPROVED`] reviewers and one page of comments (oldest first; `next_cursor`
-/// is EMPTY on the last page). Viewed files are not in it: no op of this contract reads
-/// them back (see [`Player::viewed`]).
+/// is EMPTY on the last page). Viewed files are not in it: [`Player::viewed_files`] reads
+/// them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergeRequestView {
     pub merge_request: MergeRequest,
     pub reviewers: Vec<Reviewer>,
     pub approvals: i64,
     pub comments: Vec<ReviewComment>,
+    pub next_cursor: String,
+}
+
+/// A file the caller marked viewed by [`Player::viewed`], at the `revision` of its latest
+/// mark.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewedFile {
+    pub file: String,
+    pub revision: String,
+}
+
+/// One page of [`Player::viewed_files`], ordered by `file`. `next_cursor` is opaque and
+/// EMPTY when the page is the last one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewedFilePage {
+    pub items: Vec<ViewedFile>,
     pub next_cursor: String,
 }
 
@@ -234,12 +250,13 @@ pub trait Player: Send + Sync {
     async fn ready(&self, identity: Identity, merge_request_id: String) -> Result<MergeRequest, Error>;
 
     /// AUTHOR ONLY (anyone else gets [`opsapi::Status::Forbidden`] when they can read the
-    /// repository; the wire method is `review.setReviewers`): replaces the whole reviewer list by handle and answers the new list. A
-    /// reviewer who stays keeps their state, including one who added themselves by
-    /// [`Player::review`]; a reviewer left out loses their state and approval, so `[]`
-    /// removes every reviewer. An unknown handle, or the author's own, is Invalid. Only an
-    /// open merge request takes reviewers; a closed or merged one is
-    /// [`opsapi::Status::Conflict`].
+    /// repository; the wire method is `review.setReviewers`): replaces the whole reviewer
+    /// list by handle and answers the new list. A reviewer who stays keeps their state,
+    /// including one who added themselves by [`Player::review`]; a reviewer left out loses
+    /// their state and approval, so `[]` removes every reviewer. A list naming the same
+    /// reviewers as before is Ok, changes nothing and emits no `review.updated`. An unknown
+    /// handle, or the author's own, is Invalid. Only an open merge request takes reviewers;
+    /// a closed or merged one is [`opsapi::Status::Conflict`].
     #[http(verb = "POST", path = "/review/merge-requests/{id}/reviewers", auth = "player", success = 200,
            path_args(merge_request_id = "id"))]
     async fn set_reviewers(&self, identity: Identity, merge_request_id: String, reviewers: Vec<String>)
@@ -283,8 +300,11 @@ pub trait Player: Send + Sync {
         -> Result<Reviewer, Error>;
 
     /// `viewed` `1` marks `file` viewed by the caller at `revision` (replacing an earlier
-    /// mark), `0` removes the mark; anything else is Invalid. The marks are write-only in
-    /// this contract: no op reads them back.
+    /// mark), `0` removes the mark (removing an absent mark is Ok); anything else is
+    /// Invalid. `revision` is exactly [`REVISION_LEN`] characters on a mark and an unmark
+    /// alike; any other length, empty included, is Invalid. Only an open merge request takes
+    /// marks; a closed or merged one is [`opsapi::Status::Conflict`].
+    /// [`Player::viewed_files`] reads the marks back.
     #[http(verb = "POST", path = "/review/merge-requests/{id}/viewed", auth = "player", success = 204,
            path_args(merge_request_id = "id"))]
     async fn viewed(
@@ -295,6 +315,24 @@ pub trait Player: Send + Sync {
         revision: String,
         viewed: i64,
     ) -> Result<(), Error>;
+
+    /// The caller's own viewed marks on one merge request (never another player's), ordered
+    /// by `file` ascending in byte order and keyset-paged by `cursor`; readable in every
+    /// state. An empty `cursor` starts at the first file; `limit == 0` means
+    /// [`DEFAULT_PAGE_LIMIT`] and a `limit` above [`MAX_PAGE_LIMIT`] is clamped to it. A
+    /// negative `limit`, or a cursor that is malformed or longer than
+    /// [`MAX_CURSOR_BYTES`], is Invalid. A merge request in a repository the caller cannot
+    /// read is [`opsapi::Status::NotFound`]. The wire method is `review.viewedFiles`.
+    #[http(verb = "POST", path = "/review/merge-requests/{id}/viewed/list", auth = "player", success = 200,
+           path_args(merge_request_id = "id"))]
+    #[retry_safe]
+    async fn viewed_files(
+        &self,
+        identity: Identity,
+        merge_request_id: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<ViewedFilePage, Error>;
 
     /// Closes an open merge request; anyone with `read` may. A closed or merged one is
     /// [`opsapi::Status::Conflict`].

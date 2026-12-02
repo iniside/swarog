@@ -4,7 +4,7 @@ use crate::player_rpc;
 use opsapi::{ArgSource, AuthReq, RetryMode};
 use std::collections::{BTreeMap, BTreeSet};
 
-const READS: [&str; 2] = ["review.get", "review.list"];
+const READS: [&str; 3] = ["review.get", "review.list", "review.viewedFiles"];
 
 const MUTATIONS: [&str; 9] = [
     "review.close",
@@ -32,12 +32,12 @@ fn describe_covers_exactly_the_player_ops() {
 fn only_reads_are_retry_safe() {
     let by_method: BTreeMap<String, RetryMode> =
         player_rpc::describe().ops.into_iter().map(|o| (o.method, o.retry_mode)).collect();
-    for m in READS {
-        assert_eq!(by_method[m], RetryMode::OnceAfterReconnect, "{m}");
-    }
-    for m in MUTATIONS {
-        assert_eq!(by_method[m], RetryMode::Never, "{m}");
-    }
+    let expected: BTreeMap<String, RetryMode> = READS
+        .iter()
+        .map(|m| (m.to_string(), RetryMode::OnceAfterReconnect))
+        .chain(MUTATIONS.iter().map(|m| (m.to_string(), RetryMode::Never)))
+        .collect();
+    assert_eq!(by_method, expected);
 }
 
 #[test]
@@ -77,6 +77,7 @@ fn every_op_answers_its_success_code() {
         ("review.review", 200),
         ("review.setReviewers", 200),
         ("review.viewed", 204),
+        ("review.viewedFiles", 200),
     ]
     .into_iter()
     .map(|(m, s)| (m.to_string(), s))
