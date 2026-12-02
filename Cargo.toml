@@ -253,6 +253,9 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 windows-sys = "0.59"
 # Link-time registries (controlplane's `drawn_enums`): link sections, no code before main, no C.
 linkme = "0.3"
+# lore's ancestry walk checks a revision's state against its signature, as Lore hashes it. `pure`:
+# the portable Rust implementation, no C or assembly built.
+blake3 = { version = "1", default-features = false, features = ["std", "pure"] }
 
 # Identity stack for the accounts module (Step 6): argon2id password hashing (PHC
 # string format — byte-compatible with Go's $argon2id$v=19$m=…,t=…,p=…$salt$hash),

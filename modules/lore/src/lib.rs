@@ -35,8 +35,9 @@
 //! `/readyz` check `lore-bridge` is red when its loop died or this process leads with a stalled sweep.
 //!
 //! `register` provides `loreapi::Revisions` (`revisions.rs`), which `init` serves on the internal
-//! edge in both topologies: a branch's head read from loreserver over the bridge's config and token
-//! cache. With `LORE_GRPC_URL` unset it answers Unavailable.
+//! edge in both topologies: a branch's head, and which revisions a branch's history holds, read from
+//! loreserver over the bridge's config and token cache (`ancestry.rs` walks the history). With
+//! `LORE_GRPC_URL` unset it answers Unavailable.
 //!
 //! `init` contributes the admin provider (`admin.rs`, the Lore section's pages) in both topologies.
 //! It shares the bridge's config and token cache and builds its own loreserver client; with
@@ -57,6 +58,7 @@
 
 mod admin;
 mod admin_reads;
+mod ancestry;
 mod bridge;
 mod catalog;
 mod client;

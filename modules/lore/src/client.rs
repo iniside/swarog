@@ -13,7 +13,7 @@
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -43,11 +43,14 @@ use tonic::metadata::{AsciiMetadataValue, BinaryMetadataValue};
 use tonic::transport::{Channel, Endpoint};
 use tonic::{Code, Request, Streaming};
 
-use crate::bridge::{BridgeConfig, HealthTarget, Secret};
+use crate::bridge::{Bridge, BridgeConfig, HealthTarget, Secret};
 use crate::reconcile::{Branch, Lock, LoreReads, READ_DEADLINE};
 use crate::service::to_hex;
 use crate::store::RepositoryId;
 use crate::token::{SetupError, TokenCache};
+
+/// The Unavailable answer of a loreserver-backed call when no bridge is configured.
+pub(crate) const NO_LORESERVER: &str = "LORE_GRPC_URL is not set: lore has no loreserver to call";
 
 /// The request metadata loreserver reads a call's repository from.
 pub(crate) const PARTITION_KEY: &str = "lore-partition-bin";
@@ -90,11 +93,29 @@ pub(crate) struct NewRepository {
 }
 
 /// One revision of a `RevisionList` page: its signature and its serialized state header.
-#[cfg_attr(not(test), expect(dead_code, reason = "no caller outside the tests"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Revision {
     pub(crate) signature: Vec<u8>,
     pub(crate) state: Vec<u8>,
+}
+
+/// A loreserver client built on the first call over the bridge's config and token cache; the
+/// channel connects lazily. Without a bridge every call answers Unavailable [`NO_LORESERVER`].
+#[derive(Default)]
+pub(crate) struct LazyClient(OnceLock<LoreClient>);
+
+impl LazyClient {
+    pub(crate) fn get(&self, bridge: Option<&Bridge>) -> Result<&LoreClient, opsapi::Error> {
+        if let Some(client) = self.0.get() {
+            return Ok(client);
+        }
+        let bridge = bridge.ok_or_else(|| opsapi::Error::unavailable(NO_LORESERVER))?;
+        let client = LoreClient::new(&bridge.config, bridge.tokens.clone())
+            .map_err(|e| opsapi::Error::unavailable(format!("lore: no loreserver client: {e:#}")))?;
+        // A concurrent first call may have set it; either client is equivalent.
+        let _ = self.0.set(client);
+        Ok(self.0.get().expect("set above"))
+    }
 }
 
 pub(crate) struct LoreClient {
@@ -229,22 +250,32 @@ impl LoreClient {
         }))
     }
 
-    /// The `RevisionList` page of `repository` anchored at the revision `signature`, newest first.
-    /// It holds that revision and may hold newer ones.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no caller outside the tests"))]
-    pub(crate) async fn revision_list(&self, repository: &RepositoryId, signature: &[u8]) -> anyhow::Result<Vec<Revision>> {
+    /// The `RevisionList` page of `repository` anchored at the revision `signature`, newest first,
+    /// or `None` when loreserver knows no such revision (`NOT_FOUND`). It holds that revision and
+    /// may hold newer ones.
+    pub(crate) async fn revision_list(
+        &self,
+        repository: &RepositoryId,
+        signature: &[u8],
+    ) -> anyhow::Result<Option<Vec<Revision>>> {
         let items = self
             .authorized("RevisionList", |token| async move {
                 let start = revision_list_request::Start::Signature(Bytes::copy_from_slice(signature));
                 let message = RevisionListRequest { start: Some(start) };
                 let request = self.request(message, Some(repository), &token, Some(self.deadline))?;
-                Ok(RevisionServiceClient::new(self.channel.clone()).revision_list(request).await?.into_inner().items)
+                match RevisionServiceClient::new(self.channel.clone()).revision_list(request).await {
+                    Ok(answer) => Ok(Some(answer.into_inner().items)),
+                    Err(status) if status.code() == Code::NotFound => Ok(None),
+                    Err(status) => Err(status),
+                }
             })
             .await?;
-        Ok(items
-            .into_iter()
-            .map(|item| Revision { signature: item.signature.to_vec(), state: item.state.to_vec() })
-            .collect())
+        Ok(items.map(|items| {
+            items
+                .into_iter()
+                .map(|item| Revision { signature: item.signature.to_vec(), state: item.state.to_vec() })
+                .collect()
+        }))
     }
 
     /// loreserver's version, features, settings and host. `ServerInfo` needs no token and no

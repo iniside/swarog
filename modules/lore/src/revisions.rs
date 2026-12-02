@@ -1,24 +1,24 @@
 //! The `loreapi::Revisions` capability over the bridge's loreserver client: `branch_head` reads
-//! `BranchGet`; `merged_heads` answers Unavailable, no ancestry walk being wired. Without a
-//! configured bridge both answer Unavailable.
+//! `BranchGet`; `merged_heads` walks `RevisionList` pages (`ancestry.rs`). Without a configured
+//! bridge both answer Unavailable.
 
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
-use loreapi::{BranchHead, MergedHeads, Revisions, UNKNOWN_BRANCH};
+use loreapi::{BranchHead, MergedHeads, Revisions, MAX_CANDIDATES, NO_HEAD, UNKNOWN_BRANCH};
 use opsapi::Error;
 
-use crate::admin::NO_LORESERVER;
+use crate::ancestry::{self, Signature, NONE};
 use crate::bridge::Bridge;
-use crate::client::LoreClient;
-use crate::service::{from_hex, to_hex};
+use crate::client::{LazyClient, LoreClient};
+use crate::service::{from_hex, hex_array, to_hex};
+use crate::store::RepositoryId;
 
 /// Provided at `register`; `init` hands it the bridge.
 #[derive(Default)]
 pub(crate) struct LoreRevisions {
     bridge: OnceLock<Option<Arc<Bridge>>>,
-    /// Built on the first call; the channel connects lazily.
-    client: OnceLock<LoreClient>,
+    client: LazyClient,
 }
 
 impl LoreRevisions {
@@ -30,43 +30,66 @@ impl LoreRevisions {
     }
 
     fn lore(&self) -> Result<&LoreClient, Error> {
-        if let Some(client) = self.client.get() {
-            return Ok(client);
-        }
-        let bridge = self
-            .bridge
-            .get()
-            .and_then(Option::as_ref)
-            .ok_or_else(|| Error::unavailable(NO_LORESERVER))?;
-        let client = LoreClient::new(&bridge.config, bridge.tokens.clone())
-            .map_err(|e| Error::unavailable(format!("lore: no loreserver client: {e:#}")))?;
-        // A concurrent first call may have set it; either client is equivalent.
-        let _ = self.client.set(client);
-        Ok(self.client.get().expect("set above"))
+        self.client.get(self.bridge.get().and_then(Option::as_deref))
     }
+}
+
+/// The repository `hex` names, Invalid unless it is 32 lowercase hex characters.
+fn repository_id(hex: &str) -> Result<RepositoryId, Error> {
+    from_hex(hex).ok_or_else(|| Error::invalid("lore: a repository id is 32 lowercase hex characters"))
+}
+
+/// The revision `hex` names, Invalid unless it is 64 lowercase hex characters.
+fn revision(what: &str, hex: &str) -> Result<Signature, Error> {
+    hex_array(hex).ok_or_else(|| Error::invalid(format!("lore: {what} is not 64 lowercase hex characters")))
 }
 
 #[async_trait]
 impl Revisions for LoreRevisions {
     async fn branch_head(&self, repository: String, branch: String) -> Result<BranchHead, Error> {
-        let repository =
-            from_hex(&repository).ok_or_else(|| Error::invalid("lore: a repository id is 32 lowercase hex characters"))?;
+        let repository = repository_id(&repository)?;
         let branch = from_hex(&branch).ok_or_else(|| Error::invalid("lore: a branch id is 32 lowercase hex characters"))?;
-        match self.lore()?.branch_get(&repository, &branch).await {
-            Ok(Some(found)) => Ok(BranchHead { name: found.name, head: to_hex(&found.head) }),
-            Ok(None) => Err(Error::not_found(UNKNOWN_BRANCH)),
-            Err(e) => Err(Error::unavailable(format!("{e:#}"))),
+        let found = match self.lore()?.branch_get(&repository, &branch).await {
+            Ok(Some(found)) => found,
+            Ok(None) => return Err(Error::not_found(UNKNOWN_BRANCH)),
+            Err(e) => return Err(Error::unavailable(format!("{e:#}"))),
+        };
+        // loreserver answers a branch no revision was pushed to with an all-zero `latest`.
+        match Signature::try_from(found.head.as_slice()) {
+            Ok(NONE) => Err(Error::not_found(NO_HEAD)),
+            Ok(head) => Ok(BranchHead { name: found.name, head: to_hex(&head) }),
+            Err(_) if found.head.is_empty() => Err(Error::not_found(NO_HEAD)),
+            Err(_) => Err(Error::internal(format!(
+                "lore: loreserver answered a {}-byte head for branch {}",
+                found.head.len(),
+                to_hex(&branch)
+            ))),
         }
     }
 
     async fn merged_heads(
         &self,
-        _repository: String,
-        _head: String,
-        _stop_at: String,
-        _candidates: Vec<String>,
+        repository: String,
+        head: String,
+        stop_at: String,
+        candidates: Vec<String>,
     ) -> Result<MergedHeads, Error> {
-        self.lore()?;
-        Err(Error::unavailable("lore: merged_heads has no ancestry walk"))
+        let repository = repository_id(&repository)?;
+        let head = revision("head", &head)?;
+        let stop_at = revision("stop_at", &stop_at)?;
+        if candidates.len() > MAX_CANDIDATES {
+            return Err(Error::invalid(format!("lore: at most {MAX_CANDIDATES} candidates")));
+        }
+        let wanted = candidates
+            .iter()
+            .map(|candidate| revision("a candidate", candidate))
+            .collect::<Result<Vec<_>, _>>()?;
+        let (reached, truncated) = ancestry::merged(self.lore()?, &repository, head, stop_at, &wanted).await?;
+        let merged = candidates
+            .into_iter()
+            .zip(reached)
+            .filter_map(|(candidate, reached)| reached.then_some(candidate))
+            .collect();
+        Ok(MergedHeads { merged, truncated })
     }
 }

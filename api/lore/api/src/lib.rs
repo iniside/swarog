@@ -18,6 +18,9 @@ pub const MAX_CANDIDATES: usize = 100;
 /// loreserver knows no live branch of that id in that repository.
 pub const UNKNOWN_BRANCH: &str = "lore: unknown branch";
 
+/// The branch is live but holds no revision yet, so it has no head.
+pub const NO_HEAD: &str = "lore: the branch has no revision";
+
 /// A live branch as loreserver answers it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BranchHead {
@@ -42,12 +45,16 @@ pub struct MergedHeads {
 #[async_trait]
 pub trait Revisions: Send + Sync {
     /// The name and head of `branch` in `repository`. A malformed id is Invalid; a branch
-    /// loreserver does not know or answers deleted is NotFound [`UNKNOWN_BRANCH`].
+    /// loreserver does not know or answers deleted is NotFound [`UNKNOWN_BRANCH`], one with no
+    /// revision NotFound [`NO_HEAD`].
     #[retry_safe]
     async fn branch_head(&self, repository: String, branch: String) -> Result<BranchHead, Error>;
 
     /// Which `candidates` the history from `head` back to `stop_at` contains, as a revision or
-    /// as a parent of one, merge parents included. At most [`MAX_CANDIDATES`] candidates.
+    /// as a parent of one, merge parents included. At most [`MAX_CANDIDATES`] candidates. Every
+    /// revision is 64 lowercase hex characters; an all-zero `stop_at` walks to the first revision,
+    /// an all-zero `head` holds nothing. A revision loreserver does not know, or whose state does
+    /// not check out, is Internal naming it, never an answer without that candidate.
     #[retry_safe]
     async fn merged_heads(
         &self,

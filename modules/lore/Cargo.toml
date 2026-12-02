@@ -30,6 +30,8 @@ lore-wire = { workspace = true }
 loreapi = { workspace = true }
 lorerpc = { workspace = true }
 edge = { workspace = true }
+# The ancestry walk refuses a revision state that does not hash to its signature.
+blake3 = { workspace = true }
 # The durable plane, and lore's own event contract: `lore.repository_changed` is emitted in the
 # transaction that settles a registration.
 bus = { workspace = true }

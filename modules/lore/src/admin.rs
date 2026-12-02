@@ -16,7 +16,7 @@ use std::future::Future;
 use std::ops::Bound;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -44,7 +44,9 @@ use crate::admin_reads::{
     LockFilter, LockRow, LockScope, RepoDetail, RepoHit, RepoQuery, RepoRow, Tiles,
 };
 use crate::bridge::{Bridge, HealthTarget};
-use crate::client::{health, Answered, LoreClient, NewRepository, HEALTH_DEADLINE, HEALTH_PATH};
+use crate::client::{
+    health, Answered, LazyClient, LoreClient, NewRepository, HEALTH_DEADLINE, HEALTH_PATH, NO_LORESERVER,
+};
 use crate::catalog::KIND as AUTHZ_KIND;
 use crate::leader::Health;
 use crate::service::{from_hex, permissions, to_hex};
@@ -201,9 +203,6 @@ pub(crate) const PAGE_SIZE: usize = 25;
 /// What a value the table has none of shows.
 const NONE: &str = "—";
 
-/// The Unavailable answer of a loreserver-backed call when no bridge is configured.
-pub(crate) const NO_LORESERVER: &str = "LORE_GRPC_URL is not set: lore has no loreserver to call";
-
 pub(crate) struct LoreAdmin {
     /// Lore's schema, read by the table-backed panels.
     pool: PgPool,
@@ -211,8 +210,8 @@ pub(crate) struct LoreAdmin {
     query: Arc<dyn AuthzQuery>,
     /// The configured bridge, shared with the leader's session for its config and token cache.
     bridge: Option<Arc<Bridge>>,
-    /// Built on the first loreserver-backed call; the channel connects lazily.
-    client: OnceLock<LoreClient>,
+    /// Built on the first loreserver-backed call.
+    client: LazyClient,
     /// `LORE_HTTP_URL`, the health check's target; `None` when unset.
     health: Option<HealthTarget>,
     /// The bridge's lead and streams in this process; `None` without a bridge.
@@ -229,7 +228,7 @@ impl LoreAdmin {
         health: Option<HealthTarget>,
         clone_host: Option<String>,
     ) -> LoreAdmin {
-        LoreAdmin { pool, query, bridge, client: OnceLock::new(), health, lead: None, clone_host }
+        LoreAdmin { pool, query, bridge, client: LazyClient::default(), health, lead: None, clone_host }
     }
 
     /// Shows the streams of the bridge whose lead `lead` records.
@@ -239,15 +238,7 @@ impl LoreAdmin {
 
     /// The provider's loreserver client, built once over the bridge's token cache.
     fn lore(&self) -> Result<&LoreClient, Error> {
-        if let Some(client) = self.client.get() {
-            return Ok(client);
-        }
-        let bridge = self.bridge.as_ref().ok_or_else(|| Error::unavailable(NO_LORESERVER))?;
-        let client = LoreClient::new(&bridge.config, bridge.tokens.clone())
-            .map_err(|e| Error::unavailable(format!("lore: no loreserver client: {e:#}")))?;
-        // A concurrent first call may have set it; either client is equivalent.
-        let _ = self.client.set(client);
-        Ok(self.client.get().expect("set above"))
+        self.client.get(self.bridge.as_deref())
     }
 
     /// ServerInfo and, with an HTTP URL, a health check, side by side.

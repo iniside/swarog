@@ -387,13 +387,18 @@ pub(crate) fn to_hex(bytes: &[u8]) -> String {
 
 /// The id a resource names, `None` unless it is 32 lowercase hex characters.
 pub(crate) fn from_hex(resource: &str) -> Option<RepositoryId> {
-    let digits = resource.as_bytes();
-    if digits.len() != 32 || !digits.iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
+    hex_array(resource)
+}
+
+/// The `N` bytes `hex` spells, `None` unless it is `2 * N` lowercase hex characters.
+pub(crate) fn hex_array<const N: usize>(hex: &str) -> Option<[u8; N]> {
+    let digits = hex.as_bytes();
+    if digits.len() != 2 * N || !digits.iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
         return None;
     }
-    let mut id = [0u8; 16];
-    for (i, byte) in id.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&resource[2 * i..2 * i + 2], 16).ok()?;
+    let mut bytes = [0u8; N];
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()?;
     }
-    Some(id)
+    Some(bytes)
 }

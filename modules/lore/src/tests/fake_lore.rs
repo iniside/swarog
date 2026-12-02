@@ -73,8 +73,12 @@ pub(super) struct FakeState {
     pub(super) fail_branch_list: usize,
     /// The next `BranchList` notifies the first, then waits for the second before it answers.
     pub(super) hold_branch_list: Option<(Arc<Notify>, Arc<Notify>)>,
-    /// What every `RevisionList` answers.
+    /// The revisions `RevisionList` knows: a page anchored at one holds it, then its `parent[0]`
+    /// chain among these, at most `PAGE_ITEMS` in all; an unknown anchor is `NOT_FOUND`.
     pub(super) revisions: Vec<RevisionItem>,
+    /// Revisions every `RevisionList` page holds ahead of its anchor, as a cache-served page holds
+    /// revisions newer than the anchor.
+    pub(super) newer: Vec<RevisionItem>,
     /// The start anchor of each `RevisionList` it answered.
     pub(super) revision_starts: Vec<Option<revision_list_request::Start>>,
     /// The resources of each `Unlock` the fake answered.
@@ -120,6 +124,49 @@ pub(super) fn wire_branch(id: &[u8], name: &str, head: &[u8]) -> BranchListRespo
             ..Default::default()
         }),
     }
+}
+
+/// How many chain revisions one `RevisionList` page holds, as loreserver's.
+pub(super) const PAGE_ITEMS: usize = 100;
+
+/// A revision whose state is Lore's 320-byte `StateData` with `parents`, and whose signature is
+/// that state's `blake3`. `number` makes otherwise equal states distinct.
+pub(super) fn revision_item(number: u64, parents: [[u8; 32]; 2]) -> RevisionItem {
+    let mut state = vec![0u8; crate::ancestry::STATE_SIZE];
+    state[0..4].copy_from_slice(&crate::ancestry::STATE_MAGIC.to_le_bytes());
+    state[4..8].copy_from_slice(&2u32.to_le_bytes());
+    state[24..32].copy_from_slice(&number.to_le_bytes());
+    for (i, parent) in parents.iter().enumerate() {
+        let at = crate::ancestry::PARENTS_AT + 32 * i;
+        state[at..at + 32].copy_from_slice(parent);
+    }
+    signed(number, state)
+}
+
+/// A revision of `state`, signed with the state's `blake3`.
+pub(super) fn signed(number: u64, state: Vec<u8>) -> RevisionItem {
+    RevisionItem {
+        number,
+        signature: blake3::hash(&state).as_bytes().to_vec().into(),
+        state: state.into(),
+        ..Default::default()
+    }
+}
+
+/// The `RevisionList` page anchored at `anchor`: `newer`, then `anchor` and its `parent[0]` chain.
+fn revision_page(state: &FakeState, anchor: &[u8]) -> Option<Vec<RevisionItem>> {
+    let find = |signature: &[u8]| state.revisions.iter().find(|item| item.signature == signature).cloned();
+    let mut page = state.newer.clone();
+    let mut next = find(anchor)?;
+    for _ in 0..PAGE_ITEMS {
+        let parent = next.state.get(32..64).map(<[u8]>::to_vec);
+        page.push(next);
+        match parent.and_then(|parent| find(&parent)) {
+            Some(parent) => next = parent,
+            None => break,
+        }
+    }
+    Some(page)
 }
 
 pub(super) fn wire_lock(branch: &[u8], hash: &[u8], path: &str, owner: &str) -> WireLock {
@@ -312,8 +359,15 @@ impl RevisionService for FakeLore {
     async fn revision_list(&self, request: Request<RevisionListRequest>) -> Answer<RevisionListResponse> {
         self.check("RevisionList", &request)?;
         let mut state = self.state.lock().unwrap();
-        state.revision_starts.push(request.into_inner().start);
-        Ok(Response::new(RevisionListResponse { items: state.revisions.clone(), ..Default::default() }))
+        let start = request.into_inner().start;
+        state.revision_starts.push(start.clone());
+        let Some(revision_list_request::Start::Signature(anchor)) = start else {
+            return Err(GrpcStatus::invalid_argument("the fake anchors pages at a signature"));
+        };
+        match revision_page(&state, &anchor) {
+            Some(items) => Ok(Response::new(RevisionListResponse { items, ..Default::default() })),
+            None => Err(GrpcStatus::not_found("the fake knows no such revision")),
+        }
     }
 }
 
