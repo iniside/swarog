@@ -1,6 +1,4 @@
 # cargo-public-api 0.52.0 -- regenerate via cargo run -p verifyctl -- --bless-public-api
- Documenting loreapi v0.1.0 (G:\Projects\swarog\api\lore\api)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.90s
 pub mod loreapi
 pub mod loreapi::revisions_rpc
 pub struct loreapi::revisions_rpc::BranchHeadRequest
