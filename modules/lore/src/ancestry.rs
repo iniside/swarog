@@ -99,7 +99,8 @@ pub(crate) fn parents(signature: &Signature, state: &[u8]) -> Result<[Signature;
 }
 
 /// Which `candidates` the history from `head` holds, by index, and whether `budget`'s revisions
-/// or calls ran out first; past its deadline the walk is Unavailable. `stop_at` [`NONE`] walks to the first revision; `head` [`NONE`] holds nothing.
+/// or calls ran out first; past its deadline the walk is Unavailable. `stop_at` [`NONE`] walks to
+/// the first revision; `head` [`NONE`] holds nothing.
 pub(crate) async fn merged(
     lore: &LoreClient,
     repository: &RepositoryId,

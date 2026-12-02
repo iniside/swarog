@@ -439,6 +439,7 @@ async fn the_walk_is_unavailable_past_its_deadline() {
     let spent = Budget { revisions: MAX_WALK, calls: MAX_CALLS, deadline: Instant::now() };
     let e = ancestry::merged(&lore, &REPO, sig(&c[1]), ZERO, &[sig(&c[0])], spent).await.unwrap_err();
     assert_eq!(e.status, Status::Unavailable, "a slow loreserver is retried, not a size limit: {e:?}");
+    assert!(e.msg.contains("ancestry walk ran past its"), "the walk's own deadline, not a call error: {e:?}");
     let answer = ancestry::merged(&lore, &REPO, sig(&c[1]), ZERO, &[sig(&c[0])], Budget::per_request()).await.unwrap();
     assert_eq!(answer, (vec![true], false));
 }
