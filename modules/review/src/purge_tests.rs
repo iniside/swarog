@@ -65,6 +65,18 @@ async fn count(pool: &PgPool, sql: &str, key: &str) -> i64 {
     sqlx::query_scalar(sql).bind(key).fetch_one(pool).await.unwrap()
 }
 
+/// How many repositories hold a comment or reviewer row of `player_id` that still carries a handle.
+async fn handle_repositories(pool: &PgPool, player_id: &str) -> i64 {
+    count(
+        pool,
+        "SELECT count(DISTINCT repository) FROM review.merge_requests WHERE id IN \
+           (SELECT merge_request_id FROM review.comments WHERE author_id = $1 AND author_handle <> '' \
+            UNION SELECT merge_request_id FROM review.reviewers WHERE player_id = $1 AND handle <> '')",
+        player_id,
+    )
+    .await
+}
+
 async fn checks_in(pool: &PgPool, repository: &str) -> i64 {
     count(pool, "SELECT count(*) FROM review.merge_checks WHERE repository = $1", repository).await
 }
@@ -226,6 +238,49 @@ async fn a_fire_deletes_at_most_its_bound() {
     .await;
 }
 
+/// A player's handles count against the fire's bound one repository each: a fire clears at most its
+/// bound's repositories, leaves the player pending while any remain, and a player finished with
+/// handles cleared spends that many, so the next player waits for the next fire.
+#[tokio::test]
+async fn a_fire_clears_handles_in_at_most_its_bound_of_repositories() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let repositories: Vec<String> = (0..5).map(|_| lore_id()).collect();
+    let target = lore_id();
+    let p = pool.clone();
+    let mut gone = [player(), player()];
+    gone.sort();
+    let [first, second] = gone.clone();
+    with_purge_cleanup(&pool, repositories.clone(), gone.to_vec(), async move {
+        let _purges = PURGES.lock().await;
+        let author = reader(&f, &repositories[0], "Ann#0001");
+        f.directory.insert(&first, "Gus#0003");
+        f.directory.insert(&second, "Ida#0004");
+        for (i, repository) in repositories.iter().enumerate() {
+            f.authz.grant_read(&author, repository);
+            let commenter = if i < 4 { &first } else { &second };
+            f.authz.grant_read(commenter, repository);
+            let mr = create_plain(&f, &author, repository, &lore_id(), &target).await.unwrap();
+            comment_on(&f, commenter, &mr.id, "before deletion", "").await.unwrap();
+        }
+        player_deleted(&f, &p, &first).await;
+        player_deleted(&f, &p, &second).await;
+
+        assert_eq!(sweep(&f, &p, 2).await, 2);
+        assert_eq!((handle_repositories(&p, &first).await, handle_repositories(&p, &second).await), (2, 1));
+        assert!(!player_swept(&p, &first).await, "a player with handles left stays pending");
+        assert_eq!(sweep(&f, &p, 2).await, 2);
+        assert_eq!((handle_repositories(&p, &first).await, handle_repositories(&p, &second).await), (0, 1));
+        assert!(player_swept(&p, &first).await);
+        assert!(!player_swept(&p, &second).await, "the cleared handles spent the fire");
+        assert_eq!(sweep(&f, &p, 2).await, 1);
+        assert_eq!(handle_repositories(&p, &second).await, 0);
+        assert!(player_swept(&p, &second).await);
+        assert_eq!(sweep(&f, &p, 2).await, 0);
+    })
+    .await;
+}
+
 /// The test transaction plants the tombstone under the repository's lock; `create` waits on that
 /// lock and then sees the tombstone.
 #[tokio::test]
@@ -260,7 +315,7 @@ async fn a_create_waiting_on_the_planter_sees_the_tombstone() {
 /// The test transaction is `create`'s window: it holds the repository's lock, finds no tombstone
 /// and inserts. The planter waits on that lock, so the next sweep sees the insert.
 #[tokio::test]
-async fn a_create_racing_a_repository_sweep_leaves_nothing_live() {
+async fn a_create_holding_the_repository_lock_blocks_the_planter_and_the_next_sweep_removes_it() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());

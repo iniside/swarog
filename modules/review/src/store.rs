@@ -152,23 +152,26 @@ impl Store {
         Ok(())
     }
 
-    /// The players' locks in sorted order, held to the end of the transaction and taken before any
-    /// repository lock; answers which of `players` are purged. Every write storing a row attributed
-    /// to a player and the player sweep take them, and the sweep reads a player's rows only under the
-    /// lock, so a write that saw no tombstone commits before the sweep reads its rows.
+    /// The players' locks, each lock key once and in ascending key order (two players whose ids hash
+    /// alike share a key, so ordering by id could take shared keys in opposite orders), held to the end
+    /// of the transaction and taken before any repository lock; answers which of `players` are
+    /// purged. Every write storing a row attributed to a player and the player sweep take them, and
+    /// the sweep reads a player's rows only under the lock, so a write that saw no tombstone commits
+    /// before the sweep reads its rows.
     pub(crate) async fn lock_players_tx(&self, conn: &mut PgConnection, players: &[&str]) -> Result<Vec<String>, sqlx::Error> {
-        let mut sorted = players.to_vec();
-        sorted.sort_unstable();
-        sorted.dedup();
-        for player_id in &sorted {
-            sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
+        let keys: Vec<i32> = sqlx::query_scalar("SELECT DISTINCT hashtext(p) FROM unnest($1::text[]) AS p ORDER BY 1")
+            .bind(players)
+            .fetch_all(&mut *conn)
+            .await?;
+        for key in keys {
+            sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
                 .bind(PLAYER_LOCK_NS)
-                .bind(player_id)
+                .bind(key)
                 .execute(&mut *conn)
                 .await?;
         }
         sqlx::query_scalar("SELECT player_id FROM review.purged_players WHERE player_id = ANY($1)")
-            .bind(&sorted)
+            .bind(players)
             .fetch_all(conn)
             .await
     }
