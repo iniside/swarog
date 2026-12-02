@@ -54,6 +54,8 @@ services:
       - /ca/edge-ca.crt
       - --fronts
       - "${LOADGEN_FRONTS:-40,30,30}"
+      - --api-key
+      - "${LOADGEN_API_KEY:-dev-key-client}"
     command: [--out-dir, /out]
     environment:
       - LOADGEN_PLAYERS

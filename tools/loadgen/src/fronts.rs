@@ -29,7 +29,8 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use crate::stats::{FrontCounters, Stats};
 
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(30);
-pub const API_KEY: &str = "dev-key-client";
+/// The client API key `--api-key` defaults to: the dev stack's seeded client key.
+pub const DEFAULT_API_KEY: &str = "dev-key-client";
 
 /// (op, path wildcard, rpc param) for every `#[http(path_args(...))]` op loadgen calls.
 pub const PATH_ARGS: &[(&str, &str, &str)] = &[
@@ -173,17 +174,20 @@ pub struct FrontsConfig {
     pub quic_addr: String,
     pub server_name: String,
     pub ca: Option<PathBuf>,
+    pub api_key: String,
 }
 
 pub struct Fronts {
     http: reqwest::Client,
     http_base: Arc<str>,
+    api_key: Arc<str>,
     quic: Option<Arc<QuicTarget>>,
     ws_url: Option<Arc<str>>,
     stats: Arc<Stats>,
 }
 
 struct QuicTarget {
+    api_key: Arc<str>,
     addr: String,
     server_name: String,
     trust: TrustAnchor,
@@ -191,6 +195,8 @@ struct QuicTarget {
 
 impl Fronts {
     pub fn new(config: &FrontsConfig, used: &[Front], stats: Arc<Stats>) -> Result<Fronts, String> {
+        HeaderValue::from_str(&config.api_key).map_err(|_| format!("loadgen: --api-key {:?} is not a valid header value", config.api_key))?;
+        let api_key: Arc<str> = Arc::from(config.api_key.as_str());
         let http = reqwest::Client::builder().build().map_err(|err| format!("loadgen: build HTTP client: {err}"))?;
         let http_base: Arc<str> = Arc::from(config.http_base.trim_end_matches('/'));
         let quic = if used.contains(&Front::Quic) {
@@ -198,12 +204,12 @@ impl Fronts {
                 Some(ca) => DevCA::load_cert_only(&ca.to_string_lossy()).map_err(|err| format!("loadgen: load --ca {}: {err}", ca.display()))?,
                 None => TrustAnchor::system_roots(),
             };
-            Some(Arc::new(QuicTarget { addr: config.quic_addr.clone(), server_name: config.server_name.clone(), trust }))
+            Some(Arc::new(QuicTarget { api_key: Arc::clone(&api_key), addr: config.quic_addr.clone(), server_name: config.server_name.clone(), trust }))
         } else {
             None
         };
         let ws_url = if used.contains(&Front::Ws) { Some(Arc::from(ws_url(&http_base)?)) } else { None };
-        Ok(Fronts { http, http_base, quic, ws_url, stats })
+        Ok(Fronts { http, http_base, api_key, quic, ws_url, stats })
     }
 
     pub fn stats(&self) -> &Arc<Stats> {
@@ -211,7 +217,7 @@ impl Fronts {
     }
 
     pub fn http_conn(&self) -> HttpConn {
-        HttpConn { client: self.http.clone(), base: Arc::clone(&self.http_base), token: None }
+        HttpConn { client: self.http.clone(), base: Arc::clone(&self.http_base), api_key: Arc::clone(&self.api_key), token: None }
     }
 
     /// A QUIC player dials here; a WS player connects when [`Conn::authenticate`] gives it a bearer.
@@ -225,7 +231,7 @@ impl Fronts {
             }
             Front::Ws => {
                 let url = Arc::clone(self.ws_url.as_ref().expect("loadgen: Fronts::new derives the WS url of a run that uses it"));
-                Ok(Conn::Ws(WsConn::new(url, Arc::clone(&self.stats))))
+                Ok(Conn::Ws(WsConn::new(url, Arc::clone(&self.api_key), Arc::clone(&self.stats))))
             }
         }
     }
@@ -300,6 +306,7 @@ impl Conn {
 pub struct HttpConn {
     client: reqwest::Client,
     base: Arc<str>,
+    api_key: Arc<str>,
     token: Option<String>,
 }
 
@@ -309,7 +316,7 @@ impl HttpConn {
         let path = fill_path(op, row.path, &mut body);
         let method = Method::from_bytes(row.verb.as_bytes())
             .unwrap_or_else(|_| panic!("loadgen: {op} has an invalid verb {:?}", row.verb));
-        let mut request = self.client.request(method, format!("{}{path}", self.base)).header("X-Api-Key", API_KEY);
+        let mut request = self.client.request(method, format!("{}{path}", self.base)).header("X-Api-Key", &*self.api_key);
         if row.auth == "player" {
             if let Some(token) = &self.token {
                 request = request.bearer_auth(token);
@@ -347,7 +354,7 @@ impl QuicConn {
         }
         let client = self.client.as_ref().expect("loadgen: the QUIC client was dialed above");
         let token = if route(op).auth == "player" { self.token.as_deref() } else { None };
-        match client.call(op, token, Some(API_KEY), &invoke_payload(body)).await {
+        match client.call(op, token, Some(&*self.target.api_key), &invoke_payload(body)).await {
             Ok(bytes) => classify_envelope_bytes(&bytes),
             Err(err) => {
                 if matches!(err, edge::Error::Connection(_)) {
@@ -447,7 +454,9 @@ pub fn classify_quic_error(err: &edge::Error) -> Failure {
 type WsSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// How a socket ended: the typed close's `code` and `retryable`, or the RFC 6455 close code when
-/// the server sent no typed close (`1006` for a socket that dropped without one).
+/// the server sent no typed close. A protocol close frame without a typed close is final; a socket
+/// that dropped without any close frame (`1006`: a network drop, a server restart) is retryable, so
+/// the player's next call redials.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WsClose {
     pub code: String,
@@ -576,6 +585,7 @@ impl Pending {
 
 pub struct WsConn {
     url: Arc<str>,
+    api_key: Arc<str>,
     stats: Arc<Stats>,
     token: Option<String>,
     link: Option<WsLink>,
@@ -608,8 +618,8 @@ impl Drop for Waiting {
 }
 
 impl WsConn {
-    fn new(url: Arc<str>, stats: Arc<Stats>) -> WsConn {
-        WsConn { url, stats, token: None, link: None, refused: None, next_id: 1 }
+    fn new(url: Arc<str>, api_key: Arc<str>, stats: Arc<Stats>) -> WsConn {
+        WsConn { url, api_key, stats, token: None, link: None, refused: None, next_id: 1 }
     }
 
     async fn bind(&mut self, token: &str) -> Result<(), Failure> {
@@ -633,7 +643,7 @@ impl WsConn {
             let _ = tokio::time::timeout(Duration::from_secs(1), old.sink.close()).await;
         }
         let token = self.token.clone().expect("loadgen: a WS socket connects only with a bearer");
-        let opened = match tokio::time::timeout(CALL_TIMEOUT, open_ws(&self.url, &token)).await {
+        let opened = match tokio::time::timeout(CALL_TIMEOUT, open_ws(&self.url, &self.api_key, &token)).await {
             Ok(opened) => opened,
             Err(_) => Err(Unopened::Failed(Failure::Timeout)),
         };
@@ -700,11 +710,12 @@ enum Unopened {
     Closed(WsClose),
 }
 
-async fn open_ws(url: &str, token: &str) -> Result<(SplitSink<WsSocket, Message>, SplitStream<WsSocket>), Unopened> {
+async fn open_ws(url: &str, api_key: &str, token: &str) -> Result<(SplitSink<WsSocket, Message>, SplitStream<WsSocket>), Unopened> {
     let mut request = url.into_client_request().map_err(|_| Unopened::Failed(Failure::ConnectFailed))?;
     let bearer = HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| Unopened::Failed(Failure::ConnectFailed))?;
     request.headers_mut().insert(AUTHORIZATION, bearer);
-    request.headers_mut().insert(HeaderName::from_static("x-api-key"), HeaderValue::from_static(API_KEY));
+    let api_key = HeaderValue::from_str(api_key).map_err(|_| Unopened::Failed(Failure::ConnectFailed))?;
+    request.headers_mut().insert(HeaderName::from_static("x-api-key"), api_key);
     let (socket, _) = tokio_tungstenite::connect_async(request).await.map_err(|_| Unopened::Failed(Failure::ConnectFailed))?;
     let (sink, mut stream) = socket.split();
     loop {
@@ -741,7 +752,7 @@ async fn read_frames(mut stream: SplitStream<WsSocket>, pending: Arc<Pending>, s
             }
             Some(Ok(_)) => continue,
             Some(Err(_)) | None => {
-                pending.close(WsClose { code: "1006".to_string(), retryable: false });
+                pending.close(WsClose { code: "1006".to_string(), retryable: true });
                 return;
             }
         };

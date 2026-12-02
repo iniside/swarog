@@ -12,6 +12,7 @@ fn fronts(base: &str, used: &[Front]) -> Result<Fronts, String> {
         quic_addr: "127.0.0.1:9100".to_string(),
         server_name: "localhost".to_string(),
         ca: None,
+        api_key: "test-key".to_string(),
     };
     Fronts::new(&config, used, Arc::new(Stats::with_cells(crate::mix::cells(used))))
 }
@@ -136,7 +137,7 @@ async fn an_http_player_call_routes_by_the_catalog_and_sends_its_bearer() {
     let request = request.recv().expect("request");
     assert!(request.starts_with("POST /storage/loadgen/save HTTP/1.1\r\n"), "{request}");
     let lower = request.to_ascii_lowercase();
-    assert!(lower.contains("x-api-key: dev-key-client\r\n"), "{request}");
+    assert!(lower.contains("x-api-key: test-key\r\n"), "{request}");
     assert!(lower.contains("authorization: bearer tok\r\n"), "{request}");
     let body: Value = serde_json::from_str(request.split("\r\n\r\n").nth(1).expect("body")).expect("json body");
     assert_eq!(body, json!({"value": "{\"write\":2}", "expected_version": 1, "acl": ""}));
@@ -337,7 +338,7 @@ async fn a_ws_player_binds_by_headers_reconnects_on_a_retryable_close_and_stops_
     let base = format!("http://{}", listener.local_addr().expect("addr"));
     let server = tokio::spawn(async move {
         let (mut first, bearer, api_key) = ws_accept(&listener).await;
-        assert_eq!((bearer.as_str(), api_key.as_str()), ("Bearer a", API_KEY));
+        assert_eq!((bearer.as_str(), api_key.as_str()), ("Bearer a", "test-key"));
         send(&mut first, json!({"type": "ack", "connection_id": 1})).await;
         let (id, method) = next_invoke(&mut first).await;
         assert_eq!(method, "party.get");
@@ -377,6 +378,42 @@ async fn a_ws_player_binds_by_headers_reconnects_on_a_retryable_close_and_stops_
     let ws = report.fronts.iter().find(|counters| counters.front == Front::Ws).expect("ws counters");
     assert_eq!((ws.connections, ws.reconnects_after_close, ws.session_rebinds, ws.redials), (3, 1, 1, 0));
     assert_eq!((ws.connect_failures_outside_calls, ws.push_messages), (0, 1));
+}
+
+#[tokio::test]
+async fn a_dropped_ws_socket_redials_on_the_next_call_and_a_protocol_close_stays_final() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let server = tokio::spawn(async move {
+        let (mut first, _, _) = ws_accept(&listener).await;
+        send(&mut first, json!({"type": "ack", "connection_id": 1})).await;
+        next_invoke(&mut first).await;
+        drop(first);
+
+        let (mut second, _, _) = ws_accept(&listener).await;
+        send(&mut second, json!({"type": "ack", "connection_id": 2})).await;
+        let (id, _) = next_invoke(&mut second).await;
+        send(&mut second, json!({"type": "result", "id": id, "response": {"status": "Ok"}})).await;
+        next_invoke(&mut second).await;
+        let _ = second.close(None).await;
+        let redial = tokio::time::timeout(Duration::from_millis(300), listener.accept()).await;
+        assert!(redial.is_err(), "a protocol close is final and is not dialed again");
+    });
+    let fronts = fronts(&base, &[Front::Ws]).expect("fronts");
+    let mut conn = fronts.open(Front::Ws).await.expect("open");
+    conn.authenticate(&session("a", "r")).await.expect("bind");
+    let dropped = Outcome::Failed(Failure::WsClosed("1006".to_string()));
+    assert_eq!(conn.call("party.get", Value::Null).await, dropped, "the call in flight fails with the drop");
+    assert_eq!(conn.final_close(), None, "a drop without a close frame does not end the player");
+    assert_eq!(conn.call("party.get", Value::Null).await, Outcome::Ok(Value::Null), "the next call redials");
+    let closed = Outcome::Failed(Failure::WsClosed("1005".to_string()));
+    assert_eq!(conn.call("party.get", Value::Null).await, closed);
+    assert_eq!(conn.final_close(), Some(WsClose { code: "1005".to_string(), retryable: false }));
+    assert_eq!(conn.call("party.get", Value::Null).await, closed);
+    server.await.expect("server");
+    let report = fronts.stats().report("gen", 1);
+    let ws = report.fronts.iter().find(|counters| counters.front == Front::Ws).expect("ws counters");
+    assert_eq!((ws.connections, ws.reconnects_after_close, ws.redials), (2, 1, 0));
 }
 
 #[tokio::test]

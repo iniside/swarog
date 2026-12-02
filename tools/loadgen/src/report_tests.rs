@@ -170,7 +170,32 @@ fn generator(host: &str, ws_stopped: &[(&str, u64)], quic_micros: &[u64]) -> Gen
             op(Front::Ws, "setup.createGuest", &[500], &[("ok", 1)]),
         ],
         refresh: vec![RefreshReport { retries: 1, calls: op(Front::Ws, "accounts.refresh", &[700, 900], &[("ok", 1), ("rate_limited", 1)]) }],
+        windows: vec![window(WINDOW_START, Front::Quic, 10, 1, 50_000), window(WINDOW_START + WINDOW_MS, Front::Ws, 4, 0, 8_000)],
     }
+}
+
+// 22:13:20 UTC.
+const WINDOW_START: u64 = 1_700_000_000_000;
+
+fn window(start_unix_ms: u64, front: Front, calls: u64, failures: u64, latency_us_sum: u64) -> WindowReport {
+    WindowReport { start_unix_ms, front, calls, failures, latency_us_sum }
+}
+
+#[test]
+fn windows_merge_by_start_and_front_across_generators() {
+    let mut b = generator("b", &[], &[1]);
+    b.windows.push(window(WINDOW_START, Front::Http, 3, 3, 9_000));
+    b.windows.push(window(WINDOW_START + 2 * WINDOW_MS, Front::Quic, 1, 0, 100));
+    let merged = merge_generators(&[generator("a", &[], &[1]), b]).unwrap();
+    assert_eq!(
+        merged.windows,
+        vec![
+            window(WINDOW_START, Front::Http, 3, 3, 9_000),
+            window(WINDOW_START, Front::Quic, 20, 2, 100_000),
+            window(WINDOW_START + WINDOW_MS, Front::Ws, 8, 0, 16_000),
+            window(WINDOW_START + 2 * WINDOW_MS, Front::Quic, 1, 0, 100),
+        ]
+    );
 }
 
 #[test]
@@ -233,4 +258,8 @@ fn load_builds_the_report_from_a_run_directory() {
     assert!(markdown.contains("## Session refresh (client-side ms)"), "{markdown}");
     assert!(markdown.contains("| ws | 4 | 2 | ok=2 rate_limited=2 |"), "{markdown}");
     assert!(!markdown.contains("| ws | accounts.refresh |"), "a refresh is not an op row: {markdown}");
+    assert!(markdown.contains("## Throughput per 5 s window and front (client-side, loop ops only)"), "{markdown}");
+    assert!(markdown.contains("| 22:13:20 | quic | 20 | 4.0 | 10.0 | 5.0 |"), "{markdown}");
+    assert!(markdown.contains("| 22:13:25 | ws | 8 | 1.6 | 0.0 | 2.0 |"), "{markdown}");
+    assert!(markdown.contains("## HTTP throughput per 5 s window (server-side http_requests_total)"), "the server-side table stays: {markdown}");
 }

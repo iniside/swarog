@@ -13,12 +13,13 @@ use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use crate::fronts::{Conn, Failure, Front, Fronts, FrontsConfig, Outcome, Session, SessionKeeper, WsClose};
+use crate::fronts::{Conn, Failure, Front, Fronts, FrontsConfig, Outcome, Session, SessionKeeper, WsClose, DEFAULT_API_KEY};
 use crate::mix::{self, Action};
-use crate::stats::{GenReport, Stats};
+use crate::stats::{unix_ms_now, GenReport, Stats};
 
 pub const USAGE: &str = "loadgen drive [--http-base <url>] [--quic-addr <host:port>] [--server-name <name>] [--ca <file>] \
-[--players <n>] [--ramp-per-sec <r>] [--duration-secs <d>] [--think-ms <t>] [--fronts <http,quic,ws>] [--out-dir <dir>] [--smoke]";
+[--api-key <key>] [--players <n>] [--ramp-per-sec <r>] [--duration-secs <d>] [--think-ms <t>] [--fronts <http,quic,ws>] [--out-dir <dir>] \
+[--smoke]";
 
 const SMOKE_BUDGET: Duration = Duration::from_secs(120);
 const SMOKE_POLL: Duration = Duration::from_millis(250);
@@ -89,6 +90,7 @@ pub struct DriveArgs {
     pub quic_addr: String,
     pub server_name: String,
     pub ca: Option<PathBuf>,
+    pub api_key: String,
     pub players: usize,
     pub ramp_per_sec: u64,
     pub duration_secs: u64,
@@ -108,6 +110,7 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Dr
         quic_addr: "127.0.0.1:9100".to_string(),
         server_name: "localhost".to_string(),
         ca: None,
+        api_key: DEFAULT_API_KEY.to_string(),
         players: 100,
         ramp_per_sec: 50,
         duration_secs: 60,
@@ -130,6 +133,7 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Dr
             "--quic-addr" => drive.quic_addr = value,
             "--server-name" => drive.server_name = value,
             "--ca" => drive.ca = Some(PathBuf::from(value)),
+            "--api-key" => drive.api_key = value,
             "--players" => players = Some(value),
             "--ramp-per-sec" => ramp = Some(value),
             "--duration-secs" => duration = Some(value),
@@ -178,6 +182,7 @@ pub async fn run(args: DriveArgs) -> Result<bool, String> {
         quic_addr: args.quic_addr.clone(),
         server_name: args.server_name.clone(),
         ca: args.ca.clone(),
+        api_key: args.api_key.clone(),
     };
     let fronts = Arc::new(Fronts::new(&config, &used, Arc::clone(&stats))?);
     let assignment: Vec<Front> =
@@ -273,6 +278,8 @@ struct Player {
     writes: u64,
     rng: u64,
     ended: Option<WsClose>,
+    // Set once setup is done: from then on every call but a refresh counts in the throughput windows.
+    looping: bool,
 }
 
 impl PlayerRun {
@@ -294,10 +301,12 @@ impl PlayerRun {
             writes: 0,
             rng: 0x9E37_79B9_7F4A_7C15 ^ self.index as u64,
             ended: None,
+            looping: false,
         };
         if !player.setup(&fronts, self.partner, self.deadline).await {
             return;
         }
+        player.looping = true;
         if self.smoke {
             player.keep_session(true).await;
             for entry in mix::MIX {
@@ -362,7 +371,11 @@ impl Player {
     }
 
     fn record(&self, front: Front, op: &'static str, outcome: &Outcome, started: Instant) {
-        self.stats.record(front, op, outcome, started.elapsed());
+        let elapsed = started.elapsed();
+        self.stats.record(front, op, outcome, elapsed);
+        if self.looping && op != mix::REFRESH_OP {
+            self.stats.record_window(front, outcome, elapsed, unix_ms_now());
+        }
         if self.smoke {
             if let Outcome::Failed(failure) = outcome {
                 eprintln!("loadgen smoke: player {} {} {op}: {}", self.index, front.name(), failure.label());

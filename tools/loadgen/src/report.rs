@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::fronts::Front;
-use crate::stats::{FrontReport, GenReport, OpReport, RefreshReport};
+use crate::stats::{FrontReport, GenReport, OpReport, RefreshReport, WindowReport, WINDOW_MS};
 
 pub const PROJECT: &str = "swarog-loadgen";
 pub const HTTP_REQUESTS: &str = "http_requests_total";
@@ -327,6 +327,8 @@ pub struct Merged {
     pub fronts: Vec<FrontReport>,
     pub ops: Vec<OpReport>,
     pub refresh: Vec<RefreshReport>,
+    /// Every generator's windows summed by (window start, front), in that order.
+    pub windows: Vec<WindowReport>,
 }
 
 pub fn merge_generators(reports: &[GenReport]) -> Result<Merged, String> {
@@ -338,8 +340,10 @@ pub fn merge_generators(reports: &[GenReport]) -> Result<Merged, String> {
         fronts: Vec::new(),
         ops: Vec::new(),
         refresh: Vec::new(),
+        windows: Vec::new(),
     };
     let mut fronts: BTreeMap<Front, FrontReport> = BTreeMap::new();
+    let mut windows: BTreeMap<(u64, Front), WindowReport> = BTreeMap::new();
     let mut ops: BTreeMap<(Front, String), OpReport> = BTreeMap::new();
     let mut refresh: BTreeMap<Front, RefreshReport> = BTreeMap::new();
     for report in reports {
@@ -381,10 +385,19 @@ pub fn merge_generators(reports: &[GenReport]) -> Result<Merged, String> {
                 }
             }
         }
+        for window in &report.windows {
+            match windows.get_mut(&(window.start_unix_ms, window.front)) {
+                Some(total) => total.add(window),
+                None => {
+                    windows.insert((window.start_unix_ms, window.front), *window);
+                }
+            }
+        }
     }
     merged.fronts = fronts.into_values().collect();
     merged.ops = ops.into_values().collect();
     merged.refresh = refresh.into_values().collect();
+    merged.windows = windows.into_values().collect();
     Ok(merged)
 }
 
@@ -487,6 +500,35 @@ fn mib(bytes: f64) -> String {
     format!("{:.0} MiB", bytes / (1024.0 * 1024.0))
 }
 
+/// The per-front client-side windows. A window's rate is its calls over the full window width, so the
+/// first and last windows of a run, which the ramp and the deadline cut short, read low.
+fn windows_table(out: &mut String, windows: &[WindowReport]) {
+    out.push_str(&format!(
+        "\n## Throughput per {} s window and front (client-side, loop ops only)\n\n| window start (UTC) | front | calls | calls/s | failure % | mean ms |\n| --- | --- | --- | --- | --- | --- |\n",
+        WINDOW_MS / 1000
+    ));
+    for window in windows {
+        let secs = window.start_unix_ms / 1000 % 86_400;
+        let (failure_pct, mean_ms) = if window.calls == 0 {
+            ("-".to_string(), "-".to_string())
+        } else {
+            let calls = window.calls as f64;
+            (format!("{:.1}", window.failures as f64 * 100.0 / calls), format!("{:.1}", window.latency_us_sum as f64 / calls / 1000.0))
+        };
+        out.push_str(&format!(
+            "| {:02}:{:02}:{:02} | {} | {} | {:.1} | {} | {} |\n",
+            secs / 3600,
+            secs / 60 % 60,
+            secs % 60,
+            window.front.name(),
+            window.calls,
+            window.calls as f64 * 1000.0 / WINDOW_MS as f64,
+            failure_pct,
+            mean_ms
+        ));
+    }
+}
+
 pub fn markdown(title: &str, report: &Report) -> String {
     let mut out = format!("# Load run {title}\n\n");
     let load = &report.load;
@@ -556,6 +598,7 @@ pub fn markdown(title: &str, report: &Report) -> String {
             us(calls.max_us)
         ));
     }
+    windows_table(&mut out, &load.windows);
     let http = &report.http_server_duration;
     out.push_str(&format!(
         "\n## HTTP server-side duration (/metrics delta)\n\nRequests {}, mean {} ms, p50 <= {} ms, p95 <= {} ms, p99 <= {} ms.\n",

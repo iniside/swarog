@@ -1,10 +1,11 @@
-//! Per (front, op) latency histograms and outcome tallies for one generator, and the
-//! `gen-<HOSTNAME>.json` report that carries them to the runner, which merges the generators.
+//! Per (front, op) latency histograms and outcome tallies for one generator, per-front throughput
+//! windows of its loop calls, and the `gen-<HOSTNAME>.json` report that carries them to the runner,
+//! which merges the generators.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -24,9 +25,28 @@ pub fn new_histogram() -> Histogram<u64> {
     Histogram::new_with_bounds(1, HIST_MAX_US, HIST_SIGFIG).expect("loadgen: valid histogram bounds")
 }
 
+/// The width of a throughput window. Windows are aligned to wall-clock time, so the same window
+/// from every generator merges by its start.
+pub const WINDOW_MS: u64 = 5_000;
+
 pub fn record_elapsed(histogram: &mut Histogram<u64>, elapsed: Duration) {
-    let micros = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX).max(1);
-    histogram.saturating_record(micros);
+    histogram.saturating_record(micros(elapsed));
+}
+
+fn micros(elapsed: Duration) -> u64 {
+    u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX).max(1)
+}
+
+pub fn unix_ms_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// One front's loop calls that ended inside one window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct WindowTally {
+    calls: u64,
+    failures: u64,
+    latency_us_sum: u64,
 }
 
 struct Cell {
@@ -102,6 +122,9 @@ pub struct Stats {
     cells: HashMap<(Front, &'static str), Mutex<Cell>>,
     fronts: HashMap<Front, FrontCounters>,
     refresh_retries: HashMap<Front, AtomicU64>,
+    // Per front, the loop calls by the start (unix ms) of the window they ended in; refreshes and
+    // the player's setup calls are kept out by the player, which alone knows which phase it is in.
+    windows: HashMap<Front, Mutex<BTreeMap<u64, WindowTally>>>,
     pub players_started: AtomicU64,
     pub players_setup: AtomicU64,
 }
@@ -111,7 +134,9 @@ impl Stats {
         let mut cells = HashMap::new();
         let mut fronts = HashMap::new();
         let mut refresh_retries = HashMap::new();
+        let mut windows = HashMap::new();
         for key in keys {
+            windows.entry(key.0).or_insert_with(|| Mutex::new(BTreeMap::new()));
             let cell = Cell { histogram: new_histogram(), ok: 0, failures: Vec::new() };
             cells.insert(key, Mutex::new(cell));
             if key.0 != Front::Http {
@@ -121,7 +146,7 @@ impl Stats {
                 refresh_retries.insert(key.0, AtomicU64::new(0));
             }
         }
-        Stats { cells, fronts, refresh_retries, players_started: AtomicU64::new(0), players_setup: AtomicU64::new(0) }
+        Stats { cells, fronts, refresh_retries, windows, players_started: AtomicU64::new(0), players_setup: AtomicU64::new(0) }
     }
 
     pub fn front(&self, front: Front) -> &FrontCounters {
@@ -148,6 +173,18 @@ impl Stats {
             .get(&(front, op))
             .unwrap_or_else(|| panic!("loadgen: no stats cell for ({}, {op})", front.name()));
         cell.lock().expect("loadgen: stats cell poisoned").record(outcome, elapsed);
+    }
+
+    /// Counts a loop call that ended at `ended_unix_ms` in its front's window. The caller decides
+    /// what a loop call is: the player's own setup and its refreshes are not.
+    pub fn record_window(&self, front: Front, outcome: &Outcome, elapsed: Duration, ended_unix_ms: u64) {
+        let windows = self.windows.get(&front).unwrap_or_else(|| panic!("loadgen: no windows for front {}", front.name()));
+        let start = ended_unix_ms - ended_unix_ms % WINDOW_MS;
+        let mut windows = windows.lock().expect("loadgen: window tally poisoned");
+        let tally = windows.entry(start).or_default();
+        tally.calls += 1;
+        tally.failures += u64::from(matches!(outcome, Outcome::Failed(_)));
+        tally.latency_us_sum = tally.latency_us_sum.saturating_add(micros(elapsed));
     }
 
     /// Failed calls (ops and refreshes) plus failed connects no call recorded, so each failure counts once.
@@ -189,6 +226,19 @@ impl Stats {
         refresh.sort_by_key(|report| report.calls.front);
         let mut fronts: Vec<FrontReport> = self.fronts.iter().map(|(front, counters)| counters.report(*front)).collect();
         fronts.sort_by_key(|report| report.front);
+        let mut windows = Vec::new();
+        for (front, tallies) in &self.windows {
+            for (start, tally) in tallies.lock().expect("loadgen: window tally poisoned").iter() {
+                windows.push(WindowReport {
+                    start_unix_ms: *start,
+                    front: *front,
+                    calls: tally.calls,
+                    failures: tally.failures,
+                    latency_us_sum: tally.latency_us_sum,
+                });
+            }
+        }
+        windows.sort_by_key(|window| (window.start_unix_ms, window.front));
         GenReport {
             host: host.to_string(),
             players_planned,
@@ -197,6 +247,7 @@ impl Stats {
             fronts,
             ops,
             refresh,
+            windows,
         }
     }
 }
@@ -210,6 +261,27 @@ pub struct GenReport {
     pub fronts: Vec<FrontReport>,
     pub ops: Vec<OpReport>,
     pub refresh: Vec<RefreshReport>,
+    pub windows: Vec<WindowReport>,
+}
+
+/// One front's loop calls (no refresh, no setup cell) that ended in the [`WINDOW_MS`] window
+/// starting at `start_unix_ms`: the call count, the failed calls among them and their summed
+/// latency, so a mean survives merging generators.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowReport {
+    pub start_unix_ms: u64,
+    pub front: Front,
+    pub calls: u64,
+    pub failures: u64,
+    pub latency_us_sum: u64,
+}
+
+impl WindowReport {
+    pub fn add(&mut self, other: &WindowReport) {
+        self.calls += other.calls;
+        self.failures += other.failures;
+        self.latency_us_sum = self.latency_us_sum.saturating_add(other.latency_us_sum);
+    }
 }
 
 /// One front's session refreshes, kept apart from the op cells: every attempt's outcome and latency
@@ -223,7 +295,7 @@ pub struct RefreshReport {
 
 /// One front's connections. `connect_failures_outside_calls` are failed dials no op recorded (a
 /// player's first connect, a WS rebind after a refresh); a dial inside a call is that call's
-/// `connect_failed` outcome instead. `reconnects_after_close` follow a retryable WS close,
+/// `connect_failed` outcome instead. `reconnects_after_close` follow a retryable WS close (a typed one, or a drop without a close frame),
 /// `redials` replace a connection that failed or dropped, `session_rebinds` reconnect a WS socket
 /// with a refreshed token, and `players_stopped_by_close` counts, by close code, the players a final
 /// WS close ended.

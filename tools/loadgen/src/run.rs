@@ -11,10 +11,11 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::drive::FrontRatio;
+use crate::fronts::DEFAULT_API_KEY;
 use crate::report::{self, GenExit, PROJECT};
 
 pub const USAGE: &str = "loadgen run --players <n> --duration-secs <d> [--generators <g>] [--ramp-per-sec <r>] \
-[--fronts <http,quic,ws>] [--server-cpus <cpus>] [--smoke-only] [--fresh] [--down]";
+[--fronts <http,quic,ws>] [--server-cpus <cpus>] [--api-key <key>] [--smoke-only] [--fresh] [--down]";
 
 pub const PLAYERS_PER_GENERATOR: u64 = 25_000;
 pub const QUIC_PER_GENERATOR: u64 = 10_000;
@@ -50,6 +51,8 @@ pub struct RunArgs {
     pub fronts: String,
     /// The server container's CPU limit; the generators and postgres are not limited.
     pub server_cpus: String,
+    /// The client API key every generator presents.
+    pub api_key: String,
     pub smoke_only: bool,
     pub fresh: bool,
     pub down: bool,
@@ -62,6 +65,7 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
     let (mut players, mut generators, mut duration, mut ramp) = (None, None, None, None);
     let mut fronts = "40,30,30".to_string();
     let mut server_cpus = "1".to_string();
+    let mut api_key = DEFAULT_API_KEY.to_string();
     let (mut smoke_only, mut fresh, mut down) = (false, false, false);
     let mut rest = args.iter();
     while let Some(flag) = rest.next() {
@@ -69,7 +73,7 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
             "--smoke-only" => smoke_only = true,
             "--fresh" => fresh = true,
             "--down" => down = true,
-            "--players" | "--generators" | "--duration-secs" | "--ramp-per-sec" | "--fronts" | "--server-cpus" => {
+            "--players" | "--generators" | "--duration-secs" | "--ramp-per-sec" | "--fronts" | "--server-cpus" | "--api-key" => {
                 let value = rest.next().ok_or_else(|| format!("loadgen: {flag} needs a value\nusage: {USAGE}"))?;
                 match flag.as_str() {
                     "--players" => players = Some(number(flag, value)?),
@@ -77,6 +81,7 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
                     "--duration-secs" => duration = Some(number(flag, value)?),
                     "--ramp-per-sec" => ramp = Some(number(flag, value)?),
                     "--server-cpus" => server_cpus = cpus(value)?,
+                    "--api-key" => api_key = value.clone(),
                     _ => fronts = value.clone(),
                 }
             }
@@ -91,6 +96,7 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
         ramp_per_sec: 0,
         fronts,
         server_cpus,
+        api_key,
         smoke_only,
         fresh,
         down,
@@ -538,11 +544,12 @@ fn drive_generators(compose: &Compose, http: &Http, dir: &Path, args: &RunArgs) 
     }
 }
 
-/// The variables compose.loadgen.yaml reads: the generators' load and the server's CPU limit.
+/// The variables compose.loadgen.yaml reads: the generators' load and API key, and the server's CPU limit.
 fn compose_env(args: &RunArgs) -> Vec<(String, String)> {
     let mut env = vec![
         ("LOADGEN_FRONTS".to_string(), args.fronts.clone()),
         ("LOADGEN_SERVER_CPUS".to_string(), args.server_cpus.clone()),
+        ("LOADGEN_API_KEY".to_string(), args.api_key.clone()),
     ];
     if !args.smoke_only {
         env.push(("LOADGEN_PLAYERS".to_string(), args.players_per_generator.to_string()));

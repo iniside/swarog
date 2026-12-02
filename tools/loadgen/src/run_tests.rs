@@ -41,8 +41,20 @@ fn smoke_only_needs_no_load_size() {
     assert_eq!(run.generators, 0);
     assert_eq!(
         compose_env(&run),
-        vec![("LOADGEN_FRONTS".to_string(), "1,0,1".to_string()), ("LOADGEN_SERVER_CPUS".to_string(), "1".to_string())]
+        vec![
+            ("LOADGEN_FRONTS".to_string(), "1,0,1".to_string()),
+            ("LOADGEN_SERVER_CPUS".to_string(), "1".to_string()),
+            ("LOADGEN_API_KEY".to_string(), "dev-key-client".to_string())
+        ]
     );
+}
+
+#[test]
+fn the_api_key_reaches_the_generators_and_the_recorded_args() {
+    let run = parse(&args("--players 10 --duration-secs 10 --api-key other-client")).unwrap();
+    assert!(compose_env(&run).contains(&("LOADGEN_API_KEY".to_string(), "other-client".to_string())));
+    assert_eq!(serde_json::to_value(&run).unwrap()["api_key"], "other-client", "config.json records it under args");
+    assert!(parse(&args("--smoke-only --api-key")).is_err());
 }
 
 #[test]

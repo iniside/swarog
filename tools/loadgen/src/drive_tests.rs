@@ -21,7 +21,7 @@ fn env(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
 #[test]
 fn flags_parse_and_win_over_env() {
     let parsed = parse(
-        &args("--http-base http://server:8080 --players 7 --think-ms 10 --fronts 100,0,0 --out-dir /out --smoke"),
+        &args("--http-base http://server:8080 --players 7 --think-ms 10 --fronts 100,0,0 --out-dir /out --api-key k1 --smoke"),
         &env(&[("LOADGEN_PLAYERS", "99"), ("LOADGEN_DURATION_SECS", "30"), ("HOSTNAME", "abc123")]),
     )
     .expect("parse");
@@ -34,6 +34,7 @@ fn flags_parse_and_win_over_env() {
     assert_eq!(parsed.out_dir, PathBuf::from("/out"));
     assert!(parsed.smoke);
     assert_eq!(parsed.host, "abc123");
+    assert_eq!(parsed.api_key, "k1");
 }
 
 #[test]
@@ -42,6 +43,7 @@ fn defaults_are_the_plan_defaults() {
     assert_eq!(parsed.fronts, FrontRatio { http: 40, quic: 30, ws: 30 });
     assert_eq!(parsed.think_ms, 2000);
     assert_eq!(parsed.host, "local");
+    assert_eq!(parsed.api_key, "dev-key-client");
 }
 
 #[test]
@@ -177,6 +179,7 @@ fn fronts_for(base: &str, front: Front) -> Fronts {
         quic_addr: "127.0.0.1:9100".to_string(),
         server_name: "localhost".to_string(),
         ca: None,
+        api_key: DEFAULT_API_KEY.to_string(),
     };
     Fronts::new(&config, &[front], Arc::new(Stats::with_cells(mix::cells(&[front])))).expect("fronts")
 }
@@ -193,6 +196,7 @@ async fn player(fronts: &Fronts, front: Front, smoke: bool) -> Player {
         writes: 0,
         rng: 1,
         ended: None,
+        looping: false,
     }
 }
 
@@ -234,6 +238,32 @@ async fn a_completed_setup_counts_a_set_up_player() {
     assert!(player.setup(&fronts, Partner::Alone, deadline).await);
     assert_eq!(fronts.stats().players_setup.load(Ordering::Relaxed), 1);
     assert_eq!(player.storage_version, 1);
+}
+
+#[tokio::test]
+async fn only_loop_calls_count_in_the_throughput_windows() {
+    let guest = r#"{"token":"t","refresh_token":"r","access_expires_in_secs":900}"#;
+    let next = r#"{"token":"t2","refresh_token":"r2","access_expires_in_secs":900}"#;
+    let (base, _requests) = serve(vec![
+        success("accounts.createGuest", guest),
+        success("characters.create", "{}"),
+        success("storage.put", r#"{"version":1}"#),
+        success(mix::REFRESH_OP, next),
+        success("storage.put", r#"{"version":2}"#),
+    ]);
+    let fronts = fronts_for(&base, Front::Http);
+    let mut player = player(&fronts, Front::Http, false).await;
+    let deadline = player.deadline;
+    assert!(player.setup(&fronts, Partner::Alone, deadline).await);
+    assert!(fronts.stats().report("gen", 1).windows.is_empty(), "setup calls are not loop calls");
+    player.looping = true;
+    player.keep_session(true).await;
+    assert!(fronts.stats().report("gen", 1).windows.is_empty(), "a refresh is not a loop call");
+    player.act(&Action::StoragePut).await;
+    let report = fronts.stats().report("gen", 1);
+    let calls: Vec<(Front, u64, u64)> = report.windows.iter().map(|window| (window.front, window.calls, window.failures)).collect();
+    assert_eq!(calls, [(Front::Http, 1, 0)]);
+    assert_eq!(op_count(&report, "storage.put"), 2, "the op cell still holds the setup call");
 }
 
 #[tokio::test]

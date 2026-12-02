@@ -19,10 +19,10 @@ its database are never touched.
 - The server container is limited to 1 CPU by default (`--server-cpus`);
   generators and Postgres are not limited. A result is "what 1 CPU serves",
   not a capacity figure for a production host.
-- Latency is client-side for all three fronts. The server-side duration and
-  the per-window throughput come from `/metrics`, which covers HTTP only;
-  QUIC and WS invokes have no server-side latency and no per-window
-  throughput.
+- Latency is client-side for all three fronts, and so is the per-front
+  throughput per 5 s window. The server-side duration and the server-side
+  per-window throughput come from `/metrics`, which covers HTTP only; QUIC
+  and WS invokes have no server-side latency.
 - A few generator container IPs stand in for many client IPs, so the per-IP
   limits are raised (below); the run does not exercise them.
 - A failure at high player counts is a finding about the setup (possibly the
@@ -47,6 +47,7 @@ target/release/loadgen run --players 1000 --generators 2 --duration-secs 600
 | `--ramp-per-sec <r>` | player starts per second across all generators; default `2n / duration`, at least 1 |
 | `--fronts <http,quic,ws>` | player ratio, default `40,30,30` |
 | `--server-cpus <cpus>` | server container CPU limit, default `1` |
+| `--api-key <key>` | client API key every generator sends (`X-Api-Key` on HTTP and the WS upgrade, the QUIC call's key), default `dev-key-client`; recorded in `config.json` |
 | `--smoke-only` | bring the stack up, run the smoke generator, take snapshots, write the report; no load |
 | `--fresh` | `docker compose down -v` (the `swarog-loadgen` project only) first |
 | `--down` | `docker compose down` after the report |
@@ -108,7 +109,8 @@ The `loadgen` service is opt-in (`profiles: [loadgen]`, image
 `swarog-loadgen:local`, Dockerfile target `loadgen`), read-only with
 `cap_drop: [ALL]`, `nofile` 262144 and the full local port range. Its
 variables `LOADGEN_PLAYERS`, `LOADGEN_RAMP_PER_SEC` and `LOADGEN_DURATION_SECS`
-are per generator and set by the runner.
+are per generator and set by the runner, as are `LOADGEN_FRONTS` and
+`LOADGEN_API_KEY` (passed as `--fronts` and `--api-key`).
 
 `/metrics` is read from the server's HTTP port; the accounts dev seeds
 (`compose.dev.yaml`) let players be created as guests.
@@ -120,8 +122,13 @@ the refresh token at once; a used refresh token is never replayed. A failed
 refresh is retried once only when the outcome proves the token was not
 consumed (`rate_limited`, `connect_failed`). Refresh calls are counted apart
 from ops. A WS socket closed by the server for an expired session or a
-retryable close reconnects with the current token; a final close stops that
-player (`players_stopped_by_close`).
+retryable close reconnects with the current token on the player's next call,
+and so does a socket that dropped without a close frame (`1006`: a network
+drop, a server restart); the call in flight fails as `ws_closed_1006`. Both
+count as `reconnects after close`. There is no reconnect loop outside calls:
+the think time paces the redials. A typed non-retryable close, or a protocol
+close frame without a typed close, is final and stops that player
+(`players_stopped_by_close`).
 
 A WS player creates its guest over HTTP, because `/push` needs a bearer at the
 handshake. That call is recorded as the `setup.createGuest` op, not in the
@@ -133,7 +140,7 @@ for setup.
 | File | Content |
 | --- | --- |
 | `config.json` | run args, host HTTP port, the server environment (redacted), server CPU and memory limit, postgres command |
-| `gen-<container id>.json` | one per generator: per (front, op) counts, outcomes and latency percentiles, per-front connection counters, refresh cells |
+| `gen-<container id>.json` | one per generator: per (front, op) counts, outcomes and latency percentiles, per-front connection counters, refresh cells, per-front 5 s windows |
 | `generators.json` | final state and exit code of each generator |
 | `metrics-before.txt`, `metrics-after.txt` | raw `/metrics` |
 | `metrics-samples.jsonl` | `http_requests_total` sum every 5 s |
@@ -160,8 +167,17 @@ for setup.
 - **Session refresh:** per front, attempts, retries, outcomes, percentiles.
 - **HTTP server-side duration:** request count, mean, and p50 / p95 / p99 as
   histogram bucket upper bounds ("<="), from the `/metrics` delta.
+- **Throughput per 5 s window and front (client-side):** per window and
+  front, calls, calls/s, failure % and mean latency. Each generator counts a
+  call in the window it ended in; windows are aligned to wall-clock time
+  (start shown as UTC `hh:mm:ss`), so the runner sums the same window of
+  every generator. Only loop calls count: a player's setup calls (including
+  `setup.createGuest`) and its session refreshes do not. A rate is calls over
+  the full 5 s, so the first and last windows, cut by the ramp and the
+  deadline, read low. No percentiles per window.
 - **HTTP throughput per 5 s window:** requests and per-second rate from the
-  sampled `http_requests_total`. HTTP only.
+  sampled `http_requests_total` (server-side, seconds since the sampler
+  started, so its windows do not line up with the client-side ones). HTTP only.
 - **Containers:** server, postgres and generators; samples, CPU peak and mean
   (docker's % of one core, so above 100 on several cores), memory peak and mean.
 - **Postgres database delta and gauges:** `pg_stat_database` counters

@@ -118,3 +118,29 @@ fn recording_an_op_without_a_cell_is_a_programming_error() {
     let stats = Stats::with_cells(mix::cells(&[Front::Ws]));
     stats.record(Front::Ws, "accounts.createGuest", &Outcome::Ok(Value::Null), Duration::from_micros(1));
 }
+
+#[test]
+fn loop_calls_count_in_the_wall_clock_window_they_end_in() {
+    let stats = Stats::with_cells(mix::cells(&[Front::Http, Front::Ws]));
+    let ok = Outcome::Ok(Value::Null);
+    let failed = Outcome::Failed(Failure::Timeout);
+    // 1_700_000_000_000 is a window start; 4_999 ms later is still inside it.
+    stats.record_window(Front::Http, &ok, Duration::from_micros(1_000), 1_700_000_000_000);
+    stats.record_window(Front::Http, &failed, Duration::from_micros(3_000), 1_700_000_004_999);
+    stats.record_window(Front::Http, &ok, Duration::from_micros(500), 1_700_000_005_000);
+    stats.record_window(Front::Ws, &failed, Duration::from_micros(7), 1_700_000_001_234);
+    stats.record(Front::Ws, "party.get", &ok, Duration::from_micros(7));
+    let report = stats.report("gen-a", 1);
+    let window = |start_unix_ms, front, calls, failures, latency_us_sum| WindowReport { start_unix_ms, front, calls, failures, latency_us_sum };
+    assert_eq!(
+        report.windows,
+        vec![
+            window(1_700_000_000_000, Front::Http, 2, 1, 4_000),
+            window(1_700_000_000_000, Front::Ws, 1, 1, 7),
+            window(1_700_000_005_000, Front::Http, 1, 0, 500),
+        ],
+        "a cell record alone adds no window"
+    );
+    let decoded: GenReport = serde_json::from_str(&serde_json::to_string(&report).expect("encode")).expect("decode");
+    assert_eq!(decoded.windows, report.windows, "gen-*.json carries the windows");
+}
