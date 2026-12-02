@@ -406,4 +406,4 @@ Execution order: 10a1, 10a2, 10b, 10c, 10d1, 10d1b, 10d1c, 10d1d, 10d2, 10d3, 10
 - 2026-12-02, the 10f review fix: `create` and `set_reviewers` also take the locks of the named reviewers and answer a
   purged one Invalid like an unknown handle, since a reviewer row carries the reviewer's handle. A player sweep clears
   handles in at most the repositories its remaining budget allows, each counting one against `MRS_PER_FIRE`, so its
-  set of repository locks stays bounded.
+  set of repository locks stays bounded. Owner confirmed both ("ok moze zostac").
