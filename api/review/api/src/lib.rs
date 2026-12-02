@@ -58,8 +58,15 @@ pub const MAX_FILE_BYTES: usize = 1_024;
 /// that mark, so it is not Conflict at the cap.
 pub const MAX_VIEWED_FILES: usize = 1_000;
 
-/// Byte cap on the opaque paging cursor; a longer one is Invalid before it is decoded.
+/// Byte cap on the opaque paging cursor of [`Player::list`] and [`Player::get`]; a longer
+/// one is Invalid before it is decoded.
 pub const MAX_CURSOR_BYTES: usize = 256;
+
+/// Byte cap on the [`Player::viewed_files`] cursor, which is the base64url encoding,
+/// without padding, of the last file of the previous page; a longer one is Invalid before
+/// it is decoded. It is the padded length of a [`MAX_FILE_BYTES`] path, so the cursor for
+/// any path a mark can hold fits.
+pub const MAX_VIEWED_CURSOR_BYTES: usize = MAX_FILE_BYTES.div_ceil(3) * 4;
 
 /// Upper bound on a page `limit`; a larger value is clamped to it, not rejected.
 pub const MAX_PAGE_LIMIT: i64 = 100;
@@ -255,8 +262,8 @@ pub trait Player: Send + Sync {
     /// including one who added themselves by [`Player::review`]; a reviewer left out loses
     /// their state and approval, so `[]` removes every reviewer. A list naming the same
     /// reviewers as before is Ok, changes nothing and emits no `review.updated`. An unknown
-    /// handle, or the author's own, is Invalid. Only an open merge request takes reviewers;
-    /// a closed or merged one is [`opsapi::Status::Conflict`].
+    /// handle, the author's own, or a list naming one handle twice is Invalid. Only an open
+    /// merge request takes reviewers; a closed or merged one is [`opsapi::Status::Conflict`].
     #[http(verb = "POST", path = "/review/merge-requests/{id}/reviewers", auth = "player", success = 200,
            path_args(merge_request_id = "id"))]
     async fn set_reviewers(&self, identity: Identity, merge_request_id: String, reviewers: Vec<String>)
@@ -318,10 +325,11 @@ pub trait Player: Send + Sync {
 
     /// The caller's own viewed marks on one merge request (never another player's), ordered
     /// by `file` ascending in byte order and keyset-paged by `cursor`; readable in every
-    /// state. An empty `cursor` starts at the first file; `limit == 0` means
+    /// state. `cursor` is opaque: the base64url encoding, without padding, of the last
+    /// file of the previous page; empty starts at the first file. `limit == 0` means
     /// [`DEFAULT_PAGE_LIMIT`] and a `limit` above [`MAX_PAGE_LIMIT`] is clamped to it. A
     /// negative `limit`, or a cursor that is malformed or longer than
-    /// [`MAX_CURSOR_BYTES`], is Invalid. A merge request in a repository the caller cannot
+    /// [`MAX_VIEWED_CURSOR_BYTES`], is Invalid. A merge request in a repository the caller cannot
     /// read is [`opsapi::Status::NotFound`]. The wire method is `review.viewedFiles`.
     #[http(verb = "POST", path = "/review/merge-requests/{id}/viewed/list", auth = "player", success = 200,
            path_args(merge_request_id = "id"))]

@@ -16,3 +16,7 @@ rpc-macro = { workspace = true }
 async-trait = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+# Pins that MAX_VIEWED_CURSOR_BYTES holds the stated cursor encoding of a longest path.
+base64 = { workspace = true }

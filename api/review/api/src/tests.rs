@@ -1,6 +1,8 @@
 //! `describe()` for `review`: the routed op set, each op's path wildcard and its retry mode.
 
-use crate::player_rpc;
+use crate::{player_rpc, MAX_FILE_BYTES, MAX_VIEWED_CURSOR_BYTES};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
 use opsapi::{ArgSource, AuthReq, RetryMode};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,6 +32,9 @@ fn describe_covers_exactly_the_player_ops() {
 
 #[test]
 fn only_reads_are_retry_safe() {
+    let reads: BTreeSet<&str> = READS.into_iter().collect();
+    let overlap: Vec<&str> = MUTATIONS.into_iter().filter(|m| reads.contains(m)).collect();
+    assert!(overlap.is_empty(), "listed as both a read and a mutation: {overlap:?}");
     let by_method: BTreeMap<String, RetryMode> =
         player_rpc::describe().ops.into_iter().map(|o| (o.method, o.retry_mode)).collect();
     let expected: BTreeMap<String, RetryMode> = READS
@@ -83,4 +88,11 @@ fn every_op_answers_its_success_code() {
     .map(|(m, s)| (m.to_string(), s))
     .collect();
     assert_eq!(success, expected);
+}
+
+#[test]
+fn viewed_cursor_cap_holds_the_cursor_of_a_longest_path() {
+    let path = "a".repeat(MAX_FILE_BYTES);
+    let cursor = URL_SAFE_NO_PAD.encode(path.as_bytes());
+    assert!(cursor.len() <= MAX_VIEWED_CURSOR_BYTES, "{} > {MAX_VIEWED_CURSOR_BYTES}", cursor.len());
 }

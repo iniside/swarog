@@ -99,7 +99,9 @@ Lore paths are relative to the read-only v0.14.0 clone.
    state requested|approved|changes_requested); `comments` (mr, author, author handle, body, file, line, revision,
    thread root, resolved, created); `viewed_files` (mr, player, file, revision); `merge_checks` (pending pushes);
    `purged_players` and `purged_repositories` tombstones. Bounds on every string and list (title, body, labels,
-   reviewers) enforced in the op and mapped in the conformance input policy. Ids are opaque, not sequential.
+   reviewers) enforced in the op and mapped in the conformance input policy; that policy probes `viewed_files`' cursor
+   at its own cap `MAX_VIEWED_CURSOR_BYTES` (the padded base64url length of a `MAX_FILE_BYTES` path), not
+   `MAX_CURSOR_BYTES`. Ids are opaque, not sequential.
 3. **Authorization**: every op asks `AuthzQuery::actions(caller, "lore", repository)` and needs `read`; an MR in a
    repository the caller cannot read is NotFound, never Forbidden. Authz unreachable is Unavailable. Only the author
    runs `ready` and `set_reviewers`; anyone with `read` comments, reviews, closes and reopens (R2). A merged MR
@@ -192,8 +194,13 @@ Per-step verification is the touched crates' tests or a build (owner 2026-12-01)
 
 ### Step 10d2: comment, resolve, viewed, review
 
-- (a) the four ops and `review.commented`, `review.reviewed`.
+- (a) the five ops `comment`, `resolve`, `viewed`, `viewed_files` and `review`, and `review.commented`,
+  `review.reviewed`.
 - (c) Tests per op: refusals, thread root in another MR refused, resolve of a non-root refused, emits.
+  `viewed_files`: another player's marks never returned; no `read` on the repository = NotFound; readable on a closed
+  or merged MR; the cursor round-trips on a `MAX_FILE_BYTES` path; `limit` 0 (default), negative (Invalid) and
+  above `MAX_PAGE_LIMIT` (clamped). `viewed` on a closed or merged MR = Conflict; a `revision` not exactly
+  `REVISION_LEN` = Invalid on a mark and an unmark.
 - (d) `[opus]` core-implementer.
 
 ### Step 10d3: ready, set_reviewers, close, reopen, audit sinks
@@ -289,3 +296,6 @@ Execution order: 10a1, 10a2, 10b, 10c, 10d1, 10d2, 10d3, 10e, 10f, 10g, 10h, 10i
   body cursor and `MAX_PAGE_LIMIT`; 10d2 implements it with `viewed`, so the player ops are twelve. `viewed` on a
   closed or merged MR is Conflict and its `revision` is exactly `REVISION_LEN`. `review.updated` carries `change`
   (`ready` or `reviewers`); a `set_reviewers` with an unchanged list emits nothing.
+- 2026-12-02, the third 10c review fix: `viewed_files` has its own cursor cap `MAX_VIEWED_CURSOR_BYTES`, derived
+  from `MAX_FILE_BYTES` (the cursor is base64url without padding of the page's last file, so a 256-byte cap refused
+  a path over ~190 bytes); `set_reviewers` with a list naming one handle twice is Invalid; 10d2 implements five ops.
