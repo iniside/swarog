@@ -6,14 +6,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const READS: [&str; 2] = ["review.get", "review.list"];
 
-const MUTATIONS: [&str; 8] = [
+const MUTATIONS: [&str; 9] = [
     "review.close",
     "review.comment",
     "review.create",
+    "review.ready",
     "review.reopen",
     "review.resolve",
     "review.review",
-    "review.update",
+    "review.setReviewers",
     "review.viewed",
 ];
 
@@ -61,12 +62,24 @@ fn every_op_is_a_player_post_and_ids_ride_the_path() {
 }
 
 #[test]
-fn creates_answer_201() {
+fn every_op_answers_its_success_code() {
     let success: BTreeMap<String, u16> =
         player_rpc::describe().ops.into_iter().map(|o| (o.method, o.success)).collect();
-    assert_eq!(success["review.create"], 201);
-    assert_eq!(success["review.comment"], 201);
-    assert_eq!(success["review.resolve"], 204);
-    assert_eq!(success["review.viewed"], 204);
-    assert_eq!(success["review.get"], 200);
+    let expected: BTreeMap<String, u16> = [
+        ("review.close", 200),
+        ("review.comment", 201),
+        ("review.create", 201),
+        ("review.get", 200),
+        ("review.list", 200),
+        ("review.ready", 200),
+        ("review.reopen", 200),
+        ("review.resolve", 204),
+        ("review.review", 200),
+        ("review.setReviewers", 200),
+        ("review.viewed", 204),
+    ]
+    .into_iter()
+    .map(|(m, s)| (m.to_string(), s))
+    .collect();
+    assert_eq!(success, expected);
 }

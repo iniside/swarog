@@ -45,7 +45,9 @@ fn golden_samples_cover_every_topic_with_every_field_set() {
                 serde_json::Value::String(s) => s.is_empty(),
                 serde_json::Value::Array(a) => a.is_empty(),
                 serde_json::Value::Number(n) => n.as_i64() == Some(0) && key != "draft",
-                _ => false,
+                serde_json::Value::Bool(b) => !b,
+                serde_json::Value::Null => true,
+                serde_json::Value::Object(o) => o.is_empty(),
             };
             assert!(!empty, "{topic}.{key} is not populated");
         }

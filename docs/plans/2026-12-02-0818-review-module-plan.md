@@ -104,12 +104,13 @@ Lore paths are relative to the read-only v0.14.0 clone.
    repository the caller cannot read is NotFound, never Forbidden. Authz unreachable is Unavailable. Only the author
    runs `update`; anyone with `read` comments, reviews, closes and reopens (R2). A merged MR cannot be reopened.
 4. **Player ops** (`#[http]`): `list` (by repository and state, keyset cursor in the body), `get` (MR with reviewers,
-   approvals count and comments page), `create`, `update` (title, description, draft, labels, reviewers),
+   approvals count and comments page), `create`, `ready` (clear draft), `set_reviewers` (replace the list),
    `comment` (optional file/line/revision, optional thread root), `resolve` (thread), `review`
    (approve | request changes, optional body), `viewed` (mark/unmark a file at a revision), `close`, `reopen`.
    Requirements beyond the roadmap's six: `get` is the only read of comments and reviewer states; `resolve` writes
-   the roadmap's `resolved` column; `viewed` writes its viewed-files table; `update` exists only to clear `draft`
-   and to change reviewers after create (title, description and labels are set at create and not editable).
+   the roadmap's `resolved` column; `viewed` writes its viewed-files table; `ready` and `set_reviewers` exist only
+   to clear `draft` and to change reviewers after create (title, description and labels are set at create and not
+   editable).
    Reviewers are named by handle and resolved through `accountsapi::Directory` (unknown handle Invalid); handles are
    stored as a snapshot. `create` reads the source and target heads over `loreapi::branch_head`; source == target is
    Invalid; one open MR per (repository, source, target), a second is Conflict.
@@ -270,3 +271,11 @@ Execution order: 10a1, 10a2, 10b, 10c, 10d1, 10d2, 10d3, 10e, 10f, 10g, 10h, 10i
   and each budget spent; the reversed-parents case now reaches the source's older revisions too (they are merged).
 - 2026-12-02, the second 10a2 review fix (owner: "ok to zrob"): a spent `WALK_DEADLINE` answers Unavailable, nothing
   merged, so the merge-check worker retries it; `truncated: true` now means only `MAX_WALK` or `MAX_CALLS` spent.
+- 2026-12-02, the 10c review fix (owner ruled on the review findings): `update` is split into `ready` (author only,
+  clears `draft`, Invalid when not a draft) and `set_reviewers` (wire `review.setReviewers`; author only, replaces the whole list and answers it;
+  the author's own handle is Invalid); both, `comment` and `resolve` act only on an open MR (closed or merged is
+  Conflict), so the author-only rule of invariant 3 covers both new ops. `review.reviewed` carries the review body; a
+  review with a body emits only `review.reviewed`, never `review.commented`. `review.commented` carries `revision`.
+  `get` no longer returns viewed files and no op reads them back; `MAX_VIEWED_FILES` stays, and re-marking an
+  already-viewed file at the cap is not Conflict. `list` with an unknown state is Invalid. The player ops are now
+  eleven.

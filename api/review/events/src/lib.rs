@@ -33,7 +33,8 @@ pub struct Opened {
     pub reviewer_ids: Vec<String>,
 }
 
-/// The author changed the draft flag or the reviewers. `reviewer_ids` is the whole new set,
+/// The author marked a draft ready (`reviewapi::Player::ready`) or set the reviewers
+/// (`reviewapi::Player::set_reviewers`). `reviewer_ids` is the whole new set,
 /// `added_reviewer_ids` the players in it who were not reviewers before.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Updated {
@@ -49,7 +50,9 @@ pub struct Updated {
 }
 
 /// A comment was added. `thread_root` is empty for a top-level comment; `file` is empty and
-/// `line` is `0` when the comment names none.
+/// `line` is `0` when the comment names none; `revision` is the signature the comment was
+/// written against, empty for none. A review's body is not a comment event: it rides
+/// [`Reviewed`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Commented {
     pub merge_request_id: String,
@@ -63,11 +66,13 @@ pub struct Commented {
     pub body: String,
     pub file: String,
     pub line: i64,
+    pub revision: String,
 }
 
 /// A reviewer gave a verdict, `reviewapi::VERDICT_APPROVE` or
 /// `reviewapi::VERDICT_REQUEST_CHANGES`.
-/// `comment_id` names the comment holding the review's body, empty when it had none.
+/// `body` is the review's body and `comment_id` the comment storing it, both empty when it
+/// had none. A review with a body emits only this event, never `review.commented`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reviewed {
     pub merge_request_id: String,
@@ -77,6 +82,7 @@ pub struct Reviewed {
     pub actor_id: String,
     pub actor_handle: String,
     pub verdict: String,
+    pub body: String,
     pub comment_id: String,
 }
 
@@ -151,8 +157,9 @@ const TITLE: &str = "Add the forest level";
 const AUTHOR: &str = "player-1";
 
 /// Fully-POPULATED wire sample per defined `(topic, version)`: every field set, so serde's
-/// actual JSON keys land in the golden and a silent `#[serde(rename)]` or a reshaped field
-/// fails the blocking stage instead of poisoning retained durable JSON.
+/// actual JSON keys land in the golden. Once topiccheck registers `reviewevents`, a silent
+/// `#[serde(rename)]` or a reshaped field fails its golden stage instead of poisoning
+/// retained durable JSON; until then no gate reads these samples.
 #[doc(hidden)]
 pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
     vec![
@@ -203,6 +210,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 body: "This spawns twice.".to_string(),
                 file: "levels/forest.lvl".to_string(),
                 line: 42,
+                revision: "c".repeat(64),
             })
             .expect("Commented serializes to json"),
         ),
@@ -217,6 +225,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 actor_id: "player-2".to_string(),
                 actor_handle: "Bob#5678".to_string(),
                 verdict: "request_changes".to_string(),
+                body: "Please fix the spawn.".to_string(),
                 comment_id: "comment-3".to_string(),
             })
             .expect("Reviewed serializes to json"),
