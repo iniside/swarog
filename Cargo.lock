@@ -5396,6 +5396,8 @@ dependencies = [
  "opsapi",
  "partyapi",
  "ratingapi",
+ "reviewapi",
+ "reviewevents",
  "rpc-contract-model",
  "schedulerevents",
  "serde",

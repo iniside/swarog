@@ -234,6 +234,13 @@ fn rpc_modules() -> Vec<RpcModule> {
             friendsapi::player_rpc::describe().ops,
         ),
         (
+            "reviewapi::player_rpc",
+            reviewapi::player_rpc::route_bindings(),
+            reviewapi::player_rpc::wire_ops(),
+            reviewapi::player_rpc::body_shapes(),
+            reviewapi::player_rpc::describe().ops,
+        ),
+        (
             "groupsapi::player_rpc",
             groupsapi::player_rpc::route_bindings(),
             groupsapi::player_rpc::wire_ops(),
@@ -337,6 +344,7 @@ fn event_samples_by_crate() -> Vec<CrateSamples> {
         ("friends", friendsevents::golden_samples()),
         ("groups", groupsevents::golden_samples()),
         ("lore", loreevents::golden_samples()),
+        ("review", reviewevents::golden_samples()),
     ]
 }
 

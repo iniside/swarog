@@ -62,6 +62,13 @@ event topic=match.finished version=1 history=min-retention:7d
 event topic=player.deleted version=1 history=min-retention:90d
 event topic=player.promoted version=1 history=min-retention:7d
 event topic=player.registered version=1 history=min-retention:7d
+event topic=review.closed version=1 history=min-retention:30d
+event topic=review.commented version=1 history=min-retention:30d
+event topic=review.merged version=1 history=min-retention:30d
+event topic=review.opened version=1 history=min-retention:30d
+event topic=review.reopened version=1 history=min-retention:30d
+event topic=review.reviewed version=1 history=min-retention:30d
+event topic=review.updated version=1 history=min-retention:30d
 event topic=scheduler.fired version=1 history=min-retention:7d
 event topic=wallet.changed version=1 history=min-retention:30d
 payload topic=admin.action version=1 payload.action:string
@@ -156,6 +163,65 @@ payload topic=player.promoted version=1 payload.to_provider:string
 payload topic=player.registered version=1 payload.display_name:string
 payload topic=player.registered version=1 payload.player_id:string
 payload topic=player.registered version=1 payload.provider:string
+payload topic=review.closed version=1 payload.actor_handle:string
+payload topic=review.closed version=1 payload.actor_id:string
+payload topic=review.closed version=1 payload.author_id:string
+payload topic=review.closed version=1 payload.merge_request_id:string
+payload topic=review.closed version=1 payload.repository:string
+payload topic=review.closed version=1 payload.title:string
+payload topic=review.commented version=1 payload.actor_handle:string
+payload topic=review.commented version=1 payload.actor_id:string
+payload topic=review.commented version=1 payload.author_id:string
+payload topic=review.commented version=1 payload.body:string
+payload topic=review.commented version=1 payload.comment_id:string
+payload topic=review.commented version=1 payload.file:string
+payload topic=review.commented version=1 payload.line:number
+payload topic=review.commented version=1 payload.merge_request_id:string
+payload topic=review.commented version=1 payload.repository:string
+payload topic=review.commented version=1 payload.revision:string
+payload topic=review.commented version=1 payload.thread_root:string
+payload topic=review.commented version=1 payload.title:string
+payload topic=review.merged version=1 payload.author_id:string
+payload topic=review.merged version=1 payload.merge_request_id:string
+payload topic=review.merged version=1 payload.repository:string
+payload topic=review.merged version=1 payload.source_head:string
+payload topic=review.merged version=1 payload.target_branch:string
+payload topic=review.merged version=1 payload.target_head:string
+payload topic=review.merged version=1 payload.title:string
+payload topic=review.opened version=1 payload.author_handle:string
+payload topic=review.opened version=1 payload.author_id:string
+payload topic=review.opened version=1 payload.draft:number
+payload topic=review.opened version=1 payload.merge_request_id:string
+payload topic=review.opened version=1 payload.repository:string
+payload topic=review.opened version=1 payload.reviewer_ids[]:string
+payload topic=review.opened version=1 payload.source_branch:string
+payload topic=review.opened version=1 payload.target_branch:string
+payload topic=review.opened version=1 payload.title:string
+payload topic=review.reopened version=1 payload.actor_handle:string
+payload topic=review.reopened version=1 payload.actor_id:string
+payload topic=review.reopened version=1 payload.author_id:string
+payload topic=review.reopened version=1 payload.merge_request_id:string
+payload topic=review.reopened version=1 payload.repository:string
+payload topic=review.reopened version=1 payload.title:string
+payload topic=review.reviewed version=1 payload.actor_handle:string
+payload topic=review.reviewed version=1 payload.actor_id:string
+payload topic=review.reviewed version=1 payload.author_id:string
+payload topic=review.reviewed version=1 payload.body:string
+payload topic=review.reviewed version=1 payload.comment_id:string
+payload topic=review.reviewed version=1 payload.merge_request_id:string
+payload topic=review.reviewed version=1 payload.repository:string
+payload topic=review.reviewed version=1 payload.title:string
+payload topic=review.reviewed version=1 payload.verdict:string
+payload topic=review.updated version=1 payload.actor_handle:string
+payload topic=review.updated version=1 payload.actor_id:string
+payload topic=review.updated version=1 payload.added_reviewer_ids[]:string
+payload topic=review.updated version=1 payload.author_id:string
+payload topic=review.updated version=1 payload.change:string
+payload topic=review.updated version=1 payload.draft:number
+payload topic=review.updated version=1 payload.merge_request_id:string
+payload topic=review.updated version=1 payload.repository:string
+payload topic=review.updated version=1 payload.reviewer_ids[]:string
+payload topic=review.updated version=1 payload.title:string
 payload topic=scheduler.fired version=1 payload.name:string
 payload topic=wallet.changed version=1 payload.balance_after:number
 payload topic=wallet.changed version=1 payload.currency:string
@@ -209,6 +275,18 @@ rpc module=partyapi::player_rpc method=party.kick verb=POST path=/party/kick aut
 rpc module=partyapi::player_rpc method=party.leave verb=POST path=/party/leave auth=Player success=200 retry=Never
 rpc module=partyapi::player_rpc method=party.promote verb=POST path=/party/promote auth=Player success=200 retry=Never
 rpc module=partyapi::player_rpc method=party.setReady verb=POST path=/party/set_ready auth=Player success=200 retry=Never
+rpc module=reviewapi::player_rpc method=review.close verb=POST path=/review/merge-requests/{id}/close auth=Player success=200 retry=Never
+rpc module=reviewapi::player_rpc method=review.comment verb=POST path=/review/merge-requests/{id}/comments auth=Player success=201 retry=Never
+rpc module=reviewapi::player_rpc method=review.create verb=POST path=/review/merge-requests auth=Player success=201 retry=Never
+rpc module=reviewapi::player_rpc method=review.get verb=POST path=/review/merge-requests/{id}/get auth=Player success=200 retry=OnceAfterReconnect
+rpc module=reviewapi::player_rpc method=review.list verb=POST path=/review/merge-requests/list auth=Player success=200 retry=OnceAfterReconnect
+rpc module=reviewapi::player_rpc method=review.ready verb=POST path=/review/merge-requests/{id}/ready auth=Player success=200 retry=Never
+rpc module=reviewapi::player_rpc method=review.reopen verb=POST path=/review/merge-requests/{id}/reopen auth=Player success=200 retry=Never
+rpc module=reviewapi::player_rpc method=review.resolve verb=POST path=/review/merge-requests/{id}/resolve auth=Player success=204 retry=Never
+rpc module=reviewapi::player_rpc method=review.review verb=POST path=/review/merge-requests/{id}/review auth=Player success=200 retry=Never
+rpc module=reviewapi::player_rpc method=review.setReviewers verb=POST path=/review/merge-requests/{id}/reviewers auth=Player success=200 retry=Never
+rpc module=reviewapi::player_rpc method=review.viewed verb=POST path=/review/merge-requests/{id}/viewed auth=Player success=204 retry=Never
+rpc module=reviewapi::player_rpc method=review.viewedFiles verb=POST path=/review/merge-requests/{id}/viewed/list auth=Player success=200 retry=OnceAfterReconnect
 rpc module=storageapi::player_rpc method=storage.delete verb=DELETE path=/storage/{collection}/{key} auth=Player success=204 retry=Never
 rpc module=storageapi::player_rpc method=storage.get verb=POST path=/storage/{collection}/{key}/get auth=Player success=200 retry=OnceAfterReconnect
 rpc module=storageapi::player_rpc method=storage.list verb=POST path=/storage/list auth=Player success=200 retry=OnceAfterReconnect
@@ -276,6 +354,44 @@ rpc-arg module=partyapi::player_rpc method=party.invite param=target_handle wire
 rpc-arg module=partyapi::player_rpc method=party.kick param=player_id wire_key=player_id source=body
 rpc-arg module=partyapi::player_rpc method=party.promote param=player_id wire_key=player_id source=body
 rpc-arg module=partyapi::player_rpc method=party.setReady param=state wire_key=state source=body
+rpc-arg module=reviewapi::player_rpc method=review.close param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::player_rpc method=review.comment param=body wire_key=body source=body
+rpc-arg module=reviewapi::player_rpc method=review.comment param=file wire_key=file source=body
+rpc-arg module=reviewapi::player_rpc method=review.comment param=line wire_key=line source=body
+rpc-arg module=reviewapi::player_rpc method=review.comment param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::player_rpc method=review.comment param=revision wire_key=revision source=body
+rpc-arg module=reviewapi::player_rpc method=review.comment param=thread_root wire_key=thread_root source=body
+rpc-arg module=reviewapi::player_rpc method=review.create param=description wire_key=description source=body
+rpc-arg module=reviewapi::player_rpc method=review.create param=draft wire_key=draft source=body
+rpc-arg module=reviewapi::player_rpc method=review.create param=labels wire_key=labels source=body
+rpc-arg module=reviewapi::player_rpc method=review.create param=repository wire_key=repository source=body
+rpc-arg module=reviewapi::player_rpc method=review.create param=reviewers wire_key=reviewers source=body
+rpc-arg module=reviewapi::player_rpc method=review.create param=source_branch wire_key=source_branch source=body
+rpc-arg module=reviewapi::player_rpc method=review.create param=target_branch wire_key=target_branch source=body
+rpc-arg module=reviewapi::player_rpc method=review.create param=title wire_key=title source=body
+rpc-arg module=reviewapi::player_rpc method=review.get param=cursor wire_key=cursor source=body
+rpc-arg module=reviewapi::player_rpc method=review.get param=limit wire_key=limit source=body
+rpc-arg module=reviewapi::player_rpc method=review.get param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::player_rpc method=review.list param=cursor wire_key=cursor source=body
+rpc-arg module=reviewapi::player_rpc method=review.list param=limit wire_key=limit source=body
+rpc-arg module=reviewapi::player_rpc method=review.list param=repository wire_key=repository source=body
+rpc-arg module=reviewapi::player_rpc method=review.list param=state wire_key=state source=body
+rpc-arg module=reviewapi::player_rpc method=review.ready param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::player_rpc method=review.reopen param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::player_rpc method=review.resolve param=comment_id wire_key=comment_id source=body
+rpc-arg module=reviewapi::player_rpc method=review.resolve param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::player_rpc method=review.review param=body wire_key=body source=body
+rpc-arg module=reviewapi::player_rpc method=review.review param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::player_rpc method=review.review param=verdict wire_key=verdict source=body
+rpc-arg module=reviewapi::player_rpc method=review.setReviewers param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::player_rpc method=review.setReviewers param=reviewers wire_key=reviewers source=body
+rpc-arg module=reviewapi::player_rpc method=review.viewed param=file wire_key=file source=body
+rpc-arg module=reviewapi::player_rpc method=review.viewed param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::player_rpc method=review.viewed param=revision wire_key=revision source=body
+rpc-arg module=reviewapi::player_rpc method=review.viewed param=viewed wire_key=viewed source=body
+rpc-arg module=reviewapi::player_rpc method=review.viewedFiles param=cursor wire_key=cursor source=body
+rpc-arg module=reviewapi::player_rpc method=review.viewedFiles param=limit wire_key=limit source=body
+rpc-arg module=reviewapi::player_rpc method=review.viewedFiles param=merge_request_id wire_key=merge_request_id source=path:id
 rpc-arg module=storageapi::player_rpc method=storage.delete param=collection wire_key=collection source=path:collection
 rpc-arg module=storageapi::player_rpc method=storage.delete param=key wire_key=key source=path:key
 rpc-arg module=storageapi::player_rpc method=storage.get param=collection wire_key=collection source=path:collection
@@ -355,6 +471,37 @@ rpc-body module=partyapi::player_rpc method=party.kick body.player_id:string
 rpc-body module=partyapi::player_rpc method=party.leave body:object{}
 rpc-body module=partyapi::player_rpc method=party.promote body.player_id:string
 rpc-body module=partyapi::player_rpc method=party.setReady body.state:string
+rpc-body module=reviewapi::player_rpc method=review.close body:object{}
+rpc-body module=reviewapi::player_rpc method=review.comment body.body:string
+rpc-body module=reviewapi::player_rpc method=review.comment body.file:string
+rpc-body module=reviewapi::player_rpc method=review.comment body.line:number
+rpc-body module=reviewapi::player_rpc method=review.comment body.revision:string
+rpc-body module=reviewapi::player_rpc method=review.comment body.thread_root:string
+rpc-body module=reviewapi::player_rpc method=review.create body.description:string
+rpc-body module=reviewapi::player_rpc method=review.create body.draft:number
+rpc-body module=reviewapi::player_rpc method=review.create body.labels:array[]
+rpc-body module=reviewapi::player_rpc method=review.create body.repository:string
+rpc-body module=reviewapi::player_rpc method=review.create body.reviewers:array[]
+rpc-body module=reviewapi::player_rpc method=review.create body.source_branch:string
+rpc-body module=reviewapi::player_rpc method=review.create body.target_branch:string
+rpc-body module=reviewapi::player_rpc method=review.create body.title:string
+rpc-body module=reviewapi::player_rpc method=review.get body.cursor:string
+rpc-body module=reviewapi::player_rpc method=review.get body.limit:number
+rpc-body module=reviewapi::player_rpc method=review.list body.cursor:string
+rpc-body module=reviewapi::player_rpc method=review.list body.limit:number
+rpc-body module=reviewapi::player_rpc method=review.list body.repository:string
+rpc-body module=reviewapi::player_rpc method=review.list body.state:string
+rpc-body module=reviewapi::player_rpc method=review.ready body:object{}
+rpc-body module=reviewapi::player_rpc method=review.reopen body:object{}
+rpc-body module=reviewapi::player_rpc method=review.resolve body.comment_id:string
+rpc-body module=reviewapi::player_rpc method=review.review body.body:string
+rpc-body module=reviewapi::player_rpc method=review.review body.verdict:string
+rpc-body module=reviewapi::player_rpc method=review.setReviewers body.reviewers:array[]
+rpc-body module=reviewapi::player_rpc method=review.viewed body.file:string
+rpc-body module=reviewapi::player_rpc method=review.viewed body.revision:string
+rpc-body module=reviewapi::player_rpc method=review.viewed body.viewed:number
+rpc-body module=reviewapi::player_rpc method=review.viewedFiles body.cursor:string
+rpc-body module=reviewapi::player_rpc method=review.viewedFiles body.limit:number
 rpc-body module=storageapi::player_rpc method=storage.delete body:object{}
 rpc-body module=storageapi::player_rpc method=storage.get body.owner_id:string
 rpc-body module=storageapi::player_rpc method=storage.list body.collection:string
@@ -441,6 +588,18 @@ wire module=partyapi::player_rpc method=party.leave retry=Never
 wire module=partyapi::player_rpc method=party.promote retry=Never
 wire module=partyapi::player_rpc method=party.setReady retry=Never
 wire module=ratingapi::mmr_reader_rpc method=rating.mmr retry=OnceAfterReconnect
+wire module=reviewapi::player_rpc method=review.close retry=Never
+wire module=reviewapi::player_rpc method=review.comment retry=Never
+wire module=reviewapi::player_rpc method=review.create retry=Never
+wire module=reviewapi::player_rpc method=review.get retry=OnceAfterReconnect
+wire module=reviewapi::player_rpc method=review.list retry=OnceAfterReconnect
+wire module=reviewapi::player_rpc method=review.ready retry=Never
+wire module=reviewapi::player_rpc method=review.reopen retry=Never
+wire module=reviewapi::player_rpc method=review.resolve retry=Never
+wire module=reviewapi::player_rpc method=review.review retry=Never
+wire module=reviewapi::player_rpc method=review.setReviewers retry=Never
+wire module=reviewapi::player_rpc method=review.viewed retry=Never
+wire module=reviewapi::player_rpc method=review.viewedFiles retry=OnceAfterReconnect
 wire module=storageapi::player_rpc method=storage.delete retry=Never
 wire module=storageapi::player_rpc method=storage.get retry=OnceAfterReconnect
 wire module=storageapi::player_rpc method=storage.list retry=OnceAfterReconnect

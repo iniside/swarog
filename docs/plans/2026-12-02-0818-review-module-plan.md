@@ -234,9 +234,8 @@ Per-step verification is the touched crates' tests or a build (owner 2026-12-01)
 
 - (a) `cmd/review-svc` (stubs authz, lore, accounts), `cmd/server`, gateway-svc `describe_peer` and its fleet
   dependency row (`tools/processctl/src/fleet_tests.rs:219`), checkmodules Split profile, processctl fleet (review-svc
-  dependencies authz-svc, lore-svc, accounts-svc) and snapshot, weles fleet and env golden, topiccheck golden,
-  opscatalog-gen `reviewapi::player_rpc` (`tools/opscatalog-gen/src/main.rs:70-94`), contract golden
-  (`docs/reference/contract-golden/contracts.txt`) for the review rpc and events, public-api baselines for the three
+  dependencies authz-svc, lore-svc, accounts-svc) and snapshot, weles fleet and env golden,
+  opscatalog-gen `reviewapi::player_rpc` (`tools/opscatalog-gen/src/main.rs:70-94`), public-api baselines for the three
   review crates, conformance policy and input golden.
 - (c) Builds and the gate binaries; fleet snapshot tests.
 - (d) `[sonnet]` core-implementer; proof-auditor reviews.
@@ -301,3 +300,6 @@ Execution order: 10a1, 10a2, 10b, 10c, 10d1, 10d2, 10d3, 10e, 10f, 10g, 10h, 10i
 - 2026-12-02, the third 10c review fix: `viewed_files` has its own cursor cap `MAX_VIEWED_CURSOR_BYTES`, derived
   from `MAX_FILE_BYTES` (the cursor is base64url without padding of the page's last file, so a 256-byte cap refused
   a path over ~190 bytes); `set_reviewers` with a list naming one handle twice is Invalid; 10d2 implements five ops.
+- 2026-12-02, owner ruling: the review topics in topiccheck's `defined_topics()`, the review golden samples,
+  `reviewapi::player_rpc` in topiccheck's `rpc_modules()` and the contract golden rows moved from 10g to 10c.
+  opscatalog-gen's `reviewapi::player_rpc` stays in 10g: its self-check refuses the entry until `modules/review` exists.

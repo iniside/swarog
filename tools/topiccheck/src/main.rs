@@ -218,6 +218,13 @@ fn defined_topics() -> Vec<Contract> {
         of(loreevents::BRANCH_DELETED.contract()),
         of(loreevents::LOCK_CHANGED.contract()),
         of(loreevents::REPOSITORY_CHANGED.contract()),
+        of(reviewevents::OPENED.contract()),
+        of(reviewevents::UPDATED.contract()),
+        of(reviewevents::COMMENTED.contract()),
+        of(reviewevents::REVIEWED.contract()),
+        of(reviewevents::CLOSED.contract()),
+        of(reviewevents::REOPENED.contract()),
+        of(reviewevents::MERGED.contract()),
     ]
 }
 
