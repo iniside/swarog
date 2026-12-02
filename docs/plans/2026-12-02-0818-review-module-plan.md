@@ -118,16 +118,23 @@ Lore paths are relative to the read-only v0.14.0 clone.
    Reviewers are named by handle and resolved through `accountsapi::Directory` (unknown handle Invalid); handles are
    stored as a snapshot. `create` reads the source and target heads over `loreapi::branch_head`; source == target is
    Invalid; one open MR per (repository, source, target), a second is Conflict.
-5. **Source head tracking**: `lore.branch_pushed` on a branch that is the source of an open MR updates that MR's
-   source head in the delivery transaction (no remote call there) and queues a `merge_checks` row against the MR's
-   target (stop_at = the MR's base head, head = the target head lore reports at check time), because the bridge may
-   deliver "source moved" after "target merged" in one sweep. `reopen` re-anchors a closed MR the same way: it reads
-   the source head through `loreapi::branch_head` before its transaction (as `create` does, with the same answers
-   for a missing branch or an unreachable lore), and in the reopen transaction sets that head and queues a
-   `merge_checks` row against the target, since pushes while the MR was closed were not tracked.
+5. **Source head tracking**: `lore.branch_pushed` on a branch that is the source of an open or closed MR updates
+   that MR's source head in the delivery transaction (no remote call there); for an open MR it also queues a
+   `merge_checks` row against the MR's target (stop_at = the MR's base head, head = the target head lore reports at
+   check time), because the bridge may deliver "source moved" after "target merged" in one sweep. A merged MR's head
+   never moves. `reopen` makes no remote call: the closed MR's head is already current, and the reopen transaction
+   queues a `merge_checks` row against the target, since target pushes while the MR was closed were not checked. A
+   reopened MR whose source branch was deleted keeps its last head. `create` reads the source head before its
+   transaction, so a push delivered between that read and the insert is missed; `create` therefore queues, in its
+   transaction, a source re-check: the worker reads the source head over `loreapi::branch_head` and, only if the MR
+   still holds the head `create` stored (compare-and-set, so a later push delivery is never overwritten by an older
+   read), sets the new head and queues a target check. The `merge_checks` columns may change for this (DROP SCHEMA
+   review CASCADE and a fresh boot).
 6. **Merged detection**: `lore.branch_pushed` on a branch that is the target of open MRs inserts one
    `merge_checks` row (repository, target, previous_head, head) in the delivery transaction; a worker started in
-   `start` drains rows (`FOR UPDATE SKIP LOCKED`, so replicas never double-process), calls
+   `start` drains rows (`FOR UPDATE SKIP LOCKED`; a claim pushes `not_before` out by a lease renewed after every lore
+   call and is fenced by a token taken at claim time, so a worker whose lease ran out can no longer delete or delay
+   the row; marking merged stays guarded by `state = open`), calls
    `loreapi::merged_heads(head, previous_head, open MRs' source heads)` and in one transaction marks each match
    merged and emits `review.merged`; candidates go in chunks of `MAX_CANDIDATES`; a `truncated` answer warns with
    the repository and target. Unavailable leaves the row for the next pass with a capped backoff; a row older than 7
@@ -259,7 +266,9 @@ Per-step verification is the touched crates' tests or a build (owner 2026-12-01)
 - (c) Tests with a fake `loreapi`: a target push marks the matching MR merged and emits once; Unavailable keeps the
   row; two workers never both process a row; a source push after the target push still ends merged; a closed MR is
   not marked; a truncated answer warns; candidates are chunked; a source pushed while the MR was closed is the MR's
-  head after reopen; a target that merged the source while the MR was closed ends merged after reopen.
+  head after reopen; a target that merged the source while the MR was closed ends merged after reopen; a push between
+  `create`'s head read and its insert ends as the MR's head; the source re-check never overwrites a newer head; a
+  fenced worker whose lease ran out cannot delete or delay the reclaimed row.
 - (d) `[opus]` core-implementer.
 
 ### Step 10f: purge
@@ -361,3 +370,8 @@ Execution order: 10a1, 10a2, 10b, 10c, 10d1, 10d1b, 10d1c, 10d1d, 10d2, 10d3, 10
   row with a warn instead of retrying it for 7 days. A claim is one `UPDATE` over a `FOR UPDATE SKIP LOCKED` pick that
   pushes `not_before` out by a lease, so the lore calls run outside any transaction; the `merge_checks` columns are
   unchanged.
+- 2026-12-02, owner ruling on the 10e review ("ok to popraw z rekomendacja"): `reopen` read the source head before
+  its transaction, so a push committed in between was dropped (the MR was still closed) and the reopened MR kept a
+  stale head; `create` had the same window. Invariant 5 now tracks pushes on closed MRs too, `reopen` makes no
+  remote call, and `create` queues a compare-and-set source re-check. The lease did not cover the work before its
+  first renewal; invariant 6 now renews it after every lore call and fences delete and delay by a claim token.
