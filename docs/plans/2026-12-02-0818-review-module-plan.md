@@ -200,7 +200,8 @@ Per-step verification is the touched crates' tests or a build (owner 2026-12-01)
   `viewed_files`: another player's marks never returned; no `read` on the repository = NotFound; readable on a closed
   or merged MR; the cursor round-trips on a `MAX_FILE_BYTES` path; `limit` 0 (default), negative (Invalid) and
   above `MAX_PAGE_LIMIT` (clamped). `viewed` on a closed or merged MR = Conflict; a `revision` not exactly
-  `REVISION_LEN` = Invalid on a mark and an unmark.
+  `REVISION_LEN` = Invalid on a mark and an unmark; a `viewed_files` cursor one byte over
+  `MAX_VIEWED_CURSOR_BYTES` = Invalid before decoding.
 - (d) `[opus]` core-implementer.
 
 ### Step 10d3: ready, set_reviewers, close, reopen, audit sinks
@@ -209,7 +210,8 @@ Per-step verification is the touched crates' tests or a build (owner 2026-12-01)
   (`modules/audit/src/tests.rs`).
 - (c) Tests: a non-author gets Forbidden on `ready` and on `set_reviewers`; `ready` on a non-draft is Invalid;
   `ready` or `set_reviewers` on a closed or merged MR is Conflict; the author's own handle in `set_reviewers` is
-  Invalid; `[]` clears every reviewer; an unchanged list emits no event; reopen of a merged MR refused; audit sinks
+  Invalid; a handle named twice in `set_reviewers` is Invalid; `[]` clears every reviewer; an unchanged list emits
+  no event; reopen of a merged MR refused; audit sinks
   store each topic.
 - (d) `[opus]` core-implementer.
 
