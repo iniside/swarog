@@ -59,7 +59,7 @@ fn profile_cpu_records_after_the_ramp_and_builds_the_profiling_server() {
     assert_eq!(profile_delay_secs(&run), 20);
     let env = compose_env(&run);
     assert!(env.contains(&("LOADGEN_SERVER_PROFILE".to_string(), "profiling".to_string())), "{env:?}");
-    assert!(env.contains(&("LOADGEN_PROFILE_DELAY_SECS".to_string(), "20".to_string())), "{env:?}");
+    assert!(!env.iter().any(|(key, _)| key == "LOADGEN_PROFILE_DELAY_SECS" || key == "LOADGEN_PROFILE_AT_UNIX"), "{env:?}");
     assert!(env.contains(&("LOADGEN_PROFILE_SECS".to_string(), "60".to_string())), "{env:?}");
     let run = parse(&args("--players 20 --duration-secs 150 --ramp-per-sec 2 --profile-cpu 130")).unwrap();
     assert_eq!(run.profile_cpu_secs, Some(130), "20 + 130 ends exactly at 150");
@@ -74,9 +74,11 @@ fn profile_cpu_records_after_the_ramp_and_builds_the_profiling_server() {
 }
 
 #[test]
-fn the_perf_sleep_is_the_delay_minus_the_time_since_the_generators_up() {
-    assert_eq!(perf_sleep_secs(20, Duration::from_millis(7900)), 13);
-    assert_eq!(perf_sleep_secs(20, Duration::from_secs(25)), 0, "clamped at zero");
+fn the_perf_target_is_the_start_plus_the_delay_and_compose_sleeps_until_it() {
+    assert_eq!(perf_target_env(1_000_000, 20), ("LOADGEN_PROFILE_AT_UNIX".to_string(), "1000020".to_string()));
+    let compose = include_str!("../../../compose.loadgen.yaml");
+    let perf = compose.split("\n  perf:\n").nth(1).expect("the perf service");
+    assert!(perf.contains("LOADGEN_PROFILE_AT_UNIX") && !perf.contains("LOADGEN_PROFILE_DELAY_SECS"), "{perf}");
 }
 
 #[test]

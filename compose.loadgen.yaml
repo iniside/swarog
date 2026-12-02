@@ -97,13 +97,15 @@ services:
     command:
       - |
         exec 2>>/out/perf.log
-        sleep "$$LOADGEN_PROFILE_DELAY_SECS" &&
+        left=$$(( $$LOADGEN_PROFILE_AT_UNIX - $$(date +%s) ))
+        [ "$$left" -gt 0 ] && sleep "$$left"
+        true &&
         perf record -F 99 --call-graph dwarf -p 1 -o /tmp/perf.data -- sleep "$$LOADGEN_PROFILE_SECS" &&
         perf script --no-inline -F comm,pid,tid,time,event,ip,sym,dso -i /tmp/perf.data > /tmp/perf.script &&
         inferno-collapse-perf /tmp/perf.script > /out/perf-folded.txt &&
         inferno-flamegraph --title "server CPU, $$LOADGEN_PROFILE_SECS s" /out/perf-folded.txt > /out/perf-cpu.svg
     environment:
-      - LOADGEN_PROFILE_DELAY_SECS
+      - LOADGEN_PROFILE_AT_UNIX
       - LOADGEN_PROFILE_SECS
     volumes:
       - ./run/loadgen/current:/out

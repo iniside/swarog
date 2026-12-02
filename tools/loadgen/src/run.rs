@@ -179,7 +179,9 @@ raise --ramp-per-sec or --duration-secs",
     Ok(run)
 }
 
-/// Seconds from the generators' start to the perf window (`start_perf` shortens the sidecar's own sleep by the time since the generators' `up`): a generator's ramp, then `PROFILE_AFTER_RAMP_SECS`.
+/// Seconds from the generators' start to the perf window: a generator's ramp, then `PROFILE_AFTER_RAMP_SECS`. The
+/// sidecar gets the absolute unix time (`perf_target_env`), taken just before the generators' `up`, so its own start
+/// lag does not move the window.
 pub fn profile_delay_secs(run: &RunArgs) -> u64 {
     run.players_per_generator.div_ceil(run.ramp_per_generator.max(1)) + PROFILE_AFTER_RAMP_SECS
 }
@@ -596,10 +598,10 @@ fn open_append(path: &Path) -> Result<std::fs::File, String> {
 fn drive_generators(compose: &Compose, http: &Http, dir: &Path, args: &RunArgs) -> Result<Vec<GenExit>, String> {
     compose.status(&["rm", "-f", "-s", "loadgen"])?;
     let scale = format!("loadgen={}", args.generators);
+    let before_up_unix = unix_ms_now() / 1000;
     compose.status(&["up", "-d", "--no-build", "--no-deps", "--scale", &scale, "loadgen"])?;
-    let generators_up = Instant::now();
     if args.profile_cpu_secs.is_some() {
-        start_perf(compose, dir, perf_sleep_secs(profile_delay_secs(args), generators_up.elapsed()));
+        start_perf(compose, dir, perf_target_env(before_up_unix, profile_delay_secs(args)));
     }
     let mut stats = open_append(&dir.join("docker-stats.jsonl"))?;
     let mut samples = open_append(&dir.join("metrics-samples.jsonl"))?;
@@ -671,19 +673,19 @@ fn perf_failed(dir: &Path, error: &str) {
 }
 
 /// Starts the perf sidecar beside the generators. --no-deps keeps compose from recreating the server it shares a pid
-/// namespace with; the sidecar sleeps `sleep_secs` until the window itself.
-fn start_perf(compose: &Compose, dir: &Path, sleep_secs: u64) {
-    let perf = compose.with_env("LOADGEN_PROFILE_DELAY_SECS", sleep_secs.to_string());
+/// namespace with; the sidecar sleeps until the absolute unix time in `target` (`LOADGEN_PROFILE_AT_UNIX`).
+fn start_perf(compose: &Compose, dir: &Path, target: (String, String)) {
+    let perf = compose.with_env(&target.0, target.1);
     let started = perf.status(&["rm", "-f", "-s", "perf"]).and_then(|()| perf.status(&["up", "-d", "--no-build", "--no-deps", "perf"]));
     if let Err(err) = started {
         perf_failed(dir, &err);
     }
 }
 
-/// The sidecar's sleep: the delay from the generators' start minus the time already spent since their `up`, so the
-/// window opens at the same drive offset whatever the sidecar's own start lag.
-pub fn perf_sleep_secs(delay_secs: u64, since_generators_up: Duration) -> u64 {
-    delay_secs.saturating_sub(since_generators_up.as_secs())
+/// The one source of the window's start: the unix second just before the generators' `up` plus the delay. The generators
+/// start no earlier than that, so the window never opens before the drive offset the fit check assumed.
+pub fn perf_target_env(before_up_unix_secs: u64, delay_secs: u64) -> (String, String) {
+    ("LOADGEN_PROFILE_AT_UNIX".to_string(), before_up_unix_secs.saturating_add(delay_secs).to_string())
 }
 
 /// Waits for the perf sidecar to finish its recording, `perf script` and inferno while the server still runs, and
@@ -757,7 +759,6 @@ fn compose_env(args: &RunArgs) -> Vec<(String, String)> {
         ("LOADGEN_SERVER_PROFILE".to_string(), server_profile.to_string()),
     ];
     if let Some(secs) = args.profile_cpu_secs {
-        env.push(("LOADGEN_PROFILE_DELAY_SECS".to_string(), profile_delay_secs(args).to_string()));
         env.push(("LOADGEN_PROFILE_SECS".to_string(), secs.to_string()));
     }
     if !args.smoke_only {
