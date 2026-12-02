@@ -10,14 +10,15 @@ use loreapi::{Revisions, AUTHZ_KIND, READ_ACTION};
 use opsapi::{Error, Identity, Status};
 use reviewapi::{
     MergeRequest, MergeRequestPage, MergeRequestView, Player, ReviewComment, Reviewer, ViewedFilePage,
-    DEFAULT_PAGE_LIMIT, LORE_ID_LEN, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_ID_BYTES, MAX_LABELS,
-    MAX_LABEL_BYTES, MAX_PAGE_LIMIT, MAX_REVIEWERS, MAX_TITLE_BYTES, REVIEWER_APPROVED, STATE_CLOSED,
-    STATE_MERGED, STATE_OPEN,
+    DEFAULT_PAGE_LIMIT, LORE_ID_LEN, MAX_BODY_BYTES, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_FILE_BYTES,
+    MAX_ID_BYTES, MAX_LABELS, MAX_LABEL_BYTES, MAX_PAGE_LIMIT, MAX_REVIEWERS, MAX_TITLE_BYTES,
+    MAX_VIEWED_CURSOR_BYTES, MAX_VIEWED_FILES, REVIEWER_APPROVED, REVIEWER_CHANGES_REQUESTED, REVISION_LEN,
+    STATE_CLOSED, STATE_MERGED, STATE_OPEN, VERDICT_APPROVE, VERDICT_REQUEST_CHANGES,
 };
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::internal;
-use crate::store::{is_unique_violation, NewMergeRequest, Position, Store};
+use crate::store::{is_unique_violation, NewComment, NewMergeRequest, Position, Store};
 
 /// The one answer for a merge request that does not exist and one the caller cannot read.
 pub(crate) const NO_MERGE_REQUEST: &str = "merge request not found";
@@ -31,6 +32,17 @@ pub(crate) const OPEN_EXISTS: &str = "an open merge request already exists for t
 
 pub(crate) const MALFORMED_CURSOR: &str = "cursor is malformed";
 
+/// What a write on a closed or merged merge request answers (Conflict).
+pub(crate) const NOT_OPEN: &str = "merge request is not open";
+
+/// What `comment` and `resolve` answer for a comment id that names no comment of this merge
+/// request, whether it names another merge request's or none.
+pub(crate) const NO_THREAD: &str = "no comment with that id in this merge request";
+
+pub(crate) const REPLY_IS_NOT_A_THREAD: &str = "a reply does not start a thread";
+
+pub(crate) const VIEWED_FULL: &str = "too many files marked viewed on this merge request";
+
 /// The largest cursor position: 9999-12-31T23:59:59.999999Z in microseconds since the epoch.
 /// A position outside `0..=MAX_CURSOR_MICROS` is malformed, so a forged cursor can never reach
 /// Postgres as an out-of-range timestamp.
@@ -41,12 +53,12 @@ pub(crate) const NOT_SERVED: &str = "review: this operation is not served yet";
 
 const B64: base64::engine::general_purpose::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
-fn is_lore_id(s: &str) -> bool {
-    s.len() == LORE_ID_LEN && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+fn is_hex(s: &str, len: usize) -> bool {
+    s.len() == len && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn check_lore_id(field: &str, value: &str) -> Result<(), Error> {
-    if is_lore_id(value) {
+    if is_hex(value, LORE_ID_LEN) {
         Ok(())
     } else {
         Err(Error::invalid(format!("{field} must be {LORE_ID_LEN} lowercase hex characters")))
@@ -62,13 +74,57 @@ pub(crate) fn is_uuid_text(s: &str) -> bool {
         })
 }
 
+fn check_revision(value: &str) -> Result<(), Error> {
+    if is_hex(value, REVISION_LEN) {
+        Ok(())
+    } else {
+        Err(Error::invalid(format!("revision must be {REVISION_LEN} lowercase hex characters")))
+    }
+}
+
+/// PostgreSQL text cannot hold a NUL, so one would come back Internal from the write.
+fn refuse_nul(field: &str, value: &str) -> Result<(), Error> {
+    if value.contains('\0') {
+        Err(Error::invalid(format!("{field} must not contain a NUL byte")))
+    } else {
+        Ok(())
+    }
+}
+
+fn check_text(field: &str, value: &str, max: usize, required: bool) -> Result<(), Error> {
+    if required && value.is_empty() {
+        return Err(Error::invalid(format!("{field} must not be empty")));
+    }
+    if value.len() > max {
+        return Err(Error::invalid(format!("{field} exceeds {max} bytes")));
+    }
+    refuse_nul(field, value)
+}
+
+/// The message of the Invalid an id over [`MAX_ID_BYTES`] gets.
+pub(crate) fn id_over_cap(field: &str) -> String {
+    format!("{field} exceeds {MAX_ID_BYTES} bytes")
+}
+
 /// Over [`MAX_ID_BYTES`] is Invalid; any other id that is not one of ours is NotFound.
 fn merge_request_id(id: &str) -> Result<String, Error> {
     if id.len() > MAX_ID_BYTES {
-        return Err(Error::invalid(format!("merge request id exceeds {MAX_ID_BYTES} bytes")));
+        return Err(Error::invalid(id_over_cap("merge request id")));
     }
     if !is_uuid_text(id) {
         return Err(Error::not_found(NO_MERGE_REQUEST));
+    }
+    Ok(id.to_ascii_lowercase())
+}
+
+/// Over [`MAX_ID_BYTES`] is Invalid with [`id_over_cap`]; any other id that is not uuid text is
+/// [`NO_THREAD`].
+fn comment_id(field: &str, id: &str) -> Result<String, Error> {
+    if id.len() > MAX_ID_BYTES {
+        return Err(Error::invalid(id_over_cap(field)));
+    }
+    if !is_uuid_text(id) {
+        return Err(Error::invalid(NO_THREAD));
     }
     Ok(id.to_ascii_lowercase())
 }
@@ -89,9 +145,9 @@ pub(crate) fn encode_cursor(position: &Position) -> String {
     B64.encode(format!("{}|{}", position.0, position.1))
 }
 
-/// The message of the Invalid a cursor over [`MAX_CURSOR_BYTES`] gets.
-pub(crate) fn cursor_over_cap() -> String {
-    format!("cursor exceeds {MAX_CURSOR_BYTES} bytes")
+/// The message of the Invalid a cursor over its `cap` gets.
+pub(crate) fn cursor_over_cap(cap: usize) -> String {
+    format!("cursor exceeds {cap} bytes")
 }
 
 /// Empty is the first page; anything malformed is Invalid, never a silent restart. The cap is
@@ -101,7 +157,7 @@ pub(crate) fn decode_cursor(cursor: &str) -> Result<Option<Position>, Error> {
         return Ok(None);
     }
     if cursor.len() > MAX_CURSOR_BYTES {
-        return Err(Error::invalid(cursor_over_cap()));
+        return Err(Error::invalid(cursor_over_cap(MAX_CURSOR_BYTES)));
     }
     let raw = B64.decode(cursor).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
     let text = String::from_utf8(raw).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
@@ -111,6 +167,28 @@ pub(crate) fn decode_cursor(cursor: &str) -> Result<Option<Position>, Error> {
         return Err(Error::invalid(MALFORMED_CURSOR));
     }
     Ok(Some((micros, id.to_string())))
+}
+
+/// base64url-no-pad over the file.
+pub(crate) fn encode_file_cursor(file: &str) -> String {
+    B64.encode(file)
+}
+
+/// Empty is the first page; the cap is checked before decoding, and a file no mark can hold is
+/// malformed.
+pub(crate) fn decode_file_cursor(cursor: &str) -> Result<Option<String>, Error> {
+    if cursor.is_empty() {
+        return Ok(None);
+    }
+    if cursor.len() > MAX_VIEWED_CURSOR_BYTES {
+        return Err(Error::invalid(cursor_over_cap(MAX_VIEWED_CURSOR_BYTES)));
+    }
+    let raw = B64.decode(cursor).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
+    let file = String::from_utf8(raw).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
+    if file.is_empty() || file.len() > MAX_FILE_BYTES || file.contains('\0') {
+        return Err(Error::invalid(MALFORMED_CURSOR));
+    }
+    Ok(Some(file))
 }
 
 /// `limit + 1` rows were asked for: a full extra row means another page follows.
@@ -128,9 +206,8 @@ fn check_create_bounds(title: &str, description: &str, draft: i64, labels: &[Str
     if title.is_empty() || title.len() > MAX_TITLE_BYTES {
         return Err(Error::invalid(format!("title must be 1 to {MAX_TITLE_BYTES} bytes")));
     }
-    if description.len() > MAX_DESCRIPTION_BYTES {
-        return Err(Error::invalid(format!("description exceeds {MAX_DESCRIPTION_BYTES} bytes")));
-    }
+    refuse_nul("title", title)?;
+    check_text("description", description, MAX_DESCRIPTION_BYTES, false)?;
     if draft != 0 && draft != 1 {
         return Err(Error::invalid("draft must be 0 or 1"));
     }
@@ -142,6 +219,7 @@ fn check_create_bounds(title: &str, description: &str, draft: i64, labels: &[Str
         if label.is_empty() || label.len() > MAX_LABEL_BYTES {
             return Err(Error::invalid(format!("a label must be 1 to {MAX_LABEL_BYTES} bytes")));
         }
+        refuse_nul("a label", label)?;
         if !seen.insert(label.as_str()) {
             return Err(Error::invalid("a label is repeated"));
         }
@@ -239,6 +317,47 @@ impl Service {
         Ok(reviewers)
     }
 
+    /// The merge request when it exists and `caller` may read its repository; the same NotFound
+    /// otherwise.
+    async fn readable(&self, caller: &str, id: &str) -> Result<MergeRequest, Error> {
+        let Some(merge_request) = self.store.merge_request(id).await.map_err(internal)? else {
+            return Err(Error::not_found(NO_MERGE_REQUEST));
+        };
+        if !self.may_read(caller, &merge_request.repository).await? {
+            return Err(Error::not_found(NO_MERGE_REQUEST));
+        }
+        Ok(merge_request)
+    }
+
+    /// A write on an open merge request: the repository's lock and tombstone, then the merge
+    /// request's row lock, so its state cannot change before the commit.
+    async fn begin_write(&self, merge_request: &MergeRequest) -> Result<Transaction<'static, Postgres>, Error> {
+        let mut tx = self.store.pool.begin().await.map_err(internal)?;
+        self.store.lock_repository_tx(&mut tx, &merge_request.repository).await.map_err(internal)?;
+        if self.store.repository_purged_tx(&mut tx, &merge_request.repository).await.map_err(internal)? {
+            return Err(Error::not_found(NO_MERGE_REQUEST));
+        }
+        match self.store.lock_state_tx(&mut tx, &merge_request.id).await.map_err(internal)? {
+            None => Err(Error::not_found(NO_MERGE_REQUEST)),
+            Some(state) if state == STATE_OPEN => Ok(tx),
+            Some(_) => Err(Error::conflict(NOT_OPEN)),
+        }
+    }
+
+    /// Answers [`NO_THREAD`] unless `comment_id` is a top-level comment of `merge_request_id`.
+    async fn check_thread_root(
+        &self,
+        tx: &mut Transaction<'static, Postgres>,
+        merge_request_id: &str,
+        comment_id: &str,
+    ) -> Result<(), Error> {
+        match self.store.is_reply_tx(tx, merge_request_id, comment_id).await.map_err(internal)? {
+            None => Err(Error::invalid(NO_THREAD)),
+            Some(true) => Err(Error::invalid(REPLY_IS_NOT_A_THREAD)),
+            Some(false) => Ok(()),
+        }
+    }
+
     async fn handle_of(&self, player_id: &str) -> Result<String, Error> {
         let summaries = self
             .directory()
@@ -295,12 +414,7 @@ impl Player for Service {
         let id = self::merge_request_id(&merge_request_id)?;
         let after = decode_cursor(&cursor)?;
         let limit = resolve_limit(limit)?;
-        let Some(merge_request) = self.store.merge_request(&id).await.map_err(internal)? else {
-            return Err(Error::not_found(NO_MERGE_REQUEST));
-        };
-        if !self.may_read(&caller, &merge_request.repository).await? {
-            return Err(Error::not_found(NO_MERGE_REQUEST));
-        }
+        let merge_request = self.readable(&caller, &id).await?;
         let reviewers = self.store.reviewers(&id).await.map_err(internal)?;
         let approvals = reviewers.iter().filter(|r| r.state == REVIEWER_APPROVED).count() as i64;
         let rows = self.store.comments(&id, after.as_ref(), limit + 1).await.map_err(internal)?;
@@ -393,40 +507,185 @@ impl Player for Service {
 
     async fn comment(
         &self,
-        _identity: Identity,
-        _merge_request_id: String,
-        _body: String,
-        _file: String,
-        _line: i64,
-        _revision: String,
-        _thread_root: String,
+        identity: Identity,
+        merge_request_id: String,
+        body: String,
+        file: String,
+        line: i64,
+        revision: String,
+        thread_root: String,
     ) -> Result<ReviewComment, Error> {
-        Err(Error::unavailable(NOT_SERVED))
+        let caller = Self::caller(&identity)?;
+        let id = self::merge_request_id(&merge_request_id)?;
+        check_text("body", &body, MAX_BODY_BYTES, true)?;
+        check_text("file", &file, MAX_FILE_BYTES, false)?;
+        if line < 0 {
+            return Err(Error::invalid("line must not be negative"));
+        }
+        if line > 0 && file.is_empty() {
+            return Err(Error::invalid("a line needs a file"));
+        }
+        if !revision.is_empty() {
+            check_revision(&revision)?;
+        }
+        let thread_root = if thread_root.is_empty() { None } else { Some(comment_id("thread_root", &thread_root)?) };
+        let merge_request = self.readable(&caller, &id).await?;
+        let actor_handle = self.handle_of(&caller).await?;
+
+        let mut tx = self.begin_write(&merge_request).await?;
+        if let Some(root) = &thread_root {
+            self.check_thread_root(&mut tx, &id, root).await?;
+        }
+        let new = NewComment {
+            merge_request_id: &id,
+            author_id: &caller,
+            author_handle: &actor_handle,
+            body: &body,
+            file: &file,
+            line,
+            revision: &revision,
+            thread_root: thread_root.as_deref(),
+        };
+        let comment = self.store.insert_comment_tx(&mut tx, &new).await.map_err(internal)?;
+        let event = reviewevents::Commented {
+            merge_request_id: id,
+            repository: merge_request.repository,
+            title: merge_request.title,
+            author_id: merge_request.author_id,
+            comment_id: comment.id.clone(),
+            thread_root: comment.thread_root.clone(),
+            actor_id: caller,
+            actor_handle,
+            body: comment.body.clone(),
+            file: comment.file.clone(),
+            line: comment.line,
+            revision: comment.revision.clone(),
+        };
+        self.bus
+            .emit_tx(AnyTx::new(&mut *tx), &reviewevents::COMMENTED, &event)
+            .await
+            .map_err(internal)?;
+        tx.commit().await.map_err(internal)?;
+        Ok(comment)
     }
 
-    async fn resolve(&self, _identity: Identity, _merge_request_id: String, _comment_id: String) -> Result<(), Error> {
-        Err(Error::unavailable(NOT_SERVED))
+    async fn resolve(&self, identity: Identity, merge_request_id: String, comment_id: String) -> Result<(), Error> {
+        let caller = Self::caller(&identity)?;
+        let id = self::merge_request_id(&merge_request_id)?;
+        let comment_id = self::comment_id("comment_id", &comment_id)?;
+        let merge_request = self.readable(&caller, &id).await?;
+        let mut tx = self.begin_write(&merge_request).await?;
+        self.check_thread_root(&mut tx, &id, &comment_id).await?;
+        self.store.resolve_tx(&mut tx, &comment_id).await.map_err(internal)?;
+        tx.commit().await.map_err(internal)?;
+        Ok(())
     }
 
-    async fn review(&self, _identity: Identity, _merge_request_id: String, _verdict: String, _body: String)
+    async fn review(&self, identity: Identity, merge_request_id: String, verdict: String, body: String)
         -> Result<Reviewer, Error> {
-        Err(Error::unavailable(NOT_SERVED))
+        let caller = Self::caller(&identity)?;
+        let id = self::merge_request_id(&merge_request_id)?;
+        let state = match verdict.as_str() {
+            VERDICT_APPROVE => REVIEWER_APPROVED,
+            VERDICT_REQUEST_CHANGES => REVIEWER_CHANGES_REQUESTED,
+            _ => return Err(Error::invalid("verdict must be approve or request_changes")),
+        };
+        check_text("body", &body, MAX_BODY_BYTES, false)?;
+        let merge_request = self.readable(&caller, &id).await?;
+        if merge_request.author_id.eq_ignore_ascii_case(&caller) {
+            return Err(Error::invalid("the author cannot review their own merge request"));
+        }
+        let actor_handle = self.handle_of(&caller).await?;
+
+        let mut tx = self.begin_write(&merge_request).await?;
+        let comment_id = if body.is_empty() {
+            String::new()
+        } else {
+            let new = NewComment {
+                merge_request_id: &id,
+                author_id: &caller,
+                author_handle: &actor_handle,
+                body: &body,
+                file: "",
+                line: 0,
+                revision: "",
+                thread_root: None,
+            };
+            self.store.insert_comment_tx(&mut tx, &new).await.map_err(internal)?.id
+        };
+        let reviewer = self
+            .store
+            .set_reviewer_state_tx(&mut tx, &id, &caller, &actor_handle, state)
+            .await
+            .map_err(internal)?;
+        let event = reviewevents::Reviewed {
+            merge_request_id: id,
+            repository: merge_request.repository,
+            title: merge_request.title,
+            author_id: merge_request.author_id,
+            actor_id: caller,
+            actor_handle,
+            verdict,
+            body,
+            comment_id,
+        };
+        self.bus
+            .emit_tx(AnyTx::new(&mut *tx), &reviewevents::REVIEWED, &event)
+            .await
+            .map_err(internal)?;
+        tx.commit().await.map_err(internal)?;
+        Ok(reviewer)
     }
 
     async fn viewed(
         &self,
-        _identity: Identity,
-        _merge_request_id: String,
-        _file: String,
-        _revision: String,
-        _viewed: i64,
+        identity: Identity,
+        merge_request_id: String,
+        file: String,
+        revision: String,
+        viewed: i64,
     ) -> Result<(), Error> {
-        Err(Error::unavailable(NOT_SERVED))
+        let caller = Self::caller(&identity)?;
+        let id = self::merge_request_id(&merge_request_id)?;
+        check_text("file", &file, MAX_FILE_BYTES, true)?;
+        check_revision(&revision)?;
+        if viewed != 0 && viewed != 1 {
+            return Err(Error::invalid("viewed must be 0 or 1"));
+        }
+        let merge_request = self.readable(&caller, &id).await?;
+        let mut tx = self.begin_write(&merge_request).await?;
+        if viewed == 1 {
+            let (marked, has_file) = self.store.viewed_count_tx(&mut tx, &id, &caller, &file).await.map_err(internal)?;
+            if !has_file && marked >= MAX_VIEWED_FILES as i64 {
+                return Err(Error::conflict(VIEWED_FULL));
+            }
+            self.store.mark_viewed_tx(&mut tx, &id, &caller, &file, &revision).await.map_err(internal)?;
+        } else {
+            self.store.unmark_viewed_tx(&mut tx, &id, &caller, &file).await.map_err(internal)?;
+        }
+        tx.commit().await.map_err(internal)?;
+        Ok(())
     }
 
-    async fn viewed_files(&self, _identity: Identity, _merge_request_id: String, _cursor: String, _limit: i64)
+    async fn viewed_files(&self, identity: Identity, merge_request_id: String, cursor: String, limit: i64)
         -> Result<ViewedFilePage, Error> {
-        Err(Error::unavailable(NOT_SERVED))
+        let caller = Self::caller(&identity)?;
+        let id = self::merge_request_id(&merge_request_id)?;
+        let after = decode_file_cursor(&cursor)?;
+        let limit = resolve_limit(limit)?;
+        self.readable(&caller, &id).await?;
+        let mut items = self
+            .store
+            .viewed_files(&id, &caller, after.as_deref(), limit + 1)
+            .await
+            .map_err(internal)?;
+        let more = items.len() as i64 > limit;
+        items.truncate(limit as usize);
+        let next_cursor = match items.last() {
+            Some(last) if more => encode_file_cursor(&last.file),
+            _ => String::new(),
+        };
+        Ok(ViewedFilePage { items, next_cursor })
     }
 
     async fn close(&self, _identity: Identity, _merge_request_id: String) -> Result<MergeRequest, Error> {

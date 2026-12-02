@@ -11,7 +11,8 @@
 //! Ids are lowercase hex as in `loreapi`: a repository and a branch are [`LORE_ID_LEN`]
 //! characters, a revision is its [`REVISION_LEN`]-character signature. Merge request and
 //! comment ids are opaque. A string or list over its bound below is
-//! [`opsapi::Status::Invalid`]; bounds are byte counts (`str::len()`).
+//! [`opsapi::Status::Invalid`]; bounds are byte counts (`str::len()`). A NUL byte in a stored
+//! string is Invalid.
 //!
 //! **Scalars here are `i64` and `String` only**: `tools/csharp-client-gen`'s type lattice
 //! refuses `bool` and the unsigned integers (`UNMODELLED_SCALARS`), so a flag is an `i64`
@@ -308,7 +309,7 @@ pub trait Player: Send + Sync {
 
     /// `viewed` `1` marks `file` viewed by the caller at `revision` (replacing an earlier
     /// mark), `0` removes the mark (removing an absent mark is Ok); anything else is
-    /// Invalid. `revision` is exactly [`REVISION_LEN`] characters on a mark and an unmark
+    /// Invalid. An empty `file` is Invalid. `revision` is exactly [`REVISION_LEN`] characters on a mark and an unmark
     /// alike; any other length, empty included, is Invalid. Only an open merge request takes
     /// marks; a closed or merged one is [`opsapi::Status::Conflict`].
     /// [`Player::viewed_files`] reads the marks back.

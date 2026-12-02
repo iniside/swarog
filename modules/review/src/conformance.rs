@@ -4,10 +4,11 @@
 //! Every probe runs a `reviewapi::Player` op on a `Service` whose pool cannot connect and
 //! whose authz answers every call Unavailable. Only the field under test varies and every other
 //! input is valid, so within the cap `create` and `list` pass their checks and answer
-//! Unavailable from authz, and `get` answers NotFound for an id that is not one of ours;
-//! past the cap `Invalid` can come only from that field's own check. A cursor at its cap is
-//! still malformed, so the cursor probes count only the cap's own Invalid, told apart from the
-//! malformed-cursor Invalid by message.
+//! Unavailable from authz, a merge request id that is not one of ours answers NotFound, and the
+//! ops on a merge request fail Internal on their first store read; past the cap `Invalid` can
+//! come only from that field's own check. A cursor or a comment id at its cap is still not one of
+//! ours, so those probes count only the cap's own Invalid, told apart from the other Invalid by
+//! message.
 
 use std::future::Future;
 use std::sync::Arc;
@@ -16,10 +17,10 @@ use async_trait::async_trait;
 use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, ResourceAccess, Resources};
 use bus::Bus;
 use opsapi::{Error, Identity, Status};
-use reviewapi::{Player as _, LORE_ID_LEN};
+use reviewapi::{Player as _, LORE_ID_LEN, MAX_CURSOR_BYTES, MAX_VIEWED_CURSOR_BYTES};
 use sqlx::PgPool;
 
-use crate::service::cursor_over_cap;
+use crate::service::{cursor_over_cap, id_over_cap};
 use crate::Service;
 
 /// A repository or branch id has exactly this many bytes.
@@ -186,7 +187,9 @@ pub fn conformance_list_repository_rejected(len: usize) -> bool {
 /// The cap's own Invalid only: an at-cap filler is the malformed-cursor Invalid.
 #[doc(hidden)]
 pub fn conformance_list_cursor_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.list(player(), id(), String::new(), hex(len), 0).await }, cap_verdict)
+    outcome(|svc| async move { svc.list(player(), id(), String::new(), hex(len), 0).await }, |e| {
+        cap_verdict(e, cursor_over_cap(MAX_CURSOR_BYTES))
+    })
 }
 
 /// Within the cap an id that is not one of ours answers NotFound before any store read.
@@ -200,7 +203,131 @@ pub fn conformance_get_merge_request_id_rejected(len: usize) -> bool {
 /// The cap's own Invalid only, as for `list`; the cursor is decoded before any store read.
 #[doc(hidden)]
 pub fn conformance_get_cursor_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.get(player(), MERGE_REQUEST_ID.into(), hex(len), 0).await }, cap_verdict)
+    outcome(|svc| async move { svc.get(player(), MERGE_REQUEST_ID.into(), hex(len), 0).await }, |e| {
+        cap_verdict(e, cursor_over_cap(MAX_CURSOR_BYTES))
+    })
+}
+
+/// The inputs of a `comment` that passes every check before the store.
+struct Comment {
+    merge_request_id: String,
+    body: String,
+    file: String,
+    revision: String,
+    thread_root: String,
+}
+
+impl Default for Comment {
+    fn default() -> Comment {
+        Comment {
+            merge_request_id: MERGE_REQUEST_ID.into(),
+            body: "conformance".into(),
+            file: String::new(),
+            revision: String::new(),
+            thread_root: String::new(),
+        }
+    }
+}
+
+fn comment_refused(input: Comment, refused: impl Fn(&Error) -> bool) -> bool {
+    outcome(|svc| async move {
+        svc.comment(player(), input.merge_request_id, input.body, input.file, 0, input.revision, input.thread_root)
+            .await
+    }, refused)
+}
+
+fn invalid(e: &Error) -> bool {
+    e.status == Status::Invalid
+}
+
+#[doc(hidden)]
+pub fn conformance_comment_merge_request_id_rejected(len: usize) -> bool {
+    comment_refused(Comment { merge_request_id: hex(len), ..Comment::default() }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_comment_body_rejected(len: usize) -> bool {
+    comment_refused(Comment { body: "b".repeat(len), ..Comment::default() }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_comment_file_rejected(len: usize) -> bool {
+    comment_refused(Comment { file: "f".repeat(len), ..Comment::default() }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_comment_revision_rejected(len: usize) -> bool {
+    comment_refused(Comment { revision: hex(len), ..Comment::default() }, invalid)
+}
+
+/// The cap's own Invalid only: an at-cap filler is no comment of ours, also Invalid.
+#[doc(hidden)]
+pub fn conformance_comment_thread_root_rejected(len: usize) -> bool {
+    comment_refused(Comment { thread_root: hex(len), ..Comment::default() }, |e| {
+        cap_verdict(e, id_over_cap("thread_root"))
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_resolve_merge_request_id_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.resolve(player(), hex(len), MERGE_REQUEST_ID.into()).await }, invalid)
+}
+
+/// The cap's own Invalid only, as for `comment`'s thread root.
+#[doc(hidden)]
+pub fn conformance_resolve_comment_id_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.resolve(player(), MERGE_REQUEST_ID.into(), hex(len)).await }, |e| {
+        cap_verdict(e, id_over_cap("comment_id"))
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_review_merge_request_id_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.review(player(), hex(len), "approve".into(), String::new()).await }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_review_body_rejected(len: usize) -> bool {
+    outcome(
+        |svc| async move { svc.review(player(), MERGE_REQUEST_ID.into(), "approve".into(), "b".repeat(len)).await },
+        invalid,
+    )
+}
+
+#[doc(hidden)]
+pub fn conformance_viewed_merge_request_id_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.viewed(player(), hex(len), "f".into(), revision(), 1).await }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_viewed_file_rejected(len: usize) -> bool {
+    outcome(
+        |svc| async move { svc.viewed(player(), MERGE_REQUEST_ID.into(), "f".repeat(len), revision(), 1).await },
+        invalid,
+    )
+}
+
+#[doc(hidden)]
+pub fn conformance_viewed_revision_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.viewed(player(), MERGE_REQUEST_ID.into(), "f".into(), hex(len), 1).await }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_viewed_files_merge_request_id_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.viewed_files(player(), hex(len), String::new(), 0).await }, invalid)
+}
+
+/// The cap's own Invalid only: an at-cap filler decodes to a file over `MAX_FILE_BYTES`, the
+/// malformed-cursor Invalid.
+#[doc(hidden)]
+pub fn conformance_viewed_files_cursor_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.viewed_files(player(), MERGE_REQUEST_ID.into(), hex(len), 0).await }, |e| {
+        cap_verdict(e, cursor_over_cap(MAX_VIEWED_CURSOR_BYTES))
+    })
+}
+
+fn revision() -> String {
+    hex(reviewapi::REVISION_LEN)
 }
 
 /// `list` of a valid repository with authz unreachable; the conformance tool expects
@@ -211,8 +338,8 @@ pub async fn conformance_authz_outage() -> Result<(), Error> {
     svc.list(player(), id(), String::new(), String::new(), 0).await.map(|_| ())
 }
 
-fn cap_verdict(e: &Error) -> bool {
-    e.status == Status::Invalid && e.msg == cursor_over_cap()
+fn cap_verdict(e: &Error, cap_message: String) -> bool {
+    e.status == Status::Invalid && e.msg == cap_message
 }
 
 fn service() -> Service {

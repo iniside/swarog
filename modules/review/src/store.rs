@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use reviewapi::{MergeRequest, ReviewComment, Reviewer, REVIEWER_REQUESTED, STATE_OPEN};
+use reviewapi::{MergeRequest, ReviewComment, Reviewer, ViewedFile, REVIEWER_REQUESTED, STATE_OPEN};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 
@@ -98,6 +98,18 @@ pub(crate) struct NewMergeRequest<'a> {
     pub(crate) labels: &'a [String],
 }
 
+/// What `comment` and `review` write; `thread_root` is `None` for a top-level comment.
+pub(crate) struct NewComment<'a> {
+    pub(crate) merge_request_id: &'a str,
+    pub(crate) author_id: &'a str,
+    pub(crate) author_handle: &'a str,
+    pub(crate) body: &'a str,
+    pub(crate) file: &'a str,
+    pub(crate) line: i64,
+    pub(crate) revision: &'a str,
+    pub(crate) thread_root: Option<&'a str>,
+}
+
 pub(crate) fn is_unique_violation(e: &sqlx::Error) -> bool {
     matches!(e, sqlx::Error::Database(db) if db.code().as_deref() == Some("23505"))
 }
@@ -123,6 +135,164 @@ impl Store {
             .bind(repository)
             .fetch_one(conn)
             .await
+    }
+
+    /// The merge request's state, its row locked to the end of the transaction.
+    pub(crate) async fn lock_state_tx(&self, conn: &mut PgConnection, id: &str) -> Result<Option<String>, sqlx::Error> {
+        sqlx::query_scalar("SELECT state FROM review.merge_requests WHERE id = $1::uuid FOR UPDATE")
+            .bind(id)
+            .fetch_optional(conn)
+            .await
+    }
+
+    /// Whether `comment_id` is a reply, or `None` when it is no comment of `merge_request_id`.
+    pub(crate) async fn is_reply_tx(
+        &self,
+        conn: &mut PgConnection,
+        merge_request_id: &str,
+        comment_id: &str,
+    ) -> Result<Option<bool>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT thread_root IS NOT NULL FROM review.comments WHERE id = $1::uuid AND merge_request_id = $2::uuid",
+        )
+        .bind(comment_id)
+        .bind(merge_request_id)
+        .fetch_optional(conn)
+        .await
+    }
+
+    pub(crate) async fn insert_comment_tx(&self, conn: &mut PgConnection, new: &NewComment<'_>) -> Result<ReviewComment, sqlx::Error> {
+        let sql = format!(
+            "INSERT INTO review.comments (id, merge_request_id, author_id, author_handle, body, file, line, revision, \
+             thread_root) VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4, $5, $6, $7, $8::uuid) RETURNING {}",
+            *COMMENT_COLUMNS
+        );
+        let row = sqlx::query(&sql)
+            .bind(new.merge_request_id)
+            .bind(new.author_id)
+            .bind(new.author_handle)
+            .bind(new.body)
+            .bind(new.file)
+            .bind(new.line)
+            .bind(new.revision)
+            .bind(new.thread_root)
+            .fetch_one(conn)
+            .await?;
+        comment(&row)
+    }
+
+    pub(crate) async fn resolve_tx(&self, conn: &mut PgConnection, comment_id: &str) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE review.comments SET resolved = true WHERE id = $1::uuid")
+            .bind(comment_id)
+            .execute(conn)
+            .await?;
+        Ok(())
+    }
+
+    /// Sets a reviewer's state, adding the player after the other reviewers when not one yet; a
+    /// reviewer already named keeps their handle snapshot and place.
+    pub(crate) async fn set_reviewer_state_tx(
+        &self,
+        conn: &mut PgConnection,
+        merge_request_id: &str,
+        player_id: &str,
+        handle: &str,
+        state: &str,
+    ) -> Result<Reviewer, sqlx::Error> {
+        let (player_id, handle, state): (String, String, String) = sqlx::query_as(
+            "INSERT INTO review.reviewers (merge_request_id, player_id, handle, state, ord) \
+             SELECT $1::uuid, $2, $3, $4, coalesce(max(ord), 0) + 1 FROM review.reviewers \
+             WHERE merge_request_id = $1::uuid \
+             ON CONFLICT (merge_request_id, player_id) DO UPDATE SET state = EXCLUDED.state \
+             RETURNING player_id, handle, state",
+        )
+        .bind(merge_request_id)
+        .bind(player_id)
+        .bind(handle)
+        .bind(state)
+        .fetch_one(conn)
+        .await?;
+        Ok(Reviewer { player_id, handle, state })
+    }
+
+    /// How many files `player_id` marked viewed on the merge request, and whether `file` is one.
+    pub(crate) async fn viewed_count_tx(
+        &self,
+        conn: &mut PgConnection,
+        merge_request_id: &str,
+        player_id: &str,
+        file: &str,
+    ) -> Result<(i64, bool), sqlx::Error> {
+        sqlx::query_as(
+            "SELECT count(*), coalesce(bool_or(file = $3), false) FROM review.viewed_files \
+             WHERE merge_request_id = $1::uuid AND player_id = $2",
+        )
+        .bind(merge_request_id)
+        .bind(player_id)
+        .bind(file)
+        .fetch_one(conn)
+        .await
+    }
+
+    pub(crate) async fn mark_viewed_tx(
+        &self,
+        conn: &mut PgConnection,
+        merge_request_id: &str,
+        player_id: &str,
+        file: &str,
+        revision: &str,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO review.viewed_files (merge_request_id, player_id, file, revision) \
+             VALUES ($1::uuid, $2, $3, $4) \
+             ON CONFLICT (merge_request_id, player_id, file) DO UPDATE SET revision = EXCLUDED.revision",
+        )
+        .bind(merge_request_id)
+        .bind(player_id)
+        .bind(file)
+        .bind(revision)
+        .execute(conn)
+        .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn unmark_viewed_tx(
+        &self,
+        conn: &mut PgConnection,
+        merge_request_id: &str,
+        player_id: &str,
+        file: &str,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query("DELETE FROM review.viewed_files WHERE merge_request_id = $1::uuid AND player_id = $2 AND file = $3")
+            .bind(merge_request_id)
+            .bind(player_id)
+            .bind(file)
+            .execute(conn)
+            .await?;
+        Ok(())
+    }
+
+    /// `player_id`'s marks in byte order of `file`, after `after`.
+    pub(crate) async fn viewed_files(
+        &self,
+        merge_request_id: &str,
+        player_id: &str,
+        after: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<ViewedFile>, sqlx::Error> {
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT file, revision FROM review.viewed_files \
+             WHERE merge_request_id = $1::uuid AND player_id = $2 \
+               AND ($3::text IS NULL OR file > $3::text COLLATE \"C\") \
+             ORDER BY file LIMIT $4",
+        )
+        .bind(merge_request_id)
+        .bind(player_id)
+        .bind(after)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(|(file, revision)| ViewedFile { file, revision }).collect())
     }
 
     pub(crate) async fn insert_merge_request_tx(

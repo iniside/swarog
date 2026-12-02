@@ -15,15 +15,18 @@ use lifecycle::{Context, Module};
 use loreapi::{BranchHead, MergedHeads, Revisions, UNKNOWN_BRANCH};
 use opsapi::{Error, Identity, Status};
 use reviewapi::{
-    MergeRequest, Player as _, DEFAULT_PAGE_LIMIT, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_LABELS,
-    MAX_LABEL_BYTES, MAX_PAGE_LIMIT, MAX_REVIEWERS, MAX_TITLE_BYTES, REVIEWER_REQUESTED, STATE_OPEN,
+    MergeRequest, Player as _, ReviewComment, ViewedFile, ViewedFilePage, DEFAULT_PAGE_LIMIT, MAX_BODY_BYTES, MAX_CURSOR_BYTES,
+    MAX_DESCRIPTION_BYTES, MAX_FILE_BYTES, MAX_LABELS, MAX_LABEL_BYTES, MAX_PAGE_LIMIT, MAX_REVIEWERS,
+    MAX_TITLE_BYTES, MAX_VIEWED_CURSOR_BYTES, MAX_VIEWED_FILES, REVIEWER_APPROVED, REVIEWER_CHANGES_REQUESTED,
+    REVIEWER_REQUESTED, REVISION_LEN, STATE_OPEN,
 };
 use sqlx::PgPool;
 use testdb::test_pool;
 
 use crate::service::{
-    cursor_over_cap, decode_cursor, encode_cursor, resolve_limit, MALFORMED_CURSOR, MAX_CURSOR_MICROS, NO_MERGE_REQUEST,
-    NO_REPOSITORY, OPEN_EXISTS, UNKNOWN_REVIEWER,
+    cursor_over_cap, decode_cursor, decode_file_cursor, encode_cursor, encode_file_cursor, id_over_cap, resolve_limit,
+    MALFORMED_CURSOR, MAX_CURSOR_MICROS, NOT_OPEN, NO_MERGE_REQUEST, NO_REPOSITORY, NO_THREAD, OPEN_EXISTS,
+    REPLY_IS_NOT_A_THREAD, UNKNOWN_REVIEWER, VIEWED_FULL,
 };
 use crate::{Review, Service};
 
@@ -44,7 +47,7 @@ fn malformed_or_oversized_cursor_is_invalid() {
     let long = "A".repeat(MAX_CURSOR_BYTES + 1);
     let e = decode_cursor(&long).unwrap_err();
     assert_eq!(e.status, opsapi::Status::Invalid);
-    assert_eq!(e.msg, cursor_over_cap());
+    assert_eq!(e.msg, cursor_over_cap(MAX_CURSOR_BYTES));
     // A position Postgres cannot turn into a timestamp is malformed, not an Internal from the store.
     for micros in [-1, i64::MIN, MAX_CURSOR_MICROS + 1, i64::MAX] {
         let e = decode_cursor(&encode_cursor(&(micros, ID.to_string()))).unwrap_err();
@@ -161,7 +164,7 @@ impl Revisions for FakeLore {
     }
 
     async fn merged_heads(&self, _: String, _: String, _: String, _: Vec<String>) -> Result<MergedHeads, Error> {
-        unreachable!("create, list and get never ask for merged heads")
+        unreachable!("no player op asks for merged heads")
     }
 }
 
@@ -761,23 +764,15 @@ async fn get_pages_comments_oldest_first() {
     let (_ctx, f) = wired(&pool).await;
     let (repository, source, target) = (lore_id(), lore_id(), lore_id());
     let author = player();
-    let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         let mr = create_plain(&f, &author, &repository, &source, &target).await.unwrap();
-        // `comment` is a later step; write the rows directly.
         for body in ["one", "two", "three"] {
-            sqlx::query(
-                "INSERT INTO review.comments (id, merge_request_id, author_id, author_handle, body, file, line, revision) \
-                 VALUES (gen_random_uuid(), $1::uuid, $2, 'Ann#0001', $3, '', 0, '')",
-            )
-            .bind(&mr.id)
-            .bind(&author)
-            .bind(body)
-            .execute(&p)
-            .await
-            .unwrap();
+            f.svc
+                .comment(Identity::player(&author), mr.id.clone(), body.into(), String::new(), 0, String::new(), String::new())
+                .await
+                .unwrap();
         }
         let who = Identity::player(&author);
         let first = f.svc.get(who.clone(), mr.id.clone(), String::new(), 2).await.unwrap();
@@ -791,6 +786,542 @@ async fn get_pages_comments_oldest_first() {
         f.svc.get(who.clone(), mr.id.to_uppercase(), String::new(), 0).await.unwrap();
         let long = "a".repeat(reviewapi::MAX_ID_BYTES + 1);
         assert_eq!(f.svc.get(who, long, String::new(), 0).await.unwrap_err().status, Status::Invalid);
+    })
+    .await;
+}
+
+// ---- comment, resolve, review, viewed, viewed_files ----
+
+fn rev(c: char) -> String {
+    c.to_string().repeat(REVISION_LEN)
+}
+
+async fn events_of(pool: &PgPool, topic: &str, merge_request_id: &str) -> Vec<serde_json::Value> {
+    sqlx::query_scalar("SELECT payload FROM asyncevents.events WHERE topic = $1 AND payload->>'merge_request_id' = $2")
+        .bind(topic)
+        .bind(merge_request_id)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+async fn set_state(pool: &PgPool, merge_request_id: &str, state: &str) {
+    sqlx::query("UPDATE review.merge_requests SET state = $2 WHERE id = $1::uuid")
+        .bind(merge_request_id)
+        .bind(state)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+async fn comment_count(pool: &PgPool, merge_request_id: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM review.comments WHERE merge_request_id = $1::uuid")
+        .bind(merge_request_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// A comment on the whole merge request.
+async fn comment_on(f: &Fixture, caller: &str, merge_request_id: &str, body: &str, thread_root: &str) -> Result<ReviewComment, Error> {
+    f.svc
+        .comment(
+            Identity::player(caller),
+            merge_request_id.to_string(),
+            body.to_string(),
+            String::new(),
+            0,
+            String::new(),
+            thread_root.to_string(),
+        )
+        .await
+}
+
+async fn mark(f: &Fixture, caller: &str, merge_request_id: &str, file: &str, revision: &str, viewed: i64) -> Result<(), Error> {
+    f.svc
+        .viewed(Identity::player(caller), merge_request_id.to_string(), file.to_string(), revision.to_string(), viewed)
+        .await
+}
+
+async fn viewed_page(f: &Fixture, caller: &str, merge_request_id: &str, cursor: &str, limit: i64) -> Result<ViewedFilePage, Error> {
+    f.svc
+        .viewed_files(Identity::player(caller), merge_request_id.to_string(), cursor.to_string(), limit)
+        .await
+}
+
+fn files(page: &ViewedFilePage) -> Vec<String> {
+    page.items.iter().map(|v| v.file.clone()).collect()
+}
+
+#[test]
+fn file_cursor_round_trips_and_refuses_a_file_no_mark_can_hold() {
+    let longest = "p".repeat(MAX_FILE_BYTES);
+    let cursor = encode_file_cursor(&longest);
+    assert!(cursor.len() <= MAX_VIEWED_CURSOR_BYTES, "a MAX_FILE_BYTES path's cursor fits its cap");
+    assert_eq!(decode_file_cursor(&cursor).unwrap(), Some(longest));
+    assert_eq!(decode_file_cursor("").unwrap(), None);
+
+    let over = decode_file_cursor(&"a".repeat(MAX_VIEWED_CURSOR_BYTES + 1)).unwrap_err();
+    assert_eq!((over.status, over.msg), (Status::Invalid, cursor_over_cap(MAX_VIEWED_CURSOR_BYTES)));
+    let too_long = encode_file_cursor(&"p".repeat(MAX_FILE_BYTES + 1));
+    for bad in [too_long, encode_file_cursor("a\0b"), "!!".to_string(), "/w".to_string()] {
+        let e = decode_file_cursor(&bad).unwrap_err();
+        assert_eq!((e.status, e.msg.as_str()), (Status::Invalid, MALFORMED_CURSOR), "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn comment_stores_a_thread_and_emits_commented() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let (author, reader) = (player(), player());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_read(&author, &repository);
+        f.authz.grant_read(&reader, &repository);
+        f.directory.insert(&author, "Ann#0001");
+        f.directory.insert(&reader, "Rex#0002");
+        let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        let other = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+
+        let root = f
+            .svc
+            .comment(Identity::player(&reader), mr.id.clone(), "Why?".into(), "src/a.rs".into(), 7, rev('c'), String::new())
+            .await
+            .unwrap();
+        assert_eq!((root.author_id.as_str(), root.author_handle.as_str()), (reader.as_str(), "Rex#0002"));
+        assert_eq!((root.file.as_str(), root.line, root.revision.clone(), root.resolved), ("src/a.rs", 7, rev('c'), 0));
+        assert_eq!(root.thread_root, "");
+        // An uppercase spelling of the root names the same comment.
+        let reply = comment_on(&f, &author, &mr.id, "Because.", &root.id.to_uppercase()).await.unwrap();
+        assert_eq!(reply.thread_root, root.id);
+        let view = f.svc.get(Identity::player(&reader), mr.id.clone(), String::new(), 0).await.unwrap();
+        assert_eq!(view.comments, vec![root.clone(), reply.clone()]);
+
+        let events = events_of(&p, "review.commented", &mr.id).await;
+        assert_eq!(events.len(), 2);
+        let first = events.iter().find(|e| e["comment_id"] == root.id.as_str()).expect("the root's event");
+        assert_eq!(first["repository"], repository.as_str());
+        assert_eq!(first["title"], "Add the thing");
+        assert_eq!(first["author_id"], author.as_str());
+        assert_eq!(first["actor_id"], reader.as_str());
+        assert_eq!(first["actor_handle"], "Rex#0002");
+        assert_eq!(first["body"], "Why?");
+        assert_eq!(first["file"], "src/a.rs");
+        assert_eq!(first["line"], 7);
+        assert_eq!(first["revision"], rev('c').as_str());
+        assert_eq!(first["thread_root"], "");
+        let second = events.iter().find(|e| e["comment_id"] == reply.id.as_str()).expect("the reply's event");
+        assert_eq!(second["thread_root"], root.id.as_str());
+        assert_eq!(second["actor_handle"], "Ann#0001");
+
+        let foreign = comment_on(&f, &reader, &other.id, "Elsewhere", "").await.unwrap();
+        let refused = [
+            (foreign.id.clone(), NO_THREAD, "another merge request's comment"),
+            (reply.id.clone(), REPLY_IS_NOT_A_THREAD, "a reply"),
+            (ID.to_string(), NO_THREAD, "no comment"),
+            ("not-a-uuid".to_string(), NO_THREAD, "not an id"),
+        ];
+        for (thread_root, msg, what) in refused {
+            assert_err(comment_on(&f, &reader, &mr.id, "re", &thread_root).await, Status::Invalid, msg, what);
+        }
+        let over = comment_on(&f, &reader, &mr.id, "re", &"a".repeat(reviewapi::MAX_ID_BYTES + 1)).await;
+        assert_err(over, Status::Invalid, &id_over_cap("thread_root"), "an over-cap thread root");
+        assert_eq!(comment_count(&p, &mr.id).await, 2, "a refused reply writes nothing");
+        assert_eq!(events_of(&p, "review.commented", &mr.id).await.len(), 2, "a refused reply emits nothing");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn comment_refuses_bad_input_a_stranger_and_a_closed_or_merged_request() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let (author, stranger) = (player(), player());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_read(&author, &repository);
+        f.directory.insert(&author, "Ann#0001");
+        f.directory.insert(&stranger, "Sam#0003");
+        let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        let who = Identity::player(&author);
+        let cases: Vec<(String, String, i64, String, &str)> = vec![
+            (String::new(), String::new(), 0, String::new(), "an empty body"),
+            ("b".repeat(MAX_BODY_BYTES + 1), String::new(), 0, String::new(), "a body over the cap"),
+            ("a\0b".into(), String::new(), 0, String::new(), "a NUL in the body"),
+            ("x".into(), "f".repeat(MAX_FILE_BYTES + 1), 0, String::new(), "a file over the cap"),
+            ("x".into(), "a\0b".into(), 0, String::new(), "a NUL in the file"),
+            ("x".into(), "src/a.rs".into(), -1, String::new(), "a negative line"),
+            ("x".into(), String::new(), 3, String::new(), "a line without a file"),
+            ("x".into(), String::new(), 0, "c".repeat(REVISION_LEN - 1), "a short revision"),
+            ("x".into(), String::new(), 0, "C".repeat(REVISION_LEN), "an uppercase revision"),
+        ];
+        for (body, file, line, revision, what) in cases {
+            let result = f.svc.comment(who.clone(), mr.id.clone(), body, file, line, revision, String::new()).await;
+            assert_eq!(result.unwrap_err().status, Status::Invalid, "{what}");
+        }
+        f.svc
+            .comment(who.clone(), mr.id.clone(), "b".repeat(MAX_BODY_BYTES), "f".repeat(MAX_FILE_BYTES), 1, rev('d'), String::new())
+            .await
+            .expect("every field at its cap");
+        assert_eq!(comment_count(&p, &mr.id).await, 1);
+
+        assert_err(comment_on(&f, &stranger, &mr.id, "x", "").await, Status::NotFound, NO_MERGE_REQUEST, "a stranger");
+        f.authz.set_mode(AuthzMode::Down);
+        assert_eq!(comment_on(&f, &author, &mr.id, "x", "").await.unwrap_err().status, Status::Unavailable);
+        f.authz.set_mode(AuthzMode::Up);
+        for state in ["closed", "merged"] {
+            set_state(&p, &mr.id, state).await;
+            assert_err(comment_on(&f, &author, &mr.id, "x", "").await, Status::Conflict, NOT_OPEN, state);
+        }
+        assert_eq!(comment_count(&p, &mr.id).await, 1);
+        assert_eq!(events_of(&p, "review.commented", &mr.id).await.len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_failing_append_leaves_no_comment_or_review() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, good) = wired(&pool).await;
+    let (_bad_ctx, bad) = wired_with_failing_bus(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let (author, reviewer) = (player(), player());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        for f in [&good, &bad] {
+            f.authz.grant_read(&author, &repository);
+            f.authz.grant_read(&reviewer, &repository);
+            f.directory.insert(&author, "Ann#0001");
+            f.directory.insert(&reviewer, "Rex#0002");
+        }
+        let mr = create_plain(&good, &author, &repository, &lore_id(), &target).await.unwrap();
+        comment_on(&bad, &reviewer, &mr.id, "x", "").await.expect_err("the append fails");
+        let reviewed = bad.svc.review(Identity::player(&reviewer), mr.id.clone(), "approve".into(), "Fine".into()).await;
+        reviewed.expect_err("the append fails");
+        assert_eq!(comment_count(&p, &mr.id).await, 0, "the comment rolls back with its event");
+        let view = good.svc.get(Identity::player(&author), mr.id.clone(), String::new(), 0).await.unwrap();
+        assert!(view.reviewers.is_empty(), "the verdict rolls back with its event");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn resolve_marks_a_thread_and_refuses_a_reply_or_a_foreign_comment() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let (author, stranger) = (player(), player());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_read(&author, &repository);
+        f.directory.insert(&author, "Ann#0001");
+        let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        let other = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        let root = comment_on(&f, &author, &mr.id, "root", "").await.unwrap();
+        let reply = comment_on(&f, &author, &mr.id, "reply", &root.id).await.unwrap();
+        let foreign = comment_on(&f, &author, &other.id, "foreign", "").await.unwrap();
+        let who = Identity::player(&author);
+        let resolve = |comment: String| f.svc.resolve(who.clone(), mr.id.clone(), comment);
+
+        resolve(root.id.clone()).await.unwrap();
+        resolve(root.id.clone()).await.expect("resolving a resolved thread is Ok");
+        let view = f.svc.get(who.clone(), mr.id.clone(), String::new(), 0).await.unwrap();
+        let resolved: Vec<i64> = view.comments.iter().map(|c| c.resolved).collect();
+        assert_eq!(resolved, vec![1, 0], "only the thread's root carries the flag");
+
+        assert_err(resolve(reply.id.clone()).await, Status::Invalid, REPLY_IS_NOT_A_THREAD, "a reply");
+        assert_err(resolve(foreign.id.clone()).await, Status::Invalid, NO_THREAD, "another merge request's comment");
+        assert_err(resolve(ID.to_string()).await, Status::Invalid, NO_THREAD, "no comment");
+        let over = resolve("a".repeat(reviewapi::MAX_ID_BYTES + 1)).await;
+        assert_err(over, Status::Invalid, &id_over_cap("comment_id"), "an over-cap id");
+        let foreign_view = f.svc.get(who.clone(), other.id.clone(), String::new(), 0).await.unwrap();
+        assert_eq!(foreign_view.comments[0].resolved, 0);
+        let by_stranger = f.svc.resolve(Identity::player(&stranger), mr.id.clone(), root.id.clone()).await;
+        assert_err(by_stranger, Status::NotFound, NO_MERGE_REQUEST, "a stranger");
+        for state in ["closed", "merged"] {
+            set_state(&p, &mr.id, state).await;
+            assert_err(resolve(root.id.clone()).await, Status::Conflict, NOT_OPEN, state);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn review_records_the_verdict_and_emits_reviewed() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let (author, named, walk_in, stranger) = (player(), player(), player(), player());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        for who in [&author, &named, &walk_in] {
+            f.authz.grant_read(who, &repository);
+        }
+        f.directory.insert(&author, "Ann#0001");
+        f.directory.insert(&named, "Rex#0002");
+        f.directory.insert(&walk_in, "Max#0003");
+        let mr = f
+            .svc
+            .create(
+                Identity::player(&author),
+                repository.clone(),
+                lore_id(),
+                target.clone(),
+                "Add the thing".into(),
+                String::new(),
+                0,
+                Vec::new(),
+                vec!["Rex#0002".into()],
+            )
+            .await
+            .unwrap();
+
+        let approved = f.svc.review(Identity::player(&named), mr.id.clone(), "approve".into(), String::new()).await.unwrap();
+        assert_eq!((approved.player_id.as_str(), approved.handle.as_str(), approved.state.as_str()), (named.as_str(), "Rex#0002", REVIEWER_APPROVED));
+        let changes = f
+            .svc
+            .review(Identity::player(&walk_in), mr.id.clone(), "request_changes".into(), "Needs tests".into())
+            .await
+            .unwrap();
+        assert_eq!((changes.handle.as_str(), changes.state.as_str()), ("Max#0003", REVIEWER_CHANGES_REQUESTED));
+
+        let view = f.svc.get(Identity::player(&author), mr.id.clone(), String::new(), 0).await.unwrap();
+        assert_eq!(view.reviewers, vec![approved.clone(), changes.clone()], "a walk-in joins after the named reviewers");
+        assert_eq!(view.approvals, 1);
+        assert_eq!(view.comments.len(), 1);
+        let stored = &view.comments[0];
+        assert_eq!((stored.author_id.as_str(), stored.body.as_str(), stored.thread_root.as_str()), (walk_in.as_str(), "Needs tests", ""));
+
+        assert!(events_of(&p, "review.commented", &mr.id).await.is_empty(), "a review body is no comment event");
+        let events = events_of(&p, "review.reviewed", &mr.id).await;
+        assert_eq!(events.len(), 2);
+        let plain = events.iter().find(|e| e["actor_id"] == named.as_str()).expect("the approval's event");
+        assert_eq!((plain["verdict"].as_str(), plain["body"].as_str(), plain["comment_id"].as_str()), (Some("approve"), Some(""), Some("")));
+        assert_eq!(plain["actor_handle"], "Rex#0002");
+        assert_eq!(plain["author_id"], author.as_str());
+        assert_eq!(plain["title"], "Add the thing");
+        assert_eq!(plain["repository"], repository.as_str());
+        let with_body = events.iter().find(|e| e["actor_id"] == walk_in.as_str()).expect("the request's event");
+        assert_eq!(with_body["verdict"], "request_changes");
+        assert_eq!(with_body["body"], "Needs tests");
+        assert_eq!(with_body["comment_id"], stored.id.as_str());
+
+        let flipped = f.svc.review(Identity::player(&named), mr.id.clone(), "request_changes".into(), String::new()).await.unwrap();
+        assert_eq!(flipped.state, REVIEWER_CHANGES_REQUESTED);
+        let view = f.svc.get(Identity::player(&author), mr.id.clone(), String::new(), 0).await.unwrap();
+        assert_eq!(view.reviewers.iter().map(|r| r.player_id.clone()).collect::<Vec<_>>(), vec![named.clone(), walk_in.clone()]);
+        assert_eq!(view.approvals, 0);
+
+        let who = Identity::player(&named);
+        let own = f.svc.review(Identity::player(&author), mr.id.clone(), "approve".into(), String::new()).await;
+        assert_eq!(own.unwrap_err().status, Status::Invalid, "the author's own review");
+        let bad_verdict = f.svc.review(who.clone(), mr.id.clone(), "lgtm".into(), String::new()).await;
+        assert_eq!(bad_verdict.unwrap_err().status, Status::Invalid);
+        let long = f.svc.review(who.clone(), mr.id.clone(), "approve".into(), "b".repeat(MAX_BODY_BYTES + 1)).await;
+        assert_eq!(long.unwrap_err().status, Status::Invalid);
+        let nul = f.svc.review(who.clone(), mr.id.clone(), "approve".into(), "a\0b".into()).await;
+        assert_eq!(nul.unwrap_err().status, Status::Invalid);
+        let by_stranger = f.svc.review(Identity::player(&stranger), mr.id.clone(), "approve".into(), String::new()).await;
+        assert_err(by_stranger, Status::NotFound, NO_MERGE_REQUEST, "a stranger");
+        for state in ["closed", "merged"] {
+            set_state(&p, &mr.id, state).await;
+            let late = f.svc.review(who.clone(), mr.id.clone(), "approve".into(), String::new()).await;
+            assert_err(late, Status::Conflict, NOT_OPEN, state);
+        }
+        assert_eq!(events_of(&p, "review.reviewed", &mr.id).await.len(), 3);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn viewed_marks_replaces_and_unmarks_a_file() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let (author, stranger) = (player(), player());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_read(&author, &repository);
+        f.directory.insert(&author, "Ann#0001");
+        let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        mark(&f, &author, &mr.id, "src/a.rs", &rev('a'), 1).await.unwrap();
+        mark(&f, &author, &mr.id, "src/a.rs", &rev('b'), 1).await.unwrap();
+        let page = viewed_page(&f, &author, &mr.id, "", 0).await.unwrap();
+        assert_eq!(page.items, vec![ViewedFile { file: "src/a.rs".into(), revision: rev('b') }], "a re-mark replaces the revision");
+        mark(&f, &author, &mr.id, "src/a.rs", &rev('c'), 0).await.unwrap();
+        assert!(viewed_page(&f, &author, &mr.id, "", 0).await.unwrap().items.is_empty());
+        mark(&f, &author, &mr.id, "src/a.rs", &rev('c'), 0).await.expect("removing an absent mark is Ok");
+
+        for viewed in [1, 0] {
+            for revision in [String::new(), "a".repeat(REVISION_LEN - 1), "a".repeat(REVISION_LEN + 1), "A".repeat(REVISION_LEN)] {
+                let result = mark(&f, &author, &mr.id, "src/a.rs", &revision, viewed).await;
+                assert_eq!(result.unwrap_err().status, Status::Invalid, "revision {revision:?} with viewed {viewed}");
+            }
+        }
+        let bad = [
+            (String::new(), 1, "an empty file"),
+            ("f".repeat(MAX_FILE_BYTES + 1), 1, "a file over the cap"),
+            ("a\0b".to_string(), 1, "a NUL in the file"),
+            ("src/a.rs".to_string(), 2, "viewed 2"),
+            ("src/a.rs".to_string(), -1, "viewed -1"),
+        ];
+        for (file, viewed, what) in bad {
+            assert_eq!(mark(&f, &author, &mr.id, &file, &rev('a'), viewed).await.unwrap_err().status, Status::Invalid, "{what}");
+        }
+        mark(&f, &author, &mr.id, &"f".repeat(MAX_FILE_BYTES), &rev('a'), 1).await.expect("a file at the cap");
+        assert_err(mark(&f, &stranger, &mr.id, "src/a.rs", &rev('a'), 1).await, Status::NotFound, NO_MERGE_REQUEST, "a stranger");
+        for state in ["closed", "merged"] {
+            set_state(&p, &mr.id, state).await;
+            for viewed in [1, 0] {
+                let result = mark(&f, &author, &mr.id, "src/b.rs", &rev('a'), viewed).await;
+                assert_err(result, Status::Conflict, NOT_OPEN, state);
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_new_mark_past_max_viewed_files_is_conflict() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let (author, reader) = (player(), player());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_read(&author, &repository);
+        f.authz.grant_read(&reader, &repository);
+        f.directory.insert(&author, "Ann#0001");
+        let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        sqlx::query(
+            "INSERT INTO review.viewed_files (merge_request_id, player_id, file, revision) \
+             SELECT $1::uuid, $2, 'f' || lpad(g::text, 5, '0'), $3 FROM generate_series(1, $4) AS g",
+        )
+        .bind(&mr.id)
+        .bind(&author)
+        .bind(rev('a'))
+        .bind(MAX_VIEWED_FILES as i32)
+        .execute(&p)
+        .await
+        .unwrap();
+        assert_err(mark(&f, &author, &mr.id, "zz", &rev('a'), 1).await, Status::Conflict, VIEWED_FULL, "a new mark at the cap");
+        mark(&f, &author, &mr.id, "f00001", &rev('b'), 1).await.expect("a re-mark at the cap is not Conflict");
+        mark(&f, &reader, &mr.id, "zz", &rev('a'), 1).await.expect("the cap is per player");
+        mark(&f, &author, &mr.id, "f00002", &rev('a'), 0).await.unwrap();
+        mark(&f, &author, &mr.id, "zz", &rev('a'), 1).await.expect("an unmark frees a place");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn viewed_files_pages_only_the_callers_marks_in_byte_order() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let (author, reader, stranger) = (player(), player(), player());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_read(&author, &repository);
+        f.authz.grant_read(&reader, &repository);
+        f.directory.insert(&author, "Ann#0001");
+        let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        let longest = "m".repeat(MAX_FILE_BYTES);
+        for file in ["n", "b", longest.as_str(), "a", "B"] {
+            mark(&f, &author, &mr.id, file, &rev('a'), 1).await.unwrap();
+        }
+        mark(&f, &reader, &mr.id, "c", &rev('a'), 1).await.unwrap();
+
+        let first = viewed_page(&f, &author, &mr.id, "", 4).await.unwrap();
+        assert_eq!(files(&first), vec!["B".to_string(), "a".into(), "b".into(), longest.clone()]);
+        assert_eq!(decode_file_cursor(&first.next_cursor).unwrap(), Some(longest.clone()), "the cursor holds the longest path");
+        let second = viewed_page(&f, &author, &mr.id, &first.next_cursor, 4).await.unwrap();
+        assert_eq!(files(&second), vec!["n".to_string()]);
+        assert!(second.next_cursor.is_empty());
+        assert_eq!(files(&viewed_page(&f, &reader, &mr.id, "", 0).await.unwrap()), vec!["c".to_string()]);
+
+        assert_err(viewed_page(&f, &stranger, &mr.id, "", 0).await, Status::NotFound, NO_MERGE_REQUEST, "a stranger");
+        assert_err(viewed_page(&f, &author, ID, "", 0).await, Status::NotFound, NO_MERGE_REQUEST, "no merge request");
+        let over = viewed_page(&f, &author, &mr.id, &"!".repeat(MAX_VIEWED_CURSOR_BYTES + 1), 0).await;
+        assert_err(over, Status::Invalid, &cursor_over_cap(MAX_VIEWED_CURSOR_BYTES), "a cursor one byte over its cap");
+        assert_err(viewed_page(&f, &author, &mr.id, "!!", 0).await, Status::Invalid, MALFORMED_CURSOR, "a malformed cursor");
+        assert_eq!(viewed_page(&f, &author, &mr.id, "", -1).await.unwrap_err().status, Status::Invalid);
+        for state in ["closed", "merged"] {
+            set_state(&p, &mr.id, state).await;
+            assert_eq!(viewed_page(&f, &author, &mr.id, "", 0).await.unwrap().items.len(), 5, "readable when {state}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn viewed_files_limit_defaults_and_clamps() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let author = player();
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_read(&author, &repository);
+        f.directory.insert(&author, "Ann#0001");
+        let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        sqlx::query(
+            "INSERT INTO review.viewed_files (merge_request_id, player_id, file, revision) \
+             SELECT $1::uuid, $2, 'f' || lpad(g::text, 5, '0'), $3 FROM generate_series(1, $4) AS g",
+        )
+        .bind(&mr.id)
+        .bind(&author)
+        .bind(rev('a'))
+        .bind(MAX_PAGE_LIMIT as i32 + 1)
+        .execute(&p)
+        .await
+        .unwrap();
+        let default = viewed_page(&f, &author, &mr.id, "", 0).await.unwrap();
+        assert_eq!(default.items.len() as i64, DEFAULT_PAGE_LIMIT);
+        assert!(!default.next_cursor.is_empty());
+        let clamped = viewed_page(&f, &author, &mr.id, "", MAX_PAGE_LIMIT * 10).await.unwrap();
+        assert_eq!(clamped.items.len() as i64, MAX_PAGE_LIMIT);
+        let rest = viewed_page(&f, &author, &mr.id, &clamped.next_cursor, 0).await.unwrap();
+        assert_eq!(files(&rest), vec![format!("f{:05}", MAX_PAGE_LIMIT + 1)]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_nul_in_a_stored_create_string_is_invalid() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let author = player();
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_read(&author, &repository);
+        f.directory.insert(&author, "Ann#0001");
+        let cases: [(&str, &str, Vec<String>); 3] = [
+            ("a\0b", "", Vec::new()),
+            ("title", "a\0b", Vec::new()),
+            ("title", "", vec!["a\0b".into()]),
+        ];
+        for (title, description, labels) in cases {
+            let created = f
+                .svc
+                .create(
+                    Identity::player(&author),
+                    repository.clone(),
+                    lore_id(),
+                    target.clone(),
+                    title.into(),
+                    description.into(),
+                    0,
+                    labels,
+                    Vec::new(),
+                )
+                .await;
+            assert_err(created, Status::Invalid, "NUL", title);
+        }
+        assert_eq!(rows_in(&p, &repository).await, 0);
     })
     .await;
 }
