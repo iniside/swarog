@@ -1,6 +1,7 @@
 use std::sync::LazyLock;
+use std::time::Duration;
 
-use reviewapi::{MergeRequest, ReviewComment, Reviewer, ViewedFile, REVIEWER_REQUESTED, STATE_OPEN};
+use reviewapi::{MergeRequest, ReviewComment, Reviewer, ViewedFile, REVIEWER_REQUESTED, STATE_MERGED, STATE_OPEN};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 
@@ -112,6 +113,17 @@ pub(crate) struct NewComment<'a> {
 
 pub(crate) fn is_unique_violation(e: &sqlx::Error) -> bool {
     matches!(e, sqlx::Error::Database(db) if db.code().as_deref() == Some("23505"))
+}
+
+/// A queued merge check as a worker claimed it; `previous_head` is where the walk stops.
+#[derive(sqlx::FromRow)]
+pub(crate) struct MergeCheck {
+    pub(crate) id: String,
+    pub(crate) repository: String,
+    pub(crate) target_branch: String,
+    pub(crate) previous_head: String,
+    pub(crate) head: String,
+    pub(crate) attempts: i32,
 }
 
 pub(crate) struct Store {
@@ -500,5 +512,159 @@ impl Store {
                 Ok((c, (micros, id)))
             })
             .collect()
+    }
+
+    /// Sets a closed merge request open again at `source_head`; its row is locked by the transaction.
+    pub(crate) async fn reopen_tx(&self, conn: &mut PgConnection, id: &str, source_head: &str) -> Result<MergeRequest, sqlx::Error> {
+        let sql = format!(
+            "UPDATE review.merge_requests SET state = $2, source_head = $3, updated_at = clock_timestamp() \
+             WHERE id = $1::uuid RETURNING {}",
+            *MR_COLUMNS
+        );
+        let row = sqlx::query(&sql).bind(id).bind(STATE_OPEN).bind(source_head).fetch_one(conn).await?;
+        merge_request(&row)
+    }
+
+    /// Queues a check of which open merge requests into `target_branch` its history holds, walked from
+    /// `head` back to `stop_at`; an empty `head` is the head lore reports at check time.
+    pub(crate) async fn queue_merge_check_tx(
+        &self,
+        conn: &mut PgConnection,
+        repository: &str,
+        target_branch: &str,
+        stop_at: &str,
+        head: &str,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO review.merge_checks (id, repository, target_branch, previous_head, head) \
+             VALUES (gen_random_uuid(), $1, $2, $3, $4)",
+        )
+        .bind(repository)
+        .bind(target_branch)
+        .bind(stop_at)
+        .bind(head)
+        .execute(conn)
+        .await?;
+        Ok(())
+    }
+
+    /// A push of `branch`: every open merge request from it takes `head` as its source head and
+    /// queues a check of its target from its base head; a branch some open merge request targets
+    /// queues a check of this push. Nothing in a purged repository.
+    pub(crate) async fn track_push_tx(
+        &self,
+        conn: &mut PgConnection,
+        repository: &str,
+        branch: &str,
+        previous_head: &str,
+        head: &str,
+    ) -> Result<(), sqlx::Error> {
+        self.lock_repository_tx(conn, repository).await?;
+        if self.repository_purged_tx(conn, repository).await? {
+            return Ok(());
+        }
+        let moved: Vec<(String, String)> = sqlx::query_as(
+            "UPDATE review.merge_requests SET source_head = $3, updated_at = clock_timestamp() \
+             WHERE repository = $1 AND source_branch = $2 AND state = $4 RETURNING target_branch, base_head",
+        )
+        .bind(repository)
+        .bind(branch)
+        .bind(head)
+        .bind(STATE_OPEN)
+        .fetch_all(&mut *conn)
+        .await?;
+        for (target_branch, base_head) in &moved {
+            self.queue_merge_check_tx(conn, repository, target_branch, base_head, "").await?;
+        }
+        let targeted: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM review.merge_requests \
+             WHERE repository = $1 AND target_branch = $2 AND state = $3)",
+        )
+        .bind(repository)
+        .bind(branch)
+        .bind(STATE_OPEN)
+        .fetch_one(&mut *conn)
+        .await?;
+        if targeted {
+            self.queue_merge_check_tx(conn, repository, branch, previous_head, head).await?;
+        }
+        Ok(())
+    }
+
+    /// Claims the next due check: it is not due again for `lease`, so another worker skips it.
+    pub(crate) async fn claim_merge_check(&self, lease: Duration) -> Result<Option<MergeCheck>, sqlx::Error> {
+        sqlx::query_as(
+            "UPDATE review.merge_checks SET not_before = now() + make_interval(secs => $1), attempts = attempts + 1 \
+             WHERE id = (SELECT id FROM review.merge_checks WHERE not_before <= now() \
+                         ORDER BY not_before, id LIMIT 1 FOR UPDATE SKIP LOCKED) \
+             RETURNING id::text, repository, target_branch, previous_head, head, attempts",
+        )
+        .bind(lease.as_secs_f64())
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    /// Makes a claimed check due again after `delay`.
+    pub(crate) async fn delay_merge_check(&self, id: &str, delay: Duration) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE review.merge_checks SET not_before = now() + make_interval(secs => $2) WHERE id = $1::uuid")
+            .bind(id)
+            .bind(delay.as_secs_f64())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn delete_merge_check(&self, id: &str) -> Result<(), sqlx::Error> {
+        sqlx::query("DELETE FROM review.merge_checks WHERE id = $1::uuid").bind(id).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// Deletes the checks queued longer than `max_age` ago; answers each one's repository, target and
+    /// attempts.
+    pub(crate) async fn drop_stale_merge_checks(&self, max_age: Duration) -> Result<Vec<(String, String, i32)>, sqlx::Error> {
+        sqlx::query_as(
+            "DELETE FROM review.merge_checks WHERE created_at < now() - make_interval(secs => $1) \
+             RETURNING repository, target_branch, attempts",
+        )
+        .bind(max_age.as_secs_f64())
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// The distinct source heads of the open merge requests into `target_branch`, in byte order.
+    pub(crate) async fn open_source_heads(&self, repository: &str, target_branch: &str) -> Result<Vec<String>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT DISTINCT source_head COLLATE \"C\" FROM review.merge_requests \
+             WHERE repository = $1 AND target_branch = $2 AND state = $3 ORDER BY 1",
+        )
+        .bind(repository)
+        .bind(target_branch)
+        .bind(STATE_OPEN)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Marks merged the open merge requests into `target_branch` whose source head is in `heads`.
+    pub(crate) async fn mark_merged_tx(
+        &self,
+        conn: &mut PgConnection,
+        repository: &str,
+        target_branch: &str,
+        heads: &[String],
+    ) -> Result<Vec<MergeRequest>, sqlx::Error> {
+        let sql = format!(
+            "UPDATE review.merge_requests SET state = $4, merged_at = clock_timestamp(), updated_at = clock_timestamp() \
+             WHERE repository = $1 AND target_branch = $2 AND state = $5 AND source_head = ANY($3) RETURNING {}",
+            *MR_COLUMNS
+        );
+        let rows = sqlx::query(&sql)
+            .bind(repository)
+            .bind(target_branch)
+            .bind(heads)
+            .bind(STATE_MERGED)
+            .bind(STATE_OPEN)
+            .fetch_all(conn)
+            .await?;
+        rows.iter().map(merge_request).collect()
     }
 }

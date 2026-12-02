@@ -4105,8 +4105,10 @@ dependencies = [
  "bus",
  "edge",
  "futures",
+ "httpmw",
  "lifecycle",
  "loreapi",
+ "loreevents",
  "opsapi",
  "registry",
  "reviewapi",
@@ -4116,6 +4118,7 @@ dependencies = [
  "sqlx",
  "testdb",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

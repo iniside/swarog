@@ -12,7 +12,7 @@ use accountsapi::{Directory, PlayerSummary, MAX_HANDLE_BYTES};
 use async_trait::async_trait;
 use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, PrincipalKind, ResourceAccess, Resources};
 use lifecycle::{Context, Module};
-use loreapi::{BranchHead, MergedHeads, Revisions, UNKNOWN_BRANCH};
+use loreapi::{BranchHead, MergedHeads, Revisions, NO_HEAD, UNKNOWN_BRANCH};
 use opsapi::{Error, Identity, Status};
 use reviewapi::{
     MergeRequest, Player as _, ReviewComment, Reviewer, ViewedFile, ViewedFilePage, DEFAULT_PAGE_LIMIT, MAX_BODY_BYTES, MAX_CURSOR_BYTES,
@@ -29,6 +29,9 @@ use crate::service::{
     REPLY_IS_NOT_A_THREAD, UNKNOWN_REVIEWER, VIEWED_FULL,
 };
 use crate::{Review, Service};
+
+#[path = "merge_checks_tests.rs"]
+mod merge_checks;
 
 const ID: &str = "0b7a1c6e-3f1d-4b8e-9a2c-5d4e3f2a1b0c";
 
@@ -146,8 +149,23 @@ impl AuthzQuery for FakeAuthz {
 }
 
 /// Every branch exists with head = its id twice (64 hex) unless named unknown.
+#[derive(Default)]
 struct FakeLore {
     unknown: Mutex<Vec<String>>,
+    no_head: Mutex<Vec<String>>,
+    /// Heads that differ from [`head_of`].
+    heads: Mutex<HashMap<String, String>>,
+    /// The repositories whose merge checks this fake answers; any other is Unavailable, so a pass
+    /// in one test only backs off another test's rows.
+    repositories: Mutex<Vec<String>>,
+    /// The heads every target's history holds.
+    merged: Mutex<Vec<String>>,
+    unavailable: Mutex<bool>,
+    truncated: Mutex<bool>,
+    /// `(head, stop_at, candidates)` of each answered `merged_heads`.
+    calls: Mutex<Vec<(String, String, usize)>>,
+    /// `(entered, release)`: a `merged_heads` call signals `entered` and waits for `release`.
+    gate: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
 }
 
 fn head_of(branch: &str) -> String {
@@ -160,11 +178,32 @@ impl Revisions for FakeLore {
         if self.unknown.lock().unwrap().contains(&branch) {
             return Err(Error::not_found(UNKNOWN_BRANCH));
         }
-        Ok(BranchHead { name: format!("branch-{branch}"), head: head_of(&branch) })
+        if self.no_head.lock().unwrap().contains(&branch) {
+            return Err(Error::not_found(NO_HEAD));
+        }
+        let head = self.heads.lock().unwrap().get(&branch).cloned().unwrap_or_else(|| head_of(&branch));
+        Ok(BranchHead { name: format!("branch-{branch}"), head })
     }
 
-    async fn merged_heads(&self, _: String, _: String, _: String, _: Vec<String>) -> Result<MergedHeads, Error> {
-        unreachable!("no player op asks for merged heads")
+    async fn merged_heads(&self, repository: String, head: String, stop_at: String, candidates: Vec<String>)
+        -> Result<MergedHeads, Error> {
+        if !self.repositories.lock().unwrap().contains(&repository) {
+            return Err(Error::unavailable("fake lore: another test's repository"));
+        }
+        self.calls.lock().unwrap().push((head, stop_at, candidates.len()));
+        let gate = self.gate.lock().unwrap().clone();
+        if let Some((entered, release)) = gate {
+            entered.notify_one();
+            release.notified().await;
+        }
+        if *self.unavailable.lock().unwrap() {
+            return Err(Error::unavailable("fake lore down"));
+        }
+        let merged = self.merged.lock().unwrap();
+        Ok(MergedHeads {
+            merged: candidates.into_iter().filter(|c| merged.contains(c)).collect(),
+            truncated: *self.truncated.lock().unwrap(),
+        })
     }
 }
 
@@ -228,7 +267,7 @@ struct Fixture {
 
 fn fixture_over(pool: &PgPool, ctx: &Context) -> Fixture {
     let authz = Arc::new(FakeAuthz::new());
-    let lore = Arc::new(FakeLore { unknown: Mutex::new(Vec::new()) });
+    let lore = Arc::new(FakeLore::default());
     let directory = Arc::new(FakeDirectory { players: Mutex::new(HashMap::new()), down: Mutex::new(false) });
     let svc = Arc::new(Service::new(pool.clone(), ctx.bus().clone()));
     svc.query.set(authz.clone()).ok().expect("authz set once");
@@ -272,7 +311,7 @@ fn lore_id() -> String {
 }
 
 /// Deletes every row and event the tests wrote for `repositories`: merge requests (reviewers and
-/// comments cascade), tombstones, and the events named by those merge requests' ids.
+/// comments cascade), merge checks, tombstones, and the events named by those merge requests' ids.
 async fn cleanup(pool: &PgPool, repositories: &[String]) {
     let _ = sqlx::query(
         "DELETE FROM asyncevents.events WHERE payload->>'merge_request_id' IN \
@@ -282,6 +321,10 @@ async fn cleanup(pool: &PgPool, repositories: &[String]) {
     .execute(pool)
     .await;
     let _ = sqlx::query("DELETE FROM review.merge_requests WHERE repository = ANY($1)")
+        .bind(repositories)
+        .execute(pool)
+        .await;
+    let _ = sqlx::query("DELETE FROM review.merge_checks WHERE repository = ANY($1)")
         .bind(repositories)
         .execute(pool)
         .await;

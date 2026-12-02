@@ -288,7 +288,7 @@ impl Service {
         self.query.get().expect("review.init must resolve authz before any op")
     }
 
-    fn revisions(&self) -> &Arc<dyn Revisions> {
+    pub(crate) fn revisions(&self) -> &Arc<dyn Revisions> {
         self.revisions.get().expect("review.init must resolve lore before any op")
     }
 
@@ -814,13 +814,22 @@ impl Player for Service {
         let id = self::merge_request_id(&merge_request_id)?;
         let merge_request = self.readable(&caller, &id).await?;
         let actor_handle = self.handle_of(&caller).await?;
+        // Pushes while the request was closed were not tracked.
+        let source = self
+            .revisions()
+            .branch_head(merge_request.repository.clone(), merge_request.source_branch.clone())
+            .await?;
 
         let mut tx = self.begin_in(&merge_request, STATE_CLOSED).await?;
-        let reopened = match self.store.set_state_tx(&mut tx, &id, STATE_OPEN).await {
+        let reopened = match self.store.reopen_tx(&mut tx, &id, &source.head).await {
             Ok(mr) => mr,
             Err(e) if is_unique_violation(&e) => return Err(Error::conflict(OPEN_EXISTS)),
             Err(e) => return Err(internal(e)),
         };
+        self.store
+            .queue_merge_check_tx(&mut tx, &reopened.repository, &reopened.target_branch, &reopened.base_head, "")
+            .await
+            .map_err(internal)?;
         let event = reviewevents::Reopened {
             merge_request_id: id,
             repository: reopened.repository.clone(),

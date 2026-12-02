@@ -356,3 +356,8 @@ Execution order: 10a1, 10a2, 10b, 10c, 10d1, 10d1b, 10d1c, 10d1d, 10d2, 10d3, 10
 - 2026-12-02, owner ruling on the 10d3 review ("popraw 1 i 2"): head tracking and merged detection covered only open
   MRs, so a reopened MR kept a stale source head and a merge made while it was closed was never detected. Invariant 5
   now has `reopen` read the source head and queue a merge check; 10e implements and tests it.
+- 2026-12-02, step 10e: the merge-check worker treats a target lore answers NotFound `NO_HEAD` or `UNKNOWN_BRANCH`
+  (no revision yet, or deleted) as holding no merge and ends the check; an Invalid answer from `merged_heads` drops the
+  row with a warn instead of retrying it for 7 days. A claim is one `UPDATE` over a `FOR UPDATE SKIP LOCKED` pick that
+  pushes `not_before` out by a lease, so the lore calls run outside any transaction; the `merge_checks` columns are
+  unchanged.

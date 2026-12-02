@@ -2,13 +2,16 @@
 //! comments and viewed files. Every op asks `authzapi::AuthzQuery` for `read` on the
 //! repository (authz kind `lore`); a merge request in a repository the caller cannot read is
 //! NotFound. `create` reads both branch heads over `loreapi::Revisions` and resolves reviewer
-//! handles through `accountsapi::Directory`, all before its transaction opens.
+//! handles through `accountsapi::Directory`, all before its transaction opens; `reopen` reads the
+//! source head the same way. `lore.branch_pushed` keeps open merge requests' source heads and
+//! queues the merge checks the worker in `merge_checks` runs.
 //!
 //! Each write and its durable `review.*` event commit in ONE transaction, which first takes the
 //! repository's advisory lock (`store::lock_repository_tx`) and checks the repository's purge
 //! tombstone under it.
 
 pub mod conformance;
+mod merge_checks;
 mod service;
 mod store;
 #[cfg(test)]
@@ -16,7 +19,7 @@ mod tests;
 
 pub use service::Service;
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use accountsapi::Directory;
 use async_trait::async_trait;
@@ -24,11 +27,14 @@ use authzapi::AuthzQuery;
 use lifecycle::{Context, Ddl, Module};
 use loreapi::Revisions;
 use reviewapi::Player;
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
 
 /// Plain id columns, no cross-module FK (constraint #10). Ids are `gen_random_uuid()`, so they
 /// are opaque. `created_at` defaults to `clock_timestamp()` so rows written in one transaction
 /// still order by time. `viewed_files.file` is `COLLATE "C"`: the contract pages it in byte order.
-/// `merge_checks.head` is empty when the check reads the target's head from lore at check time.
+/// A `merge_checks` row walks the target's history from `head` back to `previous_head`; `head` is
+/// empty when the check reads the target's head from lore at check time.
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS review;
 CREATE TABLE IF NOT EXISTS review.merge_requests (
@@ -107,6 +113,9 @@ pub(crate) fn internal<E: std::fmt::Display>(e: E) -> opsapi::Error {
 
 pub struct Review {
     svc: OnceLock<Arc<Service>>,
+    liveness: merge_checks::Liveness,
+    stop_tx: Mutex<Option<watch::Sender<bool>>>,
+    tasks: Mutex<Vec<JoinHandle<()>>>,
 }
 
 impl Default for Review {
@@ -117,7 +126,12 @@ impl Default for Review {
 
 impl Review {
     pub fn new() -> Review {
-        Review { svc: OnceLock::new() }
+        Review {
+            svc: OnceLock::new(),
+            liveness: merge_checks::Liveness::default(),
+            stop_tx: Mutex::new(None),
+            tasks: Mutex::new(Vec::new()),
+        }
     }
 
     fn svc(&self) -> Arc<Service> {
@@ -131,7 +145,8 @@ impl Module for Review {
         "review"
     }
 
-    /// Sync dependencies: authz answers every op, lore the heads at `create`, accounts the handles.
+    /// Sync dependencies: authz answers every op, lore the heads and merged detection, accounts the
+    /// handles.
     fn requires(&self) -> Vec<String> {
         vec!["authz".into(), "lore".into(), "accounts".into()]
     }
@@ -164,6 +179,10 @@ impl Module for Review {
                  ON review.merge_requests (repository, state, created_at DESC, id DESC)",
             )
             .index(
+                "review.merge_checks_due_idx",
+                "CREATE INDEX merge_checks_due_idx ON review.merge_checks (not_before, id)",
+            )
+            .index(
                 "review.comments_page_idx",
                 "CREATE INDEX comments_page_idx ON review.comments (merge_request_id, created_at, id)",
             )
@@ -189,6 +208,38 @@ impl Module for Review {
             edge::EdgeReg::new(move |server| reviewrpc::player_rpc::register_server(server, svc.clone())),
         );
         ctx.contribute(opsapi::DESCRIBE_SLOT, reviewrpc::player_rpc::describe());
+
+        let pushed_svc = self.svc();
+        ctx.bus().on_tx(
+            merge_checks::BRANCH_PUSHED_SUB,
+            &loreevents::BRANCH_PUSHED,
+            move |delivery, e: loreevents::BranchPushed| merge_checks::on_branch_pushed(pushed_svc.clone(), delivery, e),
+        );
+        let liveness = self.liveness.clone();
+        ctx.contribute(
+            httpmw::READINESS_SLOT,
+            httpmw::ReadyCheck::new(merge_checks::READY_CHECK, move || {
+                let liveness = liveness.clone();
+                async move { liveness.check() }
+            }),
+        );
+        Ok(())
+    }
+
+    /// The merge-check worker runs on its own task, so a short start deadline cannot end it.
+    async fn start(&self, _ctx: &Context) -> anyhow::Result<()> {
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let task = merge_checks::spawn(self.svc(), self.liveness.clone(), stop_rx);
+        *self.stop_tx.lock().unwrap() = Some(stop_tx);
+        self.tasks.lock().unwrap().push(task);
+        Ok(())
+    }
+
+    async fn stop(&self, _ctx: &Context) -> anyhow::Result<()> {
+        self.liveness.set_stopping();
+        let stop_tx = self.stop_tx.lock().unwrap().take();
+        let tasks = std::mem::take(&mut *self.tasks.lock().unwrap());
+        merge_checks::stop_tasks(stop_tx, tasks).await;
         Ok(())
     }
 }

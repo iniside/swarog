@@ -19,6 +19,8 @@ edge = { workspace = true }
 reviewapi = { workspace = true }
 reviewrpc = { workspace = true }
 reviewevents = { workspace = true }
+# `lore.branch_pushed` moves source heads and queues merge checks.
+loreevents = { workspace = true }
 # The CONTRACT traits only: every op asks authz for `read` on the repository, `create` reads
 # both heads from lore and resolves handles through accounts' directory. In the split a
 # `remote::Stub` provides edge-backed clients under the same registry keys.
@@ -26,13 +28,15 @@ authzapi = { workspace = true }
 loreapi = { workspace = true }
 accountsapi = { workspace = true }
 bus = { workspace = true }
+httpmw = { workspace = true }
+tracing = { workspace = true }
 sqlx = { workspace = true }
 # The opaque paging cursors are base64url-no-pad.
 base64 = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
-# The conformance probes run each op on a current-thread runtime.
-tokio = { workspace = true, features = ["rt"] }
+# The conformance probes run each op on a current-thread runtime; the merge-check worker polls.
+tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }
 futures = { workspace = true }
 
 [dev-dependencies]

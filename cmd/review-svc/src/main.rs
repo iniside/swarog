@@ -5,7 +5,7 @@
 //! review owns schema `review`, so this process needs a DB pool and thus hosts the
 //! durable-events plane (app-owned, DB ⇒ plane); its `review.*` topics are appended there
 //! atomically with the domain row. It dials authz-svc for the `read` check, lore-svc for
-//! the branch heads and accounts-svc for the player directory.
+//! the branch heads and merged detection, and accounts-svc for the player directory.
 //!
 //! It hosts NO gateway (FrontDoor). Its HTTP port serves only the infra surface
 //! (`/healthz`, `/readyz`, `/metrics`).
