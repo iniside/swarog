@@ -902,10 +902,10 @@ async fn a_reseal_refuses_the_same_kek_and_writes_no_row() {
     assert_eq!(before, after);
 }
 
-/// A table with one row under the old KEK and one already under the new (a rotation by a
-/// still-running accounts after a re-seal, or a re-seal over such a table) re-seals the first,
-/// leaves the second as it was and reports it as `already`; every row then opens under the
-/// new KEK and a boot under it accepts the table.
+/// A table with one row under the old KEK and one already under the new (built here by a
+/// rotation under the new KEK; a still-running accounts that rotates under the old KEK after a
+/// re-seal leaves the same mix) re-seals the first, leaves the second as it was and reports it
+/// as `already`; every row then opens under the new KEK and a boot under it accepts the table.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reseal_finishes_a_mixed_table_and_reports_the_keys_already_moved() {
     let Some(pool) = test_pool().await else { return };
