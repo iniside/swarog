@@ -827,3 +827,162 @@ async fn refresh_loop_over_a_dead_pool_increments_the_error_counter_not_the_succ
          gauges as fresh"
     );
 }
+
+/// The next-event text before the fix: `topic` outside the row comparison.
+const PRE_FIX_NEXT_EVENT_SQL: &str =
+    "SELECT event_id, generation, producer_xid::text AS producer_xid_text, tie_breaker, \
+            payload::text AS payload_text \
+     FROM asyncevents.events \
+     WHERE topic = $1 AND contract_version = $2 \
+       AND (generation, producer_xid, tie_breaker) > ($3, $4::xid8, $5) \
+       AND (generation < (SELECT generation FROM asyncevents.plane_meta WHERE singleton) \
+            OR producer_xid < pg_snapshot_xmin(pg_current_snapshot())) \
+     ORDER BY generation, producer_xid, tie_breaker \
+     LIMIT 1";
+
+/// The `gc_topic` batch text before the fix: no floor row comparison.
+const PRE_FIX_GC_BATCH_SQL: &str = "DELETE FROM asyncevents.events WHERE ctid IN ( \
+       SELECT e.ctid FROM asyncevents.events e \
+       WHERE e.topic = $1 AND e.contract_version = $2 \
+         AND e.created_at < now() - make_interval(days => $3) \
+         AND NOT EXISTS ( \
+           SELECT 1 FROM asyncevents.subscriptions s \
+           WHERE s.topic = $1 AND s.contract_version = $2 \
+             AND s.state IN ('active','paused') \
+             AND (s.cursor_generation, s.cursor_xid, s.cursor_tie) \
+                 <= (e.generation, e.producer_xid, e.tie_breaker)) \
+       ORDER BY e.generation, e.producer_xid, e.tie_breaker \
+       LIMIT $4)";
+
+/// `sql` with every `asyncevents.events` read from the session's private copy instead.
+fn on_private_copy(sql: &str, occurrences: usize) -> String {
+    assert_eq!(
+        sql.matches("asyncevents.events").count(),
+        occurrences,
+        "the statement no longer names asyncevents.events as expected: {sql}"
+    );
+    let private = sql.replace("asyncevents.events", "pg_temp.events");
+    assert!(
+        !private.contains("asyncevents.events"),
+        "substitution left the shared table: {private}"
+    );
+    private
+}
+
+/// Replaces `pg_temp.events` with a fresh copy of the events table under the production
+/// index names, holding `rows` events spread round-robin over `topics` topics, analyzed.
+/// A private copy fixes the statistics; the shared table's plan depends on whatever
+/// rows other runs left there.
+async fn seed_private_events(conn: &mut sqlx::PgConnection, rows: i64, topics: i64) {
+    sqlx::raw_sql(
+        "DROP TABLE IF EXISTS pg_temp.events; \
+         CREATE TEMP TABLE events (LIKE asyncevents.events INCLUDING ALL); \
+         DO $$ DECLARE n text; BEGIN \
+           SELECT c.relname INTO STRICT n FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid \
+           WHERE i.indrelid = 'pg_temp.events'::regclass AND NOT i.indisunique; \
+           EXECUTE format('ALTER INDEX pg_temp.%I RENAME TO events_scan', n); \
+         END $$",
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let names: Vec<String> = sqlx::query_scalar(
+        "SELECT c.relname::text FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid \
+         WHERE i.indrelid = 'pg_temp.events'::regclass AND c.relname IN ('events_pkey', 'events_scan') \
+         ORDER BY 1",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .unwrap();
+    assert_eq!(names, ["events_pkey", "events_scan"], "private copy lacks the production index names");
+    sqlx::query(
+        "INSERT INTO pg_temp.events (generation, producer_xid, topic, contract_version, payload) \
+         SELECT 1, pg_current_xact_id(), 'seed.' || (g % $2), 1, '{}'::jsonb \
+         FROM generate_series(1, $1) g",
+    )
+    .bind(rows)
+    .bind(topics)
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    sqlx::query("ANALYZE pg_temp.events").execute(&mut *conn).await.unwrap();
+}
+
+/// The generic plan's scan of `events` under `alias`: (index name, index cond, filter),
+/// each empty when the node has none.
+async fn events_scan_of(
+    conn: &mut sqlx::PgConnection,
+    sql: &str,
+    alias: &str,
+) -> (String, String, String) {
+    // Without arguments sqlx sends a simple Query (sqlx-postgres 0.8.6
+    // connection/executor.rs:212,282), so the unbound $n reach EXPLAIN as written.
+    let explain = format!("EXPLAIN (GENERIC_PLAN, FORMAT JSON) {sql}");
+    let row = sqlx::raw_sql(&explain).fetch_one(&mut *conn).await.unwrap();
+    let plan: serde_json::Value = sqlx::Row::get(&row, 0);
+    fn collect<'a>(node: &'a serde_json::Value, alias: &str, out: &mut Vec<&'a serde_json::Value>) {
+        if node["Relation Name"] == "events" && node["Alias"] == alias {
+            out.push(node);
+        }
+        for child in node["Plans"].as_array().into_iter().flatten() {
+            collect(child, alias, out);
+        }
+    }
+    let mut nodes = Vec::new();
+    collect(&plan[0]["Plan"], alias, &mut nodes);
+    assert_eq!(nodes.len(), 1, "expected one events scan aliased {alias}: {plan:#}");
+    let field = |k: &str| nodes[0][k].as_str().unwrap_or_default().to_string();
+    (field("Index Name"), field("Index Cond"), field("Filter"))
+}
+
+fn assert_plans_events_scan_by_topic(text: &str, (index, cond, filter): (String, String, String)) {
+    assert_eq!(
+        index, "events_scan",
+        "{text}: generic plan left events_scan (cond {cond:?}, filter {filter:?})"
+    );
+    assert!(cond.contains("topic = $1"), "{text}: topic not in the index condition: {cond}");
+    assert!(!filter.contains("topic"), "{text}: topic filtered row by row: {filter}");
+}
+
+/// A generic plan of the next-event select must bound `events_scan` by topic, not walk
+/// `events_pkey` filtering topic row by row (a full scan per poll of an empty topic).
+#[tokio::test]
+async fn next_event_generic_plan_bounds_events_scan_by_topic() {
+    let Some(_pool) = test_pool().await else { return };
+    let mut conn: sqlx::PgConnection = sqlx::Connection::connect(&testdb::dsn()).await.unwrap();
+    seed_private_events(&mut conn, 20_000, 3).await;
+
+    let pre_fix = on_private_copy(PRE_FIX_NEXT_EVENT_SQL, 1);
+    let (index, _, filter) = events_scan_of(&mut conn, &pre_fix, "events").await;
+    assert!(
+        index == "events_pkey" && filter.contains("topic = $1"),
+        "precondition: the seeded spread must steer the pre-fix text onto events_pkey with a topic \
+         filter (got index {index:?}, filter {filter:?})"
+    );
+
+    let fixed = on_private_copy(crate::worker::NEXT_EVENT_SQL, 1);
+    let plan = events_scan_of(&mut conn, &fixed, "events").await;
+    assert_plans_events_scan_by_topic("NEXT_EVENT_SQL", plan);
+    sqlx::Connection::close(conn).await.unwrap();
+}
+
+/// A generic plan of the `gc_topic` batch must bound `events_scan` by topic.
+#[tokio::test]
+async fn gc_batch_generic_plan_bounds_events_scan_by_topic() {
+    let Some(_pool) = test_pool().await else { return };
+    let mut conn: sqlx::PgConnection = sqlx::Connection::connect(&testdb::dsn()).await.unwrap();
+    seed_private_events(&mut conn, 5_000, 1).await;
+
+    let pre_fix = on_private_copy(PRE_FIX_GC_BATCH_SQL, 2);
+    let (index, _, filter) = events_scan_of(&mut conn, &pre_fix, "e").await;
+    assert!(
+        index == "events_pkey" && filter.contains("topic = $1"),
+        "precondition: the seeded spread must steer the pre-fix text onto events_pkey with a topic \
+         filter (got index {index:?}, filter {filter:?})"
+    );
+
+    let fixed = on_private_copy(crate::retention::GC_BATCH_SQL, 2);
+    let plan = events_scan_of(&mut conn, &fixed, "e").await;
+    assert_plans_events_scan_by_topic("GC_BATCH_SQL", plan);
+    sqlx::Connection::close(conn).await.unwrap();
+}

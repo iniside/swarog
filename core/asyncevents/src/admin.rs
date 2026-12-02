@@ -292,20 +292,6 @@ pub async fn retire(pool: &PgPool, id: &str) -> Result<(StateSnapshot, StateSnap
     Ok((before, snapshot(pool, id).await?))
 }
 
-/// The selection `skip` steps past and `poison_event` reports, so both name the same
-/// event. Binds `$1` topic, `$2` contract version, `$3..$5` the cursor position.
-macro_rules! next_eligible_event {
-    () => {
-        "FROM asyncevents.events \
-         WHERE topic = $1 AND contract_version = $2 \
-           AND (generation, producer_xid, tie_breaker) > ($3, $4::xid8, $5) \
-           AND (generation < (SELECT generation FROM asyncevents.plane_meta WHERE singleton) \
-                OR producer_xid < pg_snapshot_xmin(pg_current_snapshot())) \
-         ORDER BY generation, producer_xid, tie_breaker \
-         LIMIT 1"
-    };
-}
-
 /// `skip`: advance the cursor PAST the current failing event ONLY — the next eligible
 /// event at or after the cursor — clear the failure/backoff and reactivate, recording
 /// `reason` in `last_error`. Refuses a healthy subscription (`state = 'active'` AND
@@ -378,22 +364,15 @@ pub async fn skip(
     // (topic, contract_version) match, position past the cursor, frontier-eligible
     // (current-generation rows gated by the snapshot xmin, older generations fully
     // eligible) — the same selection the worker uses.
-    let ev = sqlx::query(
-        // alias must NOT equal the column name: a bare ORDER BY prefers the output
-        // alias (text sort) over the xid8 column.
-        concat!(
-            "SELECT event_id, generation, producer_xid::text AS producer_xid_text, tie_breaker, payload::text AS payload_text ",
-            next_eligible_event!()
-        ),
-    )
-    .bind(&topic)
-    .bind(version)
-    .bind(cg)
-    .bind(&cx)
-    .bind(ct)
-    .fetch_optional(&mut *tx)
-    .await
-    .context("eventctl: select failing event")?;
+    let ev = sqlx::query(crate::worker::NEXT_EVENT_SQL)
+        .bind(&topic)
+        .bind(version)
+        .bind(cg)
+        .bind(&cx)
+        .bind(ct)
+        .fetch_optional(&mut *tx)
+        .await
+        .context("eventctl: select failing event")?;
     let ev = match (ev, expected) {
         (Some(ev), Some(want)) if ev.get::<String, _>("event_id") != want => None,
         (ev, _) => ev,
@@ -486,7 +465,7 @@ pub async fn poison_event(pool: &PgPool, id: &str) -> Result<Option<PoisonEvent>
 
     let ev = sqlx::query(concat!(
         "SELECT event_id, topic, contract_version, payload, created_at::text AS appended_at ",
-        next_eligible_event!()
+        crate::worker::next_eligible_event!()
     ))
     .bind(&topic)
     .bind(version)

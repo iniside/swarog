@@ -190,6 +190,31 @@ pub(crate) async fn deliver_one(ctx: &WorkerCtx, entry: &SubEntry) -> anyhow::Re
     deliver_one_on(ctx, entry, &mut conn).await
 }
 
+/// The FROM/WHERE/ORDER BY of the next eligible event for a subscription. Binds `$1`
+/// topic, `$2` contract version, `$3..$5` the cursor position. `topic` leads the row
+/// comparison and the ORDER BY so a generic plan bounds `events_scan` by topic.
+macro_rules! next_eligible_event {
+    () => {
+        "FROM asyncevents.events \
+         WHERE topic = $1 AND contract_version = $2 \
+           AND (topic, generation, producer_xid, tie_breaker) > ($1, $3, $4::xid8, $5) \
+           AND (generation < (SELECT generation FROM asyncevents.plane_meta WHERE singleton) \
+                OR producer_xid < pg_snapshot_xmin(pg_current_snapshot())) \
+         ORDER BY topic, generation, producer_xid, tie_breaker \
+         LIMIT 1"
+    };
+}
+pub(crate) use next_eligible_event;
+
+/// The worker's next-event select, also the event `eventctl skip` steps past.
+// alias must NOT equal the column name: a bare ORDER BY prefers the output
+// alias (text sort) over the xid8 column.
+pub(crate) const NEXT_EVENT_SQL: &str = concat!(
+    "SELECT event_id, generation, producer_xid::text AS producer_xid_text, tie_breaker, \
+            payload::text AS payload_text ",
+    next_eligible_event!()
+);
+
 async fn deliver_one_on(ctx: &WorkerCtx, entry: &SubEntry, conn: &mut PgConnection) -> anyhow::Result<Step> {
     sqlx::query("BEGIN").execute(&mut *conn).await?;
 
@@ -224,26 +249,14 @@ async fn deliver_one_on(ctx: &WorkerCtx, entry: &SubEntry, conn: &mut PgConnecti
     // (an in-flight earlier xid can never be left behind as a gap); completed
     // older generations are fully eligible.
     let version = i32::try_from(entry.version).unwrap_or(i32::MAX);
-    let ev = sqlx::query(
-        // alias must NOT equal the column name: a bare ORDER BY prefers the output
-        // alias (text sort) over the xid8 column.
-        "SELECT event_id, generation, producer_xid::text AS producer_xid_text, tie_breaker, \
-                payload::text AS payload_text \
-         FROM asyncevents.events \
-         WHERE topic = $1 AND contract_version = $2 \
-           AND (generation, producer_xid, tie_breaker) > ($3, $4::xid8, $5) \
-           AND (generation < (SELECT generation FROM asyncevents.plane_meta WHERE singleton) \
-                OR producer_xid < pg_snapshot_xmin(pg_current_snapshot())) \
-         ORDER BY generation, producer_xid, tie_breaker \
-         LIMIT 1",
-    )
-    .bind(&entry.topic)
-    .bind(version)
-    .bind(cursor_gen)
-    .bind(&cursor_xid)
-    .bind(cursor_tie)
-    .fetch_optional(&mut *conn)
-    .await?;
+    let ev = sqlx::query(NEXT_EVENT_SQL)
+        .bind(&entry.topic)
+        .bind(version)
+        .bind(cursor_gen)
+        .bind(&cursor_xid)
+        .bind(cursor_tie)
+        .fetch_optional(&mut *conn)
+        .await?;
     let Some(ev) = ev else {
         sqlx::query("COMMIT").execute(&mut *conn).await?;
         return Ok(Step::Empty);

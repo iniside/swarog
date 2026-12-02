@@ -241,6 +241,25 @@ pub(crate) async fn sweep(pool: &PgPool) -> anyhow::Result<()> {
     }
 }
 
+/// One `gc_topic` batch. Binds `$1` topic, `$2` contract version, `$3` retention days,
+/// `$4` the batch size. The type-minimum floor puts `topic` in a row comparison so a
+/// generic plan bounds `events_scan` by topic; no CHECK bounds `generation` or
+/// `tie_breaker`, so only the type minimum is a floor that admits every row.
+pub(crate) const GC_BATCH_SQL: &str = "DELETE FROM asyncevents.events WHERE ctid IN ( \
+       SELECT e.ctid FROM asyncevents.events e \
+       WHERE (e.topic, e.generation, e.producer_xid, e.tie_breaker) \
+             >= ($1, '-9223372036854775808'::bigint, '0'::xid8, '-9223372036854775808'::bigint) \
+         AND e.topic = $1 AND e.contract_version = $2 \
+         AND e.created_at < now() - make_interval(days => $3) \
+         AND NOT EXISTS ( \
+           SELECT 1 FROM asyncevents.subscriptions s \
+           WHERE s.topic = $1 AND s.contract_version = $2 \
+             AND s.state IN ('active','paused') \
+             AND (s.cursor_generation, s.cursor_xid, s.cursor_tie) \
+                 <= (e.generation, e.producer_xid, e.tie_breaker)) \
+       ORDER BY e.generation, e.producer_xid, e.tie_breaker \
+       LIMIT $4)";
+
 /// Deletes retained-past-policy events for one `(topic, version)` in bounded
 /// batches: strictly below the checkpoint floor (MIN cursor over active+paused
 /// subscriptions) AND older than `min_retention_days`. A topic with no active/paused
@@ -279,27 +298,14 @@ async fn gc_topic(pool: &PgPool, topic: &str, version: i32, days: i32) -> anyhow
         // still wanted; the fresh floor only protects events earlier batches have
         // not already taken. Ordered batches make "everything at/above a mid-sweep
         // cursor survives" a guarantee, not a plan-dependent coincidence.
-        let deleted = sqlx::query(
-            "DELETE FROM asyncevents.events WHERE ctid IN ( \
-               SELECT e.ctid FROM asyncevents.events e \
-               WHERE e.topic = $1 AND e.contract_version = $2 \
-                 AND e.created_at < now() - make_interval(days => $3) \
-                 AND NOT EXISTS ( \
-                   SELECT 1 FROM asyncevents.subscriptions s \
-                   WHERE s.topic = $1 AND s.contract_version = $2 \
-                     AND s.state IN ('active','paused') \
-                     AND (s.cursor_generation, s.cursor_xid, s.cursor_tie) \
-                         <= (e.generation, e.producer_xid, e.tie_breaker)) \
-               ORDER BY e.generation, e.producer_xid, e.tie_breaker \
-               LIMIT $4)",
-        )
-        .bind(topic)
-        .bind(version)
-        .bind(days)
-        .bind(BATCH)
-        .execute(pool)
-        .await?
-        .rows_affected();
+        let deleted = sqlx::query(GC_BATCH_SQL)
+            .bind(topic)
+            .bind(version)
+            .bind(days)
+            .bind(BATCH)
+            .execute(pool)
+            .await?
+            .rows_affected();
         if deleted < BATCH as u64 {
             return Ok(());
         }
