@@ -3329,6 +3329,7 @@ dependencies = [
  "opsapi",
  "partyapi",
  "ratingapi",
+ "reviewapi",
  "rpc-contract-model",
  "storageapi",
  "walletapi",

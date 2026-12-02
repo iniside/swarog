@@ -91,6 +91,7 @@ fn rpc_modules() -> Vec<(&'static str, Vec<opsapi::RouteBinding>)> {
         ("groupsapi::player_rpc", groupsapi::player_rpc::route_bindings()),
         ("storageapi::player_rpc", storageapi::player_rpc::route_bindings()),
         ("partyapi::player_rpc", partyapi::player_rpc::route_bindings()),
+        ("reviewapi::player_rpc", reviewapi::player_rpc::route_bindings()),
         ("controlplane::control_plane_rpc", controlplane::control_plane_rpc::route_bindings()),
     ]
 }
