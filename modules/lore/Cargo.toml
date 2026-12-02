@@ -25,6 +25,11 @@ authzapi = { workspace = true }
 accountsapi = { workspace = true }
 # `lore.user.v1`: Lore's vendored wire types and stubs, served on the process router.
 lore-wire = { workspace = true }
+# lore's own capability contract (`Revisions`) and its glue, whose `register_server` serves it on
+# the internal edge.
+loreapi = { workspace = true }
+lorerpc = { workspace = true }
+edge = { workspace = true }
 # The durable plane, and lore's own event contract: `lore.repository_changed` is emitted in the
 # transaction that settles a registration.
 bus = { workspace = true }

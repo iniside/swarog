@@ -270,7 +270,7 @@ async fn init_fails_on_a_refused_bridge_and_wires_a_valid_one() {
     let bridge = &module.bridge.get().expect("init keeps the bridge").session.bridge;
     assert_eq!(bridge.config.audience, AUDIENCE);
     assert_eq!(Arc::strong_count(&bridge.tokens), 1);
-    assert_eq!(Arc::strong_count(bridge), 2, "the bridge's session and the admin provider share it");
+    assert_eq!(Arc::strong_count(bridge), 3, "the bridge's session, the admin provider and Revisions share it");
     assert_eq!(ready_checks(&ctx, crate::leader::READY_CHECK).len(), 1, "a configured bridge contributes lore-bridge");
     let streams = super::admin::provider(&ctx)
         .panel(super::admin::server_query(crate::admin::SERVER_STREAMS))

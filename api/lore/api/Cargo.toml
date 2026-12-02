@@ -1,0 +1,18 @@
+[package]
+name = "loreapi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The lore module's PURE, transport-free contract: the wire-only `Revisions` capability (a
+# branch's head and the merge check over a branch's history), its answer types and caps.
+# `#[rpc]` generates the transport-FREE surface into `revisions_rpc`, plus the
+# metadata-callback macro the sibling `lorerpc` glue crate expands. NO `edge` dependency;
+# a consumer imports THIS crate to name the trait, never the `lore` impl crate.
+[dependencies]
+opsapi = { workspace = true }
+rpc-macro = { workspace = true }
+async-trait = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

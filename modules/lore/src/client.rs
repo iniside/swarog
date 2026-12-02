@@ -1,6 +1,7 @@
 //! lore's gRPC client to loreserver over one channel: the bridge's `BranchList` and lock `Query`
-//! behind [`LoreReads`] and `Subscribe`; the admin provider's force `Unlock`, legacy
-//! `BranchProtect`/`BranchUnprotect`, `RepositoryCreate` and `ServerInfo`. Every call but
+//! behind [`LoreReads`] and `Subscribe`; `Revisions`' `BranchGet` and `RevisionList`; the admin
+//! provider's force `Unlock`, legacy `BranchProtect`/`BranchUnprotect`, `RepositoryCreate` and
+//! `ServerInfo`. Every call but
 //! `ServerInfo` carries the service token as its bearer, and every call on a repository names it in
 //! `lore-partition-bin`; an `UNAUTHENTICATED` answer renews the token and retries the call once,
 //! and a renewed token refused again is a setup error the token cache answers until the sweep
@@ -21,7 +22,9 @@ use hyper_util::rt::TokioIo;
 use lore_wire::lore::notification::notification_service_client::NotificationServiceClient;
 use lore_wire::lore::notification::{Event, SubscribeRequest};
 use lore_wire::lore::revision::v1::revision_service_client::RevisionServiceClient;
-use lore_wire::lore::revision::v1::{BranchListRequest, BranchListResponse};
+use lore_wire::lore::revision::v1::{
+    branch_get_request, revision_list_request, BranchGetRequest, BranchListRequest, BranchListResponse, RevisionListRequest,
+};
 use lore_wire::lore::repository::v1::repository_service_client::RepositoryServiceClient;
 use lore_wire::lore::repository::v1::RepositoryCreateRequest;
 use lore_wire::urc::lock::lock_service_client::LockServiceClient;
@@ -84,6 +87,14 @@ pub(crate) struct NewRepository {
     pub(crate) description: String,
     pub(crate) default_branch_id: [u8; 16],
     pub(crate) default_branch_name: String,
+}
+
+/// One revision of a `RevisionList` page: its signature and its serialized state header.
+#[cfg_attr(not(test), expect(dead_code, reason = "no caller outside the tests"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Revision {
+    pub(crate) signature: Vec<u8>,
+    pub(crate) state: Vec<u8>,
 }
 
 pub(crate) struct LoreClient {
@@ -194,6 +205,46 @@ impl LoreClient {
             Ok(())
         })
         .await
+    }
+
+    /// `branch` of `repository` as `BranchGet` answers it by id, or `None` when loreserver knows no
+    /// such branch (`NOT_FOUND`) or answers it deleted.
+    pub(crate) async fn branch_get(&self, repository: &RepositoryId, branch: &[u8]) -> anyhow::Result<Option<Branch>> {
+        let found = self
+            .authorized("BranchGet", |token| async move {
+                let query = branch_get_request::Query::Id(Bytes::copy_from_slice(branch));
+                let message = BranchGetRequest { query: Some(query) };
+                let request = self.request(message, Some(repository), &token, Some(self.deadline))?;
+                match RevisionServiceClient::new(self.channel.clone()).branch_get(request).await {
+                    Ok(answer) => Ok(answer.into_inner().branch),
+                    Err(status) if status.code() == Code::NotFound => Ok(None),
+                    Err(status) => Err(status),
+                }
+            })
+            .await?;
+        Ok(found.filter(|branch| !branch.deleted).map(|branch| Branch {
+            id: branch.id.to_vec(),
+            name: branch.name,
+            head: branch.latest.to_vec(),
+        }))
+    }
+
+    /// The `RevisionList` page of `repository` anchored at the revision `signature`, newest first.
+    /// It holds that revision and may hold newer ones.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no caller outside the tests"))]
+    pub(crate) async fn revision_list(&self, repository: &RepositoryId, signature: &[u8]) -> anyhow::Result<Vec<Revision>> {
+        let items = self
+            .authorized("RevisionList", |token| async move {
+                let start = revision_list_request::Start::Signature(Bytes::copy_from_slice(signature));
+                let message = RevisionListRequest { start: Some(start) };
+                let request = self.request(message, Some(repository), &token, Some(self.deadline))?;
+                Ok(RevisionServiceClient::new(self.channel.clone()).revision_list(request).await?.into_inner().items)
+            })
+            .await?;
+        Ok(items
+            .into_iter()
+            .map(|item| Revision { signature: item.signature.to_vec(), state: item.state.to_vec() })
+            .collect())
     }
 
     /// loreserver's version, features, settings and host. `ServerInfo` needs no token and no

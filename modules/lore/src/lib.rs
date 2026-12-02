@@ -34,6 +34,10 @@
 //! repository asks for reconciles and a periodic sweep reconciles them all (`streams.rs`). The
 //! `/readyz` check `lore-bridge` is red when its loop died or this process leads with a stalled sweep.
 //!
+//! `register` provides `loreapi::Revisions` (`revisions.rs`), which `init` serves on the internal
+//! edge in both topologies: a branch's head read from loreserver over the bridge's config and token
+//! cache. With `LORE_GRPC_URL` unset it answers Unavailable.
+//!
 //! `init` contributes the admin provider (`admin.rs`, the Lore section's pages) in both topologies.
 //! It shares the bridge's config and token cache and builds its own loreserver client; with
 //! `LORE_GRPC_URL` unset its loreserver-backed calls answer Unavailable. `LORE_HTTP_URL`
@@ -61,6 +65,7 @@ mod grpc;
 mod leader;
 mod prune;
 mod reconcile;
+mod revisions;
 mod service;
 mod store;
 mod streams;
@@ -131,7 +136,8 @@ const CLONE_HOST_VAR: &str = "LORE_CLONE_HOST";
 /// Reads one process environment variable.
 type Env = Box<dyn Fn(&str) -> Option<OsString> + Send + Sync>;
 
-/// The lore module. It serves no edge face and no op; it mounts `lore.user.v1` (`grpc.rs`).
+/// The lore module. It serves no op; it mounts `lore.user.v1` (`grpc.rs`) and serves
+/// `loreapi::Revisions` on the internal edge.
 pub struct Lore {
     env: Env,
     catalog: OnceLock<Arc<dyn AuthzCatalog>>,
@@ -140,6 +146,7 @@ pub struct Lore {
     server_state: Arc<CatalogState>,
     declaring: Mutex<Option<JoinHandle<()>>>,
     bridge: OnceLock<leader::Supervisor<leader::PgCandidacy, leader::BridgeSession>>,
+    revisions: Arc<revisions::LoreRevisions>,
 }
 
 impl Default for Lore {
@@ -162,6 +169,7 @@ impl Lore {
             server_state: Arc::new(CatalogState::new("lore resource server not declared yet".into())),
             declaring: Mutex::new(None),
             bridge: OnceLock::new(),
+            revisions: Arc::default(),
         }
     }
 
@@ -183,6 +191,12 @@ impl Module for Lore {
     /// repository. `accounts`: the token verifier and the player directory.
     fn requires(&self) -> Vec<String> {
         vec!["authz".into(), "accounts".into()]
+    }
+
+    fn register(&self, ctx: &Context) -> anyhow::Result<()> {
+        ctx.registry()
+            .provide::<dyn loreapi::Revisions>(loreapi::revisions_rpc::REGISTRY_KEY, self.revisions.clone());
+        Ok(())
     }
 
     async fn migrate(&self, ctx: &Context) -> anyhow::Result<()> {
@@ -256,6 +270,13 @@ impl Module for Lore {
         self.catalog
             .set(catalog)
             .map_err(|_| anyhow::anyhow!("lore.init ran twice"))?;
+        self.revisions.wire(bridge.as_ref().map(|(bridge, _)| bridge.clone()))?;
+        // Contributed unconditionally: `app::run` applies it iff this process serves an internal edge.
+        let revisions = self.revisions.clone();
+        ctx.contribute(
+            edge::EDGE_SLOT,
+            edge::EdgeReg::new(move |server| lorerpc::revisions_rpc::register_server(server, revisions)),
+        );
         // Unset only where `migrate` never runs; such a boot accepts the resource server's
         // audience alone, or no token.
         let audiences = login_audience.into_iter().chain(server.iter().map(|s| s.audience.clone())).collect();

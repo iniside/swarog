@@ -1,0 +1,59 @@
+//! `loreapi` — the lore module's PURE, transport-free contract: the wire-only [`Revisions`]
+//! capability under the `lore` prefix, which reads a Lore repository's branches and history
+//! from loreserver for a trusted peer. `#[rpc]` generates its transport-free surface into the
+//! child `revisions_rpc` module; the edge-dependent glue lives in the sibling `lorerpc`.
+//!
+//! Every id is lowercase hex, as in `loreevents`: a repository and a branch are 32 characters,
+//! a revision is its signature. Errors are `opsapi::Error`; a domain NotFound carries a message
+//! constant below, so a caller tells it from the edge's unknown-method NotFound by its `msg`.
+
+use async_trait::async_trait;
+use opsapi::Error;
+use rpc_macro::rpc;
+use serde::{Deserialize, Serialize};
+
+/// The most candidates one [`Revisions::merged_heads`] call takes; more is Invalid.
+pub const MAX_CANDIDATES: usize = 100;
+
+/// loreserver knows no live branch of that id in that repository.
+pub const UNKNOWN_BRANCH: &str = "lore: unknown branch";
+
+/// A live branch as loreserver answers it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchHead {
+    pub name: String,
+    /// The signature of the branch's newest revision.
+    pub head: String,
+}
+
+/// The answer of [`Revisions::merged_heads`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergedHeads {
+    /// The candidates the walk reached.
+    pub merged: Vec<String>,
+    /// The walk stopped at its bound before it reached `stop_at` or the branch's first revision.
+    pub truncated: bool,
+}
+
+/// A Lore repository's branches and history, read from loreserver with lore's service token.
+/// Wire-only: no `Identity`, no `#[http]`. Without a configured loreserver every method is
+/// Unavailable, and so is a loreserver that cannot be reached or refuses lore's token.
+#[rpc(prefix = "lore")]
+#[async_trait]
+pub trait Revisions: Send + Sync {
+    /// The name and head of `branch` in `repository`. A malformed id is Invalid; a branch
+    /// loreserver does not know or answers deleted is NotFound [`UNKNOWN_BRANCH`].
+    #[retry_safe]
+    async fn branch_head(&self, repository: String, branch: String) -> Result<BranchHead, Error>;
+
+    /// Which `candidates` the history from `head` back to `stop_at` contains, as a revision or
+    /// as a parent of one, merge parents included. At most [`MAX_CANDIDATES`] candidates.
+    #[retry_safe]
+    async fn merged_heads(
+        &self,
+        repository: String,
+        head: String,
+        stop_at: String,
+        candidates: Vec<String>,
+    ) -> Result<MergedHeads, Error>;
+}

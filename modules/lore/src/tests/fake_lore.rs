@@ -7,7 +7,7 @@
 use super::*;
 use futures::Stream;
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use lore_wire::lore::model::v1::Branch as WireBranch;
+use lore_wire::lore::model::v1::{Branch as WireBranch, RevisionItem};
 use lore_wire::lore::notification::notification_service_server::{NotificationService, NotificationServiceServer};
 use lore_wire::lore::notification::{Event, PublishRequest, SubscribeRequest};
 use lore_wire::lore::repository::v1::repository_service_server::{RepositoryService, RepositoryServiceServer};
@@ -73,6 +73,10 @@ pub(super) struct FakeState {
     pub(super) fail_branch_list: usize,
     /// The next `BranchList` notifies the first, then waits for the second before it answers.
     pub(super) hold_branch_list: Option<(Arc<Notify>, Arc<Notify>)>,
+    /// What every `RevisionList` answers.
+    pub(super) revisions: Vec<RevisionItem>,
+    /// The start anchor of each `RevisionList` it answered.
+    pub(super) revision_starts: Vec<Option<revision_list_request::Start>>,
     /// The resources of each `Unlock` the fake answered.
     pub(super) unlocked: Vec<Vec<Resource>>,
     /// The branch of each `BranchProtect` (`true`) and `BranchUnprotect` (`false`) it answered.
@@ -258,8 +262,16 @@ impl RevisionService for FakeLore {
         Err(GrpcStatus::unimplemented("fake"))
     }
 
-    async fn branch_get(&self, _: Request<BranchGetRequest>) -> Answer<BranchGetResponse> {
-        Err(GrpcStatus::unimplemented("fake"))
+    async fn branch_get(&self, request: Request<BranchGetRequest>) -> Answer<BranchGetResponse> {
+        self.check("BranchGet", &request)?;
+        let Some(branch_get_request::Query::Id(id)) = request.into_inner().query else {
+            return Err(GrpcStatus::invalid_argument("the fake looks branches up by id"));
+        };
+        let state = self.state.lock().unwrap();
+        match state.branches.iter().filter_map(|listed| listed.branch.clone()).find(|branch| branch.id == id) {
+            Some(branch) => Ok(Response::new(BranchGetResponse { branch: Some(branch) })),
+            None => Err(GrpcStatus::not_found("the fake knows no such branch")),
+        }
     }
 
     type BranchListStream = Boxed<BranchListResponse>;
@@ -297,8 +309,11 @@ impl RevisionService for FakeLore {
         Err(GrpcStatus::unimplemented("fake"))
     }
 
-    async fn revision_list(&self, _: Request<RevisionListRequest>) -> Answer<RevisionListResponse> {
-        Err(GrpcStatus::unimplemented("fake"))
+    async fn revision_list(&self, request: Request<RevisionListRequest>) -> Answer<RevisionListResponse> {
+        self.check("RevisionList", &request)?;
+        let mut state = self.state.lock().unwrap();
+        state.revision_starts.push(request.into_inner().start);
+        Ok(Response::new(RevisionListResponse { items: state.revisions.clone(), ..Default::default() }))
     }
 }
 

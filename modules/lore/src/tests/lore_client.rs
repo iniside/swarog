@@ -32,7 +32,7 @@ fn client(config: &BridgeConfig, mint: Arc<Mint>) -> LoreClient {
 }
 
 /// A `grpc-timeout` value as a duration (gRPC over HTTP/2: digits and one unit letter).
-fn grpc_timeout(value: &str) -> Duration {
+pub(super) fn grpc_timeout(value: &str) -> Duration {
     let (digits, unit) = value.split_at(value.len() - 1);
     let n: u64 = digits.parse().unwrap();
     match unit {

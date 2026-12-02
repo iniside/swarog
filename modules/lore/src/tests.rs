@@ -1930,5 +1930,6 @@ mod leader;
 mod lore_client;
 mod prune;
 mod reconcile;
+mod revisions;
 mod streams;
 mod token_cache;
