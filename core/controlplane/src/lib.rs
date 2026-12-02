@@ -209,6 +209,7 @@ pub const MAX_INPUT_VALUE_BYTES: usize = 4096;
 pub fn input_within_cap(input: &BTreeMap<String, String>) -> bool {
     input.values().all(|v| v.len() <= MAX_INPUT_VALUE_BYTES)
 }
+
 /// The longest bound element id ([`InvokeCall::item`], [`PrepareCall::item`]) the portal
 /// forwards, in bytes; it refuses a longer one before any provider runs, so a provider keeps
 /// every item it mints within it.

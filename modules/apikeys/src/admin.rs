@@ -877,7 +877,7 @@ impl Provider for ApiKeysAdmin {
     }
 
     async fn invoke(&self, req: InvokeCall) -> Result<InvokeOutcome, Error> {
-        if req.input.values().any(|v| v.len() > controlplane::MAX_INPUT_VALUE_BYTES) {
+        if !controlplane::input_within_cap(&req.input) {
             return Err(Error::invalid(format!(
                 "an input value is longer than {} bytes",
                 controlplane::MAX_INPUT_VALUE_BYTES
