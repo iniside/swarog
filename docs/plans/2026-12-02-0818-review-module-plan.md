@@ -268,8 +268,8 @@ Per-step verification is the touched crates' tests or a build (owner 2026-12-01)
 
 ### Step 10g: composition and fleet
 
-- (a) What 10d1c did not take: gateway-svc `describe_peer` and its fleet
-  dependency row (`tools/processctl/src/fleet_tests.rs:219`), checkmodules Split profile, processctl fleet (review-svc
+- (a) What 10d1c did not take: gateway-svc's fleet dependency row (`tools/processctl/src/fleet_tests.rs:220`),
+  review-svc's HTTP port (8102 is taken), processctl fleet (review-svc
   dependencies authz-svc, lore-svc, accounts-svc) and snapshot, weles fleet and env golden, public-api baselines for
   the three review crates.
 - (c) Builds and the gate binaries; fleet snapshot tests.
