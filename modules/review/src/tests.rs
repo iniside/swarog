@@ -26,12 +26,18 @@ use testdb::test_pool;
 use crate::service::{
     cursor_over_cap, decode_cursor, decode_file_cursor, encode_cursor, encode_file_cursor, id_over_cap, resolve_limit,
     MALFORMED_CURSOR, MAX_CURSOR_MICROS, MERGED_IS_FINAL, NOT_AUTHOR, NOT_A_DRAFT, NOT_CLOSED, NOT_OPEN, NO_MERGE_REQUEST, NO_REPOSITORY, NO_THREAD, OPEN_EXISTS,
-    REPLY_IS_NOT_A_THREAD, UNKNOWN_REVIEWER, VIEWED_FULL,
+    REPLY_IS_NOT_A_THREAD, REPOSITORY_PURGING, UNKNOWN_REVIEWER, VIEWED_FULL,
 };
 use crate::{Review, Service};
 
 #[path = "merge_checks_tests.rs"]
 mod merge_checks;
+#[path = "purge_tests.rs"]
+mod purge;
+
+/// Held by every test that plants a repository or player tombstone, since a sweep drains every
+/// pending one. A test that also holds `PASSES` takes it first.
+static PURGES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const ID: &str = "0b7a1c6e-3f1d-4b8e-9a2c-5d4e3f2a1b0c";
 
@@ -766,6 +772,7 @@ async fn a_tombstoned_repository_or_unknown_branch_is_refused() {
     let author = player();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
+        let _purges = PURGES.lock().await;
         f.authz.grant_read(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         f.lore.unknown.lock().unwrap().push(gone.clone());
@@ -778,7 +785,7 @@ async fn a_tombstoned_repository_or_unknown_branch_is_refused() {
             .await
             .unwrap();
         let refused = create_plain(&f, &author, &repository, &source, &target).await;
-        assert_err(refused, Status::NotFound, NO_REPOSITORY, "tombstoned");
+        assert_err(refused, Status::Unavailable, REPOSITORY_PURGING, "tombstoned");
         assert_eq!(rows_in(&p, &repository).await, 0);
         assert!(opened_events(&p, &repository).await.is_empty());
     })
@@ -1059,6 +1066,7 @@ async fn a_tombstoned_repository_refuses_every_write_on_its_merge_request() {
     let (author, reviewer) = (player(), player());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
+        let _purges = PURGES.lock().await;
         f.authz.grant_read(&author, &repository);
         f.authz.grant_read(&reviewer, &repository);
         f.directory.insert(&author, "Ann#0001");

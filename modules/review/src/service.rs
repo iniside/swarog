@@ -26,6 +26,9 @@ pub(crate) const NO_MERGE_REQUEST: &str = "merge request not found";
 /// What `list` and `create` answer for a repository the caller cannot read.
 pub(crate) const NO_REPOSITORY: &str = "repository not found";
 
+/// What `create` answers past the read check while the repository's purge tombstone stands.
+pub(crate) const REPOSITORY_PURGING: &str = "the repository is being removed; retry later";
+
 pub(crate) const UNKNOWN_REVIEWER: &str = "no player with that reviewer handle";
 
 pub(crate) const OPEN_EXISTS: &str = "an open merge request already exists for this source and target";
@@ -478,7 +481,7 @@ impl Player for Service {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
         self.store.lock_repository_tx(&mut tx, &repository).await.map_err(internal)?;
         if self.store.repository_purged_tx(&mut tx, &repository).await.map_err(internal)? {
-            return Err(Error::not_found(NO_REPOSITORY));
+            return Err(Error::unavailable(REPOSITORY_PURGING));
         }
         let new = NewMergeRequest {
             repository: &repository,

@@ -4097,6 +4097,7 @@ name = "review"
 version = "0.1.0"
 dependencies = [
  "accountsapi",
+ "accountsevents",
  "anyhow",
  "async-trait",
  "asyncevents",
@@ -4114,6 +4115,7 @@ dependencies = [
  "reviewapi",
  "reviewevents",
  "reviewrpc",
+ "schedulerevents",
  "serde_json",
  "sqlx",
  "testdb",

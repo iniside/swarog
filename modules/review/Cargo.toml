@@ -19,8 +19,11 @@ edge = { workspace = true }
 reviewapi = { workspace = true }
 reviewrpc = { workspace = true }
 reviewevents = { workspace = true }
-# `lore.branch_pushed` moves source heads and queues merge checks.
+# `lore.branch_pushed` moves source heads and queues merge checks; `lore.repository_changed`,
+# `player.deleted` and the `player-purge` fire drive the purge.
 loreevents = { workspace = true }
+accountsevents = { workspace = true }
+schedulerevents = { workspace = true }
 # The CONTRACT traits only: every op asks authz for `read` on the repository, `create` reads
 # both heads from lore and resolves handles through accounts' directory. In the split a
 # `remote::Stub` provides edge-backed clients under the same registry keys.

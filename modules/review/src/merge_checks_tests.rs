@@ -165,6 +165,7 @@ async fn a_closed_request_or_a_purged_repository_is_not_marked() {
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         let _serial = PASSES.lock().await;
+        let _purges = PURGES.lock().await;
         let closed = open_request(&f, &repository, &source, &target).await;
         f.svc.close(Identity::player(&closed.author_id), closed.id.clone()).await.unwrap();
         push(&f, &p, &repository, &target, &rev('a'), &rev('b')).await;
@@ -189,6 +190,29 @@ async fn a_closed_request_or_a_purged_repository_is_not_marked() {
         push(&f, &p, &repository, &target, &rev('c'), &rev('d')).await;
         assert!(checks(&p, &repository, &target).await.is_empty(), "a purged repository queues nothing");
         assert_eq!(stored(&f, &third.id).await.source_head, third.source_head, "nor moves a source head");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_check_queued_before_its_repository_was_dropped_marks_and_emits_nothing() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, source, target) = (lore_id(), lore_id(), lore_id());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        let _serial = PASSES.lock().await;
+        let _purges = PURGES.lock().await;
+        let mr = open_request(&f, &repository, &source, &target).await;
+        f.lore.merged.lock().unwrap().push(head_of(&source));
+        push(&f, &p, &repository, &target, &rev('a'), &rev('b')).await;
+        assert_eq!(checks(&p, &repository, &target).await.len(), 1);
+
+        super::purge::repository_changed(&f, &p, &repository, loreevents::CHANGE_UNREGISTERED).await;
+        assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 0, truncated: false }]);
+        assert_eq!(calls(&f), vec![(rev('b'), rev('a'), 1)], "lore answered the source head merged");
+        assert_eq!(stored(&f, &mr.id).await.state, STATE_OPEN, "a dropped repository's request is never marked");
+        assert!(events_of(&p, "review.merged", &mr.id).await.is_empty());
     })
     .await;
 }

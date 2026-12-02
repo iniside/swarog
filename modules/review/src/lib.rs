@@ -8,10 +8,11 @@
 //!
 //! Each write and its durable `review.*` event commit in ONE transaction, which first takes the
 //! repository's advisory lock (`store::lock_repository_tx`) and checks the repository's purge
-//! tombstone under it.
+//! tombstone under it. `purge` plants the tombstones and drains them on the `player-purge` fire.
 
 pub mod conformance;
 mod merge_checks;
+mod purge;
 mod service;
 mod store;
 #[cfg(test)]
@@ -39,6 +40,8 @@ use tokio::task::JoinHandle;
 /// `source_pushes` is still `expected_pushes`, the count `create` stored. `source_pushes` counts
 /// every move of the source head: a forced push can move a branch back to an earlier head, so the
 /// head value cannot tell whether it moved. `claim` is the token of the worker's current claim.
+/// A repository tombstone whose rows are gone is stamped `swept_at` and kept, or deleted when
+/// `clear_after_sweep` (the repository was registered again).
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS review;
 CREATE TABLE IF NOT EXISTS review.merge_requests (
@@ -113,7 +116,8 @@ CREATE TABLE IF NOT EXISTS review.purged_players (
 CREATE TABLE IF NOT EXISTS review.purged_repositories (
     repository        text PRIMARY KEY,
     clear_after_sweep boolean NOT NULL DEFAULT false,
-    created_at        timestamptz NOT NULL DEFAULT now()
+    created_at        timestamptz NOT NULL DEFAULT now(),
+    swept_at          timestamptz
 );"#;
 
 pub(crate) fn internal<E: std::fmt::Display>(e: E) -> opsapi::Error {
@@ -223,6 +227,24 @@ impl Module for Review {
             merge_checks::BRANCH_PUSHED_SUB,
             &loreevents::BRANCH_PUSHED,
             move |delivery, e: loreevents::BranchPushed| merge_checks::on_branch_pushed(pushed_svc.clone(), delivery, e),
+        );
+        let planter = self.svc();
+        ctx.bus().on_tx(
+            purge::PLAYER_DELETED_SUB,
+            &accountsevents::PLAYER_DELETED,
+            move |delivery, e: accountsevents::PlayerDeleted| purge::on_player_deleted(planter.clone(), delivery, e),
+        );
+        let planter = self.svc();
+        ctx.bus().on_tx(
+            purge::REPOSITORY_CHANGED_SUB,
+            &loreevents::REPOSITORY_CHANGED,
+            move |delivery, e: loreevents::RepositoryChanged| purge::on_repository_changed(planter.clone(), delivery, e),
+        );
+        let sweeper = self.svc();
+        ctx.bus().on_tx(
+            purge::PURGE_SWEEP_SUB,
+            &schedulerevents::FIRED,
+            move |delivery, e: schedulerevents::Fired| purge::on_fired(sweeper.clone(), delivery, e),
         );
         let liveness = self.liveness.clone();
         ctx.contribute(
