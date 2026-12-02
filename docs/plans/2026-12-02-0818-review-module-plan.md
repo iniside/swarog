@@ -187,9 +187,11 @@ Per-step verification is the touched crates' tests or a build (owner 2026-12-01)
 ### Step 10d1: schema, create, list, get
 
 - (a) `modules/review` (lib, store, ops, `src/tests.rs`): schema (invariant 2), `create`, `list`, `get`, authz check
-  (invariant 3), requires authz, lore and accounts; `review.opened` emit.
+  (invariant 3), requires authz, lore and accounts; `review.opened` emit; `modules/audit` seven review sinks and its
+  drift test (`modules/audit/src/tests.rs`); opscatalog-gen `reviewapi::player_rpc`
+  (`tools/opscatalog-gen/src/main.rs:70-94`) and its regenerated catalog.
 - (c) Tests: no `read` = NotFound, authz down = Unavailable, duplicate open MR = Conflict, source == target Invalid,
-  bounds, emit inside the transaction, unknown reviewer handle Invalid.
+  bounds, emit inside the transaction, unknown reviewer handle Invalid; audit sinks store each topic.
 - (d) `[opus]` core-implementer.
 
 ### Step 10d2: comment, resolve, viewed, review
@@ -204,15 +206,13 @@ Per-step verification is the touched crates' tests or a build (owner 2026-12-01)
   `MAX_VIEWED_CURSOR_BYTES` = Invalid before decoding.
 - (d) `[opus]` core-implementer.
 
-### Step 10d3: ready, set_reviewers, close, reopen, audit sinks
+### Step 10d3: ready, set_reviewers, close, reopen
 
-- (a) the four ops and `review.updated/closed/reopened`; `modules/audit` seven sinks and its drift test
-  (`modules/audit/src/tests.rs`).
+- (a) the four ops and `review.updated/closed/reopened`.
 - (c) Tests: a non-author gets Forbidden on `ready` and on `set_reviewers`; `ready` on a non-draft is Invalid;
   `ready` or `set_reviewers` on a closed or merged MR is Conflict; the author's own handle in `set_reviewers` is
   Invalid; a handle named twice in `set_reviewers` is Invalid; `[]` clears every reviewer; an unchanged list emits
-  no event; reopen of a merged MR refused; audit sinks
-  store each topic.
+  no event; reopen of a merged MR refused.
 - (d) `[opus]` core-implementer.
 
 ### Step 10e: source tracking and merged detection
@@ -234,9 +234,8 @@ Per-step verification is the touched crates' tests or a build (owner 2026-12-01)
 
 - (a) `cmd/review-svc` (stubs authz, lore, accounts), `cmd/server`, gateway-svc `describe_peer` and its fleet
   dependency row (`tools/processctl/src/fleet_tests.rs:219`), checkmodules Split profile, processctl fleet (review-svc
-  dependencies authz-svc, lore-svc, accounts-svc) and snapshot, weles fleet and env golden,
-  opscatalog-gen `reviewapi::player_rpc` (`tools/opscatalog-gen/src/main.rs:70-94`), public-api baselines for the three
-  review crates, conformance policy and input golden.
+  dependencies authz-svc, lore-svc, accounts-svc) and snapshot, weles fleet and env golden, public-api baselines for
+  the three review crates, conformance policy and input golden.
 - (c) Builds and the gate binaries; fleet snapshot tests.
 - (d) `[sonnet]` core-implementer; proof-auditor reviews.
 
@@ -303,3 +302,6 @@ Execution order: 10a1, 10a2, 10b, 10c, 10d1, 10d2, 10d3, 10e, 10f, 10g, 10h, 10i
 - 2026-12-02, owner ruling: the review topics in topiccheck's `defined_topics()`, the review golden samples,
   `reviewapi::player_rpc` in topiccheck's `rpc_modules()` and the contract golden rows moved from 10g to 10c.
   opscatalog-gen's `reviewapi::player_rpc` stays in 10g: its self-check refuses the entry until `modules/review` exists.
+- 2026-12-02, owner ruling: the seven audit sinks move from 10d3 to 10d1, so topiccheck `--strict`, the fortress
+  durability check and audit's `durable_topics_match_events` go green with the module; opscatalog-gen's
+  `reviewapi::player_rpc` moves from 10g to 10d1, the step that creates `modules/review`.
