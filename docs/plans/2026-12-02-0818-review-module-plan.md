@@ -252,3 +252,14 @@ Execution order: 10a1, 10a2, 10b, 10c, 10d1, 10d2, 10d3, 10e, 10f, 10g, 10h, 10i
   eventually dropped), never mark wrongly.
 - `RevisionList` cache-served pages (`try_serve_signature_from_cache`) are assumed to return the same `state`
   bytes; 10a's implementer reads it and reports.
+
+## Errata
+
+- 2026-12-02, after the 10a2 review (owner: "ok popraww"): invariant 1's `MERGE_HOPS` = 2 is replaced. It missed a
+  source merged into another branch that was merged later (S into X, X into target) and answered `truncated: false`,
+  and the walk had no bound on calls or time (up to ~1000 sequential `RevisionList` calls). Now `merged_heads` walks
+  BOTH parents breadth-first from `head` with a visited set; a revision is reached only through parent links from
+  `head`, every state is hash-checked, and verified states may be reused by signature from any page. `stop_at` ends the
+  branch of the walk it is found on (as a revision or a parent). One budget covers the whole request: `MAX_WALK` = 500
+  revisions visited, a cap on `RevisionList` calls and an overall deadline; spending any of them answers
+  `truncated: true` with what was found. 10i's known limits name these bounds instead of `MERGE_HOPS`.
