@@ -154,7 +154,15 @@ Lore paths are relative to the read-only v0.14.0 clone.
    the sweep cannot leave a live MR in a dropped repository. `registered` for a tombstoned id marks the tombstone
    "clear after sweep": the sweep removes it once that repository's rows are gone, so a re-registered repository works
    again and nothing from before the unregister survives. A player purge deletes the player's MRs and viewed-file
-   rows and clears the handle snapshot on their comments and reviewer rows (R5).
+   rows and clears the handle snapshot on their comments and reviewer rows (R5). Before its first row write the player
+   sweep locks, in one sorted set, the repositories of every row it writes (authored MRs, comments, reviewer rows), so
+   a row is only ever written under its repository's lock. Every write op that stores a row attributed to the caller
+   checks the purged-player tombstone under a per-player advisory lock that the player sweep also takes (precedent
+   `party`); the player lock is always taken before any repository lock. Each repository has a registration
+   generation that is never deleted and that every `unregistered` raises; `create` reads it before its `read` check
+   and compares it under the repository lock, so a create that checked access before an unregister never inserts
+   under the re-registration. A swept tombstone not marked "clear after sweep" answers NotFound; Unavailable only
+   while the sweep is pending or the tombstone is marked to clear.
 9. **Split**: `cmd/review-svc` = metrics + review + `remote::Stub` for authz, lore and accounts; review's ops reach players
    through gateway-svc in the split exactly as in the monolith; lore-svc serves `loreapi` on its existing edge.
    Schema and contract changes are DROP + boot fresh.
@@ -276,10 +284,14 @@ Per-step verification is the touched crates' tests or a build (owner 2026-12-01)
 ### Step 10f: purge
 
 - (a) `modules/review`: tombstone subscriptions and the `player-purge` sweep (invariant 8). `create` meeting a
-  purged-repository tombstone answers Unavailable, not NotFound: only a race with the sweep or a re-registered
-  repository before its sweep reaches it, since an unregistered repository already fails the `read` check.
+  pending or clear-after-sweep tombstone, or a changed registration generation, answers Unavailable; a swept
+  tombstone answers NotFound, since a global `read` holder still passes the `read` check on an unregistered
+  repository.
 - (c) Tests: R4 and R5 outcomes; per-fire bound; a create racing a repository sweep leaves nothing live; a queued
-  merge check for a dropped repository emits nothing; a re-registered repository works after its sweep.
+  merge check for a dropped repository emits nothing; a re-registered repository works after its sweep; a create
+  holding the repository lock blocks the tombstone planter and the next sweep removes its MR; a player sweep and a
+  concurrent `set_reviewers` or `resolve` form no wait cycle; a write by a purged player is refused; a create that
+  checked access before an unregister and re-register inserts nothing; a swept tombstone answers NotFound.
 - (d) `[opus]` core-implementer.
 
 ### Step 10g: composition and fleet
@@ -381,3 +393,11 @@ Execution order: 10a1, 10a2, 10b, 10c, 10d1, 10d1b, 10d1c, 10d1d, 10d2, 10d3, 10
   forced push (`lore-server/src/grpc/handlers/branch_push.rs` `decide_head_move`), so a branch can return to a head
   it held before and a compare-and-set on the head value can overwrite a newer head. The source re-check now
   compares a per-MR push counter instead.
+
+- 2026-12-02, owner ruling on the 10f review ("ok napraww"): the player sweep wrote comment and reviewer rows in other
+  repositories without their locks, a wait cycle with `set_reviewers` and `resolve`; writes never checked the
+  purged-player tombstone, so a write in flight across `player.deleted` survived the sweep; a `create` that checked
+  access before an unregister could insert under the re-registration; and a global `read` holder got Unavailable
+  forever on an unregistered repository. Invariant 8 now locks the sweep's repositories up front, fences writes on
+  the player tombstone under a per-player lock, adds a never-deleted registration generation, and answers NotFound
+  for a swept tombstone.
