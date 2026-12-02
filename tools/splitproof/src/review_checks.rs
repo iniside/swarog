@@ -28,8 +28,10 @@
 //!   head M), MR1 merged with `merged_at` set, MR2 still open, the fake saw `RevisionList` with
 //!   a bearer, and the author's `get` through the front door answers MR1 merged. MR2's source
 //!   head S2 is a decoy by construction: a child of T0 that no merge reached, a candidate in the
-//!   same `merged_heads` call as S1, so a walk that marked every candidate, or one that read past
-//!   `stop_at` T0, turns RV5 red on MR2.
+//!   same `merged_heads` call as S1, so a walk that marked every candidate, or one that took page
+//!   membership for ancestry, turns RV5 red on MR2. A walk that read past `stop_at` T0 would not:
+//!   T0 has no parents; `modules/lore/src/tests/revisions.rs` `the_walk_stops_at_stop_at` covers
+//!   that.
 //! - [RV0] / [RV0m] report a fault no check records: a refused fixture write or a failed read.
 //!
 //! The revisions are built here with Lore's state header (restated from
@@ -46,9 +48,10 @@
 //!   `lore.branch_pushed`); RV1-RV4 and DL16 in both topologies green; 440 passed, 38 failed: 36
 //!   expected, 2 new, 0 stale.
 //!
-//! Not break-run, each by its assertion: RV1 catches an `open` that stores heads it did not read
-//! from lore's `Revisions` (the fake's `BranchGet` with a bearer), drops the named reviewer or
-//! skips `review.opened`; RV2 a comment without the directory's handle snapshot or its
+//! Not break-run, each by its assertion: RV1 catches a create that fails the crossing, stores
+//! heads other than S1/S2 and T0, drops the named reviewer or skips `review.opened` (that `open`
+//! reads the heads from `branch_head` and not from `lore.branch_heads` is a unit test,
+//! `modules/review/src/tests.rs`; here the merge-check worker's `BranchGet` calls count too); RV2 a comment without the directory's handle snapshot or its
 //! `review.commented`; RV3 an approve that leaves the reviewer row `requested`, skips
 //! `review.reviewed`, also emits its body as a second `review.commented`, or a `get` that
 //! miscounts approvals or comments; RV4 a close or reopen that leaves the row's state or skips
