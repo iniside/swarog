@@ -194,10 +194,42 @@ Per-step verification is the touched crates' tests or a build (owner 2026-12-01)
   bounds, emit inside the transaction, unknown reviewer handle Invalid; audit sinks store each topic.
 - (d) `[opus]` core-implementer.
 
+### Step 10d1b: the lore authz names in `loreapi`
+
+- (a) `api/lore/api/src/lib.rs`: public constants for the authz kind (`"lore"`) and the `read` action;
+  `modules/lore/src/catalog.rs:14-16` (`KIND` and the `read` entry of `ACTIONS`) and
+  `modules/review/src/service.rs:24-25` (`AUTHZ_KIND`, `READ_ACTION`) use them and keep no copy. The loreapi
+  public-api baseline, if one exists, gains the two constants.
+- (c) Existing lore and review crate tests; `conformancecheck` and `archcheck` (an `api/*` step).
+- (d) `[opus]` core-implementer.
+
+### Step 10d1c: composition for the gates
+
+- (a) Moved from 10g: `cmd/review-svc` (invariant 9; precedent `cmd/friends-svc`), `cmd/server` registration,
+  gateway-svc's review stub (`cmd/gateway-svc/src/lib.rs`, `cmd/gateway-svc/src/addrs.rs:199` friends precedent,
+  its `addrs_tests.rs`), and the conformance input policy and input golden for `create`, `list` and `get`
+  (`tools/conformance/src/policy.rs:216` and :1331 friends precedent). A fleet, snapshot or checkmodules test that
+  the new process or stub turns red brings its 10g piece along in this step.
+- (c) `archcheck` green (rules 12 and 17); `conformancecheck --deny-gaps` reports only the nine ops 10d2 and 10d3
+  implement; builds; the gateway-svc and touched fleet tests.
+- (d) `[opus]` core-implementer; proof-auditor (conformance policy and golden).
+
+### Step 10d1d: bound the keyset cursors of the other modules
+
+- (a) A forged cursor whose micros fall outside PostgreSQL's timestamp range answers Internal where a module turns
+  cursor micros into a `timestamptz` unbounded: `modules/mail/src/store.rs:518`, `modules/accounts/src/store.rs:1574`
+  (parsed in `modules/accounts/src/admin.rs:224`), `modules/audit/src/store.rs:314` (`modules/audit/src/admin.rs:107`),
+  `modules/apikeys/src/store.rs:486` (`modules/apikeys/src/admin.rs:337`), `modules/lore/src/admin_reads.rs:675`. Each
+  site is first confirmed reachable; where it is, the module's own cursor parser refuses micros outside
+  0..=9999-12-31T23:59:59.999999Z as Invalid, as review's `decode_cursor` does. No helper shared across modules.
+- (c) Per module, a forged negative and an over-max cursor are Invalid and the edges decode; crate tests and clippy
+  per touched crate (audit's plane tests with `--test-threads=1`).
+- (d) `[opus]` core-implementer.
+
 ### Step 10d2: comment, resolve, viewed, review
 
 - (a) the five ops `comment`, `resolve`, `viewed`, `viewed_files` and `review`, and `review.commented`,
-  `review.reviewed`.
+  `review.reviewed`; their conformance input policy and input golden rows.
 - (c) Tests per op: refusals, thread root in another MR refused, resolve of a non-root refused, emits.
   `viewed_files`: another player's marks never returned; no `read` on the repository = NotFound; readable on a closed
   or merged MR; the cursor round-trips on a `MAX_FILE_BYTES` path; `limit` 0 (default), negative (Invalid) and
@@ -208,7 +240,8 @@ Per-step verification is the touched crates' tests or a build (owner 2026-12-01)
 
 ### Step 10d3: ready, set_reviewers, close, reopen
 
-- (a) the four ops and `review.updated/closed/reopened`.
+- (a) the four ops and `review.updated/closed/reopened`; their conformance input policy and input golden rows, so
+  `conformancecheck --deny-gaps` is green.
 - (c) Tests: a non-author gets Forbidden on `ready` and on `set_reviewers`; `ready` on a non-draft is Invalid;
   `ready` or `set_reviewers` on a closed or merged MR is Conflict; the author's own handle in `set_reviewers` is
   Invalid; a handle named twice in `set_reviewers` is Invalid; `[]` clears every reviewer; an unchanged list emits
@@ -218,6 +251,7 @@ Per-step verification is the touched crates' tests or a build (owner 2026-12-01)
 ### Step 10e: source tracking and merged detection
 
 - (a) `modules/review`: `lore.branch_pushed` subscription (invariants 5-6), `merge_checks` worker and its readiness check.
+  The `merge_checks` columns 10d1 chose may change here; the rollout is DROP SCHEMA review CASCADE and a fresh boot.
 - (c) Tests with a fake `loreapi`: a target push marks the matching MR merged and emits once; Unavailable keeps the
   row; two workers never both process a row; a source push after the target push still ends merged; a closed MR is
   not marked; a truncated answer warns; candidates are chunked.
@@ -225,17 +259,19 @@ Per-step verification is the touched crates' tests or a build (owner 2026-12-01)
 
 ### Step 10f: purge
 
-- (a) `modules/review`: tombstone subscriptions and the `player-purge` sweep (invariant 8).
+- (a) `modules/review`: tombstone subscriptions and the `player-purge` sweep (invariant 8). `create` meeting a
+  purged-repository tombstone answers Unavailable, not NotFound: only a race with the sweep or a re-registered
+  repository before its sweep reaches it, since an unregistered repository already fails the `read` check.
 - (c) Tests: R4 and R5 outcomes; per-fire bound; a create racing a repository sweep leaves nothing live; a queued
   merge check for a dropped repository emits nothing; a re-registered repository works after its sweep.
 - (d) `[opus]` core-implementer.
 
 ### Step 10g: composition and fleet
 
-- (a) `cmd/review-svc` (stubs authz, lore, accounts), `cmd/server`, gateway-svc `describe_peer` and its fleet
+- (a) What 10d1c did not take: gateway-svc `describe_peer` and its fleet
   dependency row (`tools/processctl/src/fleet_tests.rs:219`), checkmodules Split profile, processctl fleet (review-svc
   dependencies authz-svc, lore-svc, accounts-svc) and snapshot, weles fleet and env golden, public-api baselines for
-  the three review crates, conformance policy and input golden.
+  the three review crates.
 - (c) Builds and the gate binaries; fleet snapshot tests.
 - (d) `[sonnet]` core-implementer; proof-auditor reviews.
 
@@ -257,7 +293,7 @@ Per-step verification is the touched crates' tests or a build (owner 2026-12-01)
   lost detection; roadmap step 10 status.
 - (d) `[sonnet]` docs-writer.
 
-Execution order: 10a1, 10a2, 10b, 10c, 10d1, 10d2, 10d3, 10e, 10f, 10g, 10h, 10i. 9n (lore-admin-pages) runs independently.
+Execution order: 10a1, 10a2, 10b, 10c, 10d1, 10d1b, 10d1c, 10d1d, 10d2, 10d3, 10e, 10f, 10g, 10h, 10i. 9n (lore-admin-pages) runs independently.
 
 ## Risks
 
@@ -305,3 +341,8 @@ Execution order: 10a1, 10a2, 10b, 10c, 10d1, 10d2, 10d3, 10e, 10f, 10g, 10h, 10i
 - 2026-12-02, owner ruling: the seven audit sinks move from 10d3 to 10d1, so topiccheck `--strict`, the fortress
   durability check and audit's `durable_topics_match_events` go green with the module; opscatalog-gen's
   `reviewapi::player_rpc` moves from 10g to 10d1, the step that creates `modules/review`.
+- 2026-12-02, owner ruling ("ok to mozesz zrobic te 5 punktow"): steps 10d1b (lore authz names in `loreapi`),
+  10d1c (`cmd/review-svc`, the monolith registration, gateway-svc's stub and the create/list/get conformance policy,
+  moved from 10g) and 10d1d (bounded keyset cursors in mail, accounts, audit, apikeys and lore) run before 10d2;
+  10d2 and 10d3 add their ops' conformance policy; 10e may reshape `merge_checks`; 10f answers Unavailable for a
+  tombstoned `create`.
