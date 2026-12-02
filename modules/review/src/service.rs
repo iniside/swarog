@@ -48,8 +48,18 @@ pub(crate) const VIEWED_FULL: &str = "too many files marked viewed on this merge
 /// Postgres as an out-of-range timestamp.
 pub(crate) const MAX_CURSOR_MICROS: i64 = 253_402_300_799_999_999;
 
-/// The ops later review steps implement.
-pub(crate) const NOT_SERVED: &str = "review: this operation is not served yet";
+/// What `ready` and `set_reviewers` answer a caller who may read the merge request but is not
+/// its author (Forbidden).
+pub(crate) const NOT_AUTHOR: &str = "only the author may change this merge request";
+
+/// What `ready` answers for a merge request that is not a draft (Invalid).
+pub(crate) const NOT_A_DRAFT: &str = "merge request is not a draft";
+
+/// What `reopen` answers for an open merge request (Conflict).
+pub(crate) const NOT_CLOSED: &str = "merge request is not closed";
+
+/// What `reopen` answers for a merged merge request (Conflict).
+pub(crate) const MERGED_IS_FINAL: &str = "a merged merge request cannot be reopened";
 
 const B64: base64::engine::general_purpose::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
@@ -224,6 +234,13 @@ fn check_create_bounds(title: &str, description: &str, draft: i64, labels: &[Str
             return Err(Error::invalid("a label is repeated"));
         }
     }
+    check_reviewer_handles(reviewers)
+}
+
+/// The list the author names in `create` and `set_reviewers`: at most [`MAX_REVIEWERS`]
+/// handles, none longer than [`MAX_HANDLE_BYTES`]. A reviewer who adds themselves by
+/// `review` is not named, so it does not count against the cap.
+fn check_reviewer_handles(reviewers: &[String]) -> Result<(), Error> {
     if reviewers.len() > MAX_REVIEWERS {
         return Err(Error::invalid(format!("at most {MAX_REVIEWERS} reviewers")));
     }
@@ -329,9 +346,15 @@ impl Service {
         Ok(merge_request)
     }
 
-    /// A write on an open merge request: the repository's lock and tombstone, then the merge
-    /// request's row lock, so its state cannot change before the commit.
+    /// A write on an open merge request; see [`Service::begin_in`].
     async fn begin_write(&self, merge_request: &MergeRequest) -> Result<Transaction<'static, Postgres>, Error> {
+        self.begin_in(merge_request, STATE_OPEN).await
+    }
+
+    /// A write on a merge request in state `required`: the repository's lock and tombstone, then
+    /// the merge request's row lock, so its state cannot change before the commit. Every write,
+    /// `close` and `reopen` included, locks the same row. Any other state is Conflict.
+    async fn begin_in(&self, merge_request: &MergeRequest, required: &str) -> Result<Transaction<'static, Postgres>, Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
         self.store.lock_repository_tx(&mut tx, &merge_request.repository).await.map_err(internal)?;
         if self.store.repository_purged_tx(&mut tx, &merge_request.repository).await.map_err(internal)? {
@@ -339,8 +362,10 @@ impl Service {
         }
         match self.store.lock_state_tx(&mut tx, &merge_request.id).await.map_err(internal)? {
             None => Err(Error::not_found(NO_MERGE_REQUEST)),
-            Some(state) if state == STATE_OPEN => Ok(tx),
-            Some(_) => Err(Error::conflict(NOT_OPEN)),
+            Some(state) if state == required => Ok(tx),
+            Some(_) if required == STATE_OPEN => Err(Error::conflict(NOT_OPEN)),
+            Some(state) if state == STATE_MERGED => Err(Error::conflict(MERGED_IS_FINAL)),
+            Some(_) => Err(Error::conflict(NOT_CLOSED)),
         }
     }
 
@@ -496,13 +521,85 @@ impl Player for Service {
         Ok(merge_request)
     }
 
-    async fn ready(&self, _identity: Identity, _merge_request_id: String) -> Result<MergeRequest, Error> {
-        Err(Error::unavailable(NOT_SERVED))
+    async fn ready(&self, identity: Identity, merge_request_id: String) -> Result<MergeRequest, Error> {
+        let caller = Self::caller(&identity)?;
+        let id = self::merge_request_id(&merge_request_id)?;
+        let merge_request = self.readable(&caller, &id).await?;
+        if !merge_request.author_id.eq_ignore_ascii_case(&caller) {
+            return Err(Error::forbidden(NOT_AUTHOR));
+        }
+        let actor_handle = self.handle_of(&caller).await?;
+
+        let mut tx = self.begin_write(&merge_request).await?;
+        let Some(ready) = self.store.clear_draft_tx(&mut tx, &id).await.map_err(internal)? else {
+            return Err(Error::invalid(NOT_A_DRAFT));
+        };
+        let reviewers = self.store.reviewers_tx(&mut tx, &id).await.map_err(internal)?;
+        let event = reviewevents::Updated {
+            merge_request_id: id,
+            change: reviewevents::CHANGE_READY.to_string(),
+            repository: ready.repository.clone(),
+            title: ready.title.clone(),
+            author_id: ready.author_id.clone(),
+            actor_id: caller,
+            actor_handle,
+            draft: ready.draft,
+            reviewer_ids: reviewers.into_iter().map(|r| r.player_id).collect(),
+            added_reviewer_ids: Vec::new(),
+        };
+        self.bus
+            .emit_tx(AnyTx::new(&mut *tx), &reviewevents::UPDATED, &event)
+            .await
+            .map_err(internal)?;
+        tx.commit().await.map_err(internal)?;
+        Ok(ready)
     }
 
-    async fn set_reviewers(&self, _identity: Identity, _merge_request_id: String, _reviewers: Vec<String>)
+    async fn set_reviewers(&self, identity: Identity, merge_request_id: String, reviewers: Vec<String>)
         -> Result<Vec<Reviewer>, Error> {
-        Err(Error::unavailable(NOT_SERVED))
+        let caller = Self::caller(&identity)?;
+        let id = self::merge_request_id(&merge_request_id)?;
+        check_reviewer_handles(&reviewers)?;
+        let merge_request = self.readable(&caller, &id).await?;
+        if !merge_request.author_id.eq_ignore_ascii_case(&caller) {
+            return Err(Error::forbidden(NOT_AUTHOR));
+        }
+        let named = self.resolve_reviewers(&caller, &reviewers).await?;
+        let actor_handle = self.handle_of(&caller).await?;
+
+        let mut tx = self.begin_write(&merge_request).await?;
+        let before = self.store.reviewers_tx(&mut tx, &id).await.map_err(internal)?;
+        let before_ids: HashSet<&str> = before.iter().map(|r| r.player_id.as_str()).collect();
+        let named_ids: HashSet<&str> = named.iter().map(|(player_id, _)| player_id.as_str()).collect();
+        if before_ids == named_ids {
+            return Ok(before);
+        }
+        let added_reviewer_ids = named
+            .iter()
+            .filter(|(player_id, _)| !before_ids.contains(player_id.as_str()))
+            .map(|(player_id, _)| player_id.clone())
+            .collect();
+        self.store.replace_reviewers_tx(&mut tx, &id, &named).await.map_err(internal)?;
+        let updated = self.store.touch_tx(&mut tx, &id).await.map_err(internal)?;
+        let after = self.store.reviewers_tx(&mut tx, &id).await.map_err(internal)?;
+        let event = reviewevents::Updated {
+            merge_request_id: id,
+            change: reviewevents::CHANGE_REVIEWERS.to_string(),
+            repository: updated.repository,
+            title: updated.title,
+            author_id: updated.author_id,
+            actor_id: caller,
+            actor_handle,
+            draft: updated.draft,
+            reviewer_ids: after.iter().map(|r| r.player_id.clone()).collect(),
+            added_reviewer_ids,
+        };
+        self.bus
+            .emit_tx(AnyTx::new(&mut *tx), &reviewevents::UPDATED, &event)
+            .await
+            .map_err(internal)?;
+        tx.commit().await.map_err(internal)?;
+        Ok(after)
     }
 
     async fn comment(
@@ -688,11 +785,55 @@ impl Player for Service {
         Ok(ViewedFilePage { items, next_cursor })
     }
 
-    async fn close(&self, _identity: Identity, _merge_request_id: String) -> Result<MergeRequest, Error> {
-        Err(Error::unavailable(NOT_SERVED))
+    async fn close(&self, identity: Identity, merge_request_id: String) -> Result<MergeRequest, Error> {
+        let caller = Self::caller(&identity)?;
+        let id = self::merge_request_id(&merge_request_id)?;
+        let merge_request = self.readable(&caller, &id).await?;
+        let actor_handle = self.handle_of(&caller).await?;
+
+        let mut tx = self.begin_write(&merge_request).await?;
+        let closed = self.store.set_state_tx(&mut tx, &id, STATE_CLOSED).await.map_err(internal)?;
+        let event = reviewevents::Closed {
+            merge_request_id: id,
+            repository: closed.repository.clone(),
+            title: closed.title.clone(),
+            author_id: closed.author_id.clone(),
+            actor_id: caller,
+            actor_handle,
+        };
+        self.bus
+            .emit_tx(AnyTx::new(&mut *tx), &reviewevents::CLOSED, &event)
+            .await
+            .map_err(internal)?;
+        tx.commit().await.map_err(internal)?;
+        Ok(closed)
     }
 
-    async fn reopen(&self, _identity: Identity, _merge_request_id: String) -> Result<MergeRequest, Error> {
-        Err(Error::unavailable(NOT_SERVED))
+    async fn reopen(&self, identity: Identity, merge_request_id: String) -> Result<MergeRequest, Error> {
+        let caller = Self::caller(&identity)?;
+        let id = self::merge_request_id(&merge_request_id)?;
+        let merge_request = self.readable(&caller, &id).await?;
+        let actor_handle = self.handle_of(&caller).await?;
+
+        let mut tx = self.begin_in(&merge_request, STATE_CLOSED).await?;
+        let reopened = match self.store.set_state_tx(&mut tx, &id, STATE_OPEN).await {
+            Ok(mr) => mr,
+            Err(e) if is_unique_violation(&e) => return Err(Error::conflict(OPEN_EXISTS)),
+            Err(e) => return Err(internal(e)),
+        };
+        let event = reviewevents::Reopened {
+            merge_request_id: id,
+            repository: reopened.repository.clone(),
+            title: reopened.title.clone(),
+            author_id: reopened.author_id.clone(),
+            actor_id: caller,
+            actor_handle,
+        };
+        self.bus
+            .emit_tx(AnyTx::new(&mut *tx), &reviewevents::REOPENED, &event)
+            .await
+            .map_err(internal)?;
+        tx.commit().await.map_err(internal)?;
+        Ok(reopened)
     }
 }

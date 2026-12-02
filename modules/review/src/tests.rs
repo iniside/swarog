@@ -15,7 +15,7 @@ use lifecycle::{Context, Module};
 use loreapi::{BranchHead, MergedHeads, Revisions, UNKNOWN_BRANCH};
 use opsapi::{Error, Identity, Status};
 use reviewapi::{
-    MergeRequest, Player as _, ReviewComment, ViewedFile, ViewedFilePage, DEFAULT_PAGE_LIMIT, MAX_BODY_BYTES, MAX_CURSOR_BYTES,
+    MergeRequest, Player as _, ReviewComment, Reviewer, ViewedFile, ViewedFilePage, DEFAULT_PAGE_LIMIT, MAX_BODY_BYTES, MAX_CURSOR_BYTES,
     MAX_DESCRIPTION_BYTES, MAX_FILE_BYTES, MAX_LABELS, MAX_LABEL_BYTES, MAX_PAGE_LIMIT, MAX_REVIEWERS,
     MAX_TITLE_BYTES, MAX_VIEWED_CURSOR_BYTES, MAX_VIEWED_FILES, REVIEWER_APPROVED, REVIEWER_CHANGES_REQUESTED,
     REVIEWER_REQUESTED, REVISION_LEN, STATE_OPEN,
@@ -25,7 +25,7 @@ use testdb::test_pool;
 
 use crate::service::{
     cursor_over_cap, decode_cursor, decode_file_cursor, encode_cursor, encode_file_cursor, id_over_cap, resolve_limit,
-    MALFORMED_CURSOR, MAX_CURSOR_MICROS, NOT_OPEN, NO_MERGE_REQUEST, NO_REPOSITORY, NO_THREAD, OPEN_EXISTS,
+    MALFORMED_CURSOR, MAX_CURSOR_MICROS, MERGED_IS_FINAL, NOT_AUTHOR, NOT_A_DRAFT, NOT_CLOSED, NOT_OPEN, NO_MERGE_REQUEST, NO_REPOSITORY, NO_THREAD, OPEN_EXISTS,
     REPLY_IS_NOT_A_THREAD, UNKNOWN_REVIEWER, VIEWED_FULL,
 };
 use crate::{Review, Service};
@@ -1009,6 +1009,17 @@ async fn a_tombstoned_repository_refuses_every_write_on_its_merge_request() {
         let reviewed = f.svc.review(Identity::player(&reviewer), mr.id.clone(), "approve".into(), "Fine".into()).await;
         assert_err(reviewed, Status::NotFound, NO_MERGE_REQUEST, "review");
         assert_err(mark(&f, &reviewer, &mr.id, "src/a.rs", &rev('d'), 1).await, Status::NotFound, NO_MERGE_REQUEST, "viewed");
+        let readied = f.svc.ready(Identity::player(&author), mr.id.clone()).await;
+        assert_err(readied, Status::NotFound, NO_MERGE_REQUEST, "ready");
+        let set = f.svc.set_reviewers(Identity::player(&author), mr.id.clone(), vec!["Rex#0002".into()]).await;
+        assert_err(set, Status::NotFound, NO_MERGE_REQUEST, "set_reviewers");
+        assert_err(f.svc.close(Identity::player(&reviewer), mr.id.clone()).await, Status::NotFound, NO_MERGE_REQUEST, "close");
+        set_state(&p, &mr.id, "closed").await;
+        assert_err(f.svc.reopen(Identity::player(&reviewer), mr.id.clone()).await, Status::NotFound, NO_MERGE_REQUEST, "reopen");
+        set_state(&p, &mr.id, "open").await;
+        for topic in ["review.updated", "review.closed", "review.reopened"] {
+            assert!(events_of(&p, topic, &mr.id).await.is_empty(), "a refused write emits no {topic}");
+        }
         assert_eq!(comment_count(&p, &mr.id).await, 1, "a refused write adds no comment");
         assert_eq!(events_of(&p, "review.commented", &mr.id).await.len(), 1, "a refused comment emits nothing");
         assert!(events_of(&p, "review.reviewed", &mr.id).await.is_empty(), "a refused review emits nothing");
@@ -1019,6 +1030,27 @@ async fn a_tombstoned_repository_refuses_every_write_on_its_merge_request() {
         assert!(viewed.items.is_empty(), "a refused mark records no file");
     })
     .await;
+}
+
+/// Waits until `task`'s backend blocks on a lock `blocker` holds; the bound only turns a hang into
+/// a failure.
+async fn wait_blocked_by<T>(pool: &PgPool, blocker: i32, task: &tokio::task::JoinHandle<T>, what: &str) {
+    for _ in 0..3000 {
+        assert!(!task.is_finished(), "{what} ended before it waited on the row lock");
+        let blocked: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+               WHERE wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid)))",
+        )
+        .bind(blocker)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if blocked {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("{what} never waited on the row lock");
 }
 
 /// The open check reads the state under the row lock: a close committed while the write waits on
@@ -1050,25 +1082,7 @@ async fn a_close_committed_while_a_comment_waits_on_the_row_lock_refuses_it() {
                 svc.comment(who, id, "x".into(), String::new(), 0, String::new(), String::new()).await
             })
         };
-        // Waits for the comment's backend to block on the closer's row lock; the bound only turns
-        // a hang into a failure.
-        let mut blocked = false;
-        for _ in 0..3000 {
-            assert!(!commenting.is_finished(), "the comment ended before it waited on the row lock");
-            blocked = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
-                   WHERE wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid)))",
-            )
-            .bind(closer)
-            .fetch_one(&p)
-            .await
-            .unwrap();
-            if blocked {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        assert!(blocked, "the comment never waited on the closer's row lock");
+        wait_blocked_by(&p, closer, &commenting, "the comment").await;
         closing.commit().await.unwrap();
 
         assert_err(commenting.await.unwrap(), Status::Conflict, NOT_OPEN, "closed under the lock");
@@ -1419,6 +1433,272 @@ async fn a_nul_in_a_stored_create_string_is_invalid() {
             assert_err(created, Status::Invalid, "NUL", title);
         }
         assert_eq!(rows_in(&p, &repository).await, 0);
+    })
+    .await;
+}
+
+// ---- ready, set_reviewers, close, reopen ----
+
+/// `create` by `author` naming `reviewers`, a draft when `draft` is `1`.
+async fn create_with(f: &Fixture, author: &str, repository: &str, target: &str, draft: i64, reviewers: &[&str]) -> MergeRequest {
+    f.svc
+        .create(
+            Identity::player(author),
+            repository.to_string(),
+            lore_id(),
+            target.to_string(),
+            "Add the thing".to_string(),
+            String::new(),
+            draft,
+            Vec::new(),
+            reviewers.iter().map(|h| h.to_string()).collect(),
+        )
+        .await
+        .unwrap()
+}
+
+async fn set_list(f: &Fixture, caller: &str, merge_request_id: &str, handles: &[&str]) -> Result<Vec<Reviewer>, Error> {
+    f.svc
+        .set_reviewers(Identity::player(caller), merge_request_id.to_string(), handles.iter().map(|h| h.to_string()).collect())
+        .await
+}
+
+fn ids(reviewers: &[Reviewer]) -> Vec<String> {
+    reviewers.iter().map(|r| r.player_id.clone()).collect()
+}
+
+fn strings(value: &serde_json::Value) -> Vec<String> {
+    value.as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect()
+}
+
+#[tokio::test]
+async fn ready_clears_a_draft_and_refuses_a_stranger_a_non_draft_and_a_closed_or_merged_request() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let (author, reader, outsider, named) = (player(), player(), player(), player());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_read(&author, &repository);
+        f.authz.grant_read(&reader, &repository);
+        f.directory.insert(&author, "Ann#0001");
+        f.directory.insert(&reader, "Rex#0002");
+        f.directory.insert(&named, "Max#0003");
+        let mr = create_with(&f, &author, &repository, &target, 1, &["Max#0003"]).await;
+        assert_eq!(mr.draft, 1);
+
+        let stranger = f.svc.ready(Identity::player(&reader), mr.id.clone()).await;
+        assert_err(stranger, Status::Forbidden, NOT_AUTHOR, "a reader who is not the author");
+        let unreadable = f.svc.ready(Identity::player(&outsider), mr.id.clone()).await;
+        assert_err(unreadable, Status::NotFound, NO_MERGE_REQUEST, "no read on the repository");
+        assert!(events_of(&p, "review.updated", &mr.id).await.is_empty(), "a refused ready emits nothing");
+
+        let ready = f.svc.ready(Identity::player(&author), mr.id.clone()).await.unwrap();
+        assert_eq!((ready.draft, ready.state.as_str()), (0, STATE_OPEN));
+        let events = events_of(&p, "review.updated", &mr.id).await;
+        assert_eq!(events.len(), 1, "ready emits one review.updated");
+        assert_eq!(events[0]["change"], "ready");
+        assert_eq!(events[0]["draft"], 0);
+        assert_eq!(events[0]["actor_handle"], "Ann#0001");
+        assert_eq!(strings(&events[0]["reviewer_ids"]), vec![named.clone()]);
+        assert!(strings(&events[0]["added_reviewer_ids"]).is_empty());
+
+        let again = f.svc.ready(Identity::player(&author), mr.id.clone()).await;
+        assert_err(again, Status::Invalid, NOT_A_DRAFT, "ready on a request that is not a draft");
+        assert_eq!(events_of(&p, "review.updated", &mr.id).await.len(), 1, "a refused ready emits nothing");
+
+        let draft = create_with(&f, &author, &repository, &target, 1, &[]).await;
+        for state in ["closed", "merged"] {
+            set_state(&p, &draft.id, state).await;
+            let readied = f.svc.ready(Identity::player(&author), draft.id.clone()).await;
+            assert_err(readied, Status::Conflict, NOT_OPEN, state);
+            let set = set_list(&f, &author, &draft.id, &["Max#0003"]).await;
+            assert_err(set, Status::Conflict, NOT_OPEN, state);
+        }
+        let view = f.svc.get(Identity::player(&author), draft.id.clone(), String::new(), 0).await.unwrap();
+        assert_eq!(view.merge_request.draft, 1, "a refused ready keeps the draft");
+        assert!(view.reviewers.is_empty(), "a refused set_reviewers names nobody");
+        assert!(events_of(&p, "review.updated", &draft.id).await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn set_reviewers_replaces_the_list_and_keeps_a_staying_reviewers_state() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let (author, rex, max, zed) = (player(), player(), player(), player());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        for who in [&author, &rex, &max] {
+            f.authz.grant_read(who, &repository);
+        }
+        f.directory.insert(&author, "Ann#0001");
+        f.directory.insert(&rex, "Rex#0002");
+        f.directory.insert(&max, "Max#0003");
+        f.directory.insert(&zed, "Zed#0004");
+        let mr = create_with(&f, &author, &repository, &target, 0, &["Rex#0002"]).await;
+
+        let stranger = set_list(&f, &rex, &mr.id, &["Max#0003"]).await;
+        assert_err(stranger, Status::Forbidden, NOT_AUTHOR, "a reader who is not the author");
+        f.svc.review(Identity::player(&rex), mr.id.clone(), "approve".into(), String::new()).await.unwrap();
+        f.svc.review(Identity::player(&max), mr.id.clone(), "request_changes".into(), String::new()).await.unwrap();
+
+        let own = set_list(&f, &author, &mr.id, &["Ann#0001"]).await;
+        assert_err(own, Status::Invalid, "author", "the author's own handle");
+        let twice = set_list(&f, &author, &mr.id, &["Zed#0004", "Zed#0004"]).await;
+        assert_err(twice, Status::Invalid, "named twice", "a handle named twice");
+        let unknown = set_list(&f, &author, &mr.id, &["Nobody#9999"]).await;
+        assert_err(unknown, Status::Invalid, UNKNOWN_REVIEWER, "an unknown handle");
+        let too_many: Vec<String> = (0..=MAX_REVIEWERS).map(|i| format!("Many#{i:04}")).collect();
+        let too_many: Vec<&str> = too_many.iter().map(String::as_str).collect();
+        let over = set_list(&f, &author, &mr.id, &too_many).await;
+        assert_err(over, Status::Invalid, "at most", "more than MAX_REVIEWERS named");
+        assert!(events_of(&p, "review.updated", &mr.id).await.is_empty(), "a refused list emits nothing");
+
+        // Max walked in by review and stays with their verdict; Rex is left out; Zed is new.
+        let set = set_list(&f, &author, &mr.id, &["Max#0003", "Zed#0004"]).await.unwrap();
+        let states: Vec<(&str, &str)> = set.iter().map(|r| (r.player_id.as_str(), r.state.as_str())).collect();
+        assert_eq!(states, vec![(max.as_str(), REVIEWER_CHANGES_REQUESTED), (zed.as_str(), REVIEWER_REQUESTED)]);
+        let view = f.svc.get(Identity::player(&author), mr.id.clone(), String::new(), 0).await.unwrap();
+        assert_eq!(view.reviewers, set, "get answers the list set_reviewers answered");
+        assert_eq!(view.approvals, 0, "a reviewer left out loses their approval");
+        let events = events_of(&p, "review.updated", &mr.id).await;
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["change"], "reviewers");
+        assert_eq!(strings(&events[0]["reviewer_ids"]), vec![max.clone(), zed.clone()]);
+        assert_eq!(strings(&events[0]["added_reviewer_ids"]), vec![zed.clone()]);
+
+        let same = set_list(&f, &author, &mr.id, &["Zed#0004", "Max#0003"]).await.unwrap();
+        assert_eq!(ids(&same), vec![max.clone(), zed.clone()], "the same reviewers change nothing");
+        assert_eq!(events_of(&p, "review.updated", &mr.id).await.len(), 1, "an unchanged list emits nothing");
+
+        let cleared = set_list(&f, &author, &mr.id, &[]).await.unwrap();
+        assert!(cleared.is_empty(), "[] clears every reviewer");
+        let view = f.svc.get(Identity::player(&author), mr.id.clone(), String::new(), 0).await.unwrap();
+        assert!(view.reviewers.is_empty(), "the walk-in reviewer is cleared too");
+        let events = events_of(&p, "review.updated", &mr.id).await;
+        assert_eq!(events.len(), 2);
+        assert!(strings(&events[1]["reviewer_ids"]).is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn close_and_reopen_move_the_state_and_refuse_a_merged_or_duplicate_request() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, source, target) = (lore_id(), lore_id(), lore_id());
+    let (author, reader, outsider) = (player(), player(), player());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_read(&author, &repository);
+        f.authz.grant_read(&reader, &repository);
+        f.directory.insert(&author, "Ann#0001");
+        f.directory.insert(&reader, "Rex#0002");
+        let mr = create_plain(&f, &author, &repository, &source, &target).await.unwrap();
+
+        let unreadable = f.svc.close(Identity::player(&outsider), mr.id.clone()).await;
+        assert_err(unreadable, Status::NotFound, NO_MERGE_REQUEST, "no read on the repository");
+        let reopen_open = f.svc.reopen(Identity::player(&reader), mr.id.clone()).await;
+        assert_err(reopen_open, Status::Conflict, NOT_CLOSED, "reopen of an open request");
+
+        let closed = f.svc.close(Identity::player(&reader), mr.id.clone()).await.unwrap();
+        assert_eq!(closed.state, "closed", "anyone with read closes");
+        let events = events_of(&p, "review.closed", &mr.id).await;
+        assert_eq!(events.len(), 1);
+        assert_eq!((events[0]["actor_id"].as_str(), events[0]["actor_handle"].as_str()), (Some(reader.as_str()), Some("Rex#0002")));
+        let twice = f.svc.close(Identity::player(&author), mr.id.clone()).await;
+        assert_err(twice, Status::Conflict, NOT_OPEN, "close of a closed request");
+
+        let second = create_plain(&f, &author, &repository, &source, &target).await.unwrap();
+        let duplicate = f.svc.reopen(Identity::player(&reader), mr.id.clone()).await;
+        assert_err(duplicate, Status::Conflict, OPEN_EXISTS, "reopen beside an open request for the same branches");
+        assert!(events_of(&p, "review.reopened", &mr.id).await.is_empty(), "a refused reopen emits nothing");
+        f.svc.close(Identity::player(&author), second.id.clone()).await.unwrap();
+
+        let reopened = f.svc.reopen(Identity::player(&reader), mr.id.clone()).await.unwrap();
+        assert_eq!(reopened.state, STATE_OPEN);
+        assert_eq!(events_of(&p, "review.reopened", &mr.id).await.len(), 1);
+
+        set_state(&p, &mr.id, "merged").await;
+        let reopen_merged = f.svc.reopen(Identity::player(&author), mr.id.clone()).await;
+        assert_err(reopen_merged, Status::Conflict, MERGED_IS_FINAL, "reopen of a merged request");
+        let close_merged = f.svc.close(Identity::player(&author), mr.id.clone()).await;
+        assert_err(close_merged, Status::Conflict, NOT_OPEN, "close of a merged request");
+        assert_eq!(events_of(&p, "review.reopened", &mr.id).await.len(), 1, "a refused reopen emits nothing");
+        assert_eq!(events_of(&p, "review.closed", &mr.id).await.len(), 1, "a refused close emits nothing");
+    })
+    .await;
+}
+
+/// `reopen` takes the same row lock as `close` and every other write: a merge committed while the
+/// reopen waits on that lock is seen, though the unlocked read before it saw the request closed.
+#[tokio::test]
+async fn a_merge_committed_while_a_reopen_waits_on_the_row_lock_refuses_it() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let author = player();
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_read(&author, &repository);
+        f.directory.insert(&author, "Ann#0001");
+        let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        f.svc.close(Identity::player(&author), mr.id.clone()).await.unwrap();
+
+        let mut merging = p.begin().await.unwrap();
+        let merger: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *merging).await.unwrap();
+        sqlx::query("UPDATE review.merge_requests SET state = 'merged' WHERE id = $1::uuid")
+            .bind(&mr.id)
+            .execute(&mut *merging)
+            .await
+            .unwrap();
+
+        let reopening = {
+            let svc = f.svc.clone();
+            let (id, who) = (mr.id.clone(), Identity::player(&author));
+            tokio::spawn(async move { svc.reopen(who, id).await })
+        };
+        wait_blocked_by(&p, merger, &reopening, "the reopen").await;
+        merging.commit().await.unwrap();
+
+        assert_err(reopening.await.unwrap(), Status::Conflict, MERGED_IS_FINAL, "merged under the lock");
+        assert!(events_of(&p, "review.reopened", &mr.id).await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_failing_append_leaves_the_state_the_draft_and_the_reviewers() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, good) = wired(&pool).await;
+    let (_bad_ctx, bad) = wired_with_failing_bus(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let (author, rex) = (player(), player());
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        for f in [&good, &bad] {
+            f.authz.grant_read(&author, &repository);
+            f.directory.insert(&author, "Ann#0001");
+            f.directory.insert(&rex, "Rex#0002");
+        }
+        let mr = create_with(&good, &author, &repository, &target, 1, &[]).await;
+        let readied = bad.svc.ready(Identity::player(&author), mr.id.clone()).await;
+        assert_eq!(readied.expect_err("the ready's append fails").status, Status::Internal);
+        let set = set_list(&bad, &author, &mr.id, &["Rex#0002"]).await;
+        assert_eq!(set.expect_err("the set_reviewers' append fails").status, Status::Internal);
+        let closed = bad.svc.close(Identity::player(&author), mr.id.clone()).await;
+        assert_eq!(closed.expect_err("the close's append fails").status, Status::Internal);
+        let view = good.svc.get(Identity::player(&author), mr.id.clone(), String::new(), 0).await.unwrap();
+        assert_eq!((view.merge_request.state.as_str(), view.merge_request.draft), (STATE_OPEN, 1));
+        assert!(view.reviewers.is_empty(), "the reviewer list rolls back with its event");
+
+        good.svc.close(Identity::player(&author), mr.id.clone()).await.unwrap();
+        let reopened = bad.svc.reopen(Identity::player(&author), mr.id.clone()).await;
+        assert_eq!(reopened.expect_err("the reopen's append fails").status, Status::Internal);
+        let view = good.svc.get(Identity::player(&author), mr.id.clone(), String::new(), 0).await.unwrap();
+        assert_eq!(view.merge_request.state, "closed", "the reopen rolls back with its event");
     })
     .await;
 }

@@ -326,6 +326,43 @@ pub fn conformance_viewed_files_cursor_rejected(len: usize) -> bool {
     })
 }
 
+#[doc(hidden)]
+pub fn conformance_ready_merge_request_id_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.ready(player(), hex(len)).await }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_set_reviewers_merge_request_id_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.set_reviewers(player(), hex(len), Vec::new()).await }, invalid)
+}
+
+/// One reviewer handle of `len` bytes; within the cap the op fails on its first store read,
+/// before the directory is asked.
+#[doc(hidden)]
+pub fn conformance_set_reviewers_reviewer_rejected(len: usize) -> bool {
+    outcome(
+        |svc| async move { svc.set_reviewers(player(), MERGE_REQUEST_ID.into(), vec!["r".repeat(len)]).await },
+        invalid,
+    )
+}
+
+/// `count` distinct reviewer handles.
+#[doc(hidden)]
+pub fn conformance_set_reviewers_reviewer_count_rejected(count: usize) -> bool {
+    let reviewers: Vec<String> = (0..count).map(|i| format!("Reviewer#{i:04}")).collect();
+    outcome(|svc| async move { svc.set_reviewers(player(), MERGE_REQUEST_ID.into(), reviewers).await }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_close_merge_request_id_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.close(player(), hex(len)).await }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_reopen_merge_request_id_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.reopen(player(), hex(len)).await }, invalid)
+}
+
 fn revision() -> String {
     hex(reviewapi::REVISION_LEN)
 }

@@ -324,6 +324,68 @@ impl Store {
         merge_request(&row)
     }
 
+    /// Sets the state of a merge request whose row the transaction holds locked.
+    pub(crate) async fn set_state_tx(&self, conn: &mut PgConnection, id: &str, state: &str) -> Result<MergeRequest, sqlx::Error> {
+        let sql = format!(
+            "UPDATE review.merge_requests SET state = $2, updated_at = clock_timestamp() \
+             WHERE id = $1::uuid RETURNING {}",
+            *MR_COLUMNS
+        );
+        let row = sqlx::query(&sql).bind(id).bind(state).fetch_one(conn).await?;
+        merge_request(&row)
+    }
+
+    /// Clears the draft flag; `None` when the merge request is not a draft.
+    pub(crate) async fn clear_draft_tx(&self, conn: &mut PgConnection, id: &str) -> Result<Option<MergeRequest>, sqlx::Error> {
+        let sql = format!(
+            "UPDATE review.merge_requests SET draft = false, updated_at = clock_timestamp() \
+             WHERE id = $1::uuid AND draft RETURNING {}",
+            *MR_COLUMNS
+        );
+        let row = sqlx::query(&sql).bind(id).fetch_optional(conn).await?;
+        row.as_ref().map(merge_request).transpose()
+    }
+
+    /// Stamps `updated_at` and answers the row as it now stands.
+    pub(crate) async fn touch_tx(&self, conn: &mut PgConnection, id: &str) -> Result<MergeRequest, sqlx::Error> {
+        let sql = format!(
+            "UPDATE review.merge_requests SET updated_at = clock_timestamp() WHERE id = $1::uuid RETURNING {}",
+            *MR_COLUMNS
+        );
+        let row = sqlx::query(&sql).bind(id).fetch_one(conn).await?;
+        merge_request(&row)
+    }
+
+    /// Makes `reviewers` (`(player_id, handle)` in the order named) the whole reviewer list: a
+    /// player left out loses their row, a new one is requested, and one who stays keeps their
+    /// state and takes the named position and handle.
+    pub(crate) async fn replace_reviewers_tx(
+        &self,
+        conn: &mut PgConnection,
+        merge_request_id: &str,
+        reviewers: &[(String, String)],
+    ) -> Result<(), sqlx::Error> {
+        let (ids, handles): (Vec<String>, Vec<String>) = reviewers.iter().cloned().unzip();
+        sqlx::query("DELETE FROM review.reviewers WHERE merge_request_id = $1::uuid AND NOT (player_id = ANY($2))")
+            .bind(merge_request_id)
+            .bind(&ids)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query(
+            "INSERT INTO review.reviewers (merge_request_id, player_id, handle, state, ord) \
+             SELECT $1::uuid, r.player_id, r.handle, $4, r.ord::int4 \
+             FROM unnest($2::text[], $3::text[]) WITH ORDINALITY AS r(player_id, handle, ord) \
+             ON CONFLICT (merge_request_id, player_id) DO UPDATE SET handle = EXCLUDED.handle, ord = EXCLUDED.ord",
+        )
+        .bind(merge_request_id)
+        .bind(&ids)
+        .bind(&handles)
+        .bind(REVIEWER_REQUESTED)
+        .execute(conn)
+        .await?;
+        Ok(())
+    }
+
     /// `reviewers` are `(player_id, handle)` in the order the author named them.
     pub(crate) async fn insert_reviewers_tx(
         &self,
@@ -390,12 +452,18 @@ impl Store {
 
     /// In the order the reviewers were added.
     pub(crate) async fn reviewers(&self, merge_request_id: &str) -> Result<Vec<Reviewer>, sqlx::Error> {
+        let mut conn = self.pool.acquire().await?;
+        self.reviewers_tx(&mut conn, merge_request_id).await
+    }
+
+    /// [`Store::reviewers`] inside a write's transaction.
+    pub(crate) async fn reviewers_tx(&self, conn: &mut PgConnection, merge_request_id: &str) -> Result<Vec<Reviewer>, sqlx::Error> {
         let rows: Vec<(String, String, String)> = sqlx::query_as(
             "SELECT player_id, handle, state FROM review.reviewers \
              WHERE merge_request_id = $1::uuid ORDER BY ord, player_id",
         )
         .bind(merge_request_id)
-        .fetch_all(&self.pool)
+        .fetch_all(conn)
         .await?;
         Ok(rows
             .into_iter()
