@@ -1,6 +1,6 @@
 # Conformance
 
-Last updated: 2026-11-29
+Last updated: 2026-12-02
 
 ## In progress
 
@@ -99,3 +99,12 @@ _None._
 - [ ] **An env case removes the variable instead of restoring it**
   `run_env_case` (tools/conformance/src/main.rs:149) calls `remove_var`; with an inherited `LORE_*` the lore cases
   and every later case go falsely red. Save and restore the old value. Source: proof-auditor of a8acab72 (2026-11-29).
+
+### Known limits (review-module step 10d1c)
+
+- [ ] **Count caps cannot be bound through `proves`**
+  A `CapCase::proves` pair must run at its row's single cap (tools/conformance/src/checks.rs:476-481), and a
+  `Validated` row holds one byte cap. A count case (review create label and reviewer counts, authz "authz declare
+  kind action count" at policy.rs:900-906, lore "lore merged heads candidate count" at policy.rs:1891-1897) runs at the
+  count cap, so it keeps `proves: &[]` and deleting it trips no binding. Needs a second, count cap on a row that a
+  count case can prove. Source: core-implementer of 66c8580e; owner deferred (2026-12-02).
