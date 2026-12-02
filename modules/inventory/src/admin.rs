@@ -285,19 +285,17 @@ fn bound_player(entity: Option<&EntityRef>) -> Result<&str, Error> {
 }
 
 /// The holding an action is bound to: its entity, a `holding` ref spelled as [`holding_id`]
-/// with a uuid-shaped owner, checked before any statement.
+/// (so with a uuid-shaped owner), checked before any statement.
 fn bound_holding(entity: Option<&EntityRef>) -> Result<HoldingKey, Error> {
     match entity {
-        Some(e) if e.kind == HOLDING_KIND => match parse_cursor(&e.id) {
-            Ok(key) if is_uuid(&key.owner_id) => Ok(key),
-            _ => Err(Error::invalid(format!("{MODULE}: malformed holding id"))),
-        },
+        Some(e) if e.kind == HOLDING_KIND => {
+            parse_cursor(&e.id).map_err(|_| Error::invalid(format!("{MODULE}: malformed holding id")))
+        }
         _ => Err(Error::invalid(format!("{MODULE}: this action needs a holding"))),
     }
 }
 
-/// A malformed id (Postgres 22P02: the player, or the cursor's owner) is the caller's
-/// error; anything else is internal.
+/// A malformed player id (Postgres 22P02) is the caller's error; anything else is internal.
 fn read_error(e: sqlx::Error) -> Error {
     match &e {
         sqlx::Error::Database(db) if db.code().as_deref() == Some("22P02") => {
@@ -328,16 +326,17 @@ pub(crate) fn holding_id(key: &HoldingKey) -> String {
     format!("{}:{}:{}", key.owner_type, key.owner_id, key.item_id)
 }
 
-/// The cursor a page handed out, [`holding_id`] of its last row; the owner id is checked
-/// by the query (22P02). A NUL is the one character PostgreSQL text cannot hold, so no stored
-/// item id has one; the catalog refuses no other character, so nothing else is refused here.
+/// The cursor a page handed out, [`holding_id`] of its last row. The owner id must be
+/// uuid-shaped, as every stored owner id is. A NUL is the one character PostgreSQL text cannot
+/// hold, so no stored item id has one; the catalog refuses no other character, so nothing else
+/// is refused in the item id.
 pub(crate) fn parse_cursor(raw: &str) -> Result<HoldingKey, Error> {
     let invalid = || Error::invalid(format!("{MODULE}: the page cursor is malformed"));
     let mut parts = raw.splitn(3, ':');
     let (Some(owner_type), Some(owner_id), Some(item_id)) = (parts.next(), parts.next(), parts.next()) else {
         return Err(invalid());
     };
-    if !OWNER_TYPES.contains(&owner_type) || owner_id.is_empty() || item_id.is_empty() || item_id.contains('\0') {
+    if !OWNER_TYPES.contains(&owner_type) || !is_uuid(owner_id) || item_id.is_empty() || item_id.contains('\0') {
         return Err(invalid());
     }
     Ok(HoldingKey { owner_type: owner_type.to_string(), owner_id: owner_id.to_string(), item_id: item_id.to_string() })

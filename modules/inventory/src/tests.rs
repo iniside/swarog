@@ -2162,9 +2162,10 @@ fn admin_inventory_tab_draws_a_select_per_manifest_param_in_order() {
 /// select, is the caller's error.
 #[test]
 fn admin_cursor_and_owner_select_are_checked() {
-    let key = HoldingKey { owner_type: "character".into(), owner_id: "c-1".into(), item_id: "starter_sword".into() };
+    let key = HoldingKey { owner_type: "character".into(), owner_id: "0b6f4c2e-9d1a-4e3b-8f7c-5a2d1e0c9b84".into(), item_id: "starter_sword".into() };
     assert_eq!(admin::parse_cursor(&admin::holding_id(&key)).unwrap(), key);
-    for bad in ["", "player", "player:x", "guild:x:coin", "player::coin", "player:x:", "player:x:co\0in"] {
+    for bad in ["", "player", "player:x", "guild:x:coin", "player::coin", "player:x:", "player:x:co\0in",
+        "player:x\0y:coin", "player:not-a-uuid:coin"] {
         assert_eq!(admin::parse_cursor(bad).unwrap_err().status, Status::Invalid, "{bad:?}");
     }
     assert_eq!(admin::owner_filter(None).unwrap(), None, "no owner narrows nothing");
