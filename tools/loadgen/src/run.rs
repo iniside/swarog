@@ -25,6 +25,10 @@ const BLOCKERS: [&str; 4] = ["cargo", "rustc", "devctl", "verifyctl"];
 const SAMPLE_EVERY: Duration = Duration::from_secs(5);
 const READY_TIMEOUT: Duration = Duration::from_secs(300);
 const DRAIN_GRACE: Duration = Duration::from_secs(600);
+/// Polls of `docker compose ps` after the deadline stop before the generator states count as not observed.
+const STOP_POLLS: u32 = 6;
+/// The state written for a generator whose state no poll after the stop could read.
+pub const NOT_OBSERVED: &str = "not observed";
 const DEFAULT_HTTP_PORT: &str = "18080";
 const PG_SNAPSHOT_SQL: &str = "SELECT json_build_object(\
 'database', (SELECT row_to_json(d) FROM (SELECT numbackends, xact_commit, xact_rollback, blks_read, blks_hit, \
@@ -214,6 +218,27 @@ pub fn parse_compose_ps(text: &str) -> Result<Vec<GenExit>, String> {
             exit_code: row.get("ExitCode").and_then(Value::as_i64),
         })
         .collect())
+}
+
+/// The generators as recorded when no `docker compose ps` poll succeeded after the stop: the names last seen, with no
+/// state or exit code, since the last polled ones predate the stop.
+pub fn unobserved(replicas: Vec<GenExit>) -> Vec<GenExit> {
+    replicas.into_iter().map(|replica| GenExit { name: replica.name, state: NOT_OBSERVED.to_string(), exit_code: None }).collect()
+}
+
+/// One phase before the load.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setup {
+    /// The smoke generator.
+    Smoke,
+    /// `pg_stat_statements_reset()` and the before-snapshots.
+    Baseline,
+}
+
+/// A normal run takes the baseline after the smoke, so smoke traffic and its cold-cache calls (`max_ms` is not a
+/// delta) stay out of the report. With --smoke-only the smoke is the measured traffic, so the baseline comes first.
+pub fn setup_order(smoke_only: bool) -> [Setup; 2] {
+    if smoke_only { [Setup::Baseline, Setup::Smoke] } else { [Setup::Smoke, Setup::Baseline] }
 }
 
 pub fn redact(environment: &Value) -> Value {
@@ -470,7 +495,7 @@ fn drive_generators(compose: &Compose, http: &Http, dir: &Path, args: &RunArgs) 
     let mut samples = open_append(&dir.join("metrics-samples.jsonl"))?;
     let start = Instant::now();
     let deadline = start + Duration::from_secs(args.duration_secs) + DRAIN_GRACE;
-    let mut stopped = false;
+    let mut stop_polls = 0;
     let mut replicas = Vec::new();
     loop {
         let tick = Instant::now();
@@ -481,19 +506,32 @@ fn drive_generators(compose: &Compose, http: &Http, dir: &Path, args: &RunArgs) 
         if let Err(err) = sample_metrics(http, at, &mut samples) {
             eprintln!("{err}");
         }
-        // A failed poll is a missed sample: the last states stand until a poll succeeds or the deadline stops the run.
-        match compose.output(&["ps", "-a", "--format", "json", "loadgen"]).and_then(|text| parse_compose_ps(&text)) {
-            Ok(polled) => replicas = polled,
-            Err(err) => eprintln!("{err}"),
-        }
-        let finished = replicas.len() as u64 >= args.generators && replicas.iter().all(|replica| replica.state == "exited");
-        if finished || stopped {
+        // A failed poll is a missed sample: before the stop the next poll decides; after it the states are only
+        // returned once a poll succeeds, or marked not observed once STOP_POLLS polls failed.
+        let polled = match compose.output(&["ps", "-a", "--format", "json", "loadgen"]).and_then(|text| parse_compose_ps(&text)) {
+            Ok(polled) => {
+                replicas = polled;
+                true
+            }
+            Err(err) => {
+                eprintln!("{err}");
+                false
+            }
+        };
+        let finished = polled && replicas.len() as u64 >= args.generators && replicas.iter().all(|replica| replica.state == "exited");
+        if finished || (stop_polls > 0 && polled) {
             return Ok(replicas);
         }
-        if Instant::now() >= deadline {
+        if stop_polls >= STOP_POLLS {
+            eprintln!("loadgen run: docker compose ps failed {STOP_POLLS} times after the stop; the generator states are not observed");
+            return Ok(unobserved(replicas));
+        }
+        if stop_polls > 0 {
+            stop_polls += 1;
+        } else if Instant::now() >= deadline {
             eprintln!("loadgen run: generators still run {}s past --duration-secs; stopping them", DRAIN_GRACE.as_secs());
             compose.status(&["stop", "loadgen"])?;
-            stopped = true;
+            stop_polls = 1;
             continue;
         }
         std::thread::sleep(SAMPLE_EVERY.saturating_sub(tick.elapsed()));
@@ -563,13 +601,20 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
         }),
     )?;
     let smoke_out = if args.smoke_only { "/out" } else { "/out/smoke" };
-    if let Err(err) = compose.status(&["run", "--rm", "--no-deps", "loadgen", "--smoke", "--out-dir", smoke_out]) {
-        let kept = rename_free(&current, &out_root, &format!("{}-smoke-failed", now_stamp()))?;
-        return Err(format!("{err}\nloadgen run: the smoke generator failed; its files are in {}", kept.display()));
+    for setup in setup_order(args.smoke_only) {
+        match setup {
+            Setup::Smoke => {
+                if let Err(err) = compose.status(&["run", "--rm", "--no-deps", "loadgen", "--smoke", "--out-dir", smoke_out]) {
+                    let kept = rename_free(&current, &out_root, &format!("{}-smoke-failed", now_stamp()))?;
+                    return Err(format!("{err}\nloadgen run: the smoke generator failed; its files are in {}", kept.display()));
+                }
+            }
+            Setup::Baseline => {
+                compose.psql("SELECT pg_stat_statements_reset();")?;
+                snapshot(&compose, &http, &current, "before")?;
+            }
+        }
     }
-    // After the smoke, so its traffic and its cold-cache calls (max_ms is not a delta) stay out of the report.
-    compose.psql("SELECT pg_stat_statements_reset();")?;
-    snapshot(&compose, &http, &current, "before")?;
     let exits = if args.smoke_only {
         Vec::new()
     } else {

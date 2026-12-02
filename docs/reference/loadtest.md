@@ -69,11 +69,15 @@ Run steps, in order:
    files in `run/loadgen/<ts>-smoke-failed/`.
 6. `pg_stat_statements_reset()`, then the before-snapshots. The order is
    smoke, reset, before-snapshot, so smoke traffic and its cold-cache calls
-   stay out of every delta and out of `max_ms`.
+   stay out of every delta and out of `max_ms`. With `--smoke-only` the
+   smoke is the measured traffic, so the reset and the before-snapshots come
+   before it.
 7. Start the generators (`--scale loadgen=G`), sample `docker stats` and
    `http_requests_total` every 5 s, poll until every replica exits. A
    non-zero generator exit is recorded in the report; the run still finishes.
-   Generators still running 600 s past `--duration-secs` are stopped.
+   Generators still running 600 s past `--duration-secs` are stopped; if
+   no `docker compose ps` poll succeeds in 6 tries after the stop, their
+   state is recorded as `not observed` with no exit code.
 8. After-snapshots, move `run/loadgen/current` to `run/loadgen/<UTC
    yyyymmdd-hhmmss>/`, write `report.json` and `report.md`, print the path.
 

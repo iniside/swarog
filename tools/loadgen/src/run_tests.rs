@@ -95,6 +95,18 @@ fn parse_compose_ps_reads_lines_and_arrays() {
 }
 
 #[test]
+fn smoke_only_takes_the_baseline_before_the_smoke() {
+    assert_eq!(setup_order(false), [Setup::Smoke, Setup::Baseline]);
+    assert_eq!(setup_order(true), [Setup::Baseline, Setup::Smoke]);
+}
+
+#[test]
+fn unobserved_keeps_names_and_drops_stale_states() {
+    let stale = vec![GenExit { name: "g-1".to_string(), state: "running".to_string(), exit_code: Some(0) }];
+    assert_eq!(unobserved(stale), vec![GenExit { name: "g-1".to_string(), state: NOT_OBSERVED.to_string(), exit_code: None }]);
+}
+
+#[test]
 fn redact_hides_secrets_in_the_server_environment() {
     let env = json!({"DATABASE_URL": "postgres://u:p@h/db", "ACCOUNTS_SIGNING_KEK": "k", "MAIL_SMTP_PASSWORD": null, "PORT": ":8080"});
     let redacted = redact(&env);
