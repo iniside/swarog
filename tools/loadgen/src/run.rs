@@ -16,7 +16,7 @@ use crate::report::{self, GenExit, PROJECT};
 use crate::stats::unix_ms_now;
 
 pub const USAGE: &str = "loadgen run --players <n> --duration-secs <d> [--generators <g>] [--ramp-per-sec <r>] \
-[--fronts <http,quic,ws>] [--server-cpus <cpus>] [--api-key <key>] [--smoke-only] [--fresh] [--down]";
+[--fronts <http,quic,ws>] [--server-cpus <cpus>] [--api-key <key>] [--profile-cpu [<secs>]] [--smoke-only] [--fresh] [--down]";
 
 pub const PLAYERS_PER_GENERATOR: u64 = 25_000;
 pub const QUIC_PER_GENERATOR: u64 = 10_000;
@@ -32,6 +32,15 @@ const STOP_POLLS: u32 = 6;
 /// The state written for a generator whose state no poll after the stop could read.
 pub const NOT_OBSERVED: &str = "not observed";
 const DEFAULT_HTTP_PORT: &str = "18080";
+/// The perf window when `--profile-cpu` has no value.
+pub const PROFILE_DEFAULT_SECS: u64 = 60;
+/// The perf window opens this long after the last generator's ramp ends, so the ramp is not in the profile.
+pub const PROFILE_AFTER_RAMP_SECS: u64 = 10;
+/// How long after the drive the perf sidecar may still take to symbolise and draw before it is stopped.
+const PERF_GRACE: Duration = Duration::from_secs(600);
+/// The cargo profile of the server image (Dockerfile `SERVER_PROFILE`) without and with `--profile-cpu`.
+const SERVER_PROFILE_DEFAULT: &str = "release";
+const SERVER_PROFILE_PROFILING: &str = "profiling";
 const PG_SNAPSHOT_SQL: &str = "SELECT json_build_object(\
 'database', (SELECT row_to_json(d) FROM (SELECT numbackends, xact_commit, xact_rollback, blks_read, blks_hit, \
 tup_returned, tup_fetched, tup_inserted, tup_updated, tup_deleted, conflicts, temp_files, temp_bytes, deadlocks, \
@@ -63,6 +72,8 @@ pub struct RunArgs {
     pub smoke_only: bool,
     pub fresh: bool,
     pub down: bool,
+    /// `--profile-cpu`: the seconds perf records the server for, starting after the ramp (see `profile_delay_secs`).
+    pub profile_cpu_secs: Option<u64>,
     pub players_per_generator: u64,
     pub ramp_per_generator: u64,
     pub quic_players_per_generator: u64,
@@ -74,10 +85,15 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
     let mut server_cpus = "1".to_string();
     let mut api_key = DEFAULT_API_KEY.to_string();
     let (mut smoke_only, mut fresh, mut down) = (false, false, false);
-    let mut rest = args.iter();
+    let mut profile_cpu_secs = None;
+    let mut rest = args.iter().peekable();
     while let Some(flag) = rest.next() {
         match flag.as_str() {
             "--smoke-only" => smoke_only = true,
+            "--profile-cpu" => {
+                let value = rest.next_if(|value| !value.starts_with("--"));
+                profile_cpu_secs = Some(positive(flag, Some(value.map_or(Ok(PROFILE_DEFAULT_SECS), |value| number(flag, value))?))?);
+            }
             "--fresh" => fresh = true,
             "--down" => down = true,
             "--players" | "--generators" | "--duration-secs" | "--ramp-per-sec" | "--fronts" | "--server-cpus" | "--api-key" => {
@@ -107,11 +123,15 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
         smoke_only,
         fresh,
         down,
+        profile_cpu_secs,
         players_per_generator: 0,
         ramp_per_generator: 0,
         quic_players_per_generator: 0,
     };
     if smoke_only {
+        if profile_cpu_secs.is_some() {
+            return Err("loadgen: --profile-cpu profiles the drive, and --smoke-only has none".to_string());
+        }
         return Ok(run);
     }
     run.players = positive("--players", players)?;
@@ -144,7 +164,22 @@ raise --ramp-per-sec or --duration-secs",
             run.players_per_generator, run.ramp_per_generator, run.duration_secs
         ));
     }
+    if let Some(secs) = run.profile_cpu_secs {
+        let delay = profile_delay_secs(&run);
+        if delay.saturating_add(secs) > run.duration_secs {
+            return Err(format!(
+                "loadgen: --profile-cpu {secs} starts {delay} s into the drive (the ramp plus {PROFILE_AFTER_RAMP_SECS} s) and \
+does not end within --duration-secs {}; raise --duration-secs or shorten the window",
+                run.duration_secs
+            ));
+        }
+    }
     Ok(run)
+}
+
+/// Seconds from the generators' start to the perf window: a generator's ramp, then `PROFILE_AFTER_RAMP_SECS`.
+pub fn profile_delay_secs(run: &RunArgs) -> u64 {
+    run.players_per_generator.div_ceil(run.ramp_per_generator.max(1)) + PROFILE_AFTER_RAMP_SECS
 }
 
 fn cpus(value: &str) -> Result<String, String> {
@@ -274,7 +309,7 @@ struct Compose {
 impl Compose {
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new("docker");
-        command.args(["compose", "-p", PROJECT, "--profile", "loadgen"]);
+        command.args(["compose", "-p", PROJECT, "--profile", "loadgen", "--profile", "perf"]);
         for file in COMPOSE_FILES {
             command.args(["-f", file]);
         }
@@ -527,6 +562,9 @@ fn drive_generators(compose: &Compose, http: &Http, dir: &Path, args: &RunArgs) 
     compose.status(&["rm", "-f", "-s", "loadgen"])?;
     let scale = format!("loadgen={}", args.generators);
     compose.status(&["up", "-d", "--no-build", "--no-deps", "--scale", &scale, "loadgen"])?;
+    if args.profile_cpu_secs.is_some() {
+        start_perf(compose, dir);
+    }
     let mut stats = open_append(&dir.join("docker-stats.jsonl"))?;
     let mut samples = open_append(&dir.join("metrics-samples.jsonl"))?;
     let mut waits = open_append(&dir.join("wait-samples.jsonl"))?;
@@ -578,13 +616,82 @@ fn drive_generators(compose: &Compose, http: &Http, dir: &Path, args: &RunArgs) 
     }
 }
 
-/// The variables compose.loadgen.yaml reads: the generators' load and API key, and the server's CPU limit.
+/// Records a perf failure for the report (I5): the run goes on without a profile.
+fn perf_failed(dir: &Path, error: &str) {
+    let log = std::fs::read_to_string(dir.join(report::PERF_LOG_FILE)).unwrap_or_default();
+    let tail: Vec<&str> = log.lines().rev().take(20).collect();
+    let mut text = error.to_string();
+    if !tail.is_empty() {
+        text.push_str(&format!("\nThe end of {}:\n", report::PERF_LOG_FILE));
+        for line in tail.into_iter().rev() {
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    eprintln!("loadgen run: no CPU profile: {text}");
+    if let Err(err) = std::fs::write(dir.join(report::PERF_ERROR_FILE), text) {
+        eprintln!("loadgen run: write {}: {err}", report::PERF_ERROR_FILE);
+    }
+}
+
+/// Starts the perf sidecar beside the generators. --no-deps keeps compose from recreating the server it shares a pid
+/// namespace with; the sidecar sleeps until the window itself.
+fn start_perf(compose: &Compose, dir: &Path) {
+    let started = compose.status(&["rm", "-f", "-s", "perf"]).and_then(|()| compose.status(&["up", "-d", "--no-build", "--no-deps", "perf"]));
+    if let Err(err) = started {
+        perf_failed(dir, &err);
+    }
+}
+
+/// Waits for the perf sidecar to finish its recording, `perf script` and inferno while the server still runs, and
+/// writes `PERF_ERROR_FILE` when it did not end cleanly within `PERF_GRACE`.
+fn finish_perf(compose: &Compose, dir: &Path) {
+    if dir.join(report::PERF_ERROR_FILE).is_file() {
+        return;
+    }
+    let deadline = Instant::now() + PERF_GRACE;
+    let outcome = loop {
+        match compose.output(&["ps", "-a", "--format", "json", "perf"]).and_then(|text| parse_compose_ps(&text)) {
+            Ok(rows) => match rows.first() {
+                Some(row) if row.state == "exited" => {
+                    break match row.exit_code {
+                        Some(0) => Ok(()),
+                        Some(code) => Err(format!("the perf sidecar exited with code {code}")),
+                        None => Err("the perf sidecar exited with no exit code".to_string()),
+                    };
+                }
+                Some(_) => {}
+                None => break Err("the perf sidecar is gone; no exit code to read".to_string()),
+            },
+            Err(err) => eprintln!("{err}"),
+        }
+        if Instant::now() >= deadline {
+            break Err(format!("the perf sidecar still ran {} s after the drive; stopped", PERF_GRACE.as_secs()));
+        }
+        std::thread::sleep(SAMPLE_EVERY);
+    };
+    if let Err(err) = outcome {
+        perf_failed(dir, &err);
+    }
+    if let Err(err) = compose.status(&["rm", "-f", "-s", "perf"]) {
+        eprintln!("{err}");
+    }
+}
+
+/// The variables compose.loadgen.yaml reads: the generators' load and API key, the server's CPU limit and cargo
+/// profile, and the perf window.
 fn compose_env(args: &RunArgs) -> Vec<(String, String)> {
+    let server_profile = if args.profile_cpu_secs.is_some() { SERVER_PROFILE_PROFILING } else { SERVER_PROFILE_DEFAULT };
     let mut env = vec![
         ("LOADGEN_FRONTS".to_string(), args.fronts.clone()),
         ("LOADGEN_SERVER_CPUS".to_string(), args.server_cpus.clone()),
         ("LOADGEN_API_KEY".to_string(), args.api_key.clone()),
+        ("LOADGEN_SERVER_PROFILE".to_string(), server_profile.to_string()),
     ];
+    if let Some(secs) = args.profile_cpu_secs {
+        env.push(("LOADGEN_PROFILE_DELAY_SECS".to_string(), profile_delay_secs(args).to_string()));
+        env.push(("LOADGEN_PROFILE_SECS".to_string(), secs.to_string()));
+    }
     if !args.smoke_only {
         env.push(("LOADGEN_PLAYERS".to_string(), args.players_per_generator.to_string()));
         env.push(("LOADGEN_RAMP_PER_SEC".to_string(), args.ramp_per_generator.to_string()));
@@ -620,7 +727,11 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     if args.fresh {
         compose.status(&["down", "-v"])?;
     }
-    compose.status(&["build", "server", "loadgen"])?;
+    if args.profile_cpu_secs.is_some() {
+        compose.status(&["build", "server", "loadgen", "perf"])?;
+    } else {
+        compose.status(&["build", "server", "loadgen"])?;
+    }
     compose.status(&["up", "-d", "postgres", "server"])?;
     http.wait_ready()?;
     compose
@@ -663,13 +774,16 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
         match drive_generators(&compose, &http, &current, args) {
             Ok(exits) => exits,
             Err(err) => {
-                if let Err(stop) = compose.status(&["rm", "-f", "-s", "loadgen"]) {
+                if let Err(stop) = compose.status(&["rm", "-f", "-s", "loadgen", "perf"]) {
                     eprintln!("{stop}");
                 }
                 return Err(err);
             }
         }
     };
+    if args.profile_cpu_secs.is_some() {
+        finish_perf(&compose, &current);
+    }
     let after_pg = snapshot(&compose, &http, &current, "after")?;
     if let Err(err) = explain_top(&compose, &current, &before_pg, &after_pg) {
         eprintln!("{err}");

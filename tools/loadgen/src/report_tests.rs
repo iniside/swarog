@@ -347,6 +347,44 @@ fn merge_generators_sums_counts_and_merges_histograms() {
 }
 
 #[test]
+fn self_time_sums_leaf_frames_and_ranks_them() {
+    let folded = "server;main;poll 30\nserver;main;encode;memcpy 50\nserver;other;memcpy 20\nnot a sample\n";
+    let (total, top) = self_time(folded, 2);
+    assert_eq!(total, 100);
+    assert_eq!(top, vec![SelfTime { frame: "memcpy".to_string(), samples: 70, pct: 70.0 }, SelfTime { frame: "poll".to_string(), samples: 30, pct: 30.0 }]);
+    assert_eq!(self_time("", PERF_TOP), (0, Vec::new()));
+}
+
+#[test]
+fn cpu_profile_reports_the_graph_or_the_perf_failure() {
+    let dir = std::env::temp_dir().join(format!("loadgen-report-{}-{}", std::process::id(), line!()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    write("config.json", &json!({"args": {"players": 20, "profile_cpu_secs": 20}}).to_string());
+    write(PERF_FOLDED_FILE, "server;main;poll 3\nserver;a|b 1\n");
+    write(PERF_SVG_FILE, "<svg/>");
+    let markdown_of = |dir: &std::path::Path| markdown("test", &load(dir).unwrap());
+    let ok = markdown_of(&dir);
+    assert!(ok.contains("## Server CPU profile (perf, 20 s after the ramp)"), "{ok}");
+    assert!(ok.contains("[perf-cpu.svg](perf-cpu.svg)") && ok.contains("Total samples: 4."), "{ok}");
+    assert!(ok.contains("| `poll` | 3 | 75.0 |") && ok.contains("| `a\\|b` | 1 | 25.0 |"), "{ok}");
+    assert!(!ok.contains("No usable profile"), "{ok}");
+    write(PERF_ERROR_FILE, "the perf sidecar exited with code 255\nThe end of perf.log:\nperf_event_open denied\n");
+    let failed = markdown_of(&dir);
+    assert!(failed.contains("No usable profile: the perf sidecar exited with code 255"), "{failed}");
+    assert!(failed.contains("perf_event_open denied"), "{failed}");
+    std::fs::remove_file(dir.join(PERF_ERROR_FILE)).unwrap();
+    std::fs::remove_file(dir.join(PERF_SVG_FILE)).unwrap();
+    assert!(markdown_of(&dir).contains("wrote no perf-cpu.svg"), "a missing graph is a failure too");
+    write("config.json", &json!({"args": {"players": 20}}).to_string());
+    let unprofiled = load(&dir).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(unprofiled.cpu_profile, None);
+    assert!(!markdown("test", &unprofiled).contains("CPU profile"));
+}
+
+#[test]
 fn load_builds_the_report_from_a_run_directory() {
     let dir = std::env::temp_dir().join(format!("loadgen-report-{}-{}", std::process::id(), line!()));
     let _ = std::fs::remove_dir_all(&dir);

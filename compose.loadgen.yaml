@@ -10,6 +10,12 @@ services:
     image: swarog-loadgen-server:local
 
   server:
+    # `loadgen run --profile-cpu` builds the `profiling` cargo profile under this same tag; `run` rebuilds on every
+    # run, so a later run without the flag gets the release binary back.
+    build:
+      context: .
+      args:
+        SERVER_PROFILE: ${LOADGEN_SERVER_PROFILE:-release}
     image: swarog-loadgen-server:local
     environment:
       - DATABASE_POOL_MAX_CONNECTIONS=100
@@ -74,4 +80,31 @@ services:
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
+    restart: "no"
+
+  # `loadgen run --profile-cpu` starts it with --no-deps once the generators are up: it waits for the ramp, records
+  # the server (pid 1 of the shared namespace) and symbolises while the server container still runs. The script fields
+  # leave out the period, so the collapsed stacks count samples rather than cycles.
+  perf:
+    profiles: [perf]
+    build:
+      context: .
+      target: perf
+    image: swarog-loadgen-perf:local
+    pid: "service:server"
+    privileged: true
+    entrypoint: [/bin/sh, -c]
+    command:
+      - |
+        exec 2>>/out/perf.log
+        sleep "$$LOADGEN_PROFILE_DELAY_SECS" &&
+        perf record -F 99 --call-graph dwarf -p 1 -o /tmp/perf.data -- sleep "$$LOADGEN_PROFILE_SECS" &&
+        perf script --no-inline -F comm,pid,tid,time,event,ip,sym,dso -i /tmp/perf.data > /tmp/perf.script &&
+        inferno-collapse-perf /tmp/perf.script > /out/perf-folded.txt &&
+        inferno-flamegraph --title "server CPU, $$LOADGEN_PROFILE_SECS s" /out/perf-folded.txt > /out/perf-cpu.svg
+    environment:
+      - LOADGEN_PROFILE_DELAY_SECS
+      - LOADGEN_PROFILE_SECS
+    volumes:
+      - ./run/loadgen/current:/out
     restart: "no"

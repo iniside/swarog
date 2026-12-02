@@ -234,6 +234,13 @@ incremental = false
 debug = false
 strip = "none"
 
+# The server build `loadgen run --profile-cpu` profiles: release code with symbols and line tables, so perf can
+# symbolise the frames it unwinds. Release strips debuginfo by default.
+[profile.profiling]
+inherits = "release"
+debug = "line-tables-only"
+strip = "none"
+
 # Pinned once here, referenced by `.workspace = true` in each crate. Keeps the
 # leaf foundations on one coherent set of async/DB/serde versions.
 [workspace.dependencies]

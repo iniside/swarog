@@ -578,9 +578,74 @@ pub struct Report {
     /// The file name of the generic plans in the run directory, when the explain pass wrote one.
     #[serde(default)]
     pub plans_file: Option<String>,
+    /// The server CPU profile, when the run was started with `--profile-cpu`.
+    #[serde(default)]
+    pub cpu_profile: Option<CpuProfile>,
 }
 
 pub const PLANS_FILE: &str = "pg-plans.txt";
+/// The perf sidecar's outputs (compose.loadgen.yaml `perf`) and the runner's record of a perf failure.
+pub const PERF_SVG_FILE: &str = "perf-cpu.svg";
+pub const PERF_FOLDED_FILE: &str = "perf-folded.txt";
+pub const PERF_LOG_FILE: &str = "perf.log";
+pub const PERF_ERROR_FILE: &str = "perf-error.txt";
+/// Rows of the "Top self time" table.
+pub const PERF_TOP: usize = 25;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SelfTime {
+    pub frame: String,
+    pub samples: u64,
+    pub pct: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CpuProfile {
+    pub window_secs: u64,
+    /// Every sample in the collapsed stacks, so a near-empty profile shows.
+    pub total_samples: u64,
+    pub top_self: Vec<SelfTime>,
+    pub svg_file: Option<String>,
+    /// Why there is no profile: the runner's `PERF_ERROR_FILE`, or a missing output.
+    pub error: Option<String>,
+}
+
+/// Sums the collapsed stacks (`frame;frame;leaf count` per line) by their leaf frame: the samples each frame was
+/// on CPU itself. Returns the total and the `top` frames by self samples.
+pub fn self_time(folded: &str, top: usize) -> (u64, Vec<SelfTime>) {
+    let mut by_leaf: HashMap<&str, u64> = HashMap::new();
+    let mut total = 0;
+    for line in folded.lines() {
+        let Some((stack, count)) = line.trim_end().rsplit_once(' ') else { continue };
+        let Ok(count) = count.parse::<u64>() else { continue };
+        total += count;
+        *by_leaf.entry(stack.rsplit(';').next().unwrap_or(stack)).or_default() += count;
+    }
+    let mut frames: Vec<(&str, u64)> = by_leaf.into_iter().collect();
+    frames.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    let rows = frames
+        .into_iter()
+        .take(top)
+        .map(|(frame, samples)| SelfTime { frame: frame.to_string(), samples, pct: if total == 0 { 0.0 } else { samples as f64 * 100.0 / total as f64 } })
+        .collect();
+    (total, rows)
+}
+
+fn cpu_profile(dir: &Path, config: &Value) -> Result<Option<CpuProfile>, String> {
+    let Some(window_secs) = config.pointer("/args/profile_cpu_secs").and_then(Value::as_u64) else { return Ok(None) };
+    let failure = read_optional(dir, PERF_ERROR_FILE)?;
+    let folded = read_optional(dir, PERF_FOLDED_FILE)?;
+    let (total_samples, top_self) = self_time(&folded, PERF_TOP);
+    let svg_file = dir.join(PERF_SVG_FILE).is_file().then(|| PERF_SVG_FILE.to_string());
+    let error = if !failure.trim().is_empty() {
+        Some(failure.trim_end().to_string())
+    } else if svg_file.is_none() || !dir.join(PERF_FOLDED_FILE).is_file() {
+        Some(format!("the perf sidecar wrote no {PERF_SVG_FILE} or {PERF_FOLDED_FILE}; see {PERF_LOG_FILE}"))
+    } else {
+        None
+    };
+    Ok(Some(CpuProfile { window_secs, total_samples, top_self, svg_file, error }))
+}
 
 fn read_optional(dir: &Path, name: &str) -> Result<String, String> {
     match std::fs::read_to_string(dir.join(name)) {
@@ -627,11 +692,13 @@ pub fn load(dir: &Path) -> Result<Report, String> {
         .map(|series| (series.key(), series.value))
         .collect();
     let (waits, wait_ticks) = wait_totals(&read_optional(dir, "wait-samples.jsonl")?);
+    let config = json_or_null(&read_optional(dir, "config.json")?, "config.json")?;
     Ok(Report {
         waits,
         wait_ticks,
         plans_file: dir.join(PLANS_FILE).is_file().then(|| PLANS_FILE.to_string()),
-        config: json_or_null(&read_optional(dir, "config.json")?, "config.json")?,
+        cpu_profile: cpu_profile(dir, &config)?,
+        config,
         load: merge_generators(&generators)?,
         generator_exits,
         http_throughput: throughput(&samples),
@@ -878,7 +945,32 @@ pub fn markdown(title: &str, report: &Report) -> String {
     for wait in &report.waits {
         out.push_str(&format!("| {} | {} | {} | {} |\n", wait.state, wait.wait_event_type, wait.wait_event, wait.count));
     }
+    if let Some(profile) = &report.cpu_profile {
+        cpu_profile_section(&mut out, profile);
+    }
     out
+}
+
+fn cpu_profile_section(out: &mut String, profile: &CpuProfile) {
+    out.push_str(&format!(
+        "\n## Server CPU profile (perf, {} s after the ramp)\n\n`perf record -F 99 --call-graph dwarf` on the server from a sidecar. Dwarf \
+unwinding copies each sampled stack on the server's CPU, so do not compare this run's latency or throughput with an \
+unprofiled run.\n\n",
+        profile.window_secs
+    ));
+    if let Some(error) = &profile.error {
+        out.push_str(&format!("No usable profile: {}\n", error.replace('\n', "\n    ")));
+    }
+    if let Some(svg) = &profile.svg_file {
+        out.push_str(&format!("\nFlamegraph: [{svg}]({svg}). Collapsed stacks: [{PERF_FOLDED_FILE}]({PERF_FOLDED_FILE}).\n"));
+    }
+    out.push_str(&format!(
+        "\nTotal samples: {}.\n\n### Top self time\n\n| frame | self samples | self % |\n| --- | --- | --- |\n",
+        profile.total_samples
+    ));
+    for row in &profile.top_self {
+        out.push_str(&format!("| `{}` | {} | {:.1} |\n", row.frame.replace('|', "\\|"), row.samples, row.pct));
+    }
 }
 
 #[cfg(test)]

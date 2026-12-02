@@ -44,9 +44,44 @@ fn smoke_only_needs_no_load_size() {
         vec![
             ("LOADGEN_FRONTS".to_string(), "1,0,1".to_string()),
             ("LOADGEN_SERVER_CPUS".to_string(), "1".to_string()),
-            ("LOADGEN_API_KEY".to_string(), "dev-key-client".to_string())
+            ("LOADGEN_API_KEY".to_string(), "dev-key-client".to_string()),
+            ("LOADGEN_SERVER_PROFILE".to_string(), "release".to_string())
         ]
     );
+}
+
+#[test]
+fn profile_cpu_records_after_the_ramp_and_builds_the_profiling_server() {
+    // 20 players per generator at 2 per second: a 10 s ramp, so the window opens 20 s into the drive.
+    let run = parse(&args("--players 20 --duration-secs 120 --ramp-per-sec 2 --profile-cpu --down")).unwrap();
+    assert_eq!(run.profile_cpu_secs, Some(PROFILE_DEFAULT_SECS));
+    assert!(run.down, "a valueless --profile-cpu leaves the next flag alone");
+    assert_eq!(profile_delay_secs(&run), 20);
+    let env = compose_env(&run);
+    assert!(env.contains(&("LOADGEN_SERVER_PROFILE".to_string(), "profiling".to_string())), "{env:?}");
+    assert!(env.contains(&("LOADGEN_PROFILE_DELAY_SECS".to_string(), "20".to_string())), "{env:?}");
+    assert!(env.contains(&("LOADGEN_PROFILE_SECS".to_string(), "60".to_string())), "{env:?}");
+    let run = parse(&args("--players 20 --duration-secs 120 --ramp-per-sec 2 --profile-cpu 100")).unwrap();
+    assert_eq!(run.profile_cpu_secs, Some(100), "20 + 100 fits 120");
+    let err = parse(&args("--players 20 --duration-secs 120 --ramp-per-sec 2 --profile-cpu 101")).unwrap_err();
+    assert!(err.contains("does not end within --duration-secs 120"), "{err}");
+    assert!(parse(&args("--smoke-only --profile-cpu 20")).unwrap_err().contains("--smoke-only"));
+    assert!(parse(&args("--players 20 --duration-secs 120 --profile-cpu 0")).unwrap_err().contains("must be positive"));
+    assert!(parse(&args("--players 20 --duration-secs 120 --profile-cpu soon")).is_err());
+    let plain = compose_env(&parse(&args("--players 20 --duration-secs 120")).unwrap());
+    assert!(plain.contains(&("LOADGEN_SERVER_PROFILE".to_string(), "release".to_string())), "{plain:?}");
+    assert!(!plain.iter().any(|(key, _)| key.starts_with("LOADGEN_PROFILE_")), "{plain:?}");
+}
+
+#[test]
+fn the_default_server_build_stays_release_and_perf_is_opt_in() {
+    let dockerfile = include_str!("../../../Dockerfile");
+    assert!(dockerfile.contains("ARG SERVER_PROFILE=release"), "the image default is the release profile");
+    let compose = include_str!("../../../compose.loadgen.yaml");
+    assert!(compose.contains("SERVER_PROFILE: ${LOADGEN_SERVER_PROFILE:-release}"));
+    let perf = compose.split("\n  perf:\n").nth(1).expect("the perf service");
+    assert!(perf.contains("profiles: [perf]") && perf.contains("pid: \"service:server\""), "{perf}");
+    assert!(perf.contains("perf record -F 99 --call-graph dwarf -p 1"), "{perf}");
 }
 
 #[test]
