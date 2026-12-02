@@ -197,6 +197,8 @@ async fn player(fronts: &Fronts, front: Front, smoke: bool) -> Player {
         rng: 1,
         ended: None,
         looping: false,
+        pair_handle: None,
+        party: None,
     }
 }
 
@@ -348,7 +350,7 @@ async fn answer_http(listener: &tokio::net::TcpListener, status: u16, body: &str
 const GUEST: &str = r#"{"token":"t","refresh_token":"r","access_expires_in_secs":900}"#;
 
 fn ws_player_run(deadline: Instant) -> PlayerRun {
-    PlayerRun { index: 0, front: Front::Ws, partner: Partner::Alone, deadline, smoke: false, think: Duration::ZERO }
+    PlayerRun { index: 0, front: Front::Ws, partner: Partner::Alone, deadline, smoke: false, think: Duration::ZERO, party_hold: Duration::ZERO }
 }
 
 #[tokio::test]
@@ -462,4 +464,168 @@ async fn a_refused_refresh_is_not_retried() {
     let keeper = player.session.as_ref().expect("session");
     assert_eq!((keeper.session().token.as_str(), keeper.session().refresh_token.as_str()), ("t1", ""));
     assert_eq!(refresh_of(&fronts.stats().report("gen", 1)), (1, 0));
+}
+
+#[test]
+fn party_hold_comes_from_the_flag_or_the_env() {
+    assert_eq!(parse(&args("--party-hold-secs 300"), &env(&[])).expect("parse").party_hold_secs, 300);
+    assert_eq!(parse(&[], &env(&[("LOADGEN_PARTY_HOLD_SECS", "120")])).expect("parse").party_hold_secs, 120);
+    assert_eq!(parse(&[], &env(&[])).expect("parse").party_hold_secs, 0);
+}
+
+#[test]
+fn party_hold_refuses_the_smoke_and_a_think_time_that_outlives_the_lease() {
+    assert!(parse(&args("--smoke --party-hold-secs 60"), &env(&[])).is_err());
+    assert!(parse(&args("--smoke"), &env(&[("LOADGEN_PARTY_HOLD_SECS", "60")])).is_err());
+    assert!(parse(&args("--smoke"), &env(&[("LOADGEN_PARTY_HOLD_SECS", "0")])).is_ok());
+    assert!(parse(&args("--party-hold-secs 60 --think-ms 20001"), &env(&[])).is_err());
+    assert!(parse(&args("--party-hold-secs 60 --think-ms 20000"), &env(&[])).is_ok());
+    assert!(parse(&args("--think-ms 20001"), &env(&[])).is_ok());
+}
+
+const HOLD: Duration = Duration::from_secs(60);
+
+fn party_ok(members: usize) -> Outcome {
+    let members: Vec<Value> = (0..members).map(|index| json!({"player_id": format!("p{index}")})).collect();
+    Outcome::Ok(json!({"party_id": "party-1", "revision": 1, "leader_id": "p0", "members": members}))
+}
+
+fn secs(at: Instant, secs: u64) -> Instant {
+    at + Duration::from_secs(secs)
+}
+
+#[test]
+fn a_requester_creates_invites_reinvites_and_leaves_at_the_deadline() {
+    let pair = Arc::new(Mutex::new(PairState::default()));
+    let mut requester = PartyHold::new(HoldRole::Requester { target: "Load#1".to_string() }, Arc::clone(&pair), HOLD);
+    let t0 = Instant::now();
+    assert_eq!(requester.next(t0), Some(PartyOp::Create));
+    requester.apply(PartyOp::Create, &party_ok(1), t0);
+    assert_eq!(pair.lock().unwrap().deadline, Some(secs(t0, 60)));
+    assert_eq!(requester.next(t0), Some(PartyOp::Invite));
+    assert_eq!(requester.body(PartyOp::Invite), json!({"target_handle": "Load#1"}));
+    requester.apply(PartyOp::Invite, &Outcome::Ok(json!({"invite_id": "i1"})), t0);
+    assert_eq!(pair.lock().unwrap().invited_at, Some(t0));
+    assert_eq!(requester.next(secs(t0, 9)), None);
+    assert_eq!(requester.next(secs(t0, 10)), Some(PartyOp::Invite), "no join 10 s after the invite");
+    requester.apply(PartyOp::Invite, &Outcome::Ok(json!({"invite_id": "i2"})), secs(t0, 10));
+    pair.lock().unwrap().joined = true;
+    assert_eq!(requester.next(secs(t0, 29)), None);
+    assert_eq!(requester.next(secs(t0, 59)), Some(PartyOp::Heartbeat));
+    requester.apply(PartyOp::Heartbeat, &Outcome::Ok(json!({})), secs(t0, 59));
+    assert_eq!(requester.next(secs(t0, 60)), Some(PartyOp::Leave));
+    requester.apply(PartyOp::Leave, &Outcome::Ok(json!({})), secs(t0, 60));
+    let reset = pair.lock().unwrap();
+    assert_eq!((reset.invited_at, reset.joined, reset.deadline), (None, false, None));
+    drop(reset);
+    assert_eq!(requester.next(secs(t0, 60)), Some(PartyOp::Create));
+}
+
+#[test]
+fn an_accepter_waits_for_the_invite_then_joins_and_leaves_at_the_pair_deadline() {
+    let pair = Arc::new(Mutex::new(PairState::default()));
+    let mut requester = PartyHold::new(HoldRole::Requester { target: "Load#1".to_string() }, Arc::clone(&pair), HOLD);
+    let mut accepter = PartyHold::new(HoldRole::Accepter, Arc::clone(&pair), HOLD);
+    let t0 = Instant::now();
+    assert_eq!(accepter.next(t0), None, "no poll before the invite");
+    requester.apply(PartyOp::Create, &party_ok(1), t0);
+    assert_eq!(accepter.next(t0), None, "no poll before the invite");
+    requester.apply(PartyOp::Invite, &Outcome::Ok(json!({"invite_id": "i1"})), t0);
+    assert_eq!(accepter.next(secs(t0, 1)), Some(PartyOp::Invites));
+    accepter.apply(PartyOp::Invites, &Outcome::Ok(json!({"invites": [{"invite_id": "i1"}, {"invite_id": "i0"}]})), secs(t0, 1));
+    assert_eq!(accepter.next(secs(t0, 2)), Some(PartyOp::Accept));
+    assert_eq!(accepter.body(PartyOp::Accept), json!({"invite_id": "i1"}));
+    accepter.apply(PartyOp::Accept, &party_ok(2), secs(t0, 2));
+    assert!(pair.lock().unwrap().joined);
+    assert_eq!(requester.next(secs(t0, 15)), None, "a joined partner is not invited again");
+    assert_eq!(accepter.next(secs(t0, 21)), None);
+    assert_eq!(accepter.next(secs(t0, 22)), Some(PartyOp::Heartbeat));
+    accepter.apply(PartyOp::Heartbeat, &Outcome::Ok(json!({})), secs(t0, 22));
+    requester.apply(PartyOp::Leave, &Outcome::Ok(json!({})), secs(t0, 60));
+    assert_eq!(accepter.next(secs(t0, 60)), Some(PartyOp::Leave), "the accepter keeps the deadline after the requester left");
+    accepter.apply(PartyOp::Leave, &Outcome::Ok(json!({})), secs(t0, 61));
+    assert_eq!(accepter.next(secs(t0, 61)), None, "no poll until the next invite");
+}
+
+#[test]
+fn a_heartbeat_is_due_twenty_seconds_after_the_last_party_op() {
+    let mut alone = PartyHold::new(HoldRole::Alone, Arc::default(), Duration::from_secs(600));
+    let t0 = Instant::now();
+    alone.apply(PartyOp::Create, &party_ok(1), t0);
+    assert_eq!(alone.next(t0 + Duration::from_millis(19_999)), None);
+    assert_eq!(alone.next(secs(t0, 20)), Some(PartyOp::Heartbeat));
+    alone.apply(PartyOp::Get, &party_ok(1), secs(t0, 15));
+    assert_eq!(alone.next(secs(t0, 34)), None, "a party.get renews the lease too");
+    assert_eq!(alone.next(secs(t0, 35)), Some(PartyOp::Heartbeat));
+}
+
+#[test]
+fn a_conflict_or_not_found_in_either_encoding_resyncs_through_party_get() {
+    let stale = [Failure::Http(409), Failure::Http(404), Failure::Domain("Conflict".to_string()), Failure::Domain("NotFound".to_string())];
+    let t0 = Instant::now();
+    for failure in stale {
+        let mut alone = PartyHold::new(HoldRole::Alone, Arc::default(), HOLD);
+        alone.apply(PartyOp::Create, &Outcome::Failed(failure.clone()), t0);
+        assert_eq!(alone.next(t0), Some(PartyOp::Get), "{failure:?}");
+        alone.apply(PartyOp::Get, &party_ok(1), t0);
+        assert_eq!(alone.next(t0), Some(PartyOp::Leave), "{failure:?}: a party found on resync with no known deadline is left");
+    }
+    let mut alone = PartyHold::new(HoldRole::Alone, Arc::default(), HOLD);
+    alone.apply(PartyOp::Create, &Outcome::Failed(Failure::Timeout), t0);
+    assert_eq!(alone.next(t0), Some(PartyOp::Create), "no other failure resyncs");
+    alone.apply(PartyOp::Create, &Outcome::Failed(Failure::Http(409)), t0);
+    alone.apply(PartyOp::Get, &Outcome::Ok(json!({"party_id": "", "members": []})), t0);
+    assert_eq!(alone.next(t0), Some(PartyOp::Create), "an empty view is no party");
+}
+
+#[test]
+fn a_requester_that_resyncs_into_its_party_reads_whether_its_partner_joined() {
+    let pair = Arc::new(Mutex::new(PairState::default()));
+    let mut requester = PartyHold::new(HoldRole::Requester { target: "Load#1".to_string() }, Arc::clone(&pair), HOLD);
+    let t0 = Instant::now();
+    requester.apply(PartyOp::Create, &party_ok(1), t0);
+    requester.apply(PartyOp::Invite, &Outcome::Failed(Failure::Domain("Conflict".to_string())), t0);
+    assert_eq!(requester.next(t0), Some(PartyOp::Get));
+    requester.apply(PartyOp::Get, &party_ok(2), secs(t0, 1));
+    assert!(pair.lock().unwrap().joined);
+    assert_eq!(requester.next(secs(t0, 11)), None);
+}
+
+#[test]
+fn a_pairing_without_a_handle_runs_alone() {
+    assert_eq!(hold_role(None, false), HoldRole::Alone);
+    assert_eq!(hold_role(None, true), HoldRole::Alone);
+    assert_eq!(hold_role(Some("Load#1".to_string()), false), HoldRole::Requester { target: "Load#1".to_string() });
+    assert_eq!(hold_role(Some("Load#2".to_string()), true), HoldRole::Accepter);
+}
+
+#[tokio::test]
+async fn a_requester_whose_partner_sent_no_handle_keeps_none() {
+    let (base, _requests) = serve(vec![success("accounts.me", r#"{"handle":"Load#0"}"#)]);
+    let fronts = fronts_for(&base, Front::Http);
+    let mut player = player(&fronts, Front::Http, false).await;
+    let mut partners = partners(2);
+    let Partner::Accepter { handle, .. } = partners.pop().expect("accepter") else {
+        panic!("the second partner accepts");
+    };
+    drop(handle);
+    let requester = partners.pop().expect("requester");
+    let deadline = player.deadline;
+    assert_eq!(player.befriend(requester, deadline).await, None);
+}
+
+#[tokio::test]
+async fn a_held_party_tick_and_the_mix_party_slot_go_out_and_are_recorded() {
+    let view = r#"{"party_id":"party-1","revision":1,"leader_id":"p0","members":[{"player_id":"p0"}]}"#;
+    let (base, requests) = serve(vec![success("party.create", view), success("party.get", view)]);
+    let fronts = fronts_for(&base, Front::Http);
+    let mut player = player(&fronts, Front::Http, false).await;
+    player.party = Some(PartyHold::new(HoldRole::Alone, Arc::default(), HOLD));
+    player.party_tick().await;
+    assert!(requests.recv().expect("create").starts_with("POST /party/create "));
+    player.party_tick().await;
+    player.act(&Action::PartyCycle).await;
+    assert!(requests.recv().expect("get").starts_with("POST /party/get "), "the mix's party slot is a plain party.get");
+    let report = fronts.stats().report("gen", 1);
+    assert_eq!((op_count(&report, "party.create"), op_count(&report, "party.get"), op_count(&report, "party.leave")), (1, 1, 0));
 }

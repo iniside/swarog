@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -19,10 +19,20 @@ use crate::stats::{unix_ms_now, GenReport, Stats};
 
 pub const USAGE: &str = "loadgen drive [--http-base <url>] [--quic-addr <host:port>] [--server-name <name>] [--ca <file>] \
 [--api-key <key>] [--players <n>] [--ramp-per-sec <r>] [--duration-secs <d>] [--think-ms <t>] [--fronts <http,quic,ws>] [--out-dir <dir>] \
-[--smoke]";
+[--party-hold-secs <h>] [--smoke]";
 
 const SMOKE_BUDGET: Duration = Duration::from_secs(120);
 const SMOKE_POLL: Duration = Duration::from_millis(250);
+
+/// A player in a party heartbeats once this long has passed since its last party op. It is tied to
+/// the party module's default 60 s lease (loadgen's compose leaves `PARTY_LEASE_SECS` unset, and
+/// loadgen cannot read the server's env): with ticks at most 1.5 x [`PARTY_HOLD_MAX_THINK_MS`]
+/// apart, a lease is renewed within 20 + 30 s and one call.
+pub const PARTY_HEARTBEAT_AFTER: Duration = Duration::from_secs(20);
+/// A requester whose partner has not joined invites again this long after its last invite.
+pub const PARTY_REINVITE_AFTER: Duration = Duration::from_secs(10);
+/// The highest `--think-ms` that `--party-hold-secs` allows, so a tick renews the lease in time.
+pub const PARTY_HOLD_MAX_THINK_MS: u64 = 20_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrontRatio {
@@ -99,11 +109,14 @@ pub struct DriveArgs {
     pub out_dir: PathBuf,
     pub smoke: bool,
     pub host: String,
+    /// `--party-hold-secs`: 0 runs the mix's create-heartbeat-leave cycle; above 0 every player
+    /// holds a party for this long, pairs as two members (see [`PartyHold`]).
+    pub party_hold_secs: u64,
 }
 
-/// Parses the arguments after `drive`. `--players`, `--ramp-per-sec` and `--duration-secs` fall back
-/// to `LOADGEN_PLAYERS`, `LOADGEN_RAMP_PER_SEC` and `LOADGEN_DURATION_SECS`, because scaled replicas
-/// share one argv; `host` is `HOSTNAME` (the container id in Docker), else `COMPUTERNAME`.
+/// Parses the arguments after `drive`. `--players`, `--ramp-per-sec`, `--duration-secs` and
+/// `--party-hold-secs` fall back to `LOADGEN_PLAYERS`, `LOADGEN_RAMP_PER_SEC`, `LOADGEN_DURATION_SECS`
+/// and `LOADGEN_PARTY_HOLD_SECS`, because scaled replicas share one argv; `host` is `HOSTNAME` (the container id in Docker), else `COMPUTERNAME`.
 pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<DriveArgs, String> {
     let mut drive = DriveArgs {
         http_base: "http://127.0.0.1:8080".to_string(),
@@ -119,8 +132,9 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Dr
         out_dir: PathBuf::from("."),
         smoke: false,
         host: String::new(),
+        party_hold_secs: 0,
     };
-    let (mut players, mut ramp, mut duration) = (None, None, None);
+    let (mut players, mut ramp, mut duration, mut hold) = (None, None, None, None);
     let mut rest = args.iter();
     while let Some(flag) = rest.next() {
         if flag == "--smoke" {
@@ -137,6 +151,7 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Dr
             "--players" => players = Some(value),
             "--ramp-per-sec" => ramp = Some(value),
             "--duration-secs" => duration = Some(value),
+            "--party-hold-secs" => hold = Some(value),
             "--think-ms" => drive.think_ms = number("--think-ms", &value)?,
             "--fronts" => drive.fronts = FrontRatio::parse(&value)?,
             "--out-dir" => drive.out_dir = PathBuf::from(value),
@@ -151,6 +166,17 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Dr
     }
     if let Some(value) = duration.or_else(|| env("LOADGEN_DURATION_SECS")) {
         drive.duration_secs = number("--duration-secs", &value)?;
+    }
+    if let Some(value) = hold.or_else(|| env("LOADGEN_PARTY_HOLD_SECS")) {
+        drive.party_hold_secs = number("--party-hold-secs", &value)?;
+    }
+    if drive.party_hold_secs > 0 && drive.smoke {
+        return Err("loadgen: --party-hold-secs is a load mode and --smoke checks the plain mix; unset it for the smoke".to_string());
+    }
+    if drive.party_hold_secs > 0 && drive.think_ms > PARTY_HOLD_MAX_THINK_MS {
+        return Err(format!(
+            "loadgen: --party-hold-secs needs --think-ms at most {PARTY_HOLD_MAX_THINK_MS}, or a held party's lease can expire between ticks"
+        ));
     }
     for (flag, value) in [("--players", drive.players as u64), ("--ramp-per-sec", drive.ramp_per_sec), ("--duration-secs", drive.duration_secs)] {
         if value == 0 {
@@ -176,7 +202,7 @@ fn number<T: std::str::FromStr>(flag: &str, value: &str) -> Result<T, String> {
 /// left an op of an enabled front uncalled.
 pub async fn run(args: DriveArgs) -> Result<bool, String> {
     let used = args.fronts.used();
-    let stats = Arc::new(Stats::with_cells(mix::cells(&used)));
+    let stats = Arc::new(Stats::with_cells(mix::cells_for(&used, args.party_hold_secs > 0)));
     let config = FrontsConfig {
         http_base: args.http_base.clone(),
         quic_addr: args.quic_addr.clone(),
@@ -206,6 +232,7 @@ pub async fn run(args: DriveArgs) -> Result<bool, String> {
             deadline,
             smoke: args.smoke,
             think: Duration::from_millis(args.think_ms),
+            party_hold: Duration::from_secs(args.party_hold_secs),
         };
         stats.players_started.fetch_add(1, Ordering::Relaxed);
         players.spawn(player.run(Arc::clone(&fronts)));
@@ -237,11 +264,12 @@ fn write_report(out_dir: &std::path::Path, report: &GenReport) -> Result<(), Str
 }
 
 /// The friends pairing: players 2k and 2k+1 are a pair. The odd player sends its handle to the even
-/// one, which requests the friendship and sends the edge id back for the odd one to accept.
+/// one, which requests the friendship and sends the edge id back for the odd one to accept. Both
+/// share the pair's [`PairState`] for `--party-hold-secs`.
 pub enum Partner {
     Alone,
-    Requester { handle: oneshot::Receiver<String>, edge: oneshot::Sender<String> },
-    Accepter { handle: oneshot::Sender<String>, edge: oneshot::Receiver<String> },
+    Requester { handle: oneshot::Receiver<String>, edge: oneshot::Sender<String>, pair: Arc<Mutex<PairState>> },
+    Accepter { handle: oneshot::Sender<String>, edge: oneshot::Receiver<String>, pair: Arc<Mutex<PairState>> },
 }
 
 pub fn partners(players: usize) -> Vec<Partner> {
@@ -249,8 +277,9 @@ pub fn partners(players: usize) -> Vec<Partner> {
     for _ in 0..players / 2 {
         let (handle_tx, handle_rx) = oneshot::channel();
         let (edge_tx, edge_rx) = oneshot::channel();
-        partners.push(Partner::Requester { handle: handle_rx, edge: edge_tx });
-        partners.push(Partner::Accepter { handle: handle_tx, edge: edge_rx });
+        let pair = Arc::new(Mutex::new(PairState::default()));
+        partners.push(Partner::Requester { handle: handle_rx, edge: edge_tx, pair: Arc::clone(&pair) });
+        partners.push(Partner::Accepter { handle: handle_tx, edge: edge_rx, pair });
     }
     if players % 2 == 1 {
         partners.push(Partner::Alone);
@@ -265,6 +294,7 @@ struct PlayerRun {
     deadline: Instant,
     smoke: bool,
     think: Duration,
+    party_hold: Duration,
 }
 
 struct Player {
@@ -280,6 +310,11 @@ struct Player {
     ended: Option<WsClose>,
     // Set once setup is done: from then on every call but a refresh counts in the throughput windows.
     looping: bool,
+    // The handle the friends pairing exchanged: the requester's target, the accepter's own. None
+    // when the pairing never exchanged one.
+    pair_handle: Option<String>,
+    // The held party of a `--party-hold-secs` run; None runs the mix's party cycle.
+    party: Option<PartyHold>,
 }
 
 impl PlayerRun {
@@ -302,11 +337,21 @@ impl PlayerRun {
             rng: 0x9E37_79B9_7F4A_7C15 ^ self.index as u64,
             ended: None,
             looping: false,
+            pair_handle: None,
+            party: None,
+        };
+        let (pair, accepter) = match &self.partner {
+            Partner::Alone => (Arc::default(), false),
+            Partner::Requester { pair, .. } => (Arc::clone(pair), false),
+            Partner::Accepter { pair, .. } => (Arc::clone(pair), true),
         };
         if !player.setup(&fronts, self.partner, self.deadline).await {
             return;
         }
         player.looping = true;
+        if !self.smoke && !self.party_hold.is_zero() {
+            player.party = Some(PartyHold::new(hold_role(player.pair_handle.take(), accepter), pair, self.party_hold));
+        }
         if self.smoke {
             player.keep_session(true).await;
             for entry in mix::MIX {
@@ -320,6 +365,7 @@ impl PlayerRun {
         }
         while player.ended().is_none() && Instant::now() < self.deadline {
             player.keep_session(false).await;
+            player.party_tick().await;
             let action = mix::pick(player.next_random());
             player.act(action).await;
             let think = jittered(self.think, player.next_random());
@@ -444,36 +490,47 @@ impl Player {
         if matches!(character, Outcome::Ok(_)) && stored {
             self.stats.players_setup.fetch_add(1, Ordering::Relaxed);
         }
-        self.befriend(partner, deadline).await;
+        self.pair_handle = self.befriend(partner, deadline).await;
         true
     }
 
-    async fn befriend(&mut self, partner: Partner, deadline: Instant) {
+    /// Returns the handle the pairing exchanged: the requester's target, the accepter's own.
+    async fn befriend(&mut self, partner: Partner, deadline: Instant) -> Option<String> {
         match partner {
-            Partner::Alone => {}
-            Partner::Requester { handle, edge } => {
+            Partner::Alone => None,
+            Partner::Requester { handle, edge, .. } => {
                 self.call("accounts.me", mix::no_body()).await;
                 let Ok(Ok(target)) = tokio::time::timeout_at(deadline, handle).await else {
-                    return;
+                    return None;
                 };
                 let requested = self.call("friends.request", mix::friend_request_body(&target)).await;
                 if let Some(edge_id) = string_at(&requested, &["edge_id"]) {
                     let _ = edge.send(edge_id);
                 }
+                Some(target)
             }
-            Partner::Accepter { handle, edge } => {
+            Partner::Accepter { handle, edge, .. } => {
                 let me = self.call("accounts.me", mix::no_body()).await;
-                let Some(own) = string_at(&me, &["handle"]) else {
-                    return;
-                };
-                if handle.send(own).is_err() {
-                    return;
+                let own = string_at(&me, &["handle"])?;
+                if handle.send(own.clone()).is_err() {
+                    return None;
                 }
-                let Ok(Ok(edge_id)) = tokio::time::timeout_at(deadline, edge).await else {
-                    return;
-                };
-                self.call("friends.accept", mix::friend_accept_body(&edge_id)).await;
+                if let Ok(Ok(edge_id)) = tokio::time::timeout_at(deadline, edge).await {
+                    self.call("friends.accept", mix::friend_accept_body(&edge_id)).await;
+                }
+                Some(own)
             }
+        }
+    }
+
+    /// One party call of a `--party-hold-secs` run, when [`PartyHold::next`] names one.
+    async fn party_tick(&mut self) {
+        let Some((op, body)) = self.party.as_ref().and_then(|party| party.next(Instant::now()).map(|op| (op, party.body(op)))) else {
+            return;
+        };
+        let outcome = self.call(op.name(), body).await;
+        if let Some(party) = self.party.as_mut() {
+            party.apply(op, &outcome, Instant::now());
         }
     }
 
@@ -485,6 +542,12 @@ impl Player {
             }
             Action::StoragePut => {
                 self.storage_put().await;
+            }
+            Action::PartyCycle if self.party.is_some() => {
+                let outcome = self.call(PartyOp::Get.name(), mix::empty_body()).await;
+                if let Some(party) = self.party.as_mut() {
+                    party.apply(PartyOp::Get, &outcome, Instant::now());
+                }
             }
             Action::PartyCycle => {
                 match self.call("party.create", mix::empty_body()).await {
@@ -523,6 +586,212 @@ impl Player {
         let written = self.call("storage.put", mix::storage_put_body(self.storage_version, self.writes)).await;
         self.storage_version = storage_version_after("storage.put", &written, self.storage_version);
         matches!(written, Outcome::Ok(_))
+    }
+}
+
+/// The held-party role of a player whose pairing exchanged `pair_handle`: a pairing that never
+/// exchanged a handle leaves its player Alone.
+pub fn hold_role(pair_handle: Option<String>, accepter: bool) -> HoldRole {
+    match pair_handle {
+        Some(_) if accepter => HoldRole::Accepter,
+        Some(target) => HoldRole::Requester { target },
+        None => HoldRole::Alone,
+    }
+}
+
+/// A party call of a `--party-hold-secs` run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PartyOp {
+    Create,
+    Invite,
+    Invites,
+    Accept,
+    Heartbeat,
+    Leave,
+    Get,
+}
+
+impl PartyOp {
+    pub fn name(self) -> &'static str {
+        match self {
+            PartyOp::Create => "party.create",
+            PartyOp::Invite => "party.invite",
+            PartyOp::Invites => "party.invites",
+            PartyOp::Accept => "party.accept",
+            PartyOp::Heartbeat => "party.heartbeat",
+            PartyOp::Leave => "party.leave",
+            PartyOp::Get => "party.get",
+        }
+    }
+}
+
+/// What the two players of a pair share in-process. It stands in for the `party.invite` and
+/// `party.state` pushes a real client acts on: only WS players receive pushes, and pairs mix fronts.
+/// The requester resets it on each create and leave; the accepter sets `joined`.
+#[derive(Debug, Default)]
+pub struct PairState {
+    /// When the requester's last successful invite of this party went out.
+    pub invited_at: Option<Instant>,
+    /// The accepter joined this party.
+    pub joined: bool,
+    /// The party's create + hold; both members leave at it.
+    pub deadline: Option<Instant>,
+}
+
+/// A player's part in a held party: the requester creates and invites its partner's handle, the
+/// accepter joins on the pair's invite, and a player without a pairing holds a one-member party.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HoldRole {
+    Requester { target: String },
+    Accepter,
+    Alone,
+}
+
+/// One player's held-party state. [`PartyHold::next`] and [`PartyHold::apply`] take `now` and do no
+/// I/O; the loop makes at most one party call per iteration with them.
+#[derive(Debug)]
+pub struct PartyHold {
+    role: HoldRole,
+    pair: Arc<Mutex<PairState>>,
+    hold: Duration,
+    in_party: bool,
+    deadline: Option<Instant>,
+    last_op: Option<Instant>,
+    last_invite: Option<Instant>,
+    invite_id: Option<String>,
+    resync: bool,
+}
+
+impl PartyHold {
+    pub fn new(role: HoldRole, pair: Arc<Mutex<PairState>>, hold: Duration) -> PartyHold {
+        PartyHold { role, pair, hold, in_party: false, deadline: None, last_op: None, last_invite: None, invite_id: None, resync: false }
+    }
+
+    /// The party call due at `now`, if any. Leaving at the deadline comes first, then a resync after
+    /// a Conflict or NotFound, then the role's next step, then a heartbeat.
+    pub fn next(&self, now: Instant) -> Option<PartyOp> {
+        if self.in_party && self.deadline.is_none_or(|deadline| now >= deadline) {
+            return Some(PartyOp::Leave);
+        }
+        if self.resync {
+            return Some(PartyOp::Get);
+        }
+        let pair = self.pair.lock().expect("loadgen: a pair state lock is never poisoned");
+        if !self.in_party {
+            return match self.role {
+                HoldRole::Requester { .. } | HoldRole::Alone => Some(PartyOp::Create),
+                HoldRole::Accepter if self.invite_id.is_some() => Some(PartyOp::Accept),
+                HoldRole::Accepter if pair.invited_at.is_some() && !pair.joined => Some(PartyOp::Invites),
+                HoldRole::Accepter => None,
+            };
+        }
+        if matches!(self.role, HoldRole::Requester { .. })
+            && !pair.joined
+            && self.last_invite.is_none_or(|at| now >= at + PARTY_REINVITE_AFTER)
+        {
+            return Some(PartyOp::Invite);
+        }
+        if self.last_op.is_none_or(|at| now >= at + PARTY_HEARTBEAT_AFTER) {
+            return Some(PartyOp::Heartbeat);
+        }
+        None
+    }
+
+    pub fn body(&self, op: PartyOp) -> Value {
+        match (op, &self.role, &self.invite_id) {
+            (PartyOp::Invite, HoldRole::Requester { target }, _) => mix::party_invite_body(target),
+            (PartyOp::Accept, _, Some(invite_id)) => mix::party_accept_body(invite_id),
+            _ => mix::empty_body(),
+        }
+    }
+
+    /// Takes `op`'s outcome into the player's and the pair's state.
+    pub fn apply(&mut self, op: PartyOp, outcome: &Outcome, now: Instant) {
+        if op == PartyOp::Invite {
+            self.last_invite = Some(now);
+        }
+        if op == PartyOp::Accept {
+            self.invite_id = None;
+        }
+        if party_resyncs(outcome) {
+            if op == PartyOp::Get {
+                self.leave_state();
+                self.resync = false;
+            } else {
+                self.resync = true;
+            }
+            return;
+        }
+        let Outcome::Ok(body) = outcome else {
+            return;
+        };
+        let requester = matches!(self.role, HoldRole::Requester { .. });
+        let mut pair = self.pair.lock().expect("loadgen: a pair state lock is never poisoned");
+        match op {
+            PartyOp::Create => {
+                self.in_party = true;
+                self.deadline = Some(now + self.hold);
+                self.last_op = Some(now);
+                self.last_invite = None;
+                if requester {
+                    *pair = PairState { invited_at: None, joined: false, deadline: self.deadline };
+                }
+            }
+            PartyOp::Invite => {
+                self.last_op = Some(now);
+                pair.invited_at = Some(now);
+            }
+            PartyOp::Invites => {
+                self.invite_id = body.get("invites").and_then(|list| list.get(0)?.get("invite_id")?.as_str()).map(str::to_string);
+            }
+            PartyOp::Accept => {
+                self.in_party = true;
+                self.deadline = Some(pair.deadline.unwrap_or(now + self.hold));
+                self.last_op = Some(now);
+                pair.joined = true;
+            }
+            PartyOp::Heartbeat => self.last_op = Some(now),
+            PartyOp::Leave => {
+                drop(pair);
+                self.leave_state();
+            }
+            PartyOp::Get => {
+                self.resync = false;
+                let members = body.get("members").and_then(Value::as_array).map_or(0, Vec::len);
+                if body.get("party_id").and_then(Value::as_str).is_some_and(|id| !id.is_empty()) {
+                    self.in_party = true;
+                    self.last_op = Some(now);
+                    self.deadline = self.deadline.or(pair.deadline).or(Some(now));
+                    if requester {
+                        pair.joined = members >= 2;
+                    }
+                } else {
+                    drop(pair);
+                    self.leave_state();
+                }
+            }
+        }
+    }
+
+    /// Out of the party; a requester's leave also ends the pair's party.
+    fn leave_state(&mut self) {
+        self.in_party = false;
+        self.deadline = None;
+        self.last_op = None;
+        if let HoldRole::Requester { .. } = self.role {
+            self.last_invite = None;
+            *self.pair.lock().expect("loadgen: a pair state lock is never poisoned") = PairState::default();
+        }
+    }
+}
+
+/// A party Conflict or NotFound, in the HTTP and the domain encoding: the player's idea of its party
+/// is stale, so it reads the party again.
+pub fn party_resyncs(outcome: &Outcome) -> bool {
+    match outcome {
+        Outcome::Failed(Failure::Http(404 | 409)) => true,
+        Outcome::Failed(Failure::Domain(status)) => status == "Conflict" || status == "NotFound",
+        _ => false,
     }
 }
 

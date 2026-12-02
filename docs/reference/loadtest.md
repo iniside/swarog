@@ -49,6 +49,7 @@ target/release/loadgen run --players 1000 --generators 2 --duration-secs 600
 | `--server-cpus <cpus>` | server container CPU limit, default `1` |
 | `--api-key <key>` | client API key every generator sends (`X-Api-Key` on HTTP and the WS upgrade, the QUIC call's key), default `dev-key-client`; recorded in `config.json` |
 | `--profile-cpu [<secs>]` | record the server's CPU with `perf` for `<secs>` (default 60) during the drive; see "CPU profile" below; rejected with `--smoke-only` |
+| `--party-hold-secs <h>` | with `h` above 0 every player holds a party for `h` seconds instead of the mix's create-heartbeat-leave cycle; see "Party hold" below; default 0; recorded in `config.json`; rejected with `--smoke-only` |
 | `--smoke-only` | bring the stack up, run the smoke generator, take snapshots, write the report; no load |
 | `--fresh` | `docker compose down -v` (the `swarog-loadgen` project only) first |
 | `--down` | `docker compose down` after the report |
@@ -157,12 +158,41 @@ the push `max_connections` default to 100,000 in the code
 The `loadgen` service is opt-in (`profiles: [loadgen]`, image
 `swarog-loadgen:local`, Dockerfile target `loadgen`), read-only with
 `cap_drop: [ALL]`, `nofile` 262144 and the full local port range. Its
-variables `LOADGEN_PLAYERS`, `LOADGEN_RAMP_PER_SEC` and `LOADGEN_DURATION_SECS`
-are per generator and set by the runner, as are `LOADGEN_FRONTS` and
+variables `LOADGEN_PLAYERS`, `LOADGEN_RAMP_PER_SEC`, `LOADGEN_DURATION_SECS` and
+`LOADGEN_PARTY_HOLD_SECS` are per generator and set by the runner, as are `LOADGEN_FRONTS` and
 `LOADGEN_API_KEY` (passed as `--fronts` and `--api-key`).
 
 `/metrics` is read from the server's HTTP port; the accounts dev seeds
 (`compose.dev.yaml`) let players be created as guests.
+
+## Party hold (`--party-hold-secs <h>`)
+
+With `h` above 0 the party tables hold live rows for the whole run instead of
+emptying after each create-heartbeat-leave cycle. Each loop iteration runs a
+party tick after the session check, making at most one party call:
+
+- Friends pairs (players 2k and 2k+1) become two-member parties. The even
+  player creates a party and invites its partner's handle, and invites again
+  10 s after an invite that was not joined. The odd player lists its invites
+  and accepts the first, once the pair's in-process state says it was invited.
+  The pair shares that state in place of the `party.invite` and `party.state`
+  pushes, because pairs mix fronts and only WS players receive pushes.
+- Both members leave at the party's create + `h`; the even player then
+  creates the next party.
+- A player whose pairing exchanged no handle, and the odd last player, hold a
+  one-member party.
+- A Conflict or NotFound on a party call is followed by `party.get`, and the
+  player takes its state from the view.
+- The mix's party slot is a plain `party.get`, at the same weight.
+- `party.invite`, `party.invites` and `party.accept` are report cells only in
+  this mode. The smoke always runs without a hold.
+
+A player in a party heartbeats 20 s after its last party op. That interval
+assumes the party module's default 60 s lease (`PARTY_LEASE_SECS` is not set
+in the loadgen compose). The tick runs at most 1.5 x the think time apart, so
+`drive` refuses `--party-hold-secs` with `--think-ms` above 20000. At the
+drive's end nobody leaves on purpose: the memberships left behind expire with
+their lease.
 
 ## Sessions
 

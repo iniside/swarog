@@ -59,6 +59,10 @@ fn every_write_and_setup_body_fills_its_route() {
         ("accounts.refresh", refresh_body("r1")),
         ("party.create", empty_body()),
         ("notifications.list", newest_notification_body()),
+        ("party.invite", party_invite_body("Load#1234")),
+        ("party.invites", empty_body()),
+        ("party.accept", party_accept_body("i1")),
+        ("party.get", empty_body()),
     ];
     for (op, mut body) in bodies {
         let path = fill_path(route(op), &mut body);
@@ -76,4 +80,16 @@ fn a_ws_player_records_its_guest_in_a_setup_cell_and_refreshes_over_its_socket()
     let all = cells(&Front::ALL);
     assert_eq!(all.iter().filter(|(_, op)| *op == "accounts.createGuest").count(), 2);
     assert_eq!(all.len(), 3 * all_ops().len());
+}
+
+#[test]
+fn the_party_hold_ops_are_in_the_catalog_and_only_in_a_hold_run() {
+    for op in PARTY_HOLD_OPS {
+        let row = OPERATIONS.iter().find(|row| row.method == *op).unwrap_or_else(|| panic!("{op} is not in opscatalog::OPERATIONS"));
+        assert_eq!(row.auth, "player", "{op}");
+        assert!(!all_ops().contains(op), "{op} is called only with --party-hold-secs");
+        assert!(all_ops_for(true).contains(op), "{op}");
+    }
+    assert_eq!(all_ops_for(false), all_ops());
+    assert_eq!(cells_for(&Front::ALL, true).len(), 3 * all_ops_for(true).len());
 }

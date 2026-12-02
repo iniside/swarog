@@ -67,6 +67,7 @@ services:
       - LOADGEN_PLAYERS
       - LOADGEN_RAMP_PER_SEC
       - LOADGEN_DURATION_SECS
+      - LOADGEN_PARTY_HOLD_SECS
     volumes:
       - ./run/loadgen-ca/edge-ca.crt:/ca/edge-ca.crt:ro
       - ./run/loadgen/current:/out

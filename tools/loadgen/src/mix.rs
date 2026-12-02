@@ -17,7 +17,8 @@ pub enum Action {
     Read { op: &'static str, body: fn() -> Value },
     /// Overwrites the player's one storage object at the version its last write returned.
     StoragePut,
-    /// `party.create`, then `party.heartbeat` and `party.leave`.
+    /// `party.create`, then `party.heartbeat` and `party.leave`; a plain `party.get` in a
+    /// `--party-hold-secs` run, whose party calls come from the player's party tick instead.
     PartyCycle,
     /// `notifications.list` for the newest row, then `notifications.markRead` on it when there is one.
     MarkNewestRead,
@@ -97,8 +98,16 @@ pub fn pick(roll: u64) -> &'static Action {
     unreachable!("roll is reduced modulo the total weight")
 }
 
-/// Every op loadgen can call, once each.
+/// The ops only a `--party-hold-secs` run calls: the requester's invite and the accepter's join.
+pub const PARTY_HOLD_OPS: &[&str] = &["party.invite", "party.invites", "party.accept"];
+
+/// Every op loadgen can call without `--party-hold-secs`, once each.
 pub fn all_ops() -> Vec<&'static str> {
+    all_ops_for(false)
+}
+
+/// Every op loadgen can call, once each; `party_hold` adds [`PARTY_HOLD_OPS`].
+pub fn all_ops_for(party_hold: bool) -> Vec<&'static str> {
     let mut ops: Vec<&'static str> = SETUP_OPS.to_vec();
     ops.push(REFRESH_OP);
     for entry in MIX {
@@ -107,6 +116,9 @@ pub fn all_ops() -> Vec<&'static str> {
                 ops.push(op);
             }
         }
+    }
+    if party_hold {
+        ops.extend_from_slice(PARTY_HOLD_OPS);
     }
     ops
 }
@@ -160,9 +172,14 @@ pub fn refresh_body(refresh_token: &str) -> Value {
 /// Every (front, op) a run over `used` can call. A WS player creates its guest over HTTP (the socket
 /// admits only a bearer, and the guest call is what mints one), recorded under [`WS_SETUP_GUEST`].
 pub fn cells(used: &[Front]) -> Vec<(Front, &'static str)> {
+    cells_for(used, false)
+}
+
+/// [`cells`], with the [`PARTY_HOLD_OPS`] when `party_hold`.
+pub fn cells_for(used: &[Front], party_hold: bool) -> Vec<(Front, &'static str)> {
     let mut cells = Vec::new();
     for front in used {
-        for op in all_ops() {
+        for op in all_ops_for(party_hold) {
             if *front != Front::Ws || op != "accounts.createGuest" {
                 cells.push((*front, op));
             }
@@ -184,6 +201,14 @@ pub fn friend_request_body(target_handle: &str) -> Value {
 
 pub fn friend_accept_body(edge_id: &str) -> Value {
     json!({"edge_id": edge_id})
+}
+
+pub fn party_invite_body(target_handle: &str) -> Value {
+    json!({"target_handle": target_handle})
+}
+
+pub fn party_accept_body(invite_id: &str) -> Value {
+    json!({"invite_id": invite_id})
 }
 
 #[cfg(test)]

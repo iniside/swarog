@@ -16,7 +16,7 @@ use crate::report::{self, GenExit, PROJECT};
 use crate::stats::unix_ms_now;
 
 pub const USAGE: &str = "loadgen run --players <n> --duration-secs <d> [--generators <g>] [--ramp-per-sec <r>] \
-[--fronts <http,quic,ws>] [--server-cpus <cpus>] [--api-key <key>] [--profile-cpu [<secs>]] [--smoke-only] [--fresh] [--down]";
+[--fronts <http,quic,ws>] [--server-cpus <cpus>] [--api-key <key>] [--profile-cpu [<secs>]] [--party-hold-secs <h>] [--smoke-only] [--fresh] [--down]";
 
 pub const PLAYERS_PER_GENERATOR: u64 = 25_000;
 pub const QUIC_PER_GENERATOR: u64 = 10_000;
@@ -80,6 +80,8 @@ pub struct RunArgs {
     pub down: bool,
     /// `--profile-cpu`: the seconds perf records the server for, starting after the ramp (see `profile_delay_secs`).
     pub profile_cpu_secs: Option<u64>,
+    /// `--party-hold-secs`: how long each generator player holds a party; 0 keeps the mix's cycle.
+    pub party_hold_secs: u64,
     pub players_per_generator: u64,
     pub ramp_per_generator: u64,
     pub quic_players_per_generator: u64,
@@ -87,6 +89,7 @@ pub struct RunArgs {
 
 pub fn parse(args: &[String]) -> Result<RunArgs, String> {
     let (mut players, mut generators, mut duration, mut ramp) = (None, None, None, None);
+    let mut party_hold_secs = 0;
     let mut fronts = "40,30,30".to_string();
     let mut server_cpus = "1".to_string();
     let mut api_key = DEFAULT_API_KEY.to_string();
@@ -102,13 +105,14 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
             }
             "--fresh" => fresh = true,
             "--down" => down = true,
-            "--players" | "--generators" | "--duration-secs" | "--ramp-per-sec" | "--fronts" | "--server-cpus" | "--api-key" => {
+            "--players" | "--generators" | "--duration-secs" | "--ramp-per-sec" | "--fronts" | "--server-cpus" | "--api-key" | "--party-hold-secs" => {
                 let value = rest.next().ok_or_else(|| format!("loadgen: {flag} needs a value\nusage: {USAGE}"))?;
                 match flag.as_str() {
                     "--players" => players = Some(number(flag, value)?),
                     "--generators" => generators = Some(number(flag, value)?),
                     "--duration-secs" => duration = Some(number(flag, value)?),
                     "--ramp-per-sec" => ramp = Some(number(flag, value)?),
+                    "--party-hold-secs" => party_hold_secs = number(flag, value)?,
                     "--server-cpus" => server_cpus = cpus(value)?,
                     "--api-key" => api_key = value.clone(),
                     _ => fronts = value.clone(),
@@ -130,6 +134,7 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
         fresh,
         down,
         profile_cpu_secs,
+        party_hold_secs,
         players_per_generator: 0,
         ramp_per_generator: 0,
         quic_players_per_generator: 0,
@@ -137,6 +142,9 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
     if smoke_only {
         if profile_cpu_secs.is_some() {
             return Err("loadgen: --profile-cpu profiles the drive, and --smoke-only has none".to_string());
+        }
+        if party_hold_secs > 0 {
+            return Err("loadgen: --party-hold-secs shapes the drive, and --smoke-only has none".to_string());
         }
         return Ok(run);
     }
@@ -842,8 +850,16 @@ fn compose_env(args: &RunArgs) -> Vec<(String, String)> {
         env.push(("LOADGEN_PLAYERS".to_string(), args.players_per_generator.to_string()));
         env.push(("LOADGEN_RAMP_PER_SEC".to_string(), args.ramp_per_generator.to_string()));
         env.push(("LOADGEN_DURATION_SECS".to_string(), args.duration_secs.to_string()));
+        env.push(("LOADGEN_PARTY_HOLD_SECS".to_string(), args.party_hold_secs.to_string()));
     }
     env
+}
+
+/// The `docker compose` arguments of the smoke generator. It is a `compose run` of the load
+/// generators' service, so it would inherit `LOADGEN_PARTY_HOLD_SECS`; the smoke checks the plain
+/// mix, and `drive` refuses `--smoke` with a hold.
+fn smoke_command(out_dir: &str) -> [&str; 9] {
+    ["run", "--rm", "--no-deps", "-e", "LOADGEN_PARTY_HOLD_SECS=0", "loadgen", "--smoke", "--out-dir", out_dir]
 }
 
 fn finish(dir: &Path) -> Result<PathBuf, String> {
@@ -903,7 +919,7 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     for setup in setup_order(args.smoke_only) {
         match setup {
             Setup::Smoke => {
-                if let Err(err) = compose.status(&["run", "--rm", "--no-deps", "loadgen", "--smoke", "--out-dir", smoke_out]) {
+                if let Err(err) = compose.status(&smoke_command(smoke_out)) {
                     let kept = rename_free(&current, &out_root, &format!("{}-smoke-failed", now_stamp()))?;
                     return Err(format!("{err}\nloadgen run: the smoke generator failed; its files are in {}", kept.display()));
                 }
