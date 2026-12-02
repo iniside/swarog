@@ -1,6 +1,6 @@
 # Accounts
 
-Last updated: 2026-12-01
+Last updated: 2026-12-02
 
 ## In progress
 
@@ -348,6 +348,16 @@ _None._
   Create client (modules/accounts/src/admin.rs, the root_domains field) checks each domain with
   `authzapi::root_domain_refusal` but not repeats, while a resource server's declaration now refuses them. Source:
   core-reviewer of c53e07db (2026-11-30).
+
+### Known limits (lore-admin-pages step 9n)
+
+- [ ] **Opened signing key not zeroized**
+  `reseal_in` (`modules/accounts/src/signing_keys.rs`) and the runtime key cache (`jwt.rs`) leave the
+  opened PKCS#8 private key in freed memory; the workspace has no `zeroize` crate.
+- [ ] **`accountsctl rotate-kek` does not check that accounts is stopped**
+  A running accounts keeps the old KEK: once its keys are re-sealed it can no longer open the active
+  key, so signing fails until a restart with the new KEK. Only the usage text says "with accounts
+  stopped". A re-run finishes a mixed table (`d1adf62e`).
 
 ### Deferred
 
