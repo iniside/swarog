@@ -61,16 +61,24 @@ fn profile_cpu_records_after_the_ramp_and_builds_the_profiling_server() {
     assert!(env.contains(&("LOADGEN_SERVER_PROFILE".to_string(), "profiling".to_string())), "{env:?}");
     assert!(!env.iter().any(|(key, _)| key == "LOADGEN_PROFILE_DELAY_SECS" || key == "LOADGEN_PROFILE_AT_UNIX"), "{env:?}");
     assert!(env.contains(&("LOADGEN_PROFILE_SECS".to_string(), "60".to_string())), "{env:?}");
-    let run = parse(&args("--players 20 --duration-secs 150 --ramp-per-sec 2 --profile-cpu 129")).unwrap();
-    assert_eq!(run.profile_cpu_secs, Some(129), "20 + 129 ends a second before 150");
-    let err = parse(&args("--players 20 --duration-secs 150 --ramp-per-sec 2 --profile-cpu 130")).unwrap_err();
-    assert!(err.contains("does not end before --duration-secs 150"), "{err}");
+    let run = parse(&args("--players 20 --duration-secs 150 --ramp-per-sec 2 --profile-cpu 128")).unwrap();
+    assert_eq!(run.profile_cpu_secs, Some(128), "20 + 128 + the 2 s margin fits 150");
+    let err = parse(&args("--players 20 --duration-secs 150 --ramp-per-sec 2 --profile-cpu 129")).unwrap_err();
+    assert!(err.contains("does not end 2 s before --duration-secs 150"), "{err}");
     assert!(parse(&args("--smoke-only --profile-cpu 20")).unwrap_err().contains("--smoke-only"));
     assert!(parse(&args("--players 20 --duration-secs 120 --profile-cpu 0")).unwrap_err().contains("must be positive"));
     assert!(parse(&args("--players 20 --duration-secs 120 --profile-cpu soon")).is_err());
     let plain = compose_env(&parse(&args("--players 20 --duration-secs 120")).unwrap());
     assert!(plain.contains(&("LOADGEN_SERVER_PROFILE".to_string(), "release".to_string())), "{plain:?}");
     assert!(!plain.iter().any(|(key, _)| key.starts_with("LOADGEN_PROFILE_")), "{plain:?}");
+}
+
+#[test]
+fn one_off_containers_are_not_generators() {
+    assert_eq!(GENERATOR_IDS_ARGS, ["ps", "-a", "-q", "loadgen"]);
+    let text = "False 2026-12-02T20:45:49.5Z\nTrue 2026-12-02T20:40:00Z\nFalse 2026-12-02T20:45:50Z\n";
+    assert_eq!(earliest_started_unix(&without_oneoffs(text)).unwrap(), earliest_started_unix("2026-12-02T20:45:49.5Z").unwrap());
+    assert!(INSPECT_STARTED_FORMAT.contains("com.docker.compose.oneoff"));
 }
 
 #[test]

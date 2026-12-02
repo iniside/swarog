@@ -36,6 +36,9 @@ const DEFAULT_HTTP_PORT: &str = "18080";
 pub const PROFILE_DEFAULT_SECS: u64 = 60;
 /// The perf window opens this long after the last generator's ramp ends, so the ramp is not in the profile.
 pub const PROFILE_AFTER_RAMP_SECS: u64 = 10;
+/// Margin the perf window must leave before the drive's end: one second for the generators' `StartedAt` rounded up
+/// and one for the sidecar's `date +%s` flooring.
+const PROFILE_END_MARGIN_SECS: u64 = 2;
 /// How long after the drive the perf sidecar may still take to symbolise and draw before it is stopped.
 const PERF_GRACE: Duration = Duration::from_secs(600);
 /// The cargo profile of the server image (Dockerfile `SERVER_PROFILE`) without and with `--profile-cpu`.
@@ -169,9 +172,9 @@ raise --ramp-per-sec or --duration-secs",
     }
     if let Some(secs) = run.profile_cpu_secs {
         let delay = profile_delay_secs(&run);
-        if delay.saturating_add(secs) >= run.duration_secs {
+        if delay.saturating_add(secs).saturating_add(PROFILE_END_MARGIN_SECS) > run.duration_secs {
             return Err(format!(
-                "loadgen: --profile-cpu {secs} starts {delay} s into the drive (the ramp plus {PROFILE_AFTER_RAMP_SECS} s), so the window does not end before --duration-secs {} (the container clock floors, so it needs a second of margin); raise --duration-secs or shorten the window",
+                "loadgen: --profile-cpu {secs} starts {delay} s into the drive (the ramp plus {PROFILE_AFTER_RAMP_SECS} s), so the window does not end {PROFILE_END_MARGIN_SECS} s before --duration-secs {} (the start is rounded up and the sidecar clock floors); raise --duration-secs or shorten the window",
                 run.duration_secs
             ));
         }
@@ -687,19 +690,30 @@ fn start_perf(compose: &Compose, dir: &Path, target: (String, String)) {
 /// The earliest `State.StartedAt` of the loadgen replicas, in unix seconds of the Docker daemon's clock (the clock the
 /// sidecar's `date +%s` reads too, so host/VM skew does not shift the window).
 fn generators_started_unix(compose: &Compose) -> Result<u64, String> {
-    let ids: Vec<String> = compose.output(&["ps", "-a", "-q", "loadgen"])?.lines().map(str::trim).filter(|id| !id.is_empty()).map(str::to_string).collect();
+    let ids: Vec<String> = compose.output(&GENERATOR_IDS_ARGS)?.lines().map(str::trim).filter(|id| !id.is_empty()).map(str::to_string).collect();
     if ids.is_empty() {
         return Err("loadgen run: no loadgen replica to read a start time from".to_string());
     }
     let output = Command::new("docker")
-        .args(["inspect", "--format", "{{.State.StartedAt}}"])
+        .args(["inspect", "--format", INSPECT_STARTED_FORMAT])
         .args(&ids)
         .output()
         .map_err(|err| format!("loadgen run: start docker inspect: {err}"))?;
     if !output.status.success() {
         return Err(format!("loadgen run: docker inspect exited with {}", output.status));
     }
-    earliest_started_unix(&String::from_utf8_lossy(&output.stdout))
+    earliest_started_unix(&without_oneoffs(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// `compose ps` argv listing every loadgen container, one-off `compose run` leftovers included.
+const GENERATOR_IDS_ARGS: [&str; 4] = ["ps", "-a", "-q", "loadgen"];
+/// Each line: the compose one-off label, a space, then `State.StartedAt`.
+const INSPECT_STARTED_FORMAT: &str = "{{index .Config.Labels \"com.docker.compose.oneoff\"}} {{.State.StartedAt}}";
+
+/// The `StartedAt` stamps of the lines whose one-off label is not `True`: a smoke container left by an interrupted
+/// `compose run --rm` has an older start and is not a drive generator.
+pub fn without_oneoffs(text: &str) -> String {
+    text.lines().filter_map(|line| line.trim().split_once(' ')).filter(|(oneoff, _)| !oneoff.eq_ignore_ascii_case("true")).map(|(_, stamp)| stamp).collect::<Vec<_>>().join("\n")
 }
 
 /// The earliest of the RFC3339 UTC timestamps, one per line (docker's `State.StartedAt`, e.g.
@@ -747,8 +761,8 @@ fn rfc3339_utc_unix_ceil(stamp: &str) -> Result<u64, String> {
 
 /// The one source of the window's start: the generators' earliest start (unix seconds, daemon clock) plus the delay, so
 /// the window opens at the drive offset the fit check assumed.
-pub fn perf_target_env(before_up_unix_secs: u64, delay_secs: u64) -> (String, String) {
-    ("LOADGEN_PROFILE_AT_UNIX".to_string(), before_up_unix_secs.saturating_add(delay_secs).to_string())
+pub fn perf_target_env(started_unix_secs: u64, delay_secs: u64) -> (String, String) {
+    ("LOADGEN_PROFILE_AT_UNIX".to_string(), started_unix_secs.saturating_add(delay_secs).to_string())
 }
 
 /// Waits for the perf sidecar to finish its recording, `perf script` and inferno while the server still runs, and
