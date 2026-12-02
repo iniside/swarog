@@ -415,16 +415,20 @@ pub(crate) async fn rotate_signing_key(
     Ok(Rotated { retiring_kid, active_kid: key.kid })
 }
 
-/// The kids [`reseal_signing_keys`] sealed under the new KEK, in byte order.
+/// What [`reseal_signing_keys`] did: `kids` it re-sealed from the old KEK to the new one and
+/// `already` it found sealed under the new KEK and left as they were, each in byte order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resealed {
     pub kids: Vec<String>,
+    pub already: Vec<String>,
 }
 
 /// Re-seals every row of `accounts.signing_keys`, whatever its status, from the KEK in `old`
 /// (the value of [`KEK_ENV`]) to the KEK in `new` (the value of [`NEW_KEK_ENV`]) in one
-/// transaction. A row that does not open under the old KEK fails it, naming the kid, with no
-/// row written. Run it with accounts stopped, then restart accounts with the new KEK.
+/// transaction. The same KEK in both is refused with nothing written. A row already sealed
+/// under the new KEK is left as it is, so a re-run after a partial or mixed table finishes it;
+/// a row that opens under neither KEK fails the whole run, naming the kid, with no row
+/// written. Run it with accounts stopped, then restart accounts with the new KEK.
 pub async fn reseal_signing_keys(
     pool: &sqlx::PgPool,
     old: Option<OsString>,
@@ -437,12 +441,19 @@ pub async fn reseal_signing_keys(
 
 /// [`reseal_signing_keys`] on `{schema}.signing_keys`. The table lock is the one rotation
 /// takes, so a rotation or boot insert cannot add a row under the old KEK behind the read.
+/// Each row is opened under the old KEK first and, only when that fails, under the new one.
 pub(crate) async fn reseal_in(
     pool: &sqlx::PgPool,
     schema: &str,
     old: &SigningKek,
     new: &SigningKek,
 ) -> anyhow::Result<Resealed> {
+    if old.0 == new.0 {
+        anyhow::bail!(
+            "accounts: {KEK_ENV} and {NEW_KEK_ENV} hold the same KEK; set {NEW_KEK_ENV} to a new \
+             one (openssl rand -base64 32); no key was re-sealed"
+        );
+    }
     let mut tx = pool.begin().await?;
     sqlx::query(&format!("LOCK TABLE {schema}.signing_keys IN SHARE ROW EXCLUSIVE MODE"))
         .execute(&mut *tx)
@@ -453,11 +464,16 @@ pub(crate) async fn reseal_in(
     .fetch_all(&mut *tx)
     .await?;
     let mut resealed = Vec::with_capacity(rows.len());
+    let mut already = Vec::new();
     for (kid, sealed, nonce) in rows {
         let Some(plain) = open(old, &kid, &nonce, &sealed) else {
+            if open(new, &kid, &nonce, &sealed).is_some() {
+                already.push(kid);
+                continue;
+            }
             anyhow::bail!(
-                "accounts: signing key {kid} in {schema}.signing_keys does not open under \
-                 {KEK_ENV}; no key was re-sealed"
+                "accounts: signing key {kid} in {schema}.signing_keys opens under neither \
+                 {KEK_ENV} nor {NEW_KEK_ENV}; no key was re-sealed"
             );
         };
         let (nonce, sealed) = seal(new, &kid, &plain)?;
@@ -474,7 +490,7 @@ pub(crate) async fn reseal_in(
         .await?;
     }
     tx.commit().await?;
-    Ok(Resealed { kids: resealed.into_iter().map(|(kid, _, _)| kid).collect() })
+    Ok(Resealed { kids: resealed.into_iter().map(|(kid, _, _)| kid).collect(), already })
 }
 
 /// Turns every `retiring` key older than the active key `retired` once the active key's

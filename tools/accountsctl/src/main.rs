@@ -19,7 +19,9 @@ rotate-kek, with accounts stopped:
   ACCOUNTS_SIGNING_KEK      the KEK the keys are sealed under now
   ACCOUNTS_SIGNING_KEK_NEW  the KEK to seal them under (openssl rand -base64 32)
   DATABASE_URL              the DSN accounts runs with
-Nothing is written when any key does not open under ACCOUNTS_SIGNING_KEK.
+Nothing is written when the two KEKs are the same or any key opens under neither.
+A key already sealed under ACCOUNTS_SIGNING_KEK_NEW is left as it is, so a re-run
+after a partial or mixed table is safe and finishes it.
 Then restart accounts with ACCOUNTS_SIGNING_KEK set to the new KEK.";
 
 #[tokio::main]
@@ -58,6 +60,12 @@ async fn rotate_kek() -> Result<()> {
     println!("re-sealed {} signing keys under {NEW_KEK_ENV}", resealed.kids.len());
     for kid in &resealed.kids {
         println!("  {kid}");
+    }
+    if !resealed.already.is_empty() {
+        println!("{} signing keys were already under {NEW_KEK_ENV}", resealed.already.len());
+        for kid in &resealed.already {
+            println!("  {kid}");
+        }
     }
     println!("restart accounts with {KEK_ENV} set to the value of {NEW_KEK_ENV}");
     Ok(())

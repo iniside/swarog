@@ -838,6 +838,7 @@ async fn a_reseal_moves_every_key_to_the_new_kek() {
         assert!(statuses.contains(&status), "{statuses:?}");
     }
     assert_eq!(resealed.kids, before.iter().map(|r| r.0.clone()).collect::<Vec<_>>());
+    assert!(resealed.already.is_empty(), "{:?}", resealed.already);
     assert_eq!(before.len(), after.len());
     for (b, a) in before.iter().zip(&after) {
         assert_eq!((&b.0, &b.1, &b.2), (&a.0, &a.1, &a.2));
@@ -874,11 +875,64 @@ async fn a_reseal_refuses_a_key_the_old_kek_does_not_open_and_writes_no_row() {
     let err = format!("{:#}", refused.expect_err("a key the old KEK does not open must refuse"));
     assert!(
         err.contains(&format!(
-            "signing key ~stray in {schema}.signing_keys does not open under ACCOUNTS_SIGNING_KEK"
+            "signing key ~stray in {schema}.signing_keys opens under neither \
+             ACCOUNTS_SIGNING_KEK nor ACCOUNTS_SIGNING_KEK_NEW"
         )),
         "{err}"
     );
     assert_eq!(before, after);
+}
+
+/// The same KEK as old and new is refused naming both variables, and no row is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reseal_refuses_the_same_kek_and_writes_no_row() {
+    let Some(pool) = test_pool().await else { return };
+    let schema = booted_schema(&pool, "resealsame").await;
+    let before = key_rows(&pool, &schema).await;
+    let refused = reseal_in(&pool, &schema, &dev_kek(), &dev_kek()).await;
+    let after = key_rows(&pool, &schema).await;
+    drop_schema(&pool, &schema).await;
+
+    let err = format!("{:#}", refused.expect_err("the same KEK must refuse"));
+    assert!(
+        err.contains("ACCOUNTS_SIGNING_KEK and ACCOUNTS_SIGNING_KEK_NEW hold the same KEK"),
+        "{err}"
+    );
+    assert!(!before.is_empty());
+    assert_eq!(before, after);
+}
+
+/// A table with one row under the old KEK and one already under the new (a rotation by a
+/// still-running accounts after a re-seal, or a re-seal over such a table) re-seals the first,
+/// leaves the second as it was and reports it as `already`; every row then opens under the
+/// new KEK and a boot under it accepts the table.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reseal_finishes_a_mixed_table_and_reports_the_keys_already_moved() {
+    let Some(pool) = test_pool().await else { return };
+    let schema = booted_schema(&pool, "resealmixed").await;
+    let old_kid = key_rows(&pool, &schema).await[0].0.clone();
+    let rotated = signing_keys::rotate_signing_key(&pool, &schema, &other_kek()).await.unwrap();
+    let before = key_rows(&pool, &schema).await;
+    let resealed = reseal_in(&pool, &schema, &dev_kek(), &other_kek()).await.unwrap();
+    let after = key_rows(&pool, &schema).await;
+    let reboot = migrate_signing_keys(&pool, &schema, &other_kek()).await;
+    drop_schema(&pool, &schema).await;
+
+    assert_eq!(rotated.retiring_kid, old_kid);
+    assert_eq!(resealed.kids, vec![old_kid.clone()]);
+    assert_eq!(resealed.already, vec![rotated.active_kid.clone()]);
+    assert_eq!(before.len(), 2);
+    for (b, a) in before.iter().zip(&after) {
+        assert_eq!((&b.0, &b.1, &b.2), (&a.0, &a.1, &a.2));
+        assert!(open(&other_kek(), &a.0, &a.4, &a.3).is_some(), "{} not under the new KEK", a.0);
+        if a.0 == rotated.active_kid {
+            assert_eq!(b, a, "a key already under the new KEK was rewritten");
+        } else {
+            let plain = open(&dev_kek(), &b.0, &b.4, &b.3).unwrap();
+            assert_eq!(open(&other_kek(), &a.0, &a.4, &a.3), Some(plain));
+        }
+    }
+    reboot.unwrap();
 }
 
 /// The public entry parses both KEKs before it touches the database, each error naming its
