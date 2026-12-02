@@ -1,6 +1,6 @@
 # Admin
 
-Last updated: 2026-12-01
+Last updated: 2026-12-02
 
 ## In progress
 
@@ -494,6 +494,15 @@ _None._
   row's entity only to the action URL, never to `href`. So a row menu cannot open each row's entity or
   tab; the Lore Repositories row menu (Open, Protected branches) and the repository header More menu are
   left out. Owner decision 2026-12-01: leave as is.
+
+### Known limits (review-module step 10d1d)
+
+- [ ] **NUL bytes in admin filters and search may answer Internal**
+  The portal passes query values through as decoded (core/admin/src/routes.rs:680), and PostgreSQL rejects a NUL byte
+  in a text value. Step 10d1d refuses control characters only in cursor parsers. Filters and searches that bind text,
+  such as the apikeys `role` filter (modules/apikeys/src/admin.rs:93, length-checked only) and lore's `search`
+  through `contains_pattern`, probably answer Internal for `%00`. Not verified. Sweep every provider's text
+  filters and refuse control characters as Invalid. Source: core-reviewer of 99020148 (2026-12-02).
 
 ### Deferred
 
