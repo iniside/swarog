@@ -166,10 +166,9 @@ const TITLE: &str = "Add the forest level";
 const AUTHOR: &str = "player-1";
 
 /// Fully-POPULATED wire sample per defined `(topic, version)`: every field set, so serde's
-/// actual JSON keys land in the golden. Once topiccheck registers `reviewevents`, a silent
-/// `#[serde(rename)]` or a reshaped field fails its golden stage instead of poisoning
-/// retained durable JSON; until then only this crate's unit test reads these samples and
-/// no blocking gate does.
+/// actual JSON keys land in the golden. topiccheck's contract-golden stage reads these
+/// samples, so a silent `#[serde(rename)]` or a reshaped field fails it instead of
+/// poisoning retained durable JSON.
 #[doc(hidden)]
 pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
     vec![
