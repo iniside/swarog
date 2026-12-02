@@ -98,12 +98,19 @@ macro_rules! control_plane_read_rationale {
 }
 macro_rules! control_plane_item_bound {
     () => {
-        "; the portal bounds req.item with validate_item (non-empty, at most 256 bytes, no control characters)"
+        "; the portal bounds req.item with validate_item (non-empty, at most controlplane::MAX_ITEM_BYTES bytes, no control characters)"
+    };
+}
+macro_rules! control_plane_items_bound {
+    () => {
+        "; the portal builds req.items with item_set (each item passes validate_item, repeats dropped, 1 to controlplane::MAX_SELECTED items) and LocalFace refuses with invalid, before the provider runs, an item set on an action that is not a valid multi one, beside req.item, of more than controlplane::MAX_SELECTED items or with an item over controlplane::MAX_ITEM_BYTES bytes"
     };
 }
 const CONTROL_PLANE_INVOKE_RATIONALE: &str = control_plane_invoke_rationale!();
 const CONTROL_PLANE_INVOKE_ITEM_RATIONALE: &str =
     concat!(control_plane_invoke_rationale!(), control_plane_item_bound!());
+const CONTROL_PLANE_INVOKE_ITEMS_RATIONALE: &str =
+    concat!(control_plane_invoke_rationale!(), control_plane_items_bound!());
 const CONTROL_PLANE_INVOKE_REQUEST_ID_RATIONALE: &str = concat!(
     control_plane_invoke_rationale!(),
     "; mail persists it as the suffix of a test-send idempotency key, which service::is_test_key bounds at the key column's cap before any statement (the \"mail admin send-test key\" CapCase); wallet persists it as the suffix of its admin:<request id> ledger key, which validate_movement bounds at walletapi::MAX_IDEMPOTENCY_KEY_BYTES before any statement (the \"wallet admin grant key\" CapCase); inventory persists it as the inventory.operator_grants primary key, which the grant bounds at inventory::conformance::GRANT_REQUEST_ID_BYTES before any statement (the \"inventory admin grant key\" CapCase); notifications persists only a digest of it: admin::operator_dedup_key hashes it with SHA-256 into a fixed-length operator dedup key (service::OPERATOR_DEDUP_PREFIX \"admin-send-mail-\" plus service::OPERATOR_DEDUP_HEX hex digits) stored in the notifications.messages source_event_id column, and Service::send_operator_mail refuses any other shape (service::is_operator_dedup_key) before any statement, so the request id's length never reaches the column and needs no cap of its own"
@@ -115,6 +122,9 @@ const CONTROL_PLANE_PANEL_REFS_RATIONALE: &str = concat!(
 );
 const CONTROL_PLANE_PREPARE_ITEM_RATIONALE: &str =
     concat!(control_plane_read_rationale!(), control_plane_item_bound!());
+
+const CONTROL_PLANE_PREPARE_ITEMS_RATIONALE: &str =
+    concat!(control_plane_read_rationale!(), control_plane_items_bound!());
 
 const AUTHZ_PRINCIPAL_KIND_RATIONALE: &str = "a closed vocabulary, not free text: authzapi::PrincipalKind is a two-variant enum (User, Client), so the edge decode refuses any other value and authz stores the compiled literal \"user\" or \"client\", never the caller's bytes";
 
@@ -274,6 +284,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("cp.invoke", "req.input.<key>", Wire), Opaque { rationale: CONTROL_PLANE_INVOKE_RATIONALE }),
         (key("cp.invoke", "req.input.<value>", Wire), Validated { cap: admin::conformance::CORE_EVENTS_INPUT_VALUE_BYTES, basis: "core.events refuses an InvokeCall whose input carries a value over this many bytes as the first statement of EventsProvider::invoke, before any statement runs; it declares no form fields, so a value within the cap is never read, persisted or echoed. The CapCase whose writer field is core.events executes that check (events_provider::input_within_cap). mail applies the same controlplane::MAX_INPUT_VALUE_BYTES as the first statement of admin::MailAdmin::invoke; its one declared form value, the test-send recipient, then runs address::parse_address and service::validate_new before any statement carries it, and its CapCase, linked by CapCase.writer = mail, executes admin::input_within_cap. wallet applies it as the first statement of admin::WalletAdmin::invoke; its declared form values then run parse_amount, parse_reason and, inside Service::credit/debit, validate_movement before any statement carries them, and its CapCase, linked by CapCase.writer = wallet, executes admin::input_within_cap through WalletAdmin::invoke. groups applies it as the first statement of admin::GroupsAdmin::invoke; its one action, membership.promote, declares no form fields and reads no input, so a value within the cap is never read, persisted or echoed, and its CapCase, linked by CapCase.writer = groups, executes admin::input_within_cap through GroupsAdmin::invoke. notifications applies it as the first statement of admin::NotificationsAdmin::invoke; its declared form values, title and body, then run admin::send_fields against the message column caps and, inside Service::send_operator_mail, validate_new before any statement carries them, and its CapCase, linked by CapCase.writer = notifications, executes admin::input_within_cap through NotificationsAdmin::invoke. apikeys applies it as the first statement of admin::ApiKeysAdmin::invoke; its declared form values, the key name and role, then run store::validate_name before any statement carries them and the expiry must equal \"Never\", and its CapCase, linked by CapCase.writer = apikeys, executes that check through ApiKeysAdmin::invoke. config applies it as the first statement of admin::ConfigAdmin::invoke; its declared form values, the key, the type and the value, then run valid_ident on both halves of the key, the type's decode_field and the read-back type check (admin::stored_value) before any statement carries them, and its CapCase, linked by CapCase.writer = config, executes that check through ConfigAdmin::invoke. accounts applies it as the first statement of admin::AccountsAdmin::invoke; its two actions, revoke-session and revoke-all, declare no form fields and read no input, so a value within the cap is never read, persisted or echoed, and its CapCase, linked by CapCase.writer = accounts, executes admin::input_within_cap through AccountsAdmin::invoke. inventory applies it as the first statement of admin::InventoryAdmin::invoke; its declared grant form values, the character, the item and the quantity, then run admin::grant_fields (a uuid-shaped character, a non-empty item, validate_quantity) and, inside the grant transaction, the character_owners and item catalog checks before grant_exec carries them, and its CapCase, linked by CapCase.writer = inventory, executes admin::input_within_cap through InventoryAdmin::invoke. scheduler applies it as the first statement of admin::SchedulerAdmin::invoke; its one action, schedule.fire, declares no form fields and reads no input, so a value within the cap is never read, persisted or echoed, and its CapCase, linked by CapCase.writer = scheduler, executes admin::input_within_cap through SchedulerAdmin::invoke. friends applies it as the first statement of admin::FriendsAdmin::invoke; its one action, friendship.remove, declares no form fields and reads no input, so a value within the cap is never read, persisted or echoed, and its CapCase, linked by CapCase.writer = friends, executes admin::input_within_cap through FriendsAdmin::invoke. Each writer's case is linked to it by its CapCase.writer field, never by the case name; a writer added later carries its own CapCase so marked, at this same cap, which control_plane_cap_findings enforces" }),
         (key("cp.invoke", "req.item", Wire), Opaque { rationale: CONTROL_PLANE_INVOKE_ITEM_RATIONALE }),
+        (key("cp.invoke", "req.items", Wire), Opaque { rationale: CONTROL_PLANE_INVOKE_ITEMS_RATIONALE }),
         (key("cp.invoke", "req.module", Wire), Opaque { rationale: CONTROL_PLANE_INVOKE_RATIONALE }),
         (key("cp.invoke", "req.operator", Wire), Opaque { rationale: CONTROL_PLANE_INVOKE_RATIONALE }),
         (key("cp.invoke", "req.reason", Wire), Opaque { rationale: CONTROL_PLANE_INVOKE_RATIONALE }),
@@ -294,6 +305,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("cp.prepare", "req.entity.id", Wire), Opaque { rationale: CONTROL_PLANE_READ_RATIONALE }),
         (key("cp.prepare", "req.entity.kind", Wire), Opaque { rationale: CONTROL_PLANE_READ_RATIONALE }),
         (key("cp.prepare", "req.item", Wire), Opaque { rationale: CONTROL_PLANE_PREPARE_ITEM_RATIONALE }),
+        (key("cp.prepare", "req.items", Wire), Opaque { rationale: CONTROL_PLANE_PREPARE_ITEMS_RATIONALE }),
         (key("cp.prepare", "req.module", Wire), Opaque { rationale: CONTROL_PLANE_READ_RATIONALE }),
         (key("cp.prepare", "req.operator", Wire), Opaque { rationale: CONTROL_PLANE_READ_RATIONALE }),
         (key("cp.search", "req.kind", Wire), Opaque { rationale: CONTROL_PLANE_READ_RATIONALE }),
