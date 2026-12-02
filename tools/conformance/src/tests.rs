@@ -12,7 +12,7 @@ use crate::model::{
 
 use crate::checks::{
     argon_parity_findings, completeness_findings, control_plane_cap_findings,
-    credential_cap_findings, drift_findings, eval_cap_probe, eval_exact_floor_probe,
+    credential_cap_findings, drift_findings, eval_cap_case,
     input_policy_case_findings, input_policy_prose_findings,
     CORE_INFRA_MODULES, CREDENTIAL_METHODS, PROVEN_ELSEWHERE,
 };
@@ -582,31 +582,78 @@ fn completeness_duplicate_stance_fails() {
 
 // ---- Phase 3: pure case evaluations --------------------------------------------
 
-#[test]
-fn cap_probe_at_cap_accepted_over_cap_rejected_passes() {
-    assert!(eval_cap_probe("email", 320, false, true).is_none());
+/// A probe enforcing the admitted lengths `lo..=hi`: true (rejected) outside them.
+fn bounds(lo: usize, hi: usize) -> impl Fn(usize) -> bool {
+    move |len| len < lo || len > hi
 }
 
 #[test]
-fn cap_probe_rejecting_at_the_cap_fails_as_off_by_one() {
-    let f = eval_cap_probe("email", 320, true, true).expect("must fail");
-    assert!(f.contains("exactly 320 bytes"));
-    assert!(f.contains("REJECTED"));
+fn cap_case_ceiling_enforced_at_the_cap_passes() {
+    assert!(eval_cap_case("email", 320, false, &bounds(0, 320)).is_empty());
 }
 
 #[test]
-fn cap_probe_accepting_over_the_cap_fails_as_unenforced() {
-    let f = eval_cap_probe("email", 320, false, false).expect("must fail");
-    assert!(f.contains("321 bytes"));
-    assert!(f.contains("not enforced"));
+fn cap_case_ceiling_rejecting_at_the_cap_fails_as_off_by_one() {
+    let f = eval_cap_case("email", 320, false, &bounds(0, 319));
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(f[0].contains("exactly 320 bytes"));
+    assert!(f[0].contains("REJECTED"));
 }
 
 #[test]
-fn exact_floor_probe_rejecting_under_the_length_passes_accepting_it_fails() {
-    assert!(eval_exact_floor_probe("uuid", 36, true).is_none());
-    let f = eval_exact_floor_probe("uuid", 36, false).expect("must fail");
-    assert!(f.contains("35 bytes"));
-    assert!(f.contains("ACCEPTED"));
+fn cap_case_ceiling_unenforced_fails_at_both_bytes_over() {
+    let f = eval_cap_case("email", 320, false, &bounds(0, usize::MAX));
+    assert_eq!(f.len(), 2, "{f:?}");
+    assert!(f[0].contains("321 bytes (cap 320 + 1)"));
+    assert!(f[1].contains("322 bytes (cap 320 + 2)"));
+    assert!(f.iter().all(|l| l.contains("not enforced")));
+}
+
+/// A ceiling off by two, with odd lengths refused by a parity rule: cap + 1 is rejected for
+/// parity alone and passes a cap+1-only probe, so the second byte over must catch it.
+#[test]
+fn cap_case_ceiling_off_by_two_fails_at_two_bytes_over() {
+    let f = eval_cap_case("hex", 320, false, &|len: usize| len % 2 == 1 || len > 322);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(f[0].contains("322 bytes (cap 320 + 2)"));
+    assert!(f[0].contains("ACCEPTED"));
+}
+
+/// A ceiling does not probe below the cap: shorter input is admitted.
+#[test]
+fn cap_case_ceiling_does_not_reject_under_the_cap() {
+    assert!(eval_cap_case("email", 320, false, &|len| len > 320 || len == 318).is_empty());
+}
+
+#[test]
+fn cap_case_exact_length_enforced_passes() {
+    assert!(eval_cap_case("uuid", 36, true, &bounds(36, 36)).is_empty());
+}
+
+#[test]
+fn cap_case_exact_length_accepting_under_it_fails_at_both_bytes_under() {
+    let f = eval_cap_case("uuid", 36, true, &bounds(0, 36));
+    assert_eq!(f.len(), 2, "{f:?}");
+    assert!(f[0].contains("35 bytes (exact length 36 - 1)"));
+    assert!(f[1].contains("34 bytes (exact length 36 - 2)"));
+    assert!(f.iter().all(|l| l.contains("ACCEPTED")));
+}
+
+/// An exact length whose bounds are off by one, with odd lengths refused by a parity rule
+/// (a hex decoder): cap-1 and cap+1 are rejected for parity alone, so only the probes two
+/// bytes either side show the length check.
+#[test]
+fn cap_case_exact_length_masked_by_parity_fails_two_bytes_either_side() {
+    let f = eval_cap_case("id", 36, true, &|len: usize| len % 2 == 1 || bounds(34, 38)(len));
+    assert_eq!(f.len(), 2, "{f:?}");
+    assert!(f[0].contains("38 bytes (cap 36 + 2)"));
+    assert!(f[1].contains("34 bytes (exact length 36 - 2)"));
+}
+
+/// An exact length under two bytes probes no negative length.
+#[test]
+fn cap_case_exact_length_one_skips_the_underflowing_probe() {
+    assert!(eval_cap_case("flag", 1, true, &bounds(1, 1)).is_empty());
 }
 
 #[test]

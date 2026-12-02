@@ -623,41 +623,48 @@ pub fn completeness_findings(entries: &[Entry]) -> Vec<String> {
     findings
 }
 
-/// T8 verdict from the two probe results: input of exactly `cap` bytes must be
-/// accepted and `cap + 1` bytes rejected. `None` = pass.
-pub fn eval_cap_probe(
+/// T8 verdict for one [`crate::model::CapCase`], probed at the cap and two bytes either
+/// side of it: `cap` bytes must be accepted and `cap + 1` and `cap + 2` rejected, and
+/// for an exact length ([`crate::model::CapCase::exact`]) `cap - 1` and `cap - 2`
+/// rejected too. The second byte out catches a bound off by two and a length refused
+/// only by a parity rule (an odd hex length). `probe` returns true when the input of
+/// that many bytes is rejected. Empty = pass; one line per wrong probe.
+pub fn eval_cap_case(
     name: &str,
     cap: usize,
-    rejected_at_cap: bool,
-    rejected_over_cap: bool,
-) -> Option<String> {
-    if rejected_at_cap {
-        return Some(format!(
+    exact: bool,
+    probe: &dyn Fn(usize) -> bool,
+) -> Vec<String> {
+    let mut findings = Vec::new();
+    if probe(cap) {
+        findings.push(format!(
             "{name}: input of exactly {cap} bytes (the declared cap) was REJECTED — \
              enforcement is off by one (too tight) or the declared cap is wrong"
         ));
     }
-    if !rejected_over_cap {
-        return Some(format!(
-            "{name}: input of {} bytes (cap {cap} + 1) was ACCEPTED — the byte cap is \
-             not enforced",
-            cap + 1
-        ));
+    for k in 1..=2 {
+        if !probe(cap + k) {
+            findings.push(format!(
+                "{name}: input of {} bytes (cap {cap} + {k}) was ACCEPTED — the byte cap \
+                 is not enforced",
+                cap + k
+            ));
+        }
     }
-    None
-}
-
-/// T8 verdict for an exact-length case ([`crate::model::CapCase::exact`]): input one byte
-/// under the one admitted length must be rejected too. `None` = pass.
-pub fn eval_exact_floor_probe(name: &str, cap: usize, rejected_under_cap: bool) -> Option<String> {
-    if rejected_under_cap {
-        return None;
+    if exact {
+        for k in 1..=2 {
+            let Some(under) = cap.checked_sub(k) else {
+                continue;
+            };
+            if !probe(under) {
+                findings.push(format!(
+                    "{name}: input of {under} bytes (exact length {cap} - {k}) was \
+                     ACCEPTED — the exact length is not enforced below it"
+                ));
+            }
+        }
     }
-    Some(format!(
-        "{name}: input of {} bytes (exact length {cap} - 1) was ACCEPTED — only the \
-         upper bound of the exact length is enforced",
-        cap - 1
-    ))
+    findings
 }
 
 /// T2 verdict: every declared [`ArgonParams`] must be pairwise equal. Zero or
