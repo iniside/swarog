@@ -37,18 +37,6 @@ const DEFAULT_MODULE_STOP_GRACE_MS: u64 = 5000;
 /// ([`request_timeout`]).
 /// A process/topology knob read HERE in `core/app`, never by a module.
 const DEFAULT_HTTP_REQUEST_TIMEOUT_MS: u64 = 30000;
-/// Global cap on concurrent player-QUIC connections (`PLAYER_MAX_CONNS`) — the public
-/// front faces untrusted, certless peers, so the accept loop must bound its
-/// task-per-connection fan-out. `core/app` owns the env surface; `core/edge` stays
-/// env-blind and receives the value via `PlayerServer::with_conn_limits`.
-const DEFAULT_PLAYER_MAX_CONNS: usize = 1024;
-/// Per-source-IP cap on concurrent player-QUIC connections (`PLAYER_MAX_CONNS_PER_IP`)
-/// — a tighter bound so one abusive peer cannot consume the whole global budget.
-const DEFAULT_PLAYER_MAX_CONNS_PER_IP: usize = 32;
-const DEFAULT_PLAYER_RATE_LIMIT_RPS: f64 = 20.0;
-const DEFAULT_PLAYER_RATE_LIMIT_BURST: u32 = 40;
-const DEFAULT_PLAYER_CONN_RATE_LIMIT_RPS: f64 = 10.0;
-const DEFAULT_PLAYER_CONN_RATE_LIMIT_BURST: u32 = 20;
 
 /// Default `PgPool` max_connections when `DATABASE_POOL_MAX_CONNECTIONS` is unset —
 /// sqlx's own default, so an unconfigured process behaves exactly as before this knob
@@ -301,12 +289,12 @@ pub struct Config {
     /// [`TlsFronts::from_values`] — never read from env here.
     pub tls: TlsFronts,
     /// Global cap on concurrent player-QUIC connections (`PLAYER_MAX_CONNS`, default
-    /// [`DEFAULT_PLAYER_MAX_CONNS`]) — threaded to the player edge before it listens.
+    /// [`edge::DEFAULT_PLAYER_MAX_CONNS`]) — threaded to the player edge before it listens.
     /// `0` disables the cap (opt-out). Only used when a player server is passed to
     /// [`run`]. A process/topology knob read HERE, never by a module.
     pub player_max_conns: usize,
     /// Per-source-IP cap on concurrent player-QUIC connections (`PLAYER_MAX_CONNS_PER_IP`,
-    /// default [`DEFAULT_PLAYER_MAX_CONNS_PER_IP`]). `0` disables it. Only used when a
+    /// default [`edge::DEFAULT_PLAYER_MAX_CONNS_PER_IP`]). `0` disables it. Only used when a
     /// player server is passed to [`run`]. A process/topology knob read HERE, never by a
     /// module.
     pub player_max_conns_per_ip: usize,
@@ -356,16 +344,16 @@ impl Config {
         (cfg.player_rate_limit_rps, cfg.player_rate_limit_burst) = env_rate_pair(
             "PLAYER_RATE_LIMIT_RPS",
             "PLAYER_RATE_LIMIT_BURST",
-            DEFAULT_PLAYER_RATE_LIMIT_RPS,
-            DEFAULT_PLAYER_RATE_LIMIT_BURST,
+            edge::DEFAULT_PLAYER_RATE_LIMIT_RPS,
+            edge::DEFAULT_PLAYER_RATE_LIMIT_BURST,
             RateZeroPolicy::Allow,
         )
         .expect("Allow-policy is infallible by construction");
         (cfg.player_conn_rate_limit_rps, cfg.player_conn_rate_limit_burst) = env_rate_pair(
             "PLAYER_CONN_RATE_LIMIT_RPS",
             "PLAYER_CONN_RATE_LIMIT_BURST",
-            DEFAULT_PLAYER_CONN_RATE_LIMIT_RPS,
-            DEFAULT_PLAYER_CONN_RATE_LIMIT_BURST,
+            edge::DEFAULT_PLAYER_CONN_RATE_LIMIT_RPS,
+            edge::DEFAULT_PLAYER_CONN_RATE_LIMIT_BURST,
             RateZeroPolicy::Allow,
         )
         .expect("Allow-policy is infallible by construction");
@@ -476,13 +464,13 @@ impl Config {
             .map(str::trim)
             .filter(|v| !v.is_empty())
             .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(DEFAULT_PLAYER_MAX_CONNS);
+            .unwrap_or(edge::DEFAULT_PLAYER_MAX_CONNS);
         let player_max_conns_per_ip = player_max_conns_per_ip
             .as_deref()
             .map(str::trim)
             .filter(|v| !v.is_empty())
             .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(DEFAULT_PLAYER_MAX_CONNS_PER_IP);
+            .unwrap_or(edge::DEFAULT_PLAYER_MAX_CONNS_PER_IP);
         Config {
             database_url: Some(database_url),
             listen_addr: normalize_addr(port.as_deref().unwrap_or_default()),
@@ -496,10 +484,10 @@ impl Config {
             tls: TlsFronts::default(),
             player_max_conns,
             player_max_conns_per_ip,
-            player_rate_limit_rps: DEFAULT_PLAYER_RATE_LIMIT_RPS,
-            player_rate_limit_burst: DEFAULT_PLAYER_RATE_LIMIT_BURST,
-            player_conn_rate_limit_rps: DEFAULT_PLAYER_CONN_RATE_LIMIT_RPS,
-            player_conn_rate_limit_burst: DEFAULT_PLAYER_CONN_RATE_LIMIT_BURST,
+            player_rate_limit_rps: edge::DEFAULT_PLAYER_RATE_LIMIT_RPS,
+            player_rate_limit_burst: edge::DEFAULT_PLAYER_RATE_LIMIT_BURST,
+            player_conn_rate_limit_rps: edge::DEFAULT_PLAYER_CONN_RATE_LIMIT_RPS,
+            player_conn_rate_limit_burst: edge::DEFAULT_PLAYER_CONN_RATE_LIMIT_BURST,
             // `from_values` is the env-independent core; the DB pool cap has no
             // positional slot here (set in `from_env`), so it defaults. A caller
             // wanting a specific cap sets the field or uses `from_env`.

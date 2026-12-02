@@ -275,7 +275,7 @@ silently falling back to a default.
 
 | Env var | Default | Bounds |
 |---|---|---|
-| `PUSH_MAX_CONNECTIONS` | 10,000 | Sockets this process serves at once (authenticated or still handshaking). |
+| `PUSH_MAX_CONNECTIONS` | 100,000 | Sockets this process serves at once (authenticated or still handshaking). |
 | `PUSH_MAX_CONNECTIONS_PER_IP` | 64 | Sockets one resolved client IP may hold. |
 | `PUSH_MAX_CONNECTIONS_PER_PLAYER` | 8 | Sockets one player may hold across devices; the oldest is evicted (`replaced`) past this. |
 | `PUSH_QUEUE_DEPTH` | 64 | Event frames one connection may have pending, total across its hub lanes, before the longest lane's oldest frame is evicted. |

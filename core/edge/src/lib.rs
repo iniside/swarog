@@ -32,7 +32,11 @@ pub use client::Client;
 pub use reg::{EdgeReg, EDGE_SLOT};
 pub use codec::{default_codec, Codec, JsonCodec};
 pub use frame::{frame_bytes, read_frame, read_frame_max, write_frame, MAX_FRAME};
-pub use player::{PlayerClient, PlayerHandler, PlayerRequest, PlayerRequestLimits, PlayerServer, MAX_PLAYER_FRAME};
+pub use player::{
+    PlayerClient, PlayerHandler, PlayerRequest, PlayerRequestLimits, PlayerServer, DEFAULT_PLAYER_CONN_RATE_LIMIT_BURST,
+    DEFAULT_PLAYER_CONN_RATE_LIMIT_RPS, DEFAULT_PLAYER_MAX_CONNS, DEFAULT_PLAYER_MAX_CONNS_PER_IP,
+    DEFAULT_PLAYER_RATE_LIMIT_BURST, DEFAULT_PLAYER_RATE_LIMIT_RPS, MAX_PLAYER_FRAME,
+};
 pub use server::{
     ForwardHandler, Handler, HandlerResult, IdentityHandler, InvalidRequestBody, RunningServer,
     Server,

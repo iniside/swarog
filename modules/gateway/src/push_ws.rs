@@ -128,7 +128,7 @@ pub struct PushLimits {
 impl Default for PushLimits {
     fn default() -> PushLimits {
         PushLimits {
-            max_connections: 10_000,
+            max_connections: 100_000,
             max_per_ip: 64,
             max_per_player: 8,
             queue_depth: 64,

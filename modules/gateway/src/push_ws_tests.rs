@@ -399,6 +399,7 @@ fn none() -> impl Fn(&str) -> Option<String> {
 #[test]
 fn push_limits_unset_or_blank_values_keep_the_defaults() {
     let d = PushLimits::default();
+    assert_eq!(d.max_connections, 100_000);
     let unset = PushLimits::from_values(none()).expect("no values is the default build");
     assert_eq!(unset.max_connections, d.max_connections);
     assert_eq!(unset.max_per_ip, d.max_per_ip);

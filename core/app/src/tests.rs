@@ -230,9 +230,9 @@ fn config_defaults_when_env_absent() {
     assert_eq!(cfg.listen_addr, ":8080");
     assert_eq!(cfg.edge_addr, ":9000");
     assert_eq!(cfg.player_edge_addr, ":9100");
-    // Player-QUIC connection caps default to their env-owned baselines.
-    assert_eq!(cfg.player_max_conns, 1024);
-    assert_eq!(cfg.player_max_conns_per_ip, 32);
+    assert_eq!(cfg.player_max_conns, edge::DEFAULT_PLAYER_MAX_CONNS);
+    assert_eq!(cfg.player_max_conns, 100_000);
+    assert_eq!(cfg.player_max_conns_per_ip, edge::DEFAULT_PLAYER_MAX_CONNS_PER_IP);
 }
 
 #[test]
@@ -266,8 +266,8 @@ fn config_player_conn_caps_override_and_fall_back() {
         Some("  ".into()),
         Some("not-a-number".into()),
     );
-    assert_eq!(cfg.player_max_conns, 1024);
-    assert_eq!(cfg.player_max_conns_per_ip, 32);
+    assert_eq!(cfg.player_max_conns, edge::DEFAULT_PLAYER_MAX_CONNS);
+    assert_eq!(cfg.player_max_conns_per_ip, edge::DEFAULT_PLAYER_MAX_CONNS_PER_IP);
 
     let cfg = Config::from_values(
         None,

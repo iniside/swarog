@@ -70,19 +70,27 @@ const PLAYER_IDLE_TIMEOUT_MS: u32 = 30_000;
 /// Default ceiling on the number of player connections admitted at once, across ALL
 /// peers — bounds the accept-loop's fan-out so a flood of certless dials cannot spawn
 /// unbounded per-connection tasks. This is the fallback baked into `core/edge`; the
-/// live value is threaded down from `core/app` (`PLAYER_MAX_CONNS`, same default),
+/// live value is threaded down from `core/app` (`PLAYER_MAX_CONNS`, defaulting to this),
 /// which owns the env surface — the edge crate stays topology- and env-blind. `0`
 /// means "no global cap" (a deliberate opt-out, never the default).
-pub const DEFAULT_PLAYER_MAX_CONNS: usize = 1024;
+pub const DEFAULT_PLAYER_MAX_CONNS: usize = 100_000;
 
 /// Default ceiling on concurrent player connections from a SINGLE source IP — a much
 /// tighter bound than the global one, so one abusive peer cannot consume the whole
-/// global budget. Threaded from `core/app` (`PLAYER_MAX_CONNS_PER_IP`, same default).
+/// global budget. Threaded from `core/app` (`PLAYER_MAX_CONNS_PER_IP`, defaulting to this).
 /// `0` means "no per-IP cap" (opt-out only). Counted BEFORE the handshake, keyed by
 /// the UDP source address' IP — but only AFTER that address has passed QUIC address
 /// validation (a stateless Retry round-trip), so an off-path spoofer can never reserve
 /// a slot for an address it does not control.
 pub const DEFAULT_PLAYER_MAX_CONNS_PER_IP: usize = 32;
+/// Default refill rate (requests/s) of the bucket shared by every player connection from one source IP.
+pub const DEFAULT_PLAYER_RATE_LIMIT_RPS: f64 = 20.0;
+/// Default capacity of that per-IP request bucket.
+pub const DEFAULT_PLAYER_RATE_LIMIT_BURST: u32 = 40;
+/// Default refill rate (requests/s) of one player connection's own request bucket.
+pub const DEFAULT_PLAYER_CONN_RATE_LIMIT_RPS: f64 = 10.0;
+/// Default capacity of that per-connection request bucket.
+pub const DEFAULT_PLAYER_CONN_RATE_LIMIT_BURST: u32 = 20;
 const REQUEST_IP_IDLE: Duration = Duration::from_secs(180);
 const REQUEST_IP_CAP: usize = 65_536;
 
@@ -96,7 +104,12 @@ pub struct PlayerRequestLimits {
 
 impl Default for PlayerRequestLimits {
     fn default() -> Self {
-        Self { per_ip_rps: 20.0, per_ip_burst: 40, per_conn_rps: 10.0, per_conn_burst: 20 }
+        Self {
+            per_ip_rps: DEFAULT_PLAYER_RATE_LIMIT_RPS,
+            per_ip_burst: DEFAULT_PLAYER_RATE_LIMIT_BURST,
+            per_conn_rps: DEFAULT_PLAYER_CONN_RATE_LIMIT_RPS,
+            per_conn_burst: DEFAULT_PLAYER_CONN_RATE_LIMIT_BURST,
+        }
     }
 }
 
