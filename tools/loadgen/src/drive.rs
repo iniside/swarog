@@ -1,7 +1,7 @@
 //! `loadgen drive`: ramps virtual players at a fixed rate, pins each to one front by ratio, runs its
 //! setup once and then the op mix until the deadline, and writes `<out-dir>/gen-<HOSTNAME>.json`.
-//! `--smoke` instead runs two players per front through every op once and fails on any non-success
-//! or on any op of an enabled front that was never called.
+//! `--smoke` instead runs two players per front through one session refresh and every op once, and
+//! fails on any non-success or on any op of an enabled front that was never called.
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -13,7 +13,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use crate::fronts::{Conn, Failure, Front, Fronts, FrontsConfig, Outcome, Session};
+use crate::fronts::{Conn, Failure, Front, Fronts, FrontsConfig, Outcome, Session, SessionKeeper};
 use crate::mix::{self, Action};
 use crate::stats::{GenReport, Stats};
 
@@ -174,7 +174,7 @@ fn number<T: std::str::FromStr>(flag: &str, value: &str) -> Result<T, String> {
 /// left an op of an enabled front uncalled.
 pub async fn run(args: DriveArgs) -> Result<bool, String> {
     let used = args.fronts.used();
-    let stats = Arc::new(Stats::new(&used, &mix::all_ops()));
+    let stats = Arc::new(Stats::with_cells(mix::cells(&used)));
     let config = FrontsConfig {
         http_base: args.http_base.clone(),
         quic_addr: args.quic_addr.clone(),
@@ -265,6 +265,7 @@ struct PlayerRun {
 
 struct Player {
     conn: Conn,
+    session: Option<SessionKeeper>,
     stats: Arc<Stats>,
     smoke: bool,
     index: usize,
@@ -283,6 +284,7 @@ impl PlayerRun {
         };
         let mut player = Player {
             conn,
+            session: None,
             stats: Arc::clone(fronts.stats()),
             smoke: self.smoke,
             index: self.index,
@@ -290,16 +292,18 @@ impl PlayerRun {
             writes: 0,
             rng: 0x9E37_79B9_7F4A_7C15 ^ self.index as u64,
         };
-        if !player.setup(self.partner, self.deadline).await {
+        if !player.setup(&fronts, self.partner, self.deadline).await {
             return;
         }
         if self.smoke {
+            player.keep_session(true).await;
             for entry in mix::MIX {
                 player.act(&entry.action).await;
             }
             return;
         }
         while Instant::now() < self.deadline {
+            player.keep_session(false).await;
             let action = mix::pick(player.next_random());
             player.act(action).await;
             let think = jittered(self.think, player.next_random());
@@ -329,23 +333,66 @@ impl Player {
     async fn call(&mut self, op: &'static str, body: Value) -> Outcome {
         let started = Instant::now();
         let outcome = self.conn.call(op, body).await;
-        self.stats.record(self.conn.front(), op, &outcome, started.elapsed());
+        self.record(self.conn.front(), op, &outcome, started);
+        outcome
+    }
+
+    fn record(&self, front: Front, op: &'static str, outcome: &Outcome, started: Instant) {
+        self.stats.record(front, op, outcome, started.elapsed());
         if self.smoke {
-            if let Outcome::Failed(failure) = &outcome {
-                eprintln!("loadgen smoke: player {} {} {op}: {}", self.index, self.conn.front().name(), failure.label());
+            if let Outcome::Failed(failure) = outcome {
+                eprintln!("loadgen smoke: player {} {} {op}: {}", self.index, front.name(), failure.label());
             }
         }
+    }
+
+    async fn create_guest(&mut self, fronts: &Fronts) -> Outcome {
+        if self.conn.front() != Front::Ws {
+            return self.call("accounts.createGuest", mix::create_guest_body()).await;
+        }
+        let mut http = Conn::Http(fronts.http_conn());
+        let started = Instant::now();
+        let outcome = http.call("accounts.createGuest", mix::create_guest_body()).await;
+        self.record(Front::Http, "accounts.createGuest", &outcome, started);
         outcome
+    }
+
+    /// Rotates the session when it is due, or now when `force`d. A failed refresh leaves no token
+    /// to present, so the player runs on until its access token expires and its calls say so.
+    async fn keep_session(&mut self, force: bool) {
+        let presented = match self.session.as_mut() {
+            Some(keeper) if force || keeper.due(Instant::now()) => keeper.take_refresh_token(),
+            _ => None,
+        };
+        let Some(presented) = presented else {
+            return;
+        };
+        let refreshed = self.call(mix::REFRESH_OP, mix::refresh_body(&presented)).await;
+        let (Some(next), Some(keeper)) = (refreshed.body().and_then(Session::from_body), self.session.as_mut()) else {
+            return;
+        };
+        keeper.rotate(next, Instant::now());
+        if let Err(failure) = self.conn.authenticate(keeper.session()).await {
+            if self.smoke {
+                eprintln!("loadgen smoke: player {} {} reconnect: {}", self.index, self.conn.front().name(), failure.label());
+            }
+        }
     }
 
     /// The guest, its character, the storage object the loop overwrites, and the friends pairing.
     /// `false` when the player has no session and cannot go on.
-    async fn setup(&mut self, partner: Partner, deadline: Instant) -> bool {
-        let guest = self.call("accounts.createGuest", mix::create_guest_body()).await;
-        let Some(session) = guest.body().and_then(Session::from_guest) else {
+    async fn setup(&mut self, fronts: &Fronts, partner: Partner, deadline: Instant) -> bool {
+        let guest = self.create_guest(fronts).await;
+        let Some(session) = guest.body().and_then(Session::from_body) else {
             return false;
         };
-        self.conn.authenticate(session);
+        if let Err(failure) = self.conn.authenticate(&session).await {
+            if self.smoke {
+                eprintln!("loadgen smoke: player {} could not connect its {} front: {}", self.index, self.conn.front().name(), failure.label());
+            }
+            return false;
+        }
+        self.session = Some(SessionKeeper::new(session, Instant::now()));
         let character = self.call("characters.create", mix::create_character_body(self.index)).await;
         let stored = self.storage_put().await;
         if matches!(character, Outcome::Ok(_)) && stored {

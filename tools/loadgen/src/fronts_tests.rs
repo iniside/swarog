@@ -82,14 +82,14 @@ fn labels_follow_the_outcome_grammar() {
         Outcome::Failed(Failure::Timeout),
         Outcome::Failed(Failure::RateLimited),
         Outcome::Failed(Failure::ConnectFailed),
-        Outcome::Failed(Failure::WsClosed(1008)),
+        Outcome::Failed(Failure::WsClosed("unauthorized".to_string())),
     ]
     .iter()
     .map(Outcome::label)
     .collect();
     assert_eq!(
         labels,
-        ["ok", "http_404", "domain_Conflict", "transport", "timeout", "rate_limited", "connect_failed", "ws_closed_1008"]
+        ["ok", "http_404", "domain_Conflict", "transport", "timeout", "rate_limited", "connect_failed", "ws_closed_unauthorized"]
     );
 }
 
@@ -109,21 +109,20 @@ fn fill_path_refuses_a_body_without_the_path_arg() {
 }
 
 #[test]
-fn quic_and_ws_are_refused_until_step_2b() {
-    for front in [Front::Quic, Front::Ws] {
-        let err = fronts("http://127.0.0.1:1", &[Front::Http, front]).err().expect("refused");
-        assert!(err.contains("not implemented yet"), "{err}");
-        assert!(err.contains(front.name()), "{err}");
-    }
-    assert!(fronts("http://127.0.0.1:1", &[Front::Http]).is_ok());
+fn every_front_opens_and_the_ws_front_refuses_tls() {
+    assert!(fronts("http://127.0.0.1:1", &Front::ALL).is_ok());
+    assert_eq!(ws_url("http://server:8080/").expect("ws url"), "ws://server:8080/push");
+    let err = fronts("https://server", &[Front::Ws]).err().expect("refused");
+    assert!(err.contains("http://"), "{err}");
+    assert!(fronts("https://server", &[Front::Http]).is_ok());
 }
 
 #[test]
 fn a_guest_session_parses_from_the_create_guest_body() {
     let body = json!({"player_id": "p", "token": "t", "refresh_token": "r", "access_expires_in_secs": 900, "device_secret": "s"});
-    let session = Session::from_guest(&body).expect("session");
+    let session = Session::from_body(&body).expect("session");
     assert_eq!(session, Session { token: "t".to_string(), refresh_token: "r".to_string(), access_expires_in_secs: 900 });
-    assert_eq!(Session::from_guest(&json!({"token": "t"})), None);
+    assert_eq!(Session::from_body(&json!({"token": "t"})), None);
 }
 
 #[tokio::test]
@@ -131,7 +130,7 @@ async fn an_http_player_call_routes_by_the_catalog_and_sends_its_bearer() {
     let (base, request) = canned(200, r#"{"version":2}"#);
     let fronts = fronts(&base, &[Front::Http]).expect("fronts");
     let mut conn = fronts.open(Front::Http).await.expect("open");
-    conn.authenticate(Session { token: "tok".to_string(), refresh_token: String::new(), access_expires_in_secs: 900 });
+    conn.authenticate(&session("tok", "")).await.expect("authenticate");
     let outcome = conn.call("storage.put", crate::mix::storage_put_body(1, 2)).await;
     assert_eq!(outcome, Outcome::Ok(json!({"version": 2})));
     let request = request.recv().expect("request");
@@ -148,7 +147,7 @@ async fn an_anonymous_op_sends_no_bearer_and_a_get_sends_no_body() {
     let (base, request) = canned(200, "[]");
     let fronts = fronts(&base, &[Front::Http]).expect("fronts");
     let mut conn = fronts.open(Front::Http).await.expect("open");
-    conn.authenticate(Session { token: "tok".to_string(), refresh_token: String::new(), access_expires_in_secs: 900 });
+    conn.authenticate(&session("tok", "")).await.expect("authenticate");
     assert_eq!(conn.call("leaderboard.topScores", Value::Null).await, Outcome::Ok(json!([])));
     let request = request.recv().expect("request").to_ascii_lowercase();
     assert!(request.starts_with("get /leaderboard http/1.1\r\n"), "{request}");
@@ -165,4 +164,219 @@ async fn a_refused_connection_is_connect_failed() {
     let fronts = fronts(&base, &[Front::Http]).expect("fronts");
     let mut conn = fronts.open(Front::Http).await.expect("open");
     assert_eq!(conn.call("accounts.me", Value::Null).await, Outcome::Failed(Failure::ConnectFailed));
+}
+
+fn session(token: &str, refresh_token: &str) -> Session {
+    Session { token: token.to_string(), refresh_token: refresh_token.to_string(), access_expires_in_secs: 900 }
+}
+
+#[test]
+fn a_player_envelope_is_ok_only_on_status_ok() {
+    assert_eq!(classify_envelope(&json!({"status": "Ok", "value": {"id": "c1"}})), Outcome::Ok(json!({"id": "c1"})));
+    assert_eq!(classify_envelope(&json!({"status": "Ok"})), Outcome::Ok(Value::Null));
+    assert_eq!(
+        classify_envelope(&json!({"status": "Unauthorized", "err": "bad token"})),
+        Outcome::Failed(Failure::Domain("Unauthorized".to_string()))
+    );
+    assert_eq!(classify_envelope(&json!({"status": "Unavailable", "err": "rate limited"})), Outcome::Failed(Failure::RateLimited));
+    assert_eq!(
+        classify_envelope(&json!({"status": "Unavailable", "err": "invoke timed out"})),
+        Outcome::Failed(Failure::Domain("Unavailable".to_string()))
+    );
+    assert_eq!(classify_envelope(&json!({"value": 1})), Outcome::Failed(Failure::Transport));
+    assert_eq!(classify_envelope_bytes(br#"{"status":"Conflict"}"#), Outcome::Failed(Failure::Domain("Conflict".to_string())));
+    assert_eq!(classify_envelope_bytes(b"not json"), Outcome::Failed(Failure::Transport));
+}
+
+#[test]
+fn a_quic_transport_fault_is_transport_unless_rate_limited() {
+    let limited = edge::Error::Remote("player request rate limit exceeded".to_string());
+    assert_eq!(classify_quic_error(&limited), Failure::RateLimited);
+    let malformed = edge::Error::Remote("edge: malformed player request envelope".to_string());
+    assert_eq!(classify_quic_error(&malformed), Failure::Transport);
+    assert_eq!(classify_quic_error(&edge::Error::Connection("closed".to_string())), Failure::Transport);
+}
+
+#[test]
+fn an_op_without_arguments_invokes_with_an_empty_object() {
+    assert_eq!(invoke_payload(Value::Null), b"{}".to_vec());
+    assert_eq!(invoke_payload(json!({"a": 1})), br#"{"a":1}"#.to_vec());
+}
+
+#[test]
+fn ws_frames_parse_by_type_and_a_close_says_whether_to_reconnect() {
+    assert_eq!(parse_frame(r#"{"type":"ack","connection_id":42}"#), Frame::Ack);
+    assert_eq!(parse_frame(r#"{"type":"message","hub":"party","topic":"party.state","payload":"e30="}"#), Frame::Push);
+    assert_eq!(
+        parse_frame(r#"{"type":"result","id":7,"response":{"status":"Ok","value":[1]}}"#),
+        Frame::Result { id: 7, outcome: Outcome::Ok(json!([1])) }
+    );
+    assert_eq!(parse_frame(r#"{"type":"result","response":{"status":"Ok"}}"#), Frame::Other);
+    assert_eq!(parse_frame(r#"{"type":"join","group":"g"}"#), Frame::Other);
+    assert_eq!(parse_frame("not json"), Frame::Other);
+    let expired = r#"{"type":"close","code":"session_expired","retryable":true,"reason":"session no longer valid"}"#;
+    assert_eq!(parse_frame(expired), Frame::Close(WsClose { code: "session_expired".to_string(), retryable: true }));
+    let shutdown = r#"{"type":"close","code":"shutdown","retryable":true,"reason":"server shutting down"}"#;
+    assert_eq!(parse_frame(shutdown), Frame::Close(WsClose { code: "shutdown".to_string(), retryable: true }));
+    let Frame::Close(refused) = parse_frame(r#"{"type":"close","code":"unauthorized","retryable":false,"reason":"unauthorized"}"#) else {
+        panic!("a close frame");
+    };
+    assert!(!refused.retryable);
+    assert_eq!(refused.failure().label(), "ws_closed_unauthorized");
+}
+
+#[tokio::test]
+async fn ws_results_reach_their_caller_by_id_in_any_order_between_pushes() {
+    let pending = Pending::default();
+    let receivers: Vec<_> = (1..=3).map(|id| pending.register(id).expect("open")).collect();
+    let frames = [
+        r#"{"type":"result","id":3,"response":{"status":"Ok","value":"third"}}"#,
+        r#"{"type":"message","hub":"notifications","topic":"notifications.new","payload":"e30="}"#,
+        r#"{"type":"result","id":1,"response":{"status":"NotFound","err":"no party"}}"#,
+        r#"{"type":"result","id":99,"response":{"status":"Ok"}}"#,
+        r#"{"type":"message","hub":"party","topic":"party.state","payload":"e30="}"#,
+        r#"{"type":"result","id":2,"response":{"status":"Ok","value":"second"}}"#,
+    ];
+    let pushes = frames.iter().filter(|frame| pending.dispatch(frame) == Frame::Push).count();
+    assert_eq!(pushes, 2);
+    let mut outcomes = Vec::new();
+    for receiver in receivers {
+        outcomes.push(receiver.await.expect("answered"));
+    }
+    assert_eq!(
+        outcomes,
+        [Outcome::Failed(Failure::Domain("NotFound".to_string())), Outcome::Ok(json!("second")), Outcome::Ok(json!("third"))]
+    );
+    assert_eq!(pending.closed(), None);
+}
+
+#[tokio::test]
+async fn a_typed_close_fails_the_waiters_and_wins_over_the_protocol_close() {
+    let pending = Pending::default();
+    let waiter = pending.register(7).expect("open");
+    pending.dispatch(r#"{"type":"close","code":"session_expired","retryable":true,"reason":"session no longer valid"}"#);
+    pending.close(WsClose { code: "1000".to_string(), retryable: false });
+    assert!(waiter.await.is_err());
+    let close = pending.closed().expect("closed");
+    assert_eq!(close, WsClose { code: "session_expired".to_string(), retryable: true });
+    assert_eq!(pending.register(8).err(), Some(close));
+}
+
+#[test]
+fn a_session_refreshes_at_eighty_percent_of_its_access_lifetime() {
+    assert_eq!(session("t", "r").refresh_after(), Duration::from_secs(720));
+    let short = Session { access_expires_in_secs: 10, ..session("t", "r") };
+    assert_eq!(short.refresh_after(), Duration::from_secs(8));
+    let start = Instant::now();
+    let keeper = SessionKeeper::new(session("t", "r"), start);
+    assert_eq!(keeper.refresh_at(), start + Duration::from_secs(720));
+    assert!(!keeper.due(start + Duration::from_secs(719)));
+    assert!(keeper.due(start + Duration::from_secs(720)));
+    let no_grant = SessionKeeper::new(session("t", ""), start);
+    assert!(!no_grant.due(start + Duration::from_secs(3600)));
+}
+
+#[test]
+fn a_refresh_token_is_presented_once_and_the_rotated_one_replaces_it() {
+    let start = Instant::now();
+    let mut keeper = SessionKeeper::new(session("t1", "r1"), start);
+    let late = start + Duration::from_secs(720);
+    assert_eq!(keeper.take_refresh_token().as_deref(), Some("r1"));
+    assert_eq!(keeper.take_refresh_token(), None);
+    assert!(!keeper.due(late), "a consumed token is never due again");
+    keeper.rotate(session("t2", "r2"), late);
+    assert_eq!(keeper.session(), &session("t2", "r2"));
+    assert_eq!(keeper.refresh_at(), late + Duration::from_secs(720));
+    assert_eq!(keeper.take_refresh_token().as_deref(), Some("r2"));
+    assert_eq!(keeper.take_refresh_token(), None);
+}
+
+#[test]
+fn a_refresh_body_parses_as_a_session() {
+    let body = json!({"player_id": "p", "token": "t2", "refresh_token": "r2", "access_expires_in_secs": 900});
+    assert_eq!(Session::from_body(&body), Some(session("t2", "r2")));
+}
+
+type ServerSocket = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
+
+/// Accepts one `/push` upgrade and answers the bearer and API key headers it carried.
+#[allow(clippy::result_large_err)] // the closure's type is tungstenite's handshake callback
+async fn ws_accept(listener: &tokio::net::TcpListener) -> (ServerSocket, String, String) {
+    use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+    let (stream, _) = listener.accept().await.expect("accept");
+    let (tx, rx) = mpsc::channel();
+    let socket = tokio_tungstenite::accept_hdr_async(stream, move |request: &Request, response: Response| -> Result<Response, ErrorResponse> {
+        let header = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        tx.send((request.uri().path().to_string(), header("authorization"), header("x-api-key"))).expect("send");
+        Ok(response)
+    })
+    .await
+    .expect("upgrade");
+    let (path, bearer, api_key) = rx.recv().expect("headers");
+    assert_eq!(path, "/push");
+    (socket, bearer, api_key)
+}
+
+async fn next_invoke(socket: &mut ServerSocket) -> (i64, String) {
+    loop {
+        if let Message::Text(text) = socket.next().await.expect("frame").expect("read") {
+            let frame: Value = serde_json::from_str(&text).expect("json");
+            assert_eq!(frame["type"], "invoke");
+            return (frame["id"].as_i64().expect("id"), frame["method"].as_str().expect("method").to_string());
+        }
+    }
+}
+
+async fn send(socket: &mut ServerSocket, frame: Value) {
+    socket.send(Message::Text(frame.to_string())).await.expect("send");
+}
+
+#[tokio::test]
+async fn a_ws_player_binds_by_headers_reconnects_on_a_retryable_close_and_stops_on_a_refusal() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let server = tokio::spawn(async move {
+        let (mut first, bearer, api_key) = ws_accept(&listener).await;
+        assert_eq!((bearer.as_str(), api_key.as_str()), ("Bearer a", API_KEY));
+        send(&mut first, json!({"type": "ack", "connection_id": 1})).await;
+        let (id, method) = next_invoke(&mut first).await;
+        assert_eq!(method, "party.get");
+        send(&mut first, json!({"type": "message", "hub": "party", "topic": "party.state", "payload": "e30="})).await;
+        send(&mut first, json!({"type": "result", "id": id, "response": {"status": "Ok", "value": {"revision": 3}}})).await;
+        next_invoke(&mut first).await;
+        send(&mut first, json!({"type": "close", "code": "session_expired", "retryable": true, "reason": "session no longer valid"})).await;
+        let _ = first.close(None).await;
+
+        let (mut second, bearer, _) = ws_accept(&listener).await;
+        assert_eq!(bearer, "Bearer a", "the reconnect carries the current token");
+        send(&mut second, json!({"type": "ack", "connection_id": 2})).await;
+        let (id, _) = next_invoke(&mut second).await;
+        send(&mut second, json!({"type": "result", "id": id, "response": {"status": "Ok"}})).await;
+
+        let (mut third, bearer, _) = ws_accept(&listener).await;
+        assert_eq!(bearer, "Bearer b", "a refreshed session rebinds the socket");
+        send(&mut third, json!({"type": "ack", "connection_id": 3})).await;
+        next_invoke(&mut third).await;
+        send(&mut third, json!({"type": "close", "code": "unauthorized", "retryable": false, "reason": "unauthorized"})).await;
+        let _ = third.close(None).await;
+        drop(second);
+    });
+    let fronts = fronts(&base, &[Front::Ws]).expect("fronts");
+    let mut conn = fronts.open(Front::Ws).await.expect("open");
+    conn.authenticate(&session("a", "r")).await.expect("bind");
+    assert_eq!(conn.call("party.get", Value::Null).await, Outcome::Ok(json!({"revision": 3})));
+    let closed = conn.call("party.get", Value::Null).await;
+    assert_eq!(closed, Outcome::Failed(Failure::WsClosed("session_expired".to_string())));
+    assert_eq!(conn.call("party.get", Value::Null).await, Outcome::Ok(Value::Null));
+    conn.authenticate(&session("b", "r2")).await.expect("rebind");
+    let refused = Outcome::Failed(Failure::WsClosed("unauthorized".to_string()));
+    assert_eq!(conn.call("party.get", Value::Null).await, refused);
+    assert_eq!(conn.call("party.get", Value::Null).await, refused, "a non-retryable close does not reconnect");
+    server.await.expect("server");
+    let stats = fronts.stats();
+    let count = |counter: &std::sync::atomic::AtomicU64| counter.load(Ordering::Relaxed);
+    assert_eq!(count(&stats.connections), 3);
+    assert_eq!(count(&stats.reconnects), 2);
+    assert_eq!(count(&stats.connect_failures), 0);
+    assert_eq!(count(&stats.push_messages), 1);
 }

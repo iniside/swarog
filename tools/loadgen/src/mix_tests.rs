@@ -56,6 +56,7 @@ fn every_write_and_setup_body_fills_its_route() {
         ("friends.request", friend_request_body("Load#1234")),
         ("characters.create", create_character_body(0)),
         ("accounts.createGuest", create_guest_body()),
+        ("accounts.refresh", refresh_body("r1")),
         ("party.create", empty_body()),
         ("notifications.list", newest_notification_body()),
     ];
@@ -64,4 +65,15 @@ fn every_write_and_setup_body_fills_its_route() {
         assert!(!path.contains('{'), "{op}: {path}");
         assert!(body.is_object(), "{op}");
     }
+}
+
+#[test]
+fn a_ws_player_creates_its_guest_over_http_and_refreshes_over_its_socket() {
+    let ws = cells(&[Front::Ws]);
+    assert!(ws.contains(&(Front::Http, "accounts.createGuest")));
+    assert!(!ws.contains(&(Front::Ws, "accounts.createGuest")));
+    assert!(ws.contains(&(Front::Ws, REFRESH_OP)));
+    let all = cells(&Front::ALL);
+    assert_eq!(all.iter().filter(|(_, op)| *op == "accounts.createGuest").count(), 2);
+    assert_eq!(all.len(), 3 * all_ops().len() - 1);
 }

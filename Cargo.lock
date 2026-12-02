@@ -2824,12 +2824,15 @@ version = "0.1.0"
 dependencies = [
  "accountsapi",
  "base64 0.22.1",
+ "edge",
+ "futures",
  "hdrhistogram",
  "opscatalog",
  "reqwest",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]

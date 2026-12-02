@@ -3,6 +3,8 @@
 
 use serde_json::{json, Value};
 
+use crate::fronts::Front;
+
 pub const READ_WEIGHT: u32 = 70;
 pub const WRITE_WEIGHT: u32 = 30;
 
@@ -69,7 +71,10 @@ pub const SETUP_OPS: &[&str] =
     &["accounts.createGuest", "characters.create", "storage.put", "accounts.me", "friends.request", "friends.accept"];
 
 /// The ops whose catalog row is `auth = "none"`; every other op loadgen calls is `auth = "player"`.
-pub const ANONYMOUS_OPS: &[&str] = &["accounts.createGuest", "leaderboard.topScores"];
+pub const ANONYMOUS_OPS: &[&str] = &["accounts.createGuest", "accounts.refresh", "leaderboard.topScores"];
+
+/// The op that rotates a player's session at 80% of its access token's lifetime.
+pub const REFRESH_OP: &str = "accounts.refresh";
 
 pub fn total_weight() -> u32 {
     MIX.iter().map(|entry| entry.weight).sum()
@@ -91,6 +96,7 @@ pub fn pick(roll: u64) -> &'static Action {
 /// Every op loadgen can call, once each.
 pub fn all_ops() -> Vec<&'static str> {
     let mut ops: Vec<&'static str> = SETUP_OPS.to_vec();
+    ops.push(REFRESH_OP);
     for entry in MIX {
         for op in entry.action.ops() {
             if !ops.contains(op) {
@@ -141,6 +147,27 @@ pub fn mark_read_body(notification_id: &str) -> Value {
 
 pub fn create_guest_body() -> Value {
     json!({"clientId": accountsapi::DEV_GAME_CLIENT_ID})
+}
+
+pub fn refresh_body(refresh_token: &str) -> Value {
+    json!({"refresh_token": refresh_token})
+}
+
+/// Every (front, op) a run over `used` can call. A WS player creates its guest over HTTP: the socket
+/// admits only a bearer, and the guest call is what mints one.
+pub fn cells(used: &[Front]) -> Vec<(Front, &'static str)> {
+    let mut cells = Vec::new();
+    for front in used {
+        for op in all_ops() {
+            if *front != Front::Ws || op != "accounts.createGuest" {
+                cells.push((*front, op));
+            }
+        }
+    }
+    if used.contains(&Front::Ws) && !used.contains(&Front::Http) {
+        cells.push((Front::Http, "accounts.createGuest"));
+    }
+    cells
 }
 
 pub fn create_character_body(player: usize) -> Value {

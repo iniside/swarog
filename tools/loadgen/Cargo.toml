@@ -8,17 +8,20 @@ publish = false
 # The local load generator: virtual players drive one running server over its public player fronts and
 # record per (front, op) latency. A client of the server, not a rollout: no database access. Like
 # demoseed, its workspace-crate dependencies are the `opscatalog` route table and the `accountsapi`
-# contract, the authority for the `clientId` a guest names.
+# contract, the authority for the `clientId` a guest names, plus `edge` for its QUIC `PlayerClient`.
 [[bin]]
 name = "loadgen"
 path = "src/main.rs"
 
 [dependencies]
 reqwest = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 hdrhistogram = { workspace = true }
+tokio-tungstenite = { workspace = true }
+futures = { workspace = true }
+edge = { workspace = true }
 base64 = { workspace = true }
 opscatalog = { workspace = true }
 accountsapi = { workspace = true }

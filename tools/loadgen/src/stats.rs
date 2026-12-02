@@ -76,12 +76,14 @@ pub struct Stats {
 
 impl Stats {
     pub fn new(fronts: &[Front], ops: &[&'static str]) -> Stats {
+        Stats::with_cells(fronts.iter().flat_map(|front| ops.iter().map(move |op| (*front, *op))))
+    }
+
+    pub fn with_cells(keys: impl IntoIterator<Item = (Front, &'static str)>) -> Stats {
         let mut cells = HashMap::new();
-        for front in fronts {
-            for op in ops {
-                let cell = Cell { histogram: new_histogram(), ok: 0, failures: Vec::new() };
-                cells.insert((*front, *op), Mutex::new(cell));
-            }
+        for key in keys {
+            let cell = Cell { histogram: new_histogram(), ok: 0, failures: Vec::new() };
+            cells.insert(key, Mutex::new(cell));
         }
         Stats {
             cells,
