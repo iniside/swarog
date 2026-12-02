@@ -1,10 +1,12 @@
 use super::*;
 
-/// An id of one admitted length is accepted at it and refused one byte either side.
+/// An id of one admitted length is accepted at it and refused either side, at an even length
+/// too, which a hex decoder alone would accept.
 fn exact(probe: fn(usize) -> bool, len: usize) {
     assert!(!probe(len), "{len} bytes must pass the id check");
-    assert!(probe(len + 1), "{} bytes must be refused", len + 1);
-    assert!(probe(len - 1), "{} bytes must be refused", len - 1);
+    for refused in [len + 1, len - 1, len + 2, len - 2] {
+        assert!(probe(refused), "{refused} bytes must be refused");
+    }
 }
 
 #[test]
