@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use authzapi::{AuthzQuery, Principal, PrincipalKind};
 use base64::Engine;
 use bus::{AnyTx, Bus};
-use loreapi::Revisions;
+use loreapi::{Revisions, AUTHZ_KIND, READ_ACTION};
 use opsapi::{Error, Identity, Status};
 use reviewapi::{
     MergeRequest, MergeRequestPage, MergeRequestView, Player, ReviewComment, Reviewer, ViewedFilePage,
@@ -18,11 +18,6 @@ use sqlx::PgPool;
 
 use crate::internal;
 use crate::store::{is_unique_violation, NewMergeRequest, Position, Store};
-
-/// lore's authz kind and the action every review op needs on its repository
-/// (`modules/lore/src/catalog.rs` declares both).
-pub(crate) const AUTHZ_KIND: &str = "lore";
-pub(crate) const READ_ACTION: &str = "read";
 
 /// The one answer for a merge request that does not exist and one the caller cannot read.
 pub(crate) const NO_MERGE_REQUEST: &str = "merge request not found";

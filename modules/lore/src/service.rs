@@ -32,7 +32,7 @@ pub(crate) const CREATE_REPO: &str = "create-repo";
 /// The action that allows unregistering a repository.
 pub(crate) const OWNER_ACTION: &str = "owner";
 /// The action a repository is listed for.
-pub(crate) const READ: &str = "read";
+pub(crate) const READ: &str = loreapi::READ_ACTION;
 /// Bytes of a repository name.
 pub(crate) const MAX_NAME_BYTES: usize = 255;
 /// The largest page `list` answers; a larger `limit` is clamped to it, 0 is Invalid.

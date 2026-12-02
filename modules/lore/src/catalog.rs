@@ -11,7 +11,7 @@ use opsapi::{Error, Status};
 
 use crate::service::{CREATE_REPO, READ};
 
-pub(crate) const KIND: &str = "lore";
+pub(crate) const KIND: &str = loreapi::AUTHZ_KIND;
 pub(crate) const OWNER: &str = "lore";
 pub(crate) const ACTIONS: [&str; 9] = [
     READ,

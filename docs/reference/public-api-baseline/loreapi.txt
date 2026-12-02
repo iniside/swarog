@@ -118,8 +118,10 @@ impl core::marker::Unpin for loreapi::MergedHeads
 impl core::marker::UnsafeUnpin for loreapi::MergedHeads
 impl core::panic::unwind_safe::RefUnwindSafe for loreapi::MergedHeads
 impl core::panic::unwind_safe::UnwindSafe for loreapi::MergedHeads
+pub const loreapi::AUTHZ_KIND: &str
 pub const loreapi::MAX_CANDIDATES: usize
 pub const loreapi::NO_HEAD: &str
+pub const loreapi::READ_ACTION: &str
 pub const loreapi::UNKNOWN_BRANCH: &str
 pub trait loreapi::Revisions: core::marker::Send + core::marker::Sync
 pub fn loreapi::Revisions::branch_head<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<loreapi::BranchHead, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
