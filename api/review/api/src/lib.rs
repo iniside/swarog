@@ -48,9 +48,9 @@ pub const MAX_LABELS: usize = 16;
 pub const MAX_LABEL_BYTES: usize = 64;
 
 /// Most reviewers the author names in [`Player::create`] and [`Player::set_reviewers`]; a
-/// repeated handle, or one longer than `accountsapi::MAX_HANDLE_BYTES`, is Invalid. The cap
-/// is on that named list only: a player who adds themselves by [`Player::review`] is not
-/// counted, so a merge request may hold more reviewers than this.
+/// repeated handle, one longer than `accountsapi::MAX_HANDLE_BYTES` or one holding a NUL is
+/// Invalid. The cap is on that named list only: a player who adds themselves by
+/// [`Player::review`] is not counted, so a merge request may hold more reviewers than this.
 pub const MAX_REVIEWERS: usize = 16;
 
 /// Byte cap on a file path in a comment or a viewed mark.
