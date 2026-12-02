@@ -119,7 +119,10 @@ groups.create,groups.listMine,groups.members,groups.pending,groups.join,groups.l
 groups.invite,groups.respond,groups.decide,\
 storage.put,storage.get,storage.delete,storage.list,\
 party.create,party.get,party.invite,party.invites,party.accept,party.decline,party.leave,\
-party.kick,party.promote,party.setReady,party.heartbeat";
+party.kick,party.promote,party.setReady,party.heartbeat,\
+review.create,review.list,review.get,review.close,review.reopen,review.ready,\
+review.setReviewers,review.comment,review.resolve,review.review,review.viewed,\
+review.viewedFiles";
 
 /// The well-known dev ROLES: `(name, policy)`. Seeded (FK order) BEFORE the keys.
 const DEV_SEED_ROLES: &[(&str, &str)] = &[
