@@ -117,8 +117,6 @@ pub struct FrontsConfig {
     pub ca: Option<PathBuf>,
 }
 
-/// What every player of one generator shares: the one HTTP client, and the counters a
-/// connection-holding front bumps when it opens, fails to open or reopens a connection.
 pub struct Fronts {
     http: reqwest::Client,
     http_base: Arc<str>,

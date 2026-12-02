@@ -98,7 +98,6 @@ impl Stats {
         cell.lock().expect("loadgen: stats cell poisoned").record(outcome, elapsed);
     }
 
-    /// Calls that did not answer their declared success, plus connections that never opened.
     pub fn failures(&self) -> u64 {
         let calls: u64 = self.cells.values().map(|cell| cell.lock().expect("loadgen: stats cell poisoned").failed()).sum();
         calls + self.connect_failures.load(Ordering::Relaxed)
