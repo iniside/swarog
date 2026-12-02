@@ -30,8 +30,8 @@ use crate::admin::{
     TAB_ACCESS,
 };
 use crate::admin::{
-    counts_body, event_cursor_of, events_body, events_link, parse_event_cursor, EVENTS_ALL, EVENTS_COUNTS, EVENTS_META,
-    EVENTS_PAGE_SIZE, EVENTS_PLANE, EVENTS_TIMELINE, EVENT_TYPES, NO_EVENTS_MATCH, PARAM_TYPE, REPO_EVENTS, TAB_EVENTS,
+    counts_body, event_cursor_of, events_body, events_link, parse_event_cursor, EVENT_ALL, EVENT_COUNTS, EVENT_META,
+    EVENT_PAGE_SIZE, EVENT_PLANE, EVENT_TIMELINE, EVENT_TYPES, NO_EVENTS_MATCH, PARAM_TYPE, REPO_EVENTS, TAB_EVENTS,
 };
 use crate::admin_reads::{self, After, BranchAfter, BranchQuery, BranchRow, LockFilter, LockRow, RepoQuery, RepoRow, Tiles};
 use crate::admin_reads::{EventCounts, EventKind, EventRow};
@@ -1718,19 +1718,19 @@ fn the_events_page_lays_out_its_timeline_and_counts_with_type_links_and_the_even
     let m = manifest();
     let page = m.pages.iter().find(|p| p.id == EVENTS).unwrap();
     assert_eq!(page.subtitle, "Pushes, branch changes and locks across all repositories.");
-    assert_eq!(page.layout, Layout::Grid21(vec![EVENTS_TIMELINE.into()], vec![EVENTS_COUNTS.into()]));
+    assert_eq!(page.layout, Layout::Grid21(vec![EVENT_TIMELINE.into()], vec![EVENT_COUNTS.into()]));
     assert_eq!(page.params, [PARAM_TYPE]);
     let title = |id: &str| m.contributions.iter().find(|c| c.id == id).unwrap().title.clone();
-    assert_eq!((title(EVENTS_TIMELINE), title(EVENTS_COUNTS)), ("Timeline".to_string(), "Last 24 h".to_string()));
+    assert_eq!((title(EVENT_TIMELINE), title(EVENT_COUNTS)), ("Timeline".to_string(), "Last 24 h".to_string()));
     let tab = m.contributions.iter().find(|c| c.id == REPO_EVENTS).unwrap();
     let Point::EntityTab { kind, tab, tab_label, columns, params } = &tab.point else { panic!("{:?}", tab.point) };
     assert_eq!((kind.as_str(), tab.as_str(), tab_label.as_str(), *columns), (KIND, TAB_EVENTS, "Events", 1));
     assert!(params.is_empty(), "the tab has no type filter");
 
-    let tools: Vec<_> = m.actions.iter().filter(|a| a.point == ActionPoint::PanelTool(EVENTS_TIMELINE.into())).collect();
+    let tools: Vec<_> = m.actions.iter().filter(|a| a.point == ActionPoint::PanelTool(EVENT_TIMELINE.into())).collect();
     let labels: Vec<&str> = tools.iter().map(|a| a.label.as_str()).collect();
     assert_eq!(labels, ["All", "push", "branch", "lock", "unlock"]);
-    assert_eq!(tools[0].id, EVENTS_ALL);
+    assert_eq!(tools[0].id, EVENT_ALL);
     assert_eq!(tools[0].then, Then::Link(events_link(None)));
     for (tool, kind) in tools[1..].iter().zip(EVENT_TYPES) {
         let Then::Link(Link::Page { module, page, params }) = &tool.then else { panic!("{:?}", tool.then) };
@@ -1741,8 +1741,8 @@ fn the_events_page_lays_out_its_timeline_and_counts_with_type_links_and_the_even
         assert!(tool.when_empty, "{} stays on a timeline narrowed to nothing", tool.id);
         assert_eq!((tool.min_role, tool.emphasis), (Role::Viewer, Emphasis::Ghost));
     }
-    let plane = m.actions.iter().find(|a| a.id == EVENTS_PLANE).unwrap();
-    assert_eq!(plane.point, ActionPoint::PanelTool(EVENTS_COUNTS.into()));
+    let plane = m.actions.iter().find(|a| a.id == EVENT_PLANE).unwrap();
+    assert_eq!(plane.point, ActionPoint::PanelTool(EVENT_COUNTS.into()));
     assert!(plane.trailing_icon);
     let Then::Link(Link::Page { module, page, params }) = &plane.then else { panic!("{:?}", plane.then) };
     assert_eq!((module.as_str(), page.as_str()), (EVENT_LOG_PAGE_MODULE, EVENT_LOG_PAGE));
@@ -1778,13 +1778,13 @@ fn timeline(body: &PanelBody) -> &Timeline {
 
 #[test]
 fn a_timeline_pages_by_its_oldest_shown_entry_and_a_narrowed_empty_one_says_no_events_match() {
-    let rows: Vec<EventRow> = (0..=EVENTS_PAGE_SIZE as i64).rev().map(event_row).collect();
+    let rows: Vec<EventRow> = (0..=EVENT_PAGE_SIZE as i64).rev().map(event_row).collect();
     let body = events_body(rows.clone(), false, true);
     let t = timeline(&body);
-    assert_eq!(t.entries.len(), EVENTS_PAGE_SIZE);
-    assert_eq!(t.cursor_before, Some(event_cursor_of(&rows[EVENTS_PAGE_SIZE - 1])), "older than the last shown");
+    assert_eq!(t.entries.len(), EVENT_PAGE_SIZE);
+    assert_eq!(t.cursor_before, Some(event_cursor_of(&rows[EVENT_PAGE_SIZE - 1])), "older than the last shown");
     assert!(t.days && !t.live && !t.date_only);
-    assert_eq!(body.meta.as_deref(), Some(EVENTS_META));
+    assert_eq!(body.meta.as_deref(), Some(EVENT_META));
     assert_eq!(body.foot.as_deref(), Some("Showing 50 events"));
 
     let tab = events_body(rows[..3].to_vec(), false, false);
@@ -1924,13 +1924,13 @@ async fn the_timelines_read_granted_events_newest_first_by_type_and_page_by_keys
     assert_eq!((seen.len(), unique.len()), (9, 9), "every event once across pages: {seen:?}");
     drop(conn);
 
-    let page = admin.panel(with(panel_query(EVENTS_TIMELINE), PARAM_TYPE, "lock")).await.unwrap();
+    let page = admin.panel(with(panel_query(EVENT_TIMELINE), PARAM_TYPE, "lock")).await.unwrap();
     let t = timeline(&page);
     assert!(t.entries.iter().all(|e| e.verb == "locked"), "{:?}", verbs(&t.entries));
-    assert_eq!(page.meta.as_deref(), Some(EVENTS_META));
-    let bad = admin.panel(with(panel_query(EVENTS_TIMELINE), PARAM_TYPE, "protect")).await.expect_err("no such type");
+    assert_eq!(page.meta.as_deref(), Some(EVENT_META));
+    let bad = admin.panel(with(panel_query(EVENT_TIMELINE), PARAM_TYPE, "protect")).await.expect_err("no such type");
     assert_eq!(bad.status, Status::Invalid);
-    let mut older = panel_query(EVENTS_TIMELINE);
+    let mut older = panel_query(EVENT_TIMELINE);
     older.before = Some("yesterday".into());
     assert_eq!(admin.panel(older).await.expect_err("malformed").status, Status::Invalid);
     forget(&pool, &[g, p]).await;

@@ -70,7 +70,7 @@ pub(crate) const PAGES: [(&str, &str, &str, i32, &str, &str, &str); 5] = [
     (REPOS, "Repositories", "repo", 10, "Repositories", "Hosted Lore", REPOS_LIST),
     (LOCKS, "Locks", "lock", 30, "Locks", "Every exclusive file lock across all repositories.", LOCKS_LIST),
     (SERVER, "Server instance", "server", 40, "Server instance", "One loreserver per deployment.", SERVER_STATUS),
-    (EVENTS, "Events", "activity", 50, "Events", "Pushes, branch changes and locks across all repositories.", EVENTS_TIMELINE),
+    (EVENTS, "Events", "activity", 50, "Events", "Pushes, branch changes and locks across all repositories.", EVENT_TIMELINE),
     (BILLING, "Billing & usage", "chart", 60, "Billing & usage", "Seats holding Lore access.", "billing.seats"),
 ];
 
@@ -162,21 +162,21 @@ pub(crate) const UNLOCK_CONCURRENCY: usize = 8;
 
 /// The Events page's timeline and its last 24 hours' counts, and the repository page's Events
 /// tab.
-pub(crate) const EVENTS_TIMELINE: &str = "events.timeline";
-pub(crate) const EVENTS_COUNTS: &str = "events.counts";
+pub(crate) const EVENT_TIMELINE: &str = "events.timeline";
+pub(crate) const EVENT_COUNTS: &str = "events.counts";
 pub(crate) const TAB_EVENTS: &str = "events";
 pub(crate) const REPO_EVENTS: &str = "repo.events";
-pub(crate) const EVENTS_META: &str = "durable lore.* topics";
+pub(crate) const EVENT_META: &str = "durable lore.* topics";
 /// The timeline's type filter: its page URL key and options, each a link tool on the timeline
 /// after its All tool.
 pub(crate) const PARAM_TYPE: &str = "type";
 pub(crate) const EVENT_TYPES: [&str; 4] = ["push", "branch", "lock", "unlock"];
-pub(crate) const EVENTS_ALL: &str = "events.type.all";
+pub(crate) const EVENT_ALL: &str = "events.type.all";
 /// The counts panel's link to core admin's event-plane page.
-pub(crate) const EVENTS_PLANE: &str = "events.plane";
+pub(crate) const EVENT_PLANE: &str = "events.plane";
 pub(crate) const NO_EVENTS_MATCH: &str = "No events match";
 /// Entries per timeline page.
-pub(crate) const EVENTS_PAGE_SIZE: usize = 50;
+pub(crate) const EVENT_PAGE_SIZE: usize = 50;
 
 /// The Server instance page: loreserver's info, this replica's notification streams and the
 /// health check.
@@ -537,7 +537,7 @@ impl LoreAdmin {
         };
         let before = req.before.as_deref().map(parse_event_cursor).transpose()?;
         let mut conn = self.conn().await?;
-        let limit = EVENTS_PAGE_SIZE as i64 + 1;
+        let limit = EVENT_PAGE_SIZE as i64 + 1;
         let rows = admin_reads::events(&mut conn, repository, kind, before.as_ref(), limit).await.map_err(db_error)?;
         Ok(events_body(rows, kind.is_some(), repository.is_none()))
     }
@@ -1162,7 +1162,7 @@ pub(crate) fn manifest() -> Manifest {
             .chain([
                 contribution(REPOS_TILES, Point::Page(REPOS.to_string()), 10, "Repositories"),
                 contribution(REPOS_COUNT, Point::NavCounter, 0, "Repositories"),
-                contribution(EVENTS_COUNTS, Point::Page(EVENTS.to_string()), 20, "Last 24 h"),
+                contribution(EVENT_COUNTS, Point::Page(EVENTS.to_string()), 20, "Last 24 h"),
                 ContributionDecl {
                     deadline_ms: SERVER_DEADLINE_MS,
                     ..contribution(SERVER_STREAMS, Point::Page(SERVER.to_string()), 20, "Notification streams")
@@ -1233,7 +1233,7 @@ fn page(id: &str, title: &str, subtitle: &str, contribution: &str) -> PageDecl {
         head_actions: if repos { vec![REPOS_CREATE.to_string()] } else { Vec::new() },
         tiles: if repos { vec![REPOS_TILES.to_string()] } else { Vec::new() },
         layout: match id {
-            EVENTS => Layout::Grid21(vec![contribution.to_string()], vec![EVENTS_COUNTS.to_string()]),
+            EVENTS => Layout::Grid21(vec![contribution.to_string()], vec![EVENT_COUNTS.to_string()]),
             SERVER => Layout::Rows(vec![
                 Layout::Stack(vec![contribution.to_string()]),
                 Layout::Grid2(vec![SERVER_STREAMS.to_string()], vec![SERVER_HEALTH.to_string()]),
@@ -1397,7 +1397,7 @@ fn event_actions() -> Vec<ActionDecl> {
     let types = EVENT_TYPES
         .iter()
         .zip(2..)
-        .map(|(t, i)| tool(format!("events.type.{t}"), EVENTS_TIMELINE, t, 10 * i, events_link(Some(t))));
+        .map(|(t, i)| tool(format!("events.type.{t}"), EVENT_TIMELINE, t, 10 * i, events_link(Some(t))));
     let plane = Link::Page {
         module: EVENT_LOG_PAGE_MODULE.to_string(),
         page: EVENT_LOG_PAGE.to_string(),
@@ -1406,9 +1406,9 @@ fn event_actions() -> Vec<ActionDecl> {
     let plane = ActionDecl {
         icon: "right".to_string(),
         trailing_icon: true,
-        ..tool(EVENTS_PLANE.to_string(), EVENTS_COUNTS, "Event plane", 10, plane)
+        ..tool(EVENT_PLANE.to_string(), EVENT_COUNTS, "Event plane", 10, plane)
     };
-    std::iter::once(tool(EVENTS_ALL.to_string(), EVENTS_TIMELINE, "All", 10, events_link(None)))
+    std::iter::once(tool(EVENT_ALL.to_string(), EVENT_TIMELINE, "All", 10, events_link(None)))
         .chain(types)
         .chain([plane])
         .collect()
@@ -1678,7 +1678,7 @@ pub(crate) fn parse_event_cursor(raw: &str) -> Result<EventBefore, Error> {
     Ok(EventBefore { at_us: number(at)?, id: number(id)? })
 }
 
-/// A timeline from up to `EVENTS_PAGE_SIZE + 1` rows, newest first; the extra row only says an
+/// A timeline from up to `EVENT_PAGE_SIZE + 1` rows, newest first; the extra row only says an
 /// older page exists. `filtered`: a type filter narrowed it, so no row is "No events match".
 /// `page`: the Events page's, with its meta and count.
 pub(crate) fn events_body(mut rows: Vec<EventRow>, filtered: bool, page: bool) -> PanelBody {
@@ -1688,8 +1688,8 @@ pub(crate) fn events_body(mut rows: Vec<EventRow>, filtered: bool, page: bool) -
             detail: "Clear a filter to see more.".to_string(),
         });
     }
-    let older = rows.len() > EVENTS_PAGE_SIZE;
-    rows.truncate(EVENTS_PAGE_SIZE);
+    let older = rows.len() > EVENT_PAGE_SIZE;
+    rows.truncate(EVENT_PAGE_SIZE);
     let timeline = Timeline {
         entries: rows.iter().map(event_entry).collect(),
         cursor_before: if older { rows.last().map(event_cursor_of) } else { None },
@@ -1700,7 +1700,7 @@ pub(crate) fn events_body(mut rows: Vec<EventRow>, filtered: bool, page: bool) -
     let mut body = PanelBody::new(Primitive::Timeline(timeline));
     if page {
         let shown = rows.len() as u64;
-        body.meta = Some(EVENTS_META.to_string());
+        body.meta = Some(EVENT_META.to_string());
         body.foot = (shown > 0).then(|| format!("Showing {shown} {}", Noun::new("event", "events").of(shown)));
     }
     body
@@ -2267,8 +2267,8 @@ impl Provider for LoreAdmin {
             }
             REPO_LOCKS_COUNT => self.lock_count(&req).await,
             REPO_ACCESS => self.access(&req).await,
-            EVENTS_TIMELINE => self.events(&req, None).await,
-            EVENTS_COUNTS => self.event_counts().await,
+            EVENT_TIMELINE => self.events(&req, None).await,
+            EVENT_COUNTS => self.event_counts().await,
             REPO_EVENTS => {
                 let (id, _) = self.detail(req.entity.as_ref()).await?;
                 self.events(&req, Some(&id)).await

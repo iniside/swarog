@@ -125,8 +125,6 @@ CREATE TABLE IF NOT EXISTS lore.events (
 	actor      text,
 	summary    jsonb       NOT NULL
 );
-CREATE INDEX IF NOT EXISTS events_at_idx ON lore.events (at);
-CREATE INDEX IF NOT EXISTS events_repository_at_idx ON lore.events (repository, at);
 
 CREATE TABLE IF NOT EXISTS lore.billing_snapshots (
 	at    timestamptz CONSTRAINT billing_snapshots_pkey PRIMARY KEY DEFAULT now(),
@@ -215,7 +213,12 @@ impl Module for Lore {
         refuse_stale_tables(pool, "lore").await?;
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
-            .index("lore.events_branch_dated_idx", admin_reads::BRANCH_DATED_INDEX)
+            .index("lore.events_at_idx", "CREATE INDEX events_at_idx ON lore.events (at)")
+            .index(
+                "lore.events_repository_at_idx",
+                "CREATE INDEX events_repository_at_idx ON lore.events (repository, at)",
+            )
+            .index("lore.events_branch_dated_idx", admin_reads::BRANCH_DATED_INDEX_DDL)
             .run()
             .await?;
         Ok(())

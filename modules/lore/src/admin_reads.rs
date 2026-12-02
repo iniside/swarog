@@ -284,7 +284,7 @@ pub(crate) const PUSHED_TOPIC: &str = pushed_topic!();
 pub(crate) const CREATED_TOPIC: &str = created_topic!();
 
 /// Each branch's push and creation events in time order; `migrate` creates it.
-pub(crate) const BRANCH_DATED_INDEX: &str = concat!(
+pub(crate) const BRANCH_DATED_INDEX_DDL: &str = concat!(
     "CREATE INDEX events_branch_dated_idx ON lore.events (repository, branch, at, id) \
      WHERE topic IN ('",
     pushed_topic!(),
