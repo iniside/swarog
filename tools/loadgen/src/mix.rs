@@ -1,0 +1,160 @@
+//! The op mix: a static weighted table every player loops over, and the body each op sends. Each
+//! body carries the op's rpc arguments as its `#[http]` method in `api/<module>/api` names them.
+
+use serde_json::{json, Value};
+
+pub const READ_WEIGHT: u32 = 70;
+pub const WRITE_WEIGHT: u32 = 30;
+
+pub const STORAGE_COLLECTION: &str = "loadgen";
+pub const STORAGE_KEY: &str = "save";
+const PAGE_LIMIT: i64 = 20;
+
+#[derive(Clone, Copy, Debug)]
+pub enum Action {
+    Read { op: &'static str, body: fn() -> Value },
+    /// Overwrites the player's one storage object at the version its last write returned.
+    StoragePut,
+    /// `party.create`, then `party.heartbeat` and `party.leave`.
+    PartyCycle,
+    /// `notifications.list` for the newest row, then `notifications.markRead` on it when there is one.
+    MarkNewestRead,
+}
+
+impl Action {
+    pub fn is_write(&self) -> bool {
+        !matches!(self, Action::Read { .. })
+    }
+
+    pub fn ops(&self) -> &[&'static str] {
+        match self {
+            Action::Read { op, .. } => std::slice::from_ref(op),
+            Action::StoragePut => &["storage.put"],
+            Action::PartyCycle => &["party.create", "party.heartbeat", "party.leave"],
+            Action::MarkNewestRead => &["notifications.list", "notifications.markRead"],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Entry {
+    pub action: Action,
+    pub weight: u32,
+}
+
+const fn read(op: &'static str, body: fn() -> Value, weight: u32) -> Entry {
+    Entry { action: Action::Read { op, body }, weight }
+}
+
+pub const MIX: &[Entry] = &[
+    read("accounts.me", no_body, 6),
+    read("characters.list", no_body, 6),
+    read("inventory.listMine", no_body, 6),
+    read("wallet.myBalances", no_body, 6),
+    read("storage.get", storage_get_body, 7),
+    read("storage.list", storage_list_body, 6),
+    read("leaderboard.topScores", no_body, 7),
+    read("notifications.list", page_body, 6),
+    read("friends.list", page_body, 7),
+    read("friends.pending", page_body, 6),
+    read("party.get", empty_body, 7),
+    Entry { action: Action::StoragePut, weight: 12 },
+    Entry { action: Action::PartyCycle, weight: 9 },
+    Entry { action: Action::MarkNewestRead, weight: 9 },
+];
+
+/// The ops a player calls once before its loop: the guest, its character, the storage object the
+/// loop overwrites, and the friends pairing.
+pub const SETUP_OPS: &[&str] =
+    &["accounts.createGuest", "characters.create", "storage.put", "accounts.me", "friends.request", "friends.accept"];
+
+/// The ops whose catalog row is `auth = "none"`; every other op loadgen calls is `auth = "player"`.
+pub const ANONYMOUS_OPS: &[&str] = &["accounts.createGuest", "leaderboard.topScores"];
+
+pub fn total_weight() -> u32 {
+    MIX.iter().map(|entry| entry.weight).sum()
+}
+
+/// The entry `roll` lands on, each entry owning `weight` consecutive values of the total.
+pub fn pick(roll: u64) -> &'static Action {
+    let mut left = roll % u64::from(total_weight());
+    for entry in MIX {
+        let weight = u64::from(entry.weight);
+        if left < weight {
+            return &entry.action;
+        }
+        left -= weight;
+    }
+    unreachable!("roll is reduced modulo the total weight")
+}
+
+/// Every op loadgen can call, once each.
+pub fn all_ops() -> Vec<&'static str> {
+    let mut ops: Vec<&'static str> = SETUP_OPS.to_vec();
+    for entry in MIX {
+        for op in entry.action.ops() {
+            if !ops.contains(op) {
+                ops.push(op);
+            }
+        }
+    }
+    ops
+}
+
+pub fn no_body() -> Value {
+    Value::Null
+}
+
+pub fn empty_body() -> Value {
+    json!({})
+}
+
+pub fn page_body() -> Value {
+    json!({"cursor": "", "limit": PAGE_LIMIT})
+}
+
+pub fn storage_get_body() -> Value {
+    json!({"collection": STORAGE_COLLECTION, "key": STORAGE_KEY, "owner_id": ""})
+}
+
+pub fn storage_list_body() -> Value {
+    json!({"collection": STORAGE_COLLECTION, "cursor": "", "limit": PAGE_LIMIT})
+}
+
+pub fn storage_put_body(expected_version: i64, write: u64) -> Value {
+    json!({
+        "collection": STORAGE_COLLECTION,
+        "key": STORAGE_KEY,
+        "value": json!({"write": write}).to_string(),
+        "expected_version": expected_version,
+        "acl": "",
+    })
+}
+
+pub fn newest_notification_body() -> Value {
+    json!({"cursor": "", "limit": 1})
+}
+
+pub fn mark_read_body(notification_id: &str) -> Value {
+    json!({"notification_id": notification_id})
+}
+
+pub fn create_guest_body() -> Value {
+    json!({"clientId": accountsapi::DEV_GAME_CLIENT_ID})
+}
+
+pub fn create_character_body(player: usize) -> Value {
+    json!({"name": format!("Load {player}"), "class": "warrior"})
+}
+
+pub fn friend_request_body(target_handle: &str) -> Value {
+    json!({"target_handle": target_handle})
+}
+
+pub fn friend_accept_body(edge_id: &str) -> Value {
+    json!({"edge_id": edge_id})
+}
+
+#[cfg(test)]
+#[path = "mix_tests.rs"]
+mod tests;

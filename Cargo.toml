@@ -95,6 +95,7 @@ members = [
     # Demo-data seeder: drives a running fleet's public gateway API so the admin panel
     # shows deterministic data. No DB access, no workspace-crate dependencies.
     "tools/demoseed",
+    "tools/loadgen",
     "tools/admindiff",
     # External C# client generator (Step 2): scrapes the player-reachable API (runtime
     # route_bindings() ∪ syn source parse) into a typed manifest; the C# emitter is Step 3.
@@ -261,6 +262,7 @@ linkme = "0.3"
 # lore's ancestry walk checks a revision's state against its signature, as Lore hashes it. `pure`:
 # the portable Rust implementation, no C or assembly built.
 blake3 = { version = "1", default-features = false, features = ["std", "pure"] }
+hdrhistogram = "7"
 
 # Identity stack for the accounts module (Step 6): argon2id password hashing (PHC
 # string format — byte-compatible with Go's $argon2id$v=19$m=…,t=…,p=…$salt$hash),

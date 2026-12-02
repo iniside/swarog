@@ -1,0 +1,78 @@
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+
+use super::*;
+
+fn histogram(values: &[u64]) -> Histogram<u64> {
+    let mut histogram = new_histogram();
+    for value in values {
+        histogram.record(*value).expect("in bounds");
+    }
+    histogram
+}
+
+#[test]
+fn a_report_survives_json_and_merges_like_one_histogram() {
+    let first = [120, 450, 900, 15_000, 2_000_000];
+    let second = [80, 300, 300, 40_000];
+    let a = OpReport::new(Front::Http, "accounts.me", &histogram(&first), BTreeMap::from([("ok".to_string(), 5)]));
+    let b = OpReport::new(
+        Front::Http,
+        "accounts.me",
+        &histogram(&second),
+        BTreeMap::from([("ok".to_string(), 3), ("http_503".to_string(), 1)]),
+    );
+    let mut a: OpReport = serde_json::from_str(&serde_json::to_string(&a).expect("encode")).expect("decode");
+    let b: OpReport = serde_json::from_str(&serde_json::to_string(&b).expect("encode")).expect("decode");
+    a.merge(&b).expect("merge");
+    let all: Vec<u64> = first.iter().chain(second.iter()).copied().collect();
+    let expected = OpReport::new(
+        Front::Http,
+        "accounts.me",
+        &histogram(&all),
+        BTreeMap::from([("ok".to_string(), 8), ("http_503".to_string(), 1)]),
+    );
+    assert_eq!(a, expected);
+    assert_eq!(a.count, 9);
+    assert_eq!(a.decode_histogram().expect("decode"), histogram(&all));
+}
+
+#[test]
+fn merge_refuses_another_front_or_op() {
+    let mut a = OpReport::new(Front::Http, "accounts.me", &histogram(&[1]), BTreeMap::new());
+    let b = OpReport::new(Front::Quic, "accounts.me", &histogram(&[1]), BTreeMap::new());
+    assert!(a.merge(&b).is_err());
+}
+
+#[test]
+fn stats_tally_every_outcome_and_saturate_past_the_bound() {
+    let stats = Stats::new(&[Front::Http], &["accounts.me"]);
+    let ok = Outcome::Ok(Value::Null);
+    let refused = Outcome::Failed(Failure::Http(409));
+    stats.record(Front::Http, "accounts.me", &ok, Duration::from_micros(250));
+    stats.record(Front::Http, "accounts.me", &refused, Duration::from_micros(500));
+    stats.record(Front::Http, "accounts.me", &refused, Duration::from_secs(120));
+    assert_eq!(stats.failures(), 2);
+    let report = stats.report("gen-a");
+    assert_eq!(report.host, "gen-a");
+    assert_eq!(report.ops.len(), 1);
+    let op = &report.ops[0];
+    assert_eq!(op.count, 3);
+    assert_eq!(op.outcomes, BTreeMap::from([("ok".to_string(), 1), ("http_409".to_string(), 2)]));
+    assert!(op.max_us >= HIST_MAX_US * 999 / 1000 && op.max_us <= HIST_MAX_US * 1001 / 1000, "{}", op.max_us);
+}
+
+#[test]
+fn connect_failures_count_as_failures() {
+    let stats = Stats::new(&[Front::Http], &["accounts.me"]);
+    stats.connect_failures.fetch_add(1, Ordering::Relaxed);
+    assert_eq!(stats.failures(), 1);
+}
+
+#[test]
+#[should_panic(expected = "no stats cell for (http, friends.list)")]
+fn recording_an_op_without_a_cell_is_a_programming_error() {
+    let stats = Stats::new(&[Front::Http], &["accounts.me"]);
+    stats.record(Front::Http, "friends.list", &Outcome::Ok(Value::Null), Duration::from_micros(1));
+}

@@ -1,0 +1,407 @@
+//! `loadgen drive`: ramps virtual players at a fixed rate, pins each to one front by ratio, runs its
+//! setup once and then the op mix until the deadline, and writes `<out-dir>/gen-<HOSTNAME>.json`.
+//! `--smoke` instead runs two players per front through every op once and fails on any non-success.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::Value;
+use tokio::sync::oneshot;
+use tokio::task::JoinSet;
+use tokio::time::Instant;
+
+use crate::fronts::{Conn, Failure, Front, Fronts, FrontsConfig, Outcome, Session};
+use crate::mix::{self, Action};
+use crate::stats::{GenReport, Stats};
+
+pub const USAGE: &str = "loadgen drive [--http-base <url>] [--quic-addr <host:port>] [--server-name <name>] [--ca <file>] \
+[--players <n>] [--ramp-per-sec <r>] [--duration-secs <d>] [--think-ms <t>] [--fronts <http,quic,ws>] [--out-dir <dir>] [--smoke]";
+
+const SMOKE_BUDGET: Duration = Duration::from_secs(120);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrontRatio {
+    pub http: u32,
+    pub quic: u32,
+    pub ws: u32,
+}
+
+impl FrontRatio {
+    pub fn parse(text: &str) -> Result<FrontRatio, String> {
+        let parts: Vec<&str> = text.split(',').map(str::trim).collect();
+        let [http, quic, ws] = parts.as_slice() else {
+            return Err(format!("loadgen: --fronts takes three weights http,quic,ws, got {text:?}"));
+        };
+        let weight = |part: &str| part.parse::<u32>().map_err(|_| format!("loadgen: --fronts weight {part:?} is not a whole number"));
+        let ratio = FrontRatio { http: weight(http)?, quic: weight(quic)?, ws: weight(ws)? };
+        if ratio.total() == 0 {
+            return Err("loadgen: --fronts weights are all zero".to_string());
+        }
+        Ok(ratio)
+    }
+
+    pub fn weight(&self, front: Front) -> u32 {
+        match front {
+            Front::Http => self.http,
+            Front::Quic => self.quic,
+            Front::Ws => self.ws,
+        }
+    }
+
+    fn total(&self) -> u32 {
+        self.http + self.quic + self.ws
+    }
+
+    pub fn used(&self) -> Vec<Front> {
+        Front::ALL.into_iter().filter(|front| self.weight(*front) > 0).collect()
+    }
+
+    /// The front of each of `players` players: each next player goes to the front furthest below its
+    /// share, so every prefix of the ramp keeps the ratio as closely as whole players allow.
+    pub fn assign(&self, players: usize) -> Vec<Front> {
+        let total = u64::from(self.total());
+        let mut counts = [0u64; 3];
+        let mut fronts = Vec::with_capacity(players);
+        for placed in 1..=players as u64 {
+            let (index, front) = Front::ALL
+                .into_iter()
+                .enumerate()
+                .filter(|(_, front)| self.weight(*front) > 0)
+                .max_by_key(|(index, front)| {
+                    let deficit = i128::from(self.weight(*front)) * i128::from(placed) - i128::from(counts[*index]) * i128::from(total);
+                    (deficit, std::cmp::Reverse(*index))
+                })
+                .expect("loadgen: a ratio has a front with weight");
+            counts[index] += 1;
+            fronts.push(front);
+        }
+        fronts
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DriveArgs {
+    pub http_base: String,
+    pub quic_addr: String,
+    pub server_name: String,
+    pub ca: Option<PathBuf>,
+    pub players: usize,
+    pub ramp_per_sec: u64,
+    pub duration_secs: u64,
+    pub think_ms: u64,
+    pub fronts: FrontRatio,
+    pub out_dir: PathBuf,
+    pub smoke: bool,
+    pub host: String,
+}
+
+/// Parses the arguments after `drive`. `--players`, `--ramp-per-sec` and `--duration-secs` fall back
+/// to `LOADGEN_PLAYERS`, `LOADGEN_RAMP_PER_SEC` and `LOADGEN_DURATION_SECS`, because scaled replicas
+/// share one argv; `host` is `HOSTNAME` (the container id in Docker), else `COMPUTERNAME`.
+pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<DriveArgs, String> {
+    let mut drive = DriveArgs {
+        http_base: "http://127.0.0.1:8080".to_string(),
+        quic_addr: "127.0.0.1:9100".to_string(),
+        server_name: "localhost".to_string(),
+        ca: None,
+        players: 100,
+        ramp_per_sec: 50,
+        duration_secs: 60,
+        think_ms: 2000,
+        fronts: FrontRatio { http: 40, quic: 30, ws: 30 },
+        out_dir: PathBuf::from("."),
+        smoke: false,
+        host: String::new(),
+    };
+    let (mut players, mut ramp, mut duration) = (None, None, None);
+    let mut rest = args.iter();
+    while let Some(flag) = rest.next() {
+        if flag == "--smoke" {
+            drive.smoke = true;
+            continue;
+        }
+        let value = rest.next().ok_or_else(|| format!("loadgen: {flag} needs a value\nusage: {USAGE}"))?.clone();
+        match flag.as_str() {
+            "--http-base" => drive.http_base = value,
+            "--quic-addr" => drive.quic_addr = value,
+            "--server-name" => drive.server_name = value,
+            "--ca" => drive.ca = Some(PathBuf::from(value)),
+            "--players" => players = Some(value),
+            "--ramp-per-sec" => ramp = Some(value),
+            "--duration-secs" => duration = Some(value),
+            "--think-ms" => drive.think_ms = number("--think-ms", &value)?,
+            "--fronts" => drive.fronts = FrontRatio::parse(&value)?,
+            "--out-dir" => drive.out_dir = PathBuf::from(value),
+            other => return Err(format!("loadgen: unknown flag {other:?}\nusage: {USAGE}")),
+        }
+    }
+    if let Some(value) = players.or_else(|| env("LOADGEN_PLAYERS")) {
+        drive.players = number("--players", &value)?;
+    }
+    if let Some(value) = ramp.or_else(|| env("LOADGEN_RAMP_PER_SEC")) {
+        drive.ramp_per_sec = number("--ramp-per-sec", &value)?;
+    }
+    if let Some(value) = duration.or_else(|| env("LOADGEN_DURATION_SECS")) {
+        drive.duration_secs = number("--duration-secs", &value)?;
+    }
+    for (flag, value) in [("--players", drive.players as u64), ("--ramp-per-sec", drive.ramp_per_sec), ("--duration-secs", drive.duration_secs)] {
+        if value == 0 {
+            return Err(format!("loadgen: {flag} must be positive"));
+        }
+    }
+    drive.host = env("HOSTNAME").or_else(|| env("COMPUTERNAME")).filter(|host| !host.is_empty()).unwrap_or_else(|| "local".to_string());
+    Ok(drive)
+}
+
+fn number<T: std::str::FromStr>(flag: &str, value: &str) -> Result<T, String> {
+    value.trim().parse().map_err(|_| format!("loadgen: {flag} {value:?} is not a whole number"))
+}
+
+/// Runs the generator and writes its report. `Ok(false)` is a smoke run that saw a non-success.
+pub async fn run(args: DriveArgs) -> Result<bool, String> {
+    let used = args.fronts.used();
+    let stats = Arc::new(Stats::new(&used, &mix::all_ops()));
+    let config = FrontsConfig {
+        http_base: args.http_base.clone(),
+        quic_addr: args.quic_addr.clone(),
+        server_name: args.server_name.clone(),
+        ca: args.ca.clone(),
+    };
+    let fronts = Arc::new(Fronts::new(&config, &used, Arc::clone(&stats))?);
+    let assignment: Vec<Front> =
+        if args.smoke { used.iter().flat_map(|front| [*front, *front]).collect() } else { args.fronts.assign(args.players) };
+    let start = Instant::now();
+    let deadline = start + if args.smoke { SMOKE_BUDGET } else { Duration::from_secs(args.duration_secs) };
+    let mut partners: Vec<Option<Partner>> = partners(assignment.len()).into_iter().map(Some).collect();
+    let mut players = JoinSet::new();
+    for (index, front) in assignment.iter().enumerate() {
+        if !args.smoke {
+            let offset = Duration::from_nanos((index as u64).saturating_mul(1_000_000_000) / args.ramp_per_sec);
+            tokio::time::sleep_until(start + offset).await;
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        let player = PlayerRun {
+            index,
+            front: *front,
+            partner: partners[index].take().expect("loadgen: each partner is taken once"),
+            deadline,
+            smoke: args.smoke,
+            think: Duration::from_millis(args.think_ms),
+        };
+        players.spawn(player.run(Arc::clone(&fronts)));
+    }
+    drop(partners);
+    while let Some(joined) = players.join_next().await {
+        joined.map_err(|err| format!("loadgen: a player task failed: {err}"))?;
+    }
+    let report = stats.report(&args.host);
+    write_report(&args.out_dir, &report)?;
+    Ok(!args.smoke || stats.failures() == 0)
+}
+
+fn write_report(out_dir: &std::path::Path, report: &GenReport) -> Result<(), String> {
+    std::fs::create_dir_all(out_dir).map_err(|err| format!("loadgen: create {}: {err}", out_dir.display()))?;
+    let path = out_dir.join(format!("gen-{}.json", report.host));
+    let json = serde_json::to_vec_pretty(report).map_err(|err| format!("loadgen: encode report: {err}"))?;
+    std::fs::write(&path, json).map_err(|err| format!("loadgen: write {}: {err}", path.display()))
+}
+
+/// The friends pairing: players 2k and 2k+1 are a pair. The odd player sends its handle to the even
+/// one, which requests the friendship and sends the edge id back for the odd one to accept.
+pub enum Partner {
+    Alone,
+    Requester { handle: oneshot::Receiver<String>, edge: oneshot::Sender<String> },
+    Accepter { handle: oneshot::Sender<String>, edge: oneshot::Receiver<String> },
+}
+
+pub fn partners(players: usize) -> Vec<Partner> {
+    let mut partners = Vec::with_capacity(players);
+    for _ in 0..players / 2 {
+        let (handle_tx, handle_rx) = oneshot::channel();
+        let (edge_tx, edge_rx) = oneshot::channel();
+        partners.push(Partner::Requester { handle: handle_rx, edge: edge_tx });
+        partners.push(Partner::Accepter { handle: handle_tx, edge: edge_rx });
+    }
+    if players % 2 == 1 {
+        partners.push(Partner::Alone);
+    }
+    partners
+}
+
+struct PlayerRun {
+    index: usize,
+    front: Front,
+    partner: Partner,
+    deadline: Instant,
+    smoke: bool,
+    think: Duration,
+}
+
+struct Player {
+    conn: Conn,
+    stats: Arc<Stats>,
+    smoke: bool,
+    index: usize,
+    storage_version: i64,
+    writes: u64,
+    rng: u64,
+}
+
+impl PlayerRun {
+    async fn run(self, fronts: Arc<Fronts>) {
+        let Ok(conn) = fronts.open(self.front).await else {
+            if self.smoke {
+                eprintln!("loadgen smoke: player {} could not open its {} front", self.index, self.front.name());
+            }
+            return;
+        };
+        let mut player = Player {
+            conn,
+            stats: Arc::clone(fronts.stats()),
+            smoke: self.smoke,
+            index: self.index,
+            storage_version: 0,
+            writes: 0,
+            rng: 0x9E37_79B9_7F4A_7C15 ^ self.index as u64,
+        };
+        if !player.setup(self.partner, self.deadline).await {
+            return;
+        }
+        if self.smoke {
+            for entry in mix::MIX {
+                player.act(&entry.action).await;
+            }
+            return;
+        }
+        while Instant::now() < self.deadline {
+            let action = mix::pick(player.next_random());
+            player.act(action).await;
+            let think = jittered(self.think, player.next_random());
+            tokio::time::sleep_until((Instant::now() + think).min(self.deadline)).await;
+        }
+    }
+}
+
+/// A think time spread uniformly over [t/2, 3t/2), so players ramped together drift apart.
+pub fn jittered(think: Duration, roll: u64) -> Duration {
+    let millis = think.as_millis() as u64;
+    if millis == 0 {
+        return Duration::ZERO;
+    }
+    Duration::from_millis(millis / 2 + roll % millis)
+}
+
+impl Player {
+    fn next_random(&mut self) -> u64 {
+        self.rng = self.rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.rng;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    async fn call(&mut self, op: &'static str, body: Value) -> Outcome {
+        let started = Instant::now();
+        let outcome = self.conn.call(op, body).await;
+        self.stats.record(self.conn.front(), op, &outcome, started.elapsed());
+        if self.smoke {
+            if let Outcome::Failed(failure) = &outcome {
+                eprintln!("loadgen smoke: player {} {} {op}: {}", self.index, self.conn.front().name(), failure.label());
+            }
+        }
+        outcome
+    }
+
+    /// The guest, its character, the storage object the loop overwrites, and the friends pairing.
+    /// `false` when the player has no session and cannot go on.
+    async fn setup(&mut self, partner: Partner, deadline: Instant) -> bool {
+        let guest = self.call("accounts.createGuest", mix::create_guest_body()).await;
+        let Some(session) = guest.body().and_then(Session::from_guest) else {
+            return false;
+        };
+        self.conn.authenticate(session);
+        self.call("characters.create", mix::create_character_body(self.index)).await;
+        self.storage_put().await;
+        self.befriend(partner, deadline).await;
+        true
+    }
+
+    async fn befriend(&mut self, partner: Partner, deadline: Instant) {
+        match partner {
+            Partner::Alone => {}
+            Partner::Requester { handle, edge } => {
+                self.call("accounts.me", mix::no_body()).await;
+                let Ok(Ok(target)) = tokio::time::timeout_at(deadline, handle).await else {
+                    return;
+                };
+                let requested = self.call("friends.request", mix::friend_request_body(&target)).await;
+                if let Some(edge_id) = string_at(&requested, &["edge_id"]) {
+                    let _ = edge.send(edge_id);
+                }
+            }
+            Partner::Accepter { handle, edge } => {
+                let me = self.call("accounts.me", mix::no_body()).await;
+                let Some(own) = string_at(&me, &["handle"]) else {
+                    return;
+                };
+                if handle.send(own).is_err() {
+                    return;
+                }
+                let Ok(Ok(edge_id)) = tokio::time::timeout_at(deadline, edge).await else {
+                    return;
+                };
+                self.call("friends.accept", mix::friend_accept_body(&edge_id)).await;
+            }
+        }
+    }
+
+    async fn act(&mut self, action: &Action) {
+        match action {
+            Action::Read { op, body } => {
+                self.call(op, body()).await;
+            }
+            Action::StoragePut => self.storage_put().await,
+            Action::PartyCycle => {
+                match self.call("party.create", mix::empty_body()).await {
+                    Outcome::Ok(_) => {
+                        self.call("party.heartbeat", mix::empty_body()).await;
+                    }
+                    Outcome::Failed(Failure::Http(409)) => {}
+                    Outcome::Failed(Failure::Domain(status)) if status == "Conflict" => {}
+                    Outcome::Failed(_) => return,
+                }
+                self.call("party.leave", mix::empty_body()).await;
+            }
+            Action::MarkNewestRead => {
+                let page = self.call("notifications.list", mix::newest_notification_body()).await;
+                if let Some(id) = page.body().and_then(|body| body.get("items")).and_then(|items| items.get(0)).and_then(|row| row.get("id")).and_then(Value::as_str) {
+                    let body = mix::mark_read_body(id);
+                    self.call("notifications.markRead", body).await;
+                }
+            }
+        }
+    }
+
+    async fn storage_put(&mut self) {
+        self.writes += 1;
+        let written = self.call("storage.put", mix::storage_put_body(self.storage_version, self.writes)).await;
+        if let Some(version) = written.body().and_then(|body| body.get("version")).and_then(Value::as_i64) {
+            self.storage_version = version;
+        }
+    }
+}
+
+fn string_at(outcome: &Outcome, path: &[&str]) -> Option<String> {
+    let mut value = outcome.body()?;
+    for key in path {
+        value = value.get(key)?;
+    }
+    value.as_str().filter(|text| !text.is_empty()).map(str::to_string)
+}
+
+#[cfg(test)]
+#[path = "drive_tests.rs"]
+mod tests;
