@@ -102,7 +102,7 @@ fn filter<'a>(topic: Option<&'a str>, actor: Option<&'a str>, search: &'a str) -
 #[test]
 fn topic_options_are_the_logged_topics() {
     assert_eq!(topic_options(), DURABLE_TOPICS);
-    assert_eq!(topic_options().len(), 21);
+    assert_eq!(topic_options().len(), 28);
 }
 
 #[test]
@@ -320,6 +320,107 @@ async fn derives_every_logged_topic() {
                 by: p.clone(),
             }),
             [SYSTEM_ACTOR.into(), "repository_changed".into(), format!("repository:r-{m}"), format!("unregistered · game · {p}")],
+        ),
+        (
+            "review.opened",
+            payload(reviewevents::Opened {
+                merge_request_id: format!("mr-{m}"),
+                repository: format!("r-{m}"),
+                source_branch: "b1".into(),
+                target_branch: "b2".into(),
+                title: "Forest".into(),
+                author_id: p.clone(),
+                author_handle: "Ann#0001".into(),
+                draft: 0,
+                reviewer_ids: vec![],
+            }),
+            [SYSTEM_ACTOR.into(), "opened".into(), format!("merge_request:mr-{m}"), "Forest · Ann#0001".into()],
+        ),
+        (
+            "review.updated",
+            payload(reviewevents::Updated {
+                merge_request_id: format!("mr-{m}"),
+                change: reviewevents::CHANGE_READY.into(),
+                repository: format!("r-{m}"),
+                title: "Forest".into(),
+                author_id: p.clone(),
+                actor_id: p.clone(),
+                actor_handle: "Ann#0001".into(),
+                draft: 0,
+                reviewer_ids: vec![],
+                added_reviewer_ids: vec![],
+            }),
+            [SYSTEM_ACTOR.into(), "updated".into(), format!("merge_request:mr-{m}"), "ready · Ann#0001".into()],
+        ),
+        (
+            "review.commented",
+            payload(reviewevents::Commented {
+                merge_request_id: format!("mr-{m}"),
+                repository: format!("r-{m}"),
+                title: "Forest".into(),
+                author_id: p.clone(),
+                comment_id: "c1".into(),
+                thread_root: String::new(),
+                actor_id: p.clone(),
+                actor_handle: "Bob#0002".into(),
+                body: "nice".into(),
+                file: "a.txt".into(),
+                line: 3,
+                revision: "h1".into(),
+            }),
+            [SYSTEM_ACTOR.into(), "commented".into(), format!("merge_request:mr-{m}"), "Bob#0002 · Forest".into()],
+        ),
+        (
+            "review.reviewed",
+            payload(reviewevents::Reviewed {
+                merge_request_id: format!("mr-{m}"),
+                repository: format!("r-{m}"),
+                title: "Forest".into(),
+                author_id: p.clone(),
+                actor_id: p.clone(),
+                actor_handle: "Bob#0002".into(),
+                verdict: "approve".into(),
+                body: String::new(),
+                comment_id: String::new(),
+            }),
+            [SYSTEM_ACTOR.into(), "reviewed".into(), format!("merge_request:mr-{m}"), "approve · Bob#0002".into()],
+        ),
+        (
+            "review.closed",
+            payload(reviewevents::Closed {
+                merge_request_id: format!("mr-{m}"),
+                repository: format!("r-{m}"),
+                title: "Forest".into(),
+                author_id: p.clone(),
+                actor_id: p.clone(),
+                actor_handle: "Bob#0002".into(),
+            }),
+            [SYSTEM_ACTOR.into(), "closed".into(), format!("merge_request:mr-{m}"), "Bob#0002 · Forest".into()],
+        ),
+        (
+            "review.reopened",
+            payload(reviewevents::Reopened {
+                merge_request_id: format!("mr-{m}"),
+                repository: format!("r-{m}"),
+                title: "Forest".into(),
+                author_id: p.clone(),
+                actor_id: p.clone(),
+                actor_handle: "Ann#0001".into(),
+            }),
+            [SYSTEM_ACTOR.into(), "reopened".into(), format!("merge_request:mr-{m}"), "Ann#0001 · Forest".into()],
+        ),
+        (
+            "review.merged",
+            payload(reviewevents::Merged {
+                merge_request_id: format!("mr-{m}"),
+                repository: format!("r-{m}"),
+                title: "Forest".into(),
+                author_id: p.clone(),
+                target_branch: "b2".into(),
+                source_head: "h1".into(),
+                target_head: "h2".into(),
+            }),
+            [SYSTEM_ACTOR.into(), "merged".into(), format!("merge_request:mr-{m}"), "Forest · h2".into()],
         ),
     ];
     let covered: HashSet<&str> = cases.iter().map(|(t, _, _)| *t).collect();

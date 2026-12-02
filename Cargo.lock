@@ -524,6 +524,7 @@ dependencies = [
  "loreevents",
  "matchevents",
  "opsapi",
+ "reviewevents",
  "schedulerevents",
  "serde",
  "serde_json",
@@ -4085,6 +4086,32 @@ dependencies = [
  "wasm-streams",
  "web-sys",
  "webpki-roots 1.0.10",
+]
+
+[[package]]
+name = "review"
+version = "0.1.0"
+dependencies = [
+ "accountsapi",
+ "anyhow",
+ "async-trait",
+ "asyncevents",
+ "authzapi",
+ "base64 0.22.1",
+ "bus",
+ "edge",
+ "futures",
+ "lifecycle",
+ "loreapi",
+ "opsapi",
+ "registry",
+ "reviewapi",
+ "reviewevents",
+ "reviewrpc",
+ "serde_json",
+ "sqlx",
+ "testdb",
+ "tokio",
 ]
 
 [[package]]

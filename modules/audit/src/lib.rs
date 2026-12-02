@@ -66,6 +66,13 @@ const DURABLE_TOPICS: &[&str] = &[
     "lore.branch_deleted",
     "lore.lock_changed",
     "lore.repository_changed",
+    "review.opened",
+    "review.updated",
+    "review.commented",
+    "review.reviewed",
+    "review.closed",
+    "review.reopened",
+    "review.merged",
 ];
 
 /// The per-topic subscription ids, zipped positionally with [`DURABLE_TOPICS`]:
@@ -94,6 +101,13 @@ const DURABLE_SPEC_IDS: &[&str] = &[
     "audit.lore-branch-deleted.v1",
     "audit.lore-lock-changed.v1",
     "audit.lore-repository-changed.v1",
+    "audit.review-opened.v1",
+    "audit.review-updated.v1",
+    "audit.review-commented.v1",
+    "audit.review-reviewed.v1",
+    "audit.review-closed.v1",
+    "audit.review-reopened.v1",
+    "audit.review-merged.v1",
 ];
 
 /// The `scheduler.fired` `name` audit prunes on. Shared vocabulary (a string, like a

@@ -1,0 +1,264 @@
+use std::sync::LazyLock;
+
+use reviewapi::{MergeRequest, ReviewComment, Reviewer, REVIEWER_REQUESTED, STATE_OPEN};
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, PgPool, Row};
+
+/// The advisory-lock namespace of a repository's lock (`pg_advisory_xact_lock(ns, key)`); the
+/// key is `hashtext(repository)`.
+const REPOSITORY_LOCK_NS: i32 = 0x7265_7669;
+
+/// RFC3339 in UTC with microseconds; the workspace's `sqlx` carries no date/time feature.
+fn rfc3339(column: &str) -> String {
+    format!(r#"to_char({column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')"#)
+}
+
+/// A row's keyset position: `created_at` in microseconds since the epoch, exact
+/// (`extract` answers `numeric` on PostgreSQL 14+).
+const MICROS: &str = "(extract(epoch FROM created_at) * 1000000)::int8 AS micros";
+
+/// The keyset bound `$n` micros back as a `timestamptz`, exact below 2^53 microseconds.
+fn at_micros(param: usize) -> String {
+    format!("('epoch'::timestamptz + ${param}::int8 * interval '1 microsecond')")
+}
+
+static MR_COLUMNS: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "id::text AS id, repository, source_branch, target_branch, source_head, base_head, title, \
+         description, author_id, author_handle, state, draft::int4::int8 AS draft, labels, \
+         {} AS created_at, {} AS updated_at, coalesce({}, '') AS merged_at, {MICROS}",
+        rfc3339("created_at"),
+        rfc3339("updated_at"),
+        rfc3339("merged_at"),
+    )
+});
+
+static COMMENT_COLUMNS: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "id::text AS id, author_id, author_handle, body, file, line, revision, \
+         coalesce(thread_root::text, '') AS thread_root, resolved::int4::int8 AS resolved, \
+         {} AS created_at, {MICROS}",
+        rfc3339("created_at"),
+    )
+});
+
+fn merge_request(row: &PgRow) -> Result<MergeRequest, sqlx::Error> {
+    Ok(MergeRequest {
+        id: row.try_get("id")?,
+        repository: row.try_get("repository")?,
+        source_branch: row.try_get("source_branch")?,
+        target_branch: row.try_get("target_branch")?,
+        source_head: row.try_get("source_head")?,
+        base_head: row.try_get("base_head")?,
+        title: row.try_get("title")?,
+        description: row.try_get("description")?,
+        author_id: row.try_get("author_id")?,
+        author_handle: row.try_get("author_handle")?,
+        state: row.try_get("state")?,
+        draft: row.try_get("draft")?,
+        labels: row.try_get("labels")?,
+        created_at: row.try_get("created_at")?,
+        updated_at: row.try_get("updated_at")?,
+        merged_at: row.try_get("merged_at")?,
+    })
+}
+
+fn comment(row: &PgRow) -> Result<ReviewComment, sqlx::Error> {
+    Ok(ReviewComment {
+        id: row.try_get("id")?,
+        author_id: row.try_get("author_id")?,
+        author_handle: row.try_get("author_handle")?,
+        body: row.try_get("body")?,
+        file: row.try_get("file")?,
+        line: row.try_get("line")?,
+        revision: row.try_get("revision")?,
+        thread_root: row.try_get("thread_root")?,
+        resolved: row.try_get("resolved")?,
+        created_at: row.try_get("created_at")?,
+    })
+}
+
+/// A keyset position: microseconds since the epoch and the row id.
+pub(crate) type Position = (i64, String);
+
+/// What `create` writes; the heads come from lore, the handles from the directory.
+pub(crate) struct NewMergeRequest<'a> {
+    pub(crate) repository: &'a str,
+    pub(crate) source_branch: &'a str,
+    pub(crate) target_branch: &'a str,
+    pub(crate) source_head: &'a str,
+    pub(crate) base_head: &'a str,
+    pub(crate) title: &'a str,
+    pub(crate) description: &'a str,
+    pub(crate) author_id: &'a str,
+    pub(crate) author_handle: &'a str,
+    pub(crate) draft: bool,
+    pub(crate) labels: &'a [String],
+}
+
+pub(crate) fn is_unique_violation(e: &sqlx::Error) -> bool {
+    matches!(e, sqlx::Error::Database(db) if db.code().as_deref() == Some("23505"))
+}
+
+pub(crate) struct Store {
+    pub(crate) pool: PgPool,
+}
+
+impl Store {
+    /// The repository's lock, held to the end of the transaction. Every review write and the
+    /// purge sweep take it, so a write never lands in a repository the sweep is dropping.
+    pub(crate) async fn lock_repository_tx(&self, conn: &mut PgConnection, repository: &str) -> Result<(), sqlx::Error> {
+        sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
+            .bind(REPOSITORY_LOCK_NS)
+            .bind(repository)
+            .execute(conn)
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn repository_purged_tx(&self, conn: &mut PgConnection, repository: &str) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM review.purged_repositories WHERE repository = $1)")
+            .bind(repository)
+            .fetch_one(conn)
+            .await
+    }
+
+    pub(crate) async fn insert_merge_request_tx(
+        &self,
+        conn: &mut PgConnection,
+        new: &NewMergeRequest<'_>,
+    ) -> Result<MergeRequest, sqlx::Error> {
+        let sql = format!(
+            "INSERT INTO review.merge_requests (id, repository, source_branch, target_branch, source_head, \
+             base_head, title, description, author_id, author_handle, state, draft, labels) \
+             VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING {}",
+            *MR_COLUMNS
+        );
+        let row = sqlx::query(&sql)
+            .bind(new.repository)
+            .bind(new.source_branch)
+            .bind(new.target_branch)
+            .bind(new.source_head)
+            .bind(new.base_head)
+            .bind(new.title)
+            .bind(new.description)
+            .bind(new.author_id)
+            .bind(new.author_handle)
+            .bind(STATE_OPEN)
+            .bind(new.draft)
+            .bind(new.labels)
+            .fetch_one(conn)
+            .await?;
+        merge_request(&row)
+    }
+
+    /// `reviewers` are `(player_id, handle)` in the order the author named them.
+    pub(crate) async fn insert_reviewers_tx(
+        &self,
+        conn: &mut PgConnection,
+        merge_request_id: &str,
+        reviewers: &[(String, String)],
+    ) -> Result<(), sqlx::Error> {
+        let (ids, handles): (Vec<String>, Vec<String>) = reviewers.iter().cloned().unzip();
+        sqlx::query(
+            "INSERT INTO review.reviewers (merge_request_id, player_id, handle, state, ord) \
+             SELECT $1::uuid, r.player_id, r.handle, $4, r.ord::int4 \
+             FROM unnest($2::text[], $3::text[]) WITH ORDINALITY AS r(player_id, handle, ord)",
+        )
+        .bind(merge_request_id)
+        .bind(&ids)
+        .bind(&handles)
+        .bind(REVIEWER_REQUESTED)
+        .execute(conn)
+        .await?;
+        Ok(())
+    }
+
+    /// `id` is a canonical uuid (the caller checked its shape).
+    pub(crate) async fn merge_request(&self, id: &str) -> Result<Option<MergeRequest>, sqlx::Error> {
+        let sql = format!("SELECT {} FROM review.merge_requests WHERE id = $1::uuid", *MR_COLUMNS);
+        let row = sqlx::query(&sql).bind(id).fetch_optional(&self.pool).await?;
+        row.as_ref().map(merge_request).transpose()
+    }
+
+    /// Newest first; `state` `None` lists every state. Answers up to `limit` rows with each
+    /// one's position.
+    pub(crate) async fn list(
+        &self,
+        repository: &str,
+        state: Option<&str>,
+        before: Option<&Position>,
+        limit: i64,
+    ) -> Result<Vec<(MergeRequest, Position)>, sqlx::Error> {
+        let sql = format!(
+            "SELECT {} FROM review.merge_requests \
+             WHERE repository = $1 AND ($2::text IS NULL OR state = $2) \
+               AND ($3::int8 IS NULL OR (created_at, id) < ({}, $4::uuid)) \
+             ORDER BY created_at DESC, id DESC LIMIT $5",
+            *MR_COLUMNS,
+            at_micros(3),
+        );
+        let rows = sqlx::query(&sql)
+            .bind(repository)
+            .bind(state)
+            .bind(before.map(|p| p.0))
+            .bind(before.map(|p| p.1.as_str()))
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+        rows.iter()
+            .map(|row| {
+                let mr = merge_request(row)?;
+                let micros: i64 = row.try_get("micros")?;
+                let id = mr.id.clone();
+                Ok((mr, (micros, id)))
+            })
+            .collect()
+    }
+
+    /// In the order the reviewers were added.
+    pub(crate) async fn reviewers(&self, merge_request_id: &str) -> Result<Vec<Reviewer>, sqlx::Error> {
+        let rows: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT player_id, handle, state FROM review.reviewers \
+             WHERE merge_request_id = $1::uuid ORDER BY ord, player_id",
+        )
+        .bind(merge_request_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(player_id, handle, state)| Reviewer { player_id, handle, state })
+            .collect())
+    }
+
+    /// Oldest first, after `after`.
+    pub(crate) async fn comments(
+        &self,
+        merge_request_id: &str,
+        after: Option<&Position>,
+        limit: i64,
+    ) -> Result<Vec<(ReviewComment, Position)>, sqlx::Error> {
+        let sql = format!(
+            "SELECT {} FROM review.comments WHERE merge_request_id = $1::uuid \
+               AND ($2::int8 IS NULL OR (created_at, id) > ({}, $3::uuid)) \
+             ORDER BY created_at, id LIMIT $4",
+            *COMMENT_COLUMNS,
+            at_micros(2),
+        );
+        let rows = sqlx::query(&sql)
+            .bind(merge_request_id)
+            .bind(after.map(|p| p.0))
+            .bind(after.map(|p| p.1.as_str()))
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+        rows.iter()
+            .map(|row| {
+                let c = comment(row)?;
+                let micros: i64 = row.try_get("micros")?;
+                let id = c.id.clone();
+                Ok((c, (micros, id)))
+            })
+            .collect()
+    }
+}

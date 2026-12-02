@@ -1,0 +1,40 @@
+[package]
+name = "review"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.swarog]
+category = "services"
+
+# The review impl module: owns schema `review` (merge requests between two branches of a Lore
+# repository, their reviewers, comments and viewed files) and provides the player-facing
+# `reviewapi::Player` capability. An impl crate: no other module imports it.
+[dependencies]
+lifecycle = { workspace = true }
+registry = { workspace = true }
+opsapi = { workspace = true }
+edge = { workspace = true }
+reviewapi = { workspace = true }
+reviewrpc = { workspace = true }
+reviewevents = { workspace = true }
+# The CONTRACT traits only: every op asks authz for `read` on the repository, `create` reads
+# both heads from lore and resolves handles through accounts' directory. In the split a
+# `remote::Stub` provides edge-backed clients under the same registry keys.
+authzapi = { workspace = true }
+loreapi = { workspace = true }
+accountsapi = { workspace = true }
+bus = { workspace = true }
+sqlx = { workspace = true }
+# The opaque paging cursors are base64url-no-pad.
+base64 = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+futures = { workspace = true }
+
+[dev-dependencies]
+testdb = { workspace = true }
+asyncevents = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
+serde_json = { workspace = true }

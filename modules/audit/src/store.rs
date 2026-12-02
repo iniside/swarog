@@ -157,6 +157,13 @@ fn derived_columns() -> String {
          WHEN 'lore.branch_deleted' THEN {repository} \
          WHEN 'lore.lock_changed' THEN {repository} \
          WHEN 'lore.repository_changed' THEN {repository} \
+         WHEN 'review.opened' THEN {merge_request} \
+         WHEN 'review.updated' THEN {merge_request} \
+         WHEN 'review.commented' THEN {merge_request} \
+         WHEN 'review.reviewed' THEN {merge_request} \
+         WHEN 'review.closed' THEN {merge_request} \
+         WHEN 'review.reopened' THEN {merge_request} \
+         WHEN 'review.merged' THEN {merge_request} \
          ELSE '{MISSING}' END",
         admin = field("target"),
         character = subject("character", "character_id"),
@@ -165,6 +172,7 @@ fn derived_columns() -> String {
         edge = subject("friendship", "edge_id"),
         group = subject("group", "group_id"),
         repository = subject("repository", "repository"),
+        merge_request = subject("merge_request", "merge_request_id"),
     );
     let detail = format!(
         "CASE topic \
@@ -191,6 +199,13 @@ fn derived_columns() -> String {
          WHEN 'lore.branch_deleted' THEN {branch_name} || ' · ' || {last_head} \
          WHEN 'lore.lock_changed' THEN {lock_state} || ' · ' || {path} || ' · ' || {lock_owner} \
          WHEN 'lore.repository_changed' THEN {change} || ' · ' || {name} || ' · ' || {by} \
+         WHEN 'review.opened' THEN {title} || ' · ' || {author_handle} \
+         WHEN 'review.updated' THEN {change} || ' · ' || {actor_handle} \
+         WHEN 'review.commented' THEN {actor_handle} || ' · ' || {title} \
+         WHEN 'review.reviewed' THEN {verdict} || ' · ' || {actor_handle} \
+         WHEN 'review.closed' THEN {actor_handle} || ' · ' || {title} \
+         WHEN 'review.reopened' THEN {actor_handle} || ' · ' || {title} \
+         WHEN 'review.merged' THEN {title} || ' · ' || {target_head} \
          ELSE '{MISSING}' END",
         admin = field("detail"),
         name = field("name"),
@@ -221,6 +236,10 @@ fn derived_columns() -> String {
         lock_owner = field("owner"),
         change = field("change"),
         by = field("by"),
+        title = field("title"),
+        author_handle = field("author_handle"),
+        verdict = field("verdict"),
+        target_head = field("target_head"),
     );
     format!(
         "CASE WHEN (at AT TIME ZONE 'UTC')::date = (now() AT TIME ZONE 'UTC')::date \
