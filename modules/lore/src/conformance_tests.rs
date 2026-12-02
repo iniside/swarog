@@ -18,6 +18,12 @@ fn every_id_probe_refuses_around_its_one_admitted_length() {
 }
 
 #[test]
+fn the_invoke_input_probe_refuses_one_byte_over_the_cap() {
+    assert!(!conformance_cp_invoke_input_rejected(CP_INVOKE_INPUT_VALUE_BYTES));
+    assert!(conformance_cp_invoke_input_rejected(CP_INVOKE_INPUT_VALUE_BYTES + 1));
+}
+
+#[test]
 fn the_candidate_count_probe_refuses_one_over_the_cap() {
     assert!(!conformance_merged_heads_candidate_count_rejected(MAX_CANDIDATES));
     assert!(conformance_merged_heads_candidate_count_rejected(MAX_CANDIDATES + 1));

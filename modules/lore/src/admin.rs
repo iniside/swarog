@@ -750,6 +750,11 @@ fn new_repository(input: &BTreeMap<String, String>) -> Result<NewRepository, BTr
     })
 }
 
+/// Every input value is at most [`controlplane::MAX_INPUT_VALUE_BYTES`].
+fn input_within_cap(input: &BTreeMap<String, String>) -> bool {
+    input.values().all(|v| v.len() <= controlplane::MAX_INPUT_VALUE_BYTES)
+}
+
 fn db_error(e: sqlx::Error) -> Error {
     Error::internal(format!("{MODULE}: {e}"))
 }
@@ -2290,9 +2295,16 @@ impl Provider for LoreAdmin {
         self.search_repositories(&req).await
     }
 
-    /// Every lore write calls loreserver, so a provider with no loreserver answers Unavailable
-    /// before it looks at the action.
+    /// Refuses an input value over the cap first; then, since every lore write calls
+    /// loreserver, a provider with no loreserver answers Unavailable before it looks at the
+    /// action.
     async fn invoke(&self, req: InvokeCall) -> Result<InvokeOutcome, Error> {
+        if !input_within_cap(&req.input) {
+            return Err(Error::invalid(format!(
+                "an input value is longer than {} bytes",
+                controlplane::MAX_INPUT_VALUE_BYTES
+            )));
+        }
         self.lore()?;
         match req.action.as_str() {
             REPOS_CREATE => self.create(&req.input).await,

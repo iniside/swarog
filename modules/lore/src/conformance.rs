@@ -1,17 +1,23 @@
 //! Minimal factual probes consumed by `tools/conformance`: each answers "does the lore op itself
-//! reject this id at this many bytes (or this many candidates)?".
+//! reject this input at this many bytes (or this many candidates)?".
 //!
-//! Every probe runs the `loreapi::Revisions` op on a `LoreRevisions` that has no loreserver
+//! Every id probe runs the `loreapi::Revisions` op on a `LoreRevisions` that has no loreserver
 //! configured. Only the field under test varies and every other input is valid, so within the
 //! cap the op passes its checks and answers Unavailable from the missing loreserver; past it
 //! `Invalid` can come only from that field's own check. Deleting the check sends the long value
 //! on to the loreserver call too, and the case goes red.
 
+use std::collections::BTreeMap;
 use std::future::Future;
+use std::sync::Arc;
 
+use async_trait::async_trait;
+use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, ResourceAccess, Resources};
+use controlplane::{InvokeCall, Provider as _};
 use loreapi::Revisions;
 use opsapi::Error;
 
+use crate::admin::{LoreAdmin, REPOS_CREATE};
 use crate::revisions::LoreRevisions;
 
 /// A repository or branch id: 16 bytes in lowercase hex.
@@ -23,6 +29,10 @@ pub const REVISION_HEX_BYTES: usize = 64;
 /// The most candidates one `merged_heads` call takes.
 #[doc(hidden)]
 pub const MAX_CANDIDATES: usize = loreapi::MAX_CANDIDATES;
+
+/// The cap every `cp.invoke` input value meets before `LoreAdmin::invoke` reads anything.
+#[doc(hidden)]
+pub const CP_INVOKE_INPUT_VALUE_BYTES: usize = controlplane::MAX_INPUT_VALUE_BYTES;
 
 /// `len` hex digits.
 fn hex(len: usize) -> String {
@@ -72,6 +82,68 @@ pub fn conformance_merged_heads_candidate_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_merged_heads_candidate_count_rejected(count: usize) -> bool {
     rejected(|r| async move { r.merged_heads(id(), revision(), revision(), vec![revision(); count]).await })
+}
+
+/// An authz the invoke probe never reaches.
+struct NoAuthz;
+
+#[async_trait]
+impl AuthzQuery for NoAuthz {
+    async fn actions(&self, _: Principal, _: String, _: Option<String>) -> Result<Actions, Error> {
+        Err(Error::unavailable("conformance: no authz"))
+    }
+
+    async fn resources_for(&self, _: Principal, _: String, _: String, _: Option<String>, _: u32) -> Result<Resources, Error> {
+        Err(Error::unavailable("conformance: no authz"))
+    }
+
+    async fn holders(&self, _: String, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+        Err(Error::unavailable("conformance: no authz"))
+    }
+
+    async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+        Err(Error::unavailable("conformance: no authz"))
+    }
+
+    async fn resource_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
+        Err(Error::unavailable("conformance: no authz"))
+    }
+
+    async fn audience_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
+        Err(Error::unavailable("conformance: no authz"))
+    }
+}
+
+/// [`CP_INVOKE_INPUT_VALUE_BYTES`], executed through `LoreAdmin::invoke` on a provider with no
+/// loreserver: an at-cap value reaches the loreserver check and answers `Unavailable`; one byte
+/// over, the cap's `Invalid` is the only refusal it can meet.
+#[doc(hidden)]
+pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime");
+    let admin = {
+        let _guard = rt.enter();
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(std::time::Duration::from_millis(250))
+            .connect_lazy("postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend?sslmode=disable")
+            .expect("lazy pool from a well-formed DSN");
+        LoreAdmin::new(pool, Arc::new(NoAuthz), None, None, None)
+    };
+    let call = InvokeCall {
+        module: "lore".to_string(),
+        action: REPOS_CREATE.to_string(),
+        entity: None,
+        input: BTreeMap::from([("value".to_string(), "a".repeat(len))]),
+        expected_revision: None,
+        reason: None,
+        operator: "conformance".to_string(),
+        item: None,
+        items: Vec::new(),
+        request_id: None,
+    };
+    matches!(rt.block_on(admin.invoke(call)), Err(e) if e.status == opsapi::Status::Invalid)
 }
 
 /// Runs `op` on a service with no loreserver; true iff it answers `Invalid`.
