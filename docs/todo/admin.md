@@ -502,7 +502,8 @@ _None._
   in a text value. Step 10d1d refuses NUL only in the apikeys, lore repository, lore branch and inventory cursor
   parsers. Filters and searches that bind text, such as the apikeys `role` filter (modules/apikeys/src/admin.rs:93, length-checked only) and lore's `search`
   through `contains_pattern`, probably answer Internal for `%00`; also the apikeys search box (admin.rs:81) and
-  lore's `PARAM_REPO`/`PARAM_TYPE` (modules/lore/src/admin.rs:506, :534). Not verified. One fix point would be
+  lore's `PARAM_REPO`/`PARAM_TYPE` (modules/lore/src/admin.rs:506, :534), and inventory's panel `player_id`
+  (modules/inventory/src/admin.rs:310, cast `$1::uuid` at store.rs:246, 22021 is not mapped). Not verified. One fix point would be
   refusing NUL in the portal's query decode instead of per parameter. Source: core-reviewer of 99020148 (2026-12-02).
 
 ### Deferred
