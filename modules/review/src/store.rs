@@ -17,7 +17,9 @@ fn rfc3339(column: &str) -> String {
 /// (`extract` answers `numeric` on PostgreSQL 14+).
 const MICROS: &str = "(extract(epoch FROM created_at) * 1000000)::int8 AS micros";
 
-/// The keyset bound `$n` micros back as a `timestamptz`, exact below 2^53 microseconds.
+/// The keyset bound `$n` micros back as a `timestamptz`. `decode_cursor` caps `$n` at
+/// `MAX_CURSOR_MICROS`, so it never leaves PostgreSQL's range; the product goes through
+/// `float8`, exact below 2^53 microseconds (about the year 2255), a few microseconds off above.
 fn at_micros(param: usize) -> String {
     format!("('epoch'::timestamptz + ${param}::int8 * interval '1 microsecond')")
 }
