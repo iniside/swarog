@@ -42,10 +42,11 @@ const PERF_GRACE: Duration = Duration::from_secs(600);
 const SERVER_PROFILE_DEFAULT: &str = "release";
 const SERVER_PROFILE_PROFILING: &str = "profiling";
 const PG_SNAPSHOT_SQL: &str = "SELECT json_build_object(\
+'track_io_timing', current_setting('track_io_timing'), \
 'database', (SELECT row_to_json(d) FROM (SELECT numbackends, xact_commit, xact_rollback, blks_read, blks_hit, \
 tup_returned, tup_fetched, tup_inserted, tup_updated, tup_deleted, conflicts, temp_files, temp_bytes, deadlocks, \
 blk_read_time, blk_write_time FROM pg_stat_database WHERE datname = current_database()) d), \
-'statements', (SELECT coalesce(json_agg(s), '[]'::json) FROM (SELECT queryid, query, calls, total_exec_time, \
+'statements', (SELECT coalesce(json_agg(s), '[]'::json) FROM (SELECT queryid, userid, toplevel, query, calls, total_exec_time, \
 mean_exec_time, max_exec_time, rows, shared_blks_hit, shared_blks_read, shared_blk_read_time FROM pg_stat_statements \
 WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())) s), \
 'tables', (SELECT coalesce(json_agg(t), '[]'::json) FROM (SELECT schemaname || '.' || relname AS name, seq_scan, seq_tup_read, \
@@ -55,6 +56,8 @@ idx_scan, idx_tup_read, idx_tup_fetch FROM pg_stat_user_indexes) i), \
 'activity', (SELECT coalesce(json_object_agg(state, n), '{}'::json) FROM (SELECT coalesce(state, 'none') AS state, \
 count(*) AS n FROM pg_stat_activity WHERE datname = current_database() GROUP BY 1) a))";
 /// One wait sample: this database's backends by state and wait event, without the sampling backend itself.
+/// The session options of the explain pass: the statements come from pg_stat_statements, so none of them may write.
+const PG_READ_ONLY_OPTIONS: &str = "PGOPTIONS=-c default_transaction_read_only=on";
 const PG_WAIT_SQL: &str = "SELECT coalesce(json_agg(w), '[]'::json) FROM (SELECT coalesce(state, 'none') AS state, wait_event_type, wait_event, \
 count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() GROUP BY 1, 2, 3) w";
 
@@ -344,8 +347,25 @@ impl Compose {
     }
 
     fn psql(&self, sql: &str) -> Result<String, String> {
-        self.output(&["exec", "-T", "postgres", "psql", "-U", "gamebackend", "-d", "gamebackend", "-v", "ON_ERROR_STOP=1", "-At", "-c", sql])
+        self.output(&psql_args(false, sql).iter().map(String::as_str).collect::<Vec<_>>())
     }
+
+    /// Like `psql`, in a session whose transactions are read-only: the server refuses any write in `sql`.
+    fn psql_read_only(&self, sql: &str) -> Result<String, String> {
+        self.output(&psql_args(true, sql).iter().map(String::as_str).collect::<Vec<_>>())
+    }
+}
+
+/// The `docker compose` arguments of one psql command in the postgres container. `read_only` sets
+/// `default_transaction_read_only` for the session through PGOPTIONS.
+fn psql_args(read_only: bool, sql: &str) -> Vec<String> {
+    let mut args: Vec<String> = ["exec", "-T"].map(String::from).to_vec();
+    if read_only {
+        args.extend(["-e", PG_READ_ONLY_OPTIONS].map(String::from));
+    }
+    args.extend(["postgres", "psql", "-U", "gamebackend", "-d", "gamebackend", "-v", "ON_ERROR_STOP=1", "-At", "-c"].map(String::from));
+    args.push(sql.to_string());
+    args
 }
 
 struct Http {
@@ -506,17 +526,26 @@ fn sample_waits(compose: &Compose, at: f64, out: &mut std::fs::File) -> Result<(
 }
 
 /// Writes `pg-plans.txt`: `EXPLAIN (GENERIC_PLAN)` of the top statements by total time over the drive window. Never
-/// `ANALYZE`, so no captured statement runs. A statement that cannot be explained gets its error in the file; the
-/// caller reports a failure to write the file and goes on.
+/// `ANALYZE`, so no captured statement runs, and the session is read-only. A statement that cannot be explained gets
+/// its error in the file. A failure to write the file is recorded in `PLANS_ERROR_FILE` for the report (I5); the run
+/// goes on.
 fn explain_top(compose: &Compose, dir: &Path, before: &Value, after: &Value) -> Result<(), String> {
     let delta = report::pg_delta(before, after);
     let mut text = String::new();
     for (index, statement) in delta.statements.iter().take(report::PLAN_TOP).enumerate() {
-        let plan = compose.psql(&format!("EXPLAIN (GENERIC_PLAN) {}", statement.query));
+        let plan = compose.psql_read_only(&format!("EXPLAIN (GENERIC_PLAN) {}", statement.query));
         text.push_str(&report::plan_entry(index + 1, statement, &plan));
     }
     let path = dir.join(report::PLANS_FILE);
     std::fs::write(&path, text).map_err(|err| format!("loadgen run: write {}: {err}", path.display()))
+}
+
+/// Records a failed `explain_top` where the report finds it.
+fn plans_failed(dir: &Path, error: &str) {
+    eprintln!("{error}");
+    if let Err(err) = std::fs::write(dir.join(report::PLANS_ERROR_FILE), error) {
+        eprintln!("loadgen run: write {}: {err}", report::PLANS_ERROR_FILE);
+    }
 }
 
 fn append_line(file: &mut std::fs::File, value: &Value) -> Result<(), String> {
@@ -786,7 +815,7 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     }
     let after_pg = snapshot(&compose, &http, &current, "after")?;
     if let Err(err) = explain_top(&compose, &current, &before_pg, &after_pg) {
-        eprintln!("{err}");
+        plans_failed(&current, &err);
     }
     write_json(&current.join("generators.json"), &exits)?;
     if !args.smoke_only {

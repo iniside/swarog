@@ -202,7 +202,8 @@ fn markdown_ranks_statements_and_lists_the_diagnostic_sections() {
     write(
         "pg-after.json",
         json!({
-            "statements": [row(1, "SELECT busy", 1000, 1000, 10, 900.0), row(2, "SELECT empty", 5000, 0, 90000, 50.0), row(3, "SELECT few", 50, 0, 1, 1.0)],
+            "track_io_timing": "on",
+            "statements": [row(1, "SELECT busy", 1000, 1000, 10, 900.0), row(2, "SELECT empty", 5000, 0, 90000, 50.0), row(3, "SELECT few", 50, 0, 1, 1.0), row(4, "BEGIN", 49000, 0, 0, 5.0), row(5, "  set local lock_timeout = 1", 49000, 0, 0, 5.0)],
             "tables": [{"name": "public.t", "seq_scan": 3, "seq_tup_read": 77, "idx_scan": 0, "idx_tup_fetch": 0, "n_tup_ins": 0, "n_tup_upd": 0, "n_tup_del": 0, "n_tup_hot_upd": 0, "n_dead_tup": 12}],
             "indexes": [{"name": "public.t_unused", "tbl": "t", "idx_scan": 0, "idx_tup_read": 0, "idx_tup_fetch": 0}]
         })
@@ -220,12 +221,65 @@ fn markdown_ranks_statements_and_lists_the_diagnostic_sections() {
     let empty = empty.split("\n## ").next().unwrap();
     assert!(empty.contains("SELECT empty"), "{markdown}");
     assert!(!empty.contains("SELECT busy") && !empty.contains("SELECT few"), "{markdown}");
+    assert!(!empty.contains("BEGIN") && !empty.contains("lock_timeout"), "utility statements are not listed: {markdown}");
+    assert!(markdown.contains("`track_io_timing` = on"), "{markdown}");
     assert!(markdown.contains("| public.t | 3 | 77 |"), "{markdown}");
     assert!(markdown.contains("- public.t_unused"), "{markdown}");
     assert!(markdown.contains("| active | IO | DataFileRead | 4 |"), "{markdown}");
     assert!(markdown.contains("A 5 s sample under-counts short waits"), "{markdown}");
     assert!(markdown.contains("[pg-plans.txt](pg-plans.txt)"), "{markdown}");
     assert!(markdown.contains("track_io_timing"), "{markdown}");
+}
+
+#[test]
+fn utility_statements_are_recognised_by_their_first_word() {
+    for query in ["BEGIN", "begin;", "COMMIT", "ROLLBACK", "SAVEPOINT a", "RELEASE a", "SET LOCAL x = 1", " \n SET search_path = a", "START TRANSACTION", "DEALLOCATE ALL"] {
+        assert!(is_utility_statement(query), "{query}");
+    }
+    for query in ["SELECT 1", "SETTLE", "INSERT INTO t VALUES (1)", "WITH s AS (SELECT 1) SELECT * FROM s", "UPDATE t SET a = 1", ""] {
+        assert!(!is_utility_statement(query), "{query}");
+    }
+}
+
+#[test]
+fn an_old_run_directory_reports_track_io_timing_as_unknown() {
+    let dir = std::env::temp_dir().join(format!("loadgen-report-{}-{}", std::process::id(), line!()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("pg-after.json"), json!({"statements": []}).to_string()).unwrap();
+    let report = load(&dir).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(report.pg.track_io_timing, None);
+    let markdown = markdown("test", &report);
+    assert!(markdown.contains("`track_io_timing` = unknown"), "{markdown}");
+    assert!(!markdown.contains("`track_io_timing` = on"), "{markdown}");
+}
+
+#[test]
+fn statement_deltas_pair_rows_by_queryid_toplevel_and_userid() {
+    let row = |toplevel: bool, userid: u64, calls: u64| json!({"queryid": 5, "userid": userid, "toplevel": toplevel, "query": "Q", "calls": calls, "total_exec_time": calls as f64, "rows": 0, "shared_blks_hit": 0, "shared_blks_read": 0, "max_exec_time": 1.0});
+    let before = json!({"statements": [row(true, 10, 100), row(false, 10, 1000), row(true, 11, 7)]});
+    let after = json!({"statements": [row(true, 10, 150), row(false, 10, 1010), row(true, 11, 7), row(true, 12, 4)]});
+    let mut calls: Vec<f64> = pg_delta(&before, &after).statements.iter().map(|s| s.calls).collect();
+    calls.sort_by(f64::total_cmp);
+    assert_eq!(calls, vec![4.0, 10.0, 50.0]);
+    // A directory recorded before those columns existed still pairs by queryid.
+    let old = |calls: u64| json!({"queryid": 5, "query": "Q", "calls": calls, "total_exec_time": 1.0, "rows": 0, "shared_blks_hit": 0, "shared_blks_read": 0, "max_exec_time": 1.0});
+    let delta = pg_delta(&json!({"statements": [old(3)]}), &json!({"statements": [old(10)]}));
+    assert_eq!(delta.statements[0].calls, 7.0);
+}
+
+#[test]
+fn a_recorded_plans_failure_shows_in_the_report() {
+    let dir = std::env::temp_dir().join(format!("loadgen-report-{}-{}", std::process::id(), line!()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(PLANS_ERROR_FILE), "loadgen run: write pg-plans.txt: disk full\n").unwrap();
+    let report = load(&dir).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(report.plans_file, None);
+    let markdown = markdown("test", &report);
+    assert!(markdown.contains("the explain pass failed") && markdown.contains("disk full"), "{markdown}");
 }
 
 #[test]

@@ -237,6 +237,9 @@ pub struct PgDelta {
     pub indexes: Vec<IndexDelta>,
     pub activity_before: Value,
     pub activity_after: Value,
+    /// `current_setting('track_io_timing')` as the run recorded it; `None` for a run directory from before that.
+    #[serde(default)]
+    pub track_io_timing: Option<String>,
 }
 
 /// A `pg_stat_database` field read at both snapshots rather than subtracted.
@@ -251,6 +254,21 @@ const PG_GAUGES: &[&str] = &["numbackends"];
 
 fn number(value: &Value, field: &str) -> f64 {
     value.get(field).and_then(Value::as_f64).unwrap_or(0.0)
+}
+
+/// What identifies one `pg_stat_statements` row: with `pg_stat_statements.track = all` one queryid has a row per
+/// `toplevel` and per `userid`. A snapshot from before those columns were recorded lacks them; the missing parts
+/// are empty in the key, so such a directory still pairs its rows by queryid.
+fn statement_key(row: &Value) -> (String, String, String) {
+    let part = |field: &str| row.get(field).map(Value::to_string).unwrap_or_default();
+    (part("queryid"), part("toplevel"), part("userid"))
+}
+
+/// Whether `query` is a utility statement (transaction control, `SET`, ...) that carries no workload of its own.
+pub fn is_utility_statement(query: &str) -> bool {
+    const UTILITY: &[&str] = &["BEGIN", "START", "COMMIT", "END", "ROLLBACK", "ABORT", "SAVEPOINT", "RELEASE", "SET", "RESET", "SHOW", "DISCARD", "DEALLOCATE", "PREPARE"];
+    let word = query.trim_start().split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or_default();
+    UTILITY.iter().any(|keyword| word.eq_ignore_ascii_case(keyword))
 }
 
 pub fn pg_delta(before: &Value, after: &Value) -> PgDelta {
@@ -268,12 +286,12 @@ pub fn pg_delta(before: &Value, after: &Value) -> PgDelta {
         }
     }
     let statements_of = |snapshot: &Value| -> Vec<Value> { snapshot.get("statements").and_then(Value::as_array).cloned().unwrap_or_default() };
-    let base: HashMap<String, Value> = statements_of(before).into_iter().map(|row| (row.get("queryid").map(Value::to_string).unwrap_or_default(), row)).collect();
+    let base: HashMap<(String, String, String), Value> = statements_of(before).into_iter().map(|row| (statement_key(&row), row)).collect();
     let mut statements: Vec<StatementDelta> = statements_of(after)
         .iter()
         .map(|row| {
             let queryid = row.get("queryid").map(Value::to_string).unwrap_or_default();
-            let prior = base.get(&queryid).cloned().unwrap_or(Value::Null);
+            let prior = base.get(&statement_key(row)).cloned().unwrap_or(Value::Null);
             let delta = |field: &str| number(row, field) - number(&prior, field);
             let calls = delta("calls");
             let total_ms = delta("total_exec_time");
@@ -295,6 +313,7 @@ pub fn pg_delta(before: &Value, after: &Value) -> PgDelta {
     statements.sort_by(|a, b| b.total_ms.total_cmp(&a.total_ms));
     let (tables, indexes) = table_and_index_deltas(before, after);
     PgDelta {
+        track_io_timing: after.get("track_io_timing").and_then(Value::as_str).map(str::to_string),
         database,
         gauges,
         statements,
@@ -578,12 +597,17 @@ pub struct Report {
     /// The file name of the generic plans in the run directory, when the explain pass wrote one.
     #[serde(default)]
     pub plans_file: Option<String>,
+    /// Why the explain pass wrote no plans file, when the runner recorded it.
+    #[serde(default)]
+    pub plans_error: Option<String>,
     /// The server CPU profile, when the run was started with `--profile-cpu`.
     #[serde(default)]
     pub cpu_profile: Option<CpuProfile>,
 }
 
 pub const PLANS_FILE: &str = "pg-plans.txt";
+/// The runner's record of an explain pass that could not write `PLANS_FILE`.
+pub const PLANS_ERROR_FILE: &str = "pg-plans-error.txt";
 /// The perf sidecar's outputs (compose.loadgen.yaml `perf`) and the runner's record of a perf failure.
 pub const PERF_SVG_FILE: &str = "perf-cpu.svg";
 pub const PERF_FOLDED_FILE: &str = "perf-folded.txt";
@@ -697,6 +721,7 @@ pub fn load(dir: &Path) -> Result<Report, String> {
         waits,
         wait_ticks,
         plans_file: dir.join(PLANS_FILE).is_file().then(|| PLANS_FILE.to_string()),
+        plans_error: Some(read_optional(dir, PLANS_ERROR_FILE)?.trim_end().to_string()).filter(|text| !text.is_empty()),
         cpu_profile: cpu_profile(dir, &config)?,
         config,
         load: merge_generators(&generators)?,
@@ -905,13 +930,13 @@ pub fn markdown(title: &str, report: &Report) -> String {
     for (field, gauge) in &report.pg.gauges {
         out.push_str(&format!("| {field} | {} | {} |\n", gauge.before, gauge.after));
     }
-    out.push_str("\nStatistics views and the wait samples are read with `track_io_timing` on, so `read ms` is real I/O time and every I/O pays a clock read.\n");
+    out.push_str(&format!("\nThe database recorded `track_io_timing` = {}. `read ms` is real I/O time only when it is `on`.\n", track_io_label(&report.pg)));
     let statements = &report.pg.statements;
     statement_table(&mut out, "Top statements by total time delta", &statements.iter().take(20).collect::<Vec<_>>());
     let mut by_blocks: Vec<&StatementDelta> = statements.iter().collect();
     by_blocks.sort_by(|a, b| b.blocks().total_cmp(&a.blocks()));
     statement_table(&mut out, "Top statements by total shared blocks (hit + read)", &by_blocks[..by_blocks.len().min(20)]);
-    let mut empty: Vec<&StatementDelta> = statements.iter().filter(|s| s.calls >= EMPTY_MIN_CALLS && s.rows_per_call() < EMPTY_ROWS_PER_CALL).collect();
+    let mut empty: Vec<&StatementDelta> = statements.iter().filter(|s| is_mostly_empty(s)).collect();
     empty.sort_by(|a, b| b.calls.total_cmp(&a.calls));
     statement_table(
         &mut out,
@@ -920,7 +945,10 @@ pub fn markdown(title: &str, report: &Report) -> String {
     );
     match &report.plans_file {
         Some(file) => out.push_str(&format!("\nGeneric plans of the top {PLAN_TOP} statements by total time: [{file}]({file}). `EXPLAIN (GENERIC_PLAN)`, never executed.\n")),
-        None => out.push_str("\nNo generic plans were written for this run.\n"),
+        None => match &report.plans_error {
+            Some(error) => out.push_str(&format!("\nNo generic plans were written for this run: the explain pass failed.\n\n```\n{error}\n```\n")),
+            None => out.push_str("\nNo generic plans were written for this run.\n"),
+        },
     }
     out.push_str("\n## Tables by seq_tup_read delta\n\n| table | seq scans | seq tup read | idx scans | idx tup fetch | ins | upd | del | hot upd | dead tup after |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
     for table in report.pg.tables.iter().take(20) {
@@ -939,8 +967,9 @@ pub fn markdown(title: &str, report: &Report) -> String {
         out.push_str(&format!("- {name}\n"));
     }
     out.push_str(&format!(
-        "\n## Backend waits ({} samples, one every 5 s)\n\nEach sample counts the backends of this database by state and wait event, excluding the sampler. A 5 s sample under-counts short waits. `track_io_timing` is on.\n\n| state | wait event type | wait event | count |\n| --- | --- | --- | --- |\n",
-        report.wait_ticks
+        "\n## Backend waits ({} samples, one every 5 s)\n\nEach sample counts the backends of this database by state and wait event, excluding the sampler. A 5 s sample under-counts short waits. `track_io_timing` = {}.\n\n| state | wait event type | wait event | count |\n| --- | --- | --- | --- |\n",
+        report.wait_ticks,
+        track_io_label(&report.pg)
     ));
     for wait in &report.waits {
         out.push_str(&format!("| {} | {} | {} | {} |\n", wait.state, wait.wait_event_type, wait.wait_event, wait.count));
@@ -949,6 +978,15 @@ pub fn markdown(title: &str, report: &Report) -> String {
         cpu_profile_section(&mut out, profile);
     }
     out
+}
+
+fn track_io_label(pg: &PgDelta) -> &str {
+    pg.track_io_timing.as_deref().unwrap_or("unknown")
+}
+
+/// A statement worth listing as "mostly empty": many calls, almost no rows, and not a utility statement.
+fn is_mostly_empty(statement: &StatementDelta) -> bool {
+    statement.calls >= EMPTY_MIN_CALLS && statement.rows_per_call() < EMPTY_ROWS_PER_CALL && !is_utility_statement(&statement.query)
 }
 
 fn cpu_profile_section(out: &mut String, profile: &CpuProfile) {

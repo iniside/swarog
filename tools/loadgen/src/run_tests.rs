@@ -166,9 +166,30 @@ fn redact_hides_secrets_in_the_server_environment() {
 #[test]
 fn snapshot_sql_reads_every_statement_and_the_table_and_index_views() {
     assert!(!PG_SNAPSHOT_SQL.contains("LIMIT"), "every statement of the database is collected");
-    for needle in ["shared_blk_read_time", "pg_stat_user_tables", "pg_stat_user_indexes", "seq_tup_read", "n_dead_tup", "idx_tup_read"] {
+    for needle in ["track_io_timing", "toplevel", "userid", "shared_blk_read_time", "pg_stat_user_tables", "pg_stat_user_indexes", "seq_tup_read", "n_dead_tup", "idx_tup_read"] {
         assert!(PG_SNAPSHOT_SQL.contains(needle), "{needle}");
     }
+}
+
+#[test]
+fn the_explain_session_is_read_only_and_the_snapshot_session_is_not() {
+    let read_only = psql_args(true, "EXPLAIN (GENERIC_PLAN) SELECT 1");
+    let at = read_only.iter().position(|arg| arg == "-e").expect("an env flag");
+    assert_eq!(read_only[at + 1], "PGOPTIONS=-c default_transaction_read_only=on");
+    assert!(at < read_only.iter().position(|arg| arg == "postgres").unwrap(), "the flag is an exec option: {read_only:?}");
+    assert_eq!(read_only.last().unwrap(), "EXPLAIN (GENERIC_PLAN) SELECT 1");
+    assert!(!psql_args(false, "SELECT 1").iter().any(|arg| arg.contains("PGOPTIONS")));
+}
+
+#[test]
+fn a_failed_plans_write_is_recorded_for_the_report() {
+    let dir = std::env::temp_dir().join(format!("loadgen-plans-{}-{}", std::process::id(), line!()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    plans_failed(&dir, "loadgen run: write pg-plans.txt: disk full");
+    let recorded = std::fs::read_to_string(dir.join(report::PLANS_ERROR_FILE)).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(recorded, "loadgen run: write pg-plans.txt: disk full");
 }
 
 #[test]
