@@ -317,7 +317,7 @@ pub fn conformance_viewed_files_merge_request_id_rejected(len: usize) -> bool {
     outcome(|svc| async move { svc.viewed_files(player(), hex(len), String::new(), 0).await }, invalid)
 }
 
-/// The cap's own Invalid only: an at-cap filler decodes to a file over `MAX_FILE_BYTES`, the
+/// The cap's own Invalid only: an at-cap filler decodes to bytes that are not UTF-8, the
 /// malformed-cursor Invalid.
 #[doc(hidden)]
 pub fn conformance_viewed_files_cursor_rejected(len: usize) -> bool {

@@ -983,6 +983,102 @@ async fn comment_refuses_bad_input_a_stranger_and_a_closed_or_merged_request() {
 }
 
 #[tokio::test]
+async fn a_tombstoned_repository_refuses_every_write_on_its_merge_request() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let (author, reviewer) = (player(), player());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_read(&author, &repository);
+        f.authz.grant_read(&reviewer, &repository);
+        f.directory.insert(&author, "Ann#0001");
+        f.directory.insert(&reviewer, "Rex#0002");
+        let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        let root = comment_on(&f, &author, &mr.id, "root", "").await.unwrap();
+        sqlx::query("INSERT INTO review.purged_repositories (repository) VALUES ($1)")
+            .bind(&repository)
+            .execute(&p)
+            .await
+            .unwrap();
+
+        let commented = comment_on(&f, &reviewer, &mr.id, "x", "").await;
+        assert_err(commented, Status::NotFound, NO_MERGE_REQUEST, "comment");
+        let resolved = f.svc.resolve(Identity::player(&author), mr.id.clone(), root.id.clone()).await;
+        assert_err(resolved, Status::NotFound, NO_MERGE_REQUEST, "resolve");
+        let reviewed = f.svc.review(Identity::player(&reviewer), mr.id.clone(), "approve".into(), "Fine".into()).await;
+        assert_err(reviewed, Status::NotFound, NO_MERGE_REQUEST, "review");
+        assert_err(mark(&f, &reviewer, &mr.id, "src/a.rs", &rev('d'), 1).await, Status::NotFound, NO_MERGE_REQUEST, "viewed");
+        assert_eq!(comment_count(&p, &mr.id).await, 1, "a refused write adds no comment");
+        assert_eq!(events_of(&p, "review.commented", &mr.id).await.len(), 1, "a refused comment emits nothing");
+        assert!(events_of(&p, "review.reviewed", &mr.id).await.is_empty(), "a refused review emits nothing");
+        let view = f.svc.get(Identity::player(&author), mr.id.clone(), String::new(), 0).await.unwrap();
+        assert_eq!(view.comments[0].resolved, 0, "a refused resolve leaves the thread open");
+        assert!(view.reviewers.is_empty(), "a refused review records no verdict");
+        let viewed = viewed_page(&f, &reviewer, &mr.id, "", 0).await.unwrap();
+        assert!(viewed.items.is_empty(), "a refused mark records no file");
+    })
+    .await;
+}
+
+/// The open check reads the state under the row lock: a close committed while the write waits on
+/// that lock is seen, though the unlocked read before it saw the request open.
+#[tokio::test]
+async fn a_close_committed_while_a_comment_waits_on_the_row_lock_refuses_it() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let author = player();
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_read(&author, &repository);
+        f.directory.insert(&author, "Ann#0001");
+        let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+
+        let mut closing = p.begin().await.unwrap();
+        let closer: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *closing).await.unwrap();
+        sqlx::query("UPDATE review.merge_requests SET state = 'closed' WHERE id = $1::uuid")
+            .bind(&mr.id)
+            .execute(&mut *closing)
+            .await
+            .unwrap();
+
+        let commenting = {
+            let svc = f.svc.clone();
+            let (id, who) = (mr.id.clone(), Identity::player(&author));
+            tokio::spawn(async move {
+                svc.comment(who, id, "x".into(), String::new(), 0, String::new(), String::new()).await
+            })
+        };
+        // Waits for the comment's backend to block on the closer's row lock; the bound only turns
+        // a hang into a failure.
+        let mut blocked = false;
+        for _ in 0..3000 {
+            assert!(!commenting.is_finished(), "the comment ended before it waited on the row lock");
+            blocked = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+                   WHERE wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid)))",
+            )
+            .bind(closer)
+            .fetch_one(&p)
+            .await
+            .unwrap();
+            if blocked {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(blocked, "the comment never waited on the closer's row lock");
+        closing.commit().await.unwrap();
+
+        assert_err(commenting.await.unwrap(), Status::Conflict, NOT_OPEN, "closed under the lock");
+        assert_eq!(comment_count(&p, &mr.id).await, 0);
+        assert!(events_of(&p, "review.commented", &mr.id).await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_failing_append_leaves_no_comment_or_review() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, good) = wired(&pool).await;
@@ -998,9 +1094,10 @@ async fn a_failing_append_leaves_no_comment_or_review() {
             f.directory.insert(&reviewer, "Rex#0002");
         }
         let mr = create_plain(&good, &author, &repository, &lore_id(), &target).await.unwrap();
-        comment_on(&bad, &reviewer, &mr.id, "x", "").await.expect_err("the append fails");
+        let commented = comment_on(&bad, &reviewer, &mr.id, "x", "").await;
+        assert_eq!(commented.expect_err("the comment's append fails").status, Status::Internal);
         let reviewed = bad.svc.review(Identity::player(&reviewer), mr.id.clone(), "approve".into(), "Fine".into()).await;
-        reviewed.expect_err("the append fails");
+        assert_eq!(reviewed.expect_err("the review's append fails").status, Status::Internal);
         assert_eq!(comment_count(&p, &mr.id).await, 0, "the comment rolls back with its event");
         let view = good.svc.get(Identity::player(&author), mr.id.clone(), String::new(), 0).await.unwrap();
         assert!(view.reviewers.is_empty(), "the verdict rolls back with its event");
