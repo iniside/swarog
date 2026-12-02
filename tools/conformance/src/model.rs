@@ -76,8 +76,8 @@ pub struct CapCase {
     pub name: &'static str,
     pub cap: usize,
     pub probe: Arc<dyn Fn(usize) -> bool + Send + Sync>,
-    /// The value has one admitted length, not a ceiling (a uuid): `cap - 1` bytes must be
-    /// rejected too.
+    /// The value has one admitted length, not a ceiling (a uuid): `cap - 2` and `cap - 1`
+    /// bytes must be rejected too. Every case is also probed at `cap + 1` and `cap + 2`.
     pub exact: bool,
     /// The control-plane writer (its `Manifest.module`) whose `cp.invoke` input-value cap
     /// this case proves, or `None` for every other case. The writer check matches on this

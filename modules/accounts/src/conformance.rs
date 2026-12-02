@@ -430,7 +430,7 @@ pub const CP_INVOKE_INPUT_VALUE_BYTES: usize = controlplane::MAX_INPUT_VALUE_BYT
 pub const UUID_SHAPE_BYTES: usize = crate::admin::UUID_BYTES;
 
 /// A `len`-byte value with the four dashes at their uuid positions, so only the length
-/// varies between the two probe calls.
+/// varies between the probe calls.
 fn uuid_shaped(len: usize) -> String {
     (0..len)
         .map(|i| match i {

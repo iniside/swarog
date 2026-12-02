@@ -75,7 +75,7 @@ pub trait Revisions: Send + Sync {
 mod tests {
     use super::*;
 
-    // The review worker relies on these exact values; a change is a contract break.
+    // Callers match on these exact values; a change is a contract break.
     #[test]
     fn contract_constants_are_pinned() {
         assert_eq!(NO_HEAD, "lore: the branch has no revision");
