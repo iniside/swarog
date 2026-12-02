@@ -104,7 +104,7 @@ pub const VERDICT_REQUEST_CHANGES: &str = "request_changes";
 /// A merge request of `source_branch` into `target_branch`.
 ///
 /// `base_head` is the target head when the merge request was created; `source_head`
-/// follows pushes to the source branch while the merge request is open. `draft` is `1`
+/// follows pushes to the source branch until the merge request is merged. `draft` is `1`
 /// for a draft, else `0`. `author_handle` is a snapshot taken at create and is empty once
 /// the author's account is deleted. Timestamps are RFC3339; `merged_at` is empty unless
 /// [`STATE_MERGED`].

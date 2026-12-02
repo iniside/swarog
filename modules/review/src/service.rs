@@ -502,6 +502,11 @@ impl Player for Service {
             .insert_reviewers_tx(&mut tx, &merge_request.id, &reviewers)
             .await
             .map_err(internal)?;
+        // A push delivered between the head read above and this insert moved no merge request.
+        self.store
+            .queue_source_recheck_tx(&mut tx, &merge_request)
+            .await
+            .map_err(internal)?;
         let event = reviewevents::Opened {
             merge_request_id: merge_request.id.clone(),
             repository: merge_request.repository.clone(),
@@ -814,18 +819,14 @@ impl Player for Service {
         let id = self::merge_request_id(&merge_request_id)?;
         let merge_request = self.readable(&caller, &id).await?;
         let actor_handle = self.handle_of(&caller).await?;
-        // Pushes while the request was closed were not tracked.
-        let source = self
-            .revisions()
-            .branch_head(merge_request.repository.clone(), merge_request.source_branch.clone())
-            .await?;
 
         let mut tx = self.begin_in(&merge_request, STATE_CLOSED).await?;
-        let reopened = match self.store.reopen_tx(&mut tx, &id, &source.head).await {
+        let reopened = match self.store.reopen_tx(&mut tx, &id).await {
             Ok(mr) => mr,
             Err(e) if is_unique_violation(&e) => return Err(Error::conflict(OPEN_EXISTS)),
             Err(e) => return Err(internal(e)),
         };
+        // Target pushes while the request was closed were not checked.
         self.store
             .queue_merge_check_tx(&mut tx, &reopened.repository, &reopened.target_branch, &reopened.base_head, "")
             .await

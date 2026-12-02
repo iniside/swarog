@@ -1,8 +1,11 @@
-//! Merged detection. A `lore.branch_pushed` delivery moves the source head of the open merge
-//! requests from the pushed branch and queues `merge_checks` rows, all in the delivery transaction
-//! with no remote call. A worker started in `start` claims due rows, asks `loreapi::merged_heads`
-//! which open merge requests' source heads the target's history holds, and marks those merged with
-//! `review.merged` in one transaction under the repository's lock.
+//! Merged detection. A `lore.branch_pushed` delivery moves the source head of the open and closed
+//! merge requests from the pushed branch and queues `merge_checks` rows, all in the delivery
+//! transaction with no remote call. A worker started in `start` claims due rows, asks
+//! `loreapi::merged_heads` which open merge requests' source heads the target's history holds, and
+//! marks those merged with `review.merged` in one transaction under the repository's lock. A claim
+//! leases its row under a claim token; the lease is renewed after every lore call, and a worker whose
+//! claim another one took deletes and delays nothing. A row `create` queued re-checks the request's
+//! source head instead.
 
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,6 +17,7 @@ use futures::future::BoxFuture;
 use futures::FutureExt;
 use loreapi::{MAX_CANDIDATES, NO_HEAD, UNKNOWN_BRANCH};
 use opsapi::{Error, Status};
+use reviewapi::STATE_OPEN;
 use sqlx::PgConnection;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -31,13 +35,13 @@ pub(crate) const BRANCH_PUSHED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpe
 pub(crate) const READY_CHECK: &str = "review-merge-checks";
 
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
-/// Bounds each lore call, so a claimed row is finished or given up before its lease ends.
+/// Bounds each lore call; the lease, renewed after each, outlasts one.
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 const LEASE: Duration = Duration::from_secs(CALL_TIMEOUT.as_secs() * 2);
 const BACKOFF_BASE: Duration = Duration::from_secs(5);
 const BACKOFF_MAX: Duration = Duration::from_secs(300);
 const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
-const ROWS_PER_PASS: usize = 64;
+pub(crate) const ROWS_PER_PASS: usize = 64;
 /// Under the app's 5 s module stop grace.
 const STOP_GRACE: Duration = Duration::from_secs(4);
 
@@ -60,13 +64,17 @@ pub(crate) fn on_branch_pushed<'a>(
 pub(crate) enum Outcome {
     /// The row is gone; `merged` merge requests were marked.
     Done { merged: usize, truncated: bool },
+    /// The source re-check is done and its row gone; `moved` when it set a new source head.
+    Rechecked { moved: bool },
     /// Lore failed; the row is due again after a backoff.
     Retry,
     /// Lore refused the request as Invalid; the row is gone.
     Dropped,
+    /// The lease ran out and another claim took the row; this worker left it untouched.
+    Lost,
 }
 
-fn backoff(attempts: i32) -> Duration {
+pub(crate) fn backoff(attempts: i32) -> Duration {
     let doublings = attempts.saturating_sub(1).clamp(0, 16) as u32;
     BACKOFF_BASE.saturating_mul(1 << doublings).min(BACKOFF_MAX)
 }
@@ -85,10 +93,88 @@ pub(crate) async fn run_pass(svc: &Service, stop: &watch::Receiver<bool>) -> Res
         let Some(check) = svc.store.claim_merge_check(LEASE).await.map_err(internal)? else {
             break;
         };
-        let outcome = check_one(svc, &check).await?;
+        let outcome = match (&check.merge_request_id, &check.expected_head) {
+            (Some(id), Some(expected)) => recheck_source(svc, &check, id, expected).await?,
+            _ => check_one(svc, &check).await?,
+        };
         outcomes.push((check.repository, outcome));
     }
     Ok(outcomes)
+}
+
+/// Pushes the claim's lease out after a lore call; false once another claim took the row.
+async fn renew(svc: &Service, check: &MergeCheck) -> Result<bool, Error> {
+    svc.store.delay_merge_check(&check.id, &check.claim, LEASE).await.map_err(internal)
+}
+
+/// Deletes the claimed row: `outcome`, or [`Outcome::Lost`] when another claim took it.
+async fn finish(svc: &Service, check: &MergeCheck, outcome: Outcome) -> Result<Outcome, Error> {
+    if svc.store.delete_merge_check(&svc.store.pool, &check.id, &check.claim).await.map_err(internal)? {
+        Ok(outcome)
+    } else {
+        Ok(Outcome::Lost)
+    }
+}
+
+/// Whether lore answered that `branch` has no head or does not exist.
+fn no_branch_head(e: &Error) -> bool {
+    e.status == Status::NotFound && (e.msg == NO_HEAD || e.msg == UNKNOWN_BRANCH)
+}
+
+fn dropped_as_invalid(check: &MergeCheck, e: &Error) {
+    tracing::warn!(
+        repository = %check.repository,
+        target = %check.target_branch,
+        merge_request_id = ?check.merge_request_id,
+        error = %e.msg,
+        "review: lore refused a merge check as invalid; it was dropped"
+    );
+}
+
+/// A source re-check of the merge request `id`, queued by `create`, whose head read may predate a
+/// push delivered before its insert: reads the source head and sets it only while the merge request
+/// still holds `expected`, then queues a check of an open request's target from its base head, which
+/// also covers a target push delivered in that window.
+async fn recheck_source(svc: &Service, check: &MergeCheck, id: &str, expected: &str) -> Result<Outcome, Error> {
+    let Some(merge_request) = svc.store.merge_request(id).await.map_err(internal)? else {
+        return finish(svc, check, Outcome::Rechecked { moved: false }).await;
+    };
+    let asked = svc.revisions().branch_head(check.repository.clone(), merge_request.source_branch.clone());
+    let head = match tokio::time::timeout(CALL_TIMEOUT, asked).await {
+        Ok(Ok(branch)) => Some(branch.head),
+        // A source with no revision, or deleted, keeps the head the merge request holds.
+        Ok(Err(e)) if no_branch_head(&e) => None,
+        Ok(Err(e)) if e.status == Status::Invalid => {
+            dropped_as_invalid(check, &e);
+            return finish(svc, check, Outcome::Dropped).await;
+        }
+        Ok(Err(e)) => return retry(svc, check, e).await,
+        Err(_) => return retry(svc, check, Error::unavailable("lore: branch_head timed out")).await,
+    };
+    if !renew(svc, check).await? {
+        return Ok(Outcome::Lost);
+    }
+    let mut tx = svc.store.pool.begin().await.map_err(internal)?;
+    svc.store.lock_repository_tx(&mut tx, &check.repository).await.map_err(internal)?;
+    let mut moved = false;
+    if !svc.store.repository_purged_tx(&mut tx, &check.repository).await.map_err(internal)? {
+        let state = svc.store.lock_state_tx(&mut tx, id).await.map_err(internal)?;
+        if let Some(head) = head.as_deref().filter(|head| *head != expected) {
+            moved = svc.store.recheck_source_tx(&mut tx, id, expected, head).await.map_err(internal)?;
+        }
+        if state.as_deref() == Some(STATE_OPEN) {
+            let (target, base) = (&merge_request.target_branch, &merge_request.base_head);
+            svc.store
+                .queue_merge_check_tx(&mut tx, &check.repository, target, base, "")
+                .await
+                .map_err(internal)?;
+        }
+    }
+    if !svc.store.delete_merge_check(&mut *tx, &check.id, &check.claim).await.map_err(internal)? {
+        return Ok(Outcome::Lost);
+    }
+    tx.commit().await.map_err(internal)?;
+    Ok(Outcome::Rechecked { moved })
 }
 
 async fn check_one(svc: &Service, check: &MergeCheck) -> Result<Outcome, Error> {
@@ -98,9 +184,12 @@ async fn check_one(svc: &Service, check: &MergeCheck) -> Result<Outcome, Error> 
         match tokio::time::timeout(CALL_TIMEOUT, asked).await {
             Ok(Ok(branch)) => branch.head,
             // A target with no revision yet, or deleted, holds no merge.
-            Ok(Err(e)) if e.status == Status::NotFound && (e.msg == NO_HEAD || e.msg == UNKNOWN_BRANCH) => {
-                svc.store.delete_merge_check(&check.id).await.map_err(internal)?;
-                return Ok(Outcome::Done { merged: 0, truncated: false });
+            Ok(Err(e)) if no_branch_head(&e) => {
+                return finish(svc, check, Outcome::Done { merged: 0, truncated: false }).await;
+            }
+            Ok(Err(e)) if e.status == Status::Invalid => {
+                dropped_as_invalid(check, &e);
+                return finish(svc, check, Outcome::Dropped).await;
             }
             Ok(Err(e)) => return retry(svc, check, e).await,
             Err(_) => return retry(svc, check, Error::unavailable("lore: branch_head timed out")).await,
@@ -108,6 +197,9 @@ async fn check_one(svc: &Service, check: &MergeCheck) -> Result<Outcome, Error> 
     } else {
         check.head.clone()
     };
+    if check.head.is_empty() && !renew(svc, check).await? {
+        return Ok(Outcome::Lost);
+    }
     let candidates = svc
         .store
         .open_source_heads(&check.repository, &check.target_branch)
@@ -119,18 +211,15 @@ async fn check_one(svc: &Service, check: &MergeCheck) -> Result<Outcome, Error> 
         let answer = match tokio::time::timeout(CALL_TIMEOUT, asked).await {
             Ok(Ok(answer)) => answer,
             Ok(Err(e)) if e.status == Status::Invalid => {
-                tracing::warn!(
-                    repository = %check.repository,
-                    target = %check.target_branch,
-                    error = %e.msg,
-                    "review: lore refused a merge check as invalid; it was dropped"
-                );
-                svc.store.delete_merge_check(&check.id).await.map_err(internal)?;
-                return Ok(Outcome::Dropped);
+                dropped_as_invalid(check, &e);
+                return finish(svc, check, Outcome::Dropped).await;
             }
             Ok(Err(e)) => return retry(svc, check, e).await,
             Err(_) => return retry(svc, check, Error::unavailable("lore: merged_heads timed out")).await,
         };
+        if !renew(svc, check).await? {
+            return Ok(Outcome::Lost);
+        }
         if answer.truncated {
             truncated = true;
             tracing::warn!(
@@ -141,10 +230,8 @@ async fn check_one(svc: &Service, check: &MergeCheck) -> Result<Outcome, Error> 
             );
         }
         merged += mark_merged(svc, check, &head, &answer.merged).await?;
-        svc.store.delay_merge_check(&check.id, LEASE).await.map_err(internal)?;
     }
-    svc.store.delete_merge_check(&check.id).await.map_err(internal)?;
-    Ok(Outcome::Done { merged, truncated })
+    finish(svc, check, Outcome::Done { merged, truncated }).await
 }
 
 async fn retry(svc: &Service, check: &MergeCheck, e: Error) -> Result<Outcome, Error> {
@@ -152,13 +239,17 @@ async fn retry(svc: &Service, check: &MergeCheck, e: Error) -> Result<Outcome, E
     tracing::warn!(
         repository = %check.repository,
         target = %check.target_branch,
+        merge_request_id = ?check.merge_request_id,
         attempts = check.attempts,
         retry_in_secs = delay.as_secs(),
         error = %e.msg,
         "review: a merge check failed at lore"
     );
-    svc.store.delay_merge_check(&check.id, delay).await.map_err(internal)?;
-    Ok(Outcome::Retry)
+    if svc.store.delay_merge_check(&check.id, &check.claim, delay).await.map_err(internal)? {
+        Ok(Outcome::Retry)
+    } else {
+        Ok(Outcome::Lost)
+    }
 }
 
 /// Marks merged the open merge requests whose source head is in `heads` and emits `review.merged`

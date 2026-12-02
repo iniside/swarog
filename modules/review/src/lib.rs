@@ -2,9 +2,9 @@
 //! comments and viewed files. Every op asks `authzapi::AuthzQuery` for `read` on the
 //! repository (authz kind `lore`); a merge request in a repository the caller cannot read is
 //! NotFound. `create` reads both branch heads over `loreapi::Revisions` and resolves reviewer
-//! handles through `accountsapi::Directory`, all before its transaction opens; `reopen` reads the
-//! source head the same way. `lore.branch_pushed` keeps open merge requests' source heads and
-//! queues the merge checks the worker in `merge_checks` runs.
+//! handles through `accountsapi::Directory`, all before its transaction opens, and queues a source
+//! re-check in it; `reopen` makes no remote call. `lore.branch_pushed` keeps the source heads of
+//! open and closed merge requests and queues the merge checks the worker in `merge_checks` runs.
 //!
 //! Each write and its durable `review.*` event commit in ONE transaction, which first takes the
 //! repository's advisory lock (`store::lock_repository_tx`) and checks the repository's purge
@@ -34,7 +34,9 @@ use tokio::task::JoinHandle;
 /// are opaque. `created_at` defaults to `clock_timestamp()` so rows written in one transaction
 /// still order by time. `viewed_files.file` is `COLLATE "C"`: the contract pages it in byte order.
 /// A `merge_checks` row walks the target's history from `head` back to `previous_head`; `head` is
-/// empty when the check reads the target's head from lore at check time.
+/// empty when the check reads the target's head from lore at check time. A row with a
+/// `merge_request_id` is a source re-check of that merge request, set only while it still holds
+/// `expected_head`. `claim` is the token of the worker's current claim.
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS review;
 CREATE TABLE IF NOT EXISTS review.merge_requests (
@@ -92,9 +94,13 @@ CREATE TABLE IF NOT EXISTS review.merge_checks (
     target_branch text NOT NULL,
     previous_head text NOT NULL,
     head          text NOT NULL,
+    merge_request_id uuid,
+    expected_head text,
+    claim         uuid,
     attempts      int NOT NULL DEFAULT 0,
     not_before    timestamptz NOT NULL DEFAULT now(),
-    created_at    timestamptz NOT NULL DEFAULT now()
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT merge_checks_recheck CHECK ((merge_request_id IS NULL) = (expected_head IS NULL))
 );
 CREATE TABLE IF NOT EXISTS review.purged_players (
     player_id  text PRIMARY KEY,

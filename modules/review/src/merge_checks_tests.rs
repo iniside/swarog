@@ -7,7 +7,7 @@ use reviewapi::STATE_CLOSED;
 use tokio::sync::{watch, Notify};
 
 use super::*;
-use crate::merge_checks::{on_branch_pushed, run_pass, supervise, Liveness, Outcome};
+use crate::merge_checks::{backoff, on_branch_pushed, run_pass, supervise, Liveness, Outcome, ROWS_PER_PASS};
 
 static PASSES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -27,18 +27,26 @@ async fn push(f: &Fixture, pool: &PgPool, repository: &str, branch: &str, previo
     tx.commit().await.unwrap();
 }
 
-/// The outcomes of one pass for `repository`'s rows.
+/// The outcomes for `repository`'s rows of passes run until one ends under `ROWS_PER_PASS`, since
+/// other tests' `create` queue rows too.
 async fn pass(f: &Fixture, repository: &str) -> Vec<Outcome> {
     let (_stop_tx, stop) = watch::channel(false);
-    let outcomes = run_pass(&f.svc, &stop).await.unwrap();
-    outcomes.into_iter().filter(|(r, _)| r == repository).map(|(_, o)| o).collect()
+    let mut mine = Vec::new();
+    loop {
+        let outcomes = run_pass(&f.svc, &stop).await.unwrap();
+        let full = outcomes.len() == ROWS_PER_PASS;
+        mine.extend(outcomes.into_iter().filter(|(r, _)| r == repository).map(|(_, o)| o));
+        if !full {
+            return mine;
+        }
+    }
 }
 
-/// `(previous_head, head, attempts, due now)` of `repository`'s queued checks into `target`.
+/// `(previous_head, head, attempts, due now)` of `repository`'s queued target checks into `target`.
 async fn checks(pool: &PgPool, repository: &str, target: &str) -> Vec<(String, String, i32, bool)> {
     sqlx::query_as(
         "SELECT previous_head, head, attempts, not_before <= now() FROM review.merge_checks \
-         WHERE repository = $1 AND target_branch = $2 ORDER BY created_at",
+         WHERE repository = $1 AND target_branch = $2 AND merge_request_id IS NULL ORDER BY created_at",
     )
     .bind(repository)
     .bind(target)
@@ -63,13 +71,52 @@ fn calls(f: &Fixture) -> Vec<(String, String, usize)> {
     f.lore.calls.lock().unwrap().clone()
 }
 
-/// An open merge request from `source` into `target`, the fake lore answering for `repository`.
-async fn open_request(f: &Fixture, repository: &str, source: &str, target: &str) -> MergeRequest {
+/// `repository`'s queued source re-checks: `(merge_request_id, expected_head)`.
+async fn rechecks(pool: &PgPool, repository: &str) -> Vec<(String, String)> {
+    sqlx::query_as(
+        "SELECT merge_request_id::text, expected_head FROM review.merge_checks \
+         WHERE repository = $1 AND merge_request_id IS NOT NULL ORDER BY created_at",
+    )
+    .bind(repository)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// Seconds from `since` (epoch seconds) to the `not_before` of `repository`'s only queued check.
+async fn due_in(pool: &PgPool, repository: &str, since: f64) -> f64 {
+    let not_before: f64 = sqlx::query_scalar(
+        "SELECT extract(epoch FROM not_before)::float8 FROM review.merge_checks WHERE repository = $1",
+    )
+    .bind(repository)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    not_before - since
+}
+
+async fn db_now(pool: &PgPool) -> f64 {
+    sqlx::query_scalar("SELECT extract(epoch FROM clock_timestamp())::float8").fetch_one(pool).await.unwrap()
+}
+
+/// A merge request from `source` into `target` by a new author, the fake lore answering for
+/// `repository`; its source re-check is still queued.
+async fn create_request(f: &Fixture, repository: &str, source: &str, target: &str) -> MergeRequest {
     let author = player();
     f.authz.grant_read(&author, repository);
     f.directory.insert(&author, "Ann#0001");
     f.lore.repositories.lock().unwrap().push(repository.to_string());
     create_plain(f, &author, repository, source, target).await.unwrap()
+}
+
+/// An open merge request from `source` into `target`, the fake lore answering for `repository`; its
+/// source re-check and the target check that queues have run, and the fake's calls are cleared.
+async fn open_request(f: &Fixture, repository: &str, source: &str, target: &str) -> MergeRequest {
+    let mr = create_request(f, repository, source, target).await;
+    let drained = pass(f, repository).await;
+    assert_eq!(drained, vec![Outcome::Rechecked { moved: false }, Outcome::Done { merged: 0, truncated: false }]);
+    f.lore.calls.lock().unwrap().clear();
+    mr
 }
 
 #[tokio::test]
@@ -103,6 +150,9 @@ async fn a_target_push_marks_the_matching_request_merged_and_emits_once() {
         pass(&f, &repository).await;
         assert_eq!(events_of(&p, "review.merged", &mr.id).await.len(), 1, "a merged request is never marked again");
         assert!(events_of(&p, "review.merged", &unmerged.id).await.is_empty());
+        push(&f, &p, &repository, &source, &head_of(&source), &rev('f')).await;
+        assert_eq!(stored(&f, &mr.id).await.source_head, head_of(&source), "a merged request's head never moves");
+        assert!(pass(&f, &repository).await.is_empty(), "nor queues a check");
     })
     .await;
 }
@@ -156,10 +206,21 @@ async fn unavailable_keeps_the_check_and_backs_it_off() {
         *f.lore.unavailable.lock().unwrap() = true;
 
         push(&f, &p, &repository, &target, &rev('a'), &rev('b')).await;
-        assert_eq!(pass(&f, &repository).await, vec![Outcome::Retry]);
-        assert_eq!(checks(&p, &repository, &target).await, vec![(rev('a'), rev('b'), 1, false)], "kept, not due yet");
+        for attempts in 1..=2 {
+            make_due(&p, &repository).await;
+            let before = db_now(&p).await;
+            assert_eq!(pass(&f, &repository).await, vec![Outcome::Retry]);
+            let after = db_now(&p).await;
+            let kept: Vec<(String, String, i32)> =
+                checks(&p, &repository, &target).await.into_iter().map(|(from, to, n, _)| (from, to, n)).collect();
+            assert_eq!(kept, vec![(rev('a'), rev('b'), attempts)], "kept");
+            let (due, delay) = (due_in(&p, &repository, before).await, backoff(attempts).as_secs_f64());
+            assert!(
+                due >= delay && due <= delay + (after - before),
+                "attempt {attempts}: due in {due}s, not after the {delay}s backoff"
+            );
+        }
         assert_eq!(stored(&f, &mr.id).await.state, STATE_OPEN);
-        assert!(pass(&f, &repository).await.is_empty(), "a backed-off check is not claimed");
 
         *f.lore.unavailable.lock().unwrap() = false;
         make_due(&p, &repository).await;
@@ -181,7 +242,7 @@ async fn two_passes_never_both_process_a_check() {
         let mr = open_request(&f, &repository, &source, &target).await;
         f.lore.merged.lock().unwrap().push(head_of(&source));
         let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
-        *f.lore.gate.lock().unwrap() = Some((entered.clone(), release.clone()));
+        f.lore.gates.lock().unwrap().push_back((entered.clone(), release.clone()));
         push(&f, &p, &repository, &target, &rev('a'), &rev('b')).await;
 
         let first = {
@@ -242,6 +303,157 @@ async fn a_target_with_no_head_ends_the_check_unmerged() {
         assert!(calls(&f).is_empty(), "no walk without a head");
         assert!(checks(&p, &repository, &target).await.is_empty(), "no head is an answer, not a failure");
         assert_eq!(stored(&f, &mr.id).await.state, STATE_OPEN);
+
+        f.lore.no_head.lock().unwrap().clear();
+        f.lore.unknown.lock().unwrap().push(target.clone());
+        push(&f, &p, &repository, &source, &rev('e'), &rev('f')).await;
+        assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 0, truncated: false }]);
+        assert!(calls(&f).is_empty(), "no walk of a deleted target");
+        assert!(checks(&p, &repository, &target).await.is_empty(), "a deleted target is an answer, not a failure");
+        assert_eq!(stored(&f, &mr.id).await.state, STATE_OPEN);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_invalid_answer_drops_the_check_and_any_other_failure_retries_it() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, source, target) = (lore_id(), lore_id(), lore_id());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        let _serial = PASSES.lock().await;
+        let mr = open_request(&f, &repository, &source, &target).await;
+        f.lore.merged.lock().unwrap().push(head_of(&source));
+
+        *f.lore.failure.lock().unwrap() = Some(|| Error::internal("fake lore broke"));
+        push(&f, &p, &repository, &target, &rev('a'), &rev('b')).await;
+        assert_eq!(pass(&f, &repository).await, vec![Outcome::Retry], "an Internal answer is retried like Unavailable");
+        assert_eq!(checks(&p, &repository, &target).await, vec![(rev('a'), rev('b'), 1, false)]);
+
+        *f.lore.failure.lock().unwrap() = Some(|| Error::invalid("fake lore: bad range"));
+        make_due(&p, &repository).await;
+        assert_eq!(pass(&f, &repository).await, vec![Outcome::Dropped]);
+        assert!(checks(&p, &repository, &target).await.is_empty(), "an Invalid answer drops the check");
+        assert_eq!(stored(&f, &mr.id).await.state, STATE_OPEN);
+        assert!(events_of(&p, "review.merged", &mr.id).await.is_empty());
+    })
+    .await;
+}
+
+/// A worker whose lease ran out while it waited on lore: another pass reclaims the row, and the first
+/// one's answer, whether a walk, a failure to back off or an Invalid to drop, touches nothing.
+#[tokio::test]
+async fn a_worker_whose_lease_ran_out_cannot_delete_or_delay_the_reclaimed_check() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let repository = lore_id();
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        let _serial = PASSES.lock().await;
+        let failures: [Option<fn() -> Error>; 3] =
+            [None, Some(|| Error::unavailable("fake lore down")), Some(|| Error::invalid("fake lore: bad range"))];
+        for failure in failures {
+            let (source, target) = (lore_id(), lore_id());
+            let mr = open_request(&f, &repository, &source, &target).await;
+            f.lore.merged.lock().unwrap().push(head_of(&source));
+            let gates = [(Arc::new(Notify::new()), Arc::new(Notify::new())), (Arc::new(Notify::new()), Arc::new(Notify::new()))];
+            f.lore.gates.lock().unwrap().extend(gates.iter().cloned());
+            push(&f, &p, &repository, &target, &rev('a'), &rev('b')).await;
+
+            let spawn_pass = || {
+                let (f, repository) = (f.clone(), repository.clone());
+                tokio::spawn(async move { pass(&f, &repository).await })
+            };
+            let first = spawn_pass();
+            gates[0].0.notified().await;
+            make_due(&p, &repository).await;
+            let second = spawn_pass();
+            gates[1].0.notified().await;
+
+            *f.lore.failure.lock().unwrap() = failure;
+            gates[0].1.notify_one();
+            assert_eq!(first.await.unwrap(), vec![Outcome::Lost], "{failure:?}");
+            let leased: bool = sqlx::query_scalar(
+                "SELECT not_before > now() + interval '60 seconds' FROM review.merge_checks \
+                 WHERE repository = $1 AND target_branch = $2",
+            )
+            .bind(&repository)
+            .bind(&target)
+            .fetch_one(&p)
+            .await
+            .expect("the reclaimed row is still there");
+            assert!(leased, "the second claim's lease is untouched");
+            assert_eq!(stored(&f, &mr.id).await.state, STATE_OPEN, "the lost worker marked nothing");
+
+            *f.lore.failure.lock().unwrap() = None;
+            gates[1].1.notify_one();
+            assert_eq!(second.await.unwrap(), vec![Outcome::Done { merged: 1, truncated: false }]);
+            assert!(checks(&p, &repository, &target).await.is_empty());
+            assert_eq!(events_of(&p, "review.merged", &mr.id).await.len(), 1);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_push_between_creates_head_read_and_its_insert_ends_as_the_head() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, source, target) = (lore_id(), lore_id(), lore_id());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        let _serial = PASSES.lock().await;
+        // create read head_of(source); the push to d is delivered before its insert, so it moves nothing.
+        let mr = create_request(&f, &repository, &source, &target).await;
+        assert_eq!(rechecks(&p, &repository).await, vec![(mr.id.clone(), head_of(&source))]);
+        f.lore.heads.lock().unwrap().insert(source.clone(), rev('d'));
+        f.lore.merged.lock().unwrap().push(rev('d'));
+
+        let outcomes = pass(&f, &repository).await;
+        assert_eq!(outcomes, vec![Outcome::Rechecked { moved: true }, Outcome::Done { merged: 1, truncated: false }]);
+        assert!(rechecks(&p, &repository).await.is_empty());
+        let merged = stored(&f, &mr.id).await;
+        assert_eq!((merged.source_head.as_str(), merged.state.as_str()), (rev('d').as_str(), "merged"));
+        let events = events_of(&p, "review.merged", &mr.id).await;
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["source_head"].as_str(), Some(rev('d').as_str()));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_source_recheck_never_overwrites_a_newer_head() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, source, target) = (lore_id(), lore_id(), lore_id());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        let _serial = PASSES.lock().await;
+        let mr = create_request(&f, &repository, &source, &target).await;
+        push(&f, &p, &repository, &source, &head_of(&source), &rev('e')).await;
+        // The re-check reads an older head than the push it runs after.
+        f.lore.heads.lock().unwrap().insert(source.clone(), rev('d'));
+
+        let outcomes = pass(&f, &repository).await;
+        assert!(outcomes.contains(&Outcome::Rechecked { moved: false }), "{outcomes:?}");
+        assert_eq!(stored(&f, &mr.id).await.source_head, rev('e'));
+
+        let closed = create_request(&f, &repository, &lore_id(), &target).await;
+        f.svc.close(Identity::player(&closed.author_id), closed.id.clone()).await.unwrap();
+        f.lore.heads.lock().unwrap().insert(closed.source_branch.clone(), rev('c'));
+        assert_eq!(pass(&f, &repository).await, vec![Outcome::Rechecked { moved: true }], "a closed request moves, unchecked");
+        assert_eq!(stored(&f, &closed.id).await.source_head, rev('c'));
+
+        let merged = create_request(&f, &repository, &lore_id(), &target).await;
+        sqlx::query("UPDATE review.merge_requests SET state = 'merged' WHERE id = $1::uuid")
+            .bind(&merged.id)
+            .execute(&p)
+            .await
+            .unwrap();
+        f.lore.heads.lock().unwrap().insert(merged.source_branch.clone(), rev('c'));
+        assert_eq!(pass(&f, &repository).await, vec![Outcome::Rechecked { moved: false }], "a merged request never moves");
+        assert_eq!(stored(&f, &merged.id).await.source_head, merged.source_head);
     })
     .await;
 }
@@ -318,18 +530,16 @@ async fn a_source_pushed_while_closed_is_the_head_after_reopen() {
         let mr = open_request(&f, &repository, &source, &target).await;
         let author = Identity::player(&mr.author_id);
         f.svc.close(author.clone(), mr.id.clone()).await.unwrap();
-        f.lore.heads.lock().unwrap().insert(source.clone(), rev('d'));
         push(&f, &p, &repository, &source, &head_of(&source), &rev('d')).await;
-        assert_eq!(stored(&f, &mr.id).await.source_head, head_of(&source), "a closed request is not tracked");
+        assert_eq!(stored(&f, &mr.id).await.source_head, rev('d'), "a closed request is tracked");
+        assert!(checks(&p, &repository, &target).await.is_empty(), "a closed request queues no check");
 
+        // reopen asks lore nothing: a deleted source keeps its last head.
         f.lore.unknown.lock().unwrap().push(source.clone());
-        let gone = f.svc.reopen(author.clone(), mr.id.clone()).await;
-        assert_err(gone, Status::NotFound, UNKNOWN_BRANCH, "a source lore does not know, as at create");
-        assert_eq!(stored(&f, &mr.id).await.state, STATE_CLOSED);
-        assert!(checks(&p, &repository, &target).await.is_empty());
-        f.lore.unknown.lock().unwrap().clear();
-
+        *f.lore.unavailable.lock().unwrap() = true;
         let reopened = f.svc.reopen(author, mr.id.clone()).await.unwrap();
+        *f.lore.unavailable.lock().unwrap() = false;
+        assert_eq!(reopened.state, STATE_OPEN);
         assert_eq!(reopened.source_head, rev('d'));
         assert_eq!(stored(&f, &mr.id).await.source_head, rev('d'));
         assert_eq!(checks(&p, &repository, &target).await, vec![(mr.base_head.clone(), String::new(), 0, true)]);

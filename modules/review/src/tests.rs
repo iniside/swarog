@@ -155,17 +155,21 @@ struct FakeLore {
     no_head: Mutex<Vec<String>>,
     /// Heads that differ from [`head_of`].
     heads: Mutex<HashMap<String, String>>,
-    /// The repositories whose merge checks this fake answers; any other is Unavailable, so a pass
-    /// in one test only backs off another test's rows.
+    /// The repositories whose merge checks this fake answers; once one is named, any other is
+    /// Unavailable, so a pass in one test only backs off another test's rows.
     repositories: Mutex<Vec<String>>,
     /// The heads every target's history holds.
     merged: Mutex<Vec<String>>,
+    /// Every call answers Unavailable.
     unavailable: Mutex<bool>,
+    /// What `merged_heads` answers instead of its walk.
+    failure: Mutex<Option<fn() -> Error>>,
     truncated: Mutex<bool>,
     /// `(head, stop_at, candidates)` of each answered `merged_heads`.
     calls: Mutex<Vec<(String, String, usize)>>,
-    /// `(entered, release)`: a `merged_heads` call signals `entered` and waits for `release`.
-    gate: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    /// `(entered, release)` pairs: each `merged_heads` call takes the first, signals `entered` and
+    /// waits for `release`.
+    gates: Mutex<std::collections::VecDeque<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
 }
 
 fn head_of(branch: &str) -> String {
@@ -174,7 +178,11 @@ fn head_of(branch: &str) -> String {
 
 #[async_trait]
 impl Revisions for FakeLore {
-    async fn branch_head(&self, _repository: String, branch: String) -> Result<BranchHead, Error> {
+    async fn branch_head(&self, repository: String, branch: String) -> Result<BranchHead, Error> {
+        let repositories = self.repositories.lock().unwrap().clone();
+        if *self.unavailable.lock().unwrap() || !(repositories.is_empty() || repositories.contains(&repository)) {
+            return Err(Error::unavailable("fake lore down"));
+        }
         if self.unknown.lock().unwrap().contains(&branch) {
             return Err(Error::not_found(UNKNOWN_BRANCH));
         }
@@ -191,13 +199,16 @@ impl Revisions for FakeLore {
             return Err(Error::unavailable("fake lore: another test's repository"));
         }
         self.calls.lock().unwrap().push((head, stop_at, candidates.len()));
-        let gate = self.gate.lock().unwrap().clone();
+        let gate = self.gates.lock().unwrap().pop_front();
         if let Some((entered, release)) = gate {
             entered.notify_one();
             release.notified().await;
         }
         if *self.unavailable.lock().unwrap() {
             return Err(Error::unavailable("fake lore down"));
+        }
+        if let Some(failure) = *self.failure.lock().unwrap() {
+            return Err(failure());
         }
         let merged = self.merged.lock().unwrap();
         Ok(MergedHeads {
@@ -1679,8 +1690,9 @@ async fn close_and_reopen_move_the_state_and_refuse_a_merged_or_duplicate_reques
         assert_eq!(events_of(&p, "review.reopened", &mr.id).await.len(), 1);
 
         set_state(&p, &mr.id, "merged").await;
+        *f.lore.unavailable.lock().unwrap() = true;
         let reopen_merged = f.svc.reopen(Identity::player(&author), mr.id.clone()).await;
-        assert_err(reopen_merged, Status::Conflict, MERGED_IS_FINAL, "reopen of a merged request");
+        assert_err(reopen_merged, Status::Conflict, MERGED_IS_FINAL, "reopen of a merged request, lore down or not");
         let close_merged = f.svc.close(Identity::player(&author), mr.id.clone()).await;
         assert_err(close_merged, Status::Conflict, NOT_OPEN, "close of a merged request");
         assert_eq!(events_of(&p, "review.reopened", &mr.id).await.len(), 1, "a refused reopen emits nothing");
