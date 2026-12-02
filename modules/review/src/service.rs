@@ -36,6 +36,11 @@ pub(crate) const OPEN_EXISTS: &str = "an open merge request already exists for t
 
 pub(crate) const MALFORMED_CURSOR: &str = "cursor is malformed";
 
+/// The largest cursor position: 9999-12-31T23:59:59.999999Z in microseconds since the epoch.
+/// A position outside `0..=MAX_CURSOR_MICROS` is malformed, so a forged cursor can never reach
+/// Postgres as an out-of-range timestamp.
+pub(crate) const MAX_CURSOR_MICROS: i64 = 253_402_300_799_999_999;
+
 /// The ops later review steps implement.
 pub(crate) const NOT_SERVED: &str = "review: this operation is not served yet";
 
@@ -102,7 +107,7 @@ pub(crate) fn decode_cursor(cursor: &str) -> Result<Option<Position>, Error> {
     let text = String::from_utf8(raw).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
     let (micros, id) = text.split_once('|').ok_or_else(|| Error::invalid(MALFORMED_CURSOR))?;
     let micros: i64 = micros.parse().map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
-    if !is_uuid_text(id) {
+    if !(0..=MAX_CURSOR_MICROS).contains(&micros) || !is_uuid_text(id) {
         return Err(Error::invalid(MALFORMED_CURSOR));
     }
     Ok(Some((micros, id.to_string())))

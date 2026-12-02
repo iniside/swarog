@@ -1,6 +1,7 @@
 //! review tests. The cursor and limit codecs are pure; the op tests drive the real `Service` against
 //! the local Postgres through a real durable plane, over in-memory authz, lore and directory fakes
-//! (never another module's impl crate). They SKIP cleanly when the local DB is unreachable.
+//! (never another module's impl crate). An unreachable local DB fails them (`testdb::test_pool`
+//! panics) unless `TESTDB_ALLOW_SKIP` is on, when they skip.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -21,13 +22,12 @@ use sqlx::PgPool;
 use testdb::test_pool;
 
 use crate::service::{
-    decode_cursor, encode_cursor, resolve_limit, NO_MERGE_REQUEST, NO_REPOSITORY, OPEN_EXISTS, UNKNOWN_REVIEWER,
+    decode_cursor, encode_cursor, resolve_limit, MALFORMED_CURSOR, MAX_CURSOR_MICROS, NO_MERGE_REQUEST, NO_REPOSITORY,
+    OPEN_EXISTS, UNKNOWN_REVIEWER,
 };
 use crate::{Review, Service};
 
 const ID: &str = "0b7a1c6e-3f1d-4b8e-9a2c-5d4e3f2a1b0c";
-
-const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 #[test]
 fn cursor_round_trips() {
@@ -43,6 +43,15 @@ fn malformed_or_oversized_cursor_is_invalid() {
     }
     let long = "A".repeat(MAX_CURSOR_BYTES + 1);
     assert_eq!(decode_cursor(&long).unwrap_err().status, opsapi::Status::Invalid);
+    // A position Postgres cannot turn into a timestamp is malformed, not an Internal from the store.
+    for micros in [-1, i64::MIN, MAX_CURSOR_MICROS + 1, i64::MAX] {
+        let e = decode_cursor(&encode_cursor(&(micros, ID.to_string()))).unwrap_err();
+        assert_eq!(e.status, opsapi::Status::Invalid, "{micros}");
+        assert_eq!(e.msg, MALFORMED_CURSOR, "{micros}");
+    }
+    for micros in [0, MAX_CURSOR_MICROS] {
+        assert!(decode_cursor(&encode_cursor(&(micros, ID.to_string()))).unwrap().is_some(), "{micros}");
+    }
 }
 
 #[test]
@@ -197,8 +206,7 @@ impl Directory for FakeDirectory {
 // ---- harness ----
 
 async fn ensure_schema(pool: &PgPool) {
-    let dsn = std::env::var("DATABASE_URL").unwrap_or_else(|_| DEFAULT_DSN.to_string());
-    asyncevents::Plane::new(pool.clone(), dsn).unwrap().migrate().await.unwrap();
+    asyncevents::Plane::new(pool.clone(), testdb::dsn()).unwrap().migrate().await.unwrap();
     let ctx = Context::with_db(pool.clone());
     let module = Review::new();
     module.register(&ctx).unwrap();
@@ -494,8 +502,9 @@ async fn a_second_open_request_for_the_same_branches_is_conflict() {
     .await;
 }
 
-/// What, title, description, draft, labels and reviewers of one refused `create`.
-type CreateCase = (&'static str, String, String, i64, Vec<String>, Vec<String>);
+/// What, the refusal's message, title, description, draft, labels and reviewers of one refused
+/// `create`.
+type CreateCase = (&'static str, String, String, String, i64, Vec<String>, Vec<String>);
 
 #[tokio::test]
 async fn malformed_ids_same_branch_and_bounds_are_invalid() {
@@ -510,29 +519,85 @@ async fn malformed_ids_same_branch_and_bounds_are_invalid() {
         let same = create_plain(&f, &author, &repository, &source, &source).await;
         assert_err(same, Status::Invalid, "must differ", "source == target");
         for bad in [repository.to_uppercase(), repository[1..].to_string(), String::new()] {
-            let e = create_plain(&f, &author, &bad, &source, &target).await.unwrap_err();
-            assert_eq!(e.status, Status::Invalid, "repository {bad}");
-            let e = create_plain(&f, &author, &repository, &bad, &target).await.unwrap_err();
-            assert_eq!(e.status, Status::Invalid, "source {bad}");
+            let refused = create_plain(&f, &author, &bad, &source, &target).await;
+            assert_err(refused, Status::Invalid, "repository must be", &format!("repository {bad}"));
+            let refused = create_plain(&f, &author, &repository, &bad, &target).await;
+            assert_err(refused, Status::Invalid, "source_branch must be", &format!("source {bad}"));
+            let refused = create_plain(&f, &author, &repository, &source, &bad).await;
+            assert_err(refused, Status::Invalid, "target_branch must be", &format!("target {bad}"));
         }
 
+        // Every reviewer handle is a known player, so only a bound can refuse them.
+        let handles: Vec<String> = (0..=MAX_REVIEWERS).map(|i| format!("Rev{i}#{i:04}")).collect();
+        let long_handle = "h".repeat(MAX_HANDLE_BYTES + 1);
+        for handle in handles.iter().chain([&long_handle]) {
+            f.directory.insert(&player(), handle);
+        }
         let ok_title = "t".to_string();
         let label = |n: usize| (0..n).map(|i| format!("l{i}")).collect::<Vec<_>>();
         let cases: Vec<CreateCase> = vec![
-            ("empty title", String::new(), String::new(), 0, vec![], vec![]),
-            ("long title", "t".repeat(MAX_TITLE_BYTES + 1), String::new(), 0, vec![], vec![]),
-            ("long description", ok_title.clone(), "d".repeat(MAX_DESCRIPTION_BYTES + 1), 0, vec![], vec![]),
-            ("draft 2", ok_title.clone(), String::new(), 2, vec![], vec![]),
-            ("draft -1", ok_title.clone(), String::new(), -1, vec![], vec![]),
-            ("too many labels", ok_title.clone(), String::new(), 0, label(MAX_LABELS + 1), vec![]),
-            ("empty label", ok_title.clone(), String::new(), 0, vec![String::new()], vec![]),
-            ("long label", ok_title.clone(), String::new(), 0, vec!["l".repeat(MAX_LABEL_BYTES + 1)], vec![]),
-            ("repeated label", ok_title.clone(), String::new(), 0, vec!["a".into(), "a".into()], vec![]),
-            ("too many reviewers", ok_title.clone(), String::new(), 0, vec![], label(MAX_REVIEWERS + 1)),
-            ("long handle", ok_title.clone(), String::new(), 0, vec![], vec!["h".repeat(MAX_HANDLE_BYTES + 1)]),
+            ("empty title", "title must be".into(), String::new(), String::new(), 0, vec![], vec![]),
+            ("long title", "title must be".into(), "t".repeat(MAX_TITLE_BYTES + 1), String::new(), 0, vec![], vec![]),
+            (
+                "long description",
+                "description exceeds".into(),
+                ok_title.clone(),
+                "d".repeat(MAX_DESCRIPTION_BYTES + 1),
+                0,
+                vec![],
+                vec![],
+            ),
+            ("draft 2", "draft must be".into(), ok_title.clone(), String::new(), 2, vec![], vec![]),
+            ("draft -1", "draft must be".into(), ok_title.clone(), String::new(), -1, vec![], vec![]),
+            (
+                "too many labels",
+                format!("at most {MAX_LABELS} labels"),
+                ok_title.clone(),
+                String::new(),
+                0,
+                label(MAX_LABELS + 1),
+                vec![],
+            ),
+            ("empty label", "a label must be".into(), ok_title.clone(), String::new(), 0, vec![String::new()], vec![]),
+            (
+                "long label",
+                "a label must be".into(),
+                ok_title.clone(),
+                String::new(),
+                0,
+                vec!["l".repeat(MAX_LABEL_BYTES + 1)],
+                vec![],
+            ),
+            (
+                "repeated label",
+                "a label is repeated".into(),
+                ok_title.clone(),
+                String::new(),
+                0,
+                vec!["a".into(), "a".into()],
+                vec![],
+            ),
+            (
+                "too many reviewers",
+                format!("at most {MAX_REVIEWERS} reviewers"),
+                ok_title.clone(),
+                String::new(),
+                0,
+                vec![],
+                handles.clone(),
+            ),
+            (
+                "long handle",
+                "a reviewer handle exceeds".into(),
+                ok_title.clone(),
+                String::new(),
+                0,
+                vec![],
+                vec![long_handle.clone()],
+            ),
         ];
-        for (what, title, description, draft, labels, reviewers) in cases {
-            let e = f
+        for (what, msg, title, description, draft, labels, reviewers) in cases {
+            let refused = f
                 .svc
                 .create(
                     Identity::player(&author),
@@ -545,12 +610,14 @@ async fn malformed_ids_same_branch_and_bounds_are_invalid() {
                     labels,
                     reviewers,
                 )
-                .await
-                .unwrap_err();
-            assert_eq!(e.status, Status::Invalid, "{what}: {}", e.msg);
+                .await;
+            assert_err(refused, Status::Invalid, &msg, what);
         }
-        // The caps themselves are accepted.
-        f.svc
+        // The caps themselves are accepted: the longest title, description and labels, the most
+        // labels and the most (known) reviewers.
+        let cap_labels: Vec<String> = (0..MAX_LABELS).map(|i| format!("{i:l<MAX_LABEL_BYTES$}")).collect();
+        let at_cap = f
+            .svc
             .create(
                 Identity::player(&author),
                 repository.clone(),
@@ -559,11 +626,15 @@ async fn malformed_ids_same_branch_and_bounds_are_invalid() {
                 "t".repeat(MAX_TITLE_BYTES),
                 "d".repeat(MAX_DESCRIPTION_BYTES),
                 0,
-                vec!["l".repeat(MAX_LABEL_BYTES)],
-                Vec::new(),
+                cap_labels.clone(),
+                handles[..MAX_REVIEWERS].to_vec(),
             )
             .await
             .unwrap();
+        assert_eq!(at_cap.labels, cap_labels);
+        let view = f.svc.get(Identity::player(&author), at_cap.id.clone(), String::new(), 0).await.unwrap();
+        let named: Vec<String> = view.reviewers.into_iter().map(|r| r.handle).collect();
+        assert_eq!(named, handles[..MAX_REVIEWERS].to_vec());
         assert_eq!(rows_in(&p, &repository).await, 1);
     })
     .await;
