@@ -156,9 +156,11 @@ Lore paths are relative to the read-only v0.14.0 clone.
    again and nothing from before the unregister survives. A player purge deletes the player's MRs and viewed-file
    rows and clears the handle snapshot on their comments and reviewer rows (R5). Before its first row write the player
    sweep locks, in one sorted set, the repositories of every row it writes (authored MRs, comments, reviewer rows), so
-   a row is only ever written under its repository's lock. Every write op that stores a row attributed to the caller
-   checks the purged-player tombstone under a per-player advisory lock that the player sweep also takes (precedent
-   `party`); the player lock is always taken before any repository lock. Each repository has a registration
+   a row is only ever written under its repository's lock; viewed-file rows are the exception, since only `viewed`
+   writes them and the player lock fences it. Every write op that stores a row attributed to a player (the caller, or
+   a reviewer named by `create` or `set_reviewers`) checks the purged-player tombstone under a per-player advisory
+   lock that the player sweep also takes (precedent `party`); player locks are taken in lock-key order and always
+   before any repository lock. Each repository has a registration
    generation that is never deleted and that every `unregistered` raises; `create` reads it before its `read` check
    and compares it under the repository lock, so a create that checked access before an unregister never inserts
    under the re-registration. A swept tombstone not marked "clear after sweep" answers NotFound; Unavailable only
