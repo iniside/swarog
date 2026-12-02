@@ -501,8 +501,9 @@ _None._
   The portal passes query values through as decoded (core/admin/src/routes.rs:680), and PostgreSQL rejects a NUL byte
   in a text value. Step 10d1d refuses control characters only in cursor parsers. Filters and searches that bind text,
   such as the apikeys `role` filter (modules/apikeys/src/admin.rs:93, length-checked only) and lore's `search`
-  through `contains_pattern`, probably answer Internal for `%00`. Not verified. Sweep every provider's text
-  filters and refuse control characters as Invalid. Source: core-reviewer of 99020148 (2026-12-02).
+  through `contains_pattern`, probably answer Internal for `%00`; also the apikeys search box (admin.rs:81) and
+  lore's `PARAM_REPO`/`PARAM_TYPE` (modules/lore/src/admin.rs:506, :534). Not verified. One fix point would be
+  refusing NUL in the portal's query decode instead of per parameter. Source: core-reviewer of 99020148 (2026-12-02).
 
 ### Deferred
 
