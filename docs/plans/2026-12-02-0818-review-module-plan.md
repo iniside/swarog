@@ -121,7 +121,10 @@ Lore paths are relative to the read-only v0.14.0 clone.
 5. **Source head tracking**: `lore.branch_pushed` on a branch that is the source of an open MR updates that MR's
    source head in the delivery transaction (no remote call there) and queues a `merge_checks` row against the MR's
    target (stop_at = the MR's base head, head = the target head lore reports at check time), because the bridge may
-   deliver "source moved" after "target merged" in one sweep.
+   deliver "source moved" after "target merged" in one sweep. `reopen` re-anchors a closed MR the same way: it reads
+   the source head through `loreapi::branch_head` before its transaction (as `create` does, with the same answers
+   for a missing branch or an unreachable lore), and in the reopen transaction sets that head and queues a
+   `merge_checks` row against the target, since pushes while the MR was closed were not tracked.
 6. **Merged detection**: `lore.branch_pushed` on a branch that is the target of open MRs inserts one
    `merge_checks` row (repository, target, previous_head, head) in the delivery transaction; a worker started in
    `start` drains rows (`FOR UPDATE SKIP LOCKED`, so replicas never double-process), calls
@@ -250,11 +253,13 @@ Per-step verification is the touched crates' tests or a build (owner 2026-12-01)
 
 ### Step 10e: source tracking and merged detection
 
-- (a) `modules/review`: `lore.branch_pushed` subscription (invariants 5-6), `merge_checks` worker and its readiness check.
+- (a) `modules/review`: `lore.branch_pushed` subscription (invariants 5-6), `merge_checks` worker and its readiness check,
+  and `reopen` re-anchoring (invariant 5).
   The `merge_checks` columns 10d1 chose may change here; the rollout is DROP SCHEMA review CASCADE and a fresh boot.
 - (c) Tests with a fake `loreapi`: a target push marks the matching MR merged and emits once; Unavailable keeps the
   row; two workers never both process a row; a source push after the target push still ends merged; a closed MR is
-  not marked; a truncated answer warns; candidates are chunked.
+  not marked; a truncated answer warns; candidates are chunked; a source pushed while the MR was closed is the MR's
+  head after reopen; a target that merged the source while the MR was closed ends merged after reopen.
 - (d) `[opus]` core-implementer.
 
 ### Step 10f: purge
@@ -348,3 +353,6 @@ Execution order: 10a1, 10a2, 10b, 10c, 10d1, 10d1b, 10d1c, 10d1d, 10d2, 10d3, 10
   dependency, the fleet snapshot) moves from 10g into the 10d1c review fix; the weles fleet and env golden leave the
   plan (weles is outside the current roadmap); `conformancecheck` stays red on the input-policy drift of the nine
   unimplemented ops until 10d3, with no placeholder rows committed.
+- 2026-12-02, owner ruling on the 10d3 review ("popraw 1 i 2"): head tracking and merged detection covered only open
+  MRs, so a reopened MR kept a stale source head and a merge made while it was closed was never detected. Invariant 5
+  now has `reopen` read the source head and queue a merge check; 10e implements and tests it.
