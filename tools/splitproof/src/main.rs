@@ -538,7 +538,7 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lore_bridge
     // resolved through `LocalSink` with no backplane in between.
     party_assertions(ctx, pool, p, &m, &jar, "m").await?;
 
-    // --- Account deletion parity: the same eleven assertions with accounts, all eight
+    // --- Account deletion parity: the same eleven assertions with accounts, all eleven
     // `player.deleted` consumers, the scheduler and the front door in ONE process. The event
     // still travels the durable log and each consumer still owns two checkpoints — the
     // topology is the only difference. `edge` is `None` because the monolith hosts no internal
@@ -3462,7 +3462,7 @@ async fn deletion_checks(
         (&deleted_event_id, &fire), tag,
     ).await?;
 
-    // ---- [DL10] audit, the eighth consumer ---------------------------------------------------
+    // ---- [DL10] audit, the ledger consumer ---------------------------------------------------
     let audit_row = poll_count(
         pool,
         "SELECT count(*) FROM audit.log WHERE topic = 'player.deleted' AND payload->>'player_id' = $1",
