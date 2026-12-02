@@ -80,6 +80,7 @@ cp.invoke	req.entity.kind	wire
 cp.invoke	req.input.<key>	wire
 cp.invoke	req.input.<value>	wire
 cp.invoke	req.item	wire
+cp.invoke	req.items	wire
 cp.invoke	req.module	wire
 cp.invoke	req.operator	wire
 cp.invoke	req.reason	wire
@@ -100,6 +101,7 @@ cp.prepare	req.action	wire
 cp.prepare	req.entity.id	wire
 cp.prepare	req.entity.kind	wire
 cp.prepare	req.item	wire
+cp.prepare	req.items	wire
 cp.prepare	req.module	wire
 cp.prepare	req.operator	wire
 cp.search	req.kind	wire
@@ -131,6 +133,12 @@ groups.roleOf	group_id	wire
 groups.roleOf	player_id	wire
 inventory.grant	item_id	external
 inventory.listCharacter	character_id	external
+lore.branchHead	branch	wire
+lore.branchHead	repository	wire
+lore.mergedHeads	candidates	wire
+lore.mergedHeads	head	wire
+lore.mergedHeads	repository	wire
+lore.mergedHeads	stop_at	wire
 match.report	Loser	external
 match.report	ReportId	external
 match.report	Winner	external

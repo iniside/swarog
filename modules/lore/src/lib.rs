@@ -56,6 +56,8 @@
 //! a `lore.locks` without `locked_at` (`CREATE TABLE IF NOT EXISTS` keeps an older table): the
 //! remedy is `DROP SCHEMA lore CASCADE` and a fresh boot, no data migration.
 
+pub mod conformance;
+
 mod admin;
 mod admin_reads;
 mod ancestry;

@@ -80,6 +80,7 @@ fn rpc_modules() -> Vec<(&'static str, Vec<opsapi::RouteBinding>)> {
         ("configapi::config_snapshot_rpc", configapi::config_snapshot_rpc::route_bindings()),
         ("inventoryapi::holdings_rpc", inventoryapi::holdings_rpc::route_bindings()),
         ("leaderboardapi::leaderboard_rpc", leaderboardapi::leaderboard_rpc::route_bindings()),
+        ("loreapi::revisions_rpc", loreapi::revisions_rpc::route_bindings()),
         ("matchapi::match_rpc", matchapi::match_rpc::route_bindings()),
         ("ratingapi::mmr_reader_rpc", ratingapi::mmr_reader_rpc::route_bindings()),
         ("walletapi::wallet_rpc", walletapi::wallet_rpc::route_bindings()),

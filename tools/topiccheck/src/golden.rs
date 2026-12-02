@@ -283,6 +283,13 @@ fn rpc_modules() -> Vec<RpcModule> {
             authzapi::authz_query_rpc::describe().ops,
         ),
         (
+            "loreapi::revisions_rpc",
+            loreapi::revisions_rpc::route_bindings(),
+            loreapi::revisions_rpc::wire_ops(),
+            loreapi::revisions_rpc::body_shapes(),
+            loreapi::revisions_rpc::describe().ops,
+        ),
+        (
             "controlplane::control_plane_rpc",
             controlplane::control_plane_rpc::route_bindings(),
             controlplane::control_plane_rpc::wire_ops(),

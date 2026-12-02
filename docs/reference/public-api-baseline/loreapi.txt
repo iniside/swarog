@@ -1,0 +1,128 @@
+# cargo-public-api 0.52.0 -- regenerate via cargo run -p verifyctl -- --bless-public-api
+ Documenting loreapi v0.1.0 (G:\Projects\swarog\api\lore\api)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.90s
+pub mod loreapi
+pub mod loreapi::revisions_rpc
+pub struct loreapi::revisions_rpc::BranchHeadRequest
+pub loreapi::revisions_rpc::BranchHeadRequest::branch: alloc::string::String
+pub loreapi::revisions_rpc::BranchHeadRequest::repository: alloc::string::String
+impl serde_core::ser::Serialize for loreapi::revisions_rpc::BranchHeadRequest
+pub fn loreapi::revisions_rpc::BranchHeadRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for loreapi::revisions_rpc::BranchHeadRequest
+pub fn loreapi::revisions_rpc::BranchHeadRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for loreapi::revisions_rpc::BranchHeadRequest
+impl core::marker::Freeze for loreapi::revisions_rpc::BranchHeadRequest
+impl core::marker::Send for loreapi::revisions_rpc::BranchHeadRequest
+impl core::marker::Sync for loreapi::revisions_rpc::BranchHeadRequest
+impl core::marker::Unpin for loreapi::revisions_rpc::BranchHeadRequest
+impl core::marker::UnsafeUnpin for loreapi::revisions_rpc::BranchHeadRequest
+impl core::panic::unwind_safe::RefUnwindSafe for loreapi::revisions_rpc::BranchHeadRequest
+impl core::panic::unwind_safe::UnwindSafe for loreapi::revisions_rpc::BranchHeadRequest
+pub struct loreapi::revisions_rpc::BranchHeadResponse
+pub loreapi::revisions_rpc::BranchHeadResponse::err: alloc::string::String
+pub loreapi::revisions_rpc::BranchHeadResponse::status: opsapi::Status
+pub loreapi::revisions_rpc::BranchHeadResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for loreapi::revisions_rpc::BranchHeadResponse
+pub fn loreapi::revisions_rpc::BranchHeadResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for loreapi::revisions_rpc::BranchHeadResponse
+pub fn loreapi::revisions_rpc::BranchHeadResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for loreapi::revisions_rpc::BranchHeadResponse
+impl core::marker::Freeze for loreapi::revisions_rpc::BranchHeadResponse
+impl core::marker::Send for loreapi::revisions_rpc::BranchHeadResponse
+impl core::marker::Sync for loreapi::revisions_rpc::BranchHeadResponse
+impl core::marker::Unpin for loreapi::revisions_rpc::BranchHeadResponse
+impl core::marker::UnsafeUnpin for loreapi::revisions_rpc::BranchHeadResponse
+impl core::panic::unwind_safe::RefUnwindSafe for loreapi::revisions_rpc::BranchHeadResponse
+impl core::panic::unwind_safe::UnwindSafe for loreapi::revisions_rpc::BranchHeadResponse
+pub struct loreapi::revisions_rpc::MergedHeadsRequest
+pub loreapi::revisions_rpc::MergedHeadsRequest::candidates: alloc::vec::Vec<alloc::string::String>
+pub loreapi::revisions_rpc::MergedHeadsRequest::head: alloc::string::String
+pub loreapi::revisions_rpc::MergedHeadsRequest::repository: alloc::string::String
+pub loreapi::revisions_rpc::MergedHeadsRequest::stop_at: alloc::string::String
+impl serde_core::ser::Serialize for loreapi::revisions_rpc::MergedHeadsRequest
+pub fn loreapi::revisions_rpc::MergedHeadsRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for loreapi::revisions_rpc::MergedHeadsRequest
+pub fn loreapi::revisions_rpc::MergedHeadsRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for loreapi::revisions_rpc::MergedHeadsRequest
+impl core::marker::Freeze for loreapi::revisions_rpc::MergedHeadsRequest
+impl core::marker::Send for loreapi::revisions_rpc::MergedHeadsRequest
+impl core::marker::Sync for loreapi::revisions_rpc::MergedHeadsRequest
+impl core::marker::Unpin for loreapi::revisions_rpc::MergedHeadsRequest
+impl core::marker::UnsafeUnpin for loreapi::revisions_rpc::MergedHeadsRequest
+impl core::panic::unwind_safe::RefUnwindSafe for loreapi::revisions_rpc::MergedHeadsRequest
+impl core::panic::unwind_safe::UnwindSafe for loreapi::revisions_rpc::MergedHeadsRequest
+pub struct loreapi::revisions_rpc::MergedHeadsResponse
+pub loreapi::revisions_rpc::MergedHeadsResponse::err: alloc::string::String
+pub loreapi::revisions_rpc::MergedHeadsResponse::status: opsapi::Status
+pub loreapi::revisions_rpc::MergedHeadsResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for loreapi::revisions_rpc::MergedHeadsResponse
+pub fn loreapi::revisions_rpc::MergedHeadsResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for loreapi::revisions_rpc::MergedHeadsResponse
+pub fn loreapi::revisions_rpc::MergedHeadsResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for loreapi::revisions_rpc::MergedHeadsResponse
+impl core::marker::Freeze for loreapi::revisions_rpc::MergedHeadsResponse
+impl core::marker::Send for loreapi::revisions_rpc::MergedHeadsResponse
+impl core::marker::Sync for loreapi::revisions_rpc::MergedHeadsResponse
+impl core::marker::Unpin for loreapi::revisions_rpc::MergedHeadsResponse
+impl core::marker::UnsafeUnpin for loreapi::revisions_rpc::MergedHeadsResponse
+impl core::panic::unwind_safe::RefUnwindSafe for loreapi::revisions_rpc::MergedHeadsResponse
+impl core::panic::unwind_safe::UnwindSafe for loreapi::revisions_rpc::MergedHeadsResponse
+pub const loreapi::revisions_rpc::METHOD_BRANCH_HEAD: &str
+pub const loreapi::revisions_rpc::METHOD_MERGED_HEADS: &str
+pub const loreapi::revisions_rpc::REGISTRY_KEY: &str
+pub fn loreapi::revisions_rpc::describe() -> opsapi::DescribeManifest
+pub fn loreapi::revisions_rpc::operations(alloc::rcs::arc::Arc<(dyn loreapi::Revisions + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
+pub fn loreapi::revisions_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
+pub fn loreapi::revisions_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
+pub struct loreapi::BranchHead
+pub loreapi::BranchHead::head: alloc::string::String
+pub loreapi::BranchHead::name: alloc::string::String
+impl core::clone::Clone for loreapi::BranchHead
+pub fn loreapi::BranchHead::clone(&self) -> Self
+impl core::cmp::Eq for loreapi::BranchHead
+impl core::cmp::PartialEq for loreapi::BranchHead
+pub fn loreapi::BranchHead::eq(&self, &Self) -> bool
+impl core::fmt::Debug for loreapi::BranchHead
+pub fn loreapi::BranchHead::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for loreapi::BranchHead
+impl serde_core::ser::Serialize for loreapi::BranchHead
+pub fn loreapi::BranchHead::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for loreapi::BranchHead
+pub fn loreapi::BranchHead::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for loreapi::BranchHead
+impl core::marker::Freeze for loreapi::BranchHead
+impl core::marker::Send for loreapi::BranchHead
+impl core::marker::Sync for loreapi::BranchHead
+impl core::marker::Unpin for loreapi::BranchHead
+impl core::marker::UnsafeUnpin for loreapi::BranchHead
+impl core::panic::unwind_safe::RefUnwindSafe for loreapi::BranchHead
+impl core::panic::unwind_safe::UnwindSafe for loreapi::BranchHead
+pub struct loreapi::MergedHeads
+pub loreapi::MergedHeads::merged: alloc::vec::Vec<alloc::string::String>
+pub loreapi::MergedHeads::truncated: bool
+impl core::clone::Clone for loreapi::MergedHeads
+pub fn loreapi::MergedHeads::clone(&self) -> Self
+impl core::cmp::Eq for loreapi::MergedHeads
+impl core::cmp::PartialEq for loreapi::MergedHeads
+pub fn loreapi::MergedHeads::eq(&self, &Self) -> bool
+impl core::fmt::Debug for loreapi::MergedHeads
+pub fn loreapi::MergedHeads::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for loreapi::MergedHeads
+impl serde_core::ser::Serialize for loreapi::MergedHeads
+pub fn loreapi::MergedHeads::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for loreapi::MergedHeads
+pub fn loreapi::MergedHeads::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for loreapi::MergedHeads
+impl core::marker::Freeze for loreapi::MergedHeads
+impl core::marker::Send for loreapi::MergedHeads
+impl core::marker::Sync for loreapi::MergedHeads
+impl core::marker::Unpin for loreapi::MergedHeads
+impl core::marker::UnsafeUnpin for loreapi::MergedHeads
+impl core::panic::unwind_safe::RefUnwindSafe for loreapi::MergedHeads
+impl core::panic::unwind_safe::UnwindSafe for loreapi::MergedHeads
+pub const loreapi::MAX_CANDIDATES: usize
+pub const loreapi::NO_HEAD: &str
+pub const loreapi::UNKNOWN_BRANCH: &str
+pub trait loreapi::Revisions: core::marker::Send + core::marker::Sync
+pub fn loreapi::Revisions::branch_head<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<loreapi::BranchHead, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn loreapi::Revisions::merged_heads<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, alloc::string::String, alloc::vec::Vec<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<loreapi::MergedHeads, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait

@@ -17,6 +17,7 @@ opsapi = { workspace = true }
 accountsapi = { workspace = true }
 apikeysapi = { workspace = true }
 authzapi = { workspace = true }
+loreapi = { workspace = true }
 charactersapi = { workspace = true }
 configapi = { workspace = true }
 inventoryapi = { workspace = true }

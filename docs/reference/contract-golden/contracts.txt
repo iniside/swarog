@@ -423,6 +423,8 @@ wire module=inventoryapi::holdings_rpc method=inventory.grant retry=Never
 wire module=inventoryapi::holdings_rpc method=inventory.listCharacter retry=OnceAfterReconnect
 wire module=inventoryapi::holdings_rpc method=inventory.listMine retry=OnceAfterReconnect
 wire module=leaderboardapi::leaderboard_rpc method=leaderboard.topScores retry=OnceAfterReconnect
+wire module=loreapi::revisions_rpc method=lore.branchHead retry=OnceAfterReconnect
+wire module=loreapi::revisions_rpc method=lore.mergedHeads retry=OnceAfterReconnect
 wire module=matchapi::match_rpc method=match.report retry=OnceAfterReconnect
 wire module=notificationsapi::player_rpc method=notifications.delete retry=Never
 wire module=notificationsapi::player_rpc method=notifications.list retry=OnceAfterReconnect
