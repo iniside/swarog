@@ -1,0 +1,254 @@
+# Review module (lore roadmap step 10)
+
+Status: approved by the owner 2026-12-02 ("a plan zakceptowany na punkt 10")
+
+Parent: `docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md` (Step 10, :475-495).
+
+## Context
+
+**Requested outcome (owner, 2026-12-02):** "mozemy zaczac plan dla review". Players open merge requests
+between two branches of a Lore repository, comment on files and lines, review (approve / request changes),
+close and reopen them; Swarog marks an MR merged when the target branch's new head contains the source head.
+
+**Owner decisions (2026-12-02, "moze byc z rekomendacjami"):**
+- R1 Merged detection: `lore` decodes `parent[1]` from each `RevisionList` item's `state` bytes, fail-closed
+  (magic, format, length and hash checked against the signature, as Lore's own `lore-revision/src/find.rs:519-536`).
+  Squash and cherry-pick leave no parent link: those MRs are closed by hand (`close`).
+- R2 Authorization: `read` on the repository (authz kind `lore`) allows list, create, comment, review, close,
+  reopen. No new action or kind. Anyone with `read` may close or reopen; only the author edits the MR (invariant 3).
+- R3 No required-approvals setting; approvals are advisory and only counted.
+- R4 `lore.repository_changed{unregistered}` drops every MR of that repository (tombstone + sweep).
+- R5 A deleted player's comments and reviews stay, shown as a deleted user (author id kept, handle cleared); their
+  authored MRs and their viewed-file rows are deleted.
+- R6 An MR names its source and target by branch id (a rename emits no event: `docs/todo/lore.md:127`).
+- R7 `authz` is a plain stub (no answer = review ops Unavailable). `lore` is required too, but only merge detection
+  and `create` (which reads the heads) call it; the other ops never touch it. `accounts` is required for
+  `accountsapi::Directory` (handles for payloads and reviewer lookup, the friends precedent
+  `modules/friends/src/lib.rs:97-98`).
+- R8 No admin page for review in this plan.
+- R9 Step 11 (notifications) covers `review.*` and `lore.lock_changed` only; "release request" is out.
+
+**Exclusions:** loreserver is never modified or built; no portal (roadmap steps 12-13), no notifications (step 11),
+no admin page, no C# client, no mention parsing (step 11 decides), no detection of squash/cherry-pick merges.
+
+### Verified facts the plan rests on
+
+Lore paths are relative to the read-only v0.14.0 clone.
+- Lore has no ancestry RPC. v1 `RevisionService` (`vendor/lore-wire/src/lore.revision.v1.rs:492-707`) has 8 RPCs;
+  `RevisionList` walks `parent[0]` only, 100 items per page (`lore-server/src/grpc/revision/v1/revision_list.rs:56,
+  661-678`), the start revision is always in the page (`lore.revision.v1.rs:367-374`).
+- Each `RevisionItem` (`vendor/lore-wire/src/lore.model.v1.rs:133-146`) carries `state`, the full `StateData`
+  header (`lore-revision/src/state.rs:1333-1364`) with `parent: [Hash;2]`; a non-zero `parent[1]` sets
+  `StateFlags::Merge` (`state.rs:305-318, 3531-3561`).
+- Merge paths (`lore-revision/src/branch/merge.rs:3071-3080, 5049-5131`, `lore-server/.../branch_push.rs:1176-1198,
+  1443-1492`): a client merge puts the source head in `parent[1]` of the target's new revision; a server-side
+  fast-forward merge wraps the pushed revision, so the source head is one more `parent[1]` hop away;
+  `reverse_parents` swaps the slots, so both parents are tested. Cherry-pick and revert clear `parent[1]`
+  (`merge.rs:3112,3147`).
+- `loreevents::BranchPushed {repository, branch, branch_name, previous_head, head, pushed_by, revision_number}`
+  (`api/lore/events/src/lib.rs:31-39`), all lore topics `MinRetention{30}`; `RepositoryChanged.change` is
+  `registered`/`unregistered`; lore lets the same id register again after an unregister. The bridge runs only with `LORE_GRPC_URL` and the bridge credentials set
+  (`.claude/rules/domain-modules.md` lore entry), so without it no push events arrive.
+- `lore` has no `api/lore/{api,rpc}` crate, no op and no edge face of its own; lore-svc already serves the admin
+  `cp.*` face on edge port 9019 (`tools/processctl/src/fleet.rs:906`). The loreserver client is
+  `modules/lore/src/client.rs:89-300` (service token, no `RevisionList` or `BranchGet` call yet).
+- `authzapi::AuthzQuery::actions(principal, kind, resource)` (`api/authz/api/src/lib.rs:378-390`); a repository's
+  resource id is 32 lowercase hex (`api/lore/events/src/lib.rs:4-5`).
+- Precedents: player ops and edge face `modules/groups/src/lib.rs:186-250`; typed durable subscriber
+  `modules/notifications/src/lib.rs:174-226`; tombstone + `player-purge` sweep `modules/authz/src/lib.rs:104-198`
+  and `projection.rs:17-36`; audit sinks `modules/audit/src/lib.rs:47-71`.
+- Touch list for a new module: the `add-game-module` skill's self-check (checkmodules `tools/checkmodules/src/lib.rs:57-61`,
+  fleet `tools/processctl/src/fleet.rs` + `fleet_tests.rs:202-221`, `weles/fleet.split.toml` + `weles/master/src/
+  manifest_tests.rs:289-300`, topiccheck `golden.rs:237-283`, opscatalog-gen `main.rs:75-90`, conformance
+  `policy.rs` + `input-fields.golden.tsv`, contract golden, public-api baselines, `cmd/server/src/lib.rs:52-69`,
+  gateway `describe_peer` `cmd/gateway-svc/src/lib.rs:146-153`).
+
+### Overlap
+
+- **lore** owns the loreserver client and token, so the revision walk lives there behind `loreapi`; review never
+  imports `lore_wire` or decodes Lore state (why not let review dial Lore: a second client and token, and Lore's
+  unversioned layout leaking into another module).
+- **authz** answers access; review keeps no permission table (why not a review kind: R2).
+- **notifications/audit** consume review events; review only emits (step 11 subscribes).
+
+## Invariants
+
+1. **`loreapi` (wire-only, no `#[http]`)** in `api/lore/api` + `api/lore/rpc`, served by `lore` on its edge face:
+   - `branch_head(repository, branch) -> {name, head}` from loreserver `BranchGet` (NotFound for an unknown branch);
+   - `merged_heads(repository, head, stop_at, candidates) -> {merged: Vec<String>, truncated: bool}`, at most
+     `MAX_CANDIDATES` = 100 candidates (more is Invalid; mapped in the conformance input policy). The walk follows
+     parent links from the anchor's own item only: a `RevisionList` page may hold revisions newer than the anchor
+     (`vendor/lore-wire/src/lore.revision.v1.rs:368-372`), and items not on the chain are ignored. From `head` it
+     follows `parent[0]`; a revision is "reached" when its signature or either parent is a candidate. It stops when
+     the current revision's signature is `stop_at` or either of its parents is `stop_at` (so a reversed-parents merge,
+     `lore-revision/src/branch/merge.rs:3074-3078`, ends at once). Each revision with non-zero `parent[1]` gets up to
+     `MERGE_HOPS` = 2 hops: the hopped revision's signature and both its parents are tested (a server fast-forward
+     merge wraps the pushed revision in `parent[1]`, `lore-server/src/grpc/handlers/branch_push.rs:1443-1445`, and that
+     revision may itself have reversed parents). The first-parent walk stops at `MAX_WALK` = 500 revisions and then
+     answers `truncated: true` with what it found.
+   - Fail-closed decoding (layout from `lore-revision/src/state.rs:1333-1364`): a 32-byte header (magic, format,
+     flags, reserved), `parent[0]` at bytes 32..64, `parent[1]` at 64..96; the item is accepted only when the length
+     equals the header size, magic and format equal Lore's constants, and `blake3(state)` equals the item's signature
+     (`Hash::hash_buffer` is `blake3::hash`, `lore-base/src/types/mod.rs:741-742`). A failure is Internal naming the
+     signature, never "not merged". New workspace dependency: `blake3` (pure Rust with its `pure` feature or default
+     features, checked against weles' C-free rule only if weles would link it; it does not).
+   - Without a configured loreserver both answer Unavailable.
+2. **Schema `review`**: `merge_requests` (id, repository, source branch id, target branch id, source head, base head
+   = the target head at create (roadmap "base head", for the portal's diff), title, description, author, author
+   handle, state open|closed|merged, draft, labels, created/updated, merged_at); `reviewers` (mr, player, handle,
+   state requested|approved|changes_requested); `comments` (mr, author, author handle, body, file, line, revision,
+   thread root, resolved, created); `viewed_files` (mr, player, file, revision); `merge_checks` (pending pushes);
+   `purged_players` and `purged_repositories` tombstones. Bounds on every string and list (title, body, labels,
+   reviewers) enforced in the op and mapped in the conformance input policy. Ids are opaque, not sequential.
+3. **Authorization**: every op asks `AuthzQuery::actions(caller, "lore", repository)` and needs `read`; an MR in a
+   repository the caller cannot read is NotFound, never Forbidden. Authz unreachable is Unavailable. Only the author
+   runs `update`; anyone with `read` comments, reviews, closes and reopens (R2). A merged MR cannot be reopened.
+4. **Player ops** (`#[http]`): `list` (by repository and state, keyset cursor in the body), `get` (MR with reviewers,
+   approvals count and comments page), `create`, `update` (title, description, draft, labels, reviewers),
+   `comment` (optional file/line/revision, optional thread root), `resolve` (thread), `review`
+   (approve | request changes, optional body), `viewed` (mark/unmark a file at a revision), `close`, `reopen`.
+   Requirements beyond the roadmap's six: `get` is the only read of comments and reviewer states; `resolve` writes
+   the roadmap's `resolved` column; `viewed` writes its viewed-files table; `update` exists only to clear `draft`
+   and to change reviewers after create (title, description and labels are set at create and not editable).
+   Reviewers are named by handle and resolved through `accountsapi::Directory` (unknown handle Invalid); handles are
+   stored as a snapshot. `create` reads the source and target heads over `loreapi::branch_head`; source == target is
+   Invalid; one open MR per (repository, source, target), a second is Conflict.
+5. **Source head tracking**: `lore.branch_pushed` on a branch that is the source of an open MR updates that MR's
+   source head in the delivery transaction (no remote call there) and queues a `merge_checks` row against the MR's
+   target (stop_at = the MR's base head, head = the target head lore reports at check time), because the bridge may
+   deliver "source moved" after "target merged" in one sweep.
+6. **Merged detection**: `lore.branch_pushed` on a branch that is the target of open MRs inserts one
+   `merge_checks` row (repository, target, previous_head, head) in the delivery transaction; a worker started in
+   `start` drains rows (`FOR UPDATE SKIP LOCKED`, so replicas never double-process), calls
+   `loreapi::merged_heads(head, previous_head, open MRs' source heads)` and in one transaction marks each match
+   merged and emits `review.merged`; candidates go in chunks of `MAX_CANDIDATES`; a `truncated` answer warns with
+   the repository and target. Unavailable leaves the row for the next pass with a capped backoff; a row older than 7
+   days is dropped with a warn. The mark-merged transaction and the source-head update take the repository's
+   advisory lock (the one the sweep takes), so a dropped MR is never marked. The worker copies the supervised
+   background-task pattern of `modules/mail` (start/stop and abort), polls every 5 s, and has a `/readyz` check
+   `review-merge-checks` that is red only when the loop died. The delivery transaction never makes a remote call.
+7. **Durable topics** (`MinRetention{30}`, each emitted in the transaction that writes the change, payloads denormalize
+   the actor's handle per the friends precedent): `review.opened`, `review.updated`, `review.commented`,
+   `review.reviewed`, `review.closed`, `review.reopened`, `review.merged`. Each gets an audit sink in this plan
+   (`DURABLE_TOPICS` 21 -> 28); none is in `ALLOW_UNSUBSCRIBED`.
+8. **Purge**: `player.deleted` and `lore.repository_changed` subscriptions (Genesis) only write tombstones; the
+   `player-purge` fire drains them per R4/R5, at most `MRS_PER_FIRE` MRs per fire (precedent `PLAYERS_PER_FIRE`,
+   `modules/authz/src/projection.rs:39`). A repository sweep also deletes its `merge_checks` rows. Every write op
+   checks the purged-repository tombstone under the same per-repository advisory lock as the sweep, so a create racing
+   the sweep cannot leave a live MR in a dropped repository. `registered` for a tombstoned id marks the tombstone
+   "clear after sweep": the sweep removes it once that repository's rows are gone, so a re-registered repository works
+   again and nothing from before the unregister survives. A player purge deletes the player's MRs and viewed-file
+   rows and clears the handle snapshot on their comments and reviewer rows (R5).
+9. **Split**: `cmd/review-svc` = metrics + review + `remote::Stub` for authz, lore and accounts; review's ops reach players
+   through gateway-svc in the split exactly as in the monolith; lore-svc serves `loreapi` on its existing edge.
+   Schema and contract changes are DROP + boot fresh.
+
+## Steps
+
+Per-step verification is the touched crates' tests or a build (owner 2026-12-01); the split proof runs once, in 10h.
+
+### Step 10a1: `loreapi` contract and client reads
+
+- (a) `api/lore/api`, `api/lore/rpc` (new; root `Cargo.toml` members and workspace deps); `modules/lore/src/client.rs`
+  `branch_get` and `revision_list`; lore's edge face contribution and provide in `modules/lore/src/lib.rs`
+  (`branch_head` implemented, `merged_heads` answering Unavailable until 10a2).
+- (b) Everything below depends on it.
+- (c) Tests with `modules/lore/src/tests/fake_lore.rs` extended with `BranchGet` and `RevisionList`: bearer and partition
+  sent, unknown branch NotFound, no client Unavailable.
+- (d) `[opus]` core-implementer.
+
+### Step 10a2: ancestry walk
+
+- (a) `modules/lore/src/ancestry.rs` (new): the fail-closed decoder and the walk (invariant 1); `blake3` workspace
+  dependency; the fake builds blake3-valid state bytes.
+- (c) Tests: client merge (parent[1]), server fast-forward merge (one hop), reversed parents (ends at `stop_at` as a
+  parent), plain push of the source revision, a page holding a newer source revision S2 when the MR's head is S2 and
+  only S1 is merged (not merged), no match, `stop_at` respected, `MAX_WALK` truncated, `MAX_CANDIDATES` Invalid,
+  bad magic / length / hash each Internal.
+- (d) `[opus]` core-implementer.
+
+### Step 10b: `loreapi` gates
+
+- (a) contract golden, public-api baselines for the two crates, opscatalog-gen rpc list, topiccheck rpc table
+  (`tools/topiccheck/src/golden.rs:230-285`), conformance input policy and golden for the two methods.
+- (c) The gate binaries pass on the new baselines.
+- (d) `[sonnet]` core-implementer; proof-auditor reviews.
+
+### Step 10c: review contracts
+
+- (a) `api/review/{api,rpc,events}` per invariants 4 and 7 with golden samples; root `Cargo.toml` members.
+- (d) `[opus]` core-implementer.
+
+### Step 10d1: schema, create, list, get
+
+- (a) `modules/review` (lib, store, ops, `src/tests.rs`): schema (invariant 2), `create`, `list`, `get`, authz check
+  (invariant 3), requires authz, lore and accounts; `review.opened` emit.
+- (c) Tests: no `read` = NotFound, authz down = Unavailable, duplicate open MR = Conflict, source == target Invalid,
+  bounds, emit inside the transaction, unknown reviewer handle Invalid.
+- (d) `[opus]` core-implementer.
+
+### Step 10d2: comment, resolve, viewed, review
+
+- (a) the four ops and `review.commented`, `review.reviewed`.
+- (c) Tests per op: refusals, thread root in another MR refused, resolve of a non-root refused, emits.
+- (d) `[opus]` core-implementer.
+
+### Step 10d3: update, close, reopen, audit sinks
+
+- (a) the three ops and `review.updated/closed/reopened`; `modules/audit` seven sinks and its drift test
+  (`modules/audit/src/tests.rs`).
+- (c) Tests: only the author updates; reopen of a merged MR refused; audit sinks store each topic.
+- (d) `[opus]` core-implementer.
+
+### Step 10e: source tracking and merged detection
+
+- (a) `modules/review`: `lore.branch_pushed` subscription (invariants 5-6), `merge_checks` worker and its readiness check.
+- (c) Tests with a fake `loreapi`: a target push marks the matching MR merged and emits once; Unavailable keeps the
+  row; two workers never both process a row; a source push after the target push still ends merged; a closed MR is
+  not marked; a truncated answer warns; candidates are chunked.
+- (d) `[opus]` core-implementer.
+
+### Step 10f: purge
+
+- (a) `modules/review`: tombstone subscriptions and the `player-purge` sweep (invariant 8).
+- (c) Tests: R4 and R5 outcomes; per-fire bound; a create racing a repository sweep leaves nothing live; a queued
+  merge check for a dropped repository emits nothing; a re-registered repository works after its sweep.
+- (d) `[opus]` core-implementer.
+
+### Step 10g: composition and fleet
+
+- (a) `cmd/review-svc` (stubs authz, lore, accounts), `cmd/server`, gateway-svc `describe_peer` and its fleet
+  dependency row (`tools/processctl/src/fleet_tests.rs:219`), checkmodules Split profile, processctl fleet (review-svc
+  dependencies authz-svc, lore-svc, accounts-svc) and snapshot, weles fleet and env golden, topiccheck golden,
+  opscatalog-gen `reviewapi::player_rpc` (`tools/opscatalog-gen/src/main.rs:70-94`), contract golden
+  (`docs/reference/contract-golden/contracts.txt`) for the review rpc and events, public-api baselines for the three
+  review crates, conformance policy and input golden.
+- (c) Builds and the gate binaries; fleet snapshot tests.
+- (d) `[sonnet]` core-implementer; proof-auditor reviews.
+
+### Step 10h: split proof
+
+- (a) `tools/splitproof`: a named review assertion through gateway-svc (create, comment, review, close/reopen,
+  DB-verified) and a merged-detection assertion using the existing fake Lore (`tools/splitproof/src/lore_bridge_checks.rs`,
+  given blake3-valid state bytes): a push event marks an MR merged across processes; schema arrays and purge lists
+  include `review`.
+- (c) One verifyctl run with the split proof (the only rollout of this plan).
+- (d) `[opus]` test-author; proof-auditor.
+
+### Step 10i: docs
+
+- (a) `.claude/rules/domain-modules.md` review entry, the lore entry (`loreapi`, edge face) and the audit entry (28
+  topics); `.agents/shared/gamebackend.md` module list; `docs/reference/lore.md` (merge detection and its limits);
+  `docs/todo/review.md` known limits: squash/cherry-pick not detected, `MERGE_HOPS` and `MAX_WALK` bounds, no bridge
+  means no detection, a deleted source branch leaves the MR open, a check dropped after 7 days or failing Internal is a
+  lost detection; roadmap step 10 status.
+- (d) `[sonnet]` docs-writer.
+
+Execution order: 10a1, 10a2, 10b, 10c, 10d1, 10d2, 10d3, 10e, 10f, 10g, 10h, 10i. 9n (lore-admin-pages) runs independently.
+
+## Risks
+
+- Lore's `StateData` layout is unversioned; a format change makes detection fail closed (Internal, row retried and
+  eventually dropped), never mark wrongly.
+- `RevisionList` cache-served pages (`try_serve_signature_from_cache`) are assumed to return the same `state`
+  bytes; 10a's implementer reads it and reports.
