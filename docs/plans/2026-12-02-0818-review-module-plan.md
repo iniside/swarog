@@ -298,7 +298,8 @@ Per-step verification is the touched crates' tests or a build (owner 2026-12-01)
 
 ### Step 10g: composition and fleet
 
-- (a) What 10d1c did not take: public-api baselines for the three review crates. The weles fleet is outside the
+- (a) What 10d1c did not take: public-api baselines for the review contract crates the
+  public-api stage checks (`reviewapi`, `reviewevents`; it has no rpc baselines). The weles fleet is outside the
   current roadmap and is not touched.
 - (c) Builds and the public-api check.
 - (d) `[sonnet]` core-implementer; proof-auditor reviews.
