@@ -333,11 +333,17 @@ pub(crate) fn cursor_of(row: &KeyRow) -> String {
     format!("{}.{}", row.created_us, row.name)
 }
 
-/// A hand-edited cursor is `Invalid` here, never a database error from the page query.
+/// A hand-edited cursor is `Invalid` here, never a database error from the page query. A
+/// NUL is the one character PostgreSQL text cannot hold, so no stored name has one; any other
+/// control character is a name `validate_name` accepts.
 pub(crate) fn parse_cursor(raw: &str) -> Result<(i64, &str), Error> {
     let invalid = || Error::invalid(format!("{MODULE}: the page cursor is malformed"));
     let (micros, name) = raw.split_once('.').ok_or_else(invalid)?;
-    if micros.is_empty() || !micros.bytes().all(|b| b.is_ascii_digit()) || name.is_empty() || name.len() > MAX_NAME_BYTES
+    if micros.is_empty()
+        || !micros.bytes().all(|b| b.is_ascii_digit())
+        || name.is_empty()
+        || name.len() > MAX_NAME_BYTES
+        || name.contains('\0')
     {
         return Err(invalid());
     }

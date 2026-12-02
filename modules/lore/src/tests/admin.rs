@@ -312,7 +312,8 @@ fn a_cursor_round_trips_and_a_hand_edited_one_is_invalid() {
         assert_eq!(after, After { last_push_us: row.last_push_us, name: row.name.clone(), id: row.id });
     }
     let id = "ab".repeat(16);
-    for raw in ["", "-", &format!("x.{id}.n"), &format!("-.{id}"), "-.abc.n", &format!("1e3.{id}.n"), &format!(".{id}.n")] {
+    let nul = format!("-.{id}.a\0b");
+    for raw in ["", "-", &format!("x.{id}.n"), &format!("-.{id}"), "-.abc.n", &format!("1e3.{id}.n"), &format!(".{id}.n"), &nul] {
         let e = parse_cursor(raw).expect_err(raw);
         assert_eq!(e.status, Status::Invalid, "{raw:?}");
     }
@@ -683,7 +684,8 @@ fn a_branch_cursor_round_trips_and_a_hand_edited_one_is_invalid() {
     let after = parse_branch_cursor(&cursor).unwrap();
     assert_eq!(after, BranchAfter { name: last.name.clone(), branch: last.branch.clone() }, "a dotted name survives");
     let id = "ab".repeat(16);
-    for raw in ["", "main", "zz.main", "ab.main", &id, &format!("{id}x.main")] {
+    assert_eq!(parse_branch_cursor(&format!("{id}.a\tb")).unwrap().name, "a\tb", "a loreserver name");
+    for raw in ["", "main", "zz.main", "ab.main", &id, &format!("{id}x.main"), &format!("{id}.a\0b")] {
         let e = parse_branch_cursor(raw).expect_err(raw);
         assert_eq!(e.status, Status::Invalid, "{raw:?}");
     }

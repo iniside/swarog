@@ -389,8 +389,9 @@ fn the_cursor_round_trips_and_a_malformed_one_is_invalid() {
     let long = format!("1.{}", "n".repeat(MAX_NAME_BYTES + 1));
     let at_cap = format!("1.{}", "n".repeat(MAX_NAME_BYTES));
     assert!(parse_cursor(&at_cap).is_ok());
+    assert_eq!(parse_cursor("1.a\tb").unwrap(), (1, "a\tb"), "a name validate_name accepts");
     let over_micros = format!("{}.n", (1i64 << 53) + 1);
-    for bad in ["", "1", ".n", "1.", "x1.n", "-1.n", long.as_str(), over_micros.as_str()] {
+    for bad in ["", "1", ".n", "1.", "x1.n", "-1.n", "1.a\0b", long.as_str(), over_micros.as_str()] {
         assert_eq!(parse_cursor(bad).unwrap_err().status, Status::Invalid, "{bad:?}");
     }
 }

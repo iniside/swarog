@@ -958,11 +958,15 @@ pub(crate) fn branch_cursor_of(row: &BranchRow) -> String {
     format!("{}.{}", to_hex(&row.branch), row.name)
 }
 
-/// A hand-edited cursor is `Invalid` here, never a database error from the page query.
+/// A hand-edited cursor is `Invalid` here, never a database error from the page query. A
+/// branch name is loreserver's, so only a NUL, which PostgreSQL text cannot hold, is refused.
 pub(crate) fn parse_branch_cursor(raw: &str) -> Result<BranchAfter, Error> {
     let invalid = || Error::invalid(format!("{MODULE}: the page cursor is malformed"));
     let (branch, name) = raw.split_once('.').ok_or_else(invalid)?;
     let branch = from_hex(branch).ok_or_else(invalid)?;
+    if name.contains('\0') {
+        return Err(invalid());
+    }
     Ok(BranchAfter { name: name.to_string(), branch: branch.to_vec() })
 }
 
@@ -1536,7 +1540,8 @@ pub(crate) fn cursor_of(row: &RepoRow) -> String {
     format!("{last}.{}.{}", to_hex(&row.id), row.name)
 }
 
-/// A hand-edited cursor is `Invalid` here, never a database error from the page query.
+/// A hand-edited cursor is `Invalid` here, never a database error from the page query. A name
+/// with a control character is refused, as `register` refuses it.
 pub(crate) fn parse_cursor(raw: &str) -> Result<After, Error> {
     let invalid = || Error::invalid(format!("{MODULE}: the page cursor is malformed"));
     let (last, rest) = raw.split_once('.').ok_or_else(invalid)?;
@@ -1549,6 +1554,9 @@ pub(crate) fn parse_cursor(raw: &str) -> Result<After, Error> {
         _ => return Err(invalid()),
     };
     let id = from_hex(id).ok_or_else(invalid)?;
+    if name.chars().any(char::is_control) {
+        return Err(invalid());
+    }
     Ok(After { last_push_us, name: name.to_string(), id })
 }
 
