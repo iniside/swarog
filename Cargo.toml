@@ -148,6 +148,9 @@ members = [
     "api/lore/api",
     "api/lore/rpc",
     "api/lore/events",
+    "api/review/api",
+    "api/review/rpc",
+    "api/review/events",
     # Module implementations — private, reachable only from a cmd/ binary.
     "modules/config",
     "modules/apikeys",
@@ -413,6 +416,9 @@ authzrpc = { path = "api/authz/rpc" }
 loreapi = { path = "api/lore/api" }
 lorerpc = { path = "api/lore/rpc" }
 loreevents = { path = "api/lore/events" }
+reviewapi = { path = "api/review/api" }
+reviewrpc = { path = "api/review/rpc" }
+reviewevents = { path = "api/review/events" }
 
 # ---- Generated ops catalog (neutral leaf data crate; imports nothing). ----
 opscatalog = { path = "opscatalog" }

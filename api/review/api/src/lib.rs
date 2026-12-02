@@ -1,0 +1,309 @@
+//! `reviewapi` — the review module's PURE, transport-free contract: merge requests between
+//! two branches of a Lore repository, their comments, reviews and viewed files. `#[rpc]`
+//! generates the transport-free surface into the child `player_rpc` module; the
+//! edge-dependent glue lives in the sibling `reviewrpc`.
+//!
+//! Every op takes its caller `Identity` as the leading param and needs `read` on the
+//! repository (authz kind `lore`). A merge request in a repository the caller cannot read
+//! is [`opsapi::Status::NotFound`], never `Forbidden`; authz unreachable is
+//! [`opsapi::Status::Unavailable`].
+//!
+//! Ids are lowercase hex as in `loreapi`: a repository and a branch are [`LORE_ID_LEN`]
+//! characters, a revision is its [`REVISION_LEN`]-character signature. Merge request and
+//! comment ids are opaque. A string or list over its bound below is
+//! [`opsapi::Status::Invalid`]; bounds are byte counts (`str::len()`).
+//!
+//! **Scalars here are `i64` and `String` only**: `tools/csharp-client-gen`'s type lattice
+//! refuses `bool` and the unsigned integers (`UNMODELLED_SCALARS`), so a flag is an `i64`
+//! that is `0` or `1`.
+
+use async_trait::async_trait;
+use opsapi::{Error, Identity};
+use rpc_macro::rpc;
+use serde::{Deserialize, Serialize};
+
+/// Length of a repository or branch id.
+pub const LORE_ID_LEN: usize = 32;
+
+/// Length of a revision signature.
+pub const REVISION_LEN: usize = 64;
+
+/// Byte cap on a merge request or comment id.
+pub const MAX_ID_BYTES: usize = 64;
+
+/// Byte cap on [`MergeRequest::title`]; an empty title is Invalid.
+pub const MAX_TITLE_BYTES: usize = 200;
+
+/// Byte cap on [`MergeRequest::description`].
+pub const MAX_DESCRIPTION_BYTES: usize = 16_384;
+
+/// Byte cap on a comment body and a review body; an empty comment body is Invalid.
+pub const MAX_BODY_BYTES: usize = 8_192;
+
+/// Most labels on one merge request; a repeated label is Invalid.
+pub const MAX_LABELS: usize = 16;
+
+/// Byte cap on one label; an empty label is Invalid.
+pub const MAX_LABEL_BYTES: usize = 64;
+
+/// Most reviewers on one merge request; a repeated handle, or one longer than
+/// `accountsapi::MAX_HANDLE_BYTES`, is Invalid.
+pub const MAX_REVIEWERS: usize = 16;
+
+/// Byte cap on a file path in a comment or a viewed mark.
+pub const MAX_FILE_BYTES: usize = 1_024;
+
+/// Most files one player marks viewed on one merge request; a mark past it is
+/// [`opsapi::Status::Conflict`].
+pub const MAX_VIEWED_FILES: usize = 1_000;
+
+/// Byte cap on the opaque paging cursor; a longer one is Invalid before it is decoded.
+pub const MAX_CURSOR_BYTES: usize = 256;
+
+/// Upper bound on a page `limit`; a larger value is clamped to it, not rejected.
+pub const MAX_PAGE_LIMIT: i64 = 100;
+
+/// The page size when `limit == 0`; a negative `limit` is Invalid.
+pub const DEFAULT_PAGE_LIMIT: i64 = 50;
+
+/// [`MergeRequest::state`] of a merge request open for review.
+pub const STATE_OPEN: &str = "open";
+
+/// [`MergeRequest::state`] after [`Player::close`].
+pub const STATE_CLOSED: &str = "closed";
+
+/// [`MergeRequest::state`] once the target branch's head contains the source head.
+pub const STATE_MERGED: &str = "merged";
+
+/// [`Reviewer::state`] of a reviewer who has not reviewed yet.
+pub const REVIEWER_REQUESTED: &str = "requested";
+
+/// [`Reviewer::state`] after a [`VERDICT_APPROVE`] review.
+pub const REVIEWER_APPROVED: &str = "approved";
+
+/// [`Reviewer::state`] after a [`VERDICT_REQUEST_CHANGES`] review.
+pub const REVIEWER_CHANGES_REQUESTED: &str = "changes_requested";
+
+/// [`Player::review`] verdict that approves.
+pub const VERDICT_APPROVE: &str = "approve";
+
+/// [`Player::review`] verdict that requests changes.
+pub const VERDICT_REQUEST_CHANGES: &str = "request_changes";
+
+/// A merge request of `source_branch` into `target_branch`.
+///
+/// `base_head` is the target head when the merge request was created; `source_head`
+/// follows pushes to the source branch while the merge request is open. `draft` is `1`
+/// for a draft, else `0`. `author_handle` is a snapshot taken at create and is empty once
+/// the author's account is deleted. Timestamps are RFC3339; `merged_at` is empty unless
+/// [`STATE_MERGED`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeRequest {
+    pub id: String,
+    pub repository: String,
+    pub source_branch: String,
+    pub target_branch: String,
+    pub source_head: String,
+    pub base_head: String,
+    pub title: String,
+    pub description: String,
+    pub author_id: String,
+    pub author_handle: String,
+    /// [`STATE_OPEN`], [`STATE_CLOSED`] or [`STATE_MERGED`].
+    pub state: String,
+    pub draft: i64,
+    pub labels: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub merged_at: String,
+}
+
+/// One page of [`Player::list`], newest first. `next_cursor` is opaque and EMPTY when the
+/// page is the last one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeRequestPage {
+    pub items: Vec<MergeRequest>,
+    pub next_cursor: String,
+}
+
+/// A reviewer of a merge request. `handle` is a snapshot, empty once the account is
+/// deleted.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reviewer {
+    pub player_id: String,
+    pub handle: String,
+    /// [`REVIEWER_REQUESTED`], [`REVIEWER_APPROVED`] or [`REVIEWER_CHANGES_REQUESTED`].
+    pub state: String,
+}
+
+/// A comment. A top-level comment has an empty `thread_root`; a reply names its thread's
+/// top-level comment. `file` is empty for a comment on the whole merge request; `line` is
+/// `0` for none, else 1-based; `revision` is the signature the comment was written
+/// against, empty for none. `resolved` is `1` on a resolved top-level comment, else `0`.
+/// `author_handle` is a snapshot, empty once the account is deleted (the comment stays).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewComment {
+    pub id: String,
+    pub author_id: String,
+    pub author_handle: String,
+    pub body: String,
+    pub file: String,
+    pub line: i64,
+    pub revision: String,
+    pub thread_root: String,
+    pub resolved: i64,
+    /// RFC3339.
+    pub created_at: String,
+}
+
+/// A file the caller marked viewed, at the revision it viewed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewedFile {
+    pub file: String,
+    pub revision: String,
+}
+
+/// The answer of [`Player::get`]: the merge request, its reviewers, the number of
+/// [`REVIEWER_APPROVED`] reviewers, one page of comments (oldest first; `next_cursor` is
+/// EMPTY on the last page) and the caller's own viewed files.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeRequestView {
+    pub merge_request: MergeRequest,
+    pub reviewers: Vec<Reviewer>,
+    pub approvals: i64,
+    pub comments: Vec<ReviewComment>,
+    pub next_cursor: String,
+    pub viewed: Vec<ViewedFile>,
+}
+
+/// The player-facing review capability. Reads carry their cursor in the REQUEST BODY, so
+/// they are `POST`: the `#[http]` grammar has no query-parameter source. Only reads are
+/// `#[retry_safe]`.
+#[rpc(prefix = "review")]
+#[async_trait]
+#[allow(clippy::too_many_arguments)]
+pub trait Player: Send + Sync {
+    /// The merge requests of `repository` in `state` ([`STATE_OPEN`], [`STATE_CLOSED`] or
+    /// [`STATE_MERGED`]; empty for every state), newest first, keyset-paged by `cursor`.
+    #[http(verb = "POST", path = "/review/merge-requests/list", auth = "player", success = 200)]
+    #[retry_safe]
+    async fn list(
+        &self,
+        identity: Identity,
+        repository: String,
+        state: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<MergeRequestPage, Error>;
+
+    /// One merge request with its reviewers, approvals, a page of comments from `cursor`
+    /// and the caller's viewed files. The only read of comments and reviewer states.
+    #[http(verb = "POST", path = "/review/merge-requests/{id}/get", auth = "player", success = 200,
+           path_args(merge_request_id = "id"))]
+    #[retry_safe]
+    async fn get(
+        &self,
+        identity: Identity,
+        merge_request_id: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<MergeRequestView, Error>;
+
+    /// Opens a merge request of `source_branch` into `target_branch`, authored by the caller,
+    /// with both heads read from lore (an unknown branch is NotFound, lore unreachable is
+    /// Unavailable). `source_branch == target_branch` is Invalid; a second open merge request
+    /// for the same repository, source and target is [`opsapi::Status::Conflict`].
+    /// `reviewers` are handles; an unknown handle, or the caller's own, is Invalid. `draft`
+    /// is `0` or `1`, anything else Invalid. Title, description and labels are set here
+    /// and not editable later.
+    #[http(verb = "POST", path = "/review/merge-requests", auth = "player", success = 201)]
+    async fn create(
+        &self,
+        identity: Identity,
+        repository: String,
+        source_branch: String,
+        target_branch: String,
+        title: String,
+        description: String,
+        draft: i64,
+        labels: Vec<String>,
+        reviewers: Vec<String>,
+    ) -> Result<MergeRequest, Error>;
+
+    /// AUTHOR ONLY (anyone else gets [`opsapi::Status::Forbidden`] when they can read the
+    /// repository). `draft` `0` clears the draft flag; `1` leaves a draft a draft and is
+    /// Invalid on a merge request that is not one. `reviewers` replaces the reviewer set by
+    /// handle, keeping the state of a reviewer who stays. Only an open merge request is
+    /// updated; a closed or merged one is [`opsapi::Status::Conflict`].
+    #[http(verb = "POST", path = "/review/merge-requests/{id}/update", auth = "player", success = 200,
+           path_args(merge_request_id = "id"))]
+    async fn update(
+        &self,
+        identity: Identity,
+        merge_request_id: String,
+        draft: i64,
+        reviewers: Vec<String>,
+    ) -> Result<MergeRequest, Error>;
+
+    /// Adds a comment. `file`, `line` and `revision` are optional (empty, `0`, empty); a
+    /// `line` needs a `file` and a negative `line` is Invalid. `thread_root` names a
+    /// top-level comment of THIS merge request to reply to (another merge request's, or a
+    /// reply, is Invalid); empty starts a thread.
+    #[http(verb = "POST", path = "/review/merge-requests/{id}/comments", auth = "player", success = 201,
+           path_args(merge_request_id = "id"))]
+    async fn comment(
+        &self,
+        identity: Identity,
+        merge_request_id: String,
+        body: String,
+        file: String,
+        line: i64,
+        revision: String,
+        thread_root: String,
+    ) -> Result<ReviewComment, Error>;
+
+    /// Marks the thread started by `comment_id` resolved; resolving a resolved thread is Ok.
+    /// A reply, or a comment of another merge request, is Invalid.
+    #[http(verb = "POST", path = "/review/merge-requests/{id}/resolve", auth = "player", success = 204,
+           path_args(merge_request_id = "id"))]
+    async fn resolve(&self, identity: Identity, merge_request_id: String, comment_id: String)
+        -> Result<(), Error>;
+
+    /// Records the caller's verdict ([`VERDICT_APPROVE`] or [`VERDICT_REQUEST_CHANGES`],
+    /// anything else Invalid), adding the caller as a reviewer when it is not one; the
+    /// author reviewing their own merge request is Invalid. A non-empty `body` is posted as
+    /// a top-level comment in the same transaction. Only an open merge request is reviewed.
+    #[http(verb = "POST", path = "/review/merge-requests/{id}/review", auth = "player", success = 200,
+           path_args(merge_request_id = "id"))]
+    async fn review(&self, identity: Identity, merge_request_id: String, verdict: String, body: String)
+        -> Result<Reviewer, Error>;
+
+    /// `viewed` `1` marks `file` viewed by the caller at `revision` (replacing an earlier
+    /// mark), `0` removes the mark; anything else is Invalid.
+    #[http(verb = "POST", path = "/review/merge-requests/{id}/viewed", auth = "player", success = 204,
+           path_args(merge_request_id = "id"))]
+    async fn viewed(
+        &self,
+        identity: Identity,
+        merge_request_id: String,
+        file: String,
+        revision: String,
+        viewed: i64,
+    ) -> Result<(), Error>;
+
+    /// Closes an open merge request; anyone with `read` may. A closed or merged one is
+    /// [`opsapi::Status::Conflict`].
+    #[http(verb = "POST", path = "/review/merge-requests/{id}/close", auth = "player", success = 200,
+           path_args(merge_request_id = "id"))]
+    async fn close(&self, identity: Identity, merge_request_id: String) -> Result<MergeRequest, Error>;
+
+    /// Reopens a closed merge request; anyone with `read` may. An open or merged one, or a
+    /// second open merge request for the same source and target, is
+    /// [`opsapi::Status::Conflict`].
+    #[http(verb = "POST", path = "/review/merge-requests/{id}/reopen", auth = "player", success = 200,
+           path_args(merge_request_id = "id"))]
+    async fn reopen(&self, identity: Identity, merge_request_id: String) -> Result<MergeRequest, Error>;
+}
+
+#[cfg(test)]
+mod tests;

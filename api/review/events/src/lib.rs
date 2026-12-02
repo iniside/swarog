@@ -1,0 +1,268 @@
+//! `reviewevents` — the published event vocabulary of the "review" domain. Anyone who reacts
+//! to a merge request changing imports this; nobody imports the review implementation.
+//!
+//! Each topic is emitted INSIDE the transaction that writes the change, so the event is
+//! durable iff the change is. `merge_request_id` is in every payload and is a consumer's key;
+//! ordering is per subscription, so never infer order across topics.
+//!
+//! **Payloads carry the actor's HANDLE and the merge request's title and author**, as
+//! `friendsevents` does: a consumer runs inside its delivery transaction and must not call
+//! `accounts` or `review` from there. A handle is a snapshot taken at emit time and is empty
+//! when the account was already deleted.
+//!
+//! Evolve additively (constraint #6): a new field needs `#[serde(default)]` or must be
+//! `Option`, since a retained event has no key for it; anything else is a new version.
+
+use std::sync::LazyLock;
+
+use bus::{define, EventType, HistoryPolicy};
+use serde::{Deserialize, Serialize};
+
+/// A merge request was created. The author is the actor. `draft` is `1` for a draft, else
+/// `0`; `reviewer_ids` are the requested reviewers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Opened {
+    pub merge_request_id: String,
+    pub repository: String,
+    pub source_branch: String,
+    pub target_branch: String,
+    pub title: String,
+    pub author_id: String,
+    pub author_handle: String,
+    pub draft: i64,
+    pub reviewer_ids: Vec<String>,
+}
+
+/// The author changed the draft flag or the reviewers. `reviewer_ids` is the whole new set,
+/// `added_reviewer_ids` the players in it who were not reviewers before.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Updated {
+    pub merge_request_id: String,
+    pub repository: String,
+    pub title: String,
+    pub author_id: String,
+    pub actor_id: String,
+    pub actor_handle: String,
+    pub draft: i64,
+    pub reviewer_ids: Vec<String>,
+    pub added_reviewer_ids: Vec<String>,
+}
+
+/// A comment was added. `thread_root` is empty for a top-level comment; `file` is empty and
+/// `line` is `0` when the comment names none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Commented {
+    pub merge_request_id: String,
+    pub repository: String,
+    pub title: String,
+    pub author_id: String,
+    pub comment_id: String,
+    pub thread_root: String,
+    pub actor_id: String,
+    pub actor_handle: String,
+    pub body: String,
+    pub file: String,
+    pub line: i64,
+}
+
+/// A reviewer gave a verdict, `reviewapi::VERDICT_APPROVE` or
+/// `reviewapi::VERDICT_REQUEST_CHANGES`.
+/// `comment_id` names the comment holding the review's body, empty when it had none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reviewed {
+    pub merge_request_id: String,
+    pub repository: String,
+    pub title: String,
+    pub author_id: String,
+    pub actor_id: String,
+    pub actor_handle: String,
+    pub verdict: String,
+    pub comment_id: String,
+}
+
+/// A player closed an open merge request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Closed {
+    pub merge_request_id: String,
+    pub repository: String,
+    pub title: String,
+    pub author_id: String,
+    pub actor_id: String,
+    pub actor_handle: String,
+}
+
+/// A player reopened a closed merge request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reopened {
+    pub merge_request_id: String,
+    pub repository: String,
+    pub title: String,
+    pub author_id: String,
+    pub actor_id: String,
+    pub actor_handle: String,
+}
+
+/// The target branch's head `target_head` contains the merge request's `source_head`. No
+/// player acted, so there is no actor.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Merged {
+    pub merge_request_id: String,
+    pub repository: String,
+    pub title: String,
+    pub author_id: String,
+    pub target_branch: String,
+    pub source_head: String,
+    pub target_head: String,
+}
+
+/// `MinRetention { days: 30 }` matches `AUDIT_RETENTION_DAYS`'s default: the log is the
+/// delivery path, the `review` schema is the authority. The history policy is IMMUTABLE
+/// after the first emit.
+pub static OPENED: LazyLock<EventType<Opened>> =
+    LazyLock::new(|| define("review.opened", 1, HistoryPolicy::MinRetention { days: 30 }));
+
+/// Retention as [`OPENED`].
+pub static UPDATED: LazyLock<EventType<Updated>> =
+    LazyLock::new(|| define("review.updated", 1, HistoryPolicy::MinRetention { days: 30 }));
+
+/// Retention as [`OPENED`].
+pub static COMMENTED: LazyLock<EventType<Commented>> =
+    LazyLock::new(|| define("review.commented", 1, HistoryPolicy::MinRetention { days: 30 }));
+
+/// Retention as [`OPENED`].
+pub static REVIEWED: LazyLock<EventType<Reviewed>> =
+    LazyLock::new(|| define("review.reviewed", 1, HistoryPolicy::MinRetention { days: 30 }));
+
+/// Retention as [`OPENED`].
+pub static CLOSED: LazyLock<EventType<Closed>> =
+    LazyLock::new(|| define("review.closed", 1, HistoryPolicy::MinRetention { days: 30 }));
+
+/// Retention as [`OPENED`].
+pub static REOPENED: LazyLock<EventType<Reopened>> =
+    LazyLock::new(|| define("review.reopened", 1, HistoryPolicy::MinRetention { days: 30 }));
+
+/// Retention as [`OPENED`].
+pub static MERGED: LazyLock<EventType<Merged>> =
+    LazyLock::new(|| define("review.merged", 1, HistoryPolicy::MinRetention { days: 30 }));
+
+const MR: &str = "mr-1";
+const REPO: &str = "0123456789abcdef0123456789abcdef";
+const TITLE: &str = "Add the forest level";
+const AUTHOR: &str = "player-1";
+
+/// Fully-POPULATED wire sample per defined `(topic, version)`: every field set, so serde's
+/// actual JSON keys land in the golden and a silent `#[serde(rename)]` or a reshaped field
+/// fails the blocking stage instead of poisoning retained durable JSON.
+#[doc(hidden)]
+pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
+    vec![
+        (
+            "review.opened",
+            1,
+            serde_json::to_value(Opened {
+                merge_request_id: MR.to_string(),
+                repository: REPO.to_string(),
+                source_branch: "11111111111111111111111111111111".to_string(),
+                target_branch: "22222222222222222222222222222222".to_string(),
+                title: TITLE.to_string(),
+                author_id: AUTHOR.to_string(),
+                author_handle: "Alice#1234".to_string(),
+                draft: 1,
+                reviewer_ids: vec!["player-2".to_string()],
+            })
+            .expect("Opened serializes to json"),
+        ),
+        (
+            "review.updated",
+            1,
+            serde_json::to_value(Updated {
+                merge_request_id: MR.to_string(),
+                repository: REPO.to_string(),
+                title: TITLE.to_string(),
+                author_id: AUTHOR.to_string(),
+                actor_id: AUTHOR.to_string(),
+                actor_handle: "Alice#1234".to_string(),
+                draft: 0,
+                reviewer_ids: vec!["player-2".to_string(), "player-3".to_string()],
+                added_reviewer_ids: vec!["player-3".to_string()],
+            })
+            .expect("Updated serializes to json"),
+        ),
+        (
+            "review.commented",
+            1,
+            serde_json::to_value(Commented {
+                merge_request_id: MR.to_string(),
+                repository: REPO.to_string(),
+                title: TITLE.to_string(),
+                author_id: AUTHOR.to_string(),
+                comment_id: "comment-2".to_string(),
+                thread_root: "comment-1".to_string(),
+                actor_id: "player-2".to_string(),
+                actor_handle: "Bob#5678".to_string(),
+                body: "This spawns twice.".to_string(),
+                file: "levels/forest.lvl".to_string(),
+                line: 42,
+            })
+            .expect("Commented serializes to json"),
+        ),
+        (
+            "review.reviewed",
+            1,
+            serde_json::to_value(Reviewed {
+                merge_request_id: MR.to_string(),
+                repository: REPO.to_string(),
+                title: TITLE.to_string(),
+                author_id: AUTHOR.to_string(),
+                actor_id: "player-2".to_string(),
+                actor_handle: "Bob#5678".to_string(),
+                verdict: "request_changes".to_string(),
+                comment_id: "comment-3".to_string(),
+            })
+            .expect("Reviewed serializes to json"),
+        ),
+        (
+            "review.closed",
+            1,
+            serde_json::to_value(Closed {
+                merge_request_id: MR.to_string(),
+                repository: REPO.to_string(),
+                title: TITLE.to_string(),
+                author_id: AUTHOR.to_string(),
+                actor_id: "player-2".to_string(),
+                actor_handle: "Bob#5678".to_string(),
+            })
+            .expect("Closed serializes to json"),
+        ),
+        (
+            "review.reopened",
+            1,
+            serde_json::to_value(Reopened {
+                merge_request_id: MR.to_string(),
+                repository: REPO.to_string(),
+                title: TITLE.to_string(),
+                author_id: AUTHOR.to_string(),
+                actor_id: AUTHOR.to_string(),
+                actor_handle: "Alice#1234".to_string(),
+            })
+            .expect("Reopened serializes to json"),
+        ),
+        (
+            "review.merged",
+            1,
+            serde_json::to_value(Merged {
+                merge_request_id: MR.to_string(),
+                repository: REPO.to_string(),
+                title: TITLE.to_string(),
+                author_id: AUTHOR.to_string(),
+                target_branch: "22222222222222222222222222222222".to_string(),
+                source_head: "a".repeat(64),
+                target_head: "b".repeat(64),
+            })
+            .expect("Merged serializes to json"),
+        ),
+    ]
+}
+
+#[cfg(test)]
+mod tests;

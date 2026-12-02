@@ -1,0 +1,23 @@
+[package]
+name = "reviewrpc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The review domain's GENERATED transport glue: the edge-dependent half of the `#[rpc]`
+# codegen, expanded from `reviewapi`'s metadata-callback macro through
+# `rpc_macro::generate_glue`. Impl-tier: may import `edge`; reached ONLY by the `review`
+# module itself and `cmd/*`, never by a domain consumer.
+#
+# No `remote_factories()` aggregator, hence no `remote`/`lifecycle` dependency: nothing
+# consumes a review capability remotely (gateway-svc takes its routes from
+# `remote::Stub::describe_peer`).
+[dependencies]
+reviewapi = { workspace = true }
+opsapi = { workspace = true }
+edge = { workspace = true }
+registry = { workspace = true }
+rpc-macro = { workspace = true }
+async-trait = { workspace = true }
+serde_json = { workspace = true }

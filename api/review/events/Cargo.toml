@@ -1,0 +1,14 @@
+[package]
+name = "reviewevents"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The published event vocabulary of the review domain: the seven merge-request payloads and
+# their topic descriptors. Rides the DURABLE plane (bus::emit_tx, atomic with the review
+# write), so the payloads are serde. Imports only the `bus` leaf.
+[dependencies]
+bus = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

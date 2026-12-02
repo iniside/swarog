@@ -1,0 +1,72 @@
+//! `describe()` for `review`: the routed op set, each op's path wildcard and its retry mode.
+
+use crate::player_rpc;
+use opsapi::{ArgSource, AuthReq, RetryMode};
+use std::collections::{BTreeMap, BTreeSet};
+
+const READS: [&str; 2] = ["review.get", "review.list"];
+
+const MUTATIONS: [&str; 8] = [
+    "review.close",
+    "review.comment",
+    "review.create",
+    "review.reopen",
+    "review.resolve",
+    "review.review",
+    "review.update",
+    "review.viewed",
+];
+
+#[test]
+fn describe_covers_exactly_the_player_ops() {
+    let described: BTreeSet<String> = player_rpc::describe().ops.into_iter().map(|o| o.method).collect();
+    let expected: BTreeSet<String> = READS.iter().chain(MUTATIONS.iter()).map(|m| m.to_string()).collect();
+    assert_eq!(described, expected);
+    let routed: BTreeSet<String> =
+        player_rpc::route_bindings().into_iter().map(|b| b.operation.method).collect();
+    assert_eq!(routed, expected);
+}
+
+#[test]
+fn only_reads_are_retry_safe() {
+    let by_method: BTreeMap<String, RetryMode> =
+        player_rpc::describe().ops.into_iter().map(|o| (o.method, o.retry_mode)).collect();
+    for m in READS {
+        assert_eq!(by_method[m], RetryMode::OnceAfterReconnect, "{m}");
+    }
+    for m in MUTATIONS {
+        assert_eq!(by_method[m], RetryMode::Never, "{m}");
+    }
+}
+
+#[test]
+fn every_op_is_a_player_post_and_ids_ride_the_path() {
+    for op in player_rpc::describe().ops {
+        assert_eq!(op.auth, AuthReq::Player, "{}", op.method);
+        assert_eq!(op.verb, "POST", "{}", op.method);
+        let path_args: Vec<_> = op
+            .args
+            .iter()
+            .filter(|a| matches!(a.source, ArgSource::Path { .. }))
+            .collect();
+        if op.method == "review.create" || op.method == "review.list" {
+            assert!(path_args.is_empty(), "{}", op.method);
+            continue;
+        }
+        assert_eq!(path_args.len(), 1, "{}", op.method);
+        assert_eq!(path_args[0].param, "merge_request_id", "{}", op.method);
+        assert_eq!(path_args[0].source, ArgSource::Path { wildcard: "id".into() }, "{}", op.method);
+        assert!(op.path.starts_with("/review/merge-requests/{id}/"), "{}", op.path);
+    }
+}
+
+#[test]
+fn creates_answer_201() {
+    let success: BTreeMap<String, u16> =
+        player_rpc::describe().ops.into_iter().map(|o| (o.method, o.success)).collect();
+    assert_eq!(success["review.create"], 201);
+    assert_eq!(success["review.comment"], 201);
+    assert_eq!(success["review.resolve"], 204);
+    assert_eq!(success["review.viewed"], 204);
+    assert_eq!(success["review.get"], 200);
+}

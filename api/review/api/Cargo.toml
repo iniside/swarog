@@ -1,0 +1,18 @@
+[package]
+name = "reviewapi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The review module's PURE, transport-free contract: the player-facing `Player`
+# capability over merge requests between two branches of a Lore repository, its wire
+# types and bounds. `#[rpc]` generates the transport-FREE surface into `player_rpc`, plus
+# the metadata-callback macro the sibling `reviewrpc` glue crate expands. NO `edge`
+# dependency.
+[dependencies]
+opsapi = { workspace = true }
+rpc-macro = { workspace = true }
+async-trait = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
