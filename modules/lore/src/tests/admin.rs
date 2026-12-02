@@ -313,7 +313,8 @@ fn a_cursor_round_trips_and_a_hand_edited_one_is_invalid() {
     }
     let id = "ab".repeat(16);
     let nul = format!("-.{id}.a\0b");
-    for raw in ["", "-", &format!("x.{id}.n"), &format!("-.{id}"), "-.abc.n", &format!("1e3.{id}.n"), &format!(".{id}.n"), &nul] {
+    let tab = format!("-.{id}.a\tb");
+    for raw in ["", "-", &format!("x.{id}.n"), &format!("-.{id}"), "-.abc.n", &format!("1e3.{id}.n"), &format!(".{id}.n"), &nul, &tab] {
         let e = parse_cursor(raw).expect_err(raw);
         assert_eq!(e.status, Status::Invalid, "{raw:?}");
     }
