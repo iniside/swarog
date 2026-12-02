@@ -536,7 +536,12 @@ async fn local_face_refuses_an_item_set_that_breaks_the_multi_rules() {
     face.invoke(call).await.expect("a full set is served");
     let call = PrepareCall { action: "unlock".into(), items: set(MAX_SELECTED), ..prepare_call("m") };
     face.prepare(call).await.expect("a full set is served");
-    assert_eq!(echo.calls(), ["invoke", "prepare"]);
+    let full = vec!["x".repeat(MAX_ITEM_BYTES)];
+    let call = InvokeCall { items: full.clone(), ..invoke_call("m", "unlock") };
+    face.invoke(call).await.expect("an item of exactly the cap is served");
+    let call = PrepareCall { action: "unlock".into(), items: full, ..prepare_call("m") };
+    face.prepare(call).await.expect("an item of exactly the cap is served");
+    assert_eq!(echo.calls(), ["invoke", "prepare", "invoke", "prepare"]);
 }
 
 // ---------------------------------------------------------------------------
