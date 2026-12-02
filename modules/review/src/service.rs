@@ -238,8 +238,8 @@ fn check_create_bounds(title: &str, description: &str, draft: i64, labels: &[Str
 }
 
 /// The list the author names in `create` and `set_reviewers`: at most [`MAX_REVIEWERS`]
-/// handles, none longer than [`MAX_HANDLE_BYTES`]. A reviewer who adds themselves by
-/// `review` is not named, so it does not count against the cap.
+/// handles, none longer than [`MAX_HANDLE_BYTES`] or holding a NUL. A reviewer who adds
+/// themselves by `review` is not named, so it does not count against the cap.
 fn check_reviewer_handles(reviewers: &[String]) -> Result<(), Error> {
     if reviewers.len() > MAX_REVIEWERS {
         return Err(Error::invalid(format!("at most {MAX_REVIEWERS} reviewers")));
@@ -247,7 +247,7 @@ fn check_reviewer_handles(reviewers: &[String]) -> Result<(), Error> {
     if reviewers.iter().any(|h| h.len() > MAX_HANDLE_BYTES) {
         return Err(Error::invalid(format!("a reviewer handle exceeds {MAX_HANDLE_BYTES} bytes")));
     }
-    Ok(())
+    reviewers.iter().try_for_each(|h| refuse_nul("a reviewer handle", h))
 }
 
 /// An undeclared kind (lore has not declared `lore` with authz yet) is Unavailable like an

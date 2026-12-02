@@ -535,7 +535,8 @@ async fn malformed_ids_same_branch_and_bounds_are_invalid() {
         // Every reviewer handle is a known player, so only a bound can refuse them.
         let handles: Vec<String> = (0..=MAX_REVIEWERS).map(|i| format!("Rev{i}#{i:04}")).collect();
         let long_handle = "h".repeat(MAX_HANDLE_BYTES + 1);
-        for handle in handles.iter().chain([&long_handle]) {
+        let nul_handle = "a\0b#0001".to_string();
+        for handle in handles.iter().chain([&long_handle, &nul_handle]) {
             f.directory.insert(&player(), handle);
         }
         let ok_title = "t".to_string();
@@ -599,6 +600,15 @@ async fn malformed_ids_same_branch_and_bounds_are_invalid() {
                 0,
                 vec![],
                 vec![long_handle.clone()],
+            ),
+            (
+                "NUL handle",
+                "a reviewer handle must not contain a NUL byte".into(),
+                ok_title.clone(),
+                String::new(),
+                0,
+                vec![],
+                vec![nul_handle.clone()],
             ),
         ];
         for (what, msg, title, description, draft, labels, reviewers) in cases {
@@ -1538,6 +1548,7 @@ async fn set_reviewers_replaces_the_list_and_keeps_a_staying_reviewers_state() {
         f.directory.insert(&rex, "Rex#0002");
         f.directory.insert(&max, "Max#0003");
         f.directory.insert(&zed, "Zed#0004");
+        f.directory.insert(&player(), "a\0b#0005");
         let mr = create_with(&f, &author, &repository, &target, 0, &["Rex#0002"]).await;
 
         let stranger = set_list(&f, &rex, &mr.id, &["Max#0003"]).await;
@@ -1555,6 +1566,8 @@ async fn set_reviewers_replaces_the_list_and_keeps_a_staying_reviewers_state() {
         let too_many: Vec<&str> = too_many.iter().map(String::as_str).collect();
         let over = set_list(&f, &author, &mr.id, &too_many).await;
         assert_err(over, Status::Invalid, "at most", "more than MAX_REVIEWERS named");
+        let nul = set_list(&f, &author, &mr.id, &["a\0b#0005"]).await;
+        assert_err(nul, Status::Invalid, "a reviewer handle must not contain a NUL byte", "a NUL in a handle");
         assert!(events_of(&p, "review.updated", &mr.id).await.is_empty(), "a refused list emits nothing");
 
         // Max walked in by review and stays with their verdict; Rex is left out; Zed is new.
