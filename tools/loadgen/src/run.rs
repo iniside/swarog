@@ -37,9 +37,6 @@ pub const PROFILE_DEFAULT_SECS: u64 = 60;
 /// The perf window opens this long after the last generator's ramp ends, so the ramp is not in the profile.
 pub const PROFILE_AFTER_RAMP_SECS: u64 = 10;
 /// How long after the drive the perf sidecar may still take to symbolise and draw before it is stopped.
-/// The perf sidecar's delay counts from its own start, after the generators' `up` returned and the sidecar was created;
-/// the fit check reserves this much so a window that fits exactly still ends inside the drive.
-pub const PROFILE_START_SLACK_SECS: u64 = 30;
 const PERF_GRACE: Duration = Duration::from_secs(600);
 /// The cargo profile of the server image (Dockerfile `SERVER_PROFILE`) without and with `--profile-cpu`.
 const SERVER_PROFILE_DEFAULT: &str = "release";
@@ -172,10 +169,9 @@ raise --ramp-per-sec or --duration-secs",
     }
     if let Some(secs) = run.profile_cpu_secs {
         let delay = profile_delay_secs(&run);
-        if delay.saturating_add(secs).saturating_add(PROFILE_START_SLACK_SECS) > run.duration_secs {
+        if delay.saturating_add(secs) > run.duration_secs {
             return Err(format!(
-                "loadgen: --profile-cpu {secs} starts {delay} s into the drive (the ramp plus {PROFILE_AFTER_RAMP_SECS} s), and the sidecar starts up to {PROFILE_START_SLACK_SECS} s \
-after the generators, so the window does not end within --duration-secs {}; raise --duration-secs or shorten the window",
+                "loadgen: --profile-cpu {secs} starts {delay} s into the drive (the ramp plus {PROFILE_AFTER_RAMP_SECS} s), so the window does not end within --duration-secs {}; raise --duration-secs or shorten the window",
                 run.duration_secs
             ));
         }
@@ -183,7 +179,7 @@ after the generators, so the window does not end within --duration-secs {}; rais
     Ok(run)
 }
 
-/// Seconds from the generators' start to the perf window (the sidecar starts a little after the generators; see `PROFILE_START_SLACK_SECS`): a generator's ramp, then `PROFILE_AFTER_RAMP_SECS`.
+/// Seconds from the generators' start to the perf window (`start_perf` shortens the sidecar's own sleep by the time since the generators' `up`): a generator's ramp, then `PROFILE_AFTER_RAMP_SECS`.
 pub fn profile_delay_secs(run: &RunArgs) -> u64 {
     run.players_per_generator.div_ceil(run.ramp_per_generator.max(1)) + PROFILE_AFTER_RAMP_SECS
 }
@@ -324,6 +320,13 @@ impl Compose {
             command.env(key, value);
         }
         command
+    }
+
+    /// A copy whose environment has `key` set to `value` (replacing an earlier entry).
+    fn with_env(&self, key: &str, value: String) -> Compose {
+        let mut env: Vec<(String, String)> = self.env.iter().filter(|(name, _)| name != key).cloned().collect();
+        env.push((key.to_string(), value));
+        Compose { root: self.root.clone(), env }
     }
 
     fn status(&self, args: &[&str]) -> Result<(), String> {
@@ -594,8 +597,9 @@ fn drive_generators(compose: &Compose, http: &Http, dir: &Path, args: &RunArgs) 
     compose.status(&["rm", "-f", "-s", "loadgen"])?;
     let scale = format!("loadgen={}", args.generators);
     compose.status(&["up", "-d", "--no-build", "--no-deps", "--scale", &scale, "loadgen"])?;
+    let generators_up = Instant::now();
     if args.profile_cpu_secs.is_some() {
-        start_perf(compose, dir);
+        start_perf(compose, dir, perf_sleep_secs(profile_delay_secs(args), generators_up.elapsed()));
     }
     let mut stats = open_append(&dir.join("docker-stats.jsonl"))?;
     let mut samples = open_append(&dir.join("metrics-samples.jsonl"))?;
@@ -667,12 +671,19 @@ fn perf_failed(dir: &Path, error: &str) {
 }
 
 /// Starts the perf sidecar beside the generators. --no-deps keeps compose from recreating the server it shares a pid
-/// namespace with; the sidecar sleeps until the window itself.
-fn start_perf(compose: &Compose, dir: &Path) {
-    let started = compose.status(&["rm", "-f", "-s", "perf"]).and_then(|()| compose.status(&["up", "-d", "--no-build", "--no-deps", "perf"]));
+/// namespace with; the sidecar sleeps `sleep_secs` until the window itself.
+fn start_perf(compose: &Compose, dir: &Path, sleep_secs: u64) {
+    let perf = compose.with_env("LOADGEN_PROFILE_DELAY_SECS", sleep_secs.to_string());
+    let started = perf.status(&["rm", "-f", "-s", "perf"]).and_then(|()| perf.status(&["up", "-d", "--no-build", "--no-deps", "perf"]));
     if let Err(err) = started {
         perf_failed(dir, &err);
     }
+}
+
+/// The sidecar's sleep: the delay from the generators' start minus the time already spent since their `up`, so the
+/// window opens at the same drive offset whatever the sidecar's own start lag.
+pub fn perf_sleep_secs(delay_secs: u64, since_generators_up: Duration) -> u64 {
+    delay_secs.saturating_sub(since_generators_up.as_secs())
 }
 
 /// Waits for the perf sidecar to finish its recording, `perf script` and inferno while the server still runs, and
@@ -684,6 +695,11 @@ fn finish_perf(compose: &Compose, dir: &Path) {
     if let Err(err) = outcome {
         perf_failed(dir, &err);
     }
+    remove_perf(compose);
+}
+
+/// Removes the privileged perf sidecar; a failure is printed, not returned.
+fn remove_perf(compose: &Compose) {
     if let Err(err) = compose.status(&["rm", "-f", "-s", "perf"]) {
         eprintln!("{err}");
     }
@@ -834,16 +850,24 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
         }
     };
     let mut after_pg = Value::Null;
-    for step in post_drive_order(args.profile_cpu_secs.is_some()) {
-        match step {
-            PostDrive::SnapshotAfter => after_pg = snapshot(&compose, &http, &current, "after")?,
-            PostDrive::ExplainTop => {
-                if let Err(err) = explain_top(&compose, &current, &before_pg, &after_pg) {
-                    plans_failed(&current, &err);
+    let post_drive = (|| -> Result<(), String> {
+        for step in post_drive_order(args.profile_cpu_secs.is_some()) {
+            match step {
+                PostDrive::SnapshotAfter => after_pg = snapshot(&compose, &http, &current, "after")?,
+                PostDrive::ExplainTop => {
+                    if let Err(err) = explain_top(&compose, &current, &before_pg, &after_pg) {
+                        plans_failed(&current, &err);
+                    }
                 }
+                PostDrive::FinishPerf => finish_perf(&compose, &current),
             }
-            PostDrive::FinishPerf => finish_perf(&compose, &current),
         }
+        Ok(())
+    })();
+    if let Err(err) = post_drive {
+        // The privileged sidecar must not outlive a failed run, as on the drive-error path above.
+        remove_perf(&compose);
+        return Err(err);
     }
     write_json(&current.join("generators.json"), &exits)?;
     if !args.smoke_only {

@@ -594,10 +594,10 @@ pub struct Report {
     pub waits: Vec<WaitCount>,
     #[serde(default)]
     pub wait_ticks: u64,
-    /// The file name of the generic plans in the run directory, when the explain pass wrote one.
+    /// The file name of the generic plans in the run directory, when the explain pass wrote one (a partial file can exist beside `plans_error`).
     #[serde(default)]
     pub plans_file: Option<String>,
-    /// Why the explain pass wrote no plans file, when the runner recorded it.
+    /// Why the explain pass failed, when the runner recorded it; `plans_file` may still name the plans written before the failure.
     #[serde(default)]
     pub plans_error: Option<String>,
     /// The server CPU profile, when the run was started with `--profile-cpu`.

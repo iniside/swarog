@@ -61,17 +61,22 @@ fn profile_cpu_records_after_the_ramp_and_builds_the_profiling_server() {
     assert!(env.contains(&("LOADGEN_SERVER_PROFILE".to_string(), "profiling".to_string())), "{env:?}");
     assert!(env.contains(&("LOADGEN_PROFILE_DELAY_SECS".to_string(), "20".to_string())), "{env:?}");
     assert!(env.contains(&("LOADGEN_PROFILE_SECS".to_string(), "60".to_string())), "{env:?}");
-    let run = parse(&args("--players 20 --duration-secs 150 --ramp-per-sec 2 --profile-cpu 100")).unwrap();
-    assert_eq!(run.profile_cpu_secs, Some(100), "20 + 100 + the start slack fits 150");
-    let err = parse(&args("--players 20 --duration-secs 150 --ramp-per-sec 2 --profile-cpu 101")).unwrap_err();
+    let run = parse(&args("--players 20 --duration-secs 150 --ramp-per-sec 2 --profile-cpu 130")).unwrap();
+    assert_eq!(run.profile_cpu_secs, Some(130), "20 + 130 ends exactly at 150");
+    let err = parse(&args("--players 20 --duration-secs 150 --ramp-per-sec 2 --profile-cpu 131")).unwrap_err();
     assert!(err.contains("does not end within --duration-secs 150"), "{err}");
-    assert_eq!(PROFILE_START_SLACK_SECS, 30);
     assert!(parse(&args("--smoke-only --profile-cpu 20")).unwrap_err().contains("--smoke-only"));
     assert!(parse(&args("--players 20 --duration-secs 120 --profile-cpu 0")).unwrap_err().contains("must be positive"));
     assert!(parse(&args("--players 20 --duration-secs 120 --profile-cpu soon")).is_err());
     let plain = compose_env(&parse(&args("--players 20 --duration-secs 120")).unwrap());
     assert!(plain.contains(&("LOADGEN_SERVER_PROFILE".to_string(), "release".to_string())), "{plain:?}");
     assert!(!plain.iter().any(|(key, _)| key.starts_with("LOADGEN_PROFILE_")), "{plain:?}");
+}
+
+#[test]
+fn the_perf_sleep_is_the_delay_minus_the_time_since_the_generators_up() {
+    assert_eq!(perf_sleep_secs(20, Duration::from_millis(7900)), 13);
+    assert_eq!(perf_sleep_secs(20, Duration::from_secs(25)), 0, "clamped at zero");
 }
 
 #[test]
