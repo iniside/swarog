@@ -169,9 +169,9 @@ raise --ramp-per-sec or --duration-secs",
     }
     if let Some(secs) = run.profile_cpu_secs {
         let delay = profile_delay_secs(&run);
-        if delay.saturating_add(secs) > run.duration_secs {
+        if delay.saturating_add(secs) >= run.duration_secs {
             return Err(format!(
-                "loadgen: --profile-cpu {secs} starts {delay} s into the drive (the ramp plus {PROFILE_AFTER_RAMP_SECS} s), so the window does not end within --duration-secs {}; raise --duration-secs or shorten the window",
+                "loadgen: --profile-cpu {secs} starts {delay} s into the drive (the ramp plus {PROFILE_AFTER_RAMP_SECS} s), so the window does not end before --duration-secs {} (the container clock floors, so it needs a second of margin); raise --duration-secs or shorten the window",
                 run.duration_secs
             ));
         }
@@ -180,7 +180,7 @@ raise --ramp-per-sec or --duration-secs",
 }
 
 /// Seconds from the generators' start to the perf window: a generator's ramp, then `PROFILE_AFTER_RAMP_SECS`. The
-/// sidecar gets the absolute unix time (`perf_target_env`), taken just before the generators' `up`, so its own start
+/// sidecar gets the absolute unix time (`perf_target_env`) from the generators' own recorded start, so its own start
 /// lag does not move the window.
 pub fn profile_delay_secs(run: &RunArgs) -> u64 {
     run.players_per_generator.div_ceil(run.ramp_per_generator.max(1)) + PROFILE_AFTER_RAMP_SECS
@@ -598,10 +598,12 @@ fn open_append(path: &Path) -> Result<std::fs::File, String> {
 fn drive_generators(compose: &Compose, http: &Http, dir: &Path, args: &RunArgs) -> Result<Vec<GenExit>, String> {
     compose.status(&["rm", "-f", "-s", "loadgen"])?;
     let scale = format!("loadgen={}", args.generators);
-    let before_up_unix = unix_ms_now() / 1000;
     compose.status(&["up", "-d", "--no-build", "--no-deps", "--scale", &scale, "loadgen"])?;
     if args.profile_cpu_secs.is_some() {
-        start_perf(compose, dir, perf_target_env(before_up_unix, profile_delay_secs(args)));
+        match generators_started_unix(compose) {
+            Ok(started) => start_perf(compose, dir, perf_target_env(started, profile_delay_secs(args))),
+            Err(err) => perf_failed(dir, &err),
+        }
     }
     let mut stats = open_append(&dir.join("docker-stats.jsonl"))?;
     let mut samples = open_append(&dir.join("metrics-samples.jsonl"))?;
@@ -682,8 +684,69 @@ fn start_perf(compose: &Compose, dir: &Path, target: (String, String)) {
     }
 }
 
-/// The one source of the window's start: the unix second just before the generators' `up` plus the delay. The generators
-/// start no earlier than that, so the window never opens before the drive offset the fit check assumed.
+/// The earliest `State.StartedAt` of the loadgen replicas, in unix seconds of the Docker daemon's clock (the clock the
+/// sidecar's `date +%s` reads too, so host/VM skew does not shift the window).
+fn generators_started_unix(compose: &Compose) -> Result<u64, String> {
+    let ids: Vec<String> = compose.output(&["ps", "-a", "-q", "loadgen"])?.lines().map(str::trim).filter(|id| !id.is_empty()).map(str::to_string).collect();
+    if ids.is_empty() {
+        return Err("loadgen run: no loadgen replica to read a start time from".to_string());
+    }
+    let output = Command::new("docker")
+        .args(["inspect", "--format", "{{.State.StartedAt}}"])
+        .args(&ids)
+        .output()
+        .map_err(|err| format!("loadgen run: start docker inspect: {err}"))?;
+    if !output.status.success() {
+        return Err(format!("loadgen run: docker inspect exited with {}", output.status));
+    }
+    earliest_started_unix(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// The earliest of the RFC3339 UTC timestamps, one per line (docker's `State.StartedAt`, e.g.
+/// `2026-12-02T20:45:49.482123456Z`), as unix seconds rounded up so the window never opens before the generators'
+/// offset the fit check assumed.
+pub fn earliest_started_unix(text: &str) -> Result<u64, String> {
+    let mut earliest: Option<u64> = None;
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let secs = rfc3339_utc_unix_ceil(line)?;
+        earliest = Some(earliest.map_or(secs, |best| best.min(secs)));
+    }
+    earliest.ok_or_else(|| "loadgen run: docker inspect printed no start time".to_string())
+}
+
+fn rfc3339_utc_unix_ceil(stamp: &str) -> Result<u64, String> {
+    let bad = || format!("loadgen run: {stamp:?} is not an RFC3339 UTC time");
+    let body = stamp.strip_suffix('Z').ok_or_else(bad)?;
+    let (date, time) = body.split_once('T').ok_or_else(bad)?;
+    let num = |part: Option<&str>| part.and_then(|p| p.parse::<u64>().ok()).ok_or_else(bad);
+    let mut d = date.split('-');
+    let (year, month, day) = (num(d.next())?, num(d.next())?, num(d.next())?);
+    let (clock, fraction) = match time.split_once('.') {
+        Some((clock, fraction)) => (clock, Some(fraction)),
+        None => (time, None),
+    };
+    let mut t = clock.split(':');
+    let (hour, minute, second) = (num(t.next())?, num(t.next())?, num(t.next())?);
+    if d.next().is_some() || t.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 || year < 1970 {
+        return Err(bad());
+    }
+    let fractional = match fraction {
+        Some(digits) if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) => digits.bytes().any(|b| b != b'0'),
+        Some(_) => return Err(bad()),
+        None => false,
+    };
+    // Days from the civil date (Howard Hinnant's algorithm), March-based years.
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Ok(days * 86_400 + hour * 3600 + minute * 60 + second + u64::from(fractional))
+}
+
+/// The one source of the window's start: the generators' earliest start (unix seconds, daemon clock) plus the delay, so
+/// the window opens at the drive offset the fit check assumed.
 pub fn perf_target_env(before_up_unix_secs: u64, delay_secs: u64) -> (String, String) {
     ("LOADGEN_PROFILE_AT_UNIX".to_string(), before_up_unix_secs.saturating_add(delay_secs).to_string())
 }

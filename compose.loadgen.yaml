@@ -97,9 +97,9 @@ services:
     command:
       - |
         exec 2>>/out/perf.log
+        : "$${LOADGEN_PROFILE_AT_UNIX:?}"
         left=$$(( $$LOADGEN_PROFILE_AT_UNIX - $$(date +%s) ))
-        [ "$$left" -gt 0 ] && sleep "$$left"
-        true &&
+        if [ "$$left" -gt 0 ]; then sleep "$$left" || exit 1; fi
         perf record -F 99 --call-graph dwarf -p 1 -o /tmp/perf.data -- sleep "$$LOADGEN_PROFILE_SECS" &&
         perf script --no-inline -F comm,pid,tid,time,event,ip,sym,dso -i /tmp/perf.data > /tmp/perf.script &&
         inferno-collapse-perf /tmp/perf.script > /out/perf-folded.txt &&

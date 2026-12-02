@@ -61,10 +61,10 @@ fn profile_cpu_records_after_the_ramp_and_builds_the_profiling_server() {
     assert!(env.contains(&("LOADGEN_SERVER_PROFILE".to_string(), "profiling".to_string())), "{env:?}");
     assert!(!env.iter().any(|(key, _)| key == "LOADGEN_PROFILE_DELAY_SECS" || key == "LOADGEN_PROFILE_AT_UNIX"), "{env:?}");
     assert!(env.contains(&("LOADGEN_PROFILE_SECS".to_string(), "60".to_string())), "{env:?}");
-    let run = parse(&args("--players 20 --duration-secs 150 --ramp-per-sec 2 --profile-cpu 130")).unwrap();
-    assert_eq!(run.profile_cpu_secs, Some(130), "20 + 130 ends exactly at 150");
-    let err = parse(&args("--players 20 --duration-secs 150 --ramp-per-sec 2 --profile-cpu 131")).unwrap_err();
-    assert!(err.contains("does not end within --duration-secs 150"), "{err}");
+    let run = parse(&args("--players 20 --duration-secs 150 --ramp-per-sec 2 --profile-cpu 129")).unwrap();
+    assert_eq!(run.profile_cpu_secs, Some(129), "20 + 129 ends a second before 150");
+    let err = parse(&args("--players 20 --duration-secs 150 --ramp-per-sec 2 --profile-cpu 130")).unwrap_err();
+    assert!(err.contains("does not end before --duration-secs 150"), "{err}");
     assert!(parse(&args("--smoke-only --profile-cpu 20")).unwrap_err().contains("--smoke-only"));
     assert!(parse(&args("--players 20 --duration-secs 120 --profile-cpu 0")).unwrap_err().contains("must be positive"));
     assert!(parse(&args("--players 20 --duration-secs 120 --profile-cpu soon")).is_err());
@@ -79,6 +79,22 @@ fn the_perf_target_is_the_start_plus_the_delay_and_compose_sleeps_until_it() {
     let compose = include_str!("../../../compose.loadgen.yaml");
     let perf = compose.split("\n  perf:\n").nth(1).expect("the perf service");
     assert!(perf.contains("LOADGEN_PROFILE_AT_UNIX") && !perf.contains("LOADGEN_PROFILE_DELAY_SECS"), "{perf}");
+    assert!(perf.contains("\"$${LOADGEN_PROFILE_AT_UNIX:?}\""), "an empty target must fail, not start at once: {perf}");
+    assert!(perf.contains("sleep \"$$left\" || exit 1"), "{perf}");
+}
+
+#[test]
+fn the_window_starts_at_the_earliest_generator_start_rounded_up() {
+    // 2026-12-02T20:45:49Z is 1_796_244_349 s; a fraction rounds up, the earliest line wins.
+    assert_eq!(earliest_started_unix("2026-12-02T20:45:49Z\n").unwrap(), 1_796_244_349);
+    assert_eq!(earliest_started_unix("2026-12-02T20:45:49.000000000Z").unwrap(), 1_796_244_349);
+    assert_eq!(earliest_started_unix("2026-12-02T20:45:50.5Z\n2026-12-02T20:45:49.482123456Z\n").unwrap(), 1_796_244_350);
+    assert_eq!(earliest_started_unix("1970-01-01T00:00:00Z").unwrap(), 0);
+    assert_eq!(earliest_started_unix("2024-03-01T00:00:00Z").unwrap(), 1_709_251_200);
+    assert!(earliest_started_unix("").is_err());
+    assert!(earliest_started_unix("2026-12-02T20:45:49+01:00").is_err());
+    assert!(earliest_started_unix("0001-01-01T00:00:00Z").is_err(), "a container that never started");
+    assert!(earliest_started_unix("soon").is_err());
 }
 
 #[test]
