@@ -295,5 +295,9 @@ punktami A i B". So the plan has three parts:
   - `admin.rs:86`;
   - `retention.rs:322`;
   - `tools/eventctl/src/seed.rs:115`, which has the same topic/ORDER BY shape (a one-shot dev tool).
+- `gc_topic`'s `DELETE ... WHERE ctid IN (...)` plans as a seq scan of `events`
+  (it runs hourly).
+- `generators_started_unix` reads `StartedAt` through `docker inspect` and has
+  only unit-test coverage until Step 5's live run.
 - The unexplained latency spikes about 90 s apart in `20261202-190848` (19:07:00 and 19:08:30). Step 5's wait
   sampling and flamegraph are expected to point at the cause. It is not chased separately.

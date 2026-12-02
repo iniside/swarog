@@ -48,13 +48,15 @@ target/release/loadgen run --players 1000 --generators 2 --duration-secs 600
 | `--fronts <http,quic,ws>` | player ratio, default `40,30,30` |
 | `--server-cpus <cpus>` | server container CPU limit, default `1` |
 | `--api-key <key>` | client API key every generator sends (`X-Api-Key` on HTTP and the WS upgrade, the QUIC call's key), default `dev-key-client`; recorded in `config.json` |
+| `--profile-cpu [<secs>]` | record the server's CPU with `perf` for `<secs>` (default 60) during the drive; see "CPU profile" below; rejected with `--smoke-only` |
 | `--smoke-only` | bring the stack up, run the smoke generator, take snapshots, write the report; no load |
 | `--fresh` | `docker compose down -v` (the `swarog-loadgen` project only) first |
 | `--down` | `docker compose down` after the report |
 
 The runner rejects a run whose QUIC players per generator exceed 20,000 (each
 holds its own UDP socket) or whose players cannot all start within the
-duration at the ramp rate.
+duration at the ramp rate. With `--profile-cpu` it also rejects a window that
+does not fit (below).
 
 Run steps, in order:
 
@@ -85,6 +87,52 @@ Run steps, in order:
 The stack stays up afterwards unless `--down`; Postgres data is kept between
 runs unless `--fresh`.
 
+## CPU profile (`--profile-cpu [<secs>]`)
+
+Shows where the server's CPU goes. The flag changes three things:
+
+- **Build.** `run` builds the server with the `profiling` cargo profile
+  (`Cargo.toml`: inherits `release`, `debug = "line-tables-only"`,
+  `strip = "none"`) through the Dockerfile arg `SERVER_PROFILE`, and builds the
+  `perf` sidecar image. Without the flag the arg is `release` and the server
+  image is the unchanged release build.
+- **Window.** The window starts `profile_delay` seconds after the generators'
+  earliest container `StartedAt`, read with `docker inspect` in the Docker
+  daemon's clock (the sidecar's `date +%s` reads the same clock), and lasts
+  `<secs>`. `profile_delay` is one generator's ramp (`players per generator /
+  ramp per generator`, rounded up) plus `PROFILE_AFTER_RAMP_SECS` (10), so the
+  ramp is not in the profile.
+- **Fit rule.** `run` rejects the flag unless `profile_delay + <secs> + 2 <=
+  --duration-secs`; the 2 s is a rounding margin for the clocks' whole
+  seconds.
+
+The sidecar is the compose service `perf` (`compose.loadgen.yaml`, compose
+profile `perf`, image `swarog-loadgen-perf:local`, Dockerfile target `perf`).
+It is `privileged` and has `pid: "service:server"`, so it records the server
+(pid 1 of the shared namespace) with `perf record -F 99 --call-graph dwarf`.
+`run` starts it with `--no-deps` so the server is not recreated mid-run.
+`perf script`, `inferno-collapse-perf` and `inferno-flamegraph` (inferno
+0.12.8, pinned in the Dockerfile) run inside the sidecar, because the binary's
+symbols are read through the server container's filesystem, which exists only
+while that container does. After the Postgres after-snapshot and the plans,
+`run` waits up to 600 s for the sidecar, then removes it.
+
+Limits:
+
+- Dwarf unwinding copies each sampled stack on the server's CPU, so the
+  latency and throughput of a profiled run are not comparable with an
+  unprofiled run. Use it for the flamegraph and the self-time table only.
+- Recording needs `perf_event` access from the container. A host that
+  forbids it (for example a high `perf_event_paranoid`) makes perf fail; `run`
+  does not work around that and reports perf's own error.
+- A perf failure (no start time, attach or record failure, a sidecar that
+  exits non-zero or outlives the grace) does not fail the run: it writes
+  `perf-error.txt` and the report says there is no profile.
+- The profiling and release builds share the image tag
+  `swarog-loadgen-server:local`. After a profiled run the tag holds the
+  profiling build until the next run without the flag rebuilds it (`run`
+  builds the server on every run).
+
 ## Load profile (`compose.loadgen.yaml`)
 
 Defaults of a real deployment stay; the profile raises only what a few
@@ -100,6 +148,7 @@ generator IPs and 100k players would otherwise hit.
 | `EDGE_CA_CERT`, `EDGE_CA_KEY` | `/ca/edge-ca.{crt,key}` | the dev-CA leaf the QUIC front serves is then one the generators trust |
 | server `ulimits.nofile` | 262144 | one socket per connection |
 | server `cpus`, `mem_limit` | `LOADGEN_SERVER_CPUS` (1), `LOADGEN_SERVER_MEM` (8g) | generators cannot starve the server |
+| postgres `track_io_timing` | `on` | block read time (`read ms`) in the statement tables is real I/O time; adds timer overhead to every statement |
 
 The global connection caps are not set in the profile: `PLAYER_MAX_CONNS` and
 the push `max_connections` default to 100,000 in the code
@@ -144,7 +193,12 @@ for setup.
 | `generators.json` | final state and exit code of each generator |
 | `metrics-before.txt`, `metrics-after.txt` | raw `/metrics` |
 | `metrics-samples.jsonl` | `http_requests_total` sum every 5 s, stamped with the Unix ms it was read at |
-| `pg-before.json`, `pg-after.json` | `pg_stat_database` row, top 50 `pg_stat_statements` by total time, `pg_stat_activity` counts by state |
+| `pg-before.json`, `pg-after.json` | `track_io_timing`, `pg_stat_database` row, every `pg_stat_statements` row of the database (keyed by `queryid`, `toplevel`, `userid`), `pg_stat_user_tables` and `pg_stat_user_indexes` rows, `pg_stat_activity` counts by state |
+| `wait-samples.jsonl` | one line every 5 s: `t` (seconds since the drive started) and `rows`, the database's backends counted by state, `wait_event_type` and `wait_event`, without the sampler |
+| `pg-plans.txt` | `EXPLAIN (GENERIC_PLAN)` of the top 10 statements by total time; a statement that cannot be explained has its error in the file |
+| `pg-plans-error.txt` | only when the explain pass could not write `pg-plans.txt` |
+| `perf-cpu.svg`, `perf-folded.txt`, `perf.log` | `--profile-cpu` only: inferno flamegraph, collapsed stacks, the sidecar's stderr |
+| `perf-error.txt` | only when the profile failed: the reason |
 | `docker-stats.jsonl` | `docker stats` of every container of the project every 5 s |
 | `smoke/` | the smoke generator's own output |
 | `report.json`, `report.md` | the merged report |
@@ -184,6 +238,27 @@ for setup.
   (docker's % of one core, so above 100 on several cores), memory peak and mean.
 - **Postgres database delta and gauges:** `pg_stat_database` counters
   (after minus before) and gauges (before, after).
-- **Top statements:** the 20 statements with the largest total-time delta:
-  calls, total / mean / max ms, rows, shared blocks hit / read, query (cut at
-  160 chars). `max_ms` is the maximum since the reset, not a delta.
+- **Tables by seq_tup_read delta, Indexes by scan delta:** per table, seq and
+  index scans, tuples read and fetched, inserts / updates / deletes / HOT
+  updates, dead tuples after the run; per index, scans, tuples read and
+  fetched. Indexes with zero scans during the run are listed as information
+  only.
+- **Statements:** three listings of up to 20 rows over all statements
+  (deltas of every `pg_stat_statements` row, paired by `queryid`, `toplevel`
+  and `userid`): by total time, by total shared blocks (hit + read), and
+  "mostly empty" (100+ calls, under 0.1 rows per call, utility statements
+  left out, by calls). Columns: calls, total / mean / max ms, rows, rows per
+  call, blocks hit / read, blocks per call and per row, read ms, query (cut
+  at 160 chars). `max_ms` is the maximum since the reset, not a delta. The
+  recorded `track_io_timing` is printed; `read ms` is I/O time only when it is
+  `on`.
+- **Generic plans:** a link to `pg-plans.txt`, or the explain pass's error.
+  The plans come from `EXPLAIN (GENERIC_PLAN)` on a read-only session, never
+  `ANALYZE`, so no captured statement runs. Statements whose `$n`
+  parameter types cannot be inferred show their error instead of a plan.
+- **Backend waits:** the totals of `wait-samples.jsonl` by state and wait
+  event. A 5 s sample under-counts short waits.
+- **Server CPU profile** (`--profile-cpu` only): the window, a link to the
+  flamegraph and collapsed stacks, the total sample count (a near-empty
+  profile is visible), and "Top self time", the 25 frames with the most
+  self samples. Or the reason there is no profile.

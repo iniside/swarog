@@ -156,6 +156,27 @@ startup, and the producer fail its emit. The rollout is the usual one for a cont
 drop and boot fresh. Events the old policy already let the retention sweep delete do not come
 back, so a new `Genesis` consumer on such a database sees a partial history.
 
+## Topic-filtered cursor queries must lead with `topic`
+
+A query that reads `asyncevents.events` for one topic after a cursor must put
+`topic` first in both the row comparison and the `ORDER BY`, as
+`(topic, generation, producer_xid, tie_breaker) > ($1, $3, $4::xid8, $5)` and
+`ORDER BY topic, generation, producer_xid, tie_breaker`. Prepared statements
+switch to a generic plan after five executions; with the comparison on
+`(generation, producer_xid, tie_breaker)` alone, the generic plan walks
+`events_pkey` and filters `topic` row by row, a scan of the whole table per
+poll of a topic with no new event. With `topic` leading, it is an index scan of
+`events_scan` `(topic, generation, producer_xid, tie_breaker)` bounded by
+`topic = $1`.
+
+The worker's select (`NEXT_EVENT_SQL`, built from `next_eligible_event!`,
+`core/asyncevents/src/worker.rs`) and the retention batch (`GC_BATCH_SQL`,
+`core/asyncevents/src/retention.rs`, which adds a type-minimum floor for the
+same purpose) follow this. `next_event_generic_plan_bounds_events_scan_by_topic`
+and `gc_batch_generic_plan_bounds_events_scan_by_topic`
+(`core/asyncevents/src/worker_tests.rs`) force the generic plan on seeded data
+and assert it uses `events_scan` with `topic = $1` in the index condition.
+
 ## Related
 
 - `cargo run -p eventctl -- list` — lag/retry/pause/resume/skip/retire per
