@@ -911,6 +911,13 @@ pub fn game_backend_fleet_with_environment(
     lore.env.insert("LORE_AUDIENCE".into(), PROOF_LORE_AUDIENCE.into());
     lore.env.insert("LORE_RESOURCE_TEMPLATE".into(), PROOF_LORE_RESOURCE_TEMPLATE.into());
     lore.env.insert("LORE_ROOT_DOMAINS".into(), PROOF_LORE_ROOT_DOMAINS.into());
+    // review asks authz-svc for its grants, lore-svc for revisions and accounts-svc's
+    // directory for reviewer handles.
+    let mut review =
+        service("review-svc", 8103, Some(9020), vec!["authz-svc", "lore-svc", "accounts-svc"]);
+    peer(&mut review.env, "AUTHZ", 9018);
+    peer(&mut review.env, "LORE", 9019);
+    peer(&mut review.env, "ACCOUNTS", 9003);
     let mut apikeys = service("apikeys-svc", 8091, Some(9009), vec![]);
     let audit = service("audit-svc", 8086, Some(9004), vec![]);
     let mut scheduler = service("scheduler-svc", 8087, Some(9005), vec![]);
@@ -978,6 +985,7 @@ pub fn game_backend_fleet_with_environment(
         ("GROUPS", 9015),
         ("STORAGE", 9016),
         ("PARTY", 9017),
+        ("REVIEW", 9020),
     ] {
         peer(&mut gateway_env, name, port);
     }
@@ -994,7 +1002,7 @@ pub fn game_backend_fleet_with_environment(
         dependencies: vec![
             "characters-svc", "inventory-svc", "accounts-svc", "match-svc",
             "leaderboard-svc", "apikeys-svc", "wallet-svc", "notifications-svc",
-            "friends-svc", "groups-svc", "storage-svc", "party-svc",
+            "friends-svc", "groups-svc", "storage-svc", "party-svc", "review-svc",
         ],
         env: gateway_env,
         overrideable_env: &[],
@@ -1151,9 +1159,9 @@ pub fn game_backend_fleet_with_environment(
     }
 
     FleetSpec::new(vec![
-        accounts, authz, lore, apikeys, audit, scheduler, rating, leaderboard, matches, config,
-        characters, inventory, wallet, notifications, mail, friends, groups, storage, party,
-        gateway, admin,
+        accounts, authz, lore, review, apikeys, audit, scheduler, rating, leaderboard, matches,
+        config, characters, inventory, wallet, notifications, mail, friends, groups, storage,
+        party, gateway, admin,
     ])
     .expect("the built-in game backend fleet is internally valid")
 }

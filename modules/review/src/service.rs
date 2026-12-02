@@ -89,6 +89,11 @@ pub(crate) fn encode_cursor(position: &Position) -> String {
     B64.encode(format!("{}|{}", position.0, position.1))
 }
 
+/// The message of the Invalid a cursor over [`MAX_CURSOR_BYTES`] gets.
+pub(crate) fn cursor_over_cap() -> String {
+    format!("cursor exceeds {MAX_CURSOR_BYTES} bytes")
+}
+
 /// Empty is the first page; anything malformed is Invalid, never a silent restart. The cap is
 /// checked before decoding.
 pub(crate) fn decode_cursor(cursor: &str) -> Result<Option<Position>, Error> {
@@ -96,7 +101,7 @@ pub(crate) fn decode_cursor(cursor: &str) -> Result<Option<Position>, Error> {
         return Ok(None);
     }
     if cursor.len() > MAX_CURSOR_BYTES {
-        return Err(Error::invalid(format!("cursor exceeds {MAX_CURSOR_BYTES} bytes")));
+        return Err(Error::invalid(cursor_over_cap()));
     }
     let raw = B64.decode(cursor).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
     let text = String::from_utf8(raw).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;

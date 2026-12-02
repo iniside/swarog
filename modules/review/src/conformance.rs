@@ -19,7 +19,7 @@ use opsapi::{Error, Identity, Status};
 use reviewapi::{Player as _, LORE_ID_LEN};
 use sqlx::PgPool;
 
-use crate::service::MALFORMED_CURSOR;
+use crate::service::cursor_over_cap;
 use crate::Service;
 
 /// A repository or branch id has exactly this many bytes.
@@ -212,7 +212,7 @@ pub async fn conformance_authz_outage() -> Result<(), Error> {
 }
 
 fn cap_verdict(e: &Error) -> bool {
-    e.status == Status::Invalid && e.msg != MALFORMED_CURSOR
+    e.status == Status::Invalid && e.msg == cursor_over_cap()
 }
 
 fn service() -> Service {
