@@ -106,12 +106,6 @@ fn since(at: &str) -> String {
     format!("since {}", day_time(at))
 }
 
-/// Every input value is at most [`MAX_INPUT_VALUE_BYTES`]. This provider declares no form
-/// fields, so an accepted value is never read.
-fn input_within_cap(input: &BTreeMap<String, String>) -> bool {
-    input.values().all(|v| v.len() <= MAX_INPUT_VALUE_BYTES)
-}
-
 fn internal(error: anyhow::Error) -> opsapi::Error {
     opsapi::Error::internal(format!("{error:#}"))
 }
@@ -722,7 +716,7 @@ impl Provider for EventsProvider {
     }
 
     async fn invoke(&self, req: InvokeCall) -> Result<InvokeOutcome, opsapi::Error> {
-        if !input_within_cap(&req.input) {
+        if !controlplane::input_within_cap(&req.input) {
             return Err(opsapi::Error::invalid(format!("an input value is longer than {MAX_INPUT_VALUE_BYTES} bytes")));
         }
         match req.action.as_str() {

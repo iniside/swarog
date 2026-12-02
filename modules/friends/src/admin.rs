@@ -10,7 +10,6 @@ use controlplane::{
     PanelQuery, Point, PrepareCall, Primitive, Provider, ReasonReq, Role, Row, SearchHit, SearchQuery, Then, Tone,
     DEFAULT_PANEL_DEADLINE_MS,
 };
-use std::collections::BTreeMap;
 use controlplane::order;
 use friendsapi::{DIRECTION_INCOMING, DIRECTION_OUTGOING, STATE_ACCEPTED, STATE_PENDING};
 use opsapi::Error;
@@ -155,11 +154,6 @@ fn remove_spec(body: String) -> ConfirmSpec {
         type_to_confirm: None,
         confirm_label: "Remove".to_string(),
     }
-}
-
-/// Every input value is at most [`controlplane::MAX_INPUT_VALUE_BYTES`].
-fn input_within_cap(input: &BTreeMap<String, String>) -> bool {
-    input.values().all(|v| v.len() <= controlplane::MAX_INPUT_VALUE_BYTES)
 }
 
 /// The entity id of a player panel's request.
@@ -380,7 +374,7 @@ impl Provider for FriendsAdmin {
     }
 
     async fn invoke(&self, req: InvokeCall) -> Result<InvokeOutcome, Error> {
-        if !input_within_cap(&req.input) {
+        if !controlplane::input_within_cap(&req.input) {
             return Err(Error::invalid(format!(
                 "an input value is longer than {} bytes",
                 controlplane::MAX_INPUT_VALUE_BYTES

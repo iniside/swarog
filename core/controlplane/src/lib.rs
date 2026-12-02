@@ -203,6 +203,12 @@ pub const DEFAULT_SEARCH_DEADLINE_MS: u32 = 800;
 /// The byte cap every writing provider applies to each `InvokeCall::input` value before
 /// it reads one.
 pub const MAX_INPUT_VALUE_BYTES: usize = 4096;
+
+/// Every value of a writing provider's `InvokeCall::input` is at most
+/// [`MAX_INPUT_VALUE_BYTES`]; a writer calls this before it reads one.
+pub fn input_within_cap(input: &BTreeMap<String, String>) -> bool {
+    input.values().all(|v| v.len() <= MAX_INPUT_VALUE_BYTES)
+}
 /// The longest bound element id ([`InvokeCall::item`], [`PrepareCall::item`]) the portal
 /// forwards, in bytes; it refuses a longer one before any provider runs, so a provider keeps
 /// every item it mints within it.

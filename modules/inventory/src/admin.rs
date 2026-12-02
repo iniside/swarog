@@ -265,11 +265,6 @@ fn done(message: String) -> InvokeOutcome {
     InvokeOutcome::Ok { message, reveal: None, redirect: None }
 }
 
-/// Every input value is at most [`controlplane::MAX_INPUT_VALUE_BYTES`].
-pub(crate) fn input_within_cap(input: &BTreeMap<String, String>) -> bool {
-    input.values().all(|v| v.len() <= controlplane::MAX_INPUT_VALUE_BYTES)
-}
-
 /// The canonical uuid spelling: 36 bytes, hyphens at 8, 13, 18 and 23, hex elsewhere.
 fn is_uuid(value: &str) -> bool {
     value.len() == UUID_BYTES
@@ -649,7 +644,7 @@ impl Provider for InventoryAdmin {
     }
 
     async fn invoke(&self, req: InvokeCall) -> Result<InvokeOutcome, Error> {
-        if !input_within_cap(&req.input) {
+        if !controlplane::input_within_cap(&req.input) {
             return Err(Error::invalid(format!(
                 "an input value is longer than {} bytes",
                 controlplane::MAX_INPUT_VALUE_BYTES

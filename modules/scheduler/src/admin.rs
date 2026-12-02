@@ -4,7 +4,6 @@
 //! [`crate::fire`] with [`Due::Forced`], so it stamps `last_fired` and emits `scheduler.fired`
 //! even when the schedule is not due, and a repeat fires again.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -117,11 +116,6 @@ impl SchedulerAdmin {
 
 fn internal<E: std::fmt::Display>(e: E) -> Error {
     Error::internal(e.to_string())
-}
-
-/// Every input value is at most [`controlplane::MAX_INPUT_VALUE_BYTES`].
-fn input_within_cap(input: &BTreeMap<String, String>) -> bool {
-    input.values().all(|v| v.len() <= controlplane::MAX_INPUT_VALUE_BYTES)
 }
 
 /// The schedule name of a row action: a non-empty `schedule` entity id.
@@ -343,7 +337,7 @@ impl Provider for SchedulerAdmin {
     }
 
     async fn invoke(&self, req: InvokeCall) -> Result<InvokeOutcome, Error> {
-        if !input_within_cap(&req.input) {
+        if !controlplane::input_within_cap(&req.input) {
             return Err(Error::invalid(format!(
                 "an input value is longer than {} bytes",
                 controlplane::MAX_INPUT_VALUE_BYTES

@@ -152,11 +152,6 @@ fn bound_player(entity: Option<&EntityRef>) -> Result<&str, Error> {
     }
 }
 
-/// Every input value is at most [`controlplane::MAX_INPUT_VALUE_BYTES`].
-fn input_within_cap(input: &BTreeMap<String, String>) -> bool {
-    input.values().all(|v| v.len() <= controlplane::MAX_INPUT_VALUE_BYTES)
-}
-
 fn done(message: &str) -> InvokeOutcome {
     InvokeOutcome::Ok { message: message.to_string(), reveal: None, redirect: None }
 }
@@ -1686,7 +1681,7 @@ impl Provider for AccountsAdmin {
     }
 
     async fn invoke(&self, req: InvokeCall) -> Result<InvokeOutcome, Error> {
-        if !input_within_cap(&req.input) {
+        if !controlplane::input_within_cap(&req.input) {
             return Err(Error::invalid(format!(
                 "an input value is longer than {} bytes",
                 controlplane::MAX_INPUT_VALUE_BYTES

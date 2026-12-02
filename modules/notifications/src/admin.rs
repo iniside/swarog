@@ -130,10 +130,6 @@ fn entity_player(entity: Option<&EntityRef>) -> Result<&str, Error> {
     }
 }
 
-fn input_within_cap(input: &BTreeMap<String, String>) -> bool {
-    input.values().all(|v| v.len() <= controlplane::MAX_INPUT_VALUE_BYTES)
-}
-
 /// The operator dedup key of one form instance: [`OPERATOR_DEDUP_PREFIX`] and the first
 /// [`OPERATOR_DEDUP_HEX`] hex digits of the SHA-256 of its request id, the only key shape
 /// `Service::send_operator_mail` admits.
@@ -388,7 +384,7 @@ impl Provider for NotificationsAdmin {
     }
 
     async fn invoke(&self, req: InvokeCall) -> Result<InvokeOutcome, Error> {
-        if !input_within_cap(&req.input) {
+        if !controlplane::input_within_cap(&req.input) {
             return Err(Error::invalid(format!(
                 "an input value is longer than {} bytes",
                 controlplane::MAX_INPUT_VALUE_BYTES

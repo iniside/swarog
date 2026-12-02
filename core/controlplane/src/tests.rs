@@ -735,3 +735,15 @@ fn encode_field_round_trips_every_value_decode_field_returns() {
     let kind = FieldKind::Multi(opts(&["a,b", "q\"t"]));
     assert_eq!(decode_field(&kind, &encode_field(&kind, &tricky)), Ok(tricky));
 }
+
+#[test]
+fn input_within_cap_accepts_the_cap_and_refuses_one_byte_over() {
+    let at = BTreeMap::from([("a".to_string(), "x".repeat(MAX_INPUT_VALUE_BYTES))]);
+    assert!(input_within_cap(&at));
+    let over = BTreeMap::from([
+        ("a".to_string(), "x".to_string()),
+        ("b".to_string(), "x".repeat(MAX_INPUT_VALUE_BYTES + 1)),
+    ]);
+    assert!(!input_within_cap(&over));
+    assert!(input_within_cap(&BTreeMap::new()));
+}

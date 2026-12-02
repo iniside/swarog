@@ -14,7 +14,6 @@ use controlplane::{
 use bus::AnyTx;
 use groupsapi::{ROLE_ADMIN, ROLE_MEMBER, STATE_MEMBER};
 use opsapi::Error;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::internal;
@@ -172,11 +171,6 @@ impl GroupsAdmin {
         let player = self.player_label(&player_id).await;
         Ok(InvokeOutcome::Ok { message: format!("{player} is now an admin of {name}"), reveal: None, redirect: None })
     }
-}
-
-/// Every input value is at most [`controlplane::MAX_INPUT_VALUE_BYTES`].
-fn input_within_cap(input: &BTreeMap<String, String>) -> bool {
-    input.values().all(|v| v.len() <= controlplane::MAX_INPUT_VALUE_BYTES)
 }
 
 /// A promote's bound element: the entity is `player:<uuid>` and the item the group's
@@ -431,7 +425,7 @@ impl Provider for GroupsAdmin {
     }
 
     async fn invoke(&self, req: InvokeCall) -> Result<InvokeOutcome, Error> {
-        if !input_within_cap(&req.input) {
+        if !controlplane::input_within_cap(&req.input) {
             return Err(Error::invalid(format!(
                 "an input value is longer than {} bytes",
                 controlplane::MAX_INPUT_VALUE_BYTES

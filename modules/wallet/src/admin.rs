@@ -312,11 +312,6 @@ fn player_refusal(from_row: bool, msg: String) -> Result<InvokeOutcome, Error> {
     }
 }
 
-/// Every input value is at most [`controlplane::MAX_INPUT_VALUE_BYTES`].
-fn input_within_cap(input: &BTreeMap<String, String>) -> bool {
-    input.values().all(|v| v.len() <= controlplane::MAX_INPUT_VALUE_BYTES)
-}
-
 /// The Money field's `{"amount": "<decimal>", "currency": "<code>"}` as a whole amount in
 /// `1..=MAX_MOVEMENT_AMOUNT` and a code, or the field's error. Membership in the catalog
 /// is the service's verdict ([`movement_field_error`]), read in the movement's own
@@ -1029,7 +1024,7 @@ impl Provider for WalletAdmin {
     }
 
     async fn invoke(&self, req: InvokeCall) -> Result<InvokeOutcome, Error> {
-        if !input_within_cap(&req.input) {
+        if !controlplane::input_within_cap(&req.input) {
             return Err(Error::invalid(format!(
                 "an input value is longer than {} bytes",
                 controlplane::MAX_INPUT_VALUE_BYTES
