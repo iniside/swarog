@@ -8,7 +8,8 @@ publish = false
 # The local load generator: virtual players drive one running server over its public player fronts and
 # record per (front, op) latency. A client of the server, not a rollout: no database access. Like
 # demoseed, its workspace-crate dependencies are the `opscatalog` route table and the `accountsapi`
-# contract, the authority for the `clientId` a guest names, plus `edge` for its QUIC `PlayerClient`.
+# contract, the authority for the `clientId` a guest names, plus `edge` for its QUIC `PlayerClient` and the
+# `DevCA` that `loadgen run` mints for the load profile.
 [[bin]]
 name = "loadgen"
 path = "src/main.rs"

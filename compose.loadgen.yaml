@@ -1,0 +1,74 @@
+# The load profile for `loadgen run` (tools/loadgen). Used only on top of compose.yaml and compose.dev.yaml, in
+# its own project, so the dev stack and its database are never touched.
+name: swarog-loadgen
+
+services:
+  postgres:
+    command: [postgres, -c, shared_preload_libraries=pg_stat_statements, -c, pg_stat_statements.track=all, -c, max_connections=300]
+
+  admin-seed:
+    image: swarog-loadgen-server:local
+
+  server:
+    image: swarog-loadgen-server:local
+    environment:
+      - DATABASE_POOL_MAX_CONNECTIONS=100
+      - PLAYER_MAX_CONNS_PER_IP=100000
+      - PUSH_MAX_CONNECTIONS_PER_IP=100000
+      - PLAYER_RATE_LIMIT_RPS=1000000
+      - PLAYER_RATE_LIMIT_BURST=1000000
+      - PLAYER_CONN_RATE_LIMIT_RPS=1000000
+      - PLAYER_CONN_RATE_LIMIT_BURST=1000000
+      - PUSH_INVOKE_IP_RPS=1000000
+      - PUSH_INVOKE_IP_BURST=1000000
+      - PUSH_INBOUND_RPS=1000000
+      - PUSH_INBOUND_BURST=1000000
+      - EDGE_CA_CERT=/ca/edge-ca.crt
+      - EDGE_CA_KEY=/ca/edge-ca.key
+    ports: !override
+      - "127.0.0.1:${LOADGEN_HTTP_PORT:-18080}:8080"
+    volumes:
+      - ./run/loadgen-ca:/ca:ro
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    cpus: ${LOADGEN_SERVER_CPUS:-4}
+    mem_limit: ${LOADGEN_SERVER_MEM:-8g}
+
+  loadgen:
+    profiles: [loadgen]
+    build:
+      context: .
+      target: loadgen
+    image: swarog-loadgen:local
+    entrypoint:
+      - /usr/local/bin/loadgen
+      - drive
+      - --http-base
+      - http://server:8080
+      - --quic-addr
+      - server:9100
+      - --ca
+      - /ca/edge-ca.crt
+      - --fronts
+      - "${LOADGEN_FRONTS:-40,30,30}"
+    command: [--out-dir, /out]
+    environment:
+      - LOADGEN_PLAYERS
+      - LOADGEN_RAMP_PER_SEC
+      - LOADGEN_DURATION_SECS
+    volumes:
+      - ./run/loadgen-ca/edge-ca.crt:/ca/edge-ca.crt:ro
+      - ./run/loadgen/current:/out
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    sysctls:
+      net.ipv4.ip_local_port_range: "1024 65535"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"

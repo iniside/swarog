@@ -1,0 +1,90 @@
+use super::*;
+
+fn args(text: &str) -> Vec<String> {
+    text.split_whitespace().map(str::to_string).collect()
+}
+
+#[test]
+fn parse_sizes_generators_by_players_and_quic_share() {
+    let run = parse(&args("--players 100000 --duration-secs 600")).unwrap();
+    assert_eq!(run.generators, 4);
+    assert_eq!(run.players_per_generator, 25_000);
+    assert_eq!(run.quic_players_per_generator, 7_500);
+    assert_eq!(run.ramp_per_sec, 334);
+    assert_eq!(run.ramp_per_generator, 84);
+    assert_eq!(run.fronts, "40,30,30");
+    let quic_heavy = parse(&args("--players 100000 --duration-secs 600 --fronts 0,1,0")).unwrap();
+    assert_eq!(quic_heavy.generators, 10);
+    assert_eq!(quic_heavy.quic_players_per_generator, 10_000);
+    let small = parse(&args("--players 10000 --duration-secs 300 --ramp-per-sec 100")).unwrap();
+    assert_eq!((small.generators, small.players_per_generator, small.ramp_per_generator), (1, 10_000, 100));
+}
+
+#[test]
+fn parse_refuses_what_a_generator_cannot_run() {
+    let err = parse(&args("--players 100000 --generators 2 --duration-secs 600 --fronts 0,1,0")).unwrap_err();
+    assert!(err.contains("QUIC players per generator"), "{err}");
+    let err = parse(&args("--players 10000 --duration-secs 10 --ramp-per-sec 10")).unwrap_err();
+    assert!(err.contains("do not all start"), "{err}");
+    assert!(parse(&args("--duration-secs 10")).unwrap_err().contains("--players is required"));
+    assert!(parse(&args("--players 3 --generators 4 --duration-secs 10")).is_err());
+    assert!(parse(&args("--players 0 --duration-secs 10")).unwrap_err().contains("must be positive"));
+    assert!(parse(&args("--players 10 --duration-secs 10 --fronts 1,2")).is_err());
+    assert!(parse(&args("--players 10 --duration-secs 10 --bogus")).is_err());
+    assert!(parse(&args("--players")).is_err());
+}
+
+#[test]
+fn smoke_only_needs_no_load_size() {
+    let run = parse(&args("--smoke-only --fresh --fronts 1,0,1")).unwrap();
+    assert!(run.smoke_only && run.fresh && !run.down);
+    assert_eq!(run.generators, 0);
+    assert_eq!(generator_env(&run), vec![("LOADGEN_FRONTS".to_string(), "1,0,1".to_string())]);
+}
+
+#[test]
+fn generator_env_carries_the_per_generator_share() {
+    let run = parse(&args("--players 30 --generators 4 --duration-secs 60 --ramp-per-sec 9")).unwrap();
+    let env = generator_env(&run);
+    assert!(env.contains(&("LOADGEN_PLAYERS".to_string(), "8".to_string())));
+    assert!(env.contains(&("LOADGEN_RAMP_PER_SEC".to_string(), "3".to_string())));
+    assert!(env.contains(&("LOADGEN_DURATION_SECS".to_string(), "60".to_string())));
+}
+
+#[test]
+fn live_blockers_reads_tasklist_and_ps() {
+    let tasklist = "\"System\",\"4\",\"Services\",\"0\",\"8 K\"\n\"cargo.exe\",\"100\",\"Console\",\"1\",\"9,000 K\"\n\"rustc.exe\",\"101\",\"Console\",\"1\",\"1 K\"\n\"cargo.exe\",\"102\",\"Console\",\"1\",\"1 K\"\n\"loadgen.exe\",\"103\",\"Console\",\"1\",\"1 K\"\n\"cargo-watch.exe\",\"104\",\"Console\",\"1\",\"1 K\"\n";
+    assert_eq!(live_blockers(tasklist, true), vec!["cargo", "rustc"]);
+    let ps = "systemd\n/usr/bin/devctl\nbash\nverifyctl\nloadgen\n";
+    assert_eq!(live_blockers(ps, false), vec!["devctl", "verifyctl"]);
+    assert!(live_blockers("\"explorer.exe\",\"1\"\n", true).is_empty());
+}
+
+#[test]
+fn utc_stamp_formats_civil_time() {
+    assert_eq!(utc_stamp(0), "19700101-000000");
+    assert_eq!(utc_stamp(951_782_400 + 3_723), "20000229-010203");
+    assert_eq!(utc_stamp(1_798_761_599), "20261231-235959");
+}
+
+#[test]
+fn parse_compose_ps_reads_lines_and_arrays() {
+    let lines = "{\"Name\":\"swarog-loadgen-loadgen-1\",\"State\":\"exited\",\"ExitCode\":0}\n{\"Name\":\"swarog-loadgen-loadgen-2\",\"State\":\"running\",\"ExitCode\":0}\n";
+    let replicas = parse_compose_ps(lines).unwrap();
+    assert_eq!(replicas.len(), 2);
+    assert_eq!(replicas[1].state, "running");
+    let array = "[{\"Name\":\"g\",\"State\":\"exited\",\"ExitCode\":1}]";
+    assert_eq!(parse_compose_ps(array).unwrap()[0].exit_code, Some(1));
+    assert!(parse_compose_ps("  \n").unwrap().is_empty());
+    assert!(parse_compose_ps("not json").is_err());
+}
+
+#[test]
+fn redact_hides_secrets_in_the_server_environment() {
+    let env = json!({"DATABASE_URL": "postgres://u:p@h/db", "ACCOUNTS_SIGNING_KEK": "k", "MAIL_SMTP_PASSWORD": null, "PORT": ":8080"});
+    let redacted = redact(&env);
+    assert_eq!(redacted["DATABASE_URL"], "<redacted>");
+    assert_eq!(redacted["ACCOUNTS_SIGNING_KEK"], "<redacted>");
+    assert_eq!(redacted["MAIL_SMTP_PASSWORD"], Value::Null);
+    assert_eq!(redacted["PORT"], ":8080");
+}

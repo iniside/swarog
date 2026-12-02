@@ -1,0 +1,569 @@
+//! `loadgen run`: the host-side orchestrator. It brings up the load profile in its own compose project,
+//! runs one smoke generator and then the scaled generators, samples the containers, and writes the run directory.
+
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use crate::drive::FrontRatio;
+use crate::report::{self, GenExit, PROJECT};
+
+pub const USAGE: &str = "loadgen run --players <n> --duration-secs <d> [--generators <g>] [--ramp-per-sec <r>] \
+[--fronts <http,quic,ws>] [--smoke-only] [--fresh] [--down]";
+
+pub const PLAYERS_PER_GENERATOR: u64 = 25_000;
+pub const QUIC_PER_GENERATOR: u64 = 10_000;
+pub const MAX_QUIC_PER_GENERATOR: u64 = 20_000;
+
+const COMPOSE_FILES: [&str; 3] = ["compose.yaml", "compose.dev.yaml", "compose.loadgen.yaml"];
+const BLOCKERS: [&str; 4] = ["cargo", "rustc", "devctl", "verifyctl"];
+const SAMPLE_EVERY: Duration = Duration::from_secs(5);
+const READY_TIMEOUT: Duration = Duration::from_secs(300);
+const DRAIN_GRACE: Duration = Duration::from_secs(600);
+const DEFAULT_HTTP_PORT: &str = "18080";
+const PG_SNAPSHOT_SQL: &str = "SELECT json_build_object(\
+'database', (SELECT row_to_json(d) FROM (SELECT numbackends, xact_commit, xact_rollback, blks_read, blks_hit, \
+tup_returned, tup_fetched, tup_inserted, tup_updated, tup_deleted, conflicts, temp_files, temp_bytes, deadlocks, \
+blk_read_time, blk_write_time FROM pg_stat_database WHERE datname = current_database()) d), \
+'statements', (SELECT coalesce(json_agg(s), '[]'::json) FROM (SELECT queryid, query, calls, total_exec_time, \
+mean_exec_time, max_exec_time, rows, shared_blks_hit, shared_blks_read FROM pg_stat_statements \
+WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database()) \
+ORDER BY total_exec_time DESC LIMIT 50) s), \
+'activity', (SELECT coalesce(json_object_agg(state, n), '{}'::json) FROM (SELECT coalesce(state, 'none') AS state, \
+count(*) AS n FROM pg_stat_activity WHERE datname = current_database() GROUP BY 1) a))";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RunArgs {
+    pub players: u64,
+    pub generators: u64,
+    pub duration_secs: u64,
+    pub ramp_per_sec: u64,
+    pub fronts: String,
+    pub smoke_only: bool,
+    pub fresh: bool,
+    pub down: bool,
+    pub players_per_generator: u64,
+    pub ramp_per_generator: u64,
+    pub quic_players_per_generator: u64,
+}
+
+pub fn parse(args: &[String]) -> Result<RunArgs, String> {
+    let (mut players, mut generators, mut duration, mut ramp) = (None, None, None, None);
+    let mut fronts = "40,30,30".to_string();
+    let (mut smoke_only, mut fresh, mut down) = (false, false, false);
+    let mut rest = args.iter();
+    while let Some(flag) = rest.next() {
+        match flag.as_str() {
+            "--smoke-only" => smoke_only = true,
+            "--fresh" => fresh = true,
+            "--down" => down = true,
+            "--players" | "--generators" | "--duration-secs" | "--ramp-per-sec" | "--fronts" => {
+                let value = rest.next().ok_or_else(|| format!("loadgen: {flag} needs a value\nusage: {USAGE}"))?;
+                match flag.as_str() {
+                    "--players" => players = Some(number(flag, value)?),
+                    "--generators" => generators = Some(number(flag, value)?),
+                    "--duration-secs" => duration = Some(number(flag, value)?),
+                    "--ramp-per-sec" => ramp = Some(number(flag, value)?),
+                    _ => fronts = value.clone(),
+                }
+            }
+            other => return Err(format!("loadgen: unknown flag {other:?}\nusage: {USAGE}")),
+        }
+    }
+    let ratio = FrontRatio::parse(&fronts)?;
+    let mut run = RunArgs {
+        players: 0,
+        generators: 0,
+        duration_secs: 0,
+        ramp_per_sec: 0,
+        fronts,
+        smoke_only,
+        fresh,
+        down,
+        players_per_generator: 0,
+        ramp_per_generator: 0,
+        quic_players_per_generator: 0,
+    };
+    if smoke_only {
+        return Ok(run);
+    }
+    run.players = positive("--players", players)?;
+    run.duration_secs = positive("--duration-secs", duration)?;
+    run.generators = match generators {
+        Some(count) => positive("--generators", Some(count))?,
+        None => default_generators(run.players, ratio),
+    };
+    if run.generators > run.players {
+        return Err(format!("loadgen: --generators {} is more than --players {}", run.generators, run.players));
+    }
+    run.ramp_per_sec = match ramp {
+        Some(rate) => positive("--ramp-per-sec", Some(rate))?,
+        None => run.players.saturating_mul(2).div_ceil(run.duration_secs).max(1),
+    };
+    run.players_per_generator = run.players.div_ceil(run.generators);
+    run.ramp_per_generator = run.ramp_per_sec.div_ceil(run.generators);
+    run.quic_players_per_generator = quic_players(run.players_per_generator, ratio);
+    if run.quic_players_per_generator > MAX_QUIC_PER_GENERATOR {
+        return Err(format!(
+            "loadgen: {} QUIC players per generator is above {MAX_QUIC_PER_GENERATOR}, and each holds its own UDP socket; \
+raise --generators",
+            run.quic_players_per_generator
+        ));
+    }
+    if run.players_per_generator > run.ramp_per_generator.saturating_mul(run.duration_secs) {
+        return Err(format!(
+            "loadgen: {} players per generator at {} per second do not all start within --duration-secs {}; \
+raise --ramp-per-sec or --duration-secs",
+            run.players_per_generator, run.ramp_per_generator, run.duration_secs
+        ));
+    }
+    Ok(run)
+}
+
+fn number(flag: &str, value: &str) -> Result<u64, String> {
+    value.trim().parse().map_err(|_| format!("loadgen: {flag} {value:?} is not a whole number"))
+}
+
+fn positive(flag: &str, value: Option<u64>) -> Result<u64, String> {
+    match value {
+        Some(value) if value > 0 => Ok(value),
+        Some(_) => Err(format!("loadgen: {flag} must be positive")),
+        None => Err(format!("loadgen: {flag} is required without --smoke-only\nusage: {USAGE}")),
+    }
+}
+
+pub fn quic_players(players: u64, ratio: FrontRatio) -> u64 {
+    let total = u64::from(ratio.http) + u64::from(ratio.quic) + u64::from(ratio.ws);
+    (players * u64::from(ratio.quic)).div_ceil(total.max(1))
+}
+
+pub fn default_generators(players: u64, ratio: FrontRatio) -> u64 {
+    let mut generators = players.div_ceil(PLAYERS_PER_GENERATOR).max(1);
+    while quic_players(players.div_ceil(generators), ratio) > QUIC_PER_GENERATOR {
+        generators += 1;
+    }
+    generators
+}
+
+pub fn live_blockers(listing: &str, windows: bool) -> Vec<String> {
+    let mut live: Vec<String> = listing
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let image = if windows { line.trim_start_matches('"').split('"').next()? } else { line.rsplit('/').next()? };
+            let image = image.trim().to_ascii_lowercase();
+            let image = image.strip_suffix(".exe").unwrap_or(&image).to_string();
+            BLOCKERS.contains(&image.as_str()).then_some(image)
+        })
+        .collect();
+    live.sort();
+    live.dedup();
+    live
+}
+
+pub fn utc_stamp(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}{month:02}{day:02}-{:02}{:02}{:02}", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+pub fn parse_compose_ps(text: &str) -> Result<Vec<GenExit>, String> {
+    let trimmed = text.trim();
+    let rows: Vec<Value> = if trimmed.is_empty() {
+        Vec::new()
+    } else if trimmed.starts_with('[') {
+        serde_json::from_str(trimmed).map_err(|err| format!("loadgen run: docker compose ps is not JSON: {err}"))?
+    } else {
+        trimmed
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| serde_json::from_str(line).map_err(|err| format!("loadgen run: docker compose ps line is not JSON: {err}")))
+            .collect::<Result<_, _>>()?
+    };
+    Ok(rows
+        .iter()
+        .map(|row| GenExit {
+            name: row.get("Name").and_then(Value::as_str).unwrap_or_default().to_string(),
+            state: row.get("State").and_then(Value::as_str).unwrap_or_default().to_string(),
+            exit_code: row.get("ExitCode").and_then(Value::as_i64),
+        })
+        .collect())
+}
+
+pub fn redact(environment: &Value) -> Value {
+    let Some(entries) = environment.as_object() else { return environment.clone() };
+    let redacted = entries
+        .iter()
+        .map(|(key, value)| {
+            let secret = ["PASSWORD", "SECRET", "KEK", "DATABASE_URL"].iter().any(|marker| key.contains(marker));
+            (key.clone(), if secret && !value.is_null() { Value::String("<redacted>".to_string()) } else { value.clone() })
+        })
+        .collect();
+    Value::Object(redacted)
+}
+
+struct Compose {
+    root: PathBuf,
+    env: Vec<(String, String)>,
+}
+
+impl Compose {
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new("docker");
+        command.args(["compose", "-p", PROJECT, "--profile", "loadgen"]);
+        for file in COMPOSE_FILES {
+            command.args(["-f", file]);
+        }
+        command.args(args).current_dir(&self.root);
+        for (key, value) in &self.env {
+            command.env(key, value);
+        }
+        command
+    }
+
+    fn status(&self, args: &[&str]) -> Result<(), String> {
+        let status = self.command(args).status().map_err(|err| format!("loadgen run: start docker compose {}: {err}", args.join(" ")))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("loadgen run: docker compose {} exited with {status}", args.join(" ")))
+        }
+    }
+
+    fn output(&self, args: &[&str]) -> Result<String, String> {
+        let output = self.command(args).output().map_err(|err| format!("loadgen run: start docker compose {}: {err}", args.join(" ")))?;
+        if output.status.success() {
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        } else {
+            Err(format!(
+                "loadgen run: docker compose {} exited with {}: {}",
+                args.first().copied().unwrap_or_default(),
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            ))
+        }
+    }
+
+    fn psql(&self, sql: &str) -> Result<String, String> {
+        self.output(&["exec", "-T", "postgres", "psql", "-U", "gamebackend", "-d", "gamebackend", "-v", "ON_ERROR_STOP=1", "-At", "-c", sql])
+    }
+}
+
+struct Http {
+    runtime: tokio::runtime::Runtime,
+    client: reqwest::Client,
+    base: String,
+}
+
+impl Http {
+    fn new(port: &str) -> Result<Http, String> {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|err| format!("loadgen run: start the runtime: {err}"))?;
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .map_err(|err| format!("loadgen run: build the HTTP client: {err}"))?;
+        Ok(Http { runtime, client, base: format!("http://127.0.0.1:{port}") })
+    }
+
+    fn get(&self, path: &str) -> Result<(u16, String), String> {
+        let url = format!("{}{path}", self.base);
+        self.runtime.block_on(async {
+            let response = self.client.get(&url).send().await.map_err(|err| format!("GET {url}: {err}"))?;
+            let status = response.status().as_u16();
+            let body = response.text().await.map_err(|err| format!("GET {url}: read the body: {err}"))?;
+            Ok((status, body))
+        })
+    }
+
+    fn metrics(&self) -> Result<String, String> {
+        match self.get("/metrics")? {
+            (200, body) => Ok(body),
+            (status, _) => Err(format!("loadgen run: GET /metrics answered {status}")),
+        }
+    }
+
+    fn wait_ready(&self) -> Result<(), String> {
+        let start = Instant::now();
+        loop {
+            let last = match self.get("/readyz") {
+                Ok((200, _)) => return Ok(()),
+                Ok((status, body)) => format!("{status} {}", body.trim()),
+                Err(err) => err,
+            };
+            if start.elapsed() >= READY_TIMEOUT {
+                return Err(format!("loadgen run: /readyz did not answer 200 within {}s; last: {last}", READY_TIMEOUT.as_secs()));
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    }
+}
+
+struct RunLock(PathBuf);
+
+impl RunLock {
+    fn acquire(path: &Path) -> Result<RunLock, String> {
+        match OpenOptions::new().write(true).create_new(true).open(path) {
+            Ok(mut file) => {
+                let _ = writeln!(file, "{}", std::process::id());
+                Ok(RunLock(path.to_path_buf()))
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Err(format!(
+                "loadgen run: {} exists, so another run holds it; delete it only when no loadgen run is live",
+                path.display()
+            )),
+            Err(err) => Err(format!("loadgen run: create {}: {err}", path.display())),
+        }
+    }
+}
+
+impl Drop for RunLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn refuse_live_toolchain() -> Result<(), String> {
+    let windows = cfg!(windows);
+    let output = if windows {
+        Command::new("tasklist").args(["/FO", "CSV", "/NH"]).output()
+    } else {
+        Command::new("ps").args(["-e", "-o", "comm="]).output()
+    }
+    .map_err(|err| format!("loadgen run: read the process list: {err}"))?;
+    if !output.status.success() {
+        return Err(format!("loadgen run: the process list command exited with {}", output.status));
+    }
+    let live = live_blockers(&String::from_utf8_lossy(&output.stdout), windows);
+    if live.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("loadgen run: {} is running; one rollout at a time, so wait until it ends", live.join(", ")))
+    }
+}
+
+fn ensure_ca(dir: &Path) -> Result<(), String> {
+    let cert = dir.join("edge-ca.crt");
+    let key = dir.join("edge-ca.key");
+    if cert.is_file() && key.is_file() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dir).map_err(|err| format!("loadgen run: create {}: {err}", dir.display()))?;
+    let path = |path: &Path| path.to_str().map(str::to_string).ok_or_else(|| format!("loadgen run: {} is not UTF-8", path.display()));
+    let ca = edge::DevCA::generate().map_err(|err| format!("loadgen run: mint the dev CA: {err}"))?;
+    ca.write_pem(&path(&cert)?, &path(&key)?).map_err(|err| format!("loadgen run: write the dev CA in {}: {err}", dir.display()))
+}
+
+fn now_stamp() -> String {
+    utc_stamp(SystemTime::now().duration_since(UNIX_EPOCH).map(|elapsed| elapsed.as_secs()).unwrap_or_default())
+}
+
+fn rename_free(from: &Path, parent: &Path, name: &str) -> Result<PathBuf, String> {
+    let mut target = parent.join(name);
+    let mut attempt = 1;
+    while target.exists() {
+        target = parent.join(format!("{name}-{attempt}"));
+        attempt += 1;
+    }
+    std::fs::rename(from, &target).map_err(|err| format!("loadgen run: move {} to {}: {err}", from.display(), target.display()))?;
+    Ok(target)
+}
+
+fn prepare_current(current: &Path, out_root: &Path) -> Result<(), String> {
+    if current.exists() {
+        let kept = rename_free(current, out_root, &format!("incomplete-{}", now_stamp()))?;
+        eprintln!("loadgen run: moved an unfinished run directory to {}", kept.display());
+    }
+    let smoke = current.join("smoke");
+    std::fs::create_dir_all(&smoke).map_err(|err| format!("loadgen run: create {}: {err}", smoke.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for dir in [current, smoke.as_path()] {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o777)).map_err(|err| format!("loadgen run: open {} to the generators: {err}", dir.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(value).map_err(|err| format!("loadgen run: encode {}: {err}", path.display()))?;
+    std::fs::write(path, text).map_err(|err| format!("loadgen run: write {}: {err}", path.display()))
+}
+
+fn snapshot(compose: &Compose, http: &Http, dir: &Path, phase: &str) -> Result<(), String> {
+    let metrics = http.metrics()?;
+    std::fs::write(dir.join(format!("metrics-{phase}.txt")), metrics).map_err(|err| format!("loadgen run: write metrics-{phase}.txt: {err}"))?;
+    let pg = compose.psql(PG_SNAPSHOT_SQL)?;
+    let pg: Value = serde_json::from_str(pg.trim()).map_err(|err| format!("loadgen run: the pg snapshot is not JSON: {err}"))?;
+    write_json(&dir.join(format!("pg-{phase}.json")), &pg)
+}
+
+fn append_line(file: &mut std::fs::File, value: &Value) -> Result<(), String> {
+    writeln!(file, "{value}").map_err(|err| format!("loadgen run: append a sample: {err}"))
+}
+
+fn sample_docker(compose: &Compose, at: f64, out: &mut std::fs::File) -> Result<(), String> {
+    let ids: Vec<String> = compose.output(&["ps", "-q"])?.lines().map(str::trim).filter(|id| !id.is_empty()).map(str::to_string).collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let output = Command::new("docker")
+        .args(["stats", "--no-stream", "--format", "json"])
+        .args(&ids)
+        .output()
+        .map_err(|err| format!("loadgen run: start docker stats: {err}"))?;
+    if !output.status.success() {
+        return Err(format!("loadgen run: docker stats exited with {}", output.status));
+    }
+    for line in String::from_utf8_lossy(&output.stdout).lines().filter(|line| !line.trim().is_empty()) {
+        let Ok(Value::Object(mut sample)) = serde_json::from_str::<Value>(line) else { continue };
+        sample.insert("t".to_string(), json!(at));
+        append_line(out, &Value::Object(sample))?;
+    }
+    Ok(())
+}
+
+fn sample_metrics(http: &Http, at: f64, out: &mut std::fs::File) -> Result<(), String> {
+    let requests = report::counter_sum(&report::parse_prometheus(&http.metrics()?), report::HTTP_REQUESTS);
+    let mut sample = serde_json::Map::new();
+    sample.insert("t".to_string(), json!(at));
+    sample.insert(report::HTTP_REQUESTS.to_string(), json!(requests));
+    append_line(out, &Value::Object(sample))
+}
+
+fn open_append(path: &Path) -> Result<std::fs::File, String> {
+    OpenOptions::new().create(true).append(true).open(path).map_err(|err| format!("loadgen run: open {}: {err}", path.display()))
+}
+
+fn drive_generators(compose: &Compose, http: &Http, dir: &Path, args: &RunArgs) -> Result<Vec<GenExit>, String> {
+    compose.status(&["rm", "-f", "-s", "loadgen"])?;
+    let scale = format!("loadgen={}", args.generators);
+    compose.status(&["up", "-d", "--no-build", "--no-deps", "--scale", &scale, "loadgen"])?;
+    let mut stats = open_append(&dir.join("docker-stats.jsonl"))?;
+    let mut samples = open_append(&dir.join("metrics-samples.jsonl"))?;
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs(args.duration_secs) + DRAIN_GRACE;
+    let mut stopped = false;
+    loop {
+        let tick = Instant::now();
+        let at = start.elapsed().as_secs_f64();
+        if let Err(err) = sample_docker(compose, at, &mut stats) {
+            eprintln!("{err}");
+        }
+        if let Err(err) = sample_metrics(http, at, &mut samples) {
+            eprintln!("{err}");
+        }
+        let replicas = parse_compose_ps(&compose.output(&["ps", "-a", "--format", "json", "loadgen"])?)?;
+        let finished = replicas.len() as u64 >= args.generators && replicas.iter().all(|replica| replica.state == "exited");
+        if finished || stopped {
+            return Ok(replicas);
+        }
+        if Instant::now() >= deadline {
+            eprintln!("loadgen run: generators still run {}s past --duration-secs; stopping them", DRAIN_GRACE.as_secs());
+            compose.status(&["stop", "loadgen"])?;
+            stopped = true;
+            continue;
+        }
+        std::thread::sleep(SAMPLE_EVERY.saturating_sub(tick.elapsed()));
+    }
+}
+
+fn generator_env(args: &RunArgs) -> Vec<(String, String)> {
+    let mut env = vec![("LOADGEN_FRONTS".to_string(), args.fronts.clone())];
+    if !args.smoke_only {
+        env.push(("LOADGEN_PLAYERS".to_string(), args.players_per_generator.to_string()));
+        env.push(("LOADGEN_RAMP_PER_SEC".to_string(), args.ramp_per_generator.to_string()));
+        env.push(("LOADGEN_DURATION_SECS".to_string(), args.duration_secs.to_string()));
+    }
+    env
+}
+
+fn finish(dir: &Path) -> Result<PathBuf, String> {
+    let report = report::load(dir)?;
+    write_json(&dir.join("report.json"), &report)?;
+    let title = dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let markdown = dir.join("report.md");
+    std::fs::write(&markdown, report::markdown(&title, &report)).map_err(|err| format!("loadgen run: write {}: {err}", markdown.display()))?;
+    Ok(markdown)
+}
+
+pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
+    let root = std::env::current_dir().map_err(|err| format!("loadgen run: read the working directory: {err}"))?;
+    for file in COMPOSE_FILES {
+        if !root.join(file).is_file() {
+            return Err(format!("loadgen run: start it from the repo root; {file} is missing in {}", root.display()));
+        }
+    }
+    refuse_live_toolchain()?;
+    let out_root = root.join("run").join("loadgen");
+    std::fs::create_dir_all(&out_root).map_err(|err| format!("loadgen run: create {}: {err}", out_root.display()))?;
+    let _lock = RunLock::acquire(&out_root.join(".lock"))?;
+    ensure_ca(&root.join("run").join("loadgen-ca"))?;
+    let http_port = std::env::var("LOADGEN_HTTP_PORT").ok().filter(|port| !port.trim().is_empty()).unwrap_or_else(|| DEFAULT_HTTP_PORT.to_string());
+    let compose = Compose { root, env: generator_env(args) };
+    let http = Http::new(&http_port)?;
+    if args.fresh {
+        compose.status(&["down", "-v"])?;
+    }
+    compose.status(&["build", "server", "loadgen"])?;
+    compose.status(&["up", "-d", "postgres", "server"])?;
+    http.wait_ready()?;
+    compose
+        .psql("CREATE EXTENSION IF NOT EXISTS pg_stat_statements; SELECT pg_stat_statements_reset();")
+        .map_err(|err| format!("{err}\nloadgen run: pg_stat_statements is not usable in the postgres container"))?;
+    let current = out_root.join("current");
+    prepare_current(&current, &out_root)?;
+    let config: Value = serde_json::from_str(&compose.output(&["config", "--format", "json"])?).map_err(|err| format!("loadgen run: docker compose config is not JSON: {err}"))?;
+    let services = config.get("services").cloned().unwrap_or(Value::Null);
+    write_json(
+        &current.join("config.json"),
+        &json!({
+            "args": args,
+            "http_port": http_port,
+            "server_environment": redact(services.pointer("/server/environment").unwrap_or(&Value::Null)),
+            "server_cpus": services.pointer("/server/cpus"),
+            "server_mem_limit": services.pointer("/server/mem_limit"),
+            "postgres_command": services.pointer("/postgres/command"),
+        }),
+    )?;
+    snapshot(&compose, &http, &current, "before")?;
+    let smoke_out = if args.smoke_only { "/out" } else { "/out/smoke" };
+    if let Err(err) = compose.status(&["run", "--rm", "--no-deps", "loadgen", "--smoke", "--out-dir", smoke_out]) {
+        let kept = rename_free(&current, &out_root, &format!("{}-smoke-failed", now_stamp()))?;
+        return Err(format!("{err}\nloadgen run: the smoke generator failed; its files are in {}", kept.display()));
+    }
+    let exits = if args.smoke_only { Vec::new() } else { drive_generators(&compose, &http, &current, args)? };
+    snapshot(&compose, &http, &current, "after")?;
+    write_json(&current.join("generators.json"), &exits)?;
+    if !args.smoke_only {
+        compose.status(&["rm", "-f", "-s", "loadgen"])?;
+    }
+    for exit in exits.iter().filter(|exit| exit.exit_code != Some(0)) {
+        eprintln!("loadgen run: generator {} ended {} with exit code {:?}", exit.name, exit.state, exit.exit_code);
+    }
+    let dir = rename_free(&current, &out_root, &now_stamp())?;
+    let markdown = finish(&dir)?;
+    if args.down {
+        compose.status(&["down"])?;
+    }
+    Ok(markdown)
+}
+
+#[cfg(test)]
+#[path = "run_tests.rs"]
+mod tests;
