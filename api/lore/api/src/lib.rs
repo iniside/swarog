@@ -70,3 +70,16 @@ pub trait Revisions: Send + Sync {
         candidates: Vec<String>,
     ) -> Result<MergedHeads, Error>;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The review worker relies on these exact values; a change is a contract break.
+    #[test]
+    fn contract_constants_are_pinned() {
+        assert_eq!(NO_HEAD, "lore: the branch has no revision");
+        assert_eq!(UNKNOWN_BRANCH, "lore: unknown branch");
+        assert_eq!(MAX_CANDIDATES, 100);
+    }
+}
