@@ -60,6 +60,7 @@ fn split_process_modules() -> Vec<(&'static str, Vec<Box<dyn Module>>)> {
         ("party-svc", party_svc::modules(&w)),
         ("authz-svc", authz_svc::modules(&w)),
         ("lore-svc", lore_svc::modules(&w)),
+        ("review-svc", review_svc::modules(&w)),
     ]
 }
 

@@ -213,6 +213,7 @@ members = [
     "cmd/party-svc",
     "cmd/authz-svc",
     "cmd/lore-svc",
+    "cmd/review-svc",
 ]
 
 [workspace.package]
@@ -477,3 +478,4 @@ storage-svc = { path = "cmd/storage-svc" }
 party-svc = { path = "cmd/party-svc" }
 authz-svc = { path = "cmd/authz-svc" }
 lore-svc = { path = "cmd/lore-svc" }
+review-svc = { path = "cmd/review-svc" }

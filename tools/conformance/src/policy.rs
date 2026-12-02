@@ -80,6 +80,7 @@ pub fn entries() -> Vec<Entry> {
         notifications(),
         party(),
         rating(),
+        review(),
         scheduler(),
         storage(),
         wallet(),
@@ -258,6 +259,18 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("party.promote", "player_id", External), Opaque { rationale: "opaque player UUID: party::service::uuid_arg answers Status::Invalid for any value that is not a uuid shape before a statement runs, and an accepted value is lowercased and bound as a parameter, never interpolated or echoed" }),
         (key("party.setReady", "state", External), Opaque { rationale: "a closed vocabulary, not free text: party::service::validate_state matches the posted value against the two compiled ready-state literals and answers a &'static str, so the value that reaches a statement is the compiled literal and never the caller's bytes; anything outside the set is Status::Invalid before any store work" }),
         (key("rating.mmr", "player_id", Wire), Opaque { rationale: "opaque player UUID passed between domain capabilities" }),
+        (key("review.create", "description", External), Validated { cap: reviewapi::MAX_DESCRIPTION_BYTES, basis: "review::service::check_create_bounds refuses a description over MAX_DESCRIPTION_BYTES before authz, the directory, lore or any store write. The \"review create description\" CapCase drives Player::create itself with authz down: at the cap it answers Unavailable, over it Invalid" }),
+        (key("review.create", "labels", External), Validated { cap: reviewapi::MAX_LABEL_BYTES, basis: "review::service::check_create_bounds refuses an empty label, one over MAX_LABEL_BYTES and more than MAX_LABELS labels before authz or any store write; the labels are stored as given. The \"review create label\" CapCase drives Player::create itself with one label at the probed length, and \"review create label count\" the count cap" }),
+        (key("review.create", "repository", External), Validated { cap: review::conformance::ID_HEX_BYTES, basis: "review::service::check_lore_id admits only LORE_ID_LEN lowercase hex characters, before authz is asked or the id is bound in a statement. The \"review create repository\" CapCase drives Player::create itself (exact: one admitted length)" }),
+        (key("review.create", "reviewers", External), Validated { cap: accountsapi::MAX_HANDLE_BYTES, basis: "review owns no second const for a handle: check_create_bounds refuses a reviewer handle over accountsapi::MAX_HANDLE_BYTES, the bound accounts::handle_within_cap enforces for Directory::find_by_handle, and more than MAX_REVIEWERS handles, before authz or the directory is reached; the handle stored is the directory's, never the posted one. The \"review create reviewer\" CapCase drives Player::create itself with one handle at the probed length, and \"review create reviewer count\" the count cap" }),
+        (key("review.create", "source_branch", External), Validated { cap: review::conformance::ID_HEX_BYTES, basis: "review::service::check_lore_id admits only LORE_ID_LEN lowercase hex characters, before authz, lore or any statement. The \"review create source branch\" CapCase drives Player::create itself (exact: one admitted length)" }),
+        (key("review.create", "target_branch", External), Validated { cap: review::conformance::ID_HEX_BYTES, basis: "review::service::check_lore_id admits only LORE_ID_LEN lowercase hex characters, before authz, lore or any statement. The \"review create target branch\" CapCase drives Player::create itself (exact: one admitted length)" }),
+        (key("review.create", "title", External), Validated { cap: reviewapi::MAX_TITLE_BYTES, basis: "review::service::check_create_bounds refuses an empty title and one over MAX_TITLE_BYTES before authz or any store write. The \"review create title\" CapCase drives Player::create itself with authz down: at the cap it answers Unavailable, over it Invalid" }),
+        (key("review.get", "cursor", External), Validated { cap: reviewapi::MAX_CURSOR_BYTES, basis: "review::service::decode_cursor checks MAX_CURSOR_BYTES before the base64 decode, before the keyset halves are parsed and before any store read; Player::get calls it ahead of the merge request read. The \"review get cursor\" CapCase drives Player::get itself and discriminates on the verdict, both arms being Status::Invalid: at the cap the filler is the malformed-cursor verdict, over it the cap verdict answers first" }),
+        (key("review.get", "merge_request_id", External), Validated { cap: reviewapi::MAX_ID_BYTES, basis: "review::service::merge_request_id refuses an id over MAX_ID_BYTES as Invalid and answers any other id that is not uuid text NotFound, before any store read; a uuid is bound as text, never interpolated. The \"review get merge request id\" CapCase drives Player::get itself: at the cap NotFound, over it Invalid" }),
+        (key("review.list", "cursor", External), Validated { cap: reviewapi::MAX_CURSOR_BYTES, basis: "review::service::decode_cursor is the SAME authority review.get's row states: Player::list calls it before authz and before Store::list, so the cap and its verdict discrimination are shared. The \"review list cursor\" CapCase drives Player::list itself" }),
+        (key("review.list", "repository", External), Validated { cap: review::conformance::ID_HEX_BYTES, basis: "review::service::check_lore_id admits only LORE_ID_LEN lowercase hex characters, before authz is asked or the id is bound in a statement. The \"review list repository\" CapCase drives Player::list itself (exact: one admitted length)" }),
+        (key("review.list", "state", External), Opaque { rationale: "a closed vocabulary, not free text: Player::list matches the posted value against \"\", open, closed and merged and answers Status::Invalid for anything else before authz or any statement, so no other value is persisted, interpolated or echoed" }),
         (key("storage.delete", "collection", External), Validated { cap: storageapi::MAX_COLLECTION_BYTES, basis: "storage::service::validate_address is the SAME authority the put rows state — Player::delete calls it as its second statement, after the identity is read and before any store work, so the collection bound and its wording are shared, not restated. The \"storage delete collection\" CapCase drives Player::delete ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
         (key("storage.delete", "key", External), Validated { cap: storageapi::MAX_KEY_BYTES, basis: "the key half of the same storage::service::validate_address call Player::delete makes before any store work; one helper words the collection and key verdicts identically. The \"storage delete key\" CapCase drives Player::delete ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
         (key("storage.get", "collection", External), Validated { cap: storageapi::MAX_COLLECTION_BYTES, basis: "storage::service::validate_address, called by Player::get before any store work — the same helper put and delete call, so the three ops cannot drift to different bounds. The \"storage get collection\" CapCase drives Player::get ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid" }),
@@ -2270,6 +2283,168 @@ fn rating() -> Entry {
         "rating reads player ids and accepts no player-supplied free-text field",
         "rating has no external credential verifier",
     )
+}
+
+fn review() -> Entry {
+    Entry {
+        module: "review",
+        stances: vec![
+            (
+                Convention::EnvValidation,
+                na("review parses no process environment"),
+            ),
+            (
+                Convention::InputByteCaps,
+                // Each case runs the op itself on a service whose authz answers Unavailable and
+                // whose pool cannot connect: within the cap create and list answer Unavailable
+                // and get NotFound, over it (and, for an id of one admitted length, one byte
+                // under it) the field's own check answers Invalid.
+                Stance::Applies(Fixture::InputByteCaps(vec![
+                    CapCase {
+                        name: "review create repository",
+                        cap: review::conformance::ID_HEX_BYTES,
+                        exact: true,
+                        writer: None,
+                        credential: None,
+                        proves: &[("review.create", "repository")],
+                        probe: Arc::new(review::conformance::conformance_create_repository_rejected),
+                    },
+                    CapCase {
+                        name: "review create source branch",
+                        cap: review::conformance::ID_HEX_BYTES,
+                        exact: true,
+                        writer: None,
+                        credential: None,
+                        proves: &[("review.create", "source_branch")],
+                        probe: Arc::new(review::conformance::conformance_create_source_branch_rejected),
+                    },
+                    CapCase {
+                        name: "review create target branch",
+                        cap: review::conformance::ID_HEX_BYTES,
+                        exact: true,
+                        writer: None,
+                        credential: None,
+                        proves: &[("review.create", "target_branch")],
+                        probe: Arc::new(review::conformance::conformance_create_target_branch_rejected),
+                    },
+                    CapCase {
+                        name: "review create title",
+                        cap: reviewapi::MAX_TITLE_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("review.create", "title")],
+                        probe: Arc::new(review::conformance::conformance_create_title_rejected),
+                    },
+                    CapCase {
+                        name: "review create description",
+                        cap: reviewapi::MAX_DESCRIPTION_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("review.create", "description")],
+                        probe: Arc::new(review::conformance::conformance_create_description_rejected),
+                    },
+                    CapCase {
+                        name: "review create label",
+                        cap: reviewapi::MAX_LABEL_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("review.create", "labels")],
+                        probe: Arc::new(review::conformance::conformance_create_label_rejected),
+                    },
+                    CapCase {
+                        name: "review create label count",
+                        cap: reviewapi::MAX_LABELS,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[],
+                        probe: Arc::new(review::conformance::conformance_create_label_count_rejected),
+                    },
+                    CapCase {
+                        name: "review create reviewer",
+                        cap: accountsapi::MAX_HANDLE_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("review.create", "reviewers")],
+                        probe: Arc::new(review::conformance::conformance_create_reviewer_rejected),
+                    },
+                    CapCase {
+                        name: "review create reviewer count",
+                        cap: reviewapi::MAX_REVIEWERS,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[],
+                        probe: Arc::new(review::conformance::conformance_create_reviewer_count_rejected),
+                    },
+                    CapCase {
+                        name: "review list repository",
+                        cap: review::conformance::ID_HEX_BYTES,
+                        exact: true,
+                        writer: None,
+                        credential: None,
+                        proves: &[("review.list", "repository")],
+                        probe: Arc::new(review::conformance::conformance_list_repository_rejected),
+                    },
+                    CapCase {
+                        name: "review list cursor",
+                        cap: reviewapi::MAX_CURSOR_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("review.list", "cursor")],
+                        probe: Arc::new(review::conformance::conformance_list_cursor_rejected),
+                    },
+                    CapCase {
+                        name: "review get merge request id",
+                        cap: reviewapi::MAX_ID_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("review.get", "merge_request_id")],
+                        probe: Arc::new(review::conformance::conformance_get_merge_request_id_rejected),
+                    },
+                    CapCase {
+                        name: "review get cursor",
+                        cap: reviewapi::MAX_CURSOR_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("review.get", "cursor")],
+                        probe: Arc::new(review::conformance::conformance_get_cursor_rejected),
+                    },
+                ])),
+            ),
+            (
+                Convention::InfraOutage503,
+                // authz answers every op's read check; an unreachable authz is Unavailable,
+                // never an allow and never a NotFound that hides the outage.
+                Stance::Applies(Fixture::InfraOutage503(vec![OutageCase {
+                    name: "review list over an unreachable authz",
+                    probe: Arc::new(|| {
+                        Box::pin(async {
+                            match review::conformance::conformance_authz_outage().await {
+                                Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
+                                Err(error) => OutageClass::Other(format!(
+                                    "unexpected error status {:?}: {}",
+                                    error.status, error.msg
+                                )),
+                                Ok(()) => OutageClass::Other("list succeeded with authz down".into()),
+                            }
+                        })
+                    }),
+                }])),
+            ),
+            (
+                Convention::ArgonParity,
+                na("review performs no password hashing"),
+            ),
+        ],
+    }
 }
 
 fn scheduler() -> Entry {

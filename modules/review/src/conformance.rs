@@ -1,0 +1,241 @@
+//! Minimal factual probes consumed by `tools/conformance`: each answers "does the review op
+//! itself reject this input at this many bytes (or this many entries)?".
+//!
+//! Every probe runs a `reviewapi::Player` op on a `Service` whose pool cannot connect and
+//! whose authz answers every call Unavailable. Only the field under test varies and every other
+//! input is valid, so within the cap `create` and `list` pass their checks and answer
+//! Unavailable from authz, and `get` answers NotFound for an id that is not one of ours;
+//! past the cap `Invalid` can come only from that field's own check. A cursor at its cap is
+//! still malformed, so the cursor probes count only the cap's own Invalid, told apart from the
+//! malformed-cursor Invalid by message.
+
+use std::future::Future;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, ResourceAccess, Resources};
+use bus::Bus;
+use opsapi::{Error, Identity, Status};
+use reviewapi::{Player as _, LORE_ID_LEN};
+use sqlx::PgPool;
+
+use crate::service::MALFORMED_CURSOR;
+use crate::Service;
+
+/// A repository or branch id has exactly this many bytes.
+#[doc(hidden)]
+pub const ID_HEX_BYTES: usize = LORE_ID_LEN;
+
+const DEAD_DSN: &str = "postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend?sslmode=disable";
+
+/// A well-formed merge request id that names no merge request.
+const MERGE_REQUEST_ID: &str = "00000000-0000-4000-8000-000000000000";
+
+/// An authz that answers every call Unavailable, as an unreachable authz-svc does.
+struct DownAuthz;
+
+#[async_trait]
+impl AuthzQuery for DownAuthz {
+    async fn actions(&self, _: Principal, _: String, _: Option<String>) -> Result<Actions, Error> {
+        Err(Error::unavailable("conformance: authz down"))
+    }
+
+    async fn resources_for(&self, _: Principal, _: String, _: String, _: Option<String>, _: u32) -> Result<Resources, Error> {
+        Err(Error::unavailable("conformance: authz down"))
+    }
+
+    async fn holders(&self, _: String, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+        Err(Error::unavailable("conformance: authz down"))
+    }
+
+    async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+        Err(Error::unavailable("conformance: authz down"))
+    }
+
+    async fn resource_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
+        Err(Error::unavailable("conformance: authz down"))
+    }
+
+    async fn audience_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
+        Err(Error::unavailable("conformance: authz down"))
+    }
+}
+
+fn dead_pool() -> PgPool {
+    sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(std::time::Duration::from_millis(250))
+        .connect_lazy(DEAD_DSN)
+        .expect("lazy pool from a well-formed DSN")
+}
+
+/// `len` lowercase hex digits.
+fn hex(len: usize) -> String {
+    "a".repeat(len)
+}
+
+fn id() -> String {
+    hex(ID_HEX_BYTES)
+}
+
+fn other_id() -> String {
+    "b".repeat(ID_HEX_BYTES)
+}
+
+fn player() -> Identity {
+    Identity::player("00000000-0000-4000-8000-0000000000aa")
+}
+
+/// The inputs of a `create` that passes every check before authz.
+struct Create {
+    repository: String,
+    source_branch: String,
+    target_branch: String,
+    title: String,
+    description: String,
+    labels: Vec<String>,
+    reviewers: Vec<String>,
+}
+
+impl Default for Create {
+    fn default() -> Create {
+        Create {
+            repository: id(),
+            source_branch: id(),
+            target_branch: other_id(),
+            title: "conformance".into(),
+            description: String::new(),
+            labels: Vec::new(),
+            reviewers: Vec::new(),
+        }
+    }
+}
+
+fn create_rejected(input: Create) -> bool {
+    outcome(|svc| async move {
+        svc.create(
+            player(),
+            input.repository,
+            input.source_branch,
+            input.target_branch,
+            input.title,
+            input.description,
+            0,
+            input.labels,
+            input.reviewers,
+        )
+        .await
+    }, |e| e.status == Status::Invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_create_repository_rejected(len: usize) -> bool {
+    create_rejected(Create { repository: hex(len), ..Create::default() })
+}
+
+#[doc(hidden)]
+pub fn conformance_create_source_branch_rejected(len: usize) -> bool {
+    create_rejected(Create { source_branch: hex(len), ..Create::default() })
+}
+
+#[doc(hidden)]
+pub fn conformance_create_target_branch_rejected(len: usize) -> bool {
+    create_rejected(Create { target_branch: "b".repeat(len), ..Create::default() })
+}
+
+#[doc(hidden)]
+pub fn conformance_create_title_rejected(len: usize) -> bool {
+    create_rejected(Create { title: "t".repeat(len), ..Create::default() })
+}
+
+#[doc(hidden)]
+pub fn conformance_create_description_rejected(len: usize) -> bool {
+    create_rejected(Create { description: "d".repeat(len), ..Create::default() })
+}
+
+/// One label of `len` bytes.
+#[doc(hidden)]
+pub fn conformance_create_label_rejected(len: usize) -> bool {
+    create_rejected(Create { labels: vec!["l".repeat(len)], ..Create::default() })
+}
+
+/// `count` distinct labels.
+#[doc(hidden)]
+pub fn conformance_create_label_count_rejected(count: usize) -> bool {
+    create_rejected(Create { labels: (0..count).map(|i| format!("label-{i}")).collect(), ..Create::default() })
+}
+
+/// One reviewer handle of `len` bytes.
+#[doc(hidden)]
+pub fn conformance_create_reviewer_rejected(len: usize) -> bool {
+    create_rejected(Create { reviewers: vec!["r".repeat(len)], ..Create::default() })
+}
+
+/// `count` distinct reviewer handles.
+#[doc(hidden)]
+pub fn conformance_create_reviewer_count_rejected(count: usize) -> bool {
+    create_rejected(Create { reviewers: (0..count).map(|i| format!("Reviewer#{i:04}")).collect(), ..Create::default() })
+}
+
+#[doc(hidden)]
+pub fn conformance_list_repository_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.list(player(), hex(len), String::new(), String::new(), 0).await }, |e| {
+        e.status == Status::Invalid
+    })
+}
+
+/// The cap's own Invalid only: an at-cap filler is the malformed-cursor Invalid.
+#[doc(hidden)]
+pub fn conformance_list_cursor_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.list(player(), id(), String::new(), hex(len), 0).await }, cap_verdict)
+}
+
+/// Within the cap an id that is not one of ours answers NotFound before any store read.
+#[doc(hidden)]
+pub fn conformance_get_merge_request_id_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.get(player(), hex(len), String::new(), 0).await }, |e| {
+        e.status == Status::Invalid
+    })
+}
+
+/// The cap's own Invalid only, as for `list`; the cursor is decoded before any store read.
+#[doc(hidden)]
+pub fn conformance_get_cursor_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.get(player(), MERGE_REQUEST_ID.into(), hex(len), 0).await }, cap_verdict)
+}
+
+/// `list` of a valid repository with authz unreachable; the conformance tool expects
+/// Unavailable.
+#[doc(hidden)]
+pub async fn conformance_authz_outage() -> Result<(), Error> {
+    let svc = service();
+    svc.list(player(), id(), String::new(), String::new(), 0).await.map(|_| ())
+}
+
+fn cap_verdict(e: &Error) -> bool {
+    e.status == Status::Invalid && e.msg != MALFORMED_CURSOR
+}
+
+fn service() -> Service {
+    let svc = Service::new(dead_pool(), Arc::new(Bus::new()));
+    svc.query
+        .set(Arc::new(DownAuthz) as Arc<dyn AuthzQuery>)
+        .unwrap_or_else(|_| panic!("authz OnceLock set once"));
+    svc
+}
+
+/// Runs `op` on [`service`]; true iff it fails and `refused` holds for the error.
+fn outcome<T, F, Fut>(op: F, refused: impl Fn(&Error) -> bool) -> bool
+where
+    F: FnOnce(Service) -> Fut,
+    Fut: Future<Output = Result<T, Error>>,
+{
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime");
+    let svc = {
+        let _guard = rt.enter();
+        service()
+    };
+    matches!(rt.block_on(op(svc)), Err(e) if refused(&e))
+}

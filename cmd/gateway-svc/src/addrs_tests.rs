@@ -45,6 +45,7 @@ const FLEET: &[(&str, &str)] = &[
     ("GROUPS_EDGE_ADDR", "127.0.0.1:9015"),
     ("STORAGE_EDGE_ADDR", "127.0.0.1:9016"),
     ("PARTY_EDGE_ADDR", "127.0.0.1:9017"),
+    ("REVIEW_EDGE_ADDR", "127.0.0.1:9020"),
     ("ADMIN_HTTP_ADDR", "127.0.0.1:8085"),
     ("ACCOUNTS_HTTP_ADDR", "127.0.0.1:8084"),
     ("LORE_HTTP_ADDR", "127.0.0.1:8101"),
@@ -115,6 +116,7 @@ impl FakeAgent {
             (("groups", AddrKind::Edge), Ok(vec![addr("GROUPS_EDGE_ADDR")])),
             (("storage", AddrKind::Edge), Ok(vec![addr("STORAGE_EDGE_ADDR")])),
             (("party", AddrKind::Edge), Ok(vec![addr("PARTY_EDGE_ADDR")])),
+            (("review", AddrKind::Edge), Ok(vec![addr("REVIEW_EDGE_ADDR")])),
             (("admin", AddrKind::Http), Ok(vec![addr("ADMIN_HTTP_ADDR")])),
             (("accounts", AddrKind::Http), Ok(vec![addr("ACCOUNTS_HTTP_ADDR")])),
             (("lore", AddrKind::Http), Ok(vec![addr("LORE_HTTP_ADDR")])),
@@ -247,6 +249,7 @@ async fn standalone_unset_env_is_todays_defaults() {
     assert_eq!(wiring.peer_set_or("match", &["unset"]), vec!["127.0.0.1:9006"]);
     assert_eq!(wiring.peer_set_or("leaderboard", &["unset"]), vec!["127.0.0.1:9008"]);
     assert_eq!(wiring.peer_set_or("wallet", &["unset"]), vec!["127.0.0.1:9010"]);
+    assert_eq!(wiring.peer_set_or("review", &["unset"]), vec!["127.0.0.1:9020"]);
     assert_eq!(
         passthroughs(&addrs),
         vec![
@@ -332,6 +335,7 @@ async fn managed_resolves_the_same_pairs_as_env() {
             ("groups", AddrKind::Edge),
             ("storage", AddrKind::Edge),
             ("party", AddrKind::Edge),
+            ("review", AddrKind::Edge),
             ("admin", AddrKind::Http),
             ("accounts", AddrKind::Http),
             ("lore", AddrKind::Http),

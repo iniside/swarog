@@ -50,6 +50,8 @@ authz = { workspace = true }
 authzapi = { workspace = true }
 lore = { workspace = true }
 loreapi = { workspace = true }
+review = { workspace = true }
+reviewapi = { workspace = true }
 scheduler = { workspace = true }
 storage = { workspace = true }
 storageapi = { workspace = true }

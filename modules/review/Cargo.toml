@@ -31,6 +31,8 @@ sqlx = { workspace = true }
 base64 = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
+# The conformance probes run each op on a current-thread runtime.
+tokio = { workspace = true, features = ["rt"] }
 futures = { workspace = true }
 
 [dev-dependencies]

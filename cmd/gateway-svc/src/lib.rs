@@ -170,5 +170,14 @@ pub fn modules(
             "party",
             edge_peer(wiring, edge_list_resolver, "party", "127.0.0.1:9017"),
         )),
+        // review is pure-HTTP from this front door's point of view (its player-facing merge
+        // request ops, routes arriving via `__describe`); the gateway consumes no review
+        // capability of its own. `describe_peer`, never `Stub::new` — `reviewrpc`
+        // deliberately exposes no `remote_factories()`, and `Stub::new` with an empty
+        // factory list `anyhow::bail!`s in `register`.
+        Box::new(remote::Stub::describe_peer(
+            "review",
+            edge_peer(wiring, edge_list_resolver, "review", "127.0.0.1:9020"),
+        )),
     ]
 }

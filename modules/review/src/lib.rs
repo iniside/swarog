@@ -8,6 +8,7 @@
 //! repository's advisory lock (`store::lock_repository_tx`) and checks the repository's purge
 //! tombstone under it.
 
+pub mod conformance;
 mod service;
 mod store;
 #[cfg(test)]

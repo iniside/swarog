@@ -989,6 +989,7 @@ dependencies = [
  "notifications-svc",
  "party-svc",
  "rating-svc",
+ "review-svc",
  "rpc-contract-model",
  "scheduler-svc",
  "server",
@@ -1139,6 +1140,8 @@ dependencies = [
  "notificationsapi",
  "party",
  "partyapi",
+ "review",
+ "reviewapi",
  "rpc-contract-model",
  "scheduler",
  "sqlx",
@@ -4116,6 +4119,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "review-svc"
+version = "0.1.0"
+dependencies = [
+ "accountsrpc",
+ "anyhow",
+ "app",
+ "authzrpc",
+ "edge",
+ "lifecycle",
+ "lorerpc",
+ "metrics",
+ "remote",
+ "review",
+ "tokio",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "reviewapi"
 version = "0.1.0"
 dependencies = [
@@ -4602,6 +4623,7 @@ dependencies = [
  "rating",
  "rcgen",
  "reqwest",
+ "review",
  "rustls",
  "scheduler",
  "storage",
