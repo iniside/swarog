@@ -316,7 +316,7 @@ impl Store {
               LIMIT $6",
             rows = derived_rows()
         );
-        let mut rows: Vec<LogRow> = sqlx::query_as::<_, LogTuple>(&sql)
+        let mut rows: Vec<LogRow> = sqlx::query_as::<_, LogTuple>(sqlx::AssertSqlSafe(sql))
             .bind(filter.topic)
             .bind(filter.actor)
             .bind(filter.search.map(contains_pattern))
@@ -343,7 +343,7 @@ impl Store {
     /// serve the topic and actor filters.
     pub(crate) async fn log_total(&self, filter: &LogFilter<'_>) -> Result<i64, sqlx::Error> {
         let sql = format!("SELECT count(*) FROM ({rows}) r WHERE {FILTER}", rows = derived_rows());
-        sqlx::query_scalar(&sql)
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(filter.topic)
             .bind(filter.actor)
             .bind(filter.search.map(contains_pattern))
@@ -386,7 +386,7 @@ impl Store {
             rows = derived_rows()
         );
         let rows: Vec<(String, String, String, String, String)> =
-            sqlx::query_as(&sql).bind(limit.max(1)).fetch_all(&self.pool).await?;
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(limit.max(1)).fetch_all(&self.pool).await?;
         Ok(rows
             .into_iter()
             .map(|(at, actor, action, target, detail)| ActivityRow { at, actor, action, target, detail })

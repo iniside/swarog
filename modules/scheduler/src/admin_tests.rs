@@ -251,9 +251,9 @@ async fn test_name(pool: &PgPool) -> String {
 }
 
 async fn insert(pool: &PgPool, name: &str, interval_seconds: i64, last_fired: &str) {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO scheduler.schedules (name, interval_seconds, last_fired) VALUES ($1, $2, {last_fired})"
-    ))
+    )))
     .bind(name)
     .bind(interval_seconds)
     .execute(pool)
@@ -295,10 +295,10 @@ async fn panels_compute_next_and_last_fire_in_sql() {
     insert(&pool, &recent, 86_400, "now() - interval '5 minutes'").await;
     insert(&pool, &older, 86_400, "now() - interval '10 minutes'").await;
     insert(&pool, &legacy, INTERVAL_SECONDS_CEILING + 1, "'2000-01-01T00:00:00Z'").await;
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "ALTER TABLE scheduler.schedules ADD CONSTRAINT schedules_interval_bounds \
          CHECK (interval_seconds > 0 AND interval_seconds <= {INTERVAL_SECONDS_CEILING}) NOT VALID",
-    ))
+    )))
     .execute(&pool)
     .await
     .expect("re-add CHECK as NOT VALID (does not re-validate the legacy row)");

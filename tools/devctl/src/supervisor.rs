@@ -456,7 +456,7 @@ pub(crate) async fn wipe_schemas(connection: &mut sqlx::PgConnection) -> Result<
         .fetch_all(&mut *connection)
         .await?;
     for (schema,) in &schemas {
-        sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
             .execute(&mut *connection)
             .await
             .with_context(|| format!("drop schema {schema}"))?;
@@ -469,7 +469,7 @@ pub(crate) async fn wipe_schemas(connection: &mut sqlx::PgConnection) -> Result<
         .collect();
     if !tables.is_empty() {
         let sql = format!("TRUNCATE TABLE {} RESTART IDENTITY CASCADE", tables.join(", "));
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql))
             .execute(&mut *connection)
             .await
             .context("truncate the public tables")?;

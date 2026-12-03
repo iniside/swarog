@@ -1664,6 +1664,24 @@ fn locking_ddl_flags_raw_sql_ddl_even_in_a_test_file() {
 }
 
 #[test]
+fn locking_ddl_flags_raw_sql_of_an_assert_sql_safe_wrapped_ddl_const() {
+    assert_one_violation_at(
+        "modules/x/src/tests.rs",
+        "\nsqlx::raw_sql(sqlx::AssertSqlSafe(SCHEMA_DDL.as_str())).execute(p);\n",
+        2,
+        "raw_sql(AssertSqlSafe(SCHEMA_DDL))",
+    );
+    assert_one_violation_at(
+        "modules/x/src/tests.rs",
+        "\nsqlx::raw_sql( AssertSqlSafe( &*admin::USERS_DDL )).execute(p);\n",
+        2,
+        "raw_sql(AssertSqlSafe(&*admin::USERS_DDL))",
+    );
+    // Another wrapper is not seen through: only sqlx's audit marker is.
+    assert!(locking_ddl_violations("modules/x/src/tests.rs", "sqlx::raw_sql(other(SCHEMA_DDL));").is_empty());
+}
+
+#[test]
 fn locking_ddl_passes_converted_ddl_runner_calls() {
     let text = "Ddl::new(p)\n    .index(\"s.y\", \"CREATE INDEX y ON s.t (a)\")\n    .trigger(\"s.t\", \"t\", \"CREATE TRIGGER t BEFORE INSERT ON s.t\");\n";
     assert!(locking_ddl_violations(NON_TEST, text).is_empty());

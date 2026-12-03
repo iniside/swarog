@@ -78,12 +78,12 @@ impl Store {
     ) -> Result<Vec<Notification>, sqlx::Error> {
         let res = match after {
             Some((created_at, id)) => {
-                sqlx::query_as::<_, Row>(&format!(
+                sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(format!(
                     "SELECT {COLS} FROM notifications.messages \
                       WHERE player_id = $1::uuid \
                         AND (created_at, id) < ($2::timestamptz, $3::uuid) \
                       ORDER BY created_at DESC, id DESC LIMIT $4"
-                ))
+                )))
                 .bind(player_id)
                 .bind(created_at)
                 .bind(id)
@@ -92,10 +92,10 @@ impl Store {
                 .await
             }
             None => {
-                sqlx::query_as::<_, Row>(&format!(
+                sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(format!(
                     "SELECT {COLS} FROM notifications.messages WHERE player_id = $1::uuid \
                       ORDER BY created_at DESC, id DESC LIMIT $2"
-                ))
+                )))
                 .bind(player_id)
                 .bind(limit)
                 .fetch_all(&self.pool)

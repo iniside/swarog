@@ -41,11 +41,11 @@ async fn verify(svc: &Service, token: &str, audiences: &[&str]) -> Option<Verifi
 }
 
 async fn revoke(pool: &PgPool, column: &str, id: &str) {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO accounts.token_revocations ({column}, revoked_at, expires_at) \
          VALUES ($1{}, now(), now() + interval '1 hour')",
         if column == "client_id" { "" } else { "::uuid" }
-    ))
+    )))
     .bind(id)
     .execute(pool)
     .await
@@ -53,7 +53,7 @@ async fn revoke(pool: &PgPool, column: &str, id: &str) {
 }
 
 async fn unrevoke(pool: &PgPool, column: &str, id: &str) {
-    sqlx::query(&format!("DELETE FROM accounts.token_revocations WHERE {column}::text = $1"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM accounts.token_revocations WHERE {column}::text = $1")))
         .bind(id)
         .execute(pool)
         .await

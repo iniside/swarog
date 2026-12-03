@@ -520,7 +520,7 @@ impl Store {
               LIMIT $5",
             listing.tab.predicate()
         );
-        let rows: Vec<ListRow> = sqlx::query_as(&sql)
+        let rows: Vec<ListRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(listing.needle)
             .bind(listing.kind)
             .bind(listing.after.map(|(micros, _)| micros))

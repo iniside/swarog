@@ -550,14 +550,14 @@ async fn boot_refusal_fires_on_a_codes_table_without_a_session_digest() {
     ensure_schema(&pool).await;
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let schema = format!("accounts_stalecodes_{}_{nanos}", std::process::id());
-    sqlx::query(&format!("CREATE SCHEMA {schema}")).execute(&pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}"))).execute(&pool).await.unwrap();
     let absent = crate::refuse_stale_codes(&pool, &schema).await;
-    sqlx::query(&format!("CREATE TABLE {schema}.oidc_codes (code_digest bytea PRIMARY KEY)"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE TABLE {schema}.oidc_codes (code_digest bytea PRIMARY KEY)")))
         .execute(&pool)
         .await
         .unwrap();
     let refused = crate::refuse_stale_codes(&pool, &schema).await;
-    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE")).execute(&pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE"))).execute(&pool).await.unwrap();
 
     absent.expect("an absent codes table must pass");
     let err = refused.expect_err("a codes table without session_digest must refuse boot").to_string();

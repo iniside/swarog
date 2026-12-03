@@ -172,7 +172,7 @@ impl App {
         // and `t` is trusted (crate-internal const or test literal), never
         // external input. (No later `RESET`: this connection never re-enters the
         // pool — it is detached and dropped — so the GUC cannot ride back.)
-        sqlx::query(&format!("SET lock_timeout = '{t}'"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("SET lock_timeout = '{t}'")))
             .execute(lock_conn.conn())
             .await
             .context("set module-migrate lock_timeout")?;

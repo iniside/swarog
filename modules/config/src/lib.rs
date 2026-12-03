@@ -367,7 +367,7 @@ impl Service {
     /// service write and an external `psql` edit are handled identically.
     pub async fn set(&self, ns: &str, key: &str, value: &str) -> anyhow::Result<()> {
         validate_ident(ns, key)?;
-        sqlx::query(&UPSERT_SQL)
+        sqlx::query(sqlx::AssertSqlSafe(UPSERT_SQL.as_str()))
             .bind(ns)
             .bind(key)
             .bind(value)
@@ -391,7 +391,7 @@ impl Service {
         value: &str,
     ) -> anyhow::Result<()> {
         validate_ident(ns, key)?;
-        sqlx::query(&UPSERT_SQL)
+        sqlx::query(sqlx::AssertSqlSafe(UPSERT_SQL.as_str()))
             .bind(ns)
             .bind(key)
             .bind(value)

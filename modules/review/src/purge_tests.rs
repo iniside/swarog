@@ -61,7 +61,7 @@ async fn player_swept(pool: &PgPool, player_id: &str) -> bool {
         .unwrap()
 }
 
-async fn count(pool: &PgPool, sql: &str, key: &str) -> i64 {
+async fn count(pool: &PgPool, sql: &'static str, key: &str) -> i64 {
     sqlx::query_scalar(sql).bind(key).fetch_one(pool).await.unwrap()
 }
 

@@ -16,7 +16,7 @@ serde_json.workspace = true
 # verifyctl's `supported-targets` cross-check (that stage checks processctl and weles
 # precisely because they are ring-free in their normal deps). The dev cluster is
 # loopback plaintext, so dropping TLS costs the probe nothing.
-sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio"] }
 tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "io-util"] }
 
 [target.'cfg(windows)'.dependencies]

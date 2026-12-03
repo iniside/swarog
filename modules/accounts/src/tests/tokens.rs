@@ -24,9 +24,9 @@ async fn random_uuid(pool: &PgPool) -> String {
 /// How many `token_revocations` rows name `id` in `column` (`family_id`, `player_id` or
 /// `client_id`).
 async fn revocations(pool: &PgPool, column: &str, id: &str) -> i64 {
-    sqlx::query_scalar(&format!(
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT count(*)::int8 FROM accounts.token_revocations WHERE {column}::text = $1"
-    ))
+    )))
     .bind(id)
     .fetch_one(pool)
     .await
@@ -583,7 +583,7 @@ async fn a_client_delete_writes_one_client_revocation() {
 
 /// The rows of `table` (`accounts.oidc_clients` or `accounts.token_families`) naming the client.
 async fn client_rows(pool: &PgPool, table: &str, client_id: &str) -> i64 {
-    sqlx::query_scalar(&format!("SELECT count(*)::int8 FROM {table} WHERE client_id = $1"))
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*)::int8 FROM {table} WHERE client_id = $1")))
         .bind(client_id)
         .fetch_one(pool)
         .await

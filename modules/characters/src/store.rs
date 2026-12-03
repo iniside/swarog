@@ -90,10 +90,10 @@ impl Store {
         name: &str,
         class: &str,
     ) -> Result<Character, sqlx::Error> {
-        let row: Row = sqlx::query_as(&format!(
+        let row: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "INSERT INTO characters.characters (player_id, name, class) \
              VALUES ($1::uuid, $2, $3) RETURNING {COLS}"
-        ))
+        )))
         .bind(player_id)
         .bind(name)
         .bind(class)
@@ -103,10 +103,10 @@ impl Store {
     }
 
     pub(crate) async fn list_by_player(&self, player_id: &str) -> Result<Vec<Character>, sqlx::Error> {
-        let rows: Vec<Row> = sqlx::query_as(&format!(
+        let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT {COLS} FROM characters.characters WHERE player_id = $1::uuid \
              ORDER BY created_at, id LIMIT {LIST_HARD_LIMIT}"
-        ))
+        )))
         .bind(player_id)
         .fetch_all(&self.pool)
         .await?;
@@ -116,12 +116,12 @@ impl Store {
     /// The Characters tab's rows, ordered like list_by_player, with created_at as the UTC
     /// RFC3339 instant `YYYY-MM-DDTHH:MM:SSZ` the accounts panels draw.
     pub(crate) async fn list_for_panel(&self, player_id: &str) -> Result<Vec<PanelCharacter>, sqlx::Error> {
-        let rows: Vec<(String, String, String, String)> = sqlx::query_as(&format!(
+        let rows: Vec<(String, String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT id::text, name, class, \
              to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
              FROM characters.characters WHERE player_id = $1::uuid \
              ORDER BY created_at, id LIMIT {LIST_HARD_LIMIT}"
-        ))
+        )))
         .bind(player_id)
         .fetch_all(&self.pool)
         .await?;
@@ -134,9 +134,9 @@ impl Store {
     /// Fetches one character. A malformed id (22P02) is treated as `Ok(None)`, like a
     /// genuine miss — a real DB error propagates.
     pub(crate) async fn get(&self, id: &str) -> Result<Option<Character>, sqlx::Error> {
-        let res = sqlx::query_as::<_, Row>(&format!(
+        let res = sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(format!(
             "SELECT {COLS} FROM characters.characters WHERE id = $1::uuid"
-        ))
+        )))
         .bind(id)
         .fetch_optional(&self.pool)
         .await;

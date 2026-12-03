@@ -644,15 +644,15 @@ async fn do_blocks_recreate_missing_scan_index_and_notify_trigger() {
         sqlx::query_as(state).fetch_one(&mut *tx).await.unwrap();
     assert!(!has_index && triggers == 0, "the drops must have removed both objects");
 
-    sqlx::query(&index_block).execute(&mut *tx).await.unwrap();
-    sqlx::query(&trigger_block).execute(&mut *tx).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(index_block.as_str())).execute(&mut *tx).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(trigger_block.as_str())).execute(&mut *tx).await.unwrap();
     let (has_index, triggers, index_oid): (bool, i64, String) =
         sqlx::query_as(state).fetch_one(&mut *tx).await.unwrap();
     assert!(has_index, "the index DO block must create events_scan when missing");
     assert_eq!(triggers, 1, "the trigger DO block must create events_notify when missing");
 
-    sqlx::query(&index_block).execute(&mut *tx).await.unwrap();
-    sqlx::query(&trigger_block).execute(&mut *tx).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(index_block.as_str())).execute(&mut *tx).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(trigger_block.as_str())).execute(&mut *tx).await.unwrap();
     let (has_index, triggers, index_oid_again): (bool, i64, String) =
         sqlx::query_as(state).fetch_one(&mut *tx).await.unwrap();
     assert!(has_index && triggers == 1, "a second run must leave both objects in place");

@@ -232,7 +232,7 @@ async fn update_unretired(
         "UPDATE asyncevents.subscriptions SET {set}, updated_at = now() \
          WHERE subscription_id = $1 AND state <> 'retired'"
     );
-    let moved = sqlx::query(&sql)
+    let moved = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(id)
         .execute(pool)
         .await

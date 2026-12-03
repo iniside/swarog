@@ -415,10 +415,10 @@ async fn due_scan_survives_legacy_huge_interval_row() {
 
     // NOT VALID so the poison row survives under the re-added CHECK — mirroring "the
     // DDL now has the guard, but this row landed before it did".
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "ALTER TABLE scheduler.schedules ADD CONSTRAINT schedules_interval_bounds \
          CHECK (interval_seconds > 0 AND interval_seconds <= {INTERVAL_SECONDS_CEILING}) NOT VALID",
-    ))
+    )))
     .execute(&pool)
     .await
     .expect("re-add CHECK as NOT VALID (does not re-validate the legacy row)");

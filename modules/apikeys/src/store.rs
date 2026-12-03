@@ -338,9 +338,9 @@ impl Store {
 
     /// Every role, name-ordered, with its key count (revoked keys included).
     pub async fn roles_with_counts(&self) -> Result<Vec<RoleRow>, sqlx::Error> {
-        let rows: Vec<(String, String, i64, i64)> = sqlx::query_as(&format!(
+        let rows: Vec<(String, String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "{ROLE_COUNTS} GROUP BY r.name, r.policy, r.revision ORDER BY r.name"
-        ))
+        )))
         .fetch_all(&self.pool)
         .await?;
         Ok(rows
@@ -351,9 +351,9 @@ impl Store {
 
     /// One role with its key count (revoked keys included), or `None` when absent.
     pub async fn role(&self, name: &str) -> Result<Option<RoleRow>, sqlx::Error> {
-        let row: Option<(String, String, i64, i64)> = sqlx::query_as(&format!(
+        let row: Option<(String, String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "{ROLE_COUNTS} WHERE r.name = $1 GROUP BY r.name, r.policy, r.revision"
-        ))
+        )))
         .bind(name)
         .fetch_optional(&self.pool)
         .await?;
@@ -455,7 +455,7 @@ impl Store {
     /// One key, or `None` when absent. Never the secret or its hash.
     pub async fn key(&self, name: &str) -> Result<Option<KeyRow>, sqlx::Error> {
         let row: Option<KeyTuple> =
-            sqlx::query_as(&format!("SELECT {KEY_COLUMNS} FROM apikeys.keys WHERE name = $1"))
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {KEY_COLUMNS} FROM apikeys.keys WHERE name = $1")))
                 .bind(name)
                 .fetch_optional(&self.pool)
                 .await?;
@@ -474,7 +474,7 @@ impl Store {
         after: Option<(i64, &str)>,
         limit: i64,
     ) -> Result<Vec<KeyRow>, sqlx::Error> {
-        let rows: Vec<KeyTuple> = sqlx::query_as(&format!(
+        let rows: Vec<KeyTuple> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT {KEY_COLUMNS} \
                FROM apikeys.keys \
               WHERE ($1::text IS NULL \
@@ -486,7 +486,7 @@ impl Store {
                      OR (created_at, name) < (to_timestamp(0) + $4 * interval '1 microsecond', $5::text)) \
               ORDER BY created_at DESC, name DESC \
               LIMIT $6"
-        ))
+        )))
         .bind(needle)
         .bind(status.map(|s| s == KeyStatus::Revoked))
         .bind(role)

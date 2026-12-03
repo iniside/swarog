@@ -1694,7 +1694,7 @@ async fn rotating_admin(pool: &PgPool, kek_resolved: bool) -> (AccountsAdmin, St
     let (_ctx, svc) = wired(pool).await;
     let tag: String = suffix().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
     let schema = format!("accounts_keys_admin_{}", tag.to_ascii_lowercase());
-    sqlx::query(&format!("CREATE SCHEMA {schema}")).execute(pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}"))).execute(pool).await.unwrap();
     crate::signing_keys::migrate_signing_keys(pool, &schema, &dev_kek()).await.unwrap();
     let kek = if kek_resolved { std::sync::OnceLock::from(dev_kek()) } else { std::sync::OnceLock::new() };
     let tokens = crate::jwt::Tokens::new(
@@ -1710,9 +1710,9 @@ async fn rotating_admin(pool: &PgPool, kek_resolved: bool) -> (AccountsAdmin, St
 /// `(kid, status)` of every key in `schema`, by kid.
 async fn key_statuses(pool: &PgPool, schema: &str) -> Vec<(String, String)> {
     // COLLATE "C" orders kids byte-wise, as Rust sorts them, under any database collation.
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"SELECT kid, status FROM {schema}.signing_keys ORDER BY kid COLLATE "C""#
-    ))
+    )))
     .fetch_all(pool)
     .await
     .unwrap()
@@ -1727,7 +1727,7 @@ async fn rotate_leaves_the_old_key_retiring_beside_one_new_active_key() {
     let before = key_statuses(&pool, &schema).await;
     let outcome = admin.invoke(revoke(ROTATE_SIGNING_KEY, None, None)).await;
     let after = key_statuses(&pool, &schema).await;
-    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE")).execute(&pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE"))).execute(&pool).await.unwrap();
 
     let [(old, status)] = &before[..] else { panic!("boot leaves one key: {before:?}") };
     assert_eq!(status, "active");
@@ -1749,14 +1749,14 @@ async fn rotate_refuses_an_unresolved_kek_and_a_table_without_one_active_key() {
     let early = unresolved.invoke(revoke(ROTATE_SIGNING_KEY, None, None)).await;
     let early_keys = key_statuses(&pool, &schema_a).await;
     let (admin, schema_b) = rotating_admin(&pool, true).await;
-    sqlx::query(&format!("UPDATE {schema_b}.signing_keys SET status = 'retiring'"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE {schema_b}.signing_keys SET status = 'retiring'")))
         .execute(&pool)
         .await
         .unwrap();
     let none_active = admin.invoke(revoke(ROTATE_SIGNING_KEY, None, None)).await;
     let none_keys = key_statuses(&pool, &schema_b).await;
     for schema in [&schema_a, &schema_b] {
-        sqlx::query(&format!("DROP SCHEMA {schema} CASCADE")).execute(&pool).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE"))).execute(&pool).await.unwrap();
     }
 
     assert_eq!(early.unwrap_err().status, Status::Unavailable, "an unresolved KEK is Unavailable");
@@ -1820,7 +1820,7 @@ async fn signing_keys_panel_lists_the_new_active_key_above_the_retiring_one() {
     let rotated = admin.invoke(revoke(ROTATE_SIGNING_KEY, None, None)).await;
     let keys = key_statuses(&pool, &schema).await;
     let body = admin.panel(query(SIGNING_KEYS)).await;
-    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE")).execute(&pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE"))).execute(&pool).await.unwrap();
 
     rotated.unwrap();
     let body = body.unwrap();
@@ -2019,7 +2019,7 @@ async fn race_families(first: FamilyDeleter, second: FamilyDeleter) {
     // Without sorts or index scans the planner groups by hashing over a sequential scan, so
     // only the query's own ORDER BY can return the ids in order.
     for off in ["enable_sort", "enable_indexscan", "enable_indexonlyscan"] {
-        sqlx::query(&format!("SET LOCAL {off} = off")).execute(&mut *listing).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!("SET LOCAL {off} = off"))).execute(&mut *listing).await.unwrap();
     }
     let listed = svc.store.revocable_families_tx(&mut listing, &id).await.unwrap();
     listing.rollback().await.unwrap();
@@ -2172,10 +2172,10 @@ async fn prune_race(child: PruneChild) {
     }
     .map(|table| (table, crate::store::new_token()));
     if let Some((table, token)) = &child_row {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO {table} (token, player_id, family_id, expires_at) \
              VALUES ($1, $2::uuid, $3::uuid, now() - interval '1 hour')"
-        ))
+        )))
         .bind(token)
         .bind(&player)
         .bind(&target)
@@ -2216,10 +2216,10 @@ async fn prune_race(child: PruneChild) {
     };
     let child_free: Option<i64> = match (&child_row, parked) {
         (Some((table, token)), true) => Some(
-            sqlx::query_scalar(&format!(
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                 "SELECT count(*) FROM (SELECT 1 FROM {table} \
                    WHERE token = $1 FOR UPDATE SKIP LOCKED) AS free"
-            ))
+            )))
             .bind(token)
             .fetch_one(&pool)
             .await
@@ -2251,7 +2251,9 @@ async fn prune_race(child: PruneChild) {
             .await
             .unwrap();
     let child_left: i64 = match &child_row {
-        Some((table, token)) => sqlx::query_scalar(&format!("SELECT count(*) FROM {table} WHERE token = $1"))
+        Some((table, token)) => sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) FROM {table} WHERE token = $1"
+        )))
             .bind(token)
             .fetch_one(&pool)
             .await

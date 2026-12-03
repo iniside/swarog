@@ -61,7 +61,7 @@ async fn prune(pool: &PgPool) {
          AND (claimed_at IS NULL OR claimed_at < now() - interval '{} seconds')",
         CLAIM_WINDOW.as_secs()
     );
-    if let Err(err) = sqlx::query(&sql).execute(pool).await {
+    if let Err(err) = sqlx::query(sqlx::AssertSqlSafe(sql)).execute(pool).await {
         tracing::warn!(%err, "admin forms: expired-row prune failed");
     }
 }
@@ -90,7 +90,7 @@ pub(crate) async fn mint(pool: &PgPool, prefix: &str, m: &Mint<'_>) -> anyhow::R
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, now() + interval '{} seconds')",
         FORM_TTL.as_secs()
     );
-    sqlx::query(&sql)
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(&id)
         .bind(m.login)
         .bind(m.module)
@@ -117,7 +117,7 @@ pub(crate) async fn claim_form(pool: &PgPool, id: &str, who: &Claimant) -> anyho
          RETURNING {COLUMNS}",
         CLAIM_WINDOW.as_secs()
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(id)
         .bind(&who.login)
         .bind(&who.module)
@@ -158,7 +158,7 @@ pub(crate) async fn lookup(pool: &PgPool, id: &str) -> anyhow::Result<(Option<Fo
         "SELECT (extract(epoch FROM now()) * 1000000)::bigint AS now_us, f.* \
          FROM (SELECT 1) AS one LEFT JOIN (SELECT {COLUMNS} FROM admin.forms WHERE id = $1) AS f ON true"
     );
-    let row = sqlx::query(&sql).bind(id).fetch_one(pool).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id).fetch_one(pool).await?;
     let now: i64 = row.try_get("now_us")?;
     let found: Option<String> = row.try_get("id")?;
     let form = match found {
@@ -184,7 +184,7 @@ pub(crate) async fn upsert_click(
          ON CONFLICT (id) DO UPDATE SET expires_at = now() + interval '{ttl} seconds'",
         ttl = FORM_TTL.as_secs()
     );
-    sqlx::query(&sql)
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(id)
         .bind(&who.login)
         .bind(&who.module)
@@ -214,7 +214,7 @@ pub(crate) async fn claim_click(pool: &PgPool, id: &str, who: &Claimant) -> anyh
         claim = CLAIM_WINDOW.as_secs(),
         repeat = CLICK_REPEAT_WINDOW.as_secs()
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(id)
         .bind(&who.login)
         .bind(&who.module)
@@ -238,7 +238,7 @@ async fn end_claim(pool: &PgPool, id: &str, claimed_at: Option<i64>, consumed: b
         "UPDATE admin.forms SET {set} \
          WHERE id = $1 AND (extract(epoch FROM claimed_at) * 1000000)::bigint = $2"
     );
-    if let Err(err) = sqlx::query(&sql).bind(id).bind(claimed_at).execute(pool).await {
+    if let Err(err) = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id).bind(claimed_at).execute(pool).await {
         tracing::warn!(%err, %id, consumed, "admin forms: settling a claim failed");
     }
 }

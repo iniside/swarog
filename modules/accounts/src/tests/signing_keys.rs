@@ -32,7 +32,7 @@ async fn scratch_schema(pool: &PgPool, label: &str) -> String {
         .unwrap()
         .as_nanos();
     let schema = format!("accounts_keys_{label}_{}_{nanos}", std::process::id());
-    sqlx::query(&format!("CREATE SCHEMA {schema}")).execute(pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}"))).execute(pool).await.unwrap();
     schema
 }
 
@@ -44,7 +44,7 @@ async fn booted_schema(pool: &PgPool, label: &str) -> String {
 }
 
 async fn drop_schema(pool: &PgPool, schema: &str) {
-    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE")).execute(pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE"))).execute(pool).await.unwrap();
 }
 
 /// `(kid, status, public_jwk, sealed_key, nonce)`.
@@ -53,10 +53,10 @@ type KeyRow = (String, String, String, Vec<u8>, Vec<u8>);
 /// Every row, by kid.
 async fn key_rows(pool: &PgPool, schema: &str) -> Vec<KeyRow> {
     // COLLATE "C" orders kids byte-wise, as Rust sorts them, under any database collation.
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT kid, status, public_jwk::text, sealed_key, nonce FROM {schema}.signing_keys \
          ORDER BY kid COLLATE \"C\""
-    ))
+    )))
     .fetch_all(pool)
     .await
     .unwrap()
@@ -70,10 +70,10 @@ async fn insert_key(
     status: &str,
     public_jwk: &serde_json::Value,
 ) {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO {schema}.signing_keys (kid, alg, sealed_key, nonce, public_jwk, status) \
          VALUES ($1, 'ES256', $2, $3, $4::jsonb, $5)"
-    ))
+    )))
     .bind(&key.kid)
     .bind(&key.sealed_key)
     .bind(&key.nonce)
@@ -278,9 +278,9 @@ async fn wait_for_parked_inserts(pool: &PgPool, schema: &str, want: i64) {
 async fn a_boot_that_loses_the_insert_race_opens_the_winners_key() {
     let Some(pool) = test_pool().await else { return };
     let schema = booted_schema(&pool, "race").await;
-    sqlx::query(&format!("DELETE FROM {schema}.signing_keys")).execute(&pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {schema}.signing_keys"))).execute(&pool).await.unwrap();
     let mut gate = pool.begin().await.unwrap();
-    sqlx::query(&format!("LOCK TABLE {schema}.signing_keys IN SHARE MODE"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("LOCK TABLE {schema}.signing_keys IN SHARE MODE")))
         .execute(&mut *gate)
         .await
         .unwrap();
@@ -330,7 +330,7 @@ async fn a_wrong_kek_fails_boot_with_the_remedy_and_writes_no_row() {
 async fn a_wrong_kek_over_only_a_retiring_key_fails_before_inserting() {
     let Some(pool) = test_pool().await else { return };
     let schema = booted_schema(&pool, "retiringonly").await;
-    sqlx::query(&format!("UPDATE {schema}.signing_keys SET status = 'retiring'"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE {schema}.signing_keys SET status = 'retiring'")))
         .execute(&pool)
         .await
         .unwrap();
@@ -350,7 +350,7 @@ async fn a_key_that_decrypts_but_is_not_pkcs8_fails_boot() {
     let schema = booted_schema(&pool, "corrupt").await;
     let kid = key_rows(&pool, &schema).await.remove(0).0;
     let (nonce, sealed) = seal(&dev_kek(), &kid, b"not pkcs8").unwrap();
-    sqlx::query(&format!("UPDATE {schema}.signing_keys SET sealed_key = $1, nonce = $2"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE {schema}.signing_keys SET sealed_key = $1, nonce = $2")))
         .bind(&sealed)
         .bind(&nonce)
         .execute(&pool)
@@ -397,13 +397,13 @@ async fn a_signing_keys_table_of_another_shape_is_refused_with_the_drop_remedy()
     ];
     for (label, columns) in shapes {
         let schema = scratch_schema(&pool, label).await;
-        sqlx::query(&format!("CREATE TABLE {schema}.signing_keys ({columns})"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE TABLE {schema}.signing_keys ({columns})")))
             .execute(&pool)
             .await
             .unwrap();
         let refused = migrate_signing_keys(&pool, &schema, &dev_kek()).await;
         let (rows,): (i64,) =
-            sqlx::query_as(&format!("SELECT count(*) FROM {schema}.signing_keys"))
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {schema}.signing_keys")))
                 .fetch_one(&pool)
                 .await
                 .unwrap();
@@ -504,7 +504,7 @@ async fn a_jwks_read_inside_the_window_skips_the_db_and_one_past_it_that_fails_i
     };
 
     let first = jwks().await;
-    sqlx::query(&format!("DROP TABLE {schema}.signing_keys")).execute(&pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP TABLE {schema}.signing_keys"))).execute(&pool).await.unwrap();
     *elapsed.lock().unwrap() = JWKS_CACHE_TTL - Duration::from_millis(1);
     let inside = jwks().await;
     *elapsed.lock().unwrap() = JWKS_CACHE_TTL;
@@ -521,10 +521,10 @@ async fn a_jwks_read_inside_the_window_skips_the_db_and_one_past_it_that_fails_i
 
 /// Sets the `created_at` of `kid` to `by` before the database's `now()`.
 async fn age_key(pool: &PgPool, schema: &str, kid: &str, by: Duration) {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE {schema}.signing_keys SET created_at = now() - make_interval(secs => $2) \
          WHERE kid = $1"
-    ))
+    )))
     .bind(kid)
     .bind(by.as_secs_f64())
     .execute(pool)
@@ -598,7 +598,7 @@ async fn rotations_keep_exactly_one_active_key_and_need_one() {
     let first = signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await.unwrap();
     let second = signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await.unwrap();
     let twice = statuses(&pool, &schema).await;
-    sqlx::query(&format!("UPDATE {schema}.signing_keys SET status = 'retiring'"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE {schema}.signing_keys SET status = 'retiring'")))
         .execute(&pool)
         .await
         .unwrap();
@@ -640,10 +640,10 @@ async fn wait_for_parked_locks(pool: &PgPool, schema: &str, want: i64) {
 
 /// `(kid, status, created_at as epoch seconds)` of every row, oldest first.
 async fn rows_by_age(pool: &PgPool, schema: &str) -> Vec<(String, String, f64)> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT kid, status, extract(epoch FROM created_at)::float8 FROM {schema}.signing_keys \
          ORDER BY created_at, kid"
-    ))
+    )))
     .fetch_all(pool)
     .await
     .unwrap()
@@ -669,7 +669,7 @@ async fn concurrent_rotations_stamp_their_keys_after_the_lock_in_status_order() 
     let old = key_rows(&pool, &schema).await.remove(0).0;
     age_key(&pool, &schema, &old, Duration::from_secs(86_400)).await;
     let mut gate = pool.begin().await.unwrap();
-    sqlx::query(&format!("LOCK TABLE {schema}.signing_keys IN SHARE ROW EXCLUSIVE MODE"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("LOCK TABLE {schema}.signing_keys IN SHARE ROW EXCLUSIVE MODE")))
         .execute(&mut *gate)
         .await
         .unwrap();
@@ -766,10 +766,10 @@ async fn the_signer_measures_the_window_at_its_statement_not_its_transaction() {
     let mut tx = pool.begin().await.unwrap();
     sqlx::query("SELECT now()").execute(&mut *tx).await.unwrap();
     tokio::time::sleep(Duration::from_secs(3)).await;
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE {schema}.signing_keys \
          SET created_at = clock_timestamp() - make_interval(secs => $2) WHERE kid = $1"
-    ))
+    )))
     .bind(&new)
     .bind((PUBLISH_WINDOW + Duration::from_secs(1)).as_secs_f64())
     .execute(&pool)
@@ -820,9 +820,9 @@ async fn a_reseal_moves_every_key_to_the_new_kek() {
     let Some(pool) = test_pool().await else { return };
     let schema = booted_schema(&pool, "reseal").await;
     signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await.unwrap();
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE {schema}.signing_keys SET status = 'retired' WHERE status = 'retiring'"
-    ))
+    )))
     .execute(&pool)
     .await
     .unwrap();
@@ -856,10 +856,10 @@ async fn a_reseal_refuses_a_key_the_old_kek_does_not_open_and_writes_no_row() {
     let Some(pool) = test_pool().await else { return };
     let schema = booted_schema(&pool, "resealrefuse").await;
     let (nonce, sealed) = seal(&other_kek(), "~stray", b"key").unwrap();
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO {schema}.signing_keys (kid, alg, sealed_key, nonce, public_jwk, status) \
          VALUES ('~stray', 'ES256', $1, $2, '{{}}'::jsonb, 'retired')"
-    ))
+    )))
     .bind(&sealed)
     .bind(&nonce)
     .execute(&pool)

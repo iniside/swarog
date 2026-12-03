@@ -924,7 +924,7 @@ async fn events_node_of(conn: &mut sqlx::PgConnection, sql: &str, alias: &str) -
     // Without arguments sqlx sends a simple Query (sqlx-postgres 0.8.6
     // connection/executor.rs:212,282), so the unbound $n reach EXPLAIN as written.
     let explain = format!("EXPLAIN (GENERIC_PLAN, FORMAT JSON) {sql}");
-    let row = sqlx::raw_sql(&explain).fetch_one(&mut *conn).await.unwrap();
+    let row = sqlx::raw_sql(sqlx::AssertSqlSafe(explain)).fetch_one(&mut *conn).await.unwrap();
     let plan: serde_json::Value = sqlx::Row::get(&row, 0);
     fn collect<'a>(node: &'a serde_json::Value, alias: &str, out: &mut Vec<&'a serde_json::Value>) {
         if node["Relation Name"] == "events" && node["Alias"] == alias {
@@ -966,7 +966,7 @@ fn assert_plans_events_scan_by_topic(text: &str, (index, cond, filter): (String,
 #[tokio::test]
 async fn next_event_generic_plan_bounds_events_scan_by_topic() {
     let Some(_pool) = test_pool().await else { return };
-    let mut conn: sqlx::PgConnection = sqlx::Connection::connect(&testdb::dsn()).await.unwrap();
+    let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(&testdb::dsn()).await.unwrap();
     seed_private_events(&mut conn, 20_000, 3).await;
 
     let pre_fix = on_private_copy(PRE_FIX_NEXT_EVENT_SQL, 1);
@@ -987,7 +987,7 @@ async fn next_event_generic_plan_bounds_events_scan_by_topic() {
 #[tokio::test]
 async fn gc_batch_generic_plan_bounds_events_scan_by_topic() {
     let Some(_pool) = test_pool().await else { return };
-    let mut conn: sqlx::PgConnection = sqlx::Connection::connect(&testdb::dsn()).await.unwrap();
+    let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(&testdb::dsn()).await.unwrap();
     seed_private_events(&mut conn, 5_000, 1).await;
 
     let pre_fix = on_private_copy(PRE_FIX_GC_BATCH_SQL, 2);
@@ -1009,7 +1009,7 @@ async fn gc_batch_generic_plan_bounds_events_scan_by_topic() {
 #[tokio::test]
 async fn due_subs_generic_plan_bounds_events_scan_by_topic() {
     let Some(_pool) = test_pool().await else { return };
-    let mut conn: sqlx::PgConnection = sqlx::Connection::connect(&testdb::dsn()).await.unwrap();
+    let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(&testdb::dsn()).await.unwrap();
     seed_private_events(&mut conn, 20_000, 3).await;
 
     let exists = on_private_copy(PRE_FIX_DUE_SUBS_SQL, 1);

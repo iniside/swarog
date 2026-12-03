@@ -252,7 +252,9 @@ async fn checks(
         None
     } else {
         let casts = key_columns.iter().map(|c| format!("\"{c}\"::text")).collect::<Vec<_>>().join(", ");
-        sqlx::query_scalar(&format!("SELECT concat_ws(chr(31), {casts}) FROM apikeys.keys WHERE name = $1"))
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT concat_ws(chr(31), {casts}) FROM apikeys.keys WHERE name = $1"
+        )))
             .bind(key_name)
             .fetch_optional(pool)
             .await

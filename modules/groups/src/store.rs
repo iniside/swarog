@@ -370,11 +370,11 @@ impl Store {
         join_policy: &str,
         creator_id: &str,
     ) -> Result<(String, String, String), sqlx::Error> {
-        sqlx::query_as::<_, (String, String, String)>(&format!(
+        sqlx::query_as::<_, (String, String, String)>(sqlx::AssertSqlSafe(format!(
             "INSERT INTO groups.groups (name, join_policy, creator_id) \
              VALUES ($1, $2, $3::uuid) RETURNING id::text, creator_id::text, {}",
             created_text("created_at")
-        ))
+        )))
         .bind(name)
         .bind(join_policy)
         .bind(creator_id)
@@ -393,13 +393,13 @@ impl Store {
         state: &str,
         role: &str,
     ) -> Result<Option<(String, String, String)>, sqlx::Error> {
-        sqlx::query_as::<_, (String, String, String)>(&format!(
+        sqlx::query_as::<_, (String, String, String)>(sqlx::AssertSqlSafe(format!(
             "INSERT INTO groups.memberships (group_id, player_id, state, role) \
              VALUES ($1::uuid, $2::uuid, $3, $4) \
              ON CONFLICT (group_id, player_id) DO NOTHING \
              RETURNING group_id::text, player_id::text, {}",
             created_text("created_at")
-        ))
+        )))
         .bind(group_id)
         .bind(player_id)
         .bind(state)
@@ -527,10 +527,10 @@ impl Store {
         let res = match after {
             Some((created_at, id)) => {
                 sqlx::query_as::<_, (String, String, String, String, String, String, String)>(
-                    &mine_sql(
+                    sqlx::AssertSqlSafe(mine_sql(
                         "AND (m.created_at, m.group_id) < ($2::timestamptz, $3::uuid)",
                         "$4",
-                    ),
+                    )),
                 )
                 .bind(player_id)
                 .bind(created_at)
@@ -541,7 +541,7 @@ impl Store {
             }
             None => {
                 sqlx::query_as::<_, (String, String, String, String, String, String, String)>(
-                    &mine_sql("", "$2"),
+                    sqlx::AssertSqlSafe(mine_sql("", "$2")),
                 )
                 .bind(player_id)
                 .bind(limit)
@@ -571,11 +571,11 @@ impl Store {
     ) -> Result<Vec<MemberRow>, sqlx::Error> {
         let res = match after {
             Some((created_at, id)) => {
-                sqlx::query_as::<_, (String, String, String, String)>(&group_page_sql(
+                sqlx::query_as::<_, (String, String, String, String)>(sqlx::AssertSqlSafe(group_page_sql(
                     state_clause,
                     "AND (created_at, player_id) < ($2::timestamptz, $3::uuid)",
                     "$4",
-                ))
+                )))
                 .bind(group_id)
                 .bind(created_at)
                 .bind(id)
@@ -584,11 +584,11 @@ impl Store {
                 .await
             }
             None => {
-                sqlx::query_as::<_, (String, String, String, String)>(&group_page_sql(
+                sqlx::query_as::<_, (String, String, String, String)>(sqlx::AssertSqlSafe(group_page_sql(
                     state_clause,
                     "",
                     "$2",
-                ))
+                )))
                 .bind(group_id)
                 .bind(limit)
                 .fetch_all(&self.pool)
@@ -609,13 +609,13 @@ impl Store {
         member: &str,
         group_id: &str,
     ) -> Result<Option<AdminGroupRow>, sqlx::Error> {
-        let res = sqlx::query_as::<_, (String, String, String, String, i64, i64)>(&format!(
+        let res = sqlx::query_as::<_, (String, String, String, String, i64, i64)>(sqlx::AssertSqlSafe(format!(
             "SELECT g.id::text, g.name, g.join_policy, {}, c.members, c.pending \
                FROM groups.groups g JOIN LATERAL ({}) c ON true \
               WHERE g.id = $2::uuid",
             created_text("g.created_at"),
             COUNTS_LATERAL
-        ))
+        )))
         .bind(member)
         .bind(group_id)
         .fetch_optional(&self.pool)
@@ -641,10 +641,10 @@ impl Store {
         type Raw = (String, String, String, String, i64, String, String);
         let res = match after {
             Some((created_at, id)) => {
-                sqlx::query_as::<_, Raw>(&admin_page_sql(
+                sqlx::query_as::<_, Raw>(sqlx::AssertSqlSafe(admin_page_sql(
                     "AND (m.created_at, m.group_id) < ($3::timestamptz, $4::uuid)",
                     "$5",
-                ))
+                )))
                 .bind(member)
                 .bind(player_id)
                 .bind(created_at)
@@ -654,7 +654,7 @@ impl Store {
                 .await
             }
             None => {
-                sqlx::query_as::<_, Raw>(&admin_page_sql("", "$3"))
+                sqlx::query_as::<_, Raw>(sqlx::AssertSqlSafe(admin_page_sql("", "$3")))
                     .bind(member)
                     .bind(player_id)
                     .bind(limit)

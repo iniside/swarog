@@ -143,7 +143,7 @@ pub(crate) struct LedgerFilter<'a> {
 }
 
 impl LedgerFilter<'_> {
-    fn push_where(&self, qb: &mut QueryBuilder<'_, Postgres>) {
+    fn push_where(&self, qb: &mut QueryBuilder<Postgres>) {
         qb.push(" WHERE true");
         if let Some(p) = self.player {
             qb.push(" AND player_id = ").push_bind(p.to_string()).push("::uuid");
@@ -659,7 +659,7 @@ impl Store {
              VALUES ($1, $2, $3, $4) {}",
             on_conflict.clause()
         );
-        sqlx::query(&stmt)
+        sqlx::query(sqlx::AssertSqlSafe(stmt))
             .bind(code)
             .bind(display_name)
             .bind(kind)

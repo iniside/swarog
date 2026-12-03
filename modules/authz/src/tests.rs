@@ -255,7 +255,7 @@ async fn row_versions(pool: &PgPool, kind: &str) -> (String, String) {
 async fn cleanup(pool: &PgPool, kinds: &[&str], players: &[&str]) {
     for kind in kinds {
         for table in ["resource_servers", "grants", "global_roles", "dropped_resources", "kinds", "roles"] {
-            let _ = sqlx::query(&format!("DELETE FROM authz.{table} WHERE kind = $1"))
+            let _ = sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM authz.{table} WHERE kind = $1")))
                 .bind(kind)
                 .execute(pool)
                 .await;
@@ -1026,10 +1026,10 @@ async fn a_foreign_key_violation_on_delete_role_is_role_in_use() {
         format!("CREATE TABLE {schema}.now_refs {refs})"),
         format!("CREATE TABLE {schema}.later_refs {refs} DEFERRABLE INITIALLY DEFERRED)"),
     ] {
-        sqlx::query(&sql).execute(&pool).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap();
     }
     for table in ["now", "later"] {
-        sqlx::query(&format!("INSERT INTO {schema}.{table}_refs VALUES ($1, $2)"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("INSERT INTO {schema}.{table}_refs VALUES ($1, $2)")))
             .bind(&kind)
             .bind(table)
             .execute(&pool)
@@ -1043,7 +1043,7 @@ async fn a_foreign_key_violation_on_delete_role_is_role_in_use() {
     // so a drop that locked the tables first could deadlock with it.
     let mut tx = pool.begin().await.unwrap();
     sqlx::query("LOCK TABLE authz.roles IN ACCESS EXCLUSIVE MODE").execute(&mut *tx).await.unwrap();
-    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE")).execute(&mut *tx).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE"))).execute(&mut *tx).await.unwrap();
     tx.commit().await.unwrap();
     expect_err(now, Status::Conflict, ROLE_IN_USE);
     expect_err(later, Status::Conflict, ROLE_IN_USE);
@@ -1390,9 +1390,9 @@ fn fixed_player(n: u64) -> String {
 /// use, so a red earlier run cannot starve this one's fire.
 async fn clear_fixed_players(pool: &PgPool) {
     for table in ["grants", "global_roles"] {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM authz.{table} WHERE principal_id LIKE '00000000-0000-0000-0000-%'"
-        ))
+        )))
         .execute(pool)
         .await
         .unwrap();
@@ -1736,7 +1736,7 @@ fn fixed_client(tag: &str) -> String {
 /// client purge tests use, so a red earlier run cannot starve this one's fire.
 async fn clear_fixed_clients(pool: &PgPool) {
     for table in ["grants", "global_roles"] {
-        sqlx::query(&format!("DELETE FROM authz.{table} WHERE principal_id LIKE '!purge-%'"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM authz.{table} WHERE principal_id LIKE '!purge-%'")))
             .execute(pool)
             .await
             .unwrap();

@@ -38,9 +38,9 @@ async fn assert_error(resp: reqwest::Response, status: u16, error: &str, case: &
 
 /// Runs `set` (an assignment list) on the row of `device_code`.
 async fn backdate(pool: &PgPool, device_code: &str, set: &str) {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE accounts.device_codes SET {set} WHERE device_code_digest = sha256(convert_to($1, 'UTF8'))"
-    ))
+    )))
     .bind(device_code)
     .execute(pool)
     .await

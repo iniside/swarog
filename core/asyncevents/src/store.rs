@@ -359,7 +359,7 @@ pub(crate) async fn ensure_schema_with_lock_timeout(
         if bare.eq_ignore_ascii_case("BEGIN") || bare.eq_ignore_ascii_case("COMMIT") {
             continue;
         }
-        if let Err(err) = sqlx::query(&stmt).execute(&mut *tx).await {
+        if let Err(err) = sqlx::query(sqlx::AssertSqlSafe(stmt.as_str())).execute(&mut *tx).await {
             // `tx` drops here (the `?`/early-`return` below), issuing sqlx's
             // own best-effort ROLLBACK — no manual detach/rollback dance
             // needed.

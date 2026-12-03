@@ -228,18 +228,18 @@ pub(crate) struct FamilyClient {
 impl Store {
     /// Every client, newest first.
     pub(crate) async fn clients(&self) -> sqlx::Result<Vec<ClientRow>> {
-        let rows: Vec<ClientTuple> = sqlx::query_as(&format!(
+        let rows: Vec<ClientTuple> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT {CLIENT_COLUMNS} FROM accounts.oidc_clients ORDER BY created_at DESC, client_id"
-        ))
+        )))
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(client_row).collect())
     }
 
     pub(crate) async fn client(&self, client_id: &str) -> sqlx::Result<Option<ClientRow>> {
-        let row: Option<ClientTuple> = sqlx::query_as(&format!(
+        let row: Option<ClientTuple> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT {CLIENT_COLUMNS} FROM accounts.oidc_clients WHERE client_id = $1"
-        ))
+        )))
         .bind(client_id)
         .fetch_optional(&self.pool)
         .await?;

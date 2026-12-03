@@ -123,10 +123,10 @@ async fn clear_backoff(pool: &PgPool, id: &str) {
 /// connection executor is what stops it from being. The bounds still apply — `SET LOCAL`
 /// needs the explicit `BEGIN`/`COMMIT` around it to have any effect.
 async fn alter_barrier(pool: PgPool, statement: &'static str) -> Result<(), sqlx::Error> {
-    sqlx::raw_sql(&format!(
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "BEGIN; SET LOCAL lock_timeout = '5s'; SET LOCAL statement_timeout = '30s'; \
          {statement}; COMMIT;"
-    ))
+    )))
     .execute(&pool)
     .await
     .map(|_| ())

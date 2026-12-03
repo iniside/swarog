@@ -3568,7 +3568,7 @@ fn assert_completed(resp: &Response, why: &str) {
 /// Sets `column` of form row `id` to `secs` seconds before Postgres `now()`.
 async fn set_ago(pool: &PgPool, id: &str, column: &str, secs: i64) {
     let sql = format!("UPDATE admin.forms SET {column} = now() - make_interval(secs => $2) WHERE id = $1");
-    sqlx::query(&sql).bind(id).bind(secs as f64).execute(pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id).bind(secs as f64).execute(pool).await.unwrap();
 }
 
 async fn generation_of(pool: &PgPool, id: &str) -> i64 {
@@ -3969,9 +3969,9 @@ async fn stall_claims(pool: &PgPool, name: &str, id: &str, counter: &str) -> Sta
          WHEN (OLD.id = '{id}' AND NEW.claimed_at IS DISTINCT FROM OLD.claimed_at) \
          EXECUTE FUNCTION admin.\"{name}\"('{counter}')"
     );
-    sqlx::query(&function).execute(pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(function)).execute(pool).await.unwrap();
     let stall = Stall { pool: pool.clone(), name: name.to_string(), table: "admin.forms" };
-    sqlx::query(&trigger).execute(pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(trigger)).execute(pool).await.unwrap();
     stall
 }
 
@@ -3993,7 +3993,7 @@ impl Drop for Stall {
         let dropped = tokio::task::block_in_place(|| {
             tokio::runtime::Handle::current().block_on(async move {
                 for sql in [trigger, function] {
-                    sqlx::query(&sql).execute(&pool).await?;
+                    sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await?;
                 }
                 Ok::<(), sqlx::Error>(())
             })
@@ -4180,9 +4180,9 @@ async fn refuse_audit(pool: &PgPool, name: &str, actor: &str) -> Stall {
         "CREATE TRIGGER \"{name}\" BEFORE INSERT ON asyncevents.events FOR EACH ROW \
          WHEN (NEW.payload::text LIKE '%{actor}%') EXECUTE FUNCTION admin.\"{name}\"()"
     );
-    sqlx::query(&function).execute(pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(function)).execute(pool).await.unwrap();
     let refusal = Stall { pool: pool.clone(), name: name.to_string(), table: "asyncevents.events" };
-    sqlx::query(&trigger).execute(pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(trigger)).execute(pool).await.unwrap();
     refusal
 }
 
@@ -4628,9 +4628,9 @@ async fn refuse_mint(pool: &PgPool, name: &str, login: &str) -> Stall {
         "CREATE TRIGGER \"{name}\" BEFORE INSERT ON admin.forms FOR EACH ROW \
          WHEN (NEW.login = '{login}') EXECUTE FUNCTION admin.\"{name}\"()"
     );
-    sqlx::query(&function).execute(pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(function)).execute(pool).await.unwrap();
     let refusal = Stall { pool: pool.clone(), name: name.to_string(), table: "admin.forms" };
-    sqlx::query(&trigger).execute(pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(trigger)).execute(pool).await.unwrap();
     refusal
 }
 

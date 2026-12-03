@@ -223,13 +223,13 @@ impl Store {
         edge_id: &str,
         me: Option<&str>,
     ) -> Result<Option<EdgeRow>, sqlx::Error> {
-        let res = sqlx::query_as::<_, EdgeTuple>(&format!(
+        let res = sqlx::query_as::<_, EdgeTuple>(sqlx::AssertSqlSafe(format!(
             "SELECT id::text, \
                     CASE WHEN low_id = {VIEWER} THEN high_id ELSE low_id END::text, \
                     state, {CREATED_TEXT}, (requester_id = {VIEWER}), requester_id::text \
                FROM friends.edges \
               WHERE id = $1::uuid AND {VIEWER} IN (low_id, high_id)"
-        ))
+        )))
         .bind(edge_id)
         .bind(me)
         .fetch_optional(&self.pool)
@@ -379,13 +379,13 @@ impl Store {
         edge_id: &str,
         me: Option<&str>,
     ) -> Result<Option<EdgeRow>, sqlx::Error> {
-        let res = sqlx::query_as::<_, EdgeTuple>(&format!(
+        let res = sqlx::query_as::<_, EdgeTuple>(sqlx::AssertSqlSafe(format!(
             "DELETE FROM friends.edges \
               WHERE id = $1::uuid AND {VIEWER} IN (low_id, high_id) \
              RETURNING id::text, \
                        CASE WHEN low_id = {VIEWER} THEN high_id ELSE low_id END::text, \
                        state, {CREATED_TEXT}, (requester_id = {VIEWER}), requester_id::text"
-        ))
+        )))
         .bind(edge_id)
         .bind(me)
         .fetch_optional(&mut *conn)
@@ -421,9 +421,9 @@ impl Store {
         let res = match after {
             Some((created_at, id)) => {
                 let cut = "AND (created_at, id) < ($2::timestamptz, $3::uuid)";
-                sqlx::query_as::<_, EdgeTuple>(&page_sql(
+                sqlx::query_as::<_, EdgeTuple>(sqlx::AssertSqlSafe(page_sql(
                     cut, "$4", "$5",
-                ))
+                )))
                 .bind(me)
                 .bind(created_at)
                 .bind(id)
@@ -433,9 +433,9 @@ impl Store {
                 .await
             }
             None => {
-                sqlx::query_as::<_, EdgeTuple>(&page_sql(
+                sqlx::query_as::<_, EdgeTuple>(sqlx::AssertSqlSafe(page_sql(
                     "", "$2", "$3",
-                ))
+                )))
                 .bind(me)
                 .bind(state)
                 .bind(limit)
@@ -491,7 +491,7 @@ impl Store {
                 // State ascends while time descends, so the cut is not one row comparison.
                 let cut = "AND state >= $2 \
                            AND (state > $2 OR (created_at, id) < ($3::timestamptz, $4::uuid))";
-                sqlx::query_as::<_, AdminEdgeTuple>(&admin_page_sql(cut, "$5"))
+                sqlx::query_as::<_, AdminEdgeTuple>(sqlx::AssertSqlSafe(admin_page_sql(cut, "$5")))
                     .bind(player_id)
                     .bind(&c.state)
                     .bind(&c.created_at)
@@ -501,7 +501,7 @@ impl Store {
                     .await
             }
             None => {
-                sqlx::query_as::<_, AdminEdgeTuple>(&admin_page_sql("", "$2"))
+                sqlx::query_as::<_, AdminEdgeTuple>(sqlx::AssertSqlSafe(admin_page_sql("", "$2")))
                     .bind(player_id)
                     .bind(limit)
                     .fetch_all(&self.pool)

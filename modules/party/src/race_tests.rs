@@ -485,7 +485,7 @@ async fn view_blocked_on_locked_table_is_untorn(locked: &'static str) {
         };
 
         let mut tx = fx.pool.begin().await.unwrap();
-        sqlx::query(&format!("LOCK TABLE party.{locked} IN ACCESS EXCLUSIVE MODE"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("LOCK TABLE party.{locked} IN ACCESS EXCLUSIVE MODE")))
             .execute(&mut *tx)
             .await
             .unwrap();

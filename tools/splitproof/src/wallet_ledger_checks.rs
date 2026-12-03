@@ -89,7 +89,9 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let (grant_code, grant_body) = panel_grant(admin, front, &pid, GRANT, &format!("splitproof ledger {nonce}")).await?;
     let landed = poll_count(
         pool,
-        &format!("SELECT count(*) FROM wallet.ledger WHERE player_id::text = $1 AND delta = {GRANT}"),
+        sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) FROM wallet.ledger WHERE player_id::text = $1 AND delta = {GRANT}"
+        )),
         &pid,
         1,
     )

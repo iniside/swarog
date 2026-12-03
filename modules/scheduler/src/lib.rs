@@ -321,13 +321,13 @@ async fn due_schedules(pool: &PgPool, deadline: Duration) -> anyhow::Result<Vec<
             )
         })??;
     // `SET` takes no bind parameters; the interpolated value is a plain integer (ms).
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "SET LOCAL statement_timeout = {}",
         deadline.as_millis().max(1)
-    ))
+    )))
     .execute(&mut *tx)
     .await?;
-    let rows: Vec<(String,)> = sqlx::query_as(&DUE_SQL).fetch_all(&mut *tx).await?;
+    let rows: Vec<(String,)> = sqlx::query_as(sqlx::AssertSqlSafe(DUE_SQL.as_str())).fetch_all(&mut *tx).await?;
     tx.commit().await?; // read-only tx; commit ends the SET LOCAL scope
     Ok(rows.into_iter().map(|(n,)| n).collect())
 }
@@ -495,10 +495,10 @@ async fn fire_on(
     deadline: Duration,
     due: Due,
 ) -> anyhow::Result<FireOutcome> {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "SET statement_timeout = {}",
         deadline.as_millis().max(1)
-    ))
+    )))
     .execute(&mut *conn)
     .await?;
 
@@ -534,7 +534,7 @@ async fn fire_locked(conn: &mut PgConnection, bus: &Bus, name: &str, due: Due) -
         // Re-check UNDER the lock: a replica that held the lock just before us may already
         // have fired this schedule and moved `last_fired`. `fetch_optional` returns None when
         // the row vanished (deleted between the due-scan and here).
-        let still_due: Option<bool> = sqlx::query_scalar(&FIRE_RECHECK_SQL)
+        let still_due: Option<bool> = sqlx::query_scalar(sqlx::AssertSqlSafe(FIRE_RECHECK_SQL.as_str()))
             .bind(name)
             .fetch_optional(&mut *conn)
             .await?;

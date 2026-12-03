@@ -14,7 +14,7 @@ processctl = { path = "../processctl" }
 edgeca = { path = "../edgeca" }
 # The dev-database wipe at `up` (supervisor.rs). Pinned LOCALLY, TLS-free, the same
 # way processctl pins them: the dev cluster is loopback plaintext.
-sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio"] }
 tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "io-util"] }
 
 [target.'cfg(windows)'.dependencies]

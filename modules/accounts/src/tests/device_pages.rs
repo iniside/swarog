@@ -76,9 +76,9 @@ async fn decide(
 
 /// Runs `set` (an assignment list) on the row of `user_code`.
 async fn backdate(pool: &PgPool, user_code: &str, set: &str) {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE accounts.device_codes SET {set} WHERE user_code_digest = sha256(convert_to($1, 'UTF8'))"
-    ))
+    )))
     .bind(normalize_user_code(user_code).unwrap())
     .execute(pool)
     .await

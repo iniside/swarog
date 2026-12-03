@@ -217,7 +217,7 @@ async fn player_families(pool: &PgPool, pid: &str) -> Result<i64> {
     count(pool, "SELECT count(*) FROM accounts.token_families WHERE player_id::text = $1", pid).await
 }
 
-async fn count(pool: &PgPool, sql: &str, a: &str) -> Result<i64> {
+async fn count(pool: &PgPool, sql: &'static str, a: &str) -> Result<i64> {
     sqlx::query_scalar(sql).bind(a).fetch_one(pool).await.with_context(|| format!("count: {sql}"))
 }
 

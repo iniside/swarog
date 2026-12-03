@@ -1046,7 +1046,7 @@ fn seed_admin(ctx: &Ctx, user: &str, pass: &str) -> Result<()> {
 /// only `42P01` is tolerated — the schema a first-ever run has not migrated yet. Every other
 /// failure aborts the run rather than leaving a prior run's row to satisfy an assertion that
 /// reads an absolute value.
-async fn clear_baseline(pool: &PgPool, sql: &str, what: &str) -> Result<()> {
+async fn clear_baseline(pool: &PgPool, sql: impl sqlx::SqlSafeStr, what: &str) -> Result<()> {
     match sqlx::query(sql).execute(pool).await {
         Ok(_) => Ok(()),
         Err(e) if is_undefined_table(&e) => Ok(()),
@@ -1121,7 +1121,7 @@ async fn reset_scoreboard_baseline(pool: &PgPool) -> Result<()> {
         .join(" OR ");
     for table in ["leaderboard.scores", "rating.ratings"] {
         let sql = format!("DELETE FROM {table} WHERE {predicate}");
-        clear_baseline(pool, &sql, &format!("the harness-owned {table} rows")).await?;
+        clear_baseline(pool, sqlx::AssertSqlSafe(sql), &format!("the harness-owned {table} rows")).await?;
     }
     Ok(())
 }
@@ -1432,11 +1432,11 @@ async fn mail_assertions(
     let ml1_sent = ml1_enqueued
         && poll_count(
             pool,
-            &format!(
+            sqlx::AssertSqlSafe(format!(
                 "SELECT count(*) FROM mail.outbox WHERE idempotency_key = $1 \
                    AND state = 'sent' AND provider = '{}' AND sent_at IS NOT NULL",
                 processctl::PROOF_MAIL_PROVIDER
-            ),
+            )),
             &ml1_key,
             1,
         )
@@ -2683,7 +2683,7 @@ async fn groups_checks(
 
 /// One scalar count bound to one text parameter, `-1` when the query itself failed — so a
 /// broken predicate reports a verdict instead of aborting the pass.
-async fn count_of(pool: &PgPool, sql: &str, a: &str) -> i64 {
+async fn count_of(pool: &PgPool, sql: impl sqlx::SqlSafeStr, a: &str) -> i64 {
     sqlx::query_scalar(sql).bind(a).fetch_one(pool).await.unwrap_or(-1)
 }
 
@@ -2744,7 +2744,8 @@ async fn first_purge_fire_after(pool: &PgPool, event_id: &str) -> Option<String>
 /// this pass's player to the next scheduled fire, beyond what the poll waits. The UPDATE is the
 /// `[GR6]`/`[SP2]` force, idempotent, and an extra fire is a committed no-op for every
 /// module with nothing left to sweep.
-async fn poll_swept(pool: &PgPool, sql: &str, id: &str, want: i64) -> bool {
+async fn poll_swept(pool: &PgPool, sql: impl sqlx::SqlSafeStr, id: &str, want: i64) -> bool {
+    let sql = sql.into_sql_str();
     for _ in 0..30 {
         sqlx::query(
             "UPDATE scheduler.schedules SET last_fired = to_timestamp(0) WHERE name = 'player-purge'",
@@ -2752,7 +2753,7 @@ async fn poll_swept(pool: &PgPool, sql: &str, id: &str, want: i64) -> bool {
         .execute(pool)
         .await
         .ok();
-        let n: Option<i64> = sqlx::query_scalar(sql).bind(id).fetch_optional(pool).await.ok().flatten();
+        let n: Option<i64> = sqlx::query_scalar(sql.clone()).bind(id).fetch_optional(pool).await.ok().flatten();
         if n == Some(want) {
             return true;
         }
@@ -2945,9 +2946,9 @@ async fn deletion_checks(
     .unwrap_or_default();
     let before_inbox = count_of(
         pool,
-        &format!(
+        sqlx::AssertSqlSafe(format!(
             "SELECT count(*) FROM notifications.messages WHERE player_id::text = $1 AND kind = '{inbox_kind}'"
-        ),
+        )),
         &s.player_id,
     )
     .await;
@@ -3160,7 +3161,7 @@ async fn deletion_checks(
             schema,
             poll_count(
                 pool,
-                &format!("SELECT count(*) FROM {schema}.purged_players WHERE player_id::text = $1"),
+                sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {schema}.purged_players WHERE player_id::text = $1")),
                 &s.player_id,
                 1,
             )
@@ -3176,10 +3177,10 @@ async fn deletion_checks(
             schema,
             poll_swept(
                 pool,
-                &format!(
+                sqlx::AssertSqlSafe(format!(
                     "SELECT count(*) FROM {schema}.purged_players \
                       WHERE player_id::text = $1 AND swept_at IS NOT NULL"
-                ),
+                )),
                 &s.player_id,
                 1,
             )
@@ -3327,7 +3328,9 @@ async fn deletion_checks(
     let after_inbox = count_of(pool, "SELECT count(*) FROM notifications.messages WHERE player_id::text = $1", &s.player_id).await;
     let survivor_inbox = count_of(
         pool,
-        &format!("SELECT count(*) FROM notifications.messages WHERE player_id::text = $1 AND kind = '{inbox_kind}'"),
+        sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) FROM notifications.messages WHERE player_id::text = $1 AND kind = '{inbox_kind}'"
+        )),
         &t.player_id,
     )
     .await;
@@ -7415,9 +7418,10 @@ async fn federated_assertions(
     Ok(())
 }
 
-async fn poll_count(pool: &PgPool, sql: &str, cid: &str, want: i64) -> bool {
+async fn poll_count(pool: &PgPool, sql: impl sqlx::SqlSafeStr, cid: &str, want: i64) -> bool {
+    let sql = sql.into_sql_str();
     for _ in 0..30 {
-        let n: Option<i64> = sqlx::query_scalar(sql).bind(cid).fetch_optional(pool).await.ok().flatten();
+        let n: Option<i64> = sqlx::query_scalar(sql.clone()).bind(cid).fetch_optional(pool).await.ok().flatten();
         if n == Some(want) {
             return true;
         }

@@ -66,7 +66,10 @@ type ScheduleTuple = (String, i64, Option<String>, Option<String>, i64);
 
 /// The first `limit` schedules by name, and how many schedules exist.
 pub(crate) async fn schedules(pool: &PgPool, limit: i64) -> Result<(Vec<ScheduleRow>, i64), sqlx::Error> {
-    let rows: Vec<ScheduleTuple> = sqlx::query_as(&SCHEDULES_SQL).bind(limit).fetch_all(pool).await?;
+    let rows: Vec<ScheduleTuple> = sqlx::query_as(sqlx::AssertSqlSafe(SCHEDULES_SQL.as_str()))
+        .bind(limit)
+        .fetch_all(pool)
+        .await?;
     let total = rows.first().map_or(0, |r| r.4);
     let rows = rows
         .into_iter()

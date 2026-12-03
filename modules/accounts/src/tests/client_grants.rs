@@ -272,7 +272,7 @@ async fn boot_refusal_fires_on_tokens_without_a_family_key() {
     let exec = |sql: String| {
         let pool = pool.clone();
         async move {
-            sqlx::query(&sql).execute(&pool).await.unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap();
         }
     };
     exec(format!("CREATE SCHEMA {schema}")).await;
@@ -320,7 +320,7 @@ async fn boot_refusal_fires_on_a_clients_table_missing_a_column() {
     let exec = |sql: String| {
         let pool = pool.clone();
         async move {
-            sqlx::query(&sql).execute(&pool).await.unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap();
         }
     };
     let table = |without: Option<&str>| {

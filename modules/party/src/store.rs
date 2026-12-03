@@ -634,10 +634,10 @@ impl Store {
             .map_err(|_| {
                 anyhow::anyhow!("party: pool checkout timed out after {}s", acquire.as_secs())
             })??;
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "SET LOCAL statement_timeout = {}",
             statement_timeout.as_millis().clamp(1, i32::MAX as u128)
-        ))
+        )))
         .execute(&mut *tx)
         .await?;
         Ok(tx)

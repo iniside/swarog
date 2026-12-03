@@ -234,7 +234,12 @@ async fn age_secs_buckets_fixed_instants_and_clamps_the_future() {
         ("2026-01-07 11:59:55+00", "3 d ago"),
         ("2026-01-10 12:00:10+00", "now"),
     ] {
-        let secs: i64 = sqlx::query_scalar(&sql).bind(now).bind(at).fetch_one(f.pool()).await.unwrap();
+        let secs: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.as_str()))
+            .bind(now)
+            .bind(at)
+            .fetch_one(f.pool())
+            .await
+            .unwrap();
         assert_eq!(controlplane::ago(secs), want, "{at}");
     }
     f.cleanup().await;

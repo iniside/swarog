@@ -203,13 +203,13 @@ impl Store {
     }
 
     pub(crate) async fn list(&self, owner: &Owner) -> Result<Vec<Holding>, sqlx::Error> {
-        let rows: Vec<(String, String, String, String, i64)> = sqlx::query_as(&format!(
+        let rows: Vec<(String, String, String, String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT h.owner_type, h.owner_id::text, h.item_id, i.name, h.quantity::bigint \
                FROM inventory.holdings h \
                JOIN inventory.items i ON i.id = h.item_id \
               WHERE h.owner_type = $1 AND h.owner_id = $2::uuid \
               ORDER BY h.item_id LIMIT {HOLDINGS_HARD_LIMIT}"
-        ))
+        )))
         .bind(&owner.otype)
         .bind(&owner.id)
         .fetch_all(&self.pool)

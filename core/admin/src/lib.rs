@@ -836,10 +836,10 @@ fn new_token() -> String {
 /// Opportunistic GC of expired reveals (no background task). Best-effort: a prune
 /// failure is logged, never fatal.
 async fn prune_expired_reveals(pool: &PgPool) {
-    if let Err(err) = sqlx::query(&format!(
+    if let Err(err) = sqlx::query(sqlx::AssertSqlSafe(format!(
         "DELETE FROM admin.reveals WHERE created_at <= now() - interval '{} seconds'",
         REVEAL_TTL.as_secs()
-    ))
+    )))
     .execute(pool)
     .await
     {

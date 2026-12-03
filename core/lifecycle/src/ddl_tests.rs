@@ -49,7 +49,7 @@ impl Schema {
     /// Callers must have ended any open transaction touching the schema first:
     /// `DROP SCHEMA` would otherwise wait on its locks.
     async fn cleanup(&self, pool: &PgPool) {
-        sqlx::query(&format!("DROP SCHEMA IF EXISTS {} CASCADE", self.name))
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA IF EXISTS {} CASCADE", self.name)))
             .execute(pool)
             .await
             .expect("drop test schema");
@@ -123,7 +123,7 @@ impl Schema {
     /// on the table until the returned transaction ends.
     async fn open_writer(&self, pool: &PgPool) -> sqlx::Transaction<'static, sqlx::Postgres> {
         let mut tx = pool.begin().await.expect("begin writer tx");
-        sqlx::query(&format!("INSERT INTO {} (id) VALUES (1)", self.table()))
+        sqlx::query(sqlx::AssertSqlSafe(format!("INSERT INTO {} (id) VALUES (1)", self.table())))
             .execute(&mut *tx)
             .await
             .expect("uncommitted insert");
@@ -171,10 +171,10 @@ async fn steady_state_run_takes_no_table_lock() {
         .execute(&mut *raw)
         .await
         .unwrap();
-    let raw_err = bounded(sqlx::query(&format!(
+    let raw_err = bounded(sqlx::query(sqlx::AssertSqlSafe(format!(
         "CREATE INDEX IF NOT EXISTS t_v_idx ON {} (v)",
         schema.table()
-    ))
+    )))
     .execute(&mut *raw))
     .await
     .expect_err("raw CREATE INDEX IF NOT EXISTS must wait on the open writer");
@@ -207,11 +207,11 @@ async fn missing_index_and_trigger_are_recreated() {
     assert_eq!(schema.index_count(&pool).await, 1);
     assert_eq!(schema.trigger_count(&pool).await, 1);
 
-    sqlx::raw_sql(&format!(
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "DROP INDEX {}; DROP TRIGGER t_touch ON {}",
         schema.index(),
         schema.table()
-    ))
+    )))
     .execute(&pool)
     .await
     .unwrap();

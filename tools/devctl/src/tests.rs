@@ -528,7 +528,7 @@ fn wipe_schemas_drops_module_schemas_and_empties_public() {
             format!("CREATE TABLE public.{table} (id serial PRIMARY KEY)"),
             format!("INSERT INTO public.{table} DEFAULT VALUES"),
         ] {
-            sqlx::query(&sql).execute(&mut *tx).await.unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&mut *tx).await.unwrap();
         }
 
         super::supervisor::wipe_schemas(&mut tx).await.unwrap();
@@ -539,7 +539,7 @@ fn wipe_schemas_drops_module_schemas_and_empties_public() {
                 .fetch_one(&mut *tx)
                 .await
                 .unwrap();
-        let (rows,): (i64,) = sqlx::query_as(&format!("SELECT count(*) FROM public.{table}"))
+        let (rows,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM public.{table}")))
             .fetch_one(&mut *tx)
             .await
             .unwrap();

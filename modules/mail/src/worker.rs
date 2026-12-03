@@ -324,10 +324,10 @@ pub(crate) async fn bounded_tx(
     // Clamped to Postgres's int32 ms domain: an out-of-range value is refused by the
     // SERVER, which would make every pass fail before it claimed a row — the drain silent
     // for a reason that has nothing to do with mail.
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "SET LOCAL statement_timeout = {}",
         budget.as_millis().clamp(1, i32::MAX as u128)
-    ))
+    )))
     .execute(&mut *tx)
     .await?;
     Ok(tx)

@@ -239,7 +239,7 @@ impl Store {
              thread_root) VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4, $5, $6, $7, $8::uuid) RETURNING {}",
             *COMMENT_COLUMNS
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(new.merge_request_id)
             .bind(new.author_id)
             .bind(new.author_handle)
@@ -378,7 +378,7 @@ impl Store {
              VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING {}",
             *MR_COLUMNS
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(new.repository)
             .bind(new.source_branch)
             .bind(new.target_branch)
@@ -403,7 +403,7 @@ impl Store {
              WHERE id = $1::uuid RETURNING {}",
             *MR_COLUMNS
         );
-        let row = sqlx::query(&sql).bind(id).bind(state).fetch_one(conn).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id).bind(state).fetch_one(conn).await?;
         merge_request(&row)
     }
 
@@ -414,7 +414,7 @@ impl Store {
              WHERE id = $1::uuid AND draft RETURNING {}",
             *MR_COLUMNS
         );
-        let row = sqlx::query(&sql).bind(id).fetch_optional(conn).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id).fetch_optional(conn).await?;
         row.as_ref().map(merge_request).transpose()
     }
 
@@ -424,7 +424,7 @@ impl Store {
             "UPDATE review.merge_requests SET updated_at = clock_timestamp() WHERE id = $1::uuid RETURNING {}",
             *MR_COLUMNS
         );
-        let row = sqlx::query(&sql).bind(id).fetch_one(conn).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id).fetch_one(conn).await?;
         merge_request(&row)
     }
 
@@ -483,7 +483,7 @@ impl Store {
     /// `id` is a canonical uuid (the caller checked its shape).
     pub(crate) async fn merge_request(&self, id: &str) -> Result<Option<MergeRequest>, sqlx::Error> {
         let sql = format!("SELECT {} FROM review.merge_requests WHERE id = $1::uuid", *MR_COLUMNS);
-        let row = sqlx::query(&sql).bind(id).fetch_optional(&self.pool).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id).fetch_optional(&self.pool).await?;
         row.as_ref().map(merge_request).transpose()
     }
 
@@ -504,7 +504,7 @@ impl Store {
             *MR_COLUMNS,
             at_micros(3),
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(repository)
             .bind(state)
             .bind(before.map(|p| p.0))
@@ -557,7 +557,7 @@ impl Store {
             *COMMENT_COLUMNS,
             at_micros(2),
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(merge_request_id)
             .bind(after.map(|p| p.0))
             .bind(after.map(|p| p.1.as_str()))
@@ -581,7 +581,7 @@ impl Store {
              WHERE id = $1::uuid RETURNING {}",
             *MR_COLUMNS
         );
-        let row = sqlx::query(&sql).bind(id).bind(STATE_OPEN).fetch_one(conn).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id).bind(STATE_OPEN).fetch_one(conn).await?;
         merge_request(&row)
     }
 
@@ -781,7 +781,7 @@ impl Store {
              WHERE repository = $1 AND target_branch = $2 AND state = $5 AND source_head = ANY($3) RETURNING {}",
             *MR_COLUMNS
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(repository)
             .bind(target_branch)
             .bind(heads)

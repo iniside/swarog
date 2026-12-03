@@ -180,7 +180,7 @@ impl Ddl {
         // A failed step drops `tx`, whose Drop rolls back before the connection
         // returns to the pool.
         let mut tx = self.pool.begin().await.context("module DDL: begin")?;
-        sqlx::query(&format!("SET LOCAL lock_timeout = '{t}'"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("SET LOCAL lock_timeout = '{t}'")))
             .execute(&mut *tx)
             .await
             .context("module DDL: set lock_timeout")?;

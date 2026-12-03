@@ -162,7 +162,10 @@ impl Store {
             "SELECT owner, actions, creator_role, revision FROM authz.kinds WHERE kind = $1{}",
             lock.clause()
         );
-        let row: Option<KindTuple> = sqlx::query_as(&sql).bind(kind).fetch_optional(&mut *conn).await?;
+        let row: Option<KindTuple> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(kind)
+            .fetch_optional(&mut *conn)
+            .await?;
         Ok(row.map(kind_row))
     }
 
@@ -255,7 +258,7 @@ impl Store {
             "SELECT full_catalog, revision FROM authz.roles WHERE kind = $1 AND name = $2{}",
             lock.clause()
         );
-        let row: Option<(bool, i64)> = sqlx::query_as(&sql)
+        let row: Option<(bool, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(kind)
             .bind(name)
             .fetch_optional(&mut *conn)
@@ -498,9 +501,9 @@ impl Store {
         principal_id: &str,
     ) -> Result<(), sqlx::Error> {
         for table in ["grants", "global_roles"] {
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "DELETE FROM authz.{table} WHERE principal_kind = $1 AND principal_id = $2"
-            ))
+            )))
             .bind(principal_kind)
             .bind(principal_id)
             .execute(&mut *conn)
@@ -741,7 +744,7 @@ impl Store {
               AND g.principal_kind = $2 AND g.principal_id = $3) rr ON true \
              WHERE k.kind = $1"
         );
-        let row: Option<HeldTuple> = sqlx::query_as(&sql)
+        let row: Option<HeldTuple> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(kind)
             .bind(principal_kind)
             .bind(principal_id)
@@ -824,7 +827,7 @@ impl Store {
              > ($3::text, $4::text)) \
              ORDER BY h.principal_kind COLLATE \"C\", h.principal_id COLLATE \"C\" LIMIT $5"
         );
-        sqlx::query_as(&sql)
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(kind)
             .bind(resource)
             .bind(after.map(|a| a.0))
@@ -857,7 +860,7 @@ impl Store {
              ORDER BY h.principal_kind COLLATE \"C\", h.principal_id COLLATE \"C\", NOT h.global, \
              h.role COLLATE \"C\" LIMIT $6"
         );
-        sqlx::query_as(&sql)
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(kind)
             .bind(after.map(|a| a.0))
             .bind(after.map(|a| a.1))
@@ -897,7 +900,7 @@ impl Store {
              WHERE r.kind = $1 ORDER BY r.name COLLATE \"C\""
         );
         let rows: Vec<(String, Vec<String>, bool, i64, i64)> =
-            sqlx::query_as(&sql).bind(kind).fetch_all(&self.pool).await?;
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(kind).fetch_all(&self.pool).await?;
         Ok(rows
             .into_iter()
             .map(|(name, actions, full_catalog, revision, holders)| RoleEntry {
@@ -925,7 +928,7 @@ impl Store {
              > ($2::text, $3::text)) \
              ORDER BY h.principal_kind COLLATE \"C\", h.principal_id COLLATE \"C\" LIMIT $4"
         );
-        sqlx::query_as(&sql)
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(kind)
             .bind(after.map(|a| a.0))
             .bind(after.map(|a| a.1))
@@ -955,7 +958,7 @@ impl Store {
              ORDER BY h.resource COLLATE \"C\", h.principal_kind COLLATE \"C\", h.principal_id COLLATE \"C\" \
              LIMIT $8"
         );
-        sqlx::query_as(&sql)
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(kind)
             .bind(resource)
             .bind(principal.map(|p| p.0))

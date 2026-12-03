@@ -26,20 +26,21 @@ static GLOBAL_SWEEP: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(()
 /// into a whole-suite hang (see `store_tests::WRITER_LOCK_CHOREOGRAPHY`, which the
 /// calling tests must hold). The timeout converts any future choreography violation
 /// into a loud, fast failure instead of a wedge — and lets teardown still run.
-async fn events_trigger_ddl(pool: &PgPool, sql: &str) {
+async fn events_trigger_ddl(pool: &PgPool, sql: impl sqlx::SqlSafeStr) {
+    let sql = sql.into_sql_str();
     for attempt in 1..=3u32 {
         let mut tx = pool.begin().await.unwrap();
         sqlx::raw_sql("SET LOCAL lock_timeout = '5s'").execute(&mut *tx).await.unwrap();
-        match sqlx::raw_sql(sql).execute(&mut *tx).await {
+        match sqlx::raw_sql(sql.clone()).execute(&mut *tx).await {
             Ok(_) => {
                 tx.commit().await.unwrap();
                 return;
             }
             Err(err) if attempt < 3 => {
                 drop(tx);
-                eprintln!("events trigger DDL attempt {attempt} failed ({err}); retrying: {sql}");
+                eprintln!("events trigger DDL attempt {attempt} failed ({err}); retrying: {}", sql.as_str());
             }
-            Err(err) => panic!("events trigger DDL failed after {attempt} attempts: {err}\n{sql}"),
+            Err(err) => panic!("events trigger DDL failed after {attempt} attempts: {err}\n{}", sql.as_str()),
         }
     }
 }
@@ -425,7 +426,7 @@ async fn sweep_continues_after_topic_failure_and_returns_contextual_error() {
         .as_nanos();
     let function = format!("retention_test_fail_{}_{}", std::process::id(), stamp);
     let trigger = format!("retention_test_trigger_{}_{}", std::process::id(), stamp);
-    sqlx::raw_sql(&format!(
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "CREATE FUNCTION asyncevents.{function}() RETURNS trigger LANGUAGE plpgsql AS $$ \
          BEGIN \
            IF OLD.topic = TG_ARGV[0] THEN \
@@ -439,7 +440,7 @@ async fn sweep_continues_after_topic_failure_and_returns_contextual_error() {
            END IF; \
            RETURN OLD; \
          END $$"
-    ))
+    )))
     .execute(&pool)
     .await
     .unwrap();
@@ -457,11 +458,11 @@ async fn sweep_continues_after_topic_failure_and_returns_contextual_error() {
         .unwrap();
     events_trigger_ddl(
         &pool,
-        &format!(
+        sqlx::AssertSqlSafe(format!(
             "CREATE TRIGGER {trigger} BEFORE DELETE ON asyncevents.events \
              FOR EACH ROW EXECUTE FUNCTION asyncevents.{function}(\
                '{bad_topic}', '{good_topic}', '{backend_pid}')"
-        ),
+        )),
     )
     .await;
     let result = sweep(&fault_pool).await;
@@ -471,8 +472,8 @@ async fn sweep_continues_after_topic_failure_and_returns_contextual_error() {
 
     // Remove the fault injection and all test data before asserting, so a failed
     // assertion cannot poison later retention tests sharing this database.
-    events_trigger_ddl(&pool, &format!("DROP TRIGGER {trigger} ON asyncevents.events")).await;
-    sqlx::raw_sql(&format!("DROP FUNCTION asyncevents.{function}()"))
+    events_trigger_ddl(&pool, sqlx::AssertSqlSafe(format!("DROP TRIGGER {trigger} ON asyncevents.events"))).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP FUNCTION asyncevents.{function}()")))
         .execute(&pool)
         .await
         .unwrap();
@@ -594,7 +595,7 @@ async fn mid_sweep_registered_subscription_survives_stale_floor() {
         .await
         .unwrap();
 
-    sqlx::raw_sql(&format!(
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "CREATE FUNCTION asyncevents.{function}() RETURNS trigger LANGUAGE plpgsql AS $$ \
          BEGIN \
            IF OLD.topic = TG_ARGV[1] AND pg_backend_pid() = TG_ARGV[5]::int THEN \
@@ -607,18 +608,18 @@ async fn mid_sweep_registered_subscription_survives_stale_floor() {
            END IF; \
            RETURN OLD; \
          END $$"
-    ))
+    )))
     .execute(&pool)
     .await
     .unwrap();
     events_trigger_ddl(
         &pool,
-        &format!(
+        sqlx::AssertSqlSafe(format!(
             "CREATE TRIGGER {trigger} BEFORE DELETE ON asyncevents.events \
              FOR EACH ROW EXECUTE FUNCTION asyncevents.{function}(\
                '{injected_id}', '{topic}', '{}', '{}', '{}', '{backend_pid}')",
             inj.0, inj.1, inj.2
-        ),
+        )),
     )
     .await;
 
@@ -633,9 +634,9 @@ async fn mid_sweep_registered_subscription_survives_stale_floor() {
 
     // Tear the fixture down before ANY assertion/unwrap so a failure can't poison
     // later tests. IF EXISTS keeps teardown itself non-panicking on a partial setup.
-    events_trigger_ddl(&pool, &format!("DROP TRIGGER IF EXISTS {trigger} ON asyncevents.events"))
+    events_trigger_ddl(&pool, sqlx::AssertSqlSafe(format!("DROP TRIGGER IF EXISTS {trigger} ON asyncevents.events")))
         .await;
-    sqlx::raw_sql(&format!("DROP FUNCTION IF EXISTS asyncevents.{function}()"))
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP FUNCTION IF EXISTS asyncevents.{function}()")))
         .execute(&pool)
         .await
         .unwrap();

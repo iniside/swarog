@@ -395,12 +395,12 @@ impl Store {
     ) -> Result<Vec<ObjectSummary>, sqlx::Error> {
         let rows = match after {
             Some((created_at, key)) => {
-                sqlx::query_as::<_, SummaryRow>(&format!(
+                sqlx::query_as::<_, SummaryRow>(sqlx::AssertSqlSafe(format!(
                     "SELECT {SUMMARY_COLS} FROM storage.objects \
                       WHERE owner_id = $1::uuid AND collection = $2 \
                         AND (created_at, key) < ($3::timestamptz, $4) \
                       ORDER BY created_at DESC, key DESC LIMIT $5"
-                ))
+                )))
                 .bind(owner_id)
                 .bind(collection)
                 .bind(created_at)
@@ -410,11 +410,11 @@ impl Store {
                 .await
             }
             None => {
-                sqlx::query_as::<_, SummaryRow>(&format!(
+                sqlx::query_as::<_, SummaryRow>(sqlx::AssertSqlSafe(format!(
                     "SELECT {SUMMARY_COLS} FROM storage.objects \
                       WHERE owner_id = $1::uuid AND collection = $2 \
                       ORDER BY created_at DESC, key DESC LIMIT $3"
-                ))
+                )))
                 .bind(owner_id)
                 .bind(collection)
                 .bind(limit)
@@ -576,11 +576,11 @@ impl Store {
         let fetch = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
         let res = match after {
             Some((updated_at, collection, key)) => {
-                sqlx::query_as::<_, AdminRow>(&admin_page_sql(
+                sqlx::query_as::<_, AdminRow>(sqlx::AssertSqlSafe(admin_page_sql(
                     "AND (updated_at < $2::timestamptz \
                           OR (updated_at = $2::timestamptz AND (collection, key) > ($3, $4)))",
                     "$5",
-                ))
+                )))
                 .bind(owner_id)
                 .bind(updated_at)
                 .bind(collection)
@@ -590,7 +590,7 @@ impl Store {
                 .await
             }
             None => {
-                sqlx::query_as::<_, AdminRow>(&admin_page_sql("", "$2"))
+                sqlx::query_as::<_, AdminRow>(sqlx::AssertSqlSafe(admin_page_sql("", "$2")))
                     .bind(owner_id)
                     .bind(fetch)
                     .fetch_all(&self.pool)

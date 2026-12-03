@@ -712,12 +712,12 @@ pub(crate) async fn stash_flash(pool: &PgPool, flash: &Flash) -> anyhow::Result<
 /// Consumes the flash for `token` exactly once (`DELETE ... RETURNING`). A store or
 /// decode error shows nothing: a show-once secret is never served twice.
 pub(crate) async fn take_flash(pool: &PgPool, token: &str) -> Option<Flash> {
-    let redeemed = sqlx::query_scalar::<_, String>(&format!(
+    let redeemed = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(format!(
         "DELETE FROM admin.reveals \
          WHERE token = $1 AND created_at > now() - interval '{} seconds' \
          RETURNING reveal",
         crate::REVEAL_TTL.as_secs()
-    ))
+    )))
     .bind(token)
     .fetch_optional(pool)
     .await;

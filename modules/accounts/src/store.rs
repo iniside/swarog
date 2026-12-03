@@ -549,7 +549,7 @@ impl Store {
         player_id: &str,
         ticket: &str,
     ) -> Result<Option<(String, String)>, sqlx::Error> {
-        let res: Result<(String, String), sqlx::Error> = sqlx::query_as(&format!(
+        let res: Result<(String, String), sqlx::Error> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "INSERT INTO accounts.delete_tickets (player_id, ticket, expires_at) \
              VALUES ($1::uuid, $2, now() + make_interval(mins => $3)) \
              ON CONFLICT (player_id) DO UPDATE SET \
@@ -559,7 +559,7 @@ impl Store {
                              THEN accounts.delete_tickets.expires_at ELSE excluded.expires_at END \
              RETURNING ticket, {}",
             rfc3339("expires_at")
-        ))
+        )))
         .bind(player_id)
         .bind(ticket)
         .bind(DELETE_TICKET_TTL_MINUTES)
@@ -645,11 +645,11 @@ impl Store {
         handle: &str,
         ticket: &str,
     ) -> Result<accountsapi::DeleteReceipt, sqlx::Error> {
-        let (deleted_at,): (String,) = sqlx::query_as(&format!(
+        let (deleted_at,): (String,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "INSERT INTO accounts.deletion_receipts (player_id, handle, ticket) \
              VALUES ($1::uuid, $2, $3) RETURNING {}",
             rfc3339("deleted_at")
-        ))
+        )))
         .bind(player_id)
         .bind(handle)
         .bind(ticket)
@@ -672,11 +672,11 @@ impl Store {
         player_id: &str,
         ticket: &str,
     ) -> Result<Option<accountsapi::DeleteReceipt>, sqlx::Error> {
-        let row: Option<(String, String, String)> = sqlx::query_as(&format!(
+        let row: Option<(String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT player_id::text, handle, {} FROM accounts.deletion_receipts \
               WHERE player_id = $1::uuid AND ticket = $2",
             rfc3339("deleted_at")
-        ))
+        )))
         .bind(player_id)
         .bind(ticket)
         .fetch_optional(&mut *conn)
@@ -1414,26 +1414,26 @@ impl Store {
             })
             .collect();
         reached.push(format!("({STALE_FAMILY})"));
-        let locked: Vec<String> = sqlx::query_scalar(&format!(
+        let locked: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT f.id::text FROM accounts.token_families f WHERE {} ORDER BY f.id FOR UPDATE OF f",
             reached.join(" OR ")
-        ))
+        )))
         .fetch_all(&mut *conn)
         .await?;
         if locked.is_empty() {
             return Ok(());
         }
         for child in PRUNED_FAMILY_CHILDREN {
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "DELETE FROM {child} c WHERE c.family_id = ANY($1::text[]::uuid[]) AND {EXPIRED_CHILD}"
-            ))
+            )))
             .bind(&locked)
             .execute(&mut *conn)
             .await?;
         }
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM accounts.token_families f WHERE f.id = ANY($1::text[]::uuid[]) AND {STALE_FAMILY}"
-        ))
+        )))
         .bind(&locked)
         .execute(&mut *conn)
         .await?;
@@ -1458,10 +1458,10 @@ impl Store {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        let rows: Vec<(String, String, String, String)> = sqlx::query_as(&format!(
+        let rows: Vec<(String, String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "{SUMMARY_SELECT} WHERE p.id = ANY($1::text[]::uuid[]) \
               GROUP BY p.id, p.display_name, p.discriminator ORDER BY p.id"
-        ))
+        )))
         .bind(ids)
         .fetch_all(&self.pool)
         .await?;
@@ -1490,10 +1490,10 @@ impl Store {
         let Some((name, discriminator)) = split_handle(handle) else {
             return Ok(None);
         };
-        let row: Option<(String, String, String, String)> = sqlx::query_as(&format!(
+        let row: Option<(String, String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "{SUMMARY_SELECT} WHERE lower(p.display_name) = lower($1) AND p.discriminator = $2 \
               GROUP BY p.id, p.display_name, p.discriminator"
-        ))
+        )))
         .bind(name)
         .bind(discriminator)
         .fetch_optional(&self.pool)
@@ -1572,7 +1572,7 @@ impl Store {
         let needle = listing.needle;
         let id = needle.filter(|n| is_canonical_uuid(n));
         let handle = needle.and_then(split_handle);
-        let rows: Vec<PlayerListColumns> = sqlx::query_as(&format!(
+        let rows: Vec<PlayerListColumns> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "{PLAYER_LIST_SELECT} \
               WHERE ($1::text IS NULL \
                      OR p.id = $2::uuid \
@@ -1587,7 +1587,7 @@ impl Store {
                      OR (p.created_at, p.id) < (to_timestamp(0) + $7 * interval '1 microsecond', $8::uuid)) \
               ORDER BY p.created_at DESC, p.id DESC \
               LIMIT $9"
-        ))
+        )))
         .bind(needle)
         .bind(id)
         .bind(handle.map(|(name, _)| name))
@@ -1609,7 +1609,7 @@ impl Store {
             return Ok(None);
         }
         let row: Option<PlayerListColumns> =
-            sqlx::query_as(&format!("{PLAYER_LIST_SELECT} WHERE p.id = $1::uuid"))
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("{PLAYER_LIST_SELECT} WHERE p.id = $1::uuid")))
                 .bind(id)
                 .fetch_optional(&self.pool)
                 .await?;

@@ -564,7 +564,7 @@ pub(super) fn s(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
-pub(super) async fn count(pool: &PgPool, sql: &str, a: &str) -> Result<i64> {
+pub(super) async fn count(pool: &PgPool, sql: &'static str, a: &str) -> Result<i64> {
     sqlx::query_scalar(sql).bind(a).fetch_one(pool).await.with_context(|| format!("count: {sql}"))
 }
 

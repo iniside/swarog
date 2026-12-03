@@ -88,7 +88,7 @@ impl Sender for MutatingSender {
     async fn send(&self, _m: &Outgoing<'_>) -> Result<(), SendError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         for statement in &self.statements {
-            sqlx::query(statement)
+            sqlx::query(*statement)
                 .bind(&self.key)
                 .execute(&self.pool)
                 .await

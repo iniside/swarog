@@ -590,7 +590,7 @@ async fn migrate_refuses_tables_without_their_added_columns() {
         .unwrap();
     let run = |sql: String| {
         let pool = pool.clone();
-        async move { sqlx::query(&sql).execute(&pool).await.unwrap() }
+        async move { sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap() }
     };
     refuse_stale_tables(&pool, &schema).await.expect("an absent table passes");
     run(format!("CREATE SCHEMA {schema}")).await;

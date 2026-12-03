@@ -228,11 +228,11 @@ impl SigningKeys {
     }
 
     async fn read(&self) -> anyhow::Result<JwkSet> {
-        let rows: Vec<(String,)> = sqlx::query_as(&format!(
+        let rows: Vec<(String,)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT public_jwk::text FROM {}.signing_keys \
              WHERE status IN ('active', 'retiring') ORDER BY created_at, kid",
             self.schema
-        ))
+        )))
         .fetch_all(&self.pool)
         .await?;
         let keys = rows
@@ -244,11 +244,11 @@ impl SigningKeys {
 
     /// The newest [`KEYS_SHOWN`] keys of every status, newest first; no secret column is read.
     pub(crate) async fn listing(&self) -> Result<Vec<KeyRow>, sqlx::Error> {
-        let rows: Vec<(String, String, String)> = sqlx::query_as(&format!(
+        let rows: Vec<(String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT kid, status, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') \
              FROM {}.signing_keys ORDER BY created_at DESC, kid LIMIT $1",
             self.schema
-        ))
+        )))
         .bind(KEYS_SHOWN)
         .fetch_all(&self.pool)
         .await?;
@@ -389,22 +389,22 @@ pub(crate) async fn rotate_signing_key(
 ) -> anyhow::Result<Rotated> {
     let key = NewKey::generate(kek)?;
     let mut tx = pool.begin().await?;
-    sqlx::query(&format!("LOCK TABLE {schema}.signing_keys IN SHARE ROW EXCLUSIVE MODE"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("LOCK TABLE {schema}.signing_keys IN SHARE ROW EXCLUSIVE MODE")))
         .execute(&mut *tx)
         .await?;
-    let retiring: Vec<(String,)> = sqlx::query_as(&format!(
+    let retiring: Vec<(String,)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "UPDATE {schema}.signing_keys SET status = 'retiring' WHERE status = 'active' RETURNING kid"
-    ))
+    )))
     .fetch_all(&mut *tx)
     .await?;
     let [(retiring_kid,)] = <[(String,); 1]>::try_from(retiring).map_err(|rows| {
         RotateRefusal::NotOneActive { schema: schema.to_string(), active: rows.len() }
     })?;
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO {schema}.signing_keys \
          (kid, alg, sealed_key, nonce, public_jwk, status, created_at) \
          VALUES ($1, 'ES256', $2, $3, $4::jsonb, 'active', clock_timestamp())"
-    ))
+    )))
     .bind(&key.kid)
     .bind(&key.sealed_key)
     .bind(&key.nonce)
@@ -455,12 +455,12 @@ pub(crate) async fn reseal_in(
         );
     }
     let mut tx = pool.begin().await?;
-    sqlx::query(&format!("LOCK TABLE {schema}.signing_keys IN SHARE ROW EXCLUSIVE MODE"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("LOCK TABLE {schema}.signing_keys IN SHARE ROW EXCLUSIVE MODE")))
         .execute(&mut *tx)
         .await?;
-    let rows: Vec<(String, Vec<u8>, Vec<u8>)> = sqlx::query_as(&format!(
+    let rows: Vec<(String, Vec<u8>, Vec<u8>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT kid, sealed_key, nonce FROM {schema}.signing_keys ORDER BY kid COLLATE \"C\""
-    ))
+    )))
     .fetch_all(&mut *tx)
     .await?;
     let mut resealed = Vec::with_capacity(rows.len());
@@ -480,9 +480,9 @@ pub(crate) async fn reseal_in(
         resealed.push((kid, nonce, sealed));
     }
     for (kid, nonce, sealed) in &resealed {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE {schema}.signing_keys SET sealed_key = $2, nonce = $3 WHERE kid = $1"
-        ))
+        )))
         .bind(kid)
         .bind(sealed)
         .bind(nonce)
@@ -499,12 +499,12 @@ pub(crate) async fn retire_signing_keys(
     conn: &mut sqlx::PgConnection,
     schema: &str,
 ) -> sqlx::Result<u64> {
-    let retired = sqlx::query(&format!(
+    let retired = sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE {schema}.signing_keys r SET status = 'retired' WHERE r.status = 'retiring' \
          AND EXISTS (SELECT 1 FROM {schema}.signing_keys a WHERE a.status = 'active' \
          AND a.created_at < now() - make_interval(secs => $1) \
          AND r.created_at < a.created_at)"
-    ))
+    )))
     .bind(RETIRE_AFTER.as_secs_f64())
     .execute(conn)
     .await?;
@@ -519,10 +519,10 @@ async fn insert_active_key(
     kek: &SigningKek,
 ) -> anyhow::Result<()> {
     let key = NewKey::generate(kek)?;
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO {schema}.signing_keys (kid, alg, sealed_key, nonce, public_jwk, status) \
          VALUES ($1, 'ES256', $2, $3, $4::jsonb, 'active') ON CONFLICT DO NOTHING"
-    ))
+    )))
     .bind(&key.kid)
     .bind(&key.sealed_key)
     .bind(&key.nonce)
@@ -539,10 +539,10 @@ async fn open_live_keys(
     schema: &str,
     kek: &SigningKek,
 ) -> anyhow::Result<usize> {
-    let rows: Vec<(String, Vec<u8>, Vec<u8>, String)> = sqlx::query_as(&format!(
+    let rows: Vec<(String, Vec<u8>, Vec<u8>, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT kid, sealed_key, nonce, status FROM {schema}.signing_keys \
          WHERE status IN ('active', 'retiring')"
-    ))
+    )))
     .fetch_all(pool)
     .await?;
     let rng = SystemRandom::new();

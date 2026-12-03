@@ -286,7 +286,7 @@ impl Tokens {
             .kek
             .get()
             .ok_or_else(|| anyhow::anyhow!("accounts: sign before migrate resolved {KEK_ENV}"))?;
-        let (kid, sealed, nonce): (String, Vec<u8>, Vec<u8>) = sqlx::query_as(&format!(
+        let (kid, sealed, nonce): (String, Vec<u8>, Vec<u8>) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT kid, sealed_key, nonce FROM {}.signing_keys \
              WHERE status IN ('active', 'retiring') \
              ORDER BY created_at <= statement_timestamp() - make_interval(secs => $1) DESC, \
@@ -294,7 +294,7 @@ impl Tokens {
              THEN created_at END \
              DESC NULLS LAST, created_at, kid LIMIT 1",
             self.schema
-        ))
+        )))
         .bind(signing_keys::PUBLISH_WINDOW.as_secs_f64())
         .fetch_one(conn)
         .await?;

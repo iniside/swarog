@@ -331,7 +331,7 @@ async fn prune_retires_a_retiring_signing_key_only_past_the_retire_bound() {
         .unwrap()
         .as_nanos();
     let schema = format!("accounts_keys_retire_{}_{nanos}", std::process::id());
-    sqlx::query(&format!("CREATE SCHEMA {schema}")).execute(&pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}"))).execute(&pool).await.unwrap();
     crate::signing_keys::migrate_signing_keys(&pool, &schema, &dev_kek()).await.unwrap();
     let start = Instant::now();
     let elapsed = Arc::new(Mutex::new(Duration::ZERO));
@@ -359,9 +359,9 @@ async fn prune_retires_a_retiring_signing_key_only_past_the_retire_bound() {
     let handler = PruneHandler { svc: svc.clone() };
     let rotated = svc.tokens.rotate_signing_key().await.unwrap();
     let status = || async {
-        sqlx::query_scalar::<_, String>(&format!(
+        sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(format!(
             "SELECT status FROM {schema}.signing_keys WHERE kid = $1"
-        ))
+        )))
         .bind(&rotated.retiring_kid)
         .fetch_one(&pool)
         .await
@@ -373,12 +373,12 @@ async fn prune_retires_a_retiring_signing_key_only_past_the_retire_bound() {
              WHERE status = 'active'"
         );
         let pool = pool.clone();
-        async move { sqlx::query(&query).bind(by.as_secs_f64()).execute(&pool).await.unwrap() }
+        async move { sqlx::query(sqlx::AssertSqlSafe(query)).bind(by.as_secs_f64()).execute(&pool).await.unwrap() }
     };
 
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE {schema}.signing_keys SET created_at = now() - interval '1 day' WHERE kid = $1"
-    ))
+    )))
     .bind(&rotated.retiring_kid)
     .execute(&pool)
     .await
@@ -391,7 +391,7 @@ async fn prune_retires_a_retiring_signing_key_only_past_the_retire_bound() {
     let foreign = status().await;
     deliver_prune(&pool, &handler, PRUNE_SCHEDULE_NAME).await;
     let past = (status().await, published_kids(&svc.tokens, &elapsed).await);
-    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE")).execute(&pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE"))).execute(&pool).await.unwrap();
 
     assert_eq!(inside.0, "retiring", "retired before RETIRE_AFTER");
     assert!(inside.1.contains(&rotated.retiring_kid), "token_state dropped the retiring key");

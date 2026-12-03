@@ -2157,8 +2157,10 @@ fn find_all_words(text: &str, pat: &str) -> Vec<usize> {
 }
 
 /// Every `raw_sql(` in whitespace-collapsed `text` whose argument is a (possibly
-/// borrowed or `&*`-dereferenced, possibly path-qualified) identifier whose last segment
-/// ends in `_DDL`: `(byte offset of the call, argument without spaces)`.
+/// borrowed or `&*`-dereferenced, possibly path-qualified, possibly `AssertSqlSafe(..)`-
+/// wrapped) identifier whose last segment ends in `_DDL`: `(byte offset of the call,
+/// argument without spaces)`. sqlx 0.9 takes non-literal SQL only through
+/// `AssertSqlSafe`, so a `*_DDL` that is not a `&'static str` reaches `raw_sql` wrapped.
 fn raw_sql_ddl_args(text: &str) -> Vec<(usize, String)> {
     let bytes = text.as_bytes();
     let mut out = Vec::new();
@@ -2171,6 +2173,16 @@ fn raw_sql_ddl_args(text: &str) -> Vec<(usize, String)> {
             continue;
         };
         let rest = rest.trim_start();
+        let wrapper_len = rest
+            .bytes()
+            .take_while(|&b| is_ident_byte(b) || b == b':')
+            .count();
+        let (wrapped, rest) = match rest[wrapper_len..].trim_start().strip_prefix('(') {
+            Some(inner) if rest[..wrapper_len].rsplit("::").next() == Some("AssertSqlSafe") => {
+                (true, inner.trim_start())
+            }
+            _ => (false, rest),
+        };
         let deref_len = rest
             .bytes()
             .take_while(|&b| b == b'&' || b == b'*' || b == b' ')
@@ -2182,7 +2194,8 @@ fn raw_sql_ddl_args(text: &str) -> Vec<(usize, String)> {
             .count();
         let path = &rest[..path_len];
         if path.rsplit("::").next().is_some_and(|last| last.ends_with("_DDL")) {
-            out.push((at, format!("{}{path}", deref.replace(' ', ""))));
+            let arg = format!("{}{path}", deref.replace(' ', ""));
+            out.push((at, if wrapped { format!("AssertSqlSafe({arg})") } else { arg }));
         }
     }
     out

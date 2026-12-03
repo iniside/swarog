@@ -55,7 +55,7 @@ pub(crate) async fn tiles(conn: &mut PgConnection, topic: &str) -> Result<Tiles,
              GROUP BY b.n ORDER BY b.n DESC \
            ) AS spark"
     );
-    let row = sqlx::query(&sql).bind(topic).fetch_one(&mut *conn).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(topic).fetch_one(&mut *conn).await?;
     Ok(Tiles {
         repositories: row.try_get("repositories")?,
         created_this_month: row.try_get("created")?,
@@ -149,7 +149,7 @@ pub(crate) async fn repositories(conn: &mut PgConnection, q: &RepoQuery<'_>) -> 
         LockFilter::With => Some("with"),
         LockFilter::Without => Some("without"),
     };
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(q.topic)
         .bind(q.search.map(contains_pattern))
         .bind(locks)
@@ -520,7 +520,7 @@ pub(crate) async fn locks(
          LIMIT $10",
         scope_sql()
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(scope.repository.map(|id| &id[..]))
         .bind(scope.repo_name)
         .bind(scope.stale)
@@ -542,7 +542,7 @@ pub(crate) async fn lock_count(conn: &mut PgConnection, scope: &LockScope<'_>) -
         "SELECT count(*) FROM lore.locks l JOIN lore.repositories r ON r.id = l.repository AND r.granted WHERE {}",
         scope_sql()
     );
-    sqlx::query_scalar(&sql)
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .bind(scope.repository.map(|id| &id[..]))
         .bind(scope.repo_name)
         .bind(scope.stale)
@@ -562,7 +562,12 @@ pub(crate) async fn lock(
         "SELECT {LOCK_COLUMNS}, COALESCE(l.locked_at < now() - {STALE}, false) AS stale \
          {LOCK_FROM} WHERE l.repository = $1 AND l.branch = $2 AND l.hash = $3"
     );
-    let row = sqlx::query(&sql).bind(&repository[..]).bind(branch).bind(hash).fetch_optional(&mut *conn).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(&repository[..])
+        .bind(branch)
+        .bind(hash)
+        .fetch_optional(&mut *conn)
+        .await?;
     row.as_ref().map(lock_row).transpose()
 }
 
@@ -579,7 +584,12 @@ pub(crate) async fn locks_by_key(
     let repositories: Vec<Vec<u8>> = keys.iter().map(|(repository, _, _)| repository.to_vec()).collect();
     let branches: Vec<Vec<u8>> = keys.iter().map(|(_, branch, _)| branch.clone()).collect();
     let hashes: Vec<Vec<u8>> = keys.iter().map(|(_, _, hash)| hash.clone()).collect();
-    let rows = sqlx::query(&sql).bind(repositories).bind(branches).bind(hashes).fetch_all(&mut *conn).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(repositories)
+        .bind(branches)
+        .bind(hashes)
+        .fetch_all(&mut *conn)
+        .await?;
     rows.iter().map(lock_row).collect()
 }
 
@@ -676,7 +686,7 @@ pub(crate) async fn events(
          ORDER BY e.at DESC, e.id DESC \
          LIMIT $6"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(repository.map(|id| &id[..]))
         .bind(topics)
         .bind(locked)
@@ -729,7 +739,7 @@ pub(crate) async fn event_counts(conn: &mut PgConnection) -> Result<EventCounts,
            count(*) FILTER (WHERE e.topic = $4 AND NOT (e.summary->>'locked')::boolean) AS released \
          FROM lore.events e WHERE e.at > now() - interval '24 hours' AND {GRANTED_EVENT}"
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(BRANCH_PUSHED.topic())
         .bind(BRANCH_CREATED.topic())
         .bind(BRANCH_DELETED.topic())

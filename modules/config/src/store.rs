@@ -120,7 +120,11 @@ type KeysTuple =
 /// `namespace, key` byte order, the count of all keys and the first key of all, in one
 /// statement.
 pub(crate) async fn keys(pool: &PgPool, prefix: Option<&str>, limit: i64) -> Result<KeyPage, sqlx::Error> {
-    let tuples: Vec<KeysTuple> = sqlx::query_as(&KEYS_SQL).bind(prefix).bind(limit).fetch_all(pool).await?;
+    let tuples: Vec<KeysTuple> = sqlx::query_as(sqlx::AssertSqlSafe(KEYS_SQL.as_str()))
+        .bind(prefix)
+        .bind(limit)
+        .fetch_all(pool)
+        .await?;
     let total = tuples.first().map_or(0, |t| t.0);
     let first = tuples.first().and_then(|t| t.1.clone());
     let rows = tuples
@@ -143,10 +147,10 @@ pub(crate) async fn update(
     by: &str,
 ) -> anyhow::Result<Option<i64>> {
     crate::validate_ident(namespace, key)?;
-    let stamped: Option<(i64,)> = sqlx::query_as(&format!(
+    let stamped: Option<(i64,)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "UPDATE config.settings SET value = $3 FROM {SET_WRITER} \
          WHERE namespace = $1 AND key = $2 AND revision = $5 RETURNING revision"
-    ))
+    )))
     .bind(namespace)
     .bind(key)
     .bind(value)
@@ -160,10 +164,10 @@ pub(crate) async fn update(
 /// Inserts the key `(namespace, key)` as `by`; `false` when it exists, which it leaves as it is.
 pub(crate) async fn create(pool: &PgPool, namespace: &str, key: &str, value: &str, by: &str) -> anyhow::Result<bool> {
     crate::validate_ident(namespace, key)?;
-    let done = sqlx::query(&format!(
+    let done = sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO config.settings (namespace, key, value) SELECT $1::text, $2::text, $3::text FROM {SET_WRITER} \
          ON CONFLICT (namespace, key) DO NOTHING"
-    ))
+    )))
     .bind(namespace)
     .bind(key)
     .bind(value)
@@ -192,7 +196,7 @@ type SelectedTuple = (
 /// The key `(namespace, key)` names, or the first key of all when `None`; `None` when there is
 /// no such key.
 pub(crate) async fn selected(pool: &PgPool, id: Option<(&str, &str)>) -> Result<Option<Selected>, sqlx::Error> {
-    let tuples: Vec<SelectedTuple> = sqlx::query_as(&SELECTED_SQL)
+    let tuples: Vec<SelectedTuple> = sqlx::query_as(sqlx::AssertSqlSafe(SELECTED_SQL.as_str()))
         .bind(id.map(|i| i.0))
         .bind(id.map(|i| i.1))
         .bind(MAX_REVISIONS)

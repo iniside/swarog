@@ -176,7 +176,7 @@ pub(crate) async fn connect(dsn: &str, handler_timeout: Duration) -> sqlx::Resul
     // SET takes no bind parameters; the value is a locally computed integer
     // (milliseconds), never user input.
     let timeout_ms = handler_timeout.saturating_mul(2).as_millis().min(u128::from(u32::MAX));
-    sqlx::query(&format!("SET idle_in_transaction_session_timeout = {timeout_ms}"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("SET idle_in_transaction_session_timeout = {timeout_ms}")))
         .execute(&mut conn)
         .await?;
     Ok(conn)

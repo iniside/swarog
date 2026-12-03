@@ -47,7 +47,7 @@ async fn grants_on(pool: &PgPool, kind: &str, resource: &str) -> i64 {
 /// Deletes every row of `kind`; authz itself never deletes a kind.
 async fn drop_kind(pool: &PgPool, kind: &str) {
     for table in ["grants", "global_roles", "dropped_resources", "kinds", "roles"] {
-        let _ = sqlx::query(&format!("DELETE FROM authz.{table} WHERE kind = $1"))
+        let _ = sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM authz.{table} WHERE kind = $1")))
             .bind(kind)
             .execute(pool)
             .await;

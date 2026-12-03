@@ -78,10 +78,10 @@ async fn delete(pool: &PgPool, ids: &[i64]) {
 /// The derived `(time, actor, topic, action, target, detail)` of one row, through the
 /// same SQL the readers use.
 async fn derived(pool: &PgPool, id: i64) -> (String, String, String, String, String, String) {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT at_text, actor, topic, action, target, detail FROM ({}) r WHERE id = $1",
         derived_rows()
-    ))
+    )))
     .bind(id)
     .fetch_one(pool)
     .await

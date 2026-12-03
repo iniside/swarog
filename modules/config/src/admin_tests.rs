@@ -371,9 +371,9 @@ fn is_mon_dd(s: &str) -> bool {
 async fn updated_time_is_the_time_today_else_the_date() {
     let Some(pool) = test_pool().await else { return };
     let sql = |age: &str| format!("SELECT {} FROM (SELECT now() - interval '{age}' AS updated_at) v", store::UPDATED_EXPR);
-    let (today,): (String,) = sqlx::query_as(&sql("0 seconds")).fetch_one(&pool).await.unwrap();
+    let (today,): (String,) = sqlx::query_as(sqlx::AssertSqlSafe(sql("0 seconds"))).fetch_one(&pool).await.unwrap();
     assert!(is_hh_mm(&today), "{today:?}");
-    let (older,): (String,) = sqlx::query_as(&sql("40 days")).fetch_one(&pool).await.unwrap();
+    let (older,): (String,) = sqlx::query_as(sqlx::AssertSqlSafe(sql("40 days"))).fetch_one(&pool).await.unwrap();
     assert!(is_mon_dd(&older), "{older:?}");
 }
 

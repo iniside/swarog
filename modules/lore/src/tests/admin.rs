@@ -414,12 +414,13 @@ async fn migrated() -> Option<PgPool> {
     Some(pool)
 }
 
-async fn exec(conn: &mut sqlx::PgConnection, sql: &str, binds: &[&[u8]]) {
-    let mut q = sqlx::query(sql);
+async fn exec(conn: &mut sqlx::PgConnection, sql: impl sqlx::SqlSafeStr, binds: &[&[u8]]) {
+    let sql = sql.into_sql_str();
+    let mut q = sqlx::query(sql.clone());
     for b in binds {
         q = q.bind(*b);
     }
-    q.execute(&mut *conn).await.unwrap_or_else(|e| panic!("{sql}: {e}"));
+    q.execute(&mut *conn).await.unwrap_or_else(|e| panic!("{}: {e}", sql.as_str()));
 }
 
 const PUSHED: &str = "lore.branch_pushed";
@@ -456,7 +457,7 @@ async fn repo(conn: &mut sqlx::PgConnection, id: &RepositoryId, name: &str, gran
     let sql = format!(
         "INSERT INTO lore.repositories (id, name, registered_by, granted, registered_at) VALUES ($1, $2, 'p0', $3, {registered})"
     );
-    sqlx::query(&sql).bind(&id[..]).bind(name).bind(granted).execute(&mut *conn).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(sql)).bind(&id[..]).bind(name).bind(granted).execute(&mut *conn).await.unwrap();
 }
 
 async fn lock(conn: &mut sqlx::PgConnection, id: &RepositoryId, hash: u8, locked_at: &str) {
@@ -466,7 +467,7 @@ async fn lock(conn: &mut sqlx::PgConnection, id: &RepositoryId, hash: u8, locked
 /// A lock on the branch whose id is 16 bytes of `branch`.
 async fn lock_on(conn: &mut sqlx::PgConnection, id: &RepositoryId, branch: u8, hash: u8, locked_at: &str) {
     let sql = format!("INSERT INTO lore.locks (repository, branch, hash, path, owner, locked_at) VALUES ($1, $2, $3, 'a', 'ana', {locked_at})");
-    exec(conn, &sql, &[&id[..], &[branch; 16], &[hash]]).await;
+    exec(conn, sqlx::AssertSqlSafe(sql), &[&id[..], &[branch; 16], &[hash]]).await;
 }
 
 /// The branch `name` of `repo` whose id is 16 bytes of `branch`.
@@ -843,10 +844,10 @@ async fn the_branches_read_dates_each_row_through_the_branch_dated_index() {
     // sorts and bitmap scans off it takes the one plan that orders each branch's events itself.
     // A generic plan, as a reused prepared statement gets, proves the topics are in the text.
     for off in ["enable_seqscan", "enable_bitmapscan", "enable_sort"] {
-        sqlx::query(&format!("SET LOCAL {off} = off")).execute(&mut *tx).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!("SET LOCAL {off} = off"))).execute(&mut *tx).await.unwrap();
     }
     sqlx::query("SET LOCAL plan_cache_mode = force_generic_plan").execute(&mut *tx).await.unwrap();
-    let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {}", admin_reads::BRANCHES_SQL))
+    let plan: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("EXPLAIN {}", admin_reads::BRANCHES_SQL)))
         .bind(vec![0u8; 16])
         .bind(None::<&str>)
         .bind(None::<&str>)
@@ -1102,7 +1103,15 @@ async fn lock_at(pool: &PgPool, id: &RepositoryId, branch: u8, hash: u8, path: &
     let sql = format!(
         "INSERT INTO lore.locks (repository, branch, hash, path, owner, locked_at) VALUES ($1, $2, $3, $4, $5, {locked_at})"
     );
-    sqlx::query(&sql).bind(&id[..]).bind(vec![branch; 16]).bind(vec![hash]).bind(path).bind(owner).execute(pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(&id[..])
+        .bind(vec![branch; 16])
+        .bind(vec![hash])
+        .bind(path)
+        .bind(owner)
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 fn rows_of(body: &PanelBody) -> Vec<(String, String)> {

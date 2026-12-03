@@ -58,9 +58,9 @@ async fn session(svc: &Service, pid: &str) -> Vec<u8> {
 
 /// Runs `set` (an assignment list) on the row of `device_code`.
 async fn backdate(conn: &mut PgConnection, device_code: &str, set: &str) {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE accounts.device_codes SET {set} WHERE device_code_digest = sha256(convert_to($1, 'UTF8'))"
-    ))
+    )))
     .bind(device_code)
     .execute(&mut *conn)
     .await

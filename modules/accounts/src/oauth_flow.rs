@@ -192,12 +192,12 @@ impl OAuthFlow {
         // failure to its caller. Logging at both ends would make one store outage
         // count twice in the ERROR rate.
         type Row = (String, Option<String>, Option<String>, Option<Vec<u8>>, Option<String>);
-        let row: Option<Row> = sqlx::query_as(&format!(
+        let row: Option<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "DELETE FROM accounts.oauth_states \
              WHERE state = $1 AND browser_binding = $2 AND provider = $3 \
                AND created_at > now() - interval '{STATE_TTL_SQL}' \
              RETURNING intent, session_token, return_to, replaces_session, client_id"
-        ))
+        )))
         .bind(s)
         .bind(binding)
         .bind(self.spec.name)
@@ -217,10 +217,10 @@ impl OAuthFlow {
     /// Opportunistic GC of every provider's expired states (piggybacked on `new_state`, no
     /// background task). Best-effort: a prune failure is logged, never fatal to minting.
     async fn prune_expired(&self) {
-        if let Err(err) = sqlx::query(&format!(
+        if let Err(err) = sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM accounts.oauth_states \
              WHERE created_at <= now() - interval '{STATE_TTL_SQL}'"
-        ))
+        )))
         .execute(&self.pool)
         .await
         {
