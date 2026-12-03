@@ -332,12 +332,6 @@ impl Store {
             .await
     }
 
-    /// The ONE source of a revision. Its callers are [`Store::create_tx`], [`Store::join_tx`],
-    /// [`Store::stamp_tx`] and the SQL function `party.settle_removal` (reached through
-    /// `party.remove_member`, `party.leave` and [`Store::remove_expired_tx`]), and each runs
-    /// its `members` INSERT/DELETE first: an INSERT of a player's row waits out a concurrent
-    /// uncommitted DELETE of it, so drawing after the write is what puts a player's join
-    /// strictly above their concurrent leave.
     async fn next_revision_tx(&self, conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
         sqlx::query_scalar("SELECT nextval('party.revision_seq')")
             .fetch_one(&mut *conn)
