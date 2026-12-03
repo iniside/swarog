@@ -706,7 +706,7 @@ async fn timeout_marks_persistent_connection_unhealthy_for_immediate_reconnect()
     wait_eligible(&pool, topic, 1).await;
 
     let mut conn = connect(&ctx.dsn, ctx.handler_timeout).await.unwrap();
-    let (delivered, healthy) = drain_pass_on(&ctx, &ProbeArgs::new(&ctx.subs), None, &mut conn).await;
+    let (delivered, _, healthy) = drain_pass_on(&ctx, &ProbeArgs::new(&ctx.subs), None, &mut conn).await;
     assert_eq!(delivered, 0);
     assert!(!healthy, "a poisoned delivery connection must trigger an immediate reconnect");
 
@@ -729,7 +729,7 @@ async fn timeout_marks_persistent_connection_unhealthy_for_immediate_reconnect()
     let e_err = entry(sub_id, topic, failing);
     let ctx_err = worker_ctx(&pool, vec![e_err.clone()], Duration::from_secs(10));
     let mut conn2 = connect(&ctx_err.dsn, ctx_err.handler_timeout).await.unwrap();
-    let (_, healthy) = drain_pass_on(&ctx_err, &ProbeArgs::new(&ctx_err.subs), None, &mut conn2).await;
+    let (_, _, healthy) = drain_pass_on(&ctx_err, &ProbeArgs::new(&ctx_err.subs), None, &mut conn2).await;
     assert!(healthy, "a handler error must not be treated as a poisoned connection");
 
     cleanup(&pool, topic, sub_id).await;
@@ -854,6 +854,17 @@ const PRE_FIX_GC_BATCH_SQL: &str = "DELETE FROM asyncevents.events WHERE ctid IN
        ORDER BY e.generation, e.producer_xid, e.tie_breaker \
        LIMIT $4)";
 
+/// The probe as `WHERE EXISTS` over the same predicate as [`crate::worker::DUE_SUBS_SQL`].
+const PRE_FIX_DUE_SUBS_SQL: &str = concat!(
+    "SELECT s.subscription_id \
+     FROM unnest($1::text[], $2::text[], $3::int[]) AS l(id, topic, version) \
+     JOIN asyncevents.subscriptions s ON s.subscription_id = l.id AND s.state = 'active' \
+       AND (s.next_attempt_at IS NULL OR s.next_attempt_at <= now()) \
+     WHERE EXISTS (SELECT 1 FROM asyncevents.events e ",
+    crate::worker::first_after_cursor!("e.", "l.topic", "l.version", "s.cursor_generation", "s.cursor_xid", "s.cursor_tie"),
+    ")"
+);
+
 /// `sql` with every `asyncevents.events` read from the session's private copy instead.
 fn on_private_copy(sql: &str, occurrences: usize) -> String {
     assert_eq!(
@@ -908,13 +919,8 @@ async fn seed_private_events(conn: &mut sqlx::PgConnection, rows: i64, topics: i
     sqlx::query("ANALYZE pg_temp.events").execute(&mut *conn).await.unwrap();
 }
 
-/// The generic plan's scan of `events` under `alias`: (index name, index cond, filter),
-/// each empty when the node has none.
-async fn events_scan_of(
-    conn: &mut sqlx::PgConnection,
-    sql: &str,
-    alias: &str,
-) -> (String, String, String) {
+/// The generic plan's node scanning `events` under `alias`.
+async fn events_node_of(conn: &mut sqlx::PgConnection, sql: &str, alias: &str) -> serde_json::Value {
     // Without arguments sqlx sends a simple Query (sqlx-postgres 0.8.6
     // connection/executor.rs:212,282), so the unbound $n reach EXPLAIN as written.
     let explain = format!("EXPLAIN (GENERIC_PLAN, FORMAT JSON) {sql}");
@@ -931,7 +937,18 @@ async fn events_scan_of(
     let mut nodes = Vec::new();
     collect(&plan[0]["Plan"], alias, &mut nodes);
     assert_eq!(nodes.len(), 1, "expected one events scan aliased {alias}: {plan:#}");
-    let field = |k: &str| nodes[0][k].as_str().unwrap_or_default().to_string();
+    nodes[0].clone()
+}
+
+/// The generic plan's scan of `events` under `alias`: (index name, index cond, filter),
+/// each empty when the node has none.
+async fn events_scan_of(
+    conn: &mut sqlx::PgConnection,
+    sql: &str,
+    alias: &str,
+) -> (String, String, String) {
+    let node = events_node_of(conn, sql, alias).await;
+    let field = |k: &str| node[k].as_str().unwrap_or_default().to_string();
     (field("Index Name"), field("Index Cond"), field("Filter"))
 }
 
@@ -995,6 +1012,14 @@ async fn due_subs_generic_plan_bounds_events_scan_by_topic() {
     let mut conn: sqlx::PgConnection = sqlx::Connection::connect(&testdb::dsn()).await.unwrap();
     seed_private_events(&mut conn, 20_000, 3).await;
 
+    let exists = on_private_copy(PRE_FIX_DUE_SUBS_SQL, 1);
+    let node = events_node_of(&mut conn, &exists, "e").await;
+    assert_eq!(
+        node["Node Type"], "Seq Scan",
+        "precondition: the seeded spread must steer the EXISTS form onto a sequential scan of events \
+         (got {node:#})"
+    );
+
     let probe = on_private_copy(crate::worker::DUE_SUBS_SQL, 1);
     let (index, cond, filter) = events_scan_of(&mut conn, &probe, "e").await;
     assert_eq!(index, "events_scan", "probe left events_scan (cond {cond:?}, filter {filter:?})");
@@ -1024,12 +1049,11 @@ async fn pass_visits_only_subscriptions_with_an_eligible_event() {
     let due: Vec<&str> = due_subs(&ctx, &probe, &mut conn).await.unwrap().iter().map(|e| e.spec.id).collect();
     assert_eq!(due, [subs[1]], "the probe must name only the subscription with an event");
 
-    let (delivered, healthy) = drain_pass_on(&ctx, &probe, None, &mut conn).await;
-    assert_eq!((delivered, healthy), (1, true));
+    assert_eq!(drain_pass_on(&ctx, &probe, None, &mut conn).await, (1, 1, true), "the pass visits only the due subscription");
     let counts: Vec<u32> = calls.iter().map(|c| c.load(Ordering::SeqCst)).collect();
     assert_eq!(counts, [0, 1, 0]);
     assert!(due_subs(&ctx, &probe, &mut conn).await.unwrap().is_empty(), "a drained subscription is no longer due");
-    assert_eq!(drain_pass_on(&ctx, &probe, None, &mut conn).await, (0, true), "an idle pass is healthy");
+    assert_eq!(drain_pass_on(&ctx, &probe, None, &mut conn).await, (0, 0, true), "an idle pass visits nothing");
 
     for (topic, sub) in topics.iter().zip(subs) {
         cleanup(&pool, topic, sub).await;
@@ -1055,13 +1079,13 @@ async fn probe_hides_an_event_behind_an_open_older_transaction_until_it_ends() {
     append_committed(&pool, topic, r#"{"n":1}"#).await;
 
     assert!(due_subs(&ctx, &probe, &mut conn).await.unwrap().is_empty(), "probe exposed an event past the frontier");
-    assert_eq!(drain_pass_on(&ctx, &probe, None, &mut conn).await, (0, true));
+    assert_eq!(drain_pass_on(&ctx, &probe, None, &mut conn).await, (0, 0, true));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 
     older.commit().await.unwrap();
     let mut delivered = 0;
     for _ in 0..200 {
-        let (n, healthy) = drain_pass_on(&ctx, &probe, None, &mut conn).await;
+        let (n, _, healthy) = drain_pass_on(&ctx, &probe, None, &mut conn).await;
         assert!(healthy);
         delivered += n;
         if delivered > 0 {

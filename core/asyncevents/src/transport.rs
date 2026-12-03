@@ -44,6 +44,11 @@ impl SubEntry {
             StartPosition::Explicit(_) => "explicit",
         }
     }
+
+    /// The bound `contract_version`: the probe and the delivery must agree or the probe hides events.
+    pub(crate) fn version_i32(&self) -> i32 {
+        i32::try_from(self.version).unwrap_or(i32::MAX)
+    }
 }
 
 fn start_desc(start: &StartPosition) -> String {

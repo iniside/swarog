@@ -247,7 +247,7 @@ impl ProbeArgs {
         ProbeArgs {
             ids: subs.iter().map(|e| e.spec.id.to_string()).collect(),
             topics: subs.iter().map(|e| e.topic.clone()).collect(),
-            versions: subs.iter().map(|e| i32::try_from(e.version).unwrap_or(i32::MAX)).collect(),
+            versions: subs.iter().map(SubEntry::version_i32).collect(),
         }
     }
 }
@@ -310,10 +310,9 @@ async fn deliver_one_on(ctx: &WorkerCtx, entry: &SubEntry, conn: &mut PgConnecti
     // contract-version match, current-generation rows gated by the snapshot xmin
     // (an in-flight earlier xid can never be left behind as a gap); completed
     // older generations are fully eligible.
-    let version = i32::try_from(entry.version).unwrap_or(i32::MAX);
     let ev = sqlx::query(NEXT_EVENT_SQL)
         .bind(&entry.topic)
-        .bind(version)
+        .bind(entry.version_i32())
         .bind(cursor_gen)
         .bind(&cursor_xid)
         .bind(cursor_tie)
@@ -524,9 +523,6 @@ pub(crate) async fn drain_pass(ctx: &WorkerCtx, stop: Option<&watch::Receiver<bo
     delivered
 }
 
-/// The worker loop: drain every local subscription; when a full pass delivers
-/// nothing, wait for a NOTIFY wake-up or the global 1s poll fallback (lost
-/// NOTIFYs only delay a row by one tick). All waits happen with no row lock held.
 pub(crate) async fn run(worker_id: usize, ctx: Arc<WorkerCtx>, mut stop: watch::Receiver<bool>) {
     // The persistent connection travels with its session identity: pid and
     // backend_start are constant per connection, so they are queried ONCE at
@@ -564,7 +560,7 @@ pub(crate) async fn run(worker_id: usize, ctx: Arc<WorkerCtx>, mut stop: watch::
         let (connection, pid, backend_start) = conn.as_mut().expect("connected");
         generation = generation.wrapping_add(1);
         let _active = ctx.active.register(worker_id, generation, *pid, backend_start.clone());
-        let (delivered, healthy) = drain_pass_on(&ctx, &probe, Some(&stop), connection).await;
+        let (delivered, _, healthy) = drain_pass_on(&ctx, &probe, Some(&stop), connection).await;
         if healthy {
             ctx.liveness.mark_pass_ok();
         } else {
@@ -585,18 +581,20 @@ async fn drain_pass_on(
     probe: &ProbeArgs,
     stop: Option<&watch::Receiver<bool>>,
     conn: &mut PgConnection,
-) -> (u64, bool) {
+) -> (u64, usize, bool) {
     let due = match due_subs(ctx, probe, conn).await {
         Ok(due) => due,
         Err(err) => {
             tracing::error!(%err, "asyncevents: due-subscription probe errored; reconnecting");
-            return (0, false);
+            return (0, 0, false);
         }
     };
     let mut delivered = 0;
+    let mut visited = 0;
     for entry in due {
+        visited += 1;
         for _ in 0..DELIVERIES_PER_SUB_PASS {
-            if stop.is_some_and(|s| *s.borrow()) { return (delivered, true); }
+            if stop.is_some_and(|s| *s.borrow()) { return (delivered, visited, true); }
             match deliver_one_on(ctx, entry, conn).await {
                 Ok(Step::Delivered) => {
                     delivered += 1;
@@ -609,15 +607,15 @@ async fn drain_pass_on(
                 // The timeout arm terminated this connection's own backend: the
                 // session is unusable. Report unhealthy so the caller reconnects
                 // NOW instead of failing (and error-logging) the next op.
-                Ok(Step::Poisoned) => return (delivered, false),
+                Ok(Step::Poisoned) => return (delivered, visited, false),
                 Err(err) => {
                     tracing::error!(subscription = entry.spec.id, %err, "asyncevents: delivery attempt errored; reconnecting");
-                    return (delivered, false);
+                    return (delivered, visited, false);
                 }
             }
         }
     }
-    (delivered, true)
+    (delivered, visited, true)
 }
 
 #[cfg(test)]
