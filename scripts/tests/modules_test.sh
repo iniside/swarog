@@ -217,7 +217,7 @@ run_install() {
   local dir="$1"; shift
   mkdir -p "$dir/scripts/lib" "$dir/cmd/server" "$dir/tls" "$tmp/bin"
   cp "$root/scripts/docker-install.sh" "$dir/scripts/"
-  cp "$lib/modules.sh" "$lib/env.sh" "$dir/scripts/lib/"
+  cp "$lib/modules.sh" "$lib/env.sh" "$lib/tls.sh" "$dir/scripts/lib/"
   cp "$root/cmd/server/Cargo.toml" "$dir/cmd/server/"
   : >"$dir/tls/cert.pem"; : >"$dir/tls/key.pem"
   printf '#!/bin/sh\n[ "$2" = build ] && echo "build SWAROG_FEATURES=$SWAROG_FEATURES" >>"%s/docker.log"\nexit 0\n' "$dir" >"$tmp/bin/docker"
@@ -290,6 +290,12 @@ run_install "$tmp/d3"
 [ "$rc" = 0 ] && [ "$built" = "build SWAROG_FEATURES=profile-full" ] \
   && pass "docker-install: an .env without SWAROG_FEATURES builds profile-full" \
   || fail "docker-install old .env: rc=$rc built=$built $(cat "$tmp/out")"
+
+run_install "$tmp/d5" --admin ops
+[ "$rc" = 1 ] && [ -z "$built" ] && [ ! -e "$tmp/d5/.env" ] \
+  && grep -q -- '--admin prompts for the password and stdin is not a terminal' "$tmp/out" \
+  && pass "docker-install --admin without a terminal is refused before the build" \
+  || fail "docker-install --admin no tty: rc=$rc built=$built $(cat "$tmp/out")"
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures failure(s)" >&2

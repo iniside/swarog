@@ -11,7 +11,8 @@
 #   --self-signed     create tls/cert.pem + tls/key.pem with openssl when absent
 #   --lore-audience   write LORE_AUDIENCE, LORE_RESOURCE_TEMPLATE, LORE_ROOT_DOMAINS
 #                     (derived from <host>) so loreserver can use Swarog as its issuer
-#   --admin <name>    create one admin login; the password is prompted, never echoed
+#   --admin <name>    create one admin login; the password is prompted (needs a
+#                     terminal) before the build, never echoed
 #
 # Without --profile or --modules: a re-run uses the selection .env records; a
 # first install asks when stdin is a terminal, else builds profile-full. .env
@@ -68,6 +69,11 @@ done
 case "$host" in
   *[!A-Za-z0-9.:-]*) die "host '$host' has characters other than letters, digits, '.', '-' and ':'" ;;
 esac
+# The admin password is prompted before the build; without a terminal there is no
+# one to answer, so refuse now instead of failing after the install.
+if [ -n "$admin" ] && [ ! -t 0 ]; then
+  die "--admin prompts for the password and stdin is not a terminal; run it interactively, or drop --admin and seed the admin later"
+fi
 
 cd "$root"
 SWAROG_INSTALLER=docker-install
@@ -75,6 +81,8 @@ SWAROG_INSTALLER=docker-install
 . scripts/lib/modules.sh
 # shellcheck source=lib/env.sh
 . scripts/lib/env.sh
+# shellcheck source=lib/tls.sh
+. scripts/lib/tls.sh
 swarog_modules_load cmd/server/Cargo.toml
 
 docker compose version >/dev/null 2>&1 || die "'docker compose' is not available"
@@ -82,14 +90,6 @@ command -v openssl >/dev/null 2>&1 || die "openssl is required"
 if [ "$self_signed" = 1 ] && [ "$(id -u)" != 0 ]; then
   die "--self-signed must run as root: the key is chowned to uid 65532 for the container"
 fi
-
-# An IPv4 address (or any host with ':' for IPv6) gets an IP SAN, a name a DNS SAN.
-if printf '%s' "$host" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' || [ "${host#*:}" != "$host" ]; then
-  san="IP:$host"
-else
-  san="DNS:$host"
-fi
-url_host="$(swarog_url_host "$host")"
 
 # The selection: the flags, else what an existing .env records, else the
 # interactive menu on a terminal, else the Cargo default (profile-full).
@@ -106,25 +106,22 @@ if [ "$lore" = 1 ]; then
 fi
 swarog_env_write "${env_args[@]}"
 
+# Asked now, so the long build below runs unattended.
+ADMINCTL_PASSWORD=""
+if [ -n "$admin" ]; then
+  printf 'Password for admin %s: ' "$admin" >&2
+  read -rs ADMINCTL_PASSWORD || die "no password read for admin $admin"
+  echo >&2
+  [ -n "$ADMINCTL_PASSWORD" ] || die "empty password"
+fi
+
 if [ "$self_signed" = 1 ]; then
-  if [ -e tls/cert.pem ] || [ -e tls/key.pem ]; then
-    echo "docker-install: tls/cert.pem or tls/key.pem exists, left unchanged"
-  else
+  if [ ! -e tls/cert.pem ] && [ ! -e tls/key.pem ]; then
     mkdir -p tls
     chmod 755 tls
-    # CA:FALSE: webpki refuses a CA certificate as an end-entity certificate.
-    ( umask 077
-      openssl req -x509 -newkey rsa:3072 -sha256 -days 825 -nodes \
-        -keyout tls/key.pem -out tls/cert.pem -subj "/CN=$host" \
-        -addext "basicConstraints=critical,CA:FALSE" \
-        -addext "subjectAltName=$san" \
-        -addext "extendedKeyUsage=serverAuth" \
-        -addext "keyUsage=critical,digitalSignature,keyEncipherment" 2>/dev/null )
-    chmod 644 tls/cert.pem
-    chmod 600 tls/key.pem
-    chown 65532 tls/key.pem tls/cert.pem || die "chown 65532 tls/key.pem failed: the container (uid 65532) could not read the key"
-    echo "docker-install: created tls/cert.pem and tls/key.pem (SAN $san)"
   fi
+  # uid 65532: the container's nonroot user reads the key.
+  swarog_tls_self_signed tls "$host" 65532 600 || exit 1
 fi
 [ -r tls/cert.pem ] && [ -e tls/key.pem ] || die "tls/cert.pem and tls/key.pem are missing; add them or pass --self-signed"
 
@@ -134,24 +131,9 @@ export SWAROG_FEATURES
 docker compose build
 docker compose up -d
 
-echo "docker-install: waiting for https://$url_host/readyz"
-ok=0
-i=0
-while [ "$i" -lt 60 ]; do
-  if curl -fsS --cacert tls/cert.pem -o /dev/null "https://$url_host/readyz" 2>/dev/null; then
-    ok=1; break
-  fi
-  i=$((i + 1))
-  sleep 5
-done
-[ "$ok" = 1 ] || die "/readyz did not turn green in 5 minutes; see 'docker compose logs server'"
-echo "docker-install: server is ready"
+swarog_wait_ready "$host" tls/cert.pem "docker compose logs server" || exit 1
 
 if [ -n "$admin" ]; then
-  printf 'Password for admin %s: ' "$admin" >&2
-  read -rs ADMINCTL_PASSWORD
-  echo >&2
-  [ -n "$ADMINCTL_PASSWORD" ] || die "empty password"
   export ADMINCTL_PASSWORD
   ADMINCTL_USER="$admin" docker compose --profile seed run --rm -T -e ADMINCTL_PASSWORD admin-seed
   unset ADMINCTL_PASSWORD
