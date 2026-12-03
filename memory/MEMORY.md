@@ -54,6 +54,9 @@
 - [Refactor churn was agent remediation](refactor-churn-was-agent-remediation.md) — stranglers were agent-mistake cleanup
 - [Dev tooling tests the backend](dev-tooling-tests-backend-not-hostile-users.md) — dev tools aren't security products
 - [North star: pluggable + extractable](gamebackend-north-star-and-jvm-exploration.md) — extend by modules, extract to processes
+- [Throughput target: one core](throughput-target-one-core.md) — 1-CPU loadgen ops/s: 4000 success, 8000 big, 10000 win; max one core first
+- [Rust functions inside Postgres (idea)](postgres-rust-functions-idea.md) — owner's long-term idea, pgrx-style; not planned
+- [Postgres: latest version](postgres-latest-version.md) — newest stable PG major, migration cost irrelevant; tune config (io_uring) per loadgen run
 - [Shared Postgres is the model](shared-postgres-is-the-model.md) — one PG, schema per module; no DB-per-service
 - [Weles: mini-orchestrator](mini-orchestrator-native-no-containers.md) — design in docs/reference/weles-design.md; never builds
 - [Docker = distribution + multi-host bench](docker-is-distribution-and-multihost-bench.md) — compose for monolith and split

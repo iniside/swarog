@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: fb0529fe-4b60-43b5-a11a-9d60ec9ddba8
-  modified: 2026-11-11T16:57:17.540Z
+  modified: 2026-12-03T23:03:06.612Z
 ---
 
 Lukasz reversed the blanket "no Docker" stance on 2026-11-11: many users expect
@@ -33,6 +33,10 @@ Known blockers found 2026-11-11 (research only, nothing planned yet):
 - `core/edge` gives every process `EDGE_CA_KEY` and self-mints a `localhost`-SAN leaf
   → no per-service identity; multi-host needs CA-key-off-node + per-service leaves
   issued by an INSTALLER (typed Rust tool, [[config-as-code-anti-magic]]).
+
+**Deployment target (owner, 2026-12-04):** the server is normally deployed on BARE METAL; Docker is a
+convenience. So load benchmarks should not pay Docker's network cost (bridge + conntrack was 11% of server CPU in
+run 20261203-223441): the owner approved host networking for the loadgen bench. Related: [[throughput-target-one-core]].
 
 **How to apply:** don't refuse or hedge Docker work by citing old "no containers"
 prose; fold the docs updates into the plan. Related: [[mini-orchestrator-native-no-containers]].
