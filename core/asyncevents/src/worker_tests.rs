@@ -706,7 +706,7 @@ async fn timeout_marks_persistent_connection_unhealthy_for_immediate_reconnect()
     wait_eligible(&pool, topic, 1).await;
 
     let mut conn = connect(&ctx.dsn, ctx.handler_timeout).await.unwrap();
-    let (delivered, healthy) = drain_pass_on(&ctx, None, &mut conn).await;
+    let (delivered, healthy) = drain_pass_on(&ctx, &ProbeArgs::new(&ctx.subs), None, &mut conn).await;
     assert_eq!(delivered, 0);
     assert!(!healthy, "a poisoned delivery connection must trigger an immediate reconnect");
 
@@ -729,7 +729,7 @@ async fn timeout_marks_persistent_connection_unhealthy_for_immediate_reconnect()
     let e_err = entry(sub_id, topic, failing);
     let ctx_err = worker_ctx(&pool, vec![e_err.clone()], Duration::from_secs(10));
     let mut conn2 = connect(&ctx_err.dsn, ctx_err.handler_timeout).await.unwrap();
-    let (_, healthy) = drain_pass_on(&ctx_err, None, &mut conn2).await;
+    let (_, healthy) = drain_pass_on(&ctx_err, &ProbeArgs::new(&ctx_err.subs), None, &mut conn2).await;
     assert!(healthy, "a handler error must not be treated as a poisoned connection");
 
     cleanup(&pool, topic, sub_id).await;
@@ -985,4 +985,92 @@ async fn gc_batch_generic_plan_bounds_events_scan_by_topic() {
     let plan = events_scan_of(&mut conn, &fixed, "e").await;
     assert_plans_events_scan_by_topic("GC_BATCH_SQL", plan);
     sqlx::Connection::close(conn).await.unwrap();
+}
+
+/// A generic plan of the pass probe must reach `events` through `events_scan` bounded by
+/// each subscription's topic, not a walk of the table per probe.
+#[tokio::test]
+async fn due_subs_generic_plan_bounds_events_scan_by_topic() {
+    let Some(_pool) = test_pool().await else { return };
+    let mut conn: sqlx::PgConnection = sqlx::Connection::connect(&testdb::dsn()).await.unwrap();
+    seed_private_events(&mut conn, 20_000, 3).await;
+
+    let probe = on_private_copy(crate::worker::DUE_SUBS_SQL, 1);
+    let (index, cond, filter) = events_scan_of(&mut conn, &probe, "e").await;
+    assert_eq!(index, "events_scan", "probe left events_scan (cond {cond:?}, filter {filter:?})");
+    assert!(cond.contains("topic = l.topic"), "probe: topic not in the index condition: {cond}");
+    assert!(!filter.contains("topic"), "probe: topic filtered row by row: {filter}");
+    sqlx::Connection::close(conn).await.unwrap();
+}
+
+/// A pass visits only the subscriptions the probe finds due: of three, only the one
+/// whose topic holds an event.
+#[tokio::test]
+async fn pass_visits_only_subscriptions_with_an_eligible_event() {
+    let Some(pool) = test_pool().await else { return };
+    let topics = [unique("worker.probe.a"), unique("worker.probe.b"), unique("worker.probe.c")];
+    let subs = [unique("worker-probe-a"), unique("worker-probe-b"), unique("worker-probe-c")];
+    let calls: Vec<Arc<AtomicU32>> = (0..3).map(|_| Arc::new(AtomicU32::new(0))).collect();
+    let entries: Vec<SubEntry> = (0..3)
+        .map(|i| entry(subs[i], topics[i], Arc::new(TestHandler::ok(calls[i].clone(), Arc::new(Mutex::new(Vec::new()))))))
+        .collect();
+    catalog::reconcile(&pool, &entries).await.unwrap();
+    let (xid,): (String,) = sqlx::query_as("SELECT pg_current_xact_id()::text").fetch_one(&pool).await.unwrap();
+    insert_synthetic_event(&pool, topics[1], &xid, unique_tie()).await;
+
+    let ctx = worker_ctx(&pool, entries, Duration::from_secs(10));
+    let probe = ProbeArgs::new(&ctx.subs);
+    let mut conn = connect(&ctx.dsn, ctx.handler_timeout).await.unwrap();
+    let due: Vec<&str> = due_subs(&ctx, &probe, &mut conn).await.unwrap().iter().map(|e| e.spec.id).collect();
+    assert_eq!(due, [subs[1]], "the probe must name only the subscription with an event");
+
+    let (delivered, healthy) = drain_pass_on(&ctx, &probe, None, &mut conn).await;
+    assert_eq!((delivered, healthy), (1, true));
+    let counts: Vec<u32> = calls.iter().map(|c| c.load(Ordering::SeqCst)).collect();
+    assert_eq!(counts, [0, 1, 0]);
+    assert!(due_subs(&ctx, &probe, &mut conn).await.unwrap().is_empty(), "a drained subscription is no longer due");
+    assert_eq!(drain_pass_on(&ctx, &probe, None, &mut conn).await, (0, true), "an idle pass is healthy");
+
+    for (topic, sub) in topics.iter().zip(subs) {
+        cleanup(&pool, topic, sub).await;
+    }
+}
+
+/// The probe applies the frontier: a current-generation event committed behind an older
+/// open transaction is not due, and a later pass delivers it once that transaction ends.
+#[tokio::test]
+async fn probe_hides_an_event_behind_an_open_older_transaction_until_it_ends() {
+    let Some(pool) = test_pool().await else { return };
+    let topic = unique("worker.probe.frontier");
+    let sub_id = unique("worker-probe-frontier");
+    let calls = Arc::new(AtomicU32::new(0));
+    let e = entry(sub_id, topic, Arc::new(TestHandler::ok(calls.clone(), Arc::new(Mutex::new(Vec::new())))));
+    let ctx = worker_ctx(&pool, vec![e], Duration::from_secs(10));
+    catalog::reconcile(&pool, &ctx.subs).await.unwrap();
+    let probe = ProbeArgs::new(&ctx.subs);
+    let mut conn = connect(&ctx.dsn, ctx.handler_timeout).await.unwrap();
+
+    let mut older = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_current_xact_id()").execute(&mut *older).await.unwrap();
+    append_committed(&pool, topic, r#"{"n":1}"#).await;
+
+    assert!(due_subs(&ctx, &probe, &mut conn).await.unwrap().is_empty(), "probe exposed an event past the frontier");
+    assert_eq!(drain_pass_on(&ctx, &probe, None, &mut conn).await, (0, true));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+    older.commit().await.unwrap();
+    let mut delivered = 0;
+    for _ in 0..200 {
+        let (n, healthy) = drain_pass_on(&ctx, &probe, None, &mut conn).await;
+        assert!(healthy);
+        delivered += n;
+        if delivered > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(delivered, 1, "a later pass must deliver the event once the older transaction ends");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    cleanup(&pool, topic, sub_id).await;
 }

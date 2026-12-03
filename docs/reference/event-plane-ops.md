@@ -170,12 +170,14 @@ poll of a topic with no new event. With `topic` leading, it is an index scan of
 `topic = $1`.
 
 The worker's select (`NEXT_EVENT_SQL`, built from `next_eligible_event!`,
-`core/asyncevents/src/worker.rs`) and the retention batch (`GC_BATCH_SQL`,
+`core/asyncevents/src/worker.rs`), the pass probe (`DUE_SUBS_SQL`, same file; both
+share `first_after_cursor!`) and the retention batch (`GC_BATCH_SQL`,
 `core/asyncevents/src/retention.rs`, which adds a type-minimum floor for the
-same purpose) follow this. `next_event_generic_plan_bounds_events_scan_by_topic`
-and `gc_batch_generic_plan_bounds_events_scan_by_topic`
+same purpose) follow this. `next_event_generic_plan_bounds_events_scan_by_topic`,
+`due_subs_generic_plan_bounds_events_scan_by_topic` and
+`gc_batch_generic_plan_bounds_events_scan_by_topic`
 (`core/asyncevents/src/worker_tests.rs`) force the generic plan on seeded data
-and assert it uses `events_scan` with `topic = $1` in the index condition.
+and assert it uses `events_scan` with the topic in the index condition.
 
 ## Related
 

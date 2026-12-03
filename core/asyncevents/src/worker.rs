@@ -190,21 +190,83 @@ pub(crate) async fn deliver_one(ctx: &WorkerCtx, entry: &SubEntry) -> anyhow::Re
     deliver_one_on(ctx, entry, &mut conn).await
 }
 
+/// The WHERE/ORDER BY/LIMIT of the first events row eligible after a subscription
+/// cursor: topic and contract version match, the row is past the cursor, and a
+/// current-generation row is behind the snapshot xmin. Takes the events column prefix,
+/// then the topic, version and cursor operands. `topic` leads the row comparison and
+/// the ORDER BY so a generic plan bounds `events_scan` by topic.
+macro_rules! first_after_cursor {
+    ($e:literal, $topic:literal, $version:literal, $gen:literal, $xid:literal, $tie:literal) => {
+        concat!(
+            "WHERE ", $e, "topic = ", $topic, " AND ", $e, "contract_version = ", $version,
+            " AND (", $e, "topic, ", $e, "generation, ", $e, "producer_xid, ", $e, "tie_breaker) > (",
+            $topic, ", ", $gen, ", ", $xid, ", ", $tie, ")",
+            " AND (", $e, "generation < (SELECT generation FROM asyncevents.plane_meta WHERE singleton)",
+            " OR ", $e, "producer_xid < pg_snapshot_xmin(pg_current_snapshot()))",
+            " ORDER BY ", $e, "topic, ", $e, "generation, ", $e, "producer_xid, ", $e, "tie_breaker LIMIT 1"
+        )
+    };
+}
+pub(crate) use first_after_cursor;
+
 /// The FROM/WHERE/ORDER BY of the next eligible event for a subscription. Binds `$1`
-/// topic, `$2` contract version, `$3..$5` the cursor position. `topic` leads the row
-/// comparison and the ORDER BY so a generic plan bounds `events_scan` by topic.
+/// topic, `$2` contract version, `$3..$5` the cursor position.
 macro_rules! next_eligible_event {
     () => {
-        "FROM asyncevents.events \
-         WHERE topic = $1 AND contract_version = $2 \
-           AND (topic, generation, producer_xid, tie_breaker) > ($1, $3, $4::xid8, $5) \
-           AND (generation < (SELECT generation FROM asyncevents.plane_meta WHERE singleton) \
-                OR producer_xid < pg_snapshot_xmin(pg_current_snapshot())) \
-         ORDER BY topic, generation, producer_xid, tie_breaker \
-         LIMIT 1"
+        concat!(
+            "FROM asyncevents.events ",
+            $crate::worker::first_after_cursor!("", "$1", "$2", "$3", "$4::xid8", "$5")
+        )
     };
 }
 pub(crate) use next_eligible_event;
+
+/// The locally registered subscriptions that are due and have an eligible event.
+/// Binds `$1` ids, `$2` topics, `$3` contract versions, one element per subscription.
+// LATERAL with ORDER BY/LIMIT, not EXISTS: the planner turns EXISTS into a hash semi
+// join over a sequential scan of events.
+pub(crate) const DUE_SUBS_SQL: &str = concat!(
+    "SELECT s.subscription_id \
+     FROM unnest($1::text[], $2::text[], $3::int[]) AS l(id, topic, version) \
+     JOIN asyncevents.subscriptions s ON s.subscription_id = l.id AND s.state = 'active' \
+       AND (s.next_attempt_at IS NULL OR s.next_attempt_at <= now()) \
+     CROSS JOIN LATERAL (SELECT 1 FROM asyncevents.events e ",
+    first_after_cursor!("e.", "l.topic", "l.version", "s.cursor_generation", "s.cursor_xid", "s.cursor_tie"),
+    ") AS hit"
+);
+
+/// The probe's array arguments, built once per worker from [`WorkerCtx::subs`].
+pub(crate) struct ProbeArgs {
+    ids: Vec<String>,
+    topics: Vec<String>,
+    versions: Vec<i32>,
+}
+
+impl ProbeArgs {
+    pub(crate) fn new(subs: &[SubEntry]) -> ProbeArgs {
+        ProbeArgs {
+            ids: subs.iter().map(|e| e.spec.id.to_string()).collect(),
+            topics: subs.iter().map(|e| e.topic.clone()).collect(),
+            versions: subs.iter().map(|e| i32::try_from(e.version).unwrap_or(i32::MAX)).collect(),
+        }
+    }
+}
+
+/// The subscriptions of `ctx` the probe finds due, in `ctx.subs` order. A hint only:
+/// the delivery transaction re-checks the row under its lock.
+pub(crate) async fn due_subs<'a>(
+    ctx: &'a WorkerCtx,
+    args: &ProbeArgs,
+    conn: &mut PgConnection,
+) -> sqlx::Result<Vec<&'a SubEntry>> {
+    let due: Vec<String> = sqlx::query_scalar(DUE_SUBS_SQL)
+        .bind(&args.ids)
+        .bind(&args.topics)
+        .bind(&args.versions)
+        .fetch_all(&mut *conn)
+        .await?;
+    Ok(ctx.subs.iter().filter(|e| due.iter().any(|id| id == e.spec.id)).collect())
+}
 
 /// The worker's next-event select, also the event `eventctl skip` steps past.
 // alias must NOT equal the column name: a bare ORDER BY prefers the output
@@ -471,6 +533,7 @@ pub(crate) async fn run(worker_id: usize, ctx: Arc<WorkerCtx>, mut stop: watch::
     // (re)connect instead of every pass.
     let mut conn: Option<(PgConnection, i32, String)> = None;
     let mut generation = 0u64;
+    let probe = ProbeArgs::new(&ctx.subs);
     loop {
         if *stop.borrow() {
             return;
@@ -501,7 +564,7 @@ pub(crate) async fn run(worker_id: usize, ctx: Arc<WorkerCtx>, mut stop: watch::
         let (connection, pid, backend_start) = conn.as_mut().expect("connected");
         generation = generation.wrapping_add(1);
         let _active = ctx.active.register(worker_id, generation, *pid, backend_start.clone());
-        let (delivered, healthy) = drain_pass_on(&ctx, Some(&stop), connection).await;
+        let (delivered, healthy) = drain_pass_on(&ctx, &probe, Some(&stop), connection).await;
         if healthy {
             ctx.liveness.mark_pass_ok();
         } else {
@@ -519,11 +582,19 @@ pub(crate) async fn run(worker_id: usize, ctx: Arc<WorkerCtx>, mut stop: watch::
 
 async fn drain_pass_on(
     ctx: &WorkerCtx,
+    probe: &ProbeArgs,
     stop: Option<&watch::Receiver<bool>>,
     conn: &mut PgConnection,
 ) -> (u64, bool) {
+    let due = match due_subs(ctx, probe, conn).await {
+        Ok(due) => due,
+        Err(err) => {
+            tracing::error!(%err, "asyncevents: due-subscription probe errored; reconnecting");
+            return (0, false);
+        }
+    };
     let mut delivered = 0;
-    for entry in &ctx.subs {
+    for entry in due {
         for _ in 0..DELIVERIES_PER_SUB_PASS {
             if stop.is_some_and(|s| *s.borrow()) { return (delivered, true); }
             match deliver_one_on(ctx, entry, conn).await {
