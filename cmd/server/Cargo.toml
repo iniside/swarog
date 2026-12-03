@@ -13,11 +13,11 @@ publish = false
 #
 # MODULE PROFILES. The set of modules this binary hosts is chosen at build time by
 # Cargo features (`--no-default-features --features <profile or modules>`); the
-# default is `profile-full`, every module. The base modules below are always
-# compiled in (not optional): metrics (archcheck rule 5), admin (the portal),
-# gateway (the front door), accounts + apikeys (the gateway fails boot without
-# them), scheduler (fires every module's prunes and purges) and authz (accounts'
-# soft dependency: without it service tokens are Unavailable).
+# default is `profile-full`, every module. The modules on the `# base:` line
+# below are always compiled in (not optional): metrics (archcheck rule 5), admin
+# (the portal), gateway (the front door), accounts + apikeys (the gateway fails
+# boot without them), scheduler (fires every module's prunes and purges) and
+# authz (accounts' soft dependency: without it service tokens are Unavailable).
 # base: metrics, admin, gateway, accounts, apikeys, scheduler, authz
 #
 # The [features] section is read line by line by scripts/lib/modules.sh and by

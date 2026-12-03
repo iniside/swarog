@@ -13,7 +13,8 @@ publish = false
 # `DeploymentProfile::{Monolith, Split}` over them, so a module added to any
 # `cmd/*` lib can't silently miss either harness's coverage. `server` is linked
 # with its default features, so `Monolith` is the full module profile
-# (`profile-full`); the smaller profiles are checked by cmd/server's feature_tests. It is a tool (not a
+# (`profile-full`); cmd/server's feature_tests run tests 1-4 on the default build; the profile
+# builds (test 5) run only when built with --no-default-features. It is a tool (not a
 # module), so it may depend on every `cmd/*` lib — archcheck classifies `tools/`
 # as Other (unconstrained), with a derived exception for the `gateway` crate this
 # transitively reaches through `cmd/gateway-svc`/`cmd/server` (see archcheck's

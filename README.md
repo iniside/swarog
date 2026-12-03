@@ -272,11 +272,21 @@ password of URL-safe characters (it is embedded in `DATABASE_URL`), then:
 docker compose up
 ```
 
-On a Linux host, `scripts/docker-install.sh <host> [--self-signed] [--lore-audience] [--admin <name>]`
-does the steps below in one go: it writes `.env` with a random database password and signing KEK
+On a Linux host, `scripts/docker-install.sh <host> [--profile <name> | --modules a,b,c] [--self-signed] [--lore-audience] [--admin <name>]`
+does the steps below in one go: it builds the server with the chosen module profile, writes `.env` with a random database password and signing KEK
 (and the TLS and OIDC issuer settings for `<host>`), creates a self-signed certificate under `tls/`
 on request (run as root: the key is chowned to uid 65532), builds, starts, waits for `/readyz` and
 can seed one admin with a prompted password. It never overwrites an existing `.env` or certificate.
+
+The module set is chosen at build time by the Cargo features of `cmd/server`. The base modules (the
+`# base:` line of `cmd/server/Cargo.toml`) are always built; `--profile` picks one of `profile-full`
+(every module and the dev demo SPA, the default), `profile-game` (every game module, audit and mail, no
+Lore) or `profile-lore` (lore, review and audit); `--modules` adds single modules plus the modules they
+require. With neither flag a re-run uses the selection `.env` records as `SWAROG_FEATURES`, a first install
+on a terminal shows a menu, and otherwise the build is `profile-full`. An existing `.env` without
+`SWAROG_FEATURES` counts as `profile-full`, and a selection with another module set than the recorded one is
+refused: edit `SWAROG_FEATURES` in `.env` and re-run. A module left out of a later build keeps its schema
+and data in PostgreSQL; nothing is dropped. `install.sh` is only the admin-user script, not an installer.
 The same admin can be created later with
 `docker compose --profile seed run --rm -T -e ADMINCTL_PASSWORD admin-seed` (set `ADMINCTL_USER` for the name).
 
@@ -349,6 +359,19 @@ is used only with the other two, in the separate project `swarog-loadgen`
 
 Per-platform details (Linux, macOS, Windows) are in
 [docs/reference/platform-notes.md](docs/reference/platform-notes.md).
+
+### Native install (systemd)
+
+`scripts/native-install.sh <host> [--profile <name> | --modules a,b,c] [--self-signed] [--lore-audience] [--admin <name>]`
+installs the monolith without containers on a Linux host with systemd. Run it as root from a checkout; it
+needs rustup and cargo, a C linker, openssl, curl, sudo and a running local PostgreSQL 14+ on
+`127.0.0.1:5432` (it does not install PostgreSQL). It builds the server with the selected profile (the same
+`--profile`, `--modules`, menu and recorded-selection rules as `docker-install.sh`), installs the binaries
+under `/opt/swarog/bin`, creates the `swarog` system user and the `swarog` PostgreSQL role and database,
+writes `/etc/swarog/swarog.env` (with `SWAROG_FEATURES`) and the `swarog.service` unit, restarts the service and
+waits for `/readyz`. A re-run rebuilds and restarts; an existing `swarog.env` or TLS file is never
+overwritten, and a selection with another module set than `swarog.env` records is refused. `--self-signed`
+creates `/etc/swarog/tls/cert.pem` and `key.pem`. `install.sh` is only the admin-user script.
 
 ## Verification
 

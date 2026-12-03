@@ -56,7 +56,13 @@ Companion plan: `docs/plans/2026-07-10-2314-admin-hardening-plan.md`.
 
 - [ ] Create the real admin user: `ADMINCTL_PASSWORD` unset →
       `./install.sh <username>` (no-echo prompt; NEVER pass the password as an
-      argument). Repeat later to reset a password.
+      argument). Repeat later to reset a password. `install.sh` only creates the admin user;
+      it does not install the server.
+- [ ] An existing `.env` without `SWAROG_FEATURES` is read as `profile-full`: re-running
+      `scripts/docker-install.sh --profile profile-lore` is refused, and `.env` is never rewritten.
+      To switch such a host, add `SWAROG_FEATURES=<profile>` to `.env` by hand, then re-run.
+      The compose default is `${SWAROG_FEATURES-profile-full}` (dash form): an explicitly empty
+      value builds the base modules only.
 - [ ] Boot; grep gateway logs for rustls-acme issuance events (order/finalize/
       cert). First request may be slow while the order completes.
 - [ ] `curl -I https://api.example.com/leaderboard -H "X-Api-Key: <real key>"` →
