@@ -248,14 +248,41 @@ run_install "$tmp/d2"
   || fail "docker-install re-run: rc=$rc built=$built $(cat "$tmp/out")"
 
 run_install "$tmp/d2" --profile profile-game
-[ "$rc" != 0 ] && [ -z "$built" ] \
-  && pass "docker-install refuses a selection .env does not record, before building" \
-  || fail "docker-install mismatch: rc=$rc built=$built"
+[ "$rc" != 0 ] && [ -z "$built" ] && grep -q 'set SWAROG_FEATURES in' "$tmp/out" \
+  && pass "docker-install refuses a selection .env does not record, before building, with the edit instruction" \
+  || fail "docker-install mismatch: rc=$rc built=$built $(cat "$tmp/out")"
 
 run_install "$tmp/d2" --modules review,audit
 [ "$rc" = 0 ] && [ "$built" = "build SWAROG_FEATURES=audit,lore,review" ] \
   && pass "docker-install --modules with the recorded module set builds its closure" \
   || fail "docker-install --modules: rc=$rc built=$built $(cat "$tmp/out")"
+
+# The base-only selection is recorded as an empty value, not as absent.
+recorded=unset
+run_install "$tmp/d4" --modules ''
+swarog_env_get recorded "$tmp/d4/.env" SWAROG_FEATURES
+[ "$rc" = 0 ] && [ "$built" = "build SWAROG_FEATURES=" ] && grep -qx 'SWAROG_FEATURES=' "$tmp/d4/.env" \
+  && pass "docker-install --modules '' builds and records an empty SWAROG_FEATURES" \
+  || fail "docker-install base only: rc=$rc built=$built recorded=$recorded $(cat "$tmp/out")"
+
+run_install "$tmp/d4"
+[ "$rc" = 0 ] && [ "$built" = "build SWAROG_FEATURES=" ] \
+  && pass "docker-install re-run of a base-only .env builds the base only" \
+  || fail "docker-install base-only re-run: rc=$rc built=$built $(cat "$tmp/out")"
+
+# compose.yaml: an empty SWAROG_FEATURES is the base only, an unset one is
+# profile-full. docker compose config needs no daemon; skipped without compose.
+if docker compose version >/dev/null 2>&1; then
+  mkdir -p "$tmp/c"
+  cp "$root/compose.yaml" "$tmp/c/"
+  arg_empty="$(cd "$tmp/c" && SWAROG_FEATURES= docker compose -p swarogtest config 2>&1 | grep 'SWAROG_FEATURES:')"
+  arg_unset="$(cd "$tmp/c" && env -u SWAROG_FEATURES docker compose -p swarogtest config 2>&1 | grep 'SWAROG_FEATURES:')"
+  [[ "$arg_empty" =~ ^\ *SWAROG_FEATURES:\ \"\"$ ]] && [[ "$arg_unset" =~ ^\ *SWAROG_FEATURES:\ profile-full$ ]] \
+    && pass "compose: empty SWAROG_FEATURES builds the base only, unset builds profile-full" \
+    || fail "compose build arg: empty=[$arg_empty] unset=[$arg_unset]"
+else
+  echo "skip: docker compose not available"
+fi
 
 mkdir -p "$tmp/d3"
 cp "$old" "$tmp/d3/.env"
