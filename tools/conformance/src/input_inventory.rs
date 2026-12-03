@@ -41,7 +41,7 @@ enum Shape {
     /// using one as a request argument is rejected rather than silently skipped.
     Unnamed,
     /// A `type X = ...;` alias, resolved to its target before any other decision.
-    Alias(Type),
+    Alias(Box<Type>),
     /// An enum whose variants are all unit: on the wire one of its variant names, so a
     /// field of it is one key.
     UnitEnum,
@@ -216,7 +216,7 @@ fn walk_items<'a>(
         let (name, shape) = match item {
             Item::Struct(item) => (item.ident.to_string(), parse_struct(item)?),
             Item::Enum(item) => (item.ident.to_string(), parse_enum(item)),
-            Item::Type(item) => (item.ident.to_string(), Shape::Alias((*item.ty).clone())),
+            Item::Type(item) => (item.ident.to_string(), Shape::Alias(item.ty.clone())),
             Item::Trait(item) => {
                 traits.push(item);
                 continue;

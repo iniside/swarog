@@ -301,6 +301,10 @@ pub(crate) struct PlayerListRow {
 /// it is live).
 type PlayerListColumns = (String, String, String, String, i64, String, Option<i64>);
 
+/// [`Store::me_row`]'s columns: id, display name, discriminator, then the providers and
+/// the subjects of the player's identities, index-aligned.
+type MeColumns = (String, String, String, Vec<String>, Vec<String>);
+
 /// [`PlayerListRow`]'s projection. The two correlated reads use `identities_player_idx` and
 /// `token_families_player_idx`. Every mint, login or refresh, moves its family's
 /// `access_expires_at` to [`ACCESS_TTL_MINUTES`] past the mint, so the newest expiry less
@@ -1508,7 +1512,7 @@ impl Store {
         if !is_canonical_uuid(id) {
             return Ok(None);
         }
-        let row: Option<(String, String, String, Vec<String>, Vec<String>)> = sqlx::query_as(
+        let row: Option<MeColumns> = sqlx::query_as(
             "SELECT p.id::text, p.display_name, p.discriminator, \
                coalesce((SELECT array_agg(i.provider ORDER BY i.provider, i.subject) \
                            FROM accounts.identities i WHERE i.player_id = p.id), '{}'), \

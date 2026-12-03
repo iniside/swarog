@@ -1344,7 +1344,7 @@ async fn answer(s: &Submit<'_>, row: Option<&FormRow>, req: &InvokeCall, invoked
     match invoked {
         Invoked::Outcome(InvokeOutcome::Ok { message, reveal, redirect: link }) => {
             let target = actions::ok_target(link.as_ref(), s.body, req.entity.as_ref());
-            flash_redirect(s, target, Flash { message, reveal, tone: FlashTone::Success }).await
+            flash_redirect(s, target, Flash { message, reveal: reveal.map(|r| *r), tone: FlashTone::Success }).await
         }
         Invoked::Outcome(InvokeOutcome::NoOp { message }) => {
             let target = actions::ok_target(None, s.body, req.entity.as_ref());

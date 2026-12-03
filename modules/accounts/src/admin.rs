@@ -177,7 +177,7 @@ fn picked(req: &InvokeCall, key: &str, kind: &FieldKind) -> Result<Vec<String>, 
 fn password_reveal(label: String, password: String, extra: String) -> InvokeOutcome {
     InvokeOutcome::Ok {
         message: String::new(),
-        reveal: Some(SecretReveal { label, value: password, hint: None, expires_at: None, extra: Some(extra) }),
+        reveal: Some(Box::new(SecretReveal { label, value: password, hint: None, expires_at: None, extra: Some(extra) })),
         redirect: None,
     }
 }
@@ -1475,13 +1475,13 @@ impl AccountsAdmin {
         };
         Ok(InvokeOutcome::Ok {
             message: String::new(),
-            reveal: Some(SecretReveal {
+            reveal: Some(Box::new(SecretReveal {
                 label: message,
                 value: secret,
                 hint: None,
                 expires_at: None,
                 extra: Some("The client secret. Only its digest is stored, so it is shown once.".to_string()),
-            }),
+            })),
             redirect: None,
         })
     }

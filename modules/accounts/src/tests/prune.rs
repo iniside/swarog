@@ -398,5 +398,5 @@ async fn prune_retires_a_retiring_signing_key_only_past_the_retire_bound() {
     assert!(inside.1.contains(&rotated.active_kid), "token_state lacks the active key");
     assert_eq!(foreign, "retiring", "a foreign schedule name retired a key");
     assert_eq!(past.0, "retired", "the retiring key outlived RETIRE_AFTER");
-    assert_eq!(past.1, [rotated.active_kid.clone()], "token_state still serves a retired key");
+    assert_eq!(past.1, [rotated.active_kid], "token_state still serves a retired key");
 }

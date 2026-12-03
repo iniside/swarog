@@ -554,7 +554,7 @@ variants! {
     undrawn;
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
     pub enum InvokeOutcome {
-        Ok { message: String, reveal: Option<SecretReveal>, redirect: Option<Link> },
+        Ok { message: String, reveal: Option<Box<SecretReveal>>, redirect: Option<Link> },
         FieldErrors(BTreeMap<String, String>),
         Conflict { current_revision: u64 },
         /// The request was valid but there was nothing to do.

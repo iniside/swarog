@@ -132,7 +132,7 @@ impl ApiKeysAdmin {
         match self.svc.create_key(name, role, &req.operator).await {
             Ok((secret, _prefix)) => Ok(InvokeOutcome::Ok {
                 message: String::new(),
-                reveal: Some(SecretReveal {
+                reveal: Some(Box::new(SecretReveal {
                     label: format!("Key created — {name}"),
                     value: secret,
                     hint: None,
@@ -140,7 +140,7 @@ impl ApiKeysAdmin {
                     extra: Some(format!(
                         "Send it as the X-Api-Key header (HTTP) or the api_key field (socket). Role {role}."
                     )),
-                }),
+                })),
                 redirect: None,
             }),
             Err(WriteError::Taken) => Ok(field_error(FIELD_NAME, "a key with this name exists".to_string())),
