@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use opsapi::Status;
 use partyapi::{Player as _, NOT_READY, READY};
 
-use crate::service::ALREADY_IN_PARTY;
+use crate::service::{ALREADY_IN_PARTY, INVITE_NOT_FOUND};
 use crate::tests::*;
 
 async fn leader_count(pool: &sqlx::PgPool, player: &str) -> i64 {
@@ -93,6 +93,42 @@ async fn accept_losing_to_a_create_is_conflict_and_keeps_its_invite() {
         assert!(invite_exists(&fx.pool, &invite).await, "the failed accept rolled its consume back");
         assert_eq!(party_of(&fx.pool, &player).await.as_deref(), Some(created.as_str()));
         assert_eq!(fx.sink.states_to(&leader).len(), 1, "the loser pushed nothing to the party it failed to join");
+    }).await;
+}
+
+/// Once-wrong branch: the invite row lock in `party.accept`. A decline deletes the invite
+/// without the party lock; an accept that read the invite before the decline committed parks on
+/// its row, and once released must answer NotFound, not join on the vanished invite.
+#[tokio::test(flavor = "multi_thread")]
+async fn accept_parked_on_a_declining_invite_is_not_found_and_does_not_join() {
+    let Some(pool) = test_pool().await else { return };
+    Fixture::new(&pool).await.run(|fx| async move {
+        let [leader, player] = fx.players();
+        create_party(&fx, &leader).await;
+        let invite = invite_id(&fx, &leader, &player).await;
+
+        let mut decline = fx.pool.begin().await.unwrap();
+        let deleted = sqlx::query(
+            "DELETE FROM party.invites WHERE id = $1::uuid AND invitee_id = $2::uuid",
+        )
+        .bind(&invite)
+        .bind(&player)
+        .execute(&mut *decline)
+        .await
+        .unwrap();
+        assert_eq!(deleted.rows_affected(), 1);
+
+        let racer = fx.racer(2);
+        let svc = racer.svc.clone();
+        let (p, i) = (player.clone(), invite.clone());
+        let accept = tokio::spawn(async move { svc.accept(who(&p), i).await });
+        wait_blocked(&fx.pool, &racer.app).await;
+        decline.commit().await.unwrap();
+
+        let err = finish("accept", accept).await.expect_err("the declined invite must not admit");
+        assert_eq!(err.status, Status::NotFound, "got {err:?}");
+        assert_eq!(err.msg, INVITE_NOT_FOUND);
+        assert!(party_of(&fx.pool, &player).await.is_none(), "the accept joined on a declined invite");
     }).await;
 }
 

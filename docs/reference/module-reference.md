@@ -120,7 +120,7 @@ must be recognisable. The pattern, all in `modules/party/src/`:
 - **One global `revision` sequence** (`party.revision_seq`), drawn only after the
   transaction's `members` writes, and written to the party and to every player
   whose membership changed (`party.player_revisions`), so a "no party" view still
-  carries a revision (`store.rs` `next_revision_tx`, `record_player_revision_tx`).
+  carries a revision (`party.create`, `party.accept` and `party.settle_removal` in `modules/party/src/lib.rs`; `next_revision_tx` in `store.rs` for `stamp_tx`).
 - **One-statement snapshots** (`store.rs` `player_view`/`party_view`/`party_view_tx`),
   so an equal revision means equal membership and ready state.
 - **The client applies a snapshot only when `revision >= hw`**, then sets

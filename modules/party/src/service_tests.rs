@@ -221,10 +221,8 @@ async fn accept_into_a_full_party_is_conflict_keeps_the_invite_and_a_free_slot_a
     }).await;
 }
 
-/// Once-wrong branch: `party.accept`'s precedence. An expired invite into a full party is
-/// `no_invite` (NotFound), not `full` (Conflict): the invite check runs before the count.
 #[tokio::test(flavor = "multi_thread")]
-async fn accept_with_an_expired_invite_into_a_full_party_is_not_found() {
+async fn store_answers_no_invite_not_full_for_an_expired_invite_into_a_full_party() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
         let leader = fx.player();
