@@ -448,6 +448,31 @@ async fn heartbeat_returns_the_current_revision_and_never_stamps_or_pushes() {
     }).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn heartbeat_answers_the_lease_it_just_renewed() {
+    let Some(pool) = test_pool().await else { return };
+    Fixture::new(&pool).await.run(|fx| async move {
+        let [leader] = fx.players();
+        create_party(&fx, &leader).await;
+        set_lease_near_expiry(&fx.pool, &leader).await;
+        async fn lease_text(pool: &sqlx::PgPool, player: &str) -> String {
+            sqlx::query_scalar(
+                r#"SELECT to_char(lease_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+                     FROM party.members WHERE player_id = $1::uuid"#,
+            )
+            .bind(player)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+        }
+        let before = lease_text(&fx.pool, &leader).await;
+
+        let beat = fx.svc.heartbeat(who(&leader)).await.unwrap();
+        assert!(beat.lease_until > before, "{} must be later than {before}", beat.lease_until);
+        assert_eq!(beat.lease_until, lease_text(&fx.pool, &leader).await);
+    }).await;
+}
+
 /// Once-wrong branch: `get`/`invites`/`decline` are non-stamping, non-pushing reads that
 /// still renew the lease; and EVERY member op (the stamping ones too) renews it.
 #[tokio::test(flavor = "multi_thread")]

@@ -73,25 +73,41 @@ pub(crate) struct InviteRow {
 /// The caller's view in ONE statement, so revision, leader, roster, ready states, lease and
 /// the no-party revision all come from one snapshot: two views with equal revisions never
 /// differ in membership or ready state.
-const PLAYER_VIEW_SQL: &str = concat!(
-    "SELECT coalesce(p.id::text, ''), \
-            coalesce(p.revision, \
-                     (SELECT r.revision FROM party.player_revisions r \
-                       WHERE r.player_id = $1::uuid), \
-                     0), \
-            coalesce(p.leader_id::text, ''), \
-            coalesce(array_agg(m.player_id::text ORDER BY m.joined_at, m.player_id) \
-                     FILTER (WHERE m.player_id IS NOT NULL), '{}'::text[]), \
-            coalesce(array_agg(m.ready ORDER BY m.joined_at, m.player_id) \
-                     FILTER (WHERE m.player_id IS NOT NULL), '{}'::text[]), \
-            CASE WHEN p.id IS NULL THEN '' ELSE ",
-    rfc3339!("me.lease_until"),
-    " END \
-       FROM (SELECT 1) AS one \
-       LEFT JOIN party.members me ON me.player_id = $1::uuid \
-       LEFT JOIN party.parties p ON p.id = me.party_id \
-       LEFT JOIN party.members m ON m.party_id = p.id \
-      GROUP BY p.id, p.revision, p.leader_id, me.lease_until"
+macro_rules! player_view_sql {
+    ($with:literal, $lease:literal) => {
+        concat!(
+            $with,
+            "SELECT coalesce(p.id::text, ''), \
+                    coalesce(p.revision, \
+                             (SELECT r.revision FROM party.player_revisions r \
+                               WHERE r.player_id = $1::uuid), \
+                             0), \
+                    coalesce(p.leader_id::text, ''), \
+                    coalesce(array_agg(m.player_id::text ORDER BY m.joined_at, m.player_id) \
+                             FILTER (WHERE m.player_id IS NOT NULL), '{}'::text[]), \
+                    coalesce(array_agg(m.ready ORDER BY m.joined_at, m.player_id) \
+                             FILTER (WHERE m.player_id IS NOT NULL), '{}'::text[]), \
+                    CASE WHEN p.id IS NULL THEN '' ELSE ",
+            rfc3339!($lease),
+            " END \
+               FROM (SELECT 1) AS one \
+               LEFT JOIN party.members me ON me.player_id = $1::uuid \
+               LEFT JOIN party.parties p ON p.id = me.party_id \
+               LEFT JOIN party.members m ON m.party_id = p.id \
+              GROUP BY p.id, p.revision, p.leader_id, me.lease_until"
+        )
+    };
+}
+
+const PLAYER_VIEW_SQL: &str = player_view_sql!("", "me.lease_until");
+
+const RENEW_VIEW_SQL: &str = player_view_sql!(
+    "WITH renewed AS ( \
+       UPDATE party.members \
+          SET lease_until = clock_timestamp() + make_interval(secs => $2::double precision) \
+        WHERE player_id = $1::uuid \
+       RETURNING lease_until) ",
+    "coalesce((SELECT renewed.lease_until FROM renewed), me.lease_until)"
 );
 
 const PARTY_VIEW_SQL: &str = "SELECT p.id::text, p.revision, p.leader_id::text, \
@@ -113,6 +129,27 @@ impl Store {
         let (party_id, revision, leader_id, member_ids, readies, lease_until): ViewTuple =
             sqlx::query_as(PLAYER_VIEW_SQL)
                 .bind(player_id)
+                .fetch_one(&self.pool)
+                .await?;
+        Ok(ViewRow {
+            party_id,
+            revision,
+            leader_id,
+            member_ids,
+            readies,
+            lease_until,
+        })
+    }
+
+    pub(crate) async fn renew_and_view(
+        &self,
+        player_id: &str,
+        lease_secs: i64,
+    ) -> Result<ViewRow, sqlx::Error> {
+        let (party_id, revision, leader_id, member_ids, readies, lease_until): ViewTuple =
+            sqlx::query_as(RENEW_VIEW_SQL)
+                .bind(player_id)
+                .bind(lease_secs)
                 .fetch_one(&self.pool)
                 .await?;
         Ok(ViewRow {

@@ -406,11 +406,11 @@ impl Player for Service {
 
     async fn get(&self, identity: Identity) -> Result<PartyView, Error> {
         let me = Service::caller(&identity)?;
-        self.store
-            .renew(&me, self.lease_secs)
+        let row = self
+            .store
+            .renew_and_view(&me, self.lease_secs)
             .await
             .map_err(internal)?;
-        let row = self.store.player_view(&me).await.map_err(internal)?;
         let summaries = self.summaries(row.member_ids.clone()).await;
         Ok(view_of(&row, &summaries))
     }
@@ -703,11 +703,11 @@ impl Player for Service {
 
     async fn heartbeat(&self, identity: Identity) -> Result<HeartbeatView, Error> {
         let me = Service::caller(&identity)?;
-        self.store
-            .renew(&me, self.lease_secs)
+        let row = self
+            .store
+            .renew_and_view(&me, self.lease_secs)
             .await
             .map_err(internal)?;
-        let row = self.store.player_view(&me).await.map_err(internal)?;
         Ok(HeartbeatView {
             lease_until: row.lease_until,
             revision: row.revision,
