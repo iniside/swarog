@@ -1212,19 +1212,11 @@ impl Service {
     /// by `me` and `link` so both answer with the same read. The handle comes from the
     /// summary projection the directory serves, never a second rendering.
     async fn me_view(&self, player_id: &str) -> Result<accountsapi::MeView, Error> {
-        let p = self
-            .store
-            .player_summary(player_id)
+        self.store
+            .me_row(player_id)
             .await
             .map_err(internal)?
-            .ok_or_else(|| Error::not_found("player not found"))?;
-        let identities = self.store.identities_of(player_id).await.map_err(internal)?;
-        Ok(accountsapi::MeView {
-            player_id: p.player_id,
-            display_name: p.display_name,
-            handle: p.handle,
-            identities,
-        })
+            .ok_or_else(|| Error::not_found("player not found"))
     }
 
     /// Writes the successor refresh row and moves the family's access expiry for a

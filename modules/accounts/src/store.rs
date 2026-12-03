@@ -1502,22 +1502,36 @@ impl Store {
         Ok(row.map(summary_of))
     }
 
-    /// Every credential mapping of a player, ordered for a stable `me` body.
-    pub async fn identities_of(
-        &self,
-        player_id: &str,
-    ) -> Result<Vec<accountsapi::IdentityRef>, sqlx::Error> {
-        let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT provider, subject FROM accounts.identities \
-              WHERE player_id = $1::uuid ORDER BY provider, subject",
+    /// One player's `me` view in a single statement: the summary's id and handle plus
+    /// every credential mapping ordered by provider, subject. A malformed id is
+    /// `Ok(None)`, like a genuine miss.
+    pub async fn me_row(&self, id: &str) -> Result<Option<accountsapi::MeView>, sqlx::Error> {
+        if !is_canonical_uuid(id) {
+            return Ok(None);
+        }
+        let row: Option<(String, String, String, Vec<String>, Vec<String>)> = sqlx::query_as(
+            "SELECT p.id::text, p.display_name, p.discriminator, \
+               coalesce((SELECT array_agg(i.provider ORDER BY i.provider, i.subject) \
+                           FROM accounts.identities i WHERE i.player_id = p.id), '{}'), \
+               coalesce((SELECT array_agg(i.subject ORDER BY i.provider, i.subject) \
+                           FROM accounts.identities i WHERE i.player_id = p.id), '{}') \
+              FROM accounts.players p WHERE p.id = $1::uuid",
         )
-        .bind(player_id)
-        .fetch_all(&self.pool)
+        .bind(id)
+        .fetch_optional(&self.pool)
         .await?;
-        Ok(rows
-            .into_iter()
-            .map(|(provider, subject)| accountsapi::IdentityRef { provider, subject })
-            .collect())
+        Ok(row.map(|(player_id, display_name, discriminator, providers, subjects)| {
+            accountsapi::MeView {
+                handle: render_handle(&display_name, &discriminator),
+                player_id,
+                display_name,
+                identities: providers
+                    .into_iter()
+                    .zip(subjects)
+                    .map(|(provider, subject)| accountsapi::IdentityRef { provider, subject })
+                    .collect(),
+            }
+        }))
     }
 
     /// Every player, for the admin total and nav counter. An exact `count(*)` scans the

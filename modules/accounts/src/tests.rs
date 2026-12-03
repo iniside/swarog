@@ -1239,7 +1239,7 @@ async fn link_identity_attaches_and_rejects_duplicates() {
     let sub = format!("epicacct-{}", suffix());
 
     svc.link_identity(&sess.player_id, "epic", &sub).await.unwrap();
-    let ids = svc.store.identities_of(&sess.player_id).await.unwrap();
+    let ids = svc.store.me_row(&sess.player_id).await.unwrap().unwrap().identities;
     assert!(ids.iter().any(|i| i.provider == "epic" && i.subject == sub));
 
     svc
@@ -1255,6 +1255,42 @@ async fn link_identity_attaches_and_rejects_duplicates() {
 
     cleanup_player(&pool, &sess.player_id).await;
     cleanup_player(&pool, &other.player_id).await;
+}
+
+#[tokio::test]
+async fn me_row_orders_identities_and_misses_are_not_found() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+
+    let sess = svc
+        .register(format!("me-{}@test.local", suffix()), "pw".into(), "Meer".into(), test_client())
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM accounts.identities WHERE player_id = $1::uuid")
+        .bind(&sess.player_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let none = svc.store.me_row(&sess.player_id).await.unwrap().unwrap();
+    assert_eq!(none.player_id, sess.player_id);
+    assert!(none.identities.is_empty());
+
+    let tag = suffix();
+    let (b, a) = (format!("b-{tag}"), format!("a-{tag}"));
+    svc.link_identity(&sess.player_id, "epic", &b).await.unwrap();
+    svc.link_identity(&sess.player_id, "epic", &a).await.unwrap();
+    let me = svc.store.me_row(&sess.player_id).await.unwrap().unwrap();
+    let got: Vec<(&str, &str)> =
+        me.identities.iter().map(|i| (i.provider.as_str(), i.subject.as_str())).collect();
+    assert_eq!(got, vec![("epic", a.as_str()), ("epic", b.as_str())]);
+    assert_eq!(me.handle, svc.store.player_summary(&sess.player_id).await.unwrap().unwrap().handle);
+
+    let unknown = "00000000-0000-4000-8000-000000000000";
+    assert!(svc.store.me_row(unknown).await.unwrap().is_none());
+    assert!(svc.store.me_row("not-a-uuid").await.unwrap().is_none());
+    assert_eq!(svc.me_view("not-a-uuid").await.unwrap_err().status, opsapi::Status::NotFound);
+
+    cleanup_player(&pool, &sess.player_id).await;
 }
 
 // ============================================================================
@@ -1583,7 +1619,7 @@ async fn epic_oauth_link_flow_end_to_end() {
         "/?epic=linked"
     );
 
-    let ids = svc.store.identities_of(&sess.player_id).await.unwrap();
+    let ids = svc.store.me_row(&sess.player_id).await.unwrap().unwrap().identities;
     assert!(
         ids.iter().any(|i| i.provider == "epic" && i.subject == epic_acct),
         "epic identity not linked to player; got {ids:?}"
@@ -1701,7 +1737,7 @@ async fn epic_link_cross_player_collision_is_error() {
         "a cross-player collision must not report linked"
     );
 
-    let ids = svc.store.identities_of(&b.player_id).await.unwrap();
+    let ids = svc.store.me_row(&b.player_id).await.unwrap().unwrap().identities;
     assert!(
         !ids.iter().any(|i| i.provider == "epic"),
         "B must not gain an epic identity on collision; got {ids:?}"
@@ -1744,7 +1780,7 @@ async fn epic_link_same_player_is_idempotent() {
         "re-linking one's own identity must succeed"
     );
 
-    let ids = svc.store.identities_of(&a.player_id).await.unwrap();
+    let ids = svc.store.me_row(&a.player_id).await.unwrap().unwrap().identities;
     let epic_rows = ids
         .iter()
         .filter(|i| i.provider == "epic" && i.subject == epic_acct)
