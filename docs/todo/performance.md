@@ -1,6 +1,6 @@
 # Performance
 
-Last updated: 2026-12-02
+Last updated: 2026-12-03
 
 ## In progress
 
@@ -32,6 +32,21 @@ _None._
   because it is a smaller gain and a contract change. Verifying once per
   QUIC/WS connection, because it does nothing for HTTP and adds a second auth
   path.
+  The 2026-12-03 saturation profile (`run/loadgen/20261203-184733`, 4000
+  players, server at 100% of 1 CPU) gave the same picture: `jsonwebtoken` was
+  12.5% inclusive and all ECDSA P-256 samples sat under `JwtVerifier::verify`.
+
+- [ ] **Keep Docker bridge networking out of loadgen CPU profiles**
+  PERF-02. The loadgen stack runs the server and Postgres on the compose
+  bridge network, so every packet between them passes netfilter/conntrack. In
+  the 2026-12-03 saturation profile (`run/loadgen/20261203-184733`) the
+  `nf_*`/`nft_*`/`br_nf*`/conntrack frames were 12.2% of the server's
+  samples, most of them under sqlx socket calls. A production host does not
+  pay that cost in that form, so the profile overstates the cost of each DB
+  round trip and understates everything else. Fix it in the tool, for
+  example with an option that runs the server and Postgres on one network
+  namespace or on the host network. Record the choice in `config.json` and
+  the report.
 
 ## Notes
 
