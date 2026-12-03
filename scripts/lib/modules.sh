@@ -146,13 +146,19 @@ _swarog_valid_names() {
 
 # _swarog_closure OUTVAR names...: the module features (declaration order) that
 # the given profiles, module features and base names enable through the
-# feature graph. An unknown name is an error that lists the valid ones.
+# feature graph. A malformed or unknown name is an error that lists the valid
+# ones.
 _swarog_closure() {
   local _swarog_out="$1" name dep changed=1 result=""
   shift
   local -A seen=()
   for name in "$@"; do
     [ -n "$name" ] || continue
+    if ! [[ "$name" =~ ^[a-z0-9_-]+$ ]]; then
+      _swarog_err "'$name' is not a profile or module name"
+      _swarog_valid_names
+      return 1
+    fi
     if _swarog_in "$name" "${SWAROG_BASE[@]}"; then
       continue
     fi
@@ -163,7 +169,8 @@ _swarog_closure() {
     fi
     seen[$name]=1
   done
-  while [ "$changed" = 1 ]; do
+  # Bash before 4.4 treats an empty array as unset under set -u.
+  while [ "$changed" = 1 ] && [ "${#seen[@]}" -gt 0 ]; do
     changed=0
     for name in "${!seen[@]}"; do
       for dep in ${SWAROG_FEATURE_DEPS[$name]}; do
@@ -186,7 +193,9 @@ _swarog_closure() {
 # cargo feature string (comma separated, may be empty) enables, space separated.
 swarog_module_set() {
   local _swarog_ms_features
-  _swarog_closure _swarog_ms_features ${2//,/ } || return 1
+  local -a _swarog_ms_names=()
+  IFS=',' read -ra _swarog_ms_names <<<"$2"
+  _swarog_closure _swarog_ms_features ${_swarog_ms_names[@]+"${_swarog_ms_names[@]}"} || return 1
   printf -v "$1" '%s' "${SWAROG_BASE[*]}${_swarog_ms_features:+ $_swarog_ms_features}"
 }
 
@@ -278,6 +287,7 @@ _swarog_interactive() {
 # Cargo.toml default.
 swarog_select() {
   local profile="" modules="" recorded="" have_modules=0 have_recorded=0 picks
+  local -a names=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --profile) [ $# -ge 2 ] || { _swarog_err "--profile needs a name"; return 1; }; profile="$2"; shift ;;
@@ -299,14 +309,14 @@ swarog_select() {
     fi
     _swarog_set_selection "$profile"
   elif [ "$have_modules" = 1 ]; then
-    for picks in ${modules//,/ }; do
+    IFS=',' read -ra names <<<"$modules"
+    for picks in ${names[@]+"${names[@]}"}; do
       if _swarog_in "$picks" "${SWAROG_PROFILES[@]}"; then
         _swarog_err "'$picks' is a profile: pass it with --profile"
         return 1
       fi
     done
-    # shellcheck disable=SC2086
-    _swarog_closure picks ${modules//,/ } || return 1
+    _swarog_closure picks ${names[@]+"${names[@]}"} || return 1
     _swarog_set_selection "${picks// /,}"
   elif [ "$have_recorded" = 1 ]; then
     _swarog_set_selection "$recorded"
@@ -332,7 +342,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     shift
   done
   swarog_modules_load "$toml"
-  swarog_select "${select_args[@]}"
+  swarog_select ${select_args[@]+"${select_args[@]}"}
   echo "features=$SWAROG_FEATURES"
   echo "modules=${SWAROG_MODULES[*]}"
 fi

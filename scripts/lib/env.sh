@@ -101,11 +101,12 @@ swarog_env_write() {
   fi
   url_host="$(swarog_url_host "$host")"
   # The subshell keeps umask and the secrets out of the caller; noclobber makes
-  # a file that appeared since the check fail instead of being overwritten.
+  # a file that appeared since the check fail instead of being overwritten. It
+  # runs left of ||, where set -e is off, so each step exits on failure itself.
   (
     set -o noclobber
     umask 077
-    mkdir -p "$(dirname "$file")"
+    mkdir -p "$(dirname "$file")" || exit 1
     db_password="$(openssl rand -hex 24)" || exit 1
     # Standard base64 of exactly 32 bytes: what accounts' SigningKek::parse accepts.
     kek="$(openssl rand -base64 32)" || exit 1
@@ -144,8 +145,8 @@ swarog_env_write() {
         echo "LORE_ROOT_DOMAINS=$host"
       fi
       echo "SWAROG_FEATURES=$features"
-    } >"$file"
-    chmod 600 "$file"
+    } >"$file" || exit 1
+    chmod 600 "$file" || exit 1
   ) || { _swarog_err "writing $file failed"; return 1; }
   echo "${SWAROG_INSTALLER:-install}: wrote $file (mode 600)"
 }

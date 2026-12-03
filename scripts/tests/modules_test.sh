@@ -179,6 +179,37 @@ swarog_env_check_features "$tmp/none.env" profile-game && pass "a missing env fi
 swarog_select --recorded "lore,review" </dev/null
 [ "$SWAROG_FEATURES" = "lore,review" ] && pass "--recorded selects the recorded features" || fail "--recorded gave $SWAROG_FEATURES"
 
+# A file that appears between the existence check and the write (here created
+# by the url_host call that sits between them) fails the write: noclobber.
+f="$tmp/race.env"
+eval "orig_$(declare -f swarog_url_host)"
+swarog_url_host() { echo "planted" >"$f"; orig_swarog_url_host "$@"; }
+log="$(swarog_env_write --target compose --file "$f" --host r.example --features profile-lore 2>&1)"
+race_rc=$?
+eval "$(declare -f orig_swarog_url_host | sed '1s/orig_swarog_url_host/swarog_url_host/')"
+if [ "$race_rc" != 0 ] && [[ "$log" != *"wrote"* ]] && [ "$(cat "$f")" = planted ]; then
+  pass "a file appearing before the write fails it: non-zero, no 'wrote', file untouched"
+else
+  fail "race: rc=$race_rc log=$log content=$(cat "$f")"
+fi
+
+# Names are validated before any expansion: '*' never globs into file names.
+here="$PWD"
+cd "$tmp"
+run_modules --modules '*'
+cd "$here"
+if [ "$rc" != 0 ] && [[ "$err" == *"'*' is not a profile or module name"* ]]; then
+  pass "--modules '*' is refused as a name, not globbed"
+else
+  fail "--modules '*': rc=$rc err=$err"
+fi
+run_modules --modules 'Lore'
+[ "$rc" != 0 ] && [[ "$err" == *"'Lore' is not a profile or module name"* ]] \
+  && pass "a malformed name is refused" || fail "--modules Lore: rc=$rc err=$err"
+run_modules --modules ''
+[ "$rc" = 0 ] && [ "$(features_of)" = "" ] && [ "$(sorted "$(modules_of)")" = "$(sorted "$base")" ] \
+  && pass "--modules '' builds the base only (empty closure under set -u)" || fail "--modules '': rc=$rc out=$out err=$err"
+
 # docker-install.sh: the selection it builds, against stub docker/curl/openssl.
 # run_install dir args...: copies the installer into dir and runs it there with
 # stdin closed; the stub docker logs the SWAROG_FEATURES each compose build saw.
