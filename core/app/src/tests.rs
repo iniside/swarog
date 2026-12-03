@@ -2071,3 +2071,12 @@ async fn run_serves_empty_cp_manifests_without_a_provider() {
     let manifests = manifests_served_by_run(Vec::new()).await;
     assert!(manifests.is_empty(), "no provider contributed, so no manifest: {manifests:?}");
 }
+
+#[test]
+fn pool_options_skip_acquire_ping_and_use_configured_max() {
+    let mut cfg = Config::from_values(None, None, None, None, None, None, None, None, None, None);
+    cfg.db_pool_max = 7;
+    let options = pool_options(&cfg);
+    assert!(!options.get_test_before_acquire());
+    assert_eq!(options.get_max_connections(), 7);
+}

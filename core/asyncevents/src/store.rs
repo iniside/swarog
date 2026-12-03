@@ -292,17 +292,15 @@ pub(crate) fn render_v2_ddl(lock_timeout: &str) -> String {
 /// `PoolConnection::detach()` so the unknown-state session could never serve
 /// a later borrower. This `sqlx::Transaction`-based executor delegates that
 /// edge to sqlx: `Transaction::drop`'s best-effort ROLLBACK has no
-/// explicit-detach fallback, so if the ROLLBACK itself errors, discarding
-/// the connection falls to the pool's DEFAULT `test_before_acquire` ping
-/// (a wire-level liveness check the next borrower runs; a session whose
-/// ROLLBACK failed is in practice a dead/protocol-broken connection the ping
-/// rejects and the pool closes). Note the asymmetry with the paragraph
-/// above: the ping does not clear a live-but-aborted transaction (why the
-/// Drop-ROLLBACK is still needed), but it DOES catch a dead connection
-/// (why the explicit detach no longer is). The production pools here are
-/// `PgPool::connect`/`PgPoolOptions` with defaults — `test_before_acquire`
-/// stays enabled — so the no-poisoned-borrower guarantee holds; a future
-/// custom pool that disables it would silently reopen this edge.
+/// explicit-detach fallback. A connection whose ROLLBACK failed never serves
+/// the next borrower because sqlx pings it on release
+/// (`sqlx-core-0.8.6/src/pool/connection.rs:307-322`, `return_to_pool`, which
+/// runs unconditionally and `close_hard`s the connection when the ping
+/// errors), not because of `test_before_acquire`: the production pool
+/// disables the acquire ping (`core/app` `pool_options`), so this guarantee
+/// does not depend on that option. The release ping does not clear a
+/// live-but-aborted transaction (why the Drop-ROLLBACK is still needed); it
+/// does catch a dead connection (why the explicit detach no longer is).
 ///
 /// Individual `sqlx::query(stmt)` calls (extended/prepared-statement
 /// protocol) rather than one `sqlx::raw_sql(..)` multi-statement batch
