@@ -117,6 +117,68 @@ BEGIN
         RETURN QUERY SELECT 'moved'::text, NULL::bigint, NULL::boolean;
     END IF;
 END;
+$$;
+CREATE OR REPLACE FUNCTION party.create(
+    p_player uuid, p_player_key bigint, p_lease_secs double precision)
+RETURNS TABLE(out_outcome text, out_party_id uuid, out_revision bigint)
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_party    uuid;
+    v_revision bigint;
+BEGIN
+    PERFORM pg_advisory_xact_lock(p_player_key);
+    IF EXISTS (SELECT 1 FROM party.purged_players WHERE player_id = p_player) THEN
+        RETURN QUERY SELECT 'purged'::text, NULL::uuid, NULL::bigint;
+        RETURN;
+    END IF;
+    INSERT INTO party.members (player_id, party_id, ready, joined_at, lease_until)
+    VALUES (p_player, gen_random_uuid(), 'not_ready', clock_timestamp(),
+            clock_timestamp() + make_interval(secs => p_lease_secs))
+    RETURNING party_id INTO v_party;
+    v_revision := nextval('party.revision_seq');
+    INSERT INTO party.parties (id, leader_id, revision) VALUES (v_party, p_player, v_revision);
+    INSERT INTO party.player_revisions (player_id, revision) VALUES (p_player, v_revision)
+    ON CONFLICT (player_id) DO UPDATE SET revision = EXCLUDED.revision;
+    RETURN QUERY SELECT 'created'::text, v_party, v_revision;
+END;
+$$;
+CREATE OR REPLACE FUNCTION party.accept(
+    p_player uuid, p_party uuid, p_invite uuid, p_player_key bigint, p_party_key bigint,
+    p_lease_secs double precision, p_max_members int)
+RETURNS TABLE(out_outcome text, out_revision bigint)
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_revision bigint;
+BEGIN
+    PERFORM pg_advisory_xact_lock(p_player_key);
+    IF EXISTS (SELECT 1 FROM party.purged_players WHERE player_id = p_player) THEN
+        RETURN QUERY SELECT 'purged'::text, NULL::bigint;
+        RETURN;
+    END IF;
+    PERFORM pg_advisory_xact_lock(p_party_key);
+    -- FOR UPDATE: decline deletes an invite without the party lock.
+    PERFORM 1 FROM party.invites
+      WHERE id = p_invite AND invitee_id = p_player AND party_id = p_party
+        AND expires_at > now()
+      FOR UPDATE;
+    IF NOT FOUND THEN
+        RETURN QUERY SELECT 'no_invite'::text, NULL::bigint;
+        RETURN;
+    END IF;
+    IF (SELECT count(*) FROM party.members WHERE party_id = p_party) >= p_max_members THEN
+        RETURN QUERY SELECT 'full'::text, NULL::bigint;
+        RETURN;
+    END IF;
+    DELETE FROM party.invites WHERE id = p_invite;
+    INSERT INTO party.members (player_id, party_id, ready, joined_at, lease_until)
+    VALUES (p_player, p_party, 'not_ready', clock_timestamp(),
+            clock_timestamp() + make_interval(secs => p_lease_secs));
+    v_revision := nextval('party.revision_seq');
+    UPDATE party.parties SET revision = v_revision WHERE id = p_party;
+    INSERT INTO party.player_revisions (player_id, revision) VALUES (p_player, v_revision)
+    ON CONFLICT (player_id) DO UPDATE SET revision = EXCLUDED.revision;
+    RETURN QUERY SELECT 'joined'::text, v_revision;
+END;
 $$;"#;
 
 /// The durable purge subscription: a contract, renaming it abandons the checkpoint.

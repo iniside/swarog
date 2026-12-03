@@ -5,7 +5,8 @@
 use opsapi::Status;
 use partyapi::{Player as _, MAX_MEMBERS, NOT_READY, READY};
 
-use crate::service::ALREADY_IN_PARTY;
+use crate::service::{ALREADY_IN_PARTY, INVITE_NOT_FOUND};
+use crate::store::Accepted;
 use crate::tests::*;
 
 const UNKNOWN_UUID: &str = "11111111-1111-4111-8111-111111111111";
@@ -186,9 +187,9 @@ async fn create_while_in_a_party_is_conflict() {
     }).await;
 }
 
-/// Once-wrong branch: the `MAX_MEMBERS` cap and its rollback. The ninth player is `Conflict`
-/// and the invite SURVIVES (the consume rolled back with the tx), so the player can accept
-/// once a slot frees; accept is single-use.
+/// Once-wrong branch: the `MAX_MEMBERS` cap. The ninth player is `Conflict` and the invite
+/// SURVIVES (a full party writes nothing), so the player can accept once a slot frees; accept
+/// is single-use.
 #[tokio::test(flavor = "multi_thread")]
 async fn accept_into_a_full_party_is_conflict_keeps_the_invite_and_a_free_slot_admits() {
     let Some(pool) = test_pool().await else { return };
@@ -217,6 +218,46 @@ async fn accept_into_a_full_party_is_conflict_keeps_the_invite_and_a_free_slot_a
         assert_eq!(joined.members.len(), MAX_MEMBERS as usize);
         assert!(!invite_exists(&fx.pool, &late_invite).await, "accept consumes the invite");
         assert_status(fx.svc.accept(who(&late), late_invite).await, Status::NotFound, "second accept");
+    }).await;
+}
+
+/// Once-wrong branch: `party.accept`'s precedence. An expired invite into a full party is
+/// `no_invite` (NotFound), not `full` (Conflict): the invite check runs before the count.
+#[tokio::test(flavor = "multi_thread")]
+async fn accept_with_an_expired_invite_into_a_full_party_is_not_found() {
+    let Some(pool) = test_pool().await else { return };
+    Fixture::new(&pool).await.run(|fx| async move {
+        let leader = fx.player();
+        let party = create_party(&fx, &leader).await;
+        for _ in 1..MAX_MEMBERS - 1 {
+            let p = fx.player();
+            join(&fx, &leader, &p).await;
+        }
+        let [late, last] = fx.players();
+        let late_invite = invite_id(&fx, &leader, &late).await;
+        join(&fx, &leader, &last).await;
+        sqlx::query(
+            "UPDATE party.invites SET expires_at = now() - interval '1 second' WHERE id = $1::uuid",
+        )
+        .bind(&late_invite)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+
+        let outcome = fx
+            .svc
+            .store
+            .accept(&fx.pool, &late, &party, &late_invite, 60, MAX_MEMBERS as i32)
+            .await
+            .unwrap();
+        assert!(
+            matches!(outcome, Accepted::NoInvite),
+            "an expired invite is checked before the count"
+        );
+        let err = fx.svc.accept(who(&late), late_invite).await.unwrap_err();
+        assert_eq!(err.status, Status::NotFound);
+        assert_eq!(err.msg, INVITE_NOT_FOUND);
+        assert!(party_of(&fx.pool, &late).await.is_none());
     }).await;
 }
 
@@ -519,7 +560,7 @@ async fn every_member_op_renews_the_lease_and_reads_never_stamp_or_push() {
 /// Once-wrong branch: the "no party" view's revision. A `get` answered before an `accept`
 /// commits carries the player's previous revision, STRICTLY below the accept's; and leaving
 /// X then accepting into Y gives a Y snapshot above the "left X" revision. The accept is
-/// held uncommitted (the production `join_tx` in a test-owned tx) so the read provably
+/// held uncommitted (the production `party.accept` in a test-owned tx) so the read provably
 /// precedes its commit.
 #[tokio::test(flavor = "multi_thread")]
 async fn no_party_get_before_a_concurrent_accept_is_strictly_below_the_accepts_revision() {
@@ -532,9 +573,10 @@ async fn no_party_get_before_a_concurrent_accept_is_strictly_below_the_accepts_r
         join(&fx, &leader_x, &player).await;
         let left_x = fx.svc.leave(who(&player)).await.unwrap();
         assert!(is_no_party(&left_x));
+        let invite_y = invite_id(&fx, &leader_y, &player).await;
 
         let mut tx = hold_party_lock(&fx, &party_y).await;
-        let accept_revision = fx.svc.store.join_tx(&mut tx, &party_y, &player, 60).await.unwrap();
+        let accept_revision = accept_in(&fx, &mut tx, &party_y, &player, &invite_y).await;
 
         let stale = fx.svc.get(who(&player)).await.unwrap();
         assert!(is_no_party(&stale), "the uncommitted join is invisible");

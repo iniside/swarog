@@ -1,4 +1,4 @@
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 
 use crate::sweep::{SWEEP_ACQUIRE_DEADLINE, SWEEP_STATEMENT_TIMEOUT};
 
@@ -253,22 +253,6 @@ impl Store {
         Ok(())
     }
 
-    /// `true` once this player's deletion tombstone is committed. A plain read: its caller
-    /// holds [`Store::lock_player_tx`] first, so the purge either committed before the read or
-    /// waits for the caller's transaction.
-    pub(crate) async fn is_player_purged_tx(
-        &self,
-        conn: &mut PgConnection,
-        player_id: &str,
-    ) -> Result<bool, sqlx::Error> {
-        let found: Option<i32> =
-            sqlx::query_scalar("SELECT 1 FROM party.purged_players WHERE player_id = $1::uuid")
-                .bind(player_id)
-                .fetch_optional(&mut *conn)
-                .await?;
-        Ok(found.is_some())
-    }
-
     /// The permanent deletion tombstone; a redelivery is a no-op.
     pub(crate) async fn plant_purged_player_tx(
         &self,
@@ -321,103 +305,71 @@ impl Store {
         Ok(found.is_some())
     }
 
-    pub(crate) async fn count_members_tx(
-        &self,
-        conn: &mut PgConnection,
-        party_id: &str,
-    ) -> Result<i64, sqlx::Error> {
-        sqlx::query_scalar("SELECT count(*)::bigint FROM party.members WHERE party_id = $1::uuid")
-            .bind(party_id)
-            .fetch_one(&mut *conn)
-            .await
-    }
-
     async fn next_revision_tx(&self, conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
         sqlx::query_scalar("SELECT nextval('party.revision_seq')")
             .fetch_one(&mut *conn)
             .await
     }
 
-    async fn record_player_revision_tx(
+    /// A new party led by `player_id`, under the player lock. A `23505` means the player is
+    /// already in a party.
+    pub(crate) async fn create<'e>(
         &self,
-        conn: &mut PgConnection,
+        exec: impl PgExecutor<'e>,
         player_id: &str,
-        revision: i64,
-    ) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "INSERT INTO party.player_revisions (player_id, revision) VALUES ($1::uuid, $2) \
-             ON CONFLICT (player_id) DO UPDATE SET revision = EXCLUDED.revision",
+        lease_secs: i64,
+    ) -> Result<Created, sqlx::Error> {
+        let (outcome, party_id): (String, Option<String>) = sqlx::query_as(
+            "SELECT out_outcome, out_party_id::text \
+               FROM party.create($1::uuid, $2, $3::double precision)",
         )
         .bind(player_id)
-        .bind(revision)
-        .execute(&mut *conn)
+        .bind(player_lock_key(player_id))
+        .bind(lease_secs)
+        .fetch_one(exec)
         .await?;
-        Ok(())
+        match (outcome.as_str(), party_id) {
+            ("created", Some(party_id)) => Ok(Created::Created(party_id)),
+            ("purged", _) => Ok(Created::Purged),
+            _ => Err(sqlx::Error::Protocol(format!(
+                "party.create answered an unknown outcome {outcome:?}"
+            ))),
+        }
     }
 
-    async fn insert_member_tx(
+    /// Consumes `invite_id` and adds `player_id` to `party_id`, under the player lock then
+    /// the party lock. A `23505` means the player is already in a party.
+    pub(crate) async fn accept<'e>(
         &self,
-        conn: &mut PgConnection,
+        exec: impl PgExecutor<'e>,
         player_id: &str,
-        party_id: Option<&str>,
+        party_id: &str,
+        invite_id: &str,
         lease_secs: i64,
-    ) -> Result<String, sqlx::Error> {
-        sqlx::query_scalar(
-            "INSERT INTO party.members (player_id, party_id, ready, joined_at, lease_until) \
-             VALUES ($1::uuid, coalesce($2::uuid, gen_random_uuid()), 'not_ready', \
-                     clock_timestamp(), \
-                     clock_timestamp() + make_interval(secs => $3::double precision)) \
-             RETURNING party_id::text",
+        max_members: i32,
+    ) -> Result<Accepted, sqlx::Error> {
+        let (outcome, revision): (String, Option<i64>) = sqlx::query_as(
+            "SELECT out_outcome, out_revision \
+               FROM party.accept($1::uuid, $2::uuid, $3::uuid, $4, $5, $6::double precision, $7)",
         )
         .bind(player_id)
         .bind(party_id)
+        .bind(invite_id)
+        .bind(player_lock_key(player_id))
+        .bind(party_lock_key(party_id))
         .bind(lease_secs)
-        .fetch_one(&mut *conn)
-        .await
-    }
-
-    /// A new party led by `player_id`. A `23505` means the player is already in a party.
-    /// Answers `(party_id, revision)`.
-    pub(crate) async fn create_tx(
-        &self,
-        conn: &mut PgConnection,
-        player_id: &str,
-        lease_secs: i64,
-    ) -> Result<(String, i64), sqlx::Error> {
-        let party_id = self
-            .insert_member_tx(conn, player_id, None, lease_secs)
-            .await?;
-        let revision = self.next_revision_tx(conn).await?;
-        sqlx::query(
-            "INSERT INTO party.parties (id, leader_id, revision) VALUES ($1::uuid, $2::uuid, $3)",
-        )
-        .bind(&party_id)
-        .bind(player_id)
-        .bind(revision)
-        .execute(&mut *conn)
+        .bind(max_members)
+        .fetch_one(exec)
         .await?;
-        self.record_player_revision_tx(conn, player_id, revision).await?;
-        Ok((party_id, revision))
-    }
-
-    /// Adds `player_id` to a LOCKED party. A `23505` means the player is already in a party.
-    pub(crate) async fn join_tx(
-        &self,
-        conn: &mut PgConnection,
-        party_id: &str,
-        player_id: &str,
-        lease_secs: i64,
-    ) -> Result<i64, sqlx::Error> {
-        self.insert_member_tx(conn, player_id, Some(party_id), lease_secs)
-            .await?;
-        let revision = self.next_revision_tx(conn).await?;
-        sqlx::query("UPDATE party.parties SET revision = $2 WHERE id = $1::uuid")
-            .bind(party_id)
-            .bind(revision)
-            .execute(&mut *conn)
-            .await?;
-        self.record_player_revision_tx(conn, player_id, revision).await?;
-        Ok(revision)
+        match (outcome.as_str(), revision) {
+            ("joined", Some(_)) => Ok(Accepted::Joined),
+            ("purged", _) => Ok(Accepted::Purged),
+            ("no_invite", _) => Ok(Accepted::NoInvite),
+            ("full", _) => Ok(Accepted::Full),
+            _ => Err(sqlx::Error::Protocol(format!(
+                "party.accept answered an unknown outcome {outcome:?}"
+            ))),
+        }
     }
 
     /// Stamps a LOCKED party whose roster this transaction did not change (promote,
@@ -578,28 +530,6 @@ impl Store {
         .await
     }
 
-    /// Consumes the invite under its party's lock; `false` when it is gone, expired or no
-    /// longer the caller's.
-    pub(crate) async fn consume_invite_tx(
-        &self,
-        conn: &mut PgConnection,
-        invite_id: &str,
-        invitee_id: &str,
-        party_id: &str,
-    ) -> Result<bool, sqlx::Error> {
-        let done = sqlx::query(
-            "DELETE FROM party.invites \
-              WHERE id = $1::uuid AND invitee_id = $2::uuid AND party_id = $3::uuid \
-                AND expires_at > now()",
-        )
-        .bind(invite_id)
-        .bind(invitee_id)
-        .bind(party_id)
-        .execute(&mut *conn)
-        .await?;
-        Ok(done.rows_affected() == 1)
-    }
-
     /// Issues or reissues (fresh TTL, same id) the invite of `invitee_id` to a LOCKED party.
     pub(crate) async fn upsert_invite_tx(
         &self,
@@ -745,4 +675,16 @@ pub(crate) struct Removal {
     pub(crate) removed: Vec<String>,
     pub(crate) revision: i64,
     pub(crate) dissolved: bool,
+}
+
+pub(crate) enum Created {
+    Created(String),
+    Purged,
+}
+
+pub(crate) enum Accepted {
+    Joined,
+    Purged,
+    NoInvite,
+    Full,
 }

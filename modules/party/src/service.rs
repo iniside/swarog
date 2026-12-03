@@ -12,7 +12,7 @@ use sqlx::{PgConnection, Postgres, Transaction};
 
 use crate::internal;
 use crate::sweep::{SWEEP_ACQUIRE_DEADLINE, SWEEP_LOOKUP_TIMEOUT, SWEEP_STATEMENT_TIMEOUT};
-use crate::store::{is_unique_violation, InviteRow, Removal, Store, ViewRow};
+use crate::store::{is_unique_violation, Accepted, Created, InviteRow, Removal, Store, ViewRow};
 
 /// The ONE answer for a party, invite or member the caller may not see or act on: a 403
 /// would confirm the id names something real.
@@ -278,23 +278,6 @@ impl Service {
         Ok(view_of(&mine, &summaries))
     }
 
-    /// Takes the caller's player lock and answers `NotFound(what)` when the deletion tombstone is
-    /// committed, so a deleted player's still-verifying token cannot create or join a party. The
-    /// lock is held to the end of `tx`, ahead of any party lock the caller takes next; dropping
-    /// `tx` on the refusal rolls it back.
-    async fn refuse_purged_tx(
-        &self,
-        tx: &mut Transaction<'static, Postgres>,
-        me: &str,
-        what: &'static str,
-    ) -> Result<(), Error> {
-        self.store.lock_player_tx(tx, me).await.map_err(internal)?;
-        if self.store.is_player_purged_tx(tx, me).await.map_err(internal)? {
-            return Err(Error::not_found(what));
-        }
-        Ok(())
-    }
-
     /// Applies the leave rule for a deleted player on the delivery connection: plants the
     /// permanent `party.purged_players` tombstone under the player lock (so `create` and `accept`
     /// refuse the player from then on), stamps the party, drops every invite to or from the
@@ -386,14 +369,15 @@ impl Service {
 impl Player for Service {
     async fn create(&self, identity: Identity) -> Result<PartyView, Error> {
         let me = Service::caller(&identity)?;
-        let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        self.refuse_purged_tx(&mut tx, &me, NOT_FOUND).await?;
-        let (party_id, _) = self
+        let party_id = match self
             .store
-            .create_tx(&mut tx, &me, self.lease_secs)
+            .create(&self.store.pool, &me, self.lease_secs)
             .await
-            .map_err(write_error)?;
-        tx.commit().await.map_err(internal)?;
+            .map_err(write_error)?
+        {
+            Created::Created(party_id) => party_id,
+            Created::Purged => return Err(Error::not_found(NOT_FOUND)),
+        };
         self.respond(
             &me,
             Fanout {
@@ -517,35 +501,27 @@ impl Player for Service {
             .map_err(internal)?
             .ok_or_else(|| Error::not_found(INVITE_NOT_FOUND))?;
 
-        let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        self.refuse_purged_tx(&mut tx, &me, INVITE_NOT_FOUND).await?;
-        self.store
-            .lock_party_tx(&mut tx, &party_id)
-            .await
-            .map_err(internal)?;
-        if !self
+        match self
             .store
-            .consume_invite_tx(&mut tx, &invite_id, &me, &party_id)
+            .accept(
+                &self.store.pool,
+                &me,
+                &party_id,
+                &invite_id,
+                self.lease_secs,
+                MAX_MEMBERS as i32,
+            )
             .await
-            .map_err(internal)?
+            .map_err(write_error)?
         {
-            tx.rollback().await.map_err(internal)?;
-            return Err(Error::not_found(INVITE_NOT_FOUND));
+            Accepted::Joined => {}
+            Accepted::Purged | Accepted::NoInvite => {
+                return Err(Error::not_found(INVITE_NOT_FOUND))
+            }
+            Accepted::Full => {
+                return Err(Error::conflict(format!("party is full ({MAX_MEMBERS} members)")))
+            }
         }
-        let count = self
-            .store
-            .count_members_tx(&mut tx, &party_id)
-            .await
-            .map_err(internal)?;
-        if count >= MAX_MEMBERS {
-            tx.rollback().await.map_err(internal)?;
-            return Err(Error::conflict(format!("party is full ({MAX_MEMBERS} members)")));
-        }
-        self.store
-            .join_tx(&mut tx, &party_id, &me, self.lease_secs)
-            .await
-            .map_err(write_error)?;
-        tx.commit().await.map_err(internal)?;
         self.respond(
             &me,
             Fanout {

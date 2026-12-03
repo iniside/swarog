@@ -26,18 +26,19 @@ async fn leader_count(pool: &sqlx::PgPool, player: &str) -> i64 {
         .unwrap()
 }
 
-/// Once-wrong branch: the `23505` mapping in `create`. `create` parks on the PK while another
-/// transaction's join of the same player is uncommitted, and when that commits the loser must
-/// answer `Conflict` ("already in a party"), not `Internal`, and leave no party of its own.
-/// The winner's insert is the production `join_tx`, held uncommitted in a test-owned tx.
+/// Once-wrong branch: the `23505` mapping in `create`. `create` parks on the player lock while
+/// another transaction's accept of the same player is uncommitted, and when that commits the
+/// loser must answer `Conflict` ("already in a party"), not `Internal`, and leave no party of
+/// its own. The winner is the production `party.accept`, held uncommitted in a test-owned tx.
 #[tokio::test(flavor = "multi_thread")]
 async fn create_losing_to_an_uncommitted_join_is_conflict_not_internal() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
         let [leader, player] = fx.players();
         let party = create_party(&fx, &leader).await;
+        let invite = invite_id(&fx, &leader, &player).await;
         let mut tx = hold_party_lock(&fx, &party).await;
-        fx.svc.store.join_tx(&mut tx, &party, &player, 60).await.unwrap();
+        accept_in(&fx, &mut tx, &party, &player, &invite).await;
 
         let racer = fx.racer(2);
         let svc = racer.svc.clone();
@@ -55,10 +56,10 @@ async fn create_losing_to_an_uncommitted_join_is_conflict_not_internal() {
 }
 
 /// Once-wrong branch: the `23505` mapping in `accept` (the other direction). `accept` is held
-/// at its party lock, a writer that does NOT take the player lock (the production `create_tx`
-/// run bare: `create` itself would now park behind the accept's player lock) commits the same
-/// player's party first, and the released accept's `join_tx` insert hits the PK: `Conflict`,
-/// with the accept's invite consume rolled back and nothing pushed by the loser.
+/// at its party lock, a writer that does NOT take the player lock (a bare member insert:
+/// `create` itself would park behind the accept's player lock) commits the same player's
+/// party first, and the released accept's member insert hits the PK: `Conflict`, with the
+/// accept's invite delete rolled back and nothing pushed by the loser.
 #[tokio::test(flavor = "multi_thread")]
 async fn accept_losing_to_a_create_is_conflict_and_keeps_its_invite() {
     let Some(pool) = test_pool().await else { return };
@@ -74,9 +75,16 @@ async fn accept_losing_to_a_create_is_conflict_and_keeps_its_invite() {
         let accept = tokio::spawn(async move { svc.accept(who(&p), i).await });
         wait_blocked(&fx.pool, &racer.app).await;
 
-        let mut other = fx.pool.begin().await.unwrap();
-        let (created, _) = fx.svc.store.create_tx(&mut other, &player, 60).await.unwrap();
-        other.commit().await.unwrap();
+        let created: String = sqlx::query_scalar(
+            "INSERT INTO party.members (player_id, party_id, ready, joined_at, lease_until) \
+             VALUES ($1::uuid, gen_random_uuid(), 'not_ready', now(), \
+                     now() + interval '60 seconds') \
+             RETURNING party_id::text",
+        )
+        .bind(&player)
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
         tx.rollback().await.unwrap();
 
         let err = finish("accept", accept).await.expect_err("the PK loser must fail");
@@ -179,7 +187,7 @@ async fn leave_x_racing_create_stamps_the_create_above_the_leave() {
 }
 
 /// Once-wrong branch: the same ordering for `accept` into Y while the player leaves X: the
-/// accept's `join_tx` INSERT parks behind the leave's uncommitted DELETE of the player's row,
+/// accept's member INSERT parks behind the leave's uncommitted DELETE of the player's row,
 /// so its revision is drawn after the leave's and lands strictly above it.
 #[tokio::test(flavor = "multi_thread")]
 async fn leave_x_racing_accept_into_y_stamps_the_join_above_the_leave() {
@@ -283,6 +291,7 @@ async fn a_member_who_changes_party_while_waiting_for_the_lock_is_retried_agains
         let party_x = create_party(&fx, &leader_x).await;
         let party_y = create_party(&fx, &leader_y).await;
         join(&fx, &leader_x, &player).await;
+        let invite_y = invite_id(&fx, &leader_y, &player).await;
 
         let mut tx = hold_party_lock(&fx, &party_x).await;
         let racer = fx.racer(2);
@@ -291,8 +300,7 @@ async fn a_member_who_changes_party_while_waiting_for_the_lock_is_retried_agains
         wait_blocked(&fx.pool, &racer.app).await;
 
         fx.svc.store.remove_member_tx(&mut tx, &party_x, &player).await.unwrap().unwrap();
-        fx.svc.store.lock_party_tx(&mut tx, &party_y).await.unwrap();
-        fx.svc.store.join_tx(&mut tx, &party_y, &player, 60).await.unwrap();
+        accept_in(&fx, &mut tx, &party_y, &player, &invite_y).await;
         tx.commit().await.unwrap();
 
         let view = finish("set_ready", set_ready).await.expect("the retry must apply to the new party");
@@ -313,6 +321,7 @@ async fn a_leave_whose_party_changes_before_the_lock_retries_against_the_new_par
         let party_x = create_party(&fx, &leader_x).await;
         let party_y = create_party(&fx, &leader_y).await;
         join(&fx, &leader_x, &player).await;
+        let invite_y = invite_id(&fx, &leader_y, &player).await;
 
         let mut tx = hold_party_lock(&fx, &party_x).await;
         let racer = fx.racer(2);
@@ -321,8 +330,7 @@ async fn a_leave_whose_party_changes_before_the_lock_retries_against_the_new_par
         wait_blocked(&fx.pool, &racer.app).await;
 
         let moved = fx.svc.store.remove_member_tx(&mut tx, &party_x, &player).await.unwrap().unwrap();
-        fx.svc.store.lock_party_tx(&mut tx, &party_y).await.unwrap();
-        let joined = fx.svc.store.join_tx(&mut tx, &party_y, &player, 60).await.unwrap();
+        let joined = accept_in(&fx, &mut tx, &party_y, &player, &invite_y).await;
         tx.commit().await.unwrap();
 
         let left = finish("leave", leave).await.expect("the retry must leave the new party");

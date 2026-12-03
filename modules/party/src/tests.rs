@@ -616,6 +616,32 @@ pub(crate) async fn join(fx: &Fixture, leader: &str, member: &str) -> PartyView 
     fx.svc.accept(who(member), invite).await.unwrap()
 }
 
+/// The production `party.accept` inside the caller's transaction, left uncommitted; returns the
+/// join's revision.
+pub(crate) async fn accept_in(
+    fx: &Fixture,
+    tx: &mut Transaction<'static, Postgres>,
+    party_id: &str,
+    player: &str,
+    invite: &str,
+) -> i64 {
+    let outcome = fx
+        .svc
+        .store
+        .accept(&mut **tx, player, party_id, invite, 60, partyapi::MAX_MEMBERS as i32)
+        .await
+        .unwrap();
+    assert!(
+        matches!(outcome, crate::store::Accepted::Joined),
+        "accept_in: the invite must admit {player} into {party_id}"
+    );
+    sqlx::query_scalar("SELECT revision FROM party.player_revisions WHERE player_id = $1::uuid")
+        .bind(player)
+        .fetch_one(&mut **tx)
+        .await
+        .unwrap()
+}
+
 pub(crate) async fn party_of(pool: &PgPool, player: &str) -> Option<String> {
     sqlx::query_scalar("SELECT party_id::text FROM party.members WHERE player_id = $1::uuid")
         .bind(player)
