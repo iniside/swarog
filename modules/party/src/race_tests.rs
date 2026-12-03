@@ -446,3 +446,31 @@ async fn a_view_blocked_on_the_members_table_is_untorn() {
 async fn a_view_blocked_on_the_parties_table_is_untorn() {
     view_blocked_on_locked_table_is_untorn("parties").await;
 }
+
+/// Stages the coalesce fallback of the renew-and-view statement: the member's row is deleted in
+/// an uncommitted transaction, the heartbeat's UPDATE parks on it, and after the commit it still answers the lease.
+#[tokio::test(flavor = "multi_thread")]
+async fn heartbeat_parked_on_a_deleted_member_row_still_answers_a_lease() {
+    let Some(pool) = test_pool().await else { return };
+    Fixture::new(&pool).await.run(|fx| async move {
+        let [leader, member] = fx.players();
+        create_party(&fx, &leader).await;
+        join(&fx, &leader, &member).await;
+        let mut tx = fx.pool.begin().await.unwrap();
+        sqlx::query("DELETE FROM party.members WHERE player_id = $1::uuid")
+            .bind(&member)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+
+        let racer = fx.racer(2);
+        let (svc, p) = (racer.svc.clone(), member.clone());
+        let beat = tokio::spawn(async move { svc.heartbeat(who(&p)).await });
+        wait_blocked(&fx.pool, &racer.app).await;
+        assert!(!beat.is_finished(), "the heartbeat must park on the deleted row");
+        tx.commit().await.unwrap();
+
+        let view = finish("heartbeat", beat).await.unwrap();
+        assert!(!view.lease_until.is_empty(), "the lease falls back to the pre-renew row");
+    }).await;
+}
