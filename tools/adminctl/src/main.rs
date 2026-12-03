@@ -89,7 +89,7 @@ fn resolve_password(stdin_flag: bool) -> Result<String> {
         (false, Some(pw)) => Ok(pw),
         (false, None) => Err(anyhow!(
             "adminctl: no password supplied — pass --password-stdin (one line on stdin) \
-             or set ADMINCTL_PASSWORD (use ./install.sh for a no-echo prompt)"
+             or set ADMINCTL_PASSWORD (in a checkout, ./install.sh prompts without echo)"
         )),
     }
 }
@@ -122,7 +122,7 @@ async fn cmd_set_role(pool: &PgPool, username: &str, role: &str) -> Result<()> {
 async fn cmd_list(pool: &PgPool) -> Result<()> {
     let users = list_users(pool).await?;
     if users.is_empty() {
-        println!("(no admin users — run ./install.sh <username> to create one)");
+        println!("(no admin users — create one with: adminctl create-user <username> --role admin)");
         return Ok(());
     }
     println!("{:<32} {:<10} CREATED AT", "USERNAME", "ROLE");

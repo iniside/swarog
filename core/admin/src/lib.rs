@@ -24,7 +24,7 @@
 //!
 //! `ADMIN_OPEN=1` (explicit-only dev knob, loud warn) disables sessions AND CSRF —
 //! a deliberately open local portal. Zero admin users is a WARNED boot, not a
-//! failure: run `./install.sh` (adminctl) to mint one.
+//! failure: `adminctl create-user` mints one (an installer's `--admin` runs it).
 //!
 //! Routes (mounted via `ctx.mount`, security headers on these routers only):
 //! `GET /admin/assets/{tokens.css,bundle.css,portal.css,admin.js,htmx.min.js}` (ungated),
@@ -437,7 +437,7 @@ impl Module for Admin {
     }
 
     /// First I/O: a zero-user table is a WARNED boot (the operator runs
-    /// `./install.sh` / `adminctl create-user`), never a startup failure — the old
+    /// `adminctl create-user`), never a startup failure — the old
     /// `ADMIN_USER` fail-closed env gate is gone. Also forces the argon2
     /// `DUMMY_HASH` LazyLock on a `spawn_blocking` thread (#8: first I/O/CPU
     /// belongs here), so the first unknown-user login never pays the 64 MiB
@@ -462,7 +462,7 @@ impl Module for Admin {
             .await?;
         if n == 0 {
             tracing::warn!(
-                "admin: no admin users exist — run ./install.sh (tools/adminctl create-user) to mint one; every login will fail until then"
+                "admin: no admin users exist — create one with `adminctl create-user <name> --role admin` (an installer's --admin flag runs it); every login will fail until then"
             );
         }
 
