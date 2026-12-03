@@ -509,16 +509,16 @@ fn resolve_pool_max(raw: Option<&str>) -> u32 {
         .unwrap_or(DEFAULT_DB_POOL_MAX)
 }
 
-/// Fails loudly when a DB-backed process is configured below the migrate floor. Named
-/// separately from parsing so both `run` and the unit tests exercise the SAME decision
-/// authority (the two-phase migrate holds the lock connection while modules migrate on
-/// their own pool connections — a pool of 1 self-deadlocks).
 fn pool_options(cfg: &Config) -> PgPoolOptions {
     PgPoolOptions::new()
         .max_connections(cfg.db_pool_max)
         .test_before_acquire(false)
 }
 
+/// Fails loudly when a DB-backed process is configured below the migrate floor. Named
+/// separately from parsing so both `run` and the unit tests exercise the SAME decision
+/// authority (the two-phase migrate holds the lock connection while modules migrate on
+/// their own pool connections — a pool of 1 self-deadlocks).
 fn validate_pool_max(db_pool_max: u32) -> anyhow::Result<()> {
     if db_pool_max < MIN_DB_POOL_MAX {
         anyhow::bail!(

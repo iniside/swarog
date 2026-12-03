@@ -280,8 +280,7 @@ pub(crate) fn render_v2_ddl(lock_timeout: &str) -> String {
 /// that same pooled connection would see every statement rejected with
 /// "current transaction is aborted" until a ROLLBACK runs (confirmed by
 /// `migrate_lock_timeout_fails_fast_without_poisoning_pool`'s
-/// `max_connections(1)` reuse probe — sqlx's own `test_before_acquire` ping
-/// does NOT clear this on its own). `Transaction`'s `Drop` issues a
+/// `max_connections(1)` reuse probe). `Transaction`'s `Drop` issues a
 /// best-effort ROLLBACK whenever it goes out of scope without `commit()`, so
 /// an early `?` return on ANY statement failure cleans up automatically —
 /// the pool never gets back a poisoned connection.
@@ -292,13 +291,11 @@ pub(crate) fn render_v2_ddl(lock_timeout: &str) -> String {
 /// `PoolConnection::detach()` so the unknown-state session could never serve
 /// a later borrower. This `sqlx::Transaction`-based executor delegates that
 /// edge to sqlx: `Transaction::drop`'s best-effort ROLLBACK has no
-/// explicit-detach fallback. A connection whose ROLLBACK failed never serves
-/// the next borrower because sqlx pings it on release
-/// (`sqlx-core-0.8.6/src/pool/connection.rs:307-322`, `return_to_pool`, which
-/// runs unconditionally and `close_hard`s the connection when the ping
-/// errors), not because of `test_before_acquire`: the production pool
-/// disables the acquire ping (`core/app` `pool_options`), so this guarantee
-/// does not depend on that option. The release ping does not clear a
+/// explicit-detach fallback. In practice a dead or protocol-broken connection
+/// whose ROLLBACK failed is discarded by sqlx's release ping
+/// (`sqlx-core-0.8.6/src/pool/connection.rs:307-322`, `return_to_pool`
+/// `close_hard`s it when the ping errors); the production pool disables the
+/// acquire ping (`core/app` `pool_options`). The release ping does not clear a
 /// live-but-aborted transaction (why the Drop-ROLLBACK is still needed); it
 /// does catch a dead connection (why the explicit detach no longer is).
 ///
