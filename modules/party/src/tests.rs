@@ -807,6 +807,23 @@ async fn lease_env_non_unicode_fails() {
     assert!(err.contains("not valid unicode"), "got {err}");
 }
 
+/// Once-wrong branch: the removal functions ship as `CREATE OR REPLACE`, so a second
+/// `migrate` on a schema that already holds them re-applies them instead of failing boot.
+#[tokio::test(flavor = "multi_thread")]
+async fn migrate_twice_reapplies_the_removal_functions() {
+    let Some(pool) = test_pool().await else { return };
+    ensure_schema(&pool).await;
+    ensure_schema(&pool).await;
+    let found: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace \
+          WHERE n.nspname = 'party' AND p.proname IN ('settle_removal', 'remove_member', 'leave')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(found, 3);
+}
+
 /// Once-wrong branch: a bad value must fail `register` (startup), not first use; and a good
 /// value must reach the `Service` the module provides (the lease the rows actually carry).
 #[tokio::test(flavor = "multi_thread")]

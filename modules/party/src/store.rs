@@ -211,6 +211,11 @@ impl Store {
         self.renew_tx(&mut conn, player_id, lease_secs).await
     }
 
+    pub(crate) async fn party_of(&self, player_id: &str) -> Result<Option<String>, sqlx::Error> {
+        let mut conn = self.pool.acquire().await?;
+        self.party_of_tx(&mut conn, player_id).await
+    }
+
     pub(crate) async fn party_of_tx(
         &self,
         conn: &mut PgConnection,
@@ -327,11 +332,12 @@ impl Store {
             .await
     }
 
-    /// The ONE source of a revision. Callers reach it only through [`Store::create_tx`],
-    /// [`Store::join_tx`], [`Store::remove_member_tx`], [`Store::remove_expired_tx`] and
-    /// [`Store::stamp_tx`], each of which runs its `members` INSERT/DELETE first: an INSERT of
-    /// a player's row waits out a concurrent uncommitted DELETE of it, so drawing after the
-    /// write is what puts a player's join strictly above their concurrent leave.
+    /// The ONE source of a revision. Its callers are [`Store::create_tx`], [`Store::join_tx`],
+    /// [`Store::stamp_tx`] and the SQL function `party.settle_removal` (reached through
+    /// `party.remove_member`, `party.leave` and [`Store::remove_expired_tx`]), and each runs
+    /// its `members` INSERT/DELETE first: an INSERT of a player's row waits out a concurrent
+    /// uncommitted DELETE of it, so drawing after the write is what puts a player's join
+    /// strictly above their concurrent leave.
     async fn next_revision_tx(&self, conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
         sqlx::query_scalar("SELECT nextval('party.revision_seq')")
             .fetch_one(&mut *conn)
@@ -449,18 +455,47 @@ impl Store {
         party_id: &str,
         player_id: &str,
     ) -> Result<Option<Removal>, sqlx::Error> {
-        let removed: Vec<String> = sqlx::query_scalar(
-            "DELETE FROM party.members WHERE player_id = $1::uuid AND party_id = $2::uuid \
-             RETURNING player_id::text",
+        let settled: Option<(i64, bool)> = sqlx::query_as(
+            "SELECT out_revision, out_dissolved FROM party.remove_member($1::uuid, $2::uuid)",
+        )
+        .bind(party_id)
+        .bind(player_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        Ok(settled.map(|(revision, dissolved)| Removal {
+            removed: vec![player_id.to_string()],
+            revision,
+            dissolved,
+        }))
+    }
+
+    /// Takes the party lock and removes `player_id` in ONE autocommit call. `None` when the
+    /// player is no longer a member of `party_id` once the lock is held.
+    pub(crate) async fn leave(
+        &self,
+        player_id: &str,
+        party_id: &str,
+    ) -> Result<Option<Removal>, sqlx::Error> {
+        let (outcome, revision, dissolved): (String, Option<i64>, Option<bool>) = sqlx::query_as(
+            "SELECT out_outcome, out_revision, out_dissolved \
+               FROM party.leave($1::uuid, $2::uuid, $3)",
         )
         .bind(player_id)
         .bind(party_id)
-        .fetch_all(&mut *conn)
+        .bind(party_lock_key(party_id))
+        .fetch_one(&self.pool)
         .await?;
-        if removed.is_empty() {
-            return Ok(None);
+        match (outcome.as_str(), revision, dissolved) {
+            ("left", Some(revision), Some(dissolved)) => Ok(Some(Removal {
+                removed: vec![player_id.to_string()],
+                revision,
+                dissolved,
+            })),
+            ("moved", _, _) => Ok(None),
+            _ => Err(sqlx::Error::Protocol(format!(
+                "party.leave answered an unknown outcome {outcome:?}"
+            ))),
         }
-        self.settle_removal_tx(conn, party_id, removed).await.map(Some)
     }
 
     /// Removes every member of a LOCKED party whose lease has expired, re-checked against
@@ -484,56 +519,27 @@ impl Store {
         self.settle_removal_tx(conn, party_id, removed).await.map(Some)
     }
 
-    /// The leave rule after the DELETEs: the leader stays if still a member, else the
-    /// earliest `(joined_at, player_id)` remaining member leads; no member left dissolves the
-    /// party and its invites. Every removed player's `player_revisions` takes the stamp.
+    /// The leave rule after the DELETEs (`party.settle_removal`): the leader stays if still a
+    /// member, else the earliest `(joined_at, player_id)` remaining member leads; no member
+    /// left dissolves the party and its invites. Every removed player's `player_revisions`
+    /// takes the stamp.
     async fn settle_removal_tx(
         &self,
         conn: &mut PgConnection,
         party_id: &str,
         removed: Vec<String>,
     ) -> Result<Removal, sqlx::Error> {
-        let leader: Option<String> = sqlx::query_scalar(
-            "SELECT m.player_id::text FROM party.members m \
-               JOIN party.parties p ON p.id = m.party_id \
-              WHERE m.party_id = $1::uuid \
-              ORDER BY (m.player_id = p.leader_id) DESC, m.joined_at, m.player_id \
-              LIMIT 1",
+        let (revision, dissolved): (i64, bool) = sqlx::query_as(
+            "SELECT out_revision, out_dissolved FROM party.settle_removal($1::uuid, $2::uuid[])",
         )
         .bind(party_id)
-        .fetch_optional(&mut *conn)
+        .bind(removed.as_slice())
+        .fetch_one(&mut *conn)
         .await?;
-        let revision = self.next_revision_tx(conn).await?;
-        match &leader {
-            Some(leader) => {
-                sqlx::query(
-                    "UPDATE party.parties SET revision = $2, leader_id = $3::uuid \
-                      WHERE id = $1::uuid",
-                )
-                .bind(party_id)
-                .bind(revision)
-                .bind(leader)
-                .execute(&mut *conn)
-                .await?;
-            }
-            None => {
-                sqlx::query("DELETE FROM party.invites WHERE party_id = $1::uuid")
-                    .bind(party_id)
-                    .execute(&mut *conn)
-                    .await?;
-                sqlx::query("DELETE FROM party.parties WHERE id = $1::uuid")
-                    .bind(party_id)
-                    .execute(&mut *conn)
-                    .await?;
-            }
-        }
-        for player_id in &removed {
-            self.record_player_revision_tx(conn, player_id, revision).await?;
-        }
         Ok(Removal {
             removed,
             revision,
-            dissolved: leader.is_none(),
+            dissolved,
         })
     }
 

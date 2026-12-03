@@ -572,7 +572,7 @@ impl Player for Service {
     async fn leave(&self, identity: Identity) -> Result<PartyView, Error> {
         let me = Service::caller(&identity)?;
         for _ in 0..MEMBERSHIP_ATTEMPTS {
-            let Some((mut tx, party_id)) = self.begin_locked(&me).await? else {
+            let Some(party_id) = self.store.party_of(&me).await.map_err(internal)? else {
                 // A join committed between the two reads makes the caller a member again;
                 // the contract answers "no party", so the leave is retried against it.
                 let row = self.store.player_view(&me).await.map_err(internal)?;
@@ -581,13 +581,9 @@ impl Player for Service {
                 }
                 continue;
             };
-            let removal = self
-                .store
-                .remove_member_tx(&mut tx, &party_id, &me)
-                .await
-                .map_err(internal)?
-                .ok_or_else(|| internal("membership vanished while the party was locked"))?;
-            tx.commit().await.map_err(internal)?;
+            let Some(removal) = self.store.leave(&me, &party_id).await.map_err(internal)? else {
+                continue;
+            };
             let row = if removal.dissolved {
                 None
             } else {

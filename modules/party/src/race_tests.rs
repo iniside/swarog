@@ -249,8 +249,8 @@ async fn leave_in_no_party_racing_an_accept_retries_and_removes_the_player() {
         .await
         .unwrap();
         assert!(
-            last.contains("ROLLBACK"),
-            "the gate must have paused the checkout AFTER begin_locked's no-party rollback, but the racer's last statement was {last:?}"
+            last.contains("SELECT party_id::text FROM party.members"),
+            "the gate must have paused the checkout AFTER leave's no-party party_of read, but the racer's last statement was {last:?}"
         );
 
         let joined = fx.svc.accept(who(&player), invite).await.unwrap();
@@ -299,6 +299,41 @@ async fn a_member_who_changes_party_while_waiting_for_the_lock_is_retried_agains
         assert_eq!(view.party_id, party_y);
         assert_eq!(view.members.iter().find(|m| m.player_id == player).unwrap().ready, READY);
         assert_eq!(members_of(&fx.pool, &party_x).await, vec![leader_x.clone()]);
+    }).await;
+}
+
+/// Once-wrong branch: `party.leave`'s 'moved' outcome. `leave` reads its party (X) and parks on
+/// X's lock inside the function; by the time it gets the lock the player has left X and joined
+/// Y. The function must answer 'moved' without touching X, and the retry must leave Y.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leave_whose_party_changes_before_the_lock_retries_against_the_new_party() {
+    let Some(pool) = test_pool().await else { return };
+    Fixture::new(&pool).await.run(|fx| async move {
+        let [leader_x, leader_y, player] = fx.players();
+        let party_x = create_party(&fx, &leader_x).await;
+        let party_y = create_party(&fx, &leader_y).await;
+        join(&fx, &leader_x, &player).await;
+
+        let mut tx = hold_party_lock(&fx, &party_x).await;
+        let racer = fx.racer(2);
+        let (svc, p) = (racer.svc.clone(), player.clone());
+        let leave = tokio::spawn(async move { svc.leave(who(&p)).await });
+        wait_blocked(&fx.pool, &racer.app).await;
+
+        let moved = fx.svc.store.remove_member_tx(&mut tx, &party_x, &player).await.unwrap().unwrap();
+        fx.svc.store.lock_party_tx(&mut tx, &party_y).await.unwrap();
+        let joined = fx.svc.store.join_tx(&mut tx, &party_y, &player, 60).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let left = finish("leave", leave).await.expect("the retry must leave the new party");
+        assert!(is_no_party(&left), "leave answers the no-party view: {left:?}");
+        assert!(left.revision > joined, "the answer carries the second removal's revision");
+        assert!(party_of(&fx.pool, &player).await.is_none());
+        assert_eq!(members_of(&fx.pool, &party_y).await, vec![leader_y.clone()]);
+        assert_eq!(party_row(&fx.pool, &party_y).await.unwrap(), (left.revision, leader_y.clone()));
+        assert_eq!(members_of(&fx.pool, &party_x).await, vec![leader_x.clone()]);
+        assert_eq!(party_row(&fx.pool, &party_x).await.unwrap(), (moved.revision, leader_x.clone()));
+        assert_eq!(player_rev(&fx.pool, &player).await, Some(left.revision));
     }).await;
 }
 

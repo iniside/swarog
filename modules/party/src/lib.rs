@@ -66,7 +66,58 @@ CREATE TABLE IF NOT EXISTS party.invites (
 CREATE TABLE IF NOT EXISTS party.purged_players (
     player_id uuid        PRIMARY KEY,
     purged_at timestamptz NOT NULL DEFAULT now()
-);"#;
+);
+CREATE OR REPLACE FUNCTION party.settle_removal(p_party uuid, p_removed uuid[])
+RETURNS TABLE(out_revision bigint, out_dissolved boolean)
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_leader   uuid;
+    v_revision bigint;
+BEGIN
+    SELECT m.player_id INTO v_leader
+      FROM party.members m
+      JOIN party.parties p ON p.id = m.party_id
+     WHERE m.party_id = p_party
+     ORDER BY (m.player_id = p.leader_id) DESC, m.joined_at, m.player_id
+     LIMIT 1;
+    v_revision := nextval('party.revision_seq');
+    IF v_leader IS NULL THEN
+        DELETE FROM party.invites WHERE party_id = p_party;
+        DELETE FROM party.parties WHERE id = p_party;
+    ELSE
+        UPDATE party.parties SET revision = v_revision, leader_id = v_leader WHERE id = p_party;
+    END IF;
+    INSERT INTO party.player_revisions (player_id, revision)
+    SELECT r.player_id, v_revision FROM unnest(p_removed) AS r(player_id) ORDER BY r.player_id
+    ON CONFLICT (player_id) DO UPDATE SET revision = EXCLUDED.revision;
+    RETURN QUERY SELECT v_revision, v_leader IS NULL;
+END;
+$$;
+CREATE OR REPLACE FUNCTION party.remove_member(p_party uuid, p_player uuid)
+RETURNS TABLE(out_revision bigint, out_dissolved boolean)
+LANGUAGE plpgsql AS $$
+BEGIN
+    DELETE FROM party.members WHERE player_id = p_player AND party_id = p_party;
+    IF NOT FOUND THEN
+        RETURN;
+    END IF;
+    RETURN QUERY SELECT s.out_revision, s.out_dissolved
+                   FROM party.settle_removal(p_party, ARRAY[p_player]) s;
+END;
+$$;
+-- Lock-then-read: the lock stays its own statement, ahead of remove_member's re-read.
+CREATE OR REPLACE FUNCTION party.leave(p_player uuid, p_party uuid, p_party_key bigint)
+RETURNS TABLE(out_outcome text, out_revision bigint, out_dissolved boolean)
+LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock(p_party_key);
+    RETURN QUERY SELECT 'left'::text, r.out_revision, r.out_dissolved
+                   FROM party.remove_member(p_party, p_player) r;
+    IF NOT FOUND THEN
+        RETURN QUERY SELECT 'moved'::text, NULL::bigint, NULL::boolean;
+    END IF;
+END;
+$$;"#;
 
 /// The durable purge subscription: a contract, renaming it abandons the checkpoint.
 /// `AfterRegistration`: party rows are lease-bound, so a deletion from before this module
