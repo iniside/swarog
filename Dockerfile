@@ -2,11 +2,16 @@ FROM rust:1.99.1-slim-bookworm AS builder
 ENV RUSTUP_TOOLCHAIN=1.99.1
 # The cargo profile of server and adminctl: `release`, or `profiling` for `loadgen run --profile-cpu`.
 ARG SERVER_PROFILE=release
+# The module selection: the cargo feature string of cmd/server (a profile-* name or module features, comma
+# separated; empty builds the base modules only). adminctl is built in its own cargo invocation so the
+# server's selection does not unify with adminctl's dependency features.
+ARG SWAROG_FEATURES=profile-full
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --profile "$SERVER_PROFILE" --locked -p server -p adminctl \
+    cargo build --profile "$SERVER_PROFILE" --locked -p server --no-default-features --features "$SWAROG_FEATURES" \
+    && cargo build --profile "$SERVER_PROFILE" --locked -p adminctl \
     && mkdir -p /out/acme \
     && cp "target/$SERVER_PROFILE/server" "target/$SERVER_PROFILE/adminctl" /out/
 

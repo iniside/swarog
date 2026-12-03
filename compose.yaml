@@ -36,7 +36,11 @@ services:
     restart: "no"
 
   server:
-    build: .
+    build:
+      context: .
+      args:
+        # The cargo feature string scripts/docker-install.sh records in .env; unset builds profile-full.
+        SWAROG_FEATURES: ${SWAROG_FEATURES-profile-full}
     image: swarog:local
     environment:
       - DATABASE_URL=postgres://gamebackend:${SWAROG_DB_PASSWORD:-}@postgres:5432/gamebackend?sslmode=disable
