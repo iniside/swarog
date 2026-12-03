@@ -1,6 +1,6 @@
 # Admin
 
-Last updated: 2026-12-02
+Last updated: 2026-12-03
 
 ## In progress
 
@@ -13,6 +13,12 @@ _None._
 
 ## Open
 
+- [ ] **`InvokeOutcome` fails clippy `large_enum_variant`**
+  `core/controlplane/src/lib.rs:553` (`variants!` → `InvokeOutcome`): the largest variant is at least
+  240 bytes against 24, so `clippy -D warnings` fails the verifyctl build stage (2026-12-03). Source: db-round-trips plan end, owner asked to record it (2026-12-03).
+- [ ] **`poison_consumer_is_the_id_prefix` failed once**
+  `core/admin/src/events_provider_tests.rs:256` got `eventctl: no such subscription` in verifyctl run
+  `verify-1796332560-54212-8d4e12ad` and passed in the workspace run the same day. Source: db-round-trips plan end, owner asked to record it (2026-12-03).
 - [ ] **Providers do not bound their work under the portal's invoke deadline**
   `controlplane::INVOKE_DEADLINE` (core/controlplane/src/lib.rs) tells each provider to keep its
   per-call work under it. Only the scheduler does (modules/scheduler/src/admin.rs FIRE_NOW_TOTAL).

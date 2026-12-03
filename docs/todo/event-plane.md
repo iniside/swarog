@@ -1,6 +1,6 @@
 # Event plane
 
-Last updated: 2026-11-24
+Last updated: 2026-12-03
 
 ## In progress
 
@@ -8,6 +8,20 @@ _None._
 
 ## Open
 
+- [ ] **Due-subscription probe is expensive under load**
+  Load run `run/loadgen/20261203-223441`: the db-round-trips step 6 probe (`unnest … CROSS JOIN LATERAL` over
+  `asyncevents.events`) averaged 16.6 ms and 2775 blocks per call, 57.9 s of DB time in 3482 calls; its plan
+  (`run/loadgen/20261203-223441/pg-plans.txt` #2) seq-scans `subscriptions` and walks `events_scan` once per subscription. The
+  per-subscription event fetch also went from 0.92 ms / 130 blocks to 2.09 ms / 314 blocks per call; the plane
+  spent about 131 s of DB time against about 42 s in `run/loadgen/20261203-184733`. Cause not diagnosed.
+  Source: db-round-trips plan end, owner asked to record it (2026-12-03).
+- [ ] **`drain_pass` has no due probe**
+  `core/asyncevents/src/worker.rs:502` still visits every subscription; the test driver
+  `TestTransport::deliver_all` goes through it (db-round-trips step 6 review, structural). Source: db-round-trips plan end, owner asked to record it (2026-12-03).
+- [ ] **Version overflow: reconcile rejects, `version_i32` clamps**
+  The catalog reconcile rejects a contract version above i32, while `SubEntry::version_i32`
+  (`core/asyncevents/src/transport.rs:49`) clamps it. Pre-existing, not verified at HEAD
+  (db-round-trips step 6 review). Source: db-round-trips plan end, owner asked to record it (2026-12-03).
 - [ ] **Contract golden does not pin enumerated string values**
   `tools/topiccheck/src/golden.rs:444-446` (`flatten_shape`) keeps only `key:kind`, so a rename or
   removal of a `REASON_*` value (the friends and groups reason consts) passes every gate. Fix: one

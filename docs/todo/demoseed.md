@@ -1,6 +1,6 @@
 # Demoseed
 
-Last updated: 2026-11-22
+Last updated: 2026-12-03
 
 ## In progress
 
@@ -8,6 +8,10 @@ _None._
 
 ## Open
 
+- [ ] **Scenario test does not know the review ops**
+  `tools/demoseed/src/scenarios_tests.rs:148` fails: the seed can skip eleven `review.*` ops
+  (`review.create`, `review.list`, …) the expected list lacks (workspace run and verifyctl, 2026-12-03).
+  Source: db-round-trips plan end, owner asked to record it (2026-12-03).
 - [ ] **Monolith logs empty under `devctl up`**
   DEMOSEED-03. `run/devctl/monolith.out.log` / `.err.log` stayed 0 bytes during a full demoseed run
   although the server answered every call; check whether logging is off (`RUST_LOG`) or routed

@@ -8,6 +8,11 @@ _None._
 
 ## Open
 
+- [ ] **QUIC connect failures and a 20 s+ tail under load**
+  Load run `run/loadgen/20261203-223441` (4000 players, server on 1 CPU): 1187 of 1200 QUIC connections came up (13 connect failures
+  outside calls), 3987 of 4000 players finished setup, and QUIC call maxima reached 11-29 s
+  (`notifications.markRead` 29.3 s, `accounts.me` 22.2 s) with p99 about 2.5-3.7 s. The baseline
+  `run/loadgen/20261203-184733` QUIC max was about 4-5.6 s. Not diagnosed. Source: db-round-trips plan end, owner asked to record it (2026-12-03).
 - [ ] **Cache verified access tokens in the gateway**
   PERF-01. Every op runs a full ES256 signature check on its bearer. That covers
   each HTTP request, each QUIC call, each WS invoke, and each push re-verify

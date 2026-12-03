@@ -1,6 +1,6 @@
 # Party
 
-Last updated: 2026-10-23
+Last updated: 2026-12-03
 
 ## In progress
 
@@ -8,6 +8,24 @@ _None._
 
 ## Open
 
+- [ ] **No-party `leave` takes extra round trips and races**
+  A `leave` by a player with no party should start from `player_view` and finish in one round trip, which
+  also closes the race between the lookup and the call. Structural finding of the db-round-trips step 4 review.
+  Source: db-round-trips plan end, owner asked to record it (2026-12-03).
+- [ ] **Fold `party_view` into `party.leave`**
+  `leave` makes 3 round trips; returning the view from `party.leave` makes it 2 (db-round-trips step 4 review).
+  Source: db-round-trips plan end, owner asked to record it (2026-12-03).
+- [ ] **Lease sweep makes 2 round trips per expired party**
+  `remove_expired_tx` (`modules/party/src/store.rs:449`) runs two statements for each expired party
+  (db-round-trips step 4 leftover). Source: db-round-trips plan end, owner asked to record it (2026-12-03).
+- [ ] **`invite`, `kick`, `promote` and `set_ready` make several round trips**
+  Not covered by db-round-trips; belongs to the follow-up plan that brings every module to the round-trip
+  rule. Source: db-round-trips plan end, owner asked to record it (2026-12-03).
+- [ ] **Seq scans on `party.members` under load**
+  Load run `run/loadgen/20261203-223441`: 62 673 seq scans on `party.members` (2 in the baseline `run/loadgen/20261203-184733`)
+  and 15 423 dead tuples after the run (35 before). Lead, unverified: the plpgsql functions from db-round-trips
+  steps 3-5 (`party.leave`, `remove_member`, `settle_removal`, `create`) run generic plans that pick a seq
+  scan. Source: db-round-trips plan end, owner asked to record it (2026-12-03).
 - [ ] **Socket-driven disconnect detection**
   PARTY-01. A disconnect is noticed by lease expiry, typically the lease plus
   one 5s sweep tick, not by socket close; socket-driven leases are the follow-up
