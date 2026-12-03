@@ -2,6 +2,13 @@
 //! module list, extracted so `tools/checkmodules` can build the SAME set the process
 //! boots without hand-mirroring it.
 //!
+//! The list is the build's MODULE PROFILE: the base modules (the `# base:` line of
+//! `cmd/server/Cargo.toml`) are always in it, every other entry is gated by the Cargo
+//! feature named after its `Module::name()`. The default build (`profile-full`) hosts
+//! every module in the order below; `tools/checkmodules` links this crate with default
+//! features, so its harnesses cover the full profile. `src/feature_tests.rs` ties the
+//! features to the entries and to each module's `requires()`.
+//!
 //! Two carve-outs, both required to keep the fortress/demos rules holding
 //! textually AND transitively through `tools/checkmodules`:
 //!   - **`demos/webui` is EXCLUDED here.** `main.rs` pushes it onto the returned
@@ -21,7 +28,7 @@ use std::sync::{Arc, Mutex};
 
 use lifecycle::{Module, ProcessWiring};
 
-/// The monolith hosts every module locally, so `wiring`'s peer addresses and
+/// The monolith hosts every module of its profile locally, so `wiring`'s peer addresses and
 /// passthrough origins are unused — nothing here dials a peer. What IS read is the
 /// credential-admission budget (`CREDENTIAL_ADMISSION_TIMEOUT_MS`, parsed by
 /// `main.rs`): the monolith fronts the same two public planes as gateway-svc, so its
@@ -47,26 +54,42 @@ pub fn modules(
 
     vec![
         Box::new(metrics::Metrics::new()), // core-infra: mounts GET /metrics + contributes the record layer
+        #[cfg(feature = "config")]
         Box::new(config::Config::new()),         // DB-backed config: schema "config", provides "config.reader"
+        #[cfg(feature = "characters")]
         Box::new(characters::Characters::new()), // player characters; owns schema "characters"
+        #[cfg(feature = "inventory")]
         Box::new(inventory::Inventory::new()),   // owner-scoped inventories; depends on characters + config
         Box::new(accounts::Accounts::new()),     // player identity: sessions + dev/epic auth; owns schema "accounts"
         Box::new(admin::Admin::new()),
+        #[cfg(feature = "audit")]
         Box::new(audit::Audit::new()),           // append-only event ledger; owns schema "audit", records durable events in-process
         Box::new(scheduler::Scheduler::new()),   // data-driven durable event source; owns schema "scheduler", emits scheduler.fired
+        #[cfg(feature = "rating")]
         Box::new(rating::Rating::new()),         // in-memory MMR; provides ratingapi::MmrReader, reacts to match.finished (+15/-15)
+        #[cfg(feature = "match")]
         Box::new(match_module::MatchModule::new()), // records matches (schema "match"); reads rating sync, emits match.finished durably
+        #[cfg(feature = "leaderboard")]
         Box::new(leaderboard::LeaderboardModule::new()), // win tally; owns schema "leaderboard", reacts to match.finished, serves GET /leaderboard
         Box::new(apikeys::ApiKeys::new()),       // API-key policy store: schema "apikeys", provides apikeysapi::Keys for the gateway's key check
+        #[cfg(feature = "wallet")]
         Box::new(wallet::WalletModule::new()),   // player currency balances + ledger: schema "wallet", reads config for the starter grant, emits wallet.changed
+        #[cfg(feature = "notifications")]
         Box::new(notifications::NotificationsModule::new()), // per-player in-app inbox: schema "notifications", fans in wallet.changed + player.promoted, prunes on scheduler.fired
+        #[cfg(feature = "mail")]
         Box::new(mail::MailModule::new()), // outbound email: schema "mail", consumes mail.send_requested durably
+        #[cfg(feature = "friends")]
         Box::new(friends::Friends::new()), // social graph: schema "friends", consumes accounts' Directory capability
+        #[cfg(feature = "groups")]
         Box::new(groups::Groups::new()), // player groups: schema "groups", consumes accounts' Directory capability
+        #[cfg(feature = "storage")]
         Box::new(storage::Storage::new()), // player cloud-save: schema "storage", caller-authored documents under OCC
+        #[cfg(feature = "party")]
         Box::new(party::Party::new()), // player parties: schema "party", lease-bound memberships, consumes accounts' Directory capability
         Box::new(authz::Authz::new()), // resource authorization: schema "authz", wire-only catalog + grant writes, consumes accounts' Directory and ClientDirectory capabilities
+        #[cfg(feature = "lore")]
         Box::new(lore::Lore::new()), // Lore repositories: schema "lore", declares the lore resource kind with authz
+        #[cfg(feature = "review")]
         Box::new(review::Review::new()), // merge requests on Lore branches: schema "review", consumes authz, lore and accounts capabilities
         Box::new(gw),                            // HTTP + player QUIC front, auth-once (real accounts sessions)
     ]
@@ -74,3 +97,6 @@ pub fn modules(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod feature_tests;

@@ -1,9 +1,11 @@
-//! `server` — the MONOLITH entrypoint (port of Go's `cmd/server`). It hosts EVERY
-//! module in ONE process, with no internal edge server: every cross-module dependency
-//! resolves locally through the registry (inventory's `require::<dyn Ownership>` takes
-//! the in-process branch), so nothing crosses the internal mTLS QUIC boundary. The
-//! split entrypoints (`characters-svc`, `inventory-svc`) each import only their own
-//! modules; this binary is the opposite end — the full set. Per the
+//! `server` — the MONOLITH entrypoint (port of Go's `cmd/server`). It hosts the
+//! modules of its build's profile (Cargo features, default `profile-full` = every
+//! module; see `cmd/server/Cargo.toml`) in ONE process, with no internal edge server:
+//! every cross-module dependency resolves locally through the registry (inventory's
+//! `require::<dyn Ownership>` takes the in-process branch), so nothing crosses the
+//! internal mTLS QUIC boundary. The split entrypoints (`characters-svc`,
+//! `inventory-svc`) each import only their own modules; this binary hosts a whole
+//! profile. Per the
 //! `never-monolith-only-features` memory, the monolith ALSO fronts players over the
 //! QUIC player plane (all ops dispatch Local) — the same feature both topologies serve.
 
@@ -87,7 +89,9 @@ async fn main() -> anyhow::Result<()> {
     if let Some(budget) = admission_budget_from_env()? {
         wiring = wiring.with_admission_budget(budget);
     }
+    #[cfg_attr(not(feature = "webui"), allow(unused_mut))]
     let mut mods = server::modules(&wiring, Some(player.clone()), Some(push_limits_from_env()?));
+    #[cfg(feature = "webui")]
     mods.push(Box::new(webui::WebUi::new())); // dev demo SPA at GET /; monolith-only (the one sanctioned fortress-svc exception)
 
     // No internal edge server: every provider is in-process in the monolith, so no

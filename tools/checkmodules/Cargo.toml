@@ -11,7 +11,9 @@ publish = false
 # itself — it imports the `cmd/*` composition-root LIBS (each exports
 # `modules(&ProcessWiring, …)`, the exact list its `main.rs` boots) and exposes
 # `DeploymentProfile::{Monolith, Split}` over them, so a module added to any
-# `cmd/*` lib can't silently miss either harness's coverage. It is a tool (not a
+# `cmd/*` lib can't silently miss either harness's coverage. `server` is linked
+# with its default features, so `Monolith` is the full module profile
+# (`profile-full`); the smaller profiles are checked by cmd/server's feature_tests. It is a tool (not a
 # module), so it may depend on every `cmd/*` lib — archcheck classifies `tools/`
 # as Other (unconstrained), with a derived exception for the `gateway` crate this
 # transitively reaches through `cmd/gateway-svc`/`cmd/server` (see archcheck's

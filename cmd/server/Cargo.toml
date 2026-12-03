@@ -10,9 +10,51 @@ publish = false
 # crosses the mTLS QUIC boundary. It DOES front players over the QUIC player plane
 # (`edge::PlayerServer`), all ops resolving Local. Cargo/the linker links only what
 # this binary imports.
+#
+# MODULE PROFILES. The set of modules this binary hosts is chosen at build time by
+# Cargo features (`--no-default-features --features <profile or modules>`); the
+# default is `profile-full`, every module. The base modules below are always
+# compiled in (not optional): metrics (archcheck rule 5), admin (the portal),
+# gateway (the front door), accounts + apikeys (the gateway fails boot without
+# them), scheduler (fires every module's prunes and purges) and authz (accounts'
+# soft dependency: without it service tokens are Unavailable).
+# base: metrics, admin, gateway, accounts, apikeys, scheduler, authz
+#
+# The [features] section is read line by line by scripts/lib/modules.sh and by
+# src/feature_tests.rs, so it keeps one format: one feature per line written as
+# `name = ["a", "b"]`, no other comments than a `# desc:` line directly above
+# each `profile-*` feature. A module feature is named after `Module::name()`
+# (`match` enables the `match_module` crate) and lists `dep:<crate>` plus every
+# module its `requires()` names that is not base.
 [[bin]]
 name = "server"
 path = "src/main.rs"
+
+[features]
+default = ["profile-full"]
+# desc: every module and the dev demo SPA (the default build)
+profile-full = ["config", "characters", "inventory", "audit", "rating", "match", "leaderboard", "wallet", "notifications", "mail", "friends", "groups", "storage", "party", "lore", "review", "webui"]
+# desc: a Lore server: repositories, merge-request review and the audit ledger
+profile-lore = ["lore", "review", "audit"]
+# desc: a game backend: every game module, the audit ledger and mail, no Lore
+profile-game = ["config", "characters", "inventory", "audit", "rating", "match", "leaderboard", "wallet", "notifications", "mail", "friends", "groups", "storage", "party"]
+config = ["dep:config"]
+characters = ["dep:characters", "config"]
+inventory = ["dep:inventory", "characters", "config"]
+audit = ["dep:audit"]
+rating = ["dep:rating"]
+match = ["dep:match_module", "rating"]
+leaderboard = ["dep:leaderboard"]
+wallet = ["dep:wallet", "config"]
+notifications = ["dep:notifications"]
+mail = ["dep:mail"]
+friends = ["dep:friends"]
+groups = ["dep:groups"]
+storage = ["dep:storage"]
+party = ["dep:party"]
+lore = ["dep:lore"]
+review = ["dep:review", "lore"]
+webui = ["dep:webui"]
 
 [dependencies]
 app = { workspace = true }
@@ -20,28 +62,28 @@ edge = { workspace = true }
 lifecycle = { workspace = true }
 metrics = { workspace = true }
 gateway = { workspace = true }
-config = { workspace = true }
-characters = { workspace = true }
+config = { workspace = true, optional = true }
+characters = { workspace = true, optional = true }
 accounts = { workspace = true }
-inventory = { workspace = true }
+inventory = { workspace = true, optional = true }
 admin = { workspace = true }
-audit = { workspace = true }
+audit = { workspace = true, optional = true }
 scheduler = { workspace = true }
-rating = { workspace = true }
-match_module = { workspace = true }
-leaderboard = { workspace = true }
+rating = { workspace = true, optional = true }
+match_module = { workspace = true, optional = true }
+leaderboard = { workspace = true, optional = true }
 apikeys = { workspace = true }
-wallet = { workspace = true }
-notifications = { workspace = true }
-mail = { workspace = true }
-friends = { workspace = true }
-groups = { workspace = true }
-storage = { workspace = true }
-party = { workspace = true }
+wallet = { workspace = true, optional = true }
+notifications = { workspace = true, optional = true }
+mail = { workspace = true, optional = true }
+friends = { workspace = true, optional = true }
+groups = { workspace = true, optional = true }
+storage = { workspace = true, optional = true }
+party = { workspace = true, optional = true }
 authz = { workspace = true }
-lore = { workspace = true }
-review = { workspace = true }
-webui = { workspace = true }
+lore = { workspace = true, optional = true }
+review = { workspace = true, optional = true }
+webui = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 rustls = { workspace = true }
 anyhow = { workspace = true }
