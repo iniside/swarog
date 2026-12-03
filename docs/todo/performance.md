@@ -1,6 +1,6 @@
 # Performance
 
-Last updated: 2026-12-03
+Last updated: 2026-12-04
 
 ## In progress
 
@@ -56,3 +56,6 @@ _None._
 ## Notes
 
 - Load-test method, profiles and reports: `docs/reference/loadtest.md`.
+- The sqlx pool flushes instead of pinging a connection on release (patched
+  `vendor/sqlx-core`, see its `SWAROG-PATCH.md`). In `run/loadgen/20261203-223441`
+  the release ping was 878 of 5586 server samples (15.7%).

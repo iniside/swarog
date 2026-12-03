@@ -290,14 +290,17 @@ pub(crate) fn render_v2_ddl(lock_timeout: &str) -> String {
 /// rollback-ITSELF-failed-but-connection-alive edge with an explicit
 /// `PoolConnection::detach()` so the unknown-state session could never serve
 /// a later borrower. This `sqlx::Transaction`-based executor delegates that
-/// edge to sqlx: `Transaction::drop`'s best-effort ROLLBACK has no
-/// explicit-detach fallback. In practice a dead or protocol-broken connection
-/// whose ROLLBACK failed is discarded by sqlx's release ping
-/// (`sqlx-core-0.8.6/src/pool/connection.rs:307-322`, `return_to_pool`
-/// `close_hard`s it when the ping errors); the production pool disables the
-/// acquire ping (`core/app` `pool_options`). The release ping does not clear a
-/// live-but-aborted transaction (why the Drop-ROLLBACK is still needed); it
-/// does catch a dead connection (why the explicit detach no longer is).
+/// edge to sqlx: `Transaction::drop` only queues the ROLLBACK
+/// (`sqlx-postgres-0.9.1/src/transaction.rs:69-78`), and the pool's release flush
+/// (`vendor/sqlx-core/src/pool/connection.rs` `return_to_pool`, patched from ping to
+/// `flush`, which is `PgConnection::wait_until_ready`,
+/// `sqlx-postgres-0.9.1/src/connection/mod.rs:94`) sends it and drains its
+/// ReadyForQuery before the connection is idle again; when that fails the pool
+/// `close_hard`s the connection. The production pool disables the acquire ping
+/// (`core/app` `pool_options`). The flush clears an aborted transaction only
+/// because the Drop-ROLLBACK was queued (why that is still needed); a dead or
+/// protocol-broken connection whose ROLLBACK fails is discarded (why the
+/// explicit detach no longer is).
 ///
 /// Individual `sqlx::query(stmt)` calls (extended/prepared-statement
 /// protocol) rather than one `sqlx::raw_sql(..)` multi-statement batch

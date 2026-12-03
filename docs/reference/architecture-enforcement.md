@@ -32,7 +32,10 @@ logs, and reports one authoritative result table.
   dependencies, topology-aware transport state inside modules, missing service
   composition roots, illegal consumers of `demos/*`, and (rule 23) a workspace
   member outside the known shapes and places, the places being `tools/*`, `weles`,
-  `weles/*`, `opscatalog` and `vendor/*`, or a place with no member.
+  `weles/*`, `opscatalog` and `vendor/*`, or a place with no member. A `vendor/*` crate
+  is third-party code kept byte for byte unless a `SWAROG-PATCH.md` in the crate names
+  the one patch; `vendor/sqlx-core` is such a crate, wired through `[patch.crates-io]`
+  and excluded from the members.
 - **routecheck** compares the declared HTTP/player route surface with the process
   profiles that host it, catching missing, duplicate, or wrongly exposed routes.
 - **codegen-freshness** regenerates the committed external C# client output in a

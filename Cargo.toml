@@ -188,8 +188,9 @@ members = [
     # loader/validator, persisted state schema). Split out to draw the internal
     # master/agent boundary compiler-enforced; imported only by `weles`.
     "weles/master",
-    # Third-party code kept byte for byte (archcheck place `vendor/*`): Lore's generated
-    # `lore.user.v1` gRPC bindings, which lore-svc serves.
+    # Third-party code kept byte for byte unless a SWAROG-PATCH.md in the crate names the
+    # one patch (archcheck place `vendor/*`): Lore's generated `lore.user.v1` gRPC
+    # bindings, which lore-svc serves.
     "vendor/lore-wire",
     # Process entrypoints (Go's cmd/).
     "cmd/server",
@@ -216,6 +217,9 @@ members = [
     "cmd/lore-svc",
     "cmd/review-svc",
 ]
+# The patched sqlx-core is third-party code (`vendor/sqlx-core/SWAROG-PATCH.md`), built
+# through [patch.crates-io] below but not linted or tested as a member.
+exclude = ["vendor/sqlx-core"]
 
 [workspace.package]
 version = "0.1.0"
@@ -490,3 +494,7 @@ party-svc = { path = "cmd/party-svc" }
 authz-svc = { path = "cmd/authz-svc" }
 lore-svc = { path = "cmd/lore-svc" }
 review-svc = { path = "cmd/review-svc" }
+
+[patch.crates-io]
+# sqlx's pool flushes instead of pinging a connection on release (`vendor/sqlx-core/SWAROG-PATCH.md`).
+sqlx-core = { path = "vendor/sqlx-core" }

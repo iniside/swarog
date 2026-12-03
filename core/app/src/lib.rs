@@ -1774,3 +1774,6 @@ mod tests;
 
 #[cfg(test)]
 mod tls_front_tests;
+
+#[cfg(test)]
+mod pool_release_tests;
