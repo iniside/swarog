@@ -23,15 +23,18 @@
 //!   event); the author's `get` answers MR1 open with 1 approval and both comments.
 //! - [RV4] the author closes and reopens MR2 -> 200 `closed`, then 200 `open`, the row open
 //!   again, one `review.closed` and one `review.reopened` naming MR2.
-//! - [RV5] the fake's main moves T0 -> M, a merge revision with parents [T0, S1] -> one
-//!   `lore.branch_pushed`, then exactly one `review.merged` naming MR1 (source head S1, target
-//!   head M), MR1 merged with `merged_at` set, MR2 still open, the fake saw `RevisionList` with
-//!   a bearer, and the author's `get` through the front door answers MR1 merged. MR2's source
+//! - [RV5] once the merge checks RV1's creates queued are done (each read main at T0), the fake's
+//!   main moves T0 -> M, a merge revision with parents [T0, S1] -> one `lore.branch_pushed`,
+//!   review-svc's `review.branch-pushed.v1` cursor at or past it, then exactly one
+//!   `review.merged` naming MR1 (source head S1, target head M), MR1 merged with `merged_at` set, MR2 still open, the fake saw
+//!   `RevisionList` with a bearer, and the author's `get` through the front door answers MR1 merged. MR2's source
 //!   head S2 is a decoy by construction: a child of T0 that no merge reached, a candidate in the
 //!   same `merged_heads` call as S1, so a walk that marked every candidate, or one that took page
 //!   membership for ancestry, turns RV5 red on MR2. A walk that read past `stop_at` T0 would not:
 //!   T0 has no parents; `modules/lore/src/tests/revisions.rs` `the_walk_stops_at_stop_at` covers
-//!   that.
+//!   that. The drain before the move and the cursor make the delivery leg load-bearing: a
+//!   create-queued source re-check still pending at the move would read main at M, walk and mark
+//!   MR1 merged with no `lore.branch_pushed` delivery at all.
 //! - [RV0] / [RV0m] report a fault no check records: a refused fixture write or a failed read.
 //!
 //! The revisions are built here with Lore's state header (restated from
@@ -47,6 +50,12 @@
 //!   made a no-op: RV5 and RV5m red (`merged=[]` with MR1's row `merged` and MR2 open, one
 //!   `lore.branch_pushed`); RV1-RV4 and DL16 in both topologies green; 440 passed, 38 failed: 36
 //!   expected, 2 new, 0 stale.
+//! - (2026-12-03, after the drain and the delivery cursor were added; its green run 442 passed, 36
+//!   failed, all expected) the push delivery `on_branch_pushed` made a no-op, so `track_push_tx`
+//!   queues no target check: RV5 and RV5m red (`delivered=1 merged=[]`, MR1 still `open`,
+//!   `revision_lists=0`); RV1-RV4 and DL16 in both topologies green; 440 passed, 38 failed: 36
+//!   expected, 2 new, 0 stale. Without the drain a create-queued check could still mark MR1 merged
+//!   here.
 //!
 //! Not break-run, each by its assertion: RV1 catches a create that fails the crossing, stores
 //! heads other than S1/S2 and T0, drops the named reviewer or skips `review.opened` (that `open`
@@ -327,6 +336,23 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     );
 
     // ---- [RV5] main moves to a merge of S1; S2 is the decoy -----------------------------------
+    // The checks RV1's creates queued read main's head over BranchGet; one still pending once main
+    // is at M would mark MR1 merged without the push delivery, so they finish against T0 first.
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM review.merge_checks WHERE repository = $1")
+            .bind(&repo)
+            .fetch_one(pool)
+            .await
+            .context("count the repository's pending merge checks")?;
+        if pending == 0 {
+            break;
+        }
+        if Instant::now() >= deadline {
+            bail!("{pending} merge checks the creates queued still pending after {WAIT:?}");
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
     fake.set(
         repository,
         Repo {
@@ -337,6 +363,10 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     );
     let pushed = poll_events(pool, "lore.branch_pushed", &repo, 1).await?;
     let merged = poll_events(pool, "review.merged", &repo, 1).await?;
+    let delivered = match pushed.first() {
+        Some((event_id, _)) => cursor_at_or_past(pool, "review.branch-pushed.v1", event_id).await,
+        None => 0,
+    };
     let deadline = Instant::now() + WAIT;
     let mut mr1_merged = merge_request(pool, &mr1).await?;
     while mr1_merged.as_ref().is_some_and(|row| row.0 != STATE_MERGED) && Instant::now() < deadline {
@@ -348,9 +378,10 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     let (merged_get_code, merged_view) = friends_call(ctx, front, &a.token, Method::POST, &format!("/review/merge-requests/{mr1}/get"),
         Some(json!({ "cursor": "", "limit": 0 }))).await?;
     p.check(
-        &format!("[RV5{tag}] the fake's main moves T0 -> M (parents T0, S1) -> one lore.branch_pushed, exactly one review.merged naming MR1 (source S1, target head M), MR1 merged with merged_at, the decoy MR2 (S2) still open, lore walked RevisionList with a bearer, and get through the front door answers merged"),
+        &format!("[RV5{tag}] the fake's main moves T0 -> M (parents T0, S1) -> one lore.branch_pushed delivered to review.branch-pushed.v1, exactly one review.merged naming MR1 (source S1, target head M), MR1 merged with merged_at, the decoy MR2 (S2) still open, lore walked RevisionList with a bearer, and get through the front door answers merged"),
         pushed.len() == 1
             && text(&pushed[0].1, "/head") == hex(&m.0)
+            && delivered == 1
             && merged.len() == 1
             && text(&merged[0].1, "/merge_request_id") == mr1
             && text(&merged[0].1, "/source_head") == hex(&s1.0)
@@ -360,7 +391,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
             && revision_lists >= 1
             && merged_get_code == 200
             && text(&merged_view, "/merge_request/state") == STATE_MERGED,
-        format!("pushed={pushed:?} merged={merged:?} mr1={mr1_merged:?} mr2={mr2_after:?} revision_lists={revision_lists} get={merged_get_code}"),
+        format!("pushed={pushed:?} delivered={delivered} merged={merged:?} mr1={mr1_merged:?} mr2={mr2_after:?} revision_lists={revision_lists} get={merged_get_code}"),
     );
     Ok(())
 }
