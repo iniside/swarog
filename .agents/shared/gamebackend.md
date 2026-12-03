@@ -241,6 +241,17 @@ is a **seed script** minting fake data (like the `APIKEYS_DEV_SEED` dev-keys
 upsert), not a migration.
 Revisit only if this ever grows real persistent users.
 
+**Fewest round trips per request.** A request does its database work in as few
+round trips and transactions as its semantics allow. Batch what can be batched:
+one statement over an array instead of a statement per item, and one statement
+that writes and returns the row instead of a write followed by a read. Skip
+what does not need doing: no re-read of a row a previous statement already
+returned, and no explicit transaction around a single statement. When
+correctness forces separate statements (lock-then-read under READ COMMITTED),
+keep them in one server-side call, a VOLATILE plpgsql function in the module's
+schema, instead of several client round trips. This applies to new code and to
+existing code; review treats an avoidable round trip as a defect.
+
 ```
 PGPASSWORD=gamebackend psql -U gamebackend -h localhost -d gamebackend
 ```
