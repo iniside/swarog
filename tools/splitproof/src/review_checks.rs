@@ -32,9 +32,10 @@
 //!   same `merged_heads` call as S1, so a walk that marked every candidate, or one that took page
 //!   membership for ancestry, turns RV5 red on MR2. A walk that read past `stop_at` T0 would not:
 //!   T0 has no parents; `modules/lore/src/tests/revisions.rs` `the_walk_stops_at_stop_at` covers
-//!   that. The drain before the move and the cursor make the delivery leg load-bearing: a
+//!   that. The drain before the move makes the delivery the only route to a merge: without it a
 //!   create-queued source re-check still pending at the move would read main at M, walk and mark
-//!   MR1 merged with no `lore.branch_pushed` delivery at all.
+//!   MR1 merged with no `lore.branch_pushed` delivery at all. The cursor only records which leg
+//!   failed (no delivery vs. a handler that did nothing); `merged` already implies it.
 //! - [RV0] / [RV0m] report a fault no check records: a refused fixture write or a failed read.
 //!
 //! The revisions are built here with Lore's state header (restated from
