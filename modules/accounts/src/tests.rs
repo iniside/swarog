@@ -1266,6 +1266,23 @@ async fn me_row_orders_identities_and_misses_are_not_found() {
         .register(format!("me-{}@test.local", suffix()), "pw".into(), "Meer".into(), test_client())
         .await
         .unwrap();
+    let before = svc.store.me_row(&sess.player_id).await.unwrap().unwrap();
+    assert_eq!(before.identities.len(), 1);
+    let pw = (before.identities[0].provider.clone(), before.identities[0].subject.clone());
+    assert!(pw.0.as_str() > "epic");
+
+    let tag = suffix();
+    let (b, a) = (format!("z-{tag}"), format!("y-{tag}"));
+    svc.link_identity(&sess.player_id, "epic", &b).await.unwrap();
+    svc.link_identity(&sess.player_id, "epic", &a).await.unwrap();
+    let me = svc.store.me_row(&sess.player_id).await.unwrap().unwrap();
+    let got: Vec<(&str, &str)> =
+        me.identities.iter().map(|i| (i.provider.as_str(), i.subject.as_str())).collect();
+    assert_eq!(got, vec![("epic", a.as_str()), ("epic", b.as_str()), (pw.0.as_str(), pw.1.as_str())]);
+    let upper = svc.store.me_row(&sess.player_id.to_uppercase()).await.unwrap().unwrap();
+    assert_eq!(upper.player_id, sess.player_id);
+    assert_eq!(me.handle, svc.store.player_summary(&sess.player_id).await.unwrap().unwrap().handle);
+
     sqlx::query("DELETE FROM accounts.identities WHERE player_id = $1::uuid")
         .bind(&sess.player_id)
         .execute(&pool)
@@ -1274,16 +1291,6 @@ async fn me_row_orders_identities_and_misses_are_not_found() {
     let none = svc.store.me_row(&sess.player_id).await.unwrap().unwrap();
     assert_eq!(none.player_id, sess.player_id);
     assert!(none.identities.is_empty());
-
-    let tag = suffix();
-    let (b, a) = (format!("b-{tag}"), format!("a-{tag}"));
-    svc.link_identity(&sess.player_id, "epic", &b).await.unwrap();
-    svc.link_identity(&sess.player_id, "epic", &a).await.unwrap();
-    let me = svc.store.me_row(&sess.player_id).await.unwrap().unwrap();
-    let got: Vec<(&str, &str)> =
-        me.identities.iter().map(|i| (i.provider.as_str(), i.subject.as_str())).collect();
-    assert_eq!(got, vec![("epic", a.as_str()), ("epic", b.as_str())]);
-    assert_eq!(me.handle, svc.store.player_summary(&sess.player_id).await.unwrap().unwrap().handle);
 
     let unknown = "00000000-0000-4000-8000-000000000000";
     assert!(svc.store.me_row(unknown).await.unwrap().is_none());

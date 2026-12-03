@@ -1209,8 +1209,7 @@ impl Service {
     }
 
     /// The `{player_id, display_name, handle, identities}` view of one player — shared
-    /// by `me` and `link` so both answer with the same read. The handle comes from the
-    /// summary projection the directory serves, never a second rendering.
+    /// by `me` and `link` so both answer with the same read.
     async fn me_view(&self, player_id: &str) -> Result<accountsapi::MeView, Error> {
         self.store
             .me_row(player_id)

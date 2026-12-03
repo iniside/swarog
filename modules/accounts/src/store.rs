@@ -1468,8 +1468,7 @@ impl Store {
         Ok(rows.into_iter().map(summary_of).collect())
     }
 
-    /// One player by id, as the SAME summary the batch answers with — `me` reads its
-    /// own handle through this, so no second site renders `"Name#1234"`. A malformed id
+    /// One player by id, as the SAME summary the batch answers with. A malformed id
     /// is `Ok(None)`, like a genuine miss.
     pub async fn player_summary(
         &self,
