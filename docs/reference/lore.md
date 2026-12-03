@@ -161,6 +161,33 @@ Operations:
 - Every emitted `lore.*` event is also a `lore.events` row (repository, topic, branch, actor, the payload as
   `summary`) written in the same transaction; the table has no foreign key, so an unregister keeps its event.
 
+## Merge detection
+
+`review` marks a merge request merged when a push to its target branch reaches the request's source head. It
+needs the event bridge: without the bridge there are no `lore.branch_pushed` events, so nothing is detected.
+
+A push to a target queues a check (repository, target, previous head, new head) in the delivery transaction; a
+worker in the process hosting `review` drains the queue and calls `loreapi::Revisions::merged_heads`, which lore
+serves on its internal edge. Lore has no ancestry call, so `modules/lore/src/ancestry.rs` walks `RevisionList`
+breadth-first over both parents from the new head, stopping at the previous head, and reaches a candidate when the
+walk reaches its signature. Every revision state used is decoded and checked against its blake3 signature; a state
+that does not check out fails the call as Internal instead of reading as "not merged". A call takes at most 100
+candidate source heads.
+
+Limits:
+
+- A walk is bounded by `MAX_WALK` (500 revisions), `MAX_CALLS` (32 `RevisionList` calls) and `WALK_DEADLINE` (30 s).
+  Spending the first two answers `truncated`: what was reached is marked, the rest stays open and review logs a
+  warning. Spending the deadline answers Unavailable and the check is retried.
+- Only parent links count. A squash merge or a cherry-pick creates no link to the source head and is not detected;
+  the request stays open until someone closes it.
+- A check that fails (Unavailable, Internal, a timeout) is retried with a backoff from 5 s up to 5 min and dropped
+  with a warning after 7 days, losing that detection. Lore refusing a check as Invalid drops it at once.
+- A deleted source branch changes nothing: review does not subscribe to `lore.branch_deleted`, so an open request
+  stays open.
+- `StateData` has no version Swarog controls (`STATE_FORMATS` accepts formats 1 and 2); a layout change fails
+  closed as above.
+
 ## Rate limit
 
 gateway-svc's per-IP limiter is always on (20 rps, burst 40 unless `RATE_LIMIT_RPS` and `RATE_LIMIT_BURST`

@@ -1,12 +1,30 @@
 # Review TODO
 
-Last updated: 2026-12-02
+Last updated: 2026-12-03
 
 ## In progress
 
 _None._
 
 ## Open
+
+### Known limits (review-module step 10i)
+
+- [ ] **Merge detection follows parent links only**
+  A squash merge or a cherry-pick makes no link from the target to the source head, so the merge request stays
+  open. Detection reference: `docs/reference/lore.md` (Merge detection).
+- [ ] **A long or wide history is not fully walked**
+  `merged_heads` stops at `MAX_WALK` (500 revisions) or `MAX_CALLS` (32 calls) and answers `truncated`; review
+  marks what was reached, logs a warning and leaves the rest open. Spending `WALK_DEADLINE` (30 s) is Unavailable and
+  retried.
+- [ ] **No bridge means no detection**
+  Merged detection and source-head tracking run on `lore.branch_pushed`; without `LORE_GRPC_URL` and the bridge
+  client no event arrives and no merge request becomes merged.
+- [ ] **A deleted source branch leaves the merge request open**
+  review does not subscribe to `lore.branch_deleted`; the request keeps its last source head.
+- [ ] **A merge check dropped after 7 days is a lost detection**
+  A check that keeps failing (Unavailable or Internal, for example a state whose blake3 does not match) is retried
+  with a backoff up to 5 min and dropped with a warning after 7 days; the merge it would have found is not marked.
 
 ### Known limits (review-module step 10d2)
 

@@ -58,10 +58,11 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   unknown/expired/foreign ticket is `NotFound`, never `Forbidden`. `#[retry_safe]` on
   `delete_account` covers only the gateway→accounts internal-edge replay (the receipt
   answers it); a client re-POST is a 401 only once the gateway's next `token_state` pull
-  carries the player revocation. Eight modules
+  carries the player revocation. Ten modules
   (`characters`, `inventory`, `friends`, `groups`, `notifications`, `wallet`,
-  `storage`, `authz`) subscribe to `player.deleted`, tombstone the player in a per-module
-  `purged_players` table and drain it via a five-minute `player-purge` sweep (`party`
+  `storage`, `authz`, `review`, `party`) subscribe to `player.deleted` (`audit` logs it as an eleventh
+  subscriber, a sink), nine of them tombstone the player in a per-module
+  table and drain it via a five-minute `player-purge` sweep (`party`
   purges in the delivery tx and keeps a permanent tombstone). Tracker row and open gaps:
   `docs/roadmap/feature-tracker.md` (`accounts` self-delete),
   `docs/todo/account-deletion.md`, `docs/todo/accounts.md`.
@@ -78,8 +79,8 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   role, and set, change or clear global roles and grants. Role and creator-role edits are
   compare-and-set on the revision the form showed, and the Effective tab answers what a
   player may do on a kind or resource.
-- **lore** — the Swarog side of a Lore server (`modules/lore`, `cmd/lore-svc`, schema `lore`); no op,
-  edge face or admin page; it serves the registry and user lookups as `lore.user.v1` gRPC on its router
+- **lore** — the Swarog side of a Lore server (`modules/lore`, `cmd/lore-svc`, schema `lore`); no player op; an
+  admin provider in `PROVIDER_SLOT`; it serves the registry and user lookups as `lore.user.v1` gRPC on its router
   (`modules/lore/src/grpc.rs`), each caller's bearer token checked by accounts' `TokenVerifier`. `start` declares kind
   `lore` (nine actions, `modules/lore/src/catalog.rs`) with authz in the background, retrying with a backoff
   capped at 30 s; the `/readyz` check `lore-catalog` is red until it lands and `start` never waits. A
@@ -110,6 +111,22 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   never rests on it. `/readyz` check `lore-bridge` exists only with the bridge: red when the loop died, or when this
   process leads and its last complete sweep is older than 3 sweep periods; a follower is green. Setup:
   `docs/reference/lore.md`. Open limits: `docs/todo/lore.md`.
+  `init` also serves `loreapi::Revisions` (wire-only, `modules/lore/src/revisions.rs`) on lore's internal edge face:
+  `branch_head` and `merged_heads` (at most 100 candidates; the walk is `modules/lore/src/ancestry.rs`). Without a
+  configured loreserver both answer Unavailable.
+- **review** — merge requests between two branches of a Lore repository (`modules/review`, `cmd/review-svc`,
+  schema `review`; contracts `reviewapi`, `reviewevents`). Twelve `#[http]` player ops under
+  `/review/merge-requests` (`api/review/api/src/lib.rs`): list, get, create, ready, set_reviewers, comment, resolve,
+  review, viewed, viewed_files, close, reopen. Every op asks `AuthzQuery` for `read` on the repository (authz kind
+  `lore`); a merge request in a repository the caller cannot read is NotFound. `requires` authz, lore and accounts:
+  `create` reads both branch heads over `loreapi::Revisions` and resolves reviewer handles through
+  `accountsapi::Directory` before its transaction opens. Each write and its durable `review.*` event
+  (`opened/updated/commented/reviewed/closed/reopened/merged`, `MinRetention{30}`) commit in one transaction under the
+  repository's advisory lock. `lore.branch_pushed` keeps the source head of open and closed merge requests and queues
+  `review.merge_checks` rows; a worker started in `start` (5 s poll, `/readyz` check `review-merge-checks`, red only
+  when the loop died) drains them through `loreapi::Revisions::merged_heads` and marks matches merged. Purge:
+  `player.deleted` and `lore.repository_changed` plant tombstones, the `player-purge` fire drains them (64 merge
+  requests per fire). Limits: `docs/todo/review.md`, detection: `docs/reference/lore.md`.
 - **characters / inventory** — the modularity reference case: plain-id relations,
   sync `Ownership` authz over the wire, starter-grant/wipe via durable
   `character.created/deleted`. `INVENTORY_DEV_GRANT` (explicit-only, default
@@ -151,13 +168,14 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   (`controlplanerpc::register_face` / `remote_factory`; providers contribute to
   `controlplane::PROVIDER_SLOT`). admin-svc has a DB (schema `admin` + the
   durable plane).
-- **audit** — zero-coupling raw durable sinks for the 21 ledger topics
+- **audit** — zero-coupling raw durable sinks for the 28 ledger topics
   (`character.created/deleted`, `player.registered`, `player.promoted`,
   `player.deleted`, `config.changed`, `match.finished`, `admin.action`,
   `wallet.changed`, `friend.requested/accepted/removed`,
   `group.created/member_joined/member_left/role_changed`,
-  `lore.branch_pushed/branch_created/branch_deleted/lock_changed/repository_changed`):
-  twenty-one independent subscriptions (`audit.<topic-kebab>.v1`) plus a 22nd reacting to
+  `lore.branch_pushed/branch_created/branch_deleted/lock_changed/repository_changed`,
+  `review.opened/updated/commented/reviewed/closed/reopened/merged`):
+  twenty-eight independent subscriptions (`audit.<topic-kebab>.v1`) plus a 29th reacting to
   `scheduler.fired{audit-prune}` (`AUDIT_RETENTION_DAYS`, default 30). A new logged
   topic is a required edit to `DURABLE_TOPICS`.
 - **scheduler** — each fire runs on its own DEDICATED connection so an abort can
