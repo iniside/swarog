@@ -70,8 +70,8 @@ pub(crate) struct InviteRow {
     pub(crate) expires_at: String,
 }
 
-/// The caller's view in ONE statement, so revision, leader, roster, ready states, lease and
-/// the no-party revision all come from one snapshot: two views with equal revisions never
+/// The caller's view in ONE statement, so revision, leader, roster, ready states and the
+/// no-party revision all come from one snapshot: two views with equal revisions never
 /// differ in membership or ready state.
 macro_rules! player_view_sql {
     ($with:literal, $lease:literal) => {

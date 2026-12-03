@@ -392,8 +392,7 @@ async fn a_held_party_lock_parks_a_racer_until_it_is_released() {
 /// the NEW revision with the NEW ready state. A view assembled from separate statements would
 /// read whichever table is not locked pre-commit and the other post-commit, pairing the old
 /// revision with the new state (locking `members`) or the new revision with the old state
-/// (locking `parties`). The reader calls `Store::player_view` rather than `get` because `get`
-/// first renews the lease with an UPDATE of `members`, which would park it before the view.
+/// (locking `parties`).
 async fn view_blocked_on_locked_table_is_untorn(locked: &'static str) {
     let Some(pool) = test_pool().await else { return };
     let _db = DB_LOCK.lock().await;
