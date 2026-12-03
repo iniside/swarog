@@ -44,6 +44,12 @@ case "$host" in
 esac
 
 cd "$(dirname "$0")/.."
+SWAROG_INSTALLER=docker-install
+# shellcheck source=lib/modules.sh
+. scripts/lib/modules.sh
+# shellcheck source=lib/env.sh
+. scripts/lib/env.sh
+swarog_modules_load cmd/server/Cargo.toml
 
 docker compose version >/dev/null 2>&1 || die "'docker compose' is not available"
 command -v openssl >/dev/null 2>&1 || die "openssl is required"
@@ -57,41 +63,16 @@ if printf '%s' "$host" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' || [ "${host#*
 else
   san="DNS:$host"
 fi
-url_host="$host"
-[ "${host#*:}" != "$host" ] && url_host="[$host]"
+url_host="$(swarog_url_host "$host")"
 
-if [ -e .env ]; then
-  echo "docker-install: .env exists, left unchanged"
-else
-  old_umask="$(umask)"
-  umask 077
-  db_password="$(openssl rand -hex 24)"
-  # Standard base64 of exactly 32 bytes: what accounts' SigningKek::parse accepts.
-  kek="$(openssl rand -base64 32)"
-  {
-    echo "SWAROG_DB_PASSWORD=$db_password"
-    echo "ACCOUNTS_SIGNING_KEK=$kek"
-    echo "SWAROG_BIND=0.0.0.0"
-    echo "SWAROG_HTTP_PORT=443"
-    echo "TLS_MODE=files"
-    echo "TLS_CERT_PATH=/tls/cert.pem"
-    echo "TLS_KEY_PATH=/tls/key.pem"
-    echo "ACCOUNTS_OIDC_ISSUER=https://$url_host/accounts/oidc"
-    echo "LORE_LOGIN_AUDIENCE=lore-cli"
-    echo "MAIL_PROVIDER=log"
-    # Mail goes to the log; an IP literal is not a routable sender domain.
-    echo "MAIL_FROM=noreply@localhost"
-    if [ "$lore" = 1 ]; then
-      echo "LORE_AUDIENCE=https://$url_host/lore"
-      echo "LORE_RESOURCE_TEMPLATE=https://$url_host/lore/repo/{id}"
-      echo "LORE_ROOT_DOMAINS=$host"
-    fi
-  } > .env
-  chmod 600 .env
-  umask "$old_umask"
-  unset db_password kek old_umask
-  echo "docker-install: wrote .env (mode 600)"
+# compose builds the server with Cargo's default features (profile-full).
+swarog_select --profile profile-full
+swarog_env_check_features .env "$SWAROG_FEATURES" || exit 1
+env_args=(--target compose --file .env --host "$host" --features "$SWAROG_FEATURES")
+if [ "$lore" = 1 ]; then
+  env_args+=(--lore-audience)
 fi
+swarog_env_write "${env_args[@]}"
 
 if [ "$self_signed" = 1 ]; then
   if [ -e tls/cert.pem ] || [ -e tls/key.pem ]; then

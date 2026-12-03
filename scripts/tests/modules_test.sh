@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# Tests scripts/lib/modules.sh and scripts/lib/env.sh against the real
+# cmd/server/Cargo.toml. No cargo, no network; runs in Git Bash and on Linux.
+#
+#   bash scripts/tests/modules_test.sh
+set -uo pipefail
+
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+lib="$root/scripts/lib"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+failures=0
+fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
+pass() { echo "ok: $*"; }
+
+# run_modules args...: runs modules.sh non-interactively; sets out, err, rc.
+run_modules() {
+  out="$(bash "$lib/modules.sh" "$@" </dev/null 2>"$tmp/err")"
+  rc=$?
+  err="$(cat "$tmp/err")"
+}
+
+# sorted words: a canonical form for comparing module sets.
+sorted() { tr ' ' '\n' <<<"$1" | sed '/^$/d' | sort | tr '\n' ' '; }
+
+base="metrics admin gateway accounts apikeys scheduler authz"
+modules_of() { sed -n 's/^modules=//p' <<<"$out"; }
+features_of() { sed -n 's/^features=//p' <<<"$out"; }
+
+run_modules --profile profile-lore
+if [ "$rc" = 0 ] && [ "$(features_of)" = profile-lore ] \
+  && [ "$(sorted "$(modules_of)")" = "$(sorted "$base lore review audit")" ]; then
+  pass "profile-lore resolves to base + lore, review, audit"
+else
+  fail "profile-lore: rc=$rc out=$out err=$err"
+fi
+
+run_modules --modules review
+if [ "$rc" = 0 ] && [ "$(features_of)" = "lore,review" ] \
+  && [ "$(sorted "$(modules_of)")" = "$(sorted "$base lore review")" ]; then
+  pass "--modules review pulls in lore (and base authz)"
+else
+  fail "--modules review: rc=$rc out=$out err=$err"
+fi
+
+run_modules --modules inventory
+if [ "$rc" = 0 ] && [ "$(features_of)" = "config,characters,inventory" ]; then
+  pass "--modules inventory pulls in characters and config transitively"
+else
+  fail "--modules inventory: rc=$rc out=$out err=$err"
+fi
+
+run_modules
+if [ "$rc" = 0 ] && [ "$(features_of)" = profile-full ] \
+  && [ "$(wc -w <<<"$(modules_of)")" -eq 24 ]; then
+  pass "no selection and no TTY selects the Cargo default (profile-full, 24 modules)"
+else
+  fail "default selection: rc=$rc out=$out err=$err"
+fi
+
+run_modules --profile profile-game
+case " $(modules_of) " in
+  *" lore "*|*" review "*|*" webui "*) fail "profile-game holds lore, review or webui: $out" ;;
+  *" mail "*) [ "$rc" = 0 ] && pass "profile-game: game modules and mail, no lore" || fail "profile-game rc=$rc" ;;
+  *) fail "profile-game has no mail: $out" ;;
+esac
+
+run_modules --modules nope
+if [ "$rc" != 0 ] && [[ "$err" == *"unknown profile or module 'nope'"* ]] && [[ "$err" == *profile-lore* ]]; then
+  pass "an unknown module exits non-zero and lists the valid names"
+else
+  fail "unknown module: rc=$rc err=$err"
+fi
+
+run_modules --profile profile-nope
+if [ "$rc" != 0 ] && [[ "$err" == *"unknown profile 'profile-nope'"* ]]; then
+  pass "an unknown profile exits non-zero"
+else
+  fail "unknown profile: rc=$rc err=$err"
+fi
+
+# The reader refuses a [features] section outside the format.
+toml="$root/cmd/server/Cargo.toml"
+sed 's/^audit = \["dep:audit"\]$/audit = ["dep:audit"] # trailing/' "$toml" >"$tmp/bad1.toml"
+sed '/^# desc: a Lore server/d' "$toml" >"$tmp/bad2.toml"
+sed 's/^review = \["dep:review", "lore"\]$/review = ["dep:review", "lorex"]/' "$toml" >"$tmp/bad3.toml"
+for bad in bad1 bad2 bad3; do
+  cmp -s "$toml" "$tmp/$bad.toml" && { fail "$bad: the sed did not change Cargo.toml (format drifted?)"; continue; }
+  run_modules --cargo-toml "$tmp/$bad.toml" --profile profile-lore
+  if [ "$rc" != 0 ]; then pass "$bad.toml is refused: $err"; else fail "$bad.toml accepted: $out"; fi
+done
+
+# env.sh
+# shellcheck source=../lib/modules.sh
+. "$lib/modules.sh"
+# shellcheck source=../lib/env.sh
+. "$lib/env.sh"
+SWAROG_INSTALLER=modules_test
+swarog_modules_load || { echo "FAIL: swarog_modules_load" >&2; exit 1; }
+
+keys_of() { sed 's/=.*//' "$1" | tr '\n' ' '; }
+perm_checked=1
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) perm_checked=0 ;; esac
+
+today_keys="SWAROG_DB_PASSWORD ACCOUNTS_SIGNING_KEK SWAROG_BIND SWAROG_HTTP_PORT TLS_MODE TLS_CERT_PATH TLS_KEY_PATH ACCOUNTS_OIDC_ISSUER LORE_LOGIN_AUDIENCE MAIL_PROVIDER MAIL_FROM LORE_AUDIENCE LORE_RESOURCE_TEMPLATE LORE_ROOT_DOMAINS SWAROG_FEATURES "
+f="$tmp/full.env"
+log="$(swarog_env_write --target compose --file "$f" --host 2001:db8::1 --features profile-full --lore-audience 2>&1)" || fail "compose profile-full write failed: $log"
+if [ "$(keys_of "$f")" = "$today_keys" ]; then
+  pass "compose profile-full writes today's .env keys, in order, plus SWAROG_FEATURES"
+else
+  fail "compose keys: $(keys_of "$f")"
+fi
+swarog_env_get kek "$f" ACCOUNTS_SIGNING_KEK
+swarog_env_db_password dbpw "$f" compose
+swarog_env_get issuer "$f" ACCOUNTS_OIDC_ISSUER
+if [ -n "$kek" ] && [ -n "$dbpw" ] && [[ "$log" != *"$kek"* ]] && [[ "$log" != *"$dbpw"* ]]; then
+  pass "secrets are in the file and not in the writer's output"
+else
+  fail "secret leak or missing secret: log=$log"
+fi
+[ "$issuer" = "https://[2001:db8::1]/accounts/oidc" ] && pass "an IPv6 host is bracketed in URLs" || fail "issuer=$issuer"
+if [ "$perm_checked" = 1 ]; then
+  [ "$(stat -c %a "$f")" = 600 ] && pass "env file mode 600" || fail "mode $(stat -c %a "$f")"
+else
+  echo "skip: file mode (not enforced by this filesystem)"
+fi
+before="$(cat "$f")"
+log="$(swarog_env_write --target compose --file "$f" --host other --features profile-lore 2>&1)"
+if [ "$(cat "$f")" = "$before" ] && [[ "$log" == *"exists, left unchanged"* ]]; then
+  pass "an existing env file is never overwritten"
+else
+  fail "existing file rewritten: $log"
+fi
+
+f="$tmp/lore.env"
+swarog_env_write --target compose --file "$f" --host lore.example --features profile-lore >/dev/null 2>&1
+if grep -q '^LORE_LOGIN_AUDIENCE=' "$f" && ! grep -q '^MAIL_' "$f" && grep -qx 'SWAROG_FEATURES=profile-lore' "$f"; then
+  pass "profile-lore: LORE_LOGIN_AUDIENCE, no MAIL_*"
+else
+  fail "profile-lore env: $(keys_of "$f")"
+fi
+
+f="$tmp/game.env"
+if swarog_env_write --target compose --file "$f" --host g.example --features profile-game --lore-audience >/dev/null 2>&1 || [ -e "$f" ]; then
+  fail "--lore-audience without lore was accepted"
+else
+  pass "--lore-audience without lore is refused and writes nothing"
+fi
+swarog_env_write --target compose --file "$f" --host g.example --features profile-game >/dev/null 2>&1
+if grep -q '^MAIL_PROVIDER=' "$f" && ! grep -q '^LORE_' "$f"; then
+  pass "profile-game: MAIL_*, no LORE_*"
+else
+  fail "profile-game env: $(keys_of "$f")"
+fi
+
+f="$tmp/etc/swarog/swarog.env"
+swarog_env_write --target native --file "$f" --host 203.0.113.7 --features profile-lore >/dev/null 2>&1
+native_keys="DATABASE_URL ACCOUNTS_SIGNING_KEK PORT PLAYER_EDGE_ADDR DATABASE_POOL_MAX_CONNECTIONS ACME_CACHE_DIR TLS_MODE TLS_CERT_PATH TLS_KEY_PATH ACCOUNTS_OIDC_ISSUER LORE_LOGIN_AUDIENCE SWAROG_FEATURES "
+swarog_env_db_password dbpw "$f" native
+swarog_env_get tlscert "$f" TLS_CERT_PATH
+if [ "$(keys_of "$f")" = "$native_keys" ] && [[ "$dbpw" =~ ^[0-9a-f]{48}$ ]] && [ "$tlscert" = /etc/swarog/tls/cert.pem ]; then
+  pass "native target: inline compose keys, /etc/swarog/tls paths, db password readable"
+else
+  fail "native env: keys=$(keys_of "$f") pw-shape-ok=$([[ "$dbpw" =~ ^[0-9a-f]{48}$ ]] && echo y || echo n)"
+fi
+
+# The profile rule.
+old="$tmp/old.env"
+printf 'SWAROG_DB_PASSWORD=x\nACCOUNTS_SIGNING_KEK=y\n' >"$old"
+swarog_env_check_features "$old" profile-full 2>/dev/null && pass "no SWAROG_FEATURES means profile-full" || fail "old .env refused for profile-full"
+if swarog_env_check_features "$old" profile-lore 2>"$tmp/err"; then
+  fail "old .env accepted profile-lore"
+else
+  grep -q 'set SWAROG_FEATURES in' "$tmp/err" && pass "a different selection is refused with the edit instruction" || fail "refusal text: $(cat "$tmp/err")"
+fi
+swarog_env_check_features "$tmp/lore.env" "audit,lore,review" 2>/dev/null && pass "the same module set under another spelling passes" || fail "lore set spelled as modules refused"
+swarog_env_check_features "$tmp/none.env" profile-game && pass "a missing env file passes the rule" || fail "missing file refused"
+
+swarog_select --recorded "lore,review" </dev/null
+[ "$SWAROG_FEATURES" = "lore,review" ] && pass "--recorded selects the recorded features" || fail "--recorded gave $SWAROG_FEATURES"
+
+if [ "$failures" -gt 0 ]; then
+  echo "$failures failure(s)" >&2
+  exit 1
+fi
+echo "all passed"
