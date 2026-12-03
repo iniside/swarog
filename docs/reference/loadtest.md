@@ -179,8 +179,9 @@ party tick after the session check, making at most one party call:
   pushes, because pairs mix fronts and only WS players receive pushes.
 - Both members leave at the party's create + `h`; the even player then
   creates the next party.
-- A player whose pairing exchanged no handle, and the odd last player, hold a
-  one-member party.
+- A player whose pairing exchanged no handle, an odd player whose partner
+  never got to invite (its setup failed or it got no handle), and the odd last
+  player, hold a one-member party.
 - A Conflict or NotFound on a party call is followed by `party.get`, and the
   player takes its state from the view.
 - The mix's party slot is a plain `party.get`, at the same weight.

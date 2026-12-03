@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -345,12 +345,17 @@ impl PlayerRun {
             Partner::Requester { pair, .. } => (Arc::clone(pair), false),
             Partner::Accepter { pair, .. } => (Arc::clone(pair), true),
         };
+        let mut link = matches!(self.partner, Partner::Requester { .. }).then(|| RequesterLink::new(Arc::clone(&pair)));
         if !player.setup(&fronts, self.partner, self.deadline).await {
             return;
         }
         player.looping = true;
         if !self.smoke && !self.party_hold.is_zero() {
-            player.party = Some(PartyHold::new(hold_role(player.pair_handle.take(), accepter), pair, self.party_hold));
+            let role = hold_role(player.pair_handle.take(), accepter);
+            if let (HoldRole::Requester { .. }, Some(link)) = (&role, link.as_mut()) {
+                link.confirm();
+            }
+            player.party = Some(PartyHold::new(role, pair, self.party_hold));
         }
         if self.smoke {
             player.keep_session(true).await;
@@ -627,9 +632,11 @@ impl PartyOp {
 
 /// What the two players of a pair share in-process. It stands in for the `party.invite` and
 /// `party.state` pushes a real client acts on: only WS players receive pushes, and pairs mix fronts.
-/// The requester resets it on each create and leave; the accepter sets `joined`.
+/// The requester resets it on each create and leave, keeping `link`; the accepter sets `joined`.
 #[derive(Debug, Default)]
 pub struct PairState {
+    /// Whether the requester runs its held-party role, so its accepter waits for an invite.
+    pub link: PairLink,
     /// When the requester's last successful invite of this party went out.
     pub invited_at: Option<Instant>,
     /// The accepter joined this party.
@@ -638,8 +645,48 @@ pub struct PairState {
     pub deadline: Option<Instant>,
 }
 
+/// Whether a pair's requester runs as [`HoldRole::Requester`]. An accepter idles while it is
+/// Pending, joins on the pair's invite once it is Confirmed, and holds a one-member party once it
+/// is Failed, because no invite will come.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PairLink {
+    #[default]
+    Pending,
+    Confirmed,
+    Failed,
+}
+
+/// The requester's side of [`PairState::link`]. Dropped unconfirmed, on every exit of the
+/// requester's run that does not reach the held-party role (a failed setup, no partner handle, a
+/// panic, a run without a held party), it marks the link Failed.
+pub struct RequesterLink {
+    pair: Arc<Mutex<PairState>>,
+    confirmed: bool,
+}
+
+impl RequesterLink {
+    pub fn new(pair: Arc<Mutex<PairState>>) -> RequesterLink {
+        RequesterLink { pair, confirmed: false }
+    }
+
+    /// The requester runs as [`HoldRole::Requester`]: its accepter waits for the invite.
+    pub fn confirm(&mut self) {
+        self.confirmed = true;
+        self.pair.lock().expect("loadgen: a pair state lock is never poisoned").link = PairLink::Confirmed;
+    }
+}
+
+impl Drop for RequesterLink {
+    fn drop(&mut self) {
+        if !self.confirmed {
+            self.pair.lock().unwrap_or_else(PoisonError::into_inner).link = PairLink::Failed;
+        }
+    }
+}
+
 /// A player's part in a held party: the requester creates and invites its partner's handle, the
-/// accepter joins on the pair's invite, and a player without a pairing holds a one-member party.
+/// accepter joins on the pair's invite or, when its requester never runs its part, holds a
+/// one-member party, and a player without a pairing holds a one-member party.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HoldRole {
     Requester { target: String },
@@ -680,9 +727,13 @@ impl PartyHold {
         if !self.in_party {
             return match self.role {
                 HoldRole::Requester { .. } | HoldRole::Alone => Some(PartyOp::Create),
-                HoldRole::Accepter if self.invite_id.is_some() => Some(PartyOp::Accept),
-                HoldRole::Accepter if pair.invited_at.is_some() && !pair.joined => Some(PartyOp::Invites),
-                HoldRole::Accepter => None,
+                HoldRole::Accepter => match pair.link {
+                    PairLink::Pending => None,
+                    PairLink::Failed => Some(PartyOp::Create),
+                    PairLink::Confirmed if self.invite_id.is_some() => Some(PartyOp::Accept),
+                    PairLink::Confirmed if pair.invited_at.is_some() && !pair.joined => Some(PartyOp::Invites),
+                    PairLink::Confirmed => None,
+                },
             };
         }
         if matches!(self.role, HoldRole::Requester { .. })
@@ -734,7 +785,7 @@ impl PartyHold {
                 self.last_op = Some(now);
                 self.last_invite = None;
                 if requester {
-                    *pair = PairState { invited_at: None, joined: false, deadline: self.deadline };
+                    *pair = PairState { link: pair.link, invited_at: None, joined: false, deadline: self.deadline };
                 }
             }
             PartyOp::Invite => {
@@ -780,7 +831,8 @@ impl PartyHold {
         self.last_op = None;
         if let HoldRole::Requester { .. } = self.role {
             self.last_invite = None;
-            *self.pair.lock().expect("loadgen: a pair state lock is never poisoned") = PairState::default();
+            let mut pair = self.pair.lock().expect("loadgen: a pair state lock is never poisoned");
+            *pair = PairState { link: pair.link, ..PairState::default() };
         }
     }
 }

@@ -523,7 +523,7 @@ fn a_requester_creates_invites_reinvites_and_leaves_at_the_deadline() {
 
 #[test]
 fn an_accepter_waits_for_the_invite_then_joins_and_leaves_at_the_pair_deadline() {
-    let pair = Arc::new(Mutex::new(PairState::default()));
+    let pair = Arc::new(Mutex::new(PairState { link: PairLink::Confirmed, ..PairState::default() }));
     let mut requester = PartyHold::new(HoldRole::Requester { target: "Load#1".to_string() }, Arc::clone(&pair), HOLD);
     let mut accepter = PartyHold::new(HoldRole::Accepter, Arc::clone(&pair), HOLD);
     let t0 = Instant::now();
@@ -545,6 +545,54 @@ fn an_accepter_waits_for_the_invite_then_joins_and_leaves_at_the_pair_deadline()
     assert_eq!(accepter.next(secs(t0, 60)), Some(PartyOp::Leave), "the accepter keeps the deadline after the requester left");
     accepter.apply(PartyOp::Leave, &Outcome::Ok(json!({})), secs(t0, 61));
     assert_eq!(accepter.next(secs(t0, 61)), None, "no poll until the next invite");
+}
+
+#[test]
+fn an_accepter_acts_on_an_invite_only_once_its_requester_confirmed_the_link() {
+    let pair = Arc::new(Mutex::new(PairState { invited_at: Some(Instant::now()), ..PairState::default() }));
+    let accepter = PartyHold::new(HoldRole::Accepter, Arc::clone(&pair), HOLD);
+    let t0 = Instant::now();
+    assert_eq!(accepter.next(t0), None, "a Pending link makes no party call");
+    pair.lock().unwrap().link = PairLink::Confirmed;
+    assert_eq!(accepter.next(t0), Some(PartyOp::Invites));
+}
+
+#[test]
+fn an_accepter_whose_requester_failed_holds_a_one_member_party_without_touching_the_pair() {
+    let pair = Arc::new(Mutex::new(PairState { link: PairLink::Failed, ..PairState::default() }));
+    let mut accepter = PartyHold::new(HoldRole::Accepter, Arc::clone(&pair), HOLD);
+    let t0 = Instant::now();
+    assert_eq!(accepter.next(t0), Some(PartyOp::Create));
+    accepter.apply(PartyOp::Create, &party_ok(1), t0);
+    assert_eq!(accepter.next(secs(t0, 19)), None);
+    assert_eq!(accepter.next(secs(t0, 20)), Some(PartyOp::Heartbeat));
+    accepter.apply(PartyOp::Heartbeat, &Outcome::Ok(json!({})), secs(t0, 20));
+    assert_eq!(accepter.next(secs(t0, 39)), None);
+    assert_eq!(accepter.next(secs(t0, 60)), Some(PartyOp::Leave), "it leaves at its own create + hold");
+    accepter.apply(PartyOp::Leave, &Outcome::Ok(json!({})), secs(t0, 60));
+    assert_eq!(accepter.next(secs(t0, 60)), Some(PartyOp::Create));
+    let state = pair.lock().unwrap();
+    assert_eq!((state.link, state.invited_at, state.joined, state.deadline), (PairLink::Failed, None, false, None));
+}
+
+#[test]
+fn a_requester_link_dropped_unconfirmed_fails_and_a_confirmed_one_stays_confirmed() {
+    let pair = Arc::new(Mutex::new(PairState::default()));
+    let link = RequesterLink::new(Arc::clone(&pair));
+    assert_eq!(pair.lock().unwrap().link, PairLink::Pending);
+    drop(link);
+    assert_eq!(pair.lock().unwrap().link, PairLink::Failed);
+    let pair = Arc::new(Mutex::new(PairState::default()));
+    let mut link = RequesterLink::new(Arc::clone(&pair));
+    link.confirm();
+    assert_eq!(pair.lock().unwrap().link, PairLink::Confirmed);
+    drop(link);
+    assert_eq!(pair.lock().unwrap().link, PairLink::Confirmed);
+    let mut requester = PartyHold::new(HoldRole::Requester { target: "Load#1".to_string() }, Arc::clone(&pair), HOLD);
+    let t0 = Instant::now();
+    requester.apply(PartyOp::Create, &party_ok(1), t0);
+    requester.apply(PartyOp::Leave, &Outcome::Ok(json!({})), secs(t0, 60));
+    assert_eq!(pair.lock().unwrap().link, PairLink::Confirmed, "the requester's resets keep the link");
 }
 
 #[test]
@@ -612,6 +660,29 @@ async fn a_requester_whose_partner_sent_no_handle_keeps_none() {
     let requester = partners.pop().expect("requester");
     let deadline = player.deadline;
     assert_eq!(player.befriend(requester, deadline).await, None);
+}
+
+#[tokio::test]
+async fn an_accepter_whose_requester_fails_setup_after_the_handle_exchange_creates_its_own_party() {
+    let mut partners = partners(2);
+    let Partner::Accepter { handle, pair, .. } = partners.pop().expect("accepter") else {
+        panic!("the second partner accepts");
+    };
+    handle.send("Load#1".to_string()).expect("the requester still holds the handle receiver");
+    let (requester_base, _requester_requests) = serve(vec![(500, "{}".to_string())]);
+    let requester_fronts = Arc::new(fronts_for(&requester_base, Front::Http));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let partner = partners.pop().expect("requester");
+    PlayerRun { index: 0, front: Front::Http, partner, deadline, smoke: false, think: Duration::ZERO, party_hold: HOLD }.run(requester_fronts).await;
+    assert_eq!(pair.lock().unwrap().link, PairLink::Failed);
+    let view = r#"{"party_id":"party-1","revision":1,"leader_id":"p1","members":[{"player_id":"p1"}]}"#;
+    let (base, requests) = serve(vec![success("party.create", view)]);
+    let fronts = fronts_for(&base, Front::Http);
+    let mut player = player(&fronts, Front::Http, false).await;
+    player.party = Some(PartyHold::new(hold_role(Some("Load#1".to_string()), true), pair, HOLD));
+    assert_eq!(player.party.as_ref().and_then(|party| party.next(Instant::now())), Some(PartyOp::Create));
+    player.party_tick().await;
+    assert!(requests.recv().expect("create").starts_with("POST /party/create "));
 }
 
 #[tokio::test]
