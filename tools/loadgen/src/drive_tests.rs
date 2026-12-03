@@ -596,6 +596,24 @@ fn a_requester_link_dropped_unconfirmed_fails_and_a_confirmed_one_stays_confirme
 }
 
 #[test]
+fn a_requester_link_is_settled_at_the_role_decision() {
+    for role in [None, Some(HoldRole::Alone)] {
+        let pair = Arc::new(Mutex::new(PairState::default()));
+        let kept = settle_link(Some(RequesterLink::new(Arc::clone(&pair))), role.as_ref());
+        assert!(kept.is_none(), "{role:?}");
+        assert_eq!(pair.lock().unwrap().link, PairLink::Failed, "{role:?}: the accepter sees Failed at the decision");
+    }
+    let pair = Arc::new(Mutex::new(PairState::default()));
+    let requester = HoldRole::Requester { target: "Load#1".to_string() };
+    let kept = settle_link(Some(RequesterLink::new(Arc::clone(&pair))), Some(&requester));
+    assert!(kept.is_some());
+    assert_eq!(pair.lock().unwrap().link, PairLink::Confirmed);
+    drop(kept);
+    assert_eq!(pair.lock().unwrap().link, PairLink::Confirmed);
+    assert!(settle_link(None, Some(&HoldRole::Accepter)).is_none());
+}
+
+#[test]
 fn a_heartbeat_is_due_twenty_seconds_after_the_last_party_op() {
     let mut alone = PartyHold::new(HoldRole::Alone, Arc::default(), Duration::from_secs(600));
     let t0 = Instant::now();

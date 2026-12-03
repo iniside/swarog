@@ -345,16 +345,14 @@ impl PlayerRun {
             Partner::Requester { pair, .. } => (Arc::clone(pair), false),
             Partner::Accepter { pair, .. } => (Arc::clone(pair), true),
         };
-        let mut link = matches!(self.partner, Partner::Requester { .. }).then(|| RequesterLink::new(Arc::clone(&pair)));
+        let link = matches!(self.partner, Partner::Requester { .. }).then(|| RequesterLink::new(Arc::clone(&pair)));
         if !player.setup(&fronts, self.partner, self.deadline).await {
             return;
         }
         player.looping = true;
-        if !self.smoke && !self.party_hold.is_zero() {
-            let role = hold_role(player.pair_handle.take(), accepter);
-            if let (HoldRole::Requester { .. }, Some(link)) = (&role, link.as_mut()) {
-                link.confirm();
-            }
+        let role = (!self.smoke && !self.party_hold.is_zero()).then(|| hold_role(player.pair_handle.take(), accepter));
+        let _link = settle_link(link, role.as_ref());
+        if let Some(role) = role {
             player.party = Some(PartyHold::new(role, pair, self.party_hold));
         }
         if self.smoke {
@@ -656,9 +654,9 @@ pub enum PairLink {
     Failed,
 }
 
-/// The requester's side of [`PairState::link`]. Dropped unconfirmed, on every exit of the
-/// requester's run that does not reach the held-party role (a failed setup, no partner handle, a
-/// panic, a run without a held party), it marks the link Failed.
+/// The requester's side of [`PairState::link`]. Dropped unconfirmed it marks the link Failed:
+/// at the role decision when the run will not hold a party as [`HoldRole::Requester`] (no partner
+/// handle, smoke, no hold), or on any earlier exit (a failed setup, a panic).
 pub struct RequesterLink {
     pair: Arc<Mutex<PairState>>,
     confirmed: bool,
@@ -681,6 +679,19 @@ impl Drop for RequesterLink {
         if !self.confirmed {
             self.pair.lock().unwrap_or_else(PoisonError::into_inner).link = PairLink::Failed;
         }
+    }
+}
+
+/// Settles a requester's link at the role decision: confirmed and kept when the run holds a party
+/// as [`HoldRole::Requester`], else dropped, so its accepter sees Failed now, not at the run's end.
+/// `role` is None when the run holds no party.
+pub fn settle_link(link: Option<RequesterLink>, role: Option<&HoldRole>) -> Option<RequesterLink> {
+    match (link, role) {
+        (Some(mut link), Some(HoldRole::Requester { .. })) => {
+            link.confirm();
+            Some(link)
+        }
+        _ => None,
     }
 }
 
