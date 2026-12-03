@@ -98,7 +98,9 @@ change would need a data migration, DROP the affected schemas (or the whole
 DB) and boot fresh. Do not build bridges, dual-writes, backfills, versioned
 data-migration machinery, or "kept for compatibility" fields. Module `migrate`
 is create-only DDL through `lifecycle::Ddl` (`core/lifecycle/src/ddl.rs`), never
-an alter or replace of an existing object, nothing more. If losing dev
+an alter or replace of an existing object, nothing more. One exception: a
+function holds code, not data, so it ships as `CREATE OR REPLACE FUNCTION` and is
+re-applied on every boot. If losing dev
 data hurts, the answer is a seed script, not a migration.
 
 Modules are topology-blind. No `Option<transport>`, no `if split`, no env
