@@ -65,3 +65,8 @@ _None._
   (738557). Top-level statements 1330341 (1321384), so 1.64 per op (1.79). Emits 23523 (23617), each now one
   statement instead of three. Server CPU mean 93.6% (91.4%), HTTP server mean 666 ms (617 ms), failed calls,
   503/`Unavailable`, about 1.9% (about 1.8%).
+- UDP datagrams per QUIC call, from the server's `netns_udp_in_datagrams_total` / `netns_udp_out_datagrams_total`
+  (host network namespace, before/after snapshots of `run/loadgen/20261204-102327`, same command as
+  `run/loadgen/20261204-100052`): 806933 out and 858297 in over 238301 QUIC calls on 2399 connections, so about
+  3.4 out and 3.6 in per call. Each sent datagram is one `sendmsg`. The kernel counts a GRO batch once, so the
+  in figure is a lower bound.
