@@ -23,6 +23,7 @@ mod client;
 mod codec;
 mod frame;
 mod player;
+mod quic_rt;
 mod reg;
 mod server;
 mod tls;

@@ -248,7 +248,8 @@ impl Server {
         ))));
         quinn_cfg.transport_config(Arc::new(transport));
 
-        let endpoint = quinn::Endpoint::server(quinn_cfg, addr).map_err(Error::Io)?;
+        let (endpoint, quic_rt) =
+            crate::quic_rt::bind_endpoint(addr, Some(quinn_cfg), "internal").map_err(Error::Io)?;
         let local_addr = endpoint.local_addr().map_err(Error::Io)?;
 
         let dispatch = Arc::new(Dispatch {
@@ -295,7 +296,7 @@ impl Server {
             }
         });
 
-        Ok(RunningServer { endpoint, local_addr, shutdown })
+        Ok(RunningServer { endpoint, local_addr, shutdown, quic_rt })
     }
 }
 
@@ -452,6 +453,8 @@ pub struct RunningServer {
     pub(crate) endpoint: quinn::Endpoint,
     pub(crate) local_addr: SocketAddr,
     pub(crate) shutdown: Arc<ShutdownState>,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) quic_rt: Arc<crate::quic_rt::PinnedRuntime>,
 }
 
 impl RunningServer {

@@ -70,7 +70,8 @@ impl Client {
     ) -> Result<Client, Error> {
         let qcc = QuicClientConfig::try_from(client_cfg)
             .map_err(|e| Error::Tls(format!("quic client config: {e}")))?;
-        let mut endpoint = quinn::Endpoint::client(client_bind_addr(addr)).map_err(Error::Io)?;
+        let (mut endpoint, _) =
+            crate::quic_rt::bind_endpoint(client_bind_addr(addr), None, "internal-client").map_err(Error::Io)?;
         // Internal stubs cache this connection for the process lifetime. Quinn's
         // default idle timeout can otherwise retire a quiet connection between two
         // domain calls; the next non-retry-safe mutation would then fail on a stale

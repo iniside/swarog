@@ -259,7 +259,8 @@ impl PlayerServer {
         transport.stream_receive_window(quinn::VarInt::from_u32(MAX_PLAYER_FRAME as u32));
         quinn_cfg.transport_config(Arc::new(transport));
 
-        let endpoint = quinn::Endpoint::server(quinn_cfg, addr).map_err(Error::Io)?;
+        let (endpoint, quic_rt) =
+            crate::quic_rt::bind_endpoint(addr, Some(quinn_cfg), "player").map_err(Error::Io)?;
         let local_addr = endpoint.local_addr().map_err(Error::Io)?;
 
         let handler = Arc::new(self.handler);
@@ -326,7 +327,7 @@ impl PlayerServer {
             }
         });
 
-        Ok(RunningServer { endpoint, local_addr, shutdown })
+        Ok(RunningServer { endpoint, local_addr, shutdown, quic_rt })
     }
 }
 
