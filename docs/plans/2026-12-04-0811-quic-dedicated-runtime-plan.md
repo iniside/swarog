@@ -68,6 +68,17 @@ Risk to check in the step: on Docker Desktop (Windows) host mode needs the host-
 enabled; `/readyz` and `/metrics` must still answer from the Windows side at 127.0.0.1:18080. If they do not,
 stop and report (no workaround in the tool).
 Tests: `cargo test -p loadgen` for the touched parsing/report code; `docker compose -f ... config` renders.
+Amendment (owner 2026-12-04, after Step 2's run: "mozemy przestawic generatory na bridge"): on Docker Desktop host
+mode forwards every listening socket in the VM to Windows, so each simulated QUIC player's UDP socket became a
+Windows port bind (backend log flood, "Port Conflict" notifications). The generators go back to a bridge network;
+Postgres, admin-seed and the server stay on the host network. The generators' bridge network gets a fixed subnet
+in `compose.loadgen.yaml`, and they dial the server through that network's gateway address (the host namespace
+where the server listens), not `host.docker.internal` (on Docker Desktop that resolves to Windows and would
+hairpin through the port forwarder). The generator service gets its `sysctls` `net.ipv4.ip_local_port_range` back
+(allowed on a bridge network). `config.json` and the report record the generators' network mode and dial
+addresses. Effect on measurement: generator sockets leave the host namespace, so the host `/proc/net/snmp` UDP
+counters then cover the server's socket and not the simulated players'. Risk to check: the smoke passes through the
+gateway address on Docker Desktop; if not, stop and report.
 
 ## Step 2 — baseline run on host networking [main session]
 
