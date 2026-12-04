@@ -246,7 +246,7 @@ fn open(path: &Path) -> Result<std::fs::File, String> {
 }
 
 /// Runs `command` with `stdin` (else nothing) and returns its stdout; a failure names the command and its stderr.
-fn run(mut command: Command, stdin: Option<std::fs::File>) -> Result<String, String> {
+pub(crate) fn run(mut command: Command, stdin: Option<std::fs::File>) -> Result<String, String> {
     let shown = std::iter::once(command.get_program()).chain(command.get_args()).map(|word| word.to_string_lossy()).collect::<Vec<_>>().join(" ");
     if let Some(file) = stdin {
         command.stdin(file);

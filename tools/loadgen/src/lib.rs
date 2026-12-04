@@ -4,6 +4,7 @@
 //! orchestrates the compose load profile on the host and builds the run report.
 
 pub mod drive;
+pub mod exposure;
 pub mod fronts;
 pub mod host;
 pub mod mix;

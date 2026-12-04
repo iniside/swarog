@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use crate::drive::FrontRatio;
 use crate::fronts::DEFAULT_API_KEY;
 use crate::host::Host;
+use crate::exposure;
 use crate::remote::{self, Remote};
 use crate::report::{self, GenExit, PROJECT};
 use crate::stats::unix_ms_now;
@@ -1005,6 +1006,30 @@ fn finish(dir: &Path) -> Result<PathBuf, String> {
     Ok(markdown)
 }
 
+/// A port of the run as nft and the listener check take it.
+fn port_number(port: &str) -> Result<u16, String> {
+    port.trim().parse().map_err(|err| format!("loadgen run: port {port:?} is not a port number: {err}"))
+}
+
+/// The listener check on the stack's host after `/readyz`: on a refusal, or when the check cannot run, the stack goes
+/// down before the error returns, so nothing past `/readyz` runs with an unguarded listener.
+fn check_exposure(stack: &Compose, http_port: &str) -> Result<(), String> {
+    let checked = (|| -> Result<(), String> {
+        let mut containers = Vec::new();
+        for service in ["server", "postgres"] {
+            containers.push((service, stack.output(&["ps", "-q", service])?.trim().to_string()));
+        }
+        exposure::check_listeners(&stack.host, &containers, port_number(http_port)?, port_number(QUIC_PORT)?)
+    })();
+    if let Err(err) = checked {
+        if let Err(down) = stack.status(&["down"]) {
+            return Err(format!("{err}\n{down}"));
+        }
+        return Err(err);
+    }
+    Ok(())
+}
+
 pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     let root = std::env::current_dir().map_err(|err| format!("loadgen run: read the working directory: {err}"))?;
     for file in COMPOSE_FILES {
@@ -1017,6 +1042,7 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     std::fs::create_dir_all(&out_root).map_err(|err| format!("loadgen run: create {}: {err}", out_root.display()))?;
     let _lock = RunLock::acquire(&out_root.join(".lock"))?;
     ensure_ca(&root.join("run").join("loadgen-ca"))?;
+    let http_port = std::env::var("LOADGEN_HTTP_PORT").ok().filter(|port| !port.trim().is_empty()).unwrap_or_else(|| DEFAULT_HTTP_PORT.to_string());
     if let Some(target) = &args.remote {
         let prepared = remote::prepare(target, &root, &out_root)?;
         return Err(format!(
@@ -1024,7 +1050,6 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
             target.dir, target.alias, prepared.commit
         ));
     }
-    let http_port = std::env::var("LOADGEN_HTTP_PORT").ok().filter(|port| !port.trim().is_empty()).unwrap_or_else(|| DEFAULT_HTTP_PORT.to_string());
     let server_host: Option<&str> = None;
     let stack = Compose { root, env: compose_env(args, server_host), host: Host::Local };
     let generators = Compose { root: stack.root.clone(), env: stack.env.clone(), host: Host::Local };
@@ -1038,8 +1063,14 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
         stack.status(&["build", "server", "loadgen"])?;
     }
     let net = raise_net_sysctls(&stack.host)?;
+    if let Some(target) = &args.remote {
+        exposure::install(target, port_number(&http_port)?, port_number(QUIC_PORT)?)?;
+    }
     stack.status(&["up", "-d", "postgres", "server"])?;
     http.wait_ready()?;
+    if args.remote.is_some() {
+        check_exposure(&stack, &http_port)?;
+    }
     stack
         .psql("CREATE EXTENSION IF NOT EXISTS pg_stat_statements;")
         .map_err(|err| format!("{err}\nloadgen run: pg_stat_statements is not usable in the postgres container"))?;
