@@ -1,5 +1,5 @@
 //! Per (front, op) latency histograms and outcome tallies for one generator, per-front throughput
-//! windows of its loop calls, and the `gen-<HOSTNAME>.json` report that carries them to the runner,
+//! windows of its loop calls, and the `gen-<generator id>.json` report that carries them to the runner,
 //! which merges the generators.
 
 use std::collections::{BTreeMap, HashMap};

@@ -1,5 +1,5 @@
 //! `loadgen drive`: ramps virtual players at a fixed rate, pins each to one front by ratio, runs its
-//! setup once and then the op mix until the deadline, and writes `<out-dir>/gen-<HOSTNAME>.json`.
+//! setup once and then the op mix until the deadline, and writes `<out-dir>/gen-<HOSTNAME>-<pid>-<nonce>.json`.
 //! `--smoke` instead runs two players per front through one session refresh and every op once, and
 //! fails on any non-success or on any op of an enabled front that was never called.
 
@@ -116,7 +116,7 @@ pub struct DriveArgs {
 
 /// Parses the arguments after `drive`. `--players`, `--ramp-per-sec`, `--duration-secs` and
 /// `--party-hold-secs` fall back to `LOADGEN_PLAYERS`, `LOADGEN_RAMP_PER_SEC`, `LOADGEN_DURATION_SECS`
-/// and `LOADGEN_PARTY_HOLD_SECS`, because scaled replicas share one argv; `host` is `HOSTNAME` (the container id in Docker), else `COMPUTERNAME`.
+/// and `LOADGEN_PARTY_HOLD_SECS`, because scaled replicas share one argv; `host` is the generator id: `HOSTNAME` (else `COMPUTERNAME`), the pid and a random nonce.
 pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<DriveArgs, String> {
     let mut drive = DriveArgs {
         http_base: "http://127.0.0.1:8080".to_string(),
@@ -190,8 +190,22 @@ raise --ramp-per-sec or --duration-secs, or lower --players",
             drive.players, drive.ramp_per_sec, drive.duration_secs
         ));
     }
-    drive.host = env("HOSTNAME").or_else(|| env("COMPUTERNAME")).filter(|host| !host.is_empty()).unwrap_or_else(|| "local".to_string());
+    let host = env("HOSTNAME").or_else(|| env("COMPUTERNAME")).filter(|host| !host.is_empty()).unwrap_or_else(|| "local".to_string());
+    drive.host = generator_id(&host, std::process::id(), random_nonce());
     Ok(drive)
+}
+
+/// The generator's identity, which names its `gen-<id>.json`: the machine name, the process id and a per-process random
+/// nonce. On the host network every container shares the Docker VM's `HOSTNAME` (and each is pid 1 in its own pid
+/// namespace), so the machine name alone would make the generators overwrite one another's report.
+fn generator_id(host: &str, pid: u32, nonce: u32) -> String {
+    format!("{host}-{pid}-{nonce:08x}")
+}
+
+/// A per-process random value: `RandomState` keys are seeded from the OS, so two processes started in the same instant differ.
+fn random_nonce() -> u32 {
+    use std::hash::{BuildHasher, Hasher};
+    std::collections::hash_map::RandomState::new().build_hasher().finish() as u32
 }
 
 fn number<T: std::str::FromStr>(flag: &str, value: &str) -> Result<T, String> {

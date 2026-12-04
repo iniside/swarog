@@ -27,10 +27,12 @@ its database are never touched.
   the generators never take 19100) on the Docker host (host mode forbids
   per-service `sysctls`; the setting does not survive a Docker VM restart). On
   Linux it runs in a one-shot privileged `alpine:3.22` container on the host
-  network. On Windows/Docker Desktop that container cannot write `/proc/sys`
+  network, so on native Linux the host's `ip_local_port_range` and
+  `rmem_max`/`wmem_max` stay changed until the next reboot. On Docker Desktop on
+  Windows that container cannot write `/proc/sys`
   (Permission denied), so it runs `sysctl` as root in the WSL2 `docker-desktop`
   distro (`wsl.exe -d docker-desktop -u root`), whose network namespace host-mode
-  containers share. All three values are read back, a mismatch fails the run, and
+  containers share. All three values are read back from an unprivileged `alpine:3.22` host-network container on both OSes (the namespace the stack shares), a mismatch fails the run, and
   they are recorded in `config.json` and the report's Network line.
 - The server container is limited to 1 CPU by default (`--server-cpus`);
   generators and Postgres are not limited. A result is "what 1 CPU serves",

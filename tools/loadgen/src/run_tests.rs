@@ -256,3 +256,45 @@ fn net_sysctl_readback_survives_wsl_nuls() {
     let wide: String = std::iter::once('\u{feff}').chain(text.chars().flat_map(|c| [c, '\0'])).collect();
     assert_eq!(parse_net_sysctls(&wide).unwrap(), parse_net_sysctls(text).unwrap());
 }
+
+#[test]
+fn a_failed_plans_write_is_recorded_for_the_report() {
+    let dir = std::env::temp_dir().join(format!("loadgen-plans-{}-{}", std::process::id(), line!()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    plans_failed(&dir, "loadgen run: write pg-plans.txt: disk full");
+    let recorded = std::fs::read_to_string(dir.join(report::PLANS_ERROR_FILE)).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(recorded, "loadgen run: write pg-plans.txt: disk full");
+}
+
+#[test]
+fn wait_sample_excludes_the_sampling_backend() {
+    assert!(PG_WAIT_SQL.contains("pid <> pg_backend_pid()"));
+    assert!(PG_WAIT_SQL.contains("datname = current_database()"));
+}
+
+#[test]
+fn the_load_profile_turns_on_track_io_timing() {
+    assert!(include_str!("../../../compose.loadgen.yaml").contains("track_io_timing=on"));
+}
+
+#[test]
+fn party_hold_reaches_the_generators_and_config_json() {
+    let run = parse(&args("--players 30 --duration-secs 600 --party-hold-secs 300")).unwrap();
+    assert_eq!(run.party_hold_secs, 300);
+    assert!(compose_env(&run).contains(&("LOADGEN_PARTY_HOLD_SECS".to_string(), "300".to_string())));
+    assert_eq!(serde_json::to_value(&run).unwrap()["party_hold_secs"], 300);
+    let plain = parse(&args("--players 30 --duration-secs 600")).unwrap();
+    assert!(compose_env(&plain).contains(&("LOADGEN_PARTY_HOLD_SECS".to_string(), "0".to_string())));
+}
+
+#[test]
+fn party_hold_is_refused_with_smoke_only_and_kept_out_of_the_smoke() {
+    assert!(parse(&args("--smoke-only --party-hold-secs 60")).unwrap_err().contains("--smoke-only"));
+    assert_eq!(parse(&args("--smoke-only --party-hold-secs 0")).unwrap().party_hold_secs, 0);
+    let smoke = smoke_command("/out/smoke");
+    let service = smoke.iter().position(|arg| *arg == "loadgen").unwrap();
+    let env = smoke.iter().position(|arg| *arg == "LOADGEN_PARTY_HOLD_SECS=0").unwrap();
+    assert!(env < service && smoke[env - 1] == "-e", "{smoke:?}");
+}

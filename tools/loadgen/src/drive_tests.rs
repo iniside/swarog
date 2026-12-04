@@ -33,8 +33,18 @@ fn flags_parse_and_win_over_env() {
     assert_eq!(parsed.fronts, FrontRatio { http: 100, quic: 0, ws: 0 });
     assert_eq!(parsed.out_dir, PathBuf::from("/out"));
     assert!(parsed.smoke);
-    assert_eq!(parsed.host, "abc123");
+    assert!(parsed.host.starts_with("abc123-"), "{}", parsed.host);
     assert_eq!(parsed.api_key, "k1");
+}
+
+#[test]
+fn generators_on_one_hostname_get_distinct_report_names() {
+    let first = parse(&[], &env(&[("HOSTNAME", "docker-desktop")])).expect("parse").host;
+    let second = parse(&[], &env(&[("HOSTNAME", "docker-desktop")])).expect("parse").host;
+    assert_ne!(first, second, "host networking gives every generator the same HOSTNAME");
+    assert!(first.starts_with("docker-desktop-") && second.starts_with("docker-desktop-"));
+    assert_eq!(generator_id("h", 1, 255), "h-1-000000ff");
+    assert_ne!(generator_id("h", 1, 1), generator_id("h", 1, 2), "pid 1 in every container: the nonce tells them apart");
 }
 
 #[test]
@@ -42,7 +52,7 @@ fn defaults_are_the_plan_defaults() {
     let parsed = parse(&[], &env(&[])).expect("parse");
     assert_eq!(parsed.fronts, FrontRatio { http: 40, quic: 30, ws: 30 });
     assert_eq!(parsed.think_ms, 2000);
-    assert_eq!(parsed.host, "local");
+    assert!(parsed.host.starts_with("local-"), "{}", parsed.host);
     assert_eq!(parsed.api_key, "dev-key-client");
 }
 
@@ -128,8 +138,9 @@ async fn the_report_counts_planned_started_and_set_up_players() {
         &env(&[("HOSTNAME", "counts")]),
     )
     .expect("parse");
+    let parsed_host = parsed.host.clone();
     assert!(run(parsed).await.expect("run"));
-    let path = out_dir.join("gen-counts.json");
+    let path = out_dir.join(format!("gen-{}.json", parsed_host));
     let report: GenReport = serde_json::from_slice(&std::fs::read(&path).expect("read report")).expect("decode report");
     let _ = std::fs::remove_dir_all(&out_dir);
     assert_eq!((report.players_planned, report.players_started, report.players_setup), (3, 3, 0));

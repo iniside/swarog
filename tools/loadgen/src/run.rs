@@ -880,27 +880,40 @@ pub fn parse_net_sysctls(text: &str) -> Result<NetSysctls, String> {
 
 /// Sets the Docker host's UDP buffer caps and ephemeral port range and reads them back (host mode forbids per-service
 /// `sysctls`). On Windows the host is the Docker Desktop WSL2 VM, where a privileged container may not write
-/// /proc/sys, so the script runs as root in the `docker-desktop` distro; elsewhere it runs in a one-shot privileged
-/// container on the host network. The setting does not survive a Docker VM restart, so every run sets it.
+/// /proc/sys, so the set runs as root in the `docker-desktop` distro; elsewhere it runs in a one-shot privileged
+/// container on the host network. The read-back is the same unprivileged host-network container on both, so it sees the
+/// network namespace the stack's containers share (`ip_local_port_range` is per namespace). The setting does not survive
+/// a Docker VM restart, so every run sets it.
 fn raise_net_sysctls() -> Result<NetSysctls, String> {
     // No quotes in the script: it crosses wsl.exe's command-line parsing, so the port range's space is backslash-escaped.
-    let script = format!(
-        "sysctl -w net.core.rmem_max={UDP_BUFFER_MAX} net.core.wmem_max={UDP_BUFFER_MAX} net.ipv4.ip_local_port_range={PORT_RANGE_LOW}\\ {PORT_RANGE_HIGH} >/dev/null && sysctl net.core.rmem_max net.core.wmem_max net.ipv4.ip_local_port_range"
+    let set = format!(
+        "sysctl -w net.core.rmem_max={UDP_BUFFER_MAX} net.core.wmem_max={UDP_BUFFER_MAX} net.ipv4.ip_local_port_range={PORT_RANGE_LOW}\\ {PORT_RANGE_HIGH}"
     );
     let (program, args): (&str, Vec<&str>) = if cfg!(windows) {
-        ("wsl.exe", vec!["-d", "docker-desktop", "-u", "root", "sh", "-c", &script])
+        ("wsl.exe", vec!["-d", "docker-desktop", "-u", "root", "sh", "-c", &set])
     } else {
-        ("docker", vec!["run", "--rm", "--privileged", "--network", "host", ALPINE_IMAGE, "sh", "-c", &script])
+        ("docker", vec!["run", "--rm", "--privileged", "--network", "host", ALPINE_IMAGE, "sh", "-c", &set])
     };
-    let output = Command::new(program)
-        .args(&args)
-        .output()
-        .map_err(|err| format!("loadgen run: start {program} for the network sysctls: {err}"))?;
     let strip = |bytes: &[u8]| String::from_utf8_lossy(bytes).chars().filter(|c| *c != '\0').collect::<String>();
-    if !output.status.success() {
-        return Err(format!("loadgen run: setting the network sysctls exited with {}: {}", output.status, strip(&output.stderr).trim()));
-    }
-    let read = parse_net_sysctls(&strip(&output.stdout))?;
+    let run = |program: &str, args: &[&str], what: &str| -> Result<String, String> {
+        let output = Command::new(program)
+            .args(args)
+            .output()
+            .map_err(|err| format!("loadgen run: start {program} to {what} the network sysctls: {err}"))?;
+        if !output.status.success() {
+            return Err(format!("loadgen run: {what} the network sysctls exited with {}: {}", output.status, strip(&output.stderr).trim()));
+        }
+        Ok(strip(&output.stdout))
+    };
+    run(program, &args, "set")?;
+    let read = run(
+        "docker",
+        &[
+            "run", "--rm", "--network", "host", ALPINE_IMAGE, "sysctl", "net.core.rmem_max", "net.core.wmem_max", "net.ipv4.ip_local_port_range",
+        ],
+        "read back",
+    )?;
+    let read = parse_net_sysctls(&read)?;
     let want = NetSysctls { rmem_max: UDP_BUFFER_MAX, wmem_max: UDP_BUFFER_MAX, port_low: PORT_RANGE_LOW, port_high: PORT_RANGE_HIGH };
     if read != want {
         return Err(format!("loadgen run: the network sysctls read back as {read:?}, not {want:?}"));
@@ -983,7 +996,6 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
         &current.join("config.json"),
         &json!({
             "args": args,
-            "http_port": http_port,
             "network_mode": services.pointer("/server/network_mode"),
             "ports": { "postgres": PG_PORT, "http": http_port, "quic": QUIC_PORT },
             "udp_buffers": { "rmem_max": net.rmem_max, "wmem_max": net.wmem_max },
