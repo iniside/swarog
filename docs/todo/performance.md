@@ -59,3 +59,9 @@ _None._
 - The sqlx pool flushes instead of pinging a connection on release (patched
   `vendor/sqlx-core`, see its `SWAROG-PATCH.md`). In `run/loadgen/20261203-223441`
   the release ping was 878 of 5586 server samples (15.7%).
+- After that patch (server on 1 CPU, 4000 players), against the 2363 ops/s peak of
+  `run/loadgen/20261203-225238`: pool 100 (`run/loadgen/20261203-235327`) peaked
+  at 2968 ops/s, 661k ops in total, HTTP server mean 259 ms; pool 20
+  (`run/loadgen/20261203-235923`) peaked at 2675 ops/s, HTTP server mean 1090 ms.
+  At pool 100 the player QUIC plane collapsed (20-35% failed calls, 1360 redials);
+  at pool 20 it had no failures.

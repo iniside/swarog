@@ -3,7 +3,7 @@
 This directory is the published `sqlx-core` 0.9.1 crate (crates.io), copied byte for
 byte, with one change. The root `Cargo.toml` wires it in through `[patch.crates-io]`
 and keeps it out of the workspace members (`exclude`), so it is not linted or tested as
-our code.
+our code. `weles` shares the root `Cargo.lock` and resolves the patched crate too.
 
 ## The change
 
