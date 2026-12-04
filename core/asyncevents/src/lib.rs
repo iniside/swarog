@@ -10,14 +10,16 @@
 //!
 //! A producer reaches it purely via `bus.emit_tx` (one `asyncevents.emit_event`
 //! call, which seeds the topic's history contract and then calls
-//! `asyncevents.append_event`, inside the producer's own domain tx); a consumer via `bus.on_tx`/
-//! `on_tx_raw` (a durable handler the pull worker runs inside the delivery tx,
-//! atomically with the cursor advance). Neither ever sees the log, the
-//! subscriptions table, or the workers. Delivery is topology-transparent: every
-//! process reads the ONE shared log, restricted to its own subscription ids —
-//! there is no producer-side subscriber routing, no origin, no HTTP sink.
+//! `asyncevents.append_event`, inside the producer's own domain tx); a consumer
+//! via `bus.on_tx`/`on_tx_raw` (a durable handler the pull worker runs inside
+//! the delivery tx, atomically with the cursor advance). Neither ever sees the
+//! log, the subscriptions table, or the workers. Delivery is
+//! topology-transparent: every process reads the ONE shared log, restricted to
+//! its own subscription ids — there is no producer-side subscriber routing, no
+//! origin, no HTTP sink.
 //!
 //! Crate layout: [`store`] is the log + writer protocol (positions, generations,
+//! `asyncevents.emit_event` with `ensure_history_contract` and
 //! `asyncevents.append_event`, startup guards); [`transport`] the
 //! [`bus::Transport`] over it; [`catalog`] materializes `SubscriptionSpec`s into
 //! rows (cursor discipline); [`worker`] the pull loop + failure state machine;

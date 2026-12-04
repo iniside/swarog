@@ -122,6 +122,10 @@ async fn enqueue_tx_appends_event_on_callers_tx() {
     assert_eq!(version, 1);
 
     let _ = testing::cleanup_events(&pool, "a", "1").await;
+    let _ = sqlx::query("DELETE FROM asyncevents.history_contracts WHERE topic = $1")
+        .bind(topic)
+        .execute(&pool)
+        .await;
 }
 
 /// The `testing::TestTransport` round-trip: emit through the bus seam, deliver
