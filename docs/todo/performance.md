@@ -58,3 +58,10 @@ _None._
   (738575), failed calls 10309 (12064), server CPU mean 94.0% (91.4%), HTTP server mean 576 ms (617 ms). The gain
   holds only with Postgres on the server's host; the profile stays on TCP so its numbers carry over to a separate
   database host. Owner ruling 2026-12-04.
+- Steps 1-2 of emit-and-invites-round-trips. Each emit is now one statement (`asyncevents.emit_event`), and
+  `party.invites` renews and reads in one statement (`run/loadgen/20261204-100052`, same command as
+  `run/loadgen/20261204-084356`, TCP). Client-side loop ops, both runs counted the same way from the report's 5 s
+  windows: peak 3247 ops/s (3206), steady state about 3135 ops/s over the last 150 s (about 2832), 808847 ops in total
+  (738557). Top-level statements 1330341 (1321384), so 1.64 per op (1.79). Emits 23523 (23617), each now one
+  statement instead of three. Server CPU mean 93.6% (91.4%), HTTP server mean 666 ms (617 ms), failed calls,
+  503/`Unavailable`, about 1.9% (about 1.8%).
