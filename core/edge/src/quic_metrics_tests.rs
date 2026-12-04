@@ -41,7 +41,13 @@ fn collectors_render_every_series_for_every_role() {
         }
     }
     // Read live from /proc at scrape time on Linux; no such source elsewhere.
-    assert_eq!(text.contains("netns_udp_rcvbuf_errors_total"), cfg!(target_os = "linux"), "{text}");
+    for name in [
+        "netns_udp_rcvbuf_errors_total",
+        "netns_udp_in_datagrams_total",
+        "netns_udp_out_datagrams_total",
+    ] {
+        assert_eq!(text.contains(name), cfg!(target_os = "linux"), "{name}: {text}");
+    }
 }
 
 /// The value of `name{role="edge"}` in a rendered scrape.
@@ -92,23 +98,42 @@ async fn a_live_connection_counts_at_scrape_and_its_end_freezes_it_once() {
     running.close();
 }
 
-#[test]
-fn rcvbuf_collector_renders_the_snmp_value_and_is_absent_without_a_source() {
-    let path = std::env::temp_dir().join(format!("edge-quic-snmp-{}", std::process::id()));
-    std::fs::write(&path, SNMP).unwrap();
-    let text = render(vec![Box::new(NetnsUdpRcvbufErrors::new(path.clone()))]);
-    std::fs::remove_file(&path).unwrap();
-    assert!(text.contains("netns_udp_rcvbuf_errors_total 37"), "{text}");
-    assert!(text.contains("whole network namespace"), "{text}");
-
-    let missing = std::env::temp_dir().join("edge-quic-snmp-does-not-exist");
-    let text = render(vec![Box::new(NetnsUdpRcvbufErrors::new(missing))]);
-    assert!(!text.contains("netns_udp_rcvbuf_errors_total"), "{text}");
+fn boxed(counters: Vec<NetnsUdpCounter>) -> Vec<Box<dyn Collector>> {
+    counters.into_iter().map(|c| Box::new(c) as Box<dyn Collector>).collect()
 }
 
 #[test]
-fn udp_rcvbuf_errors_reads_the_udp_pair_not_udplite() {
-    assert_eq!(udp_rcvbuf_errors(SNMP), Some(37));
-    assert_eq!(udp_rcvbuf_errors("Ip: Forwarding\nIp: 1\n"), None);
-    assert_eq!(udp_rcvbuf_errors("Udp: InDatagrams RcvbufErrors\n"), None);
+fn netns_udp_collectors_render_the_snmp_values_and_are_absent_without_a_source() {
+    let path = std::env::temp_dir().join(format!("edge-quic-snmp-{}", std::process::id()));
+    std::fs::write(&path, SNMP).unwrap();
+    let text = render(boxed(netns_udp_counters(path.clone())));
+    std::fs::remove_file(&path).unwrap();
+    assert!(text.contains("netns_udp_rcvbuf_errors_total 37"), "{text}");
+    assert!(text.contains("netns_udp_in_datagrams_total 5000"), "{text}");
+    assert!(text.contains("netns_udp_out_datagrams_total 4900"), "{text}");
+    for name in [
+        "netns_udp_rcvbuf_errors_total",
+        "netns_udp_in_datagrams_total",
+        "netns_udp_out_datagrams_total",
+    ] {
+        let help = text
+            .lines()
+            .find(|l| l.starts_with(&format!("# HELP {name} ")))
+            .unwrap_or_else(|| panic!("no help for {name} in:\n{text}"));
+        assert!(help.contains("whole network namespace"), "{help}");
+    }
+
+    let missing = std::env::temp_dir().join("edge-quic-snmp-does-not-exist");
+    let text = render(boxed(netns_udp_counters(missing)));
+    assert!(!text.contains("netns_udp_"), "{text}");
+}
+
+#[test]
+fn udp_field_reads_the_udp_pair_not_udplite() {
+    assert_eq!(udp_field(SNMP, "RcvbufErrors"), Some(37));
+    assert_eq!(udp_field(SNMP, "InDatagrams"), Some(5000));
+    assert_eq!(udp_field(SNMP, "OutDatagrams"), Some(4900));
+    assert_eq!(udp_field(SNMP, "NoSuchField"), None);
+    assert_eq!(udp_field("Ip: Forwarding\nIp: 1\n", "InDatagrams"), None);
+    assert_eq!(udp_field("Udp: InDatagrams RcvbufErrors\n", "RcvbufErrors"), None);
 }

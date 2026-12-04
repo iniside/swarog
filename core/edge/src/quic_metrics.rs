@@ -11,9 +11,11 @@
 //!   `quinn::Connection::stats()`. A scrape reads the role's [`Ledger`]: the totals of
 //!   ended connections plus the current stats of every live one, so a connection still
 //!   open at the last scrape (the internal client lives for the whole process) counts,
-//! - `netns_udp_rcvbuf_errors_total` (Linux only): `Udp: RcvbufErrors` from
-//!   `/proc/net/snmp`, read at scrape time. It counts the whole network namespace
-//!   (every IPv4 UDP socket in it), not this process.
+//! - `netns_udp_rcvbuf_errors_total`, `netns_udp_in_datagrams_total` and
+//!   `netns_udp_out_datagrams_total` (Linux only): `Udp: RcvbufErrors`, `InDatagrams`
+//!   and `OutDatagrams` from `/proc/net/snmp`, read at scrape time, so a load run can
+//!   count packets per call. They count the whole network namespace (every IPv4 UDP
+//!   socket in it), not this process.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -93,7 +95,9 @@ pub fn collectors() -> Vec<Box<dyn Collector>> {
         ])),
     ];
     #[cfg(target_os = "linux")]
-    out.push(Box::new(NetnsUdpRcvbufErrors::new(PathBuf::from("/proc/net/snmp"))));
+    for c in netns_udp_counters(PathBuf::from("/proc/net/snmp")) {
+        out.push(Box::new(c));
+    }
     out
 }
 
@@ -262,51 +266,82 @@ impl Collector for LossCollector {
     }
 }
 
-/// `netns_udp_rcvbuf_errors_total`: the `Udp: RcvbufErrors` field of an snmp file,
-/// read on every scrape. Absent from the scrape when the file can't be read or parsed.
+/// The `/proc/net/snmp` `Udp:` fields exported as `netns_udp_*_total` counters: the
+/// field, the series name and its help. Each counts the whole network namespace (every
+/// IPv4 UDP socket in it), not only this process.
+const NETNS_UDP_FIELDS: [(&str, &str, &str); 3] = [
+    (
+        "RcvbufErrors",
+        "netns_udp_rcvbuf_errors_total",
+        "UDP datagrams the kernel dropped on a full receive buffer, across the whole \
+         network namespace (/proc/net/snmp Udp RcvbufErrors), not only this process.",
+    ),
+    (
+        "InDatagrams",
+        "netns_udp_in_datagrams_total",
+        "UDP datagrams delivered to sockets, across the whole network namespace (every \
+         IPv4 UDP socket; /proc/net/snmp Udp InDatagrams), not only this process.",
+    ),
+    (
+        "OutDatagrams",
+        "netns_udp_out_datagrams_total",
+        "UDP datagrams sent, across the whole network namespace (every IPv4 UDP socket; \
+         /proc/net/snmp Udp OutDatagrams), not only this process.",
+    ),
+];
+
+/// One collector per [`NETNS_UDP_FIELDS`] entry, all reading the snmp file at `path`.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) struct NetnsUdpRcvbufErrors {
+pub(crate) fn netns_udp_counters(path: PathBuf) -> Vec<NetnsUdpCounter> {
+    NETNS_UDP_FIELDS
+        .iter()
+        .map(|&(field, name, help)| NetnsUdpCounter::new(path.clone(), field, name, help))
+        .collect()
+}
+
+/// A `netns_udp_*_total` counter: one `Udp:` field of an snmp file, read on every
+/// scrape. Absent from the scrape when the file can't be read or lacks the field.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) struct NetnsUdpCounter {
     path: PathBuf,
+    field: &'static str,
     opts: Opts,
     desc: IntCounter,
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-impl NetnsUdpRcvbufErrors {
-    pub(crate) fn new(path: PathBuf) -> NetnsUdpRcvbufErrors {
-        let opts = Opts::new(
-            "netns_udp_rcvbuf_errors_total",
-            "UDP datagrams the kernel dropped on a full receive buffer, across the whole \
-             network namespace (/proc/net/snmp Udp RcvbufErrors), not only this process.",
-        );
-        let desc = IntCounter::with_opts(opts.clone()).expect("valid rcvbuf counter");
-        NetnsUdpRcvbufErrors { path, opts, desc }
+impl NetnsUdpCounter {
+    pub(crate) fn new(path: PathBuf, field: &'static str, name: &str, help: &str) -> NetnsUdpCounter {
+        let opts = Opts::new(name, help);
+        let desc = IntCounter::with_opts(opts.clone()).expect("valid netns udp counter");
+        NetnsUdpCounter { path, field, opts, desc }
     }
 }
 
-impl Collector for NetnsUdpRcvbufErrors {
+impl Collector for NetnsUdpCounter {
     fn desc(&self) -> Vec<&Desc> {
         self.desc.desc()
     }
 
     fn collect(&self) -> Vec<MetricFamily> {
-        let Some(value) = std::fs::read_to_string(&self.path).ok().and_then(|s| udp_rcvbuf_errors(&s))
+        let Some(value) =
+            std::fs::read_to_string(&self.path).ok().and_then(|s| udp_field(&s, self.field))
         else {
             return Vec::new();
         };
-        let counter = IntCounter::with_opts(self.opts.clone()).expect("valid rcvbuf counter");
+        let counter = IntCounter::with_opts(self.opts.clone()).expect("valid netns udp counter");
         counter.inc_by(value);
         counter.collect()
     }
 }
 
-/// `RcvbufErrors` from the `Udp:` header/value line pair of `/proc/net/snmp`.
+/// The `field` column from the `Udp:` header/value line pair of `/proc/net/snmp`.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn udp_rcvbuf_errors(snmp: &str) -> Option<u64> {
+pub(crate) fn udp_field(snmp: &str, field: &str) -> Option<u64> {
     let mut udp = snmp.lines().filter(|l| l.starts_with("Udp:"));
     let header = udp.next()?;
     let values = udp.next()?;
-    let col = header.split_whitespace().position(|f| f == "RcvbufErrors")?;
+    let col = header.split_whitespace().position(|f| f == field)?;
     values.split_whitespace().nth(col)?.parse().ok()
 }
 
