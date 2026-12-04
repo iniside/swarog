@@ -8,11 +8,6 @@ _None._
 
 ## Open
 
-- [ ] **QUIC connect failures and a 20 s+ tail under load**
-  Load run `run/loadgen/20261203-223441` (4000 players, server on 1 CPU): 1187 of 1200 QUIC connections came up (13 connect failures
-  outside calls), 3987 of 4000 players finished setup, and QUIC call maxima reached 11-29 s
-  (`notifications.markRead` 29.3 s, `accounts.me` 22.2 s) with p99 about 2.5-3.7 s. The baseline
-  `run/loadgen/20261203-184733` QUIC max was about 4-5.6 s. Not diagnosed. Source: db-round-trips plan end, owner asked to record it (2026-12-03).
 - [ ] **Cache verified access tokens in the gateway**
   PERF-01. Every op runs a full ES256 signature check on its bearer. That covers
   each HTTP request, each QUIC call, each WS invoke, and each push re-verify
@@ -41,18 +36,6 @@ _None._
   players, server at 100% of 1 CPU) gave the same picture: `jsonwebtoken` was
   12.5% inclusive and all ECDSA P-256 samples sat under `JwtVerifier::verify`.
 
-- [ ] **Keep Docker bridge networking out of loadgen CPU profiles**
-  PERF-02. The loadgen stack runs the server and Postgres on the compose
-  bridge network, so every packet between them passes netfilter/conntrack. In
-  the 2026-12-03 saturation profile (`run/loadgen/20261203-184733`) the
-  `nf_*`/`nft_*`/`br_nf*`/conntrack frames were 12.2% of the server's
-  samples, most of them under sqlx socket calls. A production host does not
-  pay that cost in that form, so the profile overstates the cost of each DB
-  round trip and understates everything else. Fix it in the tool, for
-  example with an option that runs the server and Postgres on one network
-  namespace or on the host network. Record the choice in `config.json` and
-  the report.
-
 - [ ] **Keepalive and drop-on-timeout in the loadgen QUIC client**
   `PlayerClient::dial` (`core/edge/src/player.rs`) runs on quinn defaults: no keepalive, 30 s idle
   timeout. Options: a keepalive (the internal edge sends one every 5 s) and closing a connection whose call
@@ -79,3 +62,14 @@ _None._
   (`run/loadgen/20261203-235923`) peaked at 2675 ops/s, HTTP server mean 1090 ms.
   At pool 100 the player QUIC plane collapsed (20-35% failed calls, 1360 redials);
   at pool 20 it had no failures.
+- Step 2 of quic-dedicated-runtime, server and Postgres on the host network, before the QUIC fix
+  (`run/loadgen/20261204-073336`, 8000 players, 5 generators, pool 100, server on 1 CPU): server-side HTTP
+  peak 1594 req/s, server CPU mean 90.6%; QUIC failed 18-36% of calls, mostly 30 s timeouts;
+  `Udp RcvbufErrors` rose by 779760 (the generators were on the host network too, so this counts every socket).
+- Step 5 of quic-dedicated-runtime, after the dedicated QUIC runtime and 32 MiB UDP buffers, generators on a
+  bridge (`run/loadgen/20261204-080836`, same command): client-side peak 2677 ops/s (all fronts, loop ops),
+  server CPU mean 94.8%, server-side HTTP peak 1096 req/s. QUIC: 2 connect failures out of 2398, 0 redials,
+  0 RcvbufErrors on the server's namespace, `edge_quic_lost_packets_total` and
+  `edge_quic_congestion_events_total` 0, effective UDP buffers 64 MiB (the kernel reports double the
+  32 MiB request). About 3% of calls failed with 503/`Unavailable` at the same rate on HTTP, QUIC and WS;
+  client max 7.7 s, p99 about 6-7.5 s.
