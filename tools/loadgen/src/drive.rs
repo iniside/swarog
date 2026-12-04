@@ -25,8 +25,8 @@ const SMOKE_BUDGET: Duration = Duration::from_secs(120);
 const SMOKE_POLL: Duration = Duration::from_millis(250);
 
 /// A player in a party heartbeats once this long has passed since its last party op. It is tied to
-/// the party module's default 60 s lease (loadgen's compose leaves `PARTY_LEASE_SECS` unset, and
-/// loadgen cannot read the server's env): with ticks at most 1.5 x [`PARTY_HOLD_MAX_THINK_MS`]
+/// the party module's default 60 s lease (the native server env `loadgen run` builds leaves
+/// `PARTY_LEASE_SECS` unset, and loadgen cannot read the server's env): with ticks at most 1.5 x [`PARTY_HOLD_MAX_THINK_MS`]
 /// apart, a lease is renewed within 20 + 30 s and one call.
 pub const PARTY_HEARTBEAT_AFTER: Duration = Duration::from_secs(20);
 /// A requester whose partner has not joined invites again this long after its last invite.
@@ -196,8 +196,8 @@ raise --ramp-per-sec or --duration-secs, or lower --players",
 }
 
 /// The generator's identity, which names its `gen-<id>.json`: the machine name, the process id and a per-process random
-/// nonce. On the host network every container shares the Docker VM's `HOSTNAME` (and each is pid 1 in its own pid
-/// namespace), so the machine name alone would make the generators overwrite one another's report.
+/// nonce. `loadgen run` clears each generator's env, so every generator of a run has the same machine name (`local`),
+/// and the name alone would make them overwrite one another's report.
 fn generator_id(host: &str, pid: u32, nonce: u32) -> String {
     format!("{host}-{pid}-{nonce:08x}")
 }
