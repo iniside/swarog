@@ -12,9 +12,13 @@
 //! the gateway FAILS STARTUP loudly — unless `GATEWAY_DEV_VERIFIER` is EXPLICITLY set
 //! truthy, which enables [`DevSessionVerifier`] with its loud warning. A
 //! mis-configured split gateway can no longer silently accept `dev-` tokens.
+//!
+//! [`JwtVerifier`] caches each token that passed the full check, so a repeat skips only
+//! the ES256 signature, `iss`, `aud` and header checks; `exp` and every revocation are
+//! checked against the current snapshot on every request, hit or miss.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Once, RwLock};
+use std::sync::{Arc, Mutex, Once, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
@@ -121,9 +125,15 @@ impl Clocks for SystemClocks {
     }
 }
 
+/// The most verified tokens [`JwtVerifier`] caches: about 128 MiB at the 4096-byte token cap,
+/// about 25 MB at today's token size. An insert at the cap is skipped, with no sweep and no
+/// eviction of live entries, so a full cache costs no O(n) work on the request path; the sweep
+/// each pull runs frees the expired entries and inserts resume.
+pub(crate) const VERIFIED_CACHE_CAP: usize = 32_768;
+
 /// The claims of an access token this verifier reads; `iss` and `aud` are checked by
 /// the [`Validation`].
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct AccessClaims {
     sub: String,
     sid: String,
@@ -137,14 +147,29 @@ struct AccessClaims {
 struct Loaded {
     pulled_at: Instant,
     validation: Validation,
-    keys: HashMap<String, DecodingKey>,
+    keys: HashMap<String, Arc<VerifyKey>>,
     revoked_families: HashSet<String>,
     revoked_players: HashMap<String, i64>,
     revoked_clients: HashMap<String, i64>,
 }
 
+/// What a signature check under one `kid` depends on: the snapshot's issuer and the key
+/// material. [`Loaded::new`] reuses the previous snapshot's `Arc` only when all of them and
+/// the `kid` are equal, so a cached entry holding this `Arc` is still valid exactly while
+/// `Arc::ptr_eq` holds against the current snapshot's key for that `kid`.
+struct VerifyKey {
+    issuer: String,
+    x: String,
+    y: String,
+    decoding: DecodingKey,
+}
+
 impl Loaded {
-    fn new(snapshot: accountsapi::TokenStateSnapshot, pulled_at: Instant) -> Loaded {
+    fn new(
+        snapshot: accountsapi::TokenStateSnapshot,
+        pulled_at: Instant,
+        previous: Option<&Loaded>,
+    ) -> Loaded {
         let mut validation = Validation::new(Algorithm::ES256);
         validation.set_issuer(&[snapshot.issuer.as_str()]);
         validation.set_audience(&[accountsapi::SWAROG_AUDIENCE]);
@@ -157,9 +182,22 @@ impl Loaded {
             if jwk.kty != "EC" || jwk.crv != "P-256" || jwk.alg != "ES256" {
                 continue;
             }
+            let same = previous.and_then(|p| p.keys.get(&jwk.kid)).filter(|k| {
+                k.issuer == snapshot.issuer && k.x == jwk.x && k.y == jwk.y
+            });
+            if let Some(same) = same {
+                keys.insert(jwk.kid, same.clone());
+                continue;
+            }
             match DecodingKey::from_ec_components(&jwk.x, &jwk.y) {
-                Ok(key) => {
-                    keys.insert(jwk.kid, key);
+                Ok(decoding) => {
+                    let key = VerifyKey {
+                        issuer: snapshot.issuer.clone(),
+                        x: jwk.x,
+                        y: jwk.y,
+                        decoding,
+                    };
+                    keys.insert(jwk.kid, Arc::new(key));
                 }
                 Err(err) => {
                     tracing::warn!(%err, kid = %jwk.kid, "gateway: skipping an unreadable signing key");
@@ -176,36 +214,57 @@ impl Loaded {
         }
     }
 
-    /// The token's `sub` when it is an ES256 `at+jwt` that passes the signature, `iss`, `aud`
-    /// and `exp` checks and no revocation refuses it; `None` otherwise.
-    fn verify(&self, token: &str, unix_now: i64) -> Option<String> {
+    /// The claims, `kid` and key of an ES256 `at+jwt` that passes the header, signature,
+    /// `iss` and `aud` checks; `None` otherwise. [`Loaded::admits`] decides the rest.
+    fn signature(&self, token: &str) -> Option<(AccessClaims, String, Arc<VerifyKey>)> {
         let header = jsonwebtoken::decode_header(token).ok()?;
         if header.alg != Algorithm::ES256
             || header.typ.as_deref() != Some(accountsapi::ACCESS_TOKEN_TYP)
         {
             return None;
         }
-        let key = self.keys.get(header.kid.as_deref()?)?;
-        let claims = jsonwebtoken::decode::<AccessClaims>(token, key, &self.validation)
+        let kid = header.kid?;
+        let key = self.keys.get(&kid)?.clone();
+        let claims = jsonwebtoken::decode::<AccessClaims>(token, &key.decoding, &self.validation)
             .ok()?
             .claims;
-        let leeway = i64::try_from(accountsapi::ACCESS_EXP_LEEWAY.as_secs()).unwrap_or(i64::MAX);
-        if claims.exp < unix_now.saturating_sub(leeway) || claims.sub.is_empty() {
-            return None;
+        Some((claims, kid, key))
+    }
+
+    /// The checks every request runs, a cache hit included: `exp` with the leeway, a non-empty
+    /// `sub`, and no family, player or client revocation in this snapshot refusing the token.
+    fn admits(&self, claims: &AccessClaims, unix_now: i64) -> bool {
+        if expired(claims.exp, unix_now) || claims.sub.is_empty() {
+            return false;
         }
         if self.revoked_families.contains(&claims.sid) {
-            return None;
+            return false;
         }
         let refused = |cut_offs: &HashMap<String, i64>, id: &str| {
             cut_offs.get(id).is_some_and(|revoked_at| claims.iat <= *revoked_at)
         };
-        if refused(&self.revoked_players, &claims.sub)
-            || refused(&self.revoked_clients, &claims.client_id)
-        {
-            return None;
-        }
-        Some(claims.sub)
+        !(refused(&self.revoked_players, &claims.sub)
+            || refused(&self.revoked_clients, &claims.client_id))
     }
+}
+
+/// Whether `exp` is past `unix_now` by more than [`accountsapi::ACCESS_EXP_LEEWAY`].
+fn expired(exp: i64, unix_now: i64) -> bool {
+    let leeway = i64::try_from(accountsapi::ACCESS_EXP_LEEWAY.as_secs()).unwrap_or(i64::MAX);
+    exp < unix_now.saturating_sub(leeway)
+}
+
+/// A token that passed the full check: its claims and the key that verified it.
+struct Cached {
+    claims: AccessClaims,
+    kid: String,
+    key: Arc<VerifyKey>,
+}
+
+/// The verified tokens, keyed by the whole token string, at most `cap` of them.
+struct VerifiedCache {
+    cap: usize,
+    entries: HashMap<String, Cached>,
 }
 
 /// Cut-offs by id; a repeated id keeps its latest cut-off.
@@ -221,32 +280,58 @@ fn cut_offs(revoked: Vec<accountsapi::Revoked>) -> HashMap<String, i64> {
 /// The real verifier: checks an ES256 access token locally against the latest
 /// `accounts.token_state` snapshot. A bearer over [`accountsapi::MAX_ACCESS_TOKEN_BYTES`]
 /// is `Ok(None)` before anything else; no snapshot, or one older than
-/// [`SNAPSHOT_MAX_AGE`], is `Err(VerifyUnavailable)`.
+/// [`SNAPSHOT_MAX_AGE`], is `Err(VerifyUnavailable)`. Verified tokens are cached across
+/// snapshot swaps (see [`VERIFIED_CACHE_CAP`]).
 pub struct JwtVerifier {
     source: Arc<dyn accountsapi::TokenState>,
     clocks: Arc<dyn Clocks>,
     state: RwLock<Option<Arc<Loaded>>>,
+    cache: Mutex<VerifiedCache>,
+    #[cfg(test)]
+    signature_checks: std::sync::atomic::AtomicUsize,
 }
 
 impl JwtVerifier {
     pub fn new(source: Arc<dyn accountsapi::TokenState>) -> JwtVerifier {
-        JwtVerifier::with_clocks(source, Arc::new(SystemClocks))
+        JwtVerifier::with_clocks(source, Arc::new(SystemClocks), VERIFIED_CACHE_CAP)
     }
 
     pub(crate) fn with_clocks(
         source: Arc<dyn accountsapi::TokenState>,
         clocks: Arc<dyn Clocks>,
+        cache_cap: usize,
     ) -> JwtVerifier {
-        JwtVerifier { source, clocks, state: RwLock::new(None) }
+        JwtVerifier {
+            source,
+            clocks,
+            state: RwLock::new(None),
+            cache: Mutex::new(VerifiedCache { cap: cache_cap, entries: HashMap::new() }),
+            #[cfg(test)]
+            signature_checks: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    /// How many full signature checks `verify` has run.
+    #[cfg(test)]
+    pub(crate) fn signature_checks(&self) -> usize {
+        self.signature_checks.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// How many verified tokens are cached.
+    #[cfg(test)]
+    pub(crate) fn cached_len(&self) -> usize {
+        self.cache.lock().unwrap_or_else(|e| e.into_inner()).entries.len()
     }
 
     /// One pull: on success the snapshot replaces the previous one whole, stamped with
-    /// the instant taken before the call; on failure the previous snapshot stays.
+    /// the instant taken before the call; on failure the previous snapshot stays. Either way
+    /// the cached tokens past `exp` and the leeway are swept out.
     pub(crate) async fn refresh_once(&self) {
         let started = self.clocks.mono_now();
         match tokio::time::timeout(PULL_TIMEOUT, self.source.token_state()).await {
             Ok(Ok(snapshot)) => {
-                let loaded = Arc::new(Loaded::new(snapshot, started));
+                let previous = self.state.read().unwrap_or_else(|e| e.into_inner()).clone();
+                let loaded = Arc::new(Loaded::new(snapshot, started, previous.as_deref()));
                 *self.state.write().unwrap_or_else(|e| e.into_inner()) = Some(loaded);
             }
             Ok(Err(err)) => {
@@ -259,6 +344,9 @@ impl JwtVerifier {
                 );
             }
         }
+        let unix_now = self.clocks.unix_now();
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        cache.entries.retain(|_, cached| !expired(cached.claims.exp, unix_now));
     }
 
     /// Spawns the pull loop: one pull at once, then one every [`PULL_INTERVAL`].
@@ -305,6 +393,28 @@ impl JwtVerifier {
         let age = self.clocks.mono_now().saturating_duration_since(loaded.pulled_at);
         (age <= SNAPSHOT_MAX_AGE).then_some(loaded)
     }
+
+    /// The cached claims of `token` while `loaded` still holds the very key that verified
+    /// it and it is not past `exp`; a stale entry is removed and `None` returned.
+    fn cached(&self, token: &str, loaded: &Loaded, unix_now: i64) -> Option<AccessClaims> {
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let cached = cache.entries.get(token)?;
+        let same_key = loaded.keys.get(&cached.kid).is_some_and(|k| Arc::ptr_eq(k, &cached.key));
+        if same_key && !expired(cached.claims.exp, unix_now) {
+            return Some(cached.claims.clone());
+        }
+        cache.entries.remove(token);
+        None
+    }
+
+    /// Caches a token that passed the full check; skipped when the cache is at its cap.
+    fn insert(&self, token: &str, cached: Cached) {
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.entries.len() >= cache.cap && !cache.entries.contains_key(token) {
+            return;
+        }
+        cache.entries.insert(token.to_owned(), cached);
+    }
 }
 
 #[async_trait]
@@ -314,7 +424,21 @@ impl SessionVerifier for JwtVerifier {
             return Ok(None);
         }
         let loaded = self.fresh().ok_or(VerifyUnavailable)?;
-        Ok(loaded.verify(token, self.clocks.unix_now()))
+        let unix_now = self.clocks.unix_now();
+        if let Some(claims) = self.cached(token, &loaded, unix_now) {
+            return Ok(loaded.admits(&claims, unix_now).then_some(claims.sub));
+        }
+        #[cfg(test)]
+        self.signature_checks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let Some((claims, kid, key)) = loaded.signature(token) else {
+            return Ok(None);
+        };
+        if !loaded.admits(&claims, unix_now) {
+            return Ok(None);
+        }
+        let sub = claims.sub.clone();
+        self.insert(token, Cached { claims, kid, key });
+        Ok(Some(sub))
     }
 }
 

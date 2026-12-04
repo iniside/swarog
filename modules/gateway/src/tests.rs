@@ -171,7 +171,11 @@ async fn verify_bearer_verifier_outage_is_503_not_401() {
 #[tokio::test]
 async fn verify_bearer_overlong_token_is_401_ahead_of_the_snapshot() {
     // With no snapshot every bearer the cap admits is 503, so a 401 here is the cap's.
-    let verifier = JwtVerifier::with_clocks(FakeTokenState::new(None), FakeClocks::new());
+    let verifier = JwtVerifier::with_clocks(
+        FakeTokenState::new(None),
+        FakeClocks::new(),
+        verifier::VERIFIED_CACHE_CAP,
+    );
     let at_cap = "x".repeat(accountsapi::MAX_ACCESS_TOKEN_BYTES);
     let over_cap = "x".repeat(accountsapi::MAX_ACCESS_TOKEN_BYTES + 1);
 
@@ -327,14 +331,24 @@ fn token_snapshot(keys: &[&TestKey]) -> accountsapi::TokenStateSnapshot {
     }
 }
 
-/// A [`JwtVerifier`] over fake clocks that has pulled `snapshot` once.
+/// A [`JwtVerifier`] over fake clocks that has pulled `snapshot` once, with the token state it
+/// pulls from so a test can swap the next snapshot.
 async fn loaded_verifier(
     snapshot: accountsapi::TokenStateSnapshot,
-) -> (JwtVerifier, Arc<FakeClocks>) {
+) -> (JwtVerifier, Arc<FakeClocks>, Arc<FakeTokenState>) {
+    capped_verifier(snapshot, verifier::VERIFIED_CACHE_CAP).await
+}
+
+/// [`loaded_verifier`] with a verified-token cache of at most `cap` entries.
+async fn capped_verifier(
+    snapshot: accountsapi::TokenStateSnapshot,
+    cap: usize,
+) -> (JwtVerifier, Arc<FakeClocks>, Arc<FakeTokenState>) {
     let clocks = FakeClocks::new();
-    let verifier = JwtVerifier::with_clocks(FakeTokenState::new(Some(snapshot)), clocks.clone());
+    let source = FakeTokenState::new(Some(snapshot));
+    let verifier = JwtVerifier::with_clocks(source.clone(), clocks.clone(), cap);
     verifier.refresh_once().await;
-    (verifier, clocks)
+    (verifier, clocks, source)
 }
 
 #[tokio::test]
@@ -343,7 +357,8 @@ async fn jwt_verifier_answers_503_without_a_snapshot_or_with_one_older_than_60s(
     let token = mint(&key, &access_claims("p1", "c1", "fam-1", NOW));
     let clocks = FakeClocks::new();
     let source = FakeTokenState::new(None);
-    let verifier = JwtVerifier::with_clocks(source.clone(), clocks.clone());
+    let verifier =
+        JwtVerifier::with_clocks(source.clone(), clocks.clone(), verifier::VERIFIED_CACHE_CAP);
 
     verifier.refresh_once().await;
     assert!(verifier.verify(&token).await.is_err(), "no snapshot yet is unavailable");
@@ -365,6 +380,181 @@ async fn jwt_verifier_answers_503_without_a_snapshot_or_with_one_older_than_60s(
     assert!(verifier.verify(&token).await.is_err(), "a failed pull does not refresh the stamp");
 }
 
+// ---- JwtVerifier's verified-token cache ----
+
+/// The fake wall clock moved just past `exp` plus the leeway.
+fn past_exp(clocks: &FakeClocks, exp: i64) {
+    let leeway = accountsapi::ACCESS_EXP_LEEWAY.as_secs() as i64;
+    clocks.unix.store(exp + leeway + 1, Ordering::SeqCst);
+}
+
+async fn sub_of(verifier: &JwtVerifier, token: &str) -> Option<String> {
+    verifier.verify(token).await.expect("a fresh snapshot answers")
+}
+
+#[tokio::test]
+async fn jwt_cache_hit_skips_the_signature_check() {
+    let key = test_key("k1");
+    let token = mint(&key, &access_claims("p1", "c1", "fam-1", NOW));
+    let (verifier, _clocks, _source) = loaded_verifier(token_snapshot(&[&key])).await;
+
+    assert_eq!(sub_of(&verifier, &token).await.as_deref(), Some("p1"));
+    assert_eq!(sub_of(&verifier, &token).await.as_deref(), Some("p1"));
+    assert_eq!(verifier.signature_checks(), 1, "the second verify is a cache hit");
+}
+
+#[tokio::test]
+async fn jwt_cache_hit_is_refused_by_a_revocation_one_pull_later() {
+    let key = test_key("k1");
+    let token = mint(&key, &access_claims("p1", "c1", "fam-1", NOW));
+    let revocations: [(&str, fn(&mut accountsapi::TokenStateSnapshot)); 3] = [
+        ("family", |s| s.revoked_families = vec!["fam-1".into()]),
+        ("player", |s| {
+            s.revoked_players = vec![accountsapi::Revoked { id: "p1".into(), revoked_at_unix: NOW }]
+        }),
+        ("client", |s| {
+            s.revoked_clients = vec![accountsapi::Revoked { id: "c1".into(), revoked_at_unix: NOW }]
+        }),
+    ];
+    for (what, revoke) in revocations {
+        let (verifier, _clocks, source) = loaded_verifier(token_snapshot(&[&key])).await;
+        assert_eq!(sub_of(&verifier, &token).await.as_deref(), Some("p1"));
+
+        let mut snapshot = token_snapshot(&[&key]);
+        revoke(&mut snapshot);
+        *source.snapshot.lock().unwrap() = Some(snapshot);
+        verifier.refresh_once().await;
+        assert_eq!(sub_of(&verifier, &token).await, None, "a {what} revocation refuses a hit");
+        assert_eq!(verifier.signature_checks(), 1, "the {what} refusal came from the hit");
+    }
+}
+
+#[tokio::test]
+async fn jwt_cache_hit_is_refused_past_exp() {
+    let key = test_key("k1");
+    let token = mint(&key, &access_claims("p1", "c1", "fam-1", NOW));
+    let (verifier, clocks, _source) = loaded_verifier(token_snapshot(&[&key])).await;
+    assert_eq!(sub_of(&verifier, &token).await.as_deref(), Some("p1"));
+
+    past_exp(&clocks, NOW + 900);
+    assert_eq!(sub_of(&verifier, &token).await, None);
+    assert_eq!(verifier.cached_len(), 0, "the expired entry is removed at lookup");
+}
+
+#[tokio::test]
+async fn jwt_cache_hit_holds_only_while_the_snapshot_keeps_the_verifying_key() {
+    let key = test_key("k1");
+    let token = mint(&key, &access_claims("p1", "c1", "fam-1", NOW));
+    async fn cached_on(
+        key: &TestKey,
+        token: &str,
+    ) -> (JwtVerifier, Arc<FakeClocks>, Arc<FakeTokenState>) {
+        let (verifier, clocks, source) = loaded_verifier(token_snapshot(&[key])).await;
+        assert_eq!(sub_of(&verifier, token).await.as_deref(), Some("p1"));
+        (verifier, clocks, source)
+    }
+    let cached = || cached_on(&key, &token);
+
+    // A same-key refresh keeps the hit: the cache outlives the snapshot swap.
+    let (verifier, _clocks, _source) = cached().await;
+    verifier.refresh_once().await;
+    assert_eq!(sub_of(&verifier, &token).await.as_deref(), Some("p1"));
+    assert_eq!(verifier.signature_checks(), 1, "an identical snapshot keeps the hit");
+
+    // The token's kid dropped from the snapshot.
+    let (verifier, _clocks, source) = cached().await;
+    *source.snapshot.lock().unwrap() = Some(token_snapshot(&[&test_key("k2")]));
+    verifier.refresh_once().await;
+    assert_eq!(sub_of(&verifier, &token).await, None, "a dropped kid refuses the hit");
+
+    // The kid reused for new key material: the hit misses and the full check refuses.
+    let (verifier, _clocks, source) = cached().await;
+    *source.snapshot.lock().unwrap() = Some(token_snapshot(&[&test_key("k1")]));
+    verifier.refresh_once().await;
+    assert_eq!(sub_of(&verifier, &token).await, None, "a reused kid refuses the hit");
+    assert_eq!(verifier.signature_checks(), 2, "new key material turns the hit into a miss");
+
+    // The same keys published under another issuer.
+    let (verifier, _clocks, source) = cached().await;
+    let mut moved = token_snapshot(&[&key]);
+    moved.issuer = "https://other.test/accounts/oidc".into();
+    *source.snapshot.lock().unwrap() = Some(moved);
+    verifier.refresh_once().await;
+    assert_eq!(sub_of(&verifier, &token).await, None, "another issuer refuses the hit");
+    assert_eq!(verifier.signature_checks(), 2, "another issuer turns the hit into a miss");
+}
+
+#[tokio::test]
+async fn jwt_cache_hit_never_answers_on_a_stale_snapshot() {
+    let key = test_key("k1");
+    let token = mint(&key, &access_claims("p1", "c1", "fam-1", NOW));
+    let (verifier, clocks, _source) = loaded_verifier(token_snapshot(&[&key])).await;
+    assert_eq!(sub_of(&verifier, &token).await.as_deref(), Some("p1"));
+
+    clocks.advance(verifier::SNAPSHOT_MAX_AGE + Duration::from_secs(1));
+    assert!(verifier.verify(&token).await.is_err(), "a stale snapshot beats the cache");
+}
+
+#[tokio::test]
+async fn jwt_cache_at_its_cap_skips_inserts_until_a_pull_sweeps_expired_entries() {
+    let key = test_key("k1");
+    // Two tokens that expire at NOW + 300, one that lives to NOW + 900.
+    let old_a = mint(&key, &access_claims("p-a", "c1", "fam-a", NOW - 600));
+    let old_b = mint(&key, &access_claims("p-b", "c1", "fam-b", NOW - 600));
+    let live = mint(&key, &access_claims("p-c", "c1", "fam-c", NOW));
+    let (verifier, clocks, _source) = capped_verifier(token_snapshot(&[&key]), 2).await;
+    assert_eq!(sub_of(&verifier, &old_a).await.as_deref(), Some("p-a"));
+    assert_eq!(sub_of(&verifier, &old_b).await.as_deref(), Some("p-b"));
+    assert_eq!(verifier.cached_len(), 2);
+
+    assert_eq!(sub_of(&verifier, &live).await.as_deref(), Some("p-c"));
+    assert_eq!(sub_of(&verifier, &live).await.as_deref(), Some("p-c"));
+    assert_eq!(verifier.signature_checks(), 4, "a token over the cap is verified, not cached");
+    assert_eq!(verifier.cached_len(), 2, "an insert at the cap evicts nothing");
+
+    past_exp(&clocks, NOW + 300);
+    verifier.refresh_once().await;
+    assert_eq!(verifier.cached_len(), 0, "the pull swept the expired entries");
+    assert_eq!(sub_of(&verifier, &live).await.as_deref(), Some("p-c"));
+    assert_eq!(sub_of(&verifier, &live).await.as_deref(), Some("p-c"));
+    assert_eq!(verifier.signature_checks(), 5, "after the sweep the insert succeeds");
+    assert_eq!(verifier.cached_len(), 1);
+}
+
+#[tokio::test]
+async fn jwt_cache_sweep_drops_expired_entries_and_keeps_live_ones_even_on_a_failed_pull() {
+    let key = test_key("k1");
+    let old = mint(&key, &access_claims("p-a", "c1", "fam-a", NOW - 600));
+    let live = mint(&key, &access_claims("p-c", "c1", "fam-c", NOW));
+    let (verifier, clocks, source) = loaded_verifier(token_snapshot(&[&key])).await;
+    assert_eq!(sub_of(&verifier, &old).await.as_deref(), Some("p-a"));
+    assert_eq!(sub_of(&verifier, &live).await.as_deref(), Some("p-c"));
+    assert_eq!(verifier.cached_len(), 2);
+
+    past_exp(&clocks, NOW + 300);
+    *source.snapshot.lock().unwrap() = None;
+    verifier.refresh_once().await;
+    assert_eq!(verifier.cached_len(), 1, "the failed pull still swept the expired entry");
+    assert_eq!(sub_of(&verifier, &live).await.as_deref(), Some("p-c"));
+    assert_eq!(verifier.signature_checks(), 2, "the live entry was kept");
+}
+
+#[tokio::test]
+async fn jwt_cache_inserts_nothing_for_a_refused_token() {
+    let key = test_key("k1");
+    let forged = mint_with_kid(&test_key("k1"), "k1", &access_claims("p1", "c1", "fam-1", NOW));
+    let revoked = mint(&key, &access_claims("p1", "c1", "fam-dead", NOW));
+    let mut snapshot = token_snapshot(&[&key]);
+    snapshot.revoked_families = vec!["fam-dead".into()];
+    let (verifier, _clocks, _source) = loaded_verifier(snapshot).await;
+
+    for (n, token) in [&forged, &forged, &revoked, &revoked].into_iter().enumerate() {
+        assert_eq!(sub_of(&verifier, token).await, None);
+        assert_eq!(verifier.signature_checks(), n + 1, "every refused verify runs the full check");
+    }
+    assert_eq!(verifier.cached_len(), 0);
+}
+
 #[tokio::test]
 async fn jwt_verifier_stamps_a_snapshot_with_the_instant_before_its_pull() {
     let key = test_key("k1");
@@ -375,7 +565,7 @@ async fn jwt_verifier_stamps_a_snapshot_with_the_instant_before_its_pull() {
         Some(token_snapshot(&[&key])),
         Some((clocks.clone(), Duration::from_secs(61))),
     );
-    let verifier = JwtVerifier::with_clocks(late, clocks.clone());
+    let verifier = JwtVerifier::with_clocks(late, clocks.clone(), verifier::VERIFIED_CACHE_CAP);
     verifier.refresh_once().await;
     assert!(
         verifier.verify(&token).await.is_err(),
@@ -387,7 +577,7 @@ async fn jwt_verifier_stamps_a_snapshot_with_the_instant_before_its_pull() {
         Some(token_snapshot(&[&key])),
         Some((clocks.clone(), Duration::from_secs(59))),
     );
-    let verifier = JwtVerifier::with_clocks(slow, clocks.clone());
+    let verifier = JwtVerifier::with_clocks(slow, clocks.clone(), verifier::VERIFIED_CACHE_CAP);
     verifier.refresh_once().await;
     assert_eq!(verifier.verify(&token).await.unwrap().as_deref(), Some("p1"));
 }
@@ -401,7 +591,7 @@ async fn jwt_verifier_applies_family_player_and_client_revocations() {
         vec![accountsapi::Revoked { id: "p-cut".into(), revoked_at_unix: NOW - 100 }];
     snapshot.revoked_clients =
         vec![accountsapi::Revoked { id: "c-cut".into(), revoked_at_unix: NOW - 100 }];
-    let (verifier, _clocks) = loaded_verifier(snapshot).await;
+    let (verifier, _clocks, _source) = loaded_verifier(snapshot).await;
     let verify = |claims: serde_json::Value| {
         let token = mint(&key, &claims);
         let verifier = &verifier;
@@ -439,7 +629,7 @@ async fn jwt_verifier_applies_family_player_and_client_revocations() {
 async fn jwt_verifier_refuses_a_wrong_aud_iss_kid_or_signature() {
     let key = test_key("k1");
     let forger = test_key("k1");
-    let (verifier, _clocks) = loaded_verifier(token_snapshot(&[&key])).await;
+    let (verifier, _clocks, _source) = loaded_verifier(token_snapshot(&[&key])).await;
     let good = access_claims("p1", "c1", "fam-1", NOW);
     assert_eq!(verifier.verify(&mint(&key, &good)).await.unwrap().as_deref(), Some("p1"));
 
@@ -468,7 +658,7 @@ async fn jwt_verifier_refuses_a_wrong_aud_iss_kid_or_signature() {
 #[tokio::test]
 async fn jwt_verifier_refuses_a_token_whose_typ_is_not_at_jwt() {
     let key = test_key("k1");
-    let (verifier, _clocks) = loaded_verifier(token_snapshot(&[&key])).await;
+    let (verifier, _clocks, _source) = loaded_verifier(token_snapshot(&[&key])).await;
     let claims = access_claims("p1", "c1", "fam-1", NOW);
     let with_typ = |typ: Option<&str>| {
         let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::ES256);
@@ -493,7 +683,8 @@ async fn token_state_readiness_fails_before_a_pull_and_once_the_snapshot_is_stal
     let key = test_key("k1");
     let source = FakeTokenState::new(Some(token_snapshot(&[&key])));
     let clocks = FakeClocks::new();
-    let verifier = Arc::new(JwtVerifier::with_clocks(source, clocks.clone()));
+    let verifier =
+        Arc::new(JwtVerifier::with_clocks(source, clocks.clone(), verifier::VERIFIED_CACHE_CAP));
     let check = verifier.readiness_check();
     assert_eq!(check.name(), "token-state");
     assert!(check.run().await.is_err(), "no pull yet");
@@ -537,7 +728,7 @@ async fn gateway_init_contributes_the_token_state_check_only_for_the_jwt_verifie
 #[tokio::test]
 async fn jwt_verifier_accepts_exp_within_the_leeway_only() {
     let key = test_key("k1");
-    let (verifier, _clocks) = loaded_verifier(token_snapshot(&[&key])).await;
+    let (verifier, _clocks, _source) = loaded_verifier(token_snapshot(&[&key])).await;
     let leeway = accountsapi::ACCESS_EXP_LEEWAY.as_secs() as i64;
     let expired_at = |exp: i64| {
         let mut claims = access_claims("p1", "c1", "fam-1", exp - 900);
@@ -567,11 +758,12 @@ async fn jwt_verifier_refuses_an_oversized_token_before_parsing() {
     let over_cap = padded(pad + 1);
     assert!(over_cap.len() > accountsapi::MAX_ACCESS_TOKEN_BYTES);
 
-    let (verifier, _clocks) = loaded_verifier(token_snapshot(&[&key])).await;
+    let (verifier, _clocks, _source) = loaded_verifier(token_snapshot(&[&key])).await;
     assert_eq!(verifier.verify(&at_cap).await.unwrap().as_deref(), Some("p1"));
     assert_eq!(verifier.verify(&over_cap).await.unwrap(), None, "a valid but oversized token");
 
-    let unloaded = JwtVerifier::with_clocks(FakeTokenState::new(None), FakeClocks::new());
+    let unloaded =
+        JwtVerifier::with_clocks(FakeTokenState::new(None), FakeClocks::new(), verifier::VERIFIED_CACHE_CAP);
     assert_eq!(
         unloaded.verify(&over_cap).await.unwrap(),
         None,
@@ -1106,7 +1298,11 @@ async fn player_overlong_token_is_unauthorized_ahead_of_the_snapshot() {
     slots.contribute(opsapi::LOCAL_SLOT, op.local);
     let front = Arc::new(FrontDoor::new(
         slots,
-        Arc::new(JwtVerifier::with_clocks(FakeTokenState::new(None), FakeClocks::new())),
+        Arc::new(JwtVerifier::with_clocks(
+            FakeTokenState::new(None),
+            FakeClocks::new(),
+            verifier::VERIFIED_CACHE_CAP,
+        )),
         demo_keys(),
         Vec::new(),
     ));
