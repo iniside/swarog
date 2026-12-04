@@ -70,3 +70,14 @@ _None._
   `run/loadgen/20261204-100052`): 806933 out and 858297 in over 238301 QUIC calls on 2399 connections, so about
   3.4 out and 3.6 in per call. Each sent datagram is one `sendmsg`. The kernel counts a GRO batch once, so the
   in figure is a lower bound.
+- Per-call QUIC datagrams and frames on Windows, from the server's `edge_quic_*{role="player"}` counters
+  (`run/loadgen/20261204-210758`, same command as `run/loadgen/20261204-165849`, server on CPU 47, unprofiled):
+  612434 QUIC calls on 2399 connections (255 calls per connection), all fronts 3392 ops/s. Per call the server
+  sent 4.41 datagrams in 4.40 send syscalls (`WSASendMsg`) and received 3.62 datagrams. Frames per call, sent:
+  ack 2.76, stream 1.92, stop_sending 1.01, reset_stream 0.61, max_streams_bidi 0.06, immediate_ack 0.03.
+  Received: ack 3.29, stream 1.00, stop_sending 1.00, immediate_ack 0.04. Per connection, sent: crypto 4,
+  new_connection_id 4, new_token 4, ping 4, handshake_done 1, retire_connection_id 1; received: crypto 2,
+  new_connection_id 5, ping 4, connection_close 1. Both sides read one length-prefixed frame
+  (`read_frame_budgeted` / `read_frame_max`, `core/edge/src/player.rs`) and drop the receive half without
+  reading the end of the stream, and each call carries one STOP_SENDING each way; the server answers 61% of the
+  client's with a RESET_STREAM while `respond` waits in `stopped()`.
