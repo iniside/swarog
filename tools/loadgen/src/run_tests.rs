@@ -531,6 +531,10 @@ fn the_compose_env_carries_every_variable_the_compose_file_reads_with_the_run_va
         "LOADGEN_SERVER_HOST" => Some("192.0.2.9".to_string()),
         "LOADGEN_PLAYERS" => Some("7".to_string()),
         "SWAROG_FEATURES" => Some("loadtest".to_string()),
+        "SWAROG_DB_PASSWORD" => Some("db-secret".to_string()),
+        "ACCOUNTS_SIGNING_KEK" => Some("kek-secret".to_string()),
+        "MAIL_SMTP_PASSWORD" => Some("smtp-secret".to_string()),
+        "SWAROG_TLS_DIR" => Some("/local/tls".to_string()),
         "PATH" => Some("/bin".to_string()),
         _ => None,
     };
@@ -548,9 +552,15 @@ fn the_compose_env_carries_every_variable_the_compose_file_reads_with_the_run_va
     assert_eq!(value("PATH"), None);
     let remote = run_env(&run, Some("10.0.0.2"), "18080", shell);
     assert!(remote.contains(&(SERVER_HOST_VAR.to_string(), "10.0.0.2".to_string())));
-    let over_ssh = argv(&Compose { root: PathBuf::from("repo"), env: remote, host: ssh_host() }.command(&["up"]));
+    let over_ssh = argv(&Compose { root: PathBuf::from("repo"), env: remote.clone(), host: ssh_host() }.command(&["up"]));
     assert!(over_ssh.contains(&"'LOADGEN_SERVER_MEM=16g'".to_string()) && over_ssh.contains(&"'LOADGEN_HTTP_PORT=18080'".to_string()), "{over_ssh:?}");
     assert!(over_ssh.contains(&"'SWAROG_FEATURES=loadtest'".to_string()), "a compose.yaml build arg reaches the host's compose: {over_ssh:?}");
+    for key in COMPOSE_VARS_NOT_FORWARDED {
+        assert_eq!(value(key), None, "{key} is never forwarded");
+        assert!(!remote.iter().any(|(name, _)| name == key), "{key} is never forwarded: {remote:?}");
+        assert!(!over_ssh.iter().any(|arg| arg.contains(key)), "{key} stays out of the ssh argv: {over_ssh:?}");
+    }
+    assert!(!over_ssh.iter().any(|arg| arg.contains("secret") || arg.contains("/local/tls")), "{over_ssh:?}");
 }
 
 #[test]
@@ -581,9 +591,13 @@ fn compose_vars_list_every_variable_of_every_compose_file() {
     found.sort();
     found.dedup();
     assert!(found.iter().all(|name| !name.is_empty()), "{found:?}");
-    let mut listed: Vec<String> = COMPOSE_VARS.iter().map(|name| name.to_string()).collect();
+    let forwarded: Vec<String> = COMPOSE_VARS.iter().map(|name| name.to_string()).collect();
+    let excluded: Vec<String> = COMPOSE_VARS_NOT_FORWARDED.iter().map(|name| name.to_string()).collect();
+    let both: Vec<&String> = forwarded.iter().filter(|name| excluded.contains(name)).collect();
+    assert!(both.is_empty(), "a variable is either forwarded or not: {both:?}");
+    let mut listed: Vec<String> = forwarded.into_iter().chain(excluded).collect();
     listed.sort();
-    assert_eq!(listed, found);
+    assert_eq!(listed, found, "every compose variable is forwarded or excluded, and nothing else is listed");
 }
 
 #[test]

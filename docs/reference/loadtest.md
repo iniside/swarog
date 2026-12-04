@@ -242,7 +242,7 @@ target/release/loadgen run --remote bench --players 20000 --duration-secs 600
 `<alias>` is a host in your ssh config; the runner calls `ssh` non-interactively
 (`BatchMode=yes`, a connect timeout and keep-alives, one session per call), so
 key login must work without a prompt. The host needs git, Docker with Compose,
-`nft` and `ss`, and root or passwordless `sudo` for the ssh user (the
+`nft`, `ss` and `nsenter`, and root or passwordless `sudo` for the ssh user (the
 firewall table and the listener check).
 
 **What runs where.** The host builds and runs the stack half in its checkout:
@@ -255,8 +255,11 @@ server are taken on the host: `docker stats` of server, Postgres and perf
 wait samples and plans, and perf. Only `/metrics` crosses the network. Every
 variable the three compose files read is forwarded from this shell to the
 host's compose, with the run's own values on top, so both hosts build and
-configure the same server; a project `.env` is not forwarded. Both hosts get
-the raised UDP buffer caps.
+configure the same server; a project `.env` is not forwarded. Never
+forwarded: `SWAROG_DB_PASSWORD`, `ACCOUNTS_SIGNING_KEK` and
+`MAIL_SMTP_PASSWORD` (secrets would sit in the ssh argv, and the loadgen stack
+fixes or does not need them) and `SWAROG_TLS_DIR` (a path on this machine).
+Both hosts get the raised UDP buffer caps.
 
 **The checkout.** The runner refuses a tree with uncommitted changes to
 tracked files: the host runs the committed `HEAD`. It syncs that commit into
@@ -293,8 +296,8 @@ and with `--remote` the ssh `alias`, the resolved `host`, the checkout
 machine's at the middle of an ssh round trip; informational, nothing uses it).
 
 **What stays on the host.** The checkout in `--remote-dir`, the
-`inet swarog_loadgen` nft table, the raised UDP caps and, after a successful run,
-the stack itself (Compose project `swarog-loadgen`) until `--down`.
+`inet swarog_loadgen` nft table, the raised UDP caps and, after any run that got
+past `/readyz` and the listener check, the stack itself (Compose project `swarog-loadgen`) until `--down`.
 `--fresh` and `--down` act on that project on the host only. Nothing else on
 the host is touched.
 

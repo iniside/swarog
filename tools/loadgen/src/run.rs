@@ -1284,16 +1284,15 @@ fn sysctl_read_command(host: &Host) -> Command {
     host.command("docker", &["run", "--rm", "--network", "host", ALPINE_IMAGE, "sysctl", "net.core.rmem_max", "net.core.wmem_max"], &[], &[], None)
 }
 
-/// Every variable the files of `COMPOSE_FILES` read, as `${VAR}` or as a pass-through `environment` entry (a test
-/// pins the list against the files), so a remote stack is built and configured from the same values as a local one.
-const COMPOSE_VARS: [&str; 41] = [
-    "SWAROG_DB_PASSWORD",
+/// Every variable the files of `COMPOSE_FILES` read, as `${VAR}` or as a pass-through `environment` entry, except
+/// those of `COMPOSE_VARS_NOT_FORWARDED` (a test pins that each variable of the files is in exactly one of the two), so
+/// a remote stack is built and configured from the same values as a local one.
+const COMPOSE_VARS: [&str; 37] = [
     "ADMINCTL_USER",
     "SWAROG_FEATURES",
     "LORE_LOGIN_AUDIENCE",
     "SWAROG_BIND",
     "SWAROG_HTTP_PORT",
-    "SWAROG_TLS_DIR",
     "TLS_MODE",
     "TLS_CERT_PATH",
     "TLS_KEY_PATH",
@@ -1303,7 +1302,6 @@ const COMPOSE_VARS: [&str; 41] = [
     "ACME_CONTACT",
     "TRUSTED_PROXY_CIDRS",
     "ADMIN_DEPLOYMENT_NAME",
-    "ACCOUNTS_SIGNING_KEK",
     "ACCOUNTS_OIDC_ISSUER",
     "LORE_AUDIENCE",
     "LORE_RESOURCE_TEMPLATE",
@@ -1313,7 +1311,6 @@ const COMPOSE_VARS: [&str; 41] = [
     "MAIL_SMTP_HOST",
     "MAIL_SMTP_PORT",
     "MAIL_SMTP_USERNAME",
-    "MAIL_SMTP_PASSWORD",
     "MAIL_SMTP_TLS",
     "LOADGEN_SERVER_PROFILE",
     "LOADGEN_HTTP_PORT",
@@ -1329,6 +1326,12 @@ const COMPOSE_VARS: [&str; 41] = [
     "LOADGEN_PROFILE_AT_UNIX",
     "LOADGEN_PROFILE_SECS",
 ];
+
+/// The compose variables a run never forwards: over ssh each forwarded value is an argument of the remote `env`, so a
+/// secret would sit in argv on both hosts. The loadgen stack needs none of them: compose.dev.yaml fixes the KEK and,
+/// with compose.loadgen.yaml, the database password and URL; the bench sends no mail; and the TLS directory is a bind
+/// source path of this machine, meaningless on the remote host.
+const COMPOSE_VARS_NOT_FORWARDED: [&str; 4] = ["SWAROG_DB_PASSWORD", "ACCOUNTS_SIGNING_KEK", "MAIL_SMTP_PASSWORD", "SWAROG_TLS_DIR"];
 
 /// The environment of every compose call of the run, on either host: each `COMPOSE_VARS` variable this process has
 /// (`lookup`), with the run's own values (`compose_env` and `http_port`) on top. The server host is the run's alone:
