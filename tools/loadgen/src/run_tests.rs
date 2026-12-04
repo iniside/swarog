@@ -272,3 +272,14 @@ fn wait_sample_excludes_the_sampling_backend() {
     assert!(PG_WAIT_SQL.contains("pid <> pg_backend_pid()"));
     assert!(PG_WAIT_SQL.contains("datname = current_database()"));
 }
+
+#[test]
+fn a_smoke_failure_names_the_servers_exit_when_the_server_is_gone() {
+    let kept = Path::new("run/loadgen/1-smoke-failed");
+    let alone = smoke_failed("exit code: 3", None::<&str>, kept);
+    assert!(alone.contains("the smoke generator exited with exit code: 3; its files are in"), "{alone}");
+    assert!(!alone.contains("server"), "{alone}");
+    let with_server = smoke_failed("exit code: 3", Some("exit code: 101"), kept);
+    assert!(with_server.contains("and the server exited (exit code: 101) during the smoke"), "{with_server}");
+    assert!(with_server.contains("server.log"), "{with_server}");
+}

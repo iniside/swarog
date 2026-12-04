@@ -3,6 +3,7 @@
 //! Postgres: one smoke generator, then the scaled generators, sampling their CPU, `/metrics` and the Postgres waits,
 //! and writes the run directory.
 
+use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
@@ -37,8 +38,6 @@ const HTTP_PORT_VAR: &str = "LOADGEN_HTTP_PORT";
 const DEFAULT_HTTP_PORT: u16 = 18080;
 /// The server's stdout and stderr, in the run directory.
 const SERVER_LOG: &str = "server.log";
-/// One `{t_ms, role, pid, cpu_pct}` row per child and sample.
-pub const PROCESS_STATS_FILE: &str = "process-stats.jsonl";
 const PG_SNAPSHOT_SQL: &str = "SELECT json_build_object(\
 'track_io_timing', current_setting('track_io_timing'), \
 'database', (SELECT row_to_json(d) FROM (SELECT numbackends, xact_commit, xact_rollback, blks_read, blks_hit, \
@@ -641,6 +640,17 @@ fn server_alive(fleet: &mut Fleet, log: &Path, when: &str) -> Result<(), String>
     }
 }
 
+/// The error of a failed smoke run, naming the server's exit when the server is gone too.
+fn smoke_failed(status: impl fmt::Display, server_exit: Option<impl fmt::Display>, kept: &Path) -> String {
+    match server_exit {
+        None => format!("loadgen run: the smoke generator exited with {status}; its files are in {}", kept.display()),
+        Some(server) => format!(
+            "loadgen run: the smoke generator exited with {status}, and the server exited ({server}) during the smoke; its {SERVER_LOG} and the run files are in {}",
+            kept.display()
+        ),
+    }
+}
+
 /// Runs the whole run on this thread: `Fleet` is not `Send`, and every child is spawned here (a Linux child's
 /// parent-death signal fires when the spawning thread exits).
 pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
@@ -704,10 +714,15 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
                 write_json(&current.join("config.json"), &config_json(&config))?;
                 let status = fleet.wait(spawned.pid)?;
                 if !status.success() {
+                    // Read before the fleet drops (and kills it): a server that died during the smoke is the likely cause.
+                    let server_exit = fleet.server_exit().unwrap_or_else(|err| {
+                        eprintln!("{err}");
+                        None
+                    });
                     // The server's log is open in the run directory until the fleet is gone.
                     drop(fleet);
                     let kept = rename_free(&current, &out_root, &format!("{}-smoke-failed", now_stamp()))?;
-                    return Err(format!("loadgen run: the smoke generator exited with {status}; its files are in {}", kept.display()));
+                    return Err(smoke_failed(status, server_exit, &kept));
                 }
             }
             Setup::Baseline => {
@@ -731,7 +746,7 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
             fleet.spawn(Role::Generator, &name, command, &cpus.generators)?;
         }
         let outcome = {
-            let mut stats = open_append(&current.join(PROCESS_STATS_FILE))?;
+            let mut stats = open_append(&current.join(report::PROCESS_STATS_FILE))?;
             let mut samples = open_append(&current.join("metrics-samples.jsonl"))?;
             let mut waits = open_append(&current.join("wait-samples.jsonl"))?;
             let timing = DriveTiming { duration: Duration::from_secs(args.duration_secs), drain_grace: DRAIN_GRACE, sample_every: SAMPLE_EVERY };

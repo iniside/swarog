@@ -1,6 +1,6 @@
 //! The pure half of `loadgen run`: it reads a finished run directory and builds the report from its files.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -9,7 +9,6 @@ use serde_json::Value;
 use crate::fronts::Front;
 use crate::stats::{FrontReport, GenReport, OpReport, RefreshReport, WindowReport, WINDOW_MS};
 
-pub const PROJECT: &str = "swarog-loadgen";
 pub const HTTP_REQUESTS: &str = "http_requests_total";
 const HTTP_DURATION: &str = "http_request_duration_seconds";
 
@@ -410,83 +409,69 @@ pub fn plan_entry(rank: usize, statement: &StatementDelta, plan: &Result<String,
     format!("-- #{rank}: {:.1} ms over {} calls\n-- {query}\n{body}\n\n", statement.total_ms, statement.calls)
 }
 
+/// The file `run` writes one `{t_ms, role, pid, cpu_pct}` row per running child and sample tick to.
+pub const PROCESS_STATS_FILE: &str = "process-stats.jsonl";
+
+/// One role's CPU over the sampled ticks, in percent of one CPU; the generators' ticks sum every generator.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Usage {
+pub struct CpuUsage {
+    pub processes: u64,
     pub samples: u64,
-    pub cpu_peak_pct: f64,
     pub cpu_mean_pct: f64,
-    pub mem_peak_bytes: f64,
-    pub mem_mean_bytes: f64,
+    pub cpu_max_pct: f64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct DockerUsage {
-    pub server: Option<Usage>,
-    pub postgres: Option<Usage>,
-    pub generators: Option<Usage>,
+/// The drive's CPU by role, over `window_ms` (ms after the drive started) when it is set, else over every sample.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProcessUsage {
+    pub window_ms: Option<(u64, u64)>,
+    pub server: Option<CpuUsage>,
+    pub generators: Option<CpuUsage>,
 }
 
-pub fn parse_bytes(text: &str) -> Option<f64> {
-    let text = text.trim();
-    let split = text.find(|c: char| c.is_ascii_alphabetic())?;
-    let (number, unit) = text.split_at(split);
-    let scale = match unit.trim() {
-        "B" => 1.0,
-        "kB" | "KB" => 1e3,
-        "MB" => 1e6,
-        "GB" => 1e9,
-        "TB" => 1e12,
-        "KiB" => 1024.0,
-        "MiB" => 1024.0 * 1024.0,
-        "GiB" => 1024.0 * 1024.0 * 1024.0,
-        "TiB" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
-        _ => return None,
-    };
-    number.trim().parse::<f64>().ok().map(|number| number * scale)
+/// The steady window of a drive from config.json's `args`: from the end of the ramp (each generator starts
+/// `ramp_per_generator` players a second) to `--duration-secs`. None when the args are missing or the ramp
+/// never ends before the deadline.
+pub fn steady_window_ms(config: &Value) -> Option<(u64, u64)> {
+    let arg = |name: &str| config.pointer(&format!("/args/{name}")).and_then(Value::as_u64);
+    let ramp_secs = arg("players_per_generator")?.div_ceil(arg("ramp_per_generator").filter(|rate| *rate > 0)?);
+    let (start, end) = (ramp_secs * 1000, arg("duration_secs")? * 1000);
+    (start < end).then_some((start, end))
 }
 
-fn role(name: &str) -> Option<&'static str> {
-    let service = name.strip_prefix(PROJECT).and_then(|rest| rest.strip_prefix('-')).unwrap_or(name);
-    if service.starts_with("server-") {
-        Some("server")
-    } else if service.starts_with("postgres-") {
-        Some("postgres")
-    } else if service.starts_with("loadgen-") {
-        Some("generators")
-    } else {
-        None
-    }
-}
-
-pub fn docker_usage(jsonl: &str) -> DockerUsage {
-    let mut per_role: BTreeMap<&'static str, BTreeMap<u64, (f64, f64)>> = BTreeMap::new();
+/// The server and generator CPU of `process-stats.jsonl` rows whose `t_ms` is inside `window_ms`. The smoke
+/// run is not a drive child, and rows that do not parse are skipped.
+pub fn process_usage(jsonl: &str, window_ms: Option<(u64, u64)>) -> ProcessUsage {
+    let mut per_role: BTreeMap<&'static str, (BTreeSet<u64>, BTreeMap<u64, f64>)> = BTreeMap::new();
     for line in jsonl.lines().filter(|line| !line.trim().is_empty()) {
-        let Ok(sample) = serde_json::from_str::<Value>(line) else { continue };
-        let Some(role) = sample.get("Name").and_then(Value::as_str).and_then(role) else { continue };
-        let at = (number(&sample, "t") * 1000.0) as u64;
-        let cpu = sample.get("CPUPerc").and_then(Value::as_str).and_then(|text| text.trim().trim_end_matches('%').parse::<f64>().ok()).unwrap_or(0.0);
-        let mem = sample
-            .get("MemUsage")
-            .and_then(Value::as_str)
-            .and_then(|text| text.split('/').next())
-            .and_then(parse_bytes)
-            .unwrap_or(0.0);
-        let slot = per_role.entry(role).or_default().entry(at).or_insert((0.0, 0.0));
-        slot.0 += cpu;
-        slot.1 += mem;
+        let Ok(row) = serde_json::from_str::<Value>(line) else { continue };
+        let role = match row.get("role").and_then(Value::as_str) {
+            Some("server") => "server",
+            Some("generator") => "generators",
+            _ => continue,
+        };
+        let (Some(at), Some(pid), Some(cpu)) =
+            (row.get("t_ms").and_then(Value::as_u64), row.get("pid").and_then(Value::as_u64), row.get("cpu_pct").and_then(Value::as_f64))
+        else {
+            continue;
+        };
+        if window_ms.is_some_and(|(start, end)| at < start || at > end) {
+            continue;
+        }
+        let (pids, ticks) = per_role.entry(role).or_default();
+        pids.insert(pid);
+        *ticks.entry(at).or_insert(0.0) += cpu;
     }
-    let usage = |role: &str| -> Option<Usage> {
-        let points = per_role.get(role)?;
-        let samples = points.len() as f64;
-        Some(Usage {
-            samples: points.len() as u64,
-            cpu_peak_pct: points.values().map(|point| point.0).fold(0.0, f64::max),
-            cpu_mean_pct: points.values().map(|point| point.0).sum::<f64>() / samples,
-            mem_peak_bytes: points.values().map(|point| point.1).fold(0.0, f64::max),
-            mem_mean_bytes: points.values().map(|point| point.1).sum::<f64>() / samples,
+    let usage = |role: &str| -> Option<CpuUsage> {
+        let (pids, ticks) = per_role.get(role)?;
+        Some(CpuUsage {
+            processes: pids.len() as u64,
+            samples: ticks.len() as u64,
+            cpu_mean_pct: ticks.values().sum::<f64>() / ticks.len() as f64,
+            cpu_max_pct: ticks.values().copied().fold(0.0, f64::max),
         })
     };
-    DockerUsage { server: usage("server"), postgres: usage("postgres"), generators: usage("generators") }
+    ProcessUsage { window_ms, server: usage("server"), generators: usage("generators") }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -588,7 +573,9 @@ pub struct Report {
     pub http_server_duration: HttpDuration,
     pub counters_delta: BTreeMap<String, f64>,
     pub pg: PgDelta,
-    pub docker: DockerUsage,
+    /// The drive children's CPU from `PROCESS_STATS_FILE`.
+    #[serde(default)]
+    pub processes: ProcessUsage,
     /// Backend wait samples summed over the run (see `wait_totals`).
     #[serde(default)]
     pub waits: Vec<WaitCount>,
@@ -600,79 +587,11 @@ pub struct Report {
     /// Why the explain pass failed, when the runner recorded it; `plans_file` may still name the plans written before the failure.
     #[serde(default)]
     pub plans_error: Option<String>,
-    /// The server CPU profile, when the run was started with `--profile-cpu`.
-    #[serde(default)]
-    pub cpu_profile: Option<CpuProfile>,
 }
 
 pub const PLANS_FILE: &str = "pg-plans.txt";
 /// The runner's record of an explain pass that could not write `PLANS_FILE`.
 pub const PLANS_ERROR_FILE: &str = "pg-plans-error.txt";
-/// The perf sidecar's outputs (compose.loadgen.yaml `perf`) and the runner's record of a perf failure.
-pub const PERF_SVG_FILE: &str = "perf-cpu.svg";
-pub const PERF_FOLDED_FILE: &str = "perf-folded.txt";
-pub const PERF_LOG_FILE: &str = "perf.log";
-pub const PERF_ERROR_FILE: &str = "perf-error.txt";
-/// Rows of the "Top self time" table.
-pub const PERF_TOP: usize = 25;
-/// Seconds after the ramp at which a perf window opened.
-const PROFILE_AFTER_RAMP_SECS: u64 = 10;
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SelfTime {
-    pub frame: String,
-    pub samples: u64,
-    pub pct: f64,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CpuProfile {
-    pub window_secs: u64,
-    /// Every sample in the collapsed stacks, so a near-empty profile shows.
-    pub total_samples: u64,
-    pub top_self: Vec<SelfTime>,
-    pub svg_file: Option<String>,
-    /// Why there is no profile: the runner's `PERF_ERROR_FILE`, or a missing output.
-    pub error: Option<String>,
-}
-
-/// Sums the collapsed stacks (`frame;frame;leaf count` per line) by their leaf frame: the samples each frame was
-/// on CPU itself. Returns the total and the `top` frames by self samples.
-pub fn self_time(folded: &str, top: usize) -> (u64, Vec<SelfTime>) {
-    let mut by_leaf: HashMap<&str, u64> = HashMap::new();
-    let mut total = 0;
-    for line in folded.lines() {
-        let Some((stack, count)) = line.trim_end().rsplit_once(' ') else { continue };
-        let Ok(count) = count.parse::<u64>() else { continue };
-        total += count;
-        *by_leaf.entry(stack.rsplit(';').next().unwrap_or(stack)).or_default() += count;
-    }
-    let mut frames: Vec<(&str, u64)> = by_leaf.into_iter().collect();
-    frames.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-    let rows = frames
-        .into_iter()
-        .take(top)
-        .map(|(frame, samples)| SelfTime { frame: frame.to_string(), samples, pct: if total == 0 { 0.0 } else { samples as f64 * 100.0 / total as f64 } })
-        .collect();
-    (total, rows)
-}
-
-fn cpu_profile(dir: &Path, config: &Value) -> Result<Option<CpuProfile>, String> {
-    let Some(window_secs) = config.pointer("/args/profile_cpu_secs").and_then(Value::as_u64) else { return Ok(None) };
-    let failure = read_optional(dir, PERF_ERROR_FILE)?;
-    let folded = read_optional(dir, PERF_FOLDED_FILE)?;
-    let (total_samples, top_self) = self_time(&folded, PERF_TOP);
-    let svg_file = dir.join(PERF_SVG_FILE).is_file().then(|| PERF_SVG_FILE.to_string());
-    let error = if !failure.trim().is_empty() {
-        Some(failure.trim_end().to_string())
-    } else if svg_file.is_none() || !dir.join(PERF_FOLDED_FILE).is_file() {
-        Some(format!("the perf sidecar wrote no {PERF_SVG_FILE} or {PERF_FOLDED_FILE}; see {PERF_LOG_FILE}"))
-    } else {
-        None
-    };
-    Ok(Some(CpuProfile { window_secs, total_samples, top_self, svg_file, error }))
-}
-
 fn read_optional(dir: &Path, name: &str) -> Result<String, String> {
     match std::fs::read_to_string(dir.join(name)) {
         Ok(text) => Ok(text),
@@ -724,7 +643,7 @@ pub fn load(dir: &Path) -> Result<Report, String> {
         wait_ticks,
         plans_file: dir.join(PLANS_FILE).is_file().then(|| PLANS_FILE.to_string()),
         plans_error: Some(read_optional(dir, PLANS_ERROR_FILE)?.trim_end().to_string()).filter(|text| !text.is_empty()),
-        cpu_profile: cpu_profile(dir, &config)?,
+        processes: process_stats(&read_optional(dir, PROCESS_STATS_FILE)?, &config),
         config,
         load: merge_generators(&generators)?,
         generator_exits,
@@ -735,7 +654,6 @@ pub fn load(dir: &Path) -> Result<Report, String> {
             &json_or_null(&read_optional(dir, "pg-before.json")?, "pg-before.json")?,
             &json_or_null(&read_optional(dir, "pg-after.json")?, "pg-after.json")?,
         ),
-        docker: docker_usage(&read_optional(dir, "docker-stats.jsonl")?),
     })
 }
 
@@ -747,34 +665,41 @@ fn us(value: u64) -> String {
     format!("{:.1}", value as f64 / 1000.0)
 }
 
-/// The server container's CPU limit as `docker compose config` resolved it into config.json.
-fn server_cpus(config: &Value) -> String {
-    match config.get("server_cpus") {
-        Some(Value::String(cpus)) => cpus.clone(),
-        Some(Value::Number(cpus)) => cpus.to_string(),
+/// `process_usage` over the steady window, or over the whole drive when no sample falls inside that window.
+fn process_stats(jsonl: &str, config: &Value) -> ProcessUsage {
+    let steady = process_usage(jsonl, steady_window_ms(config));
+    if steady.window_ms.is_some() && steady.server.is_none() && steady.generators.is_none() {
+        process_usage(jsonl, None)
+    } else {
+        steady
+    }
+}
+
+fn config_text(config: &Value, pointer: &str) -> String {
+    match config.pointer(pointer) {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Number(number)) => number.to_string(),
         _ => "-".to_string(),
     }
 }
 
-/// The network the stack ran on, its ports, the UDP buffer caps and the generators' ephemeral port range, as config.json recorded them.
-fn network_line(config: &Value) -> String {
-    let text = |pointer: &str| match config.pointer(pointer) {
-        Some(Value::String(text)) => text.clone(),
-        Some(Value::Number(number)) => number.to_string(),
-        _ => "-".to_string(),
+/// Where the run's children ran and what shared the server's CPU, from config.json's `stack`, ports and UDP caps.
+fn stack_line(config: &Value) -> String {
+    let server_cpu = config_text(config, "/stack/server_cpu");
+    let udp = match config.get("udp_buffers") {
+        Some(Value::Object(_)) => {
+            format!("rmem_max {}, wmem_max {}", config_text(config, "/udp_buffers/rmem_max"), config_text(config, "/udp_buffers/wmem_max"))
+        }
+        _ => config_text(config, "/udp_buffers"),
     };
     format!(
-        "Network: {}; generators: {} (dial {} and {}); ports: postgres {}, http {}, quic {}; UDP buffer caps: rmem_max {}, wmem_max {}; generators' ip_local_port_range {}.",
-        text("/network_mode"),
-        text("/generators/network_mode"),
-        text("/generators/http_base"),
-        text("/generators/quic_addr"),
-        text("/ports/postgres"),
-        text("/ports/http"),
-        text("/ports/quic"),
-        text("/udp_buffers/rmem_max"),
-        text("/udp_buffers/wmem_max"),
-        text("/generators/ip_local_port_range")
+        "Server: pinned to CPU {server_cpu} (its core's CPUs: {}); generators on CPUs {}; OS {}. Postgres and other host \
+processes are not kept off CPU {server_cpu}. Ports: http {}, quic {}. UDP buffer caps: {udp}.",
+        config_text(config, "/stack/server_siblings"),
+        config_text(config, "/stack/generator_cpus"),
+        config_text(config, "/stack/os"),
+        config_text(config, "/ports/http"),
+        config_text(config, "/ports/quic"),
     )
 }
 
@@ -782,10 +707,6 @@ fn network_line(config: &Value) -> String {
 fn utc_clock(unix_ms: u64) -> String {
     let secs = unix_ms / 1000 % 86_400;
     format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
-}
-
-fn mib(bytes: f64) -> String {
-    format!("{:.0} MiB", bytes / (1024.0 * 1024.0))
 }
 
 /// The per-front client-side windows. A window's rate is its calls over the full window width, so the
@@ -848,16 +769,15 @@ pub fn markdown(title: &str, report: &Report) -> String {
     let mut out = format!("# Load run {title}\n\n");
     let load = &report.load;
     out.push_str(&format!(
-        "Generators: {}. Players planned {}, started {}, set up {}. Server CPU limit: {}. {}\n\n",
+        "Generators: {}. Players planned {}, started {}, set up {}. {}\n\n",
         load.generators.len(),
         load.players_planned,
         load.players_started,
         load.players_setup,
-        server_cpus(&report.config),
-        network_line(&report.config)
+        stack_line(&report.config)
     ));
     if !report.generator_exits.is_empty() {
-        out.push_str("## Generator exits\n\n| container | state | exit code |\n| --- | --- | --- |\n");
+        out.push_str("## Generator exits\n\n| generator | state | exit code |\n| --- | --- | --- |\n");
         for exit in &report.generator_exits {
             out.push_str(&format!("| {} | {} | {} |\n", exit.name, exit.state, exit.exit_code.map(|code| code.to_string()).unwrap_or_else(|| "-".to_string())));
         }
@@ -934,19 +854,7 @@ pub fn markdown(title: &str, report: &Report) -> String {
             window.per_sec
         ));
     }
-    out.push_str("\n## Containers (docker stats)\n\n| role | samples | CPU peak % | CPU mean % | memory peak | memory mean |\n| --- | --- | --- | --- | --- | --- |\n");
-    for (role, usage) in [("server", &report.docker.server), ("postgres", &report.docker.postgres), ("generators", &report.docker.generators)] {
-        if let Some(usage) = usage {
-            out.push_str(&format!(
-                "| {role} | {} | {:.1} | {:.1} | {} | {} |\n",
-                usage.samples,
-                usage.cpu_peak_pct,
-                usage.cpu_mean_pct,
-                mib(usage.mem_peak_bytes),
-                mib(usage.mem_mean_bytes)
-            ));
-        }
-    }
+    processes_table(&mut out, &report.processes);
     out.push_str("\n## Postgres database delta\n\n| field | delta |\n| --- | --- |\n");
     for (field, delta) in &report.pg.database {
         out.push_str(&format!("| {field} | {delta} |\n"));
@@ -1005,9 +913,6 @@ pub fn markdown(title: &str, report: &Report) -> String {
     for wait in &report.waits {
         out.push_str(&format!("| {} | {} | {} | {} |\n", wait.state, wait.wait_event_type, wait.wait_event, wait.count));
     }
-    if let Some(profile) = &report.cpu_profile {
-        cpu_profile_section(&mut out, profile);
-    }
     out
 }
 
@@ -1020,26 +925,19 @@ fn is_mostly_empty(statement: &StatementDelta) -> bool {
     statement.calls >= EMPTY_MIN_CALLS && statement.rows_per_call() < EMPTY_ROWS_PER_CALL && !is_utility_statement(&statement.query)
 }
 
-fn cpu_profile_section(out: &mut String, profile: &CpuProfile) {
+fn processes_table(out: &mut String, usage: &ProcessUsage) {
+    let window = match usage.window_ms {
+        Some((start, end)) => format!("the steady window, {} s to {} s after the drive started", start / 1000, end / 1000),
+        None => "the whole drive".to_string(),
+    };
     out.push_str(&format!(
-        "\n## Server CPU profile (perf, a {} s window from {} s after the ramp)\n\n`perf record -F 99 --call-graph dwarf` on the server from a sidecar. Dwarf \
-unwinding copies each sampled stack on the server's CPU, so do not compare this run's latency or throughput with an \
-unprofiled run.\n\n",
-        profile.window_secs,
-        PROFILE_AFTER_RAMP_SECS
+        "\n## Processes ({PROCESS_STATS_FILE}, {window})\n\nCPU in percent of one CPU; a generators sample sums every generator.\n\n| role | processes | samples | CPU mean % | CPU max % |\n| --- | --- | --- | --- | --- |\n"
     ));
-    if let Some(error) = &profile.error {
-        out.push_str(&format!("No usable profile: {}\n", error.replace('\n', "\n    ")));
-    }
-    if let Some(svg) = &profile.svg_file {
-        out.push_str(&format!("\nFlamegraph: [{svg}]({svg}). Collapsed stacks: [{PERF_FOLDED_FILE}]({PERF_FOLDED_FILE}).\n"));
-    }
-    out.push_str(&format!(
-        "\nTotal samples: {}.\n\n### Top self time\n\n| frame | self samples | self % |\n| --- | --- | --- |\n",
-        profile.total_samples
-    ));
-    for row in &profile.top_self {
-        out.push_str(&format!("| `{}` | {} | {:.1} |\n", row.frame.replace('|', "\\|"), row.samples, row.pct));
+    for (role, usage) in [("server", &usage.server), ("generators", &usage.generators)] {
+        match usage {
+            Some(usage) => out.push_str(&format!("| {role} | {} | {} | {:.1} | {:.1} |\n", usage.processes, usage.samples, usage.cpu_mean_pct, usage.cpu_max_pct)),
+            None => out.push_str(&format!("| {role} | 0 | 0 | - | - |\n")),
+        }
     }
 }
 

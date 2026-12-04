@@ -29,21 +29,6 @@ process_open_fds 40 1700000000000
 ";
 
 #[test]
-fn the_network_line_shows_both_networks_and_the_generators_port_range() {
-    let config = json!({
-        "network_mode": "host",
-        "generators": { "network_mode": "bridge", "http_base": "http://172.29.93.1:18080", "quic_addr": "172.29.93.1:19100", "ip_local_port_range": "20000 65535" },
-        "ports": { "postgres": "15432", "http": "18080", "quic": "19100" },
-        "udp_buffers": { "rmem_max": 33_554_432, "wmem_max": 33_554_432 },
-    });
-    assert_eq!(
-        network_line(&config),
-        "Network: host; generators: bridge (dial http://172.29.93.1:18080 and 172.29.93.1:19100); ports: postgres 15432, http 18080, quic 19100; UDP buffer caps: rmem_max 33554432, wmem_max 33554432; generators' ip_local_port_range 20000 65535."
-    );
-    assert!(network_line(&json!({})).contains("generators' ip_local_port_range -."));
-}
-
-#[test]
 fn parses_prometheus_labels_with_commas_and_timestamps() {
     let series = parse_prometheus(AFTER);
     assert_eq!(series.len(), 9);
@@ -312,33 +297,37 @@ fn a_plans_failure_shows_even_when_a_partial_plans_file_exists() {
 }
 
 #[test]
-fn docker_usage_groups_by_role_and_sums_generators_per_sample() {
-    let lines = [
-        json!({"t": 0.0, "Name": "swarog-loadgen-server-1", "CPUPerc": "100.00%", "MemUsage": "1GiB / 8GiB"}),
-        json!({"t": 0.0, "Name": "swarog-loadgen-postgres-1", "CPUPerc": "50.00%", "MemUsage": "512MiB / 31GiB"}),
-        json!({"t": 0.0, "Name": "swarog-loadgen-loadgen-1", "CPUPerc": "10.00%", "MemUsage": "100MB / 31GiB"}),
-        json!({"t": 0.0, "Name": "swarog-loadgen-loadgen-2", "CPUPerc": "30.00%", "MemUsage": "300MB / 31GiB"}),
-        json!({"t": 5.0, "Name": "swarog-loadgen-server-1", "CPUPerc": "300.00%", "MemUsage": "3GiB / 8GiB"}),
-        json!({"t": 5.0, "Name": "swarog-loadgen-loadgen-1", "CPUPerc": "20.00%", "MemUsage": "200MB / 31GiB"}),
-        json!({"t": 5.0, "Name": "unrelated", "CPUPerc": "99.00%", "MemUsage": "1GiB / 8GiB"}),
+fn process_usage_sums_generators_per_tick_inside_the_window() {
+    let rows = [
+        json!({"t_ms": 1000, "role": "server", "pid": 10, "cpu_pct": 50.0}),
+        json!({"t_ms": 1000, "role": "generator", "pid": 11, "cpu_pct": 5.0}),
+        json!({"t_ms": 6000, "role": "server", "pid": 10, "cpu_pct": 90.0}),
+        json!({"t_ms": 6000, "role": "generator", "pid": 11, "cpu_pct": 20.0}),
+        json!({"t_ms": 6000, "role": "generator", "pid": 12, "cpu_pct": 30.0}),
+        json!({"t_ms": 11000, "role": "server", "pid": 10, "cpu_pct": 100.0}),
+        json!({"t_ms": 11000, "role": "generator", "pid": 11, "cpu_pct": 10.0}),
+        json!({"t_ms": 11000, "role": "smoke", "pid": 13, "cpu_pct": 99.0}),
+        json!({"t_ms": 16000, "role": "server", "pid": 10, "cpu_pct": 10.0}),
     ];
-    let jsonl: String = lines.iter().map(|line| format!("{line}\n")).collect::<String>() + "not json\n";
-    let usage = docker_usage(&jsonl);
-    let gib = 1024.0 * 1024.0 * 1024.0;
-    let server = usage.server.unwrap();
-    assert_eq!(server.samples, 2);
-    assert_eq!(server.cpu_peak_pct, 300.0);
-    assert_eq!(server.cpu_mean_pct, 200.0);
-    assert_eq!(server.mem_peak_bytes, 3.0 * gib);
-    assert_eq!(server.mem_mean_bytes, 2.0 * gib);
-    assert_eq!(usage.postgres.unwrap().mem_peak_bytes, 512.0 * 1024.0 * 1024.0);
-    let generators = usage.generators.unwrap();
-    assert_eq!(generators.samples, 2);
-    assert_eq!(generators.cpu_peak_pct, 40.0);
-    assert_eq!(generators.cpu_mean_pct, 30.0);
-    assert_eq!(generators.mem_peak_bytes, 400e6);
-    assert_eq!(parse_bytes("1.5kB"), Some(1500.0));
-    assert_eq!(parse_bytes("12 furlongs"), None);
+    let jsonl: String = rows.iter().map(|row| format!("{row}\n")).collect::<String>() + "not json\n";
+    let steady = process_usage(&jsonl, Some((5000, 12000)));
+    assert_eq!(steady.server, Some(CpuUsage { processes: 1, samples: 2, cpu_mean_pct: 95.0, cpu_max_pct: 100.0 }));
+    assert_eq!(steady.generators, Some(CpuUsage { processes: 2, samples: 2, cpu_mean_pct: 30.0, cpu_max_pct: 50.0 }));
+    let whole = process_usage(&jsonl, None);
+    assert_eq!(whole.server.unwrap().samples, 4);
+    assert_eq!(whole.generators.unwrap().samples, 3);
+    assert_eq!(process_usage("", None), ProcessUsage::default());
+}
+
+#[test]
+fn the_steady_window_runs_from_the_ramp_end_to_the_deadline() {
+    let config = |players: u64, ramp: u64, duration: u64| {
+        json!({"args": {"players_per_generator": players, "ramp_per_generator": ramp, "duration_secs": duration}})
+    };
+    assert_eq!(steady_window_ms(&config(1000, 300, 60)), Some((4000, 60_000)));
+    assert_eq!(steady_window_ms(&config(1000, 10, 60)), None, "a ramp past the deadline leaves no steady window");
+    assert_eq!(steady_window_ms(&config(1000, 0, 60)), None);
+    assert_eq!(steady_window_ms(&json!({})), None);
 }
 
 fn op(front: Front, name: &str, micros: &[u64], outcomes: &[(&str, u64)]) -> OpReport {
@@ -430,44 +419,6 @@ fn merge_generators_sums_counts_and_merges_histograms() {
 }
 
 #[test]
-fn self_time_sums_leaf_frames_and_ranks_them() {
-    let folded = "server;main;poll 30\nserver;main;encode;memcpy 50\nserver;other;memcpy 20\nnot a sample\n";
-    let (total, top) = self_time(folded, 2);
-    assert_eq!(total, 100);
-    assert_eq!(top, vec![SelfTime { frame: "memcpy".to_string(), samples: 70, pct: 70.0 }, SelfTime { frame: "poll".to_string(), samples: 30, pct: 30.0 }]);
-    assert_eq!(self_time("", PERF_TOP), (0, Vec::new()));
-}
-
-#[test]
-fn cpu_profile_reports_the_graph_or_the_perf_failure() {
-    let dir = std::env::temp_dir().join(format!("loadgen-report-{}-{}", std::process::id(), line!()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
-    write("config.json", &json!({"args": {"players": 20, "profile_cpu_secs": 20}}).to_string());
-    write(PERF_FOLDED_FILE, "server;main;poll 3\nserver;a|b 1\n");
-    write(PERF_SVG_FILE, "<svg/>");
-    let markdown_of = |dir: &std::path::Path| markdown("test", &load(dir).unwrap());
-    let ok = markdown_of(&dir);
-    assert!(ok.contains("## Server CPU profile (perf, a 20 s window from 10 s after the ramp)"), "{ok}");
-    assert!(ok.contains("[perf-cpu.svg](perf-cpu.svg)") && ok.contains("Total samples: 4."), "{ok}");
-    assert!(ok.contains("| `poll` | 3 | 75.0 |") && ok.contains("| `a\\|b` | 1 | 25.0 |"), "{ok}");
-    assert!(!ok.contains("No usable profile"), "{ok}");
-    write(PERF_ERROR_FILE, "the perf sidecar exited with code 255\nThe end of perf.log:\nperf_event_open denied\n");
-    let failed = markdown_of(&dir);
-    assert!(failed.contains("No usable profile: the perf sidecar exited with code 255"), "{failed}");
-    assert!(failed.contains("perf_event_open denied"), "{failed}");
-    std::fs::remove_file(dir.join(PERF_ERROR_FILE)).unwrap();
-    std::fs::remove_file(dir.join(PERF_SVG_FILE)).unwrap();
-    assert!(markdown_of(&dir).contains("wrote no perf-cpu.svg"), "a missing graph is a failure too");
-    write("config.json", &json!({"args": {"players": 20}}).to_string());
-    let unprofiled = load(&dir).unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(unprofiled.cpu_profile, None);
-    assert!(!markdown("test", &unprofiled).contains("CPU profile"));
-}
-
-#[test]
 fn load_builds_the_report_from_a_run_directory() {
     let dir = std::env::temp_dir().join(format!("loadgen-report-{}-{}", std::process::id(), line!()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -480,8 +431,31 @@ fn load_builds_the_report_from_a_run_directory() {
     write("metrics-after.txt", AFTER.to_string());
     // 2026-12-02 12:00:00 and 12:00:05 UTC.
     write("metrics-samples.jsonl", "{\"unix_ms\":1764676800000,\"http_requests_total\":15}\n{\"unix_ms\":1764676805000,\"http_requests_total\":65}\n".to_string());
-    write("generators.json", serde_json::to_string(&vec![GenExit { name: "swarog-loadgen-loadgen-1".to_string(), state: "exited".to_string(), exit_code: Some(0) }]).unwrap());
-    write("config.json", json!({"args": {"players": 20}, "server_cpus": 1.0}).to_string());
+    write("generators.json", serde_json::to_string(&vec![GenExit { name: "gen-0".to_string(), state: "exited".to_string(), exit_code: Some(0) }]).unwrap());
+    // The shape `run::config_json` writes.
+    write(
+        "config.json",
+        json!({
+            "args": {"players": 20, "players_per_generator": 10, "ramp_per_generator": 5, "duration_secs": 10},
+            "stack": {"os": "windows", "server_cpu": 15, "server_siblings": "14-15", "generator_cpus": "0-13"},
+            "ports": {"http": 18080, "quic": "127.0.0.1:19100"},
+            "udp_buffers": "n/a",
+        })
+        .to_string(),
+    );
+    // Steady window 2 s to 10 s: the 1 s row is the ramp, and only the 6 s rows count.
+    write(
+        PROCESS_STATS_FILE,
+        [
+            json!({"t_ms": 1000, "role": "server", "pid": 10, "cpu_pct": 20.0}),
+            json!({"t_ms": 6000, "role": "server", "pid": 10, "cpu_pct": 97.5}),
+            json!({"t_ms": 6000, "role": "generator", "pid": 11, "cpu_pct": 40.0}),
+            json!({"t_ms": 6000, "role": "generator", "pid": 12, "cpu_pct": 60.0}),
+        ]
+        .iter()
+        .map(|row| format!("{row}\n"))
+        .collect(),
+    );
     let report = load(&dir).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(report.load.generators, vec!["a", "b"]);
@@ -493,11 +467,19 @@ fn load_builds_the_report_from_a_run_directory() {
     assert_eq!(report.generator_exits.len(), 1);
     assert_eq!(report.config["args"]["players"], 20);
     assert!(report.pg.statements.is_empty());
-    assert_eq!(report.docker.server, None);
+    assert_eq!(report.processes.window_ms, Some((2000, 10_000)));
     let markdown = markdown("test", &report);
     assert!(markdown.contains("| quic | storage.put | 3 | http_429=2 ok=1 |"), "{markdown}");
     assert!(markdown.contains("| from (UTC) | to (UTC) | requests | per s |\n| --- | --- | --- | --- |\n| 12:00:00 | 12:00:05 | 50 | 10.0 |\n"), "{markdown}");
-    assert!(markdown.contains("Server CPU limit: 1.0."), "{markdown}");
+    assert!(markdown.contains("Server: pinned to CPU 15 (its core's CPUs: 14-15); generators on CPUs 0-13; OS windows."), "{markdown}");
+    assert!(markdown.contains("Postgres and other host processes are not kept off CPU 15."), "{markdown}");
+    assert!(markdown.contains("Ports: http 18080, quic 127.0.0.1:19100. UDP buffer caps: n/a."), "{markdown}");
+    assert!(markdown.contains("## Processes (process-stats.jsonl, the steady window, 2 s to 10 s after the drive started)"), "{markdown}");
+    assert!(markdown.contains("| server | 1 | 1 | 97.5 | 97.5 |\n| generators | 2 | 1 | 100.0 | 100.0 |\n"), "{markdown}");
+    assert!(markdown.contains("| gen-0 | exited | 0 |"), "{markdown}");
+    for gone in ["docker", "Containers", "perf", "CPU profile", "Server CPU limit", "Network:"] {
+        assert!(!markdown.contains(gone), "{gone} is gone: {markdown}");
+    }
     assert!(markdown.contains("| ws | setup.createGuest | 2 | ok=2 |"), "{markdown}");
     assert!(markdown.contains("A `setup.*` op is a player's setup call"), "{markdown}");
     assert!(markdown.contains("## Session refresh (client-side ms)"), "{markdown}");
