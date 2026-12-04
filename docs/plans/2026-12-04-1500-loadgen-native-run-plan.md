@@ -54,6 +54,9 @@ tools/, weles/, cmd/. Kept as they are: `Http`, `ensure_ca`, `RunLock`, `refuse_
    `TOKIO_WORKER_THREADS=<generator CPU count>`. After spawn the mask is read back (Windows
    `GetProcessAffinityMask`, Linux `sched_getaffinity` of every `/proc/<pid>/task/*`); a mismatch aborts the run. Up
    to 64 logical CPUs on Windows (one processor group); a CPU index past 63 there is an error. Both deps are pure FFI.
+   Open files (owner amendment 2026-12-04, after the step 2 review): on Linux the same `pre_exec` raises the child's
+   `RLIMIT_NOFILE` soft limit to its hard limit (the old `compose.loadgen.yaml` set `nofile 262144` for server and
+   generators; a generator holds a UDP socket per player). A failed `setrlimit` fails the spawn. Windows has no such limit.
 4. **Server env** is a typed list in `tools/loadgen/src/native.rs`: the `server` service env of `compose.yaml` and
    `compose.dev.yaml`, plus the load profile that `compose.loadgen.yaml` set at b4d11048
    (`DATABASE_POOL_MAX_CONNECTIONS=100`, `PLAYER_MAX_CONNS_PER_IP`/`PUSH_MAX_CONNECTIONS_PER_IP=100000`, every
@@ -157,7 +160,8 @@ sessions arithmetic included); host psql argv has no password and has `-d loadge
 (a) `run.rs`, `run_tests.rs`, `main.rs`/`lib.rs`, `native.rs` (the child fleet and the CPU sampler); delete
 `remote.rs`, `exposure.rs`, `host.rs` and their tests, `compose.loadgen.yaml`; the Dockerfile stages/arg and the
 Cargo profile of decision 1. (b) Needs 1 and 2. (c) Decisions 1-3, 5, 7-11. Children are spawned from the thread that runs `execute` (Linux PDEATHSIG fires when
-the spawning thread exits; never from `spawn_blocking` or a short-lived thread). `execute`: lock, toolchain refusal,
+the spawning thread exits; never from `spawn_blocking` or a short-lived thread). Linux `pre_exec` also raises
+`RLIMIT_NOFILE` to the hard limit (decision 3); test: a pinned Linux child sees soft == hard. `execute`: lock, toolchain refusal,
 `ensure_ca`, preflight, DROP/CREATE, port guard, spawn the pinned server in the kill group, `/readyz`, child alive,
 smoke, `pg_stat_statements_reset`, drive + sampler, the existing snapshot/`finish`. If the report no longer builds
 against the new files, step 3 makes the minimal compile change and step 4 does the rest. Tests: parse (new flags,
@@ -193,3 +197,15 @@ child is left running, `gamebackend` untouched. A failure is reported, not fixed
 - Split topology, remote hosts, perf/ETW profiling, Postgres CPU sampling or pinning, changing Postgres config from
   loadgen, building binaries from `run`, Windows processor groups beyond 64 CPUs, deleting `/opt/swarog-loadgen` or
   its docker volumes on Hetzner.
+
+## Errata
+
+- 2026-12-04, decision 3 (owner): Windows `logical_cpus()` returns loadgen's own process affinity mask
+  (`GetProcessAffinityMask`), like Linux `sched_getaffinity(0)`, not the processor group's system mask; an empty
+  mask is still an error.
+- 2026-12-04, decision 6: the session count is only true when the role sees other roles' `pg_stat_activity` rows, so
+  the preflight also fails closed unless the role has `pg_read_all_stats` or is a superuser, printing
+  `GRANT pg_read_all_stats TO <role>`. Host `psql` gets a cleared env (`PATH`/`SYSTEMROOT`/`TEMP` plus its own
+  `PG*` variables), so a host `PGHOSTADDR`/`PGSERVICE` cannot redirect DROP/CREATE.
+- 2026-12-04, decision 4: the compose-drift test also compares values: every native key equals the merged
+  `compose.yaml` + `compose.dev.yaml` value unless it is a named override or in `LOAD_PROFILE`.
