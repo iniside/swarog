@@ -1,7 +1,7 @@
 # Local load test (`loadgen run`)
 
 `tools/loadgen` drives the monolith on every player front at once: HTTP ops,
-QUIC (`:9100`) and WebSocket `/push`. Each virtual player is pinned to one
+QUIC (`:19100` in the load profile) and WebSocket `/push`. Each virtual player is pinned to one
 front and loops over an op mix with think time (default 2000 ms, jittered),
 so reads and writes run together. There are no retries; every call is timed
 from send to the parsed response, failures included.
@@ -16,6 +16,17 @@ its database are never touched.
 - One host. Client generators, the server and Postgres share the machine and
   its network stack (on Docker Desktop, one WSL2 VM). Generator CPU competes
   with the server and Postgres.
+- The stack runs on the host network (`network_mode: host` on every service;
+  owner ruling 2026-12-04), not the compose bridge, so the numbers are for the
+  deployment shape the owner chose and carry no netfilter/conntrack cost. Host
+  mode shares the Docker host's ports, so the profile uses ports the dev stack
+  and a local Postgres do not: Postgres 15432, server HTTP 18080
+  (`LOADGEN_HTTP_PORT`), player QUIC 19100. Every run first raises
+  `net.core.rmem_max` and `net.core.wmem_max` to 33554432 on the Docker host
+  through a one-shot privileged container (host mode forbids per-service
+  `sysctls`; the setting does not survive a Docker VM restart) and records the
+  read-back values. The generators no longer set `ip_local_port_range`; they
+  use the Docker host's default range.
 - The server container is limited to 1 CPU by default (`--server-cpus`);
   generators and Postgres are not limited. A result is "what 1 CPU serves",
   not a capacity figure for a production host.
@@ -64,8 +75,9 @@ Run steps, in order:
 1. Check the repo-root files, refuse live toolchain processes, take the lock.
 2. Create `run/loadgen-ca/edge-ca.{crt,key}` if missing. The server mounts
    both read-only; generators mount the certificate only.
-3. `docker compose build server loadgen`, `up -d postgres server`, wait for
-   `/readyz` (host port `LOADGEN_HTTP_PORT`, default 18080).
+3. `docker compose build server loadgen`, raise the UDP buffer caps (see
+   "Limits of the numbers"), `up -d postgres server`, wait for `/readyz`
+   (`127.0.0.1:${LOADGEN_HTTP_PORT}`, default 18080).
 4. `CREATE EXTENSION IF NOT EXISTS pg_stat_statements`; the run stops here if
    the Postgres image lacks it.
 5. Write `config.json`, run the smoke generator (two players per front, one
@@ -157,7 +169,7 @@ the push `max_connections` default to 100,000 in the code
 
 The `loadgen` service is opt-in (`profiles: [loadgen]`, image
 `swarog-loadgen:local`, Dockerfile target `loadgen`), read-only with
-`cap_drop: [ALL]`, `nofile` 262144 and the full local port range. Its
+`cap_drop: [ALL]`, `nofile` 262144 and the host network. Its
 variables `LOADGEN_PLAYERS`, `LOADGEN_RAMP_PER_SEC`, `LOADGEN_DURATION_SECS` and
 `LOADGEN_PARTY_HOLD_SECS` are per generator and set by the runner, as are `LOADGEN_FRONTS` and
 `LOADGEN_API_KEY` (passed as `--fronts` and `--api-key`).
@@ -219,7 +231,7 @@ for setup.
 
 | File | Content |
 | --- | --- |
-| `config.json` | run args, host HTTP port, the server environment (redacted), server CPU and memory limit, postgres command |
+| `config.json` | run args, HTTP port, `network_mode`, the three ports, the UDP buffer caps, the server environment (redacted), server CPU and memory limit, postgres command |
 | `gen-<container id>.json` | one per generator: per (front, op) counts, outcomes and latency percentiles, per-front connection counters, refresh cells, per-front 5 s windows |
 | `generators.json` | final state and exit code of each generator |
 | `metrics-before.txt`, `metrics-after.txt` | raw `/metrics` |

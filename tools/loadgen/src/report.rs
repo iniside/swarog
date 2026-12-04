@@ -754,6 +754,24 @@ fn server_cpus(config: &Value) -> String {
     }
 }
 
+/// The network the stack ran on, its ports and the UDP buffer caps, as config.json recorded them.
+fn network_line(config: &Value) -> String {
+    let text = |pointer: &str| match config.pointer(pointer) {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Number(number)) => number.to_string(),
+        _ => "-".to_string(),
+    };
+    format!(
+        "Network: {}; ports: postgres {}, http {}, quic {}; UDP buffer caps: rmem_max {}, wmem_max {}.",
+        text("/network_mode"),
+        text("/ports/postgres"),
+        text("/ports/http"),
+        text("/ports/quic"),
+        text("/udp_buffers/rmem_max"),
+        text("/udp_buffers/wmem_max")
+    )
+}
+
 /// The UTC time of day of `unix_ms`, as `hh:mm:ss`: the one axis both throughput tables share.
 fn utc_clock(unix_ms: u64) -> String {
     let secs = unix_ms / 1000 % 86_400;
@@ -824,12 +842,13 @@ pub fn markdown(title: &str, report: &Report) -> String {
     let mut out = format!("# Load run {title}\n\n");
     let load = &report.load;
     out.push_str(&format!(
-        "Generators: {}. Players planned {}, started {}, set up {}. Server CPU limit: {}.\n\n",
+        "Generators: {}. Players planned {}, started {}, set up {}. Server CPU limit: {}. {}\n\n",
         load.generators.len(),
         load.players_planned,
         load.players_started,
         load.players_setup,
-        server_cpus(&report.config)
+        server_cpus(&report.config),
+        network_line(&report.config)
     ));
     if !report.generator_exits.is_empty() {
         out.push_str("## Generator exits\n\n| container | state | exit code |\n| --- | --- | --- |\n");

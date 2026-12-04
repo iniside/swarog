@@ -32,6 +32,12 @@ const STOP_POLLS: u32 = 6;
 /// The state written for a generator whose state no poll after the stop could read.
 pub const NOT_OBSERVED: &str = "not observed";
 const DEFAULT_HTTP_PORT: &str = "18080";
+/// The ports of the load profile on the host network (compose.loadgen.yaml): Postgres and the player QUIC edge. The
+/// stack shares the Docker host's ports, so they differ from the dev stack's 8080/9100 and a local Postgres's 5432.
+const PG_PORT: &str = "15432";
+const QUIC_PORT: &str = "19100";
+/// The Docker host's UDP socket buffer cap: QUIC at load overruns the 208 KiB default.
+const UDP_BUFFER_MAX: u64 = 33_554_432;
 /// The perf window when `--profile-cpu` has no value.
 pub const PROFILE_DEFAULT_SECS: u64 = 60;
 /// The perf window opens this long after the last generator's ramp ends, so the ramp is not in the profile.
@@ -382,7 +388,7 @@ fn psql_args(read_only: bool, sql: &str) -> Vec<String> {
     if read_only {
         args.extend(["-e", PG_READ_ONLY_OPTIONS].map(String::from));
     }
-    args.extend(["postgres", "psql", "-U", "gamebackend", "-d", "gamebackend", "-v", "ON_ERROR_STOP=1", "-At", "-c"].map(String::from));
+    args.extend(["postgres", "psql", "-p", PG_PORT, "-U", "gamebackend", "-d", "gamebackend", "-v", "ON_ERROR_STOP=1", "-At", "-c"].map(String::from));
     args.push(sql.to_string());
     args
 }
@@ -833,6 +839,39 @@ fn post_drive_order(profiling: bool) -> Vec<PostDrive> {
     order
 }
 
+/// `sysctl net.core.rmem_max net.core.wmem_max` output (`name = value` lines) as (rmem_max, wmem_max).
+pub fn parse_udp_buffers(text: &str) -> Result<(u64, u64), String> {
+    let read = |name: &str| -> Result<u64, String> {
+        text.lines()
+            .find_map(|line| line.split_once('=').filter(|(key, _)| key.trim() == name).map(|(_, value)| value.trim().to_string()))
+            .ok_or_else(|| format!("loadgen run: sysctl output has no {name}: {text:?}"))?
+            .parse()
+            .map_err(|err| format!("loadgen run: sysctl {name} is not a number: {err}"))
+    };
+    Ok((read("net.core.rmem_max")?, read("net.core.wmem_max")?))
+}
+
+/// Raises the Docker host's UDP buffer caps through a one-shot privileged container on the host network (host mode
+/// forbids per-service `sysctls`) and reads them back. The setting does not survive a Docker VM restart, so every run
+/// sets it.
+fn raise_udp_buffers() -> Result<(u64, u64), String> {
+    let script = format!(
+        "sysctl -w net.core.rmem_max={UDP_BUFFER_MAX} net.core.wmem_max={UDP_BUFFER_MAX} >/dev/null && sysctl net.core.rmem_max net.core.wmem_max"
+    );
+    let output = Command::new("docker")
+        .args(["run", "--rm", "--privileged", "--network", "host", "alpine", "sh", "-c", &script])
+        .output()
+        .map_err(|err| format!("loadgen run: start docker run for the UDP buffer sysctl: {err}"))?;
+    if !output.status.success() {
+        return Err(format!("loadgen run: setting the UDP buffer sysctl exited with {}: {}", output.status, String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    let (rmem, wmem) = parse_udp_buffers(&String::from_utf8_lossy(&output.stdout))?;
+    if rmem != UDP_BUFFER_MAX || wmem != UDP_BUFFER_MAX {
+        return Err(format!("loadgen run: the UDP buffer caps read back as rmem_max {rmem}, wmem_max {wmem}, not {UDP_BUFFER_MAX}"));
+    }
+    Ok((rmem, wmem))
+}
+
 /// The variables compose.loadgen.yaml reads: the generators' load and API key, the server's CPU limit and cargo
 /// profile, and the perf window.
 fn compose_env(args: &RunArgs) -> Vec<(String, String)> {
@@ -894,6 +933,7 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     } else {
         compose.status(&["build", "server", "loadgen"])?;
     }
+    let (rmem_max, wmem_max) = raise_udp_buffers()?;
     compose.status(&["up", "-d", "postgres", "server"])?;
     http.wait_ready()?;
     compose
@@ -908,6 +948,9 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
         &json!({
             "args": args,
             "http_port": http_port,
+            "network_mode": services.pointer("/server/network_mode"),
+            "ports": { "postgres": PG_PORT, "http": http_port, "quic": QUIC_PORT },
+            "udp_buffers": { "rmem_max": rmem_max, "wmem_max": wmem_max },
             "server_environment": redact(services.pointer("/server/environment").unwrap_or(&Value::Null)),
             "server_cpus": services.pointer("/server/cpus"),
             "server_mem_limit": services.pointer("/server/mem_limit"),

@@ -220,6 +220,30 @@ fn the_explain_session_is_read_only_and_the_snapshot_session_is_not() {
 }
 
 #[test]
+fn psql_runs_against_the_host_network_port() {
+    let args = psql_args(false, "SELECT 1");
+    let at = args.iter().position(|arg| arg == "-p").expect("a port flag");
+    assert_eq!(args[at + 1], "15432");
+    assert!(include_str!("../../../compose.loadgen.yaml").contains("port=15432"), "the profile starts postgres on the same port");
+}
+
+#[test]
+fn the_load_profile_runs_every_service_on_the_host_network() {
+    let compose = include_str!("../../../compose.loadgen.yaml");
+    assert_eq!(compose.matches("network_mode: host").count(), 5, "postgres, admin-seed, server, loadgen, perf");
+    assert!(!compose.contains("sysctls"), "host mode forbids per-service sysctls");
+    assert!(compose.contains("PLAYER_EDGE_ADDR=:19100") && compose.contains("127.0.0.1:19100"));
+}
+
+#[test]
+fn udp_buffer_readback_is_parsed() {
+    let text = "net.core.rmem_max = 33554432\nnet.core.wmem_max = 212992\n";
+    assert_eq!(parse_udp_buffers(text).unwrap(), (33_554_432, 212_992));
+    assert!(parse_udp_buffers("net.core.rmem_max = 1\n").unwrap_err().contains("wmem_max"));
+    assert!(parse_udp_buffers("net.core.rmem_max = x\nnet.core.wmem_max = 1\n").is_err());
+}
+
+#[test]
 fn a_failed_plans_write_is_recorded_for_the_report() {
     let dir = std::env::temp_dir().join(format!("loadgen-plans-{}-{}", std::process::id(), line!()));
     let _ = std::fs::remove_dir_all(&dir);

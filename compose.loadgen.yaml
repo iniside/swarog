@@ -1,13 +1,28 @@
 # The load profile for `loadgen run` (tools/loadgen). Used only on top of compose.yaml and compose.dev.yaml, in
 # its own project, so the dev stack and its database are never touched.
+#
+# Every service runs on the host network (owner ruling 2026-12-04): the bench measures the deployment shape the
+# owner chose, without the Docker bridge's netfilter/conntrack cost. Host mode shares the Docker host's ports, so
+# the stack listens on ports the dev stack (8080, 9100) and a local Postgres (5432, 5433) never use: Postgres
+# 15432, server HTTP 18080 (LOADGEN_HTTP_PORT), player QUIC 19100. Service names do not resolve in host mode;
+# everything dials 127.0.0.1.
 name: swarog-loadgen
 
 services:
   postgres:
-    command: [postgres, -c, shared_preload_libraries=pg_stat_statements, -c, pg_stat_statements.track=all, -c, track_io_timing=on, -c, max_connections=300]
+    network_mode: host
+    ports: !reset []
+    command: [postgres, -c, port=15432, -c, shared_preload_libraries=pg_stat_statements, -c, pg_stat_statements.track=all, -c, track_io_timing=on, -c, max_connections=300]
+    environment:
+      # pg_isready (compose.yaml healthcheck) and psql read it.
+      - PGPORT=15432
 
   admin-seed:
+    network_mode: host
+    ports: !reset []
     image: swarog-loadgen-server:local
+    environment:
+      - DATABASE_URL=postgres://gamebackend:gamebackend@127.0.0.1:15432/gamebackend?sslmode=disable
 
   server:
     # `loadgen run --profile-cpu` builds the `profiling` cargo profile under this same tag; `run` rebuilds on every
@@ -17,7 +32,12 @@ services:
       args:
         SERVER_PROFILE: ${LOADGEN_SERVER_PROFILE:-release}
     image: swarog-loadgen-server:local
+    network_mode: host
     environment:
+      - DATABASE_URL=postgres://gamebackend:gamebackend@127.0.0.1:15432/gamebackend?sslmode=disable
+      - PORT=:${LOADGEN_HTTP_PORT:-18080}
+      - PLAYER_EDGE_ADDR=:19100
+      - ACCOUNTS_OIDC_ISSUER=http://localhost:${LOADGEN_HTTP_PORT:-18080}/accounts/oidc
       - DATABASE_POOL_MAX_CONNECTIONS=100
       - PLAYER_MAX_CONNS_PER_IP=100000
       - PUSH_MAX_CONNECTIONS_PER_IP=100000
@@ -31,8 +51,7 @@ services:
       - PUSH_INBOUND_BURST=1000000
       - EDGE_CA_CERT=/ca/edge-ca.crt
       - EDGE_CA_KEY=/ca/edge-ca.key
-    ports: !override
-      - "127.0.0.1:${LOADGEN_HTTP_PORT:-18080}:8080"
+    ports: !reset []
     volumes:
       - ./run/loadgen-ca:/ca:ro
     ulimits:
@@ -49,13 +68,15 @@ services:
       context: .
       target: loadgen
     image: swarog-loadgen:local
+    network_mode: host
+    ports: !reset []
     entrypoint:
       - /usr/local/bin/loadgen
       - drive
       - --http-base
-      - http://server:8080
+      - http://127.0.0.1:${LOADGEN_HTTP_PORT:-18080}
       - --quic-addr
-      - server:9100
+      - 127.0.0.1:19100
       - --ca
       - /ca/edge-ca.crt
       - --fronts
@@ -75,8 +96,6 @@ services:
       nofile:
         soft: 262144
         hard: 262144
-    sysctls:
-      net.ipv4.ip_local_port_range: "1024 65535"
     read_only: true
     cap_drop: [ALL]
     security_opt:
@@ -92,6 +111,8 @@ services:
       context: .
       target: perf
     image: swarog-loadgen-perf:local
+    network_mode: host
+    ports: !reset []
     pid: "service:server"
     privileged: true
     entrypoint: [/bin/sh, -c]
