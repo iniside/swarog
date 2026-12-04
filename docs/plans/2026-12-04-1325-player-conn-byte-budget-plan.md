@@ -35,11 +35,11 @@ grace. Owner choice (a), 2026-12-04 ("ok mozemy ograniczyc do 64kb"): shrink the
 7. `frame.rs`: `read_frame` and `read_frame_max` keep their signatures and behaviour (the internal plane and the
    client use them). Add a sibling that reads and checks the prefix, then takes the budget, then allocates and reads
    the body; the player edge uses it.
+8. Per connection only; no process-wide budget. The internal edge (`server.rs`) gets no budget; only its stale doc at
+   `server.rs:52-56` ("mirrors the player cap") is corrected.
 9. **Stream window.** `transport.stream_receive_window` (`player.rs:557`) becomes a new const
    `PLAYER_STREAM_RECEIVE_WINDOW = 64 * 1024`. A 1 MiB frame still arrives (the window refills as the stream reads);
    it only bounds what one unread stream can hold.
-8. Per connection only; no process-wide budget. The internal edge (`server.rs`) gets no budget; only its stale doc at
-   `server.rs:52-56` ("mirrors the player cap") is corrected.
 
 ## Invariants
 
