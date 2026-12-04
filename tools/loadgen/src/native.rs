@@ -1107,6 +1107,8 @@ pub fn prepare_database(program: &Path, conn: &PgConn) -> Result<PgSettings, Str
 pub enum Role {
     Server,
     Generator,
+    /// The smoke generator: waited on before the drive, so never a drive generator.
+    Smoke,
 }
 
 impl Role {
@@ -1114,9 +1116,13 @@ impl Role {
         match self {
             Role::Server => "server",
             Role::Generator => "generator",
+            Role::Smoke => "smoke",
         }
     }
 }
+
+/// The state of a generator whose exit the fleet never read (its wait failed).
+pub const NOT_OBSERVED: &str = "not observed";
 
 /// The `loadgen drive` flags every generator and the smoke run share.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1238,12 +1244,28 @@ impl Fleet {
         reap(server)
     }
 
+    /// Waits for the child spawned as `pid` (the smoke run) to exit and keeps its status.
+    pub fn wait(&mut self, pid: u32) -> Result<ExitStatus, String> {
+        let member = self
+            .members
+            .iter_mut()
+            .find(|member| member.child.id() == pid)
+            .ok_or_else(|| format!("loadgen run: the fleet has no child with pid {pid}"))?;
+        if let Some(status) = member.status {
+            return Ok(status);
+        }
+        let status = member.child.wait().map_err(|err| format!("loadgen run: wait for {} {}: {err}", member.role.as_str(), member.name))?;
+        member.status = Some(status);
+        Ok(status)
+    }
+
     /// Samples CPU and calls `tick` (with the time since the drive started) every `sample_every` until every
     /// generator has exited. Generators still running `duration + drain_grace` after the start are killed and
     /// recorded `killed`, whatever exit code the OS then reports (1 from `TerminateProcess` on Windows, a signal on
-    /// Unix). The server is reaped every pass: once it has exited it is no longer sampled, the generators still
-    /// running are killed and the drive returns its exit status so the caller can abort the run.
-    pub fn drive(&mut self, timing: DriveTiming, stats: &mut dyn Write, tick: impl FnMut(Duration)) -> DriveOutcome {
+    /// Unix). The server is reaped every pass after the generators, so a server that exits in the pass that sees the
+    /// last generator end is still returned: the generators still running are killed and the drive returns its exit
+    /// status so the caller can abort the run. A fleet without a server is an error before the first pass.
+    pub fn drive(&mut self, timing: DriveTiming, stats: &mut dyn Write, tick: impl FnMut(Duration)) -> Result<DriveOutcome, String> {
         let deadline = Instant::now() + timing.duration + timing.drain_grace;
         self.drive_until(timing, stats, tick, |now, _| now >= deadline)
     }
@@ -1256,17 +1278,13 @@ impl Fleet {
         stats: &mut dyn Write,
         mut tick: impl FnMut(Duration),
         mut past_grace: impl FnMut(Instant, usize) -> bool,
-    ) -> DriveOutcome {
+    ) -> Result<DriveOutcome, String> {
+        if !self.members.iter().any(|member| member.role == Role::Server) {
+            return Err("loadgen run: the fleet has no server to drive against".to_string());
+        }
         let start = Instant::now();
         loop {
             let tick_start = Instant::now();
-            let server_exit = match self.server_exit() {
-                Ok(status) => status,
-                Err(err) => {
-                    eprintln!("{err}");
-                    None
-                }
-            };
             self.sample_cpu(start, stats);
             tick(start.elapsed());
             let mut running = 0;
@@ -1281,10 +1299,18 @@ impl Fleet {
                     }
                 }
             }
+            // Read after the generators: a server that died while the last generator ended is not missed.
+            let server_exit = match self.server_exit() {
+                Ok(status) => status,
+                Err(err) => {
+                    eprintln!("{err}");
+                    None
+                }
+            };
             if let Some(status) = server_exit {
                 eprintln!("loadgen run: the server exited ({status}) during the drive; killing {running} running generators");
                 self.kill_generators();
-                return DriveOutcome { generators: self.generator_exits(), server_exit: Some(status) };
+                return Ok(DriveOutcome { generators: self.generator_exits(), server_exit: Some(status) });
             }
             if running == 0 {
                 break;
@@ -1296,7 +1322,7 @@ impl Fleet {
             }
             std::thread::sleep(timing.sample_every.saturating_sub(tick_start.elapsed()));
         }
-        DriveOutcome { generators: self.generator_exits(), server_exit: None }
+        Ok(DriveOutcome { generators: self.generator_exits(), server_exit: None })
     }
 
     fn kill_generators(&mut self) {
@@ -1313,7 +1339,7 @@ impl Fleet {
                 let (state, exit_code) = match (member.killed, member.status) {
                     (true, _) => ("killed", None),
                     (false, Some(status)) => ("exited", status.code().map(i64::from)),
-                    (false, None) => (crate::run::NOT_OBSERVED, None),
+                    (false, None) => (NOT_OBSERVED, None),
                 };
                 GenExit { name: member.name.clone(), state: state.to_string(), exit_code }
             })

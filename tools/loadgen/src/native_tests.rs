@@ -673,7 +673,8 @@ fn the_fleet_turns_exits_into_gen_exits_and_kills_a_generator_past_the_drain_gra
     let outcome = fleet.drive_until(timing, &mut stats, |_| ticks += 1, |_, running| {
         passes += 1;
         running == 1 && passes >= 3
-    });
+    })
+    .unwrap();
 
     assert!(ticks >= 3, "{ticks} ticks");
     assert!(outcome.server_exit.is_none());
@@ -711,12 +712,101 @@ fn a_server_exit_mid_drive_ends_the_drive_and_is_returned() {
         if ticks == 2 {
             std::fs::write(&trigger, "").unwrap();
         }
-    }, |_, _| false);
+    }, |_, _| false)
+    .unwrap();
 
     assert_eq!(outcome.server_exit.and_then(|status| status.code()), Some(7), "{outcome:?}");
     assert_eq!(outcome.generators, vec![gen_exit("gen-0", "killed", None)]);
     assert_eq!(pids_of(&stats_rows(stats), "server"), BTreeSet::from([u64::from(server.pid)]));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Blocks until the child `pid` has exited, without reaping it, so the fleet still reads its exit status.
+fn wait_exited_unreaped(pid: u32) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+        use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+        // SAFETY: the handle is checked before use and closed once.
+        unsafe {
+            let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+            assert!(!handle.is_null(), "OpenProcess {pid}");
+            let waited = WaitForSingleObject(handle, 30_000);
+            CloseHandle(handle);
+            assert_eq!(waited, WAIT_OBJECT_0, "pid {pid} did not exit in 30 s");
+        }
+    }
+    #[cfg(unix)]
+    {
+        // SAFETY: `info` is a zeroed out-parameter; WNOWAIT leaves the child waitable for the fleet.
+        unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            let waited = libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT);
+            assert_eq!(waited, 0, "waitid {pid}: {}", std::io::Error::last_os_error());
+        }
+    }
+}
+
+#[test]
+fn a_server_exit_in_the_pass_that_sees_the_last_generator_end_is_returned() {
+    let dir = fleet_dir("fleet-last-pass");
+    let (server_out, generator_out, trigger) = (dir.join("server.txt"), dir.join("gen.txt"), dir.join("exit-now"));
+    let all = logical_cpus().unwrap();
+    let mut fleet = Fleet::new().unwrap();
+    let mut server_child = fleet_child("exit:7", Some(&server_out));
+    server_child.env(FLEET_TRIGGER_ENV, &trigger);
+    let server = fleet.spawn(Role::Server, "server", server_child, &CpuSet::single(all.iter().last().unwrap())).unwrap();
+    let mut generator_child = fleet_child("exit:0", Some(&generator_out));
+    generator_child.env(FLEET_TRIGGER_ENV, &trigger);
+    let generator = fleet.spawn(Role::Generator, "gen-0", generator_child, &all).unwrap();
+    read_when_written(&server_out);
+    read_when_written(&generator_out);
+
+    // Both exit inside the first pass, after its CPU sample and before it reaps anyone, so that one pass sees the
+    // last generator gone and the server gone.
+    let timing = DriveTiming { duration: Duration::ZERO, drain_grace: Duration::from_secs(3600), sample_every: Duration::from_millis(50) };
+    let mut stats = Vec::new();
+    let mut ticks = 0;
+    let outcome = fleet
+        .drive_until(timing, &mut stats, |_| {
+            ticks += 1;
+            if ticks == 1 {
+                std::fs::write(&trigger, "").unwrap();
+                wait_exited_unreaped(generator.pid);
+                wait_exited_unreaped(server.pid);
+            }
+        }, |_, _| false)
+        .unwrap();
+
+    assert_eq!(ticks, 1);
+    assert_eq!(outcome.server_exit.and_then(|status| status.code()), Some(7), "{outcome:?}");
+    assert_eq!(outcome.generators, vec![gen_exit("gen-0", "exited", Some(0))]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_fleet_without_a_server_is_an_error_before_the_drive() {
+    let all = logical_cpus().unwrap();
+    let mut fleet = Fleet::new().unwrap();
+    fleet.spawn(Role::Generator, "gen-0", fleet_child("exit:0", None), &all).unwrap();
+    let timing = DriveTiming { duration: Duration::ZERO, drain_grace: Duration::ZERO, sample_every: Duration::from_millis(10) };
+    let mut ticks = 0;
+    let err = fleet.drive(timing, &mut Vec::new(), |_| ticks += 1).unwrap_err();
+    assert!(err.contains("no server"), "{err}");
+    assert_eq!(ticks, 0, "no pass runs");
+}
+
+#[test]
+fn the_fleet_waits_for_the_smoke_run_and_keeps_it_out_of_the_drive() {
+    let all = logical_cpus().unwrap();
+    let mut fleet = Fleet::new().unwrap();
+    fleet.spawn(Role::Server, "server", fleet_child("hang", None), &CpuSet::single(all.iter().last().unwrap())).unwrap();
+    let smoke = fleet.spawn(Role::Smoke, "smoke", fleet_child("exit:4", None), &all).unwrap();
+    assert_eq!(fleet.wait(smoke.pid).unwrap().code(), Some(4));
+    assert_eq!(fleet.wait(smoke.pid).unwrap().code(), Some(4), "a second wait returns the kept status");
+    let timing = DriveTiming { duration: Duration::ZERO, drain_grace: Duration::from_secs(3600), sample_every: Duration::from_millis(10) };
+    let outcome = fleet.drive_until(timing, &mut Vec::new(), |_| {}, |_, _| false).unwrap();
+    assert!(outcome.generators.is_empty() && outcome.server_exit.is_none(), "{outcome:?}");
 }
 
 #[test]

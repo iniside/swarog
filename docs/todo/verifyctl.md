@@ -1,6 +1,6 @@
 # verifyctl
 
-Last updated: 2026-12-03
+Last updated: 2026-12-04
 
 ## In progress
 
@@ -8,9 +8,6 @@ _None._
 
 ## Open
 
-- [ ] **`compose_files_are_the_pinned_pair` fails since `compose.loadgen.yaml` exists**
-  `tools/verifyctl/tests/dev_signing_kek.rs:146` expects only `compose.dev.yaml` and `compose.yaml` and now
-  finds `compose.loadgen.yaml` too (workspace run 2026-12-03). Source: db-round-trips plan end, owner asked to record it (2026-12-03).
 - [ ] **Verification takes far too long**
   The plan-end verification of the db-round-trips plan (2026-12-03) took close to 3 hours and never
   reached the split proof. The workspace suite (`cargo test --workspace --exclude asyncevents --no-fail-fast`) ran

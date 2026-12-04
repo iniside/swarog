@@ -615,6 +615,8 @@ pub const PERF_LOG_FILE: &str = "perf.log";
 pub const PERF_ERROR_FILE: &str = "perf-error.txt";
 /// Rows of the "Top self time" table.
 pub const PERF_TOP: usize = 25;
+/// Seconds after the ramp at which a perf window opened.
+const PROFILE_AFTER_RAMP_SECS: u64 = 10;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SelfTime {
@@ -1024,7 +1026,7 @@ fn cpu_profile_section(out: &mut String, profile: &CpuProfile) {
 unwinding copies each sampled stack on the server's CPU, so do not compare this run's latency or throughput with an \
 unprofiled run.\n\n",
         profile.window_secs,
-        crate::run::PROFILE_AFTER_RAMP_SECS
+        PROFILE_AFTER_RAMP_SECS
     ));
     if let Some(error) = &profile.error {
         out.push_str(&format!("No usable profile: {}\n", error.replace('\n', "\n    ")));
