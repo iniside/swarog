@@ -130,6 +130,15 @@ Linux, `udp_rcvbuf_errors_total` read from `/proc/net/snmp` at scrape time (abse
 named and documented as network-namespace-wide, not per process.
 Tests: a unit test that the collector renders every series; a player round-trip test closes its connection and
 asserts the connection-end accounting ran (the lost/congestion counters are present; values may be zero).
+Amendment (owner 2026-12-04, after review of 1cd831ae: "ok napraw"): counting only at connection end misses
+connections still open at loadgen's last scrape (the internal edge client lives for the whole process; loadgen
+never closes player connections cleanly). The lost/congestion counters are therefore served by a custom collector:
+each accepted/dialed connection registers in a process-global live set (per role); on scrape the series value is
+the ended totals plus the current `stats()` of every live connection; on connection end its final stats move into
+the ended totals and it leaves the set (exactly once, no double count across the move). `edge_quic_connections_ended_total`
+is removed. Tests: a unit test over a real connection observes a value only it can cause (a live connection's
+stats appear in the collected value, then remain after it ends) without relying on process-global deltas that
+parallel tests could satisfy; an internal-edge (server + `Client`) path is covered too. No test races a real clock.
 
 ## Step 5 — proof run [main session]
 
