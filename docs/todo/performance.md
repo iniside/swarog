@@ -53,6 +53,20 @@ _None._
   namespace or on the host network. Record the choice in `config.json` and
   the report.
 
+- [ ] **Keepalive and drop-on-timeout in the loadgen QUIC client**
+  `PlayerClient::dial` (`core/edge/src/player.rs`) runs on quinn defaults: no keepalive, 30 s idle
+  timeout. Options: a keepalive (the internal edge sends one every 5 s) and closing a connection whose call
+  timed out instead of reusing it. Changes only the simulated player, not the server; left out of the
+  quic-dedicated-runtime plan so its proof run measures the server fix alone. Decide together with how the
+  real client (SDK) should behave. Source: owner, 2026-12-04.
+- [ ] **Cap concurrent QUIC calls on the server**
+  Today only connections are admitted (`limiter.try_admit`); each may run 16 bidi streams and nothing caps
+  calls in flight. At 100% CPU calls queue and all slow down together (the 20 s+ tail), clients time out and
+  retry. A cap would answer "busy" at once above K calls in flight, keeping latency bounded and leaving CPU for
+  the QUIC drivers; clients must handle the rejection, which probably needs a "busy" code in the contract
+  (unchecked). Take up in its own plan if the tail remains after the quic-dedicated-runtime plan.
+  Source: owner, 2026-12-04.
+
 ## Notes
 
 - Load-test method, profiles and reports: `docs/reference/loadtest.md`.
