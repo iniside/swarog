@@ -72,6 +72,28 @@ fn collectors_render_every_series_for_every_role() {
     }
 }
 
+// FRAMES is a hand list of quinn's `FrameStats` fields, and `FrameStats` is
+// `#[non_exhaustive]`: a quinn-proto bump that adds a frame type still compiles. quinn's
+// own Debug output names one field per frame type (upper case, `ACK` for `acks`), so
+// every name there must have its FRAMES entry, and FRAMES must hold nothing else.
+#[test]
+fn frames_table_covers_every_quinn_frame_stats_field() {
+    let debug = format!("{:?}", quinn::FrameStats::default());
+    let inner = debug
+        .strip_prefix("FrameStats { ")
+        .and_then(|s| s.strip_suffix(" }"))
+        .unwrap_or_else(|| panic!("unexpected FrameStats Debug shape: {debug}"));
+    let quinn_frames: Vec<String> =
+        inner.split(", ").map(|f| f.split(':').next().unwrap().to_lowercase()).collect();
+    for frame in &quinn_frames {
+        assert!(
+            FRAMES.iter().any(|(label, _)| label == frame),
+            "quinn FrameStats field {frame} has no FRAMES entry, so it is not exported: {debug}"
+        );
+    }
+    assert_eq!(quinn_frames.len(), FRAMES.len(), "FRAMES has entries quinn's FrameStats lacks: {debug}");
+}
+
 /// A private ledger's scrape: every per-connection series of role `edge`.
 fn scrape(ledger: &'static Ledger) -> String {
     render(vec![Box::new(ConnCollector::new(vec![(Role::Edge, ledger)]))])
