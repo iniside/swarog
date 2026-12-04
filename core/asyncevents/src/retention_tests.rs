@@ -391,8 +391,14 @@ async fn topic_without_contract_is_never_deleted() {
     let Some(pool) = test_pool().await else { return };
     let topic = unique("ret.nocontract");
     let pos = append_positions(&pool, topic, 4).await;
+    // `append` seeds the topic's contract; remove it so the topic carries no
+    // retention promise.
+    sqlx::query("DELETE FROM asyncevents.history_contracts WHERE topic = $1")
+        .bind(topic)
+        .execute(&pool)
+        .await
+        .unwrap();
     backdate(&pool, topic, 400).await;
-    // No insert_contract: the topic carries no retention promise.
     insert_sub(&pool, unique("sub.a"), topic, "active", Some(&pos[3])).await;
 
     sweep(&pool).await.unwrap();

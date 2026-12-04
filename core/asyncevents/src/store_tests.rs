@@ -215,6 +215,11 @@ async fn frontier_never_exposes_gap_behind_inflight_earlier_xid() {
     let Some(pool) = test_pool().await else { return };
     let topic = unique_topic("store.inversion");
     let c = contract(topic);
+    // Seed the contract up front and commit it: `append` seeds on the producer's tx,
+    // so with no row yet B's seed would wait on A's uncommitted one, and A commits last.
+    let mut seed = pool.acquire().await.unwrap();
+    ensure_history_contract(&mut seed, c.topic, c.version, c.history).await.unwrap();
+    drop(seed);
 
     // A appends first — earlier xid — and stays open.
     let mut tx_a = pool.begin().await.unwrap();
@@ -255,6 +260,10 @@ async fn frontier_never_exposes_gap_behind_inflight_earlier_xid() {
     tx_a.commit().await.unwrap();
     assert_eq!(poll_eligible(&pool, topic, 2).await, 2, "both rows eligible after A commits");
 
+    let _ = sqlx::query("DELETE FROM asyncevents.history_contracts WHERE topic = $1")
+        .bind(topic)
+        .execute(&pool)
+        .await;
     cleanup_topic(&pool, topic).await;
 }
 
@@ -339,6 +348,46 @@ async fn history_contract_conflict_fails_emit() {
         0,
         "a conflict-failed emit must not append an event"
     );
+
+    let _ = sqlx::query("DELETE FROM asyncevents.history_contracts WHERE topic = $1")
+        .bind(topic)
+        .execute(&pool)
+        .await;
+    cleanup_topic(&pool, topic).await;
+}
+
+/// Seeding lives in the producer's transaction and nowhere else (4424ec74): a
+/// rolled-back emit leaves no `history_contracts` row and no event, and the next
+/// emit on the SAME `LogTransport` seeds again. Fails if the seed moves out of the
+/// producer's tx or is cached in the process.
+#[tokio::test]
+async fn rolled_back_emit_leaves_nothing_and_next_emit_seeds() {
+    use bus::{AnyTx, Transport};
+
+    let Some(pool) = test_pool().await else { return };
+    let topic = unique_topic("store.histrollback");
+    let c = contract(topic);
+    let t = crate::LogTransport::new();
+
+    async fn contract_rows(pool: &PgPool, topic: &str) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM asyncevents.history_contracts WHERE topic = $1")
+            .bind(topic)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    let mut tx = pool.begin().await.unwrap();
+    t.enqueue_tx(AnyTx::new(&mut *tx), &c, br#"{"a":1}"#).await.unwrap();
+    tx.rollback().await.unwrap();
+    assert_eq!(contract_rows(&pool, topic).await, 0, "a rolled-back emit must not seed");
+    assert_eq!(count_topic(&pool, topic).await, 0, "a rolled-back emit must not append");
+
+    let mut tx = pool.begin().await.unwrap();
+    t.enqueue_tx(AnyTx::new(&mut *tx), &c, br#"{"a":2}"#).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(contract_rows(&pool, topic).await, 1, "the next emit must seed again");
+    assert_eq!(count_topic(&pool, topic).await, 1, "the committed emit must append");
 
     let _ = sqlx::query("DELETE FROM asyncevents.history_contracts WHERE topic = $1")
         .bind(topic)

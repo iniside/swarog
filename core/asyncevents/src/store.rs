@@ -1,8 +1,9 @@
 //! V2 event-log storage: the XID-ordered shared log (`asyncevents.events`), the
 //! commit-safe append protocol, and the plane's identity/generation metadata.
 //! This is the LIVE append path: [`crate::transport::LogTransport::enqueue_tx`]
-//! calls [`ensure_history_contract`] then [`append`] directly on the producer's
-//! own transaction. The legacy `outbox`/`inbox` push path has been dropped
+//! calls [`append`] directly on the producer's own transaction, which is one
+//! statement: `asyncevents.emit_event` seeds the topic's history contract, checks
+//! drift and appends. The legacy `outbox`/`inbox` push path has been dropped
 //! ([`crate::LEGACY_DROP_DDL`] tears down those tables plus the pre-rename
 //! `messaging` schema) — there is no separate producer module anymore.
 //!
@@ -61,7 +62,7 @@ const V2_MIGRATE_LOCK_TIMEOUT: &str = "60s";
 /// Postgres half-parsed. UPDATE THIS COUNT (and re-check the splitter's
 /// assumptions) whenever a statement is added to or removed from the template
 /// in `core/asyncevents/src/store.rs`.
-const V2_DDL_STATEMENT_COUNT: usize = 14;
+const V2_DDL_STATEMENT_COUNT: usize = 15;
 
 /// The V2 DDL. Idempotent; runs in ONE transaction under
 /// the exclusive migrate advisory lock (`{migrate_key}`), bounded by
@@ -70,9 +71,12 @@ const V2_DDL_STATEMENT_COUNT: usize = 14;
 /// owns the WHOLE writer protocol so there is exactly one implementation:
 /// shared advisory lock -> read `plane_meta.generation` -> INSERT stamped with
 /// `pg_current_xact_id()` -> return the stable `event_id`. `ensure_history_contract`
-/// is the plane-owned history-seed surface a module-owned writer (config's trigger
-/// seed) calls WITHOUT touching the plane's tables (archcheck-enforced); it mirrors
-/// [`ensure_history_contract`]'s ON-CONFLICT-then-drift-check semantics in SQL.
+/// is the only implementation of the history-contract rule (insert ON CONFLICT DO
+/// NOTHING, then raise on drift): a module-owned writer (config's trigger seed) calls
+/// it WITHOUT touching the plane's tables (archcheck-enforced), and the Rust
+/// [`ensure_history_contract`] is a one-statement call of it. `emit_event` is the
+/// native emit: `ensure_history_contract`, then `append_event`, so a drift raise
+/// aborts before the writer's shared advisory lock is taken.
 /// `tie_breaker` is a table-wide identity: within one transaction it is strictly
 /// increasing in append order, which is all the position ordering needs.
 ///
@@ -167,9 +171,17 @@ BEGIN
 	-- history promise is immutable), never silently adopts the stored one.
 	IF _stored_policy IS DISTINCT FROM _policy
 		OR (_policy = 'min_retention' AND _stored_days IS DISTINCT FROM _days) THEN
-		RAISE EXCEPTION 'asyncevents: history_contracts for (%, v%) records policy %/%d, but the caller''s contract declares %/%d — a topic''s history policy is immutable',
+		RAISE EXCEPTION 'asyncevents: history_contracts for (%, v%) records policy %/%d, but the caller''s contract declares %/%d — a topic''s history policy is immutable; reconcile the code or migrate the row deliberately (never adopt silently)',
 			_topic, _version, _stored_policy, _stored_days, _policy, _days;
 	END IF;
+END;
+$$;
+CREATE OR REPLACE FUNCTION asyncevents.emit_event(
+	_topic text, _version integer, _policy text, _days integer, _payload jsonb)
+	RETURNS text LANGUAGE plpgsql AS $$
+BEGIN
+	PERFORM asyncevents.ensure_history_contract(_topic, _version, _policy, _days);
+	RETURN asyncevents.append_event(_topic, _version, _payload);
 END;
 $$;
 CREATE OR REPLACE FUNCTION asyncevents.notify_events() RETURNS trigger
@@ -444,11 +456,14 @@ fn split_sql_statements(script: &str) -> Vec<String> {
     statements
 }
 
-/// Appends one durable event by calling `asyncevents.append_event` — the single
-/// writer implementation (shared advisory lock, generation read, xid8 stamp) —
-/// on the CALLER's open transaction connection, so the event commits iff the
-/// producer's domain change commits. Returns the stable `event_id`. This is
-/// the live call made from [`crate::transport::LogTransport::enqueue_tx`].
+/// Emits one durable event in ONE statement, `asyncevents.emit_event`: it seeds
+/// the `(topic, version)` row in `asyncevents.history_contracts` and fails on a
+/// drifted policy (`asyncevents.ensure_history_contract`), then appends through
+/// `asyncevents.append_event`, the single writer implementation (shared advisory
+/// lock, generation read, xid8 stamp). Both run on the CALLER's open transaction
+/// connection, so the seed and the event commit iff the producer's domain change
+/// commits. A drift raise aborts that transaction. Returns the stable `event_id`.
+/// This is the live call made from [`crate::transport::LogTransport::enqueue_tx`].
 pub async fn append(
     conn: &mut PgConnection,
     contract: &EventContract,
@@ -458,10 +473,13 @@ pub async fn append(
     // JSON-encoded it, so it is valid UTF-8).
     let text = std::str::from_utf8(payload).map_err(bus::Error::transport)?;
     let version = i32::try_from(contract.version).map_err(bus::Error::transport)?;
+    let (policy, days) = policy_columns(contract.history);
     let (event_id,): (String,) =
-        sqlx::query_as("SELECT asyncevents.append_event($1, $2, $3::jsonb)")
+        sqlx::query_as("SELECT asyncevents.emit_event($1, $2, $3, $4, $5::jsonb)")
             .bind(contract.topic)
             .bind(version)
+            .bind(policy)
+            .bind(days)
             .bind(text)
             .fetch_one(&mut *conn)
             .await
@@ -481,16 +499,16 @@ pub(crate) fn policy_columns(history: HistoryPolicy) -> (&'static str, i32) {
     }
 }
 
-/// Seeds this event stream's row in `asyncevents.history_contracts` — the
-/// retention GC's per-`(topic, version)` policy source — on the CALLER's open
-/// connection, `ON CONFLICT (topic, contract_version) DO NOTHING`. Then reads the
-/// stored row back and FAILS LOUDLY ([`bus::Error`]) if it records a DIFFERENT
-/// policy than this code's contract: a topic's history promise is immutable, so a
-/// drifted code contract must break the emit, never silently adopt the stored one.
-/// Both native producers (via [`crate::transport::LogTransport::enqueue_tx`]) and
-/// typed-subscription reconcile ([`crate::catalog`]) call this so the row appears
-/// as soon as either side touches the topic. Takes primitives (not
-/// `&EventContract`) so the reconcile path need not leak a `&'static str`.
+/// Seeds this event stream's row in `asyncevents.history_contracts` (the
+/// retention GC's per-`(topic, version)` policy source) on the CALLER's open
+/// connection, and FAILS LOUDLY ([`bus::Error`]) if a stored row records a
+/// DIFFERENT policy than this code's contract: a topic's history promise is
+/// immutable, so a drifted code contract must break the boot, never silently adopt
+/// the stored one. One statement calling `asyncevents.ensure_history_contract`,
+/// the only implementation of that rule. Typed-subscription reconcile
+/// ([`crate::catalog`]) calls this; the emit path reaches the same SQL function
+/// through [`append`]. Takes primitives (not `&EventContract`) so the reconcile
+/// path need not leak a `&'static str`.
 pub async fn ensure_history_contract(
     conn: &mut PgConnection,
     topic: &str,
@@ -499,41 +517,14 @@ pub async fn ensure_history_contract(
 ) -> Result<(), bus::Error> {
     let (policy, days) = policy_columns(history);
     let version = i32::try_from(version).map_err(bus::Error::transport)?;
-    sqlx::query(
-        "INSERT INTO asyncevents.history_contracts \
-             (topic, contract_version, policy, min_retention_days) \
-         VALUES ($1, $2, $3, $4) ON CONFLICT (topic, contract_version) DO NOTHING",
-    )
-    .bind(topic)
-    .bind(version)
-    .bind(policy)
-    .bind(days)
-    .execute(&mut *conn)
-    .await
-    .map_err(bus::Error::transport)?;
-
-    let (stored_policy, stored_days): (String, i32) = sqlx::query_as(
-        "SELECT policy, min_retention_days FROM asyncevents.history_contracts \
-         WHERE topic = $1 AND contract_version = $2",
-    )
-    .bind(topic)
-    .bind(version)
-    .fetch_one(&mut *conn)
-    .await
-    .map_err(bus::Error::transport)?;
-
-    // Day count only matters under `min_retention`; `keep_forever`'s stored days
-    // are a NOT-NULL placeholder, never compared.
-    let drifted = stored_policy != policy
-        || (policy == "min_retention" && stored_days != days);
-    if drifted {
-        return Err(bus::Error::transport(std::io::Error::other(format!(
-            "asyncevents: history_contracts for ({topic}, v{version}) records policy \
-             {stored_policy}/{stored_days}d, but this process's code contract declares \
-             {policy}/{days}d — a topic's history policy is immutable; reconcile the code \
-             or migrate the row deliberately (never adopt silently)"
-        ))));
-    }
+    sqlx::query("SELECT asyncevents.ensure_history_contract($1, $2, $3, $4)")
+        .bind(topic)
+        .bind(version)
+        .bind(policy)
+        .bind(days)
+        .execute(&mut *conn)
+        .await
+        .map_err(bus::Error::transport)?;
     Ok(())
 }
 

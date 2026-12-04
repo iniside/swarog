@@ -68,9 +68,11 @@ fn start_desc(start: &StartPosition) -> String {
 /// earlier revision marked a `(topic, version)` pair seeded before the
 /// producer's own tx committed, so a rollback left a stale RAM entry and the
 /// retention contract was never retried again for the process's lifetime.
-/// `enqueue_tx` instead calls [`store::ensure_history_contract`] idempotently
-/// on every emit (`ON CONFLICT DO NOTHING` + drift `RAISE`) — one extra
-/// statement per emit buys away that whole staleness class.
+/// Instead every emit is ONE statement, [`store::append`] calling
+/// `asyncevents.emit_event`, which re-seeds the contract idempotently
+/// (`ON CONFLICT DO NOTHING` + drift `RAISE`) and appends on the producer's
+/// tx, so a rolled-back emit leaves no row and the next emit seeds again. No
+/// cache exists, so that whole staleness class (4424ec74) cannot return.
 #[derive(Default)]
 pub struct LogTransport {
     subs: Mutex<Vec<SubEntry>>,
@@ -90,9 +92,12 @@ impl LogTransport {
 #[async_trait::async_trait]
 impl Transport for LogTransport {
     /// Appends one event to the shared log inside the PRODUCER's domain tx (the
-    /// [`AnyTx`] erases `&mut *tx`) via `asyncevents.append_event` — the single
-    /// writer implementation (shared advisory lock, generation read, xid8 stamp) —
-    /// so the event commits iff the domain change commits.
+    /// [`AnyTx`] erases `&mut *tx`) in ONE statement, [`store::append`]: it seeds
+    /// the topic's history contract (failing loudly on a drifted policy) and then
+    /// calls `asyncevents.append_event`, the single writer implementation (shared
+    /// advisory lock, generation read, xid8 stamp), so the seed and the event commit
+    /// iff the domain change commits. No per-process seeding cache (see
+    /// [`LogTransport`]).
     ///
     /// The downcast is THE producer-side engine gate: this plane's log is Postgres,
     /// so a producer whose store tx is any other engine gets
@@ -104,12 +109,6 @@ impl Transport for LogTransport {
         payload: &[u8],
     ) -> Result<(), bus::Error> {
         let conn = tx.downcast::<PgConnection>()?;
-        // Native-writer path (a) for `history_contracts`: seed its retention
-        // contract on the producer's own tx (atomic with the event), idempotently
-        // on EVERY emit — `ensure_history_contract` is `ON CONFLICT DO NOTHING`, so
-        // a re-seed is a cheap no-op — and FAIL LOUDLY if a stored row already
-        // records a DIFFERENT policy, never silently adopting it.
-        store::ensure_history_contract(conn, contract.topic, contract.version, contract.history).await?;
         store::append(conn, contract, payload).await?;
         Ok(())
     }

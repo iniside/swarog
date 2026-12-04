@@ -147,9 +147,12 @@ The operator surface instead is:
 
 A topic's history policy is fixed per `(topic, contract_version)` in
 `asyncevents.history_contracts`. `asyncevents.ensure_history_contract`
-(`core/asyncevents/src/store.rs:153`) inserts the row once and then raises on any drift. It
-runs when a typed subscription is reconciled at boot (`core/asyncevents/src/catalog.rs:43`)
-and on every emit (`core/asyncevents/src/transport.rs:107`). So after a policy change in the
+(`core/asyncevents/src/store.rs`, in `V2_DDL_TEMPLATE`) inserts the row once and then raises
+on any drift; it is the only copy of that rule. It runs when a typed subscription is reconciled
+at boot (`store::ensure_history_contract`, called from `core/asyncevents/src/catalog.rs:43`)
+and on every emit, inside `asyncevents.emit_event` on the producer's transaction
+(`store::append`, called from `LogTransport::enqueue_tx` in
+`core/asyncevents/src/transport.rs`). So after a policy change in the
 code (for example `character.created` going from `MinRetention{7}` to `KeepForever`), a
 database seeded under the old policy makes every process that subscribes to the topic fail
 startup, and the producer fail its emit. The rollout is the usual one for a contract break:
