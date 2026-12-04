@@ -1,12 +1,16 @@
 //! Process primitives for the native `loadgen run`: CPU lists, SMT siblings, spawning a child pinned to a CPU
 //! set inside a kill group, and reading a process's affinity and CPU time back from the OS; the native server env,
-//! the host `psql` and the Postgres preflight.
+//! the host `psql` and the Postgres preflight; the run's child fleet, its drive loop and CPU sampler.
 
+use crate::report::GenExit;
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::fmt;
-use std::io;
+use std::io::{self, Write};
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 /// Linux `CPU_SETSIZE`; a parsed CPU list may not name an index at or past it.
 pub const MAX_CPUS: usize = 1024;
@@ -443,6 +447,15 @@ mod imp {
                 if libc::sched_setaffinity(0, size_of::<libc::cpu_set_t>(), &set) != 0 {
                     return Err(io::Error::last_os_error());
                 }
+                // A generator holds a UDP socket per player.
+                let mut files: libc::rlimit = std::mem::zeroed();
+                if libc::getrlimit(libc::RLIMIT_NOFILE, &mut files) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                files.rlim_cur = files.rlim_max;
+                if libc::setrlimit(libc::RLIMIT_NOFILE, &files) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
                 if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong) != 0 {
                     return Err(io::Error::last_os_error());
                 }
@@ -456,7 +469,7 @@ mod imp {
         let program = command.get_program().to_owned();
         let mut child = command
             .spawn()
-            .map_err(|err| named(&format!("spawn {program:?} (sched_setaffinity, prctl in pre_exec)"), err))?;
+            .map_err(|err| named(&format!("spawn {program:?} (sched_setaffinity, setrlimit(RLIMIT_NOFILE), prctl in pre_exec)"), err))?;
         if let Err(err) = group.add(&child) {
             let _ = child.kill();
             let _ = child.wait();
@@ -714,7 +727,8 @@ pub fn set_child_env(command: &mut Command, env: &[(&str, String)]) {
     command.envs(env.iter().map(|(key, value)| (*key, value)));
 }
 
-/// A Postgres connection without a database: the parsed `LOADGEN_NATIVE_PG`.
+/// A Postgres connection without a database: the parsed `LOADGEN_NATIVE_PG`. Its DSN must carry the password unless the
+/// host trusts the role: psql runs with a cleared env, so neither `PGPASSFILE` nor the Windows `APPDATA` pgpass is seen.
 #[derive(Clone, PartialEq, Eq)]
 pub struct PgConn {
     pub host: String,
@@ -1065,9 +1079,7 @@ impl DatabaseCheck {
 }
 
 fn quote_ident(name: &str) -> String {
-    let plain = name.starts_with(|first: char| first.is_ascii_lowercase() || first == '_')
-        && name.chars().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_');
-    if plain { name.to_string() } else { format!("\"{}\"", name.replace('"', "\"\"")) }
+    format!("\"{}\"", name.replace('"', "\"\""))
 }
 
 pub fn drop_database_sql() -> String {
@@ -1089,6 +1101,236 @@ pub fn prepare_database(program: &Path, conn: &PgConn) -> Result<PgSettings, Str
     let native = Psql::native(program, conn);
     DatabaseCheck::parse(&native.query(DATABASE_CHECK_SQL)?)?.check(&conn.user)?;
     Ok(settings)
+}
+
+/// A fleet child's kind, as `process-stats.jsonl` names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Server,
+    Generator,
+}
+
+impl Role {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Server => "server",
+            Role::Generator => "generator",
+        }
+    }
+}
+
+/// The `loadgen drive` flags every generator and the smoke run share.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DriveTarget {
+    pub http_port: u16,
+    pub ca: PathBuf,
+    pub fronts: String,
+    pub api_key: String,
+}
+
+/// One generator's share of the load.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GeneratorLoad {
+    pub players: u64,
+    pub ramp_per_sec: u64,
+    pub duration_secs: u64,
+    pub party_hold_secs: u64,
+}
+
+fn drive_args(target: &DriveTarget) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec!["drive".into(), "--http-base".into(), format!("http://127.0.0.1:{}", target.http_port).into()];
+    args.extend(["--quic-addr".into(), NATIVE_QUIC_ADDR.into(), "--ca".into(), target.ca.clone().into_os_string()]);
+    args.extend(["--fronts".into(), target.fronts.clone().into(), "--api-key".into(), target.api_key.clone().into()]);
+    args
+}
+
+/// A `loadgen drive` generator writing into `out_dir`; its env is only `INHERITED_ENV` (the fleet adds the worker count).
+pub fn generator_command(program: &Path, target: &DriveTarget, load: GeneratorLoad, out_dir: &Path) -> Command {
+    let mut command = Command::new(program);
+    command.args(drive_args(target));
+    for (flag, value) in [
+        ("--players", load.players),
+        ("--ramp-per-sec", load.ramp_per_sec),
+        ("--duration-secs", load.duration_secs),
+        ("--party-hold-secs", load.party_hold_secs),
+    ] {
+        command.args([flag, &value.to_string()]);
+    }
+    command.arg("--out-dir").arg(out_dir).stdin(Stdio::null());
+    set_child_env(&mut command, &[]);
+    command
+}
+
+/// The smoke generator: the drive flags plus `--smoke`, with no party hold (`drive` refuses `--smoke` with one).
+pub fn smoke_command(program: &Path, target: &DriveTarget, out_dir: &Path) -> Command {
+    let mut command = Command::new(program);
+    command.args(drive_args(target)).arg("--smoke").arg("--out-dir").arg(out_dir).stdin(Stdio::null());
+    set_child_env(&mut command, &[("LOADGEN_PARTY_HOLD_SECS", "0".to_string())]);
+    command
+}
+
+/// The cadence of `Fleet::drive`: generators get `duration` plus `drain_grace` before they are killed.
+#[derive(Clone, Copy, Debug)]
+pub struct DriveTiming {
+    pub duration: Duration,
+    pub drain_grace: Duration,
+    pub sample_every: Duration,
+}
+
+struct Member {
+    role: Role,
+    name: String,
+    child: Child,
+    status: Option<ExitStatus>,
+    killed: bool,
+    last_cpu: Option<(Instant, Duration)>,
+}
+
+/// Every child of one native run, in one kill group, so each one is gone when the fleet drops or loadgen dies.
+/// The fleet is not `Send`: it spawns on the thread that created it, because a Linux child's `PDEATHSIG` fires when
+/// the spawning thread exits; create it on the thread that runs the whole run, never in `spawn_blocking`. Other
+/// spawns (psql, git) never run beside a pinned spawn because the run makes every call from that one thread.
+pub struct Fleet {
+    group: KillGroup,
+    members: Vec<Member>,
+    _one_thread: PhantomData<*const ()>,
+}
+
+impl Fleet {
+    pub fn new() -> Result<Fleet, String> {
+        let group = KillGroup::new().map_err(|err| format!("loadgen run: kill group: {err}"))?;
+        Ok(Fleet { group, members: Vec::new(), _one_thread: PhantomData })
+    }
+
+    /// Spawns `command` pinned to `cpus` with `TOKIO_WORKER_THREADS` set to the set's size: on Windows the pinned
+    /// mask does not size a runtime. Returns the pid.
+    pub fn spawn(&mut self, role: Role, name: &str, mut command: Command, cpus: &CpuSet) -> Result<u32, String> {
+        command.env("TOKIO_WORKER_THREADS", cpus.len().to_string());
+        let program = command.get_program().to_string_lossy().into_owned();
+        let child = spawn_pinned(command, cpus, &self.group)
+            .map_err(|err| format!("loadgen run: spawn {} {name} ({program}) on cpus {cpus}: {err}", role.as_str()))?;
+        let pid = child.id();
+        self.members.push(Member { role, name: name.to_string(), child, status: None, killed: false, last_cpu: None });
+        Ok(pid)
+    }
+
+    /// The server's exit status once it has exited; `None` while it runs.
+    pub fn server_exit(&mut self) -> Result<Option<ExitStatus>, String> {
+        let server = self
+            .members
+            .iter_mut()
+            .find(|member| member.role == Role::Server)
+            .ok_or_else(|| "loadgen run: the fleet has no server".to_string())?;
+        reap(server)
+    }
+
+    /// Samples CPU and calls `tick` (with the time since the drive started) every `sample_every` until every
+    /// generator has exited; generators still running `duration + drain_grace` after the start are killed and
+    /// recorded `killed`, whatever exit code the OS reports for them (a Job Object kill exits with 0).
+    pub fn drive(&mut self, timing: DriveTiming, stats: &mut dyn Write, mut tick: impl FnMut(Duration)) -> Vec<GenExit> {
+        let start = Instant::now();
+        let deadline = start + timing.duration + timing.drain_grace;
+        loop {
+            let tick_start = Instant::now();
+            self.sample_cpu(start, stats);
+            tick(start.elapsed());
+            let mut running = 0;
+            for member in self.members.iter_mut().filter(|member| member.role == Role::Generator) {
+                match reap(member) {
+                    Ok(None) => running += 1,
+                    Ok(Some(_)) => {}
+                    Err(err) => eprintln!("{err}"),
+                }
+            }
+            if running == 0 {
+                break;
+            }
+            if Instant::now() >= deadline {
+                eprintln!("loadgen run: {running} generators still run {}s past --duration-secs; killing them", timing.drain_grace.as_secs());
+                for member in self.members.iter_mut().filter(|member| member.role == Role::Generator && member.status.is_none()) {
+                    kill(member);
+                }
+                break;
+            }
+            std::thread::sleep(timing.sample_every.saturating_sub(tick_start.elapsed()));
+        }
+        self.generator_exits()
+    }
+
+    fn generator_exits(&self) -> Vec<GenExit> {
+        self.members
+            .iter()
+            .filter(|member| member.role == Role::Generator)
+            .map(|member| {
+                let (state, exit_code) = match (member.killed, member.status) {
+                    (true, _) => ("killed", None),
+                    (false, Some(status)) => ("exited", status.code().map(i64::from)),
+                    (false, None) => (crate::run::NOT_OBSERVED, None),
+                };
+                GenExit { name: member.name.clone(), state: state.to_string(), exit_code }
+            })
+            .collect()
+    }
+
+    /// One `{t_ms, role, pid, cpu_pct}` row per running member, `cpu_pct` in percent of one CPU since its previous
+    /// reading; a member's first reading only sets its baseline.
+    fn sample_cpu(&mut self, start: Instant, stats: &mut dyn Write) {
+        let t_ms = start.elapsed().as_millis() as u64;
+        for member in self.members.iter_mut().filter(|member| member.status.is_none()) {
+            let pid = member.child.id();
+            let now = Instant::now();
+            let used = match cpu_time(pid) {
+                Ok(used) => used,
+                Err(err) => {
+                    eprintln!("loadgen run: cpu time of {} {pid}: {err}", member.role.as_str());
+                    continue;
+                }
+            };
+            let previous = member.last_cpu.replace((now, used));
+            let Some((at, before)) = previous else {
+                continue;
+            };
+            let wall = now.duration_since(at).as_secs_f64();
+            if wall <= 0.0 {
+                continue;
+            }
+            let cpu_pct = used.saturating_sub(before).as_secs_f64() / wall * 100.0;
+            let row = serde_json::json!({"t_ms": t_ms, "role": member.role.as_str(), "pid": pid, "cpu_pct": cpu_pct});
+            if let Err(err) = writeln!(stats, "{row}") {
+                eprintln!("loadgen run: write process-stats.jsonl: {err}");
+            }
+        }
+    }
+}
+
+fn reap(member: &mut Member) -> Result<Option<ExitStatus>, String> {
+    if member.status.is_none() {
+        member.status = member
+            .child
+            .try_wait()
+            .map_err(|err| format!("loadgen run: wait for {} {}: {err}", member.role.as_str(), member.name))?;
+    }
+    Ok(member.status)
+}
+
+fn kill(member: &mut Member) {
+    member.killed = true;
+    if let Err(err) = member.child.kill() {
+        eprintln!("loadgen run: kill {} {}: {err}", member.role.as_str(), member.name);
+    }
+    match member.child.wait() {
+        Ok(status) => member.status = Some(status),
+        Err(err) => eprintln!("loadgen run: wait for {} {}: {err}", member.role.as_str(), member.name),
+    }
+}
+
+impl Drop for Fleet {
+    fn drop(&mut self) {
+        for member in self.members.iter_mut().filter(|member| member.status.is_none()) {
+            let _ = member.child.kill();
+            let _ = member.child.wait();
+        }
+    }
 }
 
 #[cfg(test)]

@@ -557,8 +557,10 @@ fn the_preflight_needs_track_all() {
 fn the_preflight_needs_pg_read_all_stats_or_superuser() {
     let blind = PgSettings { pg_read_all_stats: false, ..ready() };
     let err = blind.check("gamebackend").unwrap_err();
-    assert!(err.contains("GRANT pg_read_all_stats TO gamebackend;"), "{err}");
+    assert!(err.contains("GRANT pg_read_all_stats TO \"gamebackend\";"), "{err}");
     assert!(blind.check("Load Runner").unwrap_err().contains("TO \"Load Runner\";"));
+    // A lowercase reserved word is still an identifier only when quoted.
+    assert!(blind.check("user").unwrap_err().contains("TO \"user\";"));
     assert!(PgSettings { pg_read_all_stats: false, superuser: true, ..ready() }.check("postgres").is_ok());
     assert!(PREFLIGHT_SQL.contains("pg_has_role('pg_read_all_stats', 'USAGE')") && PREFLIGHT_SQL.contains("rolsuper"));
 }
@@ -569,9 +571,189 @@ fn the_run_database_needs_the_extension_and_the_reset_grant() {
     for check in [DatabaseCheck { extension: false, reset: false }, DatabaseCheck { extension: true, reset: false }] {
         let err = check.check("gamebackend").unwrap_err();
         assert!(err.contains("CREATE EXTENSION IF NOT EXISTS pg_stat_statements;"), "{err}");
-        assert!(err.contains("GRANT EXECUTE ON FUNCTION pg_stat_statements_reset TO gamebackend;"), "{err}");
-        assert!(err.contains("GRANT pg_read_all_stats TO gamebackend;"), "{err}");
+        assert!(err.contains("GRANT EXECUTE ON FUNCTION pg_stat_statements_reset TO \"gamebackend\";"), "{err}");
+        assert!(err.contains("GRANT pg_read_all_stats TO \"gamebackend\";"), "{err}");
     }
     assert!(DatabaseCheck { extension: false, reset: false }.check("Load Runner").unwrap_err().contains("TO \"Load Runner\";"));
     assert_eq!(DatabaseCheck::parse("{\"extension\" : true, \"reset\" : false}\n").unwrap(), DatabaseCheck { extension: true, reset: false });
+}
+
+const FLEET_HELPER_ENV: &str = "LOADGEN_NATIVE_FLEET_HELPER";
+const FLEET_OUT_ENV: &str = "LOADGEN_NATIVE_FLEET_OUT";
+
+/// Not a test on its own: the body of a fleet child. It writes its `TOKIO_WORKER_THREADS` to `FLEET_OUT_ENV`, then
+/// exits with the code `exit:<n>` names, or sleeps for a minute on `hang`.
+#[test]
+fn fleet_helper() {
+    let Some(mode) = std::env::var_os(FLEET_HELPER_ENV) else {
+        return;
+    };
+    let mode = mode.into_string().unwrap();
+    if let Some(out) = std::env::var_os(FLEET_OUT_ENV) {
+        let workers = std::env::var("TOKIO_WORKER_THREADS").unwrap_or_default();
+        std::fs::write(out, workers).unwrap();
+    }
+    if let Some(code) = mode.strip_prefix("exit:") {
+        std::process::exit(code.parse().unwrap());
+    }
+    thread::sleep(Duration::from_secs(60));
+}
+
+fn fleet_child(mode: &str, out: Option<&Path>) -> Command {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", "native::tests::fleet_helper", "--test-threads=1"])
+        .env(FLEET_HELPER_ENV, mode)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(out) = out {
+        command.env(FLEET_OUT_ENV, out);
+    }
+    command
+}
+
+fn read_when_written(path: &Path) -> String {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if !text.is_empty() {
+                return text;
+            }
+        }
+        assert!(Instant::now() < deadline, "{} not written in 30 s", path.display());
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn the_fleet_turns_exits_into_gen_exits_and_kills_a_generator_past_the_drain_grace() {
+    let dir = std::env::temp_dir().join(format!("loadgen-fleet-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (server_out, hang_out) = (dir.join("server.txt"), dir.join("hang.txt"));
+    for path in [&server_out, &hang_out] {
+        let _ = std::fs::remove_file(path);
+    }
+    let all = logical_cpus().unwrap();
+    let server_cpu = CpuSet::single(all.iter().last().unwrap());
+    let mut fleet = Fleet::new().unwrap();
+    let server = fleet.spawn(Role::Server, "server", fleet_child("hang", Some(&server_out)), &server_cpu).unwrap();
+    let ok = fleet.spawn(Role::Generator, "gen-0", fleet_child("exit:0", None), &all).unwrap();
+    let failed = fleet.spawn(Role::Generator, "gen-1", fleet_child("exit:3", None), &all).unwrap();
+    let hung = fleet.spawn(Role::Generator, "gen-2", fleet_child("hang", Some(&hang_out)), &all).unwrap();
+    assert_eq!(read_when_written(&server_out), "1");
+    assert_eq!(read_when_written(&hang_out), all.len().to_string());
+
+    let timing = DriveTiming { duration: Duration::ZERO, drain_grace: Duration::from_secs(2), sample_every: Duration::from_millis(200) };
+    let mut stats = Vec::new();
+    let mut ticks = 0;
+    let started = Instant::now();
+    let exits = fleet.drive(timing, &mut stats, |_| ticks += 1);
+    let took = started.elapsed();
+
+    assert!(took >= timing.drain_grace && took < Duration::from_secs(30), "drive took {took:?}");
+    assert!(ticks >= 5, "{ticks} ticks in {took:?}");
+    let row = |name: &str, state: &str, exit_code: Option<i64>| GenExit { name: name.to_string(), state: state.to_string(), exit_code };
+    assert_eq!(exits, vec![row("gen-0", "exited", Some(0)), row("gen-1", "exited", Some(3)), row("gen-2", "killed", None)]);
+    assert!(fleet.server_exit().unwrap().is_none(), "the drive leaves the server running");
+
+    let rows: Vec<serde_json::Value> =
+        String::from_utf8(stats).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let pids_of = |role: &str| -> BTreeSet<u64> {
+        rows.iter().filter(|row| row["role"] == role).map(|row| row["pid"].as_u64().unwrap()).collect()
+    };
+    assert_eq!(pids_of("server"), BTreeSet::from([u64::from(server)]));
+    let generators = pids_of("generator");
+    assert!(generators.contains(&u64::from(hung)), "generator rows {generators:?}");
+    assert!(generators.is_subset(&BTreeSet::from([u64::from(ok), u64::from(failed), u64::from(hung)])), "{generators:?}");
+    assert!(rows.iter().all(|row| row.as_object().unwrap().len() == 4 && row["t_ms"].is_u64() && row["cpu_pct"].as_f64().unwrap() >= 0.0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn generator_and_smoke_argv_and_env() {
+    let target = DriveTarget {
+        http_port: 18080,
+        ca: PathBuf::from("/run/loadgen-ca/edge-ca.crt"),
+        fronts: "40,30,30".to_string(),
+        api_key: "dev-key-client".to_string(),
+    };
+    let load = GeneratorLoad { players: 2000, ramp_per_sec: 50, duration_secs: 120, party_hold_secs: 30 };
+    let out = Path::new("/run/loadgen/current");
+    let shared = [
+        "drive", "--http-base", "http://127.0.0.1:18080", "--quic-addr", "127.0.0.1:19100", "--ca", "/run/loadgen-ca/edge-ca.crt",
+        "--fronts", "40,30,30", "--api-key", "dev-key-client",
+    ];
+    let args = |command: &Command| command.get_args().map(|arg| arg.to_str().unwrap().to_string()).collect::<Vec<_>>();
+    let envs = |command: &Command| {
+        command
+            .get_envs()
+            .map(|(key, value)| (key.to_str().unwrap().to_string(), value.map(|value| value.to_str().unwrap().to_string())))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let program = Path::new("loadgen");
+
+    let generator = generator_command(program, &target, load, out);
+    let mut expected: Vec<String> = shared.iter().map(|arg| arg.to_string()).collect();
+    expected.extend(
+        ["--players", "2000", "--ramp-per-sec", "50", "--duration-secs", "120", "--party-hold-secs", "30", "--out-dir", "/run/loadgen/current"]
+            .map(String::from),
+    );
+    assert_eq!(args(&generator), expected);
+    assert!(envs(&generator).keys().all(|key| INHERITED_ENV.contains(&key.as_str())), "{:?}", envs(&generator));
+
+    let smoke = smoke_command(program, &target, Path::new("/run/smoke"));
+    let mut expected: Vec<String> = shared.iter().map(|arg| arg.to_string()).collect();
+    expected.extend(["--smoke", "--out-dir", "/run/smoke"].map(String::from));
+    assert_eq!(args(&smoke), expected);
+    let smoke_env = envs(&smoke);
+    assert_eq!(smoke_env.get("LOADGEN_PARTY_HOLD_SECS"), Some(&Some("0".to_string())));
+    assert!(smoke_env.keys().all(|key| key == "LOADGEN_PARTY_HOLD_SECS" || INHERITED_ENV.contains(&key.as_str())), "{smoke_env:?}");
+}
+
+/// Not a test on its own: prints the child's RLIMIT_NOFILE as `nofile <soft> <hard>`.
+#[cfg(target_os = "linux")]
+#[test]
+fn nofile_helper() {
+    if std::env::var_os(HELPER_ENV).is_none() {
+        return;
+    }
+    let mut files: libc::rlimit = unsafe { std::mem::zeroed() };
+    assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut files) }, 0);
+    println!("nofile {} {}", files.rlim_cur, files.rlim_max);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pinned_linux_child_has_its_open_files_soft_limit_at_the_hard_limit() {
+    use std::os::unix::process::CommandExt;
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", "native::tests::nofile_helper", "--nocapture", "--test-threads=1"])
+        .env(HELPER_ENV, "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    // Lowers the soft limit before spawn_pinned's own pre_exec runs, so the child only sees soft == hard if it was raised.
+    unsafe {
+        command.pre_exec(|| {
+            let mut files: libc::rlimit = std::mem::zeroed();
+            if libc::getrlimit(libc::RLIMIT_NOFILE, &mut files) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            files.rlim_cur = files.rlim_max.min(64);
+            if libc::setrlimit(libc::RLIMIT_NOFILE, &files) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let group = KillGroup::new().unwrap();
+    let child = spawn_pinned(command, &target_cpus(), &group).unwrap();
+    let output = child.wait_with_output().unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let line = text.lines().find_map(|line| line.split_once("nofile ").map(|(_, rest)| rest.to_string())).expect("nofile line");
+    let (soft, hard) = line.split_once(' ').unwrap();
+    assert_eq!(soft, hard, "{text}");
+    assert!(hard.parse::<u64>().unwrap() > 64, "hard limit {hard}: the test cannot tell a raise from the lowered value");
 }
