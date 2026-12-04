@@ -175,6 +175,10 @@ async fn test_transport_round_trips_emit_to_delivery() {
     assert_eq!(tt.deliver_all().await.unwrap(), 0);
 
     let _ = testing::cleanup_events(&pool, "k", "v").await;
+    let _ = sqlx::query("DELETE FROM asyncevents.history_contracts WHERE topic = $1")
+        .bind(topic)
+        .execute(&pool)
+        .await;
     let _ = sqlx::query("DELETE FROM asyncevents.subscriptions WHERE subscription_id = $1")
         .bind(sub_id)
         .execute(&pool)
@@ -377,6 +381,7 @@ async fn stop_terminates_active_backend_and_rolls_back_effect_and_checkpoint() {
     assert_eq!(effects, sqlx::query_scalar::<_, i64>("SELECT count(*) FROM asyncevents_stop_test_effects WHERE tag = $1")
         .bind(tag).fetch_one(&pool).await.unwrap(), "delivery continued after stop");
     let _ = sqlx::query("DELETE FROM asyncevents.events WHERE topic = $1").bind(topic).execute(&pool).await;
+    let _ = sqlx::query("DELETE FROM asyncevents.history_contracts WHERE topic = $1").bind(topic).execute(&pool).await;
     let _ = sqlx::query("DELETE FROM asyncevents.subscriptions WHERE subscription_id = $1").bind(sub_id).execute(&pool).await;
     let _ = sqlx::query("DROP TABLE IF EXISTS asyncevents_stop_test_effects").execute(&pool).await;
 }

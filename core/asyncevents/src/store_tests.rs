@@ -137,6 +137,10 @@ async fn cleanup_topic(pool: &PgPool, topic: &str) {
         .bind(topic)
         .execute(pool)
         .await;
+    let _ = sqlx::query("DELETE FROM asyncevents.history_contracts WHERE topic = $1")
+        .bind(topic)
+        .execute(pool)
+        .await;
 }
 
 /// The xid8-as-text codec convention round-trips exactly: a `u64` bound as text
@@ -260,10 +264,6 @@ async fn frontier_never_exposes_gap_behind_inflight_earlier_xid() {
     tx_a.commit().await.unwrap();
     assert_eq!(poll_eligible(&pool, topic, 2).await, 2, "both rows eligible after A commits");
 
-    let _ = sqlx::query("DELETE FROM asyncevents.history_contracts WHERE topic = $1")
-        .bind(topic)
-        .execute(&pool)
-        .await;
     cleanup_topic(&pool, topic).await;
 }
 
@@ -349,10 +349,6 @@ async fn history_contract_conflict_fails_emit() {
         "a conflict-failed emit must not append an event"
     );
 
-    let _ = sqlx::query("DELETE FROM asyncevents.history_contracts WHERE topic = $1")
-        .bind(topic)
-        .execute(&pool)
-        .await;
     cleanup_topic(&pool, topic).await;
 }
 
@@ -389,10 +385,6 @@ async fn rolled_back_emit_leaves_nothing_and_next_emit_seeds() {
     assert_eq!(contract_rows(&pool, topic).await, 1, "the next emit must seed again");
     assert_eq!(count_topic(&pool, topic).await, 1, "the committed emit must append");
 
-    let _ = sqlx::query("DELETE FROM asyncevents.history_contracts WHERE topic = $1")
-        .bind(topic)
-        .execute(&pool)
-        .await;
     cleanup_topic(&pool, topic).await;
 }
 
@@ -418,10 +410,6 @@ async fn history_contract_seeds_and_is_idempotent() {
     .unwrap();
     assert_eq!((policy.as_str(), days), ("min_retention", 7));
 
-    let _ = sqlx::query("DELETE FROM asyncevents.history_contracts WHERE topic = $1")
-        .bind(topic)
-        .execute(&pool)
-        .await;
     cleanup_topic(&pool, topic).await;
 }
 

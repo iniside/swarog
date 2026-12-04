@@ -132,6 +132,8 @@ async fn hot_subscription_yields_after_quantum() {
         .bind(vec![sub_a, sub_b]).execute(&pool).await;
     let _ = sqlx::query("DELETE FROM asyncevents.events WHERE topic = ANY($1)")
         .bind(vec![topic_a, topic_b]).execute(&pool).await;
+    let _ = sqlx::query("DELETE FROM asyncevents.history_contracts WHERE topic = ANY($1)")
+        .bind(vec![topic_a, topic_b]).execute(&pool).await;
 }
 
 struct ReplenishingHandler {
@@ -192,6 +194,8 @@ async fn two_workers_make_progress_past_two_continuously_hot_subscriptions() {
     let _ = sqlx::query("DELETE FROM asyncevents.subscriptions WHERE subscription_id = ANY($1)")
         .bind(vec![sub_a, sub_b, sub_later]).execute(&pool).await;
     let _ = sqlx::query("DELETE FROM asyncevents.events WHERE topic = ANY($1)")
+        .bind(vec![hot_a, hot_b, later]).execute(&pool).await;
+    let _ = sqlx::query("DELETE FROM asyncevents.history_contracts WHERE topic = ANY($1)")
         .bind(vec![hot_a, hot_b, later]).execute(&pool).await;
 }
 
@@ -295,6 +299,10 @@ async fn clear_backoff(pool: &PgPool, sub_id: &str) {
 
 async fn cleanup(pool: &PgPool, topic: &str, sub_id: &str) {
     let _ = sqlx::query("DELETE FROM asyncevents.events WHERE topic = $1")
+        .bind(topic)
+        .execute(pool)
+        .await;
+    let _ = sqlx::query("DELETE FROM asyncevents.history_contracts WHERE topic = $1")
         .bind(topic)
         .execute(pool)
         .await;

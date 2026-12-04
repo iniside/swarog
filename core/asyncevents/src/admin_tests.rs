@@ -173,6 +173,10 @@ async fn cleanup(pool: &PgPool, topic: &str, id: &str) {
         .bind(topic)
         .execute(pool)
         .await;
+    let _ = sqlx::query("DELETE FROM asyncevents.history_contracts WHERE topic = $1")
+        .bind(topic)
+        .execute(pool)
+        .await;
     let _ = sqlx::query("DELETE FROM asyncevents.subscriptions WHERE subscription_id = $1")
         .bind(id)
         .execute(pool)

@@ -8,8 +8,9 @@
 //! starts, and halts delivery before any module stops. Modules declare nothing:
 //! DB ⇒ plane.
 //!
-//! A producer reaches it purely via `bus.emit_tx` (one `asyncevents.append_event`
-//! call inside the producer's own domain tx); a consumer via `bus.on_tx`/
+//! A producer reaches it purely via `bus.emit_tx` (one `asyncevents.emit_event`
+//! call, which seeds the topic's history contract and then calls
+//! `asyncevents.append_event`, inside the producer's own domain tx); a consumer via `bus.on_tx`/
 //! `on_tx_raw` (a durable handler the pull worker runs inside the delivery tx,
 //! atomically with the cursor advance). Neither ever sees the log, the
 //! subscriptions table, or the workers. Delivery is topology-transparent: every
