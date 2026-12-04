@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 
 use crate::drive::FrontRatio;
 use crate::fronts::DEFAULT_API_KEY;
+use crate::host::Host;
 use crate::report::{self, GenExit, PROJECT};
 use crate::stats::unix_ms_now;
 
@@ -40,8 +41,8 @@ const QUIC_PORT: &str = "19100";
 /// listens in; the generators dial the server there by default, not at 127.0.0.1 (their own namespace).
 const GENERATOR_SUBNET: &str = "172.29.93.0/24";
 /// The compose variable naming the host the generators dial (compose.loadgen.yaml); unset, they dial the gateway.
-/// Only the run sets it: an inherited value is removed, so the dial addresses `config.json` reads from the resolved
-/// compose config are the ones the run chose.
+/// Only the run sets it: an inherited shell value is removed, though compose can still fill it from a project `.env` or
+/// `COMPOSE_ENV_FILES`; `config.json` records the addresses compose resolved, which are the ones the generators dial.
 const SERVER_HOST_VAR: &str = "LOADGEN_SERVER_HOST";
 /// The Docker host's UDP socket buffer cap: QUIC at load overruns the 208 KiB default.
 const UDP_BUFFER_MAX: u64 = 33_554_432;
@@ -331,51 +332,49 @@ pub fn redact(environment: &Value) -> Value {
     Value::Object(redacted)
 }
 
+/// The compose project on one host: the stack's (server, Postgres, perf) or the generators'.
 struct Compose {
     root: PathBuf,
     env: Vec<(String, String)>,
+    host: Host,
 }
 
 impl Compose {
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new("docker");
-        command.args(["compose", "-p", PROJECT, "--profile", "loadgen", "--profile", "perf"]);
+        let mut full = vec!["compose", "-p", PROJECT, "--profile", "loadgen", "--profile", "perf"];
         for file in COMPOSE_FILES {
-            command.args(["-f", file]);
+            full.extend(["-f", file]);
         }
-        command.args(args).current_dir(&self.root);
-        if !self.env.iter().any(|(key, _)| key == SERVER_HOST_VAR) {
-            command.env_remove(SERVER_HOST_VAR);
-        }
-        for (key, value) in &self.env {
-            command.env(key, value);
-        }
-        command
+        full.extend(args);
+        let unset: &[&str] = if self.env.iter().any(|(key, _)| key == SERVER_HOST_VAR) { &[] } else { &[SERVER_HOST_VAR] };
+        self.host.command("docker", &full, &self.env, unset, Some(&self.root))
     }
 
     /// A copy whose environment has `key` set to `value` (replacing an earlier entry).
     fn with_env(&self, key: &str, value: String) -> Compose {
         let mut env: Vec<(String, String)> = self.env.iter().filter(|(name, _)| name != key).cloned().collect();
         env.push((key.to_string(), value));
-        Compose { root: self.root.clone(), env }
+        Compose { root: self.root.clone(), env, host: self.host.clone() }
     }
 
     fn status(&self, args: &[&str]) -> Result<(), String> {
-        let status = self.command(args).status().map_err(|err| format!("loadgen run: start docker compose {}: {err}", args.join(" ")))?;
+        let on = self.host.on();
+        let status = self.command(args).status().map_err(|err| format!("loadgen run: start docker compose {}{on}: {err}", args.join(" ")))?;
         if status.success() {
             Ok(())
         } else {
-            Err(format!("loadgen run: docker compose {} exited with {status}", args.join(" ")))
+            Err(format!("loadgen run: docker compose {}{on} exited with {status}", args.join(" ")))
         }
     }
 
     fn output(&self, args: &[&str]) -> Result<String, String> {
-        let output = self.command(args).output().map_err(|err| format!("loadgen run: start docker compose {}: {err}", args.join(" ")))?;
+        let on = self.host.on();
+        let output = self.command(args).output().map_err(|err| format!("loadgen run: start docker compose {}{on}: {err}", args.join(" ")))?;
         if output.status.success() {
             Ok(String::from_utf8_lossy(&output.stdout).into_owned())
         } else {
             Err(format!(
-                "loadgen run: docker compose {} exited with {}: {}",
+                "loadgen run: docker compose {}{on} exited with {}: {}",
                 args.first().copied().unwrap_or_default(),
                 output.status,
                 String::from_utf8_lossy(&output.stderr).trim()
@@ -594,13 +593,10 @@ fn sample_docker(compose: &Compose, at: f64, out: &mut std::fs::File) -> Result<
     if ids.is_empty() {
         return Ok(());
     }
-    let output = Command::new("docker")
-        .args(["stats", "--no-stream", "--format", "json"])
-        .args(&ids)
-        .output()
-        .map_err(|err| format!("loadgen run: start docker stats: {err}"))?;
+    let on = compose.host.on();
+    let output = stats_command(&compose.host, &ids).output().map_err(|err| format!("loadgen run: start docker stats{on}: {err}"))?;
     if !output.status.success() {
-        return Err(format!("loadgen run: docker stats exited with {}", output.status));
+        return Err(format!("loadgen run: docker stats{on} exited with {}", output.status));
     }
     for line in String::from_utf8_lossy(&output.stdout).lines().filter(|line| !line.trim().is_empty()) {
         let Ok(Value::Object(mut sample)) = serde_json::from_str::<Value>(line) else { continue };
@@ -608,6 +604,13 @@ fn sample_docker(compose: &Compose, at: f64, out: &mut std::fs::File) -> Result<
         append_line(out, &Value::Object(sample))?;
     }
     Ok(())
+}
+
+/// One `docker stats` sample of the containers `ids` on `host`.
+fn stats_command(host: &Host, ids: &[String]) -> Command {
+    let mut args = vec!["stats", "--no-stream", "--format", "json"];
+    args.extend(ids.iter().map(String::as_str));
+    host.command("docker", &args, &[], &[], None)
 }
 
 /// Appends the server's request counter, stamped with the Unix ms it was read at, so the report
@@ -624,13 +627,13 @@ fn open_append(path: &Path) -> Result<std::fs::File, String> {
     OpenOptions::new().create(true).append(true).open(path).map_err(|err| format!("loadgen run: open {}: {err}", path.display()))
 }
 
-fn drive_generators(compose: &Compose, http: &Http, dir: &Path, args: &RunArgs) -> Result<Vec<GenExit>, String> {
-    compose.status(&["rm", "-f", "-s", "loadgen"])?;
+fn drive_generators(stack: &Compose, generators: &Compose, http: &Http, dir: &Path, args: &RunArgs) -> Result<Vec<GenExit>, String> {
+    generators.status(&["rm", "-f", "-s", "loadgen"])?;
     let scale = format!("loadgen={}", args.generators);
-    compose.status(&["up", "-d", "--no-build", "--no-deps", "--scale", &scale, "loadgen"])?;
+    generators.status(&["up", "-d", "--no-build", "--no-deps", "--scale", &scale, "loadgen"])?;
     if args.profile_cpu_secs.is_some() {
-        match generators_started_unix(compose) {
-            Ok(started) => start_perf(compose, dir, perf_target_env(started, profile_delay_secs(args))),
+        match generators_started_unix(generators) {
+            Ok(started) => start_perf(stack, dir, perf_target_env(started, profile_delay_secs(args))),
             Err(err) => perf_failed(dir, &err),
         }
     }
@@ -644,18 +647,18 @@ fn drive_generators(compose: &Compose, http: &Http, dir: &Path, args: &RunArgs) 
     loop {
         let tick = Instant::now();
         let at = start.elapsed().as_secs_f64();
-        if let Err(err) = sample_docker(compose, at, &mut stats) {
+        if let Err(err) = sample_docker(stack, at, &mut stats) {
             eprintln!("{err}");
         }
         if let Err(err) = sample_metrics(http, &mut samples) {
             eprintln!("{err}");
         }
-        if let Err(err) = sample_waits(compose, at, &mut waits) {
+        if let Err(err) = sample_waits(stack, at, &mut waits) {
             eprintln!("{err}");
         }
         // A failed poll is a missed sample: before the stop the next poll decides; after it the states are only
         // returned once a poll succeeds, or marked not observed once STOP_POLLS polls failed.
-        let polled = match compose.output(&["ps", "-a", "--format", "json", "loadgen"]).and_then(|text| parse_compose_ps(&text)) {
+        let polled = match generators.output(&["ps", "-a", "--format", "json", "loadgen"]).and_then(|text| parse_compose_ps(&text)) {
             Ok(polled) => {
                 replicas = polled;
                 true
@@ -677,7 +680,7 @@ fn drive_generators(compose: &Compose, http: &Http, dir: &Path, args: &RunArgs) 
             stop_polls += 1;
         } else if Instant::now() >= deadline {
             eprintln!("loadgen run: generators still run {}s past --duration-secs; stopping them", DRAIN_GRACE.as_secs());
-            compose.status(&["stop", "loadgen"])?;
+            generators.status(&["stop", "loadgen"])?;
             stop_polls = 1;
             continue;
         }
@@ -720,15 +723,19 @@ fn generators_started_unix(compose: &Compose) -> Result<u64, String> {
     if ids.is_empty() {
         return Err("loadgen run: no loadgen replica to read a start time from".to_string());
     }
-    let output = Command::new("docker")
-        .args(["inspect", "--format", INSPECT_STARTED_FORMAT])
-        .args(&ids)
-        .output()
-        .map_err(|err| format!("loadgen run: start docker inspect: {err}"))?;
+    let on = compose.host.on();
+    let output = inspect_command(&compose.host, &ids).output().map_err(|err| format!("loadgen run: start docker inspect{on}: {err}"))?;
     if !output.status.success() {
-        return Err(format!("loadgen run: docker inspect exited with {}", output.status));
+        return Err(format!("loadgen run: docker inspect{on} exited with {}", output.status));
     }
     earliest_started_unix(&without_oneoffs(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// `docker inspect` of the containers `ids` on `host`, printing each one's one-off label and start time.
+fn inspect_command(host: &Host, ids: &[String]) -> Command {
+    let mut args = vec!["inspect", "--format", INSPECT_STARTED_FORMAT];
+    args.extend(ids.iter().map(String::as_str));
+    host.command("docker", &args, &[], &[], None)
 }
 
 /// `compose ps` argv listing every loadgen container, one-off `compose run` leftovers included.
@@ -904,38 +911,42 @@ pub fn parse_net_sysctls(text: &str) -> Result<NetSysctls, String> {
 /// /proc/sys, so the set runs as root in the `docker-desktop` distro; elsewhere it runs in a one-shot privileged
 /// container on the host network. The read-back is the same unprivileged host-network container on both, so it sees the
 /// network namespace the stack's containers share. The setting does not survive a Docker VM restart, so every run
-/// sets it.
-fn raise_net_sysctls() -> Result<NetSysctls, String> {
-    // No quotes in the script: it crosses wsl.exe's command-line parsing.
-    let set = format!("sysctl -w net.core.rmem_max={UDP_BUFFER_MAX} net.core.wmem_max={UDP_BUFFER_MAX}");
-    let (program, args): (&str, Vec<&str>) = if cfg!(windows) {
-        ("wsl.exe", vec!["-d", "docker-desktop", "-u", "root", "sh", "-c", &set])
-    } else {
-        ("docker", vec!["run", "--rm", "--privileged", "--network", "host", ALPINE_IMAGE, "sh", "-c", &set])
-    };
+/// sets it. Both run on the stack's host.
+fn raise_net_sysctls(host: &Host) -> Result<NetSysctls, String> {
     let strip = |bytes: &[u8]| String::from_utf8_lossy(bytes).chars().filter(|c| *c != '\0').collect::<String>();
-    let run = |program: &str, args: &[&str], what: &str| -> Result<String, String> {
-        let output = Command::new(program)
-            .args(args)
-            .output()
-            .map_err(|err| format!("loadgen run: start {program} to {what} the network sysctls: {err}"))?;
+    let on = host.on();
+    let run = |mut command: Command, what: &str| -> Result<String, String> {
+        let program = command.get_program().to_string_lossy().into_owned();
+        let output = command.output().map_err(|err| format!("loadgen run: start {program} to {what} the network sysctls{on}: {err}"))?;
         if !output.status.success() {
-            return Err(format!("loadgen run: {what} the network sysctls exited with {}: {}", output.status, strip(&output.stderr).trim()));
+            return Err(format!("loadgen run: {what} the network sysctls{on} exited with {}: {}", output.status, strip(&output.stderr).trim()));
         }
         Ok(strip(&output.stdout))
     };
-    run(program, &args, "set")?;
-    let read = run(
-        "docker",
-        &["run", "--rm", "--network", "host", ALPINE_IMAGE, "sysctl", "net.core.rmem_max", "net.core.wmem_max"],
-        "read back",
-    )?;
-    let read = parse_net_sysctls(&read)?;
+    run(sysctl_set_command(host), "set")?;
+    let read = parse_net_sysctls(&run(sysctl_read_command(host), "read back")?)?;
     let want = NetSysctls { rmem_max: UDP_BUFFER_MAX, wmem_max: UDP_BUFFER_MAX };
     if read != want {
         return Err(format!("loadgen run: the network sysctls read back as {read:?}, not {want:?}"));
     }
     Ok(read)
+}
+
+/// The command that sets both UDP buffer caps on `host`: through wsl.exe on a local Windows machine (Docker Desktop),
+/// else a one-shot privileged container on the host network.
+fn sysctl_set_command(host: &Host) -> Command {
+    // No quotes in the script: it crosses wsl.exe's command-line parsing.
+    let set = format!("sysctl -w net.core.rmem_max={UDP_BUFFER_MAX} net.core.wmem_max={UDP_BUFFER_MAX}");
+    if cfg!(windows) && *host == Host::Local {
+        host.command("wsl.exe", &["-d", "docker-desktop", "-u", "root", "sh", "-c", &set], &[], &[], None)
+    } else {
+        host.command("docker", &["run", "--rm", "--privileged", "--network", "host", ALPINE_IMAGE, "sh", "-c", &set], &[], &[], None)
+    }
+}
+
+/// The unprivileged host-network container that reads both UDP buffer caps back on `host`.
+fn sysctl_read_command(host: &Host) -> Command {
+    host.command("docker", &["run", "--rm", "--network", "host", ALPINE_IMAGE, "sysctl", "net.core.rmem_max", "net.core.wmem_max"], &[], &[], None)
 }
 
 /// The variables compose.loadgen.yaml reads: the generators' load, API key and server host (only when
@@ -993,25 +1004,26 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     ensure_ca(&root.join("run").join("loadgen-ca"))?;
     let http_port = std::env::var("LOADGEN_HTTP_PORT").ok().filter(|port| !port.trim().is_empty()).unwrap_or_else(|| DEFAULT_HTTP_PORT.to_string());
     let server_host: Option<&str> = None;
-    let compose = Compose { root, env: compose_env(args, server_host) };
+    let stack = Compose { root, env: compose_env(args, server_host), host: Host::Local };
+    let generators = Compose { root: stack.root.clone(), env: stack.env.clone(), host: Host::Local };
     let http = Http::new(&http_port)?;
     if args.fresh {
-        compose.status(&["down", "-v"])?;
+        stack.status(&["down", "-v"])?;
     }
     if args.profile_cpu_secs.is_some() {
-        compose.status(&["build", "server", "loadgen", "perf"])?;
+        stack.status(&["build", "server", "loadgen", "perf"])?;
     } else {
-        compose.status(&["build", "server", "loadgen"])?;
+        stack.status(&["build", "server", "loadgen"])?;
     }
-    let net = raise_net_sysctls()?;
-    compose.status(&["up", "-d", "postgres", "server"])?;
+    let net = raise_net_sysctls(&stack.host)?;
+    stack.status(&["up", "-d", "postgres", "server"])?;
     http.wait_ready()?;
-    compose
+    stack
         .psql("CREATE EXTENSION IF NOT EXISTS pg_stat_statements;")
         .map_err(|err| format!("{err}\nloadgen run: pg_stat_statements is not usable in the postgres container"))?;
     let current = out_root.join("current");
     prepare_current(&current, &out_root)?;
-    let config: Value = serde_json::from_str(&compose.output(&["config", "--format", "json"])?).map_err(|err| format!("loadgen run: docker compose config is not JSON: {err}"))?;
+    let config: Value = serde_json::from_str(&stack.output(&["config", "--format", "json"])?).map_err(|err| format!("loadgen run: docker compose config is not JSON: {err}"))?;
     let services = config.get("services").cloned().unwrap_or(Value::Null);
     write_json(
         &current.join("config.json"),
@@ -1038,24 +1050,24 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     for setup in setup_order(args.smoke_only) {
         match setup {
             Setup::Smoke => {
-                if let Err(err) = compose.status(&smoke_command(smoke_out)) {
+                if let Err(err) = generators.status(&smoke_command(smoke_out)) {
                     let kept = rename_free(&current, &out_root, &format!("{}-smoke-failed", now_stamp()))?;
                     return Err(format!("{err}\nloadgen run: the smoke generator failed; its files are in {}", kept.display()));
                 }
             }
             Setup::Baseline => {
-                compose.psql("SELECT pg_stat_statements_reset();")?;
-                before_pg = snapshot(&compose, &http, &current, "before")?;
+                stack.psql("SELECT pg_stat_statements_reset();")?;
+                before_pg = snapshot(&stack, &http, &current, "before")?;
             }
         }
     }
     let exits = if args.smoke_only {
         Vec::new()
     } else {
-        match drive_generators(&compose, &http, &current, args) {
+        match drive_generators(&stack, &generators, &http, &current, args) {
             Ok(exits) => exits,
             Err(err) => {
-                if let Err(stop) = compose.status(&["rm", "-f", "-s", "loadgen", "perf"]) {
+                if let Err(stop) = stack.status(&["rm", "-f", "-s", "loadgen", "perf"]) {
                     eprintln!("{stop}");
                 }
                 return Err(err);
@@ -1066,25 +1078,25 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     let post_drive = (|| -> Result<(), String> {
         for step in post_drive_order(args.profile_cpu_secs.is_some()) {
             match step {
-                PostDrive::SnapshotAfter => after_pg = snapshot(&compose, &http, &current, "after")?,
+                PostDrive::SnapshotAfter => after_pg = snapshot(&stack, &http, &current, "after")?,
                 PostDrive::ExplainTop => {
-                    if let Err(err) = explain_top(&compose, &current, &before_pg, &after_pg) {
+                    if let Err(err) = explain_top(&stack, &current, &before_pg, &after_pg) {
                         plans_failed(&current, &err);
                     }
                 }
-                PostDrive::FinishPerf => finish_perf(&compose, &current),
+                PostDrive::FinishPerf => finish_perf(&stack, &current),
             }
         }
         Ok(())
     })();
     if let Err(err) = post_drive {
         // The privileged sidecar must not outlive a failed run, as on the drive-error path above.
-        remove_perf(&compose);
+        remove_perf(&stack);
         return Err(err);
     }
     write_json(&current.join("generators.json"), &exits)?;
     if !args.smoke_only {
-        compose.status(&["rm", "-f", "-s", "loadgen"])?;
+        generators.status(&["rm", "-f", "-s", "loadgen"])?;
     }
     for exit in exits.iter().filter(|exit| exit.exit_code != Some(0)) {
         eprintln!("loadgen run: generator {} ended {} with exit code {:?}", exit.name, exit.state, exit.exit_code);
@@ -1092,7 +1104,7 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     let dir = rename_free(&current, &out_root, &now_stamp())?;
     let markdown = finish(&dir)?;
     if args.down {
-        compose.status(&["down"])?;
+        stack.status(&["down"])?;
     }
     Ok(markdown)
 }

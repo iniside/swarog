@@ -268,9 +268,9 @@ fn compose_drops_an_inherited_server_host_unless_the_run_sets_one() {
         found
     };
     let run = parse(&args("--smoke-only")).unwrap();
-    let local = Compose { root: PathBuf::from("."), env: compose_env(&run, None) };
+    let local = Compose { root: PathBuf::from("."), env: compose_env(&run, None), host: Host::Local };
     assert_eq!(server_host(&local), Some(None), "removed, so a shell value cannot reach compose");
-    let remote = Compose { root: PathBuf::from("."), env: compose_env(&run, Some("159.69.137.186")) };
+    let remote = Compose { root: PathBuf::from("."), env: compose_env(&run, Some("159.69.137.186")), host: Host::Local };
     assert_eq!(server_host(&remote), Some(Some(std::ffi::OsString::from("159.69.137.186"))));
 }
 
@@ -344,4 +344,96 @@ fn party_hold_is_refused_with_smoke_only_and_kept_out_of_the_smoke() {
     let service = smoke.iter().position(|arg| *arg == "loadgen").unwrap();
     let env = smoke.iter().position(|arg| *arg == "LOADGEN_PARTY_HOLD_SECS=0").unwrap();
     assert!(env < service && smoke[env - 1] == "-e", "{smoke:?}");
+}
+
+/// The program and its arguments, as the OS receives them.
+fn argv(command: &Command) -> Vec<String> {
+    std::iter::once(command.get_program()).chain(command.get_args()).map(|word| word.to_string_lossy().into_owned()).collect()
+}
+
+fn ssh_host() -> Host {
+    Host::Ssh { alias: "bench".to_string(), dir: "/srv/swarog".to_string() }
+}
+
+/// The argv every compose call starts with, project, profiles and files included.
+const COMPOSE_PREFIX: [&str; 14] = [
+    "docker", "compose", "-p", "swarog-loadgen", "--profile", "loadgen", "--profile", "perf",
+    "-f", "compose.yaml", "-f", "compose.dev.yaml", "-f", "compose.loadgen.yaml",
+];
+
+const SSH_PREFIX: [&str; 15] = [
+    "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
+    "bench", "cd", "'/srv/swarog'", "&&", "exec", "env",
+];
+
+fn expected(prefix: &[&str], rest: &[&str]) -> Vec<String> {
+    prefix.iter().chain(rest).map(|word| word.to_string()).collect()
+}
+
+#[test]
+fn a_local_stack_call_keeps_the_docker_argv() {
+    let run = parse(&args("--smoke-only")).unwrap();
+    let compose = Compose { root: PathBuf::from("repo"), env: compose_env(&run, None), host: Host::Local };
+    let up = compose.command(&["up", "-d", "postgres", "server"]);
+    assert_eq!(argv(&up), expected(&COMPOSE_PREFIX, &["up", "-d", "postgres", "server"]));
+    assert_eq!(up.get_current_dir(), Some(Path::new("repo")));
+    assert!(up.get_envs().any(|(key, value)| key == "LOADGEN_FRONTS" && value == Some(std::ffi::OsStr::new(&run.fronts))));
+    let sql = "SELECT 'a b'";
+    let plain = ["exec", "-T", "postgres", "psql", "-p", "15432", "-U", "gamebackend", "-d", "gamebackend", "-v", "ON_ERROR_STOP=1", "-At", "-c", sql];
+    let psql = psql_args(false, sql);
+    assert_eq!(argv(&compose.command(&psql.iter().map(String::as_str).collect::<Vec<_>>())), expected(&COMPOSE_PREFIX, &plain));
+    let read_only = [
+        "exec", "-T", "-e", "PGOPTIONS=-c default_transaction_read_only=on", "postgres", "psql", "-p", "15432", "-U", "gamebackend", "-d",
+        "gamebackend", "-v", "ON_ERROR_STOP=1", "-At", "-c", sql,
+    ];
+    let psql = psql_args(true, sql);
+    assert_eq!(argv(&compose.command(&psql.iter().map(String::as_str).collect::<Vec<_>>())), expected(&COMPOSE_PREFIX, &read_only));
+    let ids = vec!["a1".to_string(), "b2".to_string()];
+    let stats = stats_command(&Host::Local, &ids);
+    assert_eq!(argv(&stats), ["docker", "stats", "--no-stream", "--format", "json", "a1", "b2"]);
+    assert!(stats.get_current_dir().is_none() && stats.get_envs().count() == 0, "stats inherits the environment and directory");
+    let inspect = inspect_command(&Host::Local, &ids);
+    assert_eq!(argv(&inspect), ["docker", "inspect", "--format", INSPECT_STARTED_FORMAT, "a1", "b2"]);
+    assert!(inspect.get_current_dir().is_none() && inspect.get_envs().count() == 0);
+    let read = ["docker", "run", "--rm", "--network", "host", "alpine:3.22", "sysctl", "net.core.rmem_max", "net.core.wmem_max"];
+    assert_eq!(argv(&sysctl_read_command(&Host::Local)), read);
+    let set = "sysctl -w net.core.rmem_max=33554432 net.core.wmem_max=33554432";
+    let want: Vec<&str> = if cfg!(windows) {
+        vec!["wsl.exe", "-d", "docker-desktop", "-u", "root", "sh", "-c", set]
+    } else {
+        vec!["docker", "run", "--rm", "--privileged", "--network", "host", "alpine:3.22", "sh", "-c", set]
+    };
+    assert_eq!(argv(&sysctl_set_command(&Host::Local)), want);
+}
+
+#[test]
+fn a_remote_stack_call_quotes_each_word_and_passes_the_compose_env_before_docker() {
+    let run = parse(&args("--smoke-only --api-key it's")).unwrap();
+    let compose = Compose { root: PathBuf::from("repo"), env: compose_env(&run, None), host: ssh_host() };
+    let sql = "SELECT 'a b'";
+    let psql = psql_args(true, sql);
+    let command = compose.command(&psql.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut want = expected(&SSH_PREFIX, &["-u", "'LOADGEN_SERVER_HOST'"]);
+    want.extend(compose_env(&run, None).iter().map(|(key, value)| crate::host::quote(&format!("{key}={value}"))));
+    assert!(want.contains(&"'LOADGEN_API_KEY=it'\\''s'".to_string()));
+    want.extend(COMPOSE_PREFIX.iter().map(|word| crate::host::quote(word)));
+    want.extend(
+        ["exec", "-T", "-e", "'PGOPTIONS=-c default_transaction_read_only=on'", "postgres", "psql", "-p", "15432", "-U", "gamebackend"]
+            .iter()
+            .map(|word| if word.starts_with('\'') { word.to_string() } else { crate::host::quote(word) }),
+    );
+    want.extend(["'-d'", "'gamebackend'", "'-v'", "'ON_ERROR_STOP=1'", "'-At'", "'-c'", "'SELECT '\\''a b'\\'''"].map(String::from));
+    assert_eq!(argv(&command), want);
+    assert!(command.get_current_dir().is_none() && command.get_envs().count() == 0, "the env travels in the argv, not ssh's environment");
+    let set_host = Compose { env: compose_env(&run, Some("10.0.0.2")), ..compose };
+    let config = argv(&set_host.command(&["config"]));
+    assert!(!config.contains(&"-u".to_string()), "a run that sets the server host does not unset it");
+    assert!(config.contains(&"'LOADGEN_SERVER_HOST=10.0.0.2'".to_string()));
+    let ids = vec!["a1".to_string()];
+    assert_eq!(argv(&stats_command(&ssh_host(), &ids)), expected(&SSH_PREFIX, &["'docker'", "'stats'", "'--no-stream'", "'--format'", "'json'", "'a1'"]));
+    let mut inspect = expected(&SSH_PREFIX, &["'docker'", "'inspect'", "'--format'"]);
+    inspect.extend([crate::host::quote(INSPECT_STARTED_FORMAT), "'a1'".to_string()]);
+    assert_eq!(argv(&inspect_command(&ssh_host(), &ids)), inspect);
+    let set = argv(&sysctl_set_command(&ssh_host()));
+    assert_eq!(set[SSH_PREFIX.len()..SSH_PREFIX.len() + 3], ["'docker'", "'run'", "'--rm'"], "a remote host never goes through wsl.exe");
 }

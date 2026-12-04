@@ -5,6 +5,7 @@
 
 pub mod drive;
 pub mod fronts;
+pub mod host;
 pub mod mix;
 pub mod report;
 pub mod run;

@@ -191,8 +191,9 @@ variables `LOADGEN_PLAYERS`, `LOADGEN_RAMP_PER_SEC`, `LOADGEN_DURATION_SECS` and
 `LOADGEN_API_KEY` (passed as `--fronts` and `--api-key`). The generators dial
 `http://${LOADGEN_SERVER_HOST}:${LOADGEN_HTTP_PORT}` and `${LOADGEN_SERVER_HOST}:19100`;
 `LOADGEN_SERVER_HOST` defaults to the bridge gateway `172.29.93.1` and only the runner sets
-it (a value inherited from the shell is dropped), so `config.json` `generators.http_base` and
-`quic_addr` are the addresses dialled.
+it (a value inherited from the shell is dropped, though compose can still fill it from a project
+`.env` or `COMPOSE_ENV_FILES`); `config.json` `generators.http_base` and `quic_addr` record the
+addresses compose resolved, which are the ones the generators dial.
 
 `/metrics` is read from the server's HTTP port; the accounts dev seeds
 (`compose.dev.yaml`) let players be created as guests.
