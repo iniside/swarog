@@ -139,3 +139,19 @@ async fn budgeted_read_rejects_oversize_before_waiting() {
     let err = read_frame_budgeted(&mut src, 5, &budget).now_or_never().expect("must not wait").unwrap_err();
     assert!(matches!(err, Error::FrameTooLarge { size: 10, max: 5 }), "{err:?}");
 }
+
+// A frame followed by the end of the stream reads clean; one byte past the frame is
+// an error, not ignored.
+#[tokio::test]
+async fn frame_end_requires_end_of_stream() {
+    let framed = frame_bytes(b"one frame").unwrap();
+    let mut src = &framed[..];
+    read_frame(&mut src).await.unwrap();
+    read_frame_end(&mut src).await.unwrap();
+
+    let mut trailing = framed.clone();
+    trailing.push(0);
+    let mut src = &trailing[..];
+    read_frame(&mut src).await.unwrap();
+    assert!(matches!(read_frame_end(&mut src).await, Err(Error::Stream(_))));
+}

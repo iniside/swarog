@@ -74,6 +74,18 @@ pub(crate) async fn read_frame_budgeted<R: AsyncRead + Unpin>(
     Ok((b, permit))
 }
 
+/// Reads past the end of one frame and requires the end of the stream there: the
+/// sender finishes the stream after its single frame, so a byte here is a malformed
+/// stream. Reading the end also tells quinn the receive half is done, so dropping it
+/// sends no STOP_SENDING.
+pub(crate) async fn read_frame_end<R: AsyncRead + Unpin>(r: &mut R) -> Result<(), Error> {
+    let mut extra = [0u8; 1];
+    match r.read(&mut extra).await.map_err(Error::Io)? {
+        0 => Ok(()),
+        _ => Err(Error::Stream("edge: bytes after the frame".to_string())),
+    }
+}
+
 async fn read_frame_len<R: AsyncRead + Unpin>(r: &mut R, max: usize) -> Result<usize, Error> {
     let mut len_buf = [0u8; 4];
     r.read_exact(&mut len_buf).await.map_err(Error::Io)?;

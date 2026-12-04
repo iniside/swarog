@@ -1,4 +1,5 @@
 use super::*;
+use crate::frame::frame_bytes;
 use crate::tls::DevCA;
 
 use std::time::Duration;
@@ -689,4 +690,85 @@ async fn max_frame_request_crosses_the_stream_window() {
 
     conn.close(0u32.into(), b"bye");
     running.close();
+}
+
+// A normal call reads each stream to its end on both sides, so neither side stops a
+// receive half: over N calls through the production client the client connection
+// sends and receives no STOP_SENDING and no RESET_STREAM. Each call's STOP_SENDING
+// would be queued when its `recv` drops and goes out ahead of the next request's
+// data, so at least the first N - 1 calls are counted when the loop ends.
+#[tokio::test]
+async fn player_calls_send_no_stop_sending_or_reset() {
+    let ca = DevCA::generate().unwrap();
+    let running = echo_server().listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
+    let client = PlayerClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
+    for i in 0..8 {
+        let payload = format!("{i}");
+        assert_eq!(client.call("echo", None, None, payload.as_bytes()).await.unwrap(), payload.as_bytes());
+    }
+    let stats = client.connection().stats();
+    assert_eq!(stats.frame_tx.stop_sending, 0, "client sent STOP_SENDING");
+    assert_eq!(stats.frame_rx.stop_sending, 0, "client received STOP_SENDING");
+    assert_eq!(stats.frame_tx.reset_stream, 0, "client sent RESET_STREAM");
+    assert_eq!(stats.frame_rx.reset_stream, 0, "client received RESET_STREAM");
+    client.close();
+    running.close();
+}
+
+// A request with one byte after its frame is malformed: the server never dispatches
+// it and sends no reply, and the connection keeps serving well-formed calls.
+#[tokio::test]
+async fn request_with_trailing_byte_is_rejected() {
+    let ca = DevCA::generate().unwrap();
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = calls.clone();
+    let srv = PlayerServer::new();
+    srv.set_handler(Arc::new(move |_method, _token, _key, payload| {
+        seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async move { Ok(payload) })
+    }));
+    let running = srv.listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
+    let (_endpoint, conn) = raw_player_conn(running.local_addr(), &ca, 1 << 20).await;
+
+    let mut req = frame_bytes(&player_envelope("echo", "1")).unwrap();
+    req.push(0);
+    let (mut send, mut recv) = conn.open_bi().await.unwrap();
+    send.write_all(&req).await.unwrap();
+    send.finish().unwrap();
+    let reply = bounded("the rejected request", read_frame_max(&mut recv, MAX_PLAYER_FRAME)).await;
+    assert!(reply.is_err(), "a request with a trailing byte got a reply");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    let resp = bounded("a well-formed call", raw_call(conn.clone(), player_envelope("echo", "2"))).await;
+    assert!(resp.expect("a reply").ok);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    conn.close(0u32.into(), b"bye");
+    running.close();
+}
+
+// A response with one byte after its frame is an error at the production client.
+// The server is a bare quinn endpoint with the player TLS that answers one call with
+// a valid ok envelope plus a trailing byte.
+#[tokio::test]
+async fn response_with_trailing_byte_is_an_error() {
+    let ca = DevCA::generate().unwrap();
+    let qsc = QuicServerConfig::try_from(ca.server_tls_public().unwrap().server_config()).unwrap();
+    let endpoint = quinn::Endpoint::server(quinn::ServerConfig::with_crypto(Arc::new(qsc)), loopback()).unwrap();
+    let addr = endpoint.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let conn = endpoint.accept().await.unwrap().await.unwrap();
+        let (mut send, mut recv) = conn.accept_bi().await.unwrap();
+        read_frame_max(&mut recv, MAX_PLAYER_FRAME).await.unwrap();
+        let mut resp = frame_bytes(&serde_json::to_vec(&ok_response(b"1".to_vec())).unwrap()).unwrap();
+        resp.push(0);
+        send.write_all(&resp).await.unwrap();
+        send.finish().unwrap();
+        let _ = send.stopped().await;
+        conn.closed().await;
+    });
+    let client = PlayerClient::dial(addr, "localhost", &ca.trust_anchor()).await.unwrap();
+    let err = bounded("the call", client.call("echo", None, None, b"1")).await.unwrap_err();
+    assert!(matches!(err, Error::Stream(_)), "{err}");
+    client.close();
+    bounded("the raw server", server).await.unwrap();
 }

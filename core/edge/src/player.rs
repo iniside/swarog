@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 use crate::client::{raw_from_bytes, DIAL_DEADLINE};
-use crate::frame::{read_frame_budgeted, read_frame_max, write_frame};
+use crate::frame::{read_frame_budgeted, read_frame_end, read_frame_max, write_frame};
 use crate::quic_metrics::{ConnEnd, Role};
 use crate::server::{err_response, ok_response, run_caught, HandlerResult, RunningServer, ShutdownState};
 use crate::tls::{client_bind_addr, PlayerTlsConfig, TrustAnchor};
@@ -597,7 +597,13 @@ async fn serve_stream(
         respond(&mut send, err_response("player request rate limit exceeded"), grace).await;
         return;
     }
-    let read = read_frame_budgeted(&mut recv, MAX_PLAYER_FRAME, &budget);
+    // The end of the stream is read too, inside the same grace: a byte after the frame
+    // is a malformed request, and a fully read receive half drops without STOP_SENDING.
+    let read = async {
+        let framed = read_frame_budgeted(&mut recv, MAX_PLAYER_FRAME, &budget).await?;
+        read_frame_end(&mut recv).await?;
+        Ok::<_, Error>(framed)
+    };
     let (req_bytes, _budget) = match tokio::time::timeout(grace, read).await {
         Ok(Ok(b)) => b,
         Ok(Err(Error::FrameTooLarge { size, max })) => {
@@ -721,6 +727,8 @@ impl PlayerClient {
         send.finish().map_err(|e| Error::Stream(e.to_string()))?;
 
         let resp_bytes = read_frame_max(&mut recv, MAX_PLAYER_FRAME).await?;
+        // Reading to the end rejects a trailing byte and lets `recv` drop without STOP_SENDING.
+        read_frame_end(&mut recv).await?;
         let resp: Response = serde_json::from_slice(&resp_bytes).map_err(Error::Codec)?;
         if !resp.ok {
             return Err(Error::Remote(resp.error.unwrap_or_default()));
