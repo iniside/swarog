@@ -1330,7 +1330,9 @@ const COMPOSE_VARS: [&str; 37] = [
 /// The compose variables a run never forwards: over ssh each forwarded value is an argument of the remote `env`, so a
 /// secret would sit in argv on both hosts. The loadgen stack needs none of them: compose.dev.yaml fixes the KEK and,
 /// with compose.loadgen.yaml, the database password and URL; the bench sends no mail; and the TLS directory is a bind
-/// source path of this machine, meaningless on the remote host.
+/// source path of this machine, meaningless on the remote host. `run_env` forwards only `COMPOSE_VARS`; this list
+/// exists so the tests can pin that every compose variable is in exactly one of the two lists.
+#[cfg(test)]
 const COMPOSE_VARS_NOT_FORWARDED: [&str; 4] = ["SWAROG_DB_PASSWORD", "ACCOUNTS_SIGNING_KEK", "MAIL_SMTP_PASSWORD", "SWAROG_TLS_DIR"];
 
 /// The environment of every compose call of the run, on either host: each `COMPOSE_VARS` variable this process has
