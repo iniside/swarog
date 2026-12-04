@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use crate::drive::FrontRatio;
 use crate::fronts::DEFAULT_API_KEY;
-use crate::host::Host;
+use crate::host::{self, Host};
 use crate::exposure;
 use crate::remote::{self, Remote};
 use crate::report::{self, GenExit, PROJECT};
@@ -155,9 +155,6 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
         None if remote_dir.is_some() => return Err("loadgen: --remote-dir needs --remote".to_string()),
         None => None,
     };
-    if remote.is_some() && profile_cpu_secs.is_some() {
-        return Err("loadgen: --profile-cpu does not run with --remote in this build: the perf window and the perf files are not wired for a remote stack yet".to_string());
-    }
     let mut run = RunArgs {
         players: 0,
         generators: 0,
@@ -382,12 +379,13 @@ impl Compose {
     /// failed remote step carries the end of what the host said.
     fn status(&self, args: &[&str]) -> Result<(), String> {
         let on = self.host.on();
-        let command = self.command(args);
+        let mut command = self.command(args);
         if self.host == Host::Local {
-            let mut command = command;
             let status = command.status().map_err(|err| format!("loadgen run: start docker compose {}{on}: {err}", args.join(" ")))?;
             return if status.success() { Ok(()) } else { Err(format!("loadgen run: docker compose {}{on} exited with {status}", args.join(" "))) };
         }
+        // Nothing a remote call runs reads this process's stdin, as with `output`.
+        command.stdin(Stdio::null());
         let (status, tail) = status_keeping_stderr(command).map_err(|err| format!("loadgen run: start docker compose {}{on}: {err}", args.join(" ")))?;
         if status.success() {
             Ok(())
@@ -669,14 +667,14 @@ fn docker_sample_ps<'a>(services: &[&'a str]) -> Vec<&'a str> {
 }
 
 /// The projects each tick samples with `docker stats`, which sees only its own host's containers: the whole project
-/// when both run on one host; else the server and Postgres on the stack's host and the generators here, each sample
-/// stamped with the same tick.
-fn docker_sampled<'a>(stack: &'a Compose, generators: &'a Compose) -> Vec<(&'a Compose, &'static [&'static str])> {
+/// when both run on one host; else the server, Postgres and (when `profiling`) the perf sidecar on the stack's host
+/// and the generators here, each sample stamped with the same tick.
+fn docker_sampled<'a>(stack: &'a Compose, generators: &'a Compose, profiling: bool) -> Vec<(&'a Compose, &'static [&'static str])> {
     if stack.host == generators.host {
-        vec![(stack, &[])]
-    } else {
-        vec![(stack, &["postgres", "server"]), (generators, &[GENERATOR_SERVICE])]
+        return vec![(stack, &[])];
     }
+    let stack_side: &'static [&'static str] = if profiling { &["postgres", "server", "perf"] } else { &["postgres", "server"] };
+    vec![(stack, stack_side), (generators, &[GENERATOR_SERVICE])]
 }
 
 /// The generators' compose service; every other service of the project is the stack's.
@@ -796,13 +794,20 @@ fn open_append(path: &Path) -> Result<std::fs::File, String> {
 }
 
 fn drive_generators(stack: &Compose, generators: &Compose, http: &Http, dir: &Path, args: &RunArgs) -> Result<Vec<GenExit>, String> {
-    generators.status(&["rm", "-f", "-s", "loadgen"])?;
     let scale = format!("loadgen={}", args.generators);
-    generators.status(&["up", "-d", "--no-build", "--no-deps", "--scale", &scale, "loadgen"])?;
-    if args.profile_cpu_secs.is_some() {
-        match generators_started_unix(generators) {
-            Ok(started) => start_perf(stack, dir, perf_target_env(started, profile_delay_secs(args))),
-            Err(err) => perf_failed(dir, &err),
+    let profiling = args.profile_cpu_secs.is_some();
+    let mut window_start: Option<Result<u64, String>> = None;
+    for step in drive_start_order(profiling, stack.host != generators.host) {
+        match step {
+            DriveStart::RemoveGenerators => generators.status(&["rm", "-f", "-s", "loadgen"])?,
+            DriveStart::ClearPerfOutput => clear_perf_output(&stack.host)?,
+            DriveStart::ReadHostClock => window_start = Some(read_host_clock(&stack.host).map(|clock| clock.unix_secs)),
+            DriveStart::GeneratorsUp => generators.status(&["up", "-d", "--no-build", "--no-deps", "--scale", &scale, "loadgen"])?,
+            DriveStart::ReadGeneratorsStart => window_start = Some(generators_started_unix(generators)),
+            DriveStart::StartPerf => match window_start.take().unwrap_or_else(|| Err("loadgen run: no perf window start was read".to_string())) {
+                Ok(started) => start_perf(stack, dir, perf_target_env(started, profile_delay_secs(args))),
+                Err(err) => perf_failed(stack, dir, &err),
+            },
         }
     }
     let mut stats = open_append(&dir.join("docker-stats.jsonl"))?;
@@ -816,7 +821,7 @@ fn drive_generators(stack: &Compose, generators: &Compose, http: &Http, dir: &Pa
         let tick = Instant::now();
         let tick_end = tick + SAMPLE_EVERY;
         let at = start.elapsed().as_secs_f64();
-        for (compose, services) in docker_sampled(stack, generators) {
+        for (compose, services) in docker_sampled(stack, generators, profiling) {
             if let Err(err) = sample_docker(compose, services, at, tick_end, &mut stats) {
                 eprintln!("{err}");
             }
@@ -859,8 +864,156 @@ fn drive_generators(stack: &Compose, generators: &Compose, http: &Http, dir: &Pa
     }
 }
 
-/// Records a perf failure for the report (I5): the run goes on without a profile.
-fn perf_failed(dir: &Path, error: &str) {
+/// The start of the drive, in order. The perf window opens at the generators' start on the server's clock: locally
+/// the earliest `StartedAt` of the replicas (the Docker daemon's clock, which the sidecar reads too); with the stack
+/// on another host, that host's clock read just before the generators' `up` (`ReadHostClock`), which opens the window
+/// early by at most the `up` time, absorbed by `PROFILE_AFTER_RAMP_SECS`, never late. A remote sidecar's output
+/// directory is emptied first, so the files copied back from it are this run's alone.
+#[derive(Debug, PartialEq)]
+enum DriveStart {
+    RemoveGenerators,
+    ClearPerfOutput,
+    ReadHostClock,
+    GeneratorsUp,
+    ReadGeneratorsStart,
+    StartPerf,
+}
+
+fn drive_start_order(profiling: bool, remote_stack: bool) -> Vec<DriveStart> {
+    let mut order = vec![DriveStart::RemoveGenerators];
+    if profiling && remote_stack {
+        order.extend([DriveStart::ClearPerfOutput, DriveStart::ReadHostClock]);
+    }
+    order.push(DriveStart::GeneratorsUp);
+    if profiling {
+        if !remote_stack {
+            order.push(DriveStart::ReadGeneratorsStart);
+        }
+        order.push(DriveStart::StartPerf);
+    }
+    order
+}
+
+/// The perf sidecar's `/out` on its host, relative to the checkout (compose.loadgen.yaml's bind source).
+const PERF_OUT_DIR: &str = "run/loadgen/current";
+/// The sidecar's files a remote run copies back into the local run directory.
+const PERF_FILES: [&str; 3] = [report::PERF_LOG_FILE, report::PERF_FOLDED_FILE, report::PERF_SVG_FILE];
+
+/// The perf sidecar as the post-drive steps see it: `Compose` is the real one.
+trait PerfSidecar {
+    /// Waits for the sidecar to end its recording and drawing.
+    fn wait(&self) -> Result<(), String>;
+    /// Brings the sidecar's files into `dir`; nothing to do when it runs on this machine, where `dir` is its `/out`.
+    fn copy_back(&self, dir: &Path) -> Result<(), String>;
+    /// Removes the privileged sidecar; a failure is printed, not returned.
+    fn remove(&self);
+}
+
+impl PerfSidecar for Compose {
+    fn wait(&self) -> Result<(), String> {
+        wait_perf(self)
+    }
+
+    fn copy_back(&self, dir: &Path) -> Result<(), String> {
+        copy_perf_files(&self.host, dir)
+    }
+
+    fn remove(&self) {
+        remove_perf(self);
+    }
+}
+
+/// The command that empties the sidecar's output directory on a remote stack host (none locally, where the run's fresh
+/// `current` is that directory). The sidecar writes as root, so a container deletes the files.
+fn perf_output_clear_command(host: &Host) -> Option<Command> {
+    let Host::Ssh { dir, .. } = host else { return None };
+    let mount = format!("{dir}/{PERF_OUT_DIR}:/out");
+    Some(host.command("docker", &["run", "--rm", "-v", &mount, ALPINE_IMAGE, "find", "/out", "-mindepth", "1", "-delete"], &[], &[], None))
+}
+
+fn clear_perf_output(host: &Host) -> Result<(), String> {
+    match perf_output_clear_command(host) {
+        Some(command) => remote::run(command, None).map(|_| ()),
+        None => Ok(()),
+    }
+}
+
+/// The host script that prints `present` and the sidecar file `name`, or `absent` when the sidecar wrote none.
+fn perf_file_script(name: &str) -> String {
+    let path = host::quote(&format!("{PERF_OUT_DIR}/{name}"));
+    format!("if [ -f {path} ]; then echo present && cat {path}; else echo absent; fi")
+}
+
+/// The file in the reply of `perf_file_script`: none when it was absent.
+fn copied_file(reply: &[u8]) -> Result<Option<&[u8]>, String> {
+    let at = reply.iter().position(|byte| *byte == b'\n').ok_or_else(|| "loadgen run: the perf file copy printed no present/absent line".to_string())?;
+    match &reply[..at] {
+        b"present" => Ok(Some(&reply[at + 1..])),
+        b"absent" => Ok(None),
+        other => Err(format!("loadgen run: the perf file copy printed {:?}, not present/absent", String::from_utf8_lossy(other))),
+    }
+}
+
+/// Copies `PERF_FILES` from the stack host's `PERF_OUT_DIR` into `dir`, each that exists there.
+fn copy_perf_files(host: &Host, dir: &Path) -> Result<(), String> {
+    if *host == Host::Local {
+        return Ok(());
+    }
+    let on = host.on();
+    for name in PERF_FILES {
+        let output = host.command("sh", &["-c", &perf_file_script(name)], &[], &[], None).output().map_err(|err| format!("loadgen run: start the copy of {name}{on}: {err}"))?;
+        if !output.status.success() {
+            return Err(format!("loadgen run: the copy of {name}{on} exited with {}: {}", output.status, String::from_utf8_lossy(&output.stderr).trim()));
+        }
+        if let Some(bytes) = copied_file(&output.stdout)? {
+            std::fs::write(dir.join(name), bytes).map_err(|err| format!("loadgen run: write {name}: {err}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// The stack host's clock against this machine's.
+#[derive(Debug, PartialEq)]
+struct HostClock {
+    /// The host's Unix seconds, floored as `date +%s` prints them.
+    unix_secs: u64,
+    /// The host's Unix ms minus this machine's at the midpoint of the ssh round trip: informational only.
+    offset_ms: i64,
+}
+
+/// Reads the stack host's `date +%s.%N` over ssh, with this machine's Unix ms just before and after the call.
+fn read_host_clock(host: &Host) -> Result<HostClock, String> {
+    let before = unix_ms_now();
+    let reply = remote::run(host.command("date", &["+%s.%N"], &[], &[], None), None)?;
+    host_clock(&reply, before, unix_ms_now())
+}
+
+/// `date +%s.%N` output read between this machine's `before_ms` and `after_ms`.
+fn host_clock(reply: &str, before_ms: u64, after_ms: u64) -> Result<HostClock, String> {
+    let text = reply.trim();
+    let bad = || format!("loadgen run: the host's date +%s.%N printed {text:?}, not seconds.nanoseconds");
+    let (secs, fraction) = text.split_once('.').ok_or_else(bad)?;
+    let unix_secs: u64 = secs.parse().map_err(|_| bad())?;
+    if fraction.is_empty() || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(bad());
+    }
+    let millis: i128 = format!("{fraction:0<3}")[..3].parse().map_err(|_| bad())?;
+    let host_ms = i128::from(unix_secs) * 1000 + millis;
+    let midpoint = (i128::from(before_ms) + i128::from(after_ms)) / 2;
+    let offset_ms = i64::try_from(host_ms - midpoint).map_err(|_| bad())?;
+    Ok(HostClock { unix_secs, offset_ms })
+}
+
+/// Records a perf failure for the report (I5) once the sidecar's files are here: the run goes on without a profile.
+fn perf_failed(sidecar: &impl PerfSidecar, dir: &Path, error: &str) {
+    match sidecar.copy_back(dir) {
+        Ok(()) => record_perf_failure(dir, error),
+        Err(copy) => record_perf_failure(dir, &format!("{error}\n{copy}")),
+    }
+}
+
+/// Writes `PERF_ERROR_FILE`: `error` and the end of the local `PERF_LOG_FILE`.
+fn record_perf_failure(dir: &Path, error: &str) {
     let log = std::fs::read_to_string(dir.join(report::PERF_LOG_FILE)).unwrap_or_default();
     let tail: Vec<&str> = log.lines().rev().take(20).collect();
     let mut text = error.to_string();
@@ -883,7 +1036,7 @@ fn start_perf(compose: &Compose, dir: &Path, target: (String, String)) {
     let perf = compose.with_env(&target.0, target.1);
     let started = perf.status(&["rm", "-f", "-s", "perf"]).and_then(|()| perf.status(&["up", "-d", "--no-build", "--no-deps", "perf"]));
     if let Err(err) = started {
-        perf_failed(dir, &err);
+        perf_failed(compose, dir, &err);
     }
 }
 
@@ -969,16 +1122,27 @@ pub fn perf_target_env(started_unix_secs: u64, delay_secs: u64) -> (String, Stri
     ("LOADGEN_PROFILE_AT_UNIX".to_string(), started_unix_secs.saturating_add(delay_secs).to_string())
 }
 
-/// Waits for the perf sidecar to finish its recording, `perf script` and inferno while the server still runs, and
-/// writes `PERF_ERROR_FILE` when it did not end cleanly within `PERF_GRACE`.
-fn finish_perf(compose: &Compose, dir: &Path) {
+/// Waits for the perf sidecar to finish its recording, `perf script` and inferno while the server still runs, copies
+/// its files back from a remote stack host, and writes `PERF_ERROR_FILE` when it did not end cleanly within
+/// `PERF_GRACE` or its files could not be copied.
+fn finish_perf(sidecar: &impl PerfSidecar, dir: &Path) {
     // A sidecar that failed to start may still exist (created, not running) and holds its bind mount, so the
     // removal below runs whatever the outcome.
-    let outcome = if dir.join(report::PERF_ERROR_FILE).is_file() { Ok(()) } else { wait_perf(compose) };
-    if let Err(err) = outcome {
-        perf_failed(dir, &err);
+    let failed_before = dir.join(report::PERF_ERROR_FILE).is_file();
+    let outcome = if failed_before { Ok(()) } else { sidecar.wait() };
+    // After the wait (the sidecar writes the flamegraph last) and before anything reads the log.
+    let failure = match (outcome, sidecar.copy_back(dir)) {
+        (Ok(()), Ok(())) => None,
+        (Err(err), Ok(())) | (Ok(()), Err(err)) => Some(err),
+        (Err(err), Err(copy)) => Some(format!("{err}\n{copy}")),
+    };
+    match failure {
+        // The earlier failure stays the recorded one.
+        Some(err) if failed_before => eprintln!("{err}"),
+        Some(err) => record_perf_failure(dir, &err),
+        None => {}
     }
-    remove_perf(compose);
+    sidecar.remove();
 }
 
 /// Removes the privileged perf sidecar; a failure is printed, not returned.
@@ -1120,8 +1284,37 @@ fn sysctl_read_command(host: &Host) -> Command {
     host.command("docker", &["run", "--rm", "--network", "host", ALPINE_IMAGE, "sysctl", "net.core.rmem_max", "net.core.wmem_max"], &[], &[], None)
 }
 
-/// Every variable compose.loadgen.yaml reads (a test pins the list against the file).
-const COMPOSE_VARS: [&str; 13] = [
+/// Every variable the files of `COMPOSE_FILES` read, as `${VAR}` or as a pass-through `environment` entry (a test
+/// pins the list against the files), so a remote stack is built and configured from the same values as a local one.
+const COMPOSE_VARS: [&str; 41] = [
+    "SWAROG_DB_PASSWORD",
+    "ADMINCTL_USER",
+    "SWAROG_FEATURES",
+    "LORE_LOGIN_AUDIENCE",
+    "SWAROG_BIND",
+    "SWAROG_HTTP_PORT",
+    "SWAROG_TLS_DIR",
+    "TLS_MODE",
+    "TLS_CERT_PATH",
+    "TLS_KEY_PATH",
+    "PLAYER_TLS_CERT_PATH",
+    "PLAYER_TLS_KEY_PATH",
+    "ACME_DOMAINS",
+    "ACME_CONTACT",
+    "TRUSTED_PROXY_CIDRS",
+    "ADMIN_DEPLOYMENT_NAME",
+    "ACCOUNTS_SIGNING_KEK",
+    "ACCOUNTS_OIDC_ISSUER",
+    "LORE_AUDIENCE",
+    "LORE_RESOURCE_TEMPLATE",
+    "LORE_ROOT_DOMAINS",
+    "MAIL_PROVIDER",
+    "MAIL_FROM",
+    "MAIL_SMTP_HOST",
+    "MAIL_SMTP_PORT",
+    "MAIL_SMTP_USERNAME",
+    "MAIL_SMTP_PASSWORD",
+    "MAIL_SMTP_TLS",
     "LOADGEN_SERVER_PROFILE",
     "LOADGEN_HTTP_PORT",
     "LOADGEN_SERVER_CPUS",
@@ -1217,6 +1410,56 @@ fn check_exposure(stack: &Compose, http_port: &str) -> Result<(), String> {
     exposure::check_listeners(&stack.host, &containers, port_number(http_port)?, port_number(QUIC_PORT)?)
 }
 
+/// The `--remote` facts `config.json` records under `stack`.
+struct RemoteStack<'a> {
+    remote: &'a Remote,
+    /// The address the generators dial, resolved from the ssh alias.
+    host: &'a str,
+    /// The commit checked out and built on the host.
+    commit: &'a str,
+    clock_offset_ms: i64,
+}
+
+/// `config.json`'s `stack` object: `remote` false for a local run; with `--remote` the ssh alias, the resolved host,
+/// the checkout directory, the commit built there and the host clock's offset from this machine's (informational).
+fn stack_json(remote: Option<&RemoteStack>) -> Value {
+    match remote {
+        None => json!({ "remote": false }),
+        Some(stack) => json!({
+            "remote": true,
+            "alias": stack.remote.alias,
+            "host": stack.host,
+            "dir": stack.remote.dir,
+            "commit": stack.commit,
+            "clock_offset_ms": stack.clock_offset_ms,
+        }),
+    }
+}
+
+/// `config.json`: the run's arguments, where the stack ran (`stack`), and what the resolved compose configs say ran;
+/// the server and Postgres fields come from the stack's host, the generators' from this machine. `udp_buffers` is one
+/// pair: both hosts' caps are set to `UDP_BUFFER_MAX` and read back equal to it, or the run stops.
+fn config_json(args: &RunArgs, services: &Value, generator_services: &Value, http_port: &str, net: NetSysctls, stack: Value) -> Value {
+    json!({
+        "args": args,
+        "stack": stack,
+        "network_mode": services.pointer("/server/network_mode"),
+        "ports": { "postgres": PG_PORT, "http": http_port, "quic": QUIC_PORT },
+        "generators": {
+            "network_mode": generator_network_mode(generator_services),
+            "subnet": GENERATOR_SUBNET,
+            "ip_local_port_range": generator_services.pointer("/loadgen/sysctls/net.ipv4.ip_local_port_range"),
+            "http_base": generator_flag(generator_services, "--http-base"),
+            "quic_addr": generator_flag(generator_services, "--quic-addr"),
+        },
+        "udp_buffers": { "rmem_max": net.rmem_max, "wmem_max": net.wmem_max },
+        "server_environment": redact(services.pointer("/server/environment").unwrap_or(&Value::Null)),
+        "server_cpus": services.pointer("/server/cpus"),
+        "server_mem_limit": services.pointer("/server/mem_limit"),
+        "postgres_command": services.pointer("/postgres/command"),
+    })
+}
+
 pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     let root = std::env::current_dir().map_err(|err| format!("loadgen run: read the working directory: {err}"))?;
     for file in COMPOSE_FILES {
@@ -1284,26 +1527,16 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     // The server and Postgres fields come from the stack's host, the generators' from this machine.
     let services = compose_services(&stack)?;
     let generator_services = if generators.host == stack.host { services.clone() } else { compose_services(&generators)? };
-    write_json(
-        &current.join("config.json"),
-        &json!({
-            "args": args,
-            "network_mode": services.pointer("/server/network_mode"),
-            "ports": { "postgres": PG_PORT, "http": http_port, "quic": QUIC_PORT },
-            "generators": {
-                "network_mode": generator_network_mode(&generator_services),
-                "subnet": GENERATOR_SUBNET,
-                "ip_local_port_range": generator_services.pointer("/loadgen/sysctls/net.ipv4.ip_local_port_range"),
-                "http_base": generator_flag(&generator_services, "--http-base"),
-                "quic_addr": generator_flag(&generator_services, "--quic-addr"),
-            },
-            "udp_buffers": { "rmem_max": net.rmem_max, "wmem_max": net.wmem_max },
-            "server_environment": redact(services.pointer("/server/environment").unwrap_or(&Value::Null)),
-            "server_cpus": services.pointer("/server/cpus"),
-            "server_mem_limit": services.pointer("/server/mem_limit"),
-            "postgres_command": services.pointer("/postgres/command"),
+    let remote_stack = match (&args.remote, &prepared) {
+        (Some(remote), Some(prepared)) => Some(RemoteStack {
+            remote,
+            host: &prepared.server_host,
+            commit: &prepared.commit,
+            clock_offset_ms: read_host_clock(&stack.host)?.offset_ms,
         }),
-    )?;
+        _ => None,
+    };
+    write_json(&current.join("config.json"), &config_json(args, &services, &generator_services, &http_port, net, stack_json(remote_stack.as_ref())))?;
     let mut before_pg = Value::Null;
     let smoke_out = if args.smoke_only { "/out" } else { "/out/smoke" };
     for setup in setup_order(args.smoke_only) {

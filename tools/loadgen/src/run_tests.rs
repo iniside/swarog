@@ -440,10 +440,9 @@ fn a_remote_stack_call_quotes_each_word_and_passes_the_compose_env_before_docker
 
 
 #[test]
-fn a_remote_run_refuses_profile_cpu_until_the_perf_path_runs_on_the_host() {
-    let err = parse(&args("--players 20 --duration-secs 120 --ramp-per-sec 2 --profile-cpu --remote bench")).unwrap_err();
-    assert!(err.contains("--profile-cpu") && err.contains("--remote"), "{err}");
-    assert!(parse(&args("--players 20 --duration-secs 120 --ramp-per-sec 2 --remote bench")).is_ok());
+fn a_remote_run_takes_profile_cpu() {
+    let run = parse(&args("--players 20 --duration-secs 120 --ramp-per-sec 2 --profile-cpu --remote bench")).unwrap();
+    assert_eq!((run.profile_cpu_secs, run.remote.map(|remote| remote.alias)), (Some(PROFILE_DEFAULT_SECS), Some("bench".to_string())));
 }
 
 /// Each call of `per_host` as (host, argv).
@@ -473,7 +472,7 @@ fn a_local_run_keeps_its_mixed_compose_calls_whole() {
         calls(&stack, &generators, &["rm", "-f", "-s"], &["loadgen", "perf"]),
         vec![(Host::Local, expected(&COMPOSE_PREFIX, &["rm", "-f", "-s", "loadgen", "perf"]))]
     );
-    let sampled = docker_sampled(&stack, &generators);
+    let sampled = docker_sampled(&stack, &generators, true);
     assert_eq!(sampled.len(), 1, "one host, one sample of the whole project");
     assert_eq!(argv(&sampled[0].0.command(&docker_sample_ps(sampled[0].1))), expected(&COMPOSE_PREFIX, &["ps", "-q"]));
 }
@@ -505,14 +504,21 @@ fn a_remote_run_splits_mixed_compose_calls_per_host() {
         vec![(ssh_host(), remote(&["rm", "-f", "-s", "perf"])), (Host::Local, expected(&COMPOSE_PREFIX, &["rm", "-f", "-s", "loadgen"]))]
     );
     assert_eq!(split(&["rm", "-f", "-s"], &["loadgen"]), vec![(Host::Local, expected(&COMPOSE_PREFIX, &["rm", "-f", "-s", "loadgen"]))], "a host with no service gets no call");
-    let sampled: Vec<(Host, Vec<String>)> = docker_sampled(&stack, &generators)
-        .into_iter()
-        .map(|(compose, services)| {
-            let argv = argv(&compose.command(&docker_sample_ps(services)));
-            if compose.host == Host::Local { (Host::Local, argv) } else { (compose.host.clone(), after_env(&argv, &env)) }
-        })
-        .collect();
-    assert_eq!(sampled, vec![(ssh_host(), remote(&["ps", "-q", "postgres", "server"])), (Host::Local, expected(&COMPOSE_PREFIX, &["ps", "-q", "loadgen"]))]);
+    let sampled = |profiling: bool| -> Vec<(Host, Vec<String>)> {
+        docker_sampled(&stack, &generators, profiling)
+            .into_iter()
+            .map(|(compose, services)| {
+                let argv = argv(&compose.command(&docker_sample_ps(services)));
+                if compose.host == Host::Local { (Host::Local, argv) } else { (compose.host.clone(), after_env(&argv, &env)) }
+            })
+            .collect()
+    };
+    assert_eq!(sampled(false), vec![(ssh_host(), remote(&["ps", "-q", "postgres", "server"])), (Host::Local, expected(&COMPOSE_PREFIX, &["ps", "-q", "loadgen"]))]);
+    assert_eq!(
+        sampled(true),
+        vec![(ssh_host(), remote(&["ps", "-q", "postgres", "server", "perf"])), (Host::Local, expected(&COMPOSE_PREFIX, &["ps", "-q", "loadgen"]))],
+        "a remote sidecar is sampled on its host"
+    );
 }
 
 #[test]
@@ -524,6 +530,7 @@ fn the_compose_env_carries_every_variable_the_compose_file_reads_with_the_run_va
         "LOADGEN_HTTP_PORT" => Some("1".to_string()),
         "LOADGEN_SERVER_HOST" => Some("192.0.2.9".to_string()),
         "LOADGEN_PLAYERS" => Some("7".to_string()),
+        "SWAROG_FEATURES" => Some("loadtest".to_string()),
         "PATH" => Some("/bin".to_string()),
         _ => None,
     };
@@ -543,19 +550,37 @@ fn the_compose_env_carries_every_variable_the_compose_file_reads_with_the_run_va
     assert!(remote.contains(&(SERVER_HOST_VAR.to_string(), "10.0.0.2".to_string())));
     let over_ssh = argv(&Compose { root: PathBuf::from("repo"), env: remote, host: ssh_host() }.command(&["up"]));
     assert!(over_ssh.contains(&"'LOADGEN_SERVER_MEM=16g'".to_string()) && over_ssh.contains(&"'LOADGEN_HTTP_PORT=18080'".to_string()), "{over_ssh:?}");
+    assert!(over_ssh.contains(&"'SWAROG_FEATURES=loadtest'".to_string()), "a compose.yaml build arg reaches the host's compose: {over_ssh:?}");
 }
 
 #[test]
-fn compose_vars_list_every_loadgen_variable_of_the_compose_file() {
-    let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../compose.loadgen.yaml"));
+fn compose_vars_list_every_variable_of_every_compose_file() {
+    let files = [
+        ("compose.yaml", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../compose.yaml"))),
+        ("compose.dev.yaml", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../compose.dev.yaml"))),
+        ("compose.loadgen.yaml", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../compose.loadgen.yaml"))),
+    ];
+    assert_eq!(files.map(|(name, _)| name), COMPOSE_FILES, "every file the run's compose loads is scanned");
+    let is_name = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
     let mut found: Vec<String> = Vec::new();
-    for (at, _) in text.match_indices("LOADGEN_") {
-        let name: String = text[at..].chars().take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_').collect();
-        if !found.contains(&name) {
-            found.push(name);
+    for (_, text) in files {
+        // `${VAR}` interpolation; `$${VAR}` is the container shell's, not compose's.
+        for (at, _) in text.match_indices("${") {
+            if at > 0 && text.as_bytes()[at - 1] == b'$' {
+                continue;
+            }
+            found.push(text[at + 2..].chars().take_while(|c| is_name(*c)).collect());
+        }
+        // A pass-through `environment` entry: `- VAR` with no value.
+        for line in text.lines() {
+            if let Some(name) = line.trim().strip_prefix("- ").filter(|name| !name.is_empty() && name.chars().all(is_name)) {
+                found.push(name.to_string());
+            }
         }
     }
     found.sort();
+    found.dedup();
+    assert!(found.iter().all(|name| !name.is_empty()), "{found:?}");
     let mut listed: Vec<String> = COMPOSE_VARS.iter().map(|name| name.to_string()).collect();
     listed.sort();
     assert_eq!(listed, found);
@@ -616,4 +641,158 @@ fn a_remote_status_keeps_the_end_of_stderr() {
     let (status, tail) = status_keeping_stderr(command).unwrap();
     assert_eq!(status.code(), Some(3));
     assert_eq!(tail.lines().map(str::trim).collect::<Vec<_>>(), ["first", "boom"]);
+}
+
+#[test]
+fn a_remote_perf_window_reads_the_host_clock_just_before_the_generators_start() {
+    use DriveStart::*;
+    assert_eq!(drive_start_order(false, false), vec![RemoveGenerators, GeneratorsUp]);
+    assert_eq!(drive_start_order(false, true), vec![RemoveGenerators, GeneratorsUp], "no perf, no host clock or clear");
+    assert_eq!(drive_start_order(true, false), vec![RemoveGenerators, GeneratorsUp, ReadGeneratorsStart, StartPerf], "locally the window keeps StartedAt");
+    assert_eq!(
+        drive_start_order(true, true),
+        vec![RemoveGenerators, ClearPerfOutput, ReadHostClock, GeneratorsUp, StartPerf],
+        "the remote output is emptied before perf starts, and the host clock is read just before the generators' up"
+    );
+}
+
+#[test]
+fn the_perf_target_comes_from_a_host_clock_reading() {
+    let clock = host_clock("1796244349.987654321\n", 1_796_244_349_000, 1_796_244_349_400).unwrap();
+    assert_eq!(clock, HostClock { unix_secs: 1_796_244_349, offset_ms: 787 }, "seconds floored as date +%s; offset against the round trip's midpoint");
+    assert_eq!(perf_target_env(clock.unix_secs, 20), ("LOADGEN_PROFILE_AT_UNIX".to_string(), "1796244369".to_string()));
+    assert_eq!(host_clock("1796244349.5", 1_796_244_350_000, 1_796_244_350_000).unwrap().offset_ms, -500, "a host behind this machine");
+    assert!(host_clock("1796244349.%N", 0, 0).is_err(), "a date without %N");
+    assert!(host_clock("1796244349", 0, 0).is_err());
+    assert!(host_clock("", 0, 0).is_err());
+}
+
+#[test]
+fn the_remote_perf_output_is_cleared_in_a_container_and_copied_back_file_by_file() {
+    assert!(perf_output_clear_command(&Host::Local).is_none(), "the local current is fresh already");
+    let clear = argv(&perf_output_clear_command(&ssh_host()).unwrap());
+    assert_eq!(
+        after_env(&clear, &[]),
+        quoted(&["docker", "run", "--rm", "-v", "/srv/swarog/run/loadgen/current:/out", ALPINE_IMAGE, "find", "/out", "-mindepth", "1", "-delete"])
+    );
+    assert!(compose_text().contains("./run/loadgen/current:/out"), "PERF_OUT_DIR is the sidecar's bind source");
+    assert_eq!(perf_file_script("perf.log"), "if [ -f 'run/loadgen/current/perf.log' ]; then echo present && cat 'run/loadgen/current/perf.log'; else echo absent; fi");
+    assert_eq!(copied_file(b"present\nline 1\nline 2\n").unwrap(), Some(&b"line 1\nline 2\n"[..]));
+    assert_eq!(copied_file(b"present\n").unwrap(), Some(&b""[..]), "an empty file is copied");
+    assert_eq!(copied_file(b"absent\n").unwrap(), None);
+    assert!(copied_file(b"").is_err() && copied_file(b"what\n").is_err());
+}
+
+fn compose_text() -> &'static str {
+    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../compose.loadgen.yaml"))
+}
+
+/// A sidecar whose `copy_back` writes `files` into the run directory, as a remote copy does.
+struct FakeSidecar {
+    wait: Result<(), String>,
+    files: Vec<(&'static str, &'static str)>,
+    copy: Result<(), String>,
+    removed: std::cell::Cell<bool>,
+}
+
+impl FakeSidecar {
+    fn new(wait: Result<(), String>, files: Vec<(&'static str, &'static str)>, copy: Result<(), String>) -> FakeSidecar {
+        FakeSidecar { wait, files, copy, removed: std::cell::Cell::new(false) }
+    }
+}
+
+impl PerfSidecar for FakeSidecar {
+    fn wait(&self) -> Result<(), String> {
+        self.wait.clone()
+    }
+
+    fn copy_back(&self, dir: &Path) -> Result<(), String> {
+        for (name, text) in &self.files {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        self.copy.clone()
+    }
+
+    fn remove(&self) {
+        self.removed.set(true);
+    }
+}
+
+fn perf_dir(line: u32) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("loadgen-perf-{}-{line}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn a_perf_failure_reads_the_log_after_it_is_copied_back() {
+    let dir = perf_dir(line!());
+    let sidecar = FakeSidecar::new(Ok(()), vec![(report::PERF_LOG_FILE, "start\nperf: permission denied\n")], Ok(()));
+    perf_failed(&sidecar, &dir, "loadgen run: no window start");
+    let recorded = std::fs::read_to_string(dir.join(report::PERF_ERROR_FILE)).unwrap();
+    assert!(recorded.starts_with("loadgen run: no window start") && recorded.contains("perf: permission denied"), "{recorded}");
+    let failed_copy = FakeSidecar::new(Ok(()), Vec::new(), Err("loadgen run: the copy of perf.log on bench exited with 255".to_string()));
+    perf_failed(&failed_copy, &dir, "boom");
+    let recorded = std::fs::read_to_string(dir.join(report::PERF_ERROR_FILE)).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(recorded.starts_with("boom\nloadgen run: the copy of perf.log"), "a failed copy is part of the error: {recorded}");
+}
+
+#[test]
+fn finish_perf_copies_back_after_the_wait_and_before_it_records_a_failure() {
+    let dir = perf_dir(line!());
+    let failed = FakeSidecar::new(Err("the perf sidecar exited with 1".to_string()), vec![(report::PERF_LOG_FILE, "inferno: no stacks\n")], Ok(()));
+    finish_perf(&failed, &dir);
+    let recorded = std::fs::read_to_string(dir.join(report::PERF_ERROR_FILE)).unwrap();
+    assert!(recorded.starts_with("the perf sidecar exited with 1") && recorded.contains("inferno: no stacks"), "{recorded}");
+    assert!(failed.removed.get());
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let dir = perf_dir(line!());
+    let clean = FakeSidecar::new(Ok(()), vec![(report::PERF_SVG_FILE, "<svg/>"), (report::PERF_FOLDED_FILE, "main;work 3\n")], Ok(()));
+    finish_perf(&clean, &dir);
+    assert!(!dir.join(report::PERF_ERROR_FILE).exists() && dir.join(report::PERF_SVG_FILE).is_file() && clean.removed.get());
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let dir = perf_dir(line!());
+    std::fs::write(dir.join(report::PERF_ERROR_FILE), "the start failed").unwrap();
+    let late = FakeSidecar::new(Err("not waited for".to_string()), Vec::new(), Err("copy failed".to_string()));
+    finish_perf(&late, &dir);
+    let recorded = std::fs::read_to_string(dir.join(report::PERF_ERROR_FILE)).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(recorded, "the start failed", "an earlier failure is not waited on and stays the recorded one");
+    assert!(late.removed.get());
+}
+
+#[test]
+fn config_json_marks_a_local_and_a_remote_stack() {
+    let net = NetSysctls { rmem_max: UDP_BUFFER_MAX, wmem_max: UDP_BUFFER_MAX };
+    let services = json!({ "server": { "network_mode": "host" } });
+    let local_args = parse(&args("--smoke-only")).unwrap();
+    let local = config_json(&local_args, &services, &services, "18080", net, stack_json(None));
+    let mut keys: Vec<&str> = local.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            "args", "generators", "network_mode", "ports", "postgres_command", "server_cpus", "server_environment", "server_mem_limit",
+            "stack", "udp_buffers",
+        ],
+        "a local run keeps its keys and adds stack alone"
+    );
+    assert_eq!(local["stack"], json!({ "remote": false }));
+    assert!(local["args"].get("remote").is_none(), "{}", local["args"]);
+    assert_eq!(local["udp_buffers"], json!({ "rmem_max": UDP_BUFFER_MAX, "wmem_max": UDP_BUFFER_MAX }));
+
+    let remote_args = parse(&args("--smoke-only --remote bench --remote-dir /srv/swarog")).unwrap();
+    let remote = remote_args.remote.clone().unwrap();
+    let generators = json!({ "loadgen": { "entrypoint": ["loadgen", "drive", "--http-base", "http://192.0.2.7:18080", "--quic-addr", "192.0.2.7:19100"] } });
+    let record = RemoteStack { remote: &remote, host: "192.0.2.7", commit: "00468a0c", clock_offset_ms: -42 };
+    let config = config_json(&remote_args, &services, &generators, "18080", net, stack_json(Some(&record)));
+    assert_eq!(
+        config["stack"],
+        json!({ "remote": true, "alias": "bench", "host": "192.0.2.7", "dir": "/srv/swarog", "commit": "00468a0c", "clock_offset_ms": -42 })
+    );
+    assert_eq!((config["generators"]["http_base"].clone(), config["generators"]["quic_addr"].clone()), (json!("http://192.0.2.7:18080"), json!("192.0.2.7:19100")));
 }

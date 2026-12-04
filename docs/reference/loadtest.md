@@ -79,6 +79,8 @@ target/release/loadgen run --players 1000 --generators 2 --duration-secs 600
 | `--smoke-only` | bring the stack up, run the smoke generator, take snapshots, write the report; no load |
 | `--fresh` | `docker compose down -v` (the `swarog-loadgen` project only) first |
 | `--down` | `docker compose down` after the report |
+| `--remote <alias>` | run the stack (server, Postgres, perf) on the ssh host `<alias>`, the generators here; see "Remote stack" below |
+| `--remote-dir <dir>` | the tool's checkout on that host, an absolute path; default `/opt/swarog-loadgen`; needs `--remote` |
 
 The runner rejects a run whose QUIC players per generator exceed 20,000 (each
 holds its own UDP socket) or whose players cannot all start within the
@@ -227,6 +229,74 @@ in the loadgen compose). The tick runs at most 1.5 x the think time apart, so
 `drive` refuses `--party-hold-secs` with `--think-ms` above 20000. At the
 drive's end nobody leaves on purpose: the memberships left behind expire with
 their lease.
+
+## Remote stack (`--remote <alias>`)
+
+Puts the server and Postgres on their own machine, so the generators' CPU does
+not compete with the server's.
+
+```sh
+target/release/loadgen run --remote bench --players 20000 --duration-secs 600
+```
+
+`<alias>` is a host in your ssh config; the runner calls `ssh` non-interactively
+(`BatchMode=yes`, a connect timeout and keep-alives, one session per call), so
+key login must work without a prompt. The host needs git, Docker with Compose,
+`nft` and `ss`, and root or passwordless `sudo` for the ssh user (the
+firewall table and the listener check).
+
+**What runs where.** The host builds and runs the stack half in its checkout:
+`server`, `postgres` and, with `--profile-cpu`, the `perf` sidecar. The
+generators always run on this machine and dial the host at the address the
+ssh alias resolves to (`ssh -G`); `config.json` records it under
+`generators.http_base`/`quic_addr`. Measurements that must sit beside the
+server are taken on the host: `docker stats` of server, Postgres and perf
+(the generators' are taken here, both on the same `t`), the pg snapshots,
+wait samples and plans, and perf. Only `/metrics` crosses the network. Every
+variable the three compose files read is forwarded from this shell to the
+host's compose, with the run's own values on top, so both hosts build and
+configure the same server; a project `.env` is not forwarded. Both hosts get
+the raised UDP buffer caps.
+
+**The checkout.** The runner refuses a tree with uncommitted changes to
+tracked files: the host runs the committed `HEAD`. It syncs that commit into
+`--remote-dir` (a git bundle over ssh, detached checkout) and copies
+`run/loadgen-ca/` there. The directory must be empty or a checkout the tool
+made; the operator's own checkout (`/opt/swarog`) is refused.
+
+**The remote lock.** A run holds `<dir>/.git/loadgen-run.lock` (a directory)
+on the host for its whole length, so two runs never share a host. A run that
+died without releasing it leaves it behind; when no run is live, remove it
+with `ssh <alias> rmdir -- '<dir>/.git/loadgen-run.lock'` (the error names
+the exact command).
+
+**No exposure.** Before the stack comes up, the runner replaces the `nft`
+table `inet swarog_loadgen` on the host: an input chain with `policy accept`
+whose only rules accept the run's HTTP port (TCP) and QUIC port (UDP) from the
+address of this machine's ssh session and drop them from everyone else.
+Postgres listens on `127.0.0.1` only. After `/readyz` the runner lists the
+server's and Postgres' listening sockets on the host; any non-loopback
+listener outside the HTTP and QUIC ports stops the run and takes the stack
+down. A stack that fails to start or to answer `/readyz` is taken down too.
+
+**CPU profile.** With `--profile-cpu` the window is set on the host's clock:
+the runner reads the host's `date` over ssh just before the generators start
+(early by at most the start's length, which the after-ramp margin absorbs).
+The sidecar's output directory on the host is emptied before it starts, and
+`perf.log`, `perf-folded.txt` and `perf-cpu.svg` are copied into the local
+run directory once the sidecar has ended, or as soon as it fails, before the
+runner reads the log.
+
+**`config.json`** has a `stack` object: `remote` (false for a local run),
+and with `--remote` the ssh `alias`, the resolved `host`, the checkout
+`dir`, the `commit` built and `clock_offset_ms` (the host's clock minus this
+machine's at the middle of an ssh round trip; informational, nothing uses it).
+
+**What stays on the host.** The checkout in `--remote-dir`, the
+`inet swarog_loadgen` nft table, the raised UDP caps and, after a successful run,
+the stack itself (Compose project `swarog-loadgen`) until `--down`.
+`--fresh` and `--down` act on that project on the host only. Nothing else on
+the host is touched.
 
 ## Sessions
 
