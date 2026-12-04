@@ -8,6 +8,7 @@ pub mod exposure;
 pub mod fronts;
 pub mod host;
 pub mod mix;
+pub mod native;
 pub mod remote;
 pub mod report;
 pub mod run;

@@ -1,0 +1,173 @@
+use super::*;
+use std::io::{BufRead, BufReader};
+use std::process::Stdio;
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+const HELPER_ENV: &str = "LOADGEN_NATIVE_SPIN_HELPER";
+const HELPER_THREADS: usize = 4;
+
+#[test]
+fn cpu_list_round_trips() {
+    for (text, len) in [("8-45,47", 39), ("0", 1), ("0-1,3,5-7", 6), ("1023", 1)] {
+        let set = CpuSet::parse(text).unwrap();
+        assert_eq!(set.to_string(), text);
+        assert_eq!(set.len(), len);
+    }
+    assert_eq!(CpuSet::parse("3,1,2").unwrap().to_string(), "1-3");
+    assert_eq!([5, 1, 2].into_iter().collect::<CpuSet>().to_string(), "1-2,5");
+}
+
+#[test]
+fn cpu_list_rejects_malformed_lists() {
+    for text in ["", ",", "1,", ",1", "a", "1-", "-1", "1--2", "5-3", "1,1", "0-2,2", " 1", "1 ", "+1", "1024", "0-5000"] {
+        let err = CpuSet::parse(text).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{text:?}");
+    }
+}
+
+#[test]
+fn proc_stat_cpu_ticks_are_utime_plus_stime() {
+    let stat = "4242 (spin (x) y) R 1 4242 4242 0 -1 4194304 100 0 0 0 7 5 0 0 20 0 3 0 99 1000 50";
+    assert_eq!(stat_cpu_ticks(stat), Some(12));
+    assert_eq!(stat_cpu_ticks("4242 (spin) R 1"), None);
+}
+
+#[test]
+fn a_cpu_is_in_its_own_sibling_set() {
+    let logical = logical_cpus().unwrap();
+    let cpu = logical.iter().last().unwrap();
+    let siblings = core_siblings(cpu).unwrap();
+    assert!(siblings.contains(cpu), "cpu {cpu} siblings {siblings}");
+    assert!(siblings.is_subset(&logical), "siblings {siblings} logical {logical}");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_cpu_index_past_63_errors() {
+    let err = core_siblings(64).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    let group = KillGroup::new().unwrap();
+    let err = spawn_pinned(Command::new(std::env::current_exe().unwrap()), &CpuSet::single(64), &group).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    assert!(err.to_string().contains("0-63"), "{err}");
+}
+
+/// Not a test on its own: the body of the child that `spawn_helper` starts. It spins on several threads,
+/// reports the CPUs they ran on, and keeps spinning until killed (or a minute passes).
+#[test]
+fn spin_helper() {
+    if std::env::var_os(HELPER_ENV).is_none() {
+        return;
+    }
+    let stop = Instant::now() + Duration::from_secs(60);
+    let (seen_tx, seen_rx) = mpsc::channel::<CpuSet>();
+    let spinners: Vec<_> = (0..HELPER_THREADS)
+        .map(|_| {
+            let seen_tx = seen_tx.clone();
+            thread::spawn(move || {
+                let sampled_until = Instant::now() + Duration::from_millis(300);
+                let mut seen = BTreeSet::new();
+                while Instant::now() < sampled_until {
+                    seen.insert(imp::current_cpu());
+                }
+                seen_tx.send(seen.into_iter().collect()).unwrap();
+                while Instant::now() < stop {
+                    std::hint::spin_loop();
+                }
+            })
+        })
+        .collect();
+    let ran_on: CpuSet = seen_rx.iter().take(HELPER_THREADS).flat_map(|set| set.iter().collect::<Vec<_>>()).collect();
+    let parallelism = thread::available_parallelism().unwrap().get();
+    println!("ready parallelism={parallelism} ran_on={ran_on}");
+    for spinner in spinners {
+        spinner.join().unwrap();
+    }
+}
+
+struct Helper {
+    child: Child,
+    parallelism: usize,
+    ran_on: CpuSet,
+}
+
+fn spawn_helper(cpus: &CpuSet, group: &KillGroup) -> Helper {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", "native::tests::spin_helper", "--nocapture", "--test-threads=1"])
+        .env(HELPER_ENV, "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = spawn_pinned(command, cpus, group).unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (line_tx, line_rx) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Some((_, ready)) = line.split_once("ready ") {
+                let _ = line_tx.send(ready.to_string());
+                return;
+            }
+        }
+    });
+    let ready = line_rx.recv_timeout(Duration::from_secs(30)).expect("helper reports ready");
+    let field = |key: &str| {
+        ready.split(' ').find_map(|pair| pair.strip_prefix(key)).unwrap_or_else(|| panic!("{key} in {ready:?}")).to_string()
+    };
+    Helper {
+        child,
+        parallelism: field("parallelism=").parse().unwrap(),
+        ran_on: CpuSet::parse(&field("ran_on=")).unwrap(),
+    }
+}
+
+/// The two highest logical CPUs (one on a single-CPU host).
+fn target_cpus() -> CpuSet {
+    let logical = logical_cpus().unwrap();
+    let skip = logical.len().saturating_sub(2);
+    logical.iter().skip(skip).collect()
+}
+
+#[test]
+fn a_pinned_child_runs_only_on_its_set_and_burns_cpu() {
+    let cpus = target_cpus();
+    let group = KillGroup::new().unwrap();
+    let helper = spawn_helper(&cpus, &group);
+    let pid = helper.child.id();
+
+    assert_eq!(affinity_of(pid).unwrap(), cpus);
+    assert!(helper.ran_on.is_subset(&cpus), "threads ran on {}, pinned to {cpus}", helper.ran_on);
+    // On Windows std reads GetSystemInfo, which ignores the affinity mask (std/src/sys/thread/windows.rs:79-84).
+    #[cfg(target_os = "linux")]
+    assert_eq!(helper.parallelism, cpus.len());
+    #[cfg(windows)]
+    assert!(helper.parallelism >= cpus.len());
+
+    let before = cpu_time(pid).unwrap();
+    thread::sleep(Duration::from_millis(500));
+    let after = cpu_time(pid).unwrap();
+    assert!(after >= before + Duration::from_millis(200), "cpu time {before:?} -> {after:?}");
+}
+
+#[test]
+fn dropping_the_kill_group_kills_the_child() {
+    let group = KillGroup::new().unwrap();
+    let mut helper = spawn_helper(&target_cpus(), &group);
+    assert!(helper.child.try_wait().unwrap().is_none());
+
+    drop(group);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = helper.child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "child {} still running after the group dropped", helper.child.id());
+        thread::sleep(Duration::from_millis(20));
+    };
+    // The helper spins for a minute on its own; a Job Object kill exits it with code 0.
+    #[cfg(target_os = "linux")]
+    assert_eq!(std::os::unix::process::ExitStatusExt::signal(&status), Some(libc::SIGKILL), "{status}");
+    let _ = status;
+}
