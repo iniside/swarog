@@ -4,10 +4,6 @@ Last updated: 2026-12-04
 
 ## In progress
 
-_None._
-
-## Open
-
 - [ ] **Cache verified access tokens in the gateway**
   PERF-01. Every op runs a full ES256 signature check on its bearer. That covers
   each HTTP request, each QUIC call, each WS invoke, and each push re-verify
@@ -35,6 +31,9 @@ _None._
   The 2026-12-03 saturation profile (`run/loadgen/20261203-184733`, 4000
   players, server at 100% of 1 CPU) gave the same picture: `jsonwebtoken` was
   12.5% inclusive and all ECDSA P-256 samples sat under `JwtVerifier::verify`.
+  Plan: `docs/plans/2026-12-04-0815-jwt-verify-cache-plan.md`.
+
+## Open
 
 - [ ] **Keepalive and drop-on-timeout in the loadgen QUIC client**
   `PlayerClient::dial` (`core/edge/src/player.rs`) runs on quinn defaults: no keepalive, 30 s idle
