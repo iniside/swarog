@@ -55,6 +55,7 @@
 - [Dev tooling tests the backend](dev-tooling-tests-backend-not-hostile-users.md) — dev tools aren't security products
 - [North star: pluggable + extractable](gamebackend-north-star-and-jvm-exploration.md) — extend by modules, extract to processes
 - [Throughput target: one core](throughput-target-one-core.md) — 1-CPU loadgen ops/s: 4000 success, 8000 big, 10000 win; owner expects 10-20k natively w/o PG
+- [Bench: loopback worker mode](bench-loopback-worker-mode.md) — netsh loopbackexecutionmode=worker on IPv4+IPv6 (PG is on ::1); inline is a Windows default problem
 - [Profiling server CPU on Windows](profiling-server-cpu-on-windows.md) — xperf sampling, not the WPR CPU profile; butterfly TblSN for callers
 - [Rust functions inside Postgres (idea)](postgres-rust-functions-idea.md) — owner's long-term idea, pgrx-style; not planned
 - [Postgres: latest version](postgres-latest-version.md) — newest stable PG major, migration cost irrelevant; tune config (io_uring) per loadgen run
