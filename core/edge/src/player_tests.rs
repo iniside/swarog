@@ -403,7 +403,13 @@ async fn rate_denied_response_is_reaped_after_grace() {
 #[test]
 fn player_timing_invariants() {
     assert_eq!(PLAYER_STREAM_GRACE, Duration::from_secs(30));
-    assert_eq!(MAX_PLAYER_BIDI_STREAMS, 16);
+    assert_eq!(MAX_PLAYER_BIDI_STREAMS, 128);
+    assert_eq!(PLAYER_CONN_RECEIVE_WINDOW as usize, 16 * MAX_PLAYER_FRAME);
+    // The listener's transport carries both caps (quinn's own default connection
+    // window is unbounded, so dropping the receive_window call must fail here).
+    let cfg = format!("{:?}", player_transport_config());
+    assert!(cfg.contains("max_concurrent_bidi_streams: 128,"), "{cfg}");
+    assert!(cfg.contains(&format!("receive_window: {},", 16 * MAX_PLAYER_FRAME)), "{cfg}");
 }
 
 #[tokio::test]

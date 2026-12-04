@@ -49,8 +49,17 @@ use crate::Error;
 pub const MAX_PLAYER_FRAME: usize = 1 << 20; // 1 MiB
 
 /// Max concurrent bidirectional streams one player connection may hold open —
-/// bounds the per-connection dispatch fan-out an untrusted peer can force.
-const MAX_PLAYER_BIDI_STREAMS: u32 = 16;
+/// bounds the per-connection dispatch fan-out an untrusted peer can force. Each
+/// call opens one stream, and quinn re-grants stream credit (a MAX_STREAMS frame)
+/// once 1/8 of this cap is freed, so a larger cap means fewer credit datagrams per
+/// call. Buffered data is bounded separately by [`PLAYER_CONN_RECEIVE_WINDOW`].
+const MAX_PLAYER_BIDI_STREAMS: u32 = 128;
+
+/// Connection-level receive window of a player connection: the most data an
+/// untrusted peer can make the server buffer across ALL its streams at once
+/// (16 max frames). quinn's default connection window is unbounded, so without it
+/// the bound would be [`MAX_PLAYER_BIDI_STREAMS`] × [`MAX_PLAYER_FRAME`].
+const PLAYER_CONN_RECEIVE_WINDOW: u32 = 16 * MAX_PLAYER_FRAME as u32;
 
 /// Steady-state bound on the two PEER-controlled waits in [`serve_stream`]: the
 /// request read (peer opened a bidi stream but never sent a full frame) and the
@@ -227,10 +236,12 @@ impl PlayerServer {
     /// `tls` ([`crate::PlayerTlsConfig`]) and an EXPLICIT transport config — the
     /// internal plane keeps quinn defaults, but a public port faces untrusted,
     /// certless peers, so per-connection cost is capped: [`MAX_PLAYER_BIDI_STREAMS`]
-    /// concurrent streams, [`PLAYER_IDLE_TIMEOUT_MS`] idle reap, and the stream
+    /// concurrent streams, [`PLAYER_IDLE_TIMEOUT_MS`] idle reap, the stream
     /// receive window clamped to [`MAX_PLAYER_FRAME`] so a peer cannot make the
-    /// server buffer more than one max frame per stream. (Transport knobs, not a
-    /// rate limiter — full rate limiting is out of scope.)
+    /// server buffer more than one max frame per stream, and the connection receive
+    /// window clamped to [`PLAYER_CONN_RECEIVE_WINDOW`] so it cannot make the server
+    /// buffer more than that across all its streams. (Transport knobs, not a rate
+    /// limiter — full rate limiting is out of scope.)
     ///
     /// ADMISSION CONTROL: on top of the per-connection transport caps, the accept loop
     /// bounds the NUMBER of concurrent connections — [`PlayerServer::with_conn_limits`]'s
@@ -252,13 +263,7 @@ impl PlayerServer {
             .map_err(|e| Error::Tls(format!("quic player server config: {e}")))?;
         let mut quinn_cfg = quinn::ServerConfig::with_crypto(Arc::new(qsc));
 
-        let mut transport = quinn::TransportConfig::default();
-        transport.max_concurrent_bidi_streams(quinn::VarInt::from_u32(MAX_PLAYER_BIDI_STREAMS));
-        transport.max_idle_timeout(Some(quinn::IdleTimeout::from(quinn::VarInt::from_u32(
-            PLAYER_IDLE_TIMEOUT_MS,
-        ))));
-        transport.stream_receive_window(quinn::VarInt::from_u32(MAX_PLAYER_FRAME as u32));
-        quinn_cfg.transport_config(Arc::new(transport));
+        quinn_cfg.transport_config(Arc::new(player_transport_config()));
 
         let (endpoint, quic_rt) =
             crate::quic_rt::bind_endpoint(addr, Some(quinn_cfg), "player", Role::Player)
@@ -539,6 +544,19 @@ async fn serve_conn(
             _ = closing.wait_for(|c| *c) => return,
         }
     }
+}
+
+/// The player listener's transport config — the per-connection caps documented on
+/// [`PlayerServer::listen`].
+fn player_transport_config() -> quinn::TransportConfig {
+    let mut transport = quinn::TransportConfig::default();
+    transport.max_concurrent_bidi_streams(quinn::VarInt::from_u32(MAX_PLAYER_BIDI_STREAMS));
+    transport.max_idle_timeout(Some(quinn::IdleTimeout::from(quinn::VarInt::from_u32(
+        PLAYER_IDLE_TIMEOUT_MS,
+    ))));
+    transport.stream_receive_window(quinn::VarInt::from_u32(MAX_PLAYER_FRAME as u32));
+    transport.receive_window(quinn::VarInt::from_u32(PLAYER_CONN_RECEIVE_WINDOW));
+    transport
 }
 
 /// Reads one framed player request (capped at [`MAX_PLAYER_FRAME`]), dispatches it,
