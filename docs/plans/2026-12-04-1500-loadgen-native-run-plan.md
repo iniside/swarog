@@ -63,7 +63,8 @@ tools/, weles/, cmd/. Kept as they are: `Http`, `ensure_ca`, `RunLock`, `refuse_
    `*_RATE_LIMIT_*`/`PUSH_INVOKE_IP_*`/`PUSH_INBOUND_*` at 1000000), with native values: `DATABASE_URL`
    (decision 5), `PORT=127.0.0.1:<http_port>` and `ACCOUNTS_OIDC_ISSUER=http://localhost:<http_port>/accounts/oidc`
    (`LOADGEN_HTTP_PORT`, default 18080), `PLAYER_EDGE_ADDR=127.0.0.1:19100`, `TLS_MODE=off`,
-   `EDGE_CA_CERT`/`EDGE_CA_KEY` = the absolute `run/loadgen-ca` paths, `TOKIO_WORKER_THREADS=1`. `ACME_CACHE_DIR` is
+   `EDGE_CA_CERT`/`EDGE_CA_KEY` = the absolute `run/loadgen-ca` paths (`TOKIO_WORKER_THREADS` is set by
+   `Fleet::spawn` from the pinned set, decision 3). `ACME_CACHE_DIR` is
    skipped (read only under `TLS_MODE=acme`, `core/app/src/lib.rs:182-222`). A test parses `compose.yaml` and
    `compose.dev.yaml` and fails when a server key is neither in the native list nor in a named `NATIVE_ENV_SKIPPED`
    list with a reason, and pins the values above. The child gets only this env plus `PATH`/`SYSTEMROOT`/`TEMP` (no
