@@ -37,6 +37,9 @@ impl Remote {
         if dir.is_empty() {
             return Err("loadgen: --remote-dir / is not a checkout directory".to_string());
         }
+        if dir.split('/').skip(1).any(|segment| matches!(segment, "" | "." | "..")) {
+            return Err(format!("loadgen: --remote-dir {dir:?} has an empty, . or .. segment"));
+        }
         if dir == OPERATOR_DIR || dir.starts_with(&format!("{OPERATOR_DIR}/")) {
             return Err(format!("loadgen: --remote-dir {dir} is inside {OPERATOR_DIR}, which the run never touches"));
         }
@@ -82,11 +85,13 @@ pub fn prepare(remote: &Remote, root: &Path, out_root: &Path) -> Result<Prepared
 
 fn sync(remote: &Remote, root: &Path, out_root: &Path, commit: &str) -> Result<(), String> {
     let remote_head = parse_remote_head(&run(remote.script("{ git rev-parse -q --verify 'HEAD^{commit}' || true; }"), None)?)?;
-    let known = match &remote_head {
-        Some(old) => git(root, &["cat-file", "-e", &format!("{old}^{{commit}}")]).output().is_ok_and(|output| output.status.success()),
-        None => false,
+    let succeeds = |args: &[&str]| git(root, args).output().is_ok_and(|output| output.status.success());
+    let host_commit = match &remote_head {
+        Some(old) if !succeeds(&["cat-file", "-e", &format!("{old}^{{commit}}")]) => HostCommit::Unknown,
+        Some(old) if succeeds(&["merge-base", "--is-ancestor", "HEAD", old.as_str()]) => HostCommit::Contains,
+        _ => HostCommit::Behind,
     };
-    let Some(range) = bundle_range(remote_head.as_deref(), commit, known) else {
+    let Some(range) = bundle_range(remote_head.as_deref(), commit, host_commit) else {
         run(remote.script(&checkout_script(commit, false)), None)?;
         return Ok(());
     };
@@ -108,12 +113,25 @@ pub fn checkout_script(commit: &str, bundled: bool) -> String {
     }
 }
 
-/// The `git bundle create` range that brings a checkout at `remote_head` to `head`: none when it is there already, only
-/// the new commits when this repo knows `remote_head`, else all of `HEAD`.
-pub fn bundle_range(remote_head: Option<&str>, head: &str, remote_head_known_locally: bool) -> Option<String> {
-    match remote_head {
-        Some(old) if old == head => None,
-        Some(old) if remote_head_known_locally => Some(format!("{old}..HEAD")),
+/// What this repo knows of the host checkout's commit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostCommit {
+    /// This repo lacks it, so it cannot be a bundle prerequisite.
+    Unknown,
+    /// It has `HEAD` in its history already.
+    Contains,
+    /// `HEAD` has commits it lacks.
+    Behind,
+}
+
+/// The `git bundle create` range that brings a checkout at `remote_head` to `head`: none when the host has `head`
+/// already (`old..HEAD` would be empty, and git refuses an empty bundle), only the new commits when this repo knows
+/// `remote_head`, else all of `HEAD`.
+pub fn bundle_range(remote_head: Option<&str>, head: &str, host_commit: HostCommit) -> Option<String> {
+    match (remote_head, host_commit) {
+        (Some(old), _) if old == head => None,
+        (Some(_), HostCommit::Contains) => None,
+        (Some(old), HostCommit::Behind) => Some(format!("{old}..HEAD")),
         _ => Some("HEAD".to_string()),
     }
 }
@@ -164,11 +182,7 @@ pub struct RemoteLock {
 
 impl RemoteLock {
     fn acquire(remote: &Remote) -> Result<RemoteLock, String> {
-        let dir = quote(&remote.dir);
-        let script = format!(
-            "mkdir -p -- {dir} && cd -- {dir} && {{ [ -d .git ] || git init -q; }} && if [ -e {LOCK} ]; then echo held; else mkdir {LOCK} && echo locked; fi"
-        );
-        let reply = run(ssh_script(&remote.alias, &script), None)?;
+        let reply = run(ssh_script(&remote.alias, &lock_script(remote)), None)?;
         lock_reply(remote, &reply)?;
         Ok(RemoteLock { alias: remote.alias.clone(), path: lock_path(remote) })
     }
@@ -182,6 +196,17 @@ impl Drop for RemoteLock {
     }
 }
 
+/// Creates the checkout directory, refuses one the tool did not create (not empty, no `.git`), and takes the lock
+/// with one `mkdir`, so of two racing runs exactly one prints `locked` and the other `held`.
+pub fn lock_script(remote: &Remote) -> String {
+    let dir = quote(&remote.dir);
+    format!(
+        "mkdir -p -- {dir} && cd -- {dir} && if [ ! -d .git ] && [ -n \"$(ls -A)\" ]; then echo foreign; \
+else {{ [ -d .git ] || git init -q; }} && if mkdir {LOCK} 2>/dev/null; then echo locked; elif [ -d {LOCK} ]; then echo held; \
+else echo 'cannot create {LOCK}' >&2; exit 1; fi; fi"
+    )
+}
+
 pub fn lock_path(remote: &Remote) -> String {
     format!("{}/{LOCK}", remote.dir)
 }
@@ -190,11 +215,17 @@ fn unlock_command(alias: &str, path: &str) -> String {
     format!("ssh {alias} rmdir -- {}", quote(path))
 }
 
-/// The lock script's reply: `locked` when this run took the lock, `held` when another run holds it.
+/// The lock script's reply: `locked` when this run took the lock, `held` when another run holds it, `foreign` when the
+/// directory is not the tool's checkout.
 pub fn lock_reply(remote: &Remote, reply: &str) -> Result<(), String> {
     let path = lock_path(remote);
     match reply.trim() {
         "locked" => Ok(()),
+        "foreign" => Err(format!(
+            "loadgen run: {} on {} is not empty and not a git checkout; the run checks out only into a directory it \
+creates, so pick another --remote-dir",
+            remote.dir, remote.alias
+        )),
         "held" => Err(format!(
             "loadgen run: {path} exists on {}, so another run holds it; when no loadgen run is live, remove it with: {}",
             remote.alias,

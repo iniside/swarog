@@ -27,6 +27,9 @@ fn parse_refuses_a_remote_dir_the_host_shell_would_misread() {
         ("--smoke-only --remote bench --remote-dir /", "not a checkout"),
         ("--smoke-only --remote bench --remote-dir /opt/swarog", "never touches"),
         ("--smoke-only --remote bench --remote-dir /opt/swarog/sub", "never touches"),
+        ("--smoke-only --remote bench --remote-dir /opt//swarog", "segment"),
+        ("--smoke-only --remote bench --remote-dir /opt/./swarog", "segment"),
+        ("--smoke-only --remote bench --remote-dir /srv/../opt/swarog", "segment"),
         ("--smoke-only --remote -oProxyCommand=x", "not an ssh host alias"),
         ("--smoke-only --remote", "--remote needs a value"),
     ] {
@@ -55,10 +58,11 @@ fn dirty_paths_lists_tracked_changes_only() {
 fn bundle_range_sends_only_what_the_host_lacks() {
     let head = "a".repeat(40);
     let old = "b".repeat(40);
-    assert_eq!(bundle_range(None, &head, false), Some("HEAD".to_string()));
-    assert_eq!(bundle_range(Some(&old), &head, true), Some(format!("{old}..HEAD")));
-    assert_eq!(bundle_range(Some(&old), &head, false), Some("HEAD".to_string()), "an unknown remote commit cannot be a bundle prerequisite");
-    assert_eq!(bundle_range(Some(&head), &head, true), None);
+    assert_eq!(bundle_range(None, &head, HostCommit::Unknown), Some("HEAD".to_string()));
+    assert_eq!(bundle_range(Some(&old), &head, HostCommit::Behind), Some(format!("{old}..HEAD")));
+    assert_eq!(bundle_range(Some(&old), &head, HostCommit::Unknown), Some("HEAD".to_string()), "an unknown remote commit cannot be a bundle prerequisite");
+    assert_eq!(bundle_range(Some(&head), &head, HostCommit::Behind), None);
+    assert_eq!(bundle_range(Some(&old), &head, HostCommit::Contains), None, "old..HEAD is empty when the host is ahead of HEAD");
 }
 
 #[test]
@@ -97,6 +101,17 @@ fn a_held_lock_refuses_with_its_path_and_the_command_that_removes_it() {
 is live, remove it with: ssh bench rmdir -- '/opt/swarog-loadgen/.git/loadgen-run.lock'"
     );
     assert!(lock_reply(&bench(), "").is_err());
+    let err = lock_reply(&bench(), "foreign\n").unwrap_err();
+    assert!(err.contains("/opt/swarog-loadgen on bench is not empty and not a git checkout"), "{err}");
+}
+
+#[test]
+fn the_lock_is_taken_by_mkdir_alone_and_a_foreign_directory_is_refused_before_git_init() {
+    let script = lock_script(&bench());
+    assert!(script.contains("if mkdir .git/loadgen-run.lock 2>/dev/null; then echo locked; elif [ -d .git/loadgen-run.lock ]; then echo held;"), "{script}");
+    assert!(!script.contains("[ -e"), "a check before the mkdir races: {script}");
+    let foreign = script.find("echo foreign").unwrap();
+    assert!(foreign < script.find("git init").unwrap(), "{script}");
 }
 
 #[test]
