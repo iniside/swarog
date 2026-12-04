@@ -36,13 +36,12 @@ const DEFAULT_HTTP_PORT: &str = "18080";
 /// stack shares the Docker host's ports, so they differ from the dev stack's 8080/9100 and a local Postgres's 5432.
 const PG_PORT: &str = "15432";
 const QUIC_PORT: &str = "19100";
-/// The generators' bridge network (compose.loadgen.yaml): its subnet and its gateway, which is the host namespace the
-/// server listens in. The generators dial the server there, not at 127.0.0.1 (their own namespace).
+/// The generators' bridge network (compose.loadgen.yaml). Its gateway 172.29.93.1 is the host namespace the server
+/// listens in; the generators dial the server there by default, not at 127.0.0.1 (their own namespace).
 const GENERATOR_SUBNET: &str = "172.29.93.0/24";
-const GENERATOR_GATEWAY: &str = "172.29.93.1";
-/// The compose variable naming the host the generators dial (compose.loadgen.yaml); unset, they dial
-/// `GENERATOR_GATEWAY`. Only the run sets it: an inherited value is removed, so `config.json` names the address
-/// the generators actually dial.
+/// The compose variable naming the host the generators dial (compose.loadgen.yaml); unset, they dial the gateway.
+/// Only the run sets it: an inherited value is removed, so the dial addresses `config.json` reads from the resolved
+/// compose config are the ones the run chose.
 const SERVER_HOST_VAR: &str = "LOADGEN_SERVER_HOST";
 /// The Docker host's UDP socket buffer cap: QUIC at load overruns the 208 KiB default.
 const UDP_BUFFER_MAX: u64 = 33_554_432;
@@ -862,6 +861,16 @@ fn generator_network_mode(services: &Value) -> Value {
     }
 }
 
+/// The value after `flag` in the generators' entrypoint, from the resolved compose config: the address they dial.
+fn generator_flag(services: &Value, flag: &str) -> Value {
+    let entrypoint = services.pointer("/loadgen/entrypoint").and_then(Value::as_array);
+    let at = entrypoint.and_then(|args| args.iter().position(|arg| arg.as_str() == Some(flag)));
+    match (entrypoint, at) {
+        (Some(args), Some(at)) => args.get(at + 1).cloned().unwrap_or(Value::Null),
+        _ => Value::Null,
+    }
+}
+
 /// The host network sysctls the bench sets: both UDP buffer caps.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct NetSysctls {
@@ -954,13 +963,6 @@ fn compose_env(args: &RunArgs, server_host: Option<&str>) -> Vec<(String, String
     env
 }
 
-/// The generators' `--http-base` and `--quic-addr` as compose.loadgen.yaml builds them from `server_host`
-/// (`LOADGEN_SERVER_HOST`, else the bridge gateway).
-fn generator_addresses(server_host: Option<&str>, http_port: &str) -> (String, String) {
-    let host = server_host.unwrap_or(GENERATOR_GATEWAY);
-    (format!("http://{host}:{http_port}"), format!("{host}:{QUIC_PORT}"))
-}
-
 /// The `docker compose` arguments of the smoke generator. It is a `compose run` of the load
 /// generators' service, so it would inherit `LOADGEN_PARTY_HOLD_SECS`; the smoke checks the plain
 /// mix, and `drive` refuses `--smoke` with a hold.
@@ -1011,7 +1013,6 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     prepare_current(&current, &out_root)?;
     let config: Value = serde_json::from_str(&compose.output(&["config", "--format", "json"])?).map_err(|err| format!("loadgen run: docker compose config is not JSON: {err}"))?;
     let services = config.get("services").cloned().unwrap_or(Value::Null);
-    let (generator_http_base, generator_quic_addr) = generator_addresses(server_host, &http_port);
     write_json(
         &current.join("config.json"),
         &json!({
@@ -1022,8 +1023,8 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
                 "network_mode": generator_network_mode(&services),
                 "subnet": GENERATOR_SUBNET,
                 "ip_local_port_range": services.pointer("/loadgen/sysctls/net.ipv4.ip_local_port_range"),
-                "http_base": generator_http_base,
-                "quic_addr": generator_quic_addr,
+                "http_base": generator_flag(&services, "--http-base"),
+                "quic_addr": generator_flag(&services, "--quic-addr"),
             },
             "udp_buffers": { "rmem_max": net.rmem_max, "wmem_max": net.wmem_max },
             "server_environment": redact(services.pointer("/server/environment").unwrap_or(&Value::Null)),

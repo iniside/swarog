@@ -1,5 +1,8 @@
 use super::*;
 
+/// The gateway of the generators' bridge network in compose.loadgen.yaml.
+const GENERATOR_GATEWAY: &str = "172.29.93.1";
+
 fn args(text: &str) -> Vec<String> {
     text.split_whitespace().map(str::to_string).collect()
 }
@@ -245,16 +248,30 @@ fn the_load_profile_runs_the_stack_on_the_host_network_and_the_generators_on_a_b
 fn config_json_names_the_address_the_generators_dial() {
     let run = parse(&args("--smoke-only")).unwrap();
     assert!(compose_env(&run, None).iter().all(|(key, _)| key != SERVER_HOST_VAR), "a local run leaves the compose default");
-    assert_eq!(
-        generator_addresses(None, "18080"),
-        ("http://172.29.93.1:18080".to_string(), "172.29.93.1:19100".to_string())
-    );
     let env = compose_env(&run, Some("159.69.137.186"));
     assert!(env.contains(&(SERVER_HOST_VAR.to_string(), "159.69.137.186".to_string())));
-    assert_eq!(
-        generator_addresses(Some("159.69.137.186"), "18081"),
-        ("http://159.69.137.186:18081".to_string(), "159.69.137.186:19100".to_string())
-    );
+    let services = json!({ "loadgen": { "entrypoint": [
+        "/usr/local/bin/loadgen", "drive", "--http-base", "http://159.69.137.186:18081", "--quic-addr", "159.69.137.186:19100", "--ca", "/ca/edge-ca.crt"
+    ] } });
+    assert_eq!(generator_flag(&services, "--http-base"), json!("http://159.69.137.186:18081"));
+    assert_eq!(generator_flag(&services, "--quic-addr"), json!("159.69.137.186:19100"));
+    let cut = json!({ "loadgen": { "entrypoint": ["/usr/local/bin/loadgen", "drive", "--quic-addr"] } });
+    assert_eq!(generator_flag(&cut, "--quic-addr"), Value::Null);
+    assert_eq!(generator_flag(&json!({}), "--http-base"), Value::Null);
+}
+
+#[test]
+fn compose_drops_an_inherited_server_host_unless_the_run_sets_one() {
+    let server_host = |compose: &Compose| {
+        let command = compose.command(&["config"]);
+        let found = command.get_envs().find(|(key, _)| *key == std::ffi::OsStr::new(SERVER_HOST_VAR)).map(|(_, value)| value.map(|v| v.to_os_string()));
+        found
+    };
+    let run = parse(&args("--smoke-only")).unwrap();
+    let local = Compose { root: PathBuf::from("."), env: compose_env(&run, None) };
+    assert_eq!(server_host(&local), Some(None), "removed, so a shell value cannot reach compose");
+    let remote = Compose { root: PathBuf::from("."), env: compose_env(&run, Some("159.69.137.186")) };
+    assert_eq!(server_host(&remote), Some(Some(std::ffi::OsString::from("159.69.137.186"))));
 }
 
 #[test]
