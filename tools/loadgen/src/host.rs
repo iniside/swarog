@@ -38,7 +38,7 @@ impl Host {
             Host::Ssh { alias, dir } => {
                 let mut command = Command::new("ssh");
                 command.args(SSH_OPTIONS).arg(alias);
-                command.args(["cd".to_string(), quote(dir), "&&".to_string(), "exec".to_string(), "env".to_string()]);
+                command.args(["cd".to_string(), "--".to_string(), quote(dir), "&&".to_string(), "exec".to_string(), "env".to_string()]);
                 for key in unset {
                     command.args(["-u".to_string(), quote(key)]);
                 }
@@ -60,6 +60,13 @@ impl Host {
     }
 }
 
+/// `ssh <alias> <script>`: `script` is one command line for the host's POSIX shell.
+pub fn ssh_script(alias: &str, script: &str) -> Command {
+    let mut command = Command::new("ssh");
+    command.args(SSH_OPTIONS).arg(alias).arg(script);
+    command
+}
+
 /// `word` as one argument of a POSIX shell command line: single-quoted, each `'` closed, escaped and reopened.
 pub fn quote(word: &str) -> String {
     format!("'{}'", word.replace('\'', "'\\''"))
@@ -67,4 +74,4 @@ pub fn quote(word: &str) -> String {
 
 #[cfg(test)]
 #[path = "host_tests.rs"]
-mod tests;
+pub(crate) mod tests;

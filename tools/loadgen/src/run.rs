@@ -13,11 +13,13 @@ use serde_json::{json, Value};
 use crate::drive::FrontRatio;
 use crate::fronts::DEFAULT_API_KEY;
 use crate::host::Host;
+use crate::remote::{self, Remote};
 use crate::report::{self, GenExit, PROJECT};
 use crate::stats::unix_ms_now;
 
 pub const USAGE: &str = "loadgen run --players <n> --duration-secs <d> [--generators <g>] [--ramp-per-sec <r>] \
-[--fronts <http,quic,ws>] [--server-cpus <cpus>] [--api-key <key>] [--profile-cpu [<secs>]] [--party-hold-secs <h>] [--smoke-only] [--fresh] [--down]";
+[--fronts <http,quic,ws>] [--server-cpus <cpus>] [--api-key <key>] [--profile-cpu [<secs>]] [--party-hold-secs <h>] [--smoke-only] [--fresh] [--down] \
+[--remote <ssh-alias> [--remote-dir <absolute-dir>]]";
 
 pub const PLAYERS_PER_GENERATOR: u64 = 25_000;
 pub const QUIC_PER_GENERATOR: u64 = 10_000;
@@ -101,6 +103,9 @@ pub struct RunArgs {
     pub players_per_generator: u64,
     pub ramp_per_generator: u64,
     pub quic_players_per_generator: u64,
+    /// `--remote`: the stack runs on this ssh host; absent from `config.json` for a local run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote: Option<Remote>,
 }
 
 pub fn parse(args: &[String]) -> Result<RunArgs, String> {
@@ -111,6 +116,7 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
     let mut api_key = DEFAULT_API_KEY.to_string();
     let (mut smoke_only, mut fresh, mut down) = (false, false, false);
     let mut profile_cpu_secs = None;
+    let (mut remote_alias, mut remote_dir) = (None, None);
     let mut rest = args.iter().peekable();
     while let Some(flag) = rest.next() {
         match flag.as_str() {
@@ -121,7 +127,8 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
             }
             "--fresh" => fresh = true,
             "--down" => down = true,
-            "--players" | "--generators" | "--duration-secs" | "--ramp-per-sec" | "--fronts" | "--server-cpus" | "--api-key" | "--party-hold-secs" => {
+            "--players" | "--generators" | "--duration-secs" | "--ramp-per-sec" | "--fronts" | "--server-cpus" | "--api-key" | "--party-hold-secs"
+            | "--remote" | "--remote-dir" => {
                 let value = rest.next().ok_or_else(|| format!("loadgen: {flag} needs a value\nusage: {USAGE}"))?;
                 match flag.as_str() {
                     "--players" => players = Some(number(flag, value)?),
@@ -131,6 +138,8 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
                     "--party-hold-secs" => party_hold_secs = number(flag, value)?,
                     "--server-cpus" => server_cpus = cpus(value)?,
                     "--api-key" => api_key = value.clone(),
+                    "--remote" => remote_alias = Some(value.clone()),
+                    "--remote-dir" => remote_dir = Some(value.clone()),
                     _ => fronts = value.clone(),
                 }
             }
@@ -138,6 +147,11 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
         }
     }
     let ratio = FrontRatio::parse(&fronts)?;
+    let remote = match remote_alias {
+        Some(alias) => Some(Remote::parse(alias, remote_dir)?),
+        None if remote_dir.is_some() => return Err("loadgen: --remote-dir needs --remote".to_string()),
+        None => None,
+    };
     let mut run = RunArgs {
         players: 0,
         generators: 0,
@@ -154,6 +168,7 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
         players_per_generator: 0,
         ramp_per_generator: 0,
         quic_players_per_generator: 0,
+        remote,
     };
     if smoke_only {
         if profile_cpu_secs.is_some() {
@@ -1002,6 +1017,13 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     std::fs::create_dir_all(&out_root).map_err(|err| format!("loadgen run: create {}: {err}", out_root.display()))?;
     let _lock = RunLock::acquire(&out_root.join(".lock"))?;
     ensure_ca(&root.join("run").join("loadgen-ca"))?;
+    if let Some(target) = &args.remote {
+        let prepared = remote::prepare(target, &root, &out_root)?;
+        return Err(format!(
+            "loadgen run: {} on {} is at {}; the stack half does not run over ssh in this build, so the run stops before the stack comes up",
+            target.dir, target.alias, prepared.commit
+        ));
+    }
     let http_port = std::env::var("LOADGEN_HTTP_PORT").ok().filter(|port| !port.trim().is_empty()).unwrap_or_else(|| DEFAULT_HTTP_PORT.to_string());
     let server_host: Option<&str> = None;
     let stack = Compose { root, env: compose_env(args, server_host), host: Host::Local };

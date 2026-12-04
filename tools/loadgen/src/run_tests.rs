@@ -361,9 +361,9 @@ const COMPOSE_PREFIX: [&str; 14] = [
     "-f", "compose.yaml", "-f", "compose.dev.yaml", "-f", "compose.loadgen.yaml",
 ];
 
-const SSH_PREFIX: [&str; 15] = [
+const SSH_PREFIX: [&str; 16] = [
     "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
-    "bench", "cd", "'/srv/swarog'", "&&", "exec", "env",
+    "bench", "cd", "--", "'/srv/swarog'", "&&", "exec", "env",
 ];
 
 fn expected(prefix: &[&str], rest: &[&str]) -> Vec<String> {

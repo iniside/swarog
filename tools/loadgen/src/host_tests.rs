@@ -36,7 +36,7 @@ fn an_ssh_command_quotes_each_word_and_passes_env_before_the_program() {
         argv(&command),
         [
             "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
-            "bench", "cd", "'/srv/swarog loadgen'", "&&", "exec", "env", "-u", "'LOADGEN_SERVER_HOST'",
+            "bench", "cd", "--", "'/srv/swarog loadgen'", "&&", "exec", "env", "-u", "'LOADGEN_SERVER_HOST'",
             "'LOADGEN_API_KEY=it'\\''s key'", "'docker'", "'exec'", "'SELECT '\\''a b'\\'''",
         ]
     );
