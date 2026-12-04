@@ -81,3 +81,13 @@ _None._
   (`read_frame_budgeted` / `read_frame_max`, `core/edge/src/player.rs`) and drop the receive half without
   reading the end of the stream, and each call carries one STOP_SENDING each way; the server answers 61% of the
   client's with a RESET_STREAM while `respond` waits in `stopped()`.
+- After quic-stream-close-frames Step 1, both sides read each player stream to its end
+  (`run/loadgen/20261204-213740`, same command as `run/loadgen/20261204-210758`): all fronts 4235 ops/s (3392),
+  per front HTTP 1692 (1354), WS 1270 (1016), QUIC 1271 (1020); 763080 QUIC calls (612434). Per call the server
+  sent 2.46 datagrams in 2.45 send syscalls (4.41 / 4.40) and received 2.08 (3.62). Frames per call, sent: ack 1.46
+  (2.76), stream 1.82 (1.92), stop_sending 0 (1.01), reset_stream 0 (0.61), max_streams_bidi 0.06, immediate_ack
+  0.06; received: ack 1.88 (3.29), stream 1.00, stop_sending 0 (1.00). QUIC client p50 about 19 ms (about 327 ms),
+  p99 still about 5 s, max 9-10 s (about 5.9 s); failed calls on all fronts 6424 (4699), mostly 503/`Unavailable`.
+  Step 2 (FIN in the response packet) ended with no code change: over a real player server a small reply arrived
+  as exactly one STREAM frame on both runtimes, so the 1.82 STREAM frames sent per call are not explained yet
+  (response size or retransmits, unmeasured).

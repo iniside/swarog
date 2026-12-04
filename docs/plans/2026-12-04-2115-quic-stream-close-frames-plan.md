@@ -1,6 +1,6 @@
 # QUIC player streams: close cleanly, send FIN with the response
 
-Status: approved (owner 2026-12-04: "ok to zrobimy 1 i 2")
+Status: done (2026-12-04; Step 2 ended with no code change, see Step 3 numbers in `docs/todo/performance.md` Notes)
 
 ## Context
 
