@@ -267,7 +267,7 @@ fn compose_server_keys(text: &str) -> Vec<String> {
 }
 
 /// The native keys that differ from the compose dev profile on purpose, besides `LOAD_PROFILE`, each with the reason.
-const NATIVE_OVERRIDES: [(&str, &str); 9] = [
+const NATIVE_OVERRIDES: [(&str, &str); 8] = [
     ("DATABASE_URL", "the run database loadgen_native on the host Postgres"),
     ("ACCOUNTS_OIDC_ISSUER", "the run's HTTP port"),
     ("PORT", "loopback bind on the run's HTTP port"),
@@ -275,7 +275,6 @@ const NATIVE_OVERRIDES: [(&str, &str); 9] = [
     ("TLS_MODE", "off: the generators dial loopback"),
     ("EDGE_CA_CERT", "the run CA"),
     ("EDGE_CA_KEY", "the run CA"),
-    ("TOKIO_WORKER_THREADS", "one tokio worker for the pinned server"),
     ("DATABASE_POOL_MAX_CONNECTIONS", "load-profile raise to the run's pool"),
 ];
 
@@ -334,7 +333,6 @@ fn the_native_server_env_is_pinned() {
         ("TLS_MODE", "off".to_string()),
         ("EDGE_CA_CERT", ca.join("edge-ca.crt").display().to_string()),
         ("EDGE_CA_KEY", ca.join("edge-ca.key").display().to_string()),
-        ("TOKIO_WORKER_THREADS", "1".to_string()),
         ("ACCOUNTS_OIDC_ISSUER", "http://localhost:18080/accounts/oidc".to_string()),
         ("ACCOUNTS_SIGNING_KEK", "c3dhcm9nLWRldi1hY2NvdW50cy1zaWduaW5nLWtlayE=".to_string()),
         ("LORE_LOGIN_AUDIENCE", "lore-cli".to_string()),
@@ -580,9 +578,11 @@ fn the_run_database_needs_the_extension_and_the_reset_grant() {
 
 const FLEET_HELPER_ENV: &str = "LOADGEN_NATIVE_FLEET_HELPER";
 const FLEET_OUT_ENV: &str = "LOADGEN_NATIVE_FLEET_OUT";
+const FLEET_TRIGGER_ENV: &str = "LOADGEN_NATIVE_FLEET_TRIGGER";
 
-/// Not a test on its own: the body of a fleet child. It writes its `TOKIO_WORKER_THREADS` to `FLEET_OUT_ENV`, then
-/// exits with the code `exit:<n>` names, or sleeps for a minute on `hang`.
+/// Not a test on its own: the body of a fleet child. It writes its `TOKIO_WORKER_THREADS` to `FLEET_OUT_ENV`, waits
+/// for the file `FLEET_TRIGGER_ENV` names to exist, then exits with the code `exit:<n>` names, or sleeps on `hang`.
+/// The minute-long sleeps are hang guards only: no test outcome waits for one to end.
 #[test]
 fn fleet_helper() {
     let Some(mode) = std::env::var_os(FLEET_HELPER_ENV) else {
@@ -592,6 +592,12 @@ fn fleet_helper() {
     if let Some(out) = std::env::var_os(FLEET_OUT_ENV) {
         let workers = std::env::var("TOKIO_WORKER_THREADS").unwrap_or_default();
         std::fs::write(out, workers).unwrap();
+    }
+    if let Some(trigger) = std::env::var_os(FLEET_TRIGGER_ENV) {
+        let guard = Instant::now() + Duration::from_secs(60);
+        while !Path::new(&trigger).exists() && Instant::now() < guard {
+            thread::sleep(Duration::from_millis(10));
+        }
     }
     if let Some(code) = mode.strip_prefix("exit:") {
         std::process::exit(code.parse().unwrap());
@@ -626,14 +632,29 @@ fn read_when_written(path: &Path) -> String {
     }
 }
 
+fn fleet_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("loadgen-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn stats_rows(stats: Vec<u8>) -> Vec<serde_json::Value> {
+    String::from_utf8(stats).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+}
+
+fn pids_of(rows: &[serde_json::Value], role: &str) -> BTreeSet<u64> {
+    rows.iter().filter(|row| row["role"] == role).map(|row| row["pid"].as_u64().unwrap()).collect()
+}
+
+fn gen_exit(name: &str, state: &str, exit_code: Option<i64>) -> GenExit {
+    GenExit { name: name.to_string(), state: state.to_string(), exit_code }
+}
+
 #[test]
 fn the_fleet_turns_exits_into_gen_exits_and_kills_a_generator_past_the_drain_grace() {
-    let dir = std::env::temp_dir().join(format!("loadgen-fleet-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = fleet_dir("fleet");
     let (server_out, hang_out) = (dir.join("server.txt"), dir.join("hang.txt"));
-    for path in [&server_out, &hang_out] {
-        let _ = std::fs::remove_file(path);
-    }
     let all = logical_cpus().unwrap();
     let server_cpu = CpuSet::single(all.iter().last().unwrap());
     let mut fleet = Fleet::new().unwrap();
@@ -641,32 +662,60 @@ fn the_fleet_turns_exits_into_gen_exits_and_kills_a_generator_past_the_drain_gra
     let ok = fleet.spawn(Role::Generator, "gen-0", fleet_child("exit:0", None), &all).unwrap();
     let failed = fleet.spawn(Role::Generator, "gen-1", fleet_child("exit:3", None), &all).unwrap();
     let hung = fleet.spawn(Role::Generator, "gen-2", fleet_child("hang", Some(&hang_out)), &all).unwrap();
-    assert_eq!(read_when_written(&server_out), "1");
-    assert_eq!(read_when_written(&hang_out), all.len().to_string());
+    assert_eq!((server.worker_threads, hung.worker_threads), (1, all.len()));
+    assert_eq!(read_when_written(&server_out), server.worker_threads.to_string());
+    assert_eq!(read_when_written(&hang_out), hung.worker_threads.to_string());
 
-    let timing = DriveTiming { duration: Duration::ZERO, drain_grace: Duration::from_secs(2), sample_every: Duration::from_millis(200) };
+    // The grace "expires" once only gen-2 runs and three passes have sampled, not on a clock.
+    let timing = DriveTiming { duration: Duration::ZERO, drain_grace: Duration::from_secs(3600), sample_every: Duration::from_millis(50) };
     let mut stats = Vec::new();
-    let mut ticks = 0;
-    let started = Instant::now();
-    let exits = fleet.drive(timing, &mut stats, |_| ticks += 1);
-    let took = started.elapsed();
+    let (mut ticks, mut passes) = (0, 0);
+    let outcome = fleet.drive_until(timing, &mut stats, |_| ticks += 1, |_, running| {
+        passes += 1;
+        running == 1 && passes >= 3
+    });
 
-    assert!(took >= timing.drain_grace && took < Duration::from_secs(30), "drive took {took:?}");
-    assert!(ticks >= 5, "{ticks} ticks in {took:?}");
-    let row = |name: &str, state: &str, exit_code: Option<i64>| GenExit { name: name.to_string(), state: state.to_string(), exit_code };
-    assert_eq!(exits, vec![row("gen-0", "exited", Some(0)), row("gen-1", "exited", Some(3)), row("gen-2", "killed", None)]);
+    assert!(ticks >= 3, "{ticks} ticks");
+    assert!(outcome.server_exit.is_none());
+    assert_eq!(outcome.generators, vec![gen_exit("gen-0", "exited", Some(0)), gen_exit("gen-1", "exited", Some(3)), gen_exit("gen-2", "killed", None)]);
     assert!(fleet.server_exit().unwrap().is_none(), "the drive leaves the server running");
 
-    let rows: Vec<serde_json::Value> =
-        String::from_utf8(stats).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
-    let pids_of = |role: &str| -> BTreeSet<u64> {
-        rows.iter().filter(|row| row["role"] == role).map(|row| row["pid"].as_u64().unwrap()).collect()
-    };
-    assert_eq!(pids_of("server"), BTreeSet::from([u64::from(server)]));
-    let generators = pids_of("generator");
-    assert!(generators.contains(&u64::from(hung)), "generator rows {generators:?}");
-    assert!(generators.is_subset(&BTreeSet::from([u64::from(ok), u64::from(failed), u64::from(hung)])), "{generators:?}");
+    let rows = stats_rows(stats);
+    assert_eq!(pids_of(&rows, "server"), BTreeSet::from([u64::from(server.pid)]));
+    let generators = pids_of(&rows, "generator");
+    assert!(generators.contains(&u64::from(hung.pid)), "generator rows {generators:?}");
+    assert!(generators.is_subset(&BTreeSet::from([u64::from(ok.pid), u64::from(failed.pid), u64::from(hung.pid)])), "{generators:?}");
     assert!(rows.iter().all(|row| row.as_object().unwrap().len() == 4 && row["t_ms"].is_u64() && row["cpu_pct"].as_f64().unwrap() >= 0.0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_server_exit_mid_drive_ends_the_drive_and_is_returned() {
+    let dir = fleet_dir("fleet-server-exit");
+    let (server_out, trigger) = (dir.join("server.txt"), dir.join("exit-now"));
+    let all = logical_cpus().unwrap();
+    let mut fleet = Fleet::new().unwrap();
+    let mut server_child = fleet_child("exit:7", Some(&server_out));
+    server_child.env(FLEET_TRIGGER_ENV, &trigger);
+    let server = fleet.spawn(Role::Server, "server", server_child, &CpuSet::single(all.iter().last().unwrap())).unwrap();
+    fleet.spawn(Role::Generator, "gen-0", fleet_child("hang", None), &all).unwrap();
+    read_when_written(&server_out);
+
+    // The server exits once the second pass has sampled it; the grace never expires, so only the server's exit
+    // ends this drive before the hung generator's one-minute hang guard.
+    let timing = DriveTiming { duration: Duration::ZERO, drain_grace: Duration::from_secs(3600), sample_every: Duration::from_millis(50) };
+    let mut stats = Vec::new();
+    let mut ticks = 0;
+    let outcome = fleet.drive_until(timing, &mut stats, |_| {
+        ticks += 1;
+        if ticks == 2 {
+            std::fs::write(&trigger, "").unwrap();
+        }
+    }, |_, _| false);
+
+    assert_eq!(outcome.server_exit.and_then(|status| status.code()), Some(7), "{outcome:?}");
+    assert_eq!(outcome.generators, vec![gen_exit("gen-0", "killed", None)]);
+    assert_eq!(pids_of(&stats_rows(stats), "server"), BTreeSet::from([u64::from(server.pid)]));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

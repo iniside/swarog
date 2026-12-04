@@ -693,7 +693,7 @@ pub struct ServerEnvInputs<'a> {
 }
 
 /// The native server's whole env besides `INHERITED_ENV`: the dev profile of `compose.yaml` + `compose.dev.yaml`
-/// and the load profile, with loopback binds, the run CA and one tokio worker.
+/// and the load profile, with loopback binds and the run CA. `Fleet::spawn` sets `TOKIO_WORKER_THREADS`.
 pub fn server_env(inputs: &ServerEnvInputs) -> Result<Vec<(&'static str, String)>, String> {
     for path in [inputs.ca_cert, inputs.ca_key] {
         if !path.is_absolute() {
@@ -709,7 +709,6 @@ pub fn server_env(inputs: &ServerEnvInputs) -> Result<Vec<(&'static str, String)
         ("TLS_MODE", "off".to_string()),
         ("EDGE_CA_CERT", inputs.ca_cert.display().to_string()),
         ("EDGE_CA_KEY", inputs.ca_key.display().to_string()),
-        ("TOKIO_WORKER_THREADS", "1".to_string()),
         ("ACCOUNTS_OIDC_ISSUER", format!("http://localhost:{port}/accounts/oidc")),
     ];
     env.extend(DEV_PROFILE.iter().chain(LOAD_PROFILE.iter()).map(|(key, value)| (*key, value.to_string())));
@@ -1177,6 +1176,20 @@ pub struct DriveTiming {
     pub sample_every: Duration,
 }
 
+/// What a drive saw: every generator's exit, and the server's exit status when the server exited during the drive.
+#[derive(Debug)]
+pub struct DriveOutcome {
+    pub generators: Vec<GenExit>,
+    pub server_exit: Option<ExitStatus>,
+}
+
+/// A spawned child: its pid and the `TOKIO_WORKER_THREADS` it got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spawned {
+    pub pid: u32,
+    pub worker_threads: usize,
+}
+
 struct Member {
     role: Role,
     name: String,
@@ -1203,15 +1216,16 @@ impl Fleet {
     }
 
     /// Spawns `command` pinned to `cpus` with `TOKIO_WORKER_THREADS` set to the set's size: on Windows the pinned
-    /// mask does not size a runtime. Returns the pid.
-    pub fn spawn(&mut self, role: Role, name: &str, mut command: Command, cpus: &CpuSet) -> Result<u32, String> {
-        command.env("TOKIO_WORKER_THREADS", cpus.len().to_string());
+    /// mask does not size a runtime. The fleet is the one place that sets it.
+    pub fn spawn(&mut self, role: Role, name: &str, mut command: Command, cpus: &CpuSet) -> Result<Spawned, String> {
+        let worker_threads = cpus.len();
+        command.env("TOKIO_WORKER_THREADS", worker_threads.to_string());
         let program = command.get_program().to_string_lossy().into_owned();
         let child = spawn_pinned(command, cpus, &self.group)
             .map_err(|err| format!("loadgen run: spawn {} {name} ({program}) on cpus {cpus}: {err}", role.as_str()))?;
         let pid = child.id();
         self.members.push(Member { role, name: name.to_string(), child, status: None, killed: false, last_cpu: None });
-        Ok(pid)
+        Ok(Spawned { pid, worker_threads })
     }
 
     /// The server's exit status once it has exited; `None` while it runs.
@@ -1225,13 +1239,34 @@ impl Fleet {
     }
 
     /// Samples CPU and calls `tick` (with the time since the drive started) every `sample_every` until every
-    /// generator has exited; generators still running `duration + drain_grace` after the start are killed and
-    /// recorded `killed`, whatever exit code the OS reports for them (a Job Object kill exits with 0).
-    pub fn drive(&mut self, timing: DriveTiming, stats: &mut dyn Write, mut tick: impl FnMut(Duration)) -> Vec<GenExit> {
+    /// generator has exited. Generators still running `duration + drain_grace` after the start are killed and
+    /// recorded `killed`, whatever exit code the OS then reports (1 from `TerminateProcess` on Windows, a signal on
+    /// Unix). The server is reaped every pass: once it has exited it is no longer sampled, the generators still
+    /// running are killed and the drive returns its exit status so the caller can abort the run.
+    pub fn drive(&mut self, timing: DriveTiming, stats: &mut dyn Write, tick: impl FnMut(Duration)) -> DriveOutcome {
+        let deadline = Instant::now() + timing.duration + timing.drain_grace;
+        self.drive_until(timing, stats, tick, |now, _| now >= deadline)
+    }
+
+    /// `drive` with the kill decision injected: `past_grace(now, running)` is asked once per pass while
+    /// generators run, and `true` kills them.
+    fn drive_until(
+        &mut self,
+        timing: DriveTiming,
+        stats: &mut dyn Write,
+        mut tick: impl FnMut(Duration),
+        mut past_grace: impl FnMut(Instant, usize) -> bool,
+    ) -> DriveOutcome {
         let start = Instant::now();
-        let deadline = start + timing.duration + timing.drain_grace;
         loop {
             let tick_start = Instant::now();
+            let server_exit = match self.server_exit() {
+                Ok(status) => status,
+                Err(err) => {
+                    eprintln!("{err}");
+                    None
+                }
+            };
             self.sample_cpu(start, stats);
             tick(start.elapsed());
             let mut running = 0;
@@ -1239,22 +1274,35 @@ impl Fleet {
                 match reap(member) {
                     Ok(None) => running += 1,
                     Ok(Some(_)) => {}
-                    Err(err) => eprintln!("{err}"),
+                    // Unknown counts as running: the kill below still reaches it.
+                    Err(err) => {
+                        eprintln!("{err}");
+                        running += 1;
+                    }
                 }
+            }
+            if let Some(status) = server_exit {
+                eprintln!("loadgen run: the server exited ({status}) during the drive; killing {running} running generators");
+                self.kill_generators();
+                return DriveOutcome { generators: self.generator_exits(), server_exit: Some(status) };
             }
             if running == 0 {
                 break;
             }
-            if Instant::now() >= deadline {
+            if past_grace(Instant::now(), running) {
                 eprintln!("loadgen run: {running} generators still run {}s past --duration-secs; killing them", timing.drain_grace.as_secs());
-                for member in self.members.iter_mut().filter(|member| member.role == Role::Generator && member.status.is_none()) {
-                    kill(member);
-                }
+                self.kill_generators();
                 break;
             }
             std::thread::sleep(timing.sample_every.saturating_sub(tick_start.elapsed()));
         }
-        self.generator_exits()
+        DriveOutcome { generators: self.generator_exits(), server_exit: None }
+    }
+
+    fn kill_generators(&mut self) {
+        for member in self.members.iter_mut().filter(|member| member.role == Role::Generator && member.status.is_none()) {
+            kill(member);
+        }
     }
 
     fn generator_exits(&self) -> Vec<GenExit> {
@@ -1313,7 +1361,13 @@ fn reap(member: &mut Member) -> Result<Option<ExitStatus>, String> {
     Ok(member.status)
 }
 
+/// Kills `member` unless it has already exited; a child that exits between this `try_wait` and the kill is still
+/// recorded killed.
 fn kill(member: &mut Member) {
+    if let Ok(Some(status)) = member.child.try_wait() {
+        member.status = Some(status);
+        return;
+    }
     member.killed = true;
     if let Err(err) = member.child.kill() {
         eprintln!("loadgen run: kill {} {}: {err}", member.role.as_str(), member.name);
