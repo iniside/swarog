@@ -1,10 +1,12 @@
 //! `loadgen run`: the host-side orchestrator. It brings up the load profile in its own compose project,
 //! runs one smoke generator and then the scaled generators, samples the containers, and writes the run directory.
 
+use std::collections::VecDeque;
 use std::fs::OpenOptions;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -153,6 +155,9 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
         None if remote_dir.is_some() => return Err("loadgen: --remote-dir needs --remote".to_string()),
         None => None,
     };
+    if remote.is_some() && profile_cpu_secs.is_some() {
+        return Err("loadgen: --profile-cpu does not run with --remote in this build: the perf window and the perf files are not wired for a remote stack yet".to_string());
+    }
     let mut run = RunArgs {
         players: 0,
         generators: 0,
@@ -373,19 +378,33 @@ impl Compose {
         Compose { root: self.root.clone(), env, host: self.host.clone() }
     }
 
+    /// Runs one compose call with stdout and stderr shown as they come. Over ssh stderr is also kept, so the error of a
+    /// failed remote step carries the end of what the host said.
     fn status(&self, args: &[&str]) -> Result<(), String> {
         let on = self.host.on();
-        let status = self.command(args).status().map_err(|err| format!("loadgen run: start docker compose {}{on}: {err}", args.join(" ")))?;
+        let command = self.command(args);
+        if self.host == Host::Local {
+            let mut command = command;
+            let status = command.status().map_err(|err| format!("loadgen run: start docker compose {}{on}: {err}", args.join(" ")))?;
+            return if status.success() { Ok(()) } else { Err(format!("loadgen run: docker compose {}{on} exited with {status}", args.join(" "))) };
+        }
+        let (status, tail) = status_keeping_stderr(command).map_err(|err| format!("loadgen run: start docker compose {}{on}: {err}", args.join(" ")))?;
         if status.success() {
             Ok(())
         } else {
-            Err(format!("loadgen run: docker compose {}{on} exited with {status}", args.join(" ")))
+            Err(format!("loadgen run: docker compose {}{on} exited with {status}; the end of its stderr:\n{tail}", args.join(" ")))
         }
     }
 
     fn output(&self, args: &[&str]) -> Result<String, String> {
+        self.output_by(args, None)
+    }
+
+    /// `output`, killed over ssh once it outlives `deadline` (`sample_output`).
+    fn output_by(&self, args: &[&str], deadline: Option<Instant>) -> Result<String, String> {
         let on = self.host.on();
-        let output = self.command(args).output().map_err(|err| format!("loadgen run: start docker compose {}{on}: {err}", args.join(" ")))?;
+        let what = format!("docker compose {}{on}", args.join(" "));
+        let output = sample_output(&self.host, self.command(args), deadline, &what)?;
         if output.status.success() {
             Ok(String::from_utf8_lossy(&output.stdout).into_owned())
         } else {
@@ -399,7 +418,11 @@ impl Compose {
     }
 
     fn psql(&self, sql: &str) -> Result<String, String> {
-        self.output(&psql_args(false, sql).iter().map(String::as_str).collect::<Vec<_>>())
+        self.psql_by(sql, None)
+    }
+
+    fn psql_by(&self, sql: &str, deadline: Option<Instant>) -> Result<String, String> {
+        self.output_by(&psql_args(false, sql).iter().map(String::as_str).collect::<Vec<_>>(), deadline)
     }
 
     /// Like `psql`, in a session whose transactions are read-only: the server refuses any write in `sql`.
@@ -420,6 +443,19 @@ fn psql_args(read_only: bool, sql: &str) -> Vec<String> {
     args
 }
 
+/// The server's address when the stack runs on this machine.
+const LOCAL_SERVER_HOST: &str = "127.0.0.1";
+
+/// The address the run's HTTP client binds: the unspecified address of the family the generators dial
+/// (`exposure::dial_family`). Bound to one family the client connects over that family alone, so the host's nft
+/// table, which accepts only the owner's address of that family, lets `/readyz` and `/metrics` through.
+fn http_bind_address(server_host: &str) -> IpAddr {
+    match exposure::dial_family(server_host) {
+        exposure::Family::V4 => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        exposure::Family::V6 => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+    }
+}
+
 struct Http {
     runtime: tokio::runtime::Runtime,
     client: reqwest::Client,
@@ -427,14 +463,16 @@ struct Http {
 }
 
 impl Http {
-    fn new(port: &str) -> Result<Http, String> {
+    /// The client of the server at `server_host` (`LOCAL_SERVER_HOST`, or the generators' dial address on the stack host).
+    fn new(server_host: &str, port: &str) -> Result<Http, String> {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|err| format!("loadgen run: start the runtime: {err}"))?;
         let client = reqwest::Client::builder()
             .no_proxy()
+            .local_address(http_bind_address(server_host))
             .timeout(Duration::from_secs(10))
             .build()
             .map_err(|err| format!("loadgen run: build the HTTP client: {err}"))?;
-        Ok(Http { runtime, client, base: format!("http://127.0.0.1:{port}") })
+        Ok(Http { runtime, client, base: format!("http://{server_host}:{port}") })
     }
 
     fn get(&self, path: &str) -> Result<(u16, String), String> {
@@ -572,8 +610,8 @@ fn snapshot(compose: &Compose, http: &Http, dir: &Path, phase: &str) -> Result<V
 }
 
 /// Appends this tick's backend wait counts, stamped with the seconds since the drive started.
-fn sample_waits(compose: &Compose, at: f64, out: &mut std::fs::File) -> Result<(), String> {
-    let rows: Value = serde_json::from_str(compose.psql(PG_WAIT_SQL)?.trim()).map_err(|err| format!("loadgen run: the wait sample is not JSON: {err}"))?;
+fn sample_waits(compose: &Compose, at: f64, deadline: Instant, out: &mut std::fs::File) -> Result<(), String> {
+    let rows: Value = serde_json::from_str(compose.psql_by(PG_WAIT_SQL, Some(deadline))?.trim()).map_err(|err| format!("loadgen run: the wait sample is not JSON: {err}"))?;
     append_line(out, &json!({"t": at, "rows": rows}))
 }
 
@@ -604,15 +642,16 @@ fn append_line(file: &mut std::fs::File, value: &Value) -> Result<(), String> {
     writeln!(file, "{value}").map_err(|err| format!("loadgen run: append a sample: {err}"))
 }
 
-fn sample_docker(compose: &Compose, at: f64, out: &mut std::fs::File) -> Result<(), String> {
-    let ids: Vec<String> = compose.output(&["ps", "-q"])?.lines().map(str::trim).filter(|id| !id.is_empty()).map(str::to_string).collect();
+/// Appends one `docker stats` sample of `services` (every service when empty) of `compose`'s project on its host.
+fn sample_docker(compose: &Compose, services: &[&str], at: f64, deadline: Instant, out: &mut std::fs::File) -> Result<(), String> {
+    let ids: Vec<String> = compose.output_by(&docker_sample_ps(services), Some(deadline))?.lines().map(str::trim).filter(|id| !id.is_empty()).map(str::to_string).collect();
     if ids.is_empty() {
         return Ok(());
     }
     let on = compose.host.on();
-    let output = stats_command(&compose.host, &ids).output().map_err(|err| format!("loadgen run: start docker stats{on}: {err}"))?;
+    let output = sample_output(&compose.host, stats_command(&compose.host, &ids), Some(deadline), &format!("docker stats{on}"))?;
     if !output.status.success() {
-        return Err(format!("loadgen run: docker stats{on} exited with {}", output.status));
+        return Err(format!("loadgen run: docker stats{on} exited with {}: {}", output.status, String::from_utf8_lossy(&output.stderr).trim()));
     }
     for line in String::from_utf8_lossy(&output.stdout).lines().filter(|line| !line.trim().is_empty()) {
         let Ok(Value::Object(mut sample)) = serde_json::from_str::<Value>(line) else { continue };
@@ -620,6 +659,119 @@ fn sample_docker(compose: &Compose, at: f64, out: &mut std::fs::File) -> Result<
         append_line(out, &Value::Object(sample))?;
     }
     Ok(())
+}
+
+/// The `docker compose` arguments that list the running containers of `services` (all when empty).
+fn docker_sample_ps<'a>(services: &[&'a str]) -> Vec<&'a str> {
+    let mut args = vec!["ps", "-q"];
+    args.extend(services);
+    args
+}
+
+/// The projects each tick samples with `docker stats`, which sees only its own host's containers: the whole project
+/// when both run on one host; else the server and Postgres on the stack's host and the generators here, each sample
+/// stamped with the same tick.
+fn docker_sampled<'a>(stack: &'a Compose, generators: &'a Compose) -> Vec<(&'a Compose, &'static [&'static str])> {
+    if stack.host == generators.host {
+        vec![(stack, &[])]
+    } else {
+        vec![(stack, &["postgres", "server"]), (generators, &[GENERATOR_SERVICE])]
+    }
+}
+
+/// The generators' compose service; every other service of the project is the stack's.
+const GENERATOR_SERVICE: &str = "loadgen";
+
+/// The compose calls `verb services`: one when the stack and the generators share a host, the services in their
+/// order; else one per host, `GENERATOR_SERVICE` with the generators and the rest with the stack (a host with none
+/// gets no call).
+fn per_host<'a>(stack: &'a Compose, generators: &'a Compose, verb: &[&'a str], services: &[&'a str]) -> Vec<(&'a Compose, Vec<&'a str>)> {
+    let call = |compose: &'a Compose, generator_side: Option<bool>| {
+        let picked = services.iter().copied().filter(|service| generator_side.is_none_or(|side| (*service == GENERATOR_SERVICE) == side));
+        (compose, verb.iter().copied().chain(picked).collect::<Vec<_>>())
+    };
+    if stack.host == generators.host {
+        return vec![call(stack, None)];
+    }
+    [call(stack, Some(false)), call(generators, Some(true))].into_iter().filter(|(_, args)| args.len() > verb.len()).collect()
+}
+
+/// Runs `command` with stdout inherited and stderr shown line by line as it comes; returns its exit status and the last
+/// `STDERR_TAIL_LINES` lines of its stderr.
+fn status_keeping_stderr(mut command: Command) -> std::io::Result<(ExitStatus, String)> {
+    let mut child = command.stderr(Stdio::piped()).spawn()?;
+    let mut tail: VecDeque<String> = VecDeque::new();
+    if let Some(stderr) = child.stderr.take() {
+        let mut reader = BufReader::new(stderr);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            match reader.read_until(b'\n', &mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    let text = String::from_utf8_lossy(&line).trim_end().to_string();
+                    eprintln!("{text}");
+                    if tail.len() == STDERR_TAIL_LINES {
+                        tail.pop_front();
+                    }
+                    tail.push_back(text);
+                }
+            }
+        }
+    }
+    let status = child.wait()?;
+    Ok((status, Vec::from(tail).join("\n")))
+}
+
+const STDERR_TAIL_LINES: usize = 20;
+
+/// The output of `command` (`what` names it in errors). Over ssh the call is killed once it outlives `deadline`, so a
+/// stalled host costs one missed sample, not the run; a local call, and any call without a deadline, runs to its end.
+fn sample_output(host: &Host, mut command: Command, deadline: Option<Instant>, what: &str) -> Result<Output, String> {
+    let deadline = match (host, deadline) {
+        (Host::Ssh { .. }, Some(deadline)) => deadline,
+        _ => return command.output().map_err(|err| format!("loadgen run: start {what}: {err}")),
+    };
+    let mut child =
+        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|err| format!("loadgen run: start {what}: {err}"))?;
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let stdout = drain(child.stdout.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>));
+    let stderr = drain(child.stderr.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>));
+    let status = loop {
+        match child.try_wait().map_err(|err| format!("loadgen run: wait for {what}: {err}"))? {
+            Some(status) => break status,
+            None if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("loadgen run: {what} outlived its sampling tick and was killed; this sample is missed"));
+            }
+            None => std::thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    let joined = |reader: std::thread::JoinHandle<Vec<u8>>| reader.join().unwrap_or_default();
+    Ok(Output { status, stdout: joined(stdout), stderr: joined(stderr) })
+}
+
+/// With the stack on another host the local project may hold only generators: `docker-stats.jsonl` keys samples by
+/// container name, and a local server or Postgres would merge with the host's in the report.
+fn refuse_local_stack(generators: &Compose) -> Result<(), String> {
+    let left = generators.output(&["ps", "-a", "-q", "postgres", "server", "perf"])?;
+    if left.trim().is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "loadgen run: the local {PROJECT} project still has server, Postgres or perf containers, whose stats would merge \
+with the stack host's; remove them first (docker compose -p {PROJECT} down)"
+        ))
+    }
 }
 
 /// One `docker stats` sample of the containers `ids` on `host`.
@@ -662,14 +814,17 @@ fn drive_generators(stack: &Compose, generators: &Compose, http: &Http, dir: &Pa
     let mut replicas = Vec::new();
     loop {
         let tick = Instant::now();
+        let tick_end = tick + SAMPLE_EVERY;
         let at = start.elapsed().as_secs_f64();
-        if let Err(err) = sample_docker(stack, at, &mut stats) {
-            eprintln!("{err}");
+        for (compose, services) in docker_sampled(stack, generators) {
+            if let Err(err) = sample_docker(compose, services, at, tick_end, &mut stats) {
+                eprintln!("{err}");
+            }
         }
         if let Err(err) = sample_metrics(http, &mut samples) {
             eprintln!("{err}");
         }
-        if let Err(err) = sample_waits(stack, at, &mut waits) {
+        if let Err(err) = sample_waits(stack, at, tick_end, &mut waits) {
             eprintln!("{err}");
         }
         // A failed poll is a missed sample: before the stop the next poll decides; after it the states are only
@@ -965,8 +1120,42 @@ fn sysctl_read_command(host: &Host) -> Command {
     host.command("docker", &["run", "--rm", "--network", "host", ALPINE_IMAGE, "sysctl", "net.core.rmem_max", "net.core.wmem_max"], &[], &[], None)
 }
 
-/// The variables compose.loadgen.yaml reads: the generators' load, API key and server host (only when
-/// `server_host` is set), the server's CPU limit and cargo profile, and the perf window.
+/// Every variable compose.loadgen.yaml reads (a test pins the list against the file).
+const COMPOSE_VARS: [&str; 13] = [
+    "LOADGEN_SERVER_PROFILE",
+    "LOADGEN_HTTP_PORT",
+    "LOADGEN_SERVER_CPUS",
+    "LOADGEN_SERVER_MEM",
+    "LOADGEN_SERVER_HOST",
+    "LOADGEN_FRONTS",
+    "LOADGEN_API_KEY",
+    "LOADGEN_PLAYERS",
+    "LOADGEN_RAMP_PER_SEC",
+    "LOADGEN_DURATION_SECS",
+    "LOADGEN_PARTY_HOLD_SECS",
+    "LOADGEN_PROFILE_AT_UNIX",
+    "LOADGEN_PROFILE_SECS",
+];
+
+/// The environment of every compose call of the run, on either host: each `COMPOSE_VARS` variable this process has
+/// (`lookup`), with the run's own values (`compose_env` and `http_port`) on top. The server host is the run's alone:
+/// a shell value is never forwarded, and `Compose::command` removes it when the run sets none. A local call inherits
+/// the same values anyway; over ssh this list is all the host's compose sees.
+fn run_env(args: &RunArgs, server_host: Option<&str>, http_port: &str, lookup: impl Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+    let mut own = compose_env(args, server_host);
+    own.push(("LOADGEN_HTTP_PORT".to_string(), http_port.to_string()));
+    let mut env: Vec<(String, String)> = COMPOSE_VARS
+        .iter()
+        .filter(|key| **key != SERVER_HOST_VAR && !own.iter().any(|(name, _)| name == *key))
+        .filter_map(|key| lookup(key).map(|value| (key.to_string(), value)))
+        .collect();
+    env.extend(own);
+    env
+}
+
+/// The run's own values of compose.loadgen.yaml's variables: the generators' load, API key and server host (only
+/// when `server_host` is set), the server's CPU limit and cargo profile, and the perf window's length. `run_env`
+/// adds the HTTP port and the inherited rest.
 fn compose_env(args: &RunArgs, server_host: Option<&str>) -> Vec<(String, String)> {
     let server_profile = if args.profile_cpu_secs.is_some() { SERVER_PROFILE_PROFILING } else { SERVER_PROFILE_DEFAULT };
     let mut env = vec![
@@ -1006,6 +1195,14 @@ fn finish(dir: &Path) -> Result<PathBuf, String> {
     Ok(markdown)
 }
 
+/// The `services` of `compose`'s resolved config on its host.
+fn compose_services(compose: &Compose) -> Result<Value, String> {
+    let on = compose.host.on();
+    let config: Value =
+        serde_json::from_str(&compose.output(&["config", "--format", "json"])?).map_err(|err| format!("loadgen run: docker compose config{on} is not JSON: {err}"))?;
+    Ok(config.get("services").cloned().unwrap_or(Value::Null))
+}
+
 /// A port of the run as nft and the listener check take it.
 fn port_number(port: &str) -> Result<u16, String> {
     port.trim().parse().map_err(|err| format!("loadgen run: port {port:?} is not a port number: {err}"))
@@ -1037,25 +1234,27 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
         Some(target) => Some(remote::prepare(target, &root, &out_root)?),
         None => None,
     };
-    if let (Some(target), Some(prepared)) = (&args.remote, &prepared) {
-        return Err(format!(
-            "loadgen run: {} on {} is at {}; the stack half does not run over ssh in this build, so the run stops before the stack comes up",
-            target.dir, target.alias, prepared.commit
-        ));
+    // The stack half runs on the --remote host, the generators always here, dialling the host's address.
+    let server_host = prepared.as_ref().map(|prepared| prepared.server_host.as_str());
+    let env = run_env(args, server_host, &http_port, |key| std::env::var(key).ok());
+    let stack = Compose { root, env: env.clone(), host: args.remote.as_ref().map_or(Host::Local, Remote::host) };
+    let generators = Compose { root: stack.root.clone(), env, host: Host::Local };
+    let http = Http::new(server_host.unwrap_or(LOCAL_SERVER_HOST), &http_port)?;
+    if stack.host != generators.host {
+        refuse_local_stack(&generators)?;
     }
-    let server_host: Option<&str> = None;
-    let stack = Compose { root, env: compose_env(args, server_host), host: Host::Local };
-    let generators = Compose { root: stack.root.clone(), env: stack.env.clone(), host: Host::Local };
-    let http = Http::new(&http_port)?;
     if args.fresh {
         stack.status(&["down", "-v"])?;
     }
-    if args.profile_cpu_secs.is_some() {
-        stack.status(&["build", "server", "loadgen", "perf"])?;
-    } else {
-        stack.status(&["build", "server", "loadgen"])?;
+    let images: &[&str] = if args.profile_cpu_secs.is_some() { &["server", "loadgen", "perf"] } else { &["server", "loadgen"] };
+    for (compose, call) in per_host(&stack, &generators, &["build"], images) {
+        compose.status(&call)?;
     }
     let net = raise_net_sysctls(&stack.host)?;
+    if generators.host != stack.host {
+        // The generators' UDP sockets live in this machine's Docker VM, so its caps are raised too.
+        raise_net_sysctls(&generators.host)?;
+    }
     if let (Some(target), Some(prepared)) = (&args.remote, &prepared) {
         exposure::install(target, &prepared.server_host, port_number(&http_port)?, port_number(QUIC_PORT)?)?;
     }
@@ -1082,8 +1281,9 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
         .map_err(|err| format!("{err}\nloadgen run: pg_stat_statements is not usable in the postgres container"))?;
     let current = out_root.join("current");
     prepare_current(&current, &out_root)?;
-    let config: Value = serde_json::from_str(&stack.output(&["config", "--format", "json"])?).map_err(|err| format!("loadgen run: docker compose config is not JSON: {err}"))?;
-    let services = config.get("services").cloned().unwrap_or(Value::Null);
+    // The server and Postgres fields come from the stack's host, the generators' from this machine.
+    let services = compose_services(&stack)?;
+    let generator_services = if generators.host == stack.host { services.clone() } else { compose_services(&generators)? };
     write_json(
         &current.join("config.json"),
         &json!({
@@ -1091,11 +1291,11 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
             "network_mode": services.pointer("/server/network_mode"),
             "ports": { "postgres": PG_PORT, "http": http_port, "quic": QUIC_PORT },
             "generators": {
-                "network_mode": generator_network_mode(&services),
+                "network_mode": generator_network_mode(&generator_services),
                 "subnet": GENERATOR_SUBNET,
-                "ip_local_port_range": services.pointer("/loadgen/sysctls/net.ipv4.ip_local_port_range"),
-                "http_base": generator_flag(&services, "--http-base"),
-                "quic_addr": generator_flag(&services, "--quic-addr"),
+                "ip_local_port_range": generator_services.pointer("/loadgen/sysctls/net.ipv4.ip_local_port_range"),
+                "http_base": generator_flag(&generator_services, "--http-base"),
+                "quic_addr": generator_flag(&generator_services, "--quic-addr"),
             },
             "udp_buffers": { "rmem_max": net.rmem_max, "wmem_max": net.wmem_max },
             "server_environment": redact(services.pointer("/server/environment").unwrap_or(&Value::Null)),
@@ -1126,8 +1326,10 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
         match drive_generators(&stack, &generators, &http, &current, args) {
             Ok(exits) => exits,
             Err(err) => {
-                if let Err(stop) = stack.status(&["rm", "-f", "-s", "loadgen", "perf"]) {
-                    eprintln!("{stop}");
+                for (compose, call) in per_host(&stack, &generators, &["rm", "-f", "-s"], &["loadgen", "perf"]) {
+                    if let Err(stop) = compose.status(&call) {
+                        eprintln!("{stop}");
+                    }
                 }
                 return Err(err);
             }

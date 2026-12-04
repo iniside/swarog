@@ -437,3 +437,183 @@ fn a_remote_stack_call_quotes_each_word_and_passes_the_compose_env_before_docker
     let set = argv(&sysctl_set_command(&ssh_host()));
     assert_eq!(set[SSH_PREFIX.len()..SSH_PREFIX.len() + 3], ["'docker'", "'run'", "'--rm'"], "a remote host never goes through wsl.exe");
 }
+
+
+#[test]
+fn a_remote_run_refuses_profile_cpu_until_the_perf_path_runs_on_the_host() {
+    let err = parse(&args("--players 20 --duration-secs 120 --ramp-per-sec 2 --profile-cpu --remote bench")).unwrap_err();
+    assert!(err.contains("--profile-cpu") && err.contains("--remote"), "{err}");
+    assert!(parse(&args("--players 20 --duration-secs 120 --ramp-per-sec 2 --remote bench")).is_ok());
+}
+
+/// Each call of `per_host` as (host, argv).
+fn calls(stack: &Compose, generators: &Compose, verb: &[&str], services: &[&str]) -> Vec<(Host, Vec<String>)> {
+    per_host(stack, generators, verb, services).into_iter().map(|(compose, call)| (compose.host.clone(), argv(&compose.command(&call)))).collect()
+}
+
+fn quoted(words: &[&str]) -> Vec<String> {
+    words.iter().map(|word| crate::host::quote(word)).collect()
+}
+
+/// The ssh argv of a compose call on `ssh_host()` with `env`: everything after the env words.
+fn after_env(argv: &[String], env: &[(String, String)]) -> Vec<String> {
+    argv[SSH_PREFIX.len() + env.len()..].to_vec()
+}
+
+#[test]
+fn a_local_run_keeps_its_mixed_compose_calls_whole() {
+    let run = parse(&args("--smoke-only")).unwrap();
+    let stack = Compose { root: PathBuf::from("repo"), env: compose_env(&run, None), host: Host::Local };
+    let generators = Compose { root: PathBuf::from("repo"), env: compose_env(&run, None), host: Host::Local };
+    assert_eq!(
+        calls(&stack, &generators, &["build"], &["server", "loadgen", "perf"]),
+        vec![(Host::Local, expected(&COMPOSE_PREFIX, &["build", "server", "loadgen", "perf"]))]
+    );
+    assert_eq!(
+        calls(&stack, &generators, &["rm", "-f", "-s"], &["loadgen", "perf"]),
+        vec![(Host::Local, expected(&COMPOSE_PREFIX, &["rm", "-f", "-s", "loadgen", "perf"]))]
+    );
+    let sampled = docker_sampled(&stack, &generators);
+    assert_eq!(sampled.len(), 1, "one host, one sample of the whole project");
+    assert_eq!(argv(&sampled[0].0.command(&docker_sample_ps(sampled[0].1))), expected(&COMPOSE_PREFIX, &["ps", "-q"]));
+}
+
+#[test]
+fn a_remote_run_splits_mixed_compose_calls_per_host() {
+    let run = parse(&args("--smoke-only")).unwrap();
+    let env = compose_env(&run, Some("10.0.0.2"));
+    let stack = Compose { root: PathBuf::from("repo"), env: env.clone(), host: ssh_host() };
+    let generators = Compose { root: PathBuf::from("repo"), env: env.clone(), host: Host::Local };
+    let remote = |rest: &[&str]| {
+        let mut want = quoted(&COMPOSE_PREFIX);
+        want.extend(quoted(rest));
+        want
+    };
+    let split = |verb: &[&str], services: &[&str]| -> Vec<(Host, Vec<String>)> {
+        calls(&stack, &generators, verb, services)
+            .into_iter()
+            .map(|(host, argv)| if host == Host::Local { (host, argv) } else { (host, after_env(&argv, &env)) })
+            .collect()
+    };
+    assert_eq!(
+        split(&["build"], &["server", "loadgen", "perf"]),
+        vec![(ssh_host(), remote(&["build", "server", "perf"])), (Host::Local, expected(&COMPOSE_PREFIX, &["build", "loadgen"]))]
+    );
+    assert_eq!(split(&["build"], &["server", "loadgen"]), vec![(ssh_host(), remote(&["build", "server"])), (Host::Local, expected(&COMPOSE_PREFIX, &["build", "loadgen"]))]);
+    assert_eq!(
+        split(&["rm", "-f", "-s"], &["loadgen", "perf"]),
+        vec![(ssh_host(), remote(&["rm", "-f", "-s", "perf"])), (Host::Local, expected(&COMPOSE_PREFIX, &["rm", "-f", "-s", "loadgen"]))]
+    );
+    assert_eq!(split(&["rm", "-f", "-s"], &["loadgen"]), vec![(Host::Local, expected(&COMPOSE_PREFIX, &["rm", "-f", "-s", "loadgen"]))], "a host with no service gets no call");
+    let sampled: Vec<(Host, Vec<String>)> = docker_sampled(&stack, &generators)
+        .into_iter()
+        .map(|(compose, services)| {
+            let argv = argv(&compose.command(&docker_sample_ps(services)));
+            if compose.host == Host::Local { (Host::Local, argv) } else { (compose.host.clone(), after_env(&argv, &env)) }
+        })
+        .collect();
+    assert_eq!(sampled, vec![(ssh_host(), remote(&["ps", "-q", "postgres", "server"])), (Host::Local, expected(&COMPOSE_PREFIX, &["ps", "-q", "loadgen"]))]);
+}
+
+#[test]
+fn the_compose_env_carries_every_variable_the_compose_file_reads_with_the_run_values_on_top() {
+    let run = parse(&args("--smoke-only --fronts 1,0,1")).unwrap();
+    let shell = |key: &str| match key {
+        "LOADGEN_SERVER_MEM" => Some("16g".to_string()),
+        "LOADGEN_FRONTS" => Some("9,9,9".to_string()),
+        "LOADGEN_HTTP_PORT" => Some("1".to_string()),
+        "LOADGEN_SERVER_HOST" => Some("192.0.2.9".to_string()),
+        "LOADGEN_PLAYERS" => Some("7".to_string()),
+        "PATH" => Some("/bin".to_string()),
+        _ => None,
+    };
+    let env = run_env(&run, None, "18081", shell);
+    let value = |key: &str| {
+        let found: Vec<&String> = env.iter().filter(|(name, _)| name == key).map(|(_, value)| value).collect();
+        assert!(found.len() <= 1, "{key} is set once: {env:?}");
+        found.first().map(|value| value.as_str())
+    };
+    assert_eq!(value("LOADGEN_SERVER_MEM"), Some("16g"), "a variable the run does not own is forwarded");
+    assert_eq!(value("LOADGEN_PLAYERS"), Some("7"), "a smoke run leaves the load variables to the shell, as before");
+    assert_eq!(value("LOADGEN_FRONTS"), Some("1,0,1"), "the run's value wins");
+    assert_eq!(value("LOADGEN_HTTP_PORT"), Some("18081"), "the port the run's HTTP client dials");
+    assert_eq!(value(SERVER_HOST_VAR), None, "a shell server host is never forwarded");
+    assert_eq!(value("PATH"), None);
+    let remote = run_env(&run, Some("10.0.0.2"), "18080", shell);
+    assert!(remote.contains(&(SERVER_HOST_VAR.to_string(), "10.0.0.2".to_string())));
+    let over_ssh = argv(&Compose { root: PathBuf::from("repo"), env: remote, host: ssh_host() }.command(&["up"]));
+    assert!(over_ssh.contains(&"'LOADGEN_SERVER_MEM=16g'".to_string()) && over_ssh.contains(&"'LOADGEN_HTTP_PORT=18080'".to_string()), "{over_ssh:?}");
+}
+
+#[test]
+fn compose_vars_list_every_loadgen_variable_of_the_compose_file() {
+    let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../compose.loadgen.yaml"));
+    let mut found: Vec<String> = Vec::new();
+    for (at, _) in text.match_indices("LOADGEN_") {
+        let name: String = text[at..].chars().take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_').collect();
+        if !found.contains(&name) {
+            found.push(name);
+        }
+    }
+    found.sort();
+    let mut listed: Vec<String> = COMPOSE_VARS.iter().map(|name| name.to_string()).collect();
+    listed.sort();
+    assert_eq!(listed, found);
+}
+
+#[test]
+fn the_http_client_dials_only_the_family_the_generators_dial() {
+    assert_eq!(http_bind_address("127.0.0.1"), IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    assert_eq!(http_bind_address("[2001:db8::1]"), IpAddr::V6(Ipv6Addr::UNSPECIFIED));
+    assert_eq!(http_bind_address("bench.example.org"), IpAddr::V4(Ipv4Addr::UNSPECIFIED), "a name counts as IPv4, as for the generators");
+    // A server reachable over IPv6 alone, behind a name that resolves to both families: the IPv4-bound client must not
+    // reach it, while a client of its IPv6 address does.
+    let Ok(listener) = std::net::TcpListener::bind("[::1]:0") else { return };
+    let port = listener.local_addr().unwrap().port().to_string();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok");
+        }
+    });
+    assert_eq!(Http::new("[::1]", &port).unwrap().get("/readyz").unwrap().0, 200);
+    let v4 = Http::new("localhost", &port).unwrap().get("/readyz");
+    assert!(v4.is_err(), "the IPv4-bound client reached the IPv6-only server: {v4:?}");
+}
+
+/// A command that runs for about `secs` seconds.
+fn slow_command(secs: u32) -> Command {
+    if cfg!(windows) {
+        let mut command = Command::new("ping");
+        command.args(["-n", &(secs + 1).to_string(), "127.0.0.1"]);
+        command
+    } else {
+        let mut command = Command::new("sleep");
+        command.arg(secs.to_string());
+        command
+    }
+}
+
+#[test]
+fn a_remote_sample_that_outlives_its_tick_is_killed() {
+    let start = Instant::now();
+    let err = sample_output(&ssh_host(), slow_command(5), Some(start + Duration::from_millis(300)), "docker stats on bench").unwrap_err();
+    assert!(err.contains("docker stats on bench") && err.contains("killed"), "{err}");
+    assert!(start.elapsed() < Duration::from_secs(3), "killed at the deadline, not waited out: {:?}", start.elapsed());
+    let quick = sample_output(&ssh_host(), slow_command(0), Some(Instant::now() + Duration::from_secs(10)), "quick").unwrap();
+    assert!(quick.status.success());
+}
+
+#[test]
+fn a_remote_status_keeps_the_end_of_stderr() {
+    let mut command = if cfg!(windows) { Command::new("cmd") } else { Command::new("sh") };
+    if cfg!(windows) {
+        command.args(["/C", "echo", "first", "1>&2", "&", "echo", "boom", "1>&2", "&", "exit", "/b", "3"]);
+    } else {
+        command.args(["-c", "echo first >&2; echo boom >&2; exit 3"]);
+    }
+    let (status, tail) = status_keeping_stderr(command).unwrap();
+    assert_eq!(status.code(), Some(3));
+    assert_eq!(tail.lines().map(str::trim).collect::<Vec<_>>(), ["first", "boom"]);
+}

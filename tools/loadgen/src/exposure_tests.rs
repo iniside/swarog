@@ -99,7 +99,8 @@ fn verdict(lines: &[String], http: u16) -> Result<(), String> {
 }
 
 #[test]
-fn loopback_and_the_guarded_ports_pass() {    let lines = [
+fn loopback_and_the_guarded_ports_pass() {
+    let lines = [
         line("tcp", "0.0.0.0:18080", SERVER),
         line("udp", "[::]:19100", SERVER),
         line("tcp", "127.0.0.1:15432", POSTMASTER),
