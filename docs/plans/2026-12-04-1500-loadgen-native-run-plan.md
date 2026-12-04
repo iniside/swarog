@@ -44,11 +44,14 @@ tools/, weles/, cmd/. Kept as they are: `Http`, `ensure_ca`, `RunLock`, `refuse_
 3. **Pinning.** `--server-cpu <n>` (default: the highest logical CPU) pins the server; `--generator-cpus <list>`
    (default: every logical CPU except the server's core, i.e. the server CPU and its SMT siblings) pins every generator.
    The sibling set comes from the OS: Linux `/sys/devices/system/cpu/cpu<n>/topology/thread_siblings_list`, Windows
-   `GetLogicalProcessorInformationEx(RelationProcessorCore)`. The child starts with the mask, so no thread of it (and
-   no `available_parallelism` read) ever sees another CPU: Linux `sched_setaffinity(0, ..)` in
-   `CommandExt::pre_exec` (`libc`); Windows: loadgen sets its own process mask to the target
-   (`SetProcessAffinityMask`, `windows-sys` 0.59, the workspace pin), spawns (a child inherits the mask), and
-   restores it, spawns serialized under one lock. After spawn the mask is read back (Windows
+   `GetLogicalProcessorInformationEx(RelationProcessorCore)`. The child runs no instruction outside the mask: Linux `sched_setaffinity(0, ..)` in `CommandExt::pre_exec`
+   (`libc`); Windows (owner amendment 2026-12-04, after the step 1 review): the child is created suspended
+   (`CREATE_SUSPENDED`), loadgen sets the child's mask (`SetProcessAffinityMask`, `windows-sys` 0.59), assigns it to
+   the kill group's Job Object, then resumes its main thread, as `processctl` does
+   (`tools/processctl/src/platform/windows.rs:173-226`); loadgen's own mask is never changed. Pinning does not size
+   runtimes on Windows (std's `available_parallelism` reads `GetSystemInfo` and ignores the mask), so every child
+   gets its worker count explicitly: the server `TOKIO_WORKER_THREADS=1`, each generator
+   `TOKIO_WORKER_THREADS=<generator CPU count>`. After spawn the mask is read back (Windows
    `GetProcessAffinityMask`, Linux `sched_getaffinity` of every `/proc/<pid>/task/*`); a mismatch aborts the run. Up
    to 64 logical CPUs on Windows (one processor group); a CPU index past 63 there is an error. Both deps are pure FFI.
 4. **Server env** is a typed list in `tools/loadgen/src/native.rs`: the `server` service env of `compose.yaml` and
@@ -152,7 +155,8 @@ sessions arithmetic included); host psql argv has no password and has `-d loadge
 
 (a) `run.rs`, `run_tests.rs`, `main.rs`/`lib.rs`, `native.rs` (the child fleet and the CPU sampler); delete
 `remote.rs`, `exposure.rs`, `host.rs` and their tests, `compose.loadgen.yaml`; the Dockerfile stages/arg and the
-Cargo profile of decision 1. (b) Needs 1 and 2. (c) Decisions 1-3, 5, 7-11. `execute`: lock, toolchain refusal,
+Cargo profile of decision 1. (b) Needs 1 and 2. (c) Decisions 1-3, 5, 7-11. Children are spawned from the thread that runs `execute` (Linux PDEATHSIG fires when
+the spawning thread exits; never from `spawn_blocking` or a short-lived thread). `execute`: lock, toolchain refusal,
 `ensure_ca`, preflight, DROP/CREATE, port guard, spawn the pinned server in the kill group, `/readyz`, child alive,
 smoke, `pg_stat_statements_reset`, drive + sampler, the existing snapshot/`finish`. If the report no longer builds
 against the new files, step 3 makes the minimal compile change and step 4 does the rest. Tests: parse (new flags,
