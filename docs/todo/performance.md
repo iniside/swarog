@@ -52,3 +52,9 @@ _None._
   503/`Unavailable`, about 1.75% on every front (about 3.2%); client max 7.0 s. In the `--profile-cpu 60` run
   (`run/loadgen/20261204-085204`) `jsonwebtoken` and ECDSA P-256 had 0 of 5924 server samples, the verifier
   33 (0.6%), with no lock contention under `JwtVerifier`.
+- The server dialling Postgres over a unix socket instead of TCP on loopback (`run/loadgen/20261204-090854`, same
+  command as `run/loadgen/20261204-084356`, a one-off `compose.loadgen.yaml` change, not kept): client-side peak
+  3436 ops/s (was 3206), steady state about 3344 ops/s (about 2893 over the same last 150 s), 846183 ops in total
+  (738575), failed calls 10309 (12064), server CPU mean 94.0% (91.4%), HTTP server mean 576 ms (617 ms). The gain
+  holds only with Postgres on the server's host; the profile stays on TCP so its numbers carry over to a separate
+  database host. Owner ruling 2026-12-04.
