@@ -263,17 +263,18 @@ mod imp {
         Err(io::Error::new(io::ErrorKind::NotFound, format!("{call}: no core in processor group 0 holds cpu {cpu}")))
     }
 
-    /// Creates the child suspended, sets its mask, adds it to `group`, then resumes its only thread, so it runs
+    /// Creates the child suspended, adds it to `group`, sets its mask, then resumes its only thread, so it runs
     /// no instruction outside `cpus` or outside the job. Replaces any creation flags set on `command`.
     pub(super) fn spawn_pinned(mut command: Command, cpus: &CpuSet, group: &KillGroup) -> io::Result<Child> {
         let mask = mask_of(cpus)?;
         command.creation_flags(CREATE_SUSPENDED);
         let mut child = command.spawn().map_err(|err| named(&format!("spawn {:?}", command.get_program()), err))?;
-        let started = pin(&child, mask, cpus).and_then(|()| group.add(&child)).and_then(|()| resume(child.id()));
+        let pid = child.id();
+        let started = group.add(&child).and_then(|()| pin(&child, mask, cpus)).and_then(|()| resume(pid));
         if let Err(err) = started {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(err);
+            return Err(named(&format!("spawn_pinned: child pid {pid} killed"), err));
         }
         Ok(child)
     }

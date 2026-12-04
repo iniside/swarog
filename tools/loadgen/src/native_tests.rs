@@ -167,19 +167,33 @@ fn spawning_never_changes_loadgens_own_affinity() {
     let _ = helper.child.kill();
     let _ = helper.child.wait();
 
-    // A CPU the OS does not offer: the spawn (Linux) or the child's SetProcessAffinityMask (Windows) fails.
-    let logical = logical_cpus().unwrap();
-    let Some(absent) = (0..usize::BITS as usize).find(|cpu| !logical.contains(*cpu)) else {
+    // A CPU the OS does not have: the spawn (Linux) or the child's SetProcessAffinityMask (Windows) fails.
+    #[cfg(windows)]
+    let present = logical_cpus().unwrap();
+    #[cfg(target_os = "linux")]
+    let present = CpuSet::parse(std::fs::read_to_string("/sys/devices/system/cpu/online").unwrap().trim()).unwrap();
+    let bound = if cfg!(windows) { usize::BITS as usize } else { MAX_CPUS };
+    let Some(absent) = (0..bound).find(|cpu| !present.contains(*cpu)) else {
         return;
     };
     let mut command = Command::new(std::env::current_exe().unwrap());
     command.args(["--exact", "native::tests::spin_helper"]).stdout(Stdio::null()).stderr(Stdio::null());
     let err = spawn_pinned(command, &CpuSet::single(absent), &group).unwrap_err();
-    #[cfg(windows)]
-    assert!(err.to_string().contains("SetProcessAffinityMask"), "{err}");
+    assert_eq!(affinity_of(me).unwrap(), own, "after a failed pinned spawn ({err})");
     #[cfg(target_os = "linux")]
     assert!(err.to_string().contains("sched_setaffinity"), "{err}");
-    assert_eq!(affinity_of(me).unwrap(), own, "after a failed pinned spawn ({err})");
+    // The child existed (created suspended) and must be gone: killed and reaped, so no handle keeps it open.
+    #[cfg(windows)]
+    {
+        let text = err.to_string();
+        assert!(text.contains("SetProcessAffinityMask"), "{err}");
+        let pid: u32 = text
+            .split_once("child pid ")
+            .and_then(|(_, rest)| rest.split(' ').next())
+            .and_then(|pid| pid.parse().ok())
+            .unwrap_or_else(|| panic!("no child pid in {err}"));
+        assert!(affinity_of(pid).is_err(), "failed child {pid} still exists ({err})");
+    }
 }
 
 #[test]

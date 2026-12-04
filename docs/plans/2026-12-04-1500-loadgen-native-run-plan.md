@@ -139,7 +139,8 @@ tools/, weles/, cmd/. Kept as they are: `Http`, `ensure_ca`, `RunLock`, `refuse_
 `affinity_of(pid)`, `cpu_time(pid) -> Duration`, `KillGroup` (Job Object / PDEATHSIG). Purely additive; the docker
 path is untouched in this step. (b) First: everything else builds on them. (c) Errors are `io::Error` naming the OS
 call. Tests: CpuSet round trip and rejects; a spawned helper child (a `current_exe` test helper spinning on several
-threads) has the pinned mask on every thread and `available_parallelism` inside it equals the set size; `cpu_time`
+threads) has the pinned mask on every thread, and on Linux `available_parallelism` inside it equals the set size
+(Windows children get `TOKIO_WORKER_THREADS` explicitly in step 3, decision 3); `cpu_time`
 grows while it spins; a CPU is in its own sibling set; a Windows index > 63 errors; dropping the `KillGroup` kills the
 child. Verify: `cargo test -p loadgen native` after the gate.
 
