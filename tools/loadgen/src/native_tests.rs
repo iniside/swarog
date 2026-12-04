@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader};
 use std::process::Stdio;
 use std::sync::mpsc;
@@ -215,4 +216,290 @@ fn dropping_the_kill_group_kills_the_child() {
     #[cfg(target_os = "linux")]
     assert_eq!(std::os::unix::process::ExitStatusExt::signal(&status), Some(libc::SIGKILL), "{status}");
     let _ = status;
+}
+
+
+fn sample_inputs(database_url: &str) -> (PathBuf, PathBuf, String) {
+    let ca = std::env::temp_dir().join("loadgen-ca");
+    (ca.join("edge-ca.crt"), ca.join("edge-ca.key"), database_url.to_string())
+}
+
+fn sample_env() -> Vec<(&'static str, String)> {
+    let url = PgConn::parse(DEFAULT_PG_DSN).unwrap().server_database_url();
+    let (cert, key, url) = sample_inputs(&url);
+    server_env(&ServerEnvInputs { database_url: &url, http_port: 18080, ca_cert: &cert, ca_key: &key }).unwrap()
+}
+
+/// The `KEY` of every `- KEY[=value]` entry under `services.server.environment`.
+fn compose_server_keys(text: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    let (mut in_server, mut in_env) = (false, false);
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        match line.len() - line.trim_start().len() {
+            0 => (in_server, in_env) = (false, false),
+            2 => (in_server, in_env) = (trimmed == "server:", false),
+            4 if in_server => in_env = trimmed == "environment:",
+            6 if in_server && in_env => {
+                if let Some(entry) = trimmed.strip_prefix("- ") {
+                    keys.push(entry.split('=').next().unwrap_or_default().to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    keys
+}
+
+#[test]
+fn every_compose_server_key_is_native_or_skipped_with_a_reason() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let env = sample_env();
+    let native: Vec<&str> = env.iter().map(|(key, _)| *key).collect();
+    let mut seen = BTreeSet::new();
+    for file in ["compose.yaml", "compose.dev.yaml"] {
+        let text = std::fs::read_to_string(root.join(file)).unwrap();
+        let keys = compose_server_keys(&text);
+        assert!(keys.iter().any(|key| key == "DATABASE_URL"), "{file}: the parser found no server env");
+        for key in keys {
+            let skipped = NATIVE_ENV_SKIPPED.iter().any(|(name, reason)| *name == key && !reason.is_empty());
+            assert!(native.contains(&key.as_str()) != skipped, "{file}: server key {key} must be in exactly one of the native env and NATIVE_ENV_SKIPPED");
+            seen.insert(key);
+        }
+    }
+    for (name, _) in NATIVE_ENV_SKIPPED {
+        assert!(seen.contains(*name), "NATIVE_ENV_SKIPPED names {name}, which no compose server env has");
+    }
+}
+
+#[test]
+fn the_native_server_env_is_pinned() {
+    let ca = std::env::temp_dir().join("loadgen-ca");
+    let expected: Vec<(&str, String)> = [
+        ("DATABASE_URL", "postgres://gamebackend:gamebackend@localhost:5432/loadgen_native".to_string()),
+        ("PORT", "127.0.0.1:18080".to_string()),
+        ("PLAYER_EDGE_ADDR", "127.0.0.1:19100".to_string()),
+        ("DATABASE_POOL_MAX_CONNECTIONS", "100".to_string()),
+        ("TLS_MODE", "off".to_string()),
+        ("EDGE_CA_CERT", ca.join("edge-ca.crt").display().to_string()),
+        ("EDGE_CA_KEY", ca.join("edge-ca.key").display().to_string()),
+        ("TOKIO_WORKER_THREADS", "1".to_string()),
+        ("ACCOUNTS_SIGNING_KEK", "c3dhcm9nLWRldi1hY2NvdW50cy1zaWduaW5nLWtlayE=".to_string()),
+        ("ACCOUNTS_OIDC_ISSUER", "http://localhost:18080/accounts/oidc".to_string()),
+        ("LORE_LOGIN_AUDIENCE", "lore-cli".to_string()),
+        ("APIKEYS_DEV_SEED", "1".to_string()),
+        ("ACCOUNTS_DEV_SEED", "1".to_string()),
+        ("ACCOUNTS_OPEN_REGISTRATION", "1".to_string()),
+        ("ACCOUNTS_COOKIE_SECURE", "0".to_string()),
+        ("INVENTORY_DEV_GRANT", "1".to_string()),
+        ("WALLET_DEV_SEED", "1".to_string()),
+        ("ADMIN_COOKIE_SECURE", "0".to_string()),
+        ("MAIL_PROVIDER", "log".to_string()),
+        ("MAIL_FROM", "dev@localhost".to_string()),
+        ("PLAYER_MAX_CONNS_PER_IP", "100000".to_string()),
+        ("PUSH_MAX_CONNECTIONS_PER_IP", "100000".to_string()),
+        ("PLAYER_RATE_LIMIT_RPS", "1000000".to_string()),
+        ("PLAYER_RATE_LIMIT_BURST", "1000000".to_string()),
+        ("PLAYER_CONN_RATE_LIMIT_RPS", "1000000".to_string()),
+        ("PLAYER_CONN_RATE_LIMIT_BURST", "1000000".to_string()),
+        ("PUSH_INVOKE_IP_RPS", "1000000".to_string()),
+        ("PUSH_INVOKE_IP_BURST", "1000000".to_string()),
+        ("PUSH_INBOUND_RPS", "1000000".to_string()),
+        ("PUSH_INBOUND_BURST", "1000000".to_string()),
+    ]
+    .to_vec();
+    assert_eq!(sample_env(), expected);
+}
+
+#[test]
+fn the_server_env_refuses_a_relative_ca_path() {
+    let relative = Path::new("run/loadgen-ca/edge-ca.crt");
+    let absolute = std::env::temp_dir().join("edge-ca.key");
+    let inputs = ServerEnvInputs { database_url: "postgres://u@h:5432/loadgen_native", http_port: 18080, ca_cert: relative, ca_key: &absolute };
+    assert!(server_env(&inputs).is_err());
+}
+
+/// The database a URL names: the first path segment after the authority.
+fn database_of(url: &str) -> Option<&str> {
+    let rest = url.split_once("://")?.1;
+    let rest = rest.rsplit_once('@').map_or(rest, |(_, after)| after);
+    let path = rest.split_once('/')?.1;
+    path.split(['/', '?']).next()
+}
+
+#[test]
+fn no_native_value_names_the_gamebackend_database() {
+    let env = sample_env();
+    for (key, value) in &env {
+        assert_ne!(database_of(value), Some("gamebackend"), "{key}={value}");
+    }
+    let url = &env.iter().find(|(key, _)| *key == "DATABASE_URL").unwrap().1;
+    assert_eq!(database_of(url), Some(NATIVE_DATABASE));
+    let tls = PgConn::parse("postgresql://gamebackend@127.0.0.1:5433?sslmode=disable").unwrap().server_database_url();
+    assert_eq!(tls, "postgres://gamebackend@127.0.0.1:5433/loadgen_native?sslmode=disable");
+    for sql in [drop_database_sql(), create_database_sql()] {
+        assert!(sql.contains(NATIVE_DATABASE) && !sql.contains("gamebackend"), "{sql}");
+    }
+}
+
+#[test]
+fn a_child_env_is_the_list_plus_the_inherited_variables() {
+    let env = sample_env();
+    let mut command = Command::new("server");
+    set_child_env(&mut command, &env);
+    let keys: BTreeSet<String> = command.get_envs().map(|(key, _)| key.to_string_lossy().into_owned()).collect();
+    let mut expected: BTreeSet<String> = env.iter().map(|(key, _)| key.to_string()).collect();
+    expected.extend(INHERITED_ENV.iter().filter(|key| std::env::var_os(key).is_some()).map(|key| key.to_string()));
+    assert_eq!(keys, expected);
+}
+
+#[test]
+fn the_dsn_base_parses_role_password_host_and_port() {
+    let conn = PgConn::parse(DEFAULT_PG_DSN).unwrap();
+    assert_eq!((conn.host.as_str(), conn.port, conn.user.as_str(), conn.password.as_deref()), ("localhost", 5432, "gamebackend", Some("gamebackend")));
+    let conn = PgConn::parse("postgres://runner:p%40ss%3Aword@[::1]").unwrap();
+    assert_eq!((conn.host.as_str(), conn.port, conn.password.as_deref()), ("::1", 5432, Some("p@ss:word")));
+    assert_eq!(conn.server_database_url(), "postgres://runner:p%40ss%3Aword@[::1]:5432/loadgen_native");
+    assert_eq!(PgConn::parse("postgres://runner@db.local:6000/").unwrap().password, None);
+}
+
+#[test]
+fn the_dsn_base_rejects_a_database_and_malformed_parts_without_echoing_the_password() {
+    for dsn in [
+        "postgres://runner:hunter-pw@localhost:5432/gamebackend",
+        "postgres://runner:hunter-pw@localhost:5432?application_name=x",
+        "mysql://runner:hunter-pw@localhost:5432",
+        "postgres://localhost:5432",
+        "postgres://:hunter-pw@localhost:5432",
+        "postgres://runner:hunter-pw@localhost:port",
+        "postgres://runner:hunter-pw@:5432",
+        "postgres://runner:hunter%zz@localhost:5432",
+    ] {
+        let err = PgConn::parse(dsn).unwrap_err();
+        assert!(!err.contains("hunter"), "{dsn}: {err}");
+    }
+    let conn = PgConn::parse("postgres://runner:hunter-pw@localhost:5432").unwrap();
+    assert!(!format!("{conn:?}").contains("hunter"));
+}
+
+#[test]
+fn host_psql_argv_has_no_password_and_names_the_run_database() {
+    let conn = PgConn::parse("postgres://runner:hunter-pw%40x@127.0.0.1:5433?sslmode=disable").unwrap();
+    let native = Psql::native(Path::new("psql"), &conn);
+    let args = native.args("SELECT 1");
+    assert!(args.windows(2).any(|pair| pair == ["-d", NATIVE_DATABASE]), "{args:?}");
+    assert!(args.windows(2).any(|pair| pair == ["-U", "runner"]) && args.contains(&"-w".to_string()), "{args:?}");
+    let admin = Psql::admin(Path::new("psql"), &conn);
+    assert!(admin.args("SELECT 1").windows(2).any(|pair| pair == ["-d", MAINTENANCE_DATABASE]));
+    for read_only in [false, true] {
+        let command = native.command(read_only, "SELECT 1");
+        assert!(!command.get_args().any(|arg| arg.to_string_lossy().contains("hunter")));
+        let env = |name: &str| command.get_envs().find(|(key, _)| *key == name).map(|(_, value)| value.map(|value| value.to_string_lossy().into_owned()));
+        assert_eq!(env("PGPASSWORD"), Some(Some("hunter-pw@x".to_string())));
+        assert_eq!(env("PGSSLMODE"), Some(Some("disable".to_string())));
+        let options = if read_only { Some("-c default_transaction_read_only=on".to_string()) } else { None };
+        assert_eq!(env("PGOPTIONS"), Some(options));
+    }
+}
+
+#[test]
+fn the_newest_postgres_install_wins_by_numeric_version() {
+    let root = std::env::temp_dir().join(format!("loadgen-psql-install-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for version in ["9.6", "17", "19"] {
+        let bin = root.join(version).join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("psql.exe"), b"").unwrap();
+    }
+    std::fs::create_dir_all(root.join("20").join("bin")).unwrap();
+    std::fs::create_dir_all(root.join("data")).unwrap();
+    let found = newest_installed_psql(&root);
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(found, Some(root.join("19").join("bin").join("psql.exe")));
+}
+
+#[test]
+fn an_explicit_psql_that_does_not_exist_is_an_error_naming_the_flag() {
+    let missing = std::env::temp_dir().join("loadgen-no-such-psql.exe");
+    assert!(find_psql(Some(&missing)).unwrap_err().contains("--psql"));
+}
+
+fn ready() -> PgSettings {
+    PgSettings {
+        max_connections: 200,
+        superuser_reserved_connections: 3,
+        reserved_connections: 0,
+        other_sessions: 10,
+        shared_preload_libraries: "pg_stat_statements".to_string(),
+        pg_stat_statements_track: Some("all".to_string()),
+        track_io_timing: "on".to_string(),
+        server_version: "19.0".to_string(),
+    }
+}
+
+#[test]
+fn the_preflight_answer_parses_with_an_unset_track() {
+    let text = "{\"max_connections\" : 100, \"superuser_reserved_connections\" : 3, \"reserved_connections\" : 0, \
+                \"other_sessions\" : 2, \"shared_preload_libraries\" : \"\", \"pg_stat_statements_track\" : null, \
+                \"track_io_timing\" : \"off\", \"server_version\" : \"19.0\"}\n";
+    let settings = PgSettings::parse(text).unwrap();
+    assert_eq!((settings.free_sessions(), settings.pg_stat_statements_track), (95, None));
+    assert!(PgSettings::parse("not json").is_err());
+}
+
+#[test]
+fn the_preflight_needs_pool_plus_headroom_free_sessions() {
+    assert!(ready().check().is_ok());
+    let exact = PgSettings { max_connections: 133, ..ready() };
+    assert_eq!(exact.free_sessions(), 120);
+    assert!(exact.check().is_ok());
+    let short = PgSettings { max_connections: 132, ..ready() };
+    let err = short.check().unwrap_err();
+    assert!(err.contains("ALTER SYSTEM SET max_connections = 133;") && err.contains("restart Postgres"), "{err}");
+    let reserved = PgSettings { max_connections: 140, reserved_connections: 8, ..ready() };
+    assert_eq!(reserved.free_sessions(), 119);
+    assert!(reserved.check().is_err());
+    let busy = PgSettings { max_connections: 133, other_sessions: 11, ..ready() };
+    assert!(busy.check().is_err());
+    let superuser = PgSettings { max_connections: 133, superuser_reserved_connections: 4, ..ready() };
+    assert!(superuser.check().is_err());
+}
+
+#[test]
+fn the_preflight_needs_pg_stat_statements_preloaded() {
+    let none = PgSettings { shared_preload_libraries: String::new(), ..ready() };
+    let err = none.check().unwrap_err();
+    assert!(err.contains("ALTER SYSTEM SET shared_preload_libraries = 'pg_stat_statements';") && err.contains("restart Postgres"), "{err}");
+    let other = PgSettings { shared_preload_libraries: "auto_explain".to_string(), ..ready() };
+    assert!(other.check().unwrap_err().contains("'auto_explain,pg_stat_statements'"));
+    let quoted = PgSettings { shared_preload_libraries: "\"pg_stat_statements\", auto_explain".to_string(), ..ready() };
+    assert!(quoted.check().is_ok());
+}
+
+#[test]
+fn the_preflight_needs_track_all() {
+    for track in [Some("top"), Some("none"), None] {
+        let settings = PgSettings { pg_stat_statements_track: track.map(str::to_string), ..ready() };
+        let err = settings.check().unwrap_err();
+        assert!(err.contains("ALTER SYSTEM SET pg_stat_statements.track = 'all';") && err.contains("pg_reload_conf()"), "{err}");
+    }
+    let both = PgSettings { shared_preload_libraries: String::new(), pg_stat_statements_track: None, ..ready() };
+    let err = both.check().unwrap_err();
+    assert!(err.contains("shared_preload_libraries") && err.contains("pg_stat_statements.track"), "{err}");
+}
+
+#[test]
+fn the_run_database_needs_the_extension_and_the_reset_grant() {
+    assert!(DatabaseCheck { extension: true, reset: true }.check("gamebackend").is_ok());
+    for check in [DatabaseCheck { extension: false, reset: false }, DatabaseCheck { extension: true, reset: false }] {
+        let err = check.check("gamebackend").unwrap_err();
+        assert!(err.contains("CREATE EXTENSION IF NOT EXISTS pg_stat_statements;"), "{err}");
+        assert!(err.contains("GRANT EXECUTE ON FUNCTION pg_stat_statements_reset TO gamebackend;"), "{err}");
+        assert!(err.contains("GRANT pg_read_all_stats TO gamebackend;"), "{err}");
+    }
+    assert!(DatabaseCheck { extension: false, reset: false }.check("Load Runner").unwrap_err().contains("TO \"Load Runner\";"));
+    assert_eq!(DatabaseCheck::parse("{\"extension\" : true, \"reset\" : false}\n").unwrap(), DatabaseCheck { extension: true, reset: false });
 }

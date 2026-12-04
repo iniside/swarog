@@ -1,9 +1,11 @@
 //! Process primitives for the native `loadgen run`: CPU lists, SMT siblings, spawning a child pinned to a CPU
-//! set inside a kill group, and reading a process's affinity and CPU time back from the OS.
+//! set inside a kill group, and reading a process's affinity and CPU time back from the OS; the native server env,
+//! the host `psql` and the Postgres preflight.
 
 use std::collections::BTreeSet;
 use std::fmt;
 use std::io;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
 /// Linux `CPU_SETSIZE`; a parsed CPU list may not name an index at or past it.
@@ -584,6 +586,485 @@ mod imp {
     pub(crate) fn current_cpu() -> usize {
         0
     }
+}
+
+/// The database every native run drops and creates. The server and the snapshot connection open it; the dev
+/// `gamebackend` database is never named.
+pub const NATIVE_DATABASE: &str = "loadgen_native";
+
+/// The database the admin connection opens for the preflight and DROP/CREATE DATABASE.
+pub const MAINTENANCE_DATABASE: &str = "postgres";
+
+/// The variable holding the Postgres DSN base (role, password, host, port; no database).
+pub const PG_DSN_VAR: &str = "LOADGEN_NATIVE_PG";
+
+pub const DEFAULT_PG_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432";
+
+pub const SERVER_POOL_MAX_CONNECTIONS: i64 = 100;
+
+/// Free sessions the run needs beyond the server pool: loadgen's own psql calls and other headroom.
+pub const SESSION_HEADROOM: i64 = 20;
+
+pub const NATIVE_QUIC_ADDR: &str = "127.0.0.1:19100";
+
+/// The host variables a native child inherits; every other variable comes from its typed list.
+pub const INHERITED_ENV: [&str; 3] = ["PATH", "SYSTEMROOT", "TEMP"];
+
+/// The dev KEK of `compose.dev.yaml`.
+const DEV_SIGNING_KEK: &str = "c3dhcm9nLWRldi1hY2NvdW50cy1zaWduaW5nLWtlayE=";
+const LIMIT_OFF: &str = "1000000";
+const PER_IP_OFF: &str = "100000";
+
+/// The `server` keys of `compose.yaml`/`compose.dev.yaml` the native server does not get, each with the reason.
+pub const NATIVE_ENV_SKIPPED: &[(&str, &str)] = &[
+    ("ACME_CACHE_DIR", "read only under TLS_MODE=acme"),
+    ("TLS_CERT_PATH", "TLS_MODE=off"),
+    ("TLS_KEY_PATH", "TLS_MODE=off"),
+    ("PLAYER_TLS_CERT_PATH", "the player front serves a certificate of the run CA (EDGE_CA_CERT/EDGE_CA_KEY)"),
+    ("PLAYER_TLS_KEY_PATH", "the player front serves a certificate of the run CA (EDGE_CA_CERT/EDGE_CA_KEY)"),
+    ("ACME_DOMAINS", "read only under TLS_MODE=acme"),
+    ("ACME_CONTACT", "read only under TLS_MODE=acme"),
+    ("TRUSTED_PROXY_CIDRS", "no proxy: the generators dial the server on loopback"),
+    ("ADMIN_DEPLOYMENT_NAME", "a portal label, unset in the dev profile"),
+    ("LORE_AUDIENCE", "Lore integration, unset in the dev profile"),
+    ("LORE_RESOURCE_TEMPLATE", "Lore integration, unset in the dev profile"),
+    ("LORE_ROOT_DOMAINS", "Lore integration, unset in the dev profile"),
+    ("MAIL_SMTP_HOST", "MAIL_PROVIDER=log"),
+    ("MAIL_SMTP_PORT", "MAIL_PROVIDER=log"),
+    ("MAIL_SMTP_USERNAME", "MAIL_PROVIDER=log"),
+    ("MAIL_SMTP_PASSWORD", "MAIL_PROVIDER=log"),
+    ("MAIL_SMTP_TLS", "MAIL_PROVIDER=log"),
+];
+
+/// The run-specific values of the native server env.
+pub struct ServerEnvInputs<'a> {
+    pub database_url: &'a str,
+    pub http_port: u16,
+    pub ca_cert: &'a Path,
+    pub ca_key: &'a Path,
+}
+
+/// The native server's whole env besides `INHERITED_ENV`: the dev profile of `compose.yaml` + `compose.dev.yaml`
+/// and the load profile, with loopback binds, the run CA and one tokio worker.
+pub fn server_env(inputs: &ServerEnvInputs) -> Result<Vec<(&'static str, String)>, String> {
+    for path in [inputs.ca_cert, inputs.ca_key] {
+        if !path.is_absolute() {
+            return Err(format!("loadgen run: the server env needs an absolute CA path, got {}", path.display()));
+        }
+    }
+    let port = inputs.http_port;
+    let mut env: Vec<(&'static str, String)> = vec![
+        ("DATABASE_URL", inputs.database_url.to_string()),
+        ("PORT", format!("127.0.0.1:{port}")),
+        ("PLAYER_EDGE_ADDR", NATIVE_QUIC_ADDR.to_string()),
+        ("DATABASE_POOL_MAX_CONNECTIONS", SERVER_POOL_MAX_CONNECTIONS.to_string()),
+        ("TLS_MODE", "off".to_string()),
+        ("EDGE_CA_CERT", inputs.ca_cert.display().to_string()),
+        ("EDGE_CA_KEY", inputs.ca_key.display().to_string()),
+        ("TOKIO_WORKER_THREADS", "1".to_string()),
+        ("ACCOUNTS_SIGNING_KEK", DEV_SIGNING_KEK.to_string()),
+        ("ACCOUNTS_OIDC_ISSUER", format!("http://localhost:{port}/accounts/oidc")),
+    ];
+    let fixed: [(&'static str, &str); 20] = [
+        ("LORE_LOGIN_AUDIENCE", "lore-cli"),
+        ("APIKEYS_DEV_SEED", "1"),
+        ("ACCOUNTS_DEV_SEED", "1"),
+        ("ACCOUNTS_OPEN_REGISTRATION", "1"),
+        ("ACCOUNTS_COOKIE_SECURE", "0"),
+        ("INVENTORY_DEV_GRANT", "1"),
+        ("WALLET_DEV_SEED", "1"),
+        ("ADMIN_COOKIE_SECURE", "0"),
+        ("MAIL_PROVIDER", "log"),
+        ("MAIL_FROM", "dev@localhost"),
+        ("PLAYER_MAX_CONNS_PER_IP", PER_IP_OFF),
+        ("PUSH_MAX_CONNECTIONS_PER_IP", PER_IP_OFF),
+        ("PLAYER_RATE_LIMIT_RPS", LIMIT_OFF),
+        ("PLAYER_RATE_LIMIT_BURST", LIMIT_OFF),
+        ("PLAYER_CONN_RATE_LIMIT_RPS", LIMIT_OFF),
+        ("PLAYER_CONN_RATE_LIMIT_BURST", LIMIT_OFF),
+        ("PUSH_INVOKE_IP_RPS", LIMIT_OFF),
+        ("PUSH_INVOKE_IP_BURST", LIMIT_OFF),
+        ("PUSH_INBOUND_RPS", LIMIT_OFF),
+        ("PUSH_INBOUND_BURST", LIMIT_OFF),
+    ];
+    env.extend(fixed.iter().map(|(key, value)| (*key, value.to_string())));
+    Ok(env)
+}
+
+/// Gives `command` exactly `env` plus the `INHERITED_ENV` variables loadgen has.
+pub fn set_child_env(command: &mut Command, env: &[(&str, String)]) {
+    command.env_clear();
+    for key in INHERITED_ENV {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    command.envs(env.iter().map(|(key, value)| (*key, value)));
+}
+
+/// A Postgres connection without a database: the parsed `LOADGEN_NATIVE_PG`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PgConn {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    password: Option<String>,
+    sslmode: Option<String>,
+}
+
+impl fmt::Debug for PgConn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PgConn")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("user", &self.user)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("sslmode", &self.sslmode)
+            .finish()
+    }
+}
+
+impl PgConn {
+    /// Parses `postgres[ql]://user[:password]@host[:port][?sslmode=..]`. A database path is refused: the run opens
+    /// only `postgres` and `loadgen_native`. Errors never echo the DSN, which may hold a password.
+    pub fn parse(dsn: &str) -> Result<PgConn, String> {
+        let bad = |why: &str| format!("loadgen run: {PG_DSN_VAR} {why}");
+        let rest = dsn
+            .strip_prefix("postgres://")
+            .or_else(|| dsn.strip_prefix("postgresql://"))
+            .ok_or_else(|| bad("must start with postgres:// or postgresql://"))?;
+        let (rest, query) = match rest.split_once('?') {
+            Some((rest, query)) => (rest, Some(query)),
+            None => (rest, None),
+        };
+        let mut sslmode = None;
+        for pair in query.into_iter().flat_map(|query| query.split('&')).filter(|pair| !pair.is_empty()) {
+            match pair.split_once('=') {
+                Some(("sslmode", value)) if !value.is_empty() => sslmode = Some(value.to_string()),
+                _ => return Err(bad("may carry only the sslmode parameter")),
+            }
+        }
+        let (auth, address) = rest.rsplit_once('@').ok_or_else(|| bad("names no role (user@host)"))?;
+        let (address, database) = address.split_once('/').unwrap_or((address, ""));
+        if !database.is_empty() {
+            return Err(bad(&format!("names a database; give the base only, the run uses {MAINTENANCE_DATABASE} and {NATIVE_DATABASE}")));
+        }
+        let (host, port) = if let Some(bracketed) = address.strip_prefix('[') {
+            let (host, after) = bracketed.split_once(']').ok_or_else(|| bad("has an unclosed [ in its host"))?;
+            (host, after.strip_prefix(':'))
+        } else {
+            match address.split_once(':') {
+                Some((host, port)) => (host, Some(port)),
+                None => (address, None),
+            }
+        };
+        if host.is_empty() {
+            return Err(bad("names no host"));
+        }
+        let port = match port {
+            Some(port) => port.parse::<u16>().map_err(|_| bad("has a malformed port"))?,
+            None => 5432,
+        };
+        let (user, password) = match auth.split_once(':') {
+            Some((user, password)) => (user, Some(password)),
+            None => (auth, None),
+        };
+        let user = percent_decode(user).ok_or_else(|| bad("has a malformed %-escape in its role"))?;
+        if user.is_empty() {
+            return Err(bad("names no role (user@host)"));
+        }
+        let password = match password {
+            Some(password) => Some(percent_decode(password).ok_or_else(|| bad("has a malformed %-escape in its password"))?),
+            None => None,
+        };
+        Ok(PgConn { host: host.to_string(), port, user, password, sslmode })
+    }
+
+    /// The server's `DATABASE_URL`: this connection on `loadgen_native`.
+    pub fn server_database_url(&self) -> String {
+        let mut auth = percent_encode(&self.user);
+        if let Some(password) = &self.password {
+            auth.push(':');
+            auth.push_str(&percent_encode(password));
+        }
+        let host = if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() };
+        let mut url = format!("postgres://{auth}@{host}:{}/{NATIVE_DATABASE}", self.port);
+        if let Some(sslmode) = &self.sslmode {
+            url.push_str("?sslmode=");
+            url.push_str(sslmode);
+        }
+        url
+    }
+}
+
+fn percent_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let hex = text.get(index + 1..index + 3)?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn percent_encode(text: &str) -> String {
+    text.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (byte as char).to_string(),
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
+/// The host `psql`: `explicit` (`--psql`), else `psql` on PATH, else on Windows the newest
+/// `C:/Program Files/PostgreSQL/<ver>/bin/psql.exe`.
+pub fn find_psql(explicit: Option<&Path>) -> Result<PathBuf, String> {
+    if let Some(path) = explicit {
+        return if path.is_file() { Ok(path.to_path_buf()) } else { Err(format!("loadgen run: --psql {}: no such file", path.display())) };
+    }
+    let name = format!("psql{}", std::env::consts::EXE_SUFFIX);
+    let on_path = std::env::var_os("PATH").and_then(|paths| std::env::split_paths(&paths).map(|dir| dir.join(&name)).find(|candidate| candidate.is_file()));
+    if let Some(found) = on_path {
+        return Ok(found);
+    }
+    #[cfg(windows)]
+    let installed = newest_installed_psql(Path::new("C:/Program Files/PostgreSQL"));
+    #[cfg(not(windows))]
+    let installed: Option<PathBuf> = None;
+    if let Some(found) = installed {
+        return Ok(found);
+    }
+    Err("loadgen run: no psql found on PATH or in a Postgres install; pass --psql <path>".to_string())
+}
+
+/// The `<ver>/bin/psql.exe` under `root` with the highest numeric version (`19` over `9.6`).
+#[cfg(any(windows, test))]
+fn newest_installed_psql(root: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(root)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let version: Vec<u64> = entry.file_name().to_str()?.split('.').map(|part| part.parse().ok()).collect::<Option<_>>()?;
+            let psql = entry.path().join("bin").join("psql.exe");
+            psql.is_file().then_some((version, psql))
+        })
+        .max_by(|left, right| left.0.cmp(&right.0))
+        .map(|(_, psql)| psql)
+}
+
+/// One host `psql` program on one connection and database. The database is `postgres` or `loadgen_native` by
+/// construction; the password reaches psql only as `PGPASSWORD`.
+pub struct Psql {
+    program: PathBuf,
+    conn: PgConn,
+    database: &'static str,
+}
+
+impl Psql {
+    /// The admin connection: the preflight and DROP/CREATE DATABASE.
+    pub fn admin(program: &Path, conn: &PgConn) -> Psql {
+        Psql { program: program.to_path_buf(), conn: conn.clone(), database: MAINTENANCE_DATABASE }
+    }
+
+    /// The connection to the run database: snapshots, wait samples, EXPLAIN.
+    pub fn native(program: &Path, conn: &PgConn) -> Psql {
+        Psql { program: program.to_path_buf(), conn: conn.clone(), database: NATIVE_DATABASE }
+    }
+
+    /// `-X` skips psqlrc and `-w` never prompts, so a call cannot wait on stdin.
+    pub fn args(&self, sql: &str) -> Vec<String> {
+        let port = self.conn.port.to_string();
+        let fixed: [&str; 14] = ["-X", "-w", "-h", &self.conn.host, "-p", &port, "-U", &self.conn.user, "-d", self.database, "-v", "ON_ERROR_STOP=1", "-At", "-c"];
+        let mut args: Vec<String> = fixed.iter().map(|arg| arg.to_string()).collect();
+        args.push(sql.to_string());
+        args
+    }
+
+    /// The psql command for `sql`; `read_only` sets `default_transaction_read_only` for the session.
+    pub fn command(&self, read_only: bool, sql: &str) -> Command {
+        let mut command = Command::new(&self.program);
+        command.args(self.args(sql)).stdin(std::process::Stdio::null()).env("PGCONNECT_TIMEOUT", "10");
+        if let Some(password) = &self.conn.password {
+            command.env("PGPASSWORD", password);
+        }
+        match &self.conn.sslmode {
+            Some(sslmode) => command.env("PGSSLMODE", sslmode),
+            None => command.env_remove("PGSSLMODE"),
+        };
+        if read_only {
+            command.env("PGOPTIONS", "-c default_transaction_read_only=on");
+        } else {
+            command.env_remove("PGOPTIONS");
+        }
+        command
+    }
+
+    /// The text psql prints for `sql` (`-At`: unaligned, tuples only).
+    pub fn query(&self, sql: &str) -> Result<String, String> {
+        self.run(false, sql)
+    }
+
+    /// `query` in a session whose transactions are read-only: the server refuses any write in `sql`.
+    pub fn query_read_only(&self, sql: &str) -> Result<String, String> {
+        self.run(true, sql)
+    }
+
+    fn run(&self, read_only: bool, sql: &str) -> Result<String, String> {
+        let output = self
+            .command(read_only, sql)
+            .output()
+            .map_err(|err| format!("loadgen run: start psql {} (pass --psql <path>): {err}", self.program.display()))?;
+        if output.status.success() {
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        } else {
+            Err(format!("loadgen run: psql -d {} exited with {}: {}", self.database, output.status, String::from_utf8_lossy(&output.stderr).trim()))
+        }
+    }
+}
+
+/// One round trip for every server-wide setting the preflight checks or records; `reserved_connections` exists from
+/// PostgreSQL 16 on, so it is read missing-ok.
+pub const PREFLIGHT_SQL: &str = "SELECT json_build_object(
+    'max_connections', current_setting('max_connections')::bigint,
+    'superuser_reserved_connections', current_setting('superuser_reserved_connections')::bigint,
+    'reserved_connections', coalesce(current_setting('reserved_connections', true), '0')::bigint,
+    'other_sessions', (SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()),
+    'shared_preload_libraries', current_setting('shared_preload_libraries'),
+    'pg_stat_statements_track', current_setting('pg_stat_statements.track', true),
+    'track_io_timing', current_setting('track_io_timing'),
+    'server_version', current_setting('server_version'))";
+
+/// What the preflight read from the server; `track_io_timing` and `server_version` are recorded, not required.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct PgSettings {
+    pub max_connections: i64,
+    pub superuser_reserved_connections: i64,
+    pub reserved_connections: i64,
+    pub other_sessions: i64,
+    pub shared_preload_libraries: String,
+    pub pg_stat_statements_track: Option<String>,
+    pub track_io_timing: String,
+    pub server_version: String,
+}
+
+impl PgSettings {
+    pub fn parse(text: &str) -> Result<PgSettings, String> {
+        serde_json::from_str(text.trim()).map_err(|err| format!("loadgen run: the Postgres preflight answer is not the expected JSON: {err}"))
+    }
+
+    /// Sessions left for this run: ordinary-role slots minus every other live client session.
+    pub fn free_sessions(&self) -> i64 {
+        self.max_connections - self.superuser_reserved_connections - self.reserved_connections - self.other_sessions
+    }
+
+    /// Every unmet condition of the run, each with the SQL that fixes it; loadgen never changes server config.
+    pub fn check(&self) -> Result<(), String> {
+        let mut problems = Vec::new();
+        let needed = SERVER_POOL_MAX_CONNECTIONS + SESSION_HEADROOM;
+        let free = self.free_sessions();
+        if free < needed {
+            problems.push(format!(
+                "Postgres has {free} free sessions (max_connections {} - superuser_reserved_connections {} - \
+                 reserved_connections {} - {} other sessions), below the {needed} the run needs (server pool \
+                 {SERVER_POOL_MAX_CONNECTIONS} + {SESSION_HEADROOM}). Stop the other sessions, or as a superuser run:\n    \
+                 ALTER SYSTEM SET max_connections = {};\nthen restart Postgres.",
+                self.max_connections,
+                self.superuser_reserved_connections,
+                self.reserved_connections,
+                self.other_sessions,
+                self.max_connections + needed - free,
+            ));
+        }
+        let libraries: Vec<&str> = self
+            .shared_preload_libraries
+            .split(',')
+            .map(|library| library.trim().trim_matches('"').trim())
+            .filter(|library| !library.is_empty())
+            .collect();
+        if !libraries.contains(&"pg_stat_statements") {
+            let mut wanted = libraries.clone();
+            wanted.push("pg_stat_statements");
+            problems.push(format!(
+                "pg_stat_statements is not in shared_preload_libraries. As a superuser run:\n    \
+                 ALTER SYSTEM SET shared_preload_libraries = '{}';\nthen restart Postgres.",
+                wanted.join(","),
+            ));
+        }
+        if self.pg_stat_statements_track.as_deref() != Some("all") {
+            problems.push(format!(
+                "pg_stat_statements.track is {}, not all. As a superuser run:\n    \
+                 ALTER SYSTEM SET pg_stat_statements.track = 'all';\n    SELECT pg_reload_conf();",
+                self.pg_stat_statements_track.as_deref().unwrap_or("unset"),
+            ));
+        }
+        if problems.is_empty() { Ok(()) } else { Err(format!("loadgen run: the Postgres preflight failed:\n{}", problems.join("\n"))) }
+    }
+}
+
+/// Run in `loadgen_native` after CREATE: the extension came from `template1` and the role may reset it.
+pub const DATABASE_CHECK_SQL: &str = "SELECT json_build_object(
+    'extension', EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements'),
+    'reset', coalesce((SELECT bool_and(has_function_privilege(oid, 'EXECUTE')) FROM pg_proc WHERE proname = 'pg_stat_statements_reset'), false))";
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct DatabaseCheck {
+    pub extension: bool,
+    pub reset: bool,
+}
+
+impl DatabaseCheck {
+    pub fn parse(text: &str) -> Result<DatabaseCheck, String> {
+        serde_json::from_str(text.trim()).map_err(|err| format!("loadgen run: the {NATIVE_DATABASE} check answer is not the expected JSON: {err}"))
+    }
+
+    pub fn check(&self, role: &str) -> Result<(), String> {
+        let missing = match (self.extension, self.reset) {
+            (true, true) => return Ok(()),
+            (false, _) => "has no pg_stat_statements extension",
+            (true, false) => "does not let the role execute pg_stat_statements_reset()",
+        };
+        let role = quote_ident(role);
+        Err(format!(
+            "loadgen run: {NATIVE_DATABASE} {missing}. One-time setup, as a superuser connected to template1:\n    \
+             CREATE EXTENSION IF NOT EXISTS pg_stat_statements;\n    \
+             GRANT EXECUTE ON FUNCTION pg_stat_statements_reset TO {role};\n    \
+             GRANT pg_read_all_stats TO {role};"
+        ))
+    }
+}
+
+fn quote_ident(name: &str) -> String {
+    let plain = name.starts_with(|first: char| first.is_ascii_lowercase() || first == '_')
+        && name.chars().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_');
+    if plain { name.to_string() } else { format!("\"{}\"", name.replace('"', "\"\"")) }
+}
+
+pub fn drop_database_sql() -> String {
+    format!("DROP DATABASE IF EXISTS {NATIVE_DATABASE} WITH (FORCE)")
+}
+
+pub fn create_database_sql() -> String {
+    format!("CREATE DATABASE {NATIVE_DATABASE} TEMPLATE template1")
+}
+
+/// The preflight, then a fresh `loadgen_native` and its extension check; fails closed before anything starts.
+/// DROP and CREATE DATABASE are separate calls: psql runs a multi-statement `-c` as one transaction, and neither may run in one.
+pub fn prepare_database(program: &Path, conn: &PgConn) -> Result<PgSettings, String> {
+    let admin = Psql::admin(program, conn);
+    let settings = PgSettings::parse(&admin.query(PREFLIGHT_SQL)?)?;
+    settings.check()?;
+    admin.query(&drop_database_sql())?;
+    admin.query(&create_database_sql())?;
+    let native = Psql::native(program, conn);
+    DatabaseCheck::parse(&native.query(DATABASE_CHECK_SQL)?)?.check(&conn.user)?;
+    Ok(settings)
 }
 
 #[cfg(test)]
