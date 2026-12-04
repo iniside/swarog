@@ -308,8 +308,8 @@ pub(crate) fn render_v2_ddl(lock_timeout: &str) -> String {
 /// template on top-level `;` (dollar-quote-aware, so a `;` inside a
 /// PL/pgSQL function body is never treated as a boundary). This is NOT a
 /// style preference: `sqlx::raw_sql(..).execute(&mut PgConnection)` does not
-/// produce a generally-`Send` future in this sqlx version (0.8.6) — verified
-/// by spawning an equivalent single-call helper in complete isolation
+/// produce a generally-`Send` future in sqlx 0.8.6 — verified there (not
+/// re-checked since the move to sqlx 0.9.1) by spawning an equivalent single-call helper in complete isolation
 /// (every parameter owned, `'static`, no surrounding generator, no
 /// composition with any other future) and still hitting rustc's
 /// "implementation of Executor is not general enough" auto-trait leak check.
