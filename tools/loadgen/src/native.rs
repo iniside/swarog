@@ -140,7 +140,16 @@ pub fn spawn_pinned(command: Command, cpus: &CpuSet, group: &KillGroup) -> io::R
     Err(mismatch)
 }
 
-pub use imp::{affinity_of, core_siblings, cpu_time, logical_cpus, KillGroup};
+/// The logical CPUs loadgen may run on; an empty set (Windows: loadgen spans processor groups) is an error.
+pub fn logical_cpus() -> io::Result<CpuSet> {
+    let cpus = imp::logical_cpus()?;
+    if cpus.is_empty() {
+        return Err(io::Error::other("logical_cpus: the OS reports an empty cpu set"));
+    }
+    Ok(cpus)
+}
+
+pub use imp::{affinity_of, core_siblings, cpu_time, KillGroup};
 
 /// The user plus system CPU clock ticks of a `/proc/<pid>/stat` line (fields 14 and 15).
 #[cfg(any(target_os = "linux", test))]
@@ -157,10 +166,13 @@ mod imp {
     use super::{named, os_error, CpuSet};
     use std::io;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+    use std::os::windows::process::CommandExt;
     use std::process::{Child, Command};
-    use std::sync::{Mutex, PoisonError};
     use std::time::Duration;
-    use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, FILETIME, HANDLE};
+    use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, FILETIME, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
+    };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -169,12 +181,9 @@ mod imp {
         GetLogicalProcessorInformationEx, RelationProcessorCore, GROUP_AFFINITY, SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
     };
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, GetProcessAffinityMask, GetProcessTimes, OpenProcess, SetProcessAffinityMask,
-        PROCESS_QUERY_LIMITED_INFORMATION,
+        GetCurrentProcess, GetProcessAffinityMask, GetProcessTimes, OpenProcess, OpenThread, ResumeThread,
+        SetProcessAffinityMask, CREATE_SUSPENDED, PROCESS_QUERY_LIMITED_INFORMATION, THREAD_SUSPEND_RESUME,
     };
-
-    /// Loadgen's own mask is the one a child inherits, so spawns take turns setting it.
-    static SPAWN_LOCK: Mutex<()> = Mutex::new(());
 
     fn mask_of(cpus: &CpuSet) -> io::Result<usize> {
         let mut mask = 0usize;
@@ -210,7 +219,7 @@ mod imp {
         Ok((own, system))
     }
 
-    /// The logical CPUs of loadgen's processor group.
+    /// The logical CPUs of loadgen's processor group (empty when loadgen spans groups).
     pub fn logical_cpus() -> io::Result<CpuSet> {
         let (_, system) = masks(unsafe { GetCurrentProcess() })?;
         Ok(set_of(system))
@@ -254,27 +263,58 @@ mod imp {
         Err(io::Error::new(io::ErrorKind::NotFound, format!("{call}: no core in processor group 0 holds cpu {cpu}")))
     }
 
+    /// Creates the child suspended, sets its mask, adds it to `group`, then resumes its only thread, so it runs
+    /// no instruction outside `cpus` or outside the job. Replaces any creation flags set on `command`.
     pub(super) fn spawn_pinned(mut command: Command, cpus: &CpuSet, group: &KillGroup) -> io::Result<Child> {
         let mask = mask_of(cpus)?;
-        let _turn = SPAWN_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-        let me = unsafe { GetCurrentProcess() };
-        let (own, _) = masks(me)?;
-        if unsafe { SetProcessAffinityMask(me, mask) } == 0 {
-            return Err(os_error(&format!("SetProcessAffinityMask({cpus})")));
-        }
-        let spawned = command.spawn();
-        let restored = if unsafe { SetProcessAffinityMask(me, own) } == 0 {
-            Err(os_error("SetProcessAffinityMask (restore)"))
-        } else {
-            Ok(())
-        };
-        let mut child = spawned.map_err(|err| named(&format!("spawn {:?}", command.get_program()), err))?;
-        if let Err(err) = restored.and_then(|()| group.add(&child)) {
+        command.creation_flags(CREATE_SUSPENDED);
+        let mut child = command.spawn().map_err(|err| named(&format!("spawn {:?}", command.get_program()), err))?;
+        let started = pin(&child, mask, cpus).and_then(|()| group.add(&child)).and_then(|()| resume(child.id()));
+        if let Err(err) = started {
             let _ = child.kill();
             let _ = child.wait();
             return Err(err);
         }
         Ok(child)
+    }
+
+    fn pin(child: &Child, mask: usize, cpus: &CpuSet) -> io::Result<()> {
+        if unsafe { SetProcessAffinityMask(child.as_raw_handle() as HANDLE, mask) } == 0 {
+            return Err(os_error(&format!("SetProcessAffinityMask({}, {cpus})", child.id())));
+        }
+        Ok(())
+    }
+
+    /// Resumes the main thread of a process created suspended: std's `Child` keeps no thread handle, so the
+    /// thread is found in a ToolHelp snapshot, where a suspended new process has exactly one.
+    fn resume(pid: u32) -> io::Result<()> {
+        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+        if snapshot == INVALID_HANDLE_VALUE {
+            return Err(os_error("CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD)"));
+        }
+        let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot as RawHandle) };
+        let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
+        entry.dwSize = size_of::<THREADENTRY32>() as u32;
+        let mut threads = Vec::new();
+        let mut more = unsafe { Thread32First(snapshot.as_raw_handle() as HANDLE, &mut entry) } != 0;
+        while more {
+            if entry.th32OwnerProcessID == pid {
+                threads.push(entry.th32ThreadID);
+            }
+            more = unsafe { Thread32Next(snapshot.as_raw_handle() as HANDLE, &mut entry) } != 0;
+        }
+        let [tid] = threads[..] else {
+            return Err(io::Error::other(format!("pid {pid}: {} threads in the snapshot, 1 expected", threads.len())));
+        };
+        let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, tid) };
+        if thread.is_null() {
+            return Err(os_error(&format!("OpenThread({tid})")));
+        }
+        let thread = unsafe { OwnedHandle::from_raw_handle(thread as RawHandle) };
+        if unsafe { ResumeThread(thread.as_raw_handle() as HANDLE) } == u32::MAX {
+            return Err(os_error(&format!("ResumeThread({tid})")));
+        }
+        Ok(())
     }
 
     pub fn affinity_of(pid: u32) -> io::Result<CpuSet> {
@@ -359,8 +399,13 @@ mod imp {
         CpuSet::parse(text.trim())
     }
 
+    /// The CPUs loadgen's affinity allows (`sched_getaffinity` of the calling thread).
     pub fn logical_cpus() -> io::Result<CpuSet> {
-        read_list("/sys/devices/system/cpu/online")
+        let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+        if unsafe { libc::sched_getaffinity(0, size_of::<libc::cpu_set_t>(), &mut set) } != 0 {
+            return Err(os_error("sched_getaffinity(0)"));
+        }
+        Ok((0..MAX_CPUS).filter(|&cpu| unsafe { libc::CPU_ISSET(cpu, &set) }).collect())
     }
 
     /// The logical CPUs sharing `cpu`'s physical core, `cpu` included.

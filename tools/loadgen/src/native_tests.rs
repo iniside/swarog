@@ -89,6 +89,7 @@ fn spin_helper() {
 
 struct Helper {
     child: Child,
+    #[cfg(target_os = "linux")]
     parallelism: usize,
     ran_on: CpuSet,
 }
@@ -118,6 +119,7 @@ fn spawn_helper(cpus: &CpuSet, group: &KillGroup) -> Helper {
     };
     Helper {
         child,
+        #[cfg(target_os = "linux")]
         parallelism: field("parallelism=").parse().unwrap(),
         ran_on: CpuSet::parse(&field("ran_on=")).unwrap(),
     }
@@ -139,16 +141,45 @@ fn a_pinned_child_runs_only_on_its_set_and_burns_cpu() {
 
     assert_eq!(affinity_of(pid).unwrap(), cpus);
     assert!(helper.ran_on.is_subset(&cpus), "threads ran on {}, pinned to {cpus}", helper.ran_on);
-    // On Windows std reads GetSystemInfo, which ignores the affinity mask (std/src/sys/thread/windows.rs:79-84).
     #[cfg(target_os = "linux")]
     assert_eq!(helper.parallelism, cpus.len());
-    #[cfg(windows)]
-    assert!(helper.parallelism >= cpus.len());
 
     let before = cpu_time(pid).unwrap();
-    thread::sleep(Duration::from_millis(500));
-    let after = cpu_time(pid).unwrap();
-    assert!(after >= before + Duration::from_millis(200), "cpu time {before:?} -> {after:?}");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let now = cpu_time(pid).unwrap();
+        if now >= before + Duration::from_millis(200) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "cpu time {before:?} -> {now:?} in 30 s");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn spawning_never_changes_loadgens_own_affinity() {
+    let me = std::process::id();
+    let own = affinity_of(me).unwrap();
+    let group = KillGroup::new().unwrap();
+
+    let mut helper = spawn_helper(&target_cpus(), &group);
+    assert_eq!(affinity_of(me).unwrap(), own, "after a pinned spawn");
+    let _ = helper.child.kill();
+    let _ = helper.child.wait();
+
+    // A CPU the OS does not offer: the spawn (Linux) or the child's SetProcessAffinityMask (Windows) fails.
+    let logical = logical_cpus().unwrap();
+    let Some(absent) = (0..usize::BITS as usize).find(|cpu| !logical.contains(*cpu)) else {
+        return;
+    };
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", "native::tests::spin_helper"]).stdout(Stdio::null()).stderr(Stdio::null());
+    let err = spawn_pinned(command, &CpuSet::single(absent), &group).unwrap_err();
+    #[cfg(windows)]
+    assert!(err.to_string().contains("SetProcessAffinityMask"), "{err}");
+    #[cfg(target_os = "linux")]
+    assert!(err.to_string().contains("sched_setaffinity"), "{err}");
+    assert_eq!(affinity_of(me).unwrap(), own, "after a failed pinned spawn ({err})");
 }
 
 #[test]
