@@ -1,5 +1,5 @@
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader};
 use std::process::Stdio;
 use std::sync::mpsc;
@@ -82,7 +82,8 @@ fn spin_helper() {
         .collect();
     let ran_on: CpuSet = seen_rx.iter().take(HELPER_THREADS).flat_map(|set| set.iter().collect::<Vec<_>>()).collect();
     let parallelism = thread::available_parallelism().unwrap().get();
-    println!("ready parallelism={parallelism} ran_on={ran_on}");
+    let logical = logical_cpus().unwrap();
+    println!("ready parallelism={parallelism} ran_on={ran_on} logical={logical}");
     for spinner in spinners {
         spinner.join().unwrap();
     }
@@ -93,6 +94,7 @@ struct Helper {
     #[cfg(target_os = "linux")]
     parallelism: usize,
     ran_on: CpuSet,
+    logical: CpuSet,
 }
 
 fn spawn_helper(cpus: &CpuSet, group: &KillGroup) -> Helper {
@@ -123,6 +125,7 @@ fn spawn_helper(cpus: &CpuSet, group: &KillGroup) -> Helper {
         #[cfg(target_os = "linux")]
         parallelism: field("parallelism=").parse().unwrap(),
         ran_on: CpuSet::parse(&field("ran_on=")).unwrap(),
+        logical: CpuSet::parse(&field("logical=")).unwrap(),
     }
 }
 
@@ -144,6 +147,8 @@ fn a_pinned_child_runs_only_on_its_set_and_burns_cpu() {
     assert!(helper.ran_on.is_subset(&cpus), "threads ran on {}, pinned to {cpus}", helper.ran_on);
     #[cfg(target_os = "linux")]
     assert_eq!(helper.parallelism, cpus.len());
+    // A pinned process's logical_cpus is its own allowed set, not the machine's (Windows: not the system mask).
+    assert_eq!(helper.logical, cpus);
 
     let before = cpu_time(pid).unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -170,7 +175,7 @@ fn spawning_never_changes_loadgens_own_affinity() {
 
     // A CPU the OS does not have: the spawn (Linux) or the child's SetProcessAffinityMask (Windows) fails.
     #[cfg(windows)]
-    let present = logical_cpus().unwrap();
+    let present = imp::system_cpus().unwrap();
     #[cfg(target_os = "linux")]
     let present = CpuSet::parse(std::fs::read_to_string("/sys/devices/system/cpu/online").unwrap().trim()).unwrap();
     let bound = if cfg!(windows) { usize::BITS as usize } else { MAX_CPUS };
@@ -230,9 +235,9 @@ fn sample_env() -> Vec<(&'static str, String)> {
     server_env(&ServerEnvInputs { database_url: &url, http_port: 18080, ca_cert: &cert, ca_key: &key }).unwrap()
 }
 
-/// The `KEY` of every `- KEY[=value]` entry under `services.server.environment`.
-fn compose_server_keys(text: &str) -> Vec<String> {
-    let mut keys = Vec::new();
+/// Every `- KEY[=value]` entry under `services.server.environment`; a bare `KEY` (passed from the host) has no value.
+fn compose_server_entries(text: &str) -> Vec<(String, Option<String>)> {
+    let mut entries = Vec::new();
     let (mut in_server, mut in_env) = (false, false);
     for line in text.lines() {
         let trimmed = line.trim();
@@ -245,13 +250,56 @@ fn compose_server_keys(text: &str) -> Vec<String> {
             4 if in_server => in_env = trimmed == "environment:",
             6 if in_server && in_env => {
                 if let Some(entry) = trimmed.strip_prefix("- ") {
-                    keys.push(entry.split('=').next().unwrap_or_default().to_string());
+                    entries.push(match entry.split_once('=') {
+                        Some((key, value)) => (key.to_string(), Some(value.to_string())),
+                        None => (entry.to_string(), None),
+                    });
                 }
             }
             _ => {}
         }
     }
-    keys
+    entries
+}
+
+fn compose_server_keys(text: &str) -> Vec<String> {
+    compose_server_entries(text).into_iter().map(|(key, _)| key).collect()
+}
+
+/// The native keys that differ from the compose dev profile on purpose, besides `LOAD_PROFILE`, each with the reason.
+const NATIVE_OVERRIDES: [(&str, &str); 9] = [
+    ("DATABASE_URL", "the run database loadgen_native on the host Postgres"),
+    ("ACCOUNTS_OIDC_ISSUER", "the run's HTTP port"),
+    ("PORT", "loopback bind on the run's HTTP port"),
+    ("PLAYER_EDGE_ADDR", "loopback QUIC bind"),
+    ("TLS_MODE", "off: the generators dial loopback"),
+    ("EDGE_CA_CERT", "the run CA"),
+    ("EDGE_CA_KEY", "the run CA"),
+    ("TOKIO_WORKER_THREADS", "one tokio worker for the pinned server"),
+    ("DATABASE_POOL_MAX_CONNECTIONS", "load-profile raise to the run's pool"),
+];
+
+#[test]
+fn every_native_value_is_the_dev_profile_value_or_a_named_override() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // compose merges the server env by key, the later file winning.
+    let mut profile: BTreeMap<String, Option<String>> = BTreeMap::new();
+    for file in ["compose.yaml", "compose.dev.yaml"] {
+        profile.extend(compose_server_entries(&std::fs::read_to_string(root.join(file)).unwrap()));
+    }
+    let env = sample_env();
+    for (key, value) in &env {
+        let compose = profile.get(*key).cloned().flatten();
+        let overridden = NATIVE_OVERRIDES.iter().chain(LOAD_PROFILE.iter()).any(|(name, _)| name == key);
+        if overridden {
+            assert_ne!(compose.as_deref(), Some(value.as_str()), "{key} is overridden but equals the dev profile value: drop the override");
+        } else {
+            assert_eq!(compose.as_deref(), Some(value.as_str()), "{key}: the native value is not the compose dev profile value");
+        }
+    }
+    for (name, reason) in NATIVE_OVERRIDES {
+        assert!(!reason.is_empty() && env.iter().any(|(key, _)| *key == name), "NATIVE_OVERRIDES names {name}, which the native env lacks");
+    }
 }
 
 #[test]
@@ -287,8 +335,8 @@ fn the_native_server_env_is_pinned() {
         ("EDGE_CA_CERT", ca.join("edge-ca.crt").display().to_string()),
         ("EDGE_CA_KEY", ca.join("edge-ca.key").display().to_string()),
         ("TOKIO_WORKER_THREADS", "1".to_string()),
-        ("ACCOUNTS_SIGNING_KEK", "c3dhcm9nLWRldi1hY2NvdW50cy1zaWduaW5nLWtlayE=".to_string()),
         ("ACCOUNTS_OIDC_ISSUER", "http://localhost:18080/accounts/oidc".to_string()),
+        ("ACCOUNTS_SIGNING_KEK", "c3dhcm9nLWRldi1hY2NvdW50cy1zaWduaW5nLWtlayE=".to_string()),
         ("LORE_LOGIN_AUDIENCE", "lore-cli".to_string()),
         ("APIKEYS_DEV_SEED", "1".to_string()),
         ("ACCOUNTS_DEV_SEED", "1".to_string()),
@@ -400,9 +448,20 @@ fn host_psql_argv_has_no_password_and_names_the_run_database() {
         let env = |name: &str| command.get_envs().find(|(key, _)| *key == name).map(|(_, value)| value.map(|value| value.to_string_lossy().into_owned()));
         assert_eq!(env("PGPASSWORD"), Some(Some("hunter-pw@x".to_string())));
         assert_eq!(env("PGSSLMODE"), Some(Some("disable".to_string())));
-        let options = if read_only { Some("-c default_transaction_read_only=on".to_string()) } else { None };
-        assert_eq!(env("PGOPTIONS"), Some(options));
+        let options = read_only.then(|| Some("-c default_transaction_read_only=on".to_string()));
+        assert_eq!(env("PGOPTIONS"), options);
     }
+}
+
+#[test]
+fn host_psql_env_is_the_inherited_variables_plus_its_own_pg_variables() {
+    let conn = PgConn::parse("postgres://runner:hunter-pw@127.0.0.1:5433").unwrap();
+    let command = Psql::admin(Path::new("psql"), &conn).command(true, "SELECT 1");
+    let keys: BTreeSet<String> = command.get_envs().map(|(key, _)| key.to_string_lossy().into_owned()).collect();
+    let mut expected: BTreeSet<String> = ["PGCONNECT_TIMEOUT", "PGPASSWORD", "PGOPTIONS"].map(str::to_string).into();
+    expected.extend(INHERITED_ENV.iter().filter(|key| std::env::var_os(key).is_some()).map(|key| key.to_string()));
+    assert!(expected.contains("PATH"), "the test host has no PATH");
+    assert_eq!(keys, expected, "psql must get a cleared env: a host PGHOSTADDR or PGSERVICE could redirect DROP/CREATE");
 }
 
 #[test]
@@ -437,6 +496,8 @@ fn ready() -> PgSettings {
         pg_stat_statements_track: Some("all".to_string()),
         track_io_timing: "on".to_string(),
         server_version: "19.0".to_string(),
+        pg_read_all_stats: true,
+        superuser: false,
     }
 }
 
@@ -444,51 +505,62 @@ fn ready() -> PgSettings {
 fn the_preflight_answer_parses_with_an_unset_track() {
     let text = "{\"max_connections\" : 100, \"superuser_reserved_connections\" : 3, \"reserved_connections\" : 0, \
                 \"other_sessions\" : 2, \"shared_preload_libraries\" : \"\", \"pg_stat_statements_track\" : null, \
-                \"track_io_timing\" : \"off\", \"server_version\" : \"19.0\"}\n";
+                \"track_io_timing\" : \"off\", \"server_version\" : \"19.0\", \"pg_read_all_stats\" : false, \
+                \"superuser\" : true}\n";
     let settings = PgSettings::parse(text).unwrap();
-    assert_eq!((settings.free_sessions(), settings.pg_stat_statements_track), (95, None));
+    assert_eq!((settings.free_sessions(), settings.pg_stat_statements_track, settings.pg_read_all_stats, settings.superuser), (95, None, false, true));
     assert!(PgSettings::parse("not json").is_err());
 }
 
 #[test]
 fn the_preflight_needs_pool_plus_headroom_free_sessions() {
-    assert!(ready().check().is_ok());
+    assert!(ready().check("gamebackend").is_ok());
     let exact = PgSettings { max_connections: 133, ..ready() };
     assert_eq!(exact.free_sessions(), 120);
-    assert!(exact.check().is_ok());
+    assert!(exact.check("gamebackend").is_ok());
     let short = PgSettings { max_connections: 132, ..ready() };
-    let err = short.check().unwrap_err();
+    let err = short.check("gamebackend").unwrap_err();
     assert!(err.contains("ALTER SYSTEM SET max_connections = 133;") && err.contains("restart Postgres"), "{err}");
     let reserved = PgSettings { max_connections: 140, reserved_connections: 8, ..ready() };
     assert_eq!(reserved.free_sessions(), 119);
-    assert!(reserved.check().is_err());
+    assert!(reserved.check("gamebackend").is_err());
     let busy = PgSettings { max_connections: 133, other_sessions: 11, ..ready() };
-    assert!(busy.check().is_err());
+    assert!(busy.check("gamebackend").is_err());
     let superuser = PgSettings { max_connections: 133, superuser_reserved_connections: 4, ..ready() };
-    assert!(superuser.check().is_err());
+    assert!(superuser.check("gamebackend").is_err());
 }
 
 #[test]
 fn the_preflight_needs_pg_stat_statements_preloaded() {
     let none = PgSettings { shared_preload_libraries: String::new(), ..ready() };
-    let err = none.check().unwrap_err();
+    let err = none.check("gamebackend").unwrap_err();
     assert!(err.contains("ALTER SYSTEM SET shared_preload_libraries = 'pg_stat_statements';") && err.contains("restart Postgres"), "{err}");
     let other = PgSettings { shared_preload_libraries: "auto_explain".to_string(), ..ready() };
-    assert!(other.check().unwrap_err().contains("'auto_explain,pg_stat_statements'"));
+    assert!(other.check("gamebackend").unwrap_err().contains("'auto_explain,pg_stat_statements'"));
     let quoted = PgSettings { shared_preload_libraries: "\"pg_stat_statements\", auto_explain".to_string(), ..ready() };
-    assert!(quoted.check().is_ok());
+    assert!(quoted.check("gamebackend").is_ok());
 }
 
 #[test]
 fn the_preflight_needs_track_all() {
     for track in [Some("top"), Some("none"), None] {
         let settings = PgSettings { pg_stat_statements_track: track.map(str::to_string), ..ready() };
-        let err = settings.check().unwrap_err();
+        let err = settings.check("gamebackend").unwrap_err();
         assert!(err.contains("ALTER SYSTEM SET pg_stat_statements.track = 'all';") && err.contains("pg_reload_conf()"), "{err}");
     }
     let both = PgSettings { shared_preload_libraries: String::new(), pg_stat_statements_track: None, ..ready() };
-    let err = both.check().unwrap_err();
+    let err = both.check("gamebackend").unwrap_err();
     assert!(err.contains("shared_preload_libraries") && err.contains("pg_stat_statements.track"), "{err}");
+}
+
+#[test]
+fn the_preflight_needs_pg_read_all_stats_or_superuser() {
+    let blind = PgSettings { pg_read_all_stats: false, ..ready() };
+    let err = blind.check("gamebackend").unwrap_err();
+    assert!(err.contains("GRANT pg_read_all_stats TO gamebackend;"), "{err}");
+    assert!(blind.check("Load Runner").unwrap_err().contains("TO \"Load Runner\";"));
+    assert!(PgSettings { pg_read_all_stats: false, superuser: true, ..ready() }.check("postgres").is_ok());
+    assert!(PREFLIGHT_SQL.contains("pg_has_role('pg_read_all_stats', 'USAGE')") && PREFLIGHT_SQL.contains("rolsuper"));
 }
 
 #[test]

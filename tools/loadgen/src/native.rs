@@ -142,7 +142,7 @@ pub fn spawn_pinned(command: Command, cpus: &CpuSet, group: &KillGroup) -> io::R
     Err(mismatch)
 }
 
-/// The logical CPUs loadgen may run on; an empty set (Windows: loadgen spans processor groups) is an error.
+/// The logical CPUs loadgen's own affinity allows; an empty set (Windows: loadgen spans processor groups) is an error.
 pub fn logical_cpus() -> io::Result<CpuSet> {
     let cpus = imp::logical_cpus()?;
     if cpus.is_empty() {
@@ -221,8 +221,16 @@ mod imp {
         Ok((own, system))
     }
 
-    /// The logical CPUs of loadgen's processor group (empty when loadgen spans groups).
+    /// The CPUs loadgen's process affinity mask allows (empty when loadgen spans groups), like Linux
+    /// `sched_getaffinity(0)`.
     pub fn logical_cpus() -> io::Result<CpuSet> {
+        let (own, _) = masks(unsafe { GetCurrentProcess() })?;
+        Ok(set_of(own))
+    }
+
+    /// The logical CPUs of loadgen's processor group (the system affinity mask).
+    #[cfg(test)]
+    pub fn system_cpus() -> io::Result<CpuSet> {
         let (_, system) = masks(unsafe { GetCurrentProcess() })?;
         Ok(set_of(system))
     }
@@ -610,10 +618,37 @@ pub const NATIVE_QUIC_ADDR: &str = "127.0.0.1:19100";
 /// The host variables a native child inherits; every other variable comes from its typed list.
 pub const INHERITED_ENV: [&str; 3] = ["PATH", "SYSTEMROOT", "TEMP"];
 
-/// The dev KEK of `compose.dev.yaml`.
-const DEV_SIGNING_KEK: &str = "c3dhcm9nLWRldi1hY2NvdW50cy1zaWduaW5nLWtlayE=";
 const LIMIT_OFF: &str = "1000000";
 const PER_IP_OFF: &str = "100000";
+
+/// The dev profile values of `compose.yaml` + `compose.dev.yaml` the native server gets unchanged.
+pub const DEV_PROFILE: [(&str, &str); 11] = [
+    ("ACCOUNTS_SIGNING_KEK", "c3dhcm9nLWRldi1hY2NvdW50cy1zaWduaW5nLWtlayE="),
+    ("LORE_LOGIN_AUDIENCE", "lore-cli"),
+    ("APIKEYS_DEV_SEED", "1"),
+    ("ACCOUNTS_DEV_SEED", "1"),
+    ("ACCOUNTS_OPEN_REGISTRATION", "1"),
+    ("ACCOUNTS_COOKIE_SECURE", "0"),
+    ("INVENTORY_DEV_GRANT", "1"),
+    ("WALLET_DEV_SEED", "1"),
+    ("ADMIN_COOKIE_SECURE", "0"),
+    ("MAIL_PROVIDER", "log"),
+    ("MAIL_FROM", "dev@localhost"),
+];
+
+/// The load profile: per-IP caps and rate limits raised so the generators' one loopback address is never throttled.
+pub const LOAD_PROFILE: [(&str, &str); 10] = [
+    ("PLAYER_MAX_CONNS_PER_IP", PER_IP_OFF),
+    ("PUSH_MAX_CONNECTIONS_PER_IP", PER_IP_OFF),
+    ("PLAYER_RATE_LIMIT_RPS", LIMIT_OFF),
+    ("PLAYER_RATE_LIMIT_BURST", LIMIT_OFF),
+    ("PLAYER_CONN_RATE_LIMIT_RPS", LIMIT_OFF),
+    ("PLAYER_CONN_RATE_LIMIT_BURST", LIMIT_OFF),
+    ("PUSH_INVOKE_IP_RPS", LIMIT_OFF),
+    ("PUSH_INVOKE_IP_BURST", LIMIT_OFF),
+    ("PUSH_INBOUND_RPS", LIMIT_OFF),
+    ("PUSH_INBOUND_BURST", LIMIT_OFF),
+];
 
 /// The `server` keys of `compose.yaml`/`compose.dev.yaml` the native server does not get, each with the reason.
 pub const NATIVE_ENV_SKIPPED: &[(&str, &str)] = &[
@@ -662,32 +697,9 @@ pub fn server_env(inputs: &ServerEnvInputs) -> Result<Vec<(&'static str, String)
         ("EDGE_CA_CERT", inputs.ca_cert.display().to_string()),
         ("EDGE_CA_KEY", inputs.ca_key.display().to_string()),
         ("TOKIO_WORKER_THREADS", "1".to_string()),
-        ("ACCOUNTS_SIGNING_KEK", DEV_SIGNING_KEK.to_string()),
         ("ACCOUNTS_OIDC_ISSUER", format!("http://localhost:{port}/accounts/oidc")),
     ];
-    let fixed: [(&'static str, &str); 20] = [
-        ("LORE_LOGIN_AUDIENCE", "lore-cli"),
-        ("APIKEYS_DEV_SEED", "1"),
-        ("ACCOUNTS_DEV_SEED", "1"),
-        ("ACCOUNTS_OPEN_REGISTRATION", "1"),
-        ("ACCOUNTS_COOKIE_SECURE", "0"),
-        ("INVENTORY_DEV_GRANT", "1"),
-        ("WALLET_DEV_SEED", "1"),
-        ("ADMIN_COOKIE_SECURE", "0"),
-        ("MAIL_PROVIDER", "log"),
-        ("MAIL_FROM", "dev@localhost"),
-        ("PLAYER_MAX_CONNS_PER_IP", PER_IP_OFF),
-        ("PUSH_MAX_CONNECTIONS_PER_IP", PER_IP_OFF),
-        ("PLAYER_RATE_LIMIT_RPS", LIMIT_OFF),
-        ("PLAYER_RATE_LIMIT_BURST", LIMIT_OFF),
-        ("PLAYER_CONN_RATE_LIMIT_RPS", LIMIT_OFF),
-        ("PLAYER_CONN_RATE_LIMIT_BURST", LIMIT_OFF),
-        ("PUSH_INVOKE_IP_RPS", LIMIT_OFF),
-        ("PUSH_INVOKE_IP_BURST", LIMIT_OFF),
-        ("PUSH_INBOUND_RPS", LIMIT_OFF),
-        ("PUSH_INBOUND_BURST", LIMIT_OFF),
-    ];
-    env.extend(fixed.iter().map(|(key, value)| (*key, value.to_string())));
+    env.extend(DEV_PROFILE.iter().chain(LOAD_PROFILE.iter()).map(|(key, value)| (*key, value.to_string())));
     Ok(env)
 }
 
@@ -887,22 +899,22 @@ impl Psql {
         args
     }
 
-    /// The psql command for `sql`; `read_only` sets `default_transaction_read_only` for the session.
+    /// The psql command for `sql`; `read_only` sets `default_transaction_read_only` for the session. Its env is
+    /// `INHERITED_ENV` plus the PG* variables set here, so no host PGHOSTADDR, PGSERVICE, ... can redirect it.
     pub fn command(&self, read_only: bool, sql: &str) -> Command {
         let mut command = Command::new(&self.program);
-        command.args(self.args(sql)).stdin(std::process::Stdio::null()).env("PGCONNECT_TIMEOUT", "10");
+        command.args(self.args(sql)).stdin(std::process::Stdio::null());
+        let mut env = vec![("PGCONNECT_TIMEOUT", "10".to_string())];
         if let Some(password) = &self.conn.password {
-            command.env("PGPASSWORD", password);
+            env.push(("PGPASSWORD", password.clone()));
         }
-        match &self.conn.sslmode {
-            Some(sslmode) => command.env("PGSSLMODE", sslmode),
-            None => command.env_remove("PGSSLMODE"),
-        };
+        if let Some(sslmode) = &self.conn.sslmode {
+            env.push(("PGSSLMODE", sslmode.clone()));
+        }
         if read_only {
-            command.env("PGOPTIONS", "-c default_transaction_read_only=on");
-        } else {
-            command.env_remove("PGOPTIONS");
+            env.push(("PGOPTIONS", "-c default_transaction_read_only=on".to_string()));
         }
+        set_child_env(&mut command, &env);
         command
     }
 
@@ -930,7 +942,8 @@ impl Psql {
 }
 
 /// One round trip for every server-wide setting the preflight checks or records; `reserved_connections` exists from
-/// PostgreSQL 16 on, so it is read missing-ok.
+/// PostgreSQL 16 on, so it is read missing-ok. Without `pg_read_all_stats` (or superuser) other roles' rows of
+/// `pg_stat_activity` hide `backend_type`, so `other_sessions` undercounts; the check refuses that.
 pub const PREFLIGHT_SQL: &str = "SELECT json_build_object(
     'max_connections', current_setting('max_connections')::bigint,
     'superuser_reserved_connections', current_setting('superuser_reserved_connections')::bigint,
@@ -939,7 +952,9 @@ pub const PREFLIGHT_SQL: &str = "SELECT json_build_object(
     'shared_preload_libraries', current_setting('shared_preload_libraries'),
     'pg_stat_statements_track', current_setting('pg_stat_statements.track', true),
     'track_io_timing', current_setting('track_io_timing'),
-    'server_version', current_setting('server_version'))";
+    'server_version', current_setting('server_version'),
+    'pg_read_all_stats', pg_has_role('pg_read_all_stats', 'USAGE'),
+    'superuser', (SELECT rolsuper FROM pg_roles WHERE rolname = current_user))";
 
 /// What the preflight read from the server; `track_io_timing` and `server_version` are recorded, not required.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -952,6 +967,8 @@ pub struct PgSettings {
     pub pg_stat_statements_track: Option<String>,
     pub track_io_timing: String,
     pub server_version: String,
+    pub pg_read_all_stats: bool,
+    pub superuser: bool,
 }
 
 impl PgSettings {
@@ -964,9 +981,16 @@ impl PgSettings {
         self.max_connections - self.superuser_reserved_connections - self.reserved_connections - self.other_sessions
     }
 
-    /// Every unmet condition of the run, each with the SQL that fixes it; loadgen never changes server config.
-    pub fn check(&self) -> Result<(), String> {
+    /// Every unmet condition of the run for `role`, each with the SQL that fixes it; loadgen never changes server config.
+    pub fn check(&self, role: &str) -> Result<(), String> {
         let mut problems = Vec::new();
+        if !self.pg_read_all_stats && !self.superuser {
+            problems.push(format!(
+                "Role {role} cannot see other roles' sessions in pg_stat_activity (no pg_read_all_stats, not superuser), so \
+                 the free-session count above is too high. As a superuser run:\n    GRANT pg_read_all_stats TO {role};",
+                role = quote_ident(role),
+            ));
+        }
         let needed = SERVER_POOL_MAX_CONNECTIONS + SESSION_HEADROOM;
         let free = self.free_sessions();
         if free < needed {
@@ -1059,7 +1083,7 @@ pub fn create_database_sql() -> String {
 pub fn prepare_database(program: &Path, conn: &PgConn) -> Result<PgSettings, String> {
     let admin = Psql::admin(program, conn);
     let settings = PgSettings::parse(&admin.query(PREFLIGHT_SQL)?)?;
-    settings.check()?;
+    settings.check(&conn.user)?;
     admin.query(&drop_database_sql())?;
     admin.query(&create_database_sql())?;
     let native = Psql::native(program, conn);
