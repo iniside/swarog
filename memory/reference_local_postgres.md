@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: reference
   originSessionId: 88cdd953-b406-40a0-8ab2-6c7eb07acece
-  modified: 2026-12-04T15:20:42.353Z
+  modified: 2026-12-04T16:31:21.313Z
 ---
 
 Local PostgreSQL 18 on `localhost:5432`, on whichever machine is primary (the port
