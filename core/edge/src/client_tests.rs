@@ -169,3 +169,34 @@ async fn oversized_response_is_stream_local_while_concurrent_echo_survives() {
     client.close();
     running.close();
 }
+
+/// Both ends of an internal connection sit in the edge ledger's live set while it is
+/// open (the dialing `Client` by its own guard, the server's accepted connection found
+/// by the client's port, held bound throughout) and each leaves it at its own end: the
+/// client when it drops, the server when its graceful shutdown has waited out the
+/// connection task. No clock is raced.
+#[tokio::test]
+async fn internal_connection_is_live_in_the_edge_ledger_on_both_ends_until_each_ends() {
+    use crate::quic_metrics::{ledger, Role};
+    use std::time::Duration;
+    let ca = DevCA::generate().unwrap();
+    let mut srv = Server::new();
+    srv.handle("echo", handler(|payload| Box::pin(async move { Ok(payload) })));
+    let running = srv.listen(loopback(), &ca).unwrap();
+    let client = Client::dial(running.local_addr(), &ca).await.unwrap();
+    client.call_raw("echo", br#"{}"#).await.unwrap();
+
+    let edge = ledger(Role::Edge);
+    let client_id = client._conn_end.id();
+    let endpoint = client._endpoint.clone();
+    let port = endpoint.local_addr().unwrap().port();
+    assert!(edge.is_live(client_id), "the dialed connection is not live");
+    assert!(edge.live_remote_ports().contains(&port), "the accepted connection is not live");
+
+    client.close();
+    drop(client);
+    assert!(!edge.is_live(client_id), "the dropped client's connection is still live");
+    running.shutdown(Duration::from_secs(30)).await;
+    assert!(!edge.live_remote_ports().contains(&port), "the ended accepted connection is still live");
+    drop(endpoint);
+}
