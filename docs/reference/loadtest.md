@@ -66,13 +66,15 @@ Prerequisites:
   the reserved and the other live client sessions leaves at least 120 (the
   server pool of 100 plus 20); `pg_stat_statements` is in
   `shared_preload_libraries`; `pg_stat_statements.track = all`; the role is a
-  superuser or has `pg_read_all_stats`. `track_io_timing` and the server
+  superuser or has `pg_read_all_stats` and `pg_read_all_settings` (checked
+  first: without it Postgres refuses to show `shared_preload_libraries`). `track_io_timing` and the server
   version are recorded, not required.
 - One-time setup in `template1`, as a superuser (the run creates
   `loadgen_native` from it and fails if the extension or the reset
   privilege is missing there): `CREATE EXTENSION IF NOT EXISTS
   pg_stat_statements;`, `GRANT EXECUTE ON FUNCTION pg_stat_statements_reset TO
-  <role>;`, `GRANT pg_read_all_stats TO <role>;`.
+  <role>;`, `GRANT pg_read_all_stats TO <role>;`, `GRANT pg_read_all_settings TO
+  <role>;`.
 
 Run from the repo root with no cargo, rustc, devctl or verifyctl process alive
 (the runner refuses otherwise, and refuses while another run holds

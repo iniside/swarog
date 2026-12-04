@@ -564,6 +564,23 @@ fn the_preflight_needs_pg_read_all_stats_or_superuser() {
 }
 
 #[test]
+fn the_preflight_needs_pg_read_all_settings_or_superuser_before_reading_settings() {
+    let blind = Privileges { pg_read_all_settings: false, superuser: false };
+    let err = blind.check("gamebackend").unwrap_err();
+    assert!(err.contains("GRANT pg_read_all_settings TO \"gamebackend\";"), "{err}");
+    assert!(blind.check("Load Runner").unwrap_err().contains("TO \"Load Runner\";"));
+    assert!(Privileges { pg_read_all_settings: true, superuser: false }.check("gamebackend").is_ok());
+    assert!(Privileges { pg_read_all_settings: false, superuser: true }.check("postgres").is_ok());
+    assert_eq!(
+        Privileges::parse("{\"pg_read_all_settings\" : false, \"superuser\" : true}\n").unwrap(),
+        Privileges { pg_read_all_settings: false, superuser: true },
+    );
+    // The privilege query itself must read no superuser-only setting.
+    assert!(PRIVILEGE_SQL.contains("pg_has_role(current_user, 'pg_read_all_settings', 'USAGE')") && PRIVILEGE_SQL.contains("rolsuper"));
+    assert!(!PRIVILEGE_SQL.contains("current_setting"));
+}
+
+#[test]
 fn the_run_database_needs_the_extension_and_the_reset_grant() {
     assert!(DatabaseCheck { extension: true, reset: true }.check("gamebackend").is_ok());
     for check in [DatabaseCheck { extension: false, reset: false }, DatabaseCheck { extension: true, reset: false }] {
@@ -571,6 +588,7 @@ fn the_run_database_needs_the_extension_and_the_reset_grant() {
         assert!(err.contains("CREATE EXTENSION IF NOT EXISTS pg_stat_statements;"), "{err}");
         assert!(err.contains("GRANT EXECUTE ON FUNCTION pg_stat_statements_reset TO \"gamebackend\";"), "{err}");
         assert!(err.contains("GRANT pg_read_all_stats TO \"gamebackend\";"), "{err}");
+        assert!(err.contains("GRANT pg_read_all_settings TO \"gamebackend\";"), "{err}");
     }
     assert!(DatabaseCheck { extension: false, reset: false }.check("Load Runner").unwrap_err().contains("TO \"Load Runner\";"));
     assert_eq!(DatabaseCheck::parse("{\"extension\" : true, \"reset\" : false}\n").unwrap(), DatabaseCheck { extension: true, reset: false });

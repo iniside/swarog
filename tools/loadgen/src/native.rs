@@ -954,6 +954,37 @@ impl Psql {
     }
 }
 
+/// Run before `PREFLIGHT_SQL` and readable by any role: `shared_preload_libraries` is a superuser-only setting, so
+/// reading it without superuser or `pg_read_all_settings` fails inside psql with no fix printed.
+pub const PRIVILEGE_SQL: &str = "SELECT json_build_object(
+    'pg_read_all_settings', pg_has_role(current_user, 'pg_read_all_settings', 'USAGE'),
+    'superuser', (SELECT rolsuper FROM pg_roles WHERE rolname = current_user))";
+
+/// Whether the role may read every setting `PREFLIGHT_SQL` reads.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct Privileges {
+    pub pg_read_all_settings: bool,
+    pub superuser: bool,
+}
+
+impl Privileges {
+    pub fn parse(text: &str) -> Result<Privileges, String> {
+        serde_json::from_str(text.trim()).map_err(|err| format!("loadgen run: the Postgres privilege answer is not the expected JSON: {err}"))
+    }
+
+    pub fn check(&self, role: &str) -> Result<(), String> {
+        if self.pg_read_all_settings || self.superuser {
+            return Ok(());
+        }
+        Err(format!(
+            "loadgen run: the Postgres preflight failed:
+Role {role} cannot read shared_preload_libraries (no \
+             pg_read_all_settings, not superuser). As a superuser run:\n    GRANT pg_read_all_settings TO {role};",
+            role = quote_ident(role),
+        ))
+    }
+}
+
 /// One round trip for every server-wide setting the preflight checks or records; `reserved_connections` exists from
 /// PostgreSQL 16 on, so it is read missing-ok. Without `pg_read_all_stats` (or superuser) other roles' rows of
 /// `pg_stat_activity` hide `backend_type`, so `other_sessions` undercounts; the check refuses that.
@@ -1072,7 +1103,8 @@ impl DatabaseCheck {
             "loadgen run: {NATIVE_DATABASE} {missing}. One-time setup, as a superuser connected to template1:\n    \
              CREATE EXTENSION IF NOT EXISTS pg_stat_statements;\n    \
              GRANT EXECUTE ON FUNCTION pg_stat_statements_reset TO {role};\n    \
-             GRANT pg_read_all_stats TO {role};"
+             GRANT pg_read_all_stats TO {role};\n    \
+             GRANT pg_read_all_settings TO {role};"
         ))
     }
 }
@@ -1089,10 +1121,11 @@ pub fn create_database_sql() -> String {
     format!("CREATE DATABASE {NATIVE_DATABASE} TEMPLATE template1")
 }
 
-/// The preflight, then a fresh `loadgen_native` and its extension check; fails closed before anything starts.
+/// The privilege check, the preflight, then a fresh `loadgen_native` and its extension check; fails closed before anything starts.
 /// DROP and CREATE DATABASE are separate calls: psql runs a multi-statement `-c` as one transaction, and neither may run in one.
 pub fn prepare_database(program: &Path, conn: &PgConn) -> Result<PgSettings, String> {
     let admin = Psql::admin(program, conn);
+    Privileges::parse(&admin.query(PRIVILEGE_SQL)?)?.check(&conn.user)?;
     let settings = PgSettings::parse(&admin.query(PREFLIGHT_SQL)?)?;
     settings.check(&conn.user)?;
     admin.query(&drop_database_sql())?;

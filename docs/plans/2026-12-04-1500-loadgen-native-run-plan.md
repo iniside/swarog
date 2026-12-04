@@ -210,3 +210,7 @@ child is left running, `gamebackend` untouched. A failure is reported, not fixed
   `PG*` variables), so a host `PGHOSTADDR`/`PGSERVICE` cannot redirect DROP/CREATE.
 - 2026-12-04, decision 4: the compose-drift test also compares values: every native key equals the merged
   `compose.yaml` + `compose.dev.yaml` value unless it is a named override or in `LOAD_PROFILE`.
+- 2026-12-04, Step 2 (found in Step 6 live acceptance on PostgreSQL 19): `shared_preload_libraries` is readable only by
+  a superuser or a member of `pg_read_all_settings`, so a run as `gamebackend` died in psql with no fix printed. The
+  preflight first runs a privilege query that reads no setting and fails closed unless the role is a superuser or has
+  `pg_read_all_settings`, printing `GRANT pg_read_all_settings TO <role>`; the one-time setup lists that GRANT too.
