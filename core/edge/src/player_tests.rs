@@ -312,6 +312,42 @@ async fn hung_request_read_is_reaped_after_grace() {
     running.close();
 }
 
+// The end-of-stream read is inside the same grace: a peer that sends a whole request
+// frame but never finishes the stream has its stream task reaped after the grace,
+// the handler is never called and the frame's budget is returned.
+#[tokio::test]
+async fn unfinished_request_stream_is_reaped_after_grace() {
+    let ca = DevCA::generate().unwrap();
+    let g = Gated::new();
+    let mut srv = gated_server(g.clone());
+    // Long enough for assert_budget_free's 16 MiB to arrive within it, as in
+    // request_waiting_for_budget_is_reaped_at_grace.
+    srv.set_stream_grace(Duration::from_secs(2));
+    let running = srv.listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
+    let (_endpoint, conn) = raw_player_conn(running.local_addr(), &ca, 1 << 20).await;
+    wait_in_flight(&running.shutdown, 1).await;
+
+    // A whole 8 KiB frame, then no FIN: the stream stays open. 8 KiB is more than the
+    // 4 KiB the 16 just-under-max requests of assert_budget_free leave over, so a
+    // budget held by the reaped stream fails that check.
+    let (mut hung_send, _hung_recv) = conn.open_bi().await.unwrap();
+    write_frame(&mut hung_send, &sized_envelope("hold", 8 << 10)).await.unwrap();
+    wait_in_flight(&running.shutdown, 2).await;
+    // The reap comes at the grace, past wait_in_flight's own 2s deadline.
+    bounded("the unfinished stream's reap", async {
+        while running.shutdown.in_flight_count() != 1 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(g.entered(), 0, "an unfinished request must not reach the handler");
+
+    assert_budget_free(&conn, &g).await;
+
+    conn.close(0u32.into(), b"bye");
+    running.close();
+}
+
 // The OUTPUT half is bounded: a peer that sends a full request but never grants
 // flow-control credit for the response (tiny stream receive window, never reads)
 // pins the delivery — with a live keepalive defeating the idle reaper — and is
