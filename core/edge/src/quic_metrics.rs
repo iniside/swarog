@@ -6,11 +6,19 @@
 //! edge server and client):
 //! - `edge_quic_udp_recv_buffer_bytes` / `edge_quic_udp_send_buffer_bytes`: the
 //!   effective UDP buffer the kernel granted the role's last bound endpoint,
-//! - `edge_quic_lost_packets_total` / `edge_quic_congestion_events_total`: this side's
-//!   sent packets declared lost and its congestion events, from
-//!   `quinn::Connection::stats()`. A scrape reads the role's [`Ledger`]: the totals of
-//!   ended connections plus the current stats of every live one, so a connection still
-//!   open at the last scrape (the internal client lives for the whole process) counts,
+//! - the per-connection series, from `quinn::Connection::stats()`. A scrape reads the
+//!   role's [`Ledger`]: the totals of ended connections plus the current stats of every
+//!   live one, so a connection still open at the last scrape (the internal client lives
+//!   for the whole process) counts:
+//!   - `edge_quic_lost_packets_total` / `edge_quic_congestion_events_total`: this side's
+//!     sent packets declared lost and its congestion events,
+//!   - `edge_quic_udp_datagrams_total{dir}`: UDP datagrams sent (`tx`) and received
+//!     (`rx`),
+//!   - `edge_quic_udp_send_ios_total`: send calls, one per transmit (one
+//!     `WSASendMsg`/`sendmsg`, which may carry several datagrams). Receive calls are not
+//!     visible per connection (quinn-udp receives at the endpoint),
+//!   - `edge_quic_frames_total{dir,frame}`: frames sent and received per frame type, one
+//!     `frame` value per [`FRAMES`] entry (every quinn `FrameStats` field),
 //! - `netns_udp_rcvbuf_errors_total`, `netns_udp_in_datagrams_total` and
 //!   `netns_udp_out_datagrams_total` (Linux only): `Udp: RcvbufErrors`, `InDatagrams`
 //!   and `OutDatagrams` from `/proc/net/snmp`, read at scrape time, so a load run can
@@ -69,8 +77,8 @@ impl QuicMetrics {
                 "edge_quic_udp_send_buffer_bytes",
                 "Effective UDP send buffer of the role's last bound QUIC endpoint.",
             ),
-            player_conns: Ledger::new(loss_and_congestion),
-            edge_conns: Ledger::new(loss_and_congestion),
+            player_conns: Ledger::new(),
+            edge_conns: Ledger::new(),
         };
         // Every role's series exists from the first scrape, zero until it moves.
         for role in Role::ALL {
@@ -89,7 +97,7 @@ pub fn collectors() -> Vec<Box<dyn Collector>> {
     let mut out: Vec<Box<dyn Collector>> = vec![
         Box::new(m.recv_buffer.clone()),
         Box::new(m.send_buffer.clone()),
-        Box::new(LossCollector::new(vec![
+        Box::new(ConnCollector::new(vec![
             (Role::Player, &m.player_conns),
             (Role::Edge, &m.edge_conns),
         ])),
@@ -118,29 +126,96 @@ pub(crate) fn ledger(role: Role) -> &'static Ledger {
     }
 }
 
-/// The two exported per-connection values: this side's lost packets and congestion events.
-fn loss_and_congestion(stats: &quinn::ConnectionStats) -> [u64; 2] {
-    [stats.path.lost_packets, stats.path.congestion_events]
+/// Every quinn `FrameStats` field (quinn-proto 0.11.19) and its `frame` label: the frame's
+/// name in snake case, so the `acks` field is `ack`. The ledger keeps one value per entry
+/// and direction, in this order.
+pub(crate) const FRAMES: [(&str, fn(&quinn::FrameStats) -> u64); 24] = [
+    ("ack", |f| f.acks),
+    ("ack_frequency", |f| f.ack_frequency),
+    ("crypto", |f| f.crypto),
+    ("connection_close", |f| f.connection_close),
+    ("data_blocked", |f| f.data_blocked),
+    ("datagram", |f| f.datagram),
+    ("handshake_done", |f| u64::from(f.handshake_done)),
+    ("immediate_ack", |f| f.immediate_ack),
+    ("max_data", |f| f.max_data),
+    ("max_stream_data", |f| f.max_stream_data),
+    ("max_streams_bidi", |f| f.max_streams_bidi),
+    ("max_streams_uni", |f| f.max_streams_uni),
+    ("new_connection_id", |f| f.new_connection_id),
+    ("new_token", |f| f.new_token),
+    ("path_challenge", |f| f.path_challenge),
+    ("path_response", |f| f.path_response),
+    ("ping", |f| f.ping),
+    ("reset_stream", |f| f.reset_stream),
+    ("retire_connection_id", |f| f.retire_connection_id),
+    ("stream_data_blocked", |f| f.stream_data_blocked),
+    ("streams_blocked_bidi", |f| f.streams_blocked_bidi),
+    ("streams_blocked_uni", |f| f.streams_blocked_uni),
+    ("stop_sending", |f| f.stop_sending),
+    ("stream", |f| f.stream),
+];
+
+/// The `dir` labels: index 0 is what this side sent, 1 what it received.
+const DIRS: [&str; 2] = ["tx", "rx"];
+
+// The slots of [`Values`]: one per exported per-connection value.
+const LOST: usize = 0;
+const CONGESTION: usize = 1;
+const SEND_IOS: usize = 2;
+/// The first of the per-[`DIRS`] datagram slots.
+const DATAGRAMS: usize = 3;
+/// The first frame slot; see [`frame_slot`].
+const FRAME_SLOTS: usize = DATAGRAMS + DIRS.len();
+const SLOTS: usize = FRAME_SLOTS + DIRS.len() * FRAMES.len();
+
+/// One connection's exported values (or a sum of them), indexed by the slot constants.
+type Values = [u64; SLOTS];
+
+/// The slot of [`FRAMES`] entry `frame` in direction `dir` (a [`DIRS`] index).
+fn frame_slot(dir: usize, frame: usize) -> usize {
+    FRAME_SLOTS + dir * FRAMES.len() + frame
+}
+
+/// The exported values of one connection's stats, this side's view.
+fn conn_values(stats: &quinn::ConnectionStats) -> Values {
+    let mut v = [0; SLOTS];
+    v[LOST] = stats.path.lost_packets;
+    v[CONGESTION] = stats.path.congestion_events;
+    v[SEND_IOS] = stats.udp_tx.ios;
+    // In [`DIRS`] order.
+    let dirs = [(&stats.udp_tx, &stats.frame_tx), (&stats.udp_rx, &stats.frame_rx)];
+    for (dir, (udp, frames)) in dirs.into_iter().enumerate() {
+        v[DATAGRAMS + dir] = udp.datagrams;
+        for (frame, (_, read)) in FRAMES.iter().enumerate() {
+            v[frame_slot(dir, frame)] = read(frames);
+        }
+    }
+    v
+}
+
+fn add(sum: &mut Values, v: &Values) {
+    for (s, x) in sum.iter_mut().zip(v) {
+        *s += x;
+    }
 }
 
 /// One role's connections: the summed values of the ended ones and a handle to every
 /// live one. One mutex covers both, so a connection's move from live to ended and a
 /// scrape's sum never interleave: each connection is counted exactly once, live or ended.
 pub(crate) struct Ledger {
-    pick: fn(&quinn::ConnectionStats) -> [u64; 2],
     state: Mutex<LedgerState>,
 }
 
-#[derive(Default)]
 struct LedgerState {
     next_id: u64,
     live: HashMap<u64, quinn::Connection>,
-    ended: [u64; 2],
+    ended: Values,
 }
 
 impl Ledger {
-    pub(crate) fn new(pick: fn(&quinn::ConnectionStats) -> [u64; 2]) -> Ledger {
-        Ledger { pick, state: Mutex::new(LedgerState::default()) }
+    pub(crate) fn new() -> Ledger {
+        Ledger { state: Mutex::new(LedgerState { next_id: 0, live: HashMap::new(), ended: [0; SLOTS] }) }
     }
 
     // Nothing panics under the lock, but a drop guard must not panic on a poisoned one.
@@ -159,21 +234,17 @@ impl Ledger {
     fn end(&self, id: u64) {
         let mut st = self.state();
         if let Some(conn) = st.live.remove(&id) {
-            let last = (self.pick)(&conn.stats());
-            st.ended[0] += last[0];
-            st.ended[1] += last[1];
+            add(&mut st.ended, &conn_values(&conn.stats()));
         }
     }
 
     /// Ended totals plus every live connection's current values. Runs on the scrape
     /// path; `stats()` only copies counters under the connection's own lock.
-    pub(crate) fn totals(&self) -> [u64; 2] {
+    fn totals(&self) -> Values {
         let st = self.state();
         let mut sum = st.ended;
         for conn in st.live.values() {
-            let now = (self.pick)(&conn.stats());
-            sum[0] += now[0];
-            sum[1] += now[1];
+            add(&mut sum, &conn_values(&conn.stats()));
         }
         sum
     }
@@ -219,50 +290,90 @@ impl Drop for ConnEnd {
     }
 }
 
-/// `edge_quic_lost_packets_total` and `edge_quic_congestion_events_total` per role,
-/// summed from each role's ledger on every scrape.
-pub(crate) struct LossCollector {
+/// The per-connection families (module header), built fresh on every scrape.
+struct ConnFamilies {
+    lost: IntCounterVec,
+    congestion: IntCounterVec,
+    datagrams: IntCounterVec,
+    send_ios: IntCounterVec,
+    frames: IntCounterVec,
+}
+
+impl ConnFamilies {
+    fn new() -> ConnFamilies {
+        let vec = |name: &str, help: &str, labels: &[&str]| {
+            IntCounterVec::new(Opts::new(name, help), labels).expect("valid quic counter")
+        };
+        ConnFamilies {
+            lost: vec(
+                "edge_quic_lost_packets_total",
+                "Packets this side sent and declared lost, over ended and live connections.",
+                &["role"],
+            ),
+            congestion: vec(
+                "edge_quic_congestion_events_total",
+                "Congestion events on this side's sending path, over ended and live connections.",
+                &["role"],
+            ),
+            datagrams: vec(
+                "edge_quic_udp_datagrams_total",
+                "UDP datagrams this side sent (tx) and received (rx), over ended and live connections.",
+                &["role", "dir"],
+            ),
+            send_ios: vec(
+                "edge_quic_udp_send_ios_total",
+                "UDP send calls (one per transmit, which may carry several datagrams), over ended \
+                 and live connections.",
+                &["role"],
+            ),
+            frames: vec(
+                "edge_quic_frames_total",
+                "QUIC frames this side sent (tx) and received (rx) per frame type, over ended and \
+                 live connections.",
+                &["role", "dir", "frame"],
+            ),
+        }
+    }
+
+    fn all(&self) -> [&IntCounterVec; 5] {
+        [&self.lost, &self.congestion, &self.datagrams, &self.send_ios, &self.frames]
+    }
+}
+
+/// The per-connection series of every role, summed from each role's ledger on every
+/// scrape. Every series is set on every scrape, so each exists from the first one.
+pub(crate) struct ConnCollector {
     ledgers: Vec<(Role, &'static Ledger)>,
-    lost_opts: Opts,
-    congestion_opts: Opts,
-    descs: [IntCounterVec; 2],
+    descs: ConnFamilies,
 }
 
-impl LossCollector {
-    pub(crate) fn new(ledgers: Vec<(Role, &'static Ledger)>) -> LossCollector {
-        let lost_opts = Opts::new(
-            "edge_quic_lost_packets_total",
-            "Packets this side sent and declared lost, over ended and live connections.",
-        );
-        let congestion_opts = Opts::new(
-            "edge_quic_congestion_events_total",
-            "Congestion events on this side's sending path, over ended and live connections.",
-        );
-        let descs = [Self::vec(&lost_opts), Self::vec(&congestion_opts)];
-        LossCollector { ledgers, lost_opts, congestion_opts, descs }
-    }
-
-    fn vec(opts: &Opts) -> IntCounterVec {
-        IntCounterVec::new(opts.clone(), &["role"]).expect("valid quic counter")
+impl ConnCollector {
+    pub(crate) fn new(ledgers: Vec<(Role, &'static Ledger)>) -> ConnCollector {
+        ConnCollector { ledgers, descs: ConnFamilies::new() }
     }
 }
 
-impl Collector for LossCollector {
+impl Collector for ConnCollector {
     fn desc(&self) -> Vec<&Desc> {
-        self.descs.iter().flat_map(|v| v.desc()).collect()
+        self.descs.all().into_iter().flat_map(|v| v.desc()).collect()
     }
 
     fn collect(&self) -> Vec<MetricFamily> {
-        let lost = Self::vec(&self.lost_opts);
-        let congestion = Self::vec(&self.congestion_opts);
+        let f = ConnFamilies::new();
         for (role, ledger) in &self.ledgers {
-            let [l, c] = ledger.totals();
-            lost.with_label_values(&[role.label()]).inc_by(l);
-            congestion.with_label_values(&[role.label()]).inc_by(c);
+            let v = ledger.totals();
+            let role = role.label();
+            f.lost.with_label_values(&[role]).inc_by(v[LOST]);
+            f.congestion.with_label_values(&[role]).inc_by(v[CONGESTION]);
+            f.send_ios.with_label_values(&[role]).inc_by(v[SEND_IOS]);
+            for (d, dir) in DIRS.into_iter().enumerate() {
+                f.datagrams.with_label_values(&[role, dir]).inc_by(v[DATAGRAMS + d]);
+                for (i, &(frame, _)) in FRAMES.iter().enumerate() {
+                    f.frames.with_label_values(&[role, dir, frame]).inc_by(v[frame_slot(d, i)]);
+                }
+            }
         }
-        let mut out = lost.collect();
-        out.extend(congestion.collect());
-        out
+        f.all().into_iter().flat_map(|v| v.collect()).collect()
     }
 }
 

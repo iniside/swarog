@@ -689,6 +689,12 @@ impl PlayerClient {
         Ok(PlayerClient { _endpoint: endpoint, conn })
     }
 
+    /// Test seam: the raw quinn connection, so a test can read its stats.
+    #[cfg(test)]
+    pub(crate) fn connection(&self) -> &quinn::Connection {
+        &self.conn
+    }
+
     /// One RPC over a fresh stream: stamps `token` and `api_key` (if any) into the
     /// player envelope and relays `payload` verbatim. `Err(Error::Remote)` is a
     /// TRANSPORT fault at the peer; a completed operation returns `Ok(bytes)` whose
