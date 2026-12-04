@@ -228,11 +228,23 @@ fn psql_runs_against_the_host_network_port() {
 }
 
 #[test]
-fn the_load_profile_runs_every_service_on_the_host_network() {
+fn the_load_profile_runs_the_stack_on_the_host_network_and_the_generators_on_a_bridge() {
     let compose = include_str!("../../../compose.loadgen.yaml");
-    assert_eq!(compose.matches("network_mode: host").count(), 5, "postgres, admin-seed, server, loadgen, perf");
-    assert!(!compose.contains("sysctls"), "host mode forbids per-service sysctls");
-    assert!(compose.contains("PLAYER_EDGE_ADDR=:19100") && compose.contains("127.0.0.1:19100"));
+    assert_eq!(compose.matches("network_mode: host").count(), 4, "postgres, admin-seed, server, perf; not the generators");
+    assert!(compose.contains("networks: [generators]") && compose.contains("subnet: 172.29.93.0/24"));
+    assert!(compose.contains(&format!("gateway: {GENERATOR_GATEWAY}")) && compose.contains(GENERATOR_SUBNET.trim_end_matches("0/24")));
+    assert!(compose.contains("net.ipv4.ip_local_port_range: \"20000 65535\""), "a bridge generator may set its own port range");
+    assert!(compose.contains("PLAYER_EDGE_ADDR=:19100"));
+    assert!(compose.contains(&format!("{GENERATOR_GATEWAY}:{QUIC_PORT}")), "the generators dial the gateway");
+    assert!(compose.contains(&format!("http://{GENERATOR_GATEWAY}:")), "the generators dial the HTTP port at the gateway");
+}
+
+#[test]
+fn the_generator_network_mode_is_read_from_the_resolved_compose_config() {
+    let bridge = json!({ "loadgen": { "networks": { "generators": null } } });
+    assert_eq!(generator_network_mode(&bridge), json!("bridge"));
+    assert_eq!(generator_network_mode(&json!({ "loadgen": { "network_mode": "host" } })), json!("host"));
+    assert_eq!(generator_network_mode(&json!({})), Value::Null);
 }
 
 #[test]

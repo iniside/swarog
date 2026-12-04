@@ -16,9 +16,18 @@ its database are never touched.
 - One host. Client generators, the server and Postgres share the machine and
   its network stack (on Docker Desktop, one WSL2 VM). Generator CPU competes
   with the server and Postgres.
-- The stack runs on the host network (`network_mode: host` on every service;
+- Postgres and the server run on the host network (`network_mode: host`;
   owner ruling 2026-12-04), not the compose bridge, so the numbers are for the
-  deployment shape the owner chose and carry no netfilter/conntrack cost. Host
+  deployment shape the owner chose and carry no netfilter/conntrack cost on the
+  server. The generators run on a bridge network `generators` (subnet
+  `172.29.93.0/24`, gateway `172.29.93.1`) because on Docker Desktop host mode
+  forwards every listening socket to Windows, so each simulated player's UDP
+  socket became a Windows port bind. They dial the server at the gateway (the
+  host namespace where it listens), not `host.docker.internal`, and set their own
+  `net.ipv4.ip_local_port_range` through the service `sysctls`. Because the
+  generator sockets are outside the host namespace, the host `/proc/net/snmp`
+  UDP counters cover the server's socket, not the simulated players'. The mode
+  and dial addresses are in `config.json` and the report's Network line. Host
   mode shares the Docker host's ports, so the profile uses ports the dev stack
   and a local Postgres do not: Postgres 15432, server HTTP 18080
   (`LOADGEN_HTTP_PORT`), player QUIC 19100. Every run first raises
@@ -176,7 +185,7 @@ the push `max_connections` default to 100,000 in the code
 
 The `loadgen` service is opt-in (`profiles: [loadgen]`, image
 `swarog-loadgen:local`, Dockerfile target `loadgen`), read-only with
-`cap_drop: [ALL]`, `nofile` 262144 and the host network. Its
+`cap_drop: [ALL]`, `nofile` 262144 and the `generators` bridge network. Its
 variables `LOADGEN_PLAYERS`, `LOADGEN_RAMP_PER_SEC`, `LOADGEN_DURATION_SECS` and
 `LOADGEN_PARTY_HOLD_SECS` are per generator and set by the runner, as are `LOADGEN_FRONTS` and
 `LOADGEN_API_KEY` (passed as `--fronts` and `--api-key`).
@@ -238,8 +247,8 @@ for setup.
 
 | File | Content |
 | --- | --- |
-| `config.json` | run args, HTTP port, `network_mode`, the three ports, the UDP buffer caps, the server environment (redacted), server CPU and memory limit, postgres command |
-| `gen-<container id>.json` | one per generator: per (front, op) counts, outcomes and latency percentiles, per-front connection counters, refresh cells, per-front 5 s windows |
+| `config.json` | run args, `network_mode`, the generators' network (`generators`: mode, subnet, dial addresses), the three ports, the UDP buffer caps, the server environment (redacted), server CPU and memory limit, postgres command |
+| `gen-<HOSTNAME>-<pid>-<nonce>.json` | one per generator: per (front, op) counts, outcomes and latency percentiles, per-front connection counters, refresh cells, per-front 5 s windows |
 | `generators.json` | final state and exit code of each generator |
 | `metrics-before.txt`, `metrics-after.txt` | raw `/metrics` |
 | `metrics-samples.jsonl` | `http_requests_total` sum every 5 s, stamped with the Unix ms it was read at |

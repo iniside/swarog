@@ -1,12 +1,26 @@
 # The load profile for `loadgen run` (tools/loadgen). Used only on top of compose.yaml and compose.dev.yaml, in
 # its own project, so the dev stack and its database are never touched.
 #
-# Every service runs on the host network (owner ruling 2026-12-04): the bench measures the deployment shape the
-# owner chose, without the Docker bridge's netfilter/conntrack cost. Host mode shares the Docker host's ports, so
-# the stack listens on ports the dev stack (8080, 9100) and a local Postgres (5432, 5433) never use: Postgres
-# 15432, server HTTP 18080 (LOADGEN_HTTP_PORT), player QUIC 19100. Service names do not resolve in host mode;
-# everything dials 127.0.0.1.
+# Postgres, admin-seed and the server run on the host network (owner ruling 2026-12-04): the bench measures the
+# deployment shape the owner chose, without the Docker bridge's netfilter/conntrack cost on the server. Host mode
+# shares the Docker host's ports, so the stack listens on ports the dev stack (8080, 9100) and a local Postgres
+# (5432, 5433) never use: Postgres 15432, server HTTP 18080 (LOADGEN_HTTP_PORT), player QUIC 19100. Service names do
+# not resolve in host mode; those three dial 127.0.0.1.
+#
+# The generators run on a bridge network with a fixed subnet (owner amendment 2026-12-04): on Docker Desktop host mode
+# forwards every listening socket of the VM to Windows, so each simulated player's UDP socket became a Windows port
+# bind. They dial the server through the network's gateway 172.29.93.1, which is the host namespace where the server
+# listens (not host.docker.internal: on Docker Desktop that resolves to Windows and would hairpin through the port
+# forwarder). The subnet is a private /24 chosen to avoid Docker's 172.17-172.28 defaults.
 name: swarog-loadgen
+
+networks:
+  generators:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.29.93.0/24
+          gateway: 172.29.93.1
 
 services:
   postgres:
@@ -68,15 +82,17 @@ services:
       context: .
       target: loadgen
     image: swarog-loadgen:local
-    network_mode: host
-    ports: !reset []
+    networks: [generators]
+    sysctls:
+      # Per-container, allowed on a bridge network (host mode forbids it); the generators listen on no fixed port.
+      net.ipv4.ip_local_port_range: "20000 65535"
     entrypoint:
       - /usr/local/bin/loadgen
       - drive
       - --http-base
-      - http://127.0.0.1:${LOADGEN_HTTP_PORT:-18080}
+      - http://172.29.93.1:${LOADGEN_HTTP_PORT:-18080}
       - --quic-addr
-      - 127.0.0.1:19100
+      - 172.29.93.1:19100
       - --ca
       - /ca/edge-ca.crt
       - --fronts

@@ -36,6 +36,10 @@ const DEFAULT_HTTP_PORT: &str = "18080";
 /// stack shares the Docker host's ports, so they differ from the dev stack's 8080/9100 and a local Postgres's 5432.
 const PG_PORT: &str = "15432";
 const QUIC_PORT: &str = "19100";
+/// The generators' bridge network (compose.loadgen.yaml): its subnet and its gateway, which is the host namespace the
+/// server listens in. The generators dial the server there, not at 127.0.0.1 (their own namespace).
+const GENERATOR_SUBNET: &str = "172.29.93.0/24";
+const GENERATOR_GATEWAY: &str = "172.29.93.1";
 /// The Docker host's UDP socket buffer cap: QUIC at load overruns the 208 KiB default.
 const UDP_BUFFER_MAX: u64 = 33_554_432;
 /// The host's ephemeral port range; its floor stays above the stack's own ports (up to 19100).
@@ -844,6 +848,16 @@ fn post_drive_order(profiling: bool) -> Vec<PostDrive> {
     order
 }
 
+/// The network the generators run on, from the resolved compose config: `bridge` when the service joins a named network
+/// (the default driver of `generators`), else its `network_mode`.
+fn generator_network_mode(services: &Value) -> Value {
+    match services.pointer("/loadgen/network_mode") {
+        Some(mode) => mode.clone(),
+        None if services.pointer("/loadgen/networks/generators").is_some() => json!("bridge"),
+        None => Value::Null,
+    }
+}
+
 /// The host network sysctls the bench sets: both UDP buffer caps and the ephemeral port range.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct NetSysctls {
@@ -998,6 +1012,12 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
             "args": args,
             "network_mode": services.pointer("/server/network_mode"),
             "ports": { "postgres": PG_PORT, "http": http_port, "quic": QUIC_PORT },
+            "generators": {
+                "network_mode": generator_network_mode(&services),
+                "subnet": GENERATOR_SUBNET,
+                "http_base": format!("http://{GENERATOR_GATEWAY}:{http_port}"),
+                "quic_addr": format!("{GENERATOR_GATEWAY}:{QUIC_PORT}"),
+            },
             "udp_buffers": { "rmem_max": net.rmem_max, "wmem_max": net.wmem_max },
             "ip_local_port_range": { "low": net.port_low, "high": net.port_high },
             "server_environment": redact(services.pointer("/server/environment").unwrap_or(&Value::Null)),

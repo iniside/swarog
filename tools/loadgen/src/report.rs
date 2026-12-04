@@ -762,8 +762,11 @@ fn network_line(config: &Value) -> String {
         _ => "-".to_string(),
     };
     format!(
-        "Network: {}; ports: postgres {}, http {}, quic {}; UDP buffer caps: rmem_max {}, wmem_max {}; ip_local_port_range {}-{}.",
+        "Network: {}; generators: {} (dial {} and {}); ports: postgres {}, http {}, quic {}; UDP buffer caps: rmem_max {}, wmem_max {}; ip_local_port_range {}-{}.",
         text("/network_mode"),
+        text("/generators/network_mode"),
+        text("/generators/http_base"),
+        text("/generators/quic_addr"),
         text("/ports/postgres"),
         text("/ports/http"),
         text("/ports/quic"),
