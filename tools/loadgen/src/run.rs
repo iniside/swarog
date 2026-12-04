@@ -1011,23 +1011,13 @@ fn port_number(port: &str) -> Result<u16, String> {
     port.trim().parse().map_err(|err| format!("loadgen run: port {port:?} is not a port number: {err}"))
 }
 
-/// The listener check on the stack's host after `/readyz`: on a refusal, or when the check cannot run, the stack goes
-/// down before the error returns, so nothing past `/readyz` runs with an unguarded listener.
+/// The listener check on the stack's host after `/readyz`.
 fn check_exposure(stack: &Compose, http_port: &str) -> Result<(), String> {
-    let checked = (|| -> Result<(), String> {
-        let mut containers = Vec::new();
-        for service in ["server", "postgres"] {
-            containers.push((service, stack.output(&["ps", "-q", service])?.trim().to_string()));
-        }
-        exposure::check_listeners(&stack.host, &containers, port_number(http_port)?, port_number(QUIC_PORT)?)
-    })();
-    if let Err(err) = checked {
-        if let Err(down) = stack.status(&["down"]) {
-            return Err(format!("{err}\n{down}"));
-        }
-        return Err(err);
+    let mut containers = Vec::new();
+    for service in ["server", "postgres"] {
+        containers.push((service, stack.output(&["ps", "-q", service])?.trim().to_string()));
     }
-    Ok(())
+    exposure::check_listeners(&stack.host, &containers, port_number(http_port)?, port_number(QUIC_PORT)?)
 }
 
 pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
@@ -1043,8 +1033,11 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     let _lock = RunLock::acquire(&out_root.join(".lock"))?;
     ensure_ca(&root.join("run").join("loadgen-ca"))?;
     let http_port = std::env::var("LOADGEN_HTTP_PORT").ok().filter(|port| !port.trim().is_empty()).unwrap_or_else(|| DEFAULT_HTTP_PORT.to_string());
-    if let Some(target) = &args.remote {
-        let prepared = remote::prepare(target, &root, &out_root)?;
+    let prepared = match &args.remote {
+        Some(target) => Some(remote::prepare(target, &root, &out_root)?),
+        None => None,
+    };
+    if let (Some(target), Some(prepared)) = (&args.remote, &prepared) {
         return Err(format!(
             "loadgen run: {} on {} is at {}; the stack half does not run over ssh in this build, so the run stops before the stack comes up",
             target.dir, target.alias, prepared.commit
@@ -1063,13 +1056,26 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
         stack.status(&["build", "server", "loadgen"])?;
     }
     let net = raise_net_sysctls(&stack.host)?;
-    if let Some(target) = &args.remote {
-        exposure::install(target, port_number(&http_port)?, port_number(QUIC_PORT)?)?;
+    if let (Some(target), Some(prepared)) = (&args.remote, &prepared) {
+        exposure::install(target, &prepared.server_host, port_number(&http_port)?, port_number(QUIC_PORT)?)?;
     }
-    stack.status(&["up", "-d", "postgres", "server"])?;
-    http.wait_ready()?;
-    if args.remote.is_some() {
-        check_exposure(&stack, &http_port)?;
+    let started = (|| -> Result<(), String> {
+        stack.status(&["up", "-d", "postgres", "server"])?;
+        http.wait_ready()?;
+        if args.remote.is_some() {
+            check_exposure(&stack, &http_port)?;
+        }
+        Ok(())
+    })();
+    if let Err(err) = started {
+        // On the remote host a stack that failed to start, to answer /readyz or the listener check goes down at once:
+        // its sockets were never checked (or were refused). A local run keeps it up to inspect, as before.
+        if args.remote.is_some() {
+            if let Err(down) = stack.status(&["down"]) {
+                return Err(format!("{err}\n{down}"));
+            }
+        }
+        return Err(err);
     }
     stack
         .psql("CREATE EXTENSION IF NOT EXISTS pg_stat_statements;")

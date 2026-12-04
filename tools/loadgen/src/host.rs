@@ -62,8 +62,13 @@ impl Host {
 
 /// `ssh <alias> <script>`: `script` is one command line for the host's POSIX shell.
 pub fn ssh_script(alias: &str, script: &str) -> Command {
+    ssh_script_with(alias, &[], script)
+}
+
+/// `ssh_script` with `options` (`-o Key=Value` words) after the bounding ones.
+pub fn ssh_script_with(alias: &str, options: &[&str], script: &str) -> Command {
     let mut command = Command::new("ssh");
-    command.args(SSH_OPTIONS).arg(alias).arg(script);
+    command.args(SSH_OPTIONS).args(options).arg(alias).arg(script);
     command
 }
 

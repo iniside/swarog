@@ -4,9 +4,9 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::IpAddr;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 
-use crate::host::{ssh_script, Host};
+use crate::host::{ssh_script_with, Host};
 use crate::remote::{self, Remote};
 
 /// The run's own nft table. The install replaces only it, and it stays on the host after the run.
@@ -15,6 +15,52 @@ pub const TABLE: &str = "inet swarog_loadgen";
 /// `command` as root: directly when the ssh user is root, else through `sudo -n`, which fails instead of prompting.
 fn as_root(command: &str) -> String {
     format!("if [ \"$(id -u)\" = 0 ]; then {command}; else sudo -n {command}; fi")
+}
+
+/// The address family the generators dial the host over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Family {
+    V4,
+    V6,
+}
+
+impl Family {
+    fn of(address: IpAddr) -> Family {
+        if address.is_ipv4() { Family::V4 } else { Family::V6 }
+    }
+
+    /// The ssh `AddressFamily` that makes the install's session, and so `$SSH_CLIENT`, use this family.
+    fn ssh_option(self) -> &'static str {
+        match self {
+            Family::V4 => "AddressFamily=inet",
+            Family::V6 => "AddressFamily=inet6",
+        }
+    }
+}
+
+/// The family of the generators' dial address `server_host` (`remote::server_host`): IPv6 for a bracketed IPv6
+/// literal, else IPv4. A host name counts as IPv4 because the generators resolve it in the Docker Desktop VM, which
+/// has no IPv6 route.
+pub fn dial_family(server_host: &str) -> Family {
+    let bare = server_host.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')).unwrap_or(server_host);
+    match bare.parse::<IpAddr>() {
+        Ok(address) => Family::of(address),
+        Err(_) => Family::V4,
+    }
+}
+
+/// The owner's address from `$SSH_CLIENT`, refused when its family is not the one the generators dial: the table
+/// would then drop every generator packet.
+pub fn owner_for(ssh_client: &str, dial: Family) -> Result<IpAddr, String> {
+    let owner = owner_address(ssh_client)?;
+    if Family::of(owner) != dial {
+        return Err(format!(
+            "loadgen run: the install's ssh session came from {owner} ({:?}), but the generators dial the host over {dial:?}; \
+the table would accept only {owner} and drop every generator packet",
+            Family::of(owner)
+        ));
+    }
+    Ok(owner)
 }
 
 /// The owner's address from `$SSH_CLIENT` (`<client ip> <client port> <server port>`) of the install's ssh session.
@@ -40,12 +86,19 @@ pub fn ruleset(owner: IpAddr, http_port: u16, quic_port: u16) -> String {
     )
 }
 
-/// Installs the run's table on the host in one ssh session: the host prints that session's `$SSH_CLIENT`, then
-/// `nft -f -` reads the ruleset built for that address.
-pub fn install(remote: &Remote, http_port: u16, quic_port: u16) -> Result<(), String> {
+/// The install's ssh session, forced onto the family the generators dial so `$SSH_CLIENT` is an address of it.
+pub fn install_command(remote: &Remote, dial: Family) -> Command {
     let script = format!("printf '%s\\n' \"$SSH_CLIENT\" && {}", as_root("nft -f -"));
-    let shown = format!("ssh {} {script}", remote.alias);
-    let mut child = ssh_script(&remote.alias, &script)
+    ssh_script_with(&remote.alias, &["-o", dial.ssh_option()], &script)
+}
+
+/// Installs the run's table on the host in one ssh session: the host prints that session's `$SSH_CLIENT`, then
+/// `nft -f -` reads the ruleset built for that address. `server_host` is the generators' dial address.
+pub fn install(remote: &Remote, server_host: &str, http_port: u16, quic_port: u16) -> Result<(), String> {
+    let dial = dial_family(server_host);
+    let mut command = install_command(remote, dial);
+    let shown = std::iter::once(command.get_program()).chain(command.get_args()).map(|word| word.to_string_lossy()).collect::<Vec<_>>().join(" ");
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -56,7 +109,7 @@ pub fn install(remote: &Remote, http_port: u16, quic_port: u16) -> Result<(), St
         Some(stdout) => BufReader::new(stdout).read_line(&mut line).map_err(|err| format!("loadgen run: read $SSH_CLIENT from {shown}: {err}")),
         None => Err(format!("loadgen run: {shown} has no stdout")),
     };
-    let fed = read.and_then(|_| owner_address(&line)).and_then(|owner| match child.stdin.take() {
+    let fed = read.and_then(|_| owner_for(&line, dial)).and_then(|owner| match child.stdin.take() {
         // Dropping stdin at the end of the arm closes it, so nft reads the whole ruleset and ends.
         Some(mut stdin) => stdin.write_all(ruleset(owner, http_port, quic_port).as_bytes()).map_err(|err| format!("loadgen run: send the ruleset to {shown}: {err}")),
         None => Err(format!("loadgen run: {shown} has no stdin")),
@@ -97,29 +150,41 @@ pub fn check_listeners(host: &Host, containers: &[(&str, String)], http_port: u1
 
 /// The verdict over `ss -Hltunp` output: every socket owned by one of `pids` listens on a loopback address, or is the
 /// HTTP port over TCP or the QUIC port over UDP (the two the run's nft table guards). A wildcard (`*`, `0.0.0.0`,
-/// `[::]`) is not loopback. Seeing no socket of `pids` at all is an error: `ss` names a socket's process only for root.
+/// `[::]`) is not loopback. A line of one of `pids` the verdict cannot read is refused, and so is a pid with no socket
+/// at all: `ss` names a socket's process only for root, so seeing none means the check did not see.
 pub fn listener_verdict(ss: &str, pids: &[u32], http_port: u16, quic_port: u16) -> Result<(), String> {
-    let mut owned = 0;
+    let mut seen: Vec<u32> = Vec::new();
     let mut refused = Vec::new();
     for line in ss.lines() {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        let (Some(netid), Some(local)) = (fields.first(), fields.get(4)) else { continue };
-        if !socket_pids(line).iter().any(|pid| pids.contains(pid)) {
+        let owners: Vec<u32> = socket_pids(line).into_iter().filter(|pid| pids.contains(pid)).collect();
+        if owners.is_empty() {
             continue;
         }
-        owned += 1;
-        let (address, port) = local.rsplit_once(':').unwrap_or((local, ""));
-        let guarded = match (*netid, port.parse::<u16>()) {
-            ("tcp", Ok(port)) => port == http_port,
-            ("udp", Ok(port)) => port == quic_port,
-            _ => false,
+        seen.extend(owners);
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let parsed = match (fields.first(), fields.get(4)) {
+            (Some(netid), Some(local)) => local.rsplit_once(':').and_then(|(address, port)| Some((*netid, *local, address, port.parse::<u16>().ok()?))),
+            _ => None,
+        };
+        let Some((netid, local, address, port)) = parsed else {
+            refused.push(format!("unreadable line {:?}", line.trim()));
+            continue;
+        };
+        let guarded = match netid {
+            "tcp" => port == http_port,
+            "udp" => port == quic_port,
+            _ => {
+                refused.push(format!("unreadable line {:?}", line.trim()));
+                continue;
+            }
         };
         if !guarded && !is_loopback(address) {
             refused.push(format!("{netid} {local}"));
         }
     }
-    if owned == 0 {
-        return Err(format!("loadgen run: ss listed no socket of pids {pids:?}, so the listener check saw nothing; it needs root on the host"));
+    let unseen: Vec<&u32> = pids.iter().filter(|pid| !seen.contains(pid)).collect();
+    if !unseen.is_empty() {
+        return Err(format!("loadgen run: ss listed no socket of pid {unseen:?}, so the listener check did not see it; it needs root on the host"));
     }
     if !refused.is_empty() {
         return Err(format!(
