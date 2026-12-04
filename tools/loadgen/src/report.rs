@@ -754,7 +754,7 @@ fn server_cpus(config: &Value) -> String {
     }
 }
 
-/// The network the stack ran on, its ports and the UDP buffer caps, as config.json recorded them.
+/// The network the stack ran on, its ports, the UDP buffer caps and the ephemeral port range, as config.json recorded them.
 fn network_line(config: &Value) -> String {
     let text = |pointer: &str| match config.pointer(pointer) {
         Some(Value::String(text)) => text.clone(),
@@ -762,13 +762,15 @@ fn network_line(config: &Value) -> String {
         _ => "-".to_string(),
     };
     format!(
-        "Network: {}; ports: postgres {}, http {}, quic {}; UDP buffer caps: rmem_max {}, wmem_max {}.",
+        "Network: {}; ports: postgres {}, http {}, quic {}; UDP buffer caps: rmem_max {}, wmem_max {}; ip_local_port_range {}-{}.",
         text("/network_mode"),
         text("/ports/postgres"),
         text("/ports/http"),
         text("/ports/quic"),
         text("/udp_buffers/rmem_max"),
-        text("/udp_buffers/wmem_max")
+        text("/udp_buffers/wmem_max"),
+        text("/ip_local_port_range/low"),
+        text("/ip_local_port_range/high")
     )
 }
 
