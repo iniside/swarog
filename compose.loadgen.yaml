@@ -11,7 +11,8 @@
 # forwards every listening socket of the VM to Windows, so each simulated player's UDP socket became a Windows port
 # bind. They dial the server through the network's gateway 172.29.93.1, which is the host namespace where the server
 # listens (not host.docker.internal: on Docker Desktop that resolves to Windows and would hairpin through the port
-# forwarder). The subnet is a private /24 chosen to avoid Docker's 172.17-172.28 defaults.
+# forwarder). The subnet is a private /24 chosen to avoid Docker's 172.17-172.28 defaults. LOADGEN_SERVER_HOST, set
+# only by `loadgen run`, replaces that gateway when the server runs on another host. Postgres listens on loopback only.
 name: swarog-loadgen
 
 networks:
@@ -26,7 +27,7 @@ services:
   postgres:
     network_mode: host
     ports: !reset []
-    command: [postgres, -c, port=15432, -c, shared_preload_libraries=pg_stat_statements, -c, pg_stat_statements.track=all, -c, track_io_timing=on, -c, max_connections=300]
+    command: [postgres, -c, port=15432, -c, shared_preload_libraries=pg_stat_statements, -c, pg_stat_statements.track=all, -c, track_io_timing=on, -c, max_connections=300, -c, listen_addresses=127.0.0.1]
     environment:
       # pg_isready (compose.yaml healthcheck) and psql read it.
       - PGPORT=15432
@@ -90,9 +91,9 @@ services:
       - /usr/local/bin/loadgen
       - drive
       - --http-base
-      - http://172.29.93.1:${LOADGEN_HTTP_PORT:-18080}
+      - http://${LOADGEN_SERVER_HOST:-172.29.93.1}:${LOADGEN_HTTP_PORT:-18080}
       - --quic-addr
-      - 172.29.93.1:19100
+      - ${LOADGEN_SERVER_HOST:-172.29.93.1}:19100
       - --ca
       - /ca/edge-ca.crt
       - --fronts

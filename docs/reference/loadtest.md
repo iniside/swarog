@@ -177,6 +177,7 @@ generator IPs and 100k players would otherwise hit.
 | server `ulimits.nofile` | 262144 | one socket per connection |
 | server `cpus`, `mem_limit` | `LOADGEN_SERVER_CPUS` (1), `LOADGEN_SERVER_MEM` (8g) | generators cannot starve the server |
 | postgres `track_io_timing` | `on` | block read time (`read ms`) in the statement tables is real I/O time; adds timer overhead to every statement |
+| postgres `listen_addresses` | `127.0.0.1` | on the host network Postgres would otherwise listen on every interface; the server and psql dial loopback |
 
 The global connection caps are not set in the profile: `PLAYER_MAX_CONNS` and
 the push `max_connections` default to 100,000 in the code
@@ -187,7 +188,11 @@ The `loadgen` service is opt-in (`profiles: [loadgen]`, image
 `cap_drop: [ALL]`, `nofile` 262144 and the `generators` bridge network. Its
 variables `LOADGEN_PLAYERS`, `LOADGEN_RAMP_PER_SEC`, `LOADGEN_DURATION_SECS` and
 `LOADGEN_PARTY_HOLD_SECS` are per generator and set by the runner, as are `LOADGEN_FRONTS` and
-`LOADGEN_API_KEY` (passed as `--fronts` and `--api-key`).
+`LOADGEN_API_KEY` (passed as `--fronts` and `--api-key`). The generators dial
+`http://${LOADGEN_SERVER_HOST}:${LOADGEN_HTTP_PORT}` and `${LOADGEN_SERVER_HOST}:19100`;
+`LOADGEN_SERVER_HOST` defaults to the bridge gateway `172.29.93.1` and only the runner sets
+it (a value inherited from the shell is dropped), so `config.json` `generators.http_base` and
+`quic_addr` are the addresses dialled.
 
 `/metrics` is read from the server's HTTP port; the accounts dev seeds
 (`compose.dev.yaml`) let players be created as guests.

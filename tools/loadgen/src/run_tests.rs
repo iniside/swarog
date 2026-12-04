@@ -40,7 +40,7 @@ fn smoke_only_needs_no_load_size() {
     assert!(run.smoke_only && run.fresh && !run.down);
     assert_eq!(run.generators, 0);
     assert_eq!(
-        compose_env(&run),
+        compose_env(&run, None),
         vec![
             ("LOADGEN_FRONTS".to_string(), "1,0,1".to_string()),
             ("LOADGEN_SERVER_CPUS".to_string(), "1".to_string()),
@@ -57,7 +57,7 @@ fn profile_cpu_records_after_the_ramp_and_builds_the_profiling_server() {
     assert_eq!(run.profile_cpu_secs, Some(PROFILE_DEFAULT_SECS));
     assert!(run.down, "a valueless --profile-cpu leaves the next flag alone");
     assert_eq!(profile_delay_secs(&run), 20);
-    let env = compose_env(&run);
+    let env = compose_env(&run, None);
     assert!(env.contains(&("LOADGEN_SERVER_PROFILE".to_string(), "profiling".to_string())), "{env:?}");
     assert!(!env.iter().any(|(key, _)| key == "LOADGEN_PROFILE_DELAY_SECS" || key == "LOADGEN_PROFILE_AT_UNIX"), "{env:?}");
     assert!(env.contains(&("LOADGEN_PROFILE_SECS".to_string(), "60".to_string())), "{env:?}");
@@ -68,7 +68,7 @@ fn profile_cpu_records_after_the_ramp_and_builds_the_profiling_server() {
     assert!(parse(&args("--smoke-only --profile-cpu 20")).unwrap_err().contains("--smoke-only"));
     assert!(parse(&args("--players 20 --duration-secs 120 --profile-cpu 0")).unwrap_err().contains("must be positive"));
     assert!(parse(&args("--players 20 --duration-secs 120 --profile-cpu soon")).is_err());
-    let plain = compose_env(&parse(&args("--players 20 --duration-secs 120")).unwrap());
+    let plain = compose_env(&parse(&args("--players 20 --duration-secs 120")).unwrap(), None);
     assert!(plain.contains(&("LOADGEN_SERVER_PROFILE".to_string(), "release".to_string())), "{plain:?}");
     assert!(!plain.iter().any(|(key, _)| key.starts_with("LOADGEN_PROFILE_")), "{plain:?}");
 }
@@ -125,7 +125,7 @@ fn the_default_server_build_stays_release_and_perf_is_opt_in() {
 #[test]
 fn the_api_key_reaches_the_generators_and_the_recorded_args() {
     let run = parse(&args("--players 10 --duration-secs 10 --api-key other-client")).unwrap();
-    assert!(compose_env(&run).contains(&("LOADGEN_API_KEY".to_string(), "other-client".to_string())));
+    assert!(compose_env(&run, None).contains(&("LOADGEN_API_KEY".to_string(), "other-client".to_string())));
     assert_eq!(serde_json::to_value(&run).unwrap()["api_key"], "other-client", "config.json records it under args");
     assert!(parse(&args("--smoke-only --api-key")).is_err());
 }
@@ -135,7 +135,7 @@ fn the_server_is_limited_to_one_cpu_unless_told_otherwise() {
     assert_eq!(parse(&args("--smoke-only")).unwrap().server_cpus, "1");
     let run = parse(&args("--players 10 --duration-secs 10 --server-cpus 2.5")).unwrap();
     assert_eq!(run.server_cpus, "2.5");
-    assert!(compose_env(&run).contains(&("LOADGEN_SERVER_CPUS".to_string(), "2.5".to_string())));
+    assert!(compose_env(&run, None).contains(&("LOADGEN_SERVER_CPUS".to_string(), "2.5".to_string())));
     for bad in ["0", "-1", "many", "NaN"] {
         let err = parse(&args(&format!("--smoke-only --server-cpus {bad}"))).unwrap_err();
         assert!(err.contains("--server-cpus"), "{err}");
@@ -145,7 +145,7 @@ fn the_server_is_limited_to_one_cpu_unless_told_otherwise() {
 #[test]
 fn generator_env_carries_the_per_generator_share() {
     let run = parse(&args("--players 30 --generators 4 --duration-secs 60 --ramp-per-sec 9")).unwrap();
-    let env = compose_env(&run);
+    let env = compose_env(&run, None);
     assert!(env.contains(&("LOADGEN_PLAYERS".to_string(), "8".to_string())));
     assert!(env.contains(&("LOADGEN_RAMP_PER_SEC".to_string(), "3".to_string())));
     assert!(env.contains(&("LOADGEN_DURATION_SECS".to_string(), "60".to_string())));
@@ -235,8 +235,26 @@ fn the_load_profile_runs_the_stack_on_the_host_network_and_the_generators_on_a_b
     assert!(compose.contains(&format!("gateway: {GENERATOR_GATEWAY}")));
     assert!(compose.contains("net.ipv4.ip_local_port_range: \"20000 65535\""), "a bridge generator may set its own port range");
     assert!(compose.contains("PLAYER_EDGE_ADDR=:19100"));
-    assert!(compose.contains(&format!("{GENERATOR_GATEWAY}:{QUIC_PORT}")), "the generators dial the gateway");
-    assert!(compose.contains(&format!("http://{GENERATOR_GATEWAY}:")), "the generators dial the HTTP port at the gateway");
+    let host = format!("${{{SERVER_HOST_VAR}:-{GENERATOR_GATEWAY}}}");
+    assert!(compose.contains(&format!("{host}:{QUIC_PORT}")), "the generators dial the gateway unless the run names a host");
+    assert!(compose.contains(&format!("http://{host}:")), "the generators dial the HTTP port at the same host");
+    assert!(compose.contains("listen_addresses=127.0.0.1"), "postgres listens on loopback only");
+}
+
+#[test]
+fn config_json_names_the_address_the_generators_dial() {
+    let run = parse(&args("--smoke-only")).unwrap();
+    assert!(compose_env(&run, None).iter().all(|(key, _)| key != SERVER_HOST_VAR), "a local run leaves the compose default");
+    assert_eq!(
+        generator_addresses(None, "18080"),
+        ("http://172.29.93.1:18080".to_string(), "172.29.93.1:19100".to_string())
+    );
+    let env = compose_env(&run, Some("159.69.137.186"));
+    assert!(env.contains(&(SERVER_HOST_VAR.to_string(), "159.69.137.186".to_string())));
+    assert_eq!(
+        generator_addresses(Some("159.69.137.186"), "18081"),
+        ("http://159.69.137.186:18081".to_string(), "159.69.137.186:19100".to_string())
+    );
 }
 
 #[test]
@@ -295,10 +313,10 @@ fn the_load_profile_turns_on_track_io_timing() {
 fn party_hold_reaches_the_generators_and_config_json() {
     let run = parse(&args("--players 30 --duration-secs 600 --party-hold-secs 300")).unwrap();
     assert_eq!(run.party_hold_secs, 300);
-    assert!(compose_env(&run).contains(&("LOADGEN_PARTY_HOLD_SECS".to_string(), "300".to_string())));
+    assert!(compose_env(&run, None).contains(&("LOADGEN_PARTY_HOLD_SECS".to_string(), "300".to_string())));
     assert_eq!(serde_json::to_value(&run).unwrap()["party_hold_secs"], 300);
     let plain = parse(&args("--players 30 --duration-secs 600")).unwrap();
-    assert!(compose_env(&plain).contains(&("LOADGEN_PARTY_HOLD_SECS".to_string(), "0".to_string())));
+    assert!(compose_env(&plain, None).contains(&("LOADGEN_PARTY_HOLD_SECS".to_string(), "0".to_string())));
 }
 
 #[test]

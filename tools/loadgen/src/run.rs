@@ -40,6 +40,10 @@ const QUIC_PORT: &str = "19100";
 /// server listens in. The generators dial the server there, not at 127.0.0.1 (their own namespace).
 const GENERATOR_SUBNET: &str = "172.29.93.0/24";
 const GENERATOR_GATEWAY: &str = "172.29.93.1";
+/// The compose variable naming the host the generators dial (compose.loadgen.yaml); unset, they dial
+/// `GENERATOR_GATEWAY`. Only the run sets it: an inherited value is removed, so `config.json` names the address
+/// the generators actually dial.
+const SERVER_HOST_VAR: &str = "LOADGEN_SERVER_HOST";
 /// The Docker host's UDP socket buffer cap: QUIC at load overruns the 208 KiB default.
 const UDP_BUFFER_MAX: u64 = 33_554_432;
 /// The pinned image of the one-shot sysctl container on non-Windows hosts.
@@ -341,6 +345,9 @@ impl Compose {
             command.args(["-f", file]);
         }
         command.args(args).current_dir(&self.root);
+        if !self.env.iter().any(|(key, _)| key == SERVER_HOST_VAR) {
+            command.env_remove(SERVER_HOST_VAR);
+        }
         for (key, value) in &self.env {
             command.env(key, value);
         }
@@ -922,9 +929,9 @@ fn raise_net_sysctls() -> Result<NetSysctls, String> {
     Ok(read)
 }
 
-/// The variables compose.loadgen.yaml reads: the generators' load and API key, the server's CPU limit and cargo
-/// profile, and the perf window.
-fn compose_env(args: &RunArgs) -> Vec<(String, String)> {
+/// The variables compose.loadgen.yaml reads: the generators' load, API key and server host (only when
+/// `server_host` is set), the server's CPU limit and cargo profile, and the perf window.
+fn compose_env(args: &RunArgs, server_host: Option<&str>) -> Vec<(String, String)> {
     let server_profile = if args.profile_cpu_secs.is_some() { SERVER_PROFILE_PROFILING } else { SERVER_PROFILE_DEFAULT };
     let mut env = vec![
         ("LOADGEN_FRONTS".to_string(), args.fronts.clone()),
@@ -941,7 +948,17 @@ fn compose_env(args: &RunArgs) -> Vec<(String, String)> {
         env.push(("LOADGEN_DURATION_SECS".to_string(), args.duration_secs.to_string()));
         env.push(("LOADGEN_PARTY_HOLD_SECS".to_string(), args.party_hold_secs.to_string()));
     }
+    if let Some(host) = server_host {
+        env.push((SERVER_HOST_VAR.to_string(), host.to_string()));
+    }
     env
+}
+
+/// The generators' `--http-base` and `--quic-addr` as compose.loadgen.yaml builds them from `server_host`
+/// (`LOADGEN_SERVER_HOST`, else the bridge gateway).
+fn generator_addresses(server_host: Option<&str>, http_port: &str) -> (String, String) {
+    let host = server_host.unwrap_or(GENERATOR_GATEWAY);
+    (format!("http://{host}:{http_port}"), format!("{host}:{QUIC_PORT}"))
 }
 
 /// The `docker compose` arguments of the smoke generator. It is a `compose run` of the load
@@ -973,7 +990,8 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     let _lock = RunLock::acquire(&out_root.join(".lock"))?;
     ensure_ca(&root.join("run").join("loadgen-ca"))?;
     let http_port = std::env::var("LOADGEN_HTTP_PORT").ok().filter(|port| !port.trim().is_empty()).unwrap_or_else(|| DEFAULT_HTTP_PORT.to_string());
-    let compose = Compose { root, env: compose_env(args) };
+    let server_host: Option<&str> = None;
+    let compose = Compose { root, env: compose_env(args, server_host) };
     let http = Http::new(&http_port)?;
     if args.fresh {
         compose.status(&["down", "-v"])?;
@@ -993,6 +1011,7 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     prepare_current(&current, &out_root)?;
     let config: Value = serde_json::from_str(&compose.output(&["config", "--format", "json"])?).map_err(|err| format!("loadgen run: docker compose config is not JSON: {err}"))?;
     let services = config.get("services").cloned().unwrap_or(Value::Null);
+    let (generator_http_base, generator_quic_addr) = generator_addresses(server_host, &http_port);
     write_json(
         &current.join("config.json"),
         &json!({
@@ -1003,8 +1022,8 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
                 "network_mode": generator_network_mode(&services),
                 "subnet": GENERATOR_SUBNET,
                 "ip_local_port_range": services.pointer("/loadgen/sysctls/net.ipv4.ip_local_port_range"),
-                "http_base": format!("http://{GENERATOR_GATEWAY}:{http_port}"),
-                "quic_addr": format!("{GENERATOR_GATEWAY}:{QUIC_PORT}"),
+                "http_base": generator_http_base,
+                "quic_addr": generator_quic_addr,
             },
             "udp_buffers": { "rmem_max": net.rmem_max, "wmem_max": net.wmem_max },
             "server_environment": redact(services.pointer("/server/environment").unwrap_or(&Value::Null)),
