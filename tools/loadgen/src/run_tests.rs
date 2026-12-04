@@ -232,7 +232,7 @@ fn the_load_profile_runs_the_stack_on_the_host_network_and_the_generators_on_a_b
     let compose = include_str!("../../../compose.loadgen.yaml");
     assert_eq!(compose.matches("network_mode: host").count(), 4, "postgres, admin-seed, server, perf; not the generators");
     assert!(compose.contains("networks: [generators]") && compose.contains("subnet: 172.29.93.0/24"));
-    assert!(compose.contains(&format!("gateway: {GENERATOR_GATEWAY}")) && compose.contains(GENERATOR_SUBNET.trim_end_matches("0/24")));
+    assert!(compose.contains(&format!("gateway: {GENERATOR_GATEWAY}")));
     assert!(compose.contains("net.ipv4.ip_local_port_range: \"20000 65535\""), "a bridge generator may set its own port range");
     assert!(compose.contains("PLAYER_EDGE_ADDR=:19100"));
     assert!(compose.contains(&format!("{GENERATOR_GATEWAY}:{QUIC_PORT}")), "the generators dial the gateway");
@@ -249,22 +249,22 @@ fn the_generator_network_mode_is_read_from_the_resolved_compose_config() {
 
 #[test]
 fn net_sysctl_readback_is_parsed() {
-    let text = "net.core.rmem_max = 33554432\nnet.core.wmem_max = 212992\nnet.ipv4.ip_local_port_range = 20000\t65535\n";
+    let text = "net.core.rmem_max = 33554432\nnet.core.wmem_max = 212992\n";
     assert_eq!(
         parse_net_sysctls(text).unwrap(),
-        NetSysctls { rmem_max: 33_554_432, wmem_max: 212_992, port_low: 20_000, port_high: 65_535 }
+        NetSysctls { rmem_max: 33_554_432, wmem_max: 212_992 }
     );
-    let rmem_only = "net.core.rmem_max = 1\nnet.ipv4.ip_local_port_range = 1 2\n";
+    let rmem_only = "net.core.rmem_max = 1\n";
     assert!(parse_net_sysctls(rmem_only).unwrap_err().contains("wmem_max"));
-    assert!(parse_net_sysctls("net.core.rmem_max = x\nnet.core.wmem_max = 1\nnet.ipv4.ip_local_port_range = 1 2\n").is_err());
-    let one_port = "net.core.rmem_max = 1\nnet.core.wmem_max = 1\nnet.ipv4.ip_local_port_range = 20000\n";
-    assert!(parse_net_sysctls(one_port).unwrap_err().contains("want 2"));
+    assert!(parse_net_sysctls("net.core.rmem_max = x\nnet.core.wmem_max = 1\n").is_err());
+    let two_values = "net.core.rmem_max = 1 2\nnet.core.wmem_max = 1\n";
+    assert!(parse_net_sysctls(two_values).unwrap_err().contains("want 1"));
 }
 
 #[test]
 fn net_sysctl_readback_survives_wsl_nuls() {
     // wsl.exe output read as UTF-16-in-bytes: a BOM and a NUL after every character.
-    let text = "net.core.rmem_max = 33554432\nnet.core.wmem_max = 33554432\nnet.ipv4.ip_local_port_range = 20000\t65535\n";
+    let text = "net.core.rmem_max = 33554432\nnet.core.wmem_max = 33554432\n";
     let wide: String = std::iter::once('\u{feff}').chain(text.chars().flat_map(|c| [c, '\0'])).collect();
     assert_eq!(parse_net_sysctls(&wide).unwrap(), parse_net_sysctls(text).unwrap());
 }

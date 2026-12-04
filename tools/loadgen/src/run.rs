@@ -42,9 +42,6 @@ const GENERATOR_SUBNET: &str = "172.29.93.0/24";
 const GENERATOR_GATEWAY: &str = "172.29.93.1";
 /// The Docker host's UDP socket buffer cap: QUIC at load overruns the 208 KiB default.
 const UDP_BUFFER_MAX: u64 = 33_554_432;
-/// The host's ephemeral port range; its floor stays above the stack's own ports (up to 19100).
-const PORT_RANGE_LOW: u64 = 20_000;
-const PORT_RANGE_HIGH: u64 = 65_535;
 /// The pinned image of the one-shot sysctl container on non-Windows hosts.
 const ALPINE_IMAGE: &str = "alpine:3.22";
 /// The perf window when `--profile-cpu` has no value.
@@ -858,16 +855,14 @@ fn generator_network_mode(services: &Value) -> Value {
     }
 }
 
-/// The host network sysctls the bench sets: both UDP buffer caps and the ephemeral port range.
+/// The host network sysctls the bench sets: both UDP buffer caps.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct NetSysctls {
     pub rmem_max: u64,
     pub wmem_max: u64,
-    pub port_low: u64,
-    pub port_high: u64,
 }
 
-/// `sysctl net.core.rmem_max net.core.wmem_max net.ipv4.ip_local_port_range` output (`name = value` lines). NULs are
+/// `sysctl net.core.rmem_max net.core.wmem_max` output (`name = value` lines). NULs are
 /// stripped first: wsl.exe can emit them (UTF-16 output read as bytes).
 pub fn parse_net_sysctls(text: &str) -> Result<NetSysctls, String> {
     let text: String = text.chars().filter(|c| *c != '\0' && *c != '\u{feff}').collect();
@@ -885,24 +880,18 @@ pub fn parse_net_sysctls(text: &str) -> Result<NetSysctls, String> {
             other => Err(format!("loadgen run: sysctl {name} has {} values, want 1", other.len())),
         }
     };
-    let range = match values("net.ipv4.ip_local_port_range")?.as_slice() {
-        [low, high] => (*low, *high),
-        other => return Err(format!("loadgen run: sysctl net.ipv4.ip_local_port_range has {} values, want 2", other.len())),
-    };
-    Ok(NetSysctls { rmem_max: single("net.core.rmem_max")?, wmem_max: single("net.core.wmem_max")?, port_low: range.0, port_high: range.1 })
+    Ok(NetSysctls { rmem_max: single("net.core.rmem_max")?, wmem_max: single("net.core.wmem_max")? })
 }
 
-/// Sets the Docker host's UDP buffer caps and ephemeral port range and reads them back (host mode forbids per-service
-/// `sysctls`). On Windows the host is the Docker Desktop WSL2 VM, where a privileged container may not write
+/// Sets the Docker host's two UDP buffer caps and reads them back (host mode forbids per-service `sysctls`; the
+/// generators' ephemeral port range is a compose `sysctls` of their own bridge network). On Windows the host is the Docker Desktop WSL2 VM, where a privileged container may not write
 /// /proc/sys, so the set runs as root in the `docker-desktop` distro; elsewhere it runs in a one-shot privileged
 /// container on the host network. The read-back is the same unprivileged host-network container on both, so it sees the
-/// network namespace the stack's containers share (`ip_local_port_range` is per namespace). The setting does not survive
-/// a Docker VM restart, so every run sets it.
+/// network namespace the stack's containers share. The setting does not survive a Docker VM restart, so every run
+/// sets it.
 fn raise_net_sysctls() -> Result<NetSysctls, String> {
-    // No quotes in the script: it crosses wsl.exe's command-line parsing, so the port range's space is backslash-escaped.
-    let set = format!(
-        "sysctl -w net.core.rmem_max={UDP_BUFFER_MAX} net.core.wmem_max={UDP_BUFFER_MAX} net.ipv4.ip_local_port_range={PORT_RANGE_LOW}\\ {PORT_RANGE_HIGH}"
-    );
+    // No quotes in the script: it crosses wsl.exe's command-line parsing.
+    let set = format!("sysctl -w net.core.rmem_max={UDP_BUFFER_MAX} net.core.wmem_max={UDP_BUFFER_MAX}");
     let (program, args): (&str, Vec<&str>) = if cfg!(windows) {
         ("wsl.exe", vec!["-d", "docker-desktop", "-u", "root", "sh", "-c", &set])
     } else {
@@ -922,13 +911,11 @@ fn raise_net_sysctls() -> Result<NetSysctls, String> {
     run(program, &args, "set")?;
     let read = run(
         "docker",
-        &[
-            "run", "--rm", "--network", "host", ALPINE_IMAGE, "sysctl", "net.core.rmem_max", "net.core.wmem_max", "net.ipv4.ip_local_port_range",
-        ],
+        &["run", "--rm", "--network", "host", ALPINE_IMAGE, "sysctl", "net.core.rmem_max", "net.core.wmem_max"],
         "read back",
     )?;
     let read = parse_net_sysctls(&read)?;
-    let want = NetSysctls { rmem_max: UDP_BUFFER_MAX, wmem_max: UDP_BUFFER_MAX, port_low: PORT_RANGE_LOW, port_high: PORT_RANGE_HIGH };
+    let want = NetSysctls { rmem_max: UDP_BUFFER_MAX, wmem_max: UDP_BUFFER_MAX };
     if read != want {
         return Err(format!("loadgen run: the network sysctls read back as {read:?}, not {want:?}"));
     }
@@ -1015,11 +1002,11 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
             "generators": {
                 "network_mode": generator_network_mode(&services),
                 "subnet": GENERATOR_SUBNET,
+                "ip_local_port_range": services.pointer("/loadgen/sysctls/net.ipv4.ip_local_port_range"),
                 "http_base": format!("http://{GENERATOR_GATEWAY}:{http_port}"),
                 "quic_addr": format!("{GENERATOR_GATEWAY}:{QUIC_PORT}"),
             },
             "udp_buffers": { "rmem_max": net.rmem_max, "wmem_max": net.wmem_max },
-            "ip_local_port_range": { "low": net.port_low, "high": net.port_high },
             "server_environment": redact(services.pointer("/server/environment").unwrap_or(&Value::Null)),
             "server_cpus": services.pointer("/server/cpus"),
             "server_mem_limit": services.pointer("/server/mem_limit"),

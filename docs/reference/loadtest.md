@@ -31,18 +31,17 @@ its database are never touched.
   mode shares the Docker host's ports, so the profile uses ports the dev stack
   and a local Postgres do not: Postgres 15432, server HTTP 18080
   (`LOADGEN_HTTP_PORT`), player QUIC 19100. Every run first raises
-  `net.core.rmem_max` and `net.core.wmem_max` to 33554432 and
-  `net.ipv4.ip_local_port_range` to `20000 65535` (above the stack's ports, so
-  the generators never take 19100) on the Docker host (host mode forbids
-  per-service `sysctls`; the setting does not survive a Docker VM restart). On
-  Linux it runs in a one-shot privileged `alpine:3.22` container on the host
-  network, so on native Linux the host's `ip_local_port_range` and
+  `net.core.rmem_max` and `net.core.wmem_max` to 33554432 on the Docker host
+  (host mode forbids per-service `sysctls`; the setting does not survive a
+  Docker VM restart). On Linux it runs in a one-shot privileged `alpine:3.22`
+  container on the host network, so on native Linux the host's
   `rmem_max`/`wmem_max` stay changed until the next reboot. On Docker Desktop on
   Windows that container cannot write `/proc/sys`
   (Permission denied), so it runs `sysctl` as root in the WSL2 `docker-desktop`
   distro (`wsl.exe -d docker-desktop -u root`), whose network namespace host-mode
-  containers share. All three values are read back from an unprivileged `alpine:3.22` host-network container on both OSes (the namespace the stack shares), a mismatch fails the run, and
-  they are recorded in `config.json` and the report's Network line.
+  containers share. Both values are read back from an unprivileged `alpine:3.22` host-network container on both OSes (the namespace the stack shares), a mismatch fails the run, and
+  they are recorded in `config.json` and the report's Network line, with the
+  generators' `ip_local_port_range` (the compose `sysctls` value).
 - The server container is limited to 1 CPU by default (`--server-cpus`);
   generators and Postgres are not limited. A result is "what 1 CPU serves",
   not a capacity figure for a production host.

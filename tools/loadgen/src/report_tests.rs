@@ -29,6 +29,21 @@ process_open_fds 40 1700000000000
 ";
 
 #[test]
+fn the_network_line_shows_both_networks_and_the_generators_port_range() {
+    let config = json!({
+        "network_mode": "host",
+        "generators": { "network_mode": "bridge", "http_base": "http://172.29.93.1:18080", "quic_addr": "172.29.93.1:19100", "ip_local_port_range": "20000 65535" },
+        "ports": { "postgres": "15432", "http": "18080", "quic": "19100" },
+        "udp_buffers": { "rmem_max": 33_554_432, "wmem_max": 33_554_432 },
+    });
+    assert_eq!(
+        network_line(&config),
+        "Network: host; generators: bridge (dial http://172.29.93.1:18080 and 172.29.93.1:19100); ports: postgres 15432, http 18080, quic 19100; UDP buffer caps: rmem_max 33554432, wmem_max 33554432; generators' ip_local_port_range 20000 65535."
+    );
+    assert!(network_line(&json!({})).contains("generators' ip_local_port_range -."));
+}
+
+#[test]
 fn parses_prometheus_labels_with_commas_and_timestamps() {
     let series = parse_prometheus(AFTER);
     assert_eq!(series.len(), 9);
