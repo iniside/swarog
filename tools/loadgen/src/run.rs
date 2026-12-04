@@ -29,7 +29,8 @@ pub const QUIC_PER_GENERATOR: u64 = 10_000;
 pub const MAX_QUIC_PER_GENERATOR: u64 = 20_000;
 
 const BLOCKERS: [&str; 4] = ["cargo", "rustc", "devctl", "verifyctl"];
-const SAMPLE_EVERY: Duration = Duration::from_secs(5);
+/// How often the drive samples each child's CPU: every `process-stats.jsonl` row covers the interval before its `t_ms`.
+pub const SAMPLE_EVERY: Duration = Duration::from_secs(5);
 const READY_TIMEOUT: Duration = Duration::from_secs(300);
 /// How long generators may run past `--duration-secs` before they are killed.
 const DRAIN_GRACE: Duration = Duration::from_secs(600);

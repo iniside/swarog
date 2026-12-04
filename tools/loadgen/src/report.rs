@@ -439,8 +439,8 @@ pub fn steady_window_ms(config: &Value) -> Option<(u64, u64)> {
     (start < end).then_some((start, end))
 }
 
-/// The server and generator CPU of `process-stats.jsonl` rows whose `t_ms` is inside `window_ms`. The smoke
-/// run is not a drive child, and rows that do not parse are skipped.
+/// The server and generator CPU of `process-stats.jsonl` rows whose whole sample interval (the `run::SAMPLE_EVERY`
+/// before their `t_ms`) is inside `window_ms`. The smoke run is not a drive child, and rows that do not parse are skipped.
 pub fn process_usage(jsonl: &str, window_ms: Option<(u64, u64)>) -> ProcessUsage {
     let mut per_role: BTreeMap<&'static str, (BTreeSet<u64>, BTreeMap<u64, f64>)> = BTreeMap::new();
     for line in jsonl.lines().filter(|line| !line.trim().is_empty()) {
@@ -455,7 +455,8 @@ pub fn process_usage(jsonl: &str, window_ms: Option<(u64, u64)>) -> ProcessUsage
         else {
             continue;
         };
-        if window_ms.is_some_and(|(start, end)| at < start || at > end) {
+        let interval_ms = crate::run::SAMPLE_EVERY.as_millis() as u64;
+        if window_ms.is_some_and(|(start, end)| at < start + interval_ms || at > end) {
             continue;
         }
         let (pids, ticks) = per_role.entry(role).or_default();
@@ -684,7 +685,7 @@ fn config_text(config: &Value, pointer: &str) -> String {
 }
 
 /// Where the run's children ran and what shared the server's CPU, from config.json's `stack`, ports and UDP caps.
-fn stack_line(config: &Value) -> String {
+pub(crate) fn stack_line(config: &Value) -> String {
     let server_cpu = config_text(config, "/stack/server_cpu");
     let udp = match config.get("udp_buffers") {
         Some(Value::Object(_)) => {

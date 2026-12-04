@@ -216,6 +216,36 @@ fn config_json_records_the_stack_binaries_head_workers_postgres_and_a_redacted_e
 }
 
 #[test]
+fn the_report_header_reads_the_keys_config_json_writes() {
+    let run = parse(&args("--players 10 --duration-secs 10 --server-cpu 7")).unwrap();
+    let plan = plan_cpus(&run, &cpus("0-7"), pairs).unwrap();
+    let exe = std::env::current_exe().unwrap();
+    let pg = pg_settings();
+    let config = config_json(&RunConfig {
+        args: &run,
+        cpus: &plan,
+        server_bin: &exe,
+        loadgen_bin: &exe,
+        head: "0123abcd",
+        server_workers: 1,
+        generator_workers: 6,
+        pg: &pg,
+        http_port: 18081,
+        server_env: &[],
+        udp_buffers: json!({"rmem_max": 212_992, "wmem_max": 425_984}),
+    });
+
+    let line = report::stack_line(&config);
+    let expected = format!(
+        "Server: pinned to CPU 7 (its core's CPUs: 6-7); generators on CPUs 0-5; OS {}. Postgres and other host processes \
+are not kept off CPU 7. Ports: http 18081, quic {}. UDP buffer caps: rmem_max 212992, wmem_max 425984.",
+        std::env::consts::OS,
+        native::NATIVE_QUIC_ADDR,
+    );
+    assert_eq!(line, expected);
+}
+
+#[test]
 fn live_blockers_reads_tasklist_and_ps() {
     let tasklist = "\"System\",\"4\",\"Services\",\"0\",\"8 K\"\n\"cargo.exe\",\"100\",\"Console\",\"1\",\"9,000 K\"\n\"rustc.exe\",\"101\",\"Console\",\"1\",\"1 K\"\n\"cargo.exe\",\"102\",\"Console\",\"1\",\"1 K\"\n\"loadgen.exe\",\"103\",\"Console\",\"1\",\"1 K\"\n\"cargo-watch.exe\",\"104\",\"Console\",\"1\",\"1 K\"\n";
     assert_eq!(live_blockers(tasklist, true), vec!["cargo", "rustc"]);

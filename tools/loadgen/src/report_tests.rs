@@ -298,23 +298,28 @@ fn a_plans_failure_shows_even_when_a_partial_plans_file_exists() {
 
 #[test]
 fn process_usage_sums_generators_per_tick_inside_the_window() {
+    let every = crate::run::SAMPLE_EVERY.as_millis() as u64;
+    // The window is ticks 1 to 4. The tick-1 rows cover 0 to tick 1, so they start before it; the tick-2 rows
+    // cover tick 1 to tick 2, which is the first interval wholly inside it. Tick 5 ends after it.
+    let window = Some((every, 4 * every));
     let rows = [
-        json!({"t_ms": 1000, "role": "server", "pid": 10, "cpu_pct": 50.0}),
-        json!({"t_ms": 1000, "role": "generator", "pid": 11, "cpu_pct": 5.0}),
-        json!({"t_ms": 6000, "role": "server", "pid": 10, "cpu_pct": 90.0}),
-        json!({"t_ms": 6000, "role": "generator", "pid": 11, "cpu_pct": 20.0}),
-        json!({"t_ms": 6000, "role": "generator", "pid": 12, "cpu_pct": 30.0}),
-        json!({"t_ms": 11000, "role": "server", "pid": 10, "cpu_pct": 100.0}),
-        json!({"t_ms": 11000, "role": "generator", "pid": 11, "cpu_pct": 10.0}),
-        json!({"t_ms": 11000, "role": "smoke", "pid": 13, "cpu_pct": 99.0}),
-        json!({"t_ms": 16000, "role": "server", "pid": 10, "cpu_pct": 10.0}),
+        json!({"t_ms": every, "role": "server", "pid": 10, "cpu_pct": 50.0}),
+        json!({"t_ms": every, "role": "generator", "pid": 11, "cpu_pct": 5.0}),
+        json!({"t_ms": every + 1, "role": "server", "pid": 10, "cpu_pct": 77.0}),
+        json!({"t_ms": 2 * every, "role": "server", "pid": 10, "cpu_pct": 90.0}),
+        json!({"t_ms": 2 * every, "role": "generator", "pid": 11, "cpu_pct": 20.0}),
+        json!({"t_ms": 2 * every, "role": "generator", "pid": 12, "cpu_pct": 30.0}),
+        json!({"t_ms": 4 * every, "role": "server", "pid": 10, "cpu_pct": 100.0}),
+        json!({"t_ms": 4 * every, "role": "generator", "pid": 11, "cpu_pct": 10.0}),
+        json!({"t_ms": 4 * every, "role": "smoke", "pid": 13, "cpu_pct": 99.0}),
+        json!({"t_ms": 5 * every, "role": "server", "pid": 10, "cpu_pct": 10.0}),
     ];
     let jsonl: String = rows.iter().map(|row| format!("{row}\n")).collect::<String>() + "not json\n";
-    let steady = process_usage(&jsonl, Some((5000, 12000)));
+    let steady = process_usage(&jsonl, window);
     assert_eq!(steady.server, Some(CpuUsage { processes: 1, samples: 2, cpu_mean_pct: 95.0, cpu_max_pct: 100.0 }));
     assert_eq!(steady.generators, Some(CpuUsage { processes: 2, samples: 2, cpu_mean_pct: 30.0, cpu_max_pct: 50.0 }));
     let whole = process_usage(&jsonl, None);
-    assert_eq!(whole.server.unwrap().samples, 4);
+    assert_eq!(whole.server.unwrap().samples, 5);
     assert_eq!(whole.generators.unwrap().samples, 3);
     assert_eq!(process_usage("", None), ProcessUsage::default());
 }
@@ -443,14 +448,17 @@ fn load_builds_the_report_from_a_run_directory() {
         })
         .to_string(),
     );
-    // Steady window 2 s to 10 s: the 1 s row is the ramp, and only the 6 s rows count.
+    // Steady window 2 s to 10 s: the 1 s row is the ramp, the 5 s rows' interval starts in the ramp, and only
+    // the 10 s rows count.
+    assert_eq!(crate::run::SAMPLE_EVERY.as_millis(), 5000, "the rows below are one sample interval apart");
     write(
         PROCESS_STATS_FILE,
         [
             json!({"t_ms": 1000, "role": "server", "pid": 10, "cpu_pct": 20.0}),
-            json!({"t_ms": 6000, "role": "server", "pid": 10, "cpu_pct": 97.5}),
-            json!({"t_ms": 6000, "role": "generator", "pid": 11, "cpu_pct": 40.0}),
-            json!({"t_ms": 6000, "role": "generator", "pid": 12, "cpu_pct": 60.0}),
+            json!({"t_ms": 5000, "role": "server", "pid": 10, "cpu_pct": 60.0}),
+            json!({"t_ms": 10_000, "role": "server", "pid": 10, "cpu_pct": 97.5}),
+            json!({"t_ms": 10_000, "role": "generator", "pid": 11, "cpu_pct": 40.0}),
+            json!({"t_ms": 10_000, "role": "generator", "pid": 12, "cpu_pct": 60.0}),
         ]
         .iter()
         .map(|row| format!("{row}\n"))
