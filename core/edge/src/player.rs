@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 use crate::client::{raw_from_bytes, DIAL_DEADLINE};
-use crate::frame::{read_frame_max, write_frame};
+use crate::frame::{read_frame_budgeted, read_frame_max, write_frame};
 use crate::quic_metrics::{ConnEnd, Role};
 use crate::server::{err_response, ok_response, run_caught, HandlerResult, RunningServer, ShutdownState};
 use crate::tls::{client_bind_addr, PlayerTlsConfig, TrustAnchor};
@@ -52,14 +52,29 @@ pub const MAX_PLAYER_FRAME: usize = 1 << 20; // 1 MiB
 /// bounds the per-connection dispatch fan-out an untrusted peer can force. Each
 /// call opens one stream, and quinn re-grants stream credit (a MAX_STREAMS frame)
 /// once 1/8 of this cap is freed, so a larger cap means fewer credit datagrams per
-/// call. Buffered data is bounded separately by [`PLAYER_CONN_RECEIVE_WINDOW`].
+/// call. Request buffers are bounded by [`PLAYER_CONN_BYTE_BUDGET`], unread data by
+/// [`PLAYER_CONN_RECEIVE_WINDOW`].
 const MAX_PLAYER_BIDI_STREAMS: u32 = 128;
 
-/// Connection-level receive window of a player connection: the most data an
-/// untrusted peer can make the server buffer across ALL its streams at once
-/// (16 max frames). quinn's default connection window is unbounded, so without it
-/// the bound would be [`MAX_PLAYER_BIDI_STREAMS`] × [`MAX_PLAYER_FRAME`].
+/// Request-body bytes one player connection may hold at once, from allocation until
+/// the reply is delivered. A request whose body does not fit waits unread for earlier
+/// requests to finish, inside the read's [`PLAYER_STREAM_GRACE`].
+pub const PLAYER_CONN_BYTE_BUDGET: usize = 16 * MAX_PLAYER_FRAME;
+const _: () = assert!(PLAYER_CONN_BYTE_BUDGET >= MAX_PLAYER_FRAME);
+
+/// Connection-level receive window of a player connection: the received-but-unread
+/// data a peer may have in flight across all its streams. Every byte the server
+/// reads returns its credit (quinn-proto `connection/streams/state.rs:976-995`), so
+/// this does not bound what the server holds after reading; the budget does.
 const PLAYER_CONN_RECEIVE_WINDOW: u32 = 16 * MAX_PLAYER_FRAME as u32;
+
+/// Per-stream receive window: the unread data one stream may hold, including one
+/// waiting for budget. All streams' windows fit in the connection window, so
+/// waiters cannot starve the streams that already hold budget.
+const PLAYER_STREAM_RECEIVE_WINDOW: u32 = 64 * 1024;
+const _: () = assert!(
+    MAX_PLAYER_BIDI_STREAMS as u64 * PLAYER_STREAM_RECEIVE_WINDOW as u64 <= PLAYER_CONN_RECEIVE_WINDOW as u64
+);
 
 /// Steady-state bound on the two PEER-controlled waits in [`serve_stream`]: the
 /// request read (peer opened a bidi stream but never sent a full frame) and the
@@ -236,12 +251,11 @@ impl PlayerServer {
     /// `tls` ([`crate::PlayerTlsConfig`]) and an EXPLICIT transport config — the
     /// internal plane keeps quinn defaults, but a public port faces untrusted,
     /// certless peers, so per-connection cost is capped: [`MAX_PLAYER_BIDI_STREAMS`]
-    /// concurrent streams, [`PLAYER_IDLE_TIMEOUT_MS`] idle reap, the stream
-    /// receive window clamped to [`MAX_PLAYER_FRAME`] so a peer cannot make the
-    /// server buffer more than one max frame per stream, and the connection receive
-    /// window clamped to [`PLAYER_CONN_RECEIVE_WINDOW`] so it cannot make the server
-    /// buffer more than that across all its streams. (Transport knobs, not a rate
-    /// limiter — full rate limiting is out of scope.)
+    /// concurrent streams, [`PLAYER_IDLE_TIMEOUT_MS`] idle reap, and the stream and
+    /// connection receive windows ([`PLAYER_STREAM_RECEIVE_WINDOW`],
+    /// [`PLAYER_CONN_RECEIVE_WINDOW`]), which bound unread data only. Request buffers
+    /// the server has read are bounded per connection by [`PLAYER_CONN_BYTE_BUDGET`].
+    /// (Transport knobs, not a rate limiter — full rate limiting is out of scope.)
     ///
     /// ADMISSION CONTROL: on top of the per-connection transport caps, the accept loop
     /// bounds the NUMBER of concurrent connections — [`PlayerServer::with_conn_limits`]'s
@@ -514,16 +528,15 @@ async fn serve_conn(
     stream_grace: Duration,
 ) {
     let mut closing = state.subscribe();
+    let budget = Arc::new(tokio::sync::Semaphore::new(PLAYER_CONN_BYTE_BUDGET));
     loop {
         tokio::select! {
             res = conn.accept_bi() => match res {
                 Ok((send, recv)) => {
                     let handler = handler.clone();
+                    let budget = budget.clone();
                     let guard = state.enter();
                     let id = guard.id();
-                    let limiter = request_guard.limiter.clone();
-                    let ip = request_guard.ip;
-                    let connection_id = request_guard.id;
                     // The connection loop can end (peer close / shutdown) while an
                     // already accepted stream is still waiting to run. Keep the
                     // request-bucket guard alive through that stream task so its
@@ -533,8 +546,7 @@ async fn serve_conn(
                     // stream tasks, so each stream is tracked at its own level too.
                     let jh = tokio::spawn(async move {
                         let _guard = guard;
-                        let _request_guard = request_guard;
-                        serve_stream(send, recv, handler, limiter, ip, connection_id, stream_grace).await;
+                        serve_stream(send, recv, handler, budget, request_guard, stream_grace).await;
                     });
                     state.track(id, jh.abort_handle());
                 }
@@ -554,7 +566,7 @@ fn player_transport_config() -> quinn::TransportConfig {
     transport.max_idle_timeout(Some(quinn::IdleTimeout::from(quinn::VarInt::from_u32(
         PLAYER_IDLE_TIMEOUT_MS,
     ))));
-    transport.stream_receive_window(quinn::VarInt::from_u32(MAX_PLAYER_FRAME as u32));
+    transport.stream_receive_window(quinn::VarInt::from_u32(PLAYER_STREAM_RECEIVE_WINDOW));
     transport.receive_window(quinn::VarInt::from_u32(PLAYER_CONN_RECEIVE_WINDOW));
     transport
 }
@@ -566,38 +578,39 @@ fn player_transport_config() -> quinn::TransportConfig {
 /// included, ride INSIDE those bytes — the pinned error grammar).
 ///
 /// Both PEER-controlled waits are bounded by `grace` ([`PLAYER_STREAM_GRACE`] in
-/// production): the request read here and the response delivery in [`respond`]. An
-/// untrusted peer whose keepalive keeps the connection alive but that never
-/// completes a frame (or never drains the reply) would otherwise pin this task —
+/// production): the request read here, including its wait for `budget`, and the
+/// response delivery in [`respond`]. The request's budget is held until [`respond`]
+/// returns. An untrusted peer whose keepalive keeps the connection alive but that
+/// never completes a frame (or never drains the reply) would otherwise pin this task —
 /// and its in-flight guard, [`RequestConnGuard`] clone and stream slot — forever.
 /// The handler dispatch in the middle stays unbounded.
 async fn serve_stream(
     mut send: quinn::SendStream,
     mut recv: quinn::RecvStream,
     handler: Arc<OnceLock<PlayerHandler>>,
-    limiter: Arc<RequestLimiter>,
-    ip: IpAddr,
-    connection_id: u64,
+    budget: Arc<tokio::sync::Semaphore>,
+    request_guard: Arc<RequestConnGuard>,
     grace: Duration,
 ) {
-    if !limiter.allow(ip, connection_id) {
+    if !request_guard.limiter.allow(request_guard.ip, request_guard.id) {
         let _ = recv.stop(quinn::VarInt::from_u32(0));
         respond(&mut send, err_response("player request rate limit exceeded"), grace).await;
         return;
     }
-    let req_bytes = match tokio::time::timeout(grace, read_frame_max(&mut recv, MAX_PLAYER_FRAME)).await {
+    let read = read_frame_budgeted(&mut recv, MAX_PLAYER_FRAME, &budget);
+    let (req_bytes, _budget) = match tokio::time::timeout(grace, read).await {
         Ok(Ok(b)) => b,
         Ok(Err(Error::FrameTooLarge { size, max })) => {
             // The sender may still be blocked pushing the oversized body (the
-            // receive window is one max frame) — stop the receive side so the peer's
-            // write unblocks with an error instead of deadlocking, then reply.
+            // stream receive window is smaller than it) — stop the receive side so the
+            // peer's write unblocks with an error instead of deadlocking, then reply.
             let _ = recv.stop(quinn::VarInt::from_u32(0));
             respond(&mut send, err_response(&format!("edge: player frame too large: {size} > {max}")), grace).await;
             return;
         }
         // Malformed / truncated request: nothing to reply to reliably.
         Ok(Err(_)) => return,
-        // Peer opened the stream but never sent a full frame within the grace:
+        // No full frame (or no budget for it) within the grace:
         // drop the stream (returning resets both halves) and free the guards.
         Err(_) => {
             tracing::debug!("edge: player request not received within grace; dropping stream");

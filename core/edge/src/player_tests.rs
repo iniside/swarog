@@ -405,11 +405,14 @@ fn player_timing_invariants() {
     assert_eq!(PLAYER_STREAM_GRACE, Duration::from_secs(30));
     assert_eq!(MAX_PLAYER_BIDI_STREAMS, 128);
     assert_eq!(PLAYER_CONN_RECEIVE_WINDOW as usize, 16 * MAX_PLAYER_FRAME);
-    // The listener's transport carries both caps (quinn's own default connection
-    // window is unbounded, so dropping the receive_window call must fail here).
+    assert_eq!(PLAYER_CONN_BYTE_BUDGET, 16 * MAX_PLAYER_FRAME);
+    assert_eq!(PLAYER_STREAM_RECEIVE_WINDOW, 64 * 1024);
+    // The listener's transport carries the caps; the leading space keeps the
+    // connection window's match from hitting the stream window's field.
     let cfg = format!("{:?}", player_transport_config());
     assert!(cfg.contains("max_concurrent_bidi_streams: 128,"), "{cfg}");
-    assert!(cfg.contains(&format!("receive_window: {},", 16 * MAX_PLAYER_FRAME)), "{cfg}");
+    assert!(cfg.contains(" stream_receive_window: 65536,"), "{cfg}");
+    assert!(cfg.contains(&format!(" receive_window: {},", 16 * MAX_PLAYER_FRAME)), "{cfg}");
 }
 
 #[tokio::test]
@@ -485,4 +488,205 @@ async fn player_dial_to_silent_socket_times_out_as_connect_within_the_deadline()
         "the dial failed after {elapsed:?}, before the deadline: it was not a deadline timeout"
     );
     drop(silent);
+}
+
+// --- Per-connection byte budget (live QUIC over loopback) ---
+
+/// Handler state for the budget tests: `hold` calls block on `gate` (counting
+/// entries and peak concurrency), `fail` calls return an error, `len` replies with
+/// the payload length.
+struct Gated {
+    entered: std::sync::atomic::AtomicUsize,
+    inside: std::sync::atomic::AtomicUsize,
+    peak: std::sync::atomic::AtomicUsize,
+    gate: tokio::sync::Semaphore,
+    entry: tokio::sync::Notify,
+}
+
+impl Gated {
+    fn new() -> Arc<Self> {
+        Arc::new(Gated {
+            entered: Default::default(),
+            inside: Default::default(),
+            peak: Default::default(),
+            gate: tokio::sync::Semaphore::new(0),
+            entry: tokio::sync::Notify::new(),
+        })
+    }
+
+    fn entered(&self) -> usize {
+        self.entered.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    async fn wait_entered(&self, want: usize) {
+        loop {
+            let entry = self.entry.notified();
+            if self.entered() >= want {
+                return;
+            }
+            entry.await;
+        }
+    }
+}
+
+/// A player server with the [`Gated`] handler and the request rate limits off, so a
+/// burst of calls on one connection is limited by the budget alone.
+fn gated_server(g: Arc<Gated>) -> PlayerServer {
+    let srv = PlayerServer::new().with_request_limits(0.0, 0, 0.0, 0);
+    srv.set_handler(Arc::new(move |method, _token, _key, payload| {
+        let g = g.clone();
+        Box::pin(async move {
+            use std::sync::atomic::Ordering::SeqCst;
+            match method.as_str() {
+                "fail" => Err("handler failed".into()),
+                "hold" => {
+                    let now = g.inside.fetch_add(1, SeqCst) + 1;
+                    g.peak.fetch_max(now, SeqCst);
+                    g.entered.fetch_add(1, SeqCst);
+                    g.entry.notify_waiters();
+                    g.gate.acquire().await.unwrap().forget();
+                    g.inside.fetch_sub(1, SeqCst);
+                    Ok(b"{}".to_vec())
+                }
+                _ => Ok(payload.len().to_string().into_bytes()),
+            }
+        })
+    }));
+    srv
+}
+
+/// A request envelope of exactly `len` bytes.
+fn sized_envelope(method: &str, len: usize) -> Vec<u8> {
+    let overhead = player_envelope(method, r#""""#).len();
+    let env = player_envelope(method, &format!("\"{}\"", "a".repeat(len - overhead)));
+    assert_eq!(env.len(), len);
+    env
+}
+
+/// A request just under one max frame: 16 fit the budget at once, 17 do not.
+fn big_envelope(method: &str) -> Vec<u8> {
+    let env = sized_envelope(method, MAX_PLAYER_FRAME - 256);
+    assert!(16 * env.len() <= PLAYER_CONN_BYTE_BUDGET && 17 * env.len() > PLAYER_CONN_BYTE_BUDGET);
+    env
+}
+
+/// One call on its own stream; `None` when the server reset the stream.
+async fn raw_call(conn: quinn::Connection, req: Vec<u8>) -> Option<Response> {
+    let (mut send, mut recv) = conn.open_bi().await.ok()?;
+    write_frame(&mut send, &req).await.ok()?;
+    send.finish().ok()?;
+    let bytes = read_frame_max(&mut recv, MAX_PLAYER_FRAME).await.ok()?;
+    Some(serde_json::from_slice(&bytes).unwrap())
+}
+
+fn spawn_calls(conn: &quinn::Connection, req: &[u8], n: usize) -> Vec<tokio::task::JoinHandle<Option<Response>>> {
+    (0..n).map(|_| tokio::spawn(raw_call(conn.clone(), req.to_vec()))).collect()
+}
+
+async fn join_ok(calls: Vec<tokio::task::JoinHandle<Option<Response>>>) {
+    for call in calls {
+        let resp = call.await.unwrap().expect("the call must get a reply");
+        assert!(resp.ok, "{:?}", resp.error);
+    }
+}
+
+/// Hang guard: a leaked or missing permit shows up as a wait that never ends.
+async fn bounded<F: std::future::Future>(what: &str, f: F) -> F::Output {
+    tokio::time::timeout(Duration::from_secs(60), f).await.unwrap_or_else(|_| panic!("{what} never finished"))
+}
+
+/// The whole budget is free: 16 just-under-max requests are inside the handler at once.
+async fn assert_budget_free(conn: &quinn::Connection, g: &Arc<Gated>) {
+    let before = g.entered();
+    let calls = spawn_calls(conn, &big_envelope("hold"), 16);
+    bounded("16 concurrent requests filling the budget", g.wait_entered(before + 16)).await;
+    g.gate.add_permits(16);
+    bounded("the released requests", join_ok(calls)).await;
+}
+
+// More request bytes than the budget on one connection: all succeed, and at most 16
+// just-under-max bodies are held at once — the 17th waits for an earlier one.
+#[tokio::test]
+async fn requests_over_the_byte_budget_wait_and_all_succeed() {
+    let ca = DevCA::generate().unwrap();
+    let g = Gated::new();
+    let running = gated_server(g.clone()).listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
+    let (_endpoint, conn) = raw_player_conn(running.local_addr(), &ca, 1 << 20).await;
+
+    let calls = spawn_calls(&conn, &big_envelope("hold"), 17);
+    bounded("16 requests entering the handler", g.wait_entered(16)).await;
+    g.gate.add_permits(17);
+    bounded("the 17 requests", join_ok(calls)).await;
+    assert_eq!(g.entered(), 17);
+    assert_eq!(g.peak.load(std::sync::atomic::Ordering::SeqCst), 16, "the budget admits 16 bodies at once");
+
+    conn.close(0u32.into(), b"bye");
+    running.close();
+}
+
+// A request that waits for budget past the grace is reaped without ever being read
+// (it never reaches the handler), the connection keeps serving, and every permit
+// is back once the holders finish.
+#[tokio::test]
+async fn request_waiting_for_budget_is_reaped_at_grace() {
+    let ca = DevCA::generate().unwrap();
+    let g = Gated::new();
+    let mut srv = gated_server(g.clone());
+    srv.set_stream_grace(Duration::from_secs(2));
+    let running = srv.listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
+    let (_endpoint, conn) = raw_player_conn(running.local_addr(), &ca, 1 << 20).await;
+
+    let holders = spawn_calls(&conn, &big_envelope("hold"), 16);
+    bounded("16 requests entering the handler", g.wait_entered(16)).await;
+    let waiter = raw_call(conn.clone(), big_envelope("hold"));
+    tokio::select! {
+        resp = waiter => assert!(resp.is_none(), "the over-budget request must be reset, got {resp:?}"),
+        _ = g.wait_entered(17) => panic!("the over-budget request was read and dispatched"),
+    }
+    assert_eq!(g.entered(), 16);
+
+    g.gate.add_permits(16);
+    bounded("the holders", join_ok(holders)).await;
+    assert_budget_free(&conn, &g).await;
+
+    conn.close(0u32.into(), b"bye");
+    running.close();
+}
+
+// A handler error releases its request's budget.
+#[tokio::test]
+async fn handler_error_returns_the_budget() {
+    let ca = DevCA::generate().unwrap();
+    let g = Gated::new();
+    let running = gated_server(g.clone()).listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
+    let (_endpoint, conn) = raw_player_conn(running.local_addr(), &ca, 1 << 20).await;
+
+    for call in spawn_calls(&conn, &big_envelope("fail"), 16) {
+        let resp = bounded("a failing call", call).await.unwrap().expect("the call must get a reply");
+        assert!(!resp.ok);
+        assert_eq!(resp.error.as_deref(), Some("handler failed"));
+    }
+    assert_budget_free(&conn, &g).await;
+
+    conn.close(0u32.into(), b"bye");
+    running.close();
+}
+
+// A request of exactly MAX_PLAYER_FRAME bytes still arrives whole through the 64 KiB
+// stream receive window.
+#[tokio::test]
+async fn max_frame_request_crosses_the_stream_window() {
+    let ca = DevCA::generate().unwrap();
+    let g = Gated::new();
+    let running = gated_server(g.clone()).listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
+    let (_endpoint, conn) = raw_player_conn(running.local_addr(), &ca, 1 << 20).await;
+
+    let req = sized_envelope("len", MAX_PLAYER_FRAME);
+    let overhead = player_envelope("len", r#""""#).len();
+    let resp = bounded("the max-frame call", raw_call(conn.clone(), req)).await.expect("a reply");
+    assert!(resp.ok, "{:?}", resp.error);
+    assert_eq!(resp.payload.unwrap().get(), (MAX_PLAYER_FRAME - overhead + 2).to_string());
+
+    conn.close(0u32.into(), b"bye");
+    running.close();
 }

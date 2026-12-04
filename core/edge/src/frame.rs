@@ -2,7 +2,10 @@
 //! written in a SINGLE write so the header and body are never split across the
 //! stream by an intermediate flush (port of Go's `edge/frame.go`).
 
+use std::sync::Arc;
+
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::Error;
 
@@ -45,15 +48,40 @@ pub async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> Result<Vec<u8>, Erro
 /// [`MAX_FRAME`]. The length prefix is checked BEFORE any body allocation, so an
 /// attacker-claimed huge length costs nothing.
 pub async fn read_frame_max<R: AsyncRead + Unpin>(r: &mut R, max: usize) -> Result<Vec<u8>, Error> {
+    let n = read_frame_len(r, max).await?;
+    let mut b = vec![0u8; n];
+    r.read_exact(&mut b).await.map_err(Error::Io)?;
+    Ok(b)
+}
+
+/// [`read_frame_max`] that takes `n` permits of `budget` (one per body byte) after the
+/// length check and before allocating the body, and returns them with it. While the
+/// budget is short the body stays unread, so flow control stalls the sender. `max`
+/// must not exceed the budget's total permits, or a maximal frame waits forever.
+pub(crate) async fn read_frame_budgeted<R: AsyncRead + Unpin>(
+    r: &mut R,
+    max: usize,
+    budget: &Arc<Semaphore>,
+) -> Result<(Vec<u8>, OwnedSemaphorePermit), Error> {
+    let n = read_frame_len(r, max).await?;
+    let permit = budget
+        .clone()
+        .acquire_many_owned(n as u32)
+        .await
+        .map_err(|_| Error::Io(std::io::Error::other("edge: frame budget closed")))?;
+    let mut b = vec![0u8; n];
+    r.read_exact(&mut b).await.map_err(Error::Io)?;
+    Ok((b, permit))
+}
+
+async fn read_frame_len<R: AsyncRead + Unpin>(r: &mut R, max: usize) -> Result<usize, Error> {
     let mut len_buf = [0u8; 4];
     r.read_exact(&mut len_buf).await.map_err(Error::Io)?;
     let n = u32::from_be_bytes(len_buf) as usize;
     if n > max {
         return Err(Error::FrameTooLarge { size: n, max });
     }
-    let mut b = vec![0u8; n];
-    r.read_exact(&mut b).await.map_err(Error::Io)?;
-    Ok(b)
+    Ok(n)
 }
 
 #[cfg(test)]

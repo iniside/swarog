@@ -1,5 +1,7 @@
 use super::*;
 
+use futures::FutureExt;
+
 #[tokio::test]
 async fn frame_roundtrip_over_in_memory_stream() {
     let payload = b"hello edge frame";
@@ -94,4 +96,46 @@ proptest! {
             Ok(())
         })?;
     }
+}
+
+// An exhausted budget leaves the body unread: the read stays pending after the
+// prefix, and dropping it (the grace reap) hands back the permits it had queued for.
+#[tokio::test]
+async fn budgeted_read_waits_for_permits_before_reading_the_body() {
+    let payload = vec![7u8; 100];
+    let budget = Arc::new(Semaphore::new(150));
+    let held = budget.clone().acquire_many_owned(100).await.unwrap();
+    let (mut tx, mut rx) = tokio::io::duplex(1024);
+    tx.write_all(&frame_bytes(&payload).unwrap()).await.unwrap();
+
+    {
+        let mut read = std::pin::pin!(read_frame_budgeted(&mut rx, 1024, &budget));
+        assert!(read.as_mut().now_or_never().is_none(), "the read must wait for budget");
+    }
+    assert_eq!(budget.available_permits(), 50, "a dropped waiter returns its permits");
+    let mut body = vec![0u8; 100];
+    rx.read_exact(&mut body).await.unwrap();
+    assert_eq!(body, payload, "the body must still be unread");
+
+    tx.write_all(&frame_bytes(&payload).unwrap()).await.unwrap();
+    let mut read = std::pin::pin!(read_frame_budgeted(&mut rx, 1024, &budget));
+    assert!(read.as_mut().now_or_never().is_none());
+    drop(held);
+    let (got, permit) = read.await.unwrap();
+    assert_eq!(got, payload);
+    assert_eq!(permit.num_permits(), 100);
+    assert_eq!(budget.available_permits(), 50);
+    drop(permit);
+    assert_eq!(budget.available_permits(), 150);
+}
+
+// The length check runs before the budget: an oversize prefix fails at once even
+// with no permits available.
+#[tokio::test]
+async fn budgeted_read_rejects_oversize_before_waiting() {
+    let budget = Arc::new(Semaphore::new(0));
+    let framed = frame_bytes(&[0u8; 10]).unwrap();
+    let mut src: &[u8] = &framed;
+    let err = read_frame_budgeted(&mut src, 5, &budget).now_or_never().expect("must not wait").unwrap_err();
+    assert!(matches!(err, Error::FrameTooLarge { size: 10, max: 5 }), "{err:?}");
 }

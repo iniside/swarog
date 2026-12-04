@@ -50,9 +50,9 @@ const EDGE_STREAM_GRACE: Duration = Duration::from_secs(30);
 /// keeps a quiet-but-live connection open.
 const EDGE_IDLE_TIMEOUT_MS: u32 = 30_000;
 
-/// Concurrent bidi streams one internal-edge peer may hold open, mirroring the
-/// player plane's cap (quinn's default is 100 — the internal stream-per-call
-/// pattern never needs that many at once per connection).
+/// Concurrent bidi streams one internal-edge peer may hold open (quinn's default is
+/// 100 — the internal stream-per-call pattern never needs that many at once per
+/// connection).
 const MAX_EDGE_BIDI_STREAMS: u32 = 16;
 
 /// The result a handler returns: response payload bytes, or any error (whose
