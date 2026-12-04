@@ -513,7 +513,8 @@ async fn heartbeat_answers_the_lease_it_just_renewed() {
 }
 
 /// Once-wrong branch: `get`/`invites`/`decline` are non-stamping, non-pushing reads that
-/// still renew the lease; and EVERY member op (the stamping ones too) renews it.
+/// still renew the lease (`invites` with zero pending invites, so its one-statement renewal
+/// cannot ride on the rows it returns); and EVERY member op (the stamping ones too) renews it.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_member_op_renews_the_lease_and_reads_never_stamp_or_push() {
     let Some(pool) = test_pool().await else { return };
@@ -532,7 +533,8 @@ async fn every_member_op_renews_the_lease_and_reads_never_stamp_or_push() {
         fx.svc.heartbeat(who(&member)).await.unwrap();
         assert!(lease_remaining(&fx.pool, &member).await > 50.0, "heartbeat renews");
         set_lease_near_expiry(&fx.pool, &member).await;
-        fx.svc.invites(who(&member)).await.unwrap();
+        let pending = fx.svc.invites(who(&member)).await.unwrap();
+        assert!(pending.invites.is_empty(), "the renewal must not depend on invite rows");
         assert!(lease_remaining(&fx.pool, &member).await > 50.0, "invites renews");
         set_lease_near_expiry(&fx.pool, &member).await;
         let _ = fx.svc.decline(who(&member), UNKNOWN_UUID.into()).await;

@@ -563,14 +563,29 @@ impl Store {
         })
     }
 
-    pub(crate) async fn invites_of(&self, invitee_id: &str) -> Result<Vec<InviteRow>, sqlx::Error> {
+    /// Renews the caller's lease and reads their live invites in one statement. The renewal
+    /// is a data-modifying CTE, which Postgres runs exactly once even though the main query
+    /// never reads it, so a caller with no invites is still renewed; a caller in no party
+    /// updates nothing. The invite read does not touch `party.members`, so the CTE's
+    /// pre-update snapshot does not matter here.
+    pub(crate) async fn renew_and_invites(
+        &self,
+        player_id: &str,
+        lease_secs: i64,
+    ) -> Result<Vec<InviteRow>, sqlx::Error> {
         let rows: Vec<(String, String, String, String)> = sqlx::query_as(concat!(
-            "SELECT id::text, party_id::text, inviter_id::text, ",
+            "WITH renewed AS ( \
+               UPDATE party.members \
+                  SET lease_until = clock_timestamp() + make_interval(secs => $2::double precision) \
+                WHERE player_id = $1::uuid \
+               RETURNING 1) \
+             SELECT id::text, party_id::text, inviter_id::text, ",
             rfc3339!("expires_at"),
             " FROM party.invites WHERE invitee_id = $1::uuid AND expires_at > now() \
               ORDER BY expires_at, id"
         ))
-        .bind(invitee_id)
+        .bind(player_id)
+        .bind(lease_secs)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows

@@ -466,11 +466,11 @@ impl Player for Service {
 
     async fn invites(&self, identity: Identity) -> Result<InviteList, Error> {
         let me = Service::caller(&identity)?;
-        self.store
-            .renew(&me, self.lease_secs)
+        let rows: Vec<InviteRow> = self
+            .store
+            .renew_and_invites(&me, self.lease_secs)
             .await
             .map_err(internal)?;
-        let rows: Vec<InviteRow> = self.store.invites_of(&me).await.map_err(internal)?;
         let mut ids: Vec<String> = Vec::with_capacity(rows.len());
         for row in &rows {
             if !ids.contains(&row.inviter_id) {
