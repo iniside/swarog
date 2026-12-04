@@ -126,14 +126,17 @@ fn bind_udp(addr: SocketAddr, client: bool) -> io::Result<std::net::UdpSocket> {
 }
 
 /// Binds `addr` and builds a quinn endpoint on the QUIC runtime: a server endpoint
-/// when `server_cfg` is set, a client-only one otherwise.
+/// when `server_cfg` is set, a client-only one otherwise. The effective UDP buffer
+/// sizes feed `role`'s buffer gauges.
 pub(crate) fn bind_endpoint(
     addr: SocketAddr,
     server_cfg: Option<quinn::ServerConfig>,
     plane: &'static str,
+    role: crate::quic_metrics::Role,
 ) -> io::Result<(quinn::Endpoint, Arc<PinnedRuntime>)> {
     let socket = bind_udp(addr, server_cfg.is_none())?;
     let (recv, send) = apply_udp_buffers(&socket)?;
+    crate::quic_metrics::record_udp_buffers(role, recv, send);
     if server_cfg.is_some() {
         tracing::info!(plane, recv, send, requested = UDP_BUFFER_BYTES, "edge: quic udp buffers");
     } else {

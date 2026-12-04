@@ -31,6 +31,7 @@ use serde_json::value::RawValue;
 
 use crate::client::{raw_from_bytes, DIAL_DEADLINE};
 use crate::frame::{read_frame_max, write_frame};
+use crate::quic_metrics::{ConnEnd, Role};
 use crate::server::{err_response, ok_response, run_caught, HandlerResult, RunningServer, ShutdownState};
 use crate::tls::{client_bind_addr, PlayerTlsConfig, TrustAnchor};
 // The reply envelope is shared with the internal plane, but the player plane never
@@ -260,7 +261,8 @@ impl PlayerServer {
         quinn_cfg.transport_config(Arc::new(transport));
 
         let (endpoint, quic_rt) =
-            crate::quic_rt::bind_endpoint(addr, Some(quinn_cfg), "player").map_err(Error::Io)?;
+            crate::quic_rt::bind_endpoint(addr, Some(quinn_cfg), "player", Role::Player)
+                .map_err(Error::Io)?;
         let local_addr = endpoint.local_addr().map_err(Error::Io)?;
 
         let handler = Arc::new(self.handler);
@@ -315,7 +317,10 @@ impl PlayerServer {
                             // global + per-IP slot (also on a failed handshake below).
                             let _conn_guard = conn_guard;
                             match incoming.await {
-                                Ok(conn) => serve_conn(conn, handler, conn_state, request_guard, stream_grace).await,
+                                Ok(conn) => {
+                                    let _conn_end = ConnEnd::new(&conn, Role::Player);
+                                    serve_conn(conn, handler, conn_state, request_guard, stream_grace).await
+                                }
                                 Err(e) => tracing::debug!(error = %e, "edge: player handshake failed"),
                             }
                         });

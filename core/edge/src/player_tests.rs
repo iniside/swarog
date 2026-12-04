@@ -430,6 +430,34 @@ async fn request_denial_is_exact_and_handler_is_not_called() {
     running.close();
 }
 
+/// A finished player connection is summed into the player role's QUIC totals. The
+/// server's graceful shutdown waits for the connection task, whose `ConnEnd` drop does
+/// the accounting, so the assertion needs no wait on a clock. Other tests only add to
+/// the process-global counter, so a delta of at least one is this connection's.
+#[tokio::test]
+async fn player_connection_end_is_summed_into_the_quic_totals() {
+    use crate::quic_metrics::{connections_ended, Role};
+    let ca = DevCA::generate().unwrap();
+    let running = echo_server().listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
+    let before = connections_ended(Role::Player);
+    let client = PlayerClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
+    assert!(client.call("echo", None, None, br#"{}"#).await.is_ok());
+    client.close();
+    running.shutdown(Duration::from_secs(30)).await;
+    assert!(connections_ended(Role::Player) > before, "player connection end was not accounted");
+
+    let registry = prometheus::Registry::new();
+    for c in crate::quic_metrics::collectors() {
+        registry.register(c).unwrap();
+    }
+    let mut buf = Vec::new();
+    prometheus::Encoder::encode(&prometheus::TextEncoder::new(), &registry.gather(), &mut buf).unwrap();
+    let text = String::from_utf8(buf).unwrap();
+    for name in ["edge_quic_lost_packets_total", "edge_quic_congestion_events_total"] {
+        assert!(text.contains(&format!("{name}{{role=\"player\"}}")), "missing {name} in:\n{text}");
+    }
+}
+
 /// A player dial to a bound UDP socket that never answers must end in `Error::Connect`
 /// once `DIAL_DEADLINE` elapses — not wait out quinn's idle timeout, and not be
 /// reported as a handshake failure.

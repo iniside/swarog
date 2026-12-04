@@ -984,6 +984,12 @@ pub async fn run(
         );
     }
 
+    // The QUIC transport's buffer, loss and congestion series (and, on Linux, the
+    // namespace's UDP receive-buffer drops) ride the same scrape as every other series.
+    for collector in edge::quic_collectors() {
+        let _ = metrics::register(collector);
+    }
+
     // The invalidation plane's freshness probe joins `/readyz`: a cache whose refresh
     // callback has not succeeded for 60s is stale, so the process stops taking traffic
     // that expects fresh reads. (Before `start` seeds the clock the set is empty ⇒ ready,

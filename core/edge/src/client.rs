@@ -10,6 +10,7 @@ use quinn::crypto::rustls::QuicClientConfig;
 use serde_json::value::RawValue;
 
 use crate::frame::{frame_bytes, MAX_FRAME};
+use crate::quic_metrics::{ConnEnd, Role};
 use crate::tls::{client_bind_addr, DevCA};
 use crate::wire::{Request, Response};
 use crate::Error;
@@ -49,6 +50,8 @@ pub struct Client {
     // it is held even though never touched again after dial.
     _endpoint: quinn::Endpoint,
     conn: quinn::Connection,
+    // Sums the connection's loss and congestion stats when the client drops.
+    _conn_end: ConnEnd,
 }
 
 impl Client {
@@ -71,7 +74,8 @@ impl Client {
         let qcc = QuicClientConfig::try_from(client_cfg)
             .map_err(|e| Error::Tls(format!("quic client config: {e}")))?;
         let (mut endpoint, _) =
-            crate::quic_rt::bind_endpoint(client_bind_addr(addr), None, "internal-client").map_err(Error::Io)?;
+            crate::quic_rt::bind_endpoint(client_bind_addr(addr), None, "internal-client", Role::Edge)
+                .map_err(Error::Io)?;
         // Internal stubs cache this connection for the process lifetime. Quinn's
         // default idle timeout can otherwise retire a quiet connection between two
         // domain calls; the next non-retry-safe mutation would then fail on a stale
@@ -95,6 +99,7 @@ impl Client {
             .map_err(|e| Error::Connection(e.to_string()))?;
         Ok(Client {
             _endpoint: endpoint,
+            _conn_end: ConnEnd::new(&conn, Role::Edge),
             conn,
         })
     }

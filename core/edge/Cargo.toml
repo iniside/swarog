@@ -16,6 +16,9 @@ futures = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 quinn = { workspace = true }
+# QUIC transport series (quic_metrics.rs), registered by app::run: raw prometheus, not
+# core/metrics, which this crate must not depend on.
+prometheus = { workspace = true }
 socket2 = { workspace = true }
 rustls = { workspace = true }
 rustls-pki-types = { workspace = true }

@@ -23,6 +23,7 @@ mod client;
 mod codec;
 mod frame;
 mod player;
+mod quic_metrics;
 mod quic_rt;
 mod reg;
 mod server;
@@ -30,6 +31,7 @@ mod tls;
 mod wire;
 
 pub use client::Client;
+pub use quic_metrics::collectors as quic_collectors;
 pub use reg::{EdgeReg, EDGE_SLOT};
 pub use codec::{default_codec, Codec, JsonCodec};
 pub use frame::{frame_bytes, read_frame, read_frame_max, write_frame, MAX_FRAME};

@@ -27,6 +27,7 @@ use serde_json::value::RawValue;
 use tokio::sync::{watch, Notify};
 
 use crate::frame::{read_frame, write_frame};
+use crate::quic_metrics::{ConnEnd, Role};
 use crate::tls::DevCA;
 use crate::wire::{Request, Response};
 use crate::Error;
@@ -249,7 +250,8 @@ impl Server {
         quinn_cfg.transport_config(Arc::new(transport));
 
         let (endpoint, quic_rt) =
-            crate::quic_rt::bind_endpoint(addr, Some(quinn_cfg), "internal").map_err(Error::Io)?;
+            crate::quic_rt::bind_endpoint(addr, Some(quinn_cfg), "internal", Role::Edge)
+                .map_err(Error::Io)?;
         let local_addr = endpoint.local_addr().map_err(Error::Io)?;
 
         let dispatch = Arc::new(Dispatch {
@@ -282,7 +284,10 @@ impl Server {
                         let jh = tokio::spawn(async move {
                             let _guard = guard;
                             match incoming.await {
-                                Ok(conn) => serve_conn(conn, dispatch, conn_state, stream_grace).await,
+                                Ok(conn) => {
+                                    let _conn_end = ConnEnd::new(&conn, Role::Edge);
+                                    serve_conn(conn, dispatch, conn_state, stream_grace).await
+                                }
                                 // Handshake failure (e.g. an un-certed client rejected by the
                                 // WebPkiClientVerifier) — nothing to serve.
                                 Err(e) => tracing::debug!(error = %e, "edge: connection handshake failed"),

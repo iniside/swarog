@@ -1519,6 +1519,7 @@ dependencies = [
  "contrib",
  "futures",
  "opsapi",
+ "prometheus",
  "proptest",
  "quinn",
  "rcgen",
