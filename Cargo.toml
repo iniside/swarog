@@ -334,6 +334,7 @@ lettre = { version = "0.11", default-features = false, features = ["tokio1-rustl
 
 # QUIC + mutual TLS stack for the edge transport. Pinned once here.
 quinn = "0.11"
+socket2 = "0.6"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 rustls-pki-types = "1"
 rustls-platform-verifier = "0.7"

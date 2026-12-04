@@ -57,6 +57,12 @@ async fn internal_server_drivers_spawn_on_the_quic_runtime() {
 }
 
 #[test]
+fn ipv6_client_socket_is_dual_stack() {
+    let sock = bind_udp("[::]:0".parse().unwrap(), true).unwrap();
+    assert!(!socket2::SockRef::from(&sock).only_v6().unwrap());
+}
+
+#[test]
 fn apply_udp_buffers_returns_the_socket_reported_sizes() {
     let sock = std::net::UdpSocket::bind(loopback()).unwrap();
     let (recv, send) = apply_udp_buffers(&sock).unwrap();

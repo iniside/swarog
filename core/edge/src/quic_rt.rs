@@ -2,7 +2,8 @@
 //! and their UDP socket I/O run on one dedicated `current_thread` runtime on the
 //! `swarog-quic` thread, so packet processing never queues behind handler tasks on the
 //! main runtime. Handler code (accept loops, admission, stream serving) stays on the
-//! caller's runtime.
+//! caller's runtime. A failed runtime start is cached for the process lifetime: every
+//! later bind returns the same error, and restarting the process is the remedy.
 
 use std::future::Future;
 use std::io;
@@ -88,7 +89,9 @@ impl Runtime for PinnedRuntime {
         TokioRuntime.wrap_udp_socket(sock)
     }
 
+    // Reads the QUIC runtime's clock, which its timers use, not the caller's (tokio-1.53.3 src/time/clock.rs:289).
     fn now(&self) -> Instant {
+        let _rt = self.handle.enter();
         tokio::time::Instant::now().into_std()
     }
 }
@@ -107,6 +110,21 @@ pub(crate) fn apply_udp_buffers(sock: &std::net::UdpSocket) -> io::Result<(usize
     Ok((state.recv_buffer_size(sock.into())?, state.send_buffer_size(sock.into())?))
 }
 
+// A client socket on an IPv6 address is made dual-stack, as quinn's `Endpoint::client`
+// does (quinn-0.11.11 src/endpoint.rs:77-80); a server socket binds as `Endpoint::server`.
+fn bind_udp(addr: SocketAddr, client: bool) -> io::Result<std::net::UdpSocket> {
+    if !(client && addr.is_ipv6()) {
+        return std::net::UdpSocket::bind(addr);
+    }
+    let socket =
+        socket2::Socket::new(socket2::Domain::IPV6, socket2::Type::DGRAM, Some(socket2::Protocol::UDP))?;
+    if let Err(e) = socket.set_only_v6(false) {
+        tracing::debug!(error = %e, "edge: unable to make the client socket dual-stack");
+    }
+    socket.bind(&addr.into())?;
+    Ok(socket.into())
+}
+
 /// Binds `addr` and builds a quinn endpoint on the QUIC runtime: a server endpoint
 /// when `server_cfg` is set, a client-only one otherwise.
 pub(crate) fn bind_endpoint(
@@ -114,7 +132,7 @@ pub(crate) fn bind_endpoint(
     server_cfg: Option<quinn::ServerConfig>,
     plane: &'static str,
 ) -> io::Result<(quinn::Endpoint, Arc<PinnedRuntime>)> {
-    let socket = std::net::UdpSocket::bind(addr)?;
+    let socket = bind_udp(addr, server_cfg.is_none())?;
     let (recv, send) = apply_udp_buffers(&socket)?;
     if server_cfg.is_some() {
         tracing::info!(plane, recv, send, requested = UDP_BUFFER_BYTES, "edge: quic udp buffers");
