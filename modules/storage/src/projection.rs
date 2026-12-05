@@ -29,8 +29,8 @@ pub(crate) const PURGE_SCHEDULE_NAME: &str = schedulerevents::schedule_names::PL
 
 /// Owners one fire may sweep, and therefore the transaction-scoped advisory locks the
 /// delivery transaction accumulates: a lock taken in a transaction is released only when that
-/// transaction ends, so each owner swept keeps that owner's `put` blocked until the fire
-/// commits. 64 is `groups::projection::GROUPS_PER_FIRE`'s number, where the binding constraint
+/// transaction ends, so a create for an owner swept waits until the fire commits or the
+/// shared clients' `lock_timeout` answers it busy. 64 is `groups::projection::GROUPS_PER_FIRE`'s number, where the binding constraint
 /// is the backend's cached subxid array (`PGPROC_MAX_CACHED_SUBXIDS` = 64) rather than the
 /// 9600-slot shared lock table; this sweep opens no subtransaction, so what the number bounds
 /// here is those locks and the owners waiting behind them.

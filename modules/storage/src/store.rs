@@ -142,8 +142,8 @@ impl ColumnCap {
 /// store trouble. A named CHECK that guards
 /// caller input is the caller's 400. `storage_acl_check` is absent on purpose:
 /// `service::validate_acl` decides the same closed set ahead of every statement, so the
-/// CHECK firing means the two disagree, which is a bug, not input. A row-lock wait cut off
-/// by the shared clients' `lock_timeout` is Unavailable, as in authz.
+/// CHECK firing means the two disagree, which is a bug, not input. A row-lock or owner-lock
+/// wait cut off by the shared clients' `lock_timeout` is Unavailable, as in authz.
 fn db_verdict(code: &str, constraint: Option<&str>) -> Option<Error> {
     if code == SqlState::CHECK_VIOLATION.code() {
         let name = constraint?;
