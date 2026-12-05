@@ -12,7 +12,6 @@ Last updated: 2026-12-05
   Source: server CPU profile, `run/loadgen/20261204-232615` (12000 players, loopback worker mode on IPv4 and
   IPv6, about 230 µs per op); owner, 2026-12-05.
 
-
 ## Open
 
 Order agreed by the owner on 2026-12-05: batching first, then doing less per op. The target is 50-100 µs of
@@ -131,3 +130,15 @@ server CPU per op (10-20k ops/s on one core); syscalls take about 70-110 µs per
   Step 2 (FIN in the response packet) ended with no code change: over a real player server a small reply arrived
   as exactly one STREAM frame on both runtimes, so the 1.82 STREAM frames sent per call are not explained yet
   (response size or retransmits, unmeasured).
+- Step 3 of tokio-postgres-storage-trial, storage get/list/CAS/delete on shared tokio-postgres clients and
+  create on a pipe transaction (`run/loadgen/20261205-160920` at dbe61ea8, same command as
+  `run/loadgen/20261204-232615`: 12000 players, 1 generator, 600 s, loopback worker mode). Ops in total
+  2 781 112 (2 664 587), steady about 5085 ops/s, server CPU mean 96.6% (97.1%). Profile of 61 s: 60535 server
+  samples (59783) at about 4800 ops/s (4423), so about 205 µs per op (221). The tokio-postgres connection tasks
+  took about 865 samples (about 3 µs per op); sqlx, still used by every other module, stays the biggest single
+  stack. Shared clients: 537 561 statements in 300 875 socket writes, 1.79 per write, 4 dials, no redials.
+  Storage reads got faster (client p50 about 42 ms, was about 400 ms). Failed calls rose to 2.45% (0.52%):
+  9162 `storage.put` calls timed out on the client at 30 s with no server answer (HTTP 3941, QUIC 2296, WS
+  2925), get 404/`NotFound` 3773 (33), put 409/`Conflict` 1427 (0), QUIC transport errors and 1876 redials
+  (0); 7928 of 12000 players finished setup (11845). The 5 s `pg_stat_activity` samples show no lock waits
+  and no session left idle in transaction, 2-3 sessions in steady state; the cause of the put timeouts is not found.
