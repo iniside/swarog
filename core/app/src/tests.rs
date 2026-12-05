@@ -483,6 +483,8 @@ fn pipe_knobs_resolve_defaults_on_unset_blank_and_garbage() {
     assert_eq!(defaults.tx_connections, DEFAULT_PIPE_TX_CONNECTIONS);
     assert_eq!(defaults.lock_timeout, std::time::Duration::from_millis(250));
     assert_eq!(defaults.statement_timeout, std::time::Duration::from_secs(30));
+    assert_eq!(defaults.connect_timeout, std::time::Duration::from_secs(5));
+    assert_eq!(defaults.tx_wait_timeout, std::time::Duration::from_secs(30));
     let garbage = resolve_pipe(|key| match key {
         "PGPIPE_CLIENTS" => Some("  ".to_string()),
         _ => Some("ten".to_string()),

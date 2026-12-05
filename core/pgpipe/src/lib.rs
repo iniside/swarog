@@ -51,8 +51,10 @@ pub struct Config {
 #[derive(Debug, Default)]
 pub struct Counters {
     pub socket_writes: AtomicU64,
-    /// Statements the server answered, with rows or an error (a cache-miss prepare is not
-    /// counted, nor a call refused before it reached the connection).
+    /// Statements handed to the connection and answered by the server: rows of any count
+    /// (a `query_one` that finds none is counted) or a server error. A cache-miss prepare
+    /// is not counted, nor a call refused before it was sent (closed handle, parameter
+    /// encoding).
     pub statements: AtomicU64,
     pub dials: AtomicU64,
 }
@@ -72,6 +74,8 @@ pub enum Error {
     Dial(Arc<DialError>),
     #[error(transparent)]
     Db(tokio_postgres::Error),
+    #[error("pgpipe: expected {expected}, the query returned {returned} rows")]
+    RowCount { expected: &'static str, returned: usize },
     #[error("pgpipe: transaction pool: {0}")]
     Pool(deadpool_postgres::PoolError),
 }
@@ -244,13 +248,20 @@ impl Pipe {
     }
 
     pub async fn query_opt(&self, sql: &str, params: &[Param<'_>]) -> Result<Option<Row>, Error> {
-        let (live, statement) = self.prepared(sql, params).await?;
-        self.answered(live.client.query_opt(&statement, &values(params)).await)
+        let mut rows = self.query(sql, params).await?;
+        if rows.len() > 1 {
+            return Err(Error::RowCount { expected: "at most one row", returned: rows.len() });
+        }
+        Ok(rows.pop())
     }
 
     pub async fn query_one(&self, sql: &str, params: &[Param<'_>]) -> Result<Row, Error> {
-        let (live, statement) = self.prepared(sql, params).await?;
-        self.answered(live.client.query_one(&statement, &values(params)).await)
+        let rows = self.query(sql, params).await?;
+        let returned = rows.len();
+        match <[Row; 1]>::try_from(rows) {
+            Ok([row]) => Ok(row),
+            Err(_) => Err(Error::RowCount { expected: "one row", returned }),
+        }
     }
 
     pub async fn execute(&self, sql: &str, params: &[Param<'_>]) -> Result<u64, Error> {

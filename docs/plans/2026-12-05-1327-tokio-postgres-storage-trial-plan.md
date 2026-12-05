@@ -145,5 +145,6 @@ a full-migration plan that moves every module and the sqlx-typed core seams, or 
   512 (`ALTER SYSTEM` done; takes effect on the service restart); `REQUIRED_MAX_CONNECTIONS` in
   `tools/processctl/src/fleet.rs` moves to 512 and `PoolBudget` charges K + T per database process honestly.
 - Step 1b (2026-12-05): the loadgen default DSN (`tools/loadgen/src/native.rs` `DEFAULT_PG_DSN`) has no sslmode,
-  which pgpipe refuses; `server_database_url()` always writes `sslmode=disable`.
+  which pgpipe refuses; `server_database_url()` writes `sslmode=disable` when the DSN has none and refuses a TLS
+  sslmode with the trial-limit message (no silent downgrade).
 - Step 1b (2026-12-05): Owner decisions 4 and 5 land in `core/pgpipe` in this step.

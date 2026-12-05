@@ -180,7 +180,7 @@ async fn statement_over_the_timeout_is_cancelled_and_the_client_lives_on() {
 }
 
 #[tokio::test]
-async fn statements_counts_only_what_the_server_answered() {
+async fn statements_counts_every_call_the_server_answered() {
     let Some(pipe) = live_pipe(1, 1).await else { return };
     assert_eq!(add_one(&pipe, 0).await, 1);
     let statements = pipe.counters().statements.load(Ordering::Relaxed);
@@ -190,6 +190,14 @@ async fn statements_counts_only_what_the_server_answered() {
     let failed = pipe.query_one("SELECT 1 / $1::int8", &[(&0i64, Type::INT8)]).await;
     assert_eq!(failed.unwrap_err().code(), Some(&SqlState::DIVISION_BY_ZERO));
     assert_eq!(pipe.counters().statements.load(Ordering::Relaxed), statements + 1);
+    let none = pipe.query_one("SELECT 1 WHERE false", &[]).await;
+    assert!(matches!(none, Err(Error::RowCount { returned: 0, .. })), "{none:?}");
+    assert_eq!(pipe.counters().statements.load(Ordering::Relaxed), statements + 2);
+    let two = pipe.query_opt("SELECT generate_series(1, 2)", &[]).await;
+    assert!(matches!(two, Err(Error::RowCount { returned: 2, .. })), "{two:?}");
+    assert_eq!(pipe.counters().statements.load(Ordering::Relaxed), statements + 3);
+    assert!(pipe.query_opt("SELECT 1 WHERE false", &[]).await.unwrap().is_none());
+    assert_eq!(pipe.counters().statements.load(Ordering::Relaxed), statements + 4);
     pipe.close();
 }
 

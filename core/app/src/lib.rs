@@ -45,7 +45,7 @@ pub const DEFAULT_PIPE_CLIENTS: usize = 4;
 /// like [`DEFAULT_PIPE_CLIENTS`].
 pub const DEFAULT_PIPE_TX_CONNECTIONS: usize = 4;
 const DEFAULT_PIPE_CONNECT_TIMEOUT_MS: u64 = 5000;
-const DEFAULT_PIPE_TX_WAIT_TIMEOUT_MS: u64 = 5000;
+const DEFAULT_PIPE_TX_WAIT_TIMEOUT_MS: u64 = 30000;
 const DEFAULT_PIPE_LOCK_TIMEOUT_MS: u64 = 250;
 const DEFAULT_PIPE_STATEMENT_TIMEOUT_MS: u64 = 30000;
 
@@ -1042,7 +1042,9 @@ pub async fn run(
     // but HTTP serves only after `start`, so that window is never observable.)
     if let Some(p) = &pipe {
         for collector in p.collectors() {
-            let _ = metrics::register(collector);
+            if let Err(err) = metrics::register(collector) {
+                tracing::warn!(%err, "pgpipe metrics collector not registered");
+            }
         }
     }
     if let Some(p) = &invalidation {

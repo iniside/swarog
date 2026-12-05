@@ -2,7 +2,8 @@
 //! `processctl::require_pg_session_floor` performs for devctl and splitproof.
 //!
 //! COPIED, NOT IMPORTED: weles is zero-sharing (it depends on no workspace crate), so
-//! [`REQUIRED_MAX_CONNECTIONS`], [`DB_PROCESS_DEDICATED_SESSIONS`], [`DEFAULT_DATABASE_URL`]
+//! [`REQUIRED_MAX_CONNECTIONS`], [`DB_PROCESS_DEDICATED_SESSIONS`] (with its plane and pgpipe
+//! terms), [`DEFAULT_DATABASE_URL`]
 //! and [`CAPACITY_SQL`] are duplicated from `tools/processctl/src/fleet.rs`, which owns
 //! the budget derivation. Neither crate's tests can see the other copy; verifyctl's
 //! blocking `weles-wire-contract` stage is what pins the two together, the same way it
@@ -16,7 +17,10 @@
 //! `passthrough`, so it reaches every service including the DB-less gateway, and a
 //! service that receives none still falls back to [`DEFAULT_DATABASE_URL`] inside
 //! `core/app`. Each service that declares a pool is charged `pool +
-//! DB_PROCESS_DEDICATED_SESSIONS`. Three consequences, none of them silent:
+//! PLANE_DEDICATED_SESSIONS` plus its pgpipe sessions: the `PGPIPE_CLIENTS` and
+//! `PGPIPE_TX_CONNECTIONS` it declares, `core/app`'s defaults where it declares none (with
+//! both defaults that is `DB_PROCESS_DEDICATED_SESSIONS`). Three consequences, none of them
+//! silent:
 //!
 //! 1. **A DB-backed service that leaves the pool size to the process default is not
 //!    charged at all.** Preferred over charging every service that merely receives a
@@ -47,10 +51,21 @@ use crate::manifest;
 /// `processctl::REQUIRED_MAX_CONNECTIONS`, named only by the remedy.
 pub const REQUIRED_MAX_CONNECTIONS: u32 = 512;
 
-/// Dedicated sessions every DB-backed process holds outside its pool (both event-plane
-/// delivery workers, the wake-up listener, the invalidation listener, the pgpipe clients
-/// and transaction pool) — the copy of `processctl`'s `DB_PROCESS_DEDICATED_SESSIONS`.
-pub const DB_PROCESS_DEDICATED_SESSIONS: u32 = 12;
+/// Dedicated sessions of the planes in every DB-backed process (both event-plane delivery
+/// workers, the wake-up listener, the invalidation listener).
+pub const PLANE_DEDICATED_SESSIONS: u32 = 4;
+
+/// `core/app`'s `DEFAULT_PIPE_CLIENTS`, charged when a service declares no `PGPIPE_CLIENTS`.
+pub const DEFAULT_PIPE_CLIENTS: u32 = 4;
+
+/// `core/app`'s `DEFAULT_PIPE_TX_CONNECTIONS`, charged when a service declares no
+/// `PGPIPE_TX_CONNECTIONS`.
+pub const DEFAULT_PIPE_TX_CONNECTIONS: u32 = 4;
+
+/// Dedicated sessions a DB-backed process holds outside its pool with the pgpipe defaults —
+/// the copy of `processctl`'s `DB_PROCESS_DEDICATED_SESSIONS`.
+pub const DB_PROCESS_DEDICATED_SESSIONS: u32 =
+    PLANE_DEDICATED_SESSIONS + DEFAULT_PIPE_CLIENTS + DEFAULT_PIPE_TX_CONNECTIONS;
 
 /// Where a service connects when no `DATABASE_URL` reaches it — the copy of
 /// `processctl::DEFAULT_DATABASE_URL`, which is `core/app`'s own default. This is what
@@ -67,6 +82,8 @@ pub const CAPACITY_SQL: &str = "SELECT current_setting('max_connections')::int, 
 
 const DATABASE_URL: &str = "DATABASE_URL";
 const POOL_MAX: &str = "DATABASE_POOL_MAX_CONNECTIONS";
+const PIPE_CLIENTS: &str = "PGPIPE_CLIENTS";
+const PIPE_TX_CONNECTIONS: &str = "PGPIPE_TX_CONNECTIONS";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What a live cluster offers ordinary roles, as the cluster reports it.
@@ -120,24 +137,33 @@ pub fn check_pg_session_floor(capacity: PgSessionCapacity, required: u32) -> Res
     )
 }
 
-/// Sessions the fleet reserves: every service that declares a pool holds that pool plus
-/// [`DB_PROCESS_DEDICATED_SESSIONS`]. An unparseable pool value is an error, not a zero.
+/// Sessions the fleet reserves: every service that declares a pool holds that pool,
+/// [`PLANE_DEDICATED_SESSIONS`] and its pgpipe sessions (declared, else the defaults). An
+/// unparseable value is an error, not a zero.
 pub fn fleet_session_reservation(
     fleet: &Fleet,
     env: &dyn Fn(&str) -> Option<OsString>,
 ) -> Result<u32> {
     let mut total = 0;
     for service in &fleet.services {
-        let Some(declared) = resolved(&service.env, POOL_MAX, &fleet.passthrough, env)? else {
+        let count = |key: &str| -> Result<Option<u32>> {
+            let Some(declared) = resolved(&service.env, key, &fleet.passthrough, env)? else {
+                return Ok(None);
+            };
+            let count = declared.trim().parse().with_context(|| {
+                format!(
+                    "service {}: {key} is {declared:?}, which is not a session count",
+                    service.name
+                )
+            })?;
+            Ok(Some(count))
+        };
+        let Some(pool) = count(POOL_MAX)? else {
             continue;
         };
-        let pool: u32 = declared.trim().parse().with_context(|| {
-            format!(
-                "service {}: {POOL_MAX} is {declared:?}, which is not a session count",
-                service.name
-            )
-        })?;
-        total += pool + DB_PROCESS_DEDICATED_SESSIONS;
+        let clients = count(PIPE_CLIENTS)?.unwrap_or(DEFAULT_PIPE_CLIENTS);
+        let tx_connections = count(PIPE_TX_CONNECTIONS)?.unwrap_or(DEFAULT_PIPE_TX_CONNECTIONS);
+        total += pool + PLANE_DEDICATED_SESSIONS + clients + tx_connections;
     }
     Ok(total)
 }

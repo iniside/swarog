@@ -9,7 +9,8 @@ use crate::fleet_toml::{Fleet, PrepareCmd};
 use crate::manifest::{Addrs, Port, ServiceDef};
 use crate::pgfloor::{
     check_pg_session_floor, fleet_dsn, fleet_session_reservation, PgSessionCapacity,
-    DEFAULT_DATABASE_URL, DB_PROCESS_DEDICATED_SESSIONS, REQUIRED_MAX_CONNECTIONS,
+    DEFAULT_DATABASE_URL, DEFAULT_PIPE_CLIENTS, DEFAULT_PIPE_TX_CONNECTIONS,
+    DB_PROCESS_DEDICATED_SESSIONS, PLANE_DEDICATED_SESSIONS, REQUIRED_MAX_CONNECTIONS,
 };
 
 fn no_env(_key: &str) -> Option<OsString> {
@@ -193,6 +194,49 @@ fn a_pool_declared_only_by_passthrough_is_still_charged() {
     );
 }
 
+/// A service that sizes its pgpipe handle is charged what it declares, literal or forwarded,
+/// in place of `core/app`'s defaults.
+#[test]
+fn declared_pipe_sessions_replace_the_pipe_defaults() {
+    let f = fleet(
+        vec![service(
+            "a-svc",
+            &[
+                ("DATABASE_POOL_MAX_CONNECTIONS", "2"),
+                ("PGPIPE_CLIENTS", "16"),
+                ("PGPIPE_TX_CONNECTIONS", "0"),
+            ],
+        )],
+        &[],
+    );
+    assert_eq!(
+        fleet_session_reservation(&f, &no_env).unwrap(),
+        2 + PLANE_DEDICATED_SESSIONS + 16
+    );
+    let f = fleet(
+        vec![service("a-svc", &[("DATABASE_POOL_MAX_CONNECTIONS", "2")])],
+        &["PGPIPE_TX_CONNECTIONS"],
+    );
+    let env = env_of(&[("PGPIPE_TX_CONNECTIONS", "9")]);
+    assert_eq!(
+        fleet_session_reservation(&f, &env).unwrap(),
+        2 + PLANE_DEDICATED_SESSIONS + DEFAULT_PIPE_CLIENTS + 9
+    );
+    let f = fleet(vec![service("gateway-svc", &[("PGPIPE_CLIENTS", "16")])], &[]);
+    assert_eq!(fleet_session_reservation(&f, &no_env).unwrap(), 0);
+    for bad in ["", "many", "-1"] {
+        let f = fleet(
+            vec![service(
+                "a-svc",
+                &[("DATABASE_POOL_MAX_CONNECTIONS", "2"), ("PGPIPE_CLIENTS", bad)],
+            )],
+            &[],
+        );
+        let got = fleet_session_reservation(&f, &no_env);
+        assert!(got.is_err(), "{bad:?} was accepted as a session count: {got:?}");
+    }
+}
+
 /// The committed 15-process split fixture, charged through the real path — the number the
 /// preflight refuses a rollout against.
 #[test]
@@ -275,6 +319,8 @@ fn a_dsn_forwarded_by_passthrough_is_resolved_through_the_injected_lookup() {
 fn the_copied_budget_constants_hold_their_documented_values() {
     assert_eq!(REQUIRED_MAX_CONNECTIONS, 512);
     assert_eq!(DB_PROCESS_DEDICATED_SESSIONS, 12);
+    assert_eq!(PLANE_DEDICATED_SESSIONS, 4);
+    assert_eq!((DEFAULT_PIPE_CLIENTS, DEFAULT_PIPE_TX_CONNECTIONS), (4, 4));
     assert_eq!(
         DEFAULT_DATABASE_URL,
         "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable"

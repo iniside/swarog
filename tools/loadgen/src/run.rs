@@ -673,13 +673,13 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     let cpus = plan_cpus(args, &logical, native::core_siblings)?;
     let dsn = std::env::var(native::PG_DSN_VAR).ok().filter(|dsn| !dsn.trim().is_empty()).unwrap_or_else(|| native::DEFAULT_PG_DSN.to_string());
     let conn = PgConn::parse(&dsn)?;
+    let database_url = conn.server_database_url()?;
     let psql = native::find_psql(args.psql.as_deref())?;
     let pg_settings = native::prepare_database(&psql, &conn)?;
     let pg = Psql::native(&psql, &conn);
     port_guard(http_port, quic_port()?)?;
     let current = out_root.join("current");
     prepare_current(&current, &out_root)?;
-    let database_url = conn.server_database_url();
     let server_env = native::server_env(&ServerEnvInputs { database_url: &database_url, http_port, ca_cert: &ca_cert, ca_key: &ca_key })?;
     let server_log = current.join(SERVER_LOG);
 

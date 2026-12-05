@@ -339,11 +339,11 @@ pub(crate) const AE_TRANSIENT_POISON_SESSIONS: u32 = 2;
 /// mirror test; what needs a human re-audit is a plane growing a new session CATEGORY
 /// (that is exactly how the transient-poison headroom arose) — a new category means a
 /// new exported const, a new mirror, and a new term here or in the reserve.
-pub const PLANE_DEDICATED_SESSIONS: u32 =
+pub(crate) const PLANE_DEDICATED_SESSIONS: u32 =
     AE_WORKERS + AE_WAKEUP_SESSIONS + INVALIDATION_LISTEN_SESSIONS;
 
 /// The pgpipe handle `core/app` opens beside the pool in every DB-backed process.
-pub const PIPE_SESSIONS: u32 = PIPE_CLIENTS + PIPE_TX_CONNECTIONS;
+pub(crate) const PIPE_SESSIONS: u32 = PIPE_CLIENTS + PIPE_TX_CONNECTIONS;
 
 /// Sessions every DB-backed process holds outside its `PgPool`: both planes and pgpipe.
 pub const DB_PROCESS_DEDICATED_SESSIONS: u32 = PLANE_DEDICATED_SESSIONS + PIPE_SESSIONS;

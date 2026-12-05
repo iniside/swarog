@@ -731,6 +731,9 @@ pub fn set_child_env(command: &mut Command, env: &[(&str, String)]) {
     command.envs(env.iter().map(|(key, value)| (*key, value)));
 }
 
+/// The one sslmode of a run, for the server and the run's psql alike: pgpipe has no TLS.
+const SSLMODE: &str = "disable";
+
 /// A Postgres connection without a database: the parsed `LOADGEN_NATIVE_PG`. Its DSN must carry the password unless the
 /// host trusts the role: psql runs with a cleared env, so neither `PGPASSFILE` nor the Windows `APPDATA` pgpass is seen.
 #[derive(Clone, PartialEq, Eq)]
@@ -810,16 +813,22 @@ impl PgConn {
         Ok(PgConn { host: host.to_string(), port, user, password, sslmode })
     }
 
-    /// The server's `DATABASE_URL`: this connection on `loadgen_native`, always with
-    /// `sslmode=disable`, the only mode pgpipe connects with.
-    pub fn server_database_url(&self) -> String {
+    /// The server's `DATABASE_URL`: this connection on `loadgen_native` with
+    /// `sslmode=disable`, the only mode pgpipe connects with; a DSN naming any other sslmode is refused.
+    pub fn server_database_url(&self) -> Result<String, String> {
+        if let Some(sslmode) = self.sslmode.as_deref().filter(|mode| *mode != SSLMODE) {
+            return Err(format!(
+                "loadgen run: {PG_DSN_VAR} asks for sslmode={sslmode}, but the tokio-postgres storage trial's pgpipe has no TLS; \
+                 use sslmode=disable or leave sslmode out"
+            ));
+        }
         let mut auth = percent_encode(&self.user);
         if let Some(password) = &self.password {
             auth.push(':');
             auth.push_str(&percent_encode(password));
         }
         let host = if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() };
-        format!("postgres://{auth}@{host}:{}/{NATIVE_DATABASE}?sslmode=disable", self.port)
+        Ok(format!("postgres://{auth}@{host}:{}/{NATIVE_DATABASE}?sslmode={SSLMODE}", self.port))
     }
 }
 
@@ -922,9 +931,7 @@ impl Psql {
         if let Some(password) = &self.conn.password {
             env.push(("PGPASSWORD", password.clone()));
         }
-        if let Some(sslmode) = &self.conn.sslmode {
-            env.push(("PGSSLMODE", sslmode.clone()));
-        }
+        env.push(("PGSSLMODE", SSLMODE.to_string()));
         if read_only {
             env.push(("PGOPTIONS", "-c default_transaction_read_only=on".to_string()));
         }

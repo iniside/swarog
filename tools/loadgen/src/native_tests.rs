@@ -230,7 +230,7 @@ fn sample_inputs(database_url: &str) -> (PathBuf, PathBuf, String) {
 }
 
 fn sample_env() -> Vec<(&'static str, String)> {
-    let url = PgConn::parse(DEFAULT_PG_DSN).unwrap().server_database_url();
+    let url = PgConn::parse(DEFAULT_PG_DSN).unwrap().server_database_url().unwrap();
     let (cert, key, url) = sample_inputs(&url);
     server_env(&ServerEnvInputs { database_url: &url, http_port: 18080, ca_cert: &cert, ca_key: &key }).unwrap()
 }
@@ -384,9 +384,14 @@ fn no_native_value_names_the_gamebackend_database() {
     }
     let url = &env.iter().find(|(key, _)| *key == "DATABASE_URL").unwrap().1;
     assert_eq!(database_of(url), Some(NATIVE_DATABASE));
-    for dsn in ["postgresql://gamebackend@127.0.0.1:5433?sslmode=disable", "postgresql://gamebackend@127.0.0.1:5433?sslmode=require", "postgresql://gamebackend@127.0.0.1:5433"] {
+    for dsn in ["postgresql://gamebackend@127.0.0.1:5433?sslmode=disable", "postgresql://gamebackend@127.0.0.1:5433"] {
         let url = PgConn::parse(dsn).unwrap().server_database_url();
-        assert_eq!(url, "postgres://gamebackend@127.0.0.1:5433/loadgen_native?sslmode=disable", "{dsn}");
+        assert_eq!(url.as_deref(), Ok("postgres://gamebackend@127.0.0.1:5433/loadgen_native?sslmode=disable"), "{dsn}");
+    }
+    for mode in ["require", "prefer", "verify-full"] {
+        let dsn = format!("postgresql://gamebackend:hunter-pw@127.0.0.1:5433?sslmode={mode}");
+        let err = PgConn::parse(&dsn).unwrap().server_database_url().unwrap_err();
+        assert!(err.contains(&format!("sslmode={mode}")) && err.contains("storage trial") && !err.contains("hunter"), "{err}");
     }
     for sql in [drop_database_sql(), create_database_sql()] {
         assert!(sql.contains(NATIVE_DATABASE) && !sql.contains("gamebackend"), "{sql}");
@@ -410,7 +415,7 @@ fn the_dsn_base_parses_role_password_host_and_port() {
     assert_eq!((conn.host.as_str(), conn.port, conn.user.as_str(), conn.password.as_deref()), ("localhost", 5432, "gamebackend", Some("gamebackend")));
     let conn = PgConn::parse("postgres://runner:p%40ss%3Aword@[::1]").unwrap();
     assert_eq!((conn.host.as_str(), conn.port, conn.password.as_deref()), ("::1", 5432, Some("p@ss:word")));
-    assert_eq!(conn.server_database_url(), "postgres://runner:p%40ss%3Aword@[::1]:5432/loadgen_native?sslmode=disable");
+    assert_eq!(conn.server_database_url().as_deref(), Ok("postgres://runner:p%40ss%3Aword@[::1]:5432/loadgen_native?sslmode=disable"));
     assert_eq!(PgConn::parse("postgres://runner@db.local:6000/").unwrap().password, None);
 }
 
@@ -458,10 +463,12 @@ fn host_psql_env_is_the_inherited_variables_plus_its_own_pg_variables() {
     let conn = PgConn::parse("postgres://runner:hunter-pw@127.0.0.1:5433").unwrap();
     let command = Psql::admin(Path::new("psql"), &conn).command(true, "SELECT 1");
     let keys: BTreeSet<String> = command.get_envs().map(|(key, _)| key.to_string_lossy().into_owned()).collect();
-    let mut expected: BTreeSet<String> = ["PGCONNECT_TIMEOUT", "PGPASSWORD", "PGOPTIONS"].map(str::to_string).into();
+    let mut expected: BTreeSet<String> = ["PGCONNECT_TIMEOUT", "PGPASSWORD", "PGSSLMODE", "PGOPTIONS"].map(str::to_string).into();
     expected.extend(INHERITED_ENV.iter().filter(|key| std::env::var_os(key).is_some()).map(|key| key.to_string()));
     assert!(expected.contains("PATH"), "the test host has no PATH");
     assert_eq!(keys, expected, "psql must get a cleared env: a host PGHOSTADDR or PGSERVICE could redirect DROP/CREATE");
+    let sslmode = command.get_envs().find(|(key, _)| *key == "PGSSLMODE").and_then(|(_, value)| value);
+    assert_eq!(sslmode, Some(std::ffi::OsStr::new("disable")), "psql must connect in the server's sslmode");
 }
 
 #[test]

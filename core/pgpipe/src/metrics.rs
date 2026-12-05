@@ -17,7 +17,7 @@ const SERIES: [(&str, &str, Source); 3] = [
     ),
     (
         "pgpipe_statements_total",
-        "Statements the server answered on the shared Postgres clients.",
+        "Statements handed to the shared Postgres clients and answered by the server.",
         |c| &c.statements,
     ),
     (
