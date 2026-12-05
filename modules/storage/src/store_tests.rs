@@ -313,7 +313,7 @@ async fn wait_behind_owner_lock(pool: &sqlx::PgPool, holder: i32) {
                 "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND $1 = ANY(pg_blocking_pids(pid)))",
             ).bind(holder).fetch_one(pool).await.unwrap();
             if waiting { break; }
-            tokio::task::yield_now().await;
+            tokio::time::sleep(Duration::from_millis(15)).await;
         }
     }).await.expect("a session must wait on the held owner lock");
 }

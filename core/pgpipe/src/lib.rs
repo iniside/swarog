@@ -190,7 +190,7 @@ impl Pipe {
         };
         pg.options(&options);
         let mut shared = pg.clone();
-        shared.options(&format!("{options} -c lock_timeout={}", config.lock_timeout.as_millis()));
+        shared.options(format!("{options} -c lock_timeout={}", config.lock_timeout.as_millis()));
         let manager = Manager::from_config(pg, NoTls, ManagerConfig::default());
         let tx_pool = Pool::builder(manager)
             .max_size(config.tx_connections)
