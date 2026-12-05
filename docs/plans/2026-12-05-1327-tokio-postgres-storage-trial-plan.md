@@ -148,3 +148,7 @@ a full-migration plan that moves every module and the sqlx-typed core seams, or 
   which pgpipe refuses; `server_database_url()` writes `sslmode=disable` when the DSN has none and refuses a TLS
   sslmode with the trial-limit message (no silent downgrade).
 - Step 1b (2026-12-05): Owner decisions 4 and 5 land in `core/pgpipe` in this step.
+- Step 2 (2026-12-05): storage had no busy error (every database failure answered Internal). A CAS or delete cut
+  off by `lock_timeout` (55P03) answers `Unavailable` "storage: object busy" (503), as authz's `busy_or_internal`
+  (`modules/authz/src/service.rs:67`). Step 2 runs as two commits (part A: get, list, CAS, delete; part B: create,
+  the shared owner-lock constant, the sweep/create lock tests, verifyctl).
