@@ -1,6 +1,6 @@
 # Weles
 
-Last updated: 2026-11-30
+Last updated: 2026-12-05
 
 ## In progress
 
@@ -81,6 +81,17 @@ _None._
   WELES-27. The design relies on the OS service manager restarting the agent and states the
   agent cannot be installed as one today; the root/privilege requirement is unstated.
   Source: docs/reference/weles-design.md:120 and :468-472 (2026-07-21).
+
+### Known limits (tokio-postgres-storage-trial step 1b)
+
+- [ ] **The wire contract checks only the total of weles's per-process session charge**
+  weles charges a pooled service pool + `PLANE_DEDICATED_SESSIONS` + its declared `PGPIPE_CLIENTS` /
+  `PGPIPE_TX_CONNECTIONS` or the defaults (weles/src/pgfloor.rs:56-68, :163-166). verifyctl's
+  `weles-wire-contract` stage compares only the total `DB_PROCESS_DEDICATED_SESSIONS` (12) with processctl's
+  (tools/verifyctl/src/stages/weles_wire_contract.rs:368-369). If the defaults move between the parts with the same
+  total, weles mis-charges a service that declares one knob and nothing goes red; no fleet manifest declares
+  `PGPIPE_*` today. Fix: the stage compares each part (processctl's part constants made importable by verifyctl).
+  Source: core-reviewer of 656dc078; owner, 2026-12-05.
 
 ### Known limits (lore-user-service step 2b)
 
