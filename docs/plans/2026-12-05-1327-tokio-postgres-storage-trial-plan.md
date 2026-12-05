@@ -1,6 +1,6 @@
 # tokio-postgres trial: the storage request path on a pipelined client
 
-Status: in progress (approved 2026-12-05)
+Status: waiting for approval (Step 3 measured 2026-12-05; the owner rules on the exit)
 
 ## Context
 
