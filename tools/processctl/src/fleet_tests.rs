@@ -622,10 +622,10 @@ fn fleet_session_budget_is_enforced() {
         dependencies: vec![],
         env: BTreeMap::new(),
         overrideable_env: &[],
-        pool_budget: PoolBudget { pool_max: 50, dedicated: 50 },
+        pool_budget: PoolBudget { pool_max: 150, dedicated: 150 },
     };
     let error = FleetSpec::new(vec![hog("a-svc"), hog("b-svc")]).unwrap_err();
-    assert!(matches!(error, FleetError::PoolBudgetExceeded { total, .. } if total == 200));
+    assert!(matches!(error, FleetError::PoolBudgetExceeded { total, .. } if total == 600));
 
     // The real proof fleet is comfortably within budget (built via `.expect` in
     // `game_backend_fleet`, which would panic on violation — assert it explicitly too).
@@ -683,15 +683,19 @@ fn pool_budget_dedicated_matches_exported_session_constants() {
         crate::fleet::AE_TRANSIENT_POISON_SESSIONS as usize,
         asyncevents::TRANSIENT_POISON_SESSIONS
     );
+    assert_eq!(crate::fleet::PIPE_CLIENTS as usize, app::DEFAULT_PIPE_CLIENTS);
+    assert_eq!(crate::fleet::PIPE_TX_CONNECTIONS as usize, app::DEFAULT_PIPE_TX_CONNECTIONS);
 
     // And the per-service reservations are composed from those mirrors, asserted for
     // EVERY service in the fleet (a wrong count on any svc must be visible, not just
-    // on spot-checked ones): each DB-backed svc reserves both planes, the scheduler
-    // adds its fire connection, gateway (DB-less) reserves nothing.
+    // on spot-checked ones): each DB-backed svc reserves both planes and the pgpipe
+    // handle, the scheduler adds its fire connection, gateway (DB-less) reserves nothing.
     let fleet = game_backend_fleet(&inputs(), FleetFlavor::Proof);
     let plane = crate::fleet::AE_WORKERS
         + crate::fleet::AE_WAKEUP_SESSIONS
-        + crate::fleet::INVALIDATION_LISTEN_SESSIONS;
+        + crate::fleet::INVALIDATION_LISTEN_SESSIONS
+        + crate::fleet::PIPE_CLIENTS
+        + crate::fleet::PIPE_TX_CONNECTIONS;
     for service in fleet.services() {
         let expected_dedicated = match service.name {
             "gateway-svc" => 0,

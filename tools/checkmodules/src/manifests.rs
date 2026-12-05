@@ -59,7 +59,10 @@ pub fn control_planes(profile: &DeploymentProfile) -> anyhow::Result<Vec<Process
         for (process, modules) in profile.processes() {
             let pool = sqlx::postgres::PgPool::connect_lazy(&dsn)
                 .map_err(|e| anyhow::anyhow!("{process}: build lazy pool: {e}"))?;
-            let ctx = Arc::new(Context::with_db_and_transport(pool, Arc::new(NoopTransport)));
+            let ctx = Arc::new(
+                Context::with_db_and_transport(pool, Arc::new(NoopTransport))
+                    .with_pipe(pgpipe::Pipe::unreachable()),
+            );
             let mut app = App::new(ctx.clone());
             for m in modules {
                 app.add(m);

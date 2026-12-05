@@ -157,7 +157,10 @@ fn collect_requires() -> anyhow::Result<Collected> {
         .map_err(|e| anyhow::anyhow!("requirecheck: build lazy pool: {e}"))?;
     // A transport MUST exist before init: inventory/match subscribe via on_tx, and
     // Bus::on_tx_raw panics without one. This no-op stands in for the app-owned plane.
-    let ctx = Arc::new(Context::with_db_and_transport(pool, Arc::new(NoopTransport)));
+    let ctx = Arc::new(
+        Context::with_db_and_transport(pool, Arc::new(NoopTransport))
+            .with_pipe(pgpipe::Pipe::unreachable()),
+    );
 
     // Install the require-observer; it attributes each require to the module whose init
     // is currently running (the marker set in phase 2 below). The closure touches only

@@ -21,6 +21,7 @@ fn config(clients: usize, tx_connections: usize) -> Config {
         connect_timeout: HANG_GUARD,
         tx_wait_timeout: HANG_GUARD,
         lock_timeout: Duration::from_millis(250),
+        statement_timeout: HANG_GUARD,
     }
 }
 
@@ -146,15 +147,49 @@ async fn dropped_transaction_rolls_back_and_releases_its_lock() {
 }
 
 #[tokio::test]
-async fn lock_timeout_is_set_on_the_shared_clients_only() {
+async fn session_timeouts_are_set_at_connect() {
     let Some(_db) = testdb::test_pool().await else { return };
-    let config = Config { lock_timeout: Duration::from_millis(1234), ..config(1, 1) };
+    let config = Config {
+        lock_timeout: Duration::from_millis(1234),
+        statement_timeout: Duration::from_millis(4321),
+        ..config(1, 1)
+    };
     let pipe = Pipe::new(&testdb::dsn(), config).unwrap();
     let shared: String = pipe.query_one("SHOW lock_timeout", &[]).await.unwrap().get(0);
     assert_eq!(shared, "1234ms");
+    let shared: String = pipe.query_one("SHOW statement_timeout", &[]).await.unwrap().get(0);
+    assert_eq!(shared, "4321ms");
     let conn = pipe.transaction().await.unwrap();
     let pooled: String = conn.query_one("SHOW lock_timeout", &[]).await.unwrap().get(0);
     assert_ne!(pooled, "1234ms");
+    let pooled: String = conn.query_one("SHOW statement_timeout", &[]).await.unwrap().get(0);
+    assert_eq!(pooled, "4321ms");
+    pipe.close();
+}
+
+#[tokio::test]
+async fn statement_over_the_timeout_is_cancelled_and_the_client_lives_on() {
+    let Some(_db) = testdb::test_pool().await else { return };
+    let config = Config { statement_timeout: Duration::from_millis(100), ..config(1, 1) };
+    let pipe = Pipe::new(&testdb::dsn(), config).unwrap();
+    let err = pipe.query_one("SELECT pg_sleep(5)::text", &[]).await.unwrap_err();
+    assert_eq!(err.code(), Some(&SqlState::QUERY_CANCELED), "{err}");
+    assert_eq!(add_one(&pipe, 1).await, 2);
+    assert_eq!(pipe.counters().dials.load(Ordering::Relaxed), 1);
+    pipe.close();
+}
+
+#[tokio::test]
+async fn statements_counts_only_what_the_server_answered() {
+    let Some(pipe) = live_pipe(1, 1).await else { return };
+    assert_eq!(add_one(&pipe, 0).await, 1);
+    let statements = pipe.counters().statements.load(Ordering::Relaxed);
+    let refused = pipe.query_one("SELECT $1::int8 + $2::int8", &[(&1i64, Type::INT8)]).await;
+    assert!(matches!(&refused, Err(Error::Db(e)) if e.as_db_error().is_none()), "{refused:?}");
+    assert_eq!(pipe.counters().statements.load(Ordering::Relaxed), statements);
+    let failed = pipe.query_one("SELECT 1 / $1::int8", &[(&0i64, Type::INT8)]).await;
+    assert_eq!(failed.unwrap_err().code(), Some(&SqlState::DIVISION_BY_ZERO));
+    assert_eq!(pipe.counters().statements.load(Ordering::Relaxed), statements + 1);
     pipe.close();
 }
 
@@ -186,7 +221,37 @@ fn tls_sslmodes_are_refused() {
         assert!(err.to_string().contains("storage trial"), "{err}");
     }
     let err = Pipe::new("postgres://u@localhost/db?sslmode=verify-full", config(1, 1)).err();
-    assert!(err.expect("verify-full is refused").to_string().contains("storage trial"));
+    assert!(err.expect("verify-full is refused").to_string().contains("sslmode"));
+}
+
+#[test]
+fn dsn_parse_error_names_the_parse_failure() {
+    let err = Pipe::new("postgres://u@localhost:notaport/db?sslmode=disable", config(1, 1))
+        .err()
+        .expect("a bad port is refused");
+    assert!(matches!(err, Error::Config(_)), "{err}");
+    let message = err.to_string();
+    assert!(message.contains("DSN") && message.contains("port"), "{message}");
+    assert!(!message.contains("storage trial"), "{message}");
+}
+
+#[test]
+fn collectors_read_the_counters_on_every_scrape() {
+    let pipe = Pipe::unreachable();
+    let read = |pipe: &Pipe| -> Vec<(String, f64)> {
+        pipe.collectors()
+            .iter()
+            .flat_map(|c| c.collect())
+            .map(|family| (family.get_name().to_string(), family.get_metric()[0].get_counter().get_value()))
+            .collect()
+    };
+    let names: Vec<String> = read(&pipe).into_iter().map(|(name, _)| name).collect();
+    assert_eq!(
+        names,
+        ["pgpipe_socket_writes_total", "pgpipe_statements_total", "pgpipe_dials_total"]
+    );
+    pipe.counters().statements.fetch_add(7, Ordering::Relaxed);
+    assert_eq!(read(&pipe)[1].1, 7.0);
 }
 
 #[test]
@@ -197,11 +262,13 @@ fn zero_clients_is_a_config_error() {
 }
 
 #[test]
-fn sub_millisecond_lock_timeout_is_a_config_error() {
+fn sub_millisecond_session_timeouts_are_config_errors() {
     let dsn = "postgres://u@localhost/db?sslmode=disable";
-    for lock_timeout in [Duration::ZERO, Duration::from_micros(999)] {
-        let config = Config { lock_timeout, ..config(1, 1) };
-        assert!(matches!(Pipe::new(dsn, config), Err(Error::Config(_))), "{lock_timeout:?}");
+    for timeout in [Duration::ZERO, Duration::from_micros(999)] {
+        let lock = Config { lock_timeout: timeout, ..config(1, 1) };
+        assert!(matches!(Pipe::new(dsn, lock), Err(Error::Config(_))), "{timeout:?}");
+        let statement = Config { statement_timeout: timeout, ..config(1, 1) };
+        assert!(matches!(Pipe::new(dsn, statement), Err(Error::Config(_))), "{timeout:?}");
     }
 }
 

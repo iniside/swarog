@@ -192,7 +192,10 @@ fn observe_profile(profile: &DeploymentProfile) -> anyhow::Result<Vec<ProcessRou
         // A LAZY pool per process: never connects, since register/init do no I/O.
         let pool = sqlx::postgres::PgPool::connect_lazy(&dsn)
             .map_err(|e| anyhow::anyhow!("routecheck: {process_id}: build lazy pool: {e}"))?;
-        let ctx = Arc::new(Context::with_db_and_transport(pool, Arc::new(NoopTransport)));
+        let ctx = Arc::new(
+            Context::with_db_and_transport(pool, Arc::new(NoopTransport))
+                .with_pipe(pgpipe::Pipe::unreachable()),
+        );
 
         let mut app = App::new(ctx.clone());
         for m in mods {

@@ -5,6 +5,7 @@ use axum::Router;
 use bus::Bus;
 use contrib::{Slot, Slots};
 use invalidation::Invalidation;
+use pgpipe::Pipe;
 use push::Push;
 use registry::Registry;
 use sqlx::PgPool;
@@ -32,6 +33,8 @@ pub struct Context {
     /// its own schema) or ignore it. `None` in unit tests — the lifecycle core
     /// never requires a live DB.
     db: Option<PgPool>,
+    /// The pipelined Postgres handle, beside `db` in every DB-backed process.
+    pipe: Option<Pipe>,
     /// The broadcast cache-invalidation registration handle. Always present (like the
     /// bus): a module registers a refresh callback during `init` topology-blind, and a
     /// DB-less process's handle simply has no plane draining it (and hosts no caches).
@@ -56,6 +59,7 @@ impl Context {
             slots: Arc::new(Slots::new()),
             router: Mutex::new(Router::new()),
             db: None,
+            pipe: None,
             invalidation: Arc::new(Invalidation::new()),
             push: Arc::new(Push::new()),
         }
@@ -91,6 +95,12 @@ impl Context {
         self
     }
 
+    /// Adds the pipelined Postgres handle (app-owned, for a DB-backed process).
+    pub fn with_pipe(mut self, pipe: Pipe) -> Self {
+        self.pipe = Some(pipe);
+        self
+    }
+
     pub fn bus(&self) -> &Arc<Bus> {
         &self.bus
     }
@@ -118,6 +128,11 @@ impl Context {
     /// The shared pool, or `None` if this process has no persistence.
     pub fn db(&self) -> Option<&PgPool> {
         self.db.as_ref()
+    }
+
+    /// The pipelined Postgres handle, or `None` if this process has no persistence.
+    pub fn pipe(&self) -> Option<&Pipe> {
+        self.pipe.as_ref()
     }
 
     /// Forwards to the slot registry: adds a value to a typed slot. Unlike a

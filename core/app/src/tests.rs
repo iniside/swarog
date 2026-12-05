@@ -476,6 +476,30 @@ fn db_pool_max_below_floor_fails_startup() {
     assert!(validate_pool_max(resolve_pool_max(Some("ten"))).is_ok());
 }
 
+#[test]
+fn pipe_knobs_resolve_defaults_on_unset_blank_and_garbage() {
+    let defaults = resolve_pipe(|_| None);
+    assert_eq!(defaults.clients, DEFAULT_PIPE_CLIENTS);
+    assert_eq!(defaults.tx_connections, DEFAULT_PIPE_TX_CONNECTIONS);
+    assert_eq!(defaults.lock_timeout, std::time::Duration::from_millis(250));
+    assert_eq!(defaults.statement_timeout, std::time::Duration::from_secs(30));
+    let garbage = resolve_pipe(|key| match key {
+        "PGPIPE_CLIENTS" => Some("  ".to_string()),
+        _ => Some("ten".to_string()),
+    });
+    assert_eq!(garbage.clients, defaults.clients);
+    assert_eq!(garbage.statement_timeout, defaults.statement_timeout);
+    let set = resolve_pipe(|key| match key {
+        "PGPIPE_CLIENTS" => Some(" 6 ".to_string()),
+        "PGPIPE_TX_CONNECTIONS" => Some("0".to_string()),
+        "PGPIPE_STATEMENT_TIMEOUT_MS" => Some("1500".to_string()),
+        _ => None,
+    });
+    assert_eq!(set.clients, 6);
+    assert_eq!(set.tx_connections, 0);
+    assert_eq!(set.statement_timeout, std::time::Duration::from_millis(1500));
+}
+
 // ============================================================================
 // `select_push_sink` (push hub, Step 2): the ONE authority deciding which sink a
 // process installs on `ctx.push()`. Zero/one/two are three different startup
@@ -2079,4 +2103,68 @@ fn pool_options_skip_acquire_ping_and_use_configured_max() {
     let options = pool_options(&cfg);
     assert!(!options.get_test_before_acquire());
     assert_eq!(options.get_max_connections(), 7);
+}
+
+struct PipeProbe {
+    answer: std::sync::Arc<std::sync::atomic::AtomicI32>,
+}
+
+#[async_trait::async_trait]
+impl Module for PipeProbe {
+    fn name(&self) -> &str {
+        "pipeprobe"
+    }
+
+    fn init(&self, _ctx: &Context) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    async fn start(&self, ctx: &Context) -> anyhow::Result<()> {
+        let pipe = ctx.pipe().expect("a DB-backed process carries a pipe");
+        let row = pipe.query_one("SELECT 41::int4 + 1", &[]).await?;
+        self.answer.store(row.get(0), std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)]
+async fn a_db_backed_process_hands_modules_a_live_pipe() {
+    use std::sync::atomic::{AtomicI32, Ordering};
+    let _env_guard = RUN_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(_pool) = testdb::test_pool().await else { return };
+    let mut cfg = Config::from_values(
+        Some(testdb::dsn()), None, None, None, None, None, None, None, None, None,
+    );
+    cfg.listen_addr = format!("127.0.0.1:{}", free_port());
+    let answer = std::sync::Arc::new(AtomicI32::new(0));
+    let probe = PipeProbe { answer: answer.clone() };
+    let answered = tokio::select! {
+        res = run(cfg, vec![Box::new(probe)], None, None) => panic!("server exited early: {res:?}"),
+        answered = async {
+            for _ in 0..100 {
+                if answer.load(Ordering::SeqCst) != 0 {
+                    return true;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            false
+        } => answered,
+    };
+    assert!(answered, "the probe never answered through the pipe");
+    assert_eq!(answer.load(Ordering::SeqCst), 42);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)]
+async fn run_fails_startup_on_an_invalid_pipe_config() {
+    let _env_guard = RUN_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(_pool) = testdb::test_pool().await else { return };
+    let mut cfg = Config::from_values(
+        Some(testdb::dsn()), None, None, None, None, None, None, None, None, None,
+    );
+    cfg.listen_addr = format!("127.0.0.1:{}", free_port());
+    cfg.pipe.clients = 0;
+    let err = run(cfg, vec![], None, None).await.expect_err("zero pipe clients must fail startup");
+    assert!(format!("{err:#}").contains("pgpipe"), "{err:#}");
 }

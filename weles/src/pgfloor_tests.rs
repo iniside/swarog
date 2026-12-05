@@ -9,7 +9,7 @@ use crate::fleet_toml::{Fleet, PrepareCmd};
 use crate::manifest::{Addrs, Port, ServiceDef};
 use crate::pgfloor::{
     check_pg_session_floor, fleet_dsn, fleet_session_reservation, PgSessionCapacity,
-    DEFAULT_DATABASE_URL, PLANE_DEDICATED_SESSIONS, REQUIRED_MAX_CONNECTIONS,
+    DEFAULT_DATABASE_URL, DB_PROCESS_DEDICATED_SESSIONS, REQUIRED_MAX_CONNECTIONS,
 };
 
 fn no_env(_key: &str) -> Option<OsString> {
@@ -130,7 +130,7 @@ fn only_a_service_declaring_a_pool_is_charged_and_it_carries_the_plane_sessions(
     );
     assert_eq!(
         fleet_session_reservation(&f, &no_env).unwrap(),
-        2 + PLANE_DEDICATED_SESSIONS
+        2 + DB_PROCESS_DEDICATED_SESSIONS
     );
     // A fleet with no pooled service reserves nothing, and `require_pg_session_floor` then
     // never probes a cluster at all.
@@ -151,7 +151,7 @@ fn every_pooled_service_is_summed() {
     );
     assert_eq!(
         fleet_session_reservation(&f, &no_env).unwrap(),
-        2 + 5 + 2 * PLANE_DEDICATED_SESSIONS
+        2 + 5 + 2 * DB_PROCESS_DEDICATED_SESSIONS
     );
 }
 
@@ -177,7 +177,7 @@ fn a_pool_declared_only_by_passthrough_is_still_charged() {
     let env = env_of(&[("DATABASE_POOL_MAX_CONNECTIONS", "7")]);
     assert_eq!(
         fleet_session_reservation(&f, &env).unwrap(),
-        7 + PLANE_DEDICATED_SESSIONS
+        7 + DB_PROCESS_DEDICATED_SESSIONS
     );
     // Declared as passthrough but absent from the environment: nothing is forwarded, so
     // nothing is charged.
@@ -189,7 +189,7 @@ fn a_pool_declared_only_by_passthrough_is_still_charged() {
     );
     assert_eq!(
         fleet_session_reservation(&f, &env).unwrap(),
-        2 + PLANE_DEDICATED_SESSIONS
+        2 + DB_PROCESS_DEDICATED_SESSIONS
     );
 }
 
@@ -273,8 +273,8 @@ fn a_dsn_forwarded_by_passthrough_is_resolved_through_the_injected_lookup() {
 /// these assertions are the local statement of what this file believes them to be.
 #[test]
 fn the_copied_budget_constants_hold_their_documented_values() {
-    assert_eq!(REQUIRED_MAX_CONNECTIONS, 150);
-    assert_eq!(PLANE_DEDICATED_SESSIONS, 4);
+    assert_eq!(REQUIRED_MAX_CONNECTIONS, 512);
+    assert_eq!(DB_PROCESS_DEDICATED_SESSIONS, 12);
     assert_eq!(
         DEFAULT_DATABASE_URL,
         "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable"

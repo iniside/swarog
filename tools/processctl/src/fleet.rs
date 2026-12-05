@@ -261,7 +261,7 @@ pub const SPLITPROOF_ASSERTION_POOL_MAX: u32 = 4;
 /// DB-backed split service does — alongside the whole fleet. It is deliberately not a
 /// fleet member (that would trip the fleet-drift preflight), so the budget must charge
 /// it here or the real peak is one DB-backed process more than the fleet charges.
-pub const SPLITPROOF_REPLICA_SESSIONS: u32 = SPLIT_SERVICE_POOL_MAX + PLANE_DEDICATED_SESSIONS;
+pub const SPLITPROOF_REPLICA_SESSIONS: u32 = SPLIT_SERVICE_POOL_MAX + DB_PROCESS_DEDICATED_SESSIONS;
 
 /// Sessions the local Postgres reserves for dev tooling running ALONGSIDE the fleet,
 /// carved out of the usable budget before the processes get any. This is a HEURISTIC
@@ -271,12 +271,12 @@ pub const SPLITPROOF_REPLICA_SESSIONS: u32 = SPLIT_SERVICE_POOL_MAX + PLANE_DEDI
 /// | item                                                     | sessions |
 /// |----------------------------------------------------------|----------|
 /// | splitproof's own sqlx assertion pool                     | 4 (= [`SPLITPROOF_ASSERTION_POOL_MAX`]) |
-/// | splitproof's `[REPLICAS]` second leaderboard-svc         | 6 (= [`SPLITPROOF_REPLICA_SESSIONS`]) |
+/// | splitproof's `[REPLICAS]` second leaderboard-svc         | 14 (= [`SPLITPROOF_REPLICA_SESSIONS`]) |
 /// | devctl psql seeding / adminctl                           | 1        |
 /// | eventctl ad-hoc operator session                         | 1        |
 /// | asyncevents poison-recovery burst                        | 2 (= [`AE_TRANSIENT_POISON_SESSIONS`]) |
 /// | slack                                                    | 2        |
-/// | **total**                                                | **16**   |
+/// | **total**                                                | **24**   |
 ///
 /// The assertion-pool, replica and poison-burst terms are the consts the real mechanisms
 /// are built from, so those lines track behavior; the other items are hand-estimated.
@@ -297,7 +297,7 @@ pub(crate) const SUPERUSER_RESERVED_CONNECTIONS: u32 = 3;
 /// [`USABLE_PG_SESSIONS`] beside a stock reservation. Nothing in Postgres enforces
 /// it, so [`require_pg_session_floor`] asks the live cluster what it actually offers
 /// before a rollout spawns anything.
-pub const REQUIRED_MAX_CONNECTIONS: u32 = 150;
+pub const REQUIRED_MAX_CONNECTIONS: u32 = 512;
 
 /// Postgres sessions the FULL split fleet plus [`HARNESS_RESERVE`] is derived within.
 /// A rollout is charged its OWN reservation rather than this number, so a smaller
@@ -323,6 +323,10 @@ pub(crate) const INVALIDATION_LISTEN_SESSIONS: u32 = 1;
 /// Mirror of `scheduler::DEDICATED_FIRE_SESSIONS` — the scheduler's per-fire connections
 /// (the tick's and one operator Fire now).
 pub(crate) const SCHEDULER_FIRE_SESSIONS: u32 = 2;
+/// Mirror of `app::DEFAULT_PIPE_CLIENTS` — the pgpipe shared clients per DB process.
+pub(crate) const PIPE_CLIENTS: u32 = 4;
+/// Mirror of `app::DEFAULT_PIPE_TX_CONNECTIONS` — the pgpipe transaction pool per DB process.
+pub(crate) const PIPE_TX_CONNECTIONS: u32 = 4;
 /// Mirror of `asyncevents::TRANSIENT_POISON_SESSIONS` — transient poison-recovery burst
 /// headroom. NOT charged per service; it rides inside [`HARNESS_RESERVE`]'s breakdown.
 pub(crate) const AE_TRANSIENT_POISON_SESSIONS: u32 = 2;
@@ -337,6 +341,12 @@ pub(crate) const AE_TRANSIENT_POISON_SESSIONS: u32 = 2;
 /// new exported const, a new mirror, and a new term here or in the reserve.
 pub const PLANE_DEDICATED_SESSIONS: u32 =
     AE_WORKERS + AE_WAKEUP_SESSIONS + INVALIDATION_LISTEN_SESSIONS;
+
+/// The pgpipe handle `core/app` opens beside the pool in every DB-backed process.
+pub const PIPE_SESSIONS: u32 = PIPE_CLIENTS + PIPE_TX_CONNECTIONS;
+
+/// Sessions every DB-backed process holds outside its `PgPool`: both planes and pgpipe.
+pub const DB_PROCESS_DEDICATED_SESSIONS: u32 = PLANE_DEDICATED_SESSIONS + PIPE_SESSIONS;
 
 /// Per-DB-process pooled-connection cap in the SPLIT: every DB-backed process plus
 /// splitproof's `[REPLICAS]` extra one share a single local Postgres. It sits exactly AT
@@ -359,7 +369,7 @@ const MONOLITH_POOL_MAX: u32 = 20;
 /// so this const assertion is its dedicated budget check. It can never drift because it
 /// is evaluated from the same consts the monolith's `pool_budget` is built from.
 const _: () = assert!(
-    MONOLITH_POOL_MAX + PLANE_DEDICATED_SESSIONS + SCHEDULER_FIRE_SESSIONS <= PG_SESSION_BUDGET,
+    MONOLITH_POOL_MAX + DB_PROCESS_DEDICATED_SESSIONS + SCHEDULER_FIRE_SESSIONS <= PG_SESSION_BUDGET,
     "monolith Postgres session reservation exceeds PG_SESSION_BUDGET"
 );
 
@@ -405,7 +415,7 @@ pub struct PoolBudget {
     /// a DB-less process (no pool, env not injected).
     pub pool_max: u32,
     /// Dedicated Postgres sessions held outside the pool (plane delivery workers,
-    /// NOTIFY listeners, the scheduler's per-fire connection). Derived from the
+    /// NOTIFY listeners, the pgpipe handle, the scheduler's per-fire connection). Derived from the
     /// exported session constants of the real crates — see the module-level
     /// `AE_*`/`INVALIDATION_*`/`SCHEDULER_*` mirrors and their anti-drift test.
     pub dedicated: u32,
@@ -887,7 +897,7 @@ pub fn game_backend_fleet_with_environment(
             overrideable_env: &[],
             pool_budget: PoolBudget {
                 pool_max: SPLIT_SERVICE_POOL_MAX,
-                dedicated: PLANE_DEDICATED_SESSIONS,
+                dedicated: DB_PROCESS_DEDICATED_SESSIONS,
             },
         }
     };
@@ -1236,11 +1246,11 @@ pub fn game_backend_monolith(
         name: "monolith", executable_package: "server", http_port,
         edge_port: None, player_port: Some(player_port), dependencies: vec![], env,
         overrideable_env,
-        // One process hosts every module + both planes + the scheduler's fire
+        // One process hosts every module + both planes + pgpipe + the scheduler's fire
         // connection. Fits PG_SESSION_BUDGET by the const assertion in this module.
         pool_budget: PoolBudget {
             pool_max: MONOLITH_POOL_MAX,
-            dedicated: PLANE_DEDICATED_SESSIONS + SCHEDULER_FIRE_SESSIONS,
+            dedicated: DB_PROCESS_DEDICATED_SESSIONS + SCHEDULER_FIRE_SESSIONS,
         },
     }
 }

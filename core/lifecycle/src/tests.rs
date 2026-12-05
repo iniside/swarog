@@ -470,3 +470,9 @@ async fn default_impl_module_survives_full_cycle() {
     app.stop().await;
     assert_eq!(*log.lock().unwrap(), vec!["init:plain"]);
 }
+
+#[test]
+fn the_pipe_is_absent_until_added() {
+    assert!(Context::new().pipe().is_none());
+    assert!(Context::new().with_pipe(pgpipe::Pipe::unreachable()).pipe().is_some());
+}

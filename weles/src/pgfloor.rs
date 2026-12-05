@@ -2,7 +2,7 @@
 //! `processctl::require_pg_session_floor` performs for devctl and splitproof.
 //!
 //! COPIED, NOT IMPORTED: weles is zero-sharing (it depends on no workspace crate), so
-//! [`REQUIRED_MAX_CONNECTIONS`], [`PLANE_DEDICATED_SESSIONS`], [`DEFAULT_DATABASE_URL`]
+//! [`REQUIRED_MAX_CONNECTIONS`], [`DB_PROCESS_DEDICATED_SESSIONS`], [`DEFAULT_DATABASE_URL`]
 //! and [`CAPACITY_SQL`] are duplicated from `tools/processctl/src/fleet.rs`, which owns
 //! the budget derivation. Neither crate's tests can see the other copy; verifyctl's
 //! blocking `weles-wire-contract` stage is what pins the two together, the same way it
@@ -16,7 +16,7 @@
 //! `passthrough`, so it reaches every service including the DB-less gateway, and a
 //! service that receives none still falls back to [`DEFAULT_DATABASE_URL`] inside
 //! `core/app`. Each service that declares a pool is charged `pool +
-//! PLANE_DEDICATED_SESSIONS`. Three consequences, none of them silent:
+//! DB_PROCESS_DEDICATED_SESSIONS`. Three consequences, none of them silent:
 //!
 //! 1. **A DB-backed service that leaves the pool size to the process default is not
 //!    charged at all.** Preferred over charging every service that merely receives a
@@ -45,12 +45,12 @@ use crate::manifest;
 
 /// The `max_connections` this repo asks an operator to provision — the copy of
 /// `processctl::REQUIRED_MAX_CONNECTIONS`, named only by the remedy.
-pub const REQUIRED_MAX_CONNECTIONS: u32 = 150;
+pub const REQUIRED_MAX_CONNECTIONS: u32 = 512;
 
 /// Dedicated sessions every DB-backed process holds outside its pool (both event-plane
-/// delivery workers, the wake-up listener, the invalidation listener) — the copy of
-/// `processctl`'s `PLANE_DEDICATED_SESSIONS`.
-pub const PLANE_DEDICATED_SESSIONS: u32 = 4;
+/// delivery workers, the wake-up listener, the invalidation listener, the pgpipe clients
+/// and transaction pool) — the copy of `processctl`'s `DB_PROCESS_DEDICATED_SESSIONS`.
+pub const DB_PROCESS_DEDICATED_SESSIONS: u32 = 12;
 
 /// Where a service connects when no `DATABASE_URL` reaches it — the copy of
 /// `processctl::DEFAULT_DATABASE_URL`, which is `core/app`'s own default. This is what
@@ -121,7 +121,7 @@ pub fn check_pg_session_floor(capacity: PgSessionCapacity, required: u32) -> Res
 }
 
 /// Sessions the fleet reserves: every service that declares a pool holds that pool plus
-/// [`PLANE_DEDICATED_SESSIONS`]. An unparseable pool value is an error, not a zero.
+/// [`DB_PROCESS_DEDICATED_SESSIONS`]. An unparseable pool value is an error, not a zero.
 pub fn fleet_session_reservation(
     fleet: &Fleet,
     env: &dyn Fn(&str) -> Option<OsString>,
@@ -137,7 +137,7 @@ pub fn fleet_session_reservation(
                 service.name
             )
         })?;
-        total += pool + PLANE_DEDICATED_SESSIONS;
+        total += pool + DB_PROCESS_DEDICATED_SESSIONS;
     }
     Ok(total)
 }

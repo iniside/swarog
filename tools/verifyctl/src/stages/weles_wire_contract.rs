@@ -365,8 +365,8 @@ fn session_floor_diffs() -> Vec<String> {
         ),
         (
             "the dedicated sessions charged per DB-backed process",
-            weles::pgfloor::PLANE_DEDICATED_SESSIONS.to_string(),
-            processctl::PLANE_DEDICATED_SESSIONS.to_string(),
+            weles::pgfloor::DB_PROCESS_DEDICATED_SESSIONS.to_string(),
+            processctl::DB_PROCESS_DEDICATED_SESSIONS.to_string(),
         ),
         (
             "the DSN a fleet falls back to when DATABASE_URL is unset",
@@ -741,7 +741,7 @@ pub fn run(ctx: &mut Context<'_>) -> Result<Outcome> {
                  RESOLVE_PATH, ResolveRequest, ResolveResponse, ErrorResponse}}` and \
                  `remote::resolve::{AddrKind, ErrorCode, RESOLVE_PATH, ResolveRequest, \
                  ResolveResponse, ErrorEnvelope}`, plus weles's `lock::BORROWED_LEASE_ARG` \
-                 and `pgfloor::{REQUIRED_MAX_CONNECTIONS, PLANE_DEDICATED_SESSIONS, \
+                 and `pgfloor::{REQUIRED_MAX_CONNECTIONS, DB_PROCESS_DEDICATED_SESSIONS, \
                  DEFAULT_DATABASE_URL, CAPACITY_SQL}` against their processctl originals. Zero-sharing forbids \
                  sharing the types, so \
                  the fix is to make the two agree — never to relax this stage. This is the EARLY \

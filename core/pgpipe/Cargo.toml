@@ -12,6 +12,7 @@ deadpool-postgres = { workspace = true }
 futures = { workspace = true }
 socket2 = { workspace = true, features = ["all"] }
 thiserror = { workspace = true }
+prometheus = { workspace = true }
 
 [dev-dependencies]
 testdb = { workspace = true }

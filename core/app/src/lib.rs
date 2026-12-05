@@ -38,6 +38,17 @@ const DEFAULT_MODULE_STOP_GRACE_MS: u64 = 5000;
 /// A process/topology knob read HERE in `core/app`, never by a module.
 const DEFAULT_HTTP_REQUEST_TIMEOUT_MS: u64 = 30000;
 
+/// Shared pgpipe clients per database process (`PGPIPE_CLIENTS`); `tools/processctl` and
+/// `tools/loadgen` mirror it in their Postgres session budgets.
+pub const DEFAULT_PIPE_CLIENTS: usize = 4;
+/// pgpipe transaction connections per database process (`PGPIPE_TX_CONNECTIONS`), mirrored
+/// like [`DEFAULT_PIPE_CLIENTS`].
+pub const DEFAULT_PIPE_TX_CONNECTIONS: usize = 4;
+const DEFAULT_PIPE_CONNECT_TIMEOUT_MS: u64 = 5000;
+const DEFAULT_PIPE_TX_WAIT_TIMEOUT_MS: u64 = 5000;
+const DEFAULT_PIPE_LOCK_TIMEOUT_MS: u64 = 250;
+const DEFAULT_PIPE_STATEMENT_TIMEOUT_MS: u64 = 30000;
+
 /// Default `PgPool` max_connections when `DATABASE_POOL_MAX_CONNECTIONS` is unset —
 /// sqlx's own default, so an unconfigured process behaves exactly as before this knob
 /// existed. The split fleet lowers it per-process (13 DB-backed processes must share
@@ -310,6 +321,9 @@ pub struct Config {
     /// is preserved so the fail-closed check only bites a real misconfiguration. Ignored
     /// by a DB-less process (no pool is opened). A process/topology knob read HERE.
     pub db_pool_max: u32,
+    /// The pgpipe handle of a DB-backed process (`PGPIPE_*` env, see [`resolve_pipe`]).
+    /// Out-of-range values are kept and rejected by `pgpipe::Pipe::new` in [`run`].
+    pub pipe: pgpipe::Config,
 }
 
 impl Config {
@@ -338,6 +352,7 @@ impl Config {
         // value is kept for `run` to reject loudly (see [`resolve_pool_max`]).
         cfg.db_pool_max =
             resolve_pool_max(std::env::var("DATABASE_POOL_MAX_CONNECTIONS").ok().as_deref());
+        cfg.pipe = resolve_pipe(|key| std::env::var(key).ok());
         // `Allow` policy makes `env_rate_pair` infallible by construction (it only ever
         // bails under `Reject`), so unwrapping here is safe and keeps `from_env`
         // infallible — zero signature ripple through every `cmd/*` main that calls it.
@@ -492,7 +507,30 @@ impl Config {
             // positional slot here (set in `from_env`), so it defaults. A caller
             // wanting a specific cap sets the field or uses `from_env`.
             db_pool_max: DEFAULT_DB_POOL_MAX,
+            pipe: resolve_pipe(|_| None),
         }
+    }
+}
+
+/// Reads the `PGPIPE_*` knobs: unset, blank or unparseable falls back to the default.
+fn resolve_pipe(var: impl Fn(&str) -> Option<String>) -> pgpipe::Config {
+    fn knob<T: std::str::FromStr>(raw: Option<String>, default: T) -> T {
+        raw.as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(default)
+    }
+    let millis = |key: &str, default: u64| {
+        std::time::Duration::from_millis(knob(var(key), default))
+    };
+    pgpipe::Config {
+        clients: knob(var("PGPIPE_CLIENTS"), DEFAULT_PIPE_CLIENTS),
+        tx_connections: knob(var("PGPIPE_TX_CONNECTIONS"), DEFAULT_PIPE_TX_CONNECTIONS),
+        connect_timeout: millis("PGPIPE_CONNECT_TIMEOUT_MS", DEFAULT_PIPE_CONNECT_TIMEOUT_MS),
+        tx_wait_timeout: millis("PGPIPE_TX_WAIT_TIMEOUT_MS", DEFAULT_PIPE_TX_WAIT_TIMEOUT_MS),
+        lock_timeout: millis("PGPIPE_LOCK_TIMEOUT_MS", DEFAULT_PIPE_LOCK_TIMEOUT_MS),
+        statement_timeout: millis("PGPIPE_STATEMENT_TIMEOUT_MS", DEFAULT_PIPE_STATEMENT_TIMEOUT_MS),
     }
 }
 
@@ -882,6 +920,12 @@ pub async fn run(
         }
         None => None,
     };
+    let pipe = match &cfg.database_url {
+        Some(dsn) => Some(
+            pgpipe::Pipe::new(dsn, cfg.pipe.clone()).context("pgpipe construction failed")?,
+        ),
+        None => None,
+    };
 
     // 2. Construct the durable-events plane iff the process has a DB (DB ⇔ plane —
     //    the transport must share the caller's transaction, so it is constitutively
@@ -911,9 +955,11 @@ pub async fn run(
     //    plane's transport injected AT CONSTRUCTION (so every module's wiring-time
     //    on_tx finds a live durable plane) and the invalidation handle swapped in,
     //    DB-less and plane-less otherwise.
-    let ctx = Arc::new(match (pool.clone(), &plane, &invalidation) {
-        (Some(p), Some(pl), Some(inv)) => {
-            Context::with_db_and_transport(p, pl.transport()).with_invalidation(inv.handle())
+    let ctx = Arc::new(match (pool.clone(), &plane, &invalidation, &pipe) {
+        (Some(p), Some(pl), Some(inv), Some(pp)) => {
+            Context::with_db_and_transport(p, pl.transport())
+                .with_invalidation(inv.handle())
+                .with_pipe(pp.clone())
         }
         _ => Context::new(),
     });
@@ -994,6 +1040,11 @@ pub async fn run(
     // callback has not succeeded for 60s is stale, so the process stops taking traffic
     // that expects fresh reads. (Before `start` seeds the clock the set is empty ⇒ ready,
     // but HTTP serves only after `start`, so that window is never observable.)
+    if let Some(p) = &pipe {
+        for collector in p.collectors() {
+            let _ = metrics::register(collector);
+        }
+    }
     if let Some(p) = &invalidation {
         // Register the plane's series into the process's private registry (it can't
         // depend on core/metrics itself — see the plane's Cargo.toml).
@@ -1321,6 +1372,9 @@ pub async fn run(
         modules_started.then_some(&app),
     )
     .await;
+    if let Some(p) = &pipe {
+        p.close();
+    }
     outcome?;
     tracing::info!("bye");
     Ok(())

@@ -429,12 +429,15 @@ fn observe(profile: &DeploymentProfile) -> anyhow::Result<Observation> {
         let pool = sqlx::postgres::PgPool::connect_lazy(&dsn)
             .map_err(|e| anyhow::anyhow!("topiccheck: {process_id}: build lazy pool: {e}"))?;
         let recorded = Arc::new(Mutex::new(Vec::<Recorded>::new()));
-        let ctx = Arc::new(Context::with_db_and_transport(
-            pool,
-            Arc::new(RecordingTransport {
-                subs: recorded.clone(),
-            }),
-        ));
+        let ctx = Arc::new(
+            Context::with_db_and_transport(
+                pool,
+                Arc::new(RecordingTransport {
+                    subs: recorded.clone(),
+                }),
+            )
+            .with_pipe(pgpipe::Pipe::unreachable()),
+        );
 
         let mut app = App::new(ctx.clone());
         for m in mods {

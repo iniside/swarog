@@ -10,6 +10,7 @@ publish = false
 # refuse a run whose database tests would all skip. Never in a shipping process graph.
 [dependencies]
 sqlx = { workspace = true }
+pgpipe = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]

@@ -78,11 +78,10 @@ PGPASSWORD=gamebackend "/c/Program Files/PostgreSQL/18/bin/psql.exe" -U gameback
 PGPASSWORD=gamebackend /opt/homebrew/opt/postgresql@18/bin/psql -U gamebackend -h localhost -d gamebackend         # macOS (Homebrew)
 ```
 
-**`max_connections >= 150`** is the provisioning this repo asks for. A stock cluster
+**`max_connections >= 512`** is the provisioning this repo asks for. A stock cluster
 offers 97 sessions to ordinary roles (100 minus `superuser_reserved_connections = 3`),
-and the split fleet plus the split-proof harness already reserves nearly all of them
-(`tools/processctl/src/fleet.rs`) — every service the fleet gains from here needs
-headroom that only a raised cluster has.
+far below what the split fleet plus the split-proof harness reserves
+(`tools/processctl/src/fleet.rs`).
 
 `devctl up`, `splitproof` and `weles up` each read `max_connections`,
 `superuser_reserved_connections` and (PostgreSQL 16+) `reserved_connections` from
@@ -95,7 +94,7 @@ the fleet it deployed declares a pooled service; a fleet that reserves no sessio
 nothing to check.) The refusal names the observed numbers and this remedy:
 
 ```
-ALTER SYSTEM SET max_connections = 150;
+ALTER SYSTEM SET max_connections = 512;
 ```
 
 `max_connections` is postmaster-context, so the server must be RESTARTED afterwards —

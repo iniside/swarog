@@ -1,6 +1,7 @@
 //! A pipelined Postgres handle: a few shared tokio-postgres clients for single autocommit
 //! statements and a deadpool-postgres pool for transactions.
 
+mod metrics;
 mod stream;
 
 use std::collections::HashMap;
@@ -29,7 +30,7 @@ pub type TxConn = deadpool_postgres::Object;
 /// A typed parameter: the value and the Postgres type it is sent as.
 pub type Param<'a> = (&'a (dyn ToSql + Sync), Type);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
     /// Shared clients, picked round-robin per call.
     pub clients: usize,
@@ -41,13 +42,17 @@ pub struct Config {
     pub tx_wait_timeout: Duration,
     /// The `lock_timeout` session setting of the shared clients, set at connect.
     pub lock_timeout: Duration,
+    /// The `statement_timeout` session setting of every shared client and transaction
+    /// connection, set at connect.
+    pub statement_timeout: Duration,
 }
 
 /// Raw counters of the shared clients.
 #[derive(Debug, Default)]
 pub struct Counters {
     pub socket_writes: AtomicU64,
-    /// Statements executed (a cache-miss prepare is not counted).
+    /// Statements the server answered, with rows or an error (a cache-miss prepare is not
+    /// counted, nor a call refused before it reached the connection).
     pub statements: AtomicU64,
     pub dials: AtomicU64,
 }
@@ -150,11 +155,16 @@ impl Pipe {
         if config.lock_timeout < Duration::from_millis(1) {
             return Err(Error::Config("lock_timeout must be at least 1 ms".to_string()));
         }
-        let pg: tokio_postgres::Config = dsn.parse().map_err(|e| {
-            Error::Config(format!(
-                "DSN: {e} (the tokio-postgres storage trial connects with sslmode=disable only)"
-            ))
-        })?;
+        if config.statement_timeout < Duration::from_millis(1) {
+            return Err(Error::Config("statement_timeout must be at least 1 ms".to_string()));
+        }
+        let mut pg: tokio_postgres::Config =
+            dsn.parse().map_err(|e: tokio_postgres::Error| {
+                Error::Config(match std::error::Error::source(&e) {
+                    Some(cause) => format!("DSN: {e}: {cause}"),
+                    None => format!("DSN: {e}"),
+                })
+            })?;
         match pg.get_ssl_mode() {
             SslMode::Disable => {}
             mode => return Err(Error::Tls(mode)),
@@ -168,12 +178,15 @@ impl Pipe {
             [port] => *port,
             _ => return Err(Error::Config("the DSN must name at most one port".to_string())),
         };
+        let statement_timeout =
+            format!("-c statement_timeout={}", config.statement_timeout.as_millis());
+        let options = match pg.get_options() {
+            Some(options) => format!("{options} {statement_timeout}"),
+            None => statement_timeout,
+        };
+        pg.options(&options);
         let mut shared = pg.clone();
-        let lock_timeout = format!("-c lock_timeout={}", config.lock_timeout.as_millis());
-        shared.options(match pg.get_options() {
-            Some(options) => format!("{options} {lock_timeout}"),
-            None => lock_timeout,
-        });
+        shared.options(&format!("{options} -c lock_timeout={}", config.lock_timeout.as_millis()));
         let manager = Manager::from_config(pg, NoTls, ManagerConfig::default());
         let tx_pool = Pool::builder(manager)
             .max_size(config.tx_connections)
@@ -209,6 +222,7 @@ impl Pipe {
             connect_timeout: Duration::from_secs(1),
             tx_wait_timeout: Duration::from_secs(1),
             lock_timeout: Duration::from_secs(1),
+            statement_timeout: Duration::from_secs(1),
         };
         Pipe::new(UNREACHABLE_DSN, config).expect("the unreachable DSN parses")
     }
@@ -217,26 +231,31 @@ impl Pipe {
         &self.inner.counters
     }
 
+    /// Prometheus views of [`Pipe::counters`], read on every scrape.
+    pub fn collectors(&self) -> Vec<Box<dyn prometheus::core::Collector>> {
+        metrics::collectors(&self.inner.counters)
+    }
+
     /// Parameters carry their type, so a value the SQL casts (`$1::uuid`) can be sent as
     /// `TEXT` and the cast and its errors stay on the server.
     pub async fn query(&self, sql: &str, params: &[Param<'_>]) -> Result<Vec<Row>, Error> {
         let (live, statement) = self.prepared(sql, params).await?;
-        live.client.query(&statement, &values(params)).await.map_err(Error::Db)
+        self.answered(live.client.query(&statement, &values(params)).await)
     }
 
     pub async fn query_opt(&self, sql: &str, params: &[Param<'_>]) -> Result<Option<Row>, Error> {
         let (live, statement) = self.prepared(sql, params).await?;
-        live.client.query_opt(&statement, &values(params)).await.map_err(Error::Db)
+        self.answered(live.client.query_opt(&statement, &values(params)).await)
     }
 
     pub async fn query_one(&self, sql: &str, params: &[Param<'_>]) -> Result<Row, Error> {
         let (live, statement) = self.prepared(sql, params).await?;
-        live.client.query_one(&statement, &values(params)).await.map_err(Error::Db)
+        self.answered(live.client.query_one(&statement, &values(params)).await)
     }
 
     pub async fn execute(&self, sql: &str, params: &[Param<'_>]) -> Result<u64, Error> {
         let (live, statement) = self.prepared(sql, params).await?;
-        live.client.execute(&statement, &values(params)).await.map_err(Error::Db)
+        self.answered(live.client.execute(&statement, &values(params)).await)
     }
 
     /// A connection of its own for a transaction, waiting at most `tx_wait_timeout`.
@@ -288,8 +307,14 @@ impl Pipe {
                 statement
             }
         };
-        self.inner.counters.statements.fetch_add(1, Ordering::Relaxed);
         Ok((live, statement))
+    }
+
+    fn answered<T>(&self, outcome: Result<T, tokio_postgres::Error>) -> Result<T, Error> {
+        if outcome.as_ref().map_or_else(|e| e.as_db_error().is_some(), |_| true) {
+            self.inner.counters.statements.fetch_add(1, Ordering::Relaxed);
+        }
+        outcome.map_err(Error::Db)
     }
 
     async fn client(&self) -> Result<Arc<Live>, Error> {

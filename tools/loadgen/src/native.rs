@@ -623,6 +623,11 @@ pub const DEFAULT_PG_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5
 
 pub const SERVER_POOL_MAX_CONNECTIONS: i64 = 100;
 
+/// The server's pgpipe sessions: mirrors of `app::DEFAULT_PIPE_CLIENTS` and
+/// `app::DEFAULT_PIPE_TX_CONNECTIONS`.
+pub const SERVER_PIPE_CLIENTS: i64 = 4;
+pub const SERVER_PIPE_TX_CONNECTIONS: i64 = 4;
+
 /// Free sessions the run needs beyond the server pool: loadgen's own psql calls and other headroom.
 pub const SESSION_HEADROOM: i64 = 20;
 
@@ -805,7 +810,8 @@ impl PgConn {
         Ok(PgConn { host: host.to_string(), port, user, password, sslmode })
     }
 
-    /// The server's `DATABASE_URL`: this connection on `loadgen_native`.
+    /// The server's `DATABASE_URL`: this connection on `loadgen_native`, always with
+    /// `sslmode=disable`, the only mode pgpipe connects with.
     pub fn server_database_url(&self) -> String {
         let mut auth = percent_encode(&self.user);
         if let Some(password) = &self.password {
@@ -813,12 +819,7 @@ impl PgConn {
             auth.push_str(&percent_encode(password));
         }
         let host = if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() };
-        let mut url = format!("postgres://{auth}@{host}:{}/{NATIVE_DATABASE}", self.port);
-        if let Some(sslmode) = &self.sslmode {
-            url.push_str("?sslmode=");
-            url.push_str(sslmode);
-        }
-        url
+        format!("postgres://{auth}@{host}:{}/{NATIVE_DATABASE}?sslmode=disable", self.port)
     }
 }
 
@@ -1035,13 +1036,14 @@ impl PgSettings {
                 role = quote_ident(role),
             ));
         }
-        let needed = SERVER_POOL_MAX_CONNECTIONS + SESSION_HEADROOM;
+        let pipe = SERVER_PIPE_CLIENTS + SERVER_PIPE_TX_CONNECTIONS;
+        let needed = SERVER_POOL_MAX_CONNECTIONS + pipe + SESSION_HEADROOM;
         let free = self.free_sessions();
         if free < needed {
             problems.push(format!(
                 "Postgres has {free} free sessions (max_connections {} - superuser_reserved_connections {} - \
                  reserved_connections {} - {} other sessions), below the {needed} the run needs (server pool \
-                 {SERVER_POOL_MAX_CONNECTIONS} + {SESSION_HEADROOM}). Stop the other sessions, or as a superuser run:\n    \
+                 {SERVER_POOL_MAX_CONNECTIONS} + pgpipe {pipe} + {SESSION_HEADROOM}). Stop the other sessions, or as a superuser run:\n    \
                  ALTER SYSTEM SET max_connections = {};\nthen restart Postgres.",
                 self.max_connections,
                 self.superuser_reserved_connections,

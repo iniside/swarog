@@ -117,10 +117,10 @@ fn build_full_monolith() -> anyhow::Result<()> {
     let dsn = std::env::var("DATABASE_URL").unwrap_or_else(|_| DEFAULT_DSN.to_string());
     let pool = sqlx::postgres::PgPool::connect_lazy(&dsn)
         .map_err(|e| anyhow::anyhow!("conformancecheck: build lazy pool: {e}"))?;
-    let ctx = Arc::new(Context::with_db_and_transport(
-        pool,
-        Arc::new(NoopTransport),
-    ));
+    let ctx = Arc::new(
+        Context::with_db_and_transport(pool, Arc::new(NoopTransport))
+            .with_pipe(pgpipe::Pipe::unreachable()),
+    );
     let mut app = App::new(ctx);
     for m in checkmodules::monolith_modules() {
         app.add(m);

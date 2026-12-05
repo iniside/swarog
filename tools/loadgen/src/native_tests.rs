@@ -326,7 +326,7 @@ fn every_compose_server_key_is_native_or_skipped_with_a_reason() {
 fn the_native_server_env_is_pinned() {
     let ca = std::env::temp_dir().join("loadgen-ca");
     let expected: Vec<(&str, String)> = [
-        ("DATABASE_URL", "postgres://gamebackend:gamebackend@localhost:5432/loadgen_native".to_string()),
+        ("DATABASE_URL", "postgres://gamebackend:gamebackend@localhost:5432/loadgen_native?sslmode=disable".to_string()),
         ("PORT", "127.0.0.1:18080".to_string()),
         ("PLAYER_EDGE_ADDR", "127.0.0.1:19100".to_string()),
         ("DATABASE_POOL_MAX_CONNECTIONS", "100".to_string()),
@@ -384,8 +384,10 @@ fn no_native_value_names_the_gamebackend_database() {
     }
     let url = &env.iter().find(|(key, _)| *key == "DATABASE_URL").unwrap().1;
     assert_eq!(database_of(url), Some(NATIVE_DATABASE));
-    let tls = PgConn::parse("postgresql://gamebackend@127.0.0.1:5433?sslmode=disable").unwrap().server_database_url();
-    assert_eq!(tls, "postgres://gamebackend@127.0.0.1:5433/loadgen_native?sslmode=disable");
+    for dsn in ["postgresql://gamebackend@127.0.0.1:5433?sslmode=disable", "postgresql://gamebackend@127.0.0.1:5433?sslmode=require", "postgresql://gamebackend@127.0.0.1:5433"] {
+        let url = PgConn::parse(dsn).unwrap().server_database_url();
+        assert_eq!(url, "postgres://gamebackend@127.0.0.1:5433/loadgen_native?sslmode=disable", "{dsn}");
+    }
     for sql in [drop_database_sql(), create_database_sql()] {
         assert!(sql.contains(NATIVE_DATABASE) && !sql.contains("gamebackend"), "{sql}");
     }
@@ -408,7 +410,7 @@ fn the_dsn_base_parses_role_password_host_and_port() {
     assert_eq!((conn.host.as_str(), conn.port, conn.user.as_str(), conn.password.as_deref()), ("localhost", 5432, "gamebackend", Some("gamebackend")));
     let conn = PgConn::parse("postgres://runner:p%40ss%3Aword@[::1]").unwrap();
     assert_eq!((conn.host.as_str(), conn.port, conn.password.as_deref()), ("::1", 5432, Some("p@ss:word")));
-    assert_eq!(conn.server_database_url(), "postgres://runner:p%40ss%3Aword@[::1]:5432/loadgen_native");
+    assert_eq!(conn.server_database_url(), "postgres://runner:p%40ss%3Aword@[::1]:5432/loadgen_native?sslmode=disable");
     assert_eq!(PgConn::parse("postgres://runner@db.local:6000/").unwrap().password, None);
 }
 
@@ -511,20 +513,20 @@ fn the_preflight_answer_parses_with_an_unset_track() {
 }
 
 #[test]
-fn the_preflight_needs_pool_plus_headroom_free_sessions() {
+fn the_preflight_needs_pool_plus_pipe_plus_headroom_free_sessions() {
     assert!(ready().check("gamebackend").is_ok());
-    let exact = PgSettings { max_connections: 133, ..ready() };
-    assert_eq!(exact.free_sessions(), 120);
+    let exact = PgSettings { max_connections: 141, ..ready() };
+    assert_eq!(exact.free_sessions(), 128);
     assert!(exact.check("gamebackend").is_ok());
-    let short = PgSettings { max_connections: 132, ..ready() };
+    let short = PgSettings { max_connections: 140, ..ready() };
     let err = short.check("gamebackend").unwrap_err();
-    assert!(err.contains("ALTER SYSTEM SET max_connections = 133;") && err.contains("restart Postgres"), "{err}");
-    let reserved = PgSettings { max_connections: 140, reserved_connections: 8, ..ready() };
-    assert_eq!(reserved.free_sessions(), 119);
+    assert!(err.contains("ALTER SYSTEM SET max_connections = 141;") && err.contains("restart Postgres"), "{err}");
+    let reserved = PgSettings { max_connections: 148, reserved_connections: 8, ..ready() };
+    assert_eq!(reserved.free_sessions(), 127);
     assert!(reserved.check("gamebackend").is_err());
-    let busy = PgSettings { max_connections: 133, other_sessions: 11, ..ready() };
+    let busy = PgSettings { max_connections: 141, other_sessions: 11, ..ready() };
     assert!(busy.check("gamebackend").is_err());
-    let superuser = PgSettings { max_connections: 133, superuser_reserved_connections: 4, ..ready() };
+    let superuser = PgSettings { max_connections: 141, superuser_reserved_connections: 4, ..ready() };
     assert!(superuser.check("gamebackend").is_err());
 }
 
@@ -913,4 +915,10 @@ fn a_pinned_linux_child_has_its_open_files_soft_limit_at_the_hard_limit() {
     let (soft, hard) = line.split_once(' ').unwrap();
     assert_eq!(soft, hard, "{text}");
     assert!(hard.parse::<u64>().unwrap() > 64, "hard limit {hard}: the test cannot tell a raise from the lowered value");
+}
+
+#[test]
+fn the_server_pipe_mirrors_match_core_app() {
+    assert_eq!(SERVER_PIPE_CLIENTS as usize, app::DEFAULT_PIPE_CLIENTS);
+    assert_eq!(SERVER_PIPE_TX_CONNECTIONS as usize, app::DEFAULT_PIPE_TX_CONNECTIONS);
 }

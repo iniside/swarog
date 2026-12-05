@@ -40,3 +40,7 @@ windows-sys = { workspace = true, features = [
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[dev-dependencies]
+# Anti-drift ONLY: the preflight's pgpipe session mirrors against core/app's defaults.
+app = { workspace = true }

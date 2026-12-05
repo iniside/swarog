@@ -18,6 +18,7 @@ checkmodules = { workspace = true }
 lifecycle = { workspace = true }
 bus = { workspace = true }
 sqlx = { workspace = true }
+pgpipe = { workspace = true }
 tokio = { workspace = true }
 async-trait = { workspace = true }
 anyhow = { workspace = true }

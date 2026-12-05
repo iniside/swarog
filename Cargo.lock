@@ -298,6 +298,7 @@ dependencies = [
  "lifecycle",
  "metrics",
  "opsapi",
+ "pgpipe",
  "push",
  "rcgen",
  "reqwest",
@@ -1003,6 +1004,7 @@ dependencies = [
  "match-svc",
  "notifications-svc",
  "party-svc",
+ "pgpipe",
  "rating-svc",
  "review-svc",
  "rpc-contract-model",
@@ -1161,6 +1163,7 @@ dependencies = [
  "notificationsapi",
  "party",
  "partyapi",
+ "pgpipe",
  "review",
  "reviewapi",
  "rpc-contract-model",
@@ -2854,6 +2857,7 @@ dependencies = [
  "bus",
  "contrib",
  "invalidation",
+ "pgpipe",
  "push",
  "registry",
  "sqlx",
@@ -2905,6 +2909,7 @@ name = "loadgen"
 version = "0.1.0"
 dependencies = [
  "accountsapi",
+ "app",
  "base64 0.22.1",
  "edge",
  "futures",
@@ -3655,6 +3660,7 @@ version = "0.1.0"
 dependencies = [
  "deadpool-postgres",
  "futures",
+ "prometheus",
  "socket2",
  "testdb",
  "thiserror 1.0.69",
@@ -3842,6 +3848,7 @@ name = "processctl"
 version = "0.1.0"
 dependencies = [
  "accountsapi",
+ "app",
  "asyncevents",
  "authzapi",
  "invalidation",
@@ -4268,6 +4275,7 @@ dependencies = [
  "bus",
  "checkmodules",
  "lifecycle",
+ "pgpipe",
  "registry",
  "sqlx",
  "tokio",
@@ -4424,6 +4432,7 @@ dependencies = [
  "edge",
  "lifecycle",
  "opsapi",
+ "pgpipe",
  "sqlx",
  "tokio",
 ]
@@ -5392,6 +5401,7 @@ dependencies = [
 name = "testdb"
 version = "0.1.0"
 dependencies = [
+ "pgpipe",
  "sqlx",
  "tokio",
 ]
@@ -5711,6 +5721,7 @@ dependencies = [
  "notificationsapi",
  "opsapi",
  "partyapi",
+ "pgpipe",
  "ratingapi",
  "reviewapi",
  "reviewevents",

@@ -85,6 +85,21 @@ pub async fn test_pool() -> Option<PgPool> {
     }
 }
 
+/// A pipe on the local Postgres, under the same skip authority as [`test_pool`]: `None`
+/// only when the opt-out is on and the cluster is absent.
+pub async fn test_pipe() -> Option<pgpipe::Pipe> {
+    test_pool().await?;
+    let config = pgpipe::Config {
+        clients: 2,
+        tx_connections: 2,
+        connect_timeout: Duration::from_secs(10),
+        tx_wait_timeout: Duration::from_secs(10),
+        lock_timeout: Duration::from_millis(250),
+        statement_timeout: Duration::from_secs(30),
+    };
+    Some(pgpipe::Pipe::new(&dsn(), config).expect("the test DSN builds a pipe"))
+}
+
 /// What an absent cluster means. The whole decision, free of I/O and env.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Verdict {
