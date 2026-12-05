@@ -142,3 +142,10 @@ server CPU per op (10-20k ops/s on one core); syscalls take about 70-110 µs per
   2925), get 404/`NotFound` 3773 (33), put 409/`Conflict` 1427 (0), QUIC transport errors and 1876 redials
   (0); 7928 of 12000 players finished setup (11845). The 5 s `pg_stat_activity` samples show no lock waits
   and no session left idle in transaction, 2-3 sessions in steady state; the cause of the put timeouts is not found.
+- Step 4 of tokio-postgres-storage-trial, create-phase histograms (`run/loadgen/20261205-170935` at 04645644,
+  same command as Step 3). The put timeouts are the create's wait for one of the T = 4 pipe transaction
+  connections: 14009 acquires, 7162 over 1 s, 4670 over 20 s, about 390 ended at the 30 s `tx_wait_timeout`
+  default (`DEFAULT_PIPE_TX_WAIT_TIMEOUT_MS`, not 1 s), mean 10.4 s. Once a connection is held, each of the six
+  awaits (begin, lock, purged, count, insert, commit) takes about 8 ms on the client (p99 up to 25 ms) while
+  `pg_stat_statements` shows each statement well under 1 ms, so a create holds its connection about 50 ms and four
+  connections serve about 80 creates/s. Create total: p50 up to 250 ms, 4972 over 10 s, 791 over 30 s.
