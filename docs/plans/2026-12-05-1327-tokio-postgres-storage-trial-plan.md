@@ -133,3 +133,17 @@ a full-migration plan that moves every module and the sqlx-typed core seams, or 
    row-lock wait is bounded.
 2. The create transaction runs on a deadpool-postgres pool, T = 4 per process, counted in the session budget.
 3. K = 4 shared clients per process by default.
+4. A session `statement_timeout` of 30 s set at connect on every pipe session (shared clients and the transaction
+   pool), a typed `Config` value like `lock_timeout`; it bounds the wait for a response.
+5. The two pgpipe nits from the Step 1a review are fixed in Step 1b: the DSN parse error names the parse failure,
+   not the trial; the `statements` counter counts only statements actually handed to the connection.
+
+## Errata
+
+- Step 1b (2026-12-05): the split's sessions with the pipe (20 database processes × (2 + 4 + K + T) + 2) exceed
+  the old budget of `REQUIRED_MAX_CONNECTIONS` = 150. Owner ruling: local Postgres `max_connections` goes to
+  512 (`ALTER SYSTEM` done; takes effect on the service restart); `REQUIRED_MAX_CONNECTIONS` in
+  `tools/processctl/src/fleet.rs` moves to 512 and `PoolBudget` charges K + T per database process honestly.
+- Step 1b (2026-12-05): the loadgen default DSN (`tools/loadgen/src/native.rs` `DEFAULT_PG_DSN`) has no sslmode,
+  which pgpipe refuses; `server_database_url()` always writes `sslmode=disable`.
+- Step 1b (2026-12-05): Owner decisions 4 and 5 land in `core/pgpipe` in this step.
