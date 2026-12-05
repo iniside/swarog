@@ -61,6 +61,13 @@ server CPU per op (10-20k ops/s on one core); syscalls take about 70-110 µs per
   (unchecked). Take up in its own plan if the tail remains after the quic-dedicated-runtime plan.
   Source: owner, 2026-12-04.
 
+### Deferred
+
+- [ ] **Raise the pipe transaction pool size (T)**
+  `PGPIPE_TX_CONNECTIONS` defaults to 4 per process. Kept small on purpose so a transaction with several round
+  trips shows up as pool waits (Step 4 of the tokio-postgres storage trial found storage's create this way).
+  Source: owner, 2026-12-05.
+
 ## Notes
 
 - Load-test method, profiles and reports: `docs/reference/loadtest.md`.

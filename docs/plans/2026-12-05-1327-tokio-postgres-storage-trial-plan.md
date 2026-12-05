@@ -1,6 +1,6 @@
 # tokio-postgres trial: the storage request path on a pipelined client
 
-Status: in progress (Step 4: the owner asked to measure the create path before ruling on the exit)
+Status: in progress (Step 5: create as one function call on the shared clients)
 
 ## Context
 
@@ -149,6 +149,69 @@ Main session: the Step 3 command again, then read the histograms from `metrics-a
 far above the statement's `pg_stat_statements` time means the process (runtime or connection task), not
 Postgres; a large `acquire` means the pool size T. The findings and the options go to the owner.
 
+## Step 5 — create as one function call on the shared clients [opus, then main session]
+
+Owner ruling (2026-12-05), after Step 4: "zrobmy opcje 2". Step 4 (`run/loadgen/20261205-170935`) showed creates
+waiting on average 10.4 s for one of the T = 4 transaction connections: each of a create's six awaits (begin, lock,
+purged, count, insert, commit) costs about 8 ms client-side on the saturated core, so a create holds its connection
+about 50 ms. This step makes create one statement, so it needs no dedicated connection and pipelines like the other
+storage ops. T stays 4 on purpose (owner): a multi-round-trip transaction shows up as pool waits.
+
+(a) `modules/storage/src/store.rs` (schema DDL, create helpers), `modules/storage/src/service.rs` (`create`),
+`modules/storage/src/store_tests.rs`, `tools/conformance/src/policy.rs` (a rationale string only).
+(b) Needs Step 4.
+(c) Invariants:
+- A plpgsql function `storage.create_object` is added to storage's schema DDL as `CREATE OR REPLACE FUNCTION`, so
+  every boot re-applies it and no DROP is needed. Precedent: `party.create` / `party.accept`
+  (`modules/party/src/lib.rs:121-170`, called from `modules/party/src/store.rs:322-361`): lock key as a bigint
+  parameter, `RETURNS TABLE(out_outcome text, ...)`, early `RETURN` per refusal. The function is VOLATILE (written out, not
+  left to the default): each statement inside it then takes a fresh READ COMMITTED snapshot, so the tombstone check
+  and the count see what the sweep or an earlier create committed before the lock was granted.
+- Its parameters: the owner lock key (bigint, computed in Rust by `owner_lock_key`, which stays the one key
+  authority shared with the purge sweep), owner uuid, collection, key, value jsonb, acl, and the cap (passed from
+  `storageapi::MAX_OBJECTS_PER_OWNER`, never a second literal in SQL).
+- Same order as today, inside the function: `pg_advisory_xact_lock(key)`, tombstone check, count, insert
+  `ON CONFLICT DO NOTHING RETURNING version`. Outcomes: `created` (with the version), `purged`, `cap`, `taken`.
+  Rust maps them to today's answers word for word: `PLAYER_DELETED`, the cap message, the address-taken message.
+  An at-cap owner rewriting a held address still gets the cap message.
+- Create runs as ONE autocommit statement on the pipe's shared clients (the path get/list/CAS/delete use), so the
+  owner lock is held for that statement only. The call is one SQL constant in `store.rs` with explicit casts
+  (`$n::uuid`, `$n::jsonb`, ...), so the same text runs on pgpipe and on a sqlx bind in tests. A store method
+  (e.g. `Store::create_object(...) -> Result<CreateOutcome, pgpipe::Error>`) runs it and returns the raw error;
+  `service.rs` maps the outcome to answers and the error through `pipe_error` → `db_verdict`. The length/acl
+  CHECK verdicts answer as today; a malformed owner uuid stays Internal, unchanged (no 22P02 mapping is added).
+- Consequence (flag to the owner in the report): the shared clients' `lock_timeout` of 250 ms now applies to
+  create. A create that waits longer answers 55P03 → `Unavailable` "storage: object busy", as Owner decision 1
+  does for CAS and delete. It waits behind: the sweep's owner lock (held for up to `STORAGE_OWNERS_PER_FIRE` purged
+  owners until the sweep commits, `modules/storage/src/projection.rs:81-96`), another create for the same owner,
+  and the INSERT's wait on a conflicting row a concurrent CAS or delete is changing.
+- Removed from storage: `create_tx`, `create_on_pipe`, `lock_owner_tx`, `is_player_purged_tx`,
+  `count_objects_tx`, `insert_object_tx`, the `timed` helper and `CREATE_OP`, `tx_error` if nothing else uses
+  it, and storage's use of `Pipe::transaction`. `OWNER_LOCK_SQL` stays for the sweep (`lock_owner_delivery`);
+  its doc comment names the function as create's half of the lock. Prose naming the removed code is rewritten:
+  `store.rs` the `db_verdict` doc (names `tx_error` and the create transaction) and the READ-predicate doc (names
+  `insert_object_tx`), `service.rs` the `create` doc, `tools/conformance/src/policy.rs` the `storage.put`/`acl`
+  rationale. pgpipe is not touched: the transaction pool and the Step 4 histograms stay (owner), with no production
+  caller after this step; the run compares create totals and pipe counters, not phases.
+Tests (in this step):
+- The two CHECK-mapping tests (`store_tests.rs` around :30-68) call the store method, assert the same raw SQLSTATE
+  and constraint names, and the mapped errors through `pipe_error`.
+- `create_behind_the_sweeps_owner_lock_reads_the_tombstone_and_inserts_nothing` (:327) runs on
+  `Fixture::with_pipe` with a long `lock_timeout` (precedent `store_tests.rs:96-101`, 60 s), so no real clock is
+  raced.
+- `sweep_behind_a_creates_owner_lock_deletes_the_created_row` (:347): the create holds the lock by running the
+  same SQL constant with the key from `owner_lock_key` inside `f.pool().begin()` (sqlx), so storage tests no longer
+  use `Pipe::transaction`.
+- New: a create blocked behind an owner lock that is released only after the create has answered gets
+  `Unavailable` "storage: object busy" and inserts nothing (the 250 ms bound, no race: the holder never releases
+  first).
+- The owner-cap test (:72) and the purged and taken answers pass unchanged.
+- `cargo test -p storage` and `cargo clippy -p storage --all-targets` per the safe-verification skill. No
+  verifyctl and no split run (owner, 2026-12-05: "splity nie testujemy narazie").
+Main session: `cargo build --release -p server -p loadgen`, then the Step 3 command; compare ops/s, server CPU,
+µs/op, storage put timeouts and the pipe counters against Steps 3 and 4; the numbers go to
+`docs/todo/performance.md` Notes and the result to the owner.
+
 ## Owner decisions (2026-12-05)
 
 1. CAS and delete run on the shared clients with a session `lock_timeout` of 250 ms set at connect; a timed-out
@@ -179,3 +242,6 @@ Postgres; a large `acquire` means the pool size T. The findings and the options 
   (b0deb1e4) no sqlx path in storage maps a SQLSTATE: create runs on the pipe transaction. The one mapping is
   `db_verdict`, reached by `pipe_error` (shared clients) and `tx_error` (pipe transaction); the invalid-uuid check is
   one `is_invalid_uuid` fed by `pipe_code` and `sqlx_code` (admin reads stay on sqlx).
+- Step 5 (2026-12-05): Owner decision 2 no longer covers storage's create, which runs as one statement on the shared
+  clients (Step 5). The transaction pool (T = 4) stays in pgpipe, unused by storage, so a later multi-statement
+  transaction shows up as pool waits.
