@@ -1,6 +1,6 @@
 # tokio-postgres trial: the storage request path on a pipelined client
 
-Status: waiting for approval (Step 3 measured 2026-12-05; the owner rules on the exit)
+Status: in progress (Step 4: the owner asked to measure the create path before ruling on the exit)
 
 ## Context
 
@@ -125,6 +125,29 @@ the butterfly, and statements per socket write on the shared clients (the pipe c
 Numbers go to `docs/todo/performance.md` Notes. Then the owner rules, and either ruling ends the two-driver state:
 a full-migration plan that moves every module and the sqlx-typed core seams, or a revert step that deletes
 `core/pgpipe` and returns storage to sqlx.
+
+## Step 4 — where a create's time goes [opus, then main session]
+
+Owner ruling (2026-12-05): measure before choosing between fixing the create path and returning to sqlx. Step 3's
+run timed out 2296–3941 puts per front at the client's 30 s while every storage statement in
+`pg_stat_statements` stayed under 12 ms, the pool's 1 s wait bound almost never fired (3 Internals), and about
+937 creates committed after their client gave up. The time is spent in the process; this step finds which part.
+
+(a) `core/pgpipe/src/lib.rs` (+ its `metrics` module and `tests.rs`), `modules/storage/src/service.rs`
+(`create`).
+(b) Needs Step 2.
+(c) pgpipe owns two histograms, exported through `Pipe::collectors` (so every process that holds a pipe serves
+them, monolith and split alike): `pgpipe_tx_acquire_seconds` (the wait inside `Pipe::transaction`, observed on
+success and on error) and `pgpipe_tx_phase_seconds{op,phase}`, which a caller observes through a small pgpipe
+method taking `op`, `phase` and a `Duration`. Buckets from 0.5 ms to 60 s, so a 30 s stall lands in its own
+bucket. Storage's `create` observes op `storage.create` with phases `begin`, `lock`, `purged`, `count`,
+`insert`, `commit`, `rollback` (each the client-side time of that await) and `total` (from before the
+acquire to the answer). An error path still records the phases it reached. No behaviour change: same statements,
+same order, same errors. Tests: a pgpipe unit test that a `transaction()` and a phase observation show up in
+`collectors()` output; `cargo test -p pgpipe -p storage` per the safe-verification skill.
+Main session: the Step 3 command again, then read the histograms from `metrics-after.txt`. Client-side phase time
+far above the statement's `pg_stat_statements` time means the process (runtime or connection task), not
+Postgres; a large `acquire` means the pool size T. The findings and the options go to the owner.
 
 ## Owner decisions (2026-12-05)
 
