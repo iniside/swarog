@@ -3655,6 +3655,7 @@ version = "0.1.0"
 dependencies = [
  "deadpool-postgres",
  "futures",
+ "socket2",
  "testdb",
  "thiserror 1.0.69",
  "tokio",

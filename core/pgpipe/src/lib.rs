@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use deadpool_postgres::{Manager, ManagerConfig, Pool, Runtime};
 use futures::future::{BoxFuture, FutureExt, Shared};
+use socket2::{SockRef, TcpKeepalive};
 use tokio::net::TcpStream;
 use tokio::task::JoinHandle;
 use tokio_postgres::config::{Host, SslMode};
@@ -78,6 +79,8 @@ pub enum DialError {
     Io(std::io::Error),
     #[error(transparent)]
     Pg(tokio_postgres::Error),
+    #[error("dial task failed: {0}")]
+    Task(tokio::task::JoinError),
 }
 
 impl Error {
@@ -99,7 +102,6 @@ pub struct Pipe {
 struct Inner {
     slots: Vec<Slot>,
     next: AtomicUsize,
-    attempts: AtomicU64,
     closed: AtomicBool,
     dial: Arc<DialSpec>,
     counters: Arc<Counters>,
@@ -124,7 +126,7 @@ struct Slot {
 #[derive(Default)]
 struct SlotState {
     live: Option<Arc<Live>>,
-    dialing: Option<(u64, DialFuture)>,
+    dialing: Option<DialFuture>,
 }
 
 struct Live {
@@ -144,6 +146,9 @@ impl Pipe {
             return Err(Error::Config(
                 "clients and tx_connections must be at least 1".to_string(),
             ));
+        }
+        if config.lock_timeout < Duration::from_millis(1) {
+            return Err(Error::Config("lock_timeout must be at least 1 ms".to_string()));
         }
         let pg: tokio_postgres::Config = dsn.parse().map_err(|e| {
             Error::Config(format!(
@@ -182,7 +187,6 @@ impl Pipe {
             inner: Arc::new(Inner {
                 slots: (0..config.clients).map(|_| Slot::default()).collect(),
                 next: AtomicUsize::new(0),
-                attempts: AtomicU64::new(0),
                 closed: AtomicBool::new(false),
                 dial: Arc::new(DialSpec {
                     config: shared,
@@ -204,7 +208,7 @@ impl Pipe {
             tx_connections: 1,
             connect_timeout: Duration::from_secs(1),
             tx_wait_timeout: Duration::from_secs(1),
-            lock_timeout: Duration::ZERO,
+            lock_timeout: Duration::from_secs(1),
         };
         Pipe::new(UNREACHABLE_DSN, config).expect("the unreachable DSN parses")
     }
@@ -291,7 +295,7 @@ impl Pipe {
     async fn client(&self) -> Result<Arc<Live>, Error> {
         let index = self.inner.next.fetch_add(1, Ordering::Relaxed) % self.inner.slots.len();
         let slot = &self.inner.slots[index];
-        let (attempt, dial) = {
+        let dial = {
             let mut state = slot.state.lock().unwrap();
             if self.inner.closed.load(Ordering::Acquire) {
                 return Err(Error::Closed);
@@ -302,29 +306,26 @@ impl Pipe {
                 }
             }
             match &state.dialing {
-                Some((attempt, dial)) => (*attempt, dial.clone()),
+                Some(dial) => dial.clone(),
                 None => {
-                    let attempt = self.inner.attempts.fetch_add(1, Ordering::Relaxed);
-                    let dial = dial(self.inner.dial.clone()).boxed().shared();
-                    state.dialing = Some((attempt, dial.clone()));
-                    (attempt, dial)
+                    let inner = self.inner.clone();
+                    let task = tokio::spawn(async move {
+                        let outcome = dial(inner.dial.clone()).await;
+                        inner.settle(index, &outcome);
+                        outcome
+                    });
+                    let dial = async move {
+                        task.await.unwrap_or_else(|e| Err(Arc::new(DialError::Task(e))))
+                    }
+                    .boxed()
+                    .shared();
+                    state.dialing = Some(dial.clone());
+                    dial
                 }
             }
         };
         let outcome = dial.await;
-        let mut state = slot.state.lock().unwrap();
-        if matches!(&state.dialing, Some((current, _)) if *current == attempt) {
-            state.dialing = None;
-            if let Ok(live) = &outcome {
-                if let Some(old) = state.live.replace(live.clone()) {
-                    old.task.abort();
-                }
-            }
-        }
         if self.inner.closed.load(Ordering::Acquire) {
-            if let Ok(live) = &outcome {
-                live.task.abort();
-            }
             return Err(Error::Closed);
         }
         outcome.map_err(Error::Dial)
@@ -340,6 +341,20 @@ impl Pipe {
     }
 }
 
+impl Inner {
+    fn settle(&self, index: usize, outcome: &Result<Arc<Live>, Arc<DialError>>) {
+        let mut state = self.slots[index].state.lock().unwrap();
+        state.dialing = None;
+        if let Ok(live) = outcome {
+            if self.closed.load(Ordering::Acquire) {
+                live.task.abort();
+            } else if let Some(old) = state.live.replace(live.clone()) {
+                old.task.abort();
+            }
+        }
+    }
+}
+
 fn values<'a>(params: &'a [Param<'a>]) -> Vec<&'a (dyn ToSql + Sync)> {
     params.iter().map(|(value, _)| *value).collect()
 }
@@ -347,10 +362,7 @@ fn values<'a>(params: &'a [Param<'a>]) -> Vec<&'a (dyn ToSql + Sync)> {
 async fn dial(spec: Arc<DialSpec>) -> Result<Arc<Live>, Arc<DialError>> {
     spec.counters.dials.fetch_add(1, Ordering::Relaxed);
     let connect = async {
-        let stream = TcpStream::connect((spec.host.as_str(), spec.port))
-            .await
-            .map_err(DialError::Io)?;
-        stream.set_nodelay(true).map_err(DialError::Io)?;
+        let stream = socket(&spec).await?;
         let stream = Counted { stream, counters: spec.counters.clone() };
         spec.config.connect_raw(stream, NoTls).await.map_err(DialError::Pg)
     };
@@ -372,6 +384,43 @@ async fn dial(spec: Arc<DialSpec>) -> Result<Arc<Live>, Arc<DialError>> {
         #[cfg(test)]
         ended,
     }))
+}
+
+async fn socket(spec: &DialSpec) -> Result<TcpStream, DialError> {
+    let stream = TcpStream::connect((spec.host.as_str(), spec.port))
+        .await
+        .map_err(DialError::Io)?;
+    stream.set_nodelay(true).map_err(DialError::Io)?;
+    // The options tokio-postgres's connect_socket.rs sets on the sockets it dials itself.
+    let options = SockRef::from(&stream);
+    #[cfg(target_os = "linux")]
+    if let Some(timeout) = spec.config.get_tcp_user_timeout() {
+        options.set_tcp_user_timeout(Some(*timeout)).map_err(DialError::Io)?;
+    }
+    if spec.config.get_keepalives() {
+        let mut keepalive = TcpKeepalive::new().with_time(spec.config.get_keepalives_idle());
+        #[cfg(not(any(
+            target_os = "aix",
+            target_os = "redox",
+            target_os = "solaris",
+            target_os = "openbsd"
+        )))]
+        if let Some(interval) = spec.config.get_keepalives_interval() {
+            keepalive = keepalive.with_interval(interval);
+        }
+        #[cfg(not(any(
+            target_os = "aix",
+            target_os = "redox",
+            target_os = "solaris",
+            target_os = "windows",
+            target_os = "openbsd"
+        )))]
+        if let Some(retries) = spec.config.get_keepalives_retries() {
+            keepalive = keepalive.with_retries(retries);
+        }
+        options.set_tcp_keepalive(&keepalive).map_err(DialError::Io)?;
+    }
+    Ok(stream)
 }
 
 #[cfg(test)]

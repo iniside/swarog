@@ -10,8 +10,9 @@ tokio = { workspace = true, features = ["net", "sync", "time", "rt"] }
 tokio-postgres = { workspace = true }
 deadpool-postgres = { workspace = true }
 futures = { workspace = true }
+socket2 = { workspace = true, features = ["all"] }
 thiserror = { workspace = true }
 
 [dev-dependencies]
 testdb = { workspace = true }
-tokio = { workspace = true, features = ["rt", "macros"] }
+tokio = { workspace = true, features = ["rt", "macros", "net", "io-util"] }

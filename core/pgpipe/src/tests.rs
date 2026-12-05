@@ -2,10 +2,14 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use futures::future::join_all;
+use socket2::SockRef;
+use tokio::io::AsyncReadExt;
+use tokio::net::TcpListener;
+use tokio::time::timeout;
 use tokio_postgres::error::SqlState;
 use tokio_postgres::types::Type;
 
-use crate::{Config, Error, Pipe};
+use crate::{Config, DialError, Error, Pipe};
 
 const HANG_GUARD: Duration = Duration::from_secs(30);
 const LOCK_KEY: i64 = 0x7067_7069_7065_0001;
@@ -164,7 +168,7 @@ async fn closed_pipe_refuses_calls() {
 }
 
 #[tokio::test]
-async fn unreachable_pipe_never_dials() {
+async fn unreachable_pipe_fails_queries_and_transactions() {
     let pipe = Pipe::unreachable();
     assert!(matches!(pipe.query_one("SELECT 1", &[]).await, Err(Error::Dial(_))));
     assert!(matches!(pipe.transaction().await, Err(Error::Pool(_))));
@@ -190,4 +194,52 @@ fn zero_clients_is_a_config_error() {
     let dsn = "postgres://u@localhost/db?sslmode=disable";
     assert!(matches!(Pipe::new(dsn, config(0, 1)), Err(Error::Config(_))));
     assert!(matches!(Pipe::new(dsn, config(1, 0)), Err(Error::Config(_))));
+}
+
+#[test]
+fn sub_millisecond_lock_timeout_is_a_config_error() {
+    let dsn = "postgres://u@localhost/db?sslmode=disable";
+    for lock_timeout in [Duration::ZERO, Duration::from_micros(999)] {
+        let config = Config { lock_timeout, ..config(1, 1) };
+        assert!(matches!(Pipe::new(dsn, config), Err(Error::Config(_))), "{lock_timeout:?}");
+    }
+}
+
+#[tokio::test]
+async fn shared_client_socket_takes_the_dsn_keepalive() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    for (query, keepalive) in [("", true), ("&keepalives=0", false)] {
+        let dsn = format!("postgres://u@127.0.0.1:{port}/db?sslmode=disable{query}");
+        let pipe = Pipe::new(&dsn, config(1, 1)).unwrap();
+        let stream = crate::socket(&pipe.inner.dial).await.unwrap();
+        assert_eq!(SockRef::from(&stream).keepalive().unwrap(), keepalive, "{dsn}");
+    }
+}
+
+#[tokio::test]
+async fn dial_abandoned_by_its_waiter_ends_at_its_deadline() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let dsn = format!("postgres://u@127.0.0.1:{port}/db?sslmode=disable");
+    let config = Config { connect_timeout: Duration::from_millis(200), ..config(1, 1) };
+    let pipe = Pipe::new(&dsn, config).unwrap();
+    let mut first = tokio::select! {
+        _ = pipe.query_one("SELECT 1", &[]) => panic!("the listener never answers"),
+        accepted = listener.accept() => accepted.unwrap().0,
+    };
+    let mut buf = [0u8; 256];
+    timeout(HANG_GUARD, async {
+        while matches!(first.read(&mut buf).await, Ok(n) if n > 0) {}
+    })
+    .await
+    .expect("the abandoned dial closes its socket at its deadline");
+    let second = tokio::spawn({
+        let pipe = pipe.clone();
+        async move { pipe.query_one("SELECT 1", &[]).await.err() }
+    });
+    let _held = timeout(HANG_GUARD, listener.accept()).await.expect("a fresh dial").unwrap();
+    let err = second.await.unwrap().expect("the listener never answers");
+    assert!(matches!(&err, Error::Dial(e) if matches!(**e, DialError::Timeout(_))), "{err}");
+    assert_eq!(pipe.counters().dials.load(Ordering::Relaxed), 2);
 }
