@@ -4,7 +4,14 @@ Last updated: 2026-12-05
 
 ## In progress
 
-_None._
+- [ ] **Send Postgres statements from concurrent requests together**
+  Pipeline or merge statements from parallel requests so they leave in one `send`. Largest single item: TCP sends
+  to Postgres through sqlx cost about 27 µs per op. First step: research how many sends sqlx makes per statement
+  and whether BEGIN/COMMIT add round trips.
+  Trial on the storage module: `docs/plans/2026-12-05-1327-tokio-postgres-storage-trial-plan.md`.
+  Source: server CPU profile, `run/loadgen/20261204-232615` (12000 players, loopback worker mode on IPv4 and
+  IPv6, about 230 µs per op); owner, 2026-12-05.
+
 
 ## Open
 
@@ -13,12 +20,6 @@ server CPU per op (10-20k ops/s on one core); syscalls take about 70-110 µs per
 
 ### Batching
 
-- [ ] **Send Postgres statements from concurrent requests together**
-  Pipeline or merge statements from parallel requests so they leave in one `send`. Largest single item: TCP sends
-  to Postgres through sqlx cost about 27 µs per op. First step: research how many sends sqlx makes per statement
-  and whether BEGIN/COMMIT add round trips.
-  Source: server CPU profile, `run/loadgen/20261204-232615` (12000 players, loopback worker mode on IPv4 and
-  IPv6, about 230 µs per op); owner, 2026-12-05.
 - [ ] **Send several UDP datagrams per syscall on the QUIC plane**
   `WSASendMsg` costs about 17 µs per op. Windows has USO for this; whether quinn-udp uses it on Windows is not
   checked.
