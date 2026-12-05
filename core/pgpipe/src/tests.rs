@@ -250,6 +250,7 @@ fn collectors_read_the_counters_on_every_scrape() {
         pipe.collectors()
             .iter()
             .flat_map(|c| c.collect())
+            .filter(|family| family.get_name().ends_with("_total"))
             .map(|family| (family.get_name().to_string(), family.get_metric()[0].get_counter().get_value()))
             .collect()
     };
@@ -260,6 +261,54 @@ fn collectors_read_the_counters_on_every_scrape() {
     );
     pipe.counters().statements.fetch_add(7, Ordering::Relaxed);
     assert_eq!(read(&pipe)[1].1, 7.0);
+}
+
+/// A histogram series as scraped: family name, labels, sample count.
+type Series = (String, Vec<(String, String)>, u64);
+
+#[tokio::test]
+async fn transaction_waits_and_phases_show_up_in_the_collectors() {
+    let pipe = Pipe::unreachable();
+    let histograms = |pipe: &Pipe| -> Vec<Series> {
+        pipe.collectors()
+            .iter()
+            .flat_map(|c| c.collect())
+            .filter(|family| family.get_name().ends_with("_seconds"))
+            .flat_map(|family| {
+                let name = family.get_name().to_string();
+                family
+                    .get_metric()
+                    .iter()
+                    .map(|metric| {
+                        let labels = metric
+                            .get_label()
+                            .iter()
+                            .map(|l| (l.get_name().to_string(), l.get_value().to_string()))
+                            .collect();
+                        (name.clone(), labels, metric.get_histogram().get_sample_count())
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    let before = histograms(&pipe);
+    assert_eq!(before, [("pgpipe_tx_acquire_seconds".to_string(), vec![], 0)]);
+    // A failed acquire is a wait too.
+    assert!(matches!(pipe.transaction().await, Err(Error::Pool(_))));
+    pipe.observe_phase("storage.create", "lock", Duration::from_millis(3));
+    pipe.observe_phase("storage.create", "lock", Duration::from_millis(40));
+    let label = |k: &str, v: &str| (k.to_string(), v.to_string());
+    assert_eq!(
+        histograms(&pipe),
+        [
+            ("pgpipe_tx_acquire_seconds".to_string(), vec![], 1),
+            (
+                "pgpipe_tx_phase_seconds".to_string(),
+                vec![label("op", "storage.create"), label("phase", "lock")],
+                2,
+            ),
+        ]
+    );
 }
 
 #[test]

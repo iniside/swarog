@@ -7,7 +7,7 @@ mod stream;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use deadpool_postgres::{Manager, ManagerConfig, Pool, Runtime};
 use futures::future::{BoxFuture, FutureExt, Shared};
@@ -114,6 +114,7 @@ struct Inner {
     closed: AtomicBool,
     dial: Arc<DialSpec>,
     counters: Arc<Counters>,
+    timings: metrics::Timings,
     tx_pool: Pool,
 }
 
@@ -213,6 +214,7 @@ impl Pipe {
                     counters: counters.clone(),
                 }),
                 counters,
+                timings: metrics::Timings::new(),
                 tx_pool,
             }),
         })
@@ -235,9 +237,16 @@ impl Pipe {
         &self.inner.counters
     }
 
-    /// Prometheus views of [`Pipe::counters`], read on every scrape.
+    /// Prometheus views of [`Pipe::counters`], read on every scrape, and the transaction
+    /// timing histograms.
     pub fn collectors(&self) -> Vec<Box<dyn prometheus::core::Collector>> {
-        metrics::collectors(&self.inner.counters)
+        metrics::collectors(&self.inner.counters, &self.inner.timings)
+    }
+
+    /// Records the client-side time of one phase of a caller's transaction, served as
+    /// `pgpipe_tx_phase_seconds{op, phase}`.
+    pub fn observe_phase(&self, op: &str, phase: &str, took: Duration) {
+        self.inner.timings.observe_phase(op, phase, took);
     }
 
     /// Parameters carry their type, so a value the SQL casts (`$1::uuid`) can be sent as
@@ -274,7 +283,10 @@ impl Pipe {
         if self.inner.closed.load(Ordering::Acquire) {
             return Err(Error::Closed);
         }
-        self.inner.tx_pool.get().await.map_err(Error::Pool)
+        let started = Instant::now();
+        let conn = self.inner.tx_pool.get().await;
+        self.inner.timings.observe_acquire(started.elapsed());
+        conn.map_err(Error::Pool)
     }
 
     /// Stops every shared client's connection task and closes the transaction pool.
