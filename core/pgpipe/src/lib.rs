@@ -308,10 +308,10 @@ impl Pipe {
             match &state.dialing {
                 Some(dial) => dial.clone(),
                 None => {
-                    let inner = self.inner.clone();
+                    let guard = DialGuard { inner: self.inner.clone(), index, settled: false };
                     let task = tokio::spawn(async move {
-                        let outcome = dial(inner.dial.clone()).await;
-                        inner.settle(index, &outcome);
+                        let outcome = dial(guard.inner.dial.clone()).await;
+                        guard.settle(&outcome);
                         outcome
                     });
                     let dial = async move {
@@ -355,6 +355,34 @@ impl Inner {
     }
 }
 
+/// Clears its slot's `dialing` entry when the dial task ends without settling (cancelled
+/// with its runtime, or panicked), so the next call dials afresh instead of rejoining a
+/// dial that resolved to `DialError::Task`.
+struct DialGuard {
+    inner: Arc<Inner>,
+    index: usize,
+    settled: bool,
+}
+
+impl DialGuard {
+    fn settle(mut self, outcome: &Result<Arc<Live>, Arc<DialError>>) {
+        self.inner.settle(self.index, outcome);
+        self.settled = true;
+    }
+}
+
+impl Drop for DialGuard {
+    fn drop(&mut self) {
+        if !self.settled {
+            let mut state = self.inner.slots[self.index]
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.dialing = None;
+        }
+    }
+}
+
 fn values<'a>(params: &'a [Param<'a>]) -> Vec<&'a (dyn ToSql + Sync)> {
     params.iter().map(|(value, _)| *value).collect()
 }
@@ -391,7 +419,6 @@ async fn socket(spec: &DialSpec) -> Result<TcpStream, DialError> {
         .await
         .map_err(DialError::Io)?;
     stream.set_nodelay(true).map_err(DialError::Io)?;
-    // The options tokio-postgres's connect_socket.rs sets on the sockets it dials itself.
     let options = SockRef::from(&stream);
     #[cfg(target_os = "linux")]
     if let Some(timeout) = spec.config.get_tcp_user_timeout() {

@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use futures::future::join_all;
+use futures::future::{join_all, FutureExt};
 use socket2::SockRef;
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
@@ -242,4 +242,19 @@ async fn dial_abandoned_by_its_waiter_ends_at_its_deadline() {
     let err = second.await.unwrap().expect("the listener never answers");
     assert!(matches!(&err, Error::Dial(e) if matches!(**e, DialError::Timeout(_))), "{err}");
     assert_eq!(pipe.counters().dials.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn dial_task_ended_without_settling_frees_its_slot() {
+    let pipe = Pipe::unreachable();
+    let first = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    first.block_on(async { assert!(pipe.client().now_or_never().is_none()) });
+    drop(first);
+    let second = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let err = match second.block_on(pipe.client()) {
+        Ok(_) => panic!("the unreachable DSN never dials"),
+        Err(err) => err,
+    };
+    assert!(matches!(&err, Error::Dial(e) if !matches!(**e, DialError::Task(_))), "{err}");
+    assert_eq!(pipe.counters().dials.load(Ordering::Relaxed), 1);
 }
