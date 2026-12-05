@@ -156,3 +156,12 @@ server CPU per op (10-20k ops/s on one core); syscalls take about 70-110 µs per
   awaits (begin, lock, purged, count, insert, commit) takes about 8 ms on the client (p99 up to 25 ms) while
   `pg_stat_statements` shows each statement well under 1 ms, so a create holds its connection about 50 ms and four
   connections serve about 80 creates/s. Create total: p50 up to 250 ms, 4972 over 10 s, 791 over 30 s.
+- Step 5 of tokio-postgres-storage-trial, storage create as one SQL function call
+  (`storage.create_object`) on the shared clients (`run/loadgen/20261205-173832` at e1e7deae, same command as
+  Step 3, loopback worker mode). Ops in total 3 012 064 (Step 4: 2 584 318), steady about 5317 ops/s (4536),
+  server CPU mean 96.3% (96.3%), so about 181 µs per op by CPU over ops/s (213), no profile taken. Failed calls
+  1.88% (4.21%), mostly 503/`Unavailable` at a similar level on every op. Storage put: no client timeouts (2319),
+  no 409/`Conflict` (992), HTTP p50 36 ms and p99 about 5 s (47 ms, about 30 s); get 404/`NotFound` 18 (1004).
+  11890 of 12000 players finished setup (9673). Shared clients: 595 707 statements in 344 040 socket writes, 1.73 per
+  write, 4 dials; the pipe transaction pool took no acquire (14009); no QUIC redials (392). Most other ops' client
+  p50 about 280 ms (about 440 ms).

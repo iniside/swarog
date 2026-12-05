@@ -1,6 +1,6 @@
 # tokio-postgres trial: the storage request path on a pipelined client
 
-Status: in progress (Step 5: create as one function call on the shared clients)
+Status: waiting for approval (Step 5 measured; the owner rules on the exit: full migration or revert to sqlx)
 
 ## Context
 
