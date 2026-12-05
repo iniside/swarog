@@ -152,3 +152,7 @@ a full-migration plan that moves every module and the sqlx-typed core seams, or 
   off by `lock_timeout` (55P03) answers `Unavailable` "storage: object busy" (503), as authz's `busy_or_internal`
   (`modules/authz/src/service.rs:67`). Step 2 runs as two commits (part A: get, list, CAS, delete; part B: create,
   the shared owner-lock constant, the sweep/create lock tests, verifyctl).
+- Step 2 (2026-12-05): the "One authority per rule" invariant names `write_error` as the sqlx adapter. After part B
+  (b0deb1e4) no sqlx path in storage maps a SQLSTATE: create runs on the pipe transaction. The one mapping is
+  `db_verdict`, reached by `pipe_error` (shared clients) and `tx_error` (pipe transaction); the invalid-uuid check is
+  one `is_invalid_uuid` fed by `pipe_code` and `sqlx_code` (admin reads stay on sqlx).
