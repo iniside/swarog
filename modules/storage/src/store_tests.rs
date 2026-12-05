@@ -5,7 +5,29 @@ use storageapi::{Player, ACL_PRIVATE, MAX_OBJECTS_PER_OWNER};
 
 use crate::service::{decode_admin_cursor, encode_admin_cursor};
 use crate::service_tests::{rejected, Fixture, DB_LOCK};
-use crate::store::{age_secs_sql, pipe_error, tx_error, AdminObjectRow, COLUMN_CAPS};
+use crate::store::{
+    age_secs_sql, owner_lock_key, pipe_error, AdminObjectRow, CreateOutcome, COLUMN_CAPS, CREATE_SQL,
+};
+
+/// A pipe whose shared clients wait 60 s on a lock, so a test that holds one never races the
+/// default 250 ms `lock_timeout`.
+fn long_lock_pipe() -> pgpipe::Pipe {
+    pgpipe::Pipe::new(&testdb::dsn(), pgpipe::Config {
+        clients: 2,
+        tx_connections: 1,
+        connect_timeout: Duration::from_secs(10),
+        tx_wait_timeout: Duration::from_secs(10),
+        lock_timeout: Duration::from_secs(60),
+        statement_timeout: Duration::from_secs(60),
+    }).unwrap()
+}
+
+fn db_error(err: &pgpipe::Error) -> &pgpipe::tokio_postgres::error::DbError {
+    match err {
+        pgpipe::Error::Db(e) => e.as_db_error().expect("a database error"),
+        other => panic!("expected a database error, got {other}"),
+    }
+}
 
 #[tokio::test]
 async fn column_caps_match_live_checks_and_reverse_mapping_excludes_normalized_value() {
@@ -39,17 +61,15 @@ async fn column_caps_match_live_checks_and_reverse_mapping_excludes_normalized_v
         } else {
             panic!("uncovered db_verdict length CHECK {name}");
         };
-        let mut conn = f.svc.store.pipe.transaction().await.unwrap();
-        let tx = conn.transaction().await.unwrap();
-        let err = f.svc.store.insert_object_tx(&tx, &f.owners[0], &collection, &key, &value, ACL_PRIVATE).await.unwrap_err();
-        let db = err.as_db_error().unwrap();
+        let err = f.svc.store.create_object(&f.owners[0], &collection, &key, &value, ACL_PRIVATE).await.unwrap_err();
+        let db = db_error(&err);
         assert_eq!(db.code().code(), "23514");
         assert_eq!(db.constraint(), Some(name.as_str()));
-        let mapped = tx_error(err);
+        let mapped = pipe_error(err);
         assert_eq!(mapped.status, Status::Invalid);
         assert_eq!(mapped.msg, expected);
-        tx.rollback().await.unwrap();
     }
+    assert_eq!(owner_rows(&f, 0).await, 0);
     f.cleanup().await;
 }
 
@@ -57,12 +77,9 @@ async fn column_caps_match_live_checks_and_reverse_mapping_excludes_normalized_v
 async fn unmapped_acl_check_is_internal_and_bad_requested_uuid_is_none() {
     let _lock = DB_LOCK.lock().await;
     let f = Fixture::new().await;
-    let mut conn = f.svc.store.pipe.transaction().await.unwrap();
-    let tx = conn.transaction().await.unwrap();
-    let err = f.svc.store.insert_object_tx(&tx, &f.owners[0], "saves", "key", "{}", "invalid").await.unwrap_err();
-    assert_eq!(err.as_db_error().unwrap().constraint(), Some("storage_acl_check"));
-    assert_eq!(tx_error(err).status, Status::Internal);
-    tx.rollback().await.unwrap();
+    let err = f.svc.store.create_object(&f.owners[0], "saves", "key", "{}", "invalid").await.unwrap_err();
+    assert_eq!(db_error(&err).constraint(), Some("storage_acl_check"));
+    assert_eq!(pipe_error(err).status, Status::Internal);
     assert!(f.svc.store.read_visible_object("bad-uuid", "saves", "key", &f.owners[0]).await.unwrap().is_none());
     assert_eq!(pipe_error(pgpipe::Error::Closed).status, Status::Internal);
     f.cleanup().await;
@@ -92,15 +109,7 @@ async fn owner_cap_accepts_last_slot_rejects_next_and_does_not_block_cas() {
 #[tokio::test]
 async fn concurrent_cas_rechecks_version_after_waiting_on_the_row_lock() {
     let _lock = DB_LOCK.lock().await;
-    let pipe = pgpipe::Pipe::new(&testdb::dsn(), pgpipe::Config {
-        clients: 2,
-        tx_connections: 1,
-        connect_timeout: Duration::from_secs(10),
-        tx_wait_timeout: Duration::from_secs(10),
-        lock_timeout: Duration::from_secs(60),
-        statement_timeout: Duration::from_secs(60),
-    }).unwrap();
-    let f = Fixture::with_pipe(pipe).await;
+    let f = Fixture::with_pipe(long_lock_pipe()).await;
     f.put(0, "race", "0", 0, "").await.unwrap();
     let mut blocker = f.pool().begin().await.unwrap();
     let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
@@ -326,7 +335,7 @@ async fn owner_rows(f: &Fixture, n: usize) -> i64 {
 #[tokio::test]
 async fn create_behind_the_sweeps_owner_lock_reads_the_tombstone_and_inserts_nothing() {
     let _lock = DB_LOCK.lock().await;
-    let f = Fixture::new().await;
+    let f = Fixture::with_pipe(long_lock_pipe()).await;
     let mut sweep = f.pool().begin().await.unwrap();
     let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *sweep).await.unwrap();
     f.svc.store.plant_purged_player_tx(&mut sweep, &f.owners[0], "Gone#0001").await.unwrap();
@@ -347,10 +356,13 @@ async fn create_behind_the_sweeps_owner_lock_reads_the_tombstone_and_inserts_not
 async fn sweep_behind_a_creates_owner_lock_deletes_the_created_row() {
     let _lock = DB_LOCK.lock().await;
     let f = Fixture::new().await;
-    let mut conn = f.svc.store.pipe.transaction().await.unwrap();
-    let tx = conn.transaction().await.unwrap();
-    let holder: i32 = tx.query_one("SELECT pg_backend_pid()", &[]).await.unwrap().get(0);
-    f.svc.create_tx(&tx, &f.owners[0], "saves", "early", "{}", ACL_PRIVATE).await.unwrap();
+    let mut tx = f.pool().begin().await.unwrap();
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *tx).await.unwrap();
+    let (outcome, version): (String, Option<i64>) = sqlx::query_as(CREATE_SQL)
+        .bind(owner_lock_key(&f.owners[0])).bind(&f.owners[0]).bind("saves").bind("early").bind("{}")
+        .bind(ACL_PRIVATE).bind(MAX_OBJECTS_PER_OWNER)
+        .fetch_one(&mut *tx).await.unwrap();
+    assert_eq!(CreateOutcome::from_row(outcome, version), CreateOutcome::Created(1));
     let mut plant = f.pool().begin().await.unwrap();
     f.svc.store.plant_purged_player_tx(&mut plant, &f.owners[0], "Gone#0001").await.unwrap();
     plant.commit().await.unwrap();
@@ -367,6 +379,21 @@ async fn sweep_behind_a_creates_owner_lock_deletes_the_created_row() {
     let stamped: bool = sqlx::query_scalar("SELECT swept_at IS NOT NULL FROM storage.purged_players WHERE player_id = $1::uuid")
         .bind(&f.owners[0]).fetch_one(f.pool()).await.unwrap();
     assert!(stamped);
-    drop(conn);
+    f.cleanup().await;
+}
+
+#[tokio::test]
+async fn create_behind_an_owner_lock_past_the_lock_timeout_answers_busy_and_inserts_nothing() {
+    let _lock = DB_LOCK.lock().await;
+    let f = Fixture::new().await;
+    let mut holder = f.pool().begin().await.unwrap();
+    f.svc.store.lock_owner_delivery(&mut holder, &f.owners[0]).await.unwrap();
+    let created = tokio::time::timeout(Duration::from_secs(10), f.put(0, "blocked", "{}", 0, ""))
+        .await
+        .expect("the shared clients' lock_timeout must end the create's wait");
+    let err = rejected(created, Status::Unavailable);
+    assert_eq!(err.msg, "storage: object busy");
+    holder.rollback().await.unwrap();
+    assert_eq!(owner_rows(&f, 0).await, 0);
     f.cleanup().await;
 }

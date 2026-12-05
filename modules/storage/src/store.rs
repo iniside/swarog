@@ -1,6 +1,5 @@
 use opsapi::Error;
-use pgpipe::deadpool_postgres::{PoolError, Transaction};
-use pgpipe::tokio_postgres;
+use pgpipe::deadpool_postgres::PoolError;
 use pgpipe::tokio_postgres::error::{DbError, SqlState};
 use pgpipe::tokio_postgres::types::Type;
 use pgpipe::tokio_postgres::Row;
@@ -8,6 +7,7 @@ use pgpipe::Pipe;
 use sqlx::{PgConnection, PgPool};
 use storageapi::{
     ObjectSummary, StorageObject, ACL_PUBLIC_READ, MAX_COLLECTION_BYTES, MAX_KEY_BYTES,
+    MAX_OBJECTS_PER_OWNER,
 };
 
 use crate::service::encode_admin_cursor;
@@ -29,6 +29,13 @@ const _: () = assert!(MAX_COLLECTION_BYTES == 64 && MAX_KEY_BYTES == 128);
 /// `collection` and `key` sit in the primary key, a btree, so an uncapped value raises
 /// `54000` — an unmappable 500 where the contract promises 400. Their CHECKs pair with
 /// [`COLLECTION_CAP`]/[`KEY_CAP`], which word the Rust and the DB verdict identically.
+///
+/// `storage.create_object` is create in one statement: owner lock, tombstone, count, insert,
+/// in that order. It is VOLATILE, so each statement inside it takes a fresh READ COMMITTED
+/// snapshot and the tombstone check and the count see what the sweep or an earlier create
+/// committed before the lock was granted: an insert admitted past a committed tombstone is an
+/// object nothing collects, because the sweep has no second pass. The cap is a parameter,
+/// never a second literal.
 pub(crate) const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS storage;
 CREATE TABLE IF NOT EXISTS storage.objects (
@@ -51,7 +58,35 @@ CREATE TABLE IF NOT EXISTS storage.purged_players (
     handle     text NOT NULL DEFAULT '',
     created_at timestamptz NOT NULL DEFAULT now(),
     swept_at   timestamptz
-);"#;
+);
+CREATE OR REPLACE FUNCTION storage.create_object(
+    p_owner_key bigint, p_owner uuid, p_collection text, p_key text, p_value jsonb,
+    p_acl text, p_cap bigint)
+RETURNS TABLE(out_outcome text, out_version bigint)
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+    v_version bigint;
+BEGIN
+    PERFORM pg_advisory_xact_lock(p_owner_key);
+    IF EXISTS (SELECT 1 FROM storage.purged_players WHERE player_id = p_owner) THEN
+        RETURN QUERY SELECT 'purged'::text, NULL::bigint;
+        RETURN;
+    END IF;
+    IF (SELECT count(*) FROM storage.objects WHERE owner_id = p_owner) >= p_cap THEN
+        RETURN QUERY SELECT 'cap'::text, NULL::bigint;
+        RETURN;
+    END IF;
+    INSERT INTO storage.objects AS o (owner_id, collection, key, value, acl)
+    VALUES (p_owner, p_collection, p_key, p_value, p_acl)
+    ON CONFLICT DO NOTHING
+    RETURNING o.version INTO v_version;
+    IF NOT FOUND THEN
+        RETURN QUERY SELECT 'taken'::text, NULL::bigint;
+        RETURN;
+    END IF;
+    RETURN QUERY SELECT 'created'::text, v_version;
+END;
+$$;"#;
 
 /// One caller-authored text column: the caller-facing name, the byte ceiling checked in
 /// Rust before the statement, and the named column CHECK that backstops it. ONE table
@@ -103,8 +138,8 @@ impl ColumnCap {
     }
 }
 
-/// The ONE SQLSTATE verdict, which every write's adapter ([`pipe_error`] for the shared
-/// clients, [`tx_error`] for the create transaction) reaches; `None` is store trouble. A named CHECK that guards
+/// The ONE SQLSTATE verdict, which every write reaches through [`pipe_error`]; `None` is
+/// store trouble. A named CHECK that guards
 /// caller input is the caller's 400. `storage_acl_check` is absent on purpose:
 /// `service::validate_acl` decides the same closed set ahead of every statement, so the
 /// CHECK firing means the two disagree, which is a bug, not input. A row-lock wait cut off
@@ -133,11 +168,6 @@ pub(crate) fn pipe_error(err: pgpipe::Error) -> Error {
     crate::internal(err)
 }
 
-/// A create transaction's error is the pipe's `Db` error, so it takes [`pipe_error`]'s path.
-pub(crate) fn tx_error(err: tokio_postgres::Error) -> Error {
-    pipe_error(pgpipe::Error::Db(err))
-}
-
 fn pipe_db_error(err: &pgpipe::Error) -> Option<&DbError> {
     match err {
         pgpipe::Error::Db(e) | pgpipe::Error::Pool(PoolError::Backend(e)) => e.as_db_error(),
@@ -145,8 +175,9 @@ fn pipe_db_error(err: &pgpipe::Error) -> Option<&DbError> {
     }
 }
 
-/// The owner lock, ONE text for create (pipe) and the purge sweep (sqlx), keyed by
-/// [`owner_lock_key`].
+/// The purge sweep's half of the owner lock (sqlx), keyed by [`owner_lock_key`]. Create's
+/// half is the `pg_advisory_xact_lock` inside `storage.create_object` (see [`SCHEMA_DDL`]),
+/// fed by the same key through [`CREATE_SQL`].
 const OWNER_LOCK_SQL: &str = "SELECT pg_advisory_xact_lock($1)";
 
 /// Per-OWNER lock key: `MAX_OBJECTS_PER_OWNER` cannot be enforced by one statement, because
@@ -158,7 +189,7 @@ const OWNER_LOCK_SQL: &str = "SELECT pg_advisory_xact_lock($1)";
 /// collision would only over-serialize. The id is normalized to Postgres's uuid-EQUALITY
 /// form before hashing, because the row SQL is `$1::uuid`: a differently-spelled but
 /// DB-equal id must yield the SAME lock.
-fn owner_lock_key(owner_id: &str) -> i64 {
+pub(crate) fn owner_lock_key(owner_id: &str) -> i64 {
     const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0000_0100_0000_01b3;
     let hex: Vec<u8> = owner_id
@@ -173,6 +204,38 @@ fn owner_lock_key(owner_id: &str) -> i64 {
         h = h.wrapping_mul(PRIME);
     }
     h as i64
+}
+
+/// Create as one statement. The explicit casts let the same text run on the pipe (every
+/// parameter typed `TEXT` or `INT8`) and on a sqlx bind.
+pub(crate) const CREATE_SQL: &str = "SELECT out_outcome, out_version FROM storage.create_object(\
+     $1::bigint, $2::uuid, $3::text, $4::text, $5::jsonb, $6::text, $7::bigint)";
+
+/// What `storage.create_object` answers.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum CreateOutcome {
+    /// The version the new object was written at.
+    Created(i64),
+    /// The owner's deletion tombstone is committed.
+    Purged,
+    /// The owner already holds `MAX_OBJECTS_PER_OWNER` objects.
+    AtCap,
+    /// The address already holds an object.
+    Taken,
+    /// An answer this build does not know: the function and the Rust disagree.
+    Unknown(String),
+}
+
+impl CreateOutcome {
+    pub(crate) fn from_row(outcome: String, version: Option<i64>) -> CreateOutcome {
+        match (outcome.as_str(), version) {
+            ("created", Some(version)) => CreateOutcome::Created(version),
+            ("purged", None) => CreateOutcome::Purged,
+            ("cap", None) => CreateOutcome::AtCap,
+            ("taken", None) => CreateOutcome::Taken,
+            _ => CreateOutcome::Unknown(format!("{outcome}/{version:?}")),
+        }
+    }
 }
 
 /// What the CAS statement answers, from ONE snapshot of the address.
@@ -263,7 +326,8 @@ fn to_summary(row: &Row) -> ObjectSummary {
     }
 }
 
-/// The READ predicate, and a SEPARATE string from [`CAS_SQL`] and `insert_object_tx` for one
+/// The READ predicate, and a SEPARATE string from [`CAS_SQL`] and `storage.create_object`'s
+/// INSERT for one
 /// reason: this one is widened by the acl disjunction. A write path that ever shared it
 /// would make `public_read` mean public WRITE, with nothing anywhere raising an error.
 ///
@@ -321,72 +385,32 @@ impl Store {
         Ok(())
     }
 
-    /// Create's half of the owner lock, taken ON THE TX CONNECTION — a shared client would
-    /// lose the serialization — and released at commit/rollback.
-    pub(crate) async fn lock_owner_tx(
+    /// Runs [`CREATE_SQL`] as one autocommit statement on a shared client, so the owner lock
+    /// is held for that statement only.
+    pub(crate) async fn create_object(
         &self,
-        tx: &Transaction<'_>,
-        owner_id: &str,
-    ) -> Result<(), tokio_postgres::Error> {
-        let statement = tx.prepare_typed_cached(OWNER_LOCK_SQL, &[Type::INT8]).await?;
-        tx.execute(&statement, &[&owner_lock_key(owner_id)]).await?;
-        Ok(())
-    }
-
-    /// `true` once this player's deletion tombstone is committed. A plain read, no advisory
-    /// lock of its own: the caller holding the owner lock is what orders it against the
-    /// sweep, and the row is permanent, so a later statement can never stop seeing it.
-    pub(crate) async fn is_player_purged_tx(
-        &self,
-        tx: &Transaction<'_>,
-        player_id: &str,
-    ) -> Result<bool, tokio_postgres::Error> {
-        let statement = tx
-            .prepare_typed_cached(
-                "SELECT 1 FROM storage.purged_players WHERE player_id = $1::uuid",
-                &[Type::TEXT],
-            )
-            .await?;
-        Ok(tx.query_opt(&statement, &[&player_id]).await?.is_some())
-    }
-
-    pub(crate) async fn count_objects_tx(
-        &self,
-        tx: &Transaction<'_>,
-        owner_id: &str,
-    ) -> Result<i64, tokio_postgres::Error> {
-        let statement = tx
-            .prepare_typed_cached(
-                "SELECT count(*)::bigint FROM storage.objects WHERE owner_id = $1::uuid",
-                &[Type::TEXT],
-            )
-            .await?;
-        Ok(tx.query_one(&statement, &[&owner_id]).await?.get(0))
-    }
-
-    /// `None` when the address is already taken: `ON CONFLICT DO NOTHING` answers the
-    /// create-or-409 rule without ever raising a `23505`.
-    pub(crate) async fn insert_object_tx(
-        &self,
-        tx: &Transaction<'_>,
         owner_id: &str,
         collection: &str,
         key: &str,
         value: &str,
         acl: &str,
-    ) -> Result<Option<i64>, tokio_postgres::Error> {
-        let statement = tx
-            .prepare_typed_cached(
-                "INSERT INTO storage.objects (owner_id, collection, key, value, acl) \
-                 VALUES ($1::uuid, $2, $3, $4::jsonb, $5) \
-                 ON CONFLICT DO NOTHING RETURNING version",
-                &[Type::TEXT; 5],
+    ) -> Result<CreateOutcome, pgpipe::Error> {
+        let row = self
+            .pipe
+            .query_one(
+                CREATE_SQL,
+                &[
+                    (&owner_lock_key(owner_id), Type::INT8),
+                    (&owner_id, Type::TEXT),
+                    (&collection, Type::TEXT),
+                    (&key, Type::TEXT),
+                    (&value, Type::TEXT),
+                    (&acl, Type::TEXT),
+                    (&MAX_OBJECTS_PER_OWNER, Type::INT8),
+                ],
             )
             .await?;
-        let row = tx
-            .query_opt(&statement, &[&owner_id, &collection, &key, &value, &acl])
-            .await?;
-        Ok(row.map(|row| row.get(0)))
+        Ok(CreateOutcome::from_row(row.get(0), row.get(1)))
     }
 
     /// The CAS write. No advisory lock: a loser blocking on the winner's ROW lock

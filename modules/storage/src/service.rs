@@ -1,10 +1,6 @@
-use std::future::Future;
-use std::time::Instant;
-
 use async_trait::async_trait;
 use base64::Engine;
 use opsapi::{Error, Identity};
-use pgpipe::deadpool_postgres::Transaction;
 use pgpipe::Pipe;
 use sqlx::PgPool;
 use storageapi::{
@@ -13,7 +9,9 @@ use storageapi::{
     MAX_PAGE_LIMIT, MAX_VALUE_BYTES,
 };
 
-use crate::store::{pipe_error, tx_error, CasOutcome, ColumnCap, Store, COLLECTION_CAP, KEY_CAP};
+use crate::store::{
+    pipe_error, CasOutcome, ColumnCap, CreateOutcome, Store, COLLECTION_CAP, KEY_CAP,
+};
 
 /// The address verdict for a caller who may not see the object, and for one writing to an
 /// address that holds nothing: the same answer, or the write path becomes an oracle.
@@ -23,18 +21,6 @@ pub(crate) const NOT_FOUND: &str = "no such object";
 /// address's [`NOT_FOUND`]: the request is well-formed and names a real past player — what is
 /// stale is the identity it carries.
 pub(crate) const PLAYER_DELETED: &str = "this account has been deleted";
-
-/// The `op` label of create's `pgpipe_tx_phase_seconds` series.
-const CREATE_OP: &str = "storage.create";
-
-/// Awaits `step` and records its client-side time as `phase` of create, on success and on
-/// error alike.
-async fn timed<T>(pipe: &Pipe, phase: &str, step: impl Future<Output = T>) -> T {
-    let started = Instant::now();
-    let outcome = step.await;
-    pipe.observe_phase(CREATE_OP, phase, started.elapsed());
-    outcome
-}
 
 /// The ONE address verdict, worded identically for `collection` and `key`. The byte half
 /// is [`ColumnCap`]'s, so Rust and the column CHECK cannot word the limit two ways.
@@ -276,9 +262,10 @@ impl Service {
         Ok(me.to_string())
     }
 
-    /// The create half of `put`. The owner cap is counted and the row inserted under the
-    /// owner's advisory lock in ONE transaction: counting outside it is a count-then-insert
-    /// that two concurrent creates both pass.
+    /// The create half of `put`: ONE autocommit statement on a shared client, so the owner
+    /// lock is held for that statement only. Its `lock_timeout` bounds the wait behind the
+    /// sweep's owner lock, another create for the same owner or a conflicting row change,
+    /// which answers "storage: object busy" like CAS and delete.
     async fn create(
         &self,
         owner_id: &str,
@@ -287,83 +274,26 @@ impl Service {
         value: &str,
         acl: &str,
     ) -> Result<ObjectVersion, Error> {
-        let started = Instant::now();
-        let answer = self.create_on_pipe(owner_id, collection, key, value, acl).await;
-        self.store.pipe.observe_phase(CREATE_OP, "total", started.elapsed());
-        answer
-    }
-
-    async fn create_on_pipe(
-        &self,
-        owner_id: &str,
-        collection: &str,
-        key: &str,
-        value: &str,
-        acl: &str,
-    ) -> Result<ObjectVersion, Error> {
-        let pipe = &self.store.pipe;
-        let mut conn = pipe.transaction().await.map_err(pipe_error)?;
-        let tx = timed(pipe, "begin", conn.transaction()).await.map_err(tx_error)?;
-        match self.create_tx(&tx, owner_id, collection, key, value, acl).await {
-            Ok(v) => {
-                timed(pipe, "commit", tx.commit()).await.map_err(tx_error)?;
-                Ok(v)
-            }
-            Err(e) => {
-                // Released here, not by the drop's queued ROLLBACK, so the owner lock is
-                // gone before the connection goes back to the pool.
-                let _ = timed(pipe, "rollback", tx.rollback()).await;
-                Err(e)
-            }
-        }
-    }
-
-    /// Create's statements in their order — owner lock, tombstone, count, insert — on the
-    /// caller's transaction, which commits or rolls back.
-    pub(crate) async fn create_tx(
-        &self,
-        tx: &Transaction<'_>,
-        owner_id: &str,
-        collection: &str,
-        key: &str,
-        value: &str,
-        acl: &str,
-    ) -> Result<ObjectVersion, Error> {
-        let pipe = &self.store.pipe;
-        timed(pipe, "lock", self.store.lock_owner_tx(tx, owner_id)).await.map_err(tx_error)?;
-        // Read UNDER the owner lock, which is what orders it against the purge sweep: an
-        // insert admitted past a committed tombstone is an object nothing collects, because
-        // the sweep has no second pass and this module never prunes by time. The CAS half
-        // of `put` needs no such guard — it creates no row, and a row it can still find is
-        // one the sweep is yet to delete.
-        if timed(pipe, "purged", self.store.is_player_purged_tx(tx, owner_id))
+        let outcome = self
+            .store
+            .create_object(owner_id, collection, key, value, acl)
             .await
-            .map_err(tx_error)?
-        {
-            return Err(Error::conflict(PLAYER_DELETED));
-        }
-        let held =
-            timed(pipe, "count", self.store.count_objects_tx(tx, owner_id)).await.map_err(tx_error)?;
-        // An owner at the cap rewriting an address it already holds gets this 409 rather
-        // than the address-taken one: same status, misleading remedy.
-        if held >= MAX_OBJECTS_PER_OWNER {
-            return Err(Error::conflict(format!(
+            .map_err(pipe_error)?;
+        match outcome {
+            CreateOutcome::Created(version) => Ok(ObjectVersion { version }),
+            CreateOutcome::Purged => Err(Error::conflict(PLAYER_DELETED)),
+            // An owner at the cap rewriting an address it already holds gets this 409 rather
+            // than the address-taken one: same status, misleading remedy.
+            CreateOutcome::AtCap => Err(Error::conflict(format!(
                 "you already hold the maximum of {MAX_OBJECTS_PER_OWNER} objects"
-            )));
-        }
-        let created = timed(
-            pipe,
-            "insert",
-            self.store.insert_object_tx(tx, owner_id, collection, key, value, acl),
-        )
-        .await
-        .map_err(tx_error)?;
-        let Some(version) = created else {
-            return Err(Error::conflict(
+            ))),
+            CreateOutcome::Taken => Err(Error::conflict(
                 "an object already exists at this address; read it and write with its version",
-            ));
-        };
-        Ok(ObjectVersion { version })
+            )),
+            CreateOutcome::Unknown(answer) => {
+                Err(crate::internal(format!("storage.create_object answered {answer}")))
+            }
+        }
     }
 }
 

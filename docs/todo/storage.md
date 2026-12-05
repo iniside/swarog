@@ -18,7 +18,8 @@ _None._
   STORAGE-09. At 10,000 objects a create-style `put` to an address the owner
   already holds returns the "maximum of N objects" 409 instead of the
   address-taken one; same status, wrong remedy. The cap check runs before the
-  insert (`modules/storage/src/service.rs:265-272`, comment states it);
+  insert (`storage.create_object` in `modules/storage/src/store.rs` `SCHEMA_DDL`; `Service::create` in
+  `modules/storage/src/service.rs` states it);
   positive-version updates stay available
   (docs/roadmap/feature-tracker.md:320 @ fd797b3a, 2026-09-17; read at HEAD).
 
