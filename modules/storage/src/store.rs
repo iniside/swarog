@@ -1,5 +1,6 @@
 use opsapi::Error;
-use pgpipe::deadpool_postgres::PoolError;
+use pgpipe::deadpool_postgres::{PoolError, Transaction};
+use pgpipe::tokio_postgres;
 use pgpipe::tokio_postgres::error::{DbError, SqlState};
 use pgpipe::tokio_postgres::types::Type;
 use pgpipe::tokio_postgres::Row;
@@ -12,7 +13,7 @@ use storageapi::{
 use crate::service::encode_admin_cursor;
 
 /// The DDL below writes [`MAX_COLLECTION_BYTES`]/[`MAX_KEY_BYTES`] a second time, in SQL,
-/// and `write_error` words a `23514` with the RUST cap: a const raised past its CHECK would
+/// and [`db_verdict`] words a `23514` with the RUST cap: a const raised past its CHECK would
 /// answer an over-cap input with a limit it never had.
 const _: () = assert!(MAX_COLLECTION_BYTES == 64 && MAX_KEY_BYTES == 128);
 
@@ -54,7 +55,7 @@ CREATE TABLE IF NOT EXISTS storage.purged_players (
 
 /// One caller-authored text column: the caller-facing name, the byte ceiling checked in
 /// Rust before the statement, and the named column CHECK that backstops it. ONE table
-/// feeds both the pre-check and [`write_error`]'s 23514 mapping, so the Rust verdict and
+/// feeds both the pre-check and [`db_verdict`]'s 23514 mapping, so the Rust verdict and
 /// the DB's cannot word one limit two ways.
 pub(crate) struct ColumnCap {
     pub(crate) what: &'static str,
@@ -102,8 +103,8 @@ impl ColumnCap {
     }
 }
 
-/// The ONE SQLSTATE verdict, which both drivers' adapters ([`write_error`] for sqlx,
-/// [`pipe_error`] for pgpipe) call; `None` is store trouble. A named CHECK that guards
+/// The ONE SQLSTATE verdict, which every write's adapter ([`pipe_error`] for the shared
+/// clients, [`tx_error`] for the create transaction) reaches; `None` is store trouble. A named CHECK that guards
 /// caller input is the caller's 400. `storage_acl_check` is absent on purpose:
 /// `service::validate_acl` decides the same closed set ahead of every statement, so the
 /// CHECK firing means the two disagree, which is a bug, not input. A row-lock wait cut off
@@ -125,20 +126,16 @@ fn db_verdict(code: &str, constraint: Option<&str>) -> Option<Error> {
     None
 }
 
-pub(crate) fn write_error(err: sqlx::Error) -> Error {
-    if let sqlx::Error::Database(ref db) = err {
-        if let Some(verdict) = db.code().and_then(|code| db_verdict(&code, db.constraint())) {
-            return verdict;
-        }
-    }
-    crate::internal(err)
-}
-
 pub(crate) fn pipe_error(err: pgpipe::Error) -> Error {
     if let Some(verdict) = pipe_db_error(&err).and_then(|db| db_verdict(db.code().code(), db.constraint())) {
         return verdict;
     }
     crate::internal(err)
+}
+
+/// A create transaction's error is the pipe's `Db` error, so it takes [`pipe_error`]'s path.
+pub(crate) fn tx_error(err: tokio_postgres::Error) -> Error {
+    pipe_error(pgpipe::Error::Db(err))
 }
 
 fn pipe_db_error(err: &pgpipe::Error) -> Option<&DbError> {
@@ -147,6 +144,10 @@ fn pipe_db_error(err: &pgpipe::Error) -> Option<&DbError> {
         _ => None,
     }
 }
+
+/// The owner lock, ONE text for create (pipe) and the purge sweep (sqlx), keyed by
+/// [`owner_lock_key`].
+const OWNER_LOCK_SQL: &str = "SELECT pg_advisory_xact_lock($1)";
 
 /// Per-OWNER lock key: `MAX_OBJECTS_PER_OWNER` cannot be enforced by one statement, because
 /// `INSERT … WHERE (SELECT count(*)) < 10000` is a count-then-insert however it is spelled —
@@ -216,13 +217,19 @@ SELECT (SELECT version FROM upd),
 /// from a real id the caller may not see. Every other statement here binds the caller's own
 /// identity, whose shape [`crate::service::Service::caller`] settles before any of them
 /// runs, so a `22P02` on those is store trouble and propagates.
-fn is_invalid_uuid(e: &sqlx::Error) -> bool {
-    matches!(e, sqlx::Error::Database(db)
-        if db.code().as_deref() == Some(SqlState::INVALID_TEXT_REPRESENTATION.code()))
+fn is_invalid_uuid(code: Option<&str>) -> bool {
+    code == Some(SqlState::INVALID_TEXT_REPRESENTATION.code())
 }
 
-fn is_invalid_uuid_pipe(e: &pgpipe::Error) -> bool {
-    pipe_db_error(e).is_some_and(|db| db.code() == &SqlState::INVALID_TEXT_REPRESENTATION)
+fn sqlx_code(e: &sqlx::Error) -> Option<std::borrow::Cow<'_, str>> {
+    match e {
+        sqlx::Error::Database(db) => db.code(),
+        _ => None,
+    }
+}
+
+fn pipe_code(e: &pgpipe::Error) -> Option<&str> {
+    pipe_db_error(e).map(|db| db.code().code())
 }
 
 /// The listing's columns, rendered as text in SQL because the workspace's `sqlx` carries no
@@ -300,54 +307,86 @@ impl Store {
         Ok(())
     }
 
-    /// Taken ON THE TX CONNECTION — a separate pool connection would lose the
-    /// serialization — and released at commit/rollback.
-    pub(crate) async fn lock_owner_tx(
+    /// The sweep's half of the owner lock, on the delivery tx connection, released when that
+    /// transaction ends.
+    pub(crate) async fn lock_owner_delivery(
         &self,
         conn: &mut PgConnection,
         owner_id: &str,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        sqlx::query(OWNER_LOCK_SQL)
             .bind(owner_lock_key(owner_id))
             .execute(&mut *conn)
             .await?;
         Ok(())
     }
 
+    /// Create's half of the owner lock, taken ON THE TX CONNECTION — a shared client would
+    /// lose the serialization — and released at commit/rollback.
+    pub(crate) async fn lock_owner_tx(
+        &self,
+        tx: &Transaction<'_>,
+        owner_id: &str,
+    ) -> Result<(), tokio_postgres::Error> {
+        let statement = tx.prepare_typed_cached(OWNER_LOCK_SQL, &[Type::INT8]).await?;
+        tx.execute(&statement, &[&owner_lock_key(owner_id)]).await?;
+        Ok(())
+    }
+
+    /// `true` once this player's deletion tombstone is committed. A plain read, no advisory
+    /// lock of its own: the caller holding the owner lock is what orders it against the
+    /// sweep, and the row is permanent, so a later statement can never stop seeing it.
+    pub(crate) async fn is_player_purged_tx(
+        &self,
+        tx: &Transaction<'_>,
+        player_id: &str,
+    ) -> Result<bool, tokio_postgres::Error> {
+        let statement = tx
+            .prepare_typed_cached(
+                "SELECT 1 FROM storage.purged_players WHERE player_id = $1::uuid",
+                &[Type::TEXT],
+            )
+            .await?;
+        Ok(tx.query_opt(&statement, &[&player_id]).await?.is_some())
+    }
+
     pub(crate) async fn count_objects_tx(
         &self,
-        conn: &mut PgConnection,
+        tx: &Transaction<'_>,
         owner_id: &str,
-    ) -> Result<i64, sqlx::Error> {
-        sqlx::query_scalar("SELECT count(*)::bigint FROM storage.objects WHERE owner_id = $1::uuid")
-            .bind(owner_id)
-            .fetch_one(&mut *conn)
-            .await
+    ) -> Result<i64, tokio_postgres::Error> {
+        let statement = tx
+            .prepare_typed_cached(
+                "SELECT count(*)::bigint FROM storage.objects WHERE owner_id = $1::uuid",
+                &[Type::TEXT],
+            )
+            .await?;
+        Ok(tx.query_one(&statement, &[&owner_id]).await?.get(0))
     }
 
     /// `None` when the address is already taken: `ON CONFLICT DO NOTHING` answers the
     /// create-or-409 rule without ever raising a `23505`.
     pub(crate) async fn insert_object_tx(
         &self,
-        conn: &mut PgConnection,
+        tx: &Transaction<'_>,
         owner_id: &str,
         collection: &str,
         key: &str,
         value: &str,
         acl: &str,
-    ) -> Result<Option<i64>, sqlx::Error> {
-        sqlx::query_scalar(
-            "INSERT INTO storage.objects (owner_id, collection, key, value, acl) \
-             VALUES ($1::uuid, $2, $3, $4::jsonb, $5) \
-             ON CONFLICT DO NOTHING RETURNING version",
-        )
-        .bind(owner_id)
-        .bind(collection)
-        .bind(key)
-        .bind(value)
-        .bind(acl)
-        .fetch_optional(&mut *conn)
-        .await
+    ) -> Result<Option<i64>, tokio_postgres::Error> {
+        let statement = tx
+            .prepare_typed_cached(
+                "INSERT INTO storage.objects (owner_id, collection, key, value, acl) \
+                 VALUES ($1::uuid, $2, $3, $4::jsonb, $5) \
+                 ON CONFLICT DO NOTHING RETURNING version",
+                &[Type::TEXT; 5],
+            )
+            .await?;
+        let row = tx
+            .query_opt(&statement, &[&owner_id, &collection, &key, &value, &acl])
+            .await?;
+        Ok(row.map(|row| row.get(0)))
     }
 
     /// The CAS write. No advisory lock: a loser blocking on the winner's ROW lock
@@ -410,7 +449,7 @@ impl Store {
             .await;
         match row {
             Ok(row) => Ok(row.as_ref().map(to_object)),
-            Err(e) if is_invalid_uuid_pipe(&e) => Ok(None),
+            Err(e) if is_invalid_uuid(pipe_code(&e)) => Ok(None),
             Err(e) => Err(e),
         }
     }
@@ -497,21 +536,6 @@ impl Store {
         Ok(done > 0)
     }
 
-    /// `true` once this player's deletion tombstone is committed. A plain read, no advisory
-    /// lock of its own: the caller holding the owner lock is what orders it against the
-    /// sweep, and the row is permanent, so a later statement can never stop seeing it.
-    pub(crate) async fn is_player_purged_tx(
-        &self,
-        conn: &mut PgConnection,
-        player_id: &str,
-    ) -> Result<bool, sqlx::Error> {
-        let found: Option<i32> =
-            sqlx::query_scalar("SELECT 1 FROM storage.purged_players WHERE player_id = $1::uuid")
-                .bind(player_id)
-                .fetch_optional(&mut *conn)
-                .await?;
-        Ok(found.is_some())
-    }
 
     /// The purge backlog: tombstones the sweep still owes work on, and
     /// the oldest one's UTC day `YYYY-MM-DD` (`""` when nothing is outstanding).
@@ -590,7 +614,7 @@ impl Store {
         .await;
         match res {
             Ok(totals) => Ok(totals),
-            Err(e) if is_invalid_uuid(&e) => Ok((0, 0)),
+            Err(e) if is_invalid_uuid(sqlx_code(&e).as_deref()) => Ok((0, 0)),
             Err(e) => Err(e),
         }
     }
@@ -649,7 +673,7 @@ impl Store {
         };
         let mut rows = match res {
             Ok(rows) => rows,
-            Err(e) if is_invalid_uuid(&e) => Vec::new(),
+            Err(e) if is_invalid_uuid(sqlx_code(&e).as_deref()) => Vec::new(),
             Err(e) => return Err(e),
         };
         let has_more = rows.len() > limit;

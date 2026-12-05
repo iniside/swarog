@@ -91,7 +91,7 @@ impl Service {
         let mut swept = 0usize;
         for (player_id,) in &due {
             self.store
-                .lock_owner_tx(&mut *conn, player_id)
+                .lock_owner_delivery(&mut *conn, player_id)
                 .await
                 .map_err(BusError::transport)?;
             self.store

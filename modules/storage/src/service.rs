@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use base64::Engine;
 use opsapi::{Error, Identity};
+use pgpipe::deadpool_postgres::Transaction;
 use pgpipe::Pipe;
 use sqlx::PgPool;
 use storageapi::{
@@ -9,7 +10,7 @@ use storageapi::{
     MAX_PAGE_LIMIT, MAX_VALUE_BYTES,
 };
 
-use crate::store::{pipe_error, write_error, CasOutcome, ColumnCap, Store, COLLECTION_CAP, KEY_CAP};
+use crate::store::{pipe_error, tx_error, CasOutcome, ColumnCap, Store, COLLECTION_CAP, KEY_CAP};
 
 /// The address verdict for a caller who may not see the object, and for one writing to an
 /// address that holds nothing: the same answer, or the write path becomes an oracle.
@@ -271,61 +272,61 @@ impl Service {
         value: &str,
         acl: &str,
     ) -> Result<ObjectVersion, Error> {
-        let mut tx = self.store.pool.begin().await.map_err(write_error)?;
-        let created: Result<ObjectVersion, Error> = async {
-            self.store
-                .lock_owner_tx(&mut tx, owner_id)
-                .await
-                .map_err(write_error)?;
-            // Read UNDER the owner lock, which is what orders it against the purge sweep: an
-            // insert admitted past a committed tombstone is an object nothing collects, because
-            // the sweep has no second pass and this module never prunes by time. The CAS half
-            // of `put` needs no such guard — it creates no row, and a row it can still find is
-            // one the sweep is yet to delete.
-            if self
-                .store
-                .is_player_purged_tx(&mut tx, owner_id)
-                .await
-                .map_err(write_error)?
-            {
-                return Err(Error::conflict(PLAYER_DELETED));
-            }
-            let held = self
-                .store
-                .count_objects_tx(&mut tx, owner_id)
-                .await
-                .map_err(write_error)?;
-            // An owner at the cap rewriting an address it already holds gets this 409 rather
-            // than the address-taken one: same status, misleading remedy.
-            if held >= MAX_OBJECTS_PER_OWNER {
-                return Err(Error::conflict(format!(
-                    "you already hold the maximum of {MAX_OBJECTS_PER_OWNER} objects"
-                )));
-            }
-            let created = self
-                .store
-                .insert_object_tx(&mut tx, owner_id, collection, key, value, acl)
-                .await
-                .map_err(write_error)?;
-            let Some(version) = created else {
-                return Err(Error::conflict(
-                    "an object already exists at this address; read it and write with its version",
-                ));
-            };
-            Ok(ObjectVersion { version })
-        }
-        .await;
-        match created {
+        let mut conn = self.store.pipe.transaction().await.map_err(pipe_error)?;
+        let tx = conn.transaction().await.map_err(tx_error)?;
+        match self.create_tx(&tx, owner_id, collection, key, value, acl).await {
             Ok(v) => {
-                tx.commit().await.map_err(write_error)?;
+                tx.commit().await.map_err(tx_error)?;
                 Ok(v)
             }
             Err(e) => {
-                // sqlx defers a dropped tx's ROLLBACK, which would keep the owner lock held.
+                // Released here, not by the drop's queued ROLLBACK, so the owner lock is
+                // gone before the connection goes back to the pool.
                 let _ = tx.rollback().await;
                 Err(e)
             }
         }
+    }
+
+    /// Create's statements in their order — owner lock, tombstone, count, insert — on the
+    /// caller's transaction, which commits or rolls back.
+    pub(crate) async fn create_tx(
+        &self,
+        tx: &Transaction<'_>,
+        owner_id: &str,
+        collection: &str,
+        key: &str,
+        value: &str,
+        acl: &str,
+    ) -> Result<ObjectVersion, Error> {
+        self.store.lock_owner_tx(tx, owner_id).await.map_err(tx_error)?;
+        // Read UNDER the owner lock, which is what orders it against the purge sweep: an
+        // insert admitted past a committed tombstone is an object nothing collects, because
+        // the sweep has no second pass and this module never prunes by time. The CAS half
+        // of `put` needs no such guard — it creates no row, and a row it can still find is
+        // one the sweep is yet to delete.
+        if self.store.is_player_purged_tx(tx, owner_id).await.map_err(tx_error)? {
+            return Err(Error::conflict(PLAYER_DELETED));
+        }
+        let held = self.store.count_objects_tx(tx, owner_id).await.map_err(tx_error)?;
+        // An owner at the cap rewriting an address it already holds gets this 409 rather
+        // than the address-taken one: same status, misleading remedy.
+        if held >= MAX_OBJECTS_PER_OWNER {
+            return Err(Error::conflict(format!(
+                "you already hold the maximum of {MAX_OBJECTS_PER_OWNER} objects"
+            )));
+        }
+        let created = self
+            .store
+            .insert_object_tx(tx, owner_id, collection, key, value, acl)
+            .await
+            .map_err(tx_error)?;
+        let Some(version) = created else {
+            return Err(Error::conflict(
+                "an object already exists at this address; read it and write with its version",
+            ));
+        };
+        Ok(ObjectVersion { version })
     }
 }
 

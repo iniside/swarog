@@ -5,7 +5,7 @@ use storageapi::{Player, ACL_PRIVATE, MAX_OBJECTS_PER_OWNER};
 
 use crate::service::{decode_admin_cursor, encode_admin_cursor};
 use crate::service_tests::{rejected, Fixture, DB_LOCK};
-use crate::store::{age_secs_sql, write_error, AdminObjectRow, COLUMN_CAPS};
+use crate::store::{age_secs_sql, pipe_error, tx_error, AdminObjectRow, COLUMN_CAPS};
 
 #[tokio::test]
 async fn column_caps_match_live_checks_and_reverse_mapping_excludes_normalized_value() {
@@ -37,14 +37,15 @@ async fn column_caps_match_live_checks_and_reverse_mapping_excludes_normalized_v
         } else if name == "storage_value_len_check" {
             ("saves".into(), "check".into(), format!("[{}]", vec!["1e100"; 1400].join(",")), "value is too large once normalized as json".into())
         } else {
-            panic!("uncovered write_error length CHECK {name}");
+            panic!("uncovered db_verdict length CHECK {name}");
         };
-        let mut tx = f.pool().begin().await.unwrap();
-        let err = f.svc.store.insert_object_tx(&mut tx, &f.owners[0], &collection, &key, &value, ACL_PRIVATE).await.unwrap_err();
-        let db = err.as_database_error().unwrap();
-        assert_eq!(db.code().as_deref(), Some("23514"));
+        let mut conn = f.svc.store.pipe.transaction().await.unwrap();
+        let tx = conn.transaction().await.unwrap();
+        let err = f.svc.store.insert_object_tx(&tx, &f.owners[0], &collection, &key, &value, ACL_PRIVATE).await.unwrap_err();
+        let db = err.as_db_error().unwrap();
+        assert_eq!(db.code().code(), "23514");
         assert_eq!(db.constraint(), Some(name.as_str()));
-        let mapped = write_error(err);
+        let mapped = tx_error(err);
         assert_eq!(mapped.status, Status::Invalid);
         assert_eq!(mapped.msg, expected);
         tx.rollback().await.unwrap();
@@ -56,13 +57,14 @@ async fn column_caps_match_live_checks_and_reverse_mapping_excludes_normalized_v
 async fn unmapped_acl_check_is_internal_and_bad_requested_uuid_is_none() {
     let _lock = DB_LOCK.lock().await;
     let f = Fixture::new().await;
-    let mut tx = f.pool().begin().await.unwrap();
-    let err = f.svc.store.insert_object_tx(&mut tx, &f.owners[0], "saves", "key", "{}", "invalid").await.unwrap_err();
-    assert_eq!(err.as_database_error().unwrap().constraint(), Some("storage_acl_check"));
-    assert_eq!(write_error(err).status, Status::Internal);
+    let mut conn = f.svc.store.pipe.transaction().await.unwrap();
+    let tx = conn.transaction().await.unwrap();
+    let err = f.svc.store.insert_object_tx(&tx, &f.owners[0], "saves", "key", "{}", "invalid").await.unwrap_err();
+    assert_eq!(err.as_db_error().unwrap().constraint(), Some("storage_acl_check"));
+    assert_eq!(tx_error(err).status, Status::Internal);
     tx.rollback().await.unwrap();
     assert!(f.svc.store.read_visible_object("bad-uuid", "saves", "key", &f.owners[0]).await.unwrap().is_none());
-    assert_eq!(write_error(sqlx::Error::PoolClosed).status, Status::Internal);
+    assert_eq!(pipe_error(pgpipe::Error::Closed).status, Status::Internal);
     f.cleanup().await;
 }
 
@@ -301,4 +303,70 @@ fn admin_cursor_round_trips_and_rejects_what_cannot_reach_a_bind() {
     ] {
         assert_eq!(decode_admin_cursor(&bad).unwrap_err().status, Status::Invalid, "{bad}");
     }
+}
+
+/// Waits until some session's advisory lock request is blocked behind `holder`'s.
+async fn wait_behind_owner_lock(pool: &sqlx::PgPool, holder: i32) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND $1 = ANY(pg_blocking_pids(pid)))",
+            ).bind(holder).fetch_one(pool).await.unwrap();
+            if waiting { break; }
+            tokio::task::yield_now().await;
+        }
+    }).await.expect("a session must wait on the held owner lock");
+}
+
+async fn owner_rows(f: &Fixture, n: usize) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM storage.objects WHERE owner_id = $1::uuid")
+        .bind(&f.owners[n]).fetch_one(f.pool()).await.unwrap()
+}
+
+#[tokio::test]
+async fn create_behind_the_sweeps_owner_lock_reads_the_tombstone_and_inserts_nothing() {
+    let _lock = DB_LOCK.lock().await;
+    let f = Fixture::new().await;
+    let mut sweep = f.pool().begin().await.unwrap();
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *sweep).await.unwrap();
+    f.svc.store.plant_purged_player_tx(&mut sweep, &f.owners[0], "Gone#0001").await.unwrap();
+    f.svc.sweep_purged_players(&mut sweep).await.unwrap();
+    let create = f.put(0, "late", "{}", 0, "");
+    let release = async {
+        wait_behind_owner_lock(f.pool(), holder).await;
+        sweep.commit().await.unwrap();
+    };
+    let (created, ()) = tokio::join!(create, release);
+    let err = rejected(created, Status::Conflict);
+    assert_eq!(err.msg, crate::service::PLAYER_DELETED);
+    assert_eq!(owner_rows(&f, 0).await, 0);
+    f.cleanup().await;
+}
+
+#[tokio::test]
+async fn sweep_behind_a_creates_owner_lock_deletes_the_created_row() {
+    let _lock = DB_LOCK.lock().await;
+    let f = Fixture::new().await;
+    let mut conn = f.svc.store.pipe.transaction().await.unwrap();
+    let tx = conn.transaction().await.unwrap();
+    let holder: i32 = tx.query_one("SELECT pg_backend_pid()", &[]).await.unwrap().get(0);
+    f.svc.create_tx(&tx, &f.owners[0], "saves", "early", "{}", ACL_PRIVATE).await.unwrap();
+    let mut plant = f.pool().begin().await.unwrap();
+    f.svc.store.plant_purged_player_tx(&mut plant, &f.owners[0], "Gone#0001").await.unwrap();
+    plant.commit().await.unwrap();
+    let mut sweep = f.pool().begin().await.unwrap();
+    let swept = f.svc.sweep_purged_players(&mut sweep);
+    let release = async {
+        wait_behind_owner_lock(f.pool(), holder).await;
+        tx.commit().await.unwrap();
+    };
+    let (swept, ()) = tokio::join!(swept, release);
+    swept.unwrap();
+    sweep.commit().await.unwrap();
+    assert_eq!(owner_rows(&f, 0).await, 0);
+    let stamped: bool = sqlx::query_scalar("SELECT swept_at IS NOT NULL FROM storage.purged_players WHERE player_id = $1::uuid")
+        .bind(&f.owners[0]).fetch_one(f.pool()).await.unwrap();
+    assert!(stamped);
+    drop(conn);
+    f.cleanup().await;
 }
