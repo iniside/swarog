@@ -31,6 +31,7 @@ members = [
     "core/controlplane",
     "core/controlplane-rpc",
     "core/admin",
+    "core/pgpipe",
     # Tooling — codegen + the dev-CA minter (Go's tools/).
     "tools/rpc-macro",
     "tools/rpc-contract-model",
@@ -257,6 +258,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 futures = "0.3"
 proptest = "1"
+tokio-postgres = "0.7"
+deadpool-postgres = "0.14"
 # HTTP client for the accounts module (Epic JWKS fetch + OAuth code exchange).
 # rustls to align with the edge stack's TLS; default (native-tls) features off.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
@@ -372,6 +375,7 @@ httpmw = { path = "core/httpmw" }
 controlplane = { path = "core/controlplane" }
 controlplanerpc = { path = "core/controlplane-rpc" }
 admin = { path = "core/admin" }
+pgpipe = { path = "core/pgpipe" }
 
 # ---- Tooling (tools/): the #[rpc] codegen. ----
 rpc-macro = { path = "tools/rpc-macro" }
