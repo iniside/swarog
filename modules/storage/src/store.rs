@@ -1,4 +1,9 @@
 use opsapi::Error;
+use pgpipe::deadpool_postgres::PoolError;
+use pgpipe::tokio_postgres::error::{DbError, SqlState};
+use pgpipe::tokio_postgres::types::Type;
+use pgpipe::tokio_postgres::Row;
+use pgpipe::Pipe;
 use sqlx::{PgConnection, PgPool};
 use storageapi::{
     ObjectSummary, StorageObject, ACL_PUBLIC_READ, MAX_COLLECTION_BYTES, MAX_KEY_BYTES,
@@ -97,22 +102,50 @@ impl ColumnCap {
     }
 }
 
-/// The ONE `sqlx::Error` verdict for the write path. An unnamed failure is store trouble;
-/// a named CHECK that guards caller input is the caller's 400. `storage_acl_check` is
-/// absent on purpose: `service::validate_acl` decides the same closed set ahead of every
-/// statement, so the CHECK firing means the two disagree, which is a bug, not input.
+/// The ONE SQLSTATE verdict, which both drivers' adapters ([`write_error`] for sqlx,
+/// [`pipe_error`] for pgpipe) call; `None` is store trouble. A named CHECK that guards
+/// caller input is the caller's 400. `storage_acl_check` is absent on purpose:
+/// `service::validate_acl` decides the same closed set ahead of every statement, so the
+/// CHECK firing means the two disagree, which is a bug, not input. A row-lock wait cut off
+/// by the shared clients' `lock_timeout` is Unavailable, as in authz.
+fn db_verdict(code: &str, constraint: Option<&str>) -> Option<Error> {
+    if code == SqlState::CHECK_VIOLATION.code() {
+        let name = constraint?;
+        if let Some(cap) = ColumnCap::by_constraint(name) {
+            return Some(cap.rejected());
+        }
+        if name == VALUE_LEN_CHECK {
+            return Some(Error::invalid("value is too large once normalized as json"));
+        }
+        return None;
+    }
+    if code == SqlState::LOCK_NOT_AVAILABLE.code() {
+        return Some(Error::unavailable("storage: object busy"));
+    }
+    None
+}
+
 pub(crate) fn write_error(err: sqlx::Error) -> Error {
     if let sqlx::Error::Database(ref db) = err {
-        if db.code().as_deref() == Some("23514") {
-            if let Some(cap) = db.constraint().and_then(ColumnCap::by_constraint) {
-                return cap.rejected();
-            }
-            if db.constraint() == Some(VALUE_LEN_CHECK) {
-                return Error::invalid("value is too large once normalized as json");
-            }
+        if let Some(verdict) = db.code().and_then(|code| db_verdict(&code, db.constraint())) {
+            return verdict;
         }
     }
     crate::internal(err)
+}
+
+pub(crate) fn pipe_error(err: pgpipe::Error) -> Error {
+    if let Some(verdict) = pipe_db_error(&err).and_then(|db| db_verdict(db.code().code(), db.constraint())) {
+        return verdict;
+    }
+    crate::internal(err)
+}
+
+fn pipe_db_error(err: &pgpipe::Error) -> Option<&DbError> {
+    match err {
+        pgpipe::Error::Db(e) | pgpipe::Error::Pool(PoolError::Backend(e)) => e.as_db_error(),
+        _ => None,
+    }
 }
 
 /// Per-OWNER lock key: `MAX_OBJECTS_PER_OWNER` cannot be enforced by one statement, because
@@ -184,7 +217,12 @@ SELECT (SELECT version FROM upd),
 /// identity, whose shape [`crate::service::Service::caller`] settles before any of them
 /// runs, so a `22P02` on those is store trouble and propagates.
 fn is_invalid_uuid(e: &sqlx::Error) -> bool {
-    matches!(e, sqlx::Error::Database(db) if db.code().as_deref() == Some("22P02"))
+    matches!(e, sqlx::Error::Database(db)
+        if db.code().as_deref() == Some(SqlState::INVALID_TEXT_REPRESENTATION.code()))
+}
+
+fn is_invalid_uuid_pipe(e: &pgpipe::Error) -> bool {
+    pipe_db_error(e).is_some_and(|db| db.code() == &SqlState::INVALID_TEXT_REPRESENTATION)
 }
 
 /// The listing's columns, rendered as text in SQL because the workspace's `sqlx` carries no
@@ -194,30 +232,27 @@ const SUMMARY_COLS: &str = r#"collection, key, version, acl,
        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
        to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')"#;
 
-type ObjectRow = (String, String, String, String, i64, String, String, String);
-type SummaryRow = (String, String, i64, String, String, String);
-
-fn to_object(row: ObjectRow) -> StorageObject {
+fn to_object(row: &Row) -> StorageObject {
     StorageObject {
-        owner_id: row.0,
-        collection: row.1,
-        key: row.2,
-        value: row.3,
-        version: row.4,
-        acl: row.5,
-        created_at: row.6,
-        updated_at: row.7,
+        owner_id: row.get(0),
+        collection: row.get(1),
+        key: row.get(2),
+        value: row.get(3),
+        version: row.get(4),
+        acl: row.get(5),
+        created_at: row.get(6),
+        updated_at: row.get(7),
     }
 }
 
-fn to_summary(row: SummaryRow) -> ObjectSummary {
+fn to_summary(row: &Row) -> ObjectSummary {
     ObjectSummary {
-        collection: row.0,
-        key: row.1,
-        version: row.2,
-        acl: row.3,
-        created_at: row.4,
-        updated_at: row.5,
+        collection: row.get(0),
+        key: row.get(1),
+        version: row.get(2),
+        acl: row.get(3),
+        created_at: row.get(4),
+        updated_at: row.get(5),
     }
 }
 
@@ -243,6 +278,7 @@ SELECT owner_id::text, collection, key, value::text, version, acl,
 
 pub(crate) struct Store {
     pub(crate) pool: PgPool,
+    pub(crate) pipe: Pipe,
 }
 
 impl Store {
@@ -327,16 +363,22 @@ impl Store {
         value: &str,
         expected_version: i64,
         acl: Option<&str>,
-    ) -> Result<CasOutcome, sqlx::Error> {
-        let (updated, exists) = sqlx::query_as::<_, (Option<i64>, bool)>(CAS_SQL)
-            .bind(owner_id)
-            .bind(collection)
-            .bind(key)
-            .bind(value)
-            .bind(expected_version)
-            .bind(acl)
-            .fetch_one(&self.pool)
+    ) -> Result<CasOutcome, pgpipe::Error> {
+        let row = self
+            .pipe
+            .query_one(
+                CAS_SQL,
+                &[
+                    (&owner_id, Type::TEXT),
+                    (&collection, Type::TEXT),
+                    (&key, Type::TEXT),
+                    (&value, Type::TEXT),
+                    (&expected_version, Type::INT8),
+                    (&acl, Type::TEXT),
+                ],
+            )
             .await?;
+        let (updated, exists): (Option<i64>, bool) = (row.get(0), row.get(1));
         Ok(match (updated, exists) {
             (Some(version), _) => CasOutcome::Updated(version),
             (None, true) => CasOutcome::Stale,
@@ -352,18 +394,23 @@ impl Store {
         collection: &str,
         key: &str,
         caller_id: &str,
-    ) -> Result<Option<StorageObject>, sqlx::Error> {
-        let row = sqlx::query_as::<_, ObjectRow>(VISIBLE_SQL)
-            .bind(owner_id)
-            .bind(collection)
-            .bind(key)
-            .bind(caller_id)
-            .bind(ACL_PUBLIC_READ)
-            .fetch_optional(&self.pool)
+    ) -> Result<Option<StorageObject>, pgpipe::Error> {
+        let row = self
+            .pipe
+            .query_opt(
+                VISIBLE_SQL,
+                &[
+                    (&owner_id, Type::TEXT),
+                    (&collection, Type::TEXT),
+                    (&key, Type::TEXT),
+                    (&caller_id, Type::TEXT),
+                    (&ACL_PUBLIC_READ, Type::TEXT),
+                ],
+            )
             .await;
         match row {
-            Ok(row) => Ok(row.map(to_object)),
-            Err(e) if is_invalid_uuid(&e) => Ok(None),
+            Ok(row) => Ok(row.as_ref().map(to_object)),
+            Err(e) if is_invalid_uuid_pipe(&e) => Ok(None),
             Err(e) => Err(e),
         }
     }
@@ -392,37 +439,41 @@ impl Store {
         collection: &str,
         after: Option<(&str, &str)>,
         limit: i64,
-    ) -> Result<Vec<ObjectSummary>, sqlx::Error> {
+    ) -> Result<Vec<ObjectSummary>, pgpipe::Error> {
         let rows = match after {
             Some((created_at, key)) => {
-                sqlx::query_as::<_, SummaryRow>(sqlx::AssertSqlSafe(format!(
-                    "SELECT {SUMMARY_COLS} FROM storage.objects \
-                      WHERE owner_id = $1::uuid AND collection = $2 \
-                        AND (created_at, key) < ($3::timestamptz, $4) \
-                      ORDER BY created_at DESC, key DESC LIMIT $5"
-                )))
-                .bind(owner_id)
-                .bind(collection)
-                .bind(created_at)
-                .bind(key)
-                .bind(limit)
-                .fetch_all(&self.pool)
-                .await
+                self.pipe
+                    .query(
+                        &format!(
+                            "SELECT {SUMMARY_COLS} FROM storage.objects \
+                              WHERE owner_id = $1::uuid AND collection = $2 \
+                                AND (created_at, key) < ($3::timestamptz, $4) \
+                              ORDER BY created_at DESC, key DESC LIMIT $5"
+                        ),
+                        &[
+                            (&owner_id, Type::TEXT),
+                            (&collection, Type::TEXT),
+                            (&created_at, Type::TEXT),
+                            (&key, Type::TEXT),
+                            (&limit, Type::INT8),
+                        ],
+                    )
+                    .await
             }
             None => {
-                sqlx::query_as::<_, SummaryRow>(sqlx::AssertSqlSafe(format!(
-                    "SELECT {SUMMARY_COLS} FROM storage.objects \
-                      WHERE owner_id = $1::uuid AND collection = $2 \
-                      ORDER BY created_at DESC, key DESC LIMIT $3"
-                )))
-                .bind(owner_id)
-                .bind(collection)
-                .bind(limit)
-                .fetch_all(&self.pool)
-                .await
+                self.pipe
+                    .query(
+                        &format!(
+                            "SELECT {SUMMARY_COLS} FROM storage.objects \
+                              WHERE owner_id = $1::uuid AND collection = $2 \
+                              ORDER BY created_at DESC, key DESC LIMIT $3"
+                        ),
+                        &[(&owner_id, Type::TEXT), (&collection, Type::TEXT), (&limit, Type::INT8)],
+                    )
+                    .await
             }
         }?;
-        Ok(rows.into_iter().map(to_summary).collect())
+        Ok(rows.iter().map(to_summary).collect())
     }
 
     /// Drops one of the caller's OWN objects; `false` when the address holds nothing it owns.
@@ -434,17 +485,16 @@ impl Store {
         owner_id: &str,
         collection: &str,
         key: &str,
-    ) -> Result<bool, sqlx::Error> {
-        let done = sqlx::query(
-            "DELETE FROM storage.objects \
-              WHERE owner_id = $1::uuid AND collection = $2 AND key = $3",
-        )
-        .bind(owner_id)
-        .bind(collection)
-        .bind(key)
-        .execute(&self.pool)
-        .await?;
-        Ok(done.rows_affected() > 0)
+    ) -> Result<bool, pgpipe::Error> {
+        let done = self
+            .pipe
+            .execute(
+                "DELETE FROM storage.objects \
+                  WHERE owner_id = $1::uuid AND collection = $2 AND key = $3",
+                &[(&owner_id, Type::TEXT), (&collection, Type::TEXT), (&key, Type::TEXT)],
+            )
+            .await?;
+        Ok(done > 0)
     }
 
     /// `true` once this player's deletion tombstone is committed. A plain read, no advisory

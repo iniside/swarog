@@ -28,6 +28,7 @@ accountsevents = { workspace = true }
 schedulerevents = { workspace = true }
 bus = { workspace = true }
 sqlx = { workspace = true }
+pgpipe = { workspace = true }
 anyhow = { workspace = true }
 base64 = { workspace = true }
 async-trait = { workspace = true }

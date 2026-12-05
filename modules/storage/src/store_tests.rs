@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use opsapi::Status;
 use storageapi::{Player, ACL_PRIVATE, MAX_OBJECTS_PER_OWNER};
 
@@ -88,7 +90,15 @@ async fn owner_cap_accepts_last_slot_rejects_next_and_does_not_block_cas() {
 #[tokio::test]
 async fn concurrent_cas_rechecks_version_after_waiting_on_the_row_lock() {
     let _lock = DB_LOCK.lock().await;
-    let f = Fixture::new().await;
+    let pipe = pgpipe::Pipe::new(&testdb::dsn(), pgpipe::Config {
+        clients: 2,
+        tx_connections: 1,
+        connect_timeout: Duration::from_secs(10),
+        tx_wait_timeout: Duration::from_secs(10),
+        lock_timeout: Duration::from_secs(60),
+        statement_timeout: Duration::from_secs(60),
+    }).unwrap();
+    let f = Fixture::with_pipe(pipe).await;
     f.put(0, "race", "0", 0, "").await.unwrap();
     let mut blocker = f.pool().begin().await.unwrap();
     let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
@@ -121,6 +131,28 @@ async fn concurrent_cas_rechecks_version_after_waiting_on_the_row_lock() {
     };
     let actual = f.get(0, "race", "").await.unwrap();
     assert_eq!((actual.version, actual.value.as_str()), (2, winner));
+    f.cleanup().await;
+}
+
+#[tokio::test]
+async fn pipe_writes_map_lock_timeout_to_busy_and_checks_through_the_shared_verdict() {
+    let _lock = DB_LOCK.lock().await;
+    let f = Fixture::new().await;
+    f.put(0, "held", "0", 0, "").await.unwrap();
+    let mut blocker = f.pool().begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM storage.objects WHERE owner_id = $1::uuid FOR UPDATE")
+        .bind(&f.owners[0]).execute(&mut *blocker).await.unwrap();
+    let busy = rejected(f.put(0, "held", "1", 1, "").await, Status::Unavailable);
+    assert_eq!(busy.msg, "storage: object busy");
+    let busy = rejected(f.svc.delete(f.id(0), "saves".into(), "held".into()).await, Status::Unavailable);
+    assert_eq!(busy.msg, "storage: object busy");
+    blocker.rollback().await.unwrap();
+    let held = f.get(0, "held", "").await.unwrap();
+    assert_eq!((held.version, held.value.as_str()), (1, "0"));
+    let oversized = format!("[{}]", vec!["1e100"; 1400].join(","));
+    let err = rejected(f.put(0, "held", &oversized, 1, "").await, Status::Invalid);
+    assert_eq!(err.msg, "value is too large once normalized as json");
+    assert_eq!(f.put(0, "held", "1", 1, "").await.unwrap().version, 2);
     f.cleanup().await;
 }
 

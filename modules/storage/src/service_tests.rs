@@ -14,9 +14,13 @@ pub(crate) struct Fixture {
 
 impl Fixture {
     pub(crate) async fn new() -> Self {
+        Fixture::with_pipe(testdb::test_pipe().await.expect("live Postgres required")).await
+    }
+
+    pub(crate) async fn with_pipe(pipe: pgpipe::Pipe) -> Self {
         assert!(!testdb::skip_allowed(), "storage tests require strict testdb");
         let pool = testdb::test_pool().await.expect("live Postgres required");
-        let svc = Service::new(pool);
+        let svc = Service::new(pool, pipe);
         svc.store.migrate().await.unwrap();
         let owners = sqlx::query_scalar("SELECT gen_random_uuid()::text FROM generate_series(1, 2)")
             .fetch_all(&svc.store.pool).await.unwrap();
@@ -46,7 +50,14 @@ impl Fixture {
                 .bind(owner).execute(self.pool()).await.unwrap();
         }
         self.pool().close().await;
+        self.svc.store.pipe.close();
     }
+}
+
+pub(crate) fn closed_pipe() -> pgpipe::Pipe {
+    let pipe = pgpipe::Pipe::unreachable();
+    pipe.close();
+    pipe
 }
 
 pub(crate) fn rejected<T: std::fmt::Debug>(result: Result<T, Error>, status: Status) -> Error {
@@ -134,7 +145,7 @@ async fn versions_above_i32_survive_put_get_and_list() {
 async fn validation_rejects_before_touching_a_closed_pool() {
     let pool = sqlx::postgres::PgPoolOptions::new().connect_lazy(testdb::DEFAULT_DSN).unwrap();
     pool.close().await;
-    let svc = Service::new(pool);
+    let svc = Service::new(pool, closed_pipe());
     let id = Identity::player("aabbccdd-1234-5678-90ab-aabbccddeeff");
     for (collection, key, value, version, acl) in [
         ("saves".into(), "save".into(), "{".into(), 0, ""),
@@ -159,7 +170,7 @@ async fn validation_rejects_before_touching_a_closed_pool() {
 async fn all_operations_classify_absent_and_malformed_caller_before_sql() {
     let pool = sqlx::postgres::PgPoolOptions::new().connect_lazy(testdb::DEFAULT_DSN).unwrap();
     pool.close().await;
-    let svc = Service::new(pool);
+    let svc = Service::new(pool, closed_pipe());
     for (id, status) in [(Identity::none(), Status::Unauthorized), (Identity::player("dev-player"), Status::Internal)] {
         rejected(svc.put(id.clone(), "saves".into(), "key".into(), "{}".into(), 0, "".into()).await, status);
         rejected(svc.get(id.clone(), "saves".into(), "key".into(), "".into()).await, status);

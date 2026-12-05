@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use base64::Engine;
 use opsapi::{Error, Identity};
+use pgpipe::Pipe;
 use sqlx::PgPool;
 use storageapi::{
     is_legal_segment, ObjectPage, ObjectVersion, Player, StorageObject, ACL_PRIVATE,
@@ -8,7 +9,7 @@ use storageapi::{
     MAX_PAGE_LIMIT, MAX_VALUE_BYTES,
 };
 
-use crate::store::{write_error, CasOutcome, ColumnCap, Store, COLLECTION_CAP, KEY_CAP};
+use crate::store::{pipe_error, write_error, CasOutcome, ColumnCap, Store, COLLECTION_CAP, KEY_CAP};
 
 /// The address verdict for a caller who may not see the object, and for one writing to an
 /// address that holds nothing: the same answer, or the write path becomes an oracle.
@@ -239,9 +240,9 @@ pub struct Service {
 }
 
 impl Service {
-    pub fn new(pool: PgPool) -> Service {
+    pub fn new(pool: PgPool, pipe: Pipe) -> Service {
         Service {
-            store: Store { pool },
+            store: Store { pool, pipe },
         }
     }
 
@@ -354,7 +355,7 @@ impl Player for Service {
             .store
             .cas_object(&me, &collection, &key, &value, expected_version, acl)
             .await
-            .map_err(write_error)?;
+            .map_err(pipe_error)?;
         match outcome {
             CasOutcome::Updated(version) => Ok(ObjectVersion { version }),
             CasOutcome::Stale => Err(Error::conflict(
@@ -384,7 +385,7 @@ impl Player for Service {
         self.store
             .read_visible_object(owner, &collection, &key, &me)
             .await
-            .map_err(crate::internal)?
+            .map_err(pipe_error)?
             .ok_or_else(|| Error::not_found(NOT_FOUND))
     }
 
@@ -400,7 +401,7 @@ impl Player for Service {
             .store
             .delete_object(&me, &collection, &key)
             .await
-            .map_err(crate::internal)?;
+            .map_err(pipe_error)?;
         if !dropped {
             return Err(Error::not_found(NOT_FOUND));
         }
@@ -427,7 +428,7 @@ impl Player for Service {
                 limit + 1,
             )
             .await
-            .map_err(crate::internal)?;
+            .map_err(pipe_error)?;
         // One row past the page: its presence IS `next_cursor`, so a full last page never
         // hands out a cursor that would answer empty.
         let has_more = items.len() as i64 > limit;

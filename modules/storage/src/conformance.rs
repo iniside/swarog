@@ -36,7 +36,7 @@ fn runtime() -> tokio::runtime::Runtime {
 
 fn service(rt: &tokio::runtime::Runtime) -> Service {
     let _guard = rt.enter();
-    Service::new(dead_pool())
+    Service::new(dead_pool(), pgpipe::Pipe::unreachable())
 }
 
 /// A `len`-byte run inside the legal segment alphabet, so the only thing that varies

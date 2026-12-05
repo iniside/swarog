@@ -69,7 +69,11 @@ impl Module for Storage {
             .db()
             .ok_or_else(|| anyhow::anyhow!("storage requires a DB pool"))?
             .clone();
-        let svc = Arc::new(Service::new(pool));
+        let pipe = ctx
+            .pipe()
+            .ok_or_else(|| anyhow::anyhow!("storage requires a pgpipe handle"))?
+            .clone();
+        let svc = Arc::new(Service::new(pool, pipe));
         self.svc
             .set(svc.clone())
             .map_err(|_| anyhow::anyhow!("storage.register ran twice"))?;

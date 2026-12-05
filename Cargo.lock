@@ -5259,6 +5259,7 @@ dependencies = [
  "futures",
  "lifecycle",
  "opsapi",
+ "pgpipe",
  "registry",
  "schedulerevents",
  "serde",

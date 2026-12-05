@@ -202,7 +202,7 @@ async fn saves_tab_pages_one_owner_newest_first_with_the_owner_totals() {
         .unwrap();
     }
     f.put(1, "foreign", "{}", 0, ACL_PRIVATE).await.unwrap();
-    let provider = admin::StorageAdmin::new(Arc::new(Service::new(f.pool().clone())));
+    let provider = admin::StorageAdmin::new(Arc::new(Service::new(f.pool().clone(), f.svc.store.pipe.clone())));
 
     let first = provider.panel(query(admin::SAVES, "player", &owner, None)).await.unwrap();
     let bytes = 27 * "{\"n\": 1}".len();
@@ -243,7 +243,7 @@ async fn tile_and_purges_item_read_the_live_tables() {
     let _lock = DB_LOCK.lock().await;
     let f = Fixture::new().await;
     f.put(0, "slot", "{\"a\": 1}", 0, ACL_PRIVATE).await.unwrap();
-    let provider = admin::StorageAdmin::new(Arc::new(Service::new(f.pool().clone())));
+    let provider = admin::StorageAdmin::new(Arc::new(Service::new(f.pool().clone(), f.svc.store.pipe.clone())));
     let used = f.svc.store.admin_used_bytes().await.unwrap();
     assert!(used > 0);
     let tile = provider.panel(query(admin::TILE_USED, "player", &f.owners[0], None)).await.unwrap();
@@ -297,7 +297,7 @@ async fn purges_item_names_the_oldest_unswept_tombstone_over_the_live_table() {
         .unwrap();
     let zone: String = sqlx::query_scalar("SELECT current_setting('TimeZone')").fetch_one(&zoned).await.unwrap();
     assert_eq!(zone, "Pacific/Kiritimati");
-    let provider = admin::StorageAdmin::new(Arc::new(Service::new(zoned)));
+    let provider = admin::StorageAdmin::new(Arc::new(Service::new(zoned, f.svc.store.pipe.clone())));
     sqlx::query(
         "INSERT INTO storage.purged_players (player_id, handle, created_at) \
          VALUES ($1::uuid, 'Old#0001', '2001-02-03 12:00:00+00'), ($2::uuid, 'Swept#0002', '2000-01-01 12:00:00+00')",
@@ -336,7 +336,7 @@ async fn invoke_refuses_any_action_and_leaves_the_object() {
     let _lock = DB_LOCK.lock().await;
     let f = Fixture::new().await;
     f.put(0, "slot-1", "{\"a\": 1}", 0, ACL_PRIVATE).await.unwrap();
-    let provider = admin::StorageAdmin::new(Arc::new(Service::new(f.pool().clone())));
+    let provider = admin::StorageAdmin::new(Arc::new(Service::new(f.pool().clone(), f.svc.store.pipe.clone())));
     for action in ["saves.download-all", "saves.delete", "save.download", "player.download-saves"] {
         let call = InvokeCall {
             module: "storage".into(),
