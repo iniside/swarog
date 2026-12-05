@@ -1,12 +1,51 @@
 # Performance
 
-Last updated: 2026-12-04
+Last updated: 2026-12-05
 
 ## In progress
 
 _None._
 
 ## Open
+
+Order agreed by the owner on 2026-12-05: batching first, then doing less per op. The target is 50-100 µs of
+server CPU per op (10-20k ops/s on one core); syscalls take about 70-110 µs per op and Rust code about 65-86 µs.
+
+### Batching
+
+- [ ] **Send Postgres statements from concurrent requests together**
+  Pipeline or merge statements from parallel requests so they leave in one `send`. Largest single item: TCP sends
+  to Postgres through sqlx cost about 27 µs per op. First step: research how many sends sqlx makes per statement
+  and whether BEGIN/COMMIT add round trips.
+  Source: server CPU profile, `run/loadgen/20261204-232615` (12000 players, loopback worker mode on IPv4 and
+  IPv6, about 230 µs per op); owner, 2026-12-05.
+- [ ] **Send several UDP datagrams per syscall on the QUIC plane**
+  `WSASendMsg` costs about 17 µs per op. Windows has USO for this; whether quinn-udp uses it on Windows is not
+  checked.
+  Source: server CPU profile, `run/loadgen/20261204-232615` (12000 players, loopback worker mode on IPv4 and
+  IPv6, about 230 µs per op); owner, 2026-12-05.
+- [ ] **Coalesce HTTP response and WebSocket frame writes**
+  Writes to one connection go out separately today (`write_vectored` and `WSASend` about 9-13 µs per op).
+  Source: server CPU profile, `run/loadgen/20261204-232615` (12000 players, loopback worker mode on IPv4 and
+  IPv6, about 230 µs per op); owner, 2026-12-05.
+
+### Doing less per op
+
+- [ ] **Fewer Postgres statements per op**
+  The deferred party SQL view merge, a name cache and a leaderboard cache.
+  Source: server CPU profile, `run/loadgen/20261204-232615` (12000 players, loopback worker mode on IPv4 and
+  IPv6, about 230 µs per op); owner, 2026-12-05.
+- [ ] **Typed structs instead of `serde_json::Value` on the hot path**
+  Dropping `Value` trees alone took about 13% of server CPU in the inline-mode profile
+  (`run/loadgen/20261204-222707`).
+  Source: server CPU profile, `run/loadgen/20261204-232615` (12000 players, loopback worker mode on IPv4 and
+  IPv6, about 230 µs per op); owner, 2026-12-05.
+- [ ] **Fewer heap allocations**
+  The heap costs about 15 µs per op; options are mimalloc or removing allocations from the hot path.
+  Source: server CPU profile, `run/loadgen/20261204-232615` (12000 players, loopback worker mode on IPv4 and
+  IPv6, about 230 µs per op); owner, 2026-12-05.
+
+### QUIC calls
 
 - [ ] **Keepalive and drop-on-timeout in the loadgen QUIC client**
   `PlayerClient::dial` (`core/edge/src/player.rs`) runs on quinn defaults: no keepalive, 30 s idle
