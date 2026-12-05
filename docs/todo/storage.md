@@ -1,6 +1,6 @@
 # Storage
 
-Last updated: 2026-11-24
+Last updated: 2026-12-05
 
 ## In progress
 
@@ -21,6 +21,20 @@ _None._
   insert (`modules/storage/src/service.rs:265-272`, comment states it);
   positive-version updates stay available
   (docs/roadmap/feature-tracker.md:320 @ fd797b3a, 2026-09-17; read at HEAD).
+
+### Known limits (tokio-postgres-storage-trial step 2)
+
+- [ ] **Storage repeats pgpipe's "is this a database error" match**
+  `pipe_db_error` (`modules/storage/src/store.rs:144-149` @ d88aab84) repeats the match inside
+  `pgpipe::Error::code()` (`core/pgpipe/src/lib.rs:97-103`). A new pgpipe variant that carries a `DbError`
+  would be missed by storage. Fix: pgpipe exposes one `db_error()`, derives `code()` from it, and storage
+  calls it; natural to do with the full migration if the owner chooses it.
+  Source: core-reviewer of d88aab84; owner, 2026-12-05.
+- [ ] **Reads can answer "storage: object busy" on a table lock**
+  `lock_timeout` (250 ms) is set for the whole pipe session (Owner decision 1), so get and list, which used to
+  wait, answer 503 "storage: object busy" while a table-level lock is held (e.g. DDL). The wording fits a row
+  lock. Not observed in practice; data correctness unaffected.
+  Source: core-reviewer of d88aab84; owner, 2026-12-05.
 
 ### Known limits (admin-control-plane-redesign step 19)
 
