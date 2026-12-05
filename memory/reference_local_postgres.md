@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: reference
   originSessionId: 88cdd953-b406-40a0-8ab2-6c7eb07acece
-  modified: 2026-12-04T16:31:21.313Z
+  modified: 2026-12-05T14:22:50.814Z
 ---
 
 Local PostgreSQL 18 on `localhost:5432`, on whichever machine is primary (the port
@@ -35,4 +35,4 @@ the real DB as a compromise: a real DB is the point of an integration test. Don'
 per-test cleanup (truncate/rollback). Full logical isolation: each module owns a schema, no
 cross-module FKs.
 
-Superuser login `postgres` exists; its password is the owner's (ask, never store it here). psql is not on PATH: `C:/Program Files/PostgreSQL/19/bin/psql.exe`; service `postgresql-x64-19` restarts only elevated (UAC prompt via Start-Process -Verb RunAs). Set 2026-12-04 for the native loadgen bench: `shared_preload_libraries=pg_stat_statements`, `pg_stat_statements.track=all`, `max_connections=200`; in `template1`: the `pg_stat_statements` extension, EXECUTE on `pg_stat_statements_reset`, `pg_read_all_stats` and `pg_read_all_settings` (PG 19 needs it to read `shared_preload_libraries`) granted to `gamebackend`.
+Superuser login `postgres` exists; its password is the owner's (ask, never store it here). psql is not on PATH: `C:/Program Files/PostgreSQL/19/bin/psql.exe`; service `postgresql-x64-19` restarts only elevated (UAC prompt via Start-Process -Verb RunAs). Set 2026-12-04 for the native loadgen bench: `shared_preload_libraries=pg_stat_statements`, `pg_stat_statements.track=all`; `max_connections=512` (2026-12-05, owner, for the pgpipe session budget); in `template1`: the `pg_stat_statements` extension, EXECUTE on `pg_stat_statements_reset`, `pg_read_all_stats` and `pg_read_all_settings` (PG 19 needs it to read `shared_preload_libraries`) granted to `gamebackend`.
