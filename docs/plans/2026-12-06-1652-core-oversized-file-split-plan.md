@@ -141,7 +141,17 @@ proven before the first commit.
   `manifest.rs` DTO, a `form.rs` cap), moving it there would break "one module, one
   concern", and importing it only for the doc link trips `unused_imports` under
   `-D warnings`. Such a link is qualified with `crate::` and nothing else in the prose
-  changes. Precedents: `5e6fdce7` (A2, one link), `4bd5017c` (A4, four links).
+  changes. Precedents: `5e6fdce7` (A2, one link), `4bd5017c` (A4, four links),
+  `22d2758b` (B2, thirteen).
+- **A link to a trait-impl associated item needs a target, not a path.** `crate::` qualification
+  provably fails when the link names an associated item of a *trait* impl
+  (`Stub::register`, `EdgeDialer::dial`): rustdoc reports
+  `unresolved link to crate::Stub::register`, and the module-path form
+  `crate::dialer::EdgeDialer::dial` fails the same way (measured at B2), because the renderable
+  path is the trait's. Keep the display text and give the link an explicit target at the
+  trait method - `[Stub::register](lifecycle::Module::register)`,
+  `[EdgeDialer::dial](crate::dialer::Dialer::dial)` - and the rendered output is unchanged. This
+  is the only permitted form of link change besides the `crate::` qualification above.
 - **`src/tests.rs` becomes `src/tests/mod.rs` in one commit.** Rust resolves `mod
   tests;` to either; both present is `E0761`. The rename commit also creates
   `tests/support.rs`; no intermediate commit has both `tests.rs` and `tests/mod.rs`.
