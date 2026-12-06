@@ -24,7 +24,7 @@ variants! {
     }
 }
 
-/// The dashboard's "<X> purges pending" attention item of a module that tombstones deleted
+/// The dashboard's "\<X> purges pending" attention item of a module that tombstones deleted
 /// players and drains them with a sweep subscription: no item at 0 pending, so the dashboard
 /// draws nothing, otherwise one warn item naming the backlog and the oldest tombstone's day,
 /// linking the Events page filtered to `sweep_sub`, whose lag and pause state explain a
