@@ -385,9 +385,24 @@ Move `PROBE_INTERVAL_READY` (509), `PROBE_INTERVAL_UNREADY` (512),
 `edge_instance_factory` names `constant_resolver` (B2), `Reconnecting` and
 `EdgeDialer` (B1), which is why this lands third.
 
-Root: `pub(crate) use instance::{coarse_now_secs, Instance, InstanceCloser,
+Root, as the plan saw it: `pub(crate) use instance::{coarse_now_secs, Instance, InstanceCloser,
 InstanceHealth, InstanceFactory};` — `push_backplane_tests.rs:54` calls
 `crate::coarse_now_secs`, and `push_backplane.rs` reads the instance types.
+
+That is a floor, not the whole block. B3 shipped thirteen names in two groups: the nine
+the non-test build uses - `coarse_now_secs`, `edge_instance_factory`, `Instance`,
+`InstanceFactory`, `probe_loop`, `PROBE_INTERVAL_READY`, `PROBE_INTERVAL_UNREADY`,
+`PROBE_STOP_GRACE`, `readiness_verdict` - and a second `#[allow(unused_imports)]` group of
+four named only by the `cfg(test)` modules and doc links: `InstanceCloser`,
+`InstanceHealth`, `probe_peer`, `PROBE_STALL_MAX`. That is the shape B1 used. Inside
+`instance.rs` the widening went further, each marker forced by a real reader: `Instance`'s
+five fields and `Instance::stop_probe` (the pool and both test files build the struct
+literal), `InstanceHealth`'s two fields and `seed`/`healthy`/`is_selectable`, and
+`ProbeHandle`, which must be `pub(crate)` because a private one fails
+`-D private-interfaces` - `Instance::probe` names it. `probe_via_resolver` stays private;
+only `probe_loop` calls it. `ProbeHandle` is the one old root path that did not survive: it
+was reachable as `crate::ProbeHandle` and is now only `crate::instance::ProbeHandle`;
+nothing referenced it, so no re-export was added.
 
 ### Step B4 — `pool.rs`: the dispatch face
 
@@ -400,6 +415,12 @@ Move `PeerListResolver` (642), `POOL_REFRESH_INTERVAL` (652),
 Root: `pub use pool::{PeerListResolver, Pool};`,
 `pub(crate) use pool::FanoutState;` — `push_backplane.rs:29,360,393` reads
 `FanoutState`, and `push_backplane.rs` also imports `PeerListResolver` and `Pool`.
+
+B4 must locate its items by name, never by assuming one contiguous span. The anchors above
+are physical lines of `e0d76b64`, and in the live file these items are not adjacent to where
+B3's were: B3 moved two disjoint ranges, so the pool items are the one block left behind
+between where `probe_peer` sat and where `InstanceHealth` sat. Read the live `lib.rs`, find each
+name, and take the block around it.
 
 ### Step B5 — `stub.rs`: the module, its backings and the factory fan-out
 
