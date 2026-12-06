@@ -156,18 +156,32 @@ proven before the first commit.
 
 ```
 cargo check -p <crate the step touched>
-cargo clippy -p <crate> --all-targets -- -D warnings
+cargo clippy --no-deps -p <crate> --all-targets -- -D warnings
 cargo test -p <crate>
+RUSTDOCFLAGS='-D rustdoc::broken_intra_doc_links' cargo doc -p <crate> --no-deps
 ```
 
-Three crate-scoped commands, not the workspace. `clippy -p <crate>` lints only that
-crate, so the pre-existing `core/edge/src/quic_metrics.rs` `type_complexity` finding
-does not block a `controlplane`, `remote`, `app` or `admin` step, while a finding
-inside the step's own crate blocks it. `cargo test -p <crate>` is the "quick tests":
-the crate's unit, integration and doc targets. It reaches the shared Postgres, so it
-takes the rollout lock like any other run. A step that names a narrower proof (the
-C4b ordering tests, the `-- --list` counts in the F steps) uses that proof as its
-test gate instead.
+(PowerShell: set `$env:RUSTDOCFLAGS` first, run the command, then remove it.)
+
+Four crate-scoped commands, not the workspace. `--no-deps` is required, not cosmetic:
+without it clippy lints workspace path-dependencies too, so the pre-existing
+`core/edge/src/quic_metrics.rs:132` `type_complexity` finding fails every step in a
+crate that depends on `edge` (`remote`, `app`) while the step touched nothing there.
+With `--no-deps` a finding inside the step's own crate still blocks it, and nothing
+else does.
+
+`cargo test -p <crate>` is the "quick tests": the crate's unit, integration and doc
+targets. It reaches the shared Postgres, so it takes the rollout lock like any other
+run. A step that names a narrower proof (the C4b ordering tests, the `-- --list`
+counts in the F steps) uses that proof as its test gate instead.
+
+The rustdoc line is not optional for a relocation step: `cargo check` cannot see a doc
+link that stopped resolving, and every step here moves items whose names appear in doc
+comments elsewhere in the crate. Deny only `broken_intra_doc_links`, never
+`-D warnings` wholesale: `remote` already carries 31 `private_intra_doc_links` warnings
+(public docs linking to private items) that this plan must not "fix" by rewording. And
+do not read a warm `cargo doc` as clean - it prints nothing because rustdoc did not
+re-run; measure a real baseline with `cargo clean -p <crate>` first.
 
 For a test-file step also:
 
