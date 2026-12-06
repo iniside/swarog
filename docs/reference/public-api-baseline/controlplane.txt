@@ -539,7 +539,7 @@ pub controlplane::InvokeOutcome::NoOp::message: alloc::string::String
 pub controlplane::InvokeOutcome::Ok
 pub controlplane::InvokeOutcome::Ok::message: alloc::string::String
 pub controlplane::InvokeOutcome::Ok::redirect: core::option::Option<controlplane::Link>
-pub controlplane::InvokeOutcome::Ok::reveal: core::option::Option<controlplane::SecretReveal>
+pub controlplane::InvokeOutcome::Ok::reveal: core::option::Option<alloc::boxed::Box<controlplane::SecretReveal>>
 impl controlplane::Variants for controlplane::InvokeOutcome
 pub const controlplane::InvokeOutcome::NAME: &'static str
 pub const controlplane::InvokeOutcome::VARIANTS: &'static [&'static str]
@@ -2441,6 +2441,7 @@ pub fn controlplane::fake_hash(&str, &str) -> u64
 pub fn controlplane::form_mode_error(&controlplane::Manifest, &controlplane::ActionPoint, &controlplane::FormMode) -> core::option::Option<alloc::string::String>
 pub fn controlplane::form_mode_errors(&controlplane::Manifest, &controlplane::ActionPoint, &controlplane::FormSpec) -> alloc::vec::Vec<alloc::string::String>
 pub fn controlplane::form_spec_errors(&controlplane::FormSpec) -> alloc::vec::Vec<alloc::string::String>
+pub fn controlplane::input_within_cap(&alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> bool
 pub fn controlplane::merge_sections<'a>(impl core::iter::traits::collect::IntoIterator<Item = &'a controlplane::Manifest>) -> controlplane::SectionMerge<'a>
 pub fn controlplane::multi_decl_error(&controlplane::ActionDecl) -> core::option::Option<alloc::string::String>
 pub fn controlplane::purge_backlog_body(&str, i64, &str, &str) -> controlplane::PanelBody

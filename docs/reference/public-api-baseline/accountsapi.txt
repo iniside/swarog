@@ -925,6 +925,7 @@ pub const accountsapi::MAX_OPAQUE_TOKEN_BYTES: usize
 pub const accountsapi::MAX_VERIFY_AUDIENCES: usize
 pub const accountsapi::REVOCATION_SKEW_MARGIN: core::time::Duration
 pub const accountsapi::SWAROG_AUDIENCE: &str
+pub const accountsapi::TOKEN_STATE_MAX_AGE: core::time::Duration
 pub const accountsapi::TOKEN_STATE_PULL_INTERVAL: core::time::Duration
 pub const accountsapi::TOKEN_TYPE_ACCESS: &str
 pub trait accountsapi::Auth: core::marker::Send + core::marker::Sync
