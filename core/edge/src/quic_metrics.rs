@@ -126,7 +126,6 @@ pub(crate) fn ledger(role: Role) -> &'static Ledger {
     }
 }
 
-/// One `FrameStats` accessor and the frame label it feeds, in `FRAMES` order.
 pub(crate) type FrameStat = (&'static str, fn(&quinn::FrameStats) -> u64);
 
 /// Every quinn `FrameStats` field (quinn-proto 0.11.19) and its `frame` label: the frame's
