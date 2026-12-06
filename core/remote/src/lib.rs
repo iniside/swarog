@@ -96,17 +96,13 @@ pub(crate) use boot::BOOT_TIMEOUT;
 
 mod instance;
 pub(crate) use instance::{
-    coarse_now_secs, probe_loop, PROBE_INTERVAL_READY, PROBE_INTERVAL_UNREADY, PROBE_STOP_GRACE,
-    readiness_verdict,
+    coarse_now_secs, edge_instance_factory, Instance, InstanceFactory, probe_loop,
+    PROBE_INTERVAL_READY, PROBE_INTERVAL_UNREADY, PROBE_STOP_GRACE, readiness_verdict,
 };
-// `Instance`, `InstanceFactory`, `edge_instance_factory`, `InstanceCloser`, `InstanceHealth`,
-// `PROBE_STALL_MAX` and `probe_peer` are named only by the cfg(test) test modules and by doc
-// links.
+// `InstanceCloser`, `InstanceHealth`, `PROBE_STALL_MAX` and `probe_peer` are named only by the
+// cfg(test) test modules and by doc links.
 #[allow(unused_imports)]
-pub(crate) use instance::{
-    edge_instance_factory, Instance, InstanceCloser, InstanceFactory, InstanceHealth, probe_peer,
-    PROBE_STALL_MAX,
-};
+pub(crate) use instance::{InstanceCloser, InstanceHealth, probe_peer, PROBE_STALL_MAX};
 
 mod pool;
 pub use pool::{PeerListResolver, Pool};
