@@ -163,12 +163,12 @@ RUSTDOCFLAGS='-D rustdoc::broken_intra_doc_links' cargo doc -p <crate> --no-deps
 
 (PowerShell: set `$env:RUSTDOCFLAGS` first, run the command, then remove it.)
 
-Four crate-scoped commands, not the workspace. `--no-deps` is required, not cosmetic:
-without it clippy lints workspace path-dependencies too, so the pre-existing
-`core/edge/src/quic_metrics.rs:132` `type_complexity` finding fails every step in a
-crate that depends on `edge` (`remote`, `app`) while the step touched nothing there.
-With `--no-deps` a finding inside the step's own crate still blocks it, and nothing
-else does.
+Four crate-scoped commands, not the workspace. `--no-deps` is deliberate, not cosmetic:
+clippy lints workspace path-dependencies too, so without it a step's gate fails on a
+finding in a crate the step never touched. That is not hypothetical: before the
+`core/edge` `type_complexity` was fixed in its own commit, the literal
+`clippy -p remote` gate exited 101 on `core/edge` while `remote` was clean. With
+`--no-deps` a red gate always means the step.
 
 `cargo test -p <crate>` is the "quick tests": the crate's unit, integration and doc
 targets. It reaches the shared Postgres, so it takes the rollout lock like any other
