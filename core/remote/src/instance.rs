@@ -91,7 +91,7 @@ pub(crate) async fn probe_loop(
     }
 }
 
-/// Resolves the peer address through the SAME [`crate::PeerResolver`] the dialer uses, then
+/// Resolves the peer address through the SAME [`PeerResolver`] the dialer uses, then
 /// runs the bounded connectivity [`probe_peer`] against it. A resolver failure is itself
 /// an unready verdict — a peer whose address cannot be resolved is not reachable.
 async fn probe_via_resolver(resolve: &PeerResolver) -> Result<(), String> {
