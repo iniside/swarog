@@ -23,11 +23,11 @@ _None._
 - [ ] **Merge button in the portal on Lore v0.15.0**
   Owner decision 2026-12-06: build the portal Merge (and Squash) on the v0.15.0 low-level revision tree and revision
   graph APIs, replacing the 2026-11-23 review-only decision. Order: bump the tracked Lore version to v0.15.0, a
-  feasibility research (Lore's `quinn-proto` patch against our QUIC planes, passing the Tier 2 token to the storage
-  remote, the source of merge base and diff3), then a plan. The worker builds the merge revision itself
+  feasibility research (done 2026-12-06, six owner decisions listed there), then a plan. The worker builds the merge revision itself
   (`revision_tree_commit` with `parent_other`, `revision_graph_branch_push`, no `force`), checks locks, and leaves
   conflicts to the author. Never a bare `BranchPush` of A's head with `fast_forward_merge`: it merges only A's last
-  revision. Research: [Lore v0.15.0 merge building blocks](../research/2026-12-06-0732-lore-v0-15-merge-building-blocks-summary.md),
+  revision. Research: [portal merge feasibility](../research/2026-12-06-0739-lore-portal-merge-feasibility-summary.md),
+  [Lore v0.15.0 merge building blocks](../research/2026-12-06-0732-lore-v0-15-merge-building-blocks-summary.md),
   [server-side merge research](../research/2026-11-23-2325-lore-server-side-merge-summary.md).
 
 ### Known limits (lore-admin-pages step 9k)
