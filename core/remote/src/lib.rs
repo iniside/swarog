@@ -485,7 +485,7 @@ impl InstanceHealth {
 
     /// Whether pool SELECTION may route to this instance. Selectable = never-probed
     /// (`stamp == 0`, the optimistic cold-start — the single-conn caller likewise always
-    /// ATTEMPTS a dial rather than gating on the probe) OR currently [`healthy`]. A
+    /// ATTEMPTS a dial rather than gating on the probe) OR currently [`InstanceHealth::healthy`]. A
     /// completed-and-failed (or stale) probe makes an instance non-selectable, so
     /// selection skips a known corpse instead of routing part of the traffic nowhere.
     fn is_selectable(&self, now: u64) -> bool {

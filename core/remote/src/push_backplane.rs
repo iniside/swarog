@@ -380,7 +380,7 @@ async fn wait_for_resolve(pool: &Pool, stop: &mut watch::Receiver<bool>) -> bool
 /// `false` when the stop signal fired — the caller must not start another batch.
 ///
 /// The stop signal is honoured BETWEEN chunks and DURING a delivery: a fan-out call can
-/// take up to [`FANOUT_CALL_TIMEOUT`] against a stalled front, which is longer than
+/// take up to [`crate::FANOUT_CALL_TIMEOUT`] against a stalled front, which is longer than
 /// `stop`'s join grace, so waiting it out would get the drain aborted instead — and an
 /// aborted drain reports none of the messages it was holding.
 async fn send_batch(
