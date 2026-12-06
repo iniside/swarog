@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 1aa1e622-3856-4c34-bc67-0861ce2e59fc
-  modified: 2026-12-06T14:51:48.847Z
+  modified: 2026-12-06T14:54:00.894Z
 ---
 
 Owner idea, 2026-12-06: a tracker (issues, roadmap/milestones, later plans/research/reference docs) whose main users are agents, not people. Status: RESEARCH ONLY; it comes after the Lore + portal implementation plan is finished. Don't plan, todo or build it before that.
@@ -20,7 +20,7 @@ Owner constraints:
 - Plans, research and reference move in later, in a second phase, linked to changes and issues.
 - Link kinds include `discovered-from` (found while working on X) beside `originates-from` (owner, 2026-12-06).
 - Duplicates cause chaos: prefer preventing them at create (similarity check), with a periodic dedupe job as the fallback; an ollama/embedding classifier was floated, not decided (owner, 2026-12-06).
-- States are a FIXED list in code (owner, 2026-12-06): open, in-progress, needs-decision, needs-check, blocked, done, obsolete, duplicate. The one exception to "no hard-coded enums"; types/areas/flags/priorities stay operator data. No state categories (pointless with a fixed list). Transitions: proposed none enforced, only preconditions (duplicate needs a link); awaiting owner answer.
+- States are a FIXED list in code (owner, 2026-12-06): open, in-progress, needs-decision, needs-check, blocked, done, obsolete, duplicate. The one exception to "no hard-coded enums"; types/areas/flags/priorities stay operator data. No state categories (pointless with a fixed list). No enforced transitions, only preconditions (duplicate needs a link, blocked needs a blocker, needs-decision names its subject) plus state history (owner, 2026-12-06). Decisions recorded in the prior-art doc.
 - Ships a small CLI (gh/bd style) on top of the HTTP API (owner, 2026-12-06).
 - Owner vs delegate is in phase 1. Owner = the operator (a human) or an agent the operator delegated, with absolute veto and the last word on decisions; delegate = the agent doing the work (owner, 2026-12-06).
 
