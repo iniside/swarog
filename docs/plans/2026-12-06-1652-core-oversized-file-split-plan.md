@@ -355,7 +355,13 @@ Three independent files, one commit:
   (265).
 
 Root: `pub use describe::describe;`, `pub use peer::{PeerResolver, PeerSource};`,
-`pub use boot::{RemoteBoot, BOOT_SLOT};`. `RemoteFactory` (114) stays for B5.
+`pub use boot::{RemoteBoot, BOOT_SLOT};`, plus the crate-reachable names the "root keeps
+every old path" invariant forces, which this line must not omit:
+`pub(crate) use peer::constant_resolver;` - `dialer.rs` imports it as
+`crate::{constant_resolver, PeerResolver}`, and `redial_tests.rs` and `tests.rs` reach it
+through `use super::*`; and `pub(crate) use boot::BOOT_TIMEOUT;` - `impl Module for
+Stub` calls `start_with_boot_timeout(ctx, BOOT_TIMEOUT)` from code that does not move
+until B5. `RemoteFactory` (114) stays for B5.
 
 ### Step B3 — `instance.rs`: instance lifecycle and the readiness probe
 
