@@ -58,6 +58,7 @@
 - [Bench: loopback worker mode](bench-loopback-worker-mode.md) — netsh loopbackexecutionmode=worker on IPv4+IPv6 (PG is on ::1); inline is a Windows default problem
 - [Profiling server CPU on Windows](profiling-server-cpu-on-windows.md) — xperf sampling, not the WPR CPU profile; butterfly TblSN for callers
 - [Rust functions inside Postgres (idea)](postgres-rust-functions-idea.md) — owner's long-term idea, pgrx-style; not planned
+- [Latest dependency versions](latest-dependency-versions.md) — standing rule: newest versions; upgrade ours, never two majors (axum 0.7→0.8 for Lore)
 - [Postgres: latest version](postgres-latest-version.md) — newest stable PG major, migration cost irrelevant; tune config (io_uring) per loadgen run
 - [Shared Postgres is the model](shared-postgres-is-the-model.md) — one PG, schema per module; no DB-per-service
 - [Weles: mini-orchestrator](mini-orchestrator-native-no-containers.md) — design in docs/reference/weles-design.md; never builds
