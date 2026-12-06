@@ -422,16 +422,28 @@ B3's were: B3 moved two disjoint ranges, so the pool items are the one block lef
 between where `probe_peer` sat and where `InstanceHealth` sat. Read the live `lib.rs`, find each
 name, and take the block around it.
 
-B4 also inherits a shrinking re-export set. Once `Pool` leaves `lib.rs`, `Instance`,
-`InstanceFactory` and `edge_instance_factory` lose their last non-test reader there (their
-only non-test uses are `lib.rs:189-220`), so B4 must move those three into the
-`#[allow(unused_imports)]` group or clippy goes red on an unused re-export. By contrast
-`coarse_now_secs`, `PROBE_INTERVAL_READY`, `PROBE_INTERVAL_UNREADY`, `PROBE_STOP_GRACE`,
-`readiness_verdict` and `probe_loop` keep `Stub` readers until B5 and stay in the first
-group. Note also that the allow group's comment ("named only by the `cfg(test)` test modules
-and by doc links") goes half-stale as the doc sites move with their items in B4/B5: the
-`cfg(test)` clause is what keeps those re-exports load-bearing, so none may be deleted as
-dead.
+B4 also inherits a re-export partition that must be decided by readers, not by guesswork.
+An earlier version of this note claimed `Instance`, `InstanceFactory` and
+`edge_instance_factory` would lose their last non-test reader and had to move into the
+`#[allow(unused_imports)]` group. That was wrong, and B4 shipped it that way: `pool.rs`
+itself does `use crate::{coarse_now_secs, edge_instance_factory, Instance, InstanceFactory,
+PROBE_INTERVAL_READY, PROBE_INTERVAL_UNREADY}`, and a sibling module's `use crate::X`
+counts as a reader, so clippy never flagged them. The B4 review caught it (class 8,
+fixed in `67ba51a9`): the three are back in the plain group, and the allow group now holds
+only what is genuinely test/doc-only - `InstanceCloser`, `InstanceHealth`, `probe_peer`,
+`PROBE_STALL_MAX`. Lesson for B5: decide each name by grepping its real readers across
+the crate, and do not trust a comment that lists them.
+
+B5 readiness. After B5 moves `Stub`, `pool_refresh_loop` and the backings, these lose their
+last non-test reader in `lib.rs` - `coarse_now_secs`, `probe_loop`, `PROBE_STOP_GRACE`,
+`readiness_verdict`, `POOL_REFRESH_INTERVAL` - so each goes clippy-red unless `stub.rs`
+imports it as `crate::X` (B4's own pattern) or it joins an allow group.
+`PROBE_INTERVAL_READY`/`UNREADY` stay safe (`pool.rs` imports them), as do `FanoutState`,
+`FANOUT_*` and `Instance`/`InstanceFactory`/`edge_instance_factory`. The `Stub` doc links
+(`PROBE_STALL_MAX` at `lib.rs:512` and the `PROBE_INTERVAL_*`/`probe_loop`/`EdgeDialer`/
+`BOOT_TIMEOUT`/`Reconnecting` links inside the `Stub` and `impl Module for Stub` docs) travel
+into `stub.rs` and break the doc gate unless qualified exactly as B4 qualified its fourteen.
+Keep the doc warning count at 31 - never "fix" a private link by widening visibility.
 
 ### Step B5 — `stub.rs`: the module, its backings and the factory fan-out
 
