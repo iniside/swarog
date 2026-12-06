@@ -137,7 +137,11 @@ proven before the first commit.
 - **Delete as you move.** The source range leaves the old file in the same commit.
 - **Doc comments move with their item**, unchanged, including intra-doc links. A link
   that stops resolving is fixed by moving the item next to its referent, never by
-  rewording.
+  rewording — with one exception. When the referent lies in a *different* split file (a
+  `manifest.rs` DTO, a `form.rs` cap), moving it there would break "one module, one
+  concern", and importing it only for the doc link trips `unused_imports` under
+  `-D warnings`. Such a link is qualified with `crate::` and nothing else in the prose
+  changes. Precedents: `5e6fdce7` (A2, one link), `4bd5017c` (A4, four links).
 - **`src/tests.rs` becomes `src/tests/mod.rs` in one commit.** Rust resolves `mod
   tests;` to either; both present is `E0761`. The rename commit also creates
   `tests/support.rs`; no intermediate commit has both `tests.rs` and `tests/mod.rs`.
