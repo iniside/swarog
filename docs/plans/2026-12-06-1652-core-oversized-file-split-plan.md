@@ -1,8 +1,9 @@
 # Split the oversized `core` files by concern
 
-Status: approved by the owner; executing (2026-12-06, revision 4). The per-step gate is
-crate-scoped (compile, clippy, crate tests) and a single terminal `verifyctl` closes the
-plan (see **Gate for every step** and **Gate for the whole plan**).
+Status: approved by the owner; executing (2026-12-06, revision 5). The gate is per step
+and crate-scoped — compile, clippy, crate tests — plus the bless-diff on
+`core/controlplane` steps. `verifyctl` is not part of this plan; the owner runs it after
+the plan finishes.
 
 Anchors: `e0d76b64`. Every line number below is a **physical** line (blank lines
 counted) in that commit. The anchor is the item's **keyword line** (or its
@@ -181,30 +182,15 @@ git diff --exit-code docs/reference/public-api-baseline/controlplane.txt
 The second command must print nothing; if it prints, the step changed the public
 surface and is reverted.
 
-**`verifyctl --fast` is NOT part of the per-step gate** (owner decision, A2): it
-takes too long and is already red at HEAD for reasons recorded in Leftovers 5, so
-it cannot distinguish this plan's changes from pre-existing failures. Run it once,
-by owner request, after the plan completes.
+**`verifyctl` is not a gate of this plan** (owner decision, A2, revised at revision 5):
+it takes too long and is already red at HEAD for reasons recorded in Leftovers 5, so it
+cannot tell this plan's changes from pre-existing failures. The gate is the three
+crate-scoped commands above, plus the bless-diff on `core/controlplane` steps. The
+owner runs the `verifyctl --fast` net after the plan, outside these steps.
 
 Gate for the two `admin` route splits (D2/D3): `cargo test -p admin` — the route
 tests are what drive `routes::router`. D1 also runs the golden suite, which only
 covers the four helpers it moves.
-
-## Gate for the whole plan
-
-Once, after the last step (F20), on a tree where every step's gate is green:
-
-```
-cargo run -p verifyctl -- --fast
-```
-
-Read it against the recorded red baseline, not as "must be green": `--fast` is red
-at `HEAD` for reasons outside this plan (Leftovers 5), so the plan passes when the
-failing set is exactly that recorded set - `clippy`, `test` (the five known targets),
-`codegen-freshness`, `admincheck`, `weles-managed-gateway` - and every other stage is
-green, in particular `build`, `split-proof`, `audit`, `dep-invariants`, `fortress`,
-`routecheck`, `contract-golden` and `conformance`. A failure outside the recorded set
-is this plan's.
 
 ---
 
@@ -741,7 +727,7 @@ A → B → C → D → E → F.
   test files are the proof harness for A–E.
 
 Each step is independently revertible. A step that fails its gate is reverted, not
-fixed forward. The single `verifyctl --fast` run happens after F20, not between steps.
+fixed forward. `verifyctl` is not part of any step; the owner runs it after F20.
 
 ## Dispatch lanes
 
@@ -782,8 +768,8 @@ C4b and A4 get the second round `planning-dispatch` allows for `core/` changes.
    mockup drift, `asyncevents::stop_terminates_active_backend_and_rolls_back_effect_and_checkpoint`,
    and csharp-client-gen/demoseed/codegen-freshness blocked on the `review`
    module's ops); `weles-managed-gateway`. Each belongs to its owning task. This is
-   the baseline the whole-plan gate (**Gate for the whole plan**) is read against:
-   these stages may stay red, `build`, `split-proof`, `audit`, `dep-invariants`,
+   the baseline the owner's post-plan `verifyctl --fast` is read against: these
+   stages may stay red, while `build`, `split-proof`, `audit`, `dep-invariants`,
    `fortress`, `routecheck`, `contract-golden` and `conformance` may not, and the
    per-step bless-diff must stay empty.
 
