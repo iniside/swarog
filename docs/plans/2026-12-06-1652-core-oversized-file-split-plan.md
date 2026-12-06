@@ -454,19 +454,34 @@ Move `RemoteFactory` (114), `Stub` (1326), `Backing` (1364), `SingleBacking`
 `Stub::spawn_probe` calls `probe_loop` (B3) and `start_with_boot_timeout` reads
 `BOOT_SLOT` (B2); that is why this lands last.
 
-Root:
+Root, as shipped:
 ```
 pub use stub::{RemoteFactory, Stub};
-pub(crate) use stub::{pool_refresh_loop, Backing};
+pub(crate) use stub::pool_refresh_loop;
+#[cfg(test)]
+pub(crate) use stub::Backing;
 ```
 `push_backplane.rs:29` imports `crate::pool_refresh_loop`; `tests.rs:701` matches
 `Backing::Single(s)` and reads `s.probe_task`, so `Stub.backing` and the fields the
-tests read become `pub(crate)`.
+tests read become `pub(crate)`. `Backing` has no non-test reader at all, so the plan's
+combined `pub(crate) use stub::{pool_refresh_loop, Backing};` trips `-D unused_imports`;
+gating `Backing` behind `#[cfg(test)]` is the minimum that keeps `crate::Backing`
+reachable in the build that used it.
 
-This step also CLOSES the one temporary widening B2 introduced: `RemoteBoot::provider` and
-`RemoteBoot::boot` are `pub(crate)` only because `Stub::start_with_boot_timeout` reads them
-from `lib.rs`. Once that method lives in `stub.rs`, return both to private and drop
-their `pub(crate)` - a relocation must not leave the internal surface wider than it found it.
+This step was expected to CLOSE the one temporary widening B2 introduced, and it cannot.
+The demand was wrong: `Stub::start_with_boot_timeout` now lives in `crate::stub`, a sibling
+of `crate::boot`, and Rust field privacy is lexical to the defining module and its
+descendants, not crate-wide. Making the fields private does not compile: the compiler
+reports `E0616` naming the field as private (measured at B5). `pub(super)` in `boot` is
+already `pub(crate)`, and `pub(in crate::stub)` is not an ancestor path, so no visibility
+marker can restore privacy. Both fields therefore stay `pub(crate)`. Closing this needs
+either an accessor on `RemoteBoot` or moving the method into `boot.rs` - both
+restructuring, which this plan forbids. That is an owner decision, not a step's.
+
+The rest of the step went as expected: `lib.rs` keeps its crate docs, module declarations
+and re-export blocks, and the few root imports only the `cfg(test)` modules reach
+(`Arc`/`StdMutex`, `Duration`, `async_trait`, `Context`/`Module`, `Caller`) become
+`#[cfg(test)] use` - the same shape controlplane's A steps used.
 
 Gate: `cargo test -p remote` — the redial/failover/probe suites are the proof.
 
