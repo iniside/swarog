@@ -115,15 +115,21 @@ proven before the first commit.
   new file's concern, and a root re-export block, and nothing else. If a moved block
   needs a new parameter or local, the step is wrong.
 - **One module, one concern.** Each item lands in exactly one new file.
-- **The root keeps every old path.** Before the split, a name was reachable from the
-  crate root (publicly, or as `crate::X` from a descendant). After the split it is
-  still reachable from the root at the same or crate-level visibility:
+- **The root keeps every path a real reader uses.** Before the split, a name was
+  reachable from the crate root (publicly, or as `crate::X` from a descendant). After the
+  split, a name with a real reader anywhere is still reachable from the root at the same or
+  crate-level visibility:
   - a `pub` item becomes `pub use <module>::X;`
   - an item only the crate/test files use becomes `pub(crate)` in its module and
     `use <module>::X;` at the root (today's private `use opsapi::{Caller, Error,
     RetryMode};` at `core/remote/src/lib.rs:56` already relies on descendants
     reaching a root-private `use` as `crate::X`)
   - an item a sibling module calls becomes `pub(super)` (or `pub(crate)`).
+  A name with NO reader anywhere may legitimately lose its `crate::X` path once it lands in
+  a private module. That is allowed only when the step records the loss in its commit body
+  and it is listed here. Accepted losses so far, none of them read anywhere: B3 -
+  `probe_via_resolver` and `ProbeHandle`; B5 - `SingleBacking` and `PooledBacking`, plus
+  `Backing`, which now exists at the root only in `#[cfg(test)]` builds.
   The concrete `crate::X` call sites outside each root are:
   - `remote`: `coarse_now_secs` (`push_backplane_tests.rs:54`), `describe`,
     `InstanceFactory`, `Stub`, `Instance`, `InstanceCloser`, `InstanceHealth`, and
@@ -160,7 +166,9 @@ proven before the first commit.
 - **One rollout at a time** (shared Postgres): check for a live `cargo`/`rustc` and
   an active `devctl` fleet before running anything, per `safe-verification`. A
   per-step `cargo test -p <crate>` is a rollout and takes the lock like any other.
-- **One commit per step**, subject `<type>(core): <imperative> (<plan-slug> step <id>)`.
+- **One commit per step**, subject `<type>(<scope>): <imperative> (<plan-slug> step <id>)`,
+  where `<scope>` is the crate or package the step touched: `core` for Part A, `remote` for
+  Part B, `app` for Part C, `admin` for Parts D-E.
 
 ## Gate for every step
 
@@ -400,9 +408,10 @@ five fields and `Instance::stop_probe` (the pool and both test files build the s
 literal), `InstanceHealth`'s two fields and `seed`/`healthy`/`is_selectable`, and
 `ProbeHandle`, which must be `pub(crate)` because a private one fails
 `-D private-interfaces` - `Instance::probe` names it. `probe_via_resolver` stays private;
-only `probe_loop` calls it. `ProbeHandle` is the one old root path that did not survive: it
-was reachable as `crate::ProbeHandle` and is now only `crate::instance::ProbeHandle`;
-nothing referenced it, so no re-export was added.
+only `probe_loop` calls it. Two old root paths do not survive here: `crate::ProbeHandle` and
+`crate::probe_via_resolver` are now reachable only as `crate::instance::...`; nothing
+referenced either, so no re-export was added. Both are listed in **Invariants every step
+obeys**, which is the single record of accepted losses.
 
 ### Step B4 — `pool.rs`: the dispatch face
 
