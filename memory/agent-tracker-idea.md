@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 1aa1e622-3856-4c34-bc67-0861ce2e59fc
-  modified: 2026-12-06T14:34:20.899Z
+  modified: 2026-12-06T14:40:00.551Z
 ---
 
 Owner idea, 2026-12-06: a tracker (issues, roadmap/milestones, later plans/research/reference docs) whose main users are agents, not people. Status: RESEARCH ONLY; it comes after the Lore + portal implementation plan is finished. Don't plan, todo or build it before that.
@@ -19,7 +19,7 @@ Owner constraints:
 - Motivation: docs/todo mixes features, bugs and limits (in-between: not a bug, not a feature) with no type or priority; "Known limits (plan step N)" records origin, not kind.
 - Plans, research and reference move in later, in a second phase, linked to changes and issues.
 
-Research doc: docs/research/2026-12-06-1533-agent-tracker-vocabulary-summary.md (three-project survey + proposed default vocabulary). Owner expects this to be a flagship feature (2026-12-06).
+Research docs: docs/research/2026-12-06-1533-agent-tracker-vocabulary-summary.md (three-project survey + proposed default vocabulary) and docs/research/2026-12-06-1539-agent-tracker-prior-art-summary.md (GitHub, GitLab, Linear, Beads prior art; suggests fixed state categories, 422 on unknown values, ready/claim). Owner expects this to be a flagship feature (2026-12-06).
 
 **Why:** today's endless todo/roadmap/plan markdown is hard for agents to search and keeps growing ad-hoc structure.
 **How to apply:** when the owner resumes this, start from these constraints; don't re-propose MCP, a workflow engine or hard-coded category enums. Related: [[lore-integration-decisions]], [[report-gaps-dont-auto-todo]].
