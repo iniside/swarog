@@ -1,3 +1,6 @@
+//! View-model DTOs the operator portal renders: tables, tiles, timelines, queues and
+//! banners.
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
