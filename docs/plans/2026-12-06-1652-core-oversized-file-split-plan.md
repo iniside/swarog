@@ -323,12 +323,21 @@ Dialer` (313), `Reconnecting` (321), `EdgeDialer` (423), `impl Dialer for
 EdgeDialer` (428), `map_edge_call_failure` (447), `impl Conn for edge::Client`
 (467), and `#[doc(hidden)] pub fn test_only_reconnecting_edge_caller` (497).
 
-Root: `#[doc(hidden)] pub use dialer::test_only_reconnecting_edge_caller;` — this is
-an **external** test seam (`core/remote/tests/abrupt_kill_redial.rs:212`), so a
-private module would otherwise hide it.
+Root, as the plan saw it: `#[doc(hidden)] pub use dialer::test_only_reconnecting_edge_caller;`
+— an **external** test seam (`core/remote/tests/abrupt_kill_redial.rs:212`), so a private
+module would otherwise hide it.
 
-Gate: `cargo check -p remote`, `cargo clippy -p remote --all-targets` and
-`cargo test -p remote`.
+That line is not the whole root block, and B1 shipped a wider one. The "root keeps every
+old path" invariant also keeps `Conn`, `Dialer`, `EdgeDialer` and `Reconnecting` reachable
+as `pub(crate)`, because `src/tests.rs` and `redial_tests.rs` (`use super::*`) and
+`edge_instance_factory` (until B3) build `Reconnecting::new(EdgeDialer { .. })`, and
+crate-level doc links name `Conn`/`Dialer`/`EdgeDialer::dial`. In a non-test build only doc
+links name `Conn`/`Dialer`, so that re-export carries `#[allow(unused_imports)]` with a
+comment stating why. Expect the same shape in B2-B5: a step's `Root:` line names the
+*public* re-exports, and the crate-reachable ones the invariants force are added per
+item, each justified by a reference you can point at - never widened for symmetry.
+
+Gate: the four commands in **Gate for every step**; this step names no narrower proof.
 
 ### Step B2 — `peer.rs`, `describe.rs`, `boot.rs`
 
