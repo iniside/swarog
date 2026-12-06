@@ -158,7 +158,7 @@ proven before the first commit.
 cargo check -p <crate the step touched>
 cargo clippy --no-deps -p <crate> --all-targets -- -D warnings
 cargo test -p <crate>
-RUSTDOCFLAGS='-D rustdoc::broken_intra_doc_links' cargo doc -p <crate> --no-deps
+RUSTDOCFLAGS='-D rustdoc::broken_intra_doc_links' cargo doc -p <crate> --no-deps --document-private-items
 ```
 
 (PowerShell: set `$env:RUSTDOCFLAGS` first, run the command, then remove it.)
@@ -177,7 +177,12 @@ counts in the F steps) uses that proof as its test gate instead.
 
 The rustdoc line is not optional for a relocation step: `cargo check` cannot see a doc
 link that stopped resolving, and every step here moves items whose names appear in doc
-comments elsewhere in the crate. Deny only `broken_intra_doc_links`, never
+comments elsewhere in the crate. `--document-private-items` is equally required: without
+it rustdoc does not document private items, and every step moves items into *private*
+modules (`view`, `manifest`, `form`, `contract`, `dialer`, ...), so the links most at risk
+are exactly the ones the plain form never checks. Measured after Part A and B1:
+`controlplane` and `remote` are both clean under the stricter form (two pre-existing
+broken links in `remote` were qualified to get there). Deny only `broken_intra_doc_links`, never
 `-D warnings` wholesale: `remote` already carries 31 `private_intra_doc_links` warnings
 (public docs linking to private items) that this plan must not "fix" by rewording. And
 do not read a warm `cargo doc` as clean - it prints nothing because rustdoc did not
