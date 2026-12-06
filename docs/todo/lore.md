@@ -31,6 +31,17 @@ _None._
   [Lore v0.15.0 merge building blocks](../research/2026-12-06-0732-lore-v0-15-merge-building-blocks-summary.md),
   [server-side merge research](../research/2026-11-23-2325-lore-server-side-merge-summary.md).
 
+### Repository import
+
+- [ ] **Register repositories that predate Swarog**
+  A repository created on loreserver before Swarog became its IdP has no `lore.repositories` row and no authz grant, so
+  every token exchanged for it lacks its resource and loreserver answers `Not authorized to access repository` (seen
+  2026-12-06 on the Hetzner host with ArcGame, `019eefefc44e7bd2a7b881d5be17bf6c`). Nothing registers it: loreserver calls
+  `RepositoryRegister` only when it creates a repository, and the admin page only creates new ones. ArcGame was
+  registered by hand the same day (`RepositoryRegister` over the gateway with its creator's Lore CLI login token). Wanted:
+  an operator import (id, name, owner) in the Repositories page, or a bridge reconcile that offers loreserver's
+  unregistered repositories.
+
 ### Known limits (lore-admin-pages step 9k)
 
 - [ ] **No Billing page data**
