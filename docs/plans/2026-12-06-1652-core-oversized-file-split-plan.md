@@ -182,6 +182,18 @@ git diff --exit-code docs/reference/public-api-baseline/controlplane.txt
 The second command must print nothing; if it prints, the step changed the public
 surface and is reverted.
 
+The bless diff is not enough on its own. The golden that gates `variants!` enums lives in
+`core/admin`, not in `controlplane`, so `cargo test -p controlplane` cannot see it: every
+controlplane step that moves a `variants!` block (A1-A4 all do) must also run
+
+```
+cargo test -p admin every_controlplane_enum_is_declared_drawn_or_undrawn
+```
+
+which walks every `.rs` under `core/controlplane/src` and requires each `pub enum` to sit
+inside a `variants!` block in the same file. Without it a move can break the golden while
+the crate's own tests and the bless diff both stay green.
+
 **`verifyctl` is not a gate of this plan** (owner decision, A2, revised at revision 5):
 it takes too long and is already red at HEAD for reasons recorded in Leftovers 5, so it
 cannot tell this plan's changes from pre-existing failures. The gate is the three
