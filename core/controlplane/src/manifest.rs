@@ -181,7 +181,7 @@ pub struct ActionDecl {
     pub danger: bool,
     /// Runs on a set of selected rows through `InvokeCall::items`: valid only on an
     /// `ActionPoint::TableRow` with `prepare`, so its modal shows the set, and `Then::Confirm` or a
-    /// `Then::Form` without modes ([`multi_decl_error`]); the portal draws it only over a
+    /// `Then::Form` without modes ([`crate::multi_decl_error`]); the portal draws it only over a
     /// `selectable` `DataTable`.
     pub multi: bool,
     pub min_role: Role,
