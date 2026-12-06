@@ -126,10 +126,13 @@ pub(crate) fn ledger(role: Role) -> &'static Ledger {
     }
 }
 
+/// One `FrameStats` accessor and the frame label it feeds, in `FRAMES` order.
+pub(crate) type FrameStat = (&'static str, fn(&quinn::FrameStats) -> u64);
+
 /// Every quinn `FrameStats` field (quinn-proto 0.11.19) and its `frame` label: the frame's
 /// name in snake case, so the `acks` field is `ack`. The ledger keeps one value per entry
 /// and direction, in this order.
-pub(crate) const FRAMES: [(&str, fn(&quinn::FrameStats) -> u64); 24] = [
+pub(crate) const FRAMES: [FrameStat; 24] = [
     ("ack", |f| f.acks),
     ("ack_frequency", |f| f.ack_frequency),
     ("crypto", |f| f.crypto),
