@@ -1,6 +1,6 @@
 # Performance
 
-Last updated: 2026-12-05
+Last updated: 2026-12-06
 
 ## In progress
 
@@ -165,3 +165,10 @@ server CPU per op (10-20k ops/s on one core); syscalls take about 70-110 µs per
   11890 of 12000 players finished setup (9673). Shared clients: 595 707 statements in 344 040 socket writes, 1.73 per
   write, 4 dials; the pipe transaction pool took no acquire (14009); no QUIC redials (392). Most other ops' client
   p50 about 280 ms (about 440 ms).
+- Step 5 profile (`run/loadgen/20261206-100248`, same build and command, xperf 61 s in steady state):
+  62977 server samples (Step 3: 61620) at about 5430 ops/s (about 4800), so about 189 µs per op (205). Exclusive
+  samples by module barely moved: the kernel network path (ntkrnlmp, netio, tcpip, afd, NDIS, ws2_32, mswsock)
+  about 32 000 (51%), ntdll heap 5709 (6189), tokio and mio 5304 (5095), sqlx_core and sqlx_postgres 1786 (1778),
+  tokio_postgres 101 (107). The pgpipe connection tasks took 957 samples (865) inclusive of their socket writes,
+  about 16 µs per pipe statement at about 1000 statements/s. The xperf session itself lowered throughput from about
+  6400 to about 5400 ops/s during the window.
