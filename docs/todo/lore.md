@@ -31,6 +31,16 @@ _None._
   [Lore v0.15.0 merge building blocks](../research/2026-12-06-0732-lore-v0-15-merge-building-blocks-summary.md),
   [server-side merge research](../research/2026-11-23-2325-lore-server-side-merge-summary.md).
 
+### Player profile
+
+- [ ] **Show a player's repositories, roles and commits on their profile**
+  The player entity page in the portal has no Lore tab: the Lore tabs sit on the repository page only
+  (`modules/lore/src/admin.rs:1278`), and the authz Grants tab filters a kind's grants, not one player's. Wanted on the
+  player's profile: the repositories they can reach, with the role they hold on each (direct grant or global role), and
+  a list of their commits to each repository. Swarog records only pushes (`BranchPushed` carries the old and new head,
+  see "No commit count, message or size in the push summary" below), so a commit list needs commit data from loreserver
+  or a richer push event; that is a design decision.
+
 ### Repository import
 
 - [ ] **Register repositories that predate Swarog**
