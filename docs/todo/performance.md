@@ -31,6 +31,12 @@ server CPU per op (10-20k ops/s on one core); syscalls take about 70-110 µs per
 
 ### Doing less per op
 
+- [ ] **Every multi-round-trip DB operation as one SQL function call**
+  One pattern in every module: an op that now takes more than one round trip to Postgres
+  (several statements, sqlx `BEGIN`/`COMMIT`, an advisory lock before the queries,
+  read-then-write) becomes one call of a function shipped as `CREATE OR REPLACE FUNCTION`.
+  Every identified place is converted, whatever its measured cost. Redundant queries go in
+  the same pass. Precedent: `storage.create_object`. Owner direction, 2026-12-06.
 - [ ] **Fewer Postgres statements per op**
   The deferred party SQL view merge, a name cache and a leaderboard cache.
   Source: server CPU profile, `run/loadgen/20261204-232615` (12000 players, loopback worker mode on IPv4 and
