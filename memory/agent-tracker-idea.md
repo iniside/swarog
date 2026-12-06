@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 1aa1e622-3856-4c34-bc67-0861ce2e59fc
-  modified: 2026-12-06T14:44:51.898Z
+  modified: 2026-12-06T14:48:39.251Z
 ---
 
 Owner idea, 2026-12-06: a tracker (issues, roadmap/milestones, later plans/research/reference docs) whose main users are agents, not people. Status: RESEARCH ONLY; it comes after the Lore + portal implementation plan is finished. Don't plan, todo or build it before that.
@@ -18,6 +18,9 @@ Owner constraints:
 - Vocabulary (types, states, labels, ...) is NOT hard-coded enums: it is operator data configured in the admin portal, shipped with a preconfigured default derived from the owner's existing projects (swarog, arcgame, unrealplugin dev share similar schemes) (owner, 2026-12-06). Closed for agents, editable by the operator.
 - Motivation: docs/todo mixes features, bugs and limits (in-between: not a bug, not a feature) with no type or priority; "Known limits (plan step N)" records origin, not kind.
 - Plans, research and reference move in later, in a second phase, linked to changes and issues.
+- Link kinds include `discovered-from` (found while working on X) beside `originates-from` (owner, 2026-12-06).
+- Duplicates cause chaos: prefer preventing them at create (similarity check), with a periodic dedupe job as the fallback; an ollama/embedding classifier was floated, not decided (owner, 2026-12-06).
+- States: owner doubts a configurable state machine is worth it ("always look the same"); open (2026-12-06).
 - Ships a small CLI (gh/bd style) on top of the HTTP API (owner, 2026-12-06).
 - Owner vs delegate is in phase 1. Owner = the operator (a human) or an agent the operator delegated, with absolute veto and the last word on decisions; delegate = the agent doing the work (owner, 2026-12-06).
 
