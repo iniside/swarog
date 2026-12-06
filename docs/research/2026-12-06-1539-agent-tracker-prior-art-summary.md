@@ -144,6 +144,35 @@ Against the default vocabulary in the 1533 summary:
    documented HTTP API with JSON enough for agents?
 5. Is "owner vs delegate" needed in phase 1, or does one assignee suffice?
 
+## Owner decisions after this research (2026-12-06)
+
+These replace the matching items in Recommendation and Open questions above.
+
+1. **States are a fixed list in code**, the one exception to "no hard-coded enums": open,
+   in-progress, needs-decision, needs-check, blocked, done, obsolete, duplicate. Types, areas, flags
+   and priorities stay operator data edited in the portal. Owner: the state machines in other
+   trackers are configurable but "always look the same".
+2. **No state categories.** With a fixed list the server knows each state's meaning directly
+   (closed or not, in `ready` or not), so categories add nothing.
+3. **No enforced transitions.** Any state can move to any state; the tracker imposes no workflow.
+   The server checks only preconditions that keep the data sound:
+   - `duplicate` requires a `duplicates` link to the kept item;
+   - `blocked` requires a `blocks` link from the blocker;
+   - `needs-decision` must name what the decision is about;
+   - every state change is recorded in history (who, when, from, to).
+4. **Duplicates are prevented at create where possible.** Create runs a similarity search over open
+   items; above a threshold it fails with the candidates, and the agent either adds to an existing
+   item or confirms a distinct one with a written reason. Start with Postgres text search
+   (`tsvector`, `pg_trgm`); embeddings (`pgvector` plus a small model on ollama) are an option,
+   not decided. A periodic (e.g. weekly) job lists likely duplicate pairs for the owner to merge;
+   nothing is merged or deleted automatically. Merge = state `duplicate` + link, moving links and
+   comments to the kept item.
+5. **Link kinds gain `discovered-from`** ("found while working on X") beside `originates-from`.
+6. **A small CLI** (gh/bd style) ships on top of the HTTP API.
+7. **Owner vs delegate is in phase 1.** The owner is the operator (a human) or an agent the operator
+   delegated, with absolute veto and the last word on decisions. The delegate is the agent doing
+   the work.
+
 ## Not checked
 
 - GitHub issue fields GA status (docs say preview; some third-party posts claim GA).
