@@ -422,6 +422,17 @@ B3's were: B3 moved two disjoint ranges, so the pool items are the one block lef
 between where `probe_peer` sat and where `InstanceHealth` sat. Read the live `lib.rs`, find each
 name, and take the block around it.
 
+B4 also inherits a shrinking re-export set. Once `Pool` leaves `lib.rs`, `Instance`,
+`InstanceFactory` and `edge_instance_factory` lose their last non-test reader there (their
+only non-test uses are `lib.rs:189-220`), so B4 must move those three into the
+`#[allow(unused_imports)]` group or clippy goes red on an unused re-export. By contrast
+`coarse_now_secs`, `PROBE_INTERVAL_READY`, `PROBE_INTERVAL_UNREADY`, `PROBE_STOP_GRACE`,
+`readiness_verdict` and `probe_loop` keep `Stub` readers until B5 and stay in the first
+group. Note also that the allow group's comment ("named only by the `cfg(test)` test modules
+and by doc links") goes half-stale as the doc sites move with their items in B4/B5: the
+`cfg(test)` clause is what keeps those re-exports load-bearing, so none may be deleted as
+dead.
+
 ### Step B5 — `stub.rs`: the module, its backings and the factory fan-out
 
 Move `RemoteFactory` (114), `Stub` (1326), `Backing` (1364), `SingleBacking`
