@@ -1,6 +1,6 @@
 # sqlx → tokio-postgres and one function call per DB op
 
-Status: waiting for approval
+Status: approved 2026-12-06 (owner: "reszte zapisz jak rekomendujesz")
 
 ## Context
 
@@ -312,31 +312,31 @@ the add-game-module skill (new modules: pgpipe + one function per op + SQL emit)
 **Step 30 — measurement.** One loadgen run with the setup of `run/loadgen/20261206-100248`; report ops/s, server CPU per
 op, statements per op (pg_stat_statements) against that run. No change follows from it inside this plan.
 
-## Open questions for the owner (block the named step only)
+## Owner answers to Q1-Q7 (2026-12-06: every recommendation accepted)
 
 - **Q1 (Step 14) — mail keeps its lease-derived timeouts?** `bounded_tx` (`modules/mail/src/worker.rs:306`) bounds writes by
   lease (3 × send timeout) − send timeout − 5 s, floor 5 s (15 s by default). A blanket 30 s lets a status write outlive the
-  lease, so another worker can re-send the mail. Recommendation: mail keeps `SET LOCAL statement_timeout` before its
+  lease, so another worker can re-send the mail. Decided: mail keeps `SET LOCAL statement_timeout` before its
   function call (an exception to decision 4, like the scheduler's).
 - **Q2 (Step 22a) — admin login prune.** No scheduled prune exists for `admin.*` and core/admin cannot subscribe to a
-  module's topic. Recommendation: the prune goes inside the login function (no extra trip; admin login is rare).
+  module's topic. Decided: the prune goes inside the login function (no extra trip; admin login is rare).
 - **Q3 (Step 21d) — revocation cache TTL.** My premise was wrong: the gateway does not honour a revoked token for a TTL.
   `JwtVerifier` (`modules/gateway/src/verifier.rs`) re-checks every request against the snapshot it pulls every 5 s
-  (`accountsapi::TOKEN_STATE_PULL_INTERVAL`, stale after 60 s). Recommendation: TTL = 5 s, the staleness the gateway already has.
+  (`accountsapi::TOKEN_STATE_PULL_INTERVAL`, stale after 60 s). Decided: TTL = 5 s, the staleness the gateway already has.
 - **Q4 (Steps 9, 19) — payload fields only the database knows.** Wallet `balance_after` and review `Commented`
   repository/title/author_id are read or computed inside the transaction, so Rust cannot encode the whole payload first.
-  Recommendation: Rust encodes everything it knows; the function overlays only the named scalar keys
+  Decided: Rust encodes everything it knows; the function overlays only the named scalar keys
   (`_payload || jsonb_build_object('balance_after', v_balance)`); a test per event asserts the stored jsonb equals Rust's
   encoding of the final struct. Alternative: two calls with Rust in between (back to 2+ trips).
-- **Q5 (Step 21c) — JWT signing after the function.** Signing runs inside the transaction today. Recommendation: the
+- **Q5 (Step 21c) — JWT signing after the function.** Signing runs inside the transaction today. Decided: the
   function commits and returns the claims, Rust signs after; a signing failure leaves a session row that expires on its own.
 - **Q6 (Steps 10, 12, 19b) — emits for rows SQL selects.** The groups prune, friends purge and review merge-checks emit one
-  event per row the SQL chooses, so Rust cannot encode those payloads before the call. Recommendation: the same rule as Q4,
+  event per row the SQL chooses, so Rust cannot encode those payloads before the call. Decided: the same rule as Q4,
   whole payload built by `jsonb_build_object` in the function, pinned by the same stored-jsonb test; no new multi-row plane
   function (the plpgsql loop already costs one trip). Alternative: the function returns the rows, Rust encodes, a second
   call deletes and emits.
 - **Q7 (Step 8) — inventory `list_character`.** Use the local `inventory.character_owners` projection instead of calling
-  characters? It can lag behind a new character. Recommendation: keep the call (no behaviour change in this plan).
+  characters? It can lag behind a new character. Decided: keep the call (no behaviour change in this plan).
 
 ## Owner notes (no decision needed)
 
