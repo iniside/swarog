@@ -419,6 +419,11 @@ pub(crate) use stub::{pool_refresh_loop, Backing};
 `Backing::Single(s)` and reads `s.probe_task`, so `Stub.backing` and the fields the
 tests read become `pub(crate)`.
 
+This step also CLOSES the one temporary widening B2 introduced: `RemoteBoot::provider` and
+`RemoteBoot::boot` are `pub(crate)` only because `Stub::start_with_boot_timeout` reads them
+from `lib.rs`. Once that method lives in `stub.rs`, return both to private and drop
+their `pub(crate)` - a relocation must not leave the internal surface wider than it found it.
+
 Gate: `cargo test -p remote` — the redial/failover/probe suites are the proof.
 
 ---
