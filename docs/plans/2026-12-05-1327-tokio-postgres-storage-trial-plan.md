@@ -1,6 +1,6 @@
 # tokio-postgres trial: the storage request path on a pipelined client
 
-Status: waiting for approval (Step 5 measured; the owner rules on the exit: full migration or revert to sqlx)
+Status: done (owner decision 2026-12-06: full migration of every module from sqlx to tokio-postgres, done once per module together with the one-function-call-per-DB-op sweep)
 
 ## Context
 

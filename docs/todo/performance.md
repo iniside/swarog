@@ -178,3 +178,23 @@ server CPU per op (10-20k ops/s on one core); syscalls take about 70-110 µs per
   tokio_postgres 101 (107). The pgpipe connection tasks took 957 samples (865) inclusive of their socket writes,
   about 16 µs per pipe statement at about 1000 statements/s. The xperf session itself lowered throughput from about
   6400 to about 5400 ops/s during the window.
+
+### Not doing
+
+- Coalescing HTTP and WebSocket writes (checked 2026-12-06). The plain HTTP path already sends headers and body in
+  one vectored `WSASend`: `axum_server` wraps the socket in `TokioIo<TcpStream>`, which reports
+  `is_write_vectored`, so hyper uses its queue write strategy (hyper 1.10.1 `proto/h1/io.rs`). WebSocket sends
+  one `WSASend` per frame; coalescing helps only bursts of queued pushes, about 287 pushes/s against about 2190 WS
+  calls/s in the loadgen mix.
+- Batching more QUIC datagrams per send syscall (checked 2026-12-06). UDP segmentation offload is active on
+  Windows (quinn-udp 0.5.16), but replies leave at separate moments, so there is nothing to batch. Over a real
+  player server a small reply goes out as 1.00 STREAM frame per call (1.07 datagrams per call sequential, 1.09
+  at 32 calls in flight). `edge_quic_lost_packets_total{role="player"}` was 0 in `run/loadgen/20261204-213740`,
+  so the 1.82 STREAM frames per call there are not retransmits; response size is the likely cause, unmeasured
+  (no QUIC bytes metric).
+- Chasing more per-op CPU on Windows beyond fewer statements and tokio-postgres (owner, 2026-12-06). About 40% of
+  server CPU is the kernel I/O path (`NtDeviceIoControlFile` 32.5%, `NtRemoveIoCompletionEx` 8.3%). TechEmpower
+  Round 23 (Linux, Xeon Gold 6330, 56 threads): axum + tokio-postgres 1.27M single-query req/s, about 44 µs per
+  request per thread; the same app on a checkout-per-request pool 70k, on sqlx 41k. Extrapolated, our op (1.64
+  statements, JWT, JSON, emits, three fronts) puts the Windows ceiling at about 8.5-10k ops/s per core; Linux is
+  estimated at 10-20k, not measured.
