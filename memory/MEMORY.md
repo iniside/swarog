@@ -54,6 +54,7 @@
 - [Refactor churn was agent remediation](refactor-churn-was-agent-remediation.md) — stranglers were agent-mistake cleanup
 - [Dev tooling tests the backend](dev-tooling-tests-backend-not-hostile-users.md) — dev tools aren't security products
 - [North star: pluggable + extractable](gamebackend-north-star-and-jvm-exploration.md) — extend by modules, extract to processes
+- [Migrate to tokio-postgres + function sweep](decision-migrate-to-tokio-postgres.md) — 2026-12-06: all modules sqlx→pgpipe with one-function-per-op, once per module; Windows ceiling ~8.5-10k accepted
 - [Throughput target: one core](throughput-target-one-core.md) — 1-CPU loadgen ops/s: 4000 success, 8000 big, 10000 win; owner expects 10-20k natively w/o PG
 - [Bench: loopback worker mode](bench-loopback-worker-mode.md) — netsh loopbackexecutionmode=worker on IPv4+IPv6 (PG is on ::1); inline is a Windows default problem
 - [Profiling server CPU on Windows](profiling-server-cpu-on-windows.md) — xperf sampling, not the WPR CPU profile; butterfly TblSN for callers
