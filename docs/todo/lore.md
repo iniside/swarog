@@ -1,6 +1,6 @@
 # Lore
 
-Last updated: 2026-12-01
+Last updated: 2026-12-06
 
 ## In progress
 
@@ -17,6 +17,18 @@ _None._
   push refused) with Swarog as `cmd/*-svc` processes behind gateway-svc. Only the monolith run has been done.
 
 ## Open
+
+### Portal merge
+
+- [ ] **Merge button in the portal on Lore v0.15.0**
+  Owner decision 2026-12-06: build the portal Merge (and Squash) on the v0.15.0 low-level revision tree and revision
+  graph APIs, replacing the 2026-11-23 review-only decision. Order: bump the tracked Lore version to v0.15.0, a
+  feasibility research (Lore's `quinn-proto` patch against our QUIC planes, passing the Tier 2 token to the storage
+  remote, the source of merge base and diff3), then a plan. The worker builds the merge revision itself
+  (`revision_tree_commit` with `parent_other`, `revision_graph_branch_push`, no `force`), checks locks, and leaves
+  conflicts to the author. Never a bare `BranchPush` of A's head with `fast_forward_merge`: it merges only A's last
+  revision. Research: [Lore v0.15.0 merge building blocks](../research/2026-12-06-0732-lore-v0-15-merge-building-blocks-summary.md),
+  [server-side merge research](../research/2026-11-23-2325-lore-server-side-merge-summary.md).
 
 ### Known limits (lore-admin-pages step 9k)
 
@@ -229,19 +241,10 @@ _None._
 
 ### Deferred
 
-- [ ] **Merge button in the portal (Swarog-side merge worker)**
-  Owner decision 2026-11-23: merge requests are merged from the Lore client for
-  now and the portal is review-only. Revisit if Lore does not ship server-side
-  merge. Recipe: a worker linking `lore-revision` (`diff3_collect` against the
-  real merge base, `merge_tree_changes`, upload, `BranchPush` with
-  `fast_forward_merge`, no `force`); also enables squash. Must check locks
-  itself. Do not use a bare `BranchPush` of A's head with
-  `fast_forward_merge=true`: it merges only A's last revision. Open questions
-  and costs: [server-side merge research](../research/2026-11-23-2325-lore-server-side-merge-summary.md).
 - [ ] **Upstream server-side merge to Lore**
   Third option: add a merge RPC (or fix the merge base in
-  `try_fast_forward_merge`) in Lore and send a PR upstream, instead of the
-  Swarog worker. Stock `loreserver` stays unmodified locally either way.
+  `try_fast_forward_merge`, still the parent of the incoming revision in v0.15.0) in Lore and send a PR upstream,
+  instead of the Swarog worker. Stock `loreserver` stays unmodified locally either way.
 
 - [ ] **Push history in the lore event bridge**
   Owner decision 2026-12-01 (lore-event-bridge Q5): the bridge emits state differences, so A→B→C between two reads
