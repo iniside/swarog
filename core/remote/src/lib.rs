@@ -82,29 +82,16 @@ pub(crate) use dialer::{Conn, Dialer};
 #[cfg(test)]
 pub(crate) use dialer::{map_edge_call_failure, CallFailure, FailureProvenance};
 
-/// Fetches a peer's `#[http]` op manifest by calling the reserved
-/// [`opsapi::DESCRIBE_METHOD`] op over `caller` — the CLIENT half of routing-as-data.
-/// The gateway (D2) calls this once per resolved peer at boot and rebuilds its route
-/// table from the returned [`opsapi::DescribeManifest`], so a new `#[http]` op on any
-/// svc surfaces with zero gateway changes.
-///
-/// The op takes no arguments (empty payload, no identity) and is a read-only,
-/// idempotent query, so it is allowed one replay after reconnect
-/// ([`RetryMode::OnceAfterReconnect`]) — the same replay policy a `#[retry_safe]`
-/// read gets. A malformed manifest is surfaced as an [`opsapi::Error`] with
-/// [`opsapi::Status::Internal`], not silently dropped.
-pub async fn describe(caller: &dyn Caller) -> Result<opsapi::DescribeManifest, Error> {
-    let bytes = caller
-        .call(
-            opsapi::DESCRIBE_METHOD,
-            None,
-            &[],
-            RetryMode::OnceAfterReconnect,
-        )
-        .await?;
-    serde_json::from_slice(&bytes)
-        .map_err(|e| Error::internal(format!("describe: malformed manifest: {e}")))
-}
+mod peer;
+pub use peer::{PeerResolver, PeerSource};
+pub(crate) use peer::constant_resolver;
+
+mod describe;
+pub use describe::describe;
+
+mod boot;
+pub use boot::{RemoteBoot, BOOT_SLOT};
+pub(crate) use boot::BOOT_TIMEOUT;
 
 // ---------------------------------------------------------------------------
 // The injected provider-swap action (the Step-4 generic-`remote` seam).
@@ -121,169 +108,6 @@ pub async fn describe(caller: &dyn Caller) -> Result<opsapi::DescribeManifest, E
 /// its `remote_factories()` returns `Vec<remote::RemoteFactory>`. `remote` imports no
 /// `api/` crate, so there is no cycle: the glue depends on `remote`, never the reverse.
 pub type RemoteFactory = Box<dyn Fn(&Context, Arc<dyn Caller>) + Send + Sync>;
-
-// ---------------------------------------------------------------------------
-// The peer resolver seam — late-binding of a stub's address.
-// ---------------------------------------------------------------------------
-
-/// Resolves a peer's edge address `host:port` AT DIAL TIME (not frozen at boot), so an
-/// address change is picked up without restarting the consumer. Invoked inside
-/// [`EdgeDialer::dial`] where the frozen string used to be parsed, and by the stub's
-/// background probe loop; because [`Reconnecting::get`] re-dials after a proven
-/// connection-fatal reset, a resolver that returns a NEW address on the next call makes
-/// re-resolve-on-reconnect fall out for free.
-///
-/// Returns an unparsed `host:port` string (parsed lazily by the dialer, preserving the
-/// Unavailable-not-panic taxonomy) or a human error the dialer maps to
-/// [`opsapi::Status::Unavailable`] (503) — an unresolvable peer is exactly as
-/// unavailable as an unreachable one. In the single-address phase the resolver returns
-/// one address; the LIST/load-balancing is a later phase.
-pub type PeerResolver =
-    Arc<dyn Fn() -> BoxFuture<'static, Result<String, String>> + Send + Sync>;
-
-/// Where a [`Stub`]'s address(es) come from — and, with it, whether the stub's capability
-/// caller is a single self-healing [`Reconnecting`] conn or a round-robin [`Pool`] across
-/// N instances. Each variant carries a boot SNAPSHOT (fed to the gateway route table via
-/// [`opsapi::PEER_SLOT`], contributed in `init` before any I/O — so it cannot itself
-/// re-resolve):
-///
-/// * [`PeerSource::fixed`] — one constant address, [`Reconnecting`] over a
-///   [`constant_resolver`]. The STANDALONE wiring: byte-identical boot, no re-resolve, no
-///   pool. (Also the monolith / checker path via the `impl Into<PeerSource>` string
-///   conversions, which keep every existing `Stub::new(provider, "host:port", …)` call
-///   site unchanged.)
-/// * [`PeerSource::resolving`] — one boot address plus a live single-address
-///   [`PeerResolver`] (A5). Still a single [`Reconnecting`] conn; kept for the
-///   single-instance managed re-resolve case and its regression tests.
-/// * [`PeerSource::pooled`] — the boot instance SET plus a live [`PeerListResolver`] (C2).
-///   The stub's capability caller becomes a [`Pool`] that round-robins across the
-///   provider's live instances and re-resolves the LIST live. The MANAGED multi-instance
-///   wiring. A one-element set degenerates to a pool-of-1.
-pub enum PeerSource {
-    /// A single self-healing connection over one live-resolving address.
-    Single {
-        boot_addr: String,
-        resolver: PeerResolver,
-    },
-    /// A round-robin pool over the provider's live instance SET.
-    Pooled {
-        boot_addrs: Vec<String>,
-        list: PeerListResolver,
-    },
-}
-
-impl PeerSource {
-    /// A constant address: the boot snapshot AND every dial resolve to the same value,
-    /// so nothing re-resolves. The standalone wiring (a fixed env `host:port`).
-    pub fn fixed(addr: impl Into<String>) -> PeerSource {
-        let addr = addr.into();
-        PeerSource::Single {
-            boot_addr: addr.clone(),
-            resolver: constant_resolver(addr),
-        }
-    }
-
-    /// A boot snapshot (for the PEER_SLOT contribution the gateway route table reads)
-    /// plus a live [`PeerResolver`] invoked on every dial — the managed single-instance
-    /// wiring, where an orchestrator may move the one peer and the reconnecting caller
-    /// must pick it up without a consumer restart.
-    pub fn resolving(boot_addr: impl Into<String>, resolver: PeerResolver) -> PeerSource {
-        PeerSource::Single {
-            boot_addr: boot_addr.into(),
-            resolver,
-        }
-    }
-
-    /// A boot instance SET (contributed to PEER_SLOT so a co-hosted gateway route table
-    /// pools across the same set) plus a live [`PeerListResolver`] — the managed
-    /// multi-instance wiring (C2). The stub's capability caller is a [`Pool`] that
-    /// round-robins across the live instances and re-resolves the list on its own
-    /// cadence.
-    pub fn pooled(boot_addrs: Vec<String>, list: PeerListResolver) -> PeerSource {
-        PeerSource::Pooled { boot_addrs, list }
-    }
-}
-
-impl From<&str> for PeerSource {
-    fn from(addr: &str) -> Self {
-        PeerSource::fixed(addr)
-    }
-}
-impl From<&String> for PeerSource {
-    fn from(addr: &String) -> Self {
-        PeerSource::fixed(addr.clone())
-    }
-}
-impl From<String> for PeerSource {
-    fn from(addr: String) -> Self {
-        PeerSource::fixed(addr)
-    }
-}
-
-/// A [`PeerResolver`] that always yields `addr` — no re-resolution. Backs
-/// [`PeerSource::fixed`] and the test-only edge caller.
-fn constant_resolver(addr: String) -> PeerResolver {
-    Arc::new(move || {
-        let addr = addr.clone();
-        Box::pin(async move { Ok(addr) })
-    })
-}
-
-// ---------------------------------------------------------------------------
-// The boot hook (Step 5) — a start-time async action a factory registers, run by
-// the owning `Stub` in `start`.
-// ---------------------------------------------------------------------------
-
-/// The contrib slot [`RemoteBoot`] boot hooks are contributed to (by a factory in
-/// [`Stub::register`]) and each [`Stub`] drains in `start`.
-pub const BOOT_SLOT: contrib::Slot<RemoteBoot> = contrib::Slot::new("remote.boot");
-
-/// Upper bound on one [`RemoteBoot`] hook (Step 11). Deliberately generous compared
-/// to `edge::client::DIAL_DEADLINE` (5s, `core/edge`): a dial fails fast against a
-/// dead/unreachable peer, but a boot hook's peer already answered the QUIC
-/// handshake — it is presumed alive and doing real work (e.g. `configrpc`'s
-/// `CachedConfig` boot-fill `snapshot()` call), so a slow-but-eventually-successful
-/// boot should be given real headroom rather than racing the dial timeout. It still
-/// MUST be finite: without a bound, a peer that accepts the connection but never
-/// answers pins this hook forever — and because `App::start` awaits module starts
-/// sequentially and unbounded, every module started after this stub never gets a
-/// chance to run either. This is a core-leaf constant (never reads env — Hard
-/// Constraint 1/5 in the workspace root doc); if a deployment ever needs a
-/// different value, thread it through [`Stub::new`] the way the `peer` source already is,
-/// NOT env.
-const BOOT_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// A start-time async action bound to a provider, produced by a factory that needs a
-/// boot step the pure `register` swap cannot do (a `register` is synchronous + does no
-/// I/O). The canonical case is `configrpc`'s `CachedConfig`: the swap `provide`s the
-/// cache in `register`, but the cache must be BOOT-FILLED by one async `snapshot()`
-/// call, and that must FAIL LOUD if the peer is down. `RemoteBoot` carries that async
-/// fill; the [`Stub`] runs it in `start`.
-///
-/// `provider` scopes the hook: a process can hold several `Stub`s (each drains
-/// [`BOOT_SLOT`]), so each `Stub` runs ONLY the hooks tagged with its OWN provider —
-/// so a hook runs exactly once, in its own provider's stub lifecycle.
-#[derive(Clone)]
-pub struct RemoteBoot {
-    /// The provider this boot belongs to (matches the owning [`Stub::provider`]).
-    provider: String,
-    /// The async boot action, run once by the `Stub` in `start`.
-    boot: Arc<dyn Fn() -> BoxFuture<'static, anyhow::Result<()>> + Send + Sync>,
-}
-
-impl RemoteBoot {
-    /// Binds a boot closure to `provider`. The closure is run once, in that provider's
-    /// [`Stub`] `start`; an `Err` fails the process startup loudly.
-    pub fn new<F>(provider: &str, boot: F) -> RemoteBoot
-    where
-        F: Fn() -> BoxFuture<'static, anyhow::Result<()>> + Send + Sync + 'static,
-    {
-        RemoteBoot {
-            provider: provider.to_string(),
-            boot: Arc::new(boot),
-        }
-    }
-}
 
 // ---------------------------------------------------------------------------
 // The per-stub readiness probe (the `/readyz` contribution).
