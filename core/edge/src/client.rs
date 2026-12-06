@@ -64,7 +64,7 @@ impl Client {
         Self::dial_with_config(addr, ca.client_tls()?).await
     }
 
-    /// Dials with an explicit rustls [`ClientConfig`] — the seam the negative mTLS
+    /// Dials with an explicit [`rustls::ClientConfig`] — the seam the negative mTLS
     /// tests use to present a mismatched or absent client certificate. Production
     /// callers use [`Client::dial`].
     pub async fn dial_with_config(
