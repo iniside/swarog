@@ -793,7 +793,8 @@ C4b and A4 get the second round `planning-dispatch` allows for `core/` changes.
    (2190) are larger than anything in `core`; the same technique applies under a
    separate plan.
 5. **`verifyctl --fast` is red at HEAD for reasons outside this plan.** Observed at
-   A1: `clippy` (`core/edge/src/quic_metrics.rs` `type_complexity`); `test`
+   A1: `clippy` (`core/edge/src/quic_metrics.rs` `type_complexity`, since fixed in its
+   own commit: the `FRAMES` tuple is aliased); `test`
    (admincheck `drawn_orders` snapshot missing the `lore` nav module, admindiff
    mockup drift, `asyncevents::stop_terminates_active_backend_and_rolls_back_effect_and_checkpoint`,
    and csharp-client-gen/demoseed/codegen-freshness blocked on the `review`
@@ -802,4 +803,16 @@ C4b and A4 get the second round `planning-dispatch` allows for `core/` changes.
    stages may stay red, while `build`, `split-proof`, `audit`, `dep-invariants`,
    `fortress`, `routecheck`, `contract-golden` and `conformance` may not, and the
    per-step bless-diff must stay empty.
+6. **Deferred by the owner (2026-12-06): 31 pre-existing rustdoc
+   `private_intra_doc_links` warnings in `core/remote`.** Public docs link to private
+   items (`Reconnecting`, `EdgeDialer::dial`, `Pool::refresh`, `PROBE_*`,
+   `resolve_peer_within`); B1 neither added nor removed one. Deferred to a post-split
+   doc pass, because clearing them now means rewording docs or widening visibility,
+   both barred by the invariants. They do not block a step: the per-step gate denies
+   only `broken_intra_doc_links`, never `-D warnings` wholesale.
+7. **Deferred by the owner (2026-12-06): the workspace is not rustfmt-clean.** At HEAD
+   `core/remote/src/lib.rs` alone carries 14 pre-existing rustfmt diffs, and moved
+   regions carry pre-existing formatting preferences. `cargo fmt --check` therefore
+   cannot be a gate, and a per-step `cargo fmt` would rewrite untouched code. One
+   mechanical `cargo fmt` commit after the plan finishes.
 
