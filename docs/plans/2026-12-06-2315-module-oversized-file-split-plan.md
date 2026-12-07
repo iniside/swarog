@@ -169,10 +169,15 @@ These are facts checked at `5af61fca`.
   `granting_families` (`:423`) are textually scoped: they must stay in
   `store.rs` **above** the `mod` lines, so children declared after them can use
   them. The `const _: () = assert!(…)` at `:389` travels with its macro.
-- **Types stay in the parent when their constructor moves.** `Service`
-  (`accounts/src/lib.rs:574`), `Accounts` (`:1929`), `AdminState`-style handles
-  `Store` (`store.rs:455`), `AccountsAdmin` (`admin.rs:122`) and `Gateway`/`FrontDoor`/`PushHub` keep their definitions in the parent file,
-  so private fields stay reachable from children and no field is widened.
+- **A type moves with its constructor and its impl, and its fields follow the same parity
+  rule as items.** Moving a struct without its `impl` would strand the constructor, so A4
+  and A5 moved struct + impl together — the cohesive choice. A private field then loses the
+  crate-wide reach it had as a crate-root item, because `crate::tests` is a *sibling* of
+  `front`/`route_table`, not a descendant, so every field an outside reader touches gains
+  `pub(crate)`: A4 widened five, A5 widened `table` and `proxy`. A field nothing outside
+  reads stays private (`RouteTable::invokers`). A type whose constructor and every reader
+  stay behind (`Gateway`, `PushHub`) keeps its definition in the parent and needs no marker,
+  because a child still sees the parent's private fields.
 - **Doc comments move with their item**, including intra-doc links. A link that
   stops resolving is fixed by `crate::`-qualifying it, never by rewording.
 - **An orphaned section banner is deleted, and the step records it.** When a
@@ -297,7 +302,34 @@ were repaired so that a step's gate is attributable to the step:
 
 - A1 (`admit.rs`) — `49788515`. `lib.rs` 2170 → 2071; `admit.rs` 117 lines.
 - A2 (`reply.rs`) — `0de54a41`. `lib.rs` 2071 → 2009; `reply.rs` 76 lines.
-- A3–A7 pending.
+- A3 (`route.rs`) — `a95f6495`. `lib.rs` 2009 → 1942; `route.rs` 72.
+- A4 (`route_table.rs`) — `a67250e8`. `lib.rs` 1942 → 1499; `route_table.rs` 462, 459 after
+  `86a51f0f` dropped the banner A4 carried.
+- A5 (`front.rs`) — `6bdf1800`. `lib.rs` 1499 → 1138; `front.rs` 385, 379 after `ddf0fd7d`.
+- A6 (`describe.rs`) — `52c33442`. `lib.rs` 1138 → 678; `describe.rs` 475.
+- A7 (`handle.rs`) — `dc2968a8`. `lib.rs` 678 → **577**; `handle.rs` 120.
+
+**Part A is complete.** `lib.rs` went 2170 → 577, and every file Part A produced is under
+the 1000-line cap: `admit` 117, `reply` 76, `route` 72, `route_table` 459, `front` 379,
+`describe` 475, `handle` 120, `lib` 577. The three files still over the cap in the crate are
+exactly the ones this plan defers: `push_ws.rs` 1924 (Part B) and `tests.rs` 3625 /
+`push_ws_tests.rs` 3584 (the test-file plan, Leftovers 1). The suite held at **219 tests**
+on every step.
+
+Every step got an independent review and all seven returned **PASS** with no blocking
+finding. Four follow-up commits came out of them:
+
+- `86a51f0f` — a section banner A4 carried where the clause says it does not travel;
+- `706f29b2` — `backend.rs` still pointed at `` `select_kind` in `lib.rs` `` after A3 moved
+  it (a false comment no gate can catch, because a backticked pointer is not a link);
+- `ddf0fd7d` — `front.rs`'s three `#[cfg(doc)]` imports replaced by nine explicit link
+  targets, the form the plan prescribes;
+- `cda7ccfd` — A6's glob re-export replaced by explicit groups (three plain, three
+  `#[cfg(test)]`, and `DESCRIBE_REFRESH_INTERVAL` reached by link targets instead).
+
+Three gate defects, all pre-existing and all found by running a gate the earlier plans did
+not: `428a01e3` (clippy `type_complexity`), `fd52a556` (a broken intra-doc link) and
+`333e6cba` (the archcheck slot allowlist the core split broke).
 
 **A1 review** (`review-a1`): **PASS**, no blocking or should-fix findings. It confirmed
 each of the seven moved blocks is byte-identical apart from four visibility markers and
@@ -333,8 +365,8 @@ Two defects in my own step briefs, recorded so A5-A7 do not repeat them:
   drop `Seg` from the root import and take it from `opsapi` in `route.rs`. The step text's
   claim was the wrong one.
 
-Three deviation patterns emerged in A1/A2 and are expected in every remaining step.
-All three are sanctioned by the invariants; none is a body edit:
+Four deviation patterns emerged by A5 and are expected in every remaining step. All are
+sanctioned by the invariants — pattern 4 only in its narrow case — and none is a body edit:
 
 1. **Visibility markers.** Every moved item still called from `lib.rs` — or from a
    sibling child that reaches it through the root — gains `pub(crate)`, and the parent
@@ -347,6 +379,13 @@ All three are sanctioned by the invariants; none is a body edit:
    `#[allow(unused_imports)]`.
 3. **`crate::` qualification of an intra-doc link**, never rewording. A1 needed three;
    A2 needed none, because the link left behind resolved through the root re-export.
+4. **A `cfg`-gated import is allowed only when the file owning the linking doc comment is
+   outside the step's write scope.** A4 needed `#[cfg(any(test, doc))] use
+   opsapi::pattern_overlaps;` at the root because `route.rs` links it and `route.rs` was not
+   A4's to edit. A5 then used the same mechanism for `front.rs`'s *own* links, which was a
+   choice rather than a necessity — there the plan's remedy is an explicit target (pattern
+   3) — and `review-a5` required normalising it. Prefer the target; fall back to a gated
+   import only when the linking file is off-limits.
 
 Recorded Part A baselines at `ab7c0100` after those two repairs:
 
