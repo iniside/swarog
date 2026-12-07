@@ -8,7 +8,7 @@
 //! edge).
 //!
 //! Two impls, selected per operation by whether the provider is in THIS process
-//! (see `select_kind` in `lib.rs`):
+//! (see `route::select_kind`):
 //!   - [`LocalBackend`] — a direct in-process call to the generated [`LocalInvoker`]
 //!     contributed to `opsapi::LOCAL_SLOT`. Zero extra marshal.
 //!   - [`RemoteBackend`] — relays the wire request over the QUIC edge to the owning
