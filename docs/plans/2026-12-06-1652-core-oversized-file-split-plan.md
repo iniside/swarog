@@ -1149,3 +1149,41 @@ C4b and A4 get the second round `planning-dispatch` allows for `core/` changes.
    across two sinks. Recommendation: a `test-author` step after the split, or accept and know that
    any later move of `run` rests on the diff alone.
 
+---
+
+## Outcome - 2026-12-07
+
+All 41 planned steps are committed, plus two off-plan steps the repo rules required (`F1b`,
+`F5b`). Every production root and every split test file is under the 1000-line rule, and all four
+crates' doc gates sit on their recorded baselines.
+
+| crate | root before | root now | crate tests |
+|---|---|---|---|
+| `controlplane` | 1660 | **151** | unchanged |
+| `remote` | 1840 | **139** | 93 |
+| `app` | 1841 | **80** | 77 |
+| `admin` | 1106 | **375** | 183 |
+
+Test files carved: admin's 5160-line `tests.rs` (114 tests), remote's 2547-line `tests.rs` (62),
+app's 2172-line `tests.rs` (58). Each became a `tests/mod.rs` that is now a module router only,
+plus `support` and per-topic subject files. Every test's leaf name and every crate total were
+unchanged at every step.
+
+**Two files in these trees are still over the limit and are OUT of this plan's scope:**
+`core/admin/src/golden_tests/cases.rs` (1354) and `core/admin/src/golden_tests/build.rs` (1001).
+Part F's charter was the three `tests.rs` files; `golden_tests/` was only ever a CONSUMER of
+`crate::routes::*`, and this plan neither created nor grew either file. Recommendation: one
+follow-up step splitting `cases.rs` by page - the same shape as F2-F7.
+
+**Carry these into the next plan:**
+- Every hand-written root/visibility list here was eventually contradicted by the compiler (C2 by
+  twelve names, C3 by one, E1 by two, E2 by four, E3 by two, plus four plan-section errors).
+  Derive them from `-D warnings` and the first `cargo check`; never copy a list.
+- `cargo check -p <crate>` does not build the `#[cfg(test)]` tree. Three steps had a green
+  lib-only check over a broken test target. The load-bearing gate is
+  `clippy --no-deps --all-targets -- -D warnings`.
+- A moved section keeps its banner only if banner blocks are treated as section separators before
+  item parsing. F14's first attempt leaked 20 banner lines into `support.rs` - compiling cleanly,
+  while destroying the boundaries F15-F20 depend on.
+- Prove a move by `git hash-object` reconstruction of the pre-move blob, not by a line diff: it
+  catches whitespace and line-ending drift that a diff review reads as noise.
