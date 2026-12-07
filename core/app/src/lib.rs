@@ -1317,7 +1317,7 @@ fn normalize_mailto(c: &str) -> String {
 
 /// Serves `router` over plain HTTP on `bind` until `sig_rx` flips — the twin of
 /// [`serve_https`], served through axum-server's [`Handle`](axum_server::Handle)
-/// rather than [`axum::serve`].
+/// rather than [`fn@axum::serve`].
 ///
 /// Why not `axum::serve`: axum 0.7 `tokio::spawn`s one DETACHED task per connection
 /// and never stores the `JoinHandle`s, so dropping its serve future when the drain
