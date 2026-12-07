@@ -1029,8 +1029,11 @@ Each F2–F7 commit moves one section; `tests/mod.rs` shrinks. Gate each with
   `describe() client helper`, but that is not a top-level section - it is a
   `// --- describe() client helper ---` SUB-HEADING inside the COMPOSED retry budget section, so
   it travelled with F12's contiguous range into `pool.rs` (which is why `pool.rs` holds three
-  describe-named tests). F13 therefore creates ONE file, not two, and empties `tests/mod.rs`
-  down to its module declarations and the two `use` lines.
+  describe-named tests). F13 therefore creates ONE file, not two, and empties `tests/mod.rs` down to its module
+  declarations and ONE `use` line: `use super::*;` survives (measured at F13) because
+  `tests/support.rs` writes `super::map_edge_call_failure`, which resolves through mod.rs's
+  crate-root glob - dropping it is E0425. `use self::support::*;` dies with its last reader.
+  That is why this line must be derived per crate, never copied.
 `redial_tests.rs` and `push_backplane_tests.rs` stay where they are.
 
 ### App — `core/app/src/tests.rs`
