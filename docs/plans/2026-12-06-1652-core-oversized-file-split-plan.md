@@ -902,7 +902,13 @@ Rule, applied mechanically to every file:
 - **Every top-level item with a `#[test]` or `#[tokio::test]` attribute is a test**
   and goes to the subject file for the section it sits in.
 - **Every other top-level item** (`fn`, `struct`, `enum`, `impl`, `const`, `static`,
-  `type`) goes to `tests/support.rs`. This is the "common helpers separated and
+  `type`) goes to `tests/support.rs` - or, where that file would pass 1000 lines, to a
+  `tests/support/` directory split BY TOPIC whose `mod.rs` re-exports each part with
+  `pub(super) use <part>::*;` so the `use super::support::*` contract is unchanged. `core-rules.md`
+  is binding here: "A source file, test files included, holds at most 1000 lines" and "A change
+  that would take a file past 1000 lines splits that file by topic in the same step". Admin's
+  support needs `1475` lines, so it takes the directory shape (measured at F1); remote's and
+  app's are expected to fit in one file - check, do not assume. This is the "common helpers separated and
   shared" requirement, and it removes the ownership problem: no helper can be left
   behind in a subject that another subject needs. Items in `support.rs` are
   `pub(super)`; a support struct's fields that a test reads are `pub(super)` too.
