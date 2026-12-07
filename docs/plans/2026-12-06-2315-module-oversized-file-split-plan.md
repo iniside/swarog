@@ -307,11 +307,13 @@ were repaired so that a step's gate is attributable to the step:
   `86a51f0f` dropped the banner A4 carried.
 - A5 (`front.rs`) — `6bdf1800`. `lib.rs` 1499 → 1138; `front.rs` 385, 379 after `ddf0fd7d`.
 - A6 (`describe.rs`) — `52c33442`. `lib.rs` 1138 → 678; `describe.rs` 475.
-- A7 (`handle.rs`) — `dc2968a8`. `lib.rs` 678 → **577**; `handle.rs` 120.
+- A7 (`handle.rs`) — `dc2968a8`. `lib.rs` 678 → **577**; `handle.rs` 120. The two later
+  follow-ups (`cda7ccfd`, `fcf016ce`) leave the final counts at `lib.rs` **581** and
+  `handle.rs` **121**.
 
-**Part A is complete.** `lib.rs` went 2170 → 577, and every file Part A produced is under
+**Part A is complete.** `lib.rs` went 2170 → 581, and every file Part A produced is under
 the 1000-line cap: `admit` 117, `reply` 76, `route` 72, `route_table` 459, `front` 379,
-`describe` 475, `handle` 120, `lib` 577. The three files still over the cap in the crate are
+`describe` 475, `handle` 121, `lib` 581. The three files still over the cap in the crate are
 exactly the ones this plan defers: `push_ws.rs` 1924 (Part B) and `tests.rs` 3625 /
 `push_ws_tests.rs` 3584 (the test-file plan, Leftovers 1). The suite held at **219 tests**
 on every step.
