@@ -443,10 +443,6 @@ impl RouteTable {
     }
 }
 
-// ---------------------------------------------------------------------------
-// TableCell — the two route-table storage modes
-// ---------------------------------------------------------------------------
-
 /// How a [`crate::FrontDoor`] stores its route table. Two disjoint modes so the monolith path is
 /// untouched while the managed describe gateway (D2) gets a refreshable table:
 ///
