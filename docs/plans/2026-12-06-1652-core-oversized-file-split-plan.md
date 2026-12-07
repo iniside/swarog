@@ -1024,9 +1024,13 @@ Each F2–F7 commit moves one section; `tests/mod.rs` shrinks. Gate each with
   (818) → `boot.rs`.
 - **F12 — `tests/pool.rs`.** `C1` (1125), `C2` (1523), `C3` (1604), `COMPOSED retry
   budget` (1800).
-- **F13 — `tests/describe.rs` + `tests/fanout.rs`.** `describe() client helper`
-  (2203) → `describe.rs`; `push fan-out` (2312-end) → `fanout.rs`.
-
+- **F13 — `tests/fanout.rs`.** `push fan-out` (`2312-end`) -> `fanout.rs`. **Correction
+  measured at F12**: this step was expected to create a separate `tests/describe.rs` for the
+  `describe() client helper`, but that is not a top-level section - it is a
+  `// --- describe() client helper ---` SUB-HEADING inside the COMPOSED retry budget section, so
+  it travelled with F12's contiguous range into `pool.rs` (which is why `pool.rs` holds three
+  describe-named tests). F13 therefore creates ONE file, not two, and empties `tests/mod.rs`
+  down to its module declarations and the two `use` lines.
 `redial_tests.rs` and `push_backplane_tests.rs` stay where they are.
 
 ### App — `core/app/src/tests.rs`
