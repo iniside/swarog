@@ -81,7 +81,7 @@ impl RouteTable {
 
     /// Assembles the table from the explicit contribution vectors, FAILING on any collision
     /// (the shared authority both the slot-built path — [`RouteTable::build`] — and the D2
-    /// describe-built path ([`crate::build_describe_table`]) run through, so the collision-`bail!`
+    /// describe-built path ([`crate::build_describe_table`](crate::describe::build_describe_table)) run through, so the collision-`bail!`
     /// fires identically no matter where the `Operation`s came from). The describe path
     /// passes `locals` empty (every stub-fronted op is Remote) and rebuilds this on EVERY
     /// re-fetch, so a duplicated method across describe-contributed peers is caught on each

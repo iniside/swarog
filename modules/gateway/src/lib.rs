@@ -69,7 +69,7 @@
 //! composition root calls [`Gateway::with_describe_routing`], the [`FrontDoor`] instead
 //! holds a SWAPPABLE table ([`TableCell::Dynamic`]) that a `start`-driven loop rebuilds
 //! from each peer's runtime `__describe` manifest (`opsapi::databind` turns every
-//! `OpManifest` into an `Operation`+`OpBinding`), re-fetched on [`DESCRIBE_REFRESH_INTERVAL`]
+//! `OpManifest` into an `Operation`+`OpBinding`), re-fetched on [`DESCRIBE_REFRESH_INTERVAL`](crate::describe::DESCRIBE_REFRESH_INTERVAL)
 //! so a peer that was DOWN at boot is routed once it comes up. The first pass runs
 //! synchronously in `start` (routes ready before serving; a BUILD rejection — a collision
 //! across describe-contributed peers via the SAME `build_from_parts` authority, or a peer
@@ -131,7 +131,12 @@ pub(crate) use route::{
     BackendKind, Route, match_pattern, path_segments, provider_of, select_kind,
 };
 pub(crate) use route_table::{RouteTable, TableCell};
-pub(crate) use describe::*;
+pub(crate) use describe::{DESCRIBE_STOP_GRACE, DescribeRouter, production_describe_fetcher};
+// Reachable at the root only in test builds: these names are read only by the cfg(test) test
+// modules (`tests.rs`, through `use super::*`). `DESCRIBE_REFRESH_INTERVAL` is doc-only, so it is
+// not re-exported at all — its intra-doc links target `crate::describe::` directly.
+#[cfg(test)]
+pub(crate) use describe::{DESCRIBE_PEER_TIMEOUT, DescribeFetcher, build_describe_table};
 pub(crate) use handle::handle;
 pub use backend::{LocalBackend, OperationBackend, RemoteBackend};
 pub use front::FrontDoor;
@@ -218,7 +223,7 @@ pub struct Gateway {
     /// D2 routing-as-data: when set (by the managed `cmd/gateway-svc` via
     /// [`Gateway::with_describe_routing`]), the route table is NOT built from the process
     /// slots (which carry no `Operation`s in that process) but from each peer's runtime
-    /// `__describe` manifest, re-fetched on [`DESCRIBE_REFRESH_INTERVAL`]. The module stays
+    /// `__describe` manifest, re-fetched on [`DESCRIBE_REFRESH_INTERVAL`](crate::describe::DESCRIBE_REFRESH_INTERVAL). The module stays
     /// topology-blind: the composition root decides this exactly as it decides
     /// [`Gateway::with_player_edge`]/passthroughs — the module never reads env. `false` (the
     /// default) is the monolith/standalone lazy-from-slots path, UNCHANGED.
@@ -296,7 +301,7 @@ impl Gateway {
     /// Switches this gateway to D2 routing-as-data (builder-style, cmd-injected like
     /// [`Gateway::with_player_edge`]): the route table is built from each peer's runtime
     /// `__describe` manifest instead of the process slots, and re-fetched on
-    /// [`DESCRIBE_REFRESH_INTERVAL`] so a peer that was DOWN at boot is routed once it comes
+    /// [`DESCRIBE_REFRESH_INTERVAL`](crate::describe::DESCRIBE_REFRESH_INTERVAL) so a peer that was DOWN at boot is routed once it comes
     /// up. The managed `cmd/gateway-svc` calls this; the monolith/standalone never does (its
     /// modules contribute `Operation`s to the slots directly). The module stays
     /// topology-blind — it does not decide the mode, the composition root does.
