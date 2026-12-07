@@ -172,13 +172,15 @@ proven before the first commit.
   trait method - `[Stub::register](lifecycle::Module::register)`,
   `[EdgeDialer::dial](crate::dialer::Dialer::dial)` - and the rendered output is unchanged. This
   is the only permitted form of link change besides the `crate::` qualification above.
-- **Widened at C4b: an explicit target is also fine for a referent no import can serve.** A link
-  may need a target outside the trait case when the referent is an extern-crate type, a root item,
-  or a sibling-module item that the new file cannot import without tripping `unused_imports`.
-  C4b shipped four such targets with display text unchanged: `[PgPool](sqlx::PgPool)`,
-  `[Context](lifecycle::Context)`, `[TlsFront](crate::TlsFront)`,
-  `[ordered_teardown](crate::boot::ordered_teardown)`. Prefer plain `crate::` qualification when
-  it resolves - a target is the fallback, not the default - and name every one in the commit body.
+- **An explicit target is fine for any referent no import can serve** - not only the trait case.
+  A link may need one when the referent is an extern-crate type, a root item, or a sibling-module
+  item the new file cannot import without tripping `unused_imports`. Precedents in order of
+  appearance: `[healthy](crate::InstanceHealth::healthy)` (B4 - an inherent, non-trait method, so
+  the pattern predates this wording), then C4b's `[PgPool](sqlx::PgPool)`,
+  `[Context](lifecycle::Context)` and `[ordered_teardown](crate::boot::ordered_teardown)`. Prefer
+  plain `crate::` qualification whenever it resolves *without changing the rendered text*; a target
+  that keeps the display text is also acceptable (`[TlsFront](crate::TlsFront)` shipped that way).
+  Name every one in the commit body.
 - **`src/tests.rs` becomes `src/tests/mod.rs` in one commit.** Rust resolves `mod
   tests;` to either; both present is `E0761`. The rename commit also creates
   `tests/support.rs`; no intermediate commit has both `tests.rs` and `tests/mod.rs`.
@@ -668,8 +670,19 @@ Move `serve_http` (1475), `serve_https` (1543), `#[cfg(unix)] shutdown_signal`
 (1773) and `#[cfg(windows)] shutdown_signal` (1796). Both `cfg` attributes travel
 with their function.
 
-Root: `pub(crate) use serve::{serve_http, serve_https, shutdown_signal};` — the
-moved `run` calls all three (`core/app/src/lib.rs:1357`).
+Root: `pub(crate) use serve::{serve_http, serve_https, shutdown_signal};` — the moved
+`run` (`boot.rs` since C4b) imports all three as `crate::{...}`, so the root re-exports keep that
+import compiling.
+
+Forward notes measured at C4b:
+- The doc-warning baseline drops to FOUR once `serve_https` is `pub(crate)`: `run`'s "public
+  documentation links to private item serve_https" warning disappears by construction. Expect 4,
+  not 5, and report the exact count.
+- `boot.rs`'s `//!` header already claims the file holds "the served listeners". That sentence
+  becomes true only when these move in - do not reword it on the way.
+- `lib.rs` keeps `#[allow(unused_imports)] use lifecycle::App;` solely for `config.rs:121`'s
+  `crate::App::with_stop_grace` link. This step touches both files, so either qualify that link and
+  gate the import `#[cfg(test)]` (deleting the allow), or leave both and say why in the body.
 
 Gate: `cargo test -p app -- --list` count identical, then `cargo test -p app`.
 
@@ -999,4 +1012,15 @@ C4b and A4 get the second round `planning-dispatch` allows for `core/` changes.
    regions carry pre-existing formatting preferences. `cargo fmt --check` therefore
    cannot be a gate, and a per-step `cargo fmt` would rewrite untouched code. One
    mechanical `cargo fmt` commit after the plan finishes.
+8. **The four ordering tests do not actually pin the ordering** (found by the C4b review;
+   pre-existing, not introduced by the split). `ordered_teardown_skips_module_stop_when_modules_never_started`
+   and `ordered_teardown_stops_modules_after_a_successful_start` pass `None` for both planes and
+   both listeners and assert only whether `App::stop` ran; the tests that drive a failing `run`
+   fail in its first steps, before any module starts, so the error-path unwind is a no-op there.
+   Moving `outcome?;` above the `ordered_teardown(..)` call, or reordering the teardown steps,
+   still passes all 77 tests. Effect: the plan's most dangerous step is guaranteed by
+   byte-identity, not by the gate it names. Cost: two tests - one that starts a module and then
+   fails a later phase, asserting that module's `stop` ran; one that records the stop sequence
+   across two sinks. Recommendation: a `test-author` step after the split, or accept and know that
+   any later move of `run` rests on the diff alone.
 
