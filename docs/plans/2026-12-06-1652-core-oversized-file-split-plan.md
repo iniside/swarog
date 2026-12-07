@@ -866,11 +866,24 @@ Module` and is distinct from `routes::router`.
   (173), `SESSIONS_DDL` (182), `REVEALS_DDL` (193), `FORMS_DDL` (202), `users_ddl`
   (222), `migrate_users` (229).
 
-Root: `pub(crate) use migrations::{SCHEMA_DDL, USERS_DDL, LOGIN_ATTEMPTS_DDL,
-SESSIONS_DDL, REVEALS_DDL, FORMS_DDL, users_ddl};` and `pub(crate) use
-assets::{TOKENS_CSS, BUNDLE_CSS, PORTAL_CSS, ADMIN_JS, HTMX_JS, CSS, JS, asset};`
-— `impl Module for Admin` runs the DDLs (`:356-372`) and `session::router` serves
-the assets. `pub use migrations::migrate_users;` stays public.
+Root, as shipped - this block was wrong:
+```
+pub(crate) use assets::{asset, ADMIN_JS, BUNDLE_CSS, CSS, HTMX_JS, JS, PORTAL_CSS, TOKENS_CSS};
+pub use migrations::migrate_users;
+pub(crate) use migrations::{users_ddl, FORMS_DDL, LOGIN_ATTEMPTS_DDL, REVEALS_DDL, SESSIONS_DDL};
+```
+`impl Module for Admin` runs the DDLs and `session::router` serves the assets. `SCHEMA_DDL` and
+`USERS_DDL` are NOT re-exported: their only reader is `users_ddl` in the same file, so a
+re-export is an unused import under `-D warnings`. `migrate_users` stays `pub` - external caller
+`tools/adminctl/src/lib.rs:129`.
+
+**A forward note this step was given was also wrong, and it matters for Part F.** The root imports
+`use axum::http::header;` and `use axum::response::Response;` do NOT become dead when `asset`
+leaves: `tests.rs` reaches both through `use super::*` (7 and 11 uses), so deleting them breaks the
+test target (E0425/E0433) while a lib-only `cargo check` stays green. Only `IntoResponse` was
+genuinely dead and was deleted. The three surviving root imports - `header`, `Response`,
+`StatusCode` - are `#[cfg(test)]` bridges. Part F removes them when the test modules import those
+names directly.
 
 `lib.rs` keeps `pub mod conformance;`, the module declarations, `Admin` (242),
 `Deps` (259), `impl Admin` (264-326), `impl Module for Admin` (329-481), the
