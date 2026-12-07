@@ -910,8 +910,13 @@ Rule, applied mechanically to every file:
   support needs `1475` lines, so it takes the directory shape (measured at F1); remote's and
   app's are expected to fit in one file - check, do not assume. This is the "common helpers separated and
   shared" requirement, and it removes the ownership problem: no helper can be left
-  behind in a subject that another subject needs. Items in `support.rs` are
-  `pub(super)`; a support struct's fields that a test reads are `pub(super)` too.
+  behind in a subject that another subject needs. A support struct's fields that a test reads
+  are visible at the same level as the struct.
+  **The marker depends on the shape.** In a single `support.rs` the items are `pub(super)`. In
+  the directory shape (`support/`, taken when the file would pass 1000 lines) they must be
+  `pub(in crate::tests)`: `pub(super)` there reaches only `support`, and rustc refuses a glob
+  re-export whose visibility is narrower than the module that re-exports it. Both spellings mean
+  the same audience - the `tests` module - so no caller changes either way. Measured at F1b.
 - **Every module-scope `use` other than the leading `use super::*;` moves to
   `tests/support.rs` as a `pub(super) use`**, including the mid-file ones:
   `admin/tests.rs:194 use testdb::test_pool;` and `:931-945 use
@@ -960,6 +965,11 @@ Rule, applied mechanically to every file:
   `values_of`, `urlencode`, `answered`, `plain_field`, `modal_form_of`, `forms_of`,
   `refuse_mint`, `portal_get_htmx`, `confirm_spec`). One commit; `tests.rs` no
   longer exists.
+- **F1b — the support split.** `support.rs` came out of F1 at 1475 lines, over the
+  1000-line rule, so it became `tests/support/` in the same rollout: `mod.rs` (44) keeps the
+  crate-root glob and the shared `use` headers, plus `fixtures.rs` (308), `fakes.rs` (344),
+  `engine.rs` (235), `builders.rs` (266) and `http.rs` (305), each re-exported with
+  `pub(super) use self::<topic>::*;`. `tests/mod.rs` was not edited. 183 test names unchanged.
 - **F2 — `tests/env.rs` + `tests/auth.rs`.** Banner `env-knob parsing` (54) and
   `Live-Postgres integration: the session-auth matrix` (188, through the `the
   matrix` separator at 400). The one test above the `env-knob` banner,
