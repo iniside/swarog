@@ -14,8 +14,6 @@ mod support;
 
 use self::support::*;
 
-// ---- shared helpers -----------------------------------------------------------
-
 // ---- classify_form / classify_click tables -------------------------------------------
 //
 // The two classifiers read no clock: each case passes the row as the classifying SELECT
