@@ -243,6 +243,49 @@ matters) and again after Part F.
 
 ---
 
+## Execution notes
+
+Opened 2026-12-07, at `ab7c0100`. The Part A anchor files are byte-identical to
+`5af61fca` (`git diff --stat 5af61fca..HEAD -- modules/gateway` is empty), so the
+anchors in Part A are still current.
+
+The gate had **two pre-existing reds at `ab7c0100`**, neither caused by this plan.
+Both were repaired before A1 so that a step's gate is attributable to the step:
+
+1. `cargo doc -p gateway --no-deps --document-private-items` with
+   `-D rustdoc::broken_intra_doc_links` exited 101 on
+   `error: unresolved link to remote_caller`. A bare `[`remote_caller`]` at
+   `modules/gateway/src/lib.rs:1332` cannot resolve to an inherent method; it is now
+   qualified as `[`RouteTable::remote_caller`]`, matching the neighbouring
+   `[`RouteTable::stop_pools`]` on the next line. Comment-only, one token, `[inline]`.
+2. `cargo clippy --no-deps -p gateway --all-targets -- -D warnings` exited 101 on
+   `clippy::type_complexity` at `modules/gateway/src/tests.rs:410`
+   (`let revocations: [(&str, fn(&mut accountsapi::TokenStateSnapshot)); 3]`). It is
+   fixed at its authority — one `type` alias and the binding's annotation — in its own
+   commit, not with `#[allow]`.
+
+Recorded Part A baselines at `ab7c0100` after those two repairs:
+
+- `cargo test -p gateway -- --list`: **219 tests**.
+- `cargo doc` gate: exit 0, **0 broken links**, 19 `links to private item` warnings
+  (allowed: the gate denies only `broken_intra_doc_links`).
+- `cargo check --workspace`: exit 0.
+
+`core-rules.md` → **File Size And Cohesion** binds every step from here (it is why
+this plan exists): at most 1000 lines per source file, test files included, and "a
+file already over the limit is split by topic when a task works in it, scoped to
+that file". Two consequences for Part A:
+
+- No Part A step may *work in* `gateway/src/tests.rs` (3625) or `push_ws_tests.rs`
+  (3584). The design keeps them untouched: every moved item stays reachable as
+  `crate::X` through the root's re-export, so no test file needs an import edit. A
+  step that finds itself editing a test file stops and reports, because it has
+  triggered that rule and the test split belongs to the deferred Part from
+  Leftovers 1, not to this Part.
+- Every file a Part A step *produces* must stay under 1000 lines; `admit.rs`,
+  `reply.rs`, `route.rs`, `route_table.rs`, `front.rs`, `describe.rs`, `handle.rs`
+  and the thinned `lib.rs` are all well under it by construction.
+
 ## Part A — `gateway/src/lib.rs` (2170 lines) — runnable now
 
 Root keeps: crate docs, the six `mod` lines, `pub use` block (106-109),
