@@ -36,28 +36,35 @@
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, OnceLock};
 
+#[cfg(test)]
 use axum::http::header;
 #[cfg(test)]
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+#[cfg(test)]
+use axum::response::Response;
 use bus::Bus;
 use lifecycle::{Context, Ddl, Module};
 use sqlx::PgPool;
 use tokio::sync::Semaphore;
 
 pub mod conformance;
+mod assets;
 mod drawn_orders;
 mod engine;
 mod events_provider;
 mod fakes;
 mod identity;
+mod migrations;
 mod password;
 mod portal_provider;
 mod render;
 mod routes;
 mod session;
+pub(crate) use assets::{asset, ADMIN_JS, BUNDLE_CSS, CSS, HTMX_JS, JS, PORTAL_CSS, TOKENS_CSS};
 pub use drawn_orders::drawn_orders;
 pub use identity::{normalize_username, parse_role, role_name};
+pub use migrations::migrate_users;
+pub(crate) use migrations::{users_ddl, FORMS_DDL, LOGIN_ATTEMPTS_DDL, REVEALS_DDL, SESSIONS_DDL};
 pub use password::{argon2_params_for_parity_test, hash_password, verify_password};
 pub(crate) use password::{
     password_within_cap, username_within_cap, ArgonVerifier, DUMMY_HASH, PasswordVerifier,
@@ -70,90 +77,6 @@ pub(crate) use session::{
 };
 #[cfg(test)]
 pub(crate) use session::{backoff_secs, GENERIC_LOGIN_ERROR, SESSION_COOKIE, USER_LOCK_THRESHOLD};
-
-const TOKENS_CSS: &str = include_str!("../../../UILayout/design-system/tokens.css");
-const BUNDLE_CSS: &str = include_str!("../../../UILayout/design-system/components/bundle.css");
-const PORTAL_CSS: &str = include_str!("portal.css");
-const ADMIN_JS: &str = include_str!("admin.js");
-/// Vendored, pinned htmx 2.0.4.
-const HTMX_JS: &str = include_str!("htmx.min.js");
-
-// ---------------------------------------------------------------------------
-// Schema — owned by this module (migrate touches ONLY schema `admin`).
-// ---------------------------------------------------------------------------
-
-const SCHEMA_DDL: &str = "CREATE SCHEMA IF NOT EXISTS admin;";
-
-/// The `admin.users` table. [`migrate_users`] applies it for `tools/adminctl`, so
-/// the installer and the module share one table shape.
-const USERS_DDL: &str = r#"
-CREATE TABLE IF NOT EXISTS admin.users (
-	username   text PRIMARY KEY,
-	pass_hash  text NOT NULL,
-	role       text NOT NULL CHECK (role IN ('admin','operator','viewer')),
-	created_at timestamptz NOT NULL DEFAULT now()
-);"#;
-
-/// Login-attempt bookkeeping (module-private table).
-const LOGIN_ATTEMPTS_DDL: &str = r#"
-CREATE TABLE IF NOT EXISTS admin.login_attempts (
-	subject      text PRIMARY KEY,   -- 'user:<name>' | 'ip:<addr>'
-	fails        int  NOT NULL DEFAULT 0,
-	locked_until timestamptz,
-	updated_at   timestamptz NOT NULL DEFAULT now()
-);"#;
-
-/// Sessions (module-private table).
-const SESSIONS_DDL: &str = r#"
-CREATE TABLE IF NOT EXISTS admin.sessions (
-	token      text PRIMARY KEY,
-	username   text NOT NULL REFERENCES admin.users(username) ON DELETE CASCADE,
-	csrf_token text NOT NULL,
-	created_at timestamptz NOT NULL DEFAULT now(),
-	expires_at timestamptz NOT NULL
-);"#;
-
-/// Show-once reveal redemption store. Shared Postgres, NOT process memory, so a
-/// follow-up GET can LB-route to ANY replica.
-const REVEALS_DDL: &str = r#"
-CREATE TABLE IF NOT EXISTS admin.reveals (
-	token      text PRIMARY KEY,
-	reveal     text NOT NULL,
-	created_at timestamptz NOT NULL DEFAULT now()
-);"#;
-
-/// Form instances and click claims (`engine::forms`): one row per rendered form or per
-/// operator button, claimed by the submit that invokes it.
-const FORMS_DDL: &str = r#"
-CREATE TABLE IF NOT EXISTS admin.forms (
-	id           text PRIMARY KEY,
-	login        text NOT NULL,
-	module       text NOT NULL,
-	action       text NOT NULL,
-	contribution text,
-	entity_kind  text,
-	entity_id    text,
-	item         text,
-	spec         jsonb NOT NULL,
-	generation   bigint NOT NULL DEFAULT 0,
-	incarnation  text NOT NULL,
-	claimed_at   timestamptz,
-	consumed_at  timestamptz,
-	expires_at   timestamptz NOT NULL
-);"#;
-
-/// Adds schema `admin` and the `admin.users` table to `ddl` — the one definition
-/// both [`Admin`]'s `migrate` and [`migrate_users`] run.
-fn users_ddl(ddl: Ddl) -> Ddl {
-    ddl.sql(SCHEMA_DDL).sql(USERS_DDL)
-}
-
-/// Creates schema `admin` and the `admin.users` table, for `tools/adminctl`, which
-/// mints admin users on a database no module has booted against. Runs through the
-/// same [`Ddl`] runner (and its DDL lock) as the module's `migrate`.
-pub async fn migrate_users(pool: &PgPool) -> anyhow::Result<()> {
-    users_ddl(Ddl::new(pool)).run().await
-}
 
 // ---------------------------------------------------------------------------
 // Module
@@ -403,19 +326,6 @@ impl Module for Admin {
         self.stop_manifest_refresh().await;
         self.stop_login_reaper().await
     }
-}
-
-// ---------------------------------------------------------------------------
-// Handlers: static assets
-// ---------------------------------------------------------------------------
-
-const CSS: &str = "text/css; charset=utf-8";
-const JS: &str = "application/javascript; charset=utf-8";
-
-/// An embedded asset, ungated: a static file leaks nothing, and the CSP requires scripts
-/// to be same-origin files.
-async fn asset(content_type: &'static str, body: &'static str) -> Response {
-    ([(header::CONTENT_TYPE, content_type)], body).into_response()
 }
 
 /// `true` only when `ADMIN_OPEN` is EXPLICITLY set truthy (`1`/`true`/`on`,
