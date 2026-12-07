@@ -11,12 +11,6 @@ use contrib::Slots;
 use opsapi::{AuthReq, Identity, Status};
 use serde_json::value::RawValue;
 
-#[cfg(doc)]
-use crate::Gateway;
-#[cfg(doc)]
-use crate::Module;
-#[cfg(doc)]
-use crate::keys;
 use crate::keys::{check_api_key, KeyCheck};
 use crate::push_ws::{self, PushHub};
 use crate::proxy;
@@ -38,7 +32,7 @@ pub struct FrontDoor {
     key_verifier: Arc<dyn KeyVerifier>,
     /// The whole-credential-admission deadline both planes wrap [`FrontDoor::admit`] in
     /// (default [`DEFAULT_ADMISSION_BUDGET`], overridden from
-    /// `CREDENTIAL_ADMISSION_TIMEOUT_MS` via [`Gateway::with_admission_budget`]).
+    /// `CREDENTIAL_ADMISSION_TIMEOUT_MS` via [`Gateway::with_admission_budget`](crate::Gateway::with_admission_budget)).
     admission_budget: Duration,
     /// The route table, in one of two modes (see [`TableCell`]): built ONCE lazily from the
     /// process slots (monolith/standalone), or an externally-refreshed swappable table
@@ -50,7 +44,7 @@ pub struct FrontDoor {
     push: Arc<PushHub>,
     /// The HTTP reverse-proxy passthrough for non-operation routes (`/admin`,
     /// `/accounts/epic`, `/accounts/oidc`), built from the routes the composition root wired via
-    /// [`Gateway::with_passthrough`]. Empty when nothing is configured, so an
+    /// [`Gateway::with_passthrough`](crate::Gateway::with_passthrough). Empty when nothing is configured, so an
     /// unmatched route stays a 404 (the prior behaviour).
     pub(crate) proxy: proxy::ProxyTable,
 }
@@ -79,7 +73,7 @@ impl FrontDoor {
     }
 
     /// Overrides the credential-admission budget (builder-style). Called by
-    /// [`Gateway::init`] when the composition root parsed
+    /// [`Gateway::init`](crate::Module::init) when the composition root parsed
     /// `CREDENTIAL_ADMISSION_TIMEOUT_MS`; the unit tests use it to pin a small budget
     /// for the hung-backend proofs.
     pub fn with_admission_budget(mut self, budget: Duration) -> FrontDoor {
@@ -87,13 +81,13 @@ impl FrontDoor {
         self
     }
 
-    /// Adds the gRPC passthrough routes (builder-style). Called by [`Gateway::init`]
-    /// with the routes wired via [`Gateway::with_grpc_passthrough`].
+    /// Adds the gRPC passthrough routes (builder-style). Called by [`Gateway::init`](crate::Module::init)
+    /// with the routes wired via [`Gateway::with_grpc_passthrough`](crate::Gateway::with_grpc_passthrough).
     pub fn with_grpc_passthrough(self, routes: Vec<(String, String)>) -> FrontDoor {
         FrontDoor { proxy: self.proxy.with_grpc_routes(routes), ..self }
     }
 
-    /// Overrides the `/push` bounds (builder-style). Called by [`Gateway::init`] when the
+    /// Overrides the `/push` bounds (builder-style). Called by [`Gateway::init`](crate::Module::init) when the
     /// composition root parsed the `PUSH_*` knobs; the unit tests use it to pin small
     /// caps and deadlines.
     pub fn with_push_limits(mut self, limits: PushLimits) -> FrontDoor {
@@ -130,7 +124,7 @@ impl FrontDoor {
 
     /// The route table, built from the slots on first access. By first-request time
     /// every module's `init` (where `OpSet`s are contributed) has completed AND
-    /// [`Gateway::start`] has already validated the same slots via [`build_table`],
+    /// [`Gateway::start`](crate::Module::start) has already validated the same slots via [`build_table`],
     /// so the lazy build here cannot surface a NEW collision — hence the `expect`.
     ///
     /// [`build_table`]: FrontDoor::build_table
@@ -171,7 +165,7 @@ impl FrontDoor {
 
     /// Builds the route table from the current slots, failing on any collision (see
     /// [`RouteTable::build`]). Shared by the eager startup validation
-    /// ([`Gateway::start`]) and the lazy first-request path ([`FrontDoor::table`]).
+    /// ([`Gateway::start`](crate::Module::start)) and the lazy first-request path ([`FrontDoor::table`]).
     pub(crate) fn build_table(&self) -> anyhow::Result<Arc<RouteTable>> {
         Ok(Arc::new(RouteTable::build(&self.slots)?))
     }
@@ -303,7 +297,7 @@ impl FrontDoor {
     /// The WHOLE thing is wrapped in a single [`tokio::time::timeout`] on the process's
     /// [`FrontDoor::admission_budget`], because the underlying `edge::Client` bounds only
     /// the DIAL, not the RPC round-trip: without this a hung apikeys/accounts backend
-    /// pins the per-key flight lock ([`keys::RealKeyVerifier`]) and the global lookup
+    /// pins the per-key flight lock ([`keys::RealKeyVerifier`](crate::keys::RealKeyVerifier)) and the global lookup
     /// permits forever, shedding 503 for every request behind it.
     ///
     /// A fired timeout is [`AdmissionDenial::Timeout`], which each front renders into the
