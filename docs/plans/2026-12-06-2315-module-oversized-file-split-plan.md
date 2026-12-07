@@ -580,6 +580,23 @@ not this list.
   `pub(crate) use conn::{upgrade, handshake, Inbound}` measurably failed because `handshake`
   and `Inbound` have no non-test reader, so they split into `#[cfg(doc)]` (the `hub.rs:89`
   link) and `#[cfg(any(test, doc))]`.
+  `review-b6`: **PASS** on substance — it rebuilt 456 canonical lines and compared them
+  position-by-position with **0 mismatches**, so no `?`, `await`, `spawn`, early return or
+  statement order changed anywhere in the pump. One SHOULD-FIX: `serve` carried a
+  `pub(crate)` that no caller outside `conn.rs` needed — its only caller is `conn::run` in
+  the same file, and the parent's own comment already asserted it was private — fixed in
+  `5f0404d1`. Four inaccuracies in that commit's message are recorded here instead of
+  rewritten: `conn.rs` is **513** lines not 509; `Inbound` has **three** code references in
+  the test file, not six; the 39 `serve` hits are the test's own helper, so the decision to
+  leave it unbound was right while my stated reason was wrong; and one `//!` paragraph
+  re-wrapped when a doc link grew.
+  One review suggestion was **not** applied: narrowing `handshake` to `pub(super)`. The
+  parent's `#[cfg(doc)] pub(crate) use conn::handshake;` cannot legally re-export an item
+  narrower than itself (E0364), so that marker is structural, not slack.
+  The crate now carries exactly one bare `#[cfg(doc)]` import (`push_ws.rs:180`). It is
+  pattern 4 in its narrow case — the linking file `hub.rs` was outside B6's write scope — but
+  `check` and `clippy` never compile that line, so only the doc gate validates it. A future
+  step that may edit `hub.rs` should retarget that link and delete the gate.
 
 **Part B is complete.** `push_ws.rs` went 1924 → 189 lines and is now a façade: `//!` docs,
 the import block, six `mod` lines, the re-export block and the test-module declaration.
