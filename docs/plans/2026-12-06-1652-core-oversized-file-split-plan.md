@@ -622,8 +622,9 @@ must preserve verbatim inside `run`: `let mut modules_started = false;` (`:1092`
 `ordered_teardown(...)` call with its **seven** arguments (`:1367-1376`), and the
 separate `outcome?;` (`:1380`). Root: `pub use boot::run;`.
 
-Live anchors after C4a: `run` is at `lib.rs:200` and `ordered_teardown` at `lib.rs:704`; the
-numbers above are `e0d76b64`'s.
+Locate `run` and `ordered_teardown` by NAME - all numbers in this step are `e0d76b64`'s and
+drift at every prior step. At C4a's HEAD they sit at `lib.rs:117` and `lib.rs:621`; grep for the
+`async fn run(` and `async fn ordered_teardown(` signatures rather than trusting any number.
 
 **Correction, measured at C4a.** This step was expected to drop the three `pub(crate)` helper
 re-exports (`select_push_sink`, `apply_edge_registrations`, `register_process_describe`) once
