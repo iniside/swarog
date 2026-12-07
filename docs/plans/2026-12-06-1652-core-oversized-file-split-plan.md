@@ -114,6 +114,23 @@ proven before the first commit.
   declarations, `use` headers, visibility markers, one `//!` module header naming the
   new file's concern, and a root re-export block, and nothing else. If a moved block
   needs a new parameter or local, the step is wrong.
+- **A path that stops resolving is repaired minimally - and that is the FIFTH allowed
+  change** (added after E1 shipped the first one; E2's `login_submit` hits it through
+  `normalize_username` and `password_within_cap`). Two legal repairs, in order of preference:
+  1. **Add the `use` header** so the body stays byte-verbatim. Do this whenever the import is
+     natural - e.g. `use crate::render;` would have covered `role_name`'s
+     `render::seen::record(&role)`.
+  2. **Qualify the path in the body** only when an import would be a hack: when the referent is
+     the very module being moved into (``password::verify_password``` becomes `verify_password`
+     inside `password.rs`, so a self-`use` would exist only to keep tokens) or when the import
+     would introduce a name used by exactly one moved line. Then the minimal qualifying prefix
+     (`crate::`) is correct and the body line changes.
+  Either way, name every such repair in the commit body - this is the one class a reviewer
+  cannot infer from the diff alone.
+- **Positional prose is repaired too.** A moved doc comment that says "below"/"above" about an
+  item the move orphaned becomes false and no gate can see it (`cargo doc` resolves links, not
+  prose). Delete the positional clause and record it in the commit body. E1's `normalize_username`
+  doc lost its "(`login_submit`, below)" this way.
 - **One module, one concern.** Each item lands in exactly one new file.
 - **The root keeps every path a real reader uses.** Before the split, a name was
   reachable from the crate root (publicly, or as `crate::X` from a descendant). After the
@@ -136,8 +153,9 @@ proven before the first commit.
     `DEFAULT_PIPE_CONNECT_TIMEOUT_MS`, `DEFAULT_PIPE_TX_WAIT_TIMEOUT_MS`,
     `DEFAULT_PIPE_LOCK_TIMEOUT_MS`, `DEFAULT_PIPE_STATEMENT_TIMEOUT_MS`, `env_rate`,
     `env_u32`; C3 `GRPC_UNAVAILABLE` (read only inside `http.rs`, so a root re-export would be
-    a dead import).
+    a dead import); E1 `MAX_PASSWORD_BYTES` (read only inside `password.rs`).
   - **path now test-only**: a `#[cfg(test)]` re-export keeps the name for the test modules.
+    E1 `MAX_USERNAME_BYTES`.
     B5 `Backing`; C2 `DEFAULT_DB_POOL_MAX`, `DEFAULT_DSN`, `DEFAULT_LISTEN_ADDR`,
     `MIN_DB_POOL_MAX`, `RateParseError`, `ResolvedRate`, `normalize_addr`, `parse_rate`,
     `resolve_pipe`, `resolve_pool_max`, `resolve_rate`.
@@ -220,8 +238,9 @@ Per-crate doc baselines, measured cold (`cargo clean -p <crate>` first) and reco
 step has a target instead of re-deriving one: `controlplane` 0 warnings, exit 0; `remote` 31
 (`all private_intra_doc_links`), exit 0; `app` 5 (`all private_intra_doc_links`), exit 0
 (after `b64139ba` fixed a pre-existing ambiguous `axum::serve` link that made the baseline
-RED); `admin` 3 (all `private_intra_doc_links`, all anchored in `lib.rs`), exit 0, measured cold at
-D1. All four are green, so a red doc gate in any later step is that step's own doing. A step's doc
+RED); `admin` 3 (all `private_intra_doc_links`), exit 0, measured cold at D1 - one anchored in
+`lib.rs:32`, two in `identity.rs:9` after E1 moved `MAX_USERNAME_BYTES` and `username_within_cap`
+there. All four are green, so a red doc gate in any later step is that step's own doing. A step's doc
 result is correct when it matches its crate's baseline exactly; never widen visibility or
 reword public docs to reduce these counts.
 
@@ -781,13 +800,22 @@ password module.
   (102), `password_within_cap` (106). It keeps `hash_password`/`verify_password`.
 - `identity.rs`: `normalize_username` (119), `parse_role` (130), `role_name` (139).
 
-Root: keep `pub use password::{hash_password, verify_password};`; add `pub use
-password::argon2_params_for_parity_test;` — it is **`pub`** and external callers
-use it (`cmd/server/src/tests.rs:15`, `tools/conformance/src/policy.rs:779`), so it
-must not drop to `pub(crate)`; `pub use identity::{normalize_username, parse_role,
-role_name};`, `pub use migrations::migrate_users;` (E3); and `pub(crate) use
-password::{PasswordVerifier, ArgonVerifier, DUMMY_HASH, username_within_cap,
-password_within_cap, MAX_USERNAME_BYTES, MAX_PASSWORD_BYTES};`.
+Root, as shipped (the block proposed here was compiler-rejected - a `pub(crate)` re-export
+whose only reader is `#[cfg(test)]` is an `unused import` in the lib target):
+```
+pub use identity::{normalize_username, parse_role, role_name};
+pub use password::{argon2_params_for_parity_test, hash_password, verify_password};
+pub(crate) use password::{
+    password_within_cap, username_within_cap, ArgonVerifier, DUMMY_HASH, PasswordVerifier,
+};
+#[cfg(test)]
+pub(crate) use password::MAX_USERNAME_BYTES;
+```
+`argon2_params_for_parity_test` stays **`pub`** because external callers use it
+(`cmd/server/src/tests.rs:15`, `tools/conformance/src/policy.rs:779`). `MAX_USERNAME_BYTES` took
+the "path now test-only" shape: its production reader imports it from `crate::password::` directly,
+so only `tests.rs` reaches it at the root. `MAX_PASSWORD_BYTES` is gone from the root entirely and
+went private - nothing outside `password.rs` reads it; that is an accepted loss.
 `PasswordVerifier`/`ArgonVerifier` are needed because `impl Module for Admin`
 (stays in `lib.rs`) constructs `AdminState { verifier: Arc::new(ArgonVerifier),
 .. }` (`core/admin/src/lib.rs:412-425`); `DUMMY_HASH` is forced at `:455` and read
