@@ -507,6 +507,87 @@ Parent keeps: its `//!` docs, the `mod` lines, the re-exports, and
 `#[cfg(test)] #[path = "push_ws_tests.rs"] mod tests;` (1922-1924), whose
 `#[path]` stays valid because the attribute is relative to `src/`.
 
+**Measured constraint for every B step.** `push_ws_tests.rs` (3584 lines) starts with
+`use super::*` and may not be edited (File Size And Cohesion), so whatever a child file
+takes must stay visible in `push_ws.rs` — a plain `use`, a `pub(crate) use` or a `pub use`,
+but a binding, not nothing. Counted at `5af61fca`, the test file references:
+`Slot` 125, `PushLimits` 68, `Bound` 59, `Inbound` 58, `serve` 39, `CloseCode` 38,
+`deliver_batch` 27, `Presence` 25, `Reply` 24, `Outbound` 20, `PushHub` 15, `handshake` 13,
+`upgrade` 10, `ConnQueue` 7, `close_for` 6, `STALE` 6, `Credentials` 6, `Drops` 5,
+`DROPS` 5, `ORIGIN_IDLE_EVICT` 5, `AcceptError` 5, `run` 5, `result_frame` 3, `client_ip` 3,
+`enqueue_ack` 3, `write` 3, `LocalSink` 1, `DELIVER_METHOD` 2, `deliver_registration` 1,
+`ClientFrame` 1, `InvokeFrame` 1, `Origin` 1, `HubState` 1, `OVERSIZE` 1. The compiler and
+the 219-test suite are what prove it; a step that cannot make a name reachable without
+editing the test file stops and reports.
+
+That list is a **lower bound, not a checklist**: it was counted before any B step ran, and it
+omits the 24 names B1 relocated, which the test file also names —
+`MAX_VERBS_PER_INTERVAL` 7, `MAX_HUBS_PER_CONN` 4, `PRESENCE_TOPIC` 4, `PUSH_STOP_GRACE` 2,
+`MAX_GROUPS_PER_CONN` 2, `MAX_PAYLOAD_BYTES` 2, and the 18 env-name consts at two to ten
+references each (`LIVENESS_MS` 10, `REVERIFY_MS` 6, `PRESENCE` 6, …). Trust each step's gate,
+not this list.
+
+### Progress — Part B
+
+- B1 (`push_ws/limits.rs`) — `3f457b29`. `push_ws.rs` 1924 → 1642; `limits.rs` 311.
+  `review-b1`: **PASS**, no blocking or should-fix finding. Two facts it established that no
+  later step may assume away:
+  - the 18 env-name consts were `pub const` and are now `pub(crate)` in the child with a
+    `#[cfg(test)]` binding in the parent, so `crate::push_ws::MAX_CONNECTIONS` and its siblings
+    no longer resolve in a non-test build. Nothing consumes them (crate or workspace), and
+    `review-b1` adjudicated it as deviation pattern 2;
+  - the six names the parent imports for its own use (`PUSH_STOP_GRACE`,
+    `MAX_GROUPS_PER_CONN`, `MAX_HUBS_PER_CONN`, `MAX_VERBS_PER_INTERVAL`, `PRESENCE_TOPIC`,
+    `MAX_PAYLOAD_BYTES`) were **private `const`s, never `pub`** — so they never had a
+    `crate::push_ws::…` path to preserve, and re-exporting them `pub(crate)` would manufacture
+    paths instead of keeping them. My step brief said otherwise; the review was right.
+- B2 (`push_ws/frame.rs`) — `63f21a4e`. `push_ws.rs` 1642 → 1404; `frame.rs` 265.
+  `review-b2`: **PASS**. It corrected a second premise of mine: `push_ws_tests.rs` names
+  `InvokeFrame` only in a doc comment, so binding it in the parent is a hard
+  `unused_imports` failure in both builds; the type stays reachable as `frame::InvokeFrame`
+  from the module subtree, which is the same scope it had as a private parent item.
+- B3 (`push_ws/queue.rs`) — `9812c86b`. `push_ws.rs` 1404 → 1160; `queue.rs` 268.
+  `review-b3`: **PASS**. The three drop statics (`DROPS`, `OVERSIZE`, `STALE`) each have
+  exactly one definition, moved as one unit with `Drops` and its impl, keep `Drops::new()` as
+  the initializer and carry no attribute, so process-global accumulation is unchanged and the
+  test that asserts an increase rather than an exact delta still holds.
+  Note for anyone reading history: the author amended its own B3 commit before reporting, so
+  `ec90853d` (parent `63f21a4e`, same subject) is **dangling and must not be cited**; the live
+  commit is `9812c86b`, and the only delta is a `use` list joined to 100 columns plus an
+  alphabetical reorder.
+- Aggregate review finding so far, worth carrying into B5/B6: the `push_ws_tests.rs`
+  reference counts in the Part B preamble are a case-insensitive word count, so they
+  overstate code references (`DROPS`, `OVERSIZE`, `Drops`, `QueueState`, `InboundBucket` are
+  all **0** in the test file as identifiers). Bind a name in the parent only when something
+  actually names it; the compiler is the authority.
+- B4 (`push_ws/hub.rs`) — `d277da5a`. `push_ws.rs` 1160 → 691; `hub.rs` 514.
+  `review-b4`: **PASS**. It reconstructed the 488-line moved body from the parent blob and
+  found exactly 33 differing positions — 29 prefix-only visibility markers and 4 doc-link
+  targets — with **zero** diffs anywhere inside `impl Drop for Slot`, so the slot-release and
+  offline-announce path is provably byte-identical. `Origin` + `ORIGIN_IDLE_EVICT` travelled
+  together, and `PushHub` is `pub(crate) use`, which is what keeps the four doc links in
+  `limits.rs`/`queue.rs` resolving.
+- B5 (`push_ws/backplane.rs`) — `6b4b98a3`. `push_ws.rs` 691 → 634; `backplane.rs` 90.
+  `review-b5`: **PASS**. It confirmed the `LocalSink`/`deliver_registration` bodies and the
+  `edge::EdgeReg` registration are byte-identical and the at-most-one-sink contract is
+  untouched, and it caught the `deliver_batch` premise error now corrected in B5(c) above.
+- B6 (`push_ws/conn.rs`) — `206e4b82`. `push_ws.rs` 634 → **189**; `conn.rs` 513.
+  It moved the last of the parent's code, so the pump's ordering
+  (`upgrade → handshake → front.admit → hub.bind → announce → serve`, plus the
+  re-verification tick) is now the whole of `conn.rs`. Two of my counts were wrong again:
+  `run`, `serve` and `write` are **unbound** in the parent because the test file's 39 `serve`
+  hits are its own helper function, not the module's; and one combined
+  `pub(crate) use conn::{upgrade, handshake, Inbound}` measurably failed because `handshake`
+  and `Inbound` have no non-test reader, so they split into `#[cfg(doc)]` (the `hub.rs:89`
+  link) and `#[cfg(any(test, doc))]`.
+
+**Part B is complete.** `push_ws.rs` went 1924 → 189 lines and is now a façade: `//!` docs,
+the import block, six `mod` lines, the re-export block and the test-module declaration.
+Output files, all under the cap: `limits` 311, `frame` 265, `queue` 268, `hub` 514,
+`backplane` 90, `conn` 513. The whole `modules/gateway/src` tree now has exactly **two** files
+over 1000 lines — `tests.rs` (3625) and `push_ws_tests.rs` (3584) — both deferred to the
+test-file plan in Leftovers 1. The suite held at **219 tests** on every step.
+
 ### Step B1 — `push_ws/limits.rs`: `PushLimits`, env names and caps
 
 - (a) `PUSH_STOP_GRACE` 62, `PushLimits` 73, `impl Default` 128,
@@ -552,7 +633,11 @@ Parent keeps: its `//!` docs, the `mod` lines, the re-exports, and
 - (c) `PushHub`, `AcceptError`, `Slot` and the impl-private methods the tests
   call become `pub(crate)`. **Both `impl PushHub` blocks stay in this file** —
   they are one registry, and the second is the backplane accessor, not a second
-  concern.
+  concern. **The parent must re-export `PushHub` with `pub(crate) use hub::PushHub;`,
+  not a plain private `use`**: `limits.rs` carries two doc links to
+  `crate::push_ws::PushHub::…` (`shutdown`, `announce`) in a file this step may not
+  edit, and a private binding would turn them into broken/private links under
+  `-D rustdoc::broken_intra_doc_links`.
 - (d) `[independent]` — fan-out bookkeeping and origin ordering are the
   cross-process risk surface.
 
@@ -561,8 +646,16 @@ Parent keeps: its `//!` docs, the `mod` lines, the re-exports, and
 - (a) `LocalSink` 1245, `impl LocalSink` 1249, `impl push::Sink for LocalSink`
   1255, `DELIVER_METHOD` 1278, `deliver_registration` 1285, `deliver_batch` 1301.
 - (b) After B4: both entry points take the hub.
-- (c) `LocalSink`, `deliver_registration` and `deliver_batch` are already
-  `pub(crate)`; parent re-exports them for `lib.rs:539,548`.
+- (c) `LocalSink` and `deliver_registration` are already `pub(crate)`; `deliver_batch` is
+  **private** — this text previously claimed otherwise and B5 disproved it from the blob.
+  The parent re-exports the first two with `pub(crate) use`, because `lib.rs:442` and
+  `lib.rs:451` name them from outside the module. `deliver_batch` has no production caller
+  once the move is done (its only caller moved with it); its readers are `push_ws_tests.rs`
+  and `hub.rs:52`'s doc link, and `hub.rs` is outside this step's write scope, so it takes
+  `#[cfg(any(test, doc))]` (pattern 4). The strict parity form would be
+  `pub(super) fn deliver_batch` plus a *private* gated binding; B5 shipped the `pub(crate)`
+  form, which re-opens a crate path the item never had. Nothing consumes either form, so it
+  is recorded rather than re-cut.
 - (d) `[mechanical]`.
 
 ### Step B6 — `push_ws/conn.rs`: one connection's life
