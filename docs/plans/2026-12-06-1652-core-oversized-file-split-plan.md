@@ -699,7 +699,7 @@ Gate: `cargo test -p app -- --list` count identical, then `cargo test -p app`.
 
 ## Part D — `admin/routes.rs` (1433 lines)
 
-`crate::routes::*` is named from `lib.rs:51`, `tests.rs`, `events_provider_tests.rs`
+`crate::routes::*` is named from `lib.rs:435`, `tests.rs`, `events_provider_tests.rs`
 and all of `golden_tests/`. Six items are already `pub(crate)`: `Portal` (37),
 `router` (42), `slot` (166), `action_item` (185), `panel_tools` (240),
 `panel_form_save` (267).
