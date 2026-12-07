@@ -1,19 +1,24 @@
 # sqlx → tokio-postgres and one function call per DB op
 
-Status: approved 2026-12-06 (owner: "reszte zapisz jak rekomendujesz")
+Status: approved 2026-12-06 (amended 2026-12-07: keep `bus.emit_tx` in Rust, add Step 23a probe plan fix)
 
 ## Context
 
 Owner, 2026-12-06: "dobra claude nie ma co wiecej sie krecic w kolko realnie zostalo nam tylko przepisanie
-requestow i migracja na tokio-postgress". The trial plan (`2026-12-05-1327-tokio-postgres-storage-trial-plan.md`)
-closed as "full migration". Owner on this plan: "narazie tylko zrob plan nie implementuj go odrazu".
+requestow i migracja na tokio-postgress". Owner, 2026-12-07: keep existing abstractions where folding brings no
+real gain ("z zachowaniem obecnych abstrakcji tam gdzie to nic nie wnosi") — specifically `bus.emit_tx` /
+`dyn Transport` (~1% of loadgen ops, 35k emits of 3.41M ops in `run/loadgen/20261206-100248`), so event encoding
+stays 100% typed in Rust and the pluggable-storage / event-log seam stays intact. The trial plan
+(`2026-12-05-1327-tokio-postgres-storage-trial-plan.md`) closed as "full migration".
 
 Outcome:
 - Every module and every core crate talks to Postgres through `core/pgpipe` (tokio-postgres): pipelined shared
   clients for single statements, the deadpool pool for transactions, dedicated sessions where a session is the point.
-- Every DB operation that takes more than one round trip becomes one call of a `CREATE OR REPLACE FUNCTION`, one
-  pattern everywhere whatever its measured cost (precedent: `storage.create_object`, `modules/storage/src/store.rs:62`).
-  Redundant queries go in the same pass. The per-op inventory is
+- Multi-round-trip DB work becomes one `CREATE OR REPLACE FUNCTION` call where it does not break existing
+  abstractions (precedent: `storage.create_object`, `modules/storage/src/store.rs:62`). Non-emitting ops (~99% of
+  hot-path traffic) run autocommit as 1 pipelined statement; ops that emit durable events fold their domain DB work
+  into 1 function and keep `bus.emit_tx` in Rust inside a pipe transaction (`BEGIN`, 1 function, `bus.emit_tx`,
+  `COMMIT`). Redundant queries go in the same pass. The per-op inventory is
   `docs/research/2026-12-06-1032-one-function-call-per-db-op-summary.md` (anchors at 142d1f4a); each module step
   takes its module's rows from there.
 - Both are done once per op: an op is moved to pgpipe and folded into its function in the same step.
@@ -22,14 +27,17 @@ Outcome:
 Excluded: HTTP/WS write coalescing, QUIC datagram batching, the mio epoll emulation (`docs/todo/performance.md`
 Not doing); the C# client; Rust functions inside Postgres (idea only).
 
-### Owner decisions (2026-12-06, "tak, tak zrob jak rekomendujesz")
+### Owner decisions (2026-12-06, amended 2026-12-07)
 
-1. **Emit from SQL.** Rust encodes the event payload as today and passes it as a parameter; the module's plpgsql
-   function calls `asyncevents.emit_event(_topic, _version, _policy, _days, _payload)` (`core/asyncevents/src/store.rs:179`),
-   which already seeds the history contract and appends in one function. `emit_event(` joins
-   `ASYNCEVENTS_SQL_ALLOW` (`tools/archcheck/src/main.rs:148`). No event JSON is built in SQL; the contract stays in Rust.
+1. **Keep `bus.emit_tx` in Rust (amended 2026-12-07).** Durable emits stay on `bus.emit_tx(AnyTx::new(&mut *tx), ...)`
+   so `core/bus`'s `dyn Transport` seam and typed `serde` event encoding remain untouched (no `jsonb_build_object`
+   payloads in PL/pgSQL, no `ASYNCEVENTS_SQL_ALLOW` expansion, no `fail_emits` SQL trigger). `LogTransport::enqueue_tx`
+   is ported to `pgpipe::Client` (calling `asyncevents.emit_event(...)` via `pgpipe::call`). An op that emits runs its
+   folded domain function + `bus.emit_tx` on a pipe transaction (`PGPIPE_TX_CONNECTIONS` raised from 4 to 16 in Step 5
+   so setup emit bursts don't starve).
 2. A cross-service call (Directory, authz, loreserver, SMTP) runs before the transaction; the rest is one function.
-3. Event plane: a `claim_next` function (6+N → 5+N statements per delivery). The SAVEPOINT stays.
+3. Event plane: a `claim_next` function (6+N → 5+N statements per delivery). The SAVEPOINT stays. Plus Step 23a fixes
+   the `DUE_SUBS_SQL` / `NEXT_EVENT_SQL` skewed-distribution `events_pkey` fallback (441 s PG CPU in `20261206-110847`).
 4. One `statement_timeout` at connection level (pgpipe, 30 s); `SET LOCAL statement_timeout` goes. Long sweeps are
    bounded by the `clock_timestamp()` budget (7). Exceptions: see Open question Q1 (mail) and decision 8.
 5. Request-path prunes move to the scheduler (`/authorize` prune_oidc_codes, `/device_authorization` prune_device_codes,
@@ -41,14 +49,11 @@ Not doing); the C# client; Rust functions inside Postgres (idea only).
 
 ### Design decisions this plan makes (research 2026-12-06, three researchers; core-reviewer pass applied)
 
-- **No emit through Rust any more.** After decision 1 every producer emits from SQL, so `Bus::emit_tx` (`core/bus/src/lib.rs:321`)
-  and `Transport::enqueue_tx` (`core/bus/src/lib.rs:538`, `core/asyncevents/src/transport.rs:105`) lose every caller and are
-  deleted in the plane cut (Step 23). Production callers leave in their module steps (wallet service.rs; scheduler lib.rs;
-  review service.rs, merge_checks.rs; characters service.rs, projection.rs; lore event_log.rs; accounts lib.rs; match lib.rs;
-  friends projection.rs, service.rs; groups admin.rs, projection.rs, service.rs) and in Step 22 (core/admin lib.rs:639,759,792,1020).
-  Test callers leave in their module steps through the Step 5 fixture (inventory, notifications, mail projection_tests.rs,
-  lore tests/prune.rs, party purge_tests.rs, wallet, characters tests.rs); the rest (core/app tests.rs:1709, asyncevents
-  tests.rs, bus tests.rs) go with the cut.
+- **Keep `Bus::emit_tx` and `Transport::enqueue_tx`, dual-downcast during Phase B.** `LogTransport::enqueue_tx`
+  (`core/asyncevents/src/transport.rs:105`) gains a `pgpipe::Client` arm in Step 5 alongside its existing
+  `sqlx::PgConnection` arm, so migrated modules call `bus.emit_tx(AnyTx::new(&mut *tx), ...)` on pipe transactions
+  while unmigrated modules keep using sqlx. In Step 23c (the plane cut), the `sqlx::PgConnection` arm is removed and
+  `pgpipe::Client` becomes the sole arm. `failing_transport()` and every `enqueue_tx` double stay intact.
 - **The delivery transaction type is `tokio_postgres::Client`**, re-exported as `pgpipe::Client`. `AnyTx` needs a
   `'static` type (`core/bus/src/lib.rs:432-460`), which `tokio_postgres::Transaction<'a>` is not; the worker already drives
   BEGIN / SAVEPOINT / COMMIT as SQL on its own session (`core/asyncevents/src/worker.rs:280-356`); a deadpool `Object`
@@ -59,8 +64,9 @@ Not doing); the C# client; Rust functions inside Postgres (idea only).
   statement cache and counter (`core/pgpipe/src/lib.rs:305-340`). pgpipe gains `pgpipe::call(&Client, sql, &[&str-or-null])`
   (and the same on `TxConn` and `Session`) built on `query_typed` with TEXT parameter types: one trip, counted by
   the statements counter. Handlers and transactions use it; nothing calls `Client::query` directly (archcheck rule, Step 27).
-- **Where a call runs.** An op that is one function call runs autocommit on the shared pipelined client, never in a pool
-  transaction. A pool transaction exists only where Rust work must sit between two statements (named per op in its step).
+- **Where a call runs.** A non-emitting op that is one function call runs autocommit on the shared pipelined clients,
+  never in a pool transaction. A pool transaction exists only where Rust work (`bus.emit_tx`, argon2, or a cross-service
+  check) must sit between statements (named per op in its step).
 - **Dedicated sessions are a pgpipe API**, `Pipe::dedicated()` → `pgpipe::Session`: a fresh tokio-postgres connection with the
   pipe's DSN, **no** `statement_timeout` / `lock_timeout` options, driven by a task that forwards
   `AsyncMessage::Notification` to a stream (pgpipe drops them today, `core/pgpipe/src/lib.rs:445-452`), and closed on drop.
@@ -73,25 +79,15 @@ Not doing); the C# client; Rust functions inside Postgres (idea only).
   says it in the docs (Step 29); adding TLS to pgpipe is a separate decision (owner note N1).
 - **weles stays outside.** weles is zero-sharing (no workspace crate), so `pgfloor.rs` uses tokio-postgres directly with no TLS
   feature, never pgpipe; it stays C-free.
-- **Generated ids an event carries are made in Rust.** `characters.created` carries `character_id`
-  (`api/characters/events/src/lib.rs:21`), today `DEFAULT gen_random_uuid()` (`modules/characters/src/lib.rs:50`). The op
-  generates it with the `uuid` crate (v4, latest version; not in `Cargo.lock` today) and passes it in. Each module step
-  lists the ids this applies to.
-- **Values the database computes for a payload** (wallet `Changed.balance_after`, `api/wallet/events/src/lib.rs:27`; review
-  `Commented` repository/title/author_id read in the transaction, `modules/review/src/service.rs:701-711`) follow Q4. A
-  `player_id` that is canonicalised by a RETURNING today (wallet `service.rs:363-372`) is canonicalised in Rust by parsing
-  it as a `uuid` before encoding.
 - **Parameters.** As in storage: values SQL casts (`$n::uuid`, `$n::jsonb`, `$n::timestamptz`) are sent as TEXT, so the cast and its
-  errors (22P02, 23514) happen on the server. Event payloads go as TEXT cast to `jsonb`.
-- **One emit authority.** `asyncevents::store::policy_columns` (`store.rs:493`, pub(crate)) moves to bus as the one mapping
-  from `HistoryPolicy` to `(policy, days)`; bus gains `EventType::<T>::sql_emit(&T) -> SqlEmit { topic, version, policy, days, payload: String }`.
-  Modules cannot import asyncevents; bus is their contract.
+  errors (22P02, 23514) happen on the server.
 - **Admin login keeps two functions.** argon2 verification must run between the user read and the session write; it stays
   BEGIN, function, argon2 in Rust, function, COMMIT (4 trips). Admin login is rare; folding it would move password
   hashing into SQL.
 - **Transitional state, named.** Between a module's step and the plane cut, that module's event handlers call their one
-  function on the plane's sqlx connection (`downcast::<PgConnection>`). `Context::db()` lives until Step 25 and
-  `testdb::test_pool` until Step 28. Nothing else in a migrated module stays on sqlx.
+  function on the plane's sqlx connection (`downcast::<PgConnection>`), while its write ops emit through `bus.emit_tx`
+  on a `pgpipe::Client` transaction (supported by Step 5's dual-downcast in `LogTransport::enqueue_tx`). `Context::db()`
+  lives until Step 25 and `testdb::test_pool` until Step 28. Nothing else in a migrated module stays on sqlx.
 
 ### Overlap
 
@@ -121,9 +117,10 @@ tests.rs:340, worker_tests.rs:60,148, transport.rs:111.
   default none. Every step tells its subagent these.
 - Answers do not change: same verdicts, status codes, bodies and events (topic, version, payload as stored jsonb) as before
   the step. The module's existing tests are the proof and move to `test_pipe` in the same step.
-- Each SQL function keeps the locks, checks and their order of the code it replaces. An event emitted by the function
-  commits iff the domain change commits; each module's existing emit-failure rollback test keeps proving it through the
-  Step 5 failure hook (characters tests.rs:270, wallet :861, friends :71, review :313, accounts :885, authz wire_tests.rs:31).
+- Each SQL function keeps the locks, checks and their order of the code it replaces. An event emitted via `bus.emit_tx`
+  runs on the same `pgpipe` transaction as the domain function so it commits iff the domain change commits; each module's
+  existing `failing_transport()` rollback test keeps proving it unchanged (characters tests.rs:270, wallet :861,
+  friends :71, review :313, accounts :885, authz wire_tests.rs:31).
 - Errors keep one mapping per module from SQLSTATE and constraint name to verdict (23505, 23503, 23514, 55P03, 40P01
   and the names matched today), from pgpipe's `Error::code()` / constraint. No matching on messages.
 - Functions live in the module's `SCHEMA_DDL`, applied by `Ddl` in `migrate` as `CREATE OR REPLACE`; a changed
@@ -179,57 +176,58 @@ are source text, unchanged.
 (c) `Ddl::new(ctx.pipe())`. No other change. Check: `cargo check --workspace --tests` plus the lifecycle tests and one
 migrate test each for storage and characters.
 
-**Step 5 — bus SQL emit helper; asyncevents test fixtures; archcheck allows emit_event [opus]**
-(a) `core/bus/src/lib.rs` (`EventType` `:697`, `HistoryPolicy`), `core/asyncevents/src/store.rs` (`policy_columns`
-callers), `core/asyncevents/src/lib.rs` `pub mod testing`, `tools/archcheck/src/main.rs:148` and its tests.
-(b) Every module step emits from SQL and needs the contract columns from one place, plus test hooks that work without
-`emit_tx` and `failing_transport()`.
-(c) Bus owns `HistoryPolicy -> (&'static str, i32)` (moved; asyncevents calls it) and `EventType::<T>::sql_emit` with the
-encoding `emit_tx` uses today. `asyncevents::testing` gains:
-`emit(&Pipe, &EventType<T>, &T)` (one `emit_event` call via `SqlEmit`, replaces test `emit_tx` calls), and
-`fail_emits(&Pipe, topic, marker)` returning a guard: a trigger on the events table that raises for that topic when the
-payload carries the marker, dropped with the guard, so concurrent tests are unaffected (replaces `failing_transport()`).
-`ASYNCEVENTS_SQL_ALLOW` gains `"emit_event("`. Tests: the helper's stored jsonb equals `emit_tx`'s for one event of
-each policy; the failure hook rolls back a function's domain write and leaves another topic's emit alone; archcheck accepts
-`asyncevents.emit_event(` in module SQL and still rejects other plane functions.
+**Step 5 — `LogTransport::enqueue_tx` on `pgpipe::Client` and tx-pool sizing [opus]**
+(a) `core/asyncevents/src/transport.rs:105`, `core/asyncevents/src/store.rs` (`append` helper on `&pgpipe::Client`),
+`core/asyncevents/src/tests.rs`, `core/pgpipe/src/lib.rs` (`DEFAULT_TX_CONNECTIONS`), `tools/processctl/src/fleet.rs`
+and `tools/loadgen/src/native.rs` (mirrored constant).
+(b) Migrated modules keep calling `bus.emit_tx(AnyTx::new(&mut *tx), ...)` on pipe transactions while unmigrated
+modules still pass `sqlx::PgConnection`; raising `PGPIPE_TX_CONNECTIONS` (4 → 16) prevents setup emit bursts from
+starving on 4 connections.
+(c) `LogTransport::enqueue_tx` tries `tx.downcast::<pgpipe::Client>()` (running `SELECT asyncevents.emit_event(...)`
+via `pgpipe::call`), falling back to `tx.downcast::<sqlx::PgConnection>()` until Step 23c removes the sqlx arm.
+`Bus::emit_tx`, `failing_transport()`, and `ASYNCEVENTS_SQL_ALLOW` are unchanged. Tests: `emit_tx` on a `pgpipe`
+transaction appends the exact same stored jsonb and rolls back with the transaction on drop or `failing_transport()`;
+the fleet budget test passes with `T = 16`.
 
 ### Phase B — modules and core/admin, one step each
 
 Each module step: (a) the module's `src/` and tests; (b) after Phase A; (c) every request-path, admin and background op
-moves from `ctx.db()` to `ctx.pipe()`; every op with more than one round trip in the research table becomes one function
-(redundant reads named there dropped); emits move into the function via `asyncevents.emit_event` with `SqlEmit` parameters;
-each handler's DB work becomes one function, still called on the delivery's sqlx connection until the cut; budgeted sweeps
-become one `clock_timestamp()` loop and lose `SET LOCAL statement_timeout`; cross-service calls run before the
-transaction; test `emit_tx` calls and `failing_transport()` move to the Step 5 fixtures. The module's tests move to
+moves from `ctx.db()` to `ctx.pipe()`; every multi-round-trip op in the research table folds its domain DB work into one
+function (redundant reads named there dropped); non-emitting ops run autocommit on the shared pipelined clients, while
+emitting ops run their folded domain function + `bus.emit_tx` inside a pipe transaction (`BEGIN`, 1 function,
+`bus.emit_tx`, `COMMIT`); each handler's DB work becomes one function, still called on the delivery's sqlx connection
+until the cut; budgeted sweeps become one `clock_timestamp()` loop and lose `SET LOCAL statement_timeout`; cross-service
+calls run before the transaction; `bus.emit_tx` and `failing_transport()` tests stay intact. The module's tests move to
 `test_pipe` except the `Plane::new` / `testing::transport` wiring, which moves in the cut. The step report lists every
 function created and the trips before/after per op.
 
 - **Step 6 — storage [sonnet].** `pending_purges`, `plant_purged_player_tx`, `delete_owner_objects_tx` (handler, one
   function), admin reads, `OWNER_LOCK_SQL`; admin `saves` 2 → 1.
-- **Step 7 — characters [opus].** create (7 → 1, id from Rust via `uuid`, count inside the insert under the lock),
-  delete (4 → 1), projection handler (`projection.rs:136`). Adds `uuid` to the workspace.
+- **Step 7 — characters [opus].** create (domain DB folded to 1 function returning `character_id`, then `bus.emit_tx`;
+  7 → 4), delete (domain DB 1 function + `bus.emit_tx`), projection handler (`projection.rs:136`).
 - **Step 8 — inventory [opus], (a) code, (b) `tests.rs` (2433 lines).** dev grant (7 → 1, the list returned by the function),
   admin grant (9 → 1), admin revoke (one autocommit delete), prepare_grant, handlers (`lib.rs` 4, `projection.rs` 2).
   `list_character` per Q7.
-- **Step 9 — wallet [opus], (a) code, (b) `tests.rs` (2861 lines).** credit/debit and admin grant/revoke (8 → 1; ledger row
-  written after the balance is computed, so `set_balance_after_tx` goes; `balance_after` per Q4), move_currency
-  (Directory first, then 1), ledger/tiles, handlers.
+- **Step 9 — wallet [opus], (a) code, (b) `tests.rs` (2861 lines).** credit/debit and admin grant/revoke (domain DB folded
+  to 1 function returning `balance_after`, ledger row written after balance so `set_balance_after_tx` goes, then
+  `bus.emit_tx` in Rust; 8 → 4), move_currency (Directory first, then tx), ledger/tiles, handlers.
 - **Step 10 — friends [opus], (a) code, (b) `tests.rs` (2593 lines).** request, accept/decline/remove (Directory call
-  first, then 1), list/pending, handlers; purge emits per Q6.
+  first, then folded domain function + `bus.emit_tx`), list/pending, handlers; purge sweep returns purged edges to Rust
+  for `bus.emit_tx`.
 - **Step 11 — party [opus].** create (create + view → 1), leave (party_of + leave → 1), invite (cross-service first),
   sweep (`store.rs:640` `begin_bounded` → one budgeted loop).
-- **Step 12 — groups [opus], (a) service ops** (`service.rs`, 9 emits), **(b) projection** (3 handlers), admin, purge
-  sweep; prune emits per Q6.
+- **Step 12 — groups [opus], (a) service ops** (`service.rs`, folded domain functions + `bus.emit_tx`), **(b) projection**
+  (3 handlers), admin, purge sweep; prune returns expired rows to Rust for `bus.emit_tx`.
 - **Step 13 — notifications [opus], (a) code** (7 handlers and ops), **(b) `tests.rs`** (2444 lines).
 - **Step 14 — mail [opus].** worker statements and `bounded_tx` per Q1.
 - **Step 15 — apikeys + config [sonnet].** apikeys panel reads 3 → 1, change_role 2 → 1; config keeps its trigger.
 - **Step 16 — audit, leaderboard, rating [sonnet].**
 - **Step 17 — match + scheduler [opus].** Decision 8: structure unchanged; the scheduler's fire runs on a `Session` (its
-  session `statement_timeout` from the tick budget stays), its `scheduler.fired` emit moves into SQL.
+  session `statement_timeout` from the tick budget stays) and keeps `bus.emit_tx` for `scheduler.fired`.
 - **Step 18 — lore [opus], three parts.** (a) `admin.rs` lines 1-1170, (b) `admin.rs` 1171-2336 (the implementer
   cuts at the nearest function boundary and names it), (c) `event_log.rs`, `prune.rs`, the rest and the tests.
-- **Step 19 — review [opus], two parts.** (a) service + store (the one `FromRow`; `Commented` per Q4), (b) merge_checks
-  (per Q6), purge.
+- **Step 19 — review [opus], two parts.** (a) service + store (the one `FromRow`; folded domain functions return any
+  DB-read fields to Rust for `bus.emit_tx`), (b) merge_checks (returns rows for `bus.emit_tx`), purge.
 - **Step 20 — authz [opus]** (keeps its `lock_timeout` via `set_config`, `store.rs:331`).
 - **Step 21 — accounts [opus], six parts.** (a) `store.rs` lines 1-845, (b) `store.rs` 846-1689 (cut at a function
   boundary); (c) `lib.rs` OIDC/device/oauth endpoints, whose request-path prunes move into `PruneHandler`
@@ -238,7 +236,7 @@ function created and the trips before/after per op.
   handler; (e) `admin.rs` lines 1-860, (f) `admin.rs` 861-1720. `tests.rs` (2406 lines) moves with the part whose ops
   each test covers.
 - **Step 22 — core/admin [opus], three parts.** (a) `lib.rs` (`Deps`, login per the design decision above with
-  `pg_advisory_xact_lock`, sessions, logout, `emit_action` from SQL at :639,759,792,1020, `conformance.rs` →
+  `pg_advisory_xact_lock`, sessions, logout, `emit_action` keeps `bus.emit_tx` on pipe tx, `conformance.rs` →
   `Pipe::unreachable`), `tools/adminctl`; login's expired-session prune per Q2; (b) `engine/forms.rs`, `actions.rs`, `roles.rs`;
   (c) `tests.rs` (5160 lines) sqlx helpers, except the plane wiring.
 
@@ -248,7 +246,7 @@ The delivery type, the handlers and every plane constructor caller must change t
 between. The parts are dispatched and reviewed one by one on the working tree, nothing is committed in between, and the
 gate runs once after the last part.
 
-**Step 23 — asyncevents on pgpipe, probe plan fix, and Rust emit path removed [opus], four parts**
+**Step 23 — asyncevents on pgpipe and probe plan fix [opus], three parts**
 (a) `DUE_SUBS_SQL` / `NEXT_EVENT_SQL` plan fix: `store.rs` (`events_scan`), `worker.rs`, `worker_tests.rs`. In
 `run/loadgen/20261206-110847`, `DUE_SUBS_SQL` burned 441 s of PG CPU (1.167B shared blocks) and `NEXT_EVENT_SQL`
 50.7 s because the generic plan fell back to an unbounded `events_pkey` scan on a skewed topic distribution despite
@@ -266,10 +264,8 @@ subscription lock and the next-event read (6+N → 5+N); SAVEPOINT kept. Deliver
 after the savepoint.
 (c) the rest of asyncevents: `catalog.rs`, `retention.rs`, `plane_metrics.rs`, `admin.rs`, `testing` and its tests
 (`tests.rs`, `admin_tests.rs`, `retention_tests.rs`); `Plane::new(Pipe, dsn)` (`lib.rs:263`), `testing::transport(Pipe)`;
-`core/app/src/lib.rs:935` plane wiring.
-(d) the Rust emit path: `emit_tx` and `enqueue_tx` deleted from `core/bus/src/lib.rs` and its `tests.rs`,
-`LogTransport::enqueue_tx` (`transport.rs:105-114`), `core/app/src/tests.rs:1709`, and every `enqueue_tx` double:
-`tools/conformance/src/main.rs`, `tools/topiccheck/src/main.rs`, `tools/routecheck/src/main.rs`, `tools/requirecheck/src/main.rs`, `tools/checkmodules/src/manifests.rs`, `modules/scheduler/src/tests.rs:115`, `modules/mail/src/store.rs`.
+`core/app/src/lib.rs:935` plane wiring; drop the temporary `sqlx::PgConnection` arm from `LogTransport::enqueue_tx`
+(`transport.rs:105`) so `pgpipe::Client` is its sole arm (`Bus::emit_tx` and `Transport::enqueue_tx` stay intact).
 
 **Step 24 — handler flip and plane callers [sonnet], three parts**
 Each handler site in the Footprint list becomes `downcast::<pgpipe::Client>` with its call through `pgpipe::call`; each
@@ -315,7 +311,7 @@ Check: `cargo tree -i sqlx` fails (not in the graph); `rg DATABASE_POOL_MAX_CONN
 
 **Step 29 — docs [docs].** `docs/reference/` (testing, event-plane-ops, `weles-fleet-parity.md`, `loadtest.md`, every
 page naming sqlx, `PgPool` or the pool env var), `core/asyncevents/README.md` (:9,82,154), `.agents/shared/gamebackend.md`,
-the add-game-module skill (new modules: pgpipe + one function per op + SQL emit), the no-TLS-to-Postgres fact,
+the add-game-module skill (new modules: pgpipe + one function per op + `bus.emit_tx`), the no-TLS-to-Postgres fact,
 `docs/todo/performance.md` (close the direction item). Historical plans untouched.
 
 **Step 30 — measurement.** One loadgen run with the setup of `run/loadgen/20261206-100248`; report ops/s, server CPU per
@@ -332,18 +328,12 @@ op, statements per op (pg_stat_statements) against that run. No change follows f
 - **Q3 (Step 21d) — revocation cache TTL.** My premise was wrong: the gateway does not honour a revoked token for a TTL.
   `JwtVerifier` (`modules/gateway/src/verifier.rs`) re-checks every request against the snapshot it pulls every 5 s
   (`accountsapi::TOKEN_STATE_PULL_INTERVAL`, stale after 60 s). Decided: TTL = 5 s, the staleness the gateway already has.
-- **Q4 (Steps 9, 19) — payload fields only the database knows.** Wallet `balance_after` and review `Commented`
-  repository/title/author_id are read or computed inside the transaction, so Rust cannot encode the whole payload first.
-  Decided: Rust encodes everything it knows; the function overlays only the named scalar keys
-  (`_payload || jsonb_build_object('balance_after', v_balance)`); a test per event asserts the stored jsonb equals Rust's
-  encoding of the final struct. Alternative: two calls with Rust in between (back to 2+ trips).
+- **Q4 (Steps 9, 19) — payload fields only the database knows.** *Superseded 2026-12-07:* `bus.emit_tx` stays in Rust,
+  so the folded domain function returns `balance_after` / `Commented` fields and Rust encodes the full struct with `serde`.
 - **Q5 (Step 21c) — JWT signing after the function.** Signing runs inside the transaction today. Decided: the
   function commits and returns the claims, Rust signs after; a signing failure leaves a session row that expires on its own.
-- **Q6 (Steps 10, 12, 19b) — emits for rows SQL selects.** The groups prune, friends purge and review merge-checks emit one
-  event per row the SQL chooses, so Rust cannot encode those payloads before the call. Decided: the same rule as Q4,
-  whole payload built by `jsonb_build_object` in the function, pinned by the same stored-jsonb test; no new multi-row plane
-  function (the plpgsql loop already costs one trip). Alternative: the function returns the rows, Rust encodes, a second
-  call deletes and emits.
+- **Q6 (Steps 10, 12, 19b) — emits for rows SQL selects.** *Superseded 2026-12-07:* `bus.emit_tx` stays in Rust, so
+  the prune/purge/merge-check function returns the affected rows and Rust emits via `bus.emit_tx` in the same transaction.
 - **Q7 (Step 8) — inventory `list_character`.** Use the local `inventory.character_owners` projection instead of calling
   characters? It can lag behind a new character. Decided: keep the call (no behaviour change in this plan).
 
