@@ -237,7 +237,7 @@ pub(crate) async fn handshake(
 
 /// The live connection: outbound frames, inbound frames, invoke completions, and the
 /// re-verification tick.
-pub(crate) async fn serve(
+async fn serve(
     mut inbound: Inbound<'_>,
     wake: &mut mpsc::Receiver<()>,
     socket: &mut WebSocket,
