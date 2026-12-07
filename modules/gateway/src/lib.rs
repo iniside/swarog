@@ -85,6 +85,7 @@ mod keys;
 mod proxy;
 mod push_ws;
 mod reply;
+mod route;
 mod verifier;
 
 use std::collections::HashMap;
@@ -102,7 +103,7 @@ use axum::Router;
 use contrib::Slots;
 use lifecycle::{Context, Module};
 use opsapi::{
-    AuthReq, Caller, Error, Identity, LocalInvoker, OpBinding, Operation, PathArgs, Seg, Status,
+    AuthReq, Caller, Error, Identity, LocalInvoker, OpBinding, Operation, PathArgs, Status,
     parse_pattern, pattern_overlaps,
 };
 use serde_json::value::RawValue;
@@ -114,6 +115,9 @@ pub(crate) use admit::{
 pub(crate) use reply::{
     MAX_BODY_BYTES, error_response, front_envelope, op_error_response, stamp_route_pattern,
     success_response,
+};
+pub(crate) use route::{
+    BackendKind, Route, match_pattern, path_segments, provider_of, select_kind,
 };
 pub use backend::{LocalBackend, OperationBackend, RemoteBackend};
 pub use push_ws::PushLimits;
@@ -1031,16 +1035,6 @@ impl FrontDoor {
     }
 }
 
-/// One matchable route: the `Operation`, its HTTP↔wire `OpBinding`, and the parsed
-/// path pattern (so matching + wildcard extraction avoid re-parsing per request).
-/// `Seg`/parsing/overlap-detection live in `opsapi` — the shared authority also
-/// used by `routecheck` (see [`pattern_overlaps`]'s doc).
-struct Route {
-    op: Operation,
-    binding: OpBinding,
-    pattern: Vec<Seg>,
-}
-
 /// The gateway's operation route table + backend material, built once from the slots.
 struct RouteTable {
     routes: Vec<Route>,
@@ -1836,34 +1830,6 @@ impl DescribeRouter {
     }
 }
 
-/// Which backend an op dispatches to. Split out from materialisation (which dials the
-/// wire) so the pure selection rule is unit-testable.
-#[derive(Debug, PartialEq, Eq)]
-enum BackendKind {
-    Local,
-    Remote,
-}
-
-/// The topology decision: an op with an in-process invoker is Local (zero-hop typed
-/// call), else Remote (relayed to the owning peer). Presence of the `LocalInvoker` —
-/// contributed only when the provider module runs in THIS process — is the signal.
-fn select_kind(invokers: &HashMap<String, LocalInvoker>, method: &str) -> BackendKind {
-    if invokers.contains_key(method) {
-        BackendKind::Local
-    } else {
-        BackendKind::Remote
-    }
-}
-
-/// Derives the provider name from a method: the segment before the first `.` (e.g.
-/// `"characters.create"` → `"characters"`), the name the peer edge-serves under.
-fn provider_of(method: &str) -> &str {
-    match method.split_once('.') {
-        Some((p, _)) => p,
-        None => method,
-    }
-}
-
 // ---------------------------------------------------------------------------
 // The per-request HTTP front handler
 // ---------------------------------------------------------------------------
@@ -1967,39 +1933,6 @@ async fn dispatch_matched_op(
         // Ok → the op's declared success code with the domain-only body (may be empty).
         Ok((body, _status)) => success_response(op.success, body),
     }
-}
-
-// ---------------------------------------------------------------------------
-// Path pattern matching (the `{wild}` support the route table needs). `Seg`,
-// `parse_pattern`, and the overlap predicate live in `opsapi` — the shared
-// authority `routecheck` also calls (see `opsapi::pattern_overlaps`'s doc).
-// ---------------------------------------------------------------------------
-
-/// Splits a path into its non-empty segments (`"/characters/42"` → `["characters","42"]`).
-fn path_segments(path: &str) -> Vec<&str> {
-    path.split('/').filter(|s| !s.is_empty()).collect()
-}
-
-/// Matches parsed pattern segments against request segments, returning the captured
-/// wildcard values. Segment counts must match exactly; a wildcard binds one segment.
-fn match_pattern(pattern: &[Seg], parts: &[&str]) -> Option<PathArgs> {
-    if pattern.len() != parts.len() {
-        return None;
-    }
-    let mut args = PathArgs::new();
-    for (seg, part) in pattern.iter().zip(parts) {
-        match seg {
-            Seg::Lit(lit) => {
-                if lit != part {
-                    return None;
-                }
-            }
-            Seg::Wild(name) => {
-                args.insert(name.clone(), (*part).to_string());
-            }
-        }
-    }
-    Some(args)
 }
 
 // ===========================================================================
