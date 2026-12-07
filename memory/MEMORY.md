@@ -34,7 +34,6 @@
 - [Verify the session model before claims](verify-session-model-before-claims.md) — don't infer the model from catalogs or context size
 - [Work on master, no branches](work-on-master-no-branches.md) — commit on master; push only when asked
 - [LinkedIn posts: edit facts, not style](linkedin-posts-edit-facts-not-style.md) — fact-check his draft, minimal swaps
-- [Split files by design, not size](split-files-by-design-not-size.md) — big files split only inside a purposeful refactor
 - [Small implementer tasks](split-implementer-tasks-small.md) — short briefs, steps cut into small tasks so no subagent runs out of context
 - [Stop polishing admindiff](stop-polishing-admindiff.md) — change it only when a crawl is blocked; no gate-hardening loops
 - [admincheck: never run](admincheck-do-not-run.md) — owner rule: don't run admincheck, ignore its results
