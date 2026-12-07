@@ -169,6 +169,13 @@ These are facts checked at `5af61fca`.
   so private fields stay reachable from children and no field is widened.
 - **Doc comments move with their item**, including intra-doc links. A link that
   stops resolving is fixed by `crate::`-qualifying it, never by rewording.
+- **An orphaned section banner is deleted, and the step records it.** When a
+  `// ---- Section ----` banner's entire section moves, the banner does not travel with
+  it: the new file's `//!` header already names that concern, so a carried banner would
+  be a second header in a small file, and leaving it behind would leave a header naming
+  no items. A3 did this with `Path pattern matching` (`a95f6495`) — the banner's claims
+  moved into `route.rs`'s `//!` and `Route`'s doc, the parent kept no orphan, and the
+  commit message recorded it. This is the only deletion a relocation step may make.
 - **One rollout at a time** (shared Postgres): check for a live `cargo`/`rustc`
   and an active `devctl` fleet before running anything, per `safe-verification`.
 - **One commit per step**, subject
@@ -245,12 +252,18 @@ matters) and again after Part F.
 
 ## Execution notes
 
-Opened 2026-12-07, at `ab7c0100`. The Part A anchor files are byte-identical to
-`5af61fca` (`git diff --stat 5af61fca..HEAD -- modules/gateway` is empty), so the
-anchors in Part A are still current.
+Opened 2026-12-07, at `ab7c0100`. The Part A anchor files were byte-identical to
+`5af61fca` (`git diff --stat 5af61fca..HEAD -- modules/gateway` was empty) when
+execution started, so the Part A anchors were current then. **They are not current
+now**: each step deletes lines from `lib.rs`, so after A1 the plan's numbers are
+already stale (`RouteTable` is at 1039, not 1143; `impl RouteTable` 1083, not
+1187; `TableCell` 1479, not 1583, measured at `a95f6495`). Every step locates its
+items **by name**; a step that trusts a number in this document is wrong by
+construction.
 
-The gate had **two pre-existing reds at `ab7c0100`**, neither caused by this plan.
-Both were repaired before A1 so that a step's gate is attributable to the step:
+The gate had **three pre-existing reds**, none caused by this plan. Two were
+measurable at `ab7c0100`; the third surfaced when A1 first ran archcheck. All three
+were repaired so that a step's gate is attributable to the step:
 
 1. `cargo doc -p gateway --no-deps --document-private-items` with
    `-D rustdoc::broken_intra_doc_links` exited 101 on
@@ -263,6 +276,71 @@ Both were repaired before A1 so that a step's gate is attributable to the step:
    (`let revocations: [(&str, fn(&mut accountsapi::TokenStateSnapshot)); 3]`). It is
    fixed at its authority — one `type` alias and the binding's annotation — in its own
    commit, not with `#[allow]`.
+3. `cargo run -p archcheck` exited 1 on A1's tree, with three violations that are
+   **not** A1's: `core/remote/src/boot.rs:17` and
+   `core/controlplane/src/contract.rs:33,42` construct canonical contribution slots.
+   `SLOT_OWNER_FILES` (`tools/archcheck/src/main.rs:61`) still named the two `lib.rs`
+   files those constants moved out of during the **core** split
+   (`4bd5017c`, `22d2758b`) — a regression that plan could not catch, because its gate
+   omits archcheck. Fixed in `333e6cba` by swapping the two now-dead entries for the
+   two live owners, which keeps the list at 7 so
+   `every_canonical_slot_owner_may_construct_slots`
+   (`tools/archcheck/src/tests.rs:1145`) still holds.
+
+### Progress
+
+- A1 (`admit.rs`) — `49788515`. `lib.rs` 2170 → 2071; `admit.rs` 117 lines.
+- A2 (`reply.rs`) — `0de54a41`. `lib.rs` 2071 → 2009; `reply.rs` 76 lines.
+- A3–A7 pending.
+
+**A1 review** (`review-a1`): **PASS**, no blocking or should-fix findings. It confirmed
+each of the seven moved blocks is byte-identical apart from four visibility markers and
+three `crate::`-qualified links, that every consumer path (`conformance.rs`, `push_ws.rs`,
+the root, both test modules) still resolves through the re-export, that no visibility
+widened past `pub(crate)`, and that the `#[cfg(test)]` import was the only option
+satisfying "no test-file edit, no lint suppression". Two notes, neither an A1 defect:
+
+- **A2 had to keep `crate::error_response` resolving**, because `admit.rs:9` imports it.
+  The A2(c) text names only `front_envelope` and `MAX_BODY_BYTES`; the step correctly
+  re-exported every item still referenced outside `reply.rs`, `error_response` included.
+  A wider re-export than this text says is exactly what the "parent keeps every old path"
+  invariant requires, so the step is right and the step text is the narrow one.
+- The A1 commit message carries no gate numbers; the baselines above are the record, so
+  attribution survives without an addendum commit.
+
+**A2 review** (`review-a2`): **PASS**, no blocking or should-fix findings. It verified by
+whole-file reconstruction rather than hunk reading: `lib.rs@0de54a41` rebuilt from its
+parent plus exactly the diff's nine inserted lines matched all 2009 lines, and the rebuilt
+`reply.rs` differed only by the six `pub(crate)` prefixes. Import narrowing was neither too
+wide nor too narrow (no `HeaderValue`, `IntoResponse` or `header::` remains in `lib.rs`),
+`crate::error_response` and `crate::front_envelope` both still resolve, and the six-item
+re-export is required rather than scope creep.
+
+Two defects in my own step briefs, recorded so A5-A7 do not repeat them:
+
+- **Never require a constant U+2014 count.** Moving a doc comment legitimately drops the
+  count in the parent and raises it in the child (A3: `lib.rs` 192 → 188, three arriving in
+  `route.rs`, one going with a deleted section banner). The invariant is "no mojibake", not
+  "the same count"; demanding a constant either fails spuriously or invites faking it.
+- **Never assert an item "stays in `lib.rs`" without checking what it is.** `Seg` and
+  `PathArgs` are `opsapi` types imported at the root, not crate items, so A3 was right to
+  drop `Seg` from the root import and take it from `opsapi` in `route.rs`. The step text's
+  claim was the wrong one.
+
+Three deviation patterns emerged in A1/A2 and are expected in every remaining step.
+All three are sanctioned by the invariants; none is a body edit:
+
+1. **Visibility markers.** Every moved item still called from `lib.rs` — or from a
+   sibling child that reaches it through the root — gains `pub(crate)`, and the parent
+   gains one `pub(crate) use <module>::{…};` block. An item the move left private on
+   purpose (`FrontEnvelope`, consumed only by `front_envelope`) is not re-exported.
+2. **A `#[cfg(test)]` root import for a name only the test module still uses.**
+   `tests.rs` and `push_ws_tests.rs` reach root names unqualified through
+   `use super::*`, and those files may not be edited (File Size And Cohesion). A1 did
+   this for `keys::KeyDenial`, A2 for `axum::http::header`. Never
+   `#[allow(unused_imports)]`.
+3. **`crate::` qualification of an intra-doc link**, never rewording. A1 needed three;
+   A2 needed none, because the link left behind resolved through the root re-export.
 
 Recorded Part A baselines at `ab7c0100` after those two repairs:
 
