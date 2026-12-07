@@ -9,6 +9,8 @@ mod env;
 mod labels;
 mod panels;
 mod resolve;
+mod resolve_forms;
+mod resolve_queries;
 mod settle;
 mod support;
 
