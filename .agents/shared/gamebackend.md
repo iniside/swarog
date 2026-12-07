@@ -181,7 +181,7 @@ module must boot as its own `cmd/<name>-svc` and ship in both topologies.
 ```
 cargo build -p demoseed               # build before the fleet boots
 cargo run -p devctl -- up monolith    # or: up split; then status / down
-cargo run -p verifyctl -- --fast      # blocking tiers; --all, --all --strict, --slow for more
+cargo run -p verifyctl -- --fast      # blocking tiers; --all, --all --strict, --slow, or --stage <name>... (repeatable, manifest order)
 target/debug/demoseed                 # with the monolith up, run by hand; `--help` lists the flags
 ```
 

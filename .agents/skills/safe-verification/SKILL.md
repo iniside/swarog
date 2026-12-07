@@ -98,10 +98,13 @@ you think, but not alongside a compiling test run of the same workspace
 
 When the rollout is done, run exactly one selected `verifyctl` manifest; it is
 the local safety net and includes the blocking split-proof. Use
-`cargo run -p verifyctl -- --fast` for blocking tiers only, or
+`cargo run -p verifyctl -- --fast` for blocking tiers only,
 `cargo run -p verifyctl -- --all --strict` when the advisory tiers must also
-block. Never rehearse with `--fast` before a broader terminal manifest. Re-run
-pre-flight (Step 1) before launching it.
+block, or `cargo run -p verifyctl -- --stage <name>...` (repeatable, runs in
+manifest order, mutually exclusive with `--fast`/`--all`/`--slow`, e.g.
+`--stage split-proof` after a workspace test run or `--stage public-api --strict`)
+when only specific stage(s) are needed. Never rehearse with `--fast` before a
+broader terminal manifest. Re-run pre-flight (Step 1) before launching it.
 
 All rollout tools take the canonical `run/rollout.lock`; `verifyctl` hands its
 split-proof child a one-shot inherited lease, and a competing or malformed
