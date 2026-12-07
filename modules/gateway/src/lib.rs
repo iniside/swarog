@@ -1329,7 +1329,7 @@ impl RouteTable {
     ///
     /// **No evict-on-error (C2).** The cached per-provider caller is a self-healing
     /// `remote::Pool` (per-instance `Reconnecting` reconnect + probe-fed skip-dead), so
-    /// it is PERMANENT for the process life — built once by [`remote_caller`], torn down
+    /// it is PERMANENT for the process life — built once by [`RouteTable::remote_caller`], torn down
     /// only at module `stop` ([`RouteTable::stop_pools`]; `remote::Pool`'s own `Drop` is
     /// merely the probe-abort safety net for a pool that is dropped instead). A per-instance
     /// or transient call error must NOT tear the whole pool down: doing so would defeat
