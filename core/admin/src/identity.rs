@@ -7,7 +7,7 @@ use crate::password::{username_within_cap, MAX_USERNAME_BYTES};
 /// The ONE authority for turning raw username input into the value that gets
 /// bound to `admin.users.username` — trims, then cap-checks the TRIMMED value
 /// against [`MAX_USERNAME_BYTES`] via [`username_within_cap`]. Shared by the login
-/// handler (`login_submit`, below) and every `tools/adminctl` mutation that binds a
+/// handler (`login_submit`) and every `tools/adminctl` mutation that binds a
 /// username (`create_user`, `delete_user`), so a CLI-created account can never store
 /// a username the login path would then reject as empty/over-cap — the zombie
 /// account defect this fn closes. `pub` (not `pub(crate)`): `adminctl` is a
