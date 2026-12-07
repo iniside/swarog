@@ -34,10 +34,10 @@ Antigravity's `invoke_subagent` accepts `Model` tiers (`inherit`, `pro`,
 
 | Lane / Agent | `invoke_subagent` `Model` | Notes |
 | --- | --- | --- |
-| `core-reviewer`, `proof-auditor` | `pro` (or `inherit` if session is already top tier) | Review/audit must be ≥ author's tier |
-| `core-implementer`, `test-author` | `pro` / `inherit` for `[independent]`/`[opus]`/`[fable]`; `flash` for `[mechanical]`/`[sonnet]` | Match the step's lane tag |
-| `mockup-implementer` | `inherit` or `flash` | Per UI rule in `implementation-dispatch` |
-| `researcher` | `inherit` (or `pro` for design judgments) | Maps `sonnet` default / top-tier escalation |
+| `core-reviewer`, `proof-auditor` | `pro` (or `inherit` if session is already top tier) | Review/audit stays on top tier (≥ author's tier) |
+| `core-implementer`, `test-author` | `flash` default; `pro` / `inherit` only for complex `core/*` or cross-seam work | Default fast tier for routine implementation and tests |
+| `mockup-implementer` | `flash` | UI / portal fidelity work |
+| `researcher` | `flash` default (`pro` / `inherit` for design judgments) | Maps ordinary area research vs top-tier architectural calls |
 | `docs-writer` | `flash` default (`pro` only for seam-judgment docs) | Prose lane |
 | `code-scout` | `flash_lite` for single lookups; `flash` for multi-hop / diagnosis | Cheap search lane |
 
