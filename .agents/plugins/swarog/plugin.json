@@ -1,0 +1,6 @@
+{
+  "name": "swarog",
+  "displayName": "Swarog Workspace Agents & Rules",
+  "version": "1.0.0",
+  "description": "Pointer-based Antigravity adapter for Swarog's specialized subagents and area rules, keeping .claude/agents/ and .claude/rules/ as the single source of truth."
+}

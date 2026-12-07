@@ -18,6 +18,9 @@ concrete action.
   status-docs, event-plane, push-hub, admin-ui).
 - `adapters/claude.md`: Claude Code agents, models, how effort is set,
   trailers, and artifacts.
+- `adapters/antigravity.md`: Antigravity model/tool mapping and pointer-based
+  workspace plugin under `plugins/swarog/` (agents and glob-triggered area
+  rules pointing to `.claude/`).
 - `skills/`: shared skills, cited by skill name; the how-to for planning
   (`research-plan-present`), dispatch (`implementation-dispatch`), review
   (`diff-review`) and navigation (`code-navigation`) lives there.
