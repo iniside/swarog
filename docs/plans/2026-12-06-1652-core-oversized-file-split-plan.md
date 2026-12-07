@@ -129,7 +129,8 @@ proven before the first commit.
   a private module. That is allowed only when the step records the loss in its commit body
   and it is listed here. Accepted losses so far, none of them read anywhere: B3 -
   `probe_via_resolver` and `ProbeHandle`; B5 - `SingleBacking` and `PooledBacking`, plus
-  `Backing`, which now exists at the root only in `#[cfg(test)]` builds.
+  `Backing`, which now exists at the root only in `#[cfg(test)]` builds; C1 - `HttpsTlsPair`
+  and `DEFAULT_ACME_CACHE_DIR`.
   The concrete `crate::X` call sites outside each root are:
   - `remote`: `coarse_now_secs` (`push_backplane_tests.rs:54`), `describe`,
     `InstanceFactory`, `Stub`, `Instance`, `InstanceCloser`, `InstanceHealth`, and
