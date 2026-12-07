@@ -138,7 +138,7 @@ proven before the first commit.
   C2 also left eleven names whose root path now exists only in `#[cfg(test)]` builds, the same
   shape as B5's `Backing`: `DEFAULT_DB_POOL_MAX`, `DEFAULT_DSN`, `DEFAULT_LISTEN_ADDR`,
   `MIN_DB_POOL_MAX`, `RateParseError`, `ResolvedRate`, `normalize_addr`, `parse_rate`,
-  `resolve_pipe`, `resolve_pool_max`, `resolve_rate`.
+  `resolve_pipe`, `resolve_pool_max`, `resolve_rate`; C3 - `GRPC_UNAVAILABLE`.
   The concrete `crate::X` call sites outside each root are:
   - `remote`: `coarse_now_secs` (`push_backplane_tests.rs:54`), `describe`,
     `InstanceFactory`, `Stub`, `Instance`, `InstanceCloser`, `InstanceHealth`, and
@@ -585,10 +585,22 @@ Move `READY_CHECK_TIMEOUT` (107), `DELIVERY_STALL_MAX` (112),
 
 These read `Config`'s rate/timeout knobs; they do not define them.
 
-Root: `pub(crate) use http::{READY_CHECK_TIMEOUT, DELIVERY_STALL_MAX,
-retention_stall_message, snapshot_readiness_checks, GRPC_UNAVAILABLE,
-request_timeout, apply_http_layers, readyz_response};` — declared `pub(crate)` in
-`http.rs`, because `boot::run` and `app/tests.rs` name them.
+Root, as shipped:
+```
+pub(crate) use http::{
+    apply_http_layers, readyz_response, request_timeout, snapshot_readiness_checks,
+    retention_stall_message, DELIVERY_STALL_MAX, READY_CHECK_TIMEOUT,
+};
+```
+The paragraph above named eight names and claimed all were `pub(crate)` "because boot::run and
+app/tests.rs name them". The compiler disagreed for one: `GRPC_UNAVAILABLE`'s only reader is
+`request_timeout`'s own body, so re-exporting it trips `unused_imports` under `-D warnings`. It
+stays private in `http.rs` and loses its `crate::` path - recorded in the accepted-loss ledger
+under **Invariants every step obeys**. Two root imports also changed shape: `use
+axum::http::StatusCode;` became `#[cfg(test)]` because only `tests.rs` reads it now, and `use
+sqlx::PgPool;` stays under `#[allow(unused_imports)]` because only `run`'s `PgPool` doc link
+names it. Two doc links were qualified, `run` -> `crate::run`, found by the wholesale-revert
+experiment: exactly those two broke and nothing else.
 
 ### Step C4a — `boot.rs`: the four small startup helpers
 
