@@ -794,7 +794,7 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
         ),
     );
 
-    // ---- a panel form shown again after a 422 and a 409: `routes::render_instance` ----
+    // ---- a panel form shown again after a 422 and a 409: `routes::actions::render_instance` ----
     let form_decl = ContributionDecl {
         id: CONTRIBUTION.to_string(),
         point: Point::Page("profile".to_string()),
@@ -991,7 +991,7 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
     let rotate = decl("rotate", "Rotate key", "key", Then::Form(rotate_spec.clone()));
     push!(plain("modal_form_title_mono_placeholder", modal(&rotate, ModalSpec::Form(&rotate_spec))));
     // A modal shown again after a POST, through `render::modal_rerender` as
-    // `routes::render_instance` calls it.
+    // `routes::actions::render_instance` calls it.
     let reshow = |d: &ActionDecl,
                   spec: ModalSpec<'_>,
                   body: &[(String, String)],
