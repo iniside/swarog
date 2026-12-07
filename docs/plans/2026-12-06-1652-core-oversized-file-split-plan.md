@@ -172,6 +172,13 @@ proven before the first commit.
   trait method - `[Stub::register](lifecycle::Module::register)`,
   `[EdgeDialer::dial](crate::dialer::Dialer::dial)` - and the rendered output is unchanged. This
   is the only permitted form of link change besides the `crate::` qualification above.
+- **Widened at C4b: an explicit target is also fine for a referent no import can serve.** A link
+  may need a target outside the trait case when the referent is an extern-crate type, a root item,
+  or a sibling-module item that the new file cannot import without tripping `unused_imports`.
+  C4b shipped four such targets with display text unchanged: `[PgPool](sqlx::PgPool)`,
+  `[Context](lifecycle::Context)`, `[TlsFront](crate::TlsFront)`,
+  `[ordered_teardown](crate::boot::ordered_teardown)`. Prefer plain `crate::` qualification when
+  it resolves - a target is the fallback, not the default - and name every one in the commit body.
 - **`src/tests.rs` becomes `src/tests/mod.rs` in one commit.** Rust resolves `mod
   tests;` to either; both present is `E0761`. The rename commit also creates
   `tests/support.rs`; no intermediate commit has both `tests.rs` and `tests/mod.rs`.
@@ -620,7 +627,19 @@ Move `run` (898) and `ordered_teardown` (1402) **unchanged**. The text the move
 must preserve verbatim inside `run`: `let mut modules_started = false;` (`:1092`),
 `let outcome: anyhow::Result<()> = async { … }.await;` (`:1184`), the
 `ordered_teardown(...)` call with its **seven** arguments (`:1367-1376`), and the
-separate `outcome?;` (`:1380`). Root: `pub use boot::run;`.
+separate `outcome?;` (`:1380`). Root, as shipped:
+```
+pub use boot::run;
+pub use boot::validate_requires;
+#[cfg(test)]
+pub(crate) use boot::{
+    apply_edge_registrations, ordered_teardown, register_process_describe, select_push_sink,
+};
+```
+The helper re-exports could NOT be dropped as this step originally assumed, and after the move
+their only readers are the `cfg(test)` modules, so the group took the "path now test-only" shape
+from **Invariants every step obeys** rather than an unconditional `pub(crate)` group. `ordered_teardown`
+joined it for the same reason.
 
 Locate `run` and `ordered_teardown` by NAME - all numbers in this step are `e0d76b64`'s and
 drift at every prior step. At C4a's HEAD they sit at `lib.rs:117` and `lib.rs:621`; grep for the
