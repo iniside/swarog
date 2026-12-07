@@ -125,20 +125,25 @@ proven before the first commit.
     RetryMode};` at `core/remote/src/lib.rs:56` already relies on descendants
     reaching a root-private `use` as `crate::X`)
   - an item a sibling module calls becomes `pub(super)` (or `pub(crate)`).
-  A name with NO reader anywhere may legitimately lose its `crate::X` path once it lands in
-  a private module. That is allowed only when the step records the loss in its commit body
-  and it is listed here. Accepted losses so far, none of them read anywhere: B3 -
-  `probe_via_resolver` and `ProbeHandle`; B5 - `SingleBacking` and `PooledBacking`, plus
-  `Backing`, which now exists at the root only in `#[cfg(test)]` builds; C1 - `HttpsTlsPair`
-  and `DEFAULT_ACME_CACHE_DIR`; C2 - `DEFAULT_EDGE_ADDR`, `DEFAULT_PLAYER_EDGE_ADDR`,
-  `DEFAULT_EDGE_DRAIN_GRACE_MS`, `DEFAULT_HTTP_DRAIN_GRACE_MS`,
-  `DEFAULT_MODULE_STOP_GRACE_MS`, `DEFAULT_HTTP_REQUEST_TIMEOUT_MS`,
-  `DEFAULT_PIPE_CONNECT_TIMEOUT_MS`, `DEFAULT_PIPE_TX_WAIT_TIMEOUT_MS`,
-  `DEFAULT_PIPE_LOCK_TIMEOUT_MS`, `DEFAULT_PIPE_STATEMENT_TIMEOUT_MS`, `env_rate`, `env_u32`.
-  C2 also left eleven names whose root path now exists only in `#[cfg(test)]` builds, the same
-  shape as B5's `Backing`: `DEFAULT_DB_POOL_MAX`, `DEFAULT_DSN`, `DEFAULT_LISTEN_ADDR`,
-  `MIN_DB_POOL_MAX`, `RateParseError`, `ResolvedRate`, `normalize_addr`, `parse_rate`,
-  `resolve_pipe`, `resolve_pool_max`, `resolve_rate`; C3 - `GRPC_UNAVAILABLE`.
+  A root path may be dropped only when the compiler confirms no reader needs it (`-D
+  warnings` names an unused re-export), and only if the step records it in its commit body.
+  Two shapes are allowed, and this list is the record of them - not a target to copy:
+  - **path gone entirely**: the item is private in its new module and nothing outside it reads
+    the name. B3 `probe_via_resolver`, `ProbeHandle`; C1 `HttpsTlsPair`,
+    `DEFAULT_ACME_CACHE_DIR`; C2 `DEFAULT_EDGE_ADDR`, `DEFAULT_PLAYER_EDGE_ADDR`,
+    `DEFAULT_EDGE_DRAIN_GRACE_MS`, `DEFAULT_HTTP_DRAIN_GRACE_MS`,
+    `DEFAULT_MODULE_STOP_GRACE_MS`, `DEFAULT_HTTP_REQUEST_TIMEOUT_MS`,
+    `DEFAULT_PIPE_CONNECT_TIMEOUT_MS`, `DEFAULT_PIPE_TX_WAIT_TIMEOUT_MS`,
+    `DEFAULT_PIPE_LOCK_TIMEOUT_MS`, `DEFAULT_PIPE_STATEMENT_TIMEOUT_MS`, `env_rate`,
+    `env_u32`; C3 `GRPC_UNAVAILABLE` (read only inside `http.rs`, so a root re-export would be
+    a dead import).
+  - **path now test-only**: a `#[cfg(test)]` re-export keeps the name for the test modules.
+    B5 `Backing`; C2 `DEFAULT_DB_POOL_MAX`, `DEFAULT_DSN`, `DEFAULT_LISTEN_ADDR`,
+    `MIN_DB_POOL_MAX`, `RateParseError`, `ResolvedRate`, `normalize_addr`, `parse_rate`,
+    `resolve_pipe`, `resolve_pool_max`, `resolve_rate`.
+  Nine steps in a row had their hand-written root list contradicted by the compiler (C2 alone
+  by twelve names). Derive every step's block from `-D warnings`; never enumerate names here
+  in place of applying the rule.
   The concrete `crate::X` call sites outside each root are:
   - `remote`: `coarse_now_secs` (`push_backplane_tests.rs:54`), `describe`,
     `InstanceFactory`, `Stub`, `Instance`, `InstanceCloser`, `InstanceHealth`, and
