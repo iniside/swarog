@@ -731,3 +731,23 @@ fn dep_invariants_fails_on_each_broken_invariant() {
         assert!(!record.contains("argv mismatch"), "{control}: record:\n{record}");
     }
 }
+
+#[test]
+fn stage_flag_runs_only_selected_stages() {
+    let _serial = VERIFY_RUN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let run = FakeRun::new("stage-only", true);
+    let output = run
+        .command(&["--stage", "split-proof", "--stage=build"])
+        .output()
+        .unwrap();
+    assert_exit(&output, 0);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("== build =="), "stdout:\n{stdout}");
+    assert!(stdout.contains("== split-proof =="), "stdout:\n{stdout}");
+    assert!(!stdout.contains("== clippy =="), "stdout:\n{stdout}");
+    assert!(!stdout.contains("== test =="), "stdout:\n{stdout}");
+    assert!(fail_rows(&stdout).is_empty(), "stdout:\n{stdout}");
+    let build_pos = stdout.find("== build ==").unwrap();
+    let split_pos = stdout.find("== split-proof ==").unwrap();
+    assert!(build_pos < split_pos, "manifest order not preserved:\n{stdout}");
+}

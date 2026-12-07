@@ -27,6 +27,31 @@ pub enum StageId {
 }
 
 impl StageId {
+    pub const ALL: &'static [Self] = &[
+        Self::Build,
+        Self::Clippy,
+        Self::Test,
+        Self::Audit,
+        Self::DepInvariants,
+        Self::Fortress,
+        Self::Routecheck,
+        Self::CodegenFreshness,
+        Self::ContractGolden,
+        Self::Conformance,
+        Self::Admincheck,
+        Self::DocsCurrent,
+        Self::SupportedTargets,
+        Self::WelesAsyncIsland,
+        Self::WelesWireContract,
+        Self::SplitProof,
+        Self::WelesManagedGateway,
+        Self::PublicApi,
+        Self::Fuzz,
+        Self::CSharp,
+        Self::Topiccheck,
+        Self::Mutants,
+    ];
+
     pub const fn name(self) -> &'static str {
         match self {
             Self::Build => "build",
@@ -52,6 +77,10 @@ impl StageId {
             Self::WelesManagedGateway => "weles-managed-gateway",
             Self::Mutants => "mutants",
         }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|stage| stage.name() == name)
     }
 }
 

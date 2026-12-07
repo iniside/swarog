@@ -68,6 +68,8 @@ pub fn execute(options: Options) -> Result<Exit> {
     println!("[logs] {}", log_dir.display());
 
     install_interrupt_handler()?;
+    let selected_stages = stages::selected(&options);
+    let strict = options.strict;
     let mut summary = Summary::default();
     let mut context = Context {
         root,
@@ -77,7 +79,7 @@ pub fn execute(options: Options) -> Result<Exit> {
         lease: &mut lease,
         stage: crate::model::StageId::Build,
     };
-    for stage in stages::manifest(options.level, options.strict) {
+    for stage in selected_stages {
         context.stage = stage.id;
         println!("== {} ==", stage.id.name());
         // Applicability is decided from the STATIC declaration in the stage
@@ -109,7 +111,7 @@ pub fn execute(options: Options) -> Result<Exit> {
         }
     }
     summary.print();
-    Ok(verdict(&summary, options.strict))
+    Ok(verdict(&summary, strict))
 }
 
 /// The run's exit, and the ONE place that decides it.

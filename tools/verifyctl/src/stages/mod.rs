@@ -221,6 +221,19 @@ pub fn manifest(level: crate::cli::Level, strict: bool) -> Vec<Stage> {
     stages
 }
 
+pub fn selected(options: &crate::cli::Options) -> Vec<Stage> {
+    if options.stages.is_empty() {
+        return manifest(options.level, options.strict);
+    }
+    BLOCKING
+        .iter()
+        .chain(ADVISORY)
+        .chain(SLOW)
+        .copied()
+        .filter(|stage| options.stages.contains(&stage.id))
+        .collect()
+}
+
 pub(crate) fn temp_dir(parent: &Path, label: &str) -> Result<PathBuf> {
     let path = parent.join(format!(
         ".{label}-{}-{}",
@@ -374,6 +387,26 @@ mod tests {
         );
         assert_eq!(names(crate::cli::Level::Slow).last(), Some(&"mutants"));
         assert_eq!(manifest(crate::cli::Level::Fast, true).len(), 21);
+
+        let all_manifest: Vec<StageId> = manifest(crate::cli::Level::Slow, true)
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(StageId::ALL, all_manifest.as_slice());
+        for &id in StageId::ALL {
+            assert_eq!(StageId::from_name(id.name()), Some(id));
+        }
+
+        let out_of_order = crate::cli::parse([
+            "--stage".into(),
+            "split-proof".into(),
+            "--stage".into(),
+            "build".into(),
+            "--stage=split-proof".into(),
+        ])
+        .unwrap();
+        let chosen: Vec<StageId> = selected(&out_of_order).into_iter().map(|s| s.id).collect();
+        assert_eq!(chosen, vec![StageId::Build, StageId::SplitProof]);
     }
 
     #[test]
