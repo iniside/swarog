@@ -1,0 +1,513 @@
+//! One connection's life: the `/push` upgrade route, the credential handshake, and the
+//! task that admits, binds and serves one socket until it closes.
+//!
+//! Moved here from `push_ws.rs` (module-oversized-file-split step B6); the parent re-binds
+//! every name still used there.
+
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::panic::AssertUnwindSafe;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::extract::ws::{CloseFrame, Message as WsMessage, WebSocket, WebSocketUpgrade};
+use axum::extract::ConnectInfo;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use futures::FutureExt;
+use ipnet::IpNet;
+use opsapi::Status;
+use push::ConnId;
+use tokio::sync::{mpsc, oneshot, Semaphore};
+use tokio::task::JoinSet;
+
+use crate::keys::KeyCheck;
+use crate::{front_envelope, FrontDoor};
+
+use super::frame::{
+    ClientFrame, CloseCode, Kind, ServerFrame, close_for, is_frame_too_large, parse_hello,
+    parse_invoke, result_frame,
+};
+use super::hub::{AcceptError, Slot};
+use super::limits::{MAX_VERBS_PER_INTERVAL, PushLimits};
+use super::queue::{ConnQueue, InboundBucket, Outbound, Reply};
+
+/// `GET /push`: resolves the client address, takes a connection slot, and upgrades.
+///
+/// The caps are enforced HERE, before the upgrade, so an unauthenticated socket cannot
+/// occupy the process for free; the credential check runs after it, in the connection
+/// task, because a refusal must reach the client as a typed close.
+pub(crate) async fn upgrade(
+    front: Arc<FrontDoor>,
+    peer: Option<ConnectInfo<SocketAddr>>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let hub = front.push_hub();
+    let limits = hub.limits().clone();
+    let ip = client_ip(&headers, peer.map(|c| c.0), &limits.trusted_proxies);
+    let (slot, wake) = match hub.accept(ip) {
+        Ok(accepted) => accepted,
+        Err(AcceptError::Closing) => {
+            return (StatusCode::SERVICE_UNAVAILABLE, "push is shutting down").into_response()
+        }
+        Err(AcceptError::Full) | Err(AcceptError::IpFull) => {
+            return (StatusCode::SERVICE_UNAVAILABLE, CloseCode::Capacity.reason())
+                .into_response()
+        }
+    };
+
+    let bearer = crate::bearer(&headers);
+    let api_key = crate::api_key_header(&headers);
+    ws.max_message_size(limits.max_frame_bytes)
+        .max_frame_size(limits.max_frame_bytes)
+        .on_upgrade(move |socket| async move {
+            // `on_upgrade` spawns a DETACHED task and drops its `JoinHandle`, so the task
+            // below — not this one — is the connection, and its abort handle is what
+            // `shutdown` can act on. The handle is delivered through a oneshot the task
+            // awaits FIRST, so it is attached before the connection reads a frame; a
+            // shutdown that races the spawn still sees it, because `shutdown` collects the
+            // handles after its grace rather than up front.
+            let (abort_tx, abort_rx) = oneshot::channel();
+            let task = tokio::spawn(async move {
+                let Ok(abort) = abort_rx.await else { return };
+                slot.hub.attach_abort(slot.id, abort);
+                run(front, slot, wake, socket, bearer, api_key).await;
+            });
+            let _ = abort_tx.send(task.abort_handle());
+            let _ = task.await;
+        })
+}
+
+/// Resolves the connection's client address for the per-IP cap: the direct peer, or the
+/// forwarded address ONLY when that peer is a trusted proxy (`httpmw::client_ip`, the
+/// same walk the app-level rate limiter runs).
+///
+/// A missing `ConnectInfo` (a test harness calling the router directly) collapses every
+/// such connection into one bucket rather than exempting them from the cap.
+pub(crate) fn client_ip(
+    headers: &HeaderMap,
+    peer: Option<SocketAddr>,
+    trusted: &[IpNet],
+) -> IpAddr {
+    let remote = peer.map(|p| p.ip()).unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    httpmw::client_ip(
+        remote,
+        headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()),
+        headers.get("x-real-ip").and_then(|v| v.to_str().ok()),
+        trusted,
+    )
+}
+
+async fn run(
+    front: Arc<FrontDoor>,
+    slot: Slot,
+    mut wake: mpsc::Receiver<()>,
+    mut socket: WebSocket,
+    header_bearer: Option<String>,
+    header_api_key: Option<String>,
+) {
+    let limits = slot.hub.limits().clone();
+
+    let creds = match handshake(
+        &mut socket,
+        &slot,
+        &mut wake,
+        header_bearer,
+        header_api_key,
+        limits.handshake_grace,
+    )
+    .await
+    {
+        Ok(creds) => creds,
+        Err(Some(code)) => return write_close(&mut socket, code, limits.write_deadline).await,
+        Err(None) => return,
+    };
+
+    let identity = match front
+        .admit(
+            creds.api_key.as_deref(),
+            creds.bearer.as_deref(),
+            opsapi::AuthReq::Player,
+            // Presence and validity only: a fixed route has no wire method to match a
+            // policy against.
+            KeyCheck::PresenceOnly,
+        )
+        .await
+    {
+        Ok(identity) => identity,
+        Err(denial) => {
+            return write_close(&mut socket, close_for(&denial), limits.write_deadline).await
+        }
+    };
+    // Admitted against `AuthReq::Player`, which denies a missing bearer and resolves an
+    // identity only from a verified session, so both are `Some` here.
+    let (Some(player), Some(bearer)) = (identity.player_id().map(str::to_string), creds.bearer)
+    else {
+        return write_close(&mut socket, CloseCode::Unauthorized, limits.write_deadline).await;
+    };
+
+    let bound = slot.hub.bind(slot.id, &player);
+    let first = bound.as_ref().is_some_and(|bound| bound.first);
+    if let Some(evicted) = bound.and_then(|bound| bound.evicted) {
+        evicted.close(CloseCode::Replaced);
+    }
+    enqueue_ack(&slot.queue, slot.id);
+
+    // `first` was decided inside `bind`, under the guard that pushed this connection onto
+    // the player's deque; announcing here, with that guard gone, is the emission only.
+    if first {
+        slot.hub.announce(&player, true);
+    }
+
+    // The matching offline announcement belongs to `Slot::drop`, which runs when this
+    // returns — and on the paths this never returns from.
+    let inbound = Inbound::new(front, &slot, bearer, creds.api_key, &limits);
+    serve(inbound, &mut wake, &mut socket, &player).await;
+}
+
+/// Queues the handshake ack on the reply lane, so no event backlog can evict or delay it.
+pub(crate) fn enqueue_ack(queue: &ConnQueue, id: ConnId) -> bool {
+    queue.push_reply(Reply::Frame(Arc::from(
+        serde_json::to_string(&ServerFrame::Ack { connection_id: id })
+            .expect("ack serialization cannot fail"),
+    )))
+}
+
+pub(crate) struct Credentials {
+    pub(super) bearer: Option<String>,
+    pub(super) api_key: Option<String>,
+}
+
+/// Collects the credentials: the headers when a client could set them, otherwise the
+/// first frame, within `grace`.
+///
+/// `Err(None)` means the peer is already gone and there is nothing to write back.
+pub(crate) async fn handshake(
+    socket: &mut WebSocket,
+    slot: &Slot,
+    wake: &mut mpsc::Receiver<()>,
+    header_bearer: Option<String>,
+    header_api_key: Option<String>,
+    grace: Duration,
+) -> Result<Credentials, Option<CloseCode>> {
+    if header_bearer.is_some() && header_api_key.is_some() {
+        return Ok(Credentials {
+            bearer: header_bearer,
+            api_key: header_api_key,
+        });
+    }
+    let wait = async {
+        loop {
+            tokio::select! {
+                // A shutdown reaches an unauthenticated socket the same way it reaches a
+                // live one — through its queue — so a handshake in flight cannot outlive
+                // the grace of a stopping process.
+                out = slot.queue.recv(wake) => match out {
+                    Some(Outbound::Close(code)) => return Err(Some(code)),
+                    // `HubState::resolve` never names a connection with no player, so a
+                    // frame here would mean the hub addressed an unauthenticated socket —
+                    // a routing defect, not a frame to swallow.
+                    Some(Outbound::Text(_) | Outbound::Result(..)) => {
+                        unreachable!("nothing is queued to a connection before it binds")
+                    }
+                    // The queue's sender lives in the registry entry this connection still
+                    // holds, so this is unreachable; ending is the safe answer either way.
+                    None => return Err(None),
+                },
+                msg = socket.recv() => match msg {
+                    None | Some(Err(_)) | Some(Ok(WsMessage::Close(_))) => return Err(None),
+                    Some(Ok(WsMessage::Text(text))) => return parse_hello(text.as_bytes()),
+                    Some(Ok(WsMessage::Binary(bytes))) => return parse_hello(&bytes),
+                    Some(Ok(_)) => continue,
+                },
+            }
+        }
+    };
+    let hello = match tokio::time::timeout(grace, wait).await {
+        Ok(result) => result?,
+        Err(_elapsed) => return Err(Some(CloseCode::HandshakeTimeout)),
+    };
+    Ok(Credentials {
+        // A header, when the client could set one, outranks the frame: it is the value
+        // the HTTP layer already saw.
+        bearer: header_bearer.or(hello.bearer),
+        api_key: header_api_key.or(hello.api_key),
+    })
+}
+
+/// The live connection: outbound frames, inbound frames, invoke completions, and the
+/// re-verification tick.
+pub(crate) async fn serve(
+    mut inbound: Inbound<'_>,
+    wake: &mut mpsc::Receiver<()>,
+    socket: &mut WebSocket,
+    player: &str,
+) {
+    let slot = inbound.slot;
+    let limits = inbound.limits;
+    let mut reverify = tokio::time::interval(limits.reverify_interval);
+    reverify.tick().await; // the first tick fires immediately; the bearer was just verified
+    let mut last_ok = Instant::now();
+    let mut last_inbound = tokio::time::Instant::now();
+    let mut close: Option<CloseCode> = None;
+
+    loop {
+        // Deliberately UNBIASED. A close preempts inside the queue branch already (the
+        // queue answers it ahead of any pending frame), while a biased order would let a
+        // producer that keeps the queue non-empty starve inbound reads forever.
+        tokio::select! {
+            out = slot.queue.recv(wake) => match out {
+                Some(Outbound::Close(code)) => {
+                    close = Some(code);
+                    break;
+                }
+                Some(Outbound::Text(text)) => {
+                    let frame = WsMessage::Text(text.to_string());
+                    if write(socket, frame, limits.write_deadline).await.is_err() {
+                        break;
+                    }
+                }
+                Some(Outbound::Result(text, permit)) => {
+                    let frame = WsMessage::Text(text.to_string());
+                    let written = write(socket, frame, limits.write_deadline).await;
+                    drop(permit);
+                    if written.is_err() {
+                        break;
+                    }
+                }
+                None => break,
+            },
+            msg = socket.recv() => {
+                if let Some(Ok(_)) = msg {
+                    last_inbound = tokio::time::Instant::now();
+                }
+                match msg {
+                    None | Some(Ok(WsMessage::Close(_))) => break,
+                    Some(Err(err)) => {
+                        if is_frame_too_large(err) {
+                            close = Some(CloseCode::FrameTooLarge);
+                        }
+                        break;
+                    }
+                    Some(Ok(WsMessage::Text(text))) => {
+                        if let Some(code) = inbound.frame(text.as_bytes()) {
+                            close = Some(code);
+                            break;
+                        }
+                    }
+                    Some(Ok(WsMessage::Binary(bytes))) => {
+                        if let Some(code) = inbound.frame(&bytes) {
+                            close = Some(code);
+                            break;
+                        }
+                    }
+                    // Ping/Pong: axum answers a ping itself; any inbound frame, a pong
+                    // included, refreshes `last_inbound` for the liveness check.
+                    Some(Ok(_)) => {}
+                }
+            },
+            Some(joined) = inbound.tasks.join_next(), if !inbound.tasks.is_empty() => {
+                if let Err(err) = joined {
+                    if err.is_panic() {
+                        tracing::warn!(conn = %slot.id, "push: invoke task panicked");
+                    }
+                }
+            },
+            _ = reverify.tick() => {
+                inbound.verbs = MAX_VERBS_PER_INTERVAL;
+                if last_inbound.elapsed() > limits.liveness_timeout {
+                    close = Some(CloseCode::LivenessTimeout);
+                    break;
+                }
+                if write(socket, WsMessage::Ping(Vec::new()), limits.write_deadline).await.is_err() {
+                    break;
+                }
+                match inbound.front.reverify_push(&inbound.bearer).await {
+                    Ok(identity) if identity.player_id() == Some(player) => {
+                        last_ok = Instant::now();
+                    }
+                    // A token that now resolves to a DIFFERENT player is not this
+                    // connection's credential any more.
+                    Ok(_) => {
+                        close = Some(CloseCode::Unauthorized);
+                        break;
+                    }
+                    Err(denial) => match close_for(&denial) {
+                        // No verdict was reached: keep the connection, retry on the next
+                        // tick, and only give up once it has been stale too long.
+                        CloseCode::Unavailable => {
+                            if last_ok.elapsed() > limits.max_stale {
+                                close = Some(CloseCode::Unavailable);
+                                break;
+                            }
+                        }
+                        _ => {
+                            close = Some(CloseCode::SessionExpired);
+                            break;
+                        }
+                    },
+                }
+            }
+        }
+    }
+    if let Some(code) = close {
+        write_close(socket, code, limits.write_deadline).await;
+    }
+}
+
+/// Everything one live connection needs to admit and run its inbound frames.
+pub(crate) struct Inbound<'a> {
+    front: Arc<FrontDoor>,
+    slot: &'a Slot,
+    bearer: String,
+    api_key: Option<String>,
+    limits: &'a PushLimits,
+    bucket: InboundBucket,
+    pub(super) verbs: u32,
+    pub(super) in_flight: Arc<Semaphore>,
+    /// Dropped with the connection, which aborts every invoke still running.
+    pub(super) tasks: JoinSet<()>,
+}
+
+impl<'a> Inbound<'a> {
+    pub(super) fn new(
+        front: Arc<FrontDoor>,
+        slot: &'a Slot,
+        bearer: String,
+        api_key: Option<String>,
+        limits: &'a PushLimits,
+    ) -> Self {
+        Inbound {
+            front,
+            slot,
+            bearer,
+            api_key,
+            limits,
+            bucket: InboundBucket::new(limits.inbound_rps, limits.inbound_burst),
+            verbs: MAX_VERBS_PER_INTERVAL,
+            in_flight: Arc::new(Semaphore::new(
+                limits.invoke_max_in_flight.min(Semaphore::MAX_PERMITS),
+            )),
+            tasks: JoinSet::new(),
+        }
+    }
+
+    /// Admits one inbound frame. `Some` is the close the connection ends with.
+    ///
+    /// Every frame is charged to the per-connection bucket before any byte of it is
+    /// parsed, so the shared per-IP limiter's lock is reached at most at that rate.
+    pub(super) fn frame(&mut self, bytes: &[u8]) -> Option<CloseCode> {
+        if !self.bucket.allow() {
+            return None;
+        }
+        let is_invoke = serde_json::from_slice::<Kind>(bytes)
+            .is_ok_and(|kind| kind.kind == "invoke");
+        if !is_invoke {
+            // Over budget the verb is DROPPED, not fatal: the cost this refuses is the
+            // registry lock, and a client that overspends is throttled rather than
+            // disconnected.
+            if self.verbs > 0 {
+                self.verbs -= 1;
+                on_client_frame(self.slot, bytes);
+            }
+            return None;
+        }
+        let ip_allowed = self.slot.hub.invoke_limiter.allow(self.slot.ip);
+        let invoke = match parse_invoke(bytes) {
+            Ok(invoke) => invoke,
+            Err(code) => return Some(code),
+        };
+        if !ip_allowed {
+            return self.reject(invoke.id, "rate limited");
+        }
+        let Ok(permit) = self.in_flight.clone().try_acquire_owned() else {
+            return self.reject(invoke.id, "too many in-flight invokes");
+        };
+        let payload = invoke
+            .payload
+            .map_or_else(|| b"{}".to_vec(), |raw| raw.get().as_bytes().to_vec());
+        let front = self.front.clone();
+        let queue = self.slot.queue.clone();
+        let bearer = self.bearer.clone();
+        let api_key = self.api_key.clone();
+        let timeout = self.limits.invoke_timeout;
+        self.tasks.spawn(async move {
+            let dispatch = front.handle_player(invoke.method, Some(bearer), api_key, payload);
+            // A Local op runs domain code in this task: a panic in it must still answer the
+            // invoke, or the client waits forever on an id that will never come back.
+            let bounded = AssertUnwindSafe(tokio::time::timeout(timeout, dispatch));
+            let response = match bounded.catch_unwind().await {
+                Ok(Ok(response)) => response,
+                Ok(Err(_elapsed)) => front_envelope(Status::Unavailable, "invoke timed out"),
+                Err(_panic) => {
+                    tracing::warn!("push: invoke dispatch panicked");
+                    front_envelope(Status::Internal, "invoke failed")
+                }
+            };
+            queue.push_reply(Reply::Result(result_frame(invoke.id, &response), permit));
+        });
+        None
+    }
+
+    /// Answers a refused invoke with an `Unavailable` result, or closes `capacity` when
+    /// the client has left [`PushLimits::invoke_max_in_flight`] rejections unread.
+    fn reject(&self, id: i64, why: &str) -> Option<CloseCode> {
+        if self.slot.queue.unwritten_rejections() >= self.limits.invoke_max_in_flight {
+            return Some(CloseCode::Capacity);
+        }
+        let response = front_envelope(Status::Unavailable, why);
+        self.slot.queue.push_reply(Reply::Rejection(result_frame(id, &response)));
+        None
+    }
+}
+
+/// Applies one frame from a LIVE connection: the group verbs, and nothing else.
+///
+/// Every rejection — an unknown verb, a second `hello`, malformed JSON, an over-long or
+/// over-quota group — is ignored rather than fatal. A newer client speaking a verb this
+/// build does not have must stay connected, and a refused join costs the client only the
+/// membership it asked for.
+fn on_client_frame(slot: &Slot, bytes: &[u8]) {
+    match serde_json::from_slice::<ClientFrame>(bytes) {
+        Ok(ClientFrame::Join { group }) => {
+            if !slot.hub.join(slot.id, &group) {
+                // The name itself is attacker-supplied and unbounded up to the frame cap,
+                // so only its length is logged.
+                tracing::debug!(
+                    conn = %slot.id,
+                    group_len = group.len(),
+                    "push: group join refused"
+                );
+            }
+        }
+        Ok(ClientFrame::Leave { group }) => {
+            slot.hub.leave(slot.id, &group);
+        }
+        Ok(ClientFrame::Hello { .. }) | Ok(ClientFrame::Other) | Err(_) => {}
+    }
+}
+
+/// Writes the typed close: the JSON frame a client dispatches on, then the protocol-level
+/// close a browser sees as a `CloseEvent`. Both writes are bounded and their failures
+/// ignored — the connection is ending either way.
+async fn write_close(socket: &mut WebSocket, code: CloseCode, deadline: Duration) {
+    let _ = write(socket, WsMessage::Text(code.frame()), deadline).await;
+    let _ = write(
+        socket,
+        WsMessage::Close(Some(CloseFrame {
+            code: code.ws_code(),
+            reason: code.reason().into(),
+        })),
+        deadline,
+    )
+    .await;
+}
+
+/// One bounded write. A peer that stops reading fills the kernel buffer and would
+/// otherwise pin this task for as long as it likes.
+async fn write(socket: &mut WebSocket, msg: WsMessage, deadline: Duration) -> Result<(), ()> {
+    match tokio::time::timeout(deadline, socket.send(msg)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(_)) | Err(_) => Err(()),
+    }
+}
