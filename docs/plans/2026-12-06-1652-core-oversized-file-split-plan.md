@@ -670,14 +670,22 @@ Move `serve_http` (1475), `serve_https` (1543), `#[cfg(unix)] shutdown_signal`
 (1773) and `#[cfg(windows)] shutdown_signal` (1796). Both `cfg` attributes travel
 with their function.
 
-Root: `pub(crate) use serve::{serve_http, serve_https, shutdown_signal};` — the moved
-`run` (`boot.rs` since C4b) imports all three as `crate::{...}`, so the root re-exports keep that
-import compiling.
+Root, as shipped: `mod serve;` plus `pub(crate) use serve::{serve_http, serve_https, shutdown_signal};`,
+unconditional even though `shutdown_signal` has two `cfg`-gated definitions (one of them always
+exists, so the re-export is legal). The moved `run` (`boot.rs` since C4b) imports all three as
+`crate::{...}` and `boot.rs` was not edited. One shape change fell out of it: `serve.rs` imports
+`crate::tls::HttpsTls` directly, which left the root `pub(crate) use tls::HttpsTls` with only
+`tls_front_tests.rs:364` reading it, so it became `#[cfg(test)] pub(crate) use tls::HttpsTls;` -
+the "path now test-only" shape.
 
 Forward notes measured at C4b:
-- The doc-warning baseline drops to FOUR once `serve_https` is `pub(crate)`: `run`'s "public
-  documentation links to private item serve_https" warning disappears by construction. Expect 4,
-  not 5, and report the exact count.
+- **The doc count stays FIVE - this note originally said four, and was wrong.** The claim was
+  that `run`'s "links to private item serve_https" warning disappears once `serve_https` is
+  `pub(crate)`. It does not: `pub(crate)` is still not publicly reachable, so
+  `rustdoc::private_intra_doc_links` fires exactly as before. The baseline itself proves it -
+  `http_request_timeout` has warned about `crate::request_timeout` (a `pub(crate)` fn) since C3.
+  Clearing it needs a doc reword in `boot.rs` or a visibility widening, both barred. Expect 5 and
+  0 unresolved.
 - `boot.rs`'s `//!` header already claims the file holds "the served listeners". That sentence
   becomes true only when these move in - do not reword it on the way.
 - `lib.rs` keeps `#[allow(unused_imports)] use lifecycle::App;` solely for `config.rs:121`'s
