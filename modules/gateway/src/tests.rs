@@ -403,11 +403,13 @@ async fn jwt_cache_hit_skips_the_signature_check() {
     assert_eq!(verifier.signature_checks(), 1, "the second verify is a cache hit");
 }
 
+type RevocationRows = [(&'static str, fn(&mut accountsapi::TokenStateSnapshot)); 3];
+
 #[tokio::test]
 async fn jwt_cache_hit_is_refused_by_a_revocation_one_pull_later() {
     let key = test_key("k1");
     let token = mint(&key, &access_claims("p1", "c1", "fam-1", NOW));
-    let revocations: [(&str, fn(&mut accountsapi::TokenStateSnapshot)); 3] = [
+    let revocations: RevocationRows = [
         ("family", |s| s.revoked_families = vec!["fam-1".into()]),
         ("player", |s| {
             s.revoked_players = vec![accountsapi::Revoked { id: "p1".into(), revoked_at_unix: NOW }]
