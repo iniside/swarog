@@ -67,6 +67,18 @@ fn child_entry() {
             std::mem::forget(grandchild);
             std::thread::sleep(Duration::from_secs(60));
         }
+        "exit-with-live-descendant" => {
+            let ready = PathBuf::from(std::env::var_os("PROCESSCTL_TEST_READY").unwrap());
+            let grandchild_ready = ready.with_extension("grandchild");
+            let grandchild = spawn_test_process("sleep", &grandchild_ready);
+            wait_file(&grandchild_ready);
+            std::fs::write(
+                &ready,
+                format!("{}\n{}", std::process::id(), grandchild.id()),
+            )
+            .unwrap();
+            std::mem::forget(grandchild);
+        }
         "handle-check" => {
             #[cfg(windows)]
             {
@@ -266,6 +278,31 @@ fn graceful_root_with_live_descendant_forces_job_remainder() {
     let pids = read_pids(&ready);
     let outcome = child.shutdown(policy(Duration::from_millis(150))).unwrap();
     assert!(matches!(outcome, ShutdownOutcome::Forced(_)));
+    wait_dead(pids[0]);
+    wait_dead(pids[1]);
+}
+
+#[test]
+fn try_wait_drains_surviving_descendant_when_root_exits() {
+    let _serial = process_test_lock();
+    protect_test_harness();
+    let dir = test_dir("exit-descendant");
+    let ready = dir.join("tree.ready");
+    let mut child = OwnedChild::spawn(spec("exit-with-live-descendant", &ready)).unwrap();
+    wait_file(&ready);
+    let pids = read_pids(&ready);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "try_wait stalled after root exited with a live descendant"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(status.success());
     wait_dead(pids[0]);
     wait_dead(pids[1]);
 }

@@ -42,6 +42,7 @@ pub(crate) struct PlatformChild {
     job: OwnedHandle,
     pid: u32,
     root_status: Option<ExitStatus>,
+    forced_remainder: bool,
 }
 
 struct OwnedHandle(HANDLE);
@@ -244,6 +245,7 @@ pub(crate) fn spawn(
             job,
             pid: info.dwProcessId,
             root_status: None,
+            forced_remainder: false,
         },
         identity,
     ))
@@ -254,18 +256,17 @@ impl PlatformChild {
         if self.root_status.is_none() {
             match unsafe { WaitForSingleObject(self.process.0, 0) } {
                 WAIT_OBJECT_0 => self.root_status = Some(exit_status(self.process.0)?),
-                WAIT_TIMEOUT => {}
+                WAIT_TIMEOUT => return Ok(None),
                 _ => return Err(std::io::Error::last_os_error()),
             }
         }
-        if job_active_processes(self.job.0)? == 0 {
-            if self.root_status.is_none() {
-                self.root_status = Some(exit_status(self.process.0)?);
-            }
-            Ok(self.root_status)
-        } else {
-            Ok(None)
+        // Drain surviving descendants (e.g. MSVC background daemons) once the root exits,
+        // matching the Unix guardian so wait loops do not stall on leaked job members.
+        if job_active_processes(self.job.0)? > 0 {
+            self.forced_remainder = true;
+            terminate_job_and_wait(&self.job)?;
         }
+        Ok(self.root_status)
     }
 
     pub(crate) fn graceful(&mut self) -> std::io::Result<()> {
@@ -277,7 +278,7 @@ impl PlatformChild {
     }
 
     pub(crate) fn completion_forced_remainder(&self, _status: ExitStatus) -> bool {
-        false
+        self.forced_remainder
     }
 
     pub(crate) fn force(&mut self) -> std::io::Result<()> {
