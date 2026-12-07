@@ -704,10 +704,16 @@ and all of `golden_tests/`. Six items are already `pub(crate)`: `Portal` (37),
 `router` (42), `slot` (166), `action_item` (185), `panel_tools` (240),
 `panel_form_save` (267).
 
-Visibilities in the new files: every item in `views.rs`, `replies.rs`,
-`handlers.rs`, `actions.rs` is `pub(super)` **except** `slot`, `action_item`,
-`panel_tools`, `panel_form_save`, which stay `pub(crate)` and are re-exported from
-`routes/mod.rs` so `crate::routes::<name>` keeps resolving.
+Visibilities in the new files: an item becomes `pub(super)` only when a reader OUTSIDE its
+own file needs it - a sibling module or `routes/mod.rs` - and stays private otherwise. Derive
+it from the compiler: the first `cargo check` names every item that must widen (`E0603`), and
+nothing else may widen. `slot`, `action_item`, `panel_tools` and `panel_form_save` are a
+separate case: they stay `pub(crate)` and are re-exported from `routes/mod.rs` so
+`crate::routes::<name>` keeps resolving for the route tests and the golden suite.
+
+This replaces an earlier blanket rule - "every item in `views.rs`, `replies.rs`, `handlers.rs`,
+`actions.rs` is `pub(super)`" - which no gate could confirm and which D3 shipped against. The
+reader rule is the authority; see the correction under Step D3.
 
 ### Step D1 — `routes/mod.rs` + `routes/views.rs` + `routes/replies.rs`
 
@@ -735,7 +741,8 @@ Gate: `cargo test -p admin` (the route tests drive `router`; the goldens do not
 cover handlers).
 
 **Correction measured at review.** The four `pub(crate)` re-exports are NOT all test-only:
-`panel_tools` has a NON-test reader at `routes/mod.rs` (`render_instance` calls it), so they stay
+`panel_tools` has a NON-test reader (`render_instance` calls it - in `routes/mod.rs` until D3,
+then `routes/actions.rs`), so they stay
 unconditional. Only `action_item`, `panel_form_save` and `slot` are reached solely from
 `#[cfg(test)]` modules. Applying the "path now test-only" shape to the whole group would break
 production code - do not.
@@ -750,6 +757,14 @@ Move `action_modal` (941), `REPEATED` (1062), `Submit` (1065), `action_submit`
 (1431).
 
 Gate: `cargo test -p admin`.
+
+**Correction measured at review.** D3 shipped TWO `pub(super)` markers (`action_modal` and
+`action_submit` - the only items `router` calls), leaving the other sixteen moved items private
+because only their siblings inside `actions.rs` read them. D1 and D2 followed the old blanket
+rule and so carry four markers with no sibling reader: `views::health`,
+`views::panel_form_action`, `replies::screen_with` and `handlers::panel_form_instance`. Those
+four are ACCEPTED as shipped - harmless - and narrowing them is not a review fix. The reader
+rule above governs the remaining parts.
 
 ---
 
