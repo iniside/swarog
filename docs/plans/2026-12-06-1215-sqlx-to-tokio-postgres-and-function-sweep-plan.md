@@ -248,17 +248,26 @@ The delivery type, the handlers and every plane constructor caller must change t
 between. The parts are dispatched and reviewed one by one on the working tree, nothing is committed in between, and the
 gate runs once after the last part.
 
-**Step 23 — asyncevents on pgpipe and the Rust emit path removed [opus], three parts**
-(a) delivery: `worker.rs`, `lib.rs` (stop/terminate `:89-98`), `wakeup.rs`, `store.rs` (`claim_next`),
+**Step 23 — asyncevents on pgpipe, probe plan fix, and Rust emit path removed [opus], four parts**
+(a) `DUE_SUBS_SQL` / `NEXT_EVENT_SQL` plan fix: `store.rs` (`events_scan`), `worker.rs`, `worker_tests.rs`. In
+`run/loadgen/20261206-110847`, `DUE_SUBS_SQL` burned 441 s of PG CPU (1.167B shared blocks) and `NEXT_EVENT_SQL`
+50.7 s because the generic plan fell back to an unbounded `events_pkey` scan on a skewed topic distribution despite
+the existing uniform-seed plan test. Keep `events_pkey (generation, producer_xid, tie_breaker)` (used by
+`plane_metrics.rs:180` `frontier_age`), widen `events_scan` to `(topic, contract_version, generation, producer_xid,
+tie_breaker)` (enabling Index-Only Scan for the probe), and ensure both the probe and `claim_next` never pick
+`events_pkey` on skewed tables (e.g. `SET plan_cache_mode = force_custom_plan` on the SQL functions or query shape
+proven by `EXPLAIN (GENERIC_PLAN)`). Add a skewed-distribution regression test in `worker_tests.rs` that reproduces
+the `events_pkey` fallback pre-fix and proves `events_scan` post-fix.
+(b) delivery on pgpipe: `worker.rs`, `lib.rs` (stop/terminate `:89-98`), `wakeup.rs`, `store.rs` (`claim_next`),
 `worker_tests.rs`. Workers and the control/terminate path use `Session`s with today's session settings
 (`idle_in_transaction_session_timeout`, `statement_timeout '15s'`, lock_timeout). `asyncevents.claim_next` folds the
 subscription lock and the next-event read (6+N → 5+N); SAVEPOINT kept. Delivery passes `AnyTx::new(&mut client)` with
 `pgpipe::Client`. Wake-up uses `Session::notifications()`. Tests: poison/skip/terminate paths and a handler that fails
 after the savepoint.
-(b) the rest of asyncevents: `catalog.rs`, `retention.rs`, `plane_metrics.rs`, `admin.rs`, `testing` and its tests
+(c) the rest of asyncevents: `catalog.rs`, `retention.rs`, `plane_metrics.rs`, `admin.rs`, `testing` and its tests
 (`tests.rs`, `admin_tests.rs`, `retention_tests.rs`); `Plane::new(Pipe, dsn)` (`lib.rs:263`), `testing::transport(Pipe)`;
 `core/app/src/lib.rs:935` plane wiring.
-(c) the Rust emit path: `emit_tx` and `enqueue_tx` deleted from `core/bus/src/lib.rs` and its `tests.rs`,
+(d) the Rust emit path: `emit_tx` and `enqueue_tx` deleted from `core/bus/src/lib.rs` and its `tests.rs`,
 `LogTransport::enqueue_tx` (`transport.rs:105-114`), `core/app/src/tests.rs:1709`, and every `enqueue_tx` double:
 `tools/conformance/src/main.rs`, `tools/topiccheck/src/main.rs`, `tools/routecheck/src/main.rs`, `tools/requirecheck/src/main.rs`, `tools/checkmodules/src/manifests.rs`, `modules/scheduler/src/tests.rs:115`, `modules/mail/src/store.rs`.
 
