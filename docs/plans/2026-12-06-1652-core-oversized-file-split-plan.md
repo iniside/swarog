@@ -933,9 +933,12 @@ Rule, applied mechanically to every file:
   merged, split or removed. `cargo test <substring>` filters still match.
 - Subject files start with `use super::super::*;` (the crate root, exactly what
   `use super::*;` means today in `src/tests.rs`) and `use super::support::*;`.
-  `tests/mod.rs` keeps `use super::*;` and adds `use self::support::*;`. That
-  private glob also binds `moded_spec` as `tests::moded_spec`, which is what the
-  nested `mod classify`'s `super::moded_spec` (`admin/tests.rs:5059`) resolves
+  `tests/mod.rs` adds `use self::support::*;`, and keeps `use super::*;` only while some test
+  still inside `mod.rs` reads the crate root. **Measured at F7**: when the last subject file left,
+  nothing in `mod.rs` read the crate root any more, `-D warnings` named the unused import, and it
+  was dropped - so a Part F step must derive this line rather than copy it. The
+  `use self::support::*` glob is the one that must survive: it binds `moded_spec` as
+  `tests::moded_spec`, which is what the nested `mod classify`'s `super::moded_spec` resolves
   against.
 - A nested `mod X { ... }` that contains tests is **not** a helper: it stays as a
   nested module (admin's `mod classify`, `tests.rs:5025`) so its `super::<helper>`
@@ -990,9 +993,15 @@ Rule, applied mechanically to every file:
   `settle, re-renders, toasts and pre-invoke releases` (4160).
 - **F7 — `tests/settle.rs`.** `settle, re-renders, toasts and pre-invoke releases`
   (4160) through `classify_form / classify_click tables` (5020).
-- **F8 — classify stays.** The `mod classify` block (5020-end) remains nested in
-  `tests/mod.rs`; no file move, no edit. F8 is therefore a verification-only step:
-  `cargo test -p admin -- --list` equals the pre-F1 count.
+- **F8 — classify stays, and the split is verified.** The `mod classify` block remains nested
+  in `tests/mod.rs`; no file move. F8 verifies the whole Part F carve: `cargo test -p admin`
+  reports 183 passed and `-- --list` the same 183 names - the count never changed from before F1.
+  It also drops the `// ---- shared helpers` banner, which F1 orphaned when it moved every helper
+  into `tests/support` and which then headed nothing. **Admin's final shape** (measured): `mod.rs`
+  157 lines / 2 tests; `resolve.rs` 1141 / 33; `settle.rs` 666 / 16; `auth.rs` 532 / 18;
+  `claims.rs` 503 / 11; `panels.rs` 320 / 15; `labels.rs` 275 / 11; `env.rs` 118 / 8;
+  `support/` six files totalling 1502. 2+16+33+18+11+15+11+8 = 114 = the tests that were in the
+  original 5160-line `tests.rs`.
 
 Each F2–F7 commit moves one section; `tests/mod.rs` shrinks. Gate each with
 `cargo test -p admin`.
