@@ -135,6 +135,10 @@ proven before the first commit.
   `DEFAULT_MODULE_STOP_GRACE_MS`, `DEFAULT_HTTP_REQUEST_TIMEOUT_MS`,
   `DEFAULT_PIPE_CONNECT_TIMEOUT_MS`, `DEFAULT_PIPE_TX_WAIT_TIMEOUT_MS`,
   `DEFAULT_PIPE_LOCK_TIMEOUT_MS`, `DEFAULT_PIPE_STATEMENT_TIMEOUT_MS`, `env_rate`, `env_u32`.
+  C2 also left eleven names whose root path now exists only in `#[cfg(test)]` builds, the same
+  shape as B5's `Backing`: `DEFAULT_DB_POOL_MAX`, `DEFAULT_DSN`, `DEFAULT_LISTEN_ADDR`,
+  `MIN_DB_POOL_MAX`, `RateParseError`, `ResolvedRate`, `normalize_addr`, `parse_rate`,
+  `resolve_pipe`, `resolve_pool_max`, `resolve_rate`.
   The concrete `crate::X` call sites outside each root are:
   - `remote`: `coarse_now_secs` (`push_backplane_tests.rs:54`), `describe`,
     `InstanceFactory`, `Stub`, `Instance`, `InstanceCloser`, `InstanceHealth`, and
