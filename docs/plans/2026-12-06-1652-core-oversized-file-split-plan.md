@@ -220,7 +220,8 @@ Per-crate doc baselines, measured cold (`cargo clean -p <crate>` first) and reco
 step has a target instead of re-deriving one: `controlplane` 0 warnings, exit 0; `remote` 31
 (`all private_intra_doc_links`), exit 0; `app` 5 (`all private_intra_doc_links`), exit 0
 (after `b64139ba` fixed a pre-existing ambiguous `axum::serve` link that made the baseline
-RED); `admin` not measured yet - measure it cold before the first Part D step. A step's doc
+RED); `admin` 3 (all `private_intra_doc_links`, all anchored in `lib.rs`), exit 0, measured cold at
+D1. All four are green, so a red doc gate in any later step is that step's own doing. A step's doc
 result is correct when it matches its crate's baseline exactly; never widen visibility or
 reword public docs to reduce these counts.
 
