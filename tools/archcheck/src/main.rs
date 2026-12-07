@@ -63,9 +63,9 @@ const SLOT_OWNER_FILES: [&str; 7] = [
     "core/edge/src/reg.rs",
     "core/httpmw/src/readiness.rs",
     "core/httpmw/src/layer.rs",
-    "core/remote/src/lib.rs",
+    "core/remote/src/boot.rs",
     "core/push/src/lib.rs",
-    "core/controlplane/src/lib.rs",
+    "core/controlplane/src/contract.rs",
 ];
 /// The `cmd/<dir>` crates permitted to host the front door: the dedicated front process
 /// and the monolith. Every other `cmd/*-svc` serves ops only over the internal edge.
