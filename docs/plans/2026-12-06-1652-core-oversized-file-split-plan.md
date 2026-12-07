@@ -130,7 +130,11 @@ proven before the first commit.
   and it is listed here. Accepted losses so far, none of them read anywhere: B3 -
   `probe_via_resolver` and `ProbeHandle`; B5 - `SingleBacking` and `PooledBacking`, plus
   `Backing`, which now exists at the root only in `#[cfg(test)]` builds; C1 - `HttpsTlsPair`
-  and `DEFAULT_ACME_CACHE_DIR`.
+  and `DEFAULT_ACME_CACHE_DIR`; C2 - `DEFAULT_EDGE_ADDR`, `DEFAULT_PLAYER_EDGE_ADDR`,
+  `DEFAULT_EDGE_DRAIN_GRACE_MS`, `DEFAULT_HTTP_DRAIN_GRACE_MS`,
+  `DEFAULT_MODULE_STOP_GRACE_MS`, `DEFAULT_HTTP_REQUEST_TIMEOUT_MS`,
+  `DEFAULT_PIPE_CONNECT_TIMEOUT_MS`, `DEFAULT_PIPE_TX_WAIT_TIMEOUT_MS`,
+  `DEFAULT_PIPE_LOCK_TIMEOUT_MS`, `DEFAULT_PIPE_STATEMENT_TIMEOUT_MS`, `env_rate`, `env_u32`.
   The concrete `crate::X` call sites outside each root are:
   - `remote`: `coarse_now_secs` (`push_backplane_tests.rs:54`), `describe`,
     `InstanceFactory`, `Stub`, `Instance`, `InstanceCloser`, `InstanceHealth`, and
@@ -540,20 +544,33 @@ Move the process-knob constant block from `DEFAULT_DSN` (25) to `MIN_DB_POOL_MAX
 `from_values` (423) that `from_env` and the app tests call. It becomes
 `pub(crate) fn from_values`; tests reach it through the re-exported `Config`.
 
-Root: `pub use config::{Config, DEFAULT_PIPE_CLIENTS, DEFAULT_PIPE_TX_CONNECTIONS};`
-plus `pub(crate) use config::{DEFAULT_DSN, DEFAULT_LISTEN_ADDR, DEFAULT_EDGE_ADDR,
-DEFAULT_PLAYER_EDGE_ADDR, DEFAULT_EDGE_DRAIN_GRACE_MS, DEFAULT_HTTP_DRAIN_GRACE_MS,
-DEFAULT_MODULE_STOP_GRACE_MS, DEFAULT_HTTP_REQUEST_TIMEOUT_MS,
-DEFAULT_PIPE_CONNECT_TIMEOUT_MS, DEFAULT_PIPE_TX_WAIT_TIMEOUT_MS,
-DEFAULT_PIPE_LOCK_TIMEOUT_MS, DEFAULT_PIPE_STATEMENT_TIMEOUT_MS,
-DEFAULT_DB_POOL_MAX, MIN_DB_POOL_MAX, RateZeroPolicy, RateParseError,
-ResolvedRate, parse_rate, resolve_rate, env_rate, env_rate_pair, env_u32,
-resolve_pool_max, pool_options, validate_pool_max, resolve_pipe, normalize_addr,
-to_bind_addr, normalize_mailto};`. These are declared `pub(crate)` in `config.rs`
-because `pool_release_tests.rs:23` calls `pool_options` and `app/tests.rs` calls
-the rate/pool/addr helpers. `DEFAULT_PIPE_CLIENTS`/`DEFAULT_PIPE_TX_CONNECTIONS`
-stay `pub`: `tools/loadgen/src/native_tests.rs:929-930` and
-`tools/processctl/src/fleet_tests.rs:686-687` use them.
+Root, as shipped - two groups, because the compiler disagreed with this section's list:
+```
+pub use config::{Config, DEFAULT_PIPE_CLIENTS, DEFAULT_PIPE_TX_CONNECTIONS};
+pub(crate) use config::{
+    env_rate_pair, normalize_mailto, pool_options, to_bind_addr, validate_pool_max,
+    RateZeroPolicy,
+};
+#[cfg(test)]
+pub(crate) use config::{
+    normalize_addr, parse_rate, resolve_pipe, resolve_pool_max, resolve_rate, RateParseError,
+    ResolvedRate, DEFAULT_DB_POOL_MAX, DEFAULT_DSN, DEFAULT_LISTEN_ADDR, MIN_DB_POOL_MAX,
+};
+```
+The paragraph above this line claimed every knob const was `pub(crate)` "because app/tests.rs
+calls the helpers". The compiler disagreed for twelve: `DEFAULT_EDGE_ADDR`,
+`DEFAULT_PLAYER_EDGE_ADDR`, `DEFAULT_EDGE_DRAIN_GRACE_MS`, `DEFAULT_HTTP_DRAIN_GRACE_MS`,
+`DEFAULT_MODULE_STOP_GRACE_MS`, `DEFAULT_HTTP_REQUEST_TIMEOUT_MS`,
+`DEFAULT_PIPE_CONNECT_TIMEOUT_MS`, `DEFAULT_PIPE_TX_WAIT_TIMEOUT_MS`,
+`DEFAULT_PIPE_LOCK_TIMEOUT_MS`, `DEFAULT_PIPE_STATEMENT_TIMEOUT_MS`, `env_rate` and
+`env_u32` have no reader outside `config.rs`, so they stay private there and lose their old
+`crate::X` paths - recorded in the accepted-loss list under **Invariants every step obeys**.
+The eleven names only `tests.rs`/`pool_release_tests.rs` reach became a `#[cfg(test)]` group,
+which is safe because all three test modules are themselves `#[cfg(test)]` (`lib.rs:1104/1107/1110`).
+`Config` and its five public builders stay `pub`; `Config::from_values` went private ->
+`pub(crate)`. `DEFAULT_PIPE_CLIENTS`/`DEFAULT_PIPE_TX_CONNECTIONS` stay `pub`:
+`tools/loadgen/src/native_tests.rs:929-930` and `tools/processctl/src/fleet_tests.rs:686-687`
+use them.
 
 ### Step C3 — `http.rs`: the served router's layers and `/readyz`
 
