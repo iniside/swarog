@@ -622,6 +622,20 @@ must preserve verbatim inside `run`: `let mut modules_started = false;` (`:1092`
 `ordered_teardown(...)` call with its **seven** arguments (`:1367-1376`), and the
 separate `outcome?;` (`:1380`). Root: `pub use boot::run;`.
 
+Live anchors after C4a: `run` is at `lib.rs:200` and `ordered_teardown` at `lib.rs:704`; the
+numbers above are `e0d76b64`'s.
+
+**Correction, measured at C4a.** This step was expected to drop the three `pub(crate)` helper
+re-exports (`select_push_sink`, `apply_edge_registrations`, `register_process_describe`) once
+`run` lives in the same module. It cannot: `app/src/tests.rs:1` is `use super::*` and calls all
+three bare (`tests.rs:535/541/555`, `1508/1513`, `1560/1591`), so the root re-exports and their
+`pub(crate)` markers stay - unless C4b also repoints those calls at `crate::boot::{...}`. That
+repointing is a C4b decision, not an automatic drop, and if C4b does it, the cold doc gate must
+re-run because the moved links depend on what is in root scope.
+
+C4b must also widen `boot.rs`'s `//!` header: C4a's names only the four helpers, and once `run`
+and `ordered_teardown` join the file it no longer describes its concern.
+
 This is a relocation, not a refactor. Extracting `run`'s numbered phases into
 named functions changes control flow and belongs to its own plan (see
 **Leftovers**).
