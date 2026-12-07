@@ -91,6 +91,21 @@ the orchestrator fixes them inline; no prose-fixing agent is dispatched.
 Every implementation dispatch says `comments: default NONE` and names the one
 or two things that earn a line in that file.
 
+## File Size And Cohesion
+
+A source file, test files included, holds at most 1000 lines. Generated code
+and `vendor/` are exempt.
+
+- One file groups one cohesive piece of functionality. New functionality that
+  does not concern the functions already in a file goes into a new file, not
+  onto the end of the existing one.
+- Logic repeated across functions or files is extracted into its own file and
+  shared, never copied.
+- A change that would take a file past 1000 lines splits that file by topic in
+  the same step.
+- A file already over the limit is split by topic when a task works in it,
+  scoped to that file; no standalone size-only split passes.
+
 ## No Dual-Write, No Topology Branch, Wipe
 
 Wipe is the migration strategy (current phase). When a schema or event-contract
