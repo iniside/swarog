@@ -925,6 +925,12 @@ Rule, applied mechanically to every file:
   `support.rs` itself starts with `use super::super::*;` (the crate root) plus those
   imports. Subject files receive them through `use super::support::*;`. This is what
   makes `test_pool` (used by ~60 tests in every section) resolve after the split.
+- **The naming contract for Part F** (measured at F2): a test moved into a subject module
+  necessarily gains that module segment in its reported path - `tests::login_x` becomes
+  `tests::auth::login_x`. That is intrinsic to putting a test in a module, not a rename. So the
+  gate compares **leaf names plus the total count**, never fully-qualified paths: the multiset of
+  leaf names and the crate total must be identical before and after, and no test may be renamed,
+  merged, split or removed. `cargo test <substring>` filters still match.
 - Subject files start with `use super::super::*;` (the crate root, exactly what
   `use super::*;` means today in `src/tests.rs`) and `use super::support::*;`.
   `tests/mod.rs` keeps `use super::*;` and adds `use self::support::*;`. That
