@@ -9,9 +9,10 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use opsapi::{OpBinding, Operation, PathArgs};
 
+use crate::keys::KeyCheck;
 use crate::{
     admission_denial_response, api_key_header, bearer, error_response, op_error_response,
-    stamp_route_pattern, success_response, FrontDoor, KeyCheck, RouteTable, MAX_BODY_BYTES,
+    stamp_route_pattern, success_response, FrontDoor, RouteTable, MAX_BODY_BYTES,
 };
 
 pub(crate) async fn handle(

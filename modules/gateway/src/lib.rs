@@ -144,9 +144,8 @@ pub use push_ws::PushLimits;
 pub use keys::{AllowAllKeyVerifier, KeyVerifier, LookupUnavailable, RealKeyVerifier};
 pub use verifier::{DevSessionVerifier, JwtVerifier, SessionVerifier, VerifyUnavailable};
 
-use keys::KeyCheck;
 #[cfg(test)]
-use keys::{KeyDenial, check_api_key};
+use keys::{KeyCheck, KeyDenial, check_api_key};
 
 /// Budget for tearing down ALL of the installed route table's dispatch `remote::Pool`s
 /// ([`RouteTable::stop_pools`]) — the last of the three time-bounded awaits in [`Gateway::stop`]. See
