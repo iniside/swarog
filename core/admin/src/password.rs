@@ -6,6 +6,12 @@
 //!
 //! Both fns are `pub`: `tools/adminctl` (the operator CLI that mints admin users)
 //! calls them so the installer and the login path can never drift on parameters.
+//!
+//! It also owns the credential byte caps the login path enforces before any argon2
+//! work and the injectable `PasswordVerifier` seam, so the hashing cost and the
+//! inputs that feed it stay in one file.
+
+use std::sync::LazyLock;
 
 use argon2::password_hash::rand_core::OsRng;
 use argon2::password_hash::{PasswordHash, PasswordHasher as _, PasswordVerifier as _, SaltString};
@@ -52,3 +58,46 @@ pub fn verify_password(encoded: &str, pw: &str) -> bool {
 pub(crate) fn argon2_params() -> (u32, u32, u32, usize) {
     (ARGON_MEMORY_KIB, ARGON_TIME, ARGON_THREADS, ARGON_KEY_LEN)
 }
+
+/// Test-only: exposes this module's argon2 cost parameters so `cmd/server`'s
+/// cross-module parity test can assert accounts' and admin's security-cost twins
+/// never drift silently.
+pub fn argon2_params_for_parity_test() -> (u32, u32, u32, usize) {
+    argon2_params()
+}
+
+/// Byte caps on the login form inputs, enforced BEFORE any argon2 work (the hash's
+/// cost scales with input length — an unauthenticated caller must not choose it).
+pub(crate) const MAX_USERNAME_BYTES: usize = controlplane::MAX_OPERATOR_BYTES;
+const MAX_PASSWORD_BYTES: usize = 1024;
+
+/// The SHARED cap checks — the login handler and factual conformance probes
+/// call these same pure fns, so the probe
+/// proves what the handler actually enforces, never a const compared to itself.
+/// Byte counts (`str::len()`), not characters. Username emptiness is checked
+/// separately by the handler (a different rejection, not a cap).
+pub(crate) fn username_within_cap(username: &str) -> bool {
+    username.len() <= MAX_USERNAME_BYTES
+}
+
+pub(crate) fn password_within_cap(password: &str) -> bool {
+    password.len() <= MAX_PASSWORD_BYTES
+}
+
+pub(crate) trait PasswordVerifier: Send + Sync {
+    fn verify(&self, encoded: &str, password: &str) -> bool;
+}
+
+pub(crate) struct ArgonVerifier;
+
+impl PasswordVerifier for ArgonVerifier {
+    fn verify(&self, encoded: &str, password: &str) -> bool {
+        verify_password(encoded, password)
+    }
+}
+
+/// A PHC hash verified against for UNKNOWN usernames, so an unknown user costs the
+/// same argon2 work as a wrong password (no timing oracle). Never matches: the
+/// submitted password is compared against the hash of a fixed internal string.
+pub(crate) static DUMMY_HASH: LazyLock<String> =
+    LazyLock::new(|| hash_password("admin-timing-equalizer").expect("static argon2 hash"));

@@ -36,7 +36,7 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use axum::extract::{ConnectInfo, Request, State};
@@ -60,12 +60,19 @@ mod drawn_orders;
 mod engine;
 mod events_provider;
 mod fakes;
+mod identity;
 mod password;
 mod portal_provider;
 mod render;
 mod routes;
 pub use drawn_orders::drawn_orders;
-pub use password::{hash_password, verify_password};
+pub use identity::{normalize_username, parse_role, role_name};
+pub use password::{argon2_params_for_parity_test, hash_password, verify_password};
+pub(crate) use password::{
+    password_within_cap, username_within_cap, ArgonVerifier, DUMMY_HASH, PasswordVerifier,
+};
+#[cfg(test)]
+pub(crate) use password::MAX_USERNAME_BYTES;
 
 const TOKENS_CSS: &str = include_str!("../../../UILayout/design-system/tokens.css");
 const BUNDLE_CSS: &str = include_str!("../../../UILayout/design-system/components/bundle.css");
@@ -88,62 +95,6 @@ const IP_LOCK_THRESHOLD: i32 = 20;
 
 /// Lockout backoff ceiling: `least(2^fails, 900)` seconds.
 const MAX_BACKOFF_SECS: i64 = 900;
-
-/// Byte caps on the login form inputs, enforced BEFORE any argon2 work (the hash's
-/// cost scales with input length — an unauthenticated caller must not choose it).
-pub(crate) const MAX_USERNAME_BYTES: usize = controlplane::MAX_OPERATOR_BYTES;
-pub(crate) const MAX_PASSWORD_BYTES: usize = 1024;
-
-/// The SHARED cap checks — the login handler and factual conformance probes
-/// call these same pure fns, so the probe
-/// proves what the handler actually enforces, never a const compared to itself.
-/// Byte counts (`str::len()`), not characters. Username emptiness is checked
-/// separately by the handler (a different rejection, not a cap).
-pub(crate) fn username_within_cap(username: &str) -> bool {
-    username.len() <= MAX_USERNAME_BYTES
-}
-
-pub(crate) fn password_within_cap(password: &str) -> bool {
-    password.len() <= MAX_PASSWORD_BYTES
-}
-
-/// The ONE authority for turning raw username input into the value that gets
-/// bound to `admin.users.username` — trims, then cap-checks the TRIMMED value
-/// against [`MAX_USERNAME_BYTES`] via [`username_within_cap`]. Shared by the login
-/// handler (`login_submit`, below) and every `tools/adminctl` mutation that binds a
-/// username (`create_user`, `delete_user`), so a CLI-created account can never store
-/// a username the login path would then reject as empty/over-cap — the zombie
-/// account defect this fn closes. `pub` (not `pub(crate)`): `adminctl` is a
-/// different crate and is the ONLY enforcement point for `install.sh`/`install.ps1`,
-/// which pass argv straight through.
-pub fn normalize_username(input: &str) -> Result<String, String> {
-    let trimmed = input.trim();
-    if trimmed.is_empty() {
-        return Err("username must not be empty".to_string());
-    }
-    if !username_within_cap(trimmed) {
-        return Err(format!("username exceeds the {MAX_USERNAME_BYTES}-byte cap"));
-    }
-    Ok(trimmed.to_string())
-}
-
-pub fn parse_role(input: &str) -> Result<controlplane::Role, String> {
-    match input {
-        "admin" => Ok(controlplane::Role::Admin),
-        "operator" => Ok(controlplane::Role::Operator),
-        "viewer" => Ok(controlplane::Role::Viewer),
-        other => Err(format!("unknown role {other:?} (expected admin, operator or viewer)")),
-    }
-}
-
-pub fn role_name(role: controlplane::Role) -> &'static str {
-    render::seen::record(&role);
-    match role {
-        controlplane::Role::Admin => "admin",
-        controlplane::Role::Operator => "operator",
-        controlplane::Role::Viewer => "viewer",
-    }
-}
 
 /// The ONE body every failed login answers with — wrong password, unknown user, and
 /// locked are indistinguishable (no username/lock oracle).
@@ -504,18 +455,6 @@ struct AdminState {
     verifier: Arc<dyn PasswordVerifier>,
 }
 
-trait PasswordVerifier: Send + Sync {
-    fn verify(&self, encoded: &str, password: &str) -> bool;
-}
-
-struct ArgonVerifier;
-
-impl PasswordVerifier for ArgonVerifier {
-    fn verify(&self, encoded: &str, password: &str) -> bool {
-        password::verify_password(encoded, password)
-    }
-}
-
 enum LoginOutcome {
     Success { username: String, token: String },
     Denied,
@@ -845,19 +784,6 @@ async fn prune_expired_reveals(pool: &PgPool) {
     {
         tracing::warn!(%err, "admin reveal: expired-row prune failed");
     }
-}
-
-/// A PHC hash verified against for UNKNOWN usernames, so an unknown user costs the
-/// same argon2 work as a wrong password (no timing oracle). Never matches: the
-/// submitted password is compared against the hash of a fixed internal string.
-static DUMMY_HASH: LazyLock<String> =
-    LazyLock::new(|| password::hash_password("admin-timing-equalizer").expect("static argon2 hash"));
-
-/// Test-only: exposes this module's argon2 cost parameters so `cmd/server`'s
-/// cross-module parity test can assert accounts' and admin's security-cost twins
-/// never drift silently.
-pub fn argon2_params_for_parity_test() -> (u32, u32, u32, usize) {
-    password::argon2_params()
 }
 
 /// The `Set-Cookie` value minting a session (exact flags, no cookie-builder dep):
