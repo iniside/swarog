@@ -28,9 +28,8 @@ pub(crate) use config::{
     env_rate_pair, normalize_mailto, pool_options, to_bind_addr, validate_pool_max,
     RateZeroPolicy,
 };
-// `DEFAULT_DB_POOL_MAX`, `DEFAULT_DSN`, `DEFAULT_LISTEN_ADDR`, `MIN_DB_POOL_MAX`,
-// `RateParseError`, `ResolvedRate`, `parse_rate`, `resolve_rate`, `resolve_pool_max`,
-// `resolve_pipe` and `normalize_addr` are named only by the cfg(test) test modules.
+// Reachable at the root only in test builds: these names are read only by the cfg(test)
+// test modules.
 #[cfg(test)]
 pub(crate) use config::{
     normalize_addr, parse_rate, resolve_pipe, resolve_pool_max, resolve_rate, RateParseError,
