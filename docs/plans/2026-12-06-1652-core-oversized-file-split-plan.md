@@ -193,6 +193,14 @@ targets. It reaches the shared Postgres, so it takes the rollout lock like any o
 run. A step that names a narrower proof (the C4b ordering tests, the `-- --list`
 counts in the F steps) uses that proof as its test gate instead.
 
+Per-crate doc baselines, measured cold (`cargo clean -p <crate>` first) and recorded so each
+step has a target instead of re-deriving one: `controlplane` 0 warnings, exit 0; `remote` 31
+(`all private_intra_doc_links`), exit 0; `app` 5 (`all private_intra_doc_links`), exit 0
+(after `b64139ba` fixed a pre-existing ambiguous `axum::serve` link that made the baseline
+RED); `admin` not measured yet - measure it cold before the first Part D step. A step's doc
+result is correct when it matches its crate's baseline exactly; never widen visibility or
+reword public docs to reduce these counts.
+
 The rustdoc line is not optional for a relocation step: `cargo check` cannot see a doc
 link that stopped resolving, and every step here moves items whose names appear in doc
 comments elsewhere in the crate. `--document-private-items` is equally required: without
