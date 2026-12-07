@@ -834,12 +834,28 @@ Move `AdminState` (486) + `impl AdminState` (579), `Authed` (563) + `impl` (569)
 `IP_LOCK_THRESHOLD` (87), `MAX_BACKOFF_SECS` (90), `GENERIC_LOGIN_ERROR` (150),
 `REVEAL_TTL` (154).
 
-Root: `pub(crate) use session::{AdminState, Authed, router, new_token,
-prune_expired_reveals, security_headers, REVEAL_TTL, backoff_secs};`. `router` is
-mounted by `impl Module for Admin` (`core/admin/src/lib.rs:434`) and is distinct
-from `routes::router`. **Every field of `AdminState`** becomes `pub(crate)`: the
-same `impl Module` constructs the struct field-by-field (`:412-425`), and tests
-read `argon_permits`/`login_reaper`.
+Root, as shipped - this block was wrong in FOUR places:
+```
+pub(crate) use session::{
+    new_token, prune_expired_reveals, router, security_headers, see_other, AdminState, Authed,
+    REVEAL_TTL,
+};
+#[cfg(test)]
+pub(crate) use session::{backoff_secs, GENERIC_LOGIN_ERROR, SESSION_COOKIE, USER_LOCK_THRESHOLD};
+```
+Each difference is compiler-forced: `see_other` had to be ADDED (production readers
+`routes/replies.rs:11` and `routes/actions.rs:18` - omitting it is E0432); `backoff_secs` moved to
+the `cfg(test)` group because its only root-path reader is `tests.rs`; `SESSION_COOKIE`,
+`USER_LOCK_THRESHOLD` and `GENERIC_LOGIN_ERROR` joined it though this block never named them; and
+`#[cfg(test)] use axum::http::StatusCode;` appeared at the root as a bridge - `tests.rs` reaches
+`StatusCode` through `use super::*` and the move removed its only production user. Fourteen moved
+items kept NO root path (no reader outside `session.rs`): `SESSION_TTL_SECS`, `IP_LOCK_THRESHOLD`,
+`MAX_BACKOFF_SECS`, `LoginOutcome`, `deny`, `session_set_cookie`, `clear_session_cookie`,
+`LoginView`, `render_login`, `login_page`, `login_submit`, `too_many_logins`, `logout`, `ct_eq` -
+all in the accepted-loss ledger. All twelve `AdminState` fields became `pub(crate)` (the `impl
+Module` literal at `lib.rs:337-350` is the forcing reader, plus `tests.rs:226,700`);
+`Authed.token` stayed private because only `logout` reads it. `router` is mounted by that same `impl
+Module` and is distinct from `routes::router`.
 
 ### Step E3 — `assets.rs` + `migrations.rs`
 
