@@ -734,6 +734,12 @@ Move `dashboard` (382), `page` (426), `entity` (517), `panel` (645),
 Gate: `cargo test -p admin` (the route tests drive `router`; the goldens do not
 cover handlers).
 
+**Correction measured at review.** The four `pub(crate)` re-exports are NOT all test-only:
+`panel_tools` has a NON-test reader at `routes/mod.rs` (`render_instance` calls it), so they stay
+unconditional. Only `action_item`, `panel_form_save` and `slot` are reached solely from
+`#[cfg(test)]` modules. Applying the "path now test-only" shape to the whole group would break
+production code - do not.
+
 ### Step D3 — `routes/actions.rs`: the write side
 
 Move `action_modal` (941), `REPEATED` (1062), `Submit` (1065), `action_submit`
