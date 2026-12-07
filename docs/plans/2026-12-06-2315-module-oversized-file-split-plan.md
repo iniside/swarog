@@ -113,9 +113,15 @@ These are facts checked at `5af61fca`.
 
 5. **A private item reaches a root child only downward.** An item moved from
    `src/lib.rs` into a root child (`src/route.rs`) is no longer visible as
-   `crate::X` unless the root re-exports it. This plan re-exports it, and widens
-   `impl`-private methods that a test or sibling still calls to `pub(crate)` —
-   that is the *only* non-relocation edit any step may make.
+   `crate::X` unless the root re-exports it. This plan re-exports it, and adds
+   `pub(crate)` to item, field and method visibility wherever something outside the new
+   file still reaches them. **Field widening is parity, not convenience**: before the
+   move a private field of a crate-root item was reachable from the whole crate, and the
+   move narrows it to the new file and its descendants, so each marker re-opens exactly
+   what the move closed and every one has a named caller. A type that stays in the
+   parent (`FrontDoor` before A5) needs no field marker, because a child still sees the
+   parent's private fields. Those visibility markers — on items, fields and methods —
+   are the only non-relocation edits any step may make.
 
 6. **archcheck's rules survive a move because they are content- and
    prefix-keyed, not file-name-keyed.** `module_name_from_path`
@@ -411,12 +417,14 @@ Root keeps: crate docs, the six `mod` lines, `pub use` block (106-109),
 - (a) `RouteTable` 1143, `impl RouteTable` 1187-1568, `TableCell` 1583.
 - (b) Needs A3's matcher and A1's admission; `FrontDoor`, `DescribeRouter` and
   `Module::start/stop` all drive it, so it precedes all three.
-- (c) `RouteTable`, `TableCell` and the `impl`-private methods the tests call —
-  `into_dynamic_routing`, `install_table`, `build_table`, `stop_pools` — become
-  `pub(crate)`; root re-exports. The five impl sections (build 1197-1213, match
-  1305-1321, dispatch 1345-1381, pool lifecycle 1383-1567) move as one block;
-  they are one concern (this table's life) and are **not** split into separate
-  files.
+- (c) `RouteTable` and `TableCell` become `pub(crate)`, together with five of
+  `RouteTable`'s six fields (`routes`, `peers`, `remotes`, `pools`, `flights`;
+  `invokers` stays private, since only the moved impl reads it) and all twelve impl
+  methods — every one is called from `tests.rs` or from `lib.rs`. `into_dynamic_routing`,
+  `install_table` and `build_table` are `impl FrontDoor` methods and belong to A5, not
+  here. Root re-exports with `pub(crate) use route_table::{RouteTable, TableCell};`. The
+  struct → impl → `TableCell` region moves as one contiguous block: it is one concern
+  (this table's life) and is **not** split into separate files.
 - (d) `[independent]` — dispatch and pool teardown ordering.
 
 ### Step A5 — `front.rs`: the two-plane façade
@@ -425,9 +433,8 @@ Root keeps: crate docs, the six `mod` lines, `pub use` block (106-109),
   lifecycle 763-831, `router` 833-861, player plane 872-968, admission 970-1034).
 - (b) After A4, because `TableCell`/`RouteTable` are its fields' types.
 - (c) `FrontDoor` keeps its `pub` and the root re-exports it as `pub use front::FrontDoor;`; `push_hub`/`table` become `pub(crate)`. The block stays one
-  file: its five sections share the field set and splitting them would need
-  field widening, which the invariants bar. The step records that as a deliberate
-  non-split, not an oversight.
+  file: its five sections share one field set, so splitting them would buy nothing but
+  a wider surface. The step records that as a deliberate non-split, not an oversight.
 - (d) `[independent]` — the façade is where the two planes meet.
 
 ### Step A6 — `describe.rs`: describe build and refresh
