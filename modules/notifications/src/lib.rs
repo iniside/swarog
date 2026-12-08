@@ -34,7 +34,7 @@ use notificationsapi::Player;
 /// The `notifications.messages` column list of [`SCHEMA_DDL`], held apart so
 /// [`message_columns`] reads it without touching the DDL. It reads it BY HAND, splitting at
 /// top-level commas and taking each column's name and type word: no comment, no non-empty
-/// string literal and no quoted identifier may go inside this list (an empty `''` default
+/// string literal, no dollar quote and no quoted identifier may go inside this list (an empty `''` default
 /// is the one quote it admits), and every type word used here needs a row in
 /// [`DATA_TYPES`].
 pub(crate) const MESSAGE_COLUMNS: &str = "

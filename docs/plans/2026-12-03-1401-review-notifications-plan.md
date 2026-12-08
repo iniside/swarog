@@ -202,3 +202,11 @@ screen 16, lock rows ("asked you to release", "released the lock"), the merger's
   An empty `up_to` is `Status::Invalid`, because the macro's `#[serde(default)]` reads an old `{}` body as
   empty. The old-table refusal also compares each column's `data_type`, and the messages column list moved to
   `MESSAGE_COLUMNS` so `message_columns` reads it without naming `SCHEMA_DDL` (archcheck rule 22).
+- 2026-12-08 Step 11b second review fix (owner-approved): the bound held only if a later row sorts above `up_to`,
+  and `DEFAULT now()` stamps a row with its transaction's START, so a delivery that began before a listed row but
+  committed after the list sorted below `newest` and was marked read unseen (keyset paging skipped it too).
+  `Store::insert_tx`, the one production insert, now stamps `created_at` itself under the player lock as
+  `greatest(clock_timestamp(), the player's max(created_at) + 1 microsecond)`, so a player's rows sort in commit
+  order; the column keeps `DEFAULT now()` for test fixtures. `mark_all_read` also takes the list's `repository`
+  and `kind` filters (empty = no filter) and stamps only the rows they match, so a filtered screen no longer
+  marks rows of other repositories; a screen passes the filters it listed with and its first page's `newest`.

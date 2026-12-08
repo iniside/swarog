@@ -503,13 +503,19 @@ impl Player for Service {
         })
     }
 
-    async fn mark_all_read(&self, identity: Identity, up_to: String) -> Result<(), Error> {
+    async fn mark_all_read(
+        &self,
+        identity: Identity,
+        up_to: String,
+        repository: String,
+        kind: String,
+    ) -> Result<(), Error> {
         let player_id = identity
             .player_id()
             .ok_or_else(|| Error::invalid("missing player identity"))?;
         let (created_at, id) = decode_cursor(&up_to)?.ok_or_else(|| Error::invalid(EMPTY_UP_TO))?;
         self.store
-            .mark_all_read(player_id, (&created_at, &id))
+            .mark_all_read(player_id, &repository, &kind, (&created_at, &id))
             .await
             .map_err(internal)
     }

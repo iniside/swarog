@@ -91,7 +91,7 @@ pub struct Notification {
 /// `next_cursor` is opaque and EMPTY when the page is the last one — a caller pages until
 /// it is empty, never on a short page. `newest` is the position of `items[0]`, opaque in the
 /// same encoding, and EMPTY when `items` is: a screen hands the `newest` of the first page it
-/// showed to [`Player::mark_all_read`].
+/// showed to [`Player::mark_all_read`], with the filters it listed that page with.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Page {
     pub items: Vec<Notification>,
@@ -129,18 +129,28 @@ pub trait Player: Send + Sync {
         kind: String,
     ) -> Result<Page, Error>;
 
-    /// Stamps read every unread row of the caller at or older than `up_to`, a
-    /// [`Page::newest`]; the list filters do not apply. A row that arrives after the page
-    /// was listed sorts above `up_to` and stays unread, also when a reconnect replays the
+    /// Stamps read every unread row of the caller that matches `repository` and `kind`
+    /// and sorts at or below `up_to`. A screen passes the filters it listed with (empty
+    /// filters nothing, as in [`Player::list`]) and the [`Page::newest`] of its first page,
+    /// so a row it did not show — another repository's, or one that arrives later — stays
+    /// unread. A player's rows are stamped `created_at` in commit order, so a row committed
+    /// after the page was listed sorts above `up_to`, also when a reconnect replays the
     /// request later. A row already read keeps its FIRST read timestamp, so a replay with the
-    /// same `up_to` changes nothing — which licenses `#[retry_safe]`.
+    /// same arguments changes nothing — which licenses `#[retry_safe]`.
     ///
     /// An EMPTY `up_to` is `Status::Invalid` (400), never "everything": a body that omits
-    /// the key reads it as empty. A malformed one, or one longer than [`MAX_CURSOR_BYTES`],
-    /// is `Status::Invalid` too.
+    /// the key reads it as empty, and so does a screen whose filtered page was empty and has
+    /// nothing to mark. A malformed one, or one longer than [`MAX_CURSOR_BYTES`], is
+    /// `Status::Invalid` too.
     #[http(verb = "POST", path = "/notifications/read", auth = "player", success = 204)]
     #[retry_safe]
-    async fn mark_all_read(&self, identity: Identity, up_to: String) -> Result<(), Error>;
+    async fn mark_all_read(
+        &self,
+        identity: Identity,
+        up_to: String,
+        repository: String,
+        kind: String,
+    ) -> Result<(), Error>;
 
     /// Stamps the row read, keeping the FIRST read timestamp, so a replay returns the same
     /// state — which is what licenses `#[retry_safe]`. A row belonging to another player is

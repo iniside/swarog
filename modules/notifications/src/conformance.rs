@@ -135,8 +135,12 @@ pub fn conformance_up_to_rejected(len: usize) -> bool {
         let _guard = rt.enter();
         Service::new(dead_pool(), Arc::new(push::Push::new()))
     };
-    let outcome =
-        rt.block_on(svc.mark_all_read(Identity::player("conformance-up-to-probe"), "a".repeat(len)));
+    let outcome = rt.block_on(svc.mark_all_read(
+        Identity::player("conformance-up-to-probe"),
+        "a".repeat(len),
+        String::new(),
+        String::new(),
+    ));
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid && e.msg != MALFORMED_CURSOR)
 }
 

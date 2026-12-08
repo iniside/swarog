@@ -165,23 +165,30 @@ impl Store {
         }
     }
 
-    /// Stamps every unread row of the player at or older than `up_to`, the same
-    /// `(created_at, id)` keyset [`Self::page_by_player`] pages on; `read_at IS NULL` leaves
-    /// a row already read with its FIRST timestamp. A `player_id` that is not a uuid owns no
-    /// rows; `up_to` comes from [`crate::service::decode_cursor`], so its casts cannot fail.
+    /// Stamps every unread row of the player that matches `repository` and `kind` (the
+    /// predicates of [`Self::page_by_player`], empty filtering nothing) at or older than
+    /// `up_to`, on the same `(created_at, id)` keyset; `read_at IS NULL` leaves a row
+    /// already read with its FIRST timestamp. A `player_id` that is not a uuid owns no rows;
+    /// `up_to` comes from [`crate::service::decode_cursor`], so its casts cannot fail.
     pub(crate) async fn mark_all_read(
         &self,
         player_id: &str,
+        repository: &str,
+        kind: &str,
         up_to: (&str, &str),
     ) -> Result<(), sqlx::Error> {
         let res = sqlx::query(
             "UPDATE notifications.messages SET read_at = now() \
               WHERE player_id = $1::uuid AND read_at IS NULL \
+                AND ($4::text = '' OR repository = $4::text) \
+                AND ($5::text = '' OR kind = $5::text) \
                 AND (created_at, id) <= ($2::timestamptz, $3::uuid)",
         )
         .bind(player_id)
         .bind(up_to.0)
         .bind(up_to.1)
+        .bind(repository)
+        .bind(kind)
         .execute(&self.pool)
         .await;
         match res {
@@ -262,6 +269,14 @@ impl Store {
     /// not a uuid is 22P02
     /// here, NOT a silently-written row; the caller
     /// ([`crate::service::Service::deliver_on`]) turns it into a data-quality rejection.
+    ///
+    /// `created_at` is stamped HERE, not by the column's `DEFAULT now()`: `now()` is the
+    /// start of the inserting transaction, so a delivery that began before another one but
+    /// committed after it would sort below a row a screen already listed, and
+    /// `mark_all_read` and keyset paging would pass over it. The caller holds
+    /// [`Store::lock_player_tx`], so every earlier row of the player is committed and seen
+    /// here: `clock_timestamp()`, raised to one microsecond past the player's newest row,
+    /// sorts each row above every row committed before it.
     pub(crate) async fn insert_tx(
         &self,
         conn: &mut PgConnection,
@@ -270,9 +285,12 @@ impl Store {
         sqlx::query_as(
             "INSERT INTO notifications.messages \
                  (id, player_id, kind, title, body, source_event_id, \
-                  actor_handle, repository, subject, file, line) \
+                  actor_handle, repository, subject, file, line, created_at) \
              VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4, NULLIF($5, ''), \
-                     $6, $7, $8, $9, $10) \
+                     $6, $7, $8, $9, $10, \
+                     greatest(clock_timestamp(), \
+                              (SELECT max(created_at) + interval '1 microsecond' \
+                                 FROM notifications.messages WHERE player_id = $1::uuid))) \
              ON CONFLICT (source_event_id) WHERE source_event_id IS NOT NULL DO NOTHING \
              RETURNING id::text, player_id::text",
         )

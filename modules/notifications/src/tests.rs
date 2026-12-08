@@ -12,7 +12,8 @@ use crate::projection::{
 };
 use crate::service::{
     decode_cursor, encode_cursor, is_operator_dedup_key, resolve_limit, validate_new,
-    NewNotification, Sent, EMPTY_UP_TO, MAX_DEDUP_KEY_BYTES, OPERATOR_DEDUP_PREFIX,
+    NewNotification, Sent, EMPTY_UP_TO, MALFORMED_CURSOR, MAX_DEDUP_KEY_BYTES,
+    OPERATOR_DEDUP_PREFIX,
 };
 use notificationsapi::{
     Page, DEFAULT_PAGE_LIMIT, MAX_ACTOR_HANDLE_BYTES, MAX_BODY_BYTES, MAX_CURSOR_BYTES,
@@ -2650,7 +2651,7 @@ async fn mark_all_read_stamps_only_the_callers_unread_rows_and_keeps_first_times
 
     let identity = Identity::player(pid.as_str());
     let up_to = newest_of(&svc, &pid).await;
-    svc.mark_all_read(identity.clone(), up_to.clone()).await.unwrap();
+    svc.mark_all_read(identity.clone(), up_to.clone(), String::new(), String::new()).await.unwrap();
     let after_once = rows_of(&pool, &pid).await;
     assert!(after_once.iter().all(|(_, _, read_at)| !read_at.is_empty()), "{after_once:?}");
     let first_read = |rows: &[(String, String, String)]| {
@@ -2661,7 +2662,7 @@ async fn mark_all_read_stamps_only_the_callers_unread_rows_and_keeps_first_times
         "an already-read row keeps its FIRST read timestamp: {after_once:?}"
     );
 
-    svc.mark_all_read(identity.clone(), up_to.clone()).await.unwrap();
+    svc.mark_all_read(identity.clone(), up_to.clone(), String::new(), String::new()).await.unwrap();
     assert_eq!(rows_of(&pool, &pid).await, after_once, "a replay changes nothing");
 
     assert!(
@@ -2670,7 +2671,9 @@ async fn mark_all_read_stamps_only_the_callers_unread_rows_and_keeps_first_times
     );
     assert_eq!(list_ids(&svc, &pid, 0, "", "").await.1, 0);
 
-    svc.mark_all_read(Identity::player("not-a-uuid"), up_to).await.unwrap();
+    svc.mark_all_read(Identity::player("not-a-uuid"), up_to, String::new(), String::new())
+        .await
+        .unwrap();
 
     cleanup(&pool, &[&pid, &stranger]).await;
 }
@@ -2713,19 +2716,25 @@ async fn mark_all_read_leaves_a_row_newer_than_the_listed_page_unread() {
     .await
     .unwrap();
 
-    svc.mark_all_read(identity.clone(), up_to.clone()).await.unwrap();
+    svc.mark_all_read(identity.clone(), up_to.clone(), String::new(), String::new()).await.unwrap();
     let after_once = rows_of(&pool, &pid).await;
     let read_at = |id: &str| after_once.iter().find(|row| row.0 == id).unwrap().2.clone();
     assert!(shown.iter().all(|id| !read_at(id).is_empty()), "{after_once:?}");
     assert_eq!(read_at(&late), "", "a row the screen never showed stays unread");
 
-    svc.mark_all_read(identity.clone(), up_to).await.unwrap();
+    svc.mark_all_read(identity.clone(), up_to, String::new(), String::new()).await.unwrap();
     assert_eq!(rows_of(&pool, &pid).await, after_once, "a replay changes nothing");
 
     let over_cap = "A".repeat(MAX_CURSOR_BYTES + 1);
     for (up_to, why) in [("", "empty"), ("!!!", "malformed"), (over_cap.as_str(), "over-long")] {
-        let e = svc.mark_all_read(identity.clone(), up_to.to_string()).await.unwrap_err();
+        let e = svc
+            .mark_all_read(identity.clone(), up_to.to_string(), String::new(), String::new())
+            .await
+            .unwrap_err();
         assert_eq!(e.status, Status::Invalid, "an {why} up_to is refused");
+        if why == "over-long" {
+            assert_ne!(e.msg, MALFORMED_CURSOR, "the cap answers before the decode");
+        }
     }
     assert_eq!(rows_of(&pool, &pid).await, after_once, "a refused call stamps nothing");
 
@@ -2758,27 +2767,150 @@ async fn a_mark_all_read_body_without_up_to_is_refused() {
     cleanup(&pool, &[&pid]).await;
 }
 
-#[test]
-fn message_columns_reads_every_declared_column_and_its_type() {
-    let columns = crate::message_columns().unwrap();
-    assert_eq!(
-        columns,
-        [
-            ("id", "uuid"),
-            ("player_id", "uuid"),
-            ("kind", "text"),
-            ("title", "text"),
-            ("body", "text"),
-            ("created_at", "timestamp with time zone"),
-            ("read_at", "timestamp with time zone"),
-            ("source_event_id", "text"),
-            ("actor_handle", "text"),
-            ("repository", "text"),
-            ("subject", "text"),
-            ("file", "text"),
-            ("line", "bigint"),
-        ]
-    );
+/// A delivery whose transaction began BEFORE another row was stamped, committed and listed,
+/// must still sort above that row: `DEFAULT now()` would stamp it with its transaction's
+/// start, below the listed `newest`, so `mark_all_read` would mark a row nobody showed and
+/// the first page would not carry it. No clock is raced: the setup asserts that A's `now()`
+/// is below B's `created_at`, the ordering the old stamp would have sorted by.
+#[tokio::test]
+async fn a_delivery_committed_after_the_list_sorts_above_it_whatever_its_start() {
+    let Some(pool) = test_pool().await else { return };
+    let _serialized = DB_LOCK.lock().await;
+    let (_ctx, svc) = wired(&pool).await;
+    let pid = unique_player(&pool).await;
+    let identity = Identity::player(pid.as_str());
+
+    let mut a = pool.begin().await.unwrap();
+    let (a_started,): (String,) =
+        sqlx::query_as("SELECT now()::text").fetch_one(&mut *a).await.unwrap();
+
+    let b = seed_row(&svc, &pool, &pid, "committed first").await;
+    let up_to = newest_of(&svc, &pid).await;
+    let (setup_holds,): (bool,) = sqlx::query_as(
+        "SELECT $1::timestamptz < created_at FROM notifications.messages WHERE id = $2::uuid",
+    )
+    .bind(&a_started)
+    .bind(&b)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(setup_holds, "A's transaction began before B was stamped");
+
+    let key = operator_key(&pool).await;
+    assert!(svc
+        .deliver_on(
+            &mut a,
+            &NewNotification {
+                player_id: &pid,
+                kind: "operator.mail",
+                title: "began first, committed last",
+                body: "seeded",
+                source_event_id: &key,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap());
+    a.commit().await.unwrap();
+    let (late,): (String,) =
+        sqlx::query_as("SELECT id::text FROM notifications.messages WHERE source_event_id = $1")
+            .bind(&key)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    svc.mark_all_read(identity.clone(), up_to, String::new(), String::new())
+        .await
+        .unwrap();
+    let rows = rows_of(&pool, &pid).await;
+    let read_at = |id: &str| rows.iter().find(|row| row.0 == id).unwrap().2.clone();
+    assert!(!read_at(&b).is_empty(), "the listed row is read: {rows:?}");
+    assert_eq!(read_at(&late), "", "a row committed after the list stays unread: {rows:?}");
+    assert_eq!(list_ids(&svc, &pid, 0, "", "").await.0, [late, b], "commit order, newest first");
+
+    cleanup(&pool, &[&pid]).await;
+}
+
+/// A screen filtered to one repository and kind marks only what that filter lists: a row of
+/// another repository or kind that sorts BELOW the page's `newest` stays unread.
+#[tokio::test]
+async fn mark_all_read_stamps_only_the_rows_its_filters_list() {
+    let Some(pool) = test_pool().await else { return };
+    let _serialized = DB_LOCK.lock().await;
+    let (_ctx, svc) = wired(&pool).await;
+    let pid = unique_player(&pool).await;
+
+    // Seeded oldest first, so both strangers to the filter sort below the listed newest.
+    let other_repo = seed_review_row(&svc, &pool, &pid, "review.mentioned", "repo-y").await;
+    let other_kind = seed_review_row(&svc, &pool, &pid, "review.commented", "repo-x").await;
+    let listed = seed_review_row(&svc, &pool, &pid, "review.mentioned", "repo-x").await;
+
+    let page = svc
+        .list(
+            Identity::player(pid.as_str()),
+            String::new(),
+            0,
+            0,
+            "repo-x".to_string(),
+            "review.mentioned".to_string(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.items.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), [listed.as_str()]);
+    svc.mark_all_read(
+        Identity::player(pid.as_str()),
+        page.newest,
+        "repo-x".to_string(),
+        "review.mentioned".to_string(),
+    )
+    .await
+    .unwrap();
+
+    let rows = rows_of(&pool, &pid).await;
+    let read_at = |id: &str| rows.iter().find(|row| row.0 == id).unwrap().2.clone();
+    assert!(!read_at(&listed).is_empty(), "the listed row is read: {rows:?}");
+    assert_eq!(read_at(&other_repo), "", "another repository's row stays unread: {rows:?}");
+    assert_eq!(read_at(&other_kind), "", "another kind's row stays unread: {rows:?}");
+    assert_eq!(list_ids(&svc, &pid, 0, "", "").await.1, 2);
+
+    cleanup(&pool, &[&pid]).await;
+}
+
+/// The parsed column list against Postgres itself: a table created from `MESSAGE_COLUMNS`
+/// passes the refusal, and `information_schema` reports exactly the `(name, data_type)`
+/// pairs `message_columns` derives, so a wrong `DATA_TYPES` row or a misparsed column fails
+/// here instead of being copied into a hand-written expectation.
+#[tokio::test]
+async fn message_columns_match_a_table_created_from_the_column_list() {
+    let Some(pool) = test_pool().await else { return };
+    let _serialized = DB_LOCK.lock().await;
+    let suffix = unique_player(&pool).await.replace('-', "");
+    let schema = format!("notifications_cols_{suffix}");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE SCHEMA {schema}; CREATE TABLE {schema}.messages ({});",
+        crate::MESSAGE_COLUMNS
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let refused = crate::refuse_stale_messages(&pool, &schema).await;
+    let found: Result<Vec<(String, String)>, _> = sqlx::query_as(
+        "SELECT column_name::text, data_type::text FROM information_schema.columns \
+          WHERE table_schema = $1 AND table_name = 'messages' ORDER BY ordinal_position",
+    )
+    .bind(&schema)
+    .fetch_all(&pool)
+    .await;
+    let _ = sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
+        .execute(&pool)
+        .await;
+    refused.expect("a table created from MESSAGE_COLUMNS passes the refusal");
+    let declared: Vec<(String, String)> = crate::message_columns()
+        .unwrap()
+        .into_iter()
+        .map(|(name, data_type)| (name.to_string(), data_type.to_string()))
+        .collect();
+    assert_eq!(found.unwrap(), declared);
 }
 
 /// `message_columns` splits the column list by hand: a comment, a non-empty string literal
@@ -2788,7 +2920,7 @@ fn message_columns_reads_every_declared_column_and_its_type() {
 fn the_messages_column_list_holds_nothing_the_hand_parser_misreads() {
     let list = crate::MESSAGE_COLUMNS;
     let without_empty_literals = list.replace("''", "");
-    for token in ["--", "/*", "'", "\""] {
+    for token in ["--", "/*", "'", "\"", "$$"] {
         assert!(
             !without_empty_literals.contains(token),
             "the messages column list contains {token}: {list}"
