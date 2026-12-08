@@ -260,12 +260,16 @@ fn check_reviewer_handles(reviewers: &[String]) -> Result<(), Error> {
 }
 
 /// The distinct handles `body` mentions, first appearance first, at most [`MAX_MENTIONS`]. A mention
-/// is `@` at the start or after whitespace, then a whitespace-free run ending in `#` and four
-/// digits, at most [`MAX_HANDLE_BYTES`]; handles differing only in case count once.
+/// is `@` at the start, after whitespace or after one opening `(` `[` `{` `"` `'`, then a
+/// whitespace-free run ending in `#` and four digits, at most [`MAX_HANDLE_BYTES`]; ASCII sentence
+/// punctuation after the digits is not part of the handle. Handles differing only in case count once.
 pub(crate) fn mentioned_handles(body: &str) -> Vec<&str> {
+    const OPENERS: [char; 5] = ['(', '[', '{', '"', '\''];
+    const CLOSERS: [char; 11] = ['.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\''];
     let mut seen = HashSet::new();
     body.split(char::is_whitespace)
-        .filter_map(|run| run.strip_prefix('@'))
+        .filter_map(|run| run.strip_prefix(OPENERS).unwrap_or(run).strip_prefix('@'))
+        .map(|handle| handle.trim_end_matches(CLOSERS))
         .filter(|handle| {
             let b = handle.as_bytes();
             b.len() > 5
@@ -368,7 +372,7 @@ impl Service {
     }
 
     /// The players `body` mentions who may read `repository`, in mention order; an unknown handle,
-    /// the actor's own and a repeated player are left out. A body without a mention calls nobody.
+    /// and the actor's own are left out. A body without a mention calls nobody.
     async fn resolve_mentions(&self, actor: &str, repository: &str, body: &str) -> Result<Vec<String>, Error> {
         let handles = mentioned_handles(body);
         if handles.is_empty() {
@@ -376,12 +380,11 @@ impl Service {
         }
         let lookups = handles.into_iter().map(|h| self.directory().find_by_handle(h.to_string()));
         let found = futures::future::try_join_all(lookups).await.map_err(directory_unavailable)?;
-        let mut seen = HashSet::new();
         let players: Vec<String> = found
             .into_iter()
             .flatten()
             .map(|summary| summary.player_id)
-            .filter(|id| !id.eq_ignore_ascii_case(actor) && seen.insert(id.to_ascii_lowercase()))
+            .filter(|id| !id.eq_ignore_ascii_case(actor))
             .collect();
         let reads = futures::future::try_join_all(players.iter().map(|id| self.may_read(id, repository))).await?;
         Ok(players.into_iter().zip(reads).filter_map(|(id, read)| read.then_some(id)).collect())

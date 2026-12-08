@@ -10,7 +10,13 @@ fn a_mention_is_at_sign_after_whitespace_then_a_handle_ending_in_four_digits() {
     assert_eq!(mentioned_handles("see\n@Ann#0001\t@Zoë#0042"), vec!["Ann#0001", "Zoë#0042"]);
     assert!(mentioned_handles("a@b#1234").is_empty(), "an @ inside a word");
     assert!(mentioned_handles("mail me@Bob#1234").is_empty());
-    for not_a_handle in ["@Bob#123", "@Bob#12345", "@#1234", "@Bob1234", "@Bob#12a4", "@Bob#1234,", "@", "Bob#1234"] {
+    for punctuated in ["@Bob#1234,", "@Bob#1234.", "(@Bob#1234)", "\"@Bob#1234\"", "[@Bob#1234]:", "'@Bob#1234'?", "{@Bob#1234}!"] {
+        assert_eq!(mentioned_handles(punctuated), vec!["Bob#1234"], "{punctuated}");
+    }
+    for mid_word in ["x(@Bob#1234", "((@Bob#1234", "x\"@Bob#1234\"", "@Bob#1234,x", "@Bob#1234-"] {
+        assert!(mentioned_handles(mid_word).is_empty(), "{mid_word}");
+    }
+    for not_a_handle in ["@Bob#123", "@Bob#12345", "@#1234", "@Bob1234", "@Bob#12a4", "@Bob#123.", "@", "Bob#1234"] {
         assert!(mentioned_handles(not_a_handle).is_empty(), "{not_a_handle}");
     }
     assert_eq!(mentioned_handles("@Bob#1234 @bob#1234 @BOB#1234 @Bob#1234"), vec!["Bob#1234"], "repeats count once");
@@ -114,6 +120,29 @@ async fn commented_names_the_readable_mentions_the_reviewers_and_the_draft_flag(
         assert_eq!(down.unwrap_err().status, Status::Unavailable, "an authz outage on a mention");
         assert_eq!(comment_count(&p, &mr.id).await, 3, "a refused comment writes nothing");
         assert_eq!(events_of(&p, "review.commented", &mr.id).await.len(), 3);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_comment_on_a_draft_says_draft_and_names_the_reviewers() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let (author, rex) = (player(), player());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        for who in [&author, &rex] {
+            f.authz.grant_read(who, &repository);
+        }
+        f.directory.insert(&author, "Ann#0001");
+        f.directory.insert(&rex, "Rex#0002");
+        let mr = create_with(&f, &author, &repository, &target, 1, &["Rex#0002"]).await;
+        comment_on(&f, &author, &mr.id, "Not ready yet.", "").await.unwrap();
+        let events = events_of(&p, "review.commented", &mr.id).await;
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["draft"], 1, "the draft flag is read from the row, not hard-coded");
+        assert_eq!(strings(&events[0]["reviewer_ids"]), vec![rex.clone()]);
     })
     .await;
 }
