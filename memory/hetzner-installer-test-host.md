@@ -1,14 +1,18 @@
 ---
 name: hetzner-installer-test-host
-description: "Installer test host — ssh alias hetzner (CentOS Stream 10, Docker); Swarog monolith in Docker is loreserver's IdP there; live run passed 2026-12-01"
+description: "Lore test host — ssh alias hetzner (CentOS Stream 10); since 2026-12-08 native Swarog + portal behind Caddy (lore/swarog.arcx.dev); old Docker tree and DB left in place"
 metadata:
   node_type: memory
   type: project
   originSessionId: 8214c2ca-dbe5-496f-9b45-71068b5bf051
-  modified: 2026-12-08T11:14:40.134Z
+  modified: 2026-12-08T21:27:54.665Z
 ---
 
-Host: `ssh hetzner` (159.69.137.186), CentOS Stream 10 with Docker. Swarog monolith runs from /opt/swarog (compose, self-signed cert on the bare IP, TLS_MODE=files). loreserver runs natively (systemd `loreserver`, /opt/loreserver/config/local.toml, ports 41337/41339) with Swarog as its IdP; setup is in docs/reference/lore.md. p4d (1666) and forgejo (3000) are not ours.
+Host: `ssh hetzner` (159.69.137.186), CentOS Stream 10.
+
+Since 2026-12-08 (lore-deploy-installer plan, live and working): native systemd units swarog, swarog-portal, swarog-caddy, loreserver. Caddy 443: lore.arcx.dev -> portal 127.0.0.1:8081, swarog.arcx.dev -> Swarog 127.0.0.1:8080. Config /etc/swarog/{swarog.env,install.conf,portal.env,bridge.env}; binaries /opt/swarog/bin; source /opt/swarog-src is not git (update with `git archive HEAD <files> | ssh hetzner "tar -x -C /opt/swarog-src"`, build `~/.cargo/bin/cargo build --release -p <crate>` there). Postgres is the swarog-postgres-1 Docker container, db swarog. loreserver gRPC is plaintext http://127.0.0.1:41337 (41339 is HTTP health). Debug the portal via `journalctl -u swarog-portal` (logs every request and each Not found cause). Owner account lukasz#8539 has role creator on both repos (granted by hand; existing repos registered by hand). Owner 2026-12-08: leave the old gamebackend DB, old Docker tree /opt/swarog compose and old password as they are — no cleanup ("nie bedzie czyscic hetznera").
+
+Older setup (before 2026-12-08): Swarog monolith from /opt/swarog (compose, self-signed cert on the bare IP, TLS_MODE=files). loreserver runs natively (systemd `loreserver`, /opt/loreserver/config/local.toml, ports 41337/41339) with Swarog as its IdP; setup is in docs/reference/lore.md. p4d (1666) and forgejo (3000) are not ours.
 
 State 2026-12-01: lore-live-monolith plan done (d545edc5); the live monolith run passed (writer push, reader push refused). arc-lore-auth and arcloreweb are deleted (owner approved). The test-register API key and "Test game" client stay until the owner's full redeploy. Admin password is in /root/swarog-admin.pw; helper scripts /root/portal-act.sh. Test players: iniside@test.local and reader@test.local, password qwerty (test host; owner allowed sharing).
 
