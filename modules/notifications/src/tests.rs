@@ -1283,17 +1283,23 @@ async fn a_faulting_handler_is_uncounted_and_backed_off() {
     assert_eq!(rows_of(&pool, &pid).await.len(), 1);
     assert_subscription_unpoisoned(&pool, WALLET_CHANGED_SUB.id).await;
 
-    let (state, failures, last_error, backed_off): (String, i32, Option<String>, Option<bool>) =
-        sqlx::query_as(
-            "SELECT state, consecutive_failures, last_error, \
-                    next_attempt_at > $2::timestamptz \
-               FROM asyncevents.subscriptions WHERE subscription_id = $1",
-        )
-        .bind(DECOY_SUB)
-        .bind(&before_delivery)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let (state, failures, last_error, written_now, backed_off): (
+        String,
+        i32,
+        Option<String>,
+        bool,
+        Option<bool>,
+    ) = sqlx::query_as(
+        "SELECT state, consecutive_failures, last_error, \
+                updated_at > $2::timestamptz, \
+                next_attempt_at - updated_at >= interval '1 second' \
+           FROM asyncevents.subscriptions WHERE subscription_id = $1",
+    )
+    .bind(DECOY_SUB)
+    .bind(&before_delivery)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert_eq!(state, "active", "one failure backs off, it does not pause yet");
     // At least one, not exactly one: the 1 s backoff is wall-clock, and a drain pass over all
     // the module's subscriptions can outlast it, so `deliver_all`'s closing pass may retry
@@ -1305,13 +1311,20 @@ async fn a_faulting_handler_is_uncounted_and_backed_off() {
     );
     assert!(last_error.is_some(), "the failure is recorded, not swallowed");
     // The count above tolerates retries, so it alone cannot show a backoff was set. Each
-    // failure sets next_attempt_at to now() + backoff with now() later than the stamp read
-    // before delivery, so the last one lands after the stamp however many retries ran; the
-    // comparison stays in SQL so only the database clock is involved.
+    // failure writes next_attempt_at = now() + backoff and updated_at = now() in one UPDATE,
+    // so the last failure's row has a gap of at least the 1 s minimum backoff
+    // (`BACKOFF_MIN_SECS` in core/asyncevents/src/worker.rs) however many retries ran, and an
+    // updated_at past the stamp read before delivery ties that write to this delivery. Both
+    // comparisons stay in SQL so only the database clock is involved.
+    assert!(
+        written_now,
+        "the decoy row is written by this delivery, after the stamp read before it"
+    );
     assert_eq!(
         backed_off,
         Some(true),
-        "a failure sets next_attempt_at past the delivery start (None = never set)"
+        "a failure sets next_attempt_at at least the 1 s minimum backoff past its write \
+         (None = never set, Some(false) = set without a backoff)"
     );
 
     reset_subscription(&pool, DECOY_SUB).await;
