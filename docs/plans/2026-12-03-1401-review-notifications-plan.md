@@ -83,6 +83,10 @@ screen 16, lock rows ("asked you to release", "released the lock"), the merger's
    limit in `docs/todo/review.md`. Matched in comment bodies and review bodies. At most `MAX_MENTIONS` = 10 distinct handles are resolved; more are ignored. An unknown
    handle and the actor's own are ignored. A Directory or authz outage fails the comment Unavailable (no silent
    loss); a body with no mention calls neither.
+   *Erratum 2026-12-08 (owner, after the 11a review):* sentence punctuation around a mention does not hide it.
+   The `@` may also follow one opening `(`, `[`, `{`, `"` or `'`, and ASCII punctuation trailing the four
+   digits (`.`, `,`, `;`, `:`, `!`, `?`, `)`, `]`, `}`, `"`, `'`) is not part of the handle, so
+   `@Bob#1234,` and `(@Bob#1234)` name Bob#1234. `a@b#1234` is still not a mention.
 3. **Additive event fields**, each `#[serde(default)]`: `Commented.reviewer_ids`, `Commented.mentioned_ids`,
    `Commented.draft`, `Reviewed.mentioned_ids`. Version stays 1. `Commented.draft` and `reviewer_ids` are read
    from the store inside the write transaction, after `begin_write`'s lock (as `set_reviewers` reads

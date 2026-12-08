@@ -84,8 +84,6 @@ fn struct_fields(topic: &str) -> BTreeSet<&'static str> {
     }
 }
 
-/// A field the sample omits (a `skip_serializing_if` sampled as its skipped value) never
-/// reaches the golden, so every struct field must be a key of its sample.
 #[test]
 fn a_retained_payload_without_the_additive_fields_parses_with_defaults() {
     for (topic, _, mut value) in crate::golden_samples() {
@@ -108,6 +106,8 @@ fn a_retained_payload_without_the_additive_fields_parses_with_defaults() {
     }
 }
 
+/// A field the sample omits (a `skip_serializing_if` sampled as its skipped value) never
+/// reaches the golden, so every struct field must be a key of its sample.
 #[test]
 fn golden_samples_carry_every_struct_field() {
     for (topic, _, value) in crate::golden_samples() {
