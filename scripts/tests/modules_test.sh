@@ -29,8 +29,8 @@ features_of() { sed -n 's/^features=//p' <<<"$out"; }
 
 run_modules --profile profile-lore
 if [ "$rc" = 0 ] && [ "$(features_of)" = profile-lore ] \
-  && [ "$(sorted "$(modules_of)")" = "$(sorted "$base lore review audit")" ]; then
-  pass "profile-lore resolves to base + lore, review, audit"
+  && [ "$(sorted "$(modules_of)")" = "$(sorted "$base lore review audit notifications")" ]; then
+  pass "profile-lore resolves to base + lore, review, audit, notifications"
 else
   fail "profile-lore: rc=$rc out=$out err=$err"
 fi
@@ -173,7 +173,7 @@ if swarog_env_check_features "$old" profile-lore 2>"$tmp/err"; then
 else
   grep -q 'set SWAROG_FEATURES in' "$tmp/err" && pass "a different selection is refused with the edit instruction" || fail "refusal text: $(cat "$tmp/err")"
 fi
-swarog_env_check_features "$tmp/lore.env" "audit,lore,review" 2>/dev/null && pass "the same module set under another spelling passes" || fail "lore set spelled as modules refused"
+swarog_env_check_features "$tmp/lore.env" "audit,lore,notifications,review" 2>/dev/null && pass "the same module set under another spelling passes" || fail "lore set spelled as modules refused"
 swarog_env_check_features "$tmp/none.env" profile-game && pass "a missing env file passes the rule" || fail "missing file refused"
 
 swarog_select --recorded "lore,review" </dev/null
@@ -252,8 +252,8 @@ run_install "$tmp/d2" --profile profile-game
   && pass "docker-install refuses a selection .env does not record, before building, with the edit instruction" \
   || fail "docker-install mismatch: rc=$rc built=$built $(cat "$tmp/out")"
 
-run_install "$tmp/d2" --modules review,audit
-[ "$rc" = 0 ] && [ "$built" = "build SWAROG_FEATURES=audit,lore,review" ] \
+run_install "$tmp/d2" --modules review,audit,notifications
+[ "$rc" = 0 ] && [ "$built" = "build SWAROG_FEATURES=audit,notifications,lore,review" ] \
   && pass "docker-install --modules with the recorded module set builds its closure" \
   || fail "docker-install --modules: rc=$rc built=$built $(cat "$tmp/out")"
 

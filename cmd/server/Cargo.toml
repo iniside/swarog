@@ -34,8 +34,8 @@ path = "src/main.rs"
 default = ["profile-full"]
 # desc: every module and the dev demo SPA (the default build)
 profile-full = ["config", "characters", "inventory", "audit", "rating", "match", "leaderboard", "wallet", "notifications", "mail", "friends", "groups", "storage", "party", "lore", "review", "webui"]
-# desc: a Lore server: repositories, merge-request review and the audit ledger
-profile-lore = ["lore", "review", "audit"]
+# desc: a Lore server: repositories, merge-request review, review notifications and the audit ledger
+profile-lore = ["lore", "review", "audit", "notifications"]
 # desc: a game backend: every game module, the audit ledger and mail, no Lore
 profile-game = ["config", "characters", "inventory", "audit", "rating", "match", "leaderboard", "wallet", "notifications", "mail", "friends", "groups", "storage", "party"]
 config = ["dep:config"]

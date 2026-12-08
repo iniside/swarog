@@ -281,7 +281,7 @@ can seed one admin with a prompted password. It never overwrites an existing `.e
 The module set is chosen at build time by the Cargo features of `cmd/server`. The base modules (the
 `# base:` line of `cmd/server/Cargo.toml`) are always built; `--profile` picks one of `profile-full`
 (every module and the dev demo SPA, the default), `profile-game` (every game module, audit and mail, no
-Lore) or `profile-lore` (lore, review and audit); `--modules` adds single modules plus the modules they
+Lore) or `profile-lore` (lore, review, audit and notifications); `--modules` adds single modules plus the modules they
 require. With neither flag a re-run uses the selection `.env` records as `SWAROG_FEATURES`, a first install
 on a terminal shows a menu, and otherwise the build is `profile-full`. An existing `.env` without
 `SWAROG_FEATURES` counts as `profile-full`, and a selection with another module set than the recorded one is

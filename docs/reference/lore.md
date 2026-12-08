@@ -89,7 +89,7 @@ Create in the portal a public client with grants `device_code`, `refresh_token` 
 ## Install and login
 
 `scripts/docker-install.sh <host> --profile profile-lore [--self-signed] [--lore-audience] [--admin <name>]`
-installs the monolith built with the `profile-lore` module profile (base modules plus lore, review and audit;
+installs the monolith built with the `profile-lore` module profile (base modules plus lore, review, audit and notifications;
 `scripts/native-install.sh` takes the same options). It always writes `LORE_LOGIN_AUDIENCE=lore-cli`; `--lore-audience` additionally writes `LORE_AUDIENCE`,
 `LORE_RESOURCE_TEMPLATE` and `LORE_ROOT_DOMAINS` derived from `<host>`. `--self-signed` needs root.
 
