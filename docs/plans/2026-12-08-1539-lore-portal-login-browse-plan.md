@@ -131,6 +131,28 @@ Workspace:
 - **D10 Config** is typed and read once in the portal's `main`: issuer URL, client id, client secret (from env, never
   argv or logs), redirect URI, Lore gRPC URL, optional CA file, clone host (shown on the repo page), listen address,
   cookie-secure opt-out. Missing required config fails startup.
+- **D11 Owner decisions after Step 4 (2026-12-08).**
+  - Q15: ahead/behind stay as the Step 4b formula and are labelled "since fork" in the branches view. Counting from a
+    real merge base is a todo (`docs/todo/lore.md`).
+  - Q16: the portal never shows content from a linked repository. A linked entry (a tree node, tree revision, diff
+    change or conflict whose `link_repository_index` is not 0) is shown, at most, as a link: when the announced
+    partition maps to a repository id, the entry links to that repository's portal page (like a git submodule on
+    GitHub), named from the user's `RepositoryList` when it is there; when it does not map, the folder name is shown
+    with a "linked from another repository" note (and the repository name when known). No call is ever made with a
+    linked partition. One shared predicate in `portal/src/lore/` decides "linked" for every stream.
+  - Q1: optional `PORTAL_DEPLOYMENT_NAME` (read once in `main`, unset shows "—") names the deployment on the sign-in
+    page and in the shell, as `ADMIN_DEPLOYMENT_NAME` does in the admin.
+  - Q6: sign-out lives in the account menu (the top-bar avatar button the mockups already have); the mockups gain
+    that menu (the signed-in handle and "Sign out") before the views are built.
+  - Q2: `POST /login` is rate-limited per client IP (token bucket mirroring the admin login limiter: 5/s, burst 20;
+    the client IP is the TCP peer, or `X-Forwarded-For` only when the peer is a configured trusted proxy). Over the
+    limit answers 429 and stores no pre-login entry.
+  - Q7: a refresh answered 429, or with OAuth `temporarily_unavailable` or `slow_down`, is an outage under the D4
+    erratum (the session stays), never a refusal.
+  - Q9: listings are bounded by count as well as time: the tree view reads one folder level per request, and every
+    listing (repositories, branches, tree level) keeps at most 1,000 entries and says when it was cut.
+  - Q3 (expired entries swept only at the cap) and Q5 (SESSION_IDLE 12 h should be configurable) are todos; Q4 (fake
+    issuer checked against accounts) is not done; Step 7 covers the real issuer.
 
 ## Steps
 
@@ -202,6 +224,11 @@ harness from the lore-wire server modules.
 4b: `RevisionInfo`, `RevisionDiff`, `BranchRevisionList`, `LockService.Query`, ahead/behind per branch
 (`BranchRevisionList(branch)`; behind = `BranchRevisionList(source = default tip, target = fork point)`; "100+"
 from `has_more`).
+4c (owner decisions D11, auth side): Q7 refresh 429/`temporarily_unavailable`/`slow_down` as an outage; Q2
+per-IP limit on `POST /login`; Q1 `PORTAL_DEPLOYMENT_NAME` config (typed, read in `main`, passed to the views).
+4d (owner decisions D11, Lore side): Q16 linked entries in the tree and the diff through one shared predicate, with
+the partition-to-repository mapping verified against Lore before it is used; Q9 tree read per folder level and the
+1,000-entry cut on every listing.
 
 Invariants: D6, D7. Every call is per repository with that repository's exchanged token; `RepositoryList` with the
 login token.
@@ -218,6 +245,10 @@ attribution column), `file-asset.html` (metadata, lock state read-only, no lock 
 5b: `history.html`, `revision.html` (DiffView, D8), `branches.html` (ahead/behind).
 
 Each page follows its mockup's layout and data (memory `follow-uilayout-mockup-faithfully`); elements belonging to
+5.0: the mockups' account menu (D11 Q6): the avatar button opens a menu with the signed-in handle and "Sign out",
+in every `UILayout/portal/*.html` page that has the button; then the shell uses it and the sidebar sign-out goes.
+Also per D11: the branches view labels ahead/behind "since fork"; linked entries render as links or noted folders
+(Q16); a cut listing says so (Q9); the deployment name shows on the sign-in page and in the shell (Q1).
 excluded features (review, lock buttons, attribution toggle, anonymous banner) are left out and listed in the step
 report. Tests: per page a render test over fake data (golden-free: asserts the data present and HTML escaped).
 Verification: `cargo test -p portal`.

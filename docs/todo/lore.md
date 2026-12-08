@@ -51,6 +51,23 @@ _None._
   an operator import (id, name, owner) in the Repositories page, or a bridge reconcile that offers loreserver's
   unregistered repositories.
 
+### Known limits (lore-portal-login-browse step 4b)
+
+- [ ] **Ahead/behind count from the fork point, not a merge base**
+  Owner 2026-12-08 (plan D11 Q15): the portal's branches view counts ahead/behind from the branch's fork point
+  (`stack[0]`, written once when the branch is created, never moved), labelled "since fork". After a merge either way
+  the numbers stay as they were at the fork. Wanted: count from the real common ancestor (Lore has
+  `find_common_ancestor_from_branch_points` in `lore-revision/src/branch.rs`; whether an RPC exposes it is unchecked).
+  Branches forked from a non-default branch get no count today.
+
+### Known limits (lore-portal-login-browse step 3a)
+
+- [ ] **Expired portal sessions and pre-login entries are swept only at the cap**
+  Owner 2026-12-08 (plan D11 Q3): `portal/src/session.rs` removes expired entries only when a map reaches its
+  10,000 cap; expiry is checked on every read, so this holds memory, not access. Wanted: a periodic sweep.
+- [ ] **Portal session idle time is a constant**
+  Owner 2026-12-08 (plan D11 Q5): `SESSION_IDLE` is a fixed 12 h in the portal; it should be configurable.
+
 ### Known limits (lore-admin-pages step 9k)
 
 - [ ] **No Billing page data**
