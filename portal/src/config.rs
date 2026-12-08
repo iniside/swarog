@@ -22,6 +22,11 @@ pub(crate) const CALLBACK_PATH: &str = "/callback";
 pub(crate) const LORE_GRPC_URL: &str = "PORTAL_LORE_GRPC_URL";
 /// Optional PEM file whose certificates replace the system roots for an `https` loreserver.
 pub(crate) const LORE_GRPC_CA_FILE: &str = "PORTAL_LORE_GRPC_CA_FILE";
+/// A repository's resource URL at the issuer with `{id}` where its hex id goes, the same value as
+/// Swarog's `LORE_RESOURCE_TEMPLATE`: the resource the token exchange asks a repository's token for.
+pub(crate) const LORE_RESOURCE_TEMPLATE: &str = "PORTAL_LORE_RESOURCE_TEMPLATE";
+/// The placeholder of [`LORE_RESOURCE_TEMPLATE`] a repository's id replaces.
+pub(crate) const RESOURCE_ID_PLACEHOLDER: &str = "{id}";
 /// The host users clone from, shown on a repository page.
 pub(crate) const CLONE_HOST: &str = "PORTAL_CLONE_HOST";
 /// The socket address the portal listens on.
@@ -42,6 +47,7 @@ pub(crate) struct Config {
     pub(crate) redirect_uri: Url,
     pub(crate) lore_grpc_url: Url,
     pub(crate) lore_grpc_ca_file: Option<PathBuf>,
+    pub(crate) lore_resource_template: String,
     pub(crate) clone_host: String,
     pub(crate) listen: SocketAddr,
     pub(crate) cookie_secure: bool,
@@ -109,6 +115,8 @@ impl Config {
         if lore_grpc_ca_file.is_some() && lore_grpc_url.scheme() != "https" {
             return Err(invalid(LORE_GRPC_CA_FILE, format!("needs an https {LORE_GRPC_URL}")));
         }
+        let lore_resource_template = required(LORE_RESOURCE_TEMPLATE)?;
+        resource_template(&lore_resource_template).map_err(|reason| invalid(LORE_RESOURCE_TEMPLATE, reason))?;
         let clone_host = required(CLONE_HOST)?;
         let listen = required(LISTEN_ADDR)?
             .parse::<SocketAddr>()
@@ -132,12 +140,32 @@ impl Config {
             redirect_uri,
             lore_grpc_url,
             lore_grpc_ca_file,
+            lore_resource_template,
             clone_host,
             listen,
             cookie_secure,
             trusted_proxies,
             deployment_name,
         })
+    }
+
+    /// The resource the token exchange asks for to reach the repository whose hex id is `id`.
+    pub(crate) fn repo_resource(&self, id: &str) -> String {
+        self.lore_resource_template.replacen(RESOURCE_ID_PLACEHOLDER, id, 1)
+    }
+}
+
+/// Checks `template`: it holds [`RESOURCE_ID_PLACEHOLDER`] exactly once, and with an id there
+/// it is an http or https URL.
+fn resource_template(template: &str) -> Result<(), String> {
+    let count = template.matches(RESOURCE_ID_PLACEHOLDER).count();
+    if count != 1 {
+        return Err(format!("it holds {RESOURCE_ID_PLACEHOLDER} {count} times, not once"));
+    }
+    let url = Url::parse(&template.replacen(RESOURCE_ID_PLACEHOLDER, "0", 1)).map_err(|e| e.to_string())?;
+    match url.scheme() {
+        "http" | "https" => Ok(()),
+        other => Err(format!("scheme `{other}` is not http or https")),
     }
 }
 

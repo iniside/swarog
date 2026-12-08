@@ -34,6 +34,7 @@ fails startup. A blank value counts as unset.
 | `PORTAL_OIDC_REDIRECT_URI` | **Required.** `http` or `https`; its path must be `/callback`. Registered on the client byte for byte. |
 | `PORTAL_LORE_GRPC_URL` | **Required.** loreserver's gRPC URL; `http` is h2c, `https` is TLS. |
 | `PORTAL_LORE_GRPC_CA_FILE` | Optional. A PEM file whose certificates replace the system roots; needs an `https` gRPC URL. |
+| `PORTAL_LORE_RESOURCE_TEMPLATE` | **Required.** A repository's resource URL with `{id}` where its hex id goes, the same value as Swarog's `LORE_RESOURCE_TEMPLATE` (e.g. `https://swarog.example/lore/repo/{id}`). It holds `{id}` exactly once and is an `http` or `https` URL, else startup fails. |
 | `PORTAL_CLONE_HOST` | **Required.** The host shown in a repository's clone command. |
 | `PORTAL_LISTEN_ADDR` | **Required.** The socket address to listen on (`ip:port`). |
 | `PORTAL_COOKIE_SECURE` | Optional, default on. `0`, `false` or `off` drops the cookies' `Secure` flag (local development; logged as a warning); `1`, `true`, `on` keep it; anything else fails startup. |
@@ -54,7 +55,9 @@ Create the portal's client in the admin's Clients page ([accounts-oidc](accounts
 Sign-in is the authorization code grant with PKCE S256, `state` and `nonce`; the ID token is checked against the
 issuer's JWKS (ES256, issuer, audience = the client id, nonce). The repositories list calls loreserver's
 `RepositoryList` with the login access token; every other call uses a token exchanged per repository with
-`resource` = the repository's id, cached in the session until it or the login token expires.
+`resource` = `PORTAL_LORE_RESOURCE_TEMPLATE` with the repository's hex id in `{id}` (Swarog refuses any
+other resource with `invalid_target`), cached per repository id in the session until it or the login token
+expires.
 
 ## Deploy requirements on loreserver
 

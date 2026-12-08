@@ -30,7 +30,7 @@ impl From<AuthError> for RepoError {
     }
 }
 
-/// The session's token for `repository` (its resource id) at `now`: the cached one while it
+/// The session's token for `repository` (its hex id) at `now`: the cached one while it
 /// lives, else a fresh exchange, cached until it or the login access token expires, whichever
 /// comes first. A failed exchange is not cached.
 pub(crate) async fn repo_token(
@@ -46,10 +46,11 @@ pub(crate) async fn repo_token(
         let login = session.login.lock().await;
         (login.access_token.clone(), login.expires)
     };
-    let tokens = match portal.issuer.exchange(&portal.config, &access_token, repository).await {
+    let resource = portal.config.repo_resource(repository);
+    let tokens = match portal.issuer.exchange(&portal.config, &access_token, &resource).await {
         Ok(tokens) => tokens,
         Err(error) => {
-            tracing::warn!("the token exchange for repository {repository} failed: {error}");
+            tracing::warn!("the token exchange for repository {repository} ({resource}) failed: {error}");
             return Err(error.into());
         }
     };

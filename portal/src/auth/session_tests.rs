@@ -181,6 +181,23 @@ async fn a_denied_or_unknown_repository_is_not_found_and_not_cached() {
 }
 
 #[tokio::test]
+async fn the_issuer_admits_the_repository_resource_url_and_refuses_a_bare_id() {
+    let issuer = FakeIssuer::start().await;
+    let (app, portal) = app(&issuer);
+    let id = sign_in(&app).await;
+    let access_token = session(&portal, &id).login.lock().await.access_token.clone();
+
+    match portal.issuer.exchange(&portal.config, &access_token, REPO).await {
+        Err(AuthError::Refused(code)) => assert_eq!(code, "invalid_target"),
+        Err(other) => panic!("a bare id: {other:?}"),
+        Ok(_) => panic!("a bare id was admitted"),
+    }
+    let resource = portal.config.repo_resource(REPO);
+    assert_eq!(resource, format!("https://swarog.example/lore/repo/{REPO}"));
+    portal.issuer.exchange(&portal.config, &access_token, &resource).await.expect("the resource URL is admitted");
+}
+
+#[tokio::test]
 async fn two_requests_due_together_refresh_once_and_the_session_survives() {
     let issuer = FakeIssuer::start().await;
     let (app, portal) = app(&issuer);
@@ -266,17 +283,17 @@ async fn a_full_exchange_cache_drops_expired_tokens_first_then_everything() {
         }
     }
 
-    repo_token(&portal, &session, "first-new", now).await.unwrap();
+    repo_token(&portal, &session, "f1", now).await.unwrap();
     {
         let exchanged = session.exchanged.lock().unwrap();
         assert_eq!(exchanged.len(), MAX_EXCHANGED);
         assert!(!exchanged.contains_key("expired"), "the expired token went first");
-        assert!(exchanged.contains_key("live-1") && exchanged.contains_key("first-new"));
+        assert!(exchanged.contains_key("live-1") && exchanged.contains_key("f1"));
     }
-    repo_token(&portal, &session, "second-new", now).await.unwrap();
+    repo_token(&portal, &session, "f2", now).await.unwrap();
     let exchanged = session.exchanged.lock().unwrap();
     let left: Vec<&String> = exchanged.keys().collect();
-    assert_eq!(left, vec!["second-new"], "with every token live the cache starts over");
+    assert_eq!(left, vec!["f2"], "with every token live the cache starts over");
 }
 
 #[tokio::test]

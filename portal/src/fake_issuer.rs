@@ -29,9 +29,11 @@ use crate::session::random_token;
 pub(crate) const CLIENT_ID: &str = "lore-portal";
 pub(crate) const CLIENT_SECRET: &str = "portal-secret-value";
 pub(crate) const HANDLE: &str = "aiko.tanaka";
+/// The resource template the fake admits, as Swarog's authz does: the one test configurations set.
+pub(crate) const RESOURCE_TEMPLATE: &str = "https://swarog.example/lore/repo/{id}";
 /// A repository the signed-in user may not read: its exchange is `access_denied`.
 pub(crate) const REPO_DENIED: &str = "dddddddddddddddddddddddddddddddd";
-/// A resource the issuer does not know: its exchange is `invalid_target`.
+/// A repository the issuer does not know: its exchange is `invalid_target`.
 pub(crate) const REPO_UNKNOWN: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 const TOKEN_EXCHANGE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
 const TOKEN_TYPE_ACCESS: &str = "urn:ietf:params:oauth:token-type:access_token";
@@ -303,8 +305,9 @@ fn refresh_grant(fake: &Fake, form: &HashMap<String, String>) -> Response {
     Json(login(fake, &faults)).into_response()
 }
 
-/// A live access token for a token of [`REPO_DENIED`] (`access_denied`), [`REPO_UNKNOWN`]
-/// (`invalid_target`) or any other resource (granted).
+/// A live access token for a token of the resource [`RESOURCE_TEMPLATE`] renders for
+/// [`REPO_DENIED`] (`access_denied`), for [`REPO_UNKNOWN`] (`invalid_target`) or for any other
+/// id (granted); a resource the template does not admit, a bare id among them, is `invalid_target`.
 fn exchange_grant(fake: &Fake, form: &HashMap<String, String>) -> Response {
     fake.exchanges.fetch_add(1, Ordering::SeqCst);
     let param = |name: &str| form.get(name).map(String::as_str);
@@ -312,7 +315,7 @@ fn exchange_grant(fake: &Fake, form: &HashMap<String, String>) -> Response {
     if param("subject_token_type") != Some(TOKEN_TYPE_ACCESS) || !live {
         return refusal(StatusCode::BAD_REQUEST, "invalid_grant");
     }
-    match param("resource") {
+    match param("resource").and_then(resource_id) {
         Some(REPO_DENIED) => refusal(StatusCode::BAD_REQUEST, "access_denied"),
         Some(REPO_UNKNOWN) | None => refusal(StatusCode::BAD_REQUEST, "invalid_target"),
         Some(_) => Json(json!({
@@ -323,6 +326,15 @@ fn exchange_grant(fake: &Fake, form: &HashMap<String, String>) -> Response {
         }))
         .into_response(),
     }
+}
+
+/// The id `resource` holds in [`RESOURCE_TEMPLATE`]'s placeholder, as authz reads it: 1 to 64
+/// lowercase hex digits, else `None`.
+fn resource_id(resource: &str) -> Option<&str> {
+    let (prefix, suffix) = RESOURCE_TEMPLATE.split_once("{id}")?;
+    let id = resource.strip_prefix(prefix)?.strip_suffix(suffix)?;
+    let hex = id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+    (!id.is_empty() && id.len() <= 64 && hex).then_some(id)
 }
 
 /// Records the token and forgets it as a refresh token (RFC 7009: always 200 for its client).

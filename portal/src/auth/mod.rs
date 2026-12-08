@@ -206,7 +206,8 @@ impl Issuer {
         self.token_call(config, &[("grant_type", "refresh_token"), ("refresh_token", refresh_token)]).await
     }
 
-    /// The login `access_token` exchanged for a token of the one `resource`.
+    /// The login `access_token` exchanged for a token of the one `resource` (a URL the issuer's
+    /// resource template admits, as [`Config::repo_resource`] renders it).
     pub(crate) async fn exchange(
         &self,
         config: &Config,

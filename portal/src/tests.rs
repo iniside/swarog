@@ -22,6 +22,7 @@ pub(crate) fn complete() -> HashMap<&'static str, String> {
         (config::CLIENT_SECRET, "portal-secret-value".to_string()),
         (config::REDIRECT_URI, "https://portal.example/callback".to_string()),
         (config::LORE_GRPC_URL, "https://lore.example:41337".to_string()),
+        (config::LORE_RESOURCE_TEMPLATE, crate::fake_issuer::RESOURCE_TEMPLATE.to_string()),
         (config::CLONE_HOST, "lore.example".to_string()),
         (config::LISTEN_ADDR, "127.0.0.1:0".to_string()),
     ])
@@ -60,6 +61,10 @@ fn unusable_values_fail_naming_the_variable() {
         (config::REDIRECT_URI, "ftp://portal.example/callback"),
         (config::REDIRECT_URI, "https://portal.example/oidc/callback"),
         (config::LORE_GRPC_URL, "lore.example:41337"),
+        (config::LORE_RESOURCE_TEMPLATE, "https://swarog.example/lore/repo/"),
+        (config::LORE_RESOURCE_TEMPLATE, "https://swarog.example/lore/{id}/repo/{id}"),
+        (config::LORE_RESOURCE_TEMPLATE, "ftp://swarog.example/lore/repo/{id}"),
+        (config::LORE_RESOURCE_TEMPLATE, "swarog.example/lore/repo/{id}"),
         (config::LISTEN_ADDR, "localhost"),
         (config::COOKIE_SECURE, "maybe"),
     ];
@@ -71,6 +76,13 @@ fn unusable_values_fail_naming_the_variable() {
             other => panic!("{name}={value}: {other:?}"),
         }
     }
+}
+
+#[test]
+fn a_repository_resource_is_the_template_with_the_id_in_its_placeholder() {
+    let config = load(&complete()).expect("complete config");
+    let resource = config.repo_resource("0123456789abcdef0123456789abcdef");
+    assert_eq!(resource, "https://swarog.example/lore/repo/0123456789abcdef0123456789abcdef");
 }
 
 #[test]
