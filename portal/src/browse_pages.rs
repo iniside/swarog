@@ -171,24 +171,10 @@ async fn folder_page(portal: &Portal, session: &Session, id: &str, folder: &str)
         if !folder.is_empty() && tree.listing.entries.is_empty() {
             return Err(BrowseError::NotFound);
         }
-        // A cut level may hold its README past the cut, so the level is searched for it. A README
-        // that cannot be found or read leaves the folder without one; it never fails the page.
-        let past_cut;
-        let readme_node = match pages::readme_node(&tree) {
-            Some(node) => Some(node),
-            None if tree.listing.cut => {
-                past_cut = match opened.find(folder, pages::is_readme).await {
-                    Ok(Lookup::Found(node)) => Some(node),
-                    Ok(Lookup::Missing | Lookup::TooLarge) => None,
-                    Err(error) => {
-                        tracing::warn!("the README could not be searched for: {error}");
-                        None
-                    }
-                };
-                past_cut.as_ref()
-            }
-            None => None,
-        };
+        // Only the listed entries are looked at for a README: searching a cut level past its cut
+        // would cost every view of the folder a scan of the whole level. A README that cannot be
+        // read leaves the folder without one; it never fails the page.
+        let readme_node = pages::readme_node(&tree);
         let mut readme = None;
         if let Some(address) = readme_node.and_then(|n| n.address.clone()) {
             match opened.repo.content(address).await {
@@ -288,7 +274,8 @@ enum Built {
     Text(pages::FileTextPage),
     Asset(pages::FileAssetPage),
     /// Not in the first [`crate::lore::LISTING_CAP`] entries of its folder's level, nor in the
-    /// level's first [`crate::lore::SCAN_BOUND`] messages: the folder is too large to search.
+    /// level's first [`crate::lore::SCAN_BOUND`] messages or within [`crate::lore::SCAN_TIME`]: the
+    /// folder is too large to search.
     PastCut,
 }
 

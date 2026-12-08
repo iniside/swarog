@@ -247,6 +247,7 @@ fn a_cut_folder_without_its_readme_in_the_first_entries_claims_no_readme() {
         let tree = tree(vec![node("a.txt", NodeType::File, 1, 1)], cut);
         let page = render("repo-files.html", &pages::files(folder_input(&tree, "", &known, None)));
         assert_eq!(page.contains("No README in this folder"), claimed, "cut {cut}: {page}");
+        assert_eq!(page.contains("too large to check for a README"), cut, "cut {cut}: {page}");
     }
 }
 
@@ -256,7 +257,7 @@ fn the_state_pages_say_what_failed_and_the_shell_has_the_account_menu() {
         (StateKind::NotFound, "Not found", false),
         (StateKind::Unavailable, "Lore is not answering", true),
         (StateKind::Failed, "Could not load this page", true),
-        (StateKind::PastCut, "Not in the first 1,000 entries", false),
+        (StateKind::PastCut, "This folder is too large to search", false),
     ] {
         let page = render("state.html", &pages::state(user(), kind));
         assert!(page.contains(heading), "{page}");

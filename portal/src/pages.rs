@@ -176,7 +176,7 @@ pub(crate) fn is_file_at(node: &TreeNode, path: &str) -> bool {
 }
 
 /// Whether `node` is a `README.md` (any case) file.
-pub(crate) fn is_readme(node: &TreeNode) -> bool {
+fn is_readme(node: &TreeNode) -> bool {
     node.node_type == NodeType::File as i32 && base_name(&node.path).eq_ignore_ascii_case("README.md")
 }
 
@@ -247,6 +247,9 @@ pub(crate) struct FilesPage {
     readme_name: Option<String>,
     /// The folder has no README to show and its level was read whole, so it has none.
     no_readme: bool,
+    /// The folder's level is cut and no README is among its listed entries: the page says the
+    /// folder is too large to check for one, as the level past its cut is never searched for it.
+    readme_unchecked: bool,
 }
 
 /// What a folder page is built from.
@@ -258,7 +261,7 @@ pub(crate) struct FolderInput<'a> {
     pub(crate) tree: &'a Tree,
     /// The repositories the user may read, to name a link's target.
     pub(crate) known: &'a [ListedRepository],
-    /// The folder's README node: in `tree`, or found past the cut of a cut level.
+    /// The folder's README node among the listed entries of `tree`.
     pub(crate) readme_node: Option<&'a TreeNode>,
     /// The README's markdown source, when the folder has one and it read as text.
     pub(crate) readme: Option<&'a str>,
@@ -330,8 +333,9 @@ pub(crate) fn files(input: FolderInput<'_>) -> FilesPage {
         summary,
         cap: CAP,
         cut: tree.listing.cut,
-        // A cut level may hold its README past the cut: the page then claims nothing.
+        // A cut level may hold its README past the cut: the page then claims none.
         no_readme: readme.is_none() && !tree.listing.cut,
+        readme_unchecked: readme_node.is_none() && tree.listing.cut,
         readme: readme.map(crate::markdown::render),
         readme_href: readme_node.map(|n| format!("{}/blob/{}", repo.href, encode_path(&n.path))),
         readme_name: readme_node.map(|n| base_name(&n.path).to_string()),
@@ -493,9 +497,9 @@ pub(crate) fn state(user: User, kind: StateKind) -> StatePage {
         }
         StateKind::PastCut => (
             "denied",
-            "Not in the first 1,000 entries",
-            "This folder has more than 1,000 entries and the portal reads only the first 1,000. This file is not \
-             among them, so the portal cannot show it.",
+            "This folder is too large to search",
+            "This folder has too many entries for the portal to search, and this file is not among those it \
+             read, so the portal cannot show it.",
             false,
         ),
     };
@@ -508,7 +512,8 @@ pub(crate) enum StateKind {
     Unavailable,
     Failed,
     /// A file not among the first entries of a cut level, and not found in the level's first
-    /// [`crate::lore::SCAN_BOUND`] messages either: the folder is too large to search.
+    /// [`crate::lore::SCAN_BOUND`] messages or within [`crate::lore::SCAN_TIME`] either: the
+    /// folder is too large to search.
     PastCut,
 }
 

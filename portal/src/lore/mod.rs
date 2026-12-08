@@ -55,6 +55,12 @@ pub(crate) const LISTING_CAP: usize = 1000;
 /// not without end: past this many it answers [`Lookup::TooLarge`].
 pub(crate) const SCAN_BOUND: usize = 1_000_000;
 
+/// The longest [`Lore::find`] reads one level's stream before it gives up with [`Lookup::TooLarge`].
+/// It is shorter than the request bound (10 s in [`Timeouts::DEFAULT`]) so a level too large to read
+/// in time ends as too large to search; under the request bound alone it would end as a loreserver
+/// that does not answer, the retry page, and a retry would read the same level again.
+pub(crate) const SCAN_TIME: Duration = Duration::from_secs(5);
+
 /// A listing read up to [`LISTING_CAP`] entries; `cut` when the server had more.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Listing<T> {
@@ -146,7 +152,8 @@ pub(crate) enum Lookup {
     Found(TreeNode),
     /// The level was read whole and no node of this repository matched.
     Missing,
-    /// No node matched within the level's first [`Lore::scan_bound`] messages.
+    /// No node matched within the level's first [`Lore::scan_bound`] messages, or before the
+    /// lookup's own deadline ([`SCAN_TIME`]) passed.
     TooLarge,
 }
 
@@ -184,6 +191,9 @@ pub(crate) struct Lore {
     request: Duration,
     /// The most messages [`Lore::find`] reads of one level: [`SCAN_BOUND`], smaller in tests.
     pub(crate) scan_bound: usize,
+    /// How long [`Lore::find`] reads: [`SCAN_TIME`], at most half the request bound so it always
+    /// ends first.
+    scan_time: Duration,
 }
 
 impl Lore {
@@ -192,7 +202,8 @@ impl Lore {
     /// bounded by `timeouts.request`, its dial by `timeouts.connect`. Needs a runtime.
     pub(crate) fn new(url: &Url, ca_file: Option<&Path>, timeouts: Timeouts) -> anyhow::Result<Lore> {
         let channel = channel::connect(url, ca_file, timeouts.connect)?;
-        Ok(Lore { channel, request: timeouts.request, scan_bound: SCAN_BOUND })
+        let scan_time = SCAN_TIME.min(timeouts.request / 2);
+        Ok(Lore { channel, request: timeouts.request, scan_bound: SCAN_BOUND, scan_time })
     }
 
     /// The repositories `login_token` may read, with no partition: loreserver asks Swarog's
@@ -310,9 +321,11 @@ impl Lore {
 
     /// The first node of this repository that `wanted` accepts in the folder level `query` names,
     /// read with the request [`Lore::tree`] sends and kept by no listing: the stream is read until
-    /// the match, past [`LISTING_CAP`], up to [`Lore::scan_bound`] messages. A link mount and a node
-    /// of a linked repository are never returned ([`linked`]). The level is asked for without
-    /// attribution, whatever `query` says: keeping the revisions it streams would grow with it.
+    /// the match, past [`LISTING_CAP`], up to [`Lore::scan_bound`] messages and until [`SCAN_TIME`]
+    /// after the call began, whichever comes first: either answers [`Lookup::TooLarge`]. A link
+    /// mount and a node of a linked repository are never returned ([`linked`]). The level is asked
+    /// for without attribution, whatever `query` says: keeping the revisions it streams would grow
+    /// with it.
     pub(crate) async fn find(
         &self,
         repository: &RepositoryId,
@@ -324,21 +337,25 @@ impl Lore {
         let request = self.request(tree_request(query), Some(repository), token)?;
         let mut client = ThinClientServiceClient::new(self.channel.clone());
         let bound = self.scan_bound;
+        let deadline = tokio::time::Instant::now() + self.scan_time;
         self.bounded(async move {
             let mut stream = client.revision_tree(request).await?.into_inner();
-            let mut read = 0usize;
-            while let Some(answer) = stream.message().await? {
-                read += 1;
-                if read > bound {
-                    return Ok(Lookup::TooLarge);
-                }
-                if let Some(Payload::Node(node)) = answer.payload {
-                    if linked::kind(node.node_type, node.link_repository_index) == Kind::Own && wanted(&node) {
-                        return Ok(Lookup::Found(node));
+            let scan = async {
+                let mut read = 0usize;
+                while let Some(answer) = stream.message().await? {
+                    read += 1;
+                    if read > bound {
+                        return Ok(Lookup::TooLarge);
+                    }
+                    if let Some(Payload::Node(node)) = answer.payload {
+                        if linked::kind(node.node_type, node.link_repository_index) == Kind::Own && wanted(&node) {
+                            return Ok(Lookup::Found(node));
+                        }
                     }
                 }
-            }
-            Ok(Lookup::Missing)
+                Ok::<_, Status>(Lookup::Missing)
+            };
+            tokio::time::timeout_at(deadline, scan).await.unwrap_or(Ok(Lookup::TooLarge))
         })
         .await
     }

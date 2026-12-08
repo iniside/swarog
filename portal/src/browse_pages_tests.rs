@@ -1,7 +1,7 @@
 //! The browse routes end to end over the fake issuer and the fake loreserver: a path that is not
-//! clean, a repository the user may not read, a path under a link mount, a file or README past the
-//! cut of its folder's level, a fresh branch's head, and a history page continued from a revision
-//! that is not the default branch's.
+//! clean, a repository the user may not read, a path under a link mount, a file past the cut of its
+//! folder's level and a lookup there that runs out of time, a cut folder's README, a fresh branch's
+//! head, and a history page continued from a revision that is not the default branch's.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -156,7 +156,7 @@ async fn a_file_or_folder_under_a_link_mount_is_not_found_and_its_content_never_
 fn big_folder(at_1200: RevisionTreeResponse) -> FakeLore {
     let mut level: Vec<_> = (0..1500).map(|i| node(&format!("big/f{i:04}.txt"), 0)).collect();
     level[1200] = at_1200;
-    assert!(LISTING_CAP < 1200);
+    const { assert!(LISTING_CAP < 1200) };
     let fake = lore(level);
     let blob = Fragment { flags: 0, size_payload: 5, size_content: 5 };
     fake.state.lock().unwrap().blobs.insert(vec![7; 32], (blob, b"# big".to_vec()));
@@ -179,17 +179,50 @@ async fn a_file_past_the_cut_of_its_folder_opens_and_a_missing_one_is_not_found(
 
     let (status, body) = page(&app, &format!("/r/{REPO}/blob/big/gone.txt"), &session).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    assert!(body.contains(">Not found<") && !body.contains("first 1,000"), "{body}");
+    assert!(body.contains(">Not found<") && !body.contains("too large to search"), "{body}");
+}
+
+/// Whether `fake`'s lookup, its second `RevisionTree` call, has streamed the whole level.
+fn lookup_drained(fake: &FakeLore) -> bool {
+    fake.state.lock().unwrap().drained.contains(&1)
 }
 
 #[tokio::test]
-async fn a_readme_past_the_cut_of_its_folder_is_shown() {
+async fn a_lookup_that_runs_out_of_time_says_the_folder_is_too_large_not_that_lore_is_not_answering() {
+    let issuer = FakeIssuer::start().await;
+    let fake = big_folder(node("big/past.txt", 0));
+    fake.state.lock().unwrap().endless_tree = true;
+    let (app, session) = portal(&issuer, &fake).await;
+    let path = format!("/r/{REPO}/blob/big/gone.txt");
+    let request = tokio::spawn(async move { page(&app, &path, &session).await });
+    // Once the lookup's stream has sent the whole level it never ends, so only a deadline ends the
+    // lookup; the paused clock then jumps to the earliest one instead of a real wait.
+    let drained = async {
+        while !lookup_drained(&fake) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), drained).await.expect("the lookup streamed the level");
+    tokio::time::pause();
+    let (status, body) = request.await.unwrap();
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(body.contains("This folder is too large to search"), "{body}");
+    assert!(!body.contains("Lore is not answering"), "{body}");
+    assert!(!methods(&fake).contains(&"Get"), "{:?}", fake.seen());
+}
+
+#[tokio::test]
+async fn a_cut_folder_shows_no_readme_past_its_cut_and_never_searches_for_one() {
     let issuer = FakeIssuer::start().await;
     let fake = big_folder(node("big/ReadMe.md", 0));
     let (app, session) = portal(&issuer, &fake).await;
     let (status, body) = page(&app, &format!("/r/{REPO}/tree/big"), &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains("ReadMe.md") && body.contains(">big</h1>"), "{body}");
+    assert!(body.contains("This folder is too large to check for a README"), "{body}");
+    assert!(!body.contains("ReadMe.md") && !body.contains(">big</h1>"), "the README is neither named nor shown: {body}");
+    // The level is read once, for its listing; nothing reads it past the cut.
+    assert_eq!(fake.state.lock().unwrap().trees.len(), 1);
+    assert!(!methods(&fake).contains(&"Get"), "{:?}", fake.seen());
 }
 
 #[tokio::test]
@@ -199,7 +232,7 @@ async fn a_file_past_the_scan_bound_says_so_and_a_linked_node_past_the_cut_is_no
     let (app, session) = portal_scanning(&issuer, &fake, 1100).await;
     let (status, body) = page(&app, &format!("/r/{REPO}/blob/big/past.txt"), &session).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    assert!(body.contains("Not in the first 1,000 entries") && !body.contains(">Not found<"), "{body}");
+    assert!(body.contains("This folder is too large to search") && !body.contains(">Not found<"), "{body}");
     assert!(!methods(&fake).contains(&"Get"), "{:?}", fake.seen());
 
     // What loreserver streams of a link mounted in the level: the linked repository's nodes.
@@ -218,7 +251,7 @@ async fn a_missing_file_of_a_whole_folder_is_not_found() {
     let (app, session) = portal(&issuer, &fake).await;
     let (status, body) = page(&app, &format!("/r/{REPO}/blob/small/gone.txt"), &session).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    assert!(body.contains(">Not found<") && !body.contains("first 1,000"), "{body}");
+    assert!(body.contains(">Not found<") && !body.contains("too large to search"), "{body}");
 }
 
 /// `lore` with a `main` of two revisions, m0 and m1, and `feature` forked from main at m1 with no
@@ -228,7 +261,7 @@ fn forked() -> FakeLore {
     let mut state = fake.state.lock().unwrap();
     let (main_id, feature_id) = (Bytes::from_static(b"main-id"), Bytes::from_static(b"feature-id"));
     let main = Branch { id: main_id.clone(), name: "main".to_string(), latest: sig("m1"), ..Default::default() };
-    let fork = BranchPoint { branch_id: main_id.clone(), revision_signature: sig("m1"), ..Default::default() };
+    let fork = BranchPoint { branch_id: main_id.clone(), revision_signature: sig("m1") };
     let feature = Branch {
         id: feature_id.clone(),
         name: "feature".to_string(),

@@ -238,14 +238,15 @@ async fn every_listing_keeps_the_cap_whole_and_cuts_one_more() {
     let lore = lore_at(fake.serve(None).await);
     for count in [LISTING_CAP, LISTING_CAP + 1] {
         let cut = count > LISTING_CAP;
-        let mut state = fake.state.lock().unwrap();
-        state.repositories = (0..count).map(|i| Repository { id: numbered(i), ..Default::default() }).collect();
-        state.branches = (0..count).map(|i| branch(b"id", &format!("b{i}"))).collect();
-        // A linked repository's nodes count for nothing.
-        state.tree = vec![tree_answer(Payload::Node(tree_node("lib/x", NodeType::File, 1)))];
-        let own = (0..count).map(|i| tree_answer(Payload::Node(tree_node(&format!("f{i}"), NodeType::File, 0))));
-        state.tree.extend(own);
-        drop(state);
+        {
+            let mut state = fake.state.lock().unwrap();
+            state.repositories = (0..count).map(|i| Repository { id: numbered(i), ..Default::default() }).collect();
+            state.branches = (0..count).map(|i| branch(b"id", &format!("b{i}"))).collect();
+            // A linked repository's nodes count for nothing.
+            state.tree = vec![tree_answer(Payload::Node(tree_node("lib/x", NodeType::File, 1)))];
+            let own = (0..count).map(|i| tree_answer(Payload::Node(tree_node(&format!("f{i}"), NodeType::File, 0))));
+            state.tree.extend(own);
+        }
 
         let repositories = lore.repositories("t").await.unwrap();
         assert_eq!((repositories.entries.len(), repositories.cut), (LISTING_CAP, cut), "repositories of {count}");

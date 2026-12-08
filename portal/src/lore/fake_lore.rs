@@ -10,7 +10,7 @@ use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
-use futures::Stream;
+use futures::{Stream, StreamExt as _};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use lore_wire::lore::model::v1::{Address, Branch, Fragment, ItemStatus, Repository};
 use lore_wire::lore::repository::v1 as repo;
@@ -80,6 +80,10 @@ pub(crate) struct State {
     pub(crate) refuse: Option<Code>,
     /// Every call is taken and never answered.
     pub(crate) stall: bool,
+    /// Every `RevisionTree` stream sends `tree` and then never ends.
+    pub(crate) endless_tree: bool,
+    /// The indexes in `trees` of the endless `RevisionTree` streams that have sent all of `tree`.
+    pub(crate) drained: Vec<usize>,
     pub(crate) seen: Vec<Seen>,
 }
 
@@ -325,9 +329,16 @@ impl ThinClientService for FakeLore {
         self.take("RevisionTree", &request).await?;
         let mut state = self.state.lock().unwrap();
         state.trees.push(request.get_ref().clone());
-        let tree = state.tree.clone();
+        let (call, tree, endless) = (state.trees.len() - 1, state.tree.clone(), state.endless_tree);
         drop(state);
-        Ok(Response::new(stream(tree)))
+        if !endless {
+            return Ok(Response::new(stream(tree)));
+        }
+        let shared = Arc::clone(&self.state);
+        let tail = futures::stream::once(async move { shared.lock().unwrap().drained.push(call) })
+            .filter_map(|()| async { None })
+            .chain(futures::stream::pending());
+        Ok(Response::new(Box::pin(stream(tree).chain(tail))))
     }
 
     async fn content_diff(&self, _: Request<thin::ContentDiffRequest>) -> Answer<Self::ContentDiffStream> {
