@@ -1,6 +1,6 @@
 # Event plane
 
-Last updated: 2026-12-03
+Last updated: 2026-12-08
 
 ## In progress
 
@@ -8,6 +8,13 @@ _None._
 
 ## Open
 
+- [ ] **`deliver_all` retries a backed-off subscription in the same call**
+  `TestTransport::deliver_all` (`core/asyncevents/src/lib.rs`) loops drain passes until nothing is delivered, and the
+  1 s backoff is wall-clock, so a slow pass lets the same call retry a failed subscription again. Tests cannot pin
+  an exact failure count: `a_faulting_handler_is_uncounted_and_backed_off` (`modules/notifications/src/tests.rs`)
+  asserts `failures >= 1` plus `next_attempt_at` past a stamp. Fix: try each faulted subscription at most once per
+  call, or a test hook that pushes `next_attempt_at` out. Source: review-notifications step 11c review, owner asked
+  to record it (2026-12-08).
 - [ ] **Due-subscription probe is expensive under load**
   Load run `run/loadgen/20261203-223441`: the db-round-trips step 6 probe (`unnest … CROSS JOIN LATERAL` over
   `asyncevents.events`) averaged 16.6 ms and 2775 blocks per call, 57.9 s of DB time in 3482 calls; its plan
