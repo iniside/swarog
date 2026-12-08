@@ -8,7 +8,7 @@ use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::thin_client::v1::revision_diff_response::Payload;
 use lore_wire::lore::thin_client::v1::thin_client_service_client::ThinClientServiceClient;
 use lore_wire::lore::thin_client::v1::{
-    revision_diff_request, revision_info_request, Action, DiffChange, DiffConflict, NodeType, Revision,
+    revision_diff_request, revision_info_request, Action, DiffChange, DiffConflict, Revision,
     RevisionDiffRequest, RevisionInfoRequest,
 };
 use lore_wire::urc::lock::lock_service_client::LockServiceClient;
@@ -17,7 +17,7 @@ use lore_wire::urc::model::{BranchRevisionListRequest, Revision as ListedRevisio
 use lore_wire::urc::rpc_legacy::revision_service_client::RevisionServiceClient;
 use tonic::codegen::Bytes;
 
-use super::linked::{self, Kind, Link, Partitions};
+use super::linked::{Kind, Link, Partitions};
 use super::{Lore, LoreError, RepositoryId};
 
 /// The most revisions one `BranchRevisionList` answers: loreserver's own cap (`REVISIONS_LIMIT`).
@@ -132,9 +132,10 @@ impl Lore {
 
     /// What changed from `from` to `to`, read up to [`DIFF_CAP`] entries. A LINK-typed change (a
     /// mount added, removed, moved or re-pinned) is kept as a [`LinkChange`] naming the linked
-    /// repository; any other change of a linked repository is dropped before it counts against the
-    /// cap, and so is a conflict with either half linked ([`linked`]): the portal shows no content
-    /// of a linked repository, and half a conflict is not one.
+    /// repository and counts against the cap; any other change of a linked repository, any change
+    /// under a mount already seen (a nested link included) and a conflict with either half hidden are
+    /// dropped before they count ([`Partitions::admit`]): the portal shows no content of a linked
+    /// repository, and half a conflict is not one.
     pub(crate) async fn diff(
         &self,
         repository: &RepositoryId,
@@ -156,28 +157,32 @@ impl Lore {
         self.bounded(async move {
             let mut stream = client.revision_diff(request).await?.into_inner();
             let mut diff = Diff::default();
-            let mut partitions = Partitions::new(*repository);
+            let mut partitions = Partitions::default();
             while let Some(answer) = stream.message().await? {
                 let full = diff.len() >= DIFF_CAP;
+                let kind = match &answer.payload {
+                    Some(Payload::Change(change)) => {
+                        partitions.admit(&change.path, change.node_type, change.link_repository_index)
+                    }
+                    Some(Payload::Conflict(conflict)) if partitions.hides(conflict) => Kind::Hidden,
+                    _ => Kind::Own,
+                };
                 match answer.payload {
-                    Some(Payload::Header(_)) => {}
+                    Some(Payload::Header(_)) | None => {}
                     Some(Payload::Partition(announcement)) => partitions.announce(&announcement),
-                    Some(Payload::Change(change))
-                        if linked::kind(change.node_type, change.link_repository_index) == Kind::Hidden => {}
-                    Some(Payload::Conflict(conflict)) if linked::conflict_is_linked(&conflict) => {}
+                    Some(Payload::Change(_) | Payload::Conflict(_)) if kind == Kind::Hidden => {}
                     Some(Payload::Change(_) | Payload::Conflict(_)) if full => {
                         // Dropping the stream cancels the call: the rest is never read.
                         diff.cut = true;
                         break;
                     }
-                    Some(Payload::Change(change)) if change.node_type() == NodeType::Link => {
+                    Some(Payload::Change(change)) if kind == Kind::Link => {
                         let action = change.action();
                         let link = partitions.link(change.path, change.link_repository_index, change.tracking);
                         diff.links.push(LinkChange { link, action });
                     }
                     Some(Payload::Change(change)) => diff.changes.push(change),
                     Some(Payload::Conflict(conflict)) => diff.conflicts.push(conflict),
-                    None => {}
                 }
             }
             Ok(diff)

@@ -274,8 +274,9 @@ impl Lore {
     }
 
     /// The folder level of `repository` that `query` names, read up to [`LISTING_CAP`] entries
-    /// (`max_depth` 1 on the wire). A link mount is kept as a [`Link`]; a node or revision of a
-    /// linked repository is dropped before it counts ([`linked`]).
+    /// (`max_depth` 1 on the wire). A link mount of this repository is kept as a [`Link`]; a node
+    /// or revision of a linked repository and anything under a mount already seen are dropped before
+    /// they count ([`Partitions::admit`]).
     pub(crate) async fn tree(
         &self,
         repository: &RepositoryId,
@@ -287,7 +288,7 @@ impl Lore {
         self.bounded(async move {
             let mut stream = client.revision_tree(request).await?.into_inner();
             let mut tree = Tree::default();
-            let mut partitions = Partitions::new(*repository);
+            let mut partitions = Partitions::default();
             while let Some(answer) = stream.message().await? {
                 let entry = match answer.payload {
                     Some(Payload::Header(_)) => continue,
@@ -301,14 +302,16 @@ impl Lore {
                         }
                         continue;
                     }
-                    Some(Payload::Node(node)) => match linked::kind(node.node_type, node.link_repository_index) {
-                        Kind::Own => TreeEntry::Node(node),
-                        Kind::Link => {
-                            let index = node.link_repository_index;
-                            TreeEntry::Link(partitions.link(node.path, index, node.tracking))
+                    Some(Payload::Node(node)) => {
+                        match partitions.admit(&node.path, node.node_type, node.link_repository_index) {
+                            Kind::Own => TreeEntry::Node(node),
+                            Kind::Link => {
+                                let index = node.link_repository_index;
+                                TreeEntry::Link(partitions.link(node.path, index, node.tracking))
+                            }
+                            Kind::Hidden => continue,
                         }
-                        Kind::Hidden => continue,
-                    },
+                    }
                     None => continue,
                 };
                 if !tree.listing.keep(entry) {
@@ -354,13 +357,15 @@ impl Lore {
             let (full, cut) = (opened + scan_time, started + request_bound);
             let scan = async {
                 let mut read = 0usize;
+                let mut mounts = Partitions::default();
                 while let Some(answer) = stream.message().await? {
                     read += 1;
                     if read > bound {
                         return Ok(Lookup::TooLarge);
                     }
                     if let Some(Payload::Node(node)) = answer.payload {
-                        if linked::kind(node.node_type, node.link_repository_index) == Kind::Own && wanted(&node) {
+                        let kind = mounts.admit(&node.path, node.node_type, node.link_repository_index);
+                        if kind == Kind::Own && wanted(&node) {
                             return Ok(Lookup::Found(node));
                         }
                     }

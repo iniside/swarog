@@ -1,4 +1,4 @@
-//! What the portal makes of an entry in a linked repository (D11 Q16). `RevisionTree` and
+//! What the portal makes of an entry in a linked repository (D11 Q16, D12 Q19). `RevisionTree` and
 //! `RevisionDiff` announce each repository a link reaches with a `DiffPartition`: its stream index
 //! and the partition bytes, which are that repository's 16-byte id (loreserver's `PartitionTable`
 //! sends `Bytes::from(RepositoryId)`, and Lore's `RepositoryId` is its `Partition`). A node,
@@ -6,8 +6,10 @@
 //! the request's own repository and is never announced.
 //!
 //! The portal never shows content from a linked repository and never calls with a linked partition:
-//! a LINK-typed entry (the mount itself) becomes a [`Link`] to the repository it names, and any
-//! other entry that [`is_linked`] is dropped.
+//! only a LINK-typed entry (a mount) of the browsed repository becomes a [`Link`] to the repository
+//! it names. Any other entry that [`is_linked`], and every entry under a mount the stream already
+//! showed, is dropped, so nothing is read across a mount and a link nested in a linked repository
+//! never appears ([`Partitions::admit`]).
 
 use std::collections::HashMap;
 
@@ -15,15 +17,9 @@ use lore_wire::lore::thin_client::v1::{DiffConflict, DiffPartition, NodeType};
 
 use super::RepositoryId;
 
-/// Whether an entry whose `link_repository_index` is `index` lives in a linked repository: the
-/// one test every stream applies.
+/// Whether an entry whose `link_repository_index` is `index` lives in a linked repository.
 pub(crate) fn is_linked(index: u32) -> bool {
     index != 0
-}
-
-/// Whether either half of `conflict` lives in a linked repository.
-pub(crate) fn conflict_is_linked(conflict: &DiffConflict) -> bool {
-    conflict.change_from.iter().chain(&conflict.change_to).any(|change| is_linked(change.link_repository_index))
 }
 
 /// A link mount, shown as a link and never read.
@@ -44,36 +40,21 @@ pub(crate) struct Link {
 pub(crate) enum Kind {
     /// An entry of this repository, read like any other.
     Own,
-    /// A link mount: shown as a [`Link`].
+    /// A link mount of this repository: shown as a [`Link`].
     Link,
-    /// Content of a linked repository: dropped.
+    /// Content of a linked repository, or anything under a mount: dropped.
     Hidden,
 }
 
-/// The kind of an entry of `node_type` (a `NodeType` value) whose `link_repository_index` is
-/// `index`.
-pub(crate) fn kind(node_type: i32, index: u32) -> Kind {
-    if node_type == NodeType::Link as i32 {
-        Kind::Link
-    } else if is_linked(index) {
-        Kind::Hidden
-    } else {
-        Kind::Own
-    }
-}
-
-/// One stream's partition table: each announced index and the repository it names.
+/// One stream's view of its links: each announced index with the repository it names, and the
+/// mounts admitted so far.
+#[derive(Default)]
 pub(crate) struct Partitions {
-    own: RepositoryId,
     linked: HashMap<u32, RepositoryId>,
+    mounts: Vec<String>,
 }
 
 impl Partitions {
-    /// The table of a stream on `own`, the repository the request named (index 0).
-    pub(crate) fn new(own: RepositoryId) -> Partitions {
-        Partitions { own, linked: HashMap::new() }
-    }
-
     /// Records `announcement`; partition bytes that are no 16-byte id leave its index unnamed.
     pub(crate) fn announce(&mut self, announcement: &DiffPartition) {
         match <[u8; 16]>::try_from(announcement.link_partition.as_ref()) {
@@ -84,9 +65,39 @@ impl Partitions {
         }
     }
 
-    /// The link mounted at `path` whose `link_repository_index` is `index`.
-    pub(crate) fn link(&self, path: String, index: u32, tracking: bool) -> Link {
-        let repository = if is_linked(index) { self.linked.get(&index).copied() } else { Some(self.own) };
-        Link { path, repository, tracking }
+    /// The kind of the entry at `path` of `node_type` (a `NodeType` value) whose
+    /// `link_repository_index` is `index`: the one test every stream applies. An entry under a mount
+    /// already admitted is [`Kind::Hidden`] whatever it says of itself (D12 Q19); a mount admitted
+    /// here is remembered, so what the stream sends under it later is dropped.
+    pub(crate) fn admit(&mut self, path: &str, node_type: i32, index: u32) -> Kind {
+        if self.mounts.iter().any(|mount| under(path, mount)) {
+            Kind::Hidden
+        } else if node_type == NodeType::Link as i32 {
+            self.mounts.push(path.to_string());
+            Kind::Link
+        } else if is_linked(index) {
+            Kind::Hidden
+        } else {
+            Kind::Own
+        }
     }
+
+    /// Whether `conflict` is dropped whole: either half lives in a linked repository or under a
+    /// mount already admitted. Half a conflict is not one.
+    pub(crate) fn hides(&self, conflict: &DiffConflict) -> bool {
+        conflict.change_from.iter().chain(&conflict.change_to).any(|change| {
+            is_linked(change.link_repository_index) || self.mounts.iter().any(|mount| under(&change.path, mount))
+        })
+    }
+
+    /// The link mounted at `path` whose `link_repository_index` is `index`. An index the stream
+    /// never announced names no repository, index 0 included: a mount is never its own repository.
+    pub(crate) fn link(&self, path: String, index: u32, tracking: bool) -> Link {
+        Link { path, repository: self.linked.get(&index).copied(), tracking }
+    }
+}
+
+/// Whether `path` lies below `mount`.
+fn under(path: &str, mount: &str) -> bool {
+    path.strip_prefix(mount).is_some_and(|rest| rest.starts_with('/'))
 }

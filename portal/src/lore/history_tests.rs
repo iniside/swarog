@@ -236,6 +236,70 @@ async fn a_diff_keeps_a_link_mount_as_a_link_and_drops_the_rest_of_a_linked_repo
     assert_eq!(fake.seen(), vec![seen("RevisionDiff")], "no call names a linked partition");
 }
 
+fn mount(path: &str, index: u32) -> RevisionDiffResponse {
+    let change = DiffChange { node_type: NodeType::Link as i32, link_repository_index: index, ..change_at(path) };
+    RevisionDiffResponse { payload: Some(Payload::Change(change)) }
+}
+
+fn change_at(path: &str) -> DiffChange {
+    DiffChange { path: path.to_string(), ..Default::default() }
+}
+
+fn partition(index: u32, repository: RepositoryId) -> RevisionDiffResponse {
+    let announcement = DiffPartition { index, link_partition: Bytes::copy_from_slice(&repository.0) };
+    RevisionDiffResponse { payload: Some(Payload::Partition(announcement)) }
+}
+
+#[tokio::test]
+async fn a_link_change_counts_against_the_diff_cap() {
+    let fake = FakeLore::default();
+    let mut answers = vec![partition(1, RepositoryId([9; 16])), mount("lib", 1)];
+    answers.extend((1..DIFF_CAP).map(|i| change(&format!("file{i}"))));
+    fake.state.lock().unwrap().diff = answers.clone();
+    let lore = lore_at(fake.serve(None).await);
+    let diff = || lore.diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), RevisionRef::Signature(sig("m3")));
+
+    let whole = diff().await.unwrap();
+    assert_eq!((whole.links.len(), whole.changes.len(), whole.cut), (1, DIFF_CAP - 1, false));
+
+    answers.push(change("one-too-many"));
+    fake.state.lock().unwrap().diff = answers;
+    let cut = diff().await.unwrap();
+    assert!(cut.cut, "the link and the cap's other changes fill it");
+    assert_eq!(cut.changes.len(), DIFF_CAP - 1);
+}
+
+#[tokio::test]
+async fn a_diff_drops_a_nested_link_and_every_change_or_conflict_under_a_mount() {
+    let fake = FakeLore::default();
+    let lib = RepositoryId([9; 16]);
+    let answers = vec![
+        partition(1, lib),
+        partition(2, RepositoryId([8; 16])),
+        mount("lib", 1),
+        // A link mounted in the linked repository: nested, so never shown (D12 Q19).
+        mount("lib/vendor", 2),
+        // Under the mount whatever its index says: nothing is read across a mount.
+        change("lib/notes.txt"),
+        conflict(change_at("lib/both.txt"), change_at("lib/both.txt")),
+        mount("zero", 0),
+        change("own.txt"),
+    ];
+    fake.state.lock().unwrap().diff = answers;
+    let lore = lore_at(fake.serve(None).await);
+
+    let diff = lore.diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), RevisionRef::Signature(sig("m3"))).await;
+    let diff = diff.unwrap();
+    let paths: Vec<_> = diff.changes.iter().map(|c| c.path.as_str()).collect();
+    assert_eq!(paths, vec!["own.txt"]);
+    assert!(diff.conflicts.is_empty(), "{:?}", diff.conflicts);
+    let lib = Link { path: "lib".to_string(), repository: Some(lib), tracking: false };
+    // A mount at index 0 names no announced repository: the view's "linked from another" note.
+    let zero = Link { path: "zero".to_string(), repository: None, tracking: false };
+    let action = Action::default();
+    assert_eq!(diff.links, vec![LinkChange { link: lib, action }, LinkChange { link: zero, action }]);
+}
+
 #[tokio::test]
 async fn a_revision_info_with_no_revision_is_not_found() {
     let fake = FakeLore::default();
