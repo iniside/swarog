@@ -222,6 +222,32 @@ async fn a_server_that_is_down_is_the_retry_page() {
     assert!(matches!(BrowseError::from(error), BrowseError::Unavailable(_)));
 }
 
+#[tokio::test]
+async fn a_dial_that_times_out_is_the_retry_page() {
+    // Accepts and never reads, so the TLS handshake stalls past the connect bound.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let held = tokio::spawn(async move {
+        let mut open = Vec::new();
+        while let Ok((socket, _)) = listener.accept().await {
+            open.push(socket);
+        }
+    });
+    let (ca, _) = tls_pair();
+    let ca_file = std::env::temp_dir().join(format!("portal-lore-ca-{}.pem", random_token()));
+    std::fs::write(&ca_file, ca).unwrap();
+    let url = Url::parse(&format!("https://{addr}")).unwrap();
+    let timeouts = Timeouts { connect: Duration::from_millis(200), request: Duration::from_secs(10) };
+    let lore = Lore::new(&url, Some(&ca_file), timeouts).unwrap();
+
+    let answer = tokio::time::timeout(Duration::from_secs(30), lore.repositories("t")).await.expect("bounded");
+    let _ = std::fs::remove_file(&ca_file);
+    held.abort();
+    let error = answer.expect_err("the handshake never finishes");
+    assert!(matches!(error, LoreError::Unavailable(_)), "{error:?}");
+    assert!(matches!(BrowseError::from(error), BrowseError::Unavailable(_)));
+}
+
 /// A test CA, and a server config for `127.0.0.1` with a leaf it signed, offering ALPN `h2`.
 fn tls_pair() -> (String, Arc<rustls::ServerConfig>) {
     let ca_key = rcgen::KeyPair::generate().unwrap();

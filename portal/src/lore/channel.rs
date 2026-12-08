@@ -42,11 +42,10 @@ pub(super) fn connect(url: &Url, ca_file: Option<&Path>, connect: Duration) -> a
     let origin: Uri = format!("{}://{authority}", url.scheme()).parse()?;
     Ok(Endpoint::from(plain)
         .origin(origin)
-        .connect_timeout(connect)
         .http2_keep_alive_interval(KEEPALIVE_INTERVAL)
         .keep_alive_timeout(KEEPALIVE_TIMEOUT)
         .keep_alive_while_idle(true)
-        .connect_with_connector_lazy(Connector { tls }))
+        .connect_with_connector_lazy(Connector { tls, connect }))
 }
 
 /// The client TLS for `host`: ALPN `h2`, verified against exactly the certificates of `ca_file`
@@ -94,10 +93,14 @@ trait Io: AsyncRead + AsyncWrite + Send + Unpin {}
 
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Io for T {}
 
-/// Dials the endpoint's host and port over TCP, then TLS when the URL is `https`.
+/// Dials the endpoint's host and port over TCP, then TLS when the URL is `https`, the two
+/// together bounded by `connect`. The bound lives here, not in `Endpoint::connect_timeout`: tonic
+/// wraps this connector's errors as a connect failure (`Unavailable`), but its own timeout's
+/// error reaches the caller as `Unknown`.
 #[derive(Clone)]
 struct Connector {
     tls: Option<(TlsConnector, ServerName<'static>)>,
+    connect: Duration,
 }
 
 impl Service<Uri> for Connector {
@@ -111,18 +114,24 @@ impl Service<Uri> for Connector {
 
     fn call(&mut self, uri: Uri) -> Self::Future {
         let tls = self.tls.clone();
+        let connect = self.connect;
         Box::pin(async move {
             let authority = uri
                 .authority()
                 .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no host to dial"))?
                 .to_string();
-            let tcp = TcpStream::connect(authority).await?;
-            tcp.set_nodelay(true)?;
-            let io: Box<dyn Io> = match tls {
-                Some((connector, name)) => Box::new(connector.connect(name, tcp).await?),
-                None => Box::new(tcp),
+            let dial = async move {
+                let tcp = TcpStream::connect(authority).await?;
+                tcp.set_nodelay(true)?;
+                let io: Box<dyn Io> = match tls {
+                    Some((connector, name)) => Box::new(connector.connect(name, tcp).await?),
+                    None => Box::new(tcp),
+                };
+                Ok(TokioIo::new(io))
             };
-            Ok(TokioIo::new(io))
+            tokio::time::timeout(connect, dial)
+                .await
+                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "the dial to loreserver timed out"))?
         })
     }
 }
