@@ -120,6 +120,8 @@ Workspace:
 - **D7 Content.** A file is rendered as text when it is at most 1 MiB, valid UTF-8 and has no NUL; otherwise the
   file-asset page with metadata. Fragmented content is walked to its leaves; LZ4 and Zstd decode in pure Rust;
   Oodle is "cannot preview". A size is checked before reading content, and a walk never reads more than the cap.
+  Erratum (2026-12-08): reference lists may add up to 64 KiB of reads beyond the 1 MiB cap, a single message over
+  cap + 4 KiB is refused, and fragment depth is capped at 8 (Lore's `MAX_FRAGMENT_TREE_DEPTH`).
 - **D8 Diff.** Revision diff = `RevisionDiff(parent -> rev)` for the changed paths, text diff per file by `similar`
   under the D7 rule; a binary change shows sizes only.
 - **D9 README.** A folder view renders `README.md` (case-insensitive) from that folder with pulldown-cmark, raw

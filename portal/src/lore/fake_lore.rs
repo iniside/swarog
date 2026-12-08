@@ -1,7 +1,8 @@
 //! A fake loreserver in-process: lore-wire's own server traits behind a loopback HTTP/2 listener
 //! (over TLS when given a server config). It records each call's method, partition and bearer,
 //! answers from its state, and can refuse every call with one status or take every call and
-//! never answer. Its `Get` answers from a blob map, in a scripted order when given one.
+//! never answer. Its `Get` answers from a blob map or a canned answer per hash, in a scripted
+//! order when given one.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -46,6 +47,8 @@ pub(crate) struct State {
     pub(crate) tree: Vec<thin::RevisionTreeResponse>,
     /// `Get`'s blobs by hash; an address not here is answered with an in-band `NOT_FOUND`.
     pub(crate) blobs: HashMap<Vec<u8>, (Fragment, Vec<u8>)>,
+    /// `Get` answers a hash here with this answer as is, in place of the blob map's.
+    pub(crate) answers: HashMap<Vec<u8>, store::GetResponse>,
     /// `Get` answers these hashes in this order, each held until it and those before it were asked
     /// for; any other hash is answered at once.
     pub(crate) order: Vec<Vec<u8>>,
@@ -94,6 +97,9 @@ impl FakeLore {
     fn get_one(&self, address: Address) -> store::GetResponse {
         let mut state = self.state.lock().unwrap();
         state.gets.push(address.hash.to_vec());
+        if let Some(answer) = state.answers.get(address.hash.as_ref()) {
+            return answer.clone();
+        }
         match state.blobs.get(address.hash.as_ref()) {
             Some((fragment, payload)) => store::GetResponse {
                 address: Some(address),

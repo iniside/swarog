@@ -3,9 +3,10 @@
 //! A fragmented blob is a list of 40-byte references (a 32-byte hash and the little-endian content
 //! offset where that fragment starts, both absolute in the whole content) that may name further
 //! lists; the walk follows them to the leaves, leaves a zero-hash reference (a hole) as zeros, and
-//! decodes each leaf: stored as is, an LZ4 raw block or a Zstd frame. Oodle, or any other codec,
-//! ends the walk as "cannot preview". The root's size is checked against [`CONTENT_CAP`] before a
-//! single leaf is asked for, and no walk reads more than the cap and [`REFERENCE_ALLOWANCE`].
+//! decodes each leaf once, however many windows name it: stored as is, an LZ4 raw block or a Zstd
+//! frame whose window is at most the leaf's content. Oodle, or any other codec, ends the walk as
+//! "cannot preview". The root's size is checked against [`CONTENT_CAP`] before a single leaf is
+//! asked for, and no walk reads more than the cap and [`REFERENCE_ALLOWANCE`].
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -94,7 +95,7 @@ impl Lore {
                 return Ok(Content::TooLarge { size });
             }
             if fragment.flags & FRAGMENTED == 0 {
-                return Ok(match decode(&fragment, &payload, size)? {
+                return Ok(match decode(&fragment, &payload)? {
                     Some(content) => Content::Bytes(content),
                     None => Content::CannotPreview { size },
                 });
@@ -167,19 +168,21 @@ impl Walk {
     }
 
     /// Places one answer in every window that waited for it: a list is walked one level down, a
-    /// leaf decoded into the content. False when the leaf's codec is not one the portal decodes.
+    /// leaf decoded once and copied into each window. False when the leaf's codec is not one the
+    /// portal decodes.
     fn take(&mut self, fragment: &Fragment, payload: &Bytes, wanted: Vec<Wanted>) -> Result<bool, Status> {
-        for Wanted { window, depth } in wanted {
-            let size = window.end - window.start;
-            if fragment.size_content != size {
-                return Err(corrupt("a fragment's size differs from the window its list gives it"));
-            }
-            if fragment.flags & FRAGMENTED != 0 {
-                let references = references(fragment, payload)?;
+        if wanted.iter().any(|w| w.window.end - w.window.start != fragment.size_content) {
+            return Err(corrupt("a fragment's size differs from the window its list gives it"));
+        }
+        if fragment.flags & FRAGMENTED != 0 {
+            let references = references(fragment, payload)?;
+            for Wanted { window, depth } in wanted {
                 self.list(&references, window, depth + 1)?;
-                continue;
             }
-            let Some(leaf) = decode(fragment, payload, size)? else { return Ok(false) };
+            return Ok(true);
+        }
+        let Some(leaf) = decode(fragment, payload)? else { return Ok(false) };
+        for Wanted { window, .. } in wanted {
             let start = (window.start - self.base) as usize;
             self.content[start..start + leaf.len()].copy_from_slice(&leaf);
         }
@@ -193,6 +196,10 @@ fn item(answer: GetResponse) -> Result<(Fragment, Bytes), Status> {
         return Err(Status::new(Code::from(status.code as i32), status.message));
     }
     let fragment = answer.fragment.ok_or_else(|| corrupt("an answer with no fragment"))?;
+    // Lore decodes exactly `size_payload` bytes; a payload of any other length is not its blob.
+    if answer.payload.len() as u64 != u64::from(fragment.size_payload) {
+        return Err(corrupt("an answer's payload differs from its fragment's size_payload"));
+    }
     Ok((fragment, answer.payload))
 }
 
@@ -214,34 +221,38 @@ fn references(fragment: &Fragment, payload: &[u8]) -> Result<Vec<(Bytes, u64)>, 
         .collect())
 }
 
-/// A leaf's `size` bytes of content, or `None` for a codec the portal does not decode.
-fn decode(fragment: &Fragment, payload: &[u8], size: u64) -> Result<Option<Vec<u8>>, Status> {
-    if fragment.size_content != size {
-        return Err(corrupt("a leaf's size differs from its window"));
-    }
-    let size = size as usize;
+/// A leaf's `size_content` bytes of content, or `None` for a codec the portal does not decode.
+/// Callers check `size_content` against the cap or a window first. A Zstd frame may declare a
+/// window of at most that size (Lore's one-shot frames are single-segment: the window is the
+/// content), and a block is never larger than the window, so a frame does at most about twice
+/// the leaf's size of work before the size check refuses it.
+fn decode(fragment: &Fragment, payload: &[u8]) -> Result<Option<Vec<u8>>, Status> {
+    let size = fragment.size_content;
     let content = match fragment.flags & COMPRESSED {
         0 => payload.to_vec(),
         LZ4 => {
-            let mut content = vec![0; size];
+            let mut content = vec![0; size as usize];
             let written = lz4_flex::block::decompress_into(payload, &mut content)
                 .map_err(|e| corrupt(&format!("an LZ4 leaf does not decode: {e}")))?;
             content.truncate(written);
             content
         }
         ZSTD => {
-            let decoder = ruzstd::decoding::StreamingDecoder::new(payload)
+            let mut decoder = ruzstd::decoding::StreamingDecoder::new_with_max_window_size(payload, size)
                 .map_err(|e| corrupt(&format!("a Zstd leaf does not decode: {e}")))?;
-            let mut content = Vec::with_capacity(size);
-            decoder
-                .take(size as u64 + 1)
+            let mut content = Vec::with_capacity(size as usize);
+            (&mut decoder)
+                .take(size + 1)
                 .read_to_end(&mut content)
                 .map_err(|e| corrupt(&format!("a Zstd leaf does not decode: {e}")))?;
+            if !decoder.get_ref().is_empty() {
+                return Err(corrupt("a Zstd leaf has bytes past its frame"));
+            }
             content
         }
         _ => return Ok(None),
     };
-    if content.len() != size {
+    if content.len() as u64 != size {
         return Err(corrupt("a leaf decodes to a size other than its fragment's"));
     }
     Ok(Some(content))
