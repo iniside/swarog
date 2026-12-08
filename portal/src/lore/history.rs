@@ -107,8 +107,9 @@ pub(crate) struct Divergence {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HeldLock {
     pub(crate) branch: Bytes,
+    /// The hash of the path Lore's client locked (never of the file's content).
     pub(crate) hash: Bytes,
-    /// What the locker named the resource by, usually its path.
+    /// What the locker named the resource by: the file's path when Lore's client locked it.
     pub(crate) description: String,
     pub(crate) owner: String,
     /// Unix seconds, when loreserver said.

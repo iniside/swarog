@@ -51,13 +51,6 @@ impl Views {
         Ok(Views { env })
     }
 
-    #[cfg(test)]
-    /// The shell with `title` as its page title and current crumb, `user` in its sidebar and
-    /// top bar, and an empty main area.
-    pub(crate) fn shell(&self, title: &str, user: Option<&User>) -> Result<String, minijinja::Error> {
-        self.env.get_template("shell.html")?.render(context! { title, user })
-    }
-
     /// The template `name` rendered over `page`, a serializable view model.
     pub(crate) fn render(&self, name: &str, page: &impl Serialize) -> Result<String, minijinja::Error> {
         self.env.get_template(name)?.render(page)

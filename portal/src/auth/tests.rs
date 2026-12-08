@@ -35,6 +35,15 @@ const PEER: ([u8; 4], u16) = ([192, 0, 2, 1], 40000);
 /// loreserver and answers the retry page. A request with no session gets a redirect instead.
 pub(super) const SIGNED_IN: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
 
+/// Asserts `response` is what a live session gets from `/` here: the Lore retry page in the
+/// signed-in shell with the user's handle, not the sign-in page an issuer outage answers.
+pub(super) async fn signed_in(response: Response) {
+    assert_eq!(response.status(), SIGNED_IN);
+    let page = body(response).await;
+    assert!(page.contains("Lore is not answering"), "{page}");
+    assert!(page.contains("Signed in as") && page.contains(HANDLE), "{page}");
+}
+
 pub(super) fn app_with(portal: Portal) -> (Router, Arc<Portal>) {
     let portal = Arc::new(portal);
     (router(portal.clone()).layer(MockConnectInfo(SocketAddr::from(PEER))), portal)

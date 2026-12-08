@@ -13,7 +13,7 @@ use axum::Router;
 use super::exchange::{repo_token, RepoError};
 use super::refresh::{keep_fresh, Fresh};
 use super::AuthError;
-use super::tests::{app, authorize, callback, get, location, send, set_cookie, start, SIGNED_IN};
+use super::tests::{app, authorize, callback, get, location, send, set_cookie, signed_in, start};
 use crate::fake_issuer::{FakeIssuer, Faults, REPO_DENIED, REPO_UNKNOWN};
 use crate::session::{Exchanged, Session, MAX_EXCHANGED, REFRESH_MARGIN, SESSION_COOKIE, SESSION_IDLE};
 use crate::Portal;
@@ -49,7 +49,7 @@ async fn a_login_is_refreshed_once_its_access_token_nears_expiry() {
     let (app, portal) = app(&issuer);
     let id = sign_in(&app).await;
     let session = session(&portal, &id);
-    assert_eq!(get(&app, "/", Some(&id)).await.status(), SIGNED_IN);
+    signed_in(get(&app, "/", Some(&id)).await).await;
     assert_eq!(issuer.refreshes(), 0, "a login far from expiry is not refreshed");
 
     let (before, expires) = {
@@ -76,7 +76,7 @@ async fn a_request_refreshes_a_login_that_expires_within_the_margin_and_the_sess
     let id = sign_in(&app).await;
     let first = session(&portal, &id).login.lock().await.access_token.clone();
 
-    assert_eq!(get(&app, "/", Some(&id)).await.status(), SIGNED_IN);
+    signed_in(get(&app, "/", Some(&id)).await).await;
     assert_eq!(issuer.refreshes(), 1);
     assert_ne!(session(&portal, &id).login.lock().await.access_token, first);
     let past_the_token = Instant::now() + Duration::from_secs(31);
@@ -132,7 +132,7 @@ async fn a_sign_out_without_the_csrf_token_is_refused_and_changes_nothing() {
         assert_eq!(set_cookie(&response, SESSION_COOKIE), None, "{forged:?}");
     }
     assert!(issuer.revoked().is_empty());
-    assert_eq!(get(&app, "/", Some(&id)).await.status(), SIGNED_IN);
+    signed_in(get(&app, "/", Some(&id)).await).await;
 }
 
 #[tokio::test]

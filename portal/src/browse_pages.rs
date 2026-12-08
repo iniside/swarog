@@ -60,6 +60,11 @@ pub(crate) fn failed(portal: &Portal, session: &Session, error: &BrowseError) ->
     if !matches!(error, BrowseError::NotFound) {
         tracing::warn!("a Lore page failed: {error}");
     }
+    state_page(portal, session, kind, status)
+}
+
+/// The state page of `kind`, answered with `status` once it rendered.
+fn state_page(portal: &Portal, session: &Session, kind: StateKind, status: StatusCode) -> Response {
     let mut response = page(portal, "state.html", &pages::state(user(session), kind));
     if response.status() == StatusCode::OK {
         *response.status_mut() = status;
@@ -194,7 +199,11 @@ async fn file(
         let opened = open(&portal, &session, &id).await?;
         let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
         let tree = opened.level(folder).await?;
-        let node = pages::file_node(&tree, &path).ok_or(BrowseError::NotFound)?;
+        // RevisionTree has no exact-node query (a `path_prefix` naming a file is refused), so the
+        // file is found in its folder's level; past a cut level its absence proves nothing (D11 Q9).
+        let Some(node) = pages::file_node(&tree, &path) else {
+            return if tree.listing.cut { Ok(Built::PastCut) } else { Err(BrowseError::NotFound) };
+        };
         let address = node.address.clone().ok_or_else(|| BrowseError::Failed("a file node has no address".into()))?;
         let content = opened.repo.content(address).await?;
         let input = FileInput {
@@ -221,13 +230,14 @@ async fn file(
                 None
             }
         };
-        let lock = pages::lock_view(held.as_deref(), &path, node, &session.handle, now_ms());
+        let lock = pages::lock_view(held.as_deref(), &path, &session.handle, now_ms());
         Ok(Built::Asset(pages::file_asset(input, reason, lock)))
     }
     .await;
     match built {
         Ok(Built::Text(model)) => page(&portal, "file-text.html", &model),
         Ok(Built::Asset(model)) => page(&portal, "file-asset.html", &model),
+        Ok(Built::PastCut) => state_page(&portal, &session, StateKind::PastCut, StatusCode::NOT_FOUND),
         Err(error) => failed(&portal, &session, &error),
     }
 }
@@ -236,4 +246,10 @@ async fn file(
 enum Built {
     Text(pages::FileTextPage),
     Asset(pages::FileAssetPage),
+    /// Not in the first [`crate::lore::LISTING_CAP`] entries of its folder's level.
+    PastCut,
 }
+
+#[cfg(test)]
+#[path = "browse_pages_tests.rs"]
+mod tests;

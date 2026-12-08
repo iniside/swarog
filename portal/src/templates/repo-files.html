@@ -40,7 +40,7 @@
               </div>
               {%- endfor %}
             </div>
-            <div class="tbl-foot">{{ summary }}.{% if not readme %} No README in this folder.{% endif %}</div>
+            <div class="tbl-foot">{{ summary }}.{% if no_readme %} No README in this folder.{% endif %}</div>
           </div>
           {%- if readme %}
           <div class="panel">

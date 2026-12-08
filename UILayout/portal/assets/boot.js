@@ -1,4 +1,5 @@
-// Mockup-only theme preference for the Lore Portal pages: ?theme=light|dark, else the saved choice, else the OS setting.
+// Theme preference for the Lore Portal pages and the mockups: ?theme=light|dark, else the saved choice, else the OS
+// setting. The portal serves this file as /assets/boot.js.
 (function () {
   var KEY = "lore.theme";
   var params = new URLSearchParams(location.search);
@@ -17,7 +18,7 @@
     return '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + body + "</svg>";
   }
 
-  // Mockup-only account menu: the design system's .menu, anchored under the avatar button.
+  // The account menu, in the portal and the mockups: the design system's .menu, anchored under the avatar button.
   var style = document.createElement("style");
   style.textContent = ".acct { position: relative; display: inline-flex; }" +
     ".acct .menu { display: none; position: absolute; right: 0; top: calc(100% + 6px); }" +

@@ -54,4 +54,25 @@ mod tests {
         assert!(page.contains("href=\"https://a.example/p\""), "{page}");
         assert!(page.contains("href=\"docs/a.md\""), "{page}");
     }
+
+    #[test]
+    fn every_spelling_of_a_script_scheme_is_neutralised() {
+        let sources = [
+            "[a](JaVaScRiPt:alert(1))",
+            "[a](&#x6A;avascript:alert(1))",
+            "[a](javascript&colon;alert(1))",
+            "[a](<java\tscript:alert(1)>)",
+            "[a](java&#9;script:alert(1))",
+            "[a](&#x1;javascript:alert(1))",
+            "[a](vbscript:msgbox(1))",
+            "<javascript:alert(1)>",
+        ];
+        for source in sources {
+            let page = render(source);
+            assert!(page.contains("href=\"#\""), "{source}: {page}");
+            assert_eq!(page.matches("href=").count(), 1, "{source}: {page}");
+        }
+        let page = render("![i](data:image/svg+xml;base64,PHN2Zz4=)");
+        assert!(page.contains("src=\"#\"") && !page.contains("data:"), "{page}");
+    }
 }

@@ -239,6 +239,8 @@ pub(crate) struct FilesPage {
     readme: Option<String>,
     readme_href: Option<String>,
     readme_name: Option<String>,
+    /// The folder has no README to show and its level was read whole, so it has none.
+    no_readme: bool,
 }
 
 /// What a folder page is built from.
@@ -321,6 +323,8 @@ pub(crate) fn files(input: FolderInput<'_>) -> FilesPage {
         summary,
         cap: CAP,
         cut: tree.listing.cut,
+        // A cut level may hold its README past the cut: the page then claims nothing.
+        no_readme: readme.is_none() && !tree.listing.cut,
         readme: readme.map(crate::markdown::render),
         readme_href: readme_node.map(|n| format!("{}/blob/{}", repo.href, encode_path(&n.path))),
         readme_name: readme_node.map(|n| base_name(&n.path).to_string()),
@@ -346,19 +350,14 @@ pub(crate) struct LockView {
     since: Option<String>,
 }
 
-/// The lock on `node` at `path` among `held`, read only; `None` held list means it could not be read.
-pub(crate) fn lock_view(
-    held: Option<&[HeldLock]>,
-    path: &str,
-    node: &TreeNode,
-    handle: &str,
-    now_ms: u64,
-) -> LockView {
+/// The lock on the file at `path` among `held`, read only; `None` held list means it could not be read.
+/// Lore locks a file by its path: the resource's description is the path and its hash is the
+/// path's hash (lore-revision `lock::util::assemble_resource_for_path`), never the content's.
+pub(crate) fn lock_view(held: Option<&[HeldLock]>, path: &str, handle: &str, now_ms: u64) -> LockView {
     let Some(held) = held else {
         return LockView { state: "unknown", owner: String::new(), since: None };
     };
-    let hash = node.address.as_ref().map(|a| a.hash.as_ref());
-    match held.iter().find(|l| l.description == path || (hash.is_some() && hash == Some(l.hash.as_ref()))) {
+    match held.iter().find(|l| l.description == path) {
         None => LockView { state: "free", owner: String::new(), since: None },
         Some(lock) => LockView {
             state: if lock.owner == handle { "mine" } else { "other" },
@@ -485,6 +484,13 @@ pub(crate) fn state(user: User, kind: StateKind) -> StatePage {
         StateKind::Failed => {
             ("err", "Could not load this page", "The request failed. Try again, or ask a lead if it persists.", true)
         }
+        StateKind::PastCut => (
+            "denied",
+            "Not in the first 1,000 entries",
+            "This folder has more than 1,000 entries and the portal reads only the first 1,000. This file is not \
+             among them, so the portal cannot show it.",
+            false,
+        ),
     };
     StatePage { title: heading, user, kind, heading, detail, retry }
 }
@@ -494,6 +500,8 @@ pub(crate) enum StateKind {
     NotFound,
     Unavailable,
     Failed,
+    /// A file not among the first entries of a level that was cut (D11 Q9).
+    PastCut,
 }
 
 #[cfg(test)]

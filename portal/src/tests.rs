@@ -1,4 +1,5 @@
-//! The portal skeleton: configuration, the router's health and asset routes, the shell.
+//! The portal skeleton: configuration, the router's health and asset routes, the shell as the
+//! state page renders it.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -9,6 +10,7 @@ use tower::ServiceExt as _;
 
 use crate::auth::Timeouts;
 use crate::config::{self, Config, ConfigError};
+use crate::pages::{self, StateKind};
 use crate::views::{User, Views};
 use crate::{router, Portal};
 
@@ -122,7 +124,11 @@ async fn assets_are_served_with_their_content_type() {
 #[test]
 fn the_shell_escapes_what_it_renders() {
     let user = User::new("<b>aiko</b>.tanaka", "csrf\"token");
-    let page = Views::new(Some("<i>prod</i>")).unwrap().shell("<script>x</script>", Some(&user)).unwrap();
+    // The state page's own model with a title no state page has, so the shell's title is escaped too.
+    let model = minijinja::context! {
+        title => "<script>x</script>", user => user, kind => "denied", heading => "h", detail => "d", retry => false,
+    };
+    let page = Views::new(Some("<i>prod</i>")).unwrap().render("state.html", &model).unwrap();
     assert!(page.contains("<title>Lore Portal: &lt;script&gt;x"), "{page}");
     assert!(!page.contains("<script>x</script>"));
     assert!(page.contains(r#"href="/assets/bundle.css""#));
@@ -168,7 +174,8 @@ async fn the_sign_in_page_and_the_shell_name_the_deployment_or_show_a_dash() {
     for (portal, shown) in [(named, "emberline-prod"), (unnamed, "—")] {
         let sign_in = portal.views.sign_in(&portal.config, None, "/").unwrap();
         assert!(sign_in.contains(&format!(r#"font-size: 11px">{shown}</div>"#)), "{sign_in}");
-        let shell = portal.views.shell("Repositories", None).unwrap();
+        let state = pages::state(User::new("aiko.tanaka", ""), StateKind::NotFound);
+        let shell = portal.views.render("state.html", &state).unwrap();
         assert!(shell.contains(&format!(r#"<div class="brand-sub">{shown}</div>"#)), "{shell}");
     }
 }

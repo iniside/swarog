@@ -207,18 +207,46 @@ fn the_asset_page_shows_metadata_and_the_lock_state_without_a_lock_button() {
         let model = pages::file_asset(input, "Binary content, not shown as text.", lock);
         render("file-asset.html", &model)
     };
-    let free = render(pages::lock_view(Some(&[]), path, node, "aiko.tanaka", NOW));
+    let free = render(pages::lock_view(Some(&[]), path, "aiko.tanaka", NOW));
     assert!(free.contains("Not locked") && free.contains("Frost&lt;1&gt;.umap") && free.contains("91.9 MB"), "{free}");
     assert!(free.contains("7e1fa0") && free.contains("rev:42") && free.contains("Binary content"), "{free}");
-    let other = render(pages::lock_view(Some(&[held("marta<k>")]), path, node, "aiko.tanaka", NOW));
+    let other = render(pages::lock_view(Some(&[held("marta<k>")]), path, "aiko.tanaka", NOW));
     assert!(other.contains("Locked by marta&lt;k&gt;") && other.contains("Since 7 h ago"), "{other}");
-    let mine = render(pages::lock_view(Some(&[held("aiko.tanaka")]), path, node, "aiko.tanaka", NOW));
+    let mine = render(pages::lock_view(Some(&[held("aiko.tanaka")]), path, "aiko.tanaka", NOW));
     assert!(mine.contains("Locked by you") && mine.contains("lockbox mine"), "{mine}");
-    let unknown = render(pages::lock_view(None, path, node, "aiko.tanaka", NOW));
+    let unknown = render(pages::lock_view(None, path, "aiko.tanaka", NOW));
     assert!(unknown.contains("Lock state unavailable"), "{unknown}");
     for page in [&free, &other, &mine, &unknown] {
         assert!(!page.contains("<button") || !page.contains("Lock</button>"), "{page}");
         assert!(!page.contains("Release lock") && !page.contains("Ask to release"), "{page}");
+    }
+}
+
+#[test]
+fn a_lock_is_matched_by_its_path_and_never_by_the_files_content_hash() {
+    let content_hash = Bytes::from_static(&[0x7e, 0x1f, 0xa0]);
+    let held = |description: &str, hash: Bytes| HeldLock {
+        branch: Bytes::new(),
+        hash,
+        description: description.to_string(),
+        owner: "marta.k".to_string(),
+        locked_at: None,
+    };
+    // Another file with the same content: its lock's hash is its own path's, but even one equal
+    // to this file's content hash names another file.
+    let elsewhere = [held("Content/Copy.umap", content_hash)];
+    assert_eq!(pages::lock_view(Some(&elsewhere), "Content/Frost.umap", "aiko.tanaka", NOW).state, "free");
+    let here = [held("Content/Frost.umap", Bytes::from_static(b"path-hash"))];
+    assert_eq!(pages::lock_view(Some(&here), "Content/Frost.umap", "aiko.tanaka", NOW).state, "other");
+}
+
+#[test]
+fn a_cut_folder_without_its_readme_in_the_first_entries_claims_no_readme() {
+    let known = [repo(1, "ashfall-game", "game")];
+    for (cut, claimed) in [(true, false), (false, true)] {
+        let tree = tree(vec![node("a.txt", NodeType::File, 1, 1)], cut);
+        let page = render("repo-files.html", &pages::files(folder_input(&tree, "", &known, None)));
+        assert_eq!(page.contains("No README in this folder"), claimed, "cut {cut}: {page}");
     }
 }
 
@@ -228,6 +256,7 @@ fn the_state_pages_say_what_failed_and_the_shell_has_the_account_menu() {
         (StateKind::NotFound, "Not found", false),
         (StateKind::Unavailable, "Lore is not answering", true),
         (StateKind::Failed, "Could not load this page", true),
+        (StateKind::PastCut, "Not in the first 1,000 entries", false),
     ] {
         let page = render("state.html", &pages::state(user(), kind));
         assert!(page.contains(heading), "{page}");
