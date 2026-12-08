@@ -9,17 +9,17 @@ zrobienia i w jakiej kolejnosci". This is the work needed for Swarog's first rea
 extension, Lore support, and its order. Swarog manages users, issues tokens and
 provides what Lore expects from an external service. Lore Portal lives in this repo
 as a separate zero-sharing project in the style of weles, and covers browsing,
-review, comments and merge requests.
+review, comments and merge requests, and (2026-12-08) GitHub-like repository management.
 
 **Decided, closed (owner's words in the decision records):**
 - Tier 2: per-repo `urc-{id}` tokens via token exchange (2026-11-23).
 - Review, comment and merge-request state in Swarog tables ("tabele oczywiscie").
 - Merge from the Lore client; the portal is review-only and detects merges from the
-  push. The merge worker and the upstream PR are deferred (`docs/todo/lore.md`).
+  push. (Replaced 2026-12-06: the portal gets Merge/Squash through a Swarog worker; see Step 13.) The merge worker and the upstream PR are deferred (`docs/todo/lore.md`).
 - Binary asset previews come in the 2nd or 3rd portal iteration.
 - "weles narazie zostaw w spokoju. jak kto sobie zainstaluje lore to jego problem":
   no Weles or installer work. Swarog only knows the loreserver address.
-- "samego serwera lore nigdy nie bedziemy modyfikowac": stock `loreserver` v0.14.0.
+- "samego serwera lore nigdy nie bedziemy modyfikowac": stock `loreserver` v0.14.0 (v0.15.0 from 2026-12-08, the bump plan in D).
 - Admin pages: first make the whole flow work, then do the look (owner, 2026-11-28: "iteracje wygladu
   zrobimy jako druga iteracje, kiedy juz calosc bedzie dzialac"). Every admin page in this roadmap is
   built from the portal's existing elements; no admindiff crawl, accept file or mockup-fidelity
@@ -147,7 +147,7 @@ Sources:
 
 ## Order
 
-Seventeen phases in four groups, A–D. The identity work (A) gates everything, because
+Seventeen phases in four groups, A–D (plus 12b and 12c since 2026-12-08). The identity work (A) gates everything, because
 loreserver accepts nothing without a token. The `lore` module (B) gates review
 (C), because review subscribes to `lore.*`. The portal (D) comes last, because it
 consumes the public surface of A, B and C. Each phase keeps both topologies working
@@ -369,7 +369,8 @@ split proof checks its endpoints through gateway-svc.
   - Step 8: notification, revision `BranchList`, `urc.lock`;
   - Step 9: `BranchProtect`, force unlock;
   - Step 10: `RevisionList`;
-  - Step 12: thin_client, storage and `lore.repository.v1`
+  - Step 12: thin_client, storage and `lore.repository.v1` (thin_client and storage moved to the v0.15.0
+    bump plan, 2026-12-08)
     (`RepositoryList`/`RepositoryGet`).
 
   The crate depends on tonic, prost and `tonic-prost` (the generated code
@@ -505,8 +506,19 @@ split proof checks its endpoints through gateway-svc.
 
 ### D. Lore Portal
 
-**Step 12: Portal skeleton (zero-sharing).**
-- (a) `portal/` workspace member (BFF on axum 0.7 with embedded static pages,
+Revised 2026-12-08 (owner): the portal copies GitHub/GitLab behaviour ("calosc ma kopiowac zachowanie
+github/gitlab"), not browse + review only. Repository management lives in new player `#[http]` ops of the
+`lore` module, and the portal calls them through the gateway, so the 2026-11-24 rule "the portal never
+calls `lore` ops" no longer holds. The portal stays zero-sharing (`vendor/lore-wire` only). Order: the
+v0.15.0 bump, then 12, 12b, 12c, 13.
+
+**Prerequisite: Lore v0.15.0 and axum 0.8**
+([bump plan](2026-12-08-1035-lore-v015-axum-08-bump-plan.md)). It re-vendors `lore-wire` at v0.15.0, adds
+thin_client and storage, serves `RepositoryRename` on our side and moves the workspace to axum 0.8.9.
+Implementation waits until Step 11 finishes.
+
+**Step 12: Portal skeleton: login and browse (zero-sharing).**
+- (a) `portal/` workspace member (BFF on axum 0.8 with embedded static pages,
   the weles precedent). It depends on `vendor/lore-wire` and nothing else
   from the repo (owner question 4, resolved). A new archcheck kind `Portal` with a deny-all rule for
   `core/`, `modules/`, `api/`, `cmd/` and `weles/` makes zero-sharing
@@ -515,10 +527,7 @@ split proof checks its endpoints through gateway-svc.
   - Repositories list, Files with folder view, file view (text; binaries as
     metadata), History, Revision, Branches.
   - The design-system primitives from the v2 delta.
-  - An apikeys role for the portal (used by Step 13).
-  - `accounts` player ops for the profile: list and revoke own refresh
-    families (devices); PAT create/list/revoke (PATs are `authz`
-    principals, Step 5d).
+  - An apikeys role for the portal, covering every Swarog op the portal calls (extended by 12b, 12c and 13).
 - (b) It consumes everything above.
 - (c) The BFF holds the user's Swarog session and exchanges it (Step 5c): once
   without a resource for the repositories list, and per repo for
@@ -526,20 +535,43 @@ split proof checks its endpoints through gateway-svc.
   `StorageService.Get`, `BranchList`, `RevisionList`, `LockService.Query`).
   Text diff is computed in the BFF (`ContentDiff` is unimplemented in Lore).
   Per-line attribution is out of the first cut, because there is no server audit.
+  Only logged-in users browse in Step 12; anonymous browsing of public repositories comes with 12b.
 - (d) Several steps in the phase plan: `[opus]` BFF, `mockup-implementer` views.
+
+**Step 12b: My repositories (repository management).**
+- (a) New player `#[http]` ops in `modules/lore` (option A: not in `authz`, not a separate module), with
+  portal screens:
+  - Create: gated by the global `create-repo` action, as today. Operator-configured default global roles
+    are granted to every new user, so an operator can let everyone create repositories.
+  - Members: an owner or admin grants roles up to their own level, only an owner grants `owner`; members
+    are named by handle.
+  - Visibility: public means anyone browses the repository in the portal without logging in; private means
+    only the owner and the users granted access see it. Public goes through an anonymous principal.
+    Anonymous CLI clone is impossible without patching Lore, and that is accepted ("jak sie nie da
+    clonowac to sie nie da").
+  - Delete, rename and branch protection, all for the repository owner. Protection uses the
+    `set-protected` action Lore v0.15.0 added. Rename works end to end only on a Lore release after
+    v0.15.0: v0.15.0's `RepositoryRename` answers UNIMPLEMENTED and never calls us.
+- (b) It needs Step 12 and the bump plan.
+- (c) Every rule is enforced in `lore` over `authzapi` (kind `lore`); the portal only renders. Each change
+  is a durable `lore.repository_changed` event, which review and audit already consume.
+- (d) `[opus]` ops + `mockup-implementer` views.
+
+**Step 12c: Profile.**
+- (a) `accounts` player ops and portal screens: list and revoke own refresh families (devices); PAT
+  create/list/revoke (PATs are `authz` principals, Step 5d).
+- (b) It needs Step 12.
+- (d) `[opus]` ops + `mockup-implementer` views.
 
 **Step 13: Portal review screens.**
 - (a) Compare, merge-request list and repo merge requests, new MR, MR detail
   (conversation, files changed with inline threads, revisions, MergeBox with
-  commands), repo locks and my locks, notifications, profile (devices = refresh
-  families, PATs = confidential clients).
+  commands), repo locks and my locks, notifications.
 - (b) It needs Steps 10–12.
 - (c) The BFF calls Swarog `review` ops through the gateway with the user's
-  session plus an `X-Api-Key` (`modules/gateway/src/lib.rs:21-25`). Step 12
-  creates an apikeys role for the portal, covering the `review` methods and the
-  `accounts` player ops for devices and PATs (listed in Step 12's (a)), and the
-  key comes from the portal's config. The portal never calls `lore` ops
-  (owner question 4).
+  session plus an `X-Api-Key` (`modules/gateway/src/lib.rs:21-25`); the portal's apikeys role (Step 12)
+  gains the `review` methods. Portal Merge/Squash through a Swarog worker is planned separately after the
+  v0.15.0 bump (`docs/todo/lore.md` Portal merge).
 - (d) `[opus]` BFF + `mockup-implementer` views.
 
 **Step 14: Docs, tracker, verify gates.**
@@ -580,7 +612,8 @@ Resolved 2026-11-24: grants live in a separate `authz` module (Step 5a).
    safe as a proxy through `lore`. Large files and the later asset previews stream
    straight from loreserver. The portal's archcheck rule allows exactly this one
    repo dependency. The portal uses the Swarog API only for login, review, MRs
-   and comments.
+   and comments. (Amended 2026-12-08: also the repository-management `lore` ops of Step 12b and the
+   profile ops of Step 12c.)
 
 5. **Resolved 2026-11-24: service clients and PATs are `authz` principals**
    (Step 5d). No per-client grant column in `accounts`.
