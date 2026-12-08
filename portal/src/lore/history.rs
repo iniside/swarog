@@ -127,7 +127,10 @@ impl Lore {
         let request = self.request(RevisionInfoRequest { query: Some(query) }, Some(repository), token)?;
         let mut client = ThinClientServiceClient::new(self.channel.clone());
         let answer = self.bounded(async move { Ok(client.revision_info(request).await?.into_inner()) }).await?;
-        answer.revision.ok_or(LoreError::NotFound)
+        answer.revision.ok_or_else(|| {
+            tracing::warn!("loreserver answered RevisionInfo for repository {} with no revision", repository.hex());
+            LoreError::NotFound
+        })
     }
 
     /// What changed from `from` to `to`, read up to [`DIFF_CAP`] entries. A LINK-typed change (a

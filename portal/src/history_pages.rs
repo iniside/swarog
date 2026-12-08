@@ -16,7 +16,7 @@ use serde::Deserialize;
 use tonic::codegen::Bytes;
 
 use crate::browse_pages::{failed, now_ms, open, page, user};
-use crate::lore::browse::{BrowseError, Repo};
+use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{HistoryQuery, RevisionRef};
 use crate::pages_history::{
     self, BranchInput, HistoryInput, Read, RevisionInput, DIFF_TIME, MAX_BRANCH_DETAIL, MAX_DIFFS,
@@ -73,7 +73,9 @@ async fn history(
 ) -> Response {
     let built = async {
         let older = match params.older.as_deref() {
-            Some(text) => Some(Bytes::from(pages_history::unhex(text).ok_or(BrowseError::NotFound)?)),
+            Some(text) => Some(Bytes::from(
+                pages_history::unhex(text).ok_or_else(|| not_found(format_args!("older={text:?} is not hex")))?,
+            )),
             None => None,
         };
         let opened = open(&portal, &session, &id).await?;
@@ -82,7 +84,7 @@ async fn history(
         if let Some(signature) = &older {
             let at = opened.repo.revision(RevisionRef::Signature(signature.clone())).await?;
             if at.identifier.as_ref().is_none_or(|i| i.branch_id != opened.default_branch.id) {
-                return Err(BrowseError::NotFound);
+                return Err(not_found("the older revision is not on the default branch"));
             }
         }
         let first = older.is_none();
@@ -132,7 +134,9 @@ async fn revision(
 ) -> Response {
     let deadline = tokio::time::Instant::now() + READS_TIME;
     let built = async {
-        let signature = Bytes::from(pages_history::unhex(&signature).ok_or(BrowseError::NotFound)?);
+        let signature = Bytes::from(
+            pages_history::unhex(&signature).ok_or_else(|| not_found(format_args!("revision {signature:?} is not hex")))?,
+        );
         let opened = open(&portal, &session, &id).await?;
         let revision = opened.repo.revision(RevisionRef::Signature(signature)).await?;
         let diff = match &revision.parent_self {

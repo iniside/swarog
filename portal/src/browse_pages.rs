@@ -14,7 +14,7 @@ use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::thin_client::v1::{NodeType, TreeNode};
 use serde::Serialize;
 
-use crate::lore::browse::{self, BrowseError, Repo};
+use crate::lore::browse::{self, not_found, BrowseError, Repo};
 use crate::lore::content::Content;
 use crate::lore::{unpushed, BranchQuery, ListedRepository, Listing, Lookup, RepositoryId, Tree, TreeQuery};
 use crate::history_pages;
@@ -169,7 +169,7 @@ impl Opened<'_> {
             let own_dir = |node: &TreeNode| node.node_type == NodeType::Directory as i32 && node.path == path;
             match self.repo.find(self.query(&reached)?, own_dir).await? {
                 Lookup::Found(_) => reached = Reached(path.to_string()),
-                Lookup::Missing => return Err(BrowseError::NotFound),
+                Lookup::Missing => return Err(not_found(format_args!("no folder {path:?} in the tree"))),
                 Lookup::TooLarge => return Err(BrowseError::PastCut),
             }
         }
@@ -208,7 +208,7 @@ async fn folder(
 ) -> Response {
     match clean(&path) {
         Some(path) => folder_page(&portal, &session, &id, &path).await,
-        None => failed(&portal, &session, &BrowseError::NotFound),
+        None => failed(&portal, &session, &not_found(format_args!("the folder path {path:?} is not clean"))),
     }
 }
 
@@ -217,7 +217,7 @@ async fn folder_page(portal: &Portal, session: &Session, id: &str, folder: &str)
         let opened = open(portal, session, id).await?;
         let tree = opened.level(&opened.reach(folder).await?).await?;
         if !folder.is_empty() && tree.listing.entries.is_empty() {
-            return Err(BrowseError::NotFound);
+            return Err(not_found(format_args!("the folder {folder:?} lists no entries")));
         }
         // Only the listed entries are looked at for a README: searching a cut level past its cut
         // would cost every view of the folder a scan of the whole level. A README that cannot be
@@ -256,7 +256,7 @@ async fn file(
     Path((id, path)): Path<(String, String)>,
 ) -> Response {
     let Some(path) = clean(&path) else {
-        return failed(&portal, &session, &BrowseError::NotFound);
+        return failed(&portal, &session, &not_found(format_args!("the file path {path:?} is not clean")));
     };
     let built: Result<Built, BrowseError> = async {
         let opened = open(&portal, &session, &id).await?;
@@ -270,13 +270,15 @@ async fn file(
         let found;
         let (tree, node) = match pages::file_or_folder_node(&level, &path) {
             Some(node) => (&level, node),
-            None if !level.listing.cut => return Err(BrowseError::NotFound),
+            None if !level.listing.cut => return Err(not_found(format_args!("no file {path:?} in its folder"))),
             None => match opened.find(&folder, |node| pages::is_file_or_folder_at(node, &path)).await? {
                 Lookup::Found(node) => {
                     found = node;
                     (&unattributed, &found)
                 }
-                Lookup::Missing => return Err(BrowseError::NotFound),
+                Lookup::Missing => {
+                    return Err(not_found(format_args!("no file {path:?} in its folder past the cut")))
+                }
                 Lookup::TooLarge => return Err(BrowseError::PastCut),
             },
         };

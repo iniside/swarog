@@ -39,6 +39,12 @@ pub(crate) enum BrowseError {
     Empty,
 }
 
+/// [`BrowseError::NotFound`], with `why` in the journal: the page names no cause, the log must.
+pub(crate) fn not_found(why: impl std::fmt::Display) -> BrowseError {
+    tracing::warn!("Not found: {why}");
+    BrowseError::NotFound
+}
+
 impl From<RepoError> for BrowseError {
     fn from(error: RepoError) -> Self {
         match error {
@@ -66,8 +72,7 @@ pub(crate) async fn repositories(
 ) -> Result<Listing<ListedRepository>, BrowseError> {
     let token = session.login.lock().await.access_token.clone();
     let listing = portal.lore.repositories(&token).await?;
-    let ids: Vec<String> = listing.entries.iter().map(|r| r.id.hex()).collect();
-    tracing::info!("RepositoryList answered {} repositories: {}", ids.len(), ids.join(", "));
+    tracing::info!("RepositoryList answered {} repositories", listing.entries.len());
     Ok(listing)
 }
 
