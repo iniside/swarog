@@ -87,6 +87,28 @@ fn struct_fields(topic: &str) -> BTreeSet<&'static str> {
 /// A field the sample omits (a `skip_serializing_if` sampled as its skipped value) never
 /// reaches the golden, so every struct field must be a key of its sample.
 #[test]
+fn a_retained_payload_without_the_additive_fields_parses_with_defaults() {
+    for (topic, _, mut value) in crate::golden_samples() {
+        let object = value.as_object_mut().expect("payload is an object");
+        match topic {
+            "review.commented" => {
+                for key in ["draft", "reviewer_ids", "mentioned_ids"] {
+                    object.remove(key).expect("sampled");
+                }
+                let parsed: crate::Commented = serde_json::from_value(value).expect("old commented parses");
+                assert_eq!((parsed.draft, parsed.reviewer_ids.len(), parsed.mentioned_ids.len()), (0, 0, 0));
+            }
+            "review.reviewed" => {
+                object.remove("mentioned_ids").expect("sampled");
+                let parsed: crate::Reviewed = serde_json::from_value(value).expect("old reviewed parses");
+                assert!(parsed.mentioned_ids.is_empty());
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
 fn golden_samples_carry_every_struct_field() {
     for (topic, _, value) in crate::golden_samples() {
         let keys: BTreeSet<&str> =

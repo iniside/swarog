@@ -528,6 +528,21 @@ impl Store {
         self.reviewers_tx(&mut conn, merge_request_id).await
     }
 
+    /// The merge request's draft flag (`0`/`1`) and its reviewers' ids in list order, read inside a
+    /// write's transaction after its row lock.
+    pub(crate) async fn draft_and_reviewer_ids_tx(&self, conn: &mut PgConnection, merge_request_id: &str)
+        -> Result<(i64, Vec<String>), sqlx::Error> {
+        sqlx::query_as(
+            "SELECT m.draft::int4::int8, \
+                    COALESCE((SELECT array_agg(r.player_id ORDER BY r.ord, r.player_id) \
+                              FROM review.reviewers r WHERE r.merge_request_id = m.id), '{}') \
+             FROM review.merge_requests m WHERE m.id = $1::uuid",
+        )
+        .bind(merge_request_id)
+        .fetch_one(conn)
+        .await
+    }
+
     /// [`Store::reviewers`] inside a write's transaction.
     pub(crate) async fn reviewers_tx(&self, conn: &mut PgConnection, merge_request_id: &str) -> Result<Vec<Reviewer>, sqlx::Error> {
         let rows: Vec<(String, String, String)> = sqlx::query_as(

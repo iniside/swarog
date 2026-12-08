@@ -33,10 +33,13 @@ pub reviewevents::Commented::actor_id: alloc::string::String
 pub reviewevents::Commented::author_id: alloc::string::String
 pub reviewevents::Commented::body: alloc::string::String
 pub reviewevents::Commented::comment_id: alloc::string::String
+pub reviewevents::Commented::draft: i64
 pub reviewevents::Commented::file: alloc::string::String
 pub reviewevents::Commented::line: i64
+pub reviewevents::Commented::mentioned_ids: alloc::vec::Vec<alloc::string::String>
 pub reviewevents::Commented::merge_request_id: alloc::string::String
 pub reviewevents::Commented::repository: alloc::string::String
+pub reviewevents::Commented::reviewer_ids: alloc::vec::Vec<alloc::string::String>
 pub reviewevents::Commented::revision: alloc::string::String
 pub reviewevents::Commented::thread_root: alloc::string::String
 pub reviewevents::Commented::title: alloc::string::String
@@ -151,6 +154,7 @@ pub reviewevents::Reviewed::actor_id: alloc::string::String
 pub reviewevents::Reviewed::author_id: alloc::string::String
 pub reviewevents::Reviewed::body: alloc::string::String
 pub reviewevents::Reviewed::comment_id: alloc::string::String
+pub reviewevents::Reviewed::mentioned_ids: alloc::vec::Vec<alloc::string::String>
 pub reviewevents::Reviewed::merge_request_id: alloc::string::String
 pub reviewevents::Reviewed::repository: alloc::string::String
 pub reviewevents::Reviewed::title: alloc::string::String

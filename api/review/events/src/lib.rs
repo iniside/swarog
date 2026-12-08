@@ -61,7 +61,9 @@ pub struct Updated {
 /// A comment was added. `thread_root` is empty for a top-level comment; `file` is empty and
 /// `line` is `0` when the comment names none; `revision` is the signature the comment was
 /// written against, empty for none. A review's body is not a comment event: it rides
-/// [`Reviewed`].
+/// [`Reviewed`]. `draft` and `reviewer_ids` are the merge request's at the comment's commit;
+/// `mentioned_ids` are the players the body mentions by handle who may read the repository,
+/// never the actor.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Commented {
     pub merge_request_id: String,
@@ -76,12 +78,19 @@ pub struct Commented {
     pub file: String,
     pub line: i64,
     pub revision: String,
+    #[serde(default)]
+    pub draft: i64,
+    #[serde(default)]
+    pub reviewer_ids: Vec<String>,
+    #[serde(default)]
+    pub mentioned_ids: Vec<String>,
 }
 
 /// A reviewer gave a verdict, `reviewapi::VERDICT_APPROVE` or
 /// `reviewapi::VERDICT_REQUEST_CHANGES`.
 /// `body` is the review's body and `comment_id` the comment storing it, both empty when it
 /// had none. A review with a body emits only this event, never `review.commented`.
+/// `mentioned_ids` are as in [`Commented`], taken from `body`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reviewed {
     pub merge_request_id: String,
@@ -93,6 +102,8 @@ pub struct Reviewed {
     pub verdict: String,
     pub body: String,
     pub comment_id: String,
+    #[serde(default)]
+    pub mentioned_ids: Vec<String>,
 }
 
 /// A player closed an open merge request.
@@ -221,6 +232,9 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 file: "levels/forest.lvl".to_string(),
                 line: 42,
                 revision: "c".repeat(64),
+                draft: 0,
+                reviewer_ids: vec!["player-2".to_string(), "player-3".to_string()],
+                mentioned_ids: vec!["player-4".to_string()],
             })
             .expect("Commented serializes to json"),
         ),
@@ -237,6 +251,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 verdict: "request_changes".to_string(),
                 body: "Please fix the spawn.".to_string(),
                 comment_id: "comment-3".to_string(),
+                mentioned_ids: vec!["player-1".to_string()],
             })
             .expect("Reviewed serializes to json"),
         ),

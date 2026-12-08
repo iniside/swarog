@@ -237,7 +237,8 @@ pub trait Player: Send + Sync {
     /// it was unregistered after the read check.
     /// `source_branch == target_branch` is Invalid; a second open merge request
     /// for the same repository, source and target is [`opsapi::Status::Conflict`].
-    /// `reviewers` are handles; an unknown handle, or the caller's own, is Invalid. `draft`
+    /// `reviewers` are handles; an unknown handle, a player without `read` on the
+    /// repository, or the caller's own, is Invalid. `draft`
     /// is `0` or `1`, anything else Invalid. Title, description and labels are set here
     /// and not editable later.
     #[http(verb = "POST", path = "/review/merge-requests", auth = "player", success = 201)]
@@ -268,7 +269,8 @@ pub trait Player: Send + Sync {
     /// including one who added themselves by [`Player::review`]; a reviewer left out loses
     /// their state and approval, so `[]` removes every reviewer. A list naming the same
     /// reviewers as before is Ok, changes nothing and emits no `review.updated`. An unknown
-    /// handle, the author's own, or a list naming one handle twice is Invalid. Only an open
+    /// handle, a player without `read` on the repository, the author's own, or a list naming
+    /// one handle twice is Invalid. Only an open
     /// merge request takes reviewers; a closed or merged one is [`opsapi::Status::Conflict`].
     #[http(verb = "POST", path = "/review/merge-requests/{id}/reviewers", auth = "player", success = 200,
            path_args(merge_request_id = "id"))]
@@ -279,7 +281,9 @@ pub trait Player: Send + Sync {
     /// `line` needs a `file` and a negative `line` is Invalid. `thread_root` names a
     /// top-level comment of THIS merge request to reply to (another merge request's, or a
     /// reply, is Invalid); empty starts a thread. Only an open merge request takes comments;
-    /// a closed or merged one is [`opsapi::Status::Conflict`].
+    /// a closed or merged one is [`opsapi::Status::Conflict`]. `@Name#1234` handles in
+    /// `body` are resolved for `review.commented`; accounts or authz unreachable while
+    /// resolving them is Unavailable.
     #[http(verb = "POST", path = "/review/merge-requests/{id}/comments", auth = "player", success = 201,
            path_args(merge_request_id = "id"))]
     async fn comment(
@@ -307,6 +311,7 @@ pub trait Player: Send + Sync {
     /// a top-level comment in the same transaction; the review then emits only
     /// `review.reviewed`, which carries the body, never `review.commented`. Only an open
     /// merge request is reviewed; a closed or merged one is [`opsapi::Status::Conflict`].
+    /// Mentions in `body` resolve as in [`Player::comment`].
     #[http(verb = "POST", path = "/review/merge-requests/{id}/review", auth = "player", success = 200,
            path_args(merge_request_id = "id"))]
     async fn review(&self, identity: Identity, merge_request_id: String, verdict: String, body: String)

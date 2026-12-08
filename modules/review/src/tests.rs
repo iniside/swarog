@@ -32,6 +32,8 @@ use crate::{Review, Service};
 
 #[path = "merge_checks_tests.rs"]
 mod merge_checks;
+#[path = "mentions_tests.rs"]
+mod mentions;
 #[path = "purge_tests.rs"]
 mod purge;
 
@@ -91,11 +93,17 @@ struct FakeAuthz {
     mode: Mutex<AuthzMode>,
     readers: Mutex<Vec<(String, String)>>,
     global_readers: Mutex<Vec<String>>,
+    unreachable_for: Mutex<Vec<String>>,
 }
 
 impl FakeAuthz {
     fn new() -> Self {
-        FakeAuthz { mode: Mutex::new(AuthzMode::Up), readers: Mutex::new(Vec::new()), global_readers: Mutex::new(Vec::new()) }
+        FakeAuthz {
+            mode: Mutex::new(AuthzMode::Up),
+            readers: Mutex::new(Vec::new()),
+            global_readers: Mutex::new(Vec::new()),
+            unreachable_for: Mutex::new(Vec::new()),
+        }
     }
 
     fn grant_read(&self, player: &str, repository: &str) {
@@ -104,6 +112,11 @@ impl FakeAuthz {
 
     fn grant_global_read(&self, player: &str) {
         self.global_readers.lock().unwrap().push(player.to_string());
+    }
+
+    /// Every question about `player` fails Unavailable while others are answered.
+    fn unreachable_for(&self, player: &str) {
+        self.unreachable_for.lock().unwrap().push(player.to_string());
     }
 
     fn set_mode(&self, mode: AuthzMode) {
@@ -118,6 +131,9 @@ impl AuthzQuery for FakeAuthz {
             AuthzMode::Up => {}
             AuthzMode::Down => return Err(Error::unavailable("fake authz unreachable")),
             AuthzMode::Undeclared => return Err(Error::not_found("fake authz: unknown kind lore")),
+        }
+        if self.unreachable_for.lock().unwrap().contains(&principal.id) {
+            return Err(Error::unavailable("fake authz unreachable for this player"));
         }
         assert_eq!(kind, "lore");
         assert_eq!(principal.kind, PrincipalKind::User);
@@ -232,6 +248,7 @@ impl Revisions for FakeLore {
 struct FakeDirectory {
     players: Mutex<HashMap<String, String>>,
     down: Mutex<bool>,
+    handle_lookups_down: Mutex<bool>,
 }
 
 impl FakeDirectory {
@@ -261,7 +278,7 @@ impl Directory for FakeDirectory {
     }
 
     async fn find_by_handle(&self, handle: String) -> Result<Option<PlayerSummary>, Error> {
-        if *self.down.lock().unwrap() {
+        if *self.down.lock().unwrap() || *self.handle_lookups_down.lock().unwrap() {
             return Err(Error::internal("fake directory down"));
         }
         let players = self.players.lock().unwrap();
@@ -290,7 +307,11 @@ struct Fixture {
 fn fixture_over(pool: &PgPool, ctx: &Context) -> Fixture {
     let authz = Arc::new(FakeAuthz::new());
     let lore = Arc::new(FakeLore::default());
-    let directory = Arc::new(FakeDirectory { players: Mutex::new(HashMap::new()), down: Mutex::new(false) });
+    let directory = Arc::new(FakeDirectory {
+        players: Mutex::new(HashMap::new()),
+        down: Mutex::new(false),
+        handle_lookups_down: Mutex::new(false),
+    });
     let svc = Arc::new(Service::new(pool.clone(), ctx.bus().clone()));
     svc.query.set(authz.clone()).ok().expect("authz set once");
     svc.revisions.set(lore.clone()).ok().expect("lore set once");
@@ -433,6 +454,7 @@ async fn create_stores_the_request_and_emits_opened_in_one_transaction() {
         f.authz.grant_read(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&bob, "Bob#0002");
+        f.authz.grant_read(&bob, &repository);
         let mr = f
             .svc
             .create(
@@ -601,12 +623,14 @@ async fn malformed_ids_same_branch_and_bounds_are_invalid() {
             assert_err(refused, Status::Invalid, "target_branch must be", &format!("target {bad}"));
         }
 
-        // Every reviewer handle is a known player, so only a bound can refuse them.
+        // Every reviewer handle is a known reader, so only a bound can refuse them.
         let handles: Vec<String> = (0..=MAX_REVIEWERS).map(|i| format!("Rev{i}#{i:04}")).collect();
         let long_handle = "h".repeat(MAX_HANDLE_BYTES + 1);
         let nul_handle = "a\0b#0001".to_string();
         for handle in handles.iter().chain([&long_handle, &nul_handle]) {
-            f.directory.insert(&player(), handle);
+            let reviewer = player();
+            f.directory.insert(&reviewer, handle);
+            f.authz.grant_global_read(&reviewer);
         }
         let ok_title = "t".to_string();
         let label = |n: usize| (0..n).map(|i| format!("l{i}")).collect::<Vec<_>>();
@@ -735,6 +759,7 @@ async fn unknown_own_or_repeated_reviewer_is_invalid_and_a_down_directory_unavai
         f.authz.grant_read(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&bob, "Bob#0002");
+        f.authz.grant_read(&bob, &repository);
         let with = |reviewers: Vec<&str>| {
             let f = f.clone();
             let (author, repository, source, target) = (author.clone(), repository.clone(), source.clone(), target.clone());
@@ -1565,6 +1590,7 @@ async fn ready_clears_a_draft_and_refuses_a_stranger_a_non_draft_and_a_closed_or
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&reader, "Rex#0002");
         f.directory.insert(&named, "Max#0003");
+        f.authz.grant_read(&named, &repository);
         let mr = create_with(&f, &author, &repository, &target, 1, &["Max#0003"]).await;
         assert_eq!(mr.draft, 1);
 
@@ -1612,7 +1638,7 @@ async fn set_reviewers_replaces_the_list_and_keeps_a_staying_reviewers_state() {
     let (author, rex, max, zed) = (player(), player(), player(), player());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        for who in [&author, &rex, &max] {
+        for who in [&author, &rex, &max, &zed] {
             f.authz.grant_read(who, &repository);
         }
         f.directory.insert(&author, "Ann#0001");
@@ -1765,6 +1791,7 @@ async fn a_failing_append_leaves_the_state_the_draft_and_the_reviewers() {
     with_cleanup(&pool, vec![repository.clone()], async move {
         for f in [&good, &bad] {
             f.authz.grant_read(&author, &repository);
+            f.authz.grant_read(&rex, &repository);
             f.directory.insert(&author, "Ann#0001");
             f.directory.insert(&rex, "Rex#0002");
         }

@@ -174,10 +174,13 @@ payload topic=review.commented version=1 payload.actor_id:string
 payload topic=review.commented version=1 payload.author_id:string
 payload topic=review.commented version=1 payload.body:string
 payload topic=review.commented version=1 payload.comment_id:string
+payload topic=review.commented version=1 payload.draft:number
 payload topic=review.commented version=1 payload.file:string
 payload topic=review.commented version=1 payload.line:number
+payload topic=review.commented version=1 payload.mentioned_ids[]:string
 payload topic=review.commented version=1 payload.merge_request_id:string
 payload topic=review.commented version=1 payload.repository:string
+payload topic=review.commented version=1 payload.reviewer_ids[]:string
 payload topic=review.commented version=1 payload.revision:string
 payload topic=review.commented version=1 payload.thread_root:string
 payload topic=review.commented version=1 payload.title:string
@@ -208,6 +211,7 @@ payload topic=review.reviewed version=1 payload.actor_id:string
 payload topic=review.reviewed version=1 payload.author_id:string
 payload topic=review.reviewed version=1 payload.body:string
 payload topic=review.reviewed version=1 payload.comment_id:string
+payload topic=review.reviewed version=1 payload.mentioned_ids[]:string
 payload topic=review.reviewed version=1 payload.merge_request_id:string
 payload topic=review.reviewed version=1 payload.repository:string
 payload topic=review.reviewed version=1 payload.title:string

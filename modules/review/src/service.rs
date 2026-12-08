@@ -30,7 +30,12 @@ pub(crate) const NO_REPOSITORY: &str = "repository not found";
 /// tombstone is marked to clear, or once the repository was unregistered after its read check.
 pub(crate) const REPOSITORY_PURGING: &str = "the repository is being removed; retry later";
 
+/// What `create` and `set_reviewers` answer for a reviewer handle that names no player or one
+/// who may not read the repository (Invalid).
 pub(crate) const UNKNOWN_REVIEWER: &str = "no player with that reviewer handle";
+
+/// At most this many distinct handles of one body are resolved as mentions; the rest are ignored.
+pub(crate) const MAX_MENTIONS: usize = 10;
 
 pub(crate) const OPEN_EXISTS: &str = "an open merge request already exists for this source and target";
 
@@ -254,6 +259,25 @@ fn check_reviewer_handles(reviewers: &[String]) -> Result<(), Error> {
     reviewers.iter().try_for_each(|h| refuse_nul("a reviewer handle", h))
 }
 
+/// The distinct handles `body` mentions, first appearance first, at most [`MAX_MENTIONS`]. A mention
+/// is `@` at the start or after whitespace, then a whitespace-free run ending in `#` and four
+/// digits, at most [`MAX_HANDLE_BYTES`]; handles differing only in case count once.
+pub(crate) fn mentioned_handles(body: &str) -> Vec<&str> {
+    let mut seen = HashSet::new();
+    body.split(char::is_whitespace)
+        .filter_map(|run| run.strip_prefix('@'))
+        .filter(|handle| {
+            let b = handle.as_bytes();
+            b.len() > 5
+                && b.len() <= MAX_HANDLE_BYTES
+                && b[b.len() - 5] == b'#'
+                && b[b.len() - 4..].iter().all(u8::is_ascii_digit)
+        })
+        .filter(|handle| seen.insert(handle.to_lowercase()))
+        .take(MAX_MENTIONS)
+        .collect()
+}
+
 /// An undeclared kind (lore has not declared `lore` with authz yet) is Unavailable like an
 /// unreachable authz; every other error passes through.
 fn authz_error(e: Error) -> Error {
@@ -318,9 +342,10 @@ impl Service {
         Ok(held.global.iter().chain(&held.resource).any(|action| action == READ_ACTION))
     }
 
-    /// The reviewers' `(player_id, handle)` in the order named. An unknown handle, the author's
-    /// own, or one player named twice is Invalid.
-    async fn resolve_reviewers(&self, author: &str, handles: &[String]) -> Result<Vec<(String, String)>, Error> {
+    /// The reviewers' `(player_id, handle)` in the order named. An unknown handle, a player who
+    /// may not read `repository`, the author's own, or one player named twice is Invalid.
+    async fn resolve_reviewers(&self, author: &str, repository: &str, handles: &[String])
+        -> Result<Vec<(String, String)>, Error> {
         let lookups = handles.iter().map(|h| self.directory().find_by_handle(h.clone()));
         let found = futures::future::try_join_all(lookups).await.map_err(directory_unavailable)?;
         let mut seen = HashSet::new();
@@ -335,7 +360,31 @@ impl Service {
             }
             reviewers.push((summary.player_id, summary.handle));
         }
+        let reads = futures::future::try_join_all(reviewers.iter().map(|(id, _)| self.may_read(id, repository))).await?;
+        if reads.contains(&false) {
+            return Err(Error::invalid(UNKNOWN_REVIEWER));
+        }
         Ok(reviewers)
+    }
+
+    /// The players `body` mentions who may read `repository`, in mention order; an unknown handle,
+    /// the actor's own and a repeated player are left out. A body without a mention calls nobody.
+    async fn resolve_mentions(&self, actor: &str, repository: &str, body: &str) -> Result<Vec<String>, Error> {
+        let handles = mentioned_handles(body);
+        if handles.is_empty() {
+            return Ok(Vec::new());
+        }
+        let lookups = handles.into_iter().map(|h| self.directory().find_by_handle(h.to_string()));
+        let found = futures::future::try_join_all(lookups).await.map_err(directory_unavailable)?;
+        let mut seen = HashSet::new();
+        let players: Vec<String> = found
+            .into_iter()
+            .flatten()
+            .map(|summary| summary.player_id)
+            .filter(|id| !id.eq_ignore_ascii_case(actor) && seen.insert(id.to_ascii_lowercase()))
+            .collect();
+        let reads = futures::future::try_join_all(players.iter().map(|id| self.may_read(id, repository))).await?;
+        Ok(players.into_iter().zip(reads).filter_map(|(id, read)| read.then_some(id)).collect())
     }
 
     /// The merge request when it exists and `caller` may read its repository; the same NotFound
@@ -512,7 +561,7 @@ impl Player for Service {
         if !self.may_read(&caller, &repository).await? {
             return Err(Error::not_found(NO_REPOSITORY));
         }
-        let reviewers = self.resolve_reviewers(&caller, &reviewers).await?;
+        let reviewers = self.resolve_reviewers(&caller, &repository, &reviewers).await?;
         let author_handle = self.handle_of(&caller).await?;
         let source = self.revisions().branch_head(repository.clone(), source_branch.clone()).await?;
         let target = self.revisions().branch_head(repository.clone(), target_branch.clone()).await?;
@@ -618,7 +667,7 @@ impl Player for Service {
         if !merge_request.author_id.eq_ignore_ascii_case(&caller) {
             return Err(Error::forbidden(NOT_AUTHOR));
         }
-        let named = self.resolve_reviewers(&caller, &reviewers).await?;
+        let named = self.resolve_reviewers(&caller, &merge_request.repository, &reviewers).await?;
         let actor_handle = self.handle_of(&caller).await?;
 
         let reviewer_ids: Vec<&str> = named.iter().map(|(player_id, _)| player_id.as_str()).collect();
@@ -683,8 +732,10 @@ impl Player for Service {
         let thread_root = if thread_root.is_empty() { None } else { Some(comment_id("thread_root", &thread_root)?) };
         let merge_request = self.readable(&caller, &id).await?;
         let actor_handle = self.handle_of(&caller).await?;
+        let mentioned_ids = self.resolve_mentions(&caller, &merge_request.repository, &body).await?;
 
         let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
+        let (draft, reviewer_ids) = self.store.draft_and_reviewer_ids_tx(&mut tx, &id).await.map_err(internal)?;
         if let Some(root) = &thread_root {
             self.check_thread_root(&mut tx, &id, root).await?;
         }
@@ -712,6 +763,9 @@ impl Player for Service {
             file: comment.file.clone(),
             line: comment.line,
             revision: comment.revision.clone(),
+            draft,
+            reviewer_ids,
+            mentioned_ids,
         };
         self.bus
             .emit_tx(AnyTx::new(&mut *tx), &reviewevents::COMMENTED, &event)
@@ -748,6 +802,7 @@ impl Player for Service {
             return Err(Error::invalid("the author cannot review their own merge request"));
         }
         let actor_handle = self.handle_of(&caller).await?;
+        let mentioned_ids = self.resolve_mentions(&caller, &merge_request.repository, &body).await?;
 
         let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
         let comment_id = if body.is_empty() {
@@ -780,6 +835,7 @@ impl Player for Service {
             verdict,
             body,
             comment_id,
+            mentioned_ids,
         };
         self.bus
             .emit_tx(AnyTx::new(&mut *tx), &reviewevents::REVIEWED, &event)
