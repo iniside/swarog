@@ -15,6 +15,10 @@ use crate::admin::{self, NotificationsAdmin, PAGE_SIZE};
 use crate::projection::{
     KIND_ACCOUNT_PROMOTED, KIND_FRIEND_ACCEPTED, KIND_FRIEND_REQUESTED, KIND_WALLET_CREDIT, PURGE_SWEEP_SUB,
 };
+use crate::review::{
+    KIND_REVIEW_APPROVED, KIND_REVIEW_CHANGES_REQUESTED, KIND_REVIEW_CLOSED, KIND_REVIEW_COMMENTED, KIND_REVIEW_MENTIONED,
+    KIND_REVIEW_MERGED, KIND_REVIEW_REOPENED, KIND_REVIEW_REQUESTED,
+};
 use crate::service::{decode_cursor, encode_cursor, is_operator_dedup_key, Service, PLAYER_DELETED};
 use crate::tests::{cleanup, operator_key, unique_player, wired, DB_LOCK};
 
@@ -87,6 +91,14 @@ fn each_kind_has_its_icon_and_an_unknown_kind_is_the_bell() {
         (KIND_FRIEND_REQUESTED, "heart"),
         (KIND_FRIEND_ACCEPTED, "heart"),
         (admin::KIND_OPERATOR_MAIL, "mail"),
+        (KIND_REVIEW_REQUESTED, "eye"),
+        (KIND_REVIEW_MENTIONED, "user"),
+        (KIND_REVIEW_COMMENTED, "edit"),
+        (KIND_REVIEW_APPROVED, "check"),
+        (KIND_REVIEW_CHANGES_REQUESTED, "alert"),
+        (KIND_REVIEW_MERGED, "branch"),
+        (KIND_REVIEW_CLOSED, "x"),
+        (KIND_REVIEW_REOPENED, "refresh"),
         (KIND_ACCOUNT_PROMOTED, "bell"),
         ("some.future.kind", "bell"),
     ];

@@ -58,7 +58,7 @@ pub(crate) async fn wired(pool: &PgPool) -> (Context, Arc<Service>) {
     (ctx, m.svc())
 }
 
-async fn reset_subscription(pool: &PgPool, id: &str) {
+pub(crate) async fn reset_subscription(pool: &PgPool, id: &str) {
     sqlx::query("DELETE FROM asyncevents.subscriptions WHERE subscription_id = $1")
         .bind(id)
         .execute(pool)
@@ -75,7 +75,7 @@ async fn reset_subscription(pool: &PgPool, id: &str) {
 /// checkpoint PAST the event under test and every delivery assertion would pass vacuously.
 /// Its return value is NOT asserted: `PRUNE_SUB` starts at `Genesis`, so this pass also
 /// drains whatever `scheduler.fired` backlog the shared log holds.
-async fn wired_for_delivery(
+pub(crate) async fn wired_for_delivery(
     pool: &PgPool,
 ) -> (Context, Arc<Service>, asyncevents::testing::TestTransport) {
     ensure_schema(pool).await;
@@ -1288,10 +1288,13 @@ async fn a_faulting_handler_is_uncounted_and_backed_off() {
     .await
     .unwrap();
     assert_eq!(state, "active", "one failure backs off, it does not pause yet");
-    assert_eq!(
-        failures, 1,
+    // At least one, not exactly one: the 1 s backoff is wall-clock, and a drain pass over all
+    // the module's subscriptions can outlast it, so `deliver_all`'s closing pass may retry
+    // the decoy once more.
+    assert!(
+        failures >= 1,
         "a handler that returns Err DOES move consecutive_failures — so the `== 0` assertions \
-         elsewhere are not vacuous"
+         elsewhere are not vacuous (got {failures})"
     );
     assert!(last_error.is_some(), "the failure is recorded, not swallowed");
 

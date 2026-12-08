@@ -14,6 +14,9 @@
 mod admin;
 pub mod conformance;
 mod projection;
+mod review;
+#[cfg(test)]
+mod review_tests;
 mod service;
 mod store;
 #[cfg(test)]
@@ -217,6 +220,70 @@ impl Module for NotificationsModule {
             &accountsevents::PLAYER_DELETED,
             move |delivery, e: accountsevents::PlayerDeleted| {
                 projection::on_player_deleted(purge_svc.clone(), delivery, e)
+            },
+        );
+
+        // One subscription per `review.*` topic, each with its own checkpoint as above.
+        let review_opened_svc = svc.clone();
+        ctx.bus().on_tx(
+            review::REVIEW_OPENED_SUB,
+            &reviewevents::OPENED,
+            move |delivery, e: reviewevents::Opened| {
+                review::deliver_fan(review_opened_svc.clone(), delivery, review::opened_fan(e))
+            },
+        );
+
+        let review_updated_svc = svc.clone();
+        ctx.bus().on_tx(
+            review::REVIEW_UPDATED_SUB,
+            &reviewevents::UPDATED,
+            move |delivery, e: reviewevents::Updated| {
+                review::deliver_fan(review_updated_svc.clone(), delivery, review::updated_fan(e))
+            },
+        );
+
+        let review_commented_svc = svc.clone();
+        ctx.bus().on_tx(
+            review::REVIEW_COMMENTED_SUB,
+            &reviewevents::COMMENTED,
+            move |delivery, e: reviewevents::Commented| {
+                review::deliver_fan(review_commented_svc.clone(), delivery, review::commented_fan(e))
+            },
+        );
+
+        let review_reviewed_svc = svc.clone();
+        ctx.bus().on_tx(
+            review::REVIEW_REVIEWED_SUB,
+            &reviewevents::REVIEWED,
+            move |delivery, e: reviewevents::Reviewed| {
+                review::deliver_fan(review_reviewed_svc.clone(), delivery, review::reviewed_fan(e))
+            },
+        );
+
+        let review_closed_svc = svc.clone();
+        ctx.bus().on_tx(
+            review::REVIEW_CLOSED_SUB,
+            &reviewevents::CLOSED,
+            move |delivery, e: reviewevents::Closed| {
+                review::deliver_fan(review_closed_svc.clone(), delivery, review::closed_fan(e))
+            },
+        );
+
+        let review_reopened_svc = svc.clone();
+        ctx.bus().on_tx(
+            review::REVIEW_REOPENED_SUB,
+            &reviewevents::REOPENED,
+            move |delivery, e: reviewevents::Reopened| {
+                review::deliver_fan(review_reopened_svc.clone(), delivery, review::reopened_fan(e))
+            },
+        );
+
+        let review_merged_svc = svc.clone();
+        ctx.bus().on_tx(
+            review::REVIEW_MERGED_SUB,
+            &reviewevents::MERGED,
+            move |delivery, e: reviewevents::Merged| {
+                review::deliver_fan(review_merged_svc.clone(), delivery, review::merged_fan(e))
             },
         );
 

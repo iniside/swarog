@@ -3318,6 +3318,8 @@ dependencies = [
  "opsapi",
  "push",
  "registry",
+ "reviewapi",
+ "reviewevents",
  "schedulerevents",
  "serde",
  "serde_json",

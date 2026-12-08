@@ -20,6 +20,10 @@ use std::sync::Arc;
 use crate::internal;
 use crate::store::ListFilter;
 use crate::projection::{KIND_FRIEND_ACCEPTED, KIND_FRIEND_REQUESTED, KIND_WALLET_CREDIT};
+use crate::review::{
+    KIND_REVIEW_APPROVED, KIND_REVIEW_CHANGES_REQUESTED, KIND_REVIEW_CLOSED, KIND_REVIEW_COMMENTED, KIND_REVIEW_MENTIONED,
+    KIND_REVIEW_MERGED, KIND_REVIEW_REOPENED, KIND_REVIEW_REQUESTED,
+};
 use crate::service::{
     body_within_cap, decode_cursor, encode_cursor, is_uuid_text, title_within_cap, NewNotification, Sent, Service,
     OPERATOR_DEDUP_HEX, OPERATOR_DEDUP_PREFIX,
@@ -236,6 +240,14 @@ pub(crate) fn kind_icon(kind: &str) -> &'static str {
         KIND_WALLET_CREDIT => "gift",
         KIND_FRIEND_REQUESTED | KIND_FRIEND_ACCEPTED => "heart",
         KIND_OPERATOR_MAIL => "mail",
+        KIND_REVIEW_REQUESTED => "eye",
+        KIND_REVIEW_MENTIONED => "user",
+        KIND_REVIEW_COMMENTED => "edit",
+        KIND_REVIEW_APPROVED => "check",
+        KIND_REVIEW_CHANGES_REQUESTED => "alert",
+        KIND_REVIEW_MERGED => "branch",
+        KIND_REVIEW_CLOSED => "x",
+        KIND_REVIEW_REOPENED => "refresh",
         // `account.promoted` and every other kind.
         _ => "bell",
     }

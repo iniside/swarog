@@ -28,12 +28,15 @@ bus = { workspace = true }
 # message to the backplane or has no sink at all is `app::run`'s wiring, never this module's.
 push = { workspace = true }
 sqlx = { workspace = true }
-# The two fan-in EVENT contracts and the scheduler one (events crates are importable by any
+# The fan-in EVENT contracts and the scheduler one (events crates are importable by any
 # module; the impl crates are not).
 walletevents = { workspace = true }
 accountsevents = { workspace = true }
 friendsevents = { workspace = true }
 schedulerevents = { workspace = true }
+reviewevents = { workspace = true }
+# review's contract, for its verdict vocabulary only (`reviewapi::VERDICT_*`).
+reviewapi = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 futures = { workspace = true }

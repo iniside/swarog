@@ -121,7 +121,7 @@ pub(crate) fn retention_days_from_env() -> anyhow::Result<i32> {
 /// A `Status::Invalid` verdict is ONE message's data quality and answers `Ok(())`: an `Err`
 /// backs the subscription off and eventually PAUSES it, taking every player's inbox offline
 /// over one bad payload. Anything else is infrastructure and propagates so the plane retries.
-async fn deliver_or_skip(
+pub(crate) async fn deliver_or_skip(
     svc: &Service,
     conn: &mut PgConnection,
     n: &NewNotification<'_>,
