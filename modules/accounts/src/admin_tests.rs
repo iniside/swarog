@@ -13,7 +13,7 @@ use sqlx::PgPool;
 use testdb::test_pool;
 
 use super::{
-    fake_ip, mask, session_rows, thousands, AccountsAdmin, CREATE_ACCOUNT,
+    client_field_key, fake_ip, mask, session_rows, thousands, AccountsAdmin, CREATE_ACCOUNT,
     CREATE_CLIENT, DELETE_CLIENT, FIELD_AUDIENCE, FIELD_CONFIDENTIAL, FIELD_DEFAULT_AUDIENCE, FIELD_DEVICE_CODE_TTL,
     FIELD_DISPLAY_NAME,
     FIELD_EMAIL, FIELD_GRANTS, FIELD_REDIRECT_URIS, FIELD_ROOT_DOMAINS, MAX_NEEDLE_BYTES,
@@ -24,8 +24,8 @@ use crate::signing_keys::KeyRow;
 use crate::store::FamilyRow;
 use crate::web::session::BrowserSessionRow;
 use crate::tests::{
-    cleanup_player, delete_client, dev_kek, insert_client, insert_client_for, suffix, test_client, wired,
-    TEST_CLIENT_ID,
+    cleanup_player, client_spec, delete_client, dev_kek, insert_client, insert_client_for, suffix, test_client,
+    test_signer, wired, TEST_CLIENT_ID,
 };
 
 /// A canonical uuid no registration mints: registrations are v4, this is v0.
@@ -2298,4 +2298,51 @@ async fn the_prune_locks_a_family_with_an_expired_refresh_token_before_a_racing_
 #[tokio::test(flavor = "multi_thread")]
 async fn the_prune_locks_a_stale_family_before_a_racing_password_reset() {
     prune_race(PruneChild::Childless).await;
+}
+
+/// The operator tool's path (`crate::create_client`) refuses each bad spec on the field and with the
+/// message the portal's Create client answers for the same input.
+#[tokio::test]
+async fn create_client_refuses_alike_on_the_portal_and_the_operator_tool_path() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let admin = AccountsAdmin::new(svc);
+    let signer = test_signer(&pool);
+    let name = || format!("parity-{}", suffix());
+    let device = "urn:ietf:params:oauth:grant-type:device_code";
+    let domains: Vec<String> = "abcdefgh".chars().map(longest_root_domain).collect();
+    let cases = [
+        (
+            client_spec(&name(), true, &["refresh_token", device]),
+            vec![(FIELD_GRANTS, format!(r#"["refresh_token","{device}"]"#)), (FIELD_CONFIDENTIAL, "true".to_string())],
+        ),
+        (
+            client_spec(&name(), false, &["authorization_code"]),
+            vec![(FIELD_GRANTS, r#"["authorization_code"]"#.to_string())],
+        ),
+        (
+            client_spec(&name(), false, &["client_credentials"]),
+            vec![(FIELD_GRANTS, r#"["client_credentials"]"#.to_string())],
+        ),
+        (
+            crate::NewClientSpec { audience: "https://x".to_string(), ..client_spec(&name(), false, &["password"]) },
+            vec![(FIELD_GRANTS, r#"["password"]"#.to_string()), (FIELD_AUDIENCE, "https://x".to_string())],
+        ),
+        (
+            crate::NewClientSpec { root_domains: domains.clone(), ..client_spec(&name(), false, &["password"]) },
+            vec![(FIELD_GRANTS, r#"["password"]"#.to_string()), (FIELD_ROOT_DOMAINS, domains.join("\n"))],
+        ),
+    ];
+    for (spec, form) in cases {
+        let fields: Vec<(&str, &str)> = form.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let portal = admin.invoke(create_client_call(&spec.display_name, None, &fields)).await.unwrap();
+        let tool = crate::create_client(&pool, &signer, &spec).await;
+        let InvokeOutcome::FieldErrors(portal) = portal else {
+            panic!("{}: the portal refuses on a field: {portal:?}", spec.display_name);
+        };
+        let Err(crate::ClientRefusal::Invalid { field, reason }) = tool else {
+            panic!("{}: the tool path refuses on a field", spec.display_name);
+        };
+        assert_eq!(portal, BTreeMap::from([(client_field_key(field).to_string(), reason)]), "{}", spec.display_name);
+    }
 }

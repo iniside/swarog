@@ -5,6 +5,7 @@ use base64::Engine as _;
 mod authorize;
 mod browser_session;
 mod client_credentials;
+mod create_client;
 mod client_directory;
 mod client_grants;
 mod delete;
@@ -700,6 +701,27 @@ pub(crate) fn test_tokens(pool: &PgPool) -> crate::jwt::Tokens {
         accountsapi::DEFAULT_OIDC_ISSUER.to_string(),
         Arc::new(OnceLock::from(dev_kek())),
     )
+}
+
+/// The signer an operator tool builds, from the env values the tests' schema runs with.
+pub(crate) fn test_signer(pool: &PgPool) -> crate::TokenSigner {
+    let issuer = Some(accountsapi::DEFAULT_OIDC_ISSUER.into());
+    crate::TokenSigner::new(pool.clone(), issuer, Some(testdb::DEV_ACCOUNTS_SIGNING_KEK.into())).unwrap()
+}
+
+/// A spec of `grants` with nothing else set.
+pub(crate) fn client_spec(display_name: &str, confidential: bool, grants: &[&str]) -> crate::NewClientSpec {
+    crate::NewClientSpec {
+        display_name: display_name.to_string(),
+        confidential,
+        grants: grants.iter().map(|g| g.to_string()).collect(),
+        audience: String::new(),
+        default_audience: None,
+        redirect_uris: Vec::new(),
+        root_domains: Vec::new(),
+        scopes: Vec::new(),
+        device_code_ttl_secs: None,
+    }
 }
 
 async fn ensure_schema(pool: &PgPool) {

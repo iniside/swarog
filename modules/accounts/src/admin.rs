@@ -18,18 +18,14 @@ use controlplane::{
     DEFAULT_SEARCH_DEADLINE_MS,
 };
 use controlplane::{decode_field, duration_secs, encode_field, order, FieldValue};
-use accountsapi::{grant_types, scopes, MAX_ACCESS_TOKEN_BYTES, SWAROG_AUDIENCE};
-use authzapi::{is_web_audience, root_domain_refusal, MAX_RESOURCE_AUDIENCE_BYTES};
+use accountsapi::{grant_types, scopes, SWAROG_AUDIENCE};
 use opsapi::Error;
 
 use crate::clients::{
-    canonical_grants, canonical_scopes, listed_lines, redirect_uri_refusal, ClientRow, NewClient, CONFIDENTIAL_GRANTS,
-    DEFAULT_DEVICE_CODE_TTL_SECS, DEFAULT_GRANTS, MAX_AUDIENCE_BYTES, MAX_CLIENT_NAME_BYTES, MAX_DEVICE_CODE_TTL_SECS,
-    MAX_REDIRECT_URIS, MAX_ROOT_DOMAINS, MIN_DEVICE_CODE_TTL_SECS,
+    device_code_ttl_bounds, device_code_ttl_within, lifetime, ClientField, ClientRefusal, ClientRow, NewClientSpec,
+    DEFAULT_DEVICE_CODE_TTL_SECS, DEFAULT_GRANTS, MAX_DEVICE_CODE_TTL_SECS, MIN_DEVICE_CODE_TTL_SECS,
 };
-use crate::secret;
 use crate::signing_keys::{KeyRow, RotateRefusal, KEYS_SHOWN, PUBLISH_WINDOW, RETIRE_AFTER};
-use crate::web::token::exact_audience;
 
 use crate::providers::{EPIC, GOOGLE, GUEST, PASSWORD};
 use crate::store::{render_handle, FamilyRow, IdentityRow, PlayerListRow, PlayerListing};
@@ -321,21 +317,25 @@ fn optional_field(key: &str, label: &str, kind: FieldKind, help: &str, placehold
     }
 }
 
-/// `secs` as a Duration field value: whole minutes in `m`, else seconds in `s`.
-fn lifetime(secs: i32) -> String {
-    if secs % 60 == 0 { format!("{}m", secs / 60) } else { format!("{secs}s") }
-}
-
 /// The seconds of a Duration field value when they are within the device code lifetime bounds.
 fn parse_device_code_ttl(raw: &str) -> Result<i32, String> {
     decode_field(&FieldKind::Duration, raw).map_err(|e| e.reason)?;
     match duration_secs(raw).ok().and_then(|s| i32::try_from(s).ok()) {
-        Some(s) if (MIN_DEVICE_CODE_TTL_SECS..=MAX_DEVICE_CODE_TTL_SECS).contains(&s) => Ok(s),
-        _ => Err(format!(
-            "must be from {} to {}",
-            lifetime(MIN_DEVICE_CODE_TTL_SECS),
-            lifetime(MAX_DEVICE_CODE_TTL_SECS)
-        )),
+        Some(s) if device_code_ttl_within(s) => Ok(s),
+        _ => Err(device_code_ttl_bounds()),
+    }
+}
+
+fn client_field_key(field: ClientField) -> &'static str {
+    match field {
+        ClientField::DisplayName => FIELD_DISPLAY_NAME,
+        ClientField::Grants => FIELD_GRANTS,
+        ClientField::Audience => FIELD_AUDIENCE,
+        ClientField::DefaultAudience => FIELD_DEFAULT_AUDIENCE,
+        ClientField::RedirectUris => FIELD_REDIRECT_URIS,
+        ClientField::RootDomains => FIELD_ROOT_DOMAINS,
+        ClientField::Scopes => FIELD_SCOPES,
+        ClientField::DeviceCodeTtl => FIELD_DEVICE_CODE_TTL,
     }
 }
 
@@ -1348,18 +1348,9 @@ impl AccountsAdmin {
         Ok(signing_keys_body(&rows))
     }
 
-    /// Create client: a generated id, named in the message. Grants and scopes are stored in
-    /// their contract order. A confidential client's secret is revealed once and only its
-    /// digest stored. Refuses a client whose longest token would be over
-    /// [`MAX_ACCESS_TOKEN_BYTES`].
+    /// Create client: [`crate::clients::create`] on the form, the generated id named in the message.
+    /// A confidential client's secret is revealed once.
     async fn create_client(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
-        let display = req.input.get(FIELD_DISPLAY_NAME).map(|d| d.trim()).unwrap_or_default();
-        if display.is_empty() {
-            return Ok(field_error(FIELD_DISPLAY_NAME, "required"));
-        }
-        if display.len() > MAX_CLIENT_NAME_BYTES {
-            return Ok(field_error(FIELD_DISPLAY_NAME, format!("at most {MAX_CLIENT_NAME_BYTES} bytes")));
-        }
         let confidential = match req.input.get(FIELD_CONFIDENTIAL).map(String::as_str) {
             None | Some("") => false,
             Some(raw) => match decode_field(&FieldKind::Bool, raw) {
@@ -1369,109 +1360,39 @@ impl AccountsAdmin {
             },
         };
         let grants = match picked(req, FIELD_GRANTS, &grants_kind()) {
-            Ok(picked) => canonical_grants(&picked),
+            Ok(picked) => picked,
             Err(reason) => return Ok(field_error(FIELD_GRANTS, reason)),
         };
-        if grants.is_empty() {
-            return Ok(field_error(FIELD_GRANTS, "pick at least one grant type"));
-        }
-        if confidential && grants.iter().any(|g| !CONFIDENTIAL_GRANTS.contains(&g.as_str())) {
-            return Ok(field_error(
-                FIELD_GRANTS,
-                "a confidential client may hold only authorization_code, refresh_token, token-exchange and \
-                 client_credentials",
-            ));
-        }
-        if !confidential && grants.iter().any(|g| g == grant_types::CLIENT_CREDENTIALS) {
-            return Ok(field_error(FIELD_GRANTS, "only a confidential client may hold client_credentials"));
-        }
-        let audience = req.input.get(FIELD_AUDIENCE).map(|a| a.trim()).unwrap_or_default();
-        let audience = if audience.is_empty() { SWAROG_AUDIENCE } else { audience };
-        if audience.len() > MAX_AUDIENCE_BYTES {
-            return Ok(field_error(FIELD_AUDIENCE, format!("at most {MAX_AUDIENCE_BYTES} bytes")));
-        }
-        if is_web_audience(audience) {
-            return Ok(field_error(FIELD_AUDIENCE, "an http:// or https:// audience belongs to a resource server"));
-        }
-        let default_audience = req.input.get(FIELD_DEFAULT_AUDIENCE).map(|a| a.trim()).filter(|a| !a.is_empty());
-        if let Some(default) = default_audience {
-            if !grants.iter().any(|g| g == grant_types::CLIENT_CREDENTIALS) {
-                return Ok(field_error(
-                    FIELD_DEFAULT_AUDIENCE,
-                    "only a confidential client holding client_credentials takes a default audience",
-                ));
-            }
-            if !exact_audience(default) {
-                return Ok(field_error(
-                    FIELD_DEFAULT_AUDIENCE,
-                    format!("at most {MAX_RESOURCE_AUDIENCE_BYTES} bytes, with no control character"),
-                ));
-            }
-        }
-        let redirect_uris = listed_lines(req.input.get(FIELD_REDIRECT_URIS).map(String::as_str).unwrap_or_default());
-        if redirect_uris.len() > MAX_REDIRECT_URIS {
-            return Ok(field_error(FIELD_REDIRECT_URIS, format!("at most {MAX_REDIRECT_URIS}")));
-        }
-        if let Some(refusal) = redirect_uris.iter().find_map(|u| redirect_uri_refusal(u)) {
-            return Ok(field_error(FIELD_REDIRECT_URIS, refusal));
-        }
-        if redirect_uris.is_empty() && grants.iter().any(|g| g == grant_types::AUTHORIZATION_CODE) {
-            return Ok(field_error(FIELD_REDIRECT_URIS, "authorization_code needs at least one redirect URI"));
-        }
-        let root_domains = listed_lines(req.input.get(FIELD_ROOT_DOMAINS).map(String::as_str).unwrap_or_default());
-        if root_domains.len() > MAX_ROOT_DOMAINS {
-            return Ok(field_error(FIELD_ROOT_DOMAINS, format!("at most {MAX_ROOT_DOMAINS}")));
-        }
-        if let Some(refusal) = root_domains.iter().find_map(|d| root_domain_refusal(d)) {
-            return Ok(field_error(FIELD_ROOT_DOMAINS, refusal));
-        }
         let scopes = match picked(req, FIELD_SCOPES, &scopes_kind()) {
-            Ok(picked) => canonical_scopes(&picked),
+            Ok(picked) => picked,
             Err(reason) => return Ok(field_error(FIELD_SCOPES, reason)),
         };
         let device_code_ttl_secs = match req.input.get(FIELD_DEVICE_CODE_TTL).map(|t| t.trim()) {
-            None | Some("") => DEFAULT_DEVICE_CODE_TTL_SECS,
+            None | Some("") => None,
             Some(raw) => match parse_device_code_ttl(raw) {
-                Ok(secs) => secs,
+                Ok(secs) => Some(secs),
                 Err(reason) => return Ok(field_error(FIELD_DEVICE_CODE_TTL, reason)),
             },
         };
-        let mut conn = self.svc.store.pool.acquire().await.map_err(internal)?;
-        if let Some(default) = default_audience {
-            if let Some(why) = self.svc.store.audience_refusal_tx(&mut conn, default).await.map_err(internal)? {
-                return Ok(field_error(FIELD_DEFAULT_AUDIENCE, format!("{default:?} is {why}")));
-            }
-        }
-        let longest = self
-            .svc
-            .tokens
-            .longest_token_bytes(&mut conn, audience, &root_domains)
-            .await
-            .map_err(|e| Error::internal(format!("{e:#}")))?;
-        drop(conn);
-        if longest > MAX_ACCESS_TOKEN_BYTES {
-            let key = if root_domains.is_empty() { FIELD_AUDIENCE } else { FIELD_ROOT_DOMAINS };
-            return Ok(field_error(
-                key,
-                format!("its tokens can be {longest} bytes, over the {MAX_ACCESS_TOKEN_BYTES} a verifier accepts"),
-            ));
-        }
-        let secret = confidential.then(secret::new_client_secret);
-        let digest = secret.as_deref().map(secret::digest);
-        let new = NewClient {
-            display_name: display,
-            grants: &grants,
-            audience,
-            default_audience,
-            redirect_uris: &redirect_uris,
-            root_domains: &root_domains,
-            scopes: &scopes,
-            secret_digest: digest.as_deref(),
+        let text = |key: &str| req.input.get(key).cloned().unwrap_or_default();
+        let spec = NewClientSpec {
+            display_name: text(FIELD_DISPLAY_NAME),
+            confidential,
+            grants,
+            audience: text(FIELD_AUDIENCE),
+            default_audience: req.input.get(FIELD_DEFAULT_AUDIENCE).cloned(),
+            redirect_uris: vec![text(FIELD_REDIRECT_URIS)],
+            root_domains: vec![text(FIELD_ROOT_DOMAINS)],
+            scopes,
             device_code_ttl_secs,
         };
-        let client_id = self.svc.store.insert_client(&new).await.map_err(internal)?;
-        let message = format!("Client created — {client_id}");
-        let Some(secret) = secret else {
+        let created = match crate::clients::create(&self.svc.store, &self.svc.tokens, &spec).await {
+            Ok(created) => created,
+            Err(ClientRefusal::Invalid { field, reason }) => return Ok(field_error(client_field_key(field), reason)),
+            Err(ClientRefusal::Failed(e)) => return Err(Error::internal(format!("{e:#}"))),
+        };
+        let message = format!("Client created — {}", created.client_id);
+        let Some(secret) = created.client_secret else {
             return Ok(done(&message));
         };
         Ok(InvokeOutcome::Ok {

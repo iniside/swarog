@@ -1,6 +1,6 @@
 # Accounts
 
-Last updated: 2026-12-02
+Last updated: 2026-12-08
 
 ## In progress
 
@@ -133,7 +133,7 @@ _None._
   Source: review of b7fce2ca (2026-11-27).
 - [ ] **Device-code TTL parsing still decodes twice**
   `parse_device_code_ttl` calls `decode_field` (modules/accounts/src/admin.rs:330) before `duration_secs`, and
-  `lifetime()` (admin.rs:323-326) hard-codes the m/s/60 units instead of `controlplane::DURATION_UNITS`.
+  `lifetime()` (modules/accounts/src/clients.rs) hard-codes the m/s/60 units instead of `controlplane::DURATION_UNITS`.
   Source: review of 05673fa5 (2026-11-27).
 
 ### Known limits (oidc-device-grant step 3b)

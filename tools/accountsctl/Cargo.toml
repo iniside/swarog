@@ -5,8 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-# The accounts operator CLI. `rotate-kek` calls accounts' own `reseal_signing_keys`, so the
-# seal format and the KEK parse stay in the module; no module depends on this tool.
+# The accounts operator CLI. Its commands call accounts' own functions (`reseal_signing_keys`,
+# `create_client`, `client_exists`), so the seal format, the KEK parse and the client checks stay in
+# the module; no module depends on this tool.
 [[bin]]
 name = "accountsctl"
 path = "src/main.rs"

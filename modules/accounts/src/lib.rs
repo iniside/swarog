@@ -59,7 +59,10 @@ mod signing_keys;
 mod store;
 mod web;
 
-pub use signing_keys::{reseal_signing_keys, Resealed, KEK_ENV, NEW_KEK_ENV};
+pub use clients::{
+    client_exists, create_client, ClientField, ClientRefusal, CreatedClient, NewClientSpec, TokenSigner,
+};
+pub use signing_keys::{reseal_signing_keys, Resealed, ISSUER_ENV, KEK_ENV, NEW_KEK_ENV};
 
 use std::sync::{Arc, OnceLock};
 

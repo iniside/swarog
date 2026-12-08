@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 pub const KEK_ENV: &str = "ACCOUNTS_SIGNING_KEK";
 /// The env variable `accountsctl rotate-kek` reads the KEK it re-seals the keys under from.
 pub const NEW_KEK_ENV: &str = "ACCOUNTS_SIGNING_KEK_NEW";
-pub(crate) const ISSUER_ENV: &str = "ACCOUNTS_OIDC_ISSUER";
+pub const ISSUER_ENV: &str = "ACCOUNTS_OIDC_ISSUER";
 
 /// How long a JWKS read from the DB is served before a request reads the keys again.
 pub(crate) const JWKS_CACHE_TTL: Duration = Duration::from_secs(60);

@@ -1,18 +1,23 @@
 //! The OIDC clients in `accounts.oidc_clients`: the programs tokens are issued to. The admin
-//! portal creates and deletes them; `ACCOUNTS_DEV_SEED` (explicit-only, default OFF) inserts
-//! the well-known [`accountsapi::DEV_GAME_CLIENT_ID`] on a dev or proof boot.
+//! portal and `accountsctl create-client` create them through [`create`], the portal deletes them;
+//! `ACCOUNTS_DEV_SEED` (explicit-only, default OFF) inserts the well-known [`accountsapi::DEV_GAME_CLIENT_ID`] on a dev or proof boot.
 
 use std::ffi::OsString;
+use std::sync::{Arc, OnceLock};
 
 use accountsapi::grant_types::{AUTHORIZATION_CODE, CLIENT_CREDENTIALS, GUEST, PASSWORD, REFRESH_TOKEN, TOKEN_EXCHANGE};
-use accountsapi::{grant_types, scopes, DEV_GAME_CLIENT_ID, SWAROG_AUDIENCE};
-use authzapi::is_web_audience;
+use accountsapi::{grant_types, scopes, DEV_GAME_CLIENT_ID, MAX_ACCESS_TOKEN_BYTES, SWAROG_AUDIENCE};
+use authzapi::{is_web_audience, root_domain_refusal, MAX_RESOURCE_AUDIENCE_BYTES};
 use base64::Engine as _;
 use rand::RngCore as _;
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool};
 
+use crate::jwt::Tokens;
 use crate::providers;
+use crate::secret;
+use crate::signing_keys::{self, ISSUER_ENV};
 use crate::store::{Revocation, Store};
+use crate::web::token::exact_audience;
 
 pub(crate) const DEV_SEED_ENV: &str = "ACCOUNTS_DEV_SEED";
 
@@ -162,6 +167,239 @@ pub(crate) fn redirect_uri_refusal(uri: &str) -> Option<String> {
         "http" if loopback => None,
         _ => Some(format!("{uri:?} is neither https nor http on a loopback host")),
     }
+}
+
+/// [`listed_lines`] over every line of every item.
+pub(crate) fn listed_items(items: &[String]) -> Vec<String> {
+    listed_lines(&items.join("\n"))
+}
+
+/// `secs` as a Duration field value: whole minutes in `m`, else seconds in `s`.
+pub(crate) fn lifetime(secs: i32) -> String {
+    if secs % 60 == 0 { format!("{}m", secs / 60) } else { format!("{secs}s") }
+}
+
+/// Why a device code lifetime is refused: it is outside the bounds.
+pub(crate) fn device_code_ttl_bounds() -> String {
+    format!("must be from {} to {}", lifetime(MIN_DEVICE_CODE_TTL_SECS), lifetime(MAX_DEVICE_CODE_TTL_SECS))
+}
+
+pub(crate) fn device_code_ttl_within(secs: i32) -> bool {
+    (MIN_DEVICE_CODE_TTL_SECS..=MAX_DEVICE_CODE_TTL_SECS).contains(&secs)
+}
+
+/// A client an operator asks for, before [`create`] checks it. Each list item may hold several
+/// lines; blank lines and repeats are dropped.
+pub struct NewClientSpec {
+    pub display_name: String,
+    /// The client gets a secret.
+    pub confidential: bool,
+    pub grants: Vec<String>,
+    /// Blank is [`SWAROG_AUDIENCE`].
+    pub audience: String,
+    /// The audience a `client_credentials` request naming no target gets; blank is none.
+    pub default_audience: Option<String>,
+    pub redirect_uris: Vec<String>,
+    pub root_domains: Vec<String>,
+    pub scopes: Vec<String>,
+    /// `None` is [`DEFAULT_DEVICE_CODE_TTL_SECS`].
+    pub device_code_ttl_secs: Option<i32>,
+}
+
+/// A stored client. `client_secret` is set for a confidential client only; only its digest is
+/// stored, so this is the one time it can be read.
+pub struct CreatedClient {
+    pub client_id: String,
+    pub client_secret: Option<String>,
+}
+
+/// The part of a [`NewClientSpec`] a refusal names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClientField {
+    DisplayName,
+    Grants,
+    Audience,
+    DefaultAudience,
+    RedirectUris,
+    RootDomains,
+    Scopes,
+    DeviceCodeTtl,
+}
+
+/// Why [`create`] stored no client.
+#[derive(Debug)]
+pub enum ClientRefusal {
+    /// The spec is refused on `field` for `reason`.
+    Invalid { field: ClientField, reason: String },
+    /// The database or the signer failed.
+    Failed(anyhow::Error),
+}
+
+impl std::fmt::Display for ClientRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ClientRefusal::Invalid { field, reason } => write!(f, "{field:?}: {reason}"),
+            ClientRefusal::Failed(e) => write!(f, "{e:#}"),
+        }
+    }
+}
+
+impl std::error::Error for ClientRefusal {}
+
+impl From<sqlx::Error> for ClientRefusal {
+    fn from(e: sqlx::Error) -> ClientRefusal {
+        ClientRefusal::Failed(e.into())
+    }
+}
+
+fn invalid(field: ClientField, reason: impl Into<String>) -> ClientRefusal {
+    ClientRefusal::Invalid { field, reason: reason.into() }
+}
+
+/// Checks `spec` and stores it under a generated id. Grants and scopes are stored in their
+/// contract order. A confidential client gets a generated secret, of which only the digest is
+/// stored. Refuses a client whose longest token, signed by `tokens`, would be over
+/// [`MAX_ACCESS_TOKEN_BYTES`].
+pub(crate) async fn create(
+    store: &Store,
+    tokens: &Tokens,
+    spec: &NewClientSpec,
+) -> Result<CreatedClient, ClientRefusal> {
+    use ClientField::*;
+    let display = spec.display_name.trim();
+    if display.is_empty() {
+        return Err(invalid(DisplayName, "required"));
+    }
+    if display.len() > MAX_CLIENT_NAME_BYTES {
+        return Err(invalid(DisplayName, format!("at most {MAX_CLIENT_NAME_BYTES} bytes")));
+    }
+    if let Some(unknown) = spec.grants.iter().find(|g| !grant_types::ALL.contains(&g.as_str())) {
+        return Err(invalid(Grants, format!("{unknown:?} is not a grant type")));
+    }
+    let grants = canonical_grants(&spec.grants);
+    if grants.is_empty() {
+        return Err(invalid(Grants, "pick at least one grant type"));
+    }
+    let confidential = spec.confidential;
+    if confidential && grants.iter().any(|g| !CONFIDENTIAL_GRANTS.contains(&g.as_str())) {
+        return Err(invalid(
+            Grants,
+            "a confidential client may hold only authorization_code, refresh_token, token-exchange and \
+             client_credentials",
+        ));
+    }
+    if !confidential && grants.iter().any(|g| g == grant_types::CLIENT_CREDENTIALS) {
+        return Err(invalid(Grants, "only a confidential client may hold client_credentials"));
+    }
+    let audience = spec.audience.trim();
+    let audience = if audience.is_empty() { SWAROG_AUDIENCE } else { audience };
+    if audience.len() > MAX_AUDIENCE_BYTES {
+        return Err(invalid(Audience, format!("at most {MAX_AUDIENCE_BYTES} bytes")));
+    }
+    if is_web_audience(audience) {
+        return Err(invalid(Audience, "an http:// or https:// audience belongs to a resource server"));
+    }
+    let default_audience = spec.default_audience.as_deref().map(str::trim).filter(|a| !a.is_empty());
+    if let Some(default) = default_audience {
+        if !grants.iter().any(|g| g == grant_types::CLIENT_CREDENTIALS) {
+            return Err(invalid(
+                DefaultAudience,
+                "only a confidential client holding client_credentials takes a default audience",
+            ));
+        }
+        if !exact_audience(default) {
+            return Err(invalid(
+                DefaultAudience,
+                format!("at most {MAX_RESOURCE_AUDIENCE_BYTES} bytes, with no control character"),
+            ));
+        }
+    }
+    let redirect_uris = listed_items(&spec.redirect_uris);
+    if redirect_uris.len() > MAX_REDIRECT_URIS {
+        return Err(invalid(RedirectUris, format!("at most {MAX_REDIRECT_URIS}")));
+    }
+    if let Some(refusal) = redirect_uris.iter().find_map(|u| redirect_uri_refusal(u)) {
+        return Err(invalid(RedirectUris, refusal));
+    }
+    if redirect_uris.is_empty() && grants.iter().any(|g| g == grant_types::AUTHORIZATION_CODE) {
+        return Err(invalid(RedirectUris, "authorization_code needs at least one redirect URI"));
+    }
+    let root_domains = listed_items(&spec.root_domains);
+    if root_domains.len() > MAX_ROOT_DOMAINS {
+        return Err(invalid(RootDomains, format!("at most {MAX_ROOT_DOMAINS}")));
+    }
+    if let Some(refusal) = root_domains.iter().find_map(|d| root_domain_refusal(d)) {
+        return Err(invalid(RootDomains, refusal));
+    }
+    if let Some(unknown) = spec.scopes.iter().find(|s| !scopes::ALL.contains(&s.as_str())) {
+        return Err(invalid(Scopes, format!("{unknown:?} is not a scope")));
+    }
+    let scopes = canonical_scopes(&spec.scopes);
+    let device_code_ttl_secs = spec.device_code_ttl_secs.unwrap_or(DEFAULT_DEVICE_CODE_TTL_SECS);
+    if !device_code_ttl_within(device_code_ttl_secs) {
+        return Err(invalid(DeviceCodeTtl, device_code_ttl_bounds()));
+    }
+    let mut conn = store.pool.acquire().await?;
+    if let Some(default) = default_audience {
+        if let Some(why) = store.audience_refusal_tx(&mut conn, default).await? {
+            return Err(invalid(DefaultAudience, format!("{default:?} is {why}")));
+        }
+    }
+    let longest =
+        tokens.longest_token_bytes(&mut conn, audience, &root_domains).await.map_err(ClientRefusal::Failed)?;
+    drop(conn);
+    if longest > MAX_ACCESS_TOKEN_BYTES {
+        let field = if root_domains.is_empty() { Audience } else { RootDomains };
+        return Err(invalid(
+            field,
+            format!("its tokens can be {longest} bytes, over the {MAX_ACCESS_TOKEN_BYTES} a verifier accepts"),
+        ));
+    }
+    let client_secret = confidential.then(secret::new_client_secret);
+    let digest = client_secret.as_deref().map(secret::digest);
+    let new = NewClient {
+        display_name: display,
+        grants: &grants,
+        audience,
+        default_audience,
+        redirect_uris: &redirect_uris,
+        root_domains: &root_domains,
+        scopes: &scopes,
+        secret_digest: digest.as_deref(),
+        device_code_ttl_secs,
+    };
+    let client_id = store.insert_client(&new).await?;
+    Ok(CreatedClient { client_id, client_secret })
+}
+
+/// The issuer's token signer outside a running module, for an operator tool. It signs with the
+/// signing key a server's migrate created.
+pub struct TokenSigner(Tokens);
+
+impl TokenSigner {
+    /// The signer of `issuer` (the value of `ACCOUNTS_OIDC_ISSUER`) whose keys open under `kek` (the
+    /// value of `ACCOUNTS_SIGNING_KEK`); each is required.
+    pub fn new(pool: PgPool, issuer: Option<OsString>, kek: Option<OsString>) -> anyhow::Result<TokenSigner> {
+        if issuer.is_none() {
+            anyhow::bail!("{ISSUER_ENV} is required: the issuer accounts runs with");
+        }
+        let issuer = signing_keys::oidc_issuer(issuer)?;
+        let kek = signing_keys::required_kek(kek)?;
+        Ok(TokenSigner(Tokens::new(pool, crate::SIGNING_KEYS_SCHEMA, issuer, Arc::new(OnceLock::from(kek)))))
+    }
+}
+
+/// [`create`] for an operator tool.
+pub async fn create_client(
+    pool: &PgPool,
+    signer: &TokenSigner,
+    spec: &NewClientSpec,
+) -> Result<CreatedClient, ClientRefusal> {
+    create(&Store { pool: pool.clone() }, &signer.0, spec).await
+}
+
+pub async fn client_exists(pool: &PgPool, client_id: &str) -> sqlx::Result<bool> {
+    Ok(Store { pool: pool.clone() }.client(client_id).await?.is_some())
 }
 
 /// Inserts the dev client when absent; an existing row, operator edits included, is kept.
