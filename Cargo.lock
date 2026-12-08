@@ -614,6 +614,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "authzctl"
+version = "0.1.0"
+dependencies = [
+ "authz",
+ "authzapi",
+ "lifecycle",
+ "sqlx",
+ "testdb",
+ "tokio",
+]
+
+[[package]]
 name = "authzrpc"
 version = "0.1.0"
 dependencies = [

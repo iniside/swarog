@@ -15,6 +15,8 @@
 //! declared kind with its roles, global roles, grants and a player's effective access, and
 //! create, edit and delete roles, set the creator role, and set, change or clear global roles
 //! and grants; role and creator-role edits are compare-and-set on the shown revision.
+//! `tools/authzctl grant-global` gives a client a global role from the command line through
+//! [`Service::set_client_global_role_unchecked`].
 
 pub mod conformance;
 
@@ -24,7 +26,7 @@ mod resource_servers;
 mod service;
 mod store;
 
-pub use service::{Service, ROLE_EXISTS, ROLE_IN_USE, STALE_REVISION};
+pub use service::{OperatorGrantError, Service, ROLE_EXISTS, ROLE_IN_USE, STALE_REVISION};
 
 use std::sync::{Arc, OnceLock};
 

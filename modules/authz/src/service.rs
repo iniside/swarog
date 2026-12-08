@@ -101,6 +101,15 @@ pub(crate) fn write_principal(p: &Principal) -> Result<(PrincipalKind, String), 
     }
 }
 
+/// The checked arguments of a global role write: the kind and role names, and the principal as
+/// [`write_principal`] parses it.
+fn global_role_args(kind: &str, principal: &Principal, role: &str) -> Result<(PrincipalKind, String), Error> {
+    check_name("kind", kind)?;
+    let parsed = write_principal(principal)?;
+    check_name("role", role)?;
+    Ok(parsed)
+}
+
 /// The stored (`principal_kind`, `principal_id`) a query names, parsed as a write parses it;
 /// a `Client`'s id matches only its own rows. A query asks no directory.
 pub(crate) fn query_principal(p: &Principal) -> Result<(&'static str, String), Error> {
@@ -340,6 +349,16 @@ pub(crate) struct Explanation {
     pub(crate) global: Option<HeldRole>,
     pub(crate) resource: Option<HeldRole>,
     pub(crate) purged: bool,
+}
+
+/// Why [`Service::set_client_global_role_unchecked`] refused.
+#[derive(Debug)]
+pub enum OperatorGrantError {
+    /// The kind is not declared yet, or has no role of that name ([`UNKNOWN_KIND`],
+    /// [`UNKNOWN_ROLE`]): the module that declares it has not started; a retry may succeed.
+    NotDeclared(Error),
+    /// Any other refusal, such as a malformed name or a deleted client, or a database failure.
+    Refused(Error),
 }
 
 /// The authz rules: [`AuthzCatalog`], [`AuthzWrite`] and [`AuthzQuery`] on the wire, the role
@@ -587,6 +606,27 @@ impl Service {
         self.write_global_role(kind, principal, role, None).await
     }
 
+    /// As [`Self::set_global_role`] for the client `client_id`, without asking accounts'
+    /// `ClientDirectory` whether it exists: for an operator tool, which has no accounts peer.
+    /// The caller vouches for the client (the installer has just created it); every other check
+    /// stands, a deleted client included. Setting the role it already holds is Ok.
+    pub async fn set_client_global_role_unchecked(
+        &self,
+        kind: &str,
+        client_id: &str,
+        role: &str,
+    ) -> Result<(), OperatorGrantError> {
+        let principal = Principal { kind: PrincipalKind::Client, id: client_id.to_string() };
+        let stored = match global_role_args(kind, &principal, role) {
+            Ok((principal_kind, id)) => self.store_global_role(kind, principal_kind, &id, role, None).await,
+            Err(e) => Err(e),
+        };
+        stored.map_err(|e| match (e.status, e.msg.as_str()) {
+            (Status::NotFound, UNKNOWN_KIND | UNKNOWN_ROLE) => OperatorGrantError::NotDeclared(e),
+            _ => OperatorGrantError::Refused(e),
+        })
+    }
+
     /// As [`Self::set_global_role`], but only while `principal`'s global role is `shown`;
     /// one that no longer is answers Conflict [`ROW_CHANGED`] and keeps its role.
     pub(crate) async fn change_global_role(
@@ -608,27 +648,38 @@ impl Service {
         role: &str,
         shown: Option<&str>,
     ) -> Result<(), Error> {
-        check_name("kind", kind)?;
-        let (principal_kind, principal_id) = write_principal(principal)?;
-        check_name("role", role)?;
+        let (principal_kind, principal_id) = global_role_args(kind, principal, role)?;
         self.require_principal(principal_kind, &principal_id).await?;
+        self.store_global_role(kind, principal_kind, &principal_id, role, shown).await
+    }
+
+    /// [`Self::write_global_role`] after its argument and principal checks: the locked, checked
+    /// transaction.
+    async fn store_global_role(
+        &self,
+        kind: &str,
+        principal_kind: PrincipalKind,
+        principal_id: &str,
+        role: &str,
+        shown: Option<&str>,
+    ) -> Result<(), Error> {
         let stored = stored_kind(principal_kind);
         let mut tx = self.begin().await?;
-        let principal_lock = principal_lock_key(principal_kind, &principal_id);
+        let principal_lock = principal_lock_key(principal_kind, principal_id);
         self.store.lock_tx(&mut tx, principal_lock).await.map_err(internal)?;
         self.kind_in(&mut tx, kind, Lock::None).await?;
         self.hold_role(&mut tx, kind, role).await?;
-        self.refuse_purged(&mut tx, principal_kind, &principal_id).await?;
+        self.refuse_purged(&mut tx, principal_kind, principal_id).await?;
         match shown {
             None => self
                 .store
-                .upsert_global_role_tx(&mut tx, kind, stored, &principal_id, role)
+                .upsert_global_role_tx(&mut tx, kind, stored, principal_id, role)
                 .await
                 .map_err(internal)?,
             Some(shown) => {
                 if !self
                     .store
-                    .change_global_role_tx(&mut tx, kind, stored, &principal_id, shown, role)
+                    .change_global_role_tx(&mut tx, kind, stored, principal_id, shown, role)
                     .await
                     .map_err(internal)?
                 {

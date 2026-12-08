@@ -1793,6 +1793,60 @@ async fn a_deleted_client_is_refused() {
     clear_fixed_clients(&pool).await;
 }
 
+/// The operator write gives a client the ClientDirectory does not know a global role, which
+/// `actions` then answers; the repeat is a no-op; an undeclared kind or role is NotDeclared,
+/// a malformed name Refused, and none of them writes.
+#[tokio::test]
+async fn an_operator_sets_a_client_global_role_without_the_directory() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired_with_clients(&pool, Some(&[]), Some(&[])).await;
+    let kind = unique_kind(&pool, "opgrant").await;
+    let bot = format!("c_op{}", random_suffix(&pool).await);
+    let not_declared = |r: Result<(), OperatorGrantError>, msg: &str| match r {
+        Err(OperatorGrantError::NotDeclared(e)) => assert_eq!((e.status, e.msg.as_str()), (Status::NotFound, msg)),
+        other => panic!("expected NotDeclared {msg}, got {other:?}"),
+    };
+    not_declared(svc.set_client_global_role_unchecked(&kind, &bot, CREATOR_ROLE).await, UNKNOWN_KIND);
+    declare(&svc, &kind, &["read", "write"]).await;
+    not_declared(svc.set_client_global_role_unchecked(&kind, &bot, "ghost").await, UNKNOWN_ROLE);
+    match svc.set_client_global_role_unchecked(&kind, &bot, "").await {
+        Err(OperatorGrantError::Refused(e)) => assert_eq!(e.status, Status::Invalid),
+        other => panic!("expected Refused Invalid, got {other:?}"),
+    }
+    assert_eq!(principal_rows(&pool, &kind, "client", &bot).await, 0);
+    let unknown = svc.set_global_role(&kind, &client(&bot), CREATOR_ROLE).await;
+    expect_err(unknown, Status::NotFound, UNKNOWN_CLIENT);
+
+    svc.set_client_global_role_unchecked(&kind, &bot, CREATOR_ROLE).await.unwrap();
+    svc.set_client_global_role_unchecked(&kind, &bot, CREATOR_ROLE).await.unwrap();
+    assert_eq!(principal_rows(&pool, &kind, "client", &bot).await, 1);
+    let actions = svc.actions(client(&bot), kind.clone(), None).await.unwrap();
+    assert_eq!(actions.global, strings(&["read", "write"]));
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+/// A client authz recorded as deleted is refused the operator write too, and gets nothing.
+#[tokio::test]
+async fn an_operator_global_role_refuses_a_deleted_client() {
+    let Some(pool) = test_pool().await else { return };
+    let _purge = PURGE_LOCK.lock().await;
+    clear_fixed_clients(&pool).await;
+    let gone = fixed_client("operator-gone");
+    let (_ctx, svc) = wired_with_clients(&pool, Some(&[]), Some(&[])).await;
+    let kind = unique_kind(&pool, "oppurged").await;
+    declare(&svc, &kind, &["read"]).await;
+    plant_client_tombstone(&svc, &pool, &gone).await;
+    match svc.set_client_global_role_unchecked(&kind, &gone, CREATOR_ROLE).await {
+        Err(OperatorGrantError::Refused(e)) => {
+            assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, CLIENT_DELETED))
+        }
+        other => panic!("expected Refused CLIENT_DELETED, got {other:?}"),
+    }
+    assert_eq!(principal_rows(&pool, &kind, "client", &gone).await, 0);
+    cleanup(&pool, &[&kind], &[]).await;
+    clear_fixed_clients(&pool).await;
+}
+
 /// A client grant arriving while a sweep that swept its client is open waits on the client
 /// lock, then finds the tombstone: Conflict and no row.
 #[tokio::test(flavor = "multi_thread")]

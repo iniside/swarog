@@ -1,0 +1,23 @@
+[package]
+name = "authzctl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The authz operator CLI. `grant-global` calls authz's own
+# `Service::set_client_global_role_unchecked`, so the kind, role and deleted-client checks stay
+# in the module; no module depends on this tool.
+[[bin]]
+name = "authzctl"
+path = "src/main.rs"
+
+[dependencies]
+authz = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+[dev-dependencies]
+authzapi = { workspace = true }
+lifecycle = { workspace = true }
+testdb = { workspace = true }
