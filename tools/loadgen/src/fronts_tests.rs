@@ -353,7 +353,7 @@ async fn next_invoke(socket: &mut ServerSocket) -> (i64, String) {
 }
 
 async fn send(socket: &mut ServerSocket, frame: Value) {
-    socket.send(Message::Text(frame.to_string())).await.expect("send");
+    socket.send(Message::Text(frame.to_string().into())).await.expect("send");
 }
 
 #[tokio::test]

@@ -87,8 +87,8 @@ impl Api {
 
 /// The routes of both services, each under its `/<package>.<Service>/` path.
 pub(crate) fn router(api: Api) -> Router {
-    let users = format!("/{}/*method", user_service_server::SERVICE_NAME);
-    let registry = format!("/{}/*method", repository_registry_service_server::SERVICE_NAME);
+    let users = format!("/{}/{{*method}}", user_service_server::SERVICE_NAME);
+    let registry = format!("/{}/{{*method}}", repository_registry_service_server::SERVICE_NAME);
     Router::new()
         .route_service(&users, UserServiceServer::new(api.clone()))
         .route_service(&registry, RepositoryRegistryServiceServer::new(api))

@@ -684,7 +684,7 @@ impl WsConn {
         let _waiting = Waiting { pending: Arc::clone(&pending), id };
         let payload = if body.is_null() { json!({}) } else { body };
         let frame = json!({"type": "invoke", "id": id, "method": op, "payload": payload}).to_string();
-        if link.sink.send(Message::Text(frame)).await.is_err() {
+        if link.sink.send(Message::Text(frame.into())).await.is_err() {
             return Outcome::Failed(pending.closed().map_or(Failure::Transport, |close| close.failure()));
         }
         match receiver.await {
@@ -711,7 +711,7 @@ async fn open_ws(url: &str, api_key: &str, token: &str) -> Result<(SplitSink<WsS
     loop {
         let text = match stream.next().await {
             Some(Ok(Message::Text(text))) => text,
-            Some(Ok(Message::Binary(bytes))) => String::from_utf8_lossy(&bytes).into_owned(),
+            Some(Ok(Message::Binary(bytes))) => String::from_utf8_lossy(&bytes).into_owned().into(),
             // As on an open socket (read_frames), a protocol close without a typed one is final.
             Some(Ok(Message::Close(frame))) => {
                 return Err(Unopened::Closed(WsClose { code: protocol_close(frame.as_ref()), retryable: false }));
@@ -727,7 +727,7 @@ async fn open_ws(url: &str, api_key: &str, token: &str) -> Result<(SplitSink<WsS
     }
 }
 
-fn protocol_close(frame: Option<&tokio_tungstenite::tungstenite::protocol::CloseFrame<'_>>) -> String {
+fn protocol_close(frame: Option<&tokio_tungstenite::tungstenite::protocol::CloseFrame>) -> String {
     frame.map_or_else(|| "1005".to_string(), |frame| u16::from(frame.code).to_string())
 }
 
@@ -735,7 +735,7 @@ async fn read_frames(mut stream: SplitStream<WsSocket>, pending: Arc<Pending>, s
     loop {
         let text = match stream.next().await {
             Some(Ok(Message::Text(text))) => text,
-            Some(Ok(Message::Binary(bytes))) => String::from_utf8_lossy(&bytes).into_owned(),
+            Some(Ok(Message::Binary(bytes))) => String::from_utf8_lossy(&bytes).into_owned().into(),
             Some(Ok(Message::Close(frame))) => {
                 pending.close(WsClose { code: protocol_close(frame.as_ref()), retryable: false });
                 return;

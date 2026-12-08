@@ -2,7 +2,7 @@
 //! and assert against the rendered `/metrics` exposition. The private registry is a
 //! process-global built once, so these tests share it — every assertion is therefore
 //! written as "this series is present" (never an exact count / clean-slate), and uses a
-//! route pattern (`/widgets/:id`) no other test touches.
+//! route pattern (`/widgets/{id}`) no other test touches.
 
 use super::*;
 use axum::body::Body;
@@ -17,7 +17,7 @@ use tower::ServiceExt; // for `oneshot`
 /// tests exercise `scrape`/`record` without a `lifecycle::Context`.
 fn app() -> Router {
     Router::new()
-        .route("/widgets/:id", get(|| async { "ok" }))
+        .route("/widgets/{id}", get(|| async { "ok" }))
         .route("/healthz", get(|| async { "ok" }))
         .route("/metrics", get(scrape))
         .layer(middleware::from_fn(record))
@@ -78,7 +78,7 @@ async fn record_prefers_response_route_pattern_over_unmatched() {
 }
 
 /// A real request through a matched route is counted under the MATCHED PATTERN, not the
-/// raw URL — the cardinality guard. `/widgets/42` must record `path="/widgets/:id"` and
+/// raw URL — the cardinality guard. `/widgets/42` must record `path="/widgets/{id}"` and
 /// never `path="/widgets/42"`.
 #[tokio::test]
 async fn counter_uses_matched_path_label_not_raw_url() {
@@ -91,7 +91,7 @@ async fn counter_uses_matched_path_label_not_raw_url() {
         "expected the counter series, got:\n{scrape}"
     );
     assert!(
-        scrape.contains(r#"path="/widgets/:id""#),
+        scrape.contains(r#"path="/widgets/{id}""#),
         "expected the MATCHED pattern label, got:\n{scrape}"
     );
     assert!(
@@ -152,7 +152,7 @@ async fn module_init_mounts_scrape_and_contributes_one_layer() {
     // A recordable domain route: /metrics itself is infra-exempt, so the scrape can
     // only contain http_requests_total if THIS test drives a measured request —
     // the shared process-global registry must not be seeded by sibling tests.
-    ctx.mount(Router::new().route("/wiring/:id", get(|| async { "ok" })));
+    ctx.mount(Router::new().route("/wiring/{id}", get(|| async { "ok" })));
 
     // Exactly one layer contributed to the slot the app drains.
     let layers = ctx.contributions::<httpmw::HttpLayer>(httpmw::LAYER_SLOT);
@@ -165,7 +165,7 @@ async fn module_init_mounts_scrape_and_contributes_one_layer() {
     let (status, body) = get_body(router, "/metrics").await;
     assert_eq!(status, StatusCode::OK);
     assert!(
-        body.contains(r#"path="/wiring/:id""#),
+        body.contains(r#"path="/wiring/{id}""#),
         "the layer must record the routed request into the scrape, got:\n{body}"
     );
 }

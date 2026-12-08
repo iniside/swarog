@@ -130,9 +130,9 @@ impl FakeLore {
         use lore_wire::urc::lock::lock_service_server::SERVICE_NAME as LOCK;
         let fake = FakeLore::default();
         let router = axum::Router::new()
-            .route_service(&format!("/{REVISION}/*method"), RevisionServiceServer::new(fake.clone()))
-            .route_service(&format!("/{LOCK}/*method"), LockServiceServer::new(fake.clone()))
-            .route_service(&format!("/{NOTIFICATION}/*method"), NotificationServiceServer::new(fake.clone()));
+            .route_service(&format!("/{REVISION}/{{*method}}"), RevisionServiceServer::new(fake.clone()))
+            .route_service(&format!("/{LOCK}/{{*method}}"), LockServiceServer::new(fake.clone()))
+            .route_service(&format!("/{NOTIFICATION}/{{*method}}"), NotificationServiceServer::new(fake.clone()));
         let port = proof_lore_grpc_port();
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
             .await

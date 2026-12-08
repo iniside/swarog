@@ -6,6 +6,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 
 use axum::extract::{ConnectInfo, Request};
+use axum::Extension;
 use axum::Router;
 use contrib::Slots;
 use opsapi::{AuthReq, Identity, Status};
@@ -176,10 +177,11 @@ impl FrontDoor {
     /// sole fallback.
     pub fn router(self: &Arc<Self>) -> Router {
         let front = self.clone();
-        // `Option<ConnectInfo>`: the real server wires connection info
+        // `Option<Extension<ConnectInfo>>`: the real server wires connection info
         // (`into_make_service_with_connect_info` in `app::run`), so the passthrough can
         // set `X-Forwarded-For`; the unit tests call `oneshot` without it → `None`,
-        // and the proxy simply omits the direct-peer hop.
+        // and the proxy simply omits the direct-peer hop. Read as the request extension
+        // because axum's `ConnectInfo` extractor has no optional form.
         // `/push` is a REAL route, added ahead of the fallback: the fallback only sees
         // otherwise-unmatched requests, and an operation can never claim this path (the
         // route table is matched inside the fallback, below this one).
@@ -188,18 +190,19 @@ impl FrontDoor {
             .route(
                 "/push",
                 axum::routing::get(
-                    move |peer: Option<ConnectInfo<SocketAddr>>,
+                    move |peer: Option<Extension<ConnectInfo<SocketAddr>>>,
                           headers: axum::http::HeaderMap,
                           ws: axum::extract::ws::WebSocketUpgrade| {
                         let front = push_front.clone();
+                        let peer = peer.map(|Extension(info)| info);
                         async move { push_ws::upgrade(front, peer, headers, ws).await }
                     },
                 ),
             )
             .fallback(
-                move |peer: Option<ConnectInfo<SocketAddr>>, req: Request| {
+                move |peer: Option<Extension<ConnectInfo<SocketAddr>>>, req: Request| {
                     let front = front.clone();
-                    async move { handle(front, peer.map(|c| c.0), req).await }
+                    async move { handle(front, peer.map(|Extension(info)| info.0), req).await }
                 },
             )
     }

@@ -252,7 +252,7 @@ tracing = "0.1"
 # defaults would also drop `http1`/`json`/`query`/`form`, which every route here uses.
 # It pulls tokio-tungstenite + sha1 + base64 and NO TLS stack (the WebSocket rides the
 # already-terminated HTTP connection), so the ring-only rustls pin is untouched.
-axum = { version = "0.7", features = ["ws"] }
+axum = { version = "0.8.9", features = ["ws"] }
 sqlx = { version = "0.9.1", features = ["postgres", "runtime-tokio", "tls-rustls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
@@ -271,7 +271,8 @@ linkme = "0.3"
 blake3 = { version = "1", default-features = false, features = ["std", "pure"] }
 hdrhistogram = "7"
 # loadgen's WS player front. Default features only: the client handshake, no TLS stack, as axum's `ws`.
-tokio-tungstenite = "0.24"
+# The 0.29 line axum 0.8.9's `ws` feature resolves, so the lock keeps one tokio-tungstenite.
+tokio-tungstenite = "0.29"
 
 # Identity stack for the accounts module (Step 6): argon2id password hashing (PHC
 # string format — byte-compatible with Go's $argon2id$v=19$m=…,t=…,p=…$salt$hash),
@@ -287,7 +288,7 @@ url = "2"
 ring = "0.17"
 
 # gRPC for Lore's services (`vendor/lore-wire`). tonic without its defaults: `codegen`
-# and `channel` are what the generated stubs use; `router` (axum 0.8) and TLS stay off:
+# and `channel` are what the generated stubs use; `router` and TLS stay off:
 # `modules/lore` dials https through its own rustls connector. The
 # `dep-invariants` verify stage holds the lock to one axum and no aws-lc.
 tonic = { version = "0.14.6", default-features = false, features = ["codegen", "channel"] }
@@ -300,10 +301,10 @@ prost-types = "0.14"
 # prefix), NOT a password-KDF (argon2 can't be indexed). RustCrypto, ring-free.
 sha2 = "0.10"
 
-# Cookie parsing for the admin portal's session auth (axum 0.7 line). Only the
+# Cookie parsing for the admin portal's session auth (the axum 0.8 line). Only the
 # `cookie` feature — `core/admin` reads `admin_session` via `CookieJar` and
 # writes Set-Cookie headers itself (exact flag control, no extra `time` dep).
-axum-extra = { version = "0.9", features = ["cookie"] }
+axum-extra = { version = "0.12.6", features = ["cookie"] }
 
 # CIDR containment for the httpmw trusted-proxy client-IP walk (Step 13). A tiny,
 # ubiquitous crate; the security-critical XFF walk is ours, only bit-masking is ipnet's.

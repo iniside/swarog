@@ -9,6 +9,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use axum::body::Bytes;
 use axum::extract::ws::{CloseFrame, Message as WsMessage, WebSocket, WebSocketUpgrade};
 use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, StatusCode};
@@ -262,13 +263,13 @@ async fn serve(
                     break;
                 }
                 Some(Outbound::Text(text)) => {
-                    let frame = WsMessage::Text(text.to_string());
+                    let frame = WsMessage::Text(text.to_string().into());
                     if write(socket, frame, limits.write_deadline).await.is_err() {
                         break;
                     }
                 }
                 Some(Outbound::Result(text, permit)) => {
-                    let frame = WsMessage::Text(text.to_string());
+                    let frame = WsMessage::Text(text.to_string().into());
                     let written = write(socket, frame, limits.write_deadline).await;
                     drop(permit);
                     if written.is_err() {
@@ -319,7 +320,7 @@ async fn serve(
                     close = Some(CloseCode::LivenessTimeout);
                     break;
                 }
-                if write(socket, WsMessage::Ping(Vec::new()), limits.write_deadline).await.is_err() {
+                if write(socket, WsMessage::Ping(Bytes::new()), limits.write_deadline).await.is_err() {
                     break;
                 }
                 match inbound.front.reverify_push(&inbound.bearer).await {
@@ -491,7 +492,7 @@ fn on_client_frame(slot: &Slot, bytes: &[u8]) {
 /// close a browser sees as a `CloseEvent`. Both writes are bounded and their failures
 /// ignored — the connection is ending either way.
 async fn write_close(socket: &mut WebSocket, code: CloseCode, deadline: Duration) {
-    let _ = write(socket, WsMessage::Text(code.frame()), deadline).await;
+    let _ = write(socket, WsMessage::Text(code.frame().into()), deadline).await;
     let _ = write(
         socket,
         WsMessage::Close(Some(CloseFrame {

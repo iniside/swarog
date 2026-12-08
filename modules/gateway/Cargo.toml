@@ -42,9 +42,9 @@ httpmw = { workspace = true }
 ipnet = { workspace = true }
 axum = { workspace = true }
 # `tungstenite::Error::Capacity` is how an over-cap inbound `/push` frame is told apart
-# from any other read error (axum's ws error wraps it opaquely). The same 0.24 line axum's
-# `ws` feature locks — no new lock entry.
-tungstenite = "0.24"
+# from any other read error (axum's ws error wraps it opaquely). It must be the 0.29 line axum
+# 0.8.9's `ws` feature locks: a second tungstenite would make that match silently miss.
+tungstenite = "0.29"
 # `FutureExt::catch_unwind`: a panicking `/push` invoke still answers its id.
 futures = { workspace = true }
 # The HTTP reverse-proxy passthrough (Go's httpproxy): reqwest is the workspace client
@@ -76,9 +76,9 @@ tower = { version = "0.5", features = ["util"] }
 futures = { workspace = true }
 # The `/push` proofs need a real RFC 6455 client against a bound listener: the suite's
 # `oneshot` requests carry no `hyper::upgrade::OnUpgrade`, so no upgrade can happen off a
-# socket. Same 0.24 line axum's `ws` feature already locks (and `core/app`'s Step 9a proof
+# socket. Same 0.29 line axum's `ws` feature already locks (and `core/app`'s Step 9a proof
 # uses), default features — no TLS stack, no new lock entries.
-tokio-tungstenite = "0.24"
+tokio-tungstenite = "0.29"
 # Generates the P-256 test signing keys the JwtVerifier tests mint tokens with (the ring
 # jsonwebtoken already builds on).
 ring = { workspace = true }

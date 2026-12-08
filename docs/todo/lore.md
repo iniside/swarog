@@ -1,6 +1,6 @@
 # Lore
 
-Last updated: 2026-12-06
+Last updated: 2026-12-08
 
 ## In progress
 
@@ -22,9 +22,8 @@ _None._
 
 - [ ] **Merge button in the portal on Lore v0.15.0**
   Owner decision 2026-12-06: build the portal Merge (and Squash) on the v0.15.0 low-level revision tree and revision
-  graph APIs, replacing the 2026-11-23 review-only decision. Order: bump the tracked Lore version to v0.15.0, upgrade our axum 0.7 to 0.8 (Lore pulls 0.8; owner
-  2026-12-06: newest versions, never two majors), a
-  feasibility research (done 2026-12-06, six owner decisions listed there), then a plan. The worker builds the merge revision itself
+  graph APIs, replacing the 2026-11-23 review-only decision. The tracked Lore version is v0.15.0 on axum 0.8 (done,
+  `lore-done.md`); the feasibility research is done (2026-12-06, six owner decisions listed there); next is a plan. The worker builds the merge revision itself
   (`revision_tree_commit` with `parent_other`, `revision_graph_branch_push`, no `force`), checks locks, and leaves
   conflicts to the author. Never a bare `BranchPush` of A's head with `fast_forward_merge`: it merges only A's last
   revision. Research: [portal merge feasibility](../research/2026-12-06-0739-lore-portal-merge-feasibility-summary.md),

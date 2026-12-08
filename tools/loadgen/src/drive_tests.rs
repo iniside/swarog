@@ -305,14 +305,14 @@ async fn a_final_ws_close_stops_the_player_and_is_recorded_once() {
     let server = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.expect("accept");
         let mut socket = tokio_tungstenite::accept_async(stream).await.expect("upgrade");
-        socket.send(Message::Text(json!({"type": "ack", "connection_id": 1}).to_string())).await.expect("ack");
+        socket.send(Message::Text(json!({"type": "ack", "connection_id": 1}).to_string().into())).await.expect("ack");
         while let Some(Ok(frame)) = socket.next().await {
             if frame.is_text() {
                 break;
             }
         }
         let close = json!({"type": "close", "code": "unauthorized", "retryable": false, "reason": "unauthorized"});
-        socket.send(Message::Text(close.to_string())).await.expect("close");
+        socket.send(Message::Text(close.to_string().into())).await.expect("close");
         let _ = socket.close(None).await;
     });
     let fronts = fronts_for(&base, Front::Ws);
@@ -372,19 +372,19 @@ async fn a_player_whose_socket_closes_for_good_leaves_its_loop_before_the_deadli
         answer_http(&listener, route("accounts.createGuest").success, GUEST).await;
         let (stream, _) = listener.accept().await.expect("accept");
         let mut socket = tokio_tungstenite::accept_async(stream).await.expect("upgrade");
-        socket.send(Message::Text(json!({"type": "ack", "connection_id": 1}).to_string())).await.expect("ack");
+        socket.send(Message::Text(json!({"type": "ack", "connection_id": 1}).to_string().into())).await.expect("ack");
         let mut answered = 0;
         while let Some(Ok(frame)) = socket.next().await {
             let Message::Text(text) = frame else { continue };
             let id = serde_json::from_str::<Value>(&text).expect("json")["id"].clone();
             if answered < 2 {
                 let result = json!({"type": "result", "id": id, "response": {"status": "Ok", "value": {"version": 1}}});
-                socket.send(Message::Text(result.to_string())).await.expect("result");
+                socket.send(Message::Text(result.to_string().into())).await.expect("result");
                 answered += 1;
                 continue;
             }
             let close = json!({"type": "close", "code": "unauthorized", "retryable": false, "reason": "unauthorized"});
-            socket.send(Message::Text(close.to_string())).await.expect("close");
+            socket.send(Message::Text(close.to_string().into())).await.expect("close");
             let _ = socket.close(None).await;
             break;
         }
@@ -411,7 +411,7 @@ async fn a_final_close_at_the_handshake_counts_a_stopped_player() {
         let (stream, _) = listener.accept().await.expect("accept");
         let mut socket = tokio_tungstenite::accept_async(stream).await.expect("upgrade");
         let close = json!({"type": "close", "code": "unauthorized", "retryable": false, "reason": "unauthorized"});
-        socket.send(Message::Text(close.to_string())).await.expect("close");
+        socket.send(Message::Text(close.to_string().into())).await.expect("close");
         let _ = socket.close(None).await;
     });
     let fronts = Arc::new(fronts_for(&base, Front::Ws));

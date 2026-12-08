@@ -12,7 +12,7 @@ use crate::tls::HttpsTls;
 /// [`serve_https`], served through axum-server's [`Handle`](axum_server::Handle)
 /// rather than [`fn@axum::serve`].
 ///
-/// Why not `axum::serve`: axum 0.7 `tokio::spawn`s one DETACHED task per connection
+/// Why not `axum::serve`: axum 0.8 `tokio::spawn`s one DETACHED task per connection
 /// and never stores the `JoinHandle`s, so dropping its serve future when the drain
 /// grace expires ABANDONS the in-flight handlers — a hung handler keeps running (and
 /// keeps touching modules/DB) while

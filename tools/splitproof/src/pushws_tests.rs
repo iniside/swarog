@@ -29,7 +29,7 @@ async fn scripted_server(
         assert_eq!(invoke["type"], "invoke");
         let id = invoke["id"].as_i64().expect("a numeric id");
         for frame in script(id) {
-            ws.send(WsMessage::Text(frame)).await.expect("server write");
+            ws.send(WsMessage::Text(frame.into())).await.expect("server write");
         }
         while ws.next().await.is_some() {}
     });
@@ -145,7 +145,7 @@ async fn pipelined_server(
             }
         }
         for frame in script {
-            ws.send(WsMessage::Text(frame)).await.expect("server write");
+            ws.send(WsMessage::Text(frame.into())).await.expect("server write");
         }
         if let Some(written) = written {
             let _ = written.send(());

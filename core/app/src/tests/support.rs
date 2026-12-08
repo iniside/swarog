@@ -382,7 +382,7 @@ pub(super) async fn ws_echo_roundtrip(
     use futures::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
 
-    ws.send(Message::Text(payload.to_string()))
+    ws.send(Message::Text(payload.into()))
         .await
         .unwrap_or_else(|e| panic!("send {payload:?} on the upgraded socket: {e}"));
     let frame = match tokio::time::timeout(std::time::Duration::from_secs(10), ws.next()).await {
@@ -394,7 +394,7 @@ pub(super) async fn ws_echo_roundtrip(
         Some(Err(e)) => panic!("socket errored before echoing {payload:?}: {e}"),
         None => panic!("socket closed before echoing {payload:?}"),
     };
-    assert_eq!(echoed, Message::Text(payload.to_string()));
+    assert_eq!(echoed, Message::Text(payload.into()));
 }
 
 pub(super) const CP_FIXTURE_MODULE: &str = "appcpfixture";

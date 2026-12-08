@@ -37,10 +37,10 @@ rsa = { version = "0.9", features = ["pem"] }
 # The `[PH*]` push-hub assertions. `tokio-tungstenite` is in the tree only
 # TRANSITIVELY (axum's `ws` feature pulls it), and a transitive dependency is not a
 # usable one — the harness needs its own entry to drive `GET /push` as a CLIENT. Pinned
-# to the version axum 0.7 already resolves, default features off plus the two the dial
+# to the version axum 0.8 already resolves, default features off plus the two the dial
 # needs, so no TLS stack (and therefore no `aws-lc-rs`) can enter through it: the
 # WebSocket rides plain loopback HTTP.
-tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "handshake"] }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake"] }
 futures = { workspace = true }
 # The hub model itself: [PH4] addresses a `push::Target::Group` by encoding a batch with
 # the SAME `push::encode_batch` `core/remote` uses, so a codec change breaks the proof

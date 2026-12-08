@@ -261,12 +261,12 @@ impl FakeLore {
         use lore_wire::urc::rpc::admin_service_server::SERVICE_NAME as ADMIN;
         use lore_wire::urc::rpc_legacy::revision_service_server::SERVICE_NAME as LEGACY_REVISION;
         axum::Router::new()
-            .route_service(&format!("/{REVISION}/*method"), RevisionServiceServer::new(self.clone()))
-            .route_service(&format!("/{LOCK}/*method"), LockServiceServer::new(self.clone()))
-            .route_service(&format!("/{NOTIFICATION}/*method"), NotificationServiceServer::new(self.clone()))
-            .route_service(&format!("/{REPOSITORY}/*method"), RepositoryServiceServer::new(self.clone()))
-            .route_service(&format!("/{ADMIN}/*method"), AdminServiceServer::new(self.clone()))
-            .route_service(&format!("/{LEGACY_REVISION}/*method"), LegacyRevisionServiceServer::new(self.clone()))
+            .route_service(&format!("/{REVISION}/{{*method}}"), RevisionServiceServer::new(self.clone()))
+            .route_service(&format!("/{LOCK}/{{*method}}"), LockServiceServer::new(self.clone()))
+            .route_service(&format!("/{NOTIFICATION}/{{*method}}"), NotificationServiceServer::new(self.clone()))
+            .route_service(&format!("/{REPOSITORY}/{{*method}}"), RepositoryServiceServer::new(self.clone()))
+            .route_service(&format!("/{ADMIN}/{{*method}}"), AdminServiceServer::new(self.clone()))
+            .route_service(&format!("/{LEGACY_REVISION}/{{*method}}"), LegacyRevisionServiceServer::new(self.clone()))
     }
 
     /// Serves the fake on a loopback port, over TLS when `tls` is set.

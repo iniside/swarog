@@ -232,7 +232,7 @@ impl PushClient {
     /// Sends one raw client→server frame.
     pub async fn send(&mut self, frame: serde_json::Value) -> Result<()> {
         self.stream
-            .send(WsMessage::Text(frame.to_string()))
+            .send(WsMessage::Text(frame.to_string().into()))
             .await
             .context("write a client frame")
     }

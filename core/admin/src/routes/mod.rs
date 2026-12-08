@@ -33,12 +33,12 @@ pub(crate) struct Portal {
 pub(crate) fn router(portal: Portal) -> Router {
     Router::new()
         .route("/admin", get(dashboard))
-        .route("/admin/p/:module/:page", get(page))
-        .route("/admin/e/:kind/:id", get(entity))
-        .route("/admin/_panel/:module/:contribution", get(panel))
-        .route("/admin/_menu/:kind/:id", get(menu))
+        .route("/admin/p/{module}/{page}", get(page))
+        .route("/admin/e/{kind}/{id}", get(entity))
+        .route("/admin/_panel/{module}/{contribution}", get(panel))
+        .route("/admin/_menu/{kind}/{id}", get(menu))
         .route("/admin/_search", get(search_route))
-        .route("/admin/_action/:module/:action", get(action_modal).post(action_submit))
+        .route("/admin/_action/{module}/{action}", get(action_modal).post(action_submit))
         .layer(middleware::from_fn(crate::security_headers))
         .with_state(portal)
 }

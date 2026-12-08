@@ -341,7 +341,7 @@ async fn next_text(ws: &mut Client) -> String {
             Err(_) => panic!("no frame arrived within the hang guard"),
         };
         match frame {
-            Some(Ok(ClientMessage::Text(text))) => return text,
+            Some(Ok(ClientMessage::Text(text))) => return text.to_string(),
             Some(Ok(ClientMessage::Ping(_))) | Some(Ok(ClientMessage::Pong(_))) => continue,
             Some(Ok(ClientMessage::Close(frame))) => {
                 panic!("socket closed while a text frame was expected: {frame:?}")
@@ -1806,7 +1806,7 @@ async fn a_hello_frame_dial_binds_when_no_headers_were_set() {
 
     let mut ws = dial(addr, &[]).await.expect("the upgrade itself needs no credentials");
     ws.send(ClientMessage::Text(
-        serde_json::json!({"type": "hello", "token": "dev-alice", "api_key": KEY}).to_string(),
+        serde_json::json!({"type": "hello", "token": "dev-alice", "api_key": KEY}).to_string().into(),
     ))
     .await
     .expect("send hello");
@@ -1831,7 +1831,7 @@ async fn a_group_verb_or_garbage_as_the_first_frame_is_a_protocol_close() {
         "not json at all".to_string(),
     ] {
         let mut ws = dial(addr, &[]).await.expect("upgrade");
-        ws.send(ClientMessage::Text(first.clone())).await.expect("send");
+        ws.send(ClientMessage::Text(first.clone().into())).await.expect("send");
         let (code, retryable) = expect_close(&mut ws).await;
         assert_eq!(code, "protocol", "first frame {first:?}");
         assert!(!retryable, "a retry reproduces a grammar error");
@@ -1913,7 +1913,7 @@ async fn a_rejected_or_missing_credential_closes_unretryably() {
     // No bearer at all: the api key alone is not an identity.
     let mut ws = dial(addr, &[("x-api-key", KEY)]).await.expect("upgrade");
     ws.send(ClientMessage::Text(
-        serde_json::json!({"type": "hello", "api_key": KEY}).to_string(),
+        serde_json::json!({"type": "hello", "api_key": KEY}).to_string().into(),
     ))
     .await
     .expect("send hello");
@@ -2172,18 +2172,18 @@ async fn group_verbs_over_the_socket_address_and_then_release_a_connection() {
     // follows it on the SAME connection still working.
     ws.send(ClientMessage::Text(
         serde_json::json!({"type": "join", "group": "g".repeat(MAX_GROUP_NAME_BYTES + 1)})
-            .to_string(),
+            .to_string().into(),
     ))
     .await
     .expect("send");
     ws.send(ClientMessage::Text(
-        serde_json::json!({"type": "join", "group": "raid"}).to_string(),
+        serde_json::json!({"type": "join", "group": "raid"}).to_string().into(),
     ))
     .await
     .expect("send");
     // An unknown verb from a newer client is ignored too.
     ws.send(ClientMessage::Text(
-        serde_json::json!({"type": "subscribe", "what": "everything"}).to_string(),
+        serde_json::json!({"type": "subscribe", "what": "everything"}).to_string().into(),
     ))
     .await
     .expect("send");
@@ -2196,7 +2196,7 @@ async fn group_verbs_over_the_socket_address_and_then_release_a_connection() {
     assert_eq!(frame["type"], "message");
 
     ws.send(ClientMessage::Text(
-        serde_json::json!({"type": "leave", "group": "raid"}).to_string(),
+        serde_json::json!({"type": "leave", "group": "raid"}).to_string().into(),
     ))
     .await
     .expect("send");
@@ -2206,7 +2206,7 @@ async fn group_verbs_over_the_socket_address_and_then_release_a_connection() {
     // Re-join, then disconnect: membership dies with the connection and the reconnect
     // starts empty.
     ws.send(ClientMessage::Text(
-        serde_json::json!({"type": "join", "group": "raid"}).to_string(),
+        serde_json::json!({"type": "join", "group": "raid"}).to_string().into(),
     ))
     .await
     .expect("send");
@@ -2565,7 +2565,7 @@ fn invoke_frame(id: i64, method: &str, payload: Option<&str>) -> String {
 }
 
 async fn send(ws: &mut Client, text: String) {
-    ws.send(ClientMessage::Text(text)).await.expect("the socket accepts a client frame");
+    ws.send(ClientMessage::Text(text.into())).await.expect("the socket accepts a client frame");
 }
 
 /// The next server frame, which must be a `result`: `(id, response)`.
