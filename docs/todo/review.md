@@ -1,6 +1,6 @@
 # Review TODO
 
-Last updated: 2026-12-03
+Last updated: 2026-12-08
 
 ## In progress
 
@@ -25,6 +25,18 @@ _None._
 - [ ] **A merge check dropped after 7 days is a lost detection**
   A check that keeps failing (Unavailable or Internal, for example a state whose blake3 does not match) is retried
   with a backoff up to 5 min and dropped with a warning after 7 days; the merge it would have found is not marked.
+
+### Known limits (review-notifications step 11a)
+
+- [ ] **Access revoked after naming still notifies**
+  `reviewer_ids` and `mentioned_ids` held `read` when review named them. A reviewer whose access is revoked
+  later stays in `reviewer_ids` and keeps getting `review.commented` rows (title and comment text) of that
+  merge request until `set_reviewers` replaces them.
+- [ ] **Naming a reviewer tells the author whether the player can read the repository**
+  `create` and `set_reviewers` answer Invalid for an unknown handle and for a player without `read` alike, but a
+  call that succeeds shows every named player holds `read`, so an author can probe who may read a repository.
+- [ ] **A display name with whitespace cannot be mentioned**
+  A mention is `@`, then a whitespace-free run ending in `#` and four digits, so `@Some Name#1234` is not one.
 
 ### Known limits (review-module step 10d2)
 

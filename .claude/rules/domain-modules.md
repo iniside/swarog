@@ -120,7 +120,10 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   review, viewed, viewed_files, close, reopen. Every op asks `AuthzQuery` for `read` on the repository (authz kind
   `lore`); a merge request in a repository the caller cannot read is NotFound. `requires` authz, lore and accounts:
   `create` reads both branch heads over `loreapi::Revisions` and resolves reviewer handles through
-  `accountsapi::Directory` before its transaction opens. Each write and its durable `review.*` event
+  `accountsapi::Directory` before its transaction opens; `create` and `set_reviewers` refuse a reviewer who lacks
+  `read` (Invalid, as for an unknown handle). `comment` and `review` resolve `@Name#1234` mentions in the body (at most
+  10 handles, readers only, never the actor) before the transaction, and the events carry the recipients
+  (`reviewer_ids`, `mentioned_ids`) for `notifications`. Each write and its durable `review.*` event
   (`opened/updated/commented/reviewed/closed/reopened/merged`, `MinRetention{30}`) commit in one transaction under the
   repository's advisory lock. `lore.branch_pushed` keeps the source head of open and closed merge requests and queues
   `review.merge_checks` rows; a worker started in `start` (5 s poll, `/readyz` check `review-merge-checks`, red only
@@ -214,8 +217,14 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
 - **notifications** — the first module whose job is to *consume* other modules'
   durable events. Content subscriptions are `AfterRegistration` (`Genesis` would
   replay retained history into every existing inbox): `wallet.changed` (only
-  `delta > 0`) and `player.promoted` (welcome row), plus a prune reacting to
-  `scheduler.fired{notifications-prune}`. List cursor is opaque keyset in the request
+  `delta > 0`) and `player.promoted` (welcome row), `friend.requested/accepted`, the seven `review.*` topics
+  (`notifications.review-<topic>.v1`), plus a prune reacting to
+  `scheduler.fired{notifications-prune}`. A review event writes one row per recipient review named in the
+  payload (actor never; sorted ids; dedup key `{event_id}:{player_id}`; kinds `review.requested/mentioned/commented/
+  approved/changes_requested/merged/closed/reopened`; a player in several roles gets the first kind of the table in
+  `modules/notifications/src/review.rs`), carrying `actor_handle`, `repository`, `subject` (the merge request id),
+  `file` and `line`; `profile-lore` hosts the module. `list` filters by `unread_only`, `repository` and `kind` and
+  returns the unread count; `mark_all_read` stamps only rows at or older than the page's `newest`. List cursor is opaque keyset in the request
   BODY (the `#[http]` grammar has no query-parameter source); `DELETE` is not
   `#[retry_safe]` (a replay is 404). Another player's row is `NotFound`, never
   `Forbidden` — a 403 is an enumeration oracle. Operator mail's idempotency key

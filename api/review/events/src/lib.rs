@@ -10,6 +10,9 @@
 //! `accounts` or `review` from there. A handle is a snapshot taken at emit time and is empty
 //! when the account was already deleted.
 //!
+//! **Recipients are named here**: `reviewer_ids` and `mentioned_ids` held `read` on the repository when
+//! review named them, so `notifications` turns a payload into inbox rows without calling `review`.
+//!
 //! Evolve additively (constraint #6): a new field needs `#[serde(default)]` or must be
 //! `Option`, since a retained event has no key for it; anything else is a new version.
 
