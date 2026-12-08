@@ -2,6 +2,7 @@
 //! their metadata on every call, the D6 mapping of loreserver's refusals, the request bound on a
 //! stalled server, TLS through the configured CA, and the session binding (the login token for the
 //! list, the exchanged token for a repository, no call for a repository the user may not read).
+//! The history calls' own behaviour is in `history::tests`.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -19,6 +20,7 @@ use url::Url;
 use super::browse::{repositories, BrowseError, Repo};
 use super::content::Content;
 use super::fake_lore::{FakeLore, Seen};
+use super::history::{HistoryQuery, RevisionRef};
 use super::{BranchQuery, ListedRepository, Lore, LoreError, RepositoryId, TreeQuery};
 use crate::auth::Timeouts;
 use crate::config;
@@ -185,6 +187,12 @@ async fn permission_denied_and_not_found_are_not_found_and_unavailable_is_the_re
             lore.branches(&REPO, TOKEN).await.map(drop),
             lore.branch(&REPO, TOKEN, BranchQuery::Name("main".to_string())).await.map(drop),
             lore.tree(&REPO, TOKEN, TreeQuery::default()).await.map(drop),
+            lore.revision(&REPO, TOKEN, RevisionRef::Signature(Bytes::from_static(b"rev-7"))).await.map(drop),
+            lore.diff(&REPO, TOKEN, RevisionRef::Signature(Bytes::new()), RevisionRef::Signature(Bytes::new()))
+                .await
+                .map(drop),
+            lore.history(&REPO, TOKEN, HistoryQuery::default()).await.map(drop),
+            lore.locks(&REPO, TOKEN, None).await.map(drop),
         ];
         for answer in answers {
             let shown = match BrowseError::from(answer.expect_err("refused")) {
@@ -321,6 +329,9 @@ async fn a_session_lists_with_its_login_token_and_reads_a_repository_with_its_ex
     let fake = stocked();
     let readme = Fragment { flags: 0, size_payload: 6, size_content: 6 };
     fake.state.lock().unwrap().blobs.insert(vec![7; 32], (readme, b"# game".to_vec()));
+    let tip = lore_wire::urc::model::Revision { id: Bytes::from_static(b"tip-signature"), ..Default::default() };
+    fake.state.lock().unwrap().graph.insert(b"tip-signature".to_vec(), tip);
+    fake.state.lock().unwrap().revision = Some(Revision::default());
     let (portal, session) = signed_in(&issuer, fake.serve(None).await);
     let login = session.login.lock().await.access_token.clone();
 
@@ -333,6 +344,15 @@ async fn a_session_lists_with_its_login_token_and_reads_a_repository_with_its_ex
     repo.tree(TreeQuery::default()).await.unwrap();
     let readme = Address { hash: Bytes::from_static(&[7; 32]), context: Bytes::new() };
     assert_eq!(repo.content(readme).await.unwrap(), Content::Bytes(b"# game".to_vec()));
+    let rev = || RevisionRef::Signature(Bytes::from_static(b"tip-signature"));
+    repo.revision(rev()).await.unwrap();
+    repo.diff(rev(), rev()).await.unwrap();
+    repo.history(HistoryQuery { branch: Some(Bytes::from_static(b"main-id")), ..Default::default() }).await.unwrap();
+    let main = branch(b"main-id", "main");
+    let mut feature = branch(b"feature-id", "feature");
+    feature.stack[0].branch_id = main.id.clone();
+    repo.divergence(&feature, &main).await.unwrap();
+    repo.locks(None).await.unwrap();
 
     let exchanged = session.exchanged.lock().unwrap()[REPO_HEX].token.clone();
     assert_ne!(exchanged, login);
@@ -342,6 +362,12 @@ async fn a_session_lists_with_its_login_token_and_reads_a_repository_with_its_ex
         seen("BranchGet", Some(&REPO), &exchanged),
         seen("RevisionTree", Some(&REPO), &exchanged),
         seen("Get", Some(&REPO), &exchanged),
+        seen("RevisionInfo", Some(&REPO), &exchanged),
+        seen("RevisionDiff", Some(&REPO), &exchanged),
+        seen("BranchRevisionList", Some(&REPO), &exchanged),
+        seen("BranchRevisionList", Some(&REPO), &exchanged),
+        seen("BranchRevisionList", Some(&REPO), &exchanged),
+        seen("LockQuery", Some(&REPO), &exchanged),
     ];
     assert_eq!(fake.seen(), expected);
     assert_eq!(issuer.exchanges(), 1);

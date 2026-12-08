@@ -148,6 +148,7 @@ impl Walk {
         }
         for (i, (hash, start)) in references.iter().enumerate() {
             let end = references.get(i + 1).map_or(window.end, |next| next.1);
+            // `end > window.end` is defence in depth: the order and first-offset checks imply it.
             if end <= *start || end > window.end {
                 return Err(corrupt("fragment offsets are not strictly increasing inside their window"));
             }
@@ -223,9 +224,9 @@ fn references(fragment: &Fragment, payload: &[u8]) -> Result<Vec<(Bytes, u64)>, 
 
 /// A leaf's `size_content` bytes of content, or `None` for a codec the portal does not decode.
 /// Callers check `size_content` against the cap or a window first. A Zstd frame may declare a
-/// window of at most that size (Lore's one-shot frames are single-segment: the window is the
-/// content), and a block is never larger than the window, so a frame does at most about twice
-/// the leaf's size of work before the size check refuses it.
+/// window of at most that size: Lore writes one-shot frames, and libzstd never makes a one-shot
+/// frame's window larger than its content. A block is never larger than the window, so a frame
+/// does at most about twice the leaf's size of work before the size check refuses it.
 fn decode(fragment: &Fragment, payload: &[u8]) -> Result<Option<Vec<u8>>, Status> {
     let size = fragment.size_content;
     let content = match fragment.flags & COMPRESSED {

@@ -2,7 +2,8 @@
 //! (over TLS when given a server config). It records each call's method, partition and bearer,
 //! answers from its state, and can refuse every call with one status or take every call and
 //! never answer. Its `Get` answers from a blob map or a canned answer per hash, in a scripted
-//! order when given one.
+//! order when given one. Its `BranchRevisionList` walks a revision graph the way loreserver's
+//! `list_revisions` does.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -21,6 +22,12 @@ use lore_wire::lore::storage::v1 as store;
 use lore_wire::lore::storage::v1::storage_service_server::{StorageService, StorageServiceServer};
 use lore_wire::lore::thin_client::v1 as thin;
 use lore_wire::lore::thin_client::v1::thin_client_service_server::{ThinClientService, ThinClientServiceServer};
+use lore_wire::urc::lock as lock;
+use lore_wire::urc::lock::lock_service_server::{LockService, LockServiceServer};
+use lore_wire::urc::model as urc;
+use lore_wire::urc::rpc_legacy::revision_service_server::{
+    RevisionService as LegacyRevisionService, RevisionServiceServer as LegacyRevisionServiceServer,
+};
 use tokio::net::TcpListener;
 use tonic::codegen::tokio_stream::wrappers::UnboundedReceiverStream;
 use tonic::codegen::{Bytes, Service as _};
@@ -54,6 +61,17 @@ pub(crate) struct State {
     pub(crate) order: Vec<Vec<u8>>,
     /// The hashes `Get` was asked for, in the order they arrived.
     pub(crate) gets: Vec<Vec<u8>>,
+    /// `RevisionInfo`'s answer; none is `NOT_FOUND`.
+    pub(crate) revision: Option<thin::Revision>,
+    /// `RevisionDiff`'s stream.
+    pub(crate) diff: Vec<thin::RevisionDiffResponse>,
+    /// The revision graph `BranchRevisionList` walks, by signature; the branches' tips and fork
+    /// points come from `branches`.
+    pub(crate) graph: HashMap<Vec<u8>, urc::Revision>,
+    /// The `BranchRevisionList` requests, in order.
+    pub(crate) histories: Vec<urc::BranchRevisionListRequest>,
+    /// `LockService.Query`'s locks, filtered by the request's branch.
+    pub(crate) locks: Vec<lock::Lock>,
     /// Every call answers this code instead.
     pub(crate) refuse: Option<Code>,
     /// Every call is taken and never answered.
@@ -121,11 +139,15 @@ impl FakeLore {
         use lore_wire::lore::revision::v1::revision_service_server::SERVICE_NAME as REVISION;
         use lore_wire::lore::storage::v1::storage_service_server::SERVICE_NAME as STORAGE;
         use lore_wire::lore::thin_client::v1::thin_client_service_server::SERVICE_NAME as THIN_CLIENT;
+        use lore_wire::urc::lock::lock_service_server::SERVICE_NAME as LOCK;
+        use lore_wire::urc::rpc_legacy::revision_service_server::SERVICE_NAME as LEGACY_REVISION;
         let router = axum::Router::new()
             .route_service(&format!("/{REPOSITORY}/{{*method}}"), RepositoryServiceServer::new(self.clone()))
             .route_service(&format!("/{REVISION}/{{*method}}"), RevisionServiceServer::new(self.clone()))
             .route_service(&format!("/{THIN_CLIENT}/{{*method}}"), ThinClientServiceServer::new(self.clone()))
-            .route_service(&format!("/{STORAGE}/{{*method}}"), StorageServiceServer::new(self.clone()));
+            .route_service(&format!("/{STORAGE}/{{*method}}"), StorageServiceServer::new(self.clone()))
+            .route_service(&format!("/{LEGACY_REVISION}/{{*method}}"), LegacyRevisionServiceServer::new(self.clone()))
+            .route_service(&format!("/{LOCK}/{{*method}}"), LockServiceServer::new(self.clone()));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
@@ -305,11 +327,171 @@ impl ThinClientService for FakeLore {
         unimplemented()
     }
 
-    async fn revision_info(&self, _: Request<thin::RevisionInfoRequest>) -> Answer<thin::RevisionInfoResponse> {
+    async fn revision_info(&self, request: Request<thin::RevisionInfoRequest>) -> Answer<thin::RevisionInfoResponse> {
+        self.take("RevisionInfo", &request).await?;
+        match self.state.lock().unwrap().revision.clone() {
+            Some(revision) => Ok(Response::new(thin::RevisionInfoResponse { revision: Some(revision) })),
+            None => Err(Status::not_found("no such revision")),
+        }
+    }
+
+    async fn revision_diff(&self, request: Request<thin::RevisionDiffRequest>) -> Answer<Self::RevisionDiffStream> {
+        self.take("RevisionDiff", &request).await?;
+        let diff = self.state.lock().unwrap().diff.clone();
+        Ok(Response::new(stream(diff)))
+    }
+}
+
+/// The legacy `urc.rpc.RevisionService`, of which the portal calls only `BranchRevisionList`.
+#[tonic::async_trait]
+impl LegacyRevisionService for FakeLore {
+    /// Lore's `list_revisions`: from `source` (else the branch's tip) back along `parent_self` until
+    /// `target` (else the branch's fork point), a zero or empty signature, or `limit` revisions;
+    /// `has_more` when it stopped at the limit.
+    async fn branch_revision_list(
+        &self,
+        request: Request<urc::BranchRevisionListRequest>,
+    ) -> Answer<urc::BranchRevisionListResponse> {
+        self.take("BranchRevisionList", &request).await?;
+        let asked = request.into_inner();
+        let mut state = self.state.lock().unwrap();
+        state.histories.push(asked.clone());
+        let branch = match &asked.branch {
+            Some(id) => match state.branches.iter().find(|b| b.id == *id) {
+                Some(branch) => Some(branch.clone()),
+                None => return Err(Status::not_found("Branch does not exist")),
+            },
+            None => None,
+        };
+        let start = match (asked.source, &branch) {
+            (Some(source), _) => source,
+            (None, Some(branch)) => branch.latest.clone(),
+            (None, None) => return Err(Status::invalid_argument("branch is required when source is not provided")),
+        };
+        let end = match (asked.target, &branch) {
+            (Some(target), _) => target,
+            (None, Some(branch)) => branch.stack.first().map(|f| f.revision_signature.clone()).unwrap_or_default(),
+            (None, None) => return Err(Status::unimplemented("not in the fake: a target from the source's branch")),
+        };
+        let limit = asked.limit.unwrap_or(100).min(100) as usize;
+        let zero = |signature: &Bytes| signature.iter().all(|b| *b == 0);
+        let mut revisions = Vec::new();
+        let mut current = start;
+        while current != end && !zero(&current) && revisions.len() < limit {
+            let Some(revision) = state.graph.get(current.as_ref()) else {
+                return Err(Status::internal("the fake's graph has no such revision"));
+            };
+            current = revision.parent_self.clone().unwrap_or_default();
+            revisions.push(revision.clone());
+        }
+        let has_more = current != end && !zero(&current);
+        Ok(Response::new(urc::BranchRevisionListResponse { revisions, has_more }))
+    }
+
+    async fn branch_create(&self, _: Request<urc::BranchCreateRequest>) -> Answer<urc::BranchCreateResponse> {
         unimplemented()
     }
 
-    async fn revision_diff(&self, _: Request<thin::RevisionDiffRequest>) -> Answer<Self::RevisionDiffStream> {
+    async fn branch_delete(&self, _: Request<urc::BranchDeleteRequest>) -> Answer<urc::BranchDeleteResponse> {
+        unimplemented()
+    }
+
+    async fn branch_query(&self, _: Request<urc::BranchQueryRequest>) -> Answer<urc::BranchQueryResponse> {
+        unimplemented()
+    }
+
+    async fn branch_get(&self, _: Request<urc::BranchGetRequest>) -> Answer<urc::BranchGetResponse> {
+        unimplemented()
+    }
+
+    async fn branch_list(&self, _: Request<urc::BranchListRequest>) -> Answer<urc::BranchListResponse> {
+        unimplemented()
+    }
+
+    async fn branch_push(&self, _: Request<urc::BranchPushRequest>) -> Answer<urc::BranchPushResponse> {
+        unimplemented()
+    }
+
+    async fn branch_protect(&self, _: Request<urc::BranchProtectRequest>) -> Answer<urc::BranchProtectResponse> {
+        unimplemented()
+    }
+
+    async fn branch_unprotect(&self, _: Request<urc::BranchUnprotectRequest>) -> Answer<urc::BranchUnprotectResponse> {
+        unimplemented()
+    }
+
+    async fn branch_diff(&self, _: Request<urc::BranchDiffRequest>) -> Answer<urc::BranchDiffResponse> {
+        unimplemented()
+    }
+
+    async fn branch_metadata_get(
+        &self,
+        _: Request<urc::BranchMetadataGetRequest>,
+    ) -> Answer<urc::BranchMetadataGetResponse> {
+        unimplemented()
+    }
+
+    async fn branch_metadata_set(
+        &self,
+        _: Request<urc::BranchMetadataSetRequest>,
+    ) -> Answer<urc::BranchMetadataSetResponse> {
+        unimplemented()
+    }
+
+    async fn revision_describe(
+        &self,
+        _: Request<urc::RevisionDescribeRequest>,
+    ) -> Answer<urc::RevisionDescribeResponse> {
+        unimplemented()
+    }
+
+    async fn revision_diff(&self, _: Request<urc::RevisionDiffRequest>) -> Answer<urc::RevisionDiffResponse> {
+        unimplemented()
+    }
+
+    async fn revision_state_history(
+        &self,
+        _: Request<urc::RevisionStateHistoryRequest>,
+    ) -> Answer<urc::RevisionStateHistoryResponse> {
+        unimplemented()
+    }
+
+    async fn revision_tree(&self, _: Request<urc::RevisionTreeRequest>) -> Answer<urc::RevisionTreeResponse> {
+        unimplemented()
+    }
+
+    async fn revision_list(&self, _: Request<urc::RevisionListRequest>) -> Answer<urc::RevisionListResponse> {
+        unimplemented()
+    }
+}
+
+/// The lock service, of which the portal calls only `Query`.
+#[tonic::async_trait]
+impl LockService for FakeLore {
+    async fn query(&self, request: Request<lock::QueryRequest>) -> Answer<lock::QueryResponse> {
+        self.take("LockQuery", &request).await?;
+        let branch = request.into_inner().branch;
+        let locks = self.state.lock().unwrap().locks.clone();
+        let result = locks
+            .into_iter()
+            .filter(|l| branch.as_ref().is_none_or(|b| l.resource.as_ref().is_some_and(|r| r.branch == *b)))
+            .collect();
+        Ok(Response::new(lock::QueryResponse { result }))
+    }
+
+    async fn lock(&self, _: Request<lock::LockRequest>) -> Answer<lock::LockResponse> {
+        unimplemented()
+    }
+
+    async fn status(&self, _: Request<lock::StatusRequest>) -> Answer<lock::StatusResponse> {
+        unimplemented()
+    }
+
+    async fn unlock(&self, _: Request<lock::UnlockRequest>) -> Answer<lock::UnlockResponse> {
+        unimplemented()
+    }
+
+    async fn admin_lock(&self, _: Request<lock::AdminLockRequest>) -> Answer<lock::AdminLockResponse> {
         unimplemented()
     }
 }

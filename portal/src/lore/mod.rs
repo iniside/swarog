@@ -4,13 +4,15 @@
 //! Every call carries `authorization: Bearer <token>`; a call on one repository also carries
 //! `lore-partition-bin`, the repository's 16-byte id. [`browse`] binds the calls to a session:
 //! `RepositoryList` with the login access token, every other call with that repository's exchanged
-//! token. [`content`] reads a file's content through its fragments (D7).
+//! token. [`content`] reads a file's content through its fragments (D7); [`history`] reads
+//! revisions, diffs, a branch's history and its locks.
 
 pub(crate) mod browse;
 mod channel;
 pub(crate) mod content;
 #[cfg(test)]
 pub(crate) mod fake_lore;
+pub(crate) mod history;
 #[cfg(test)]
 mod tests;
 

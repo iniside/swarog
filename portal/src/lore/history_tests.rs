@@ -1,0 +1,257 @@
+//! Revisions, diffs, history and locks against the fake loreserver: each call's metadata and
+//! request, a diff cut at its cap, ahead and behind counted from the two walks with "100+" when a
+//! walk had more, no walk for a branch that did not fork from the default one, the lock query's
+//! results mapped, and a stalled server timing each call out. The D6 mapping of every call is in
+//! `lore::tests`.
+
+use std::future::Future;
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use lore_wire::lore::model::v1::{Branch, BranchPoint, RevisionIdentifier};
+use lore_wire::lore::thin_client::v1::revision_diff_response::Payload;
+use lore_wire::lore::thin_client::v1::{DiffChange, Revision, RevisionDiffHeader, RevisionDiffResponse};
+use lore_wire::urc::lock::{Lock, Resource};
+use lore_wire::urc::model::Revision as ListedRevision;
+use tonic::codegen::Bytes;
+use url::Url;
+
+use super::{Count, Divergence, HeldLock, HistoryQuery, RevisionRef, DIFF_CAP, HISTORY_PAGE};
+use crate::auth::Timeouts;
+use crate::lore::fake_lore::{FakeLore, Seen};
+use crate::lore::{Lore, LoreError, RepositoryId};
+
+const REPO: RepositoryId = RepositoryId([5; 16]);
+const TOKEN: &str = "repo-token";
+
+fn lore_at(addr: SocketAddr) -> Lore {
+    Lore::new(&Url::parse(&format!("http://{addr}")).unwrap(), None, Timeouts::DEFAULT).unwrap()
+}
+
+fn seen(method: &'static str) -> Seen {
+    Seen { method, partition: Some(REPO.0.to_vec()), bearer: Some(format!("Bearer {TOKEN}")) }
+}
+
+fn sig(name: &str) -> Bytes {
+    Bytes::copy_from_slice(name.as_bytes())
+}
+
+fn branch(id: &str, tip: &str, fork: Option<(&str, &str)>) -> Branch {
+    Branch {
+        id: sig(id),
+        name: id.to_string(),
+        latest: sig(tip),
+        stack: fork
+            .map(|(on, at)| BranchPoint { branch_id: sig(on), revision_signature: sig(at) })
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    }
+}
+
+/// Adds a first-parent chain to the fake's graph: each of `names` the parent of the next, the
+/// first one's parent `parent` (none for a root).
+fn chain(fake: &FakeLore, parent: Option<&str>, names: &[String]) {
+    let mut state = fake.state.lock().unwrap();
+    let mut parent = parent.map(sig);
+    for (number, name) in names.iter().enumerate() {
+        let revision = ListedRevision {
+            id: sig(name),
+            commit_message: format!("commit {name}"),
+            parent_self: parent.clone(),
+            number: number as u64 + 1,
+            ..Default::default()
+        };
+        state.graph.insert(name.as_bytes().to_vec(), revision);
+        parent = Some(sig(name));
+    }
+}
+
+fn names(prefix: &str, count: usize) -> Vec<String> {
+    (0..count).map(|i| format!("{prefix}{i}")).collect()
+}
+
+/// `main` m0..m{main-1} from the root; `feature` f0..f{feature-1} forked from `main` at m1.
+fn forked(main: usize, feature: usize) -> (FakeLore, Branch, Branch) {
+    let fake = FakeLore::default();
+    chain(&fake, None, &names("m", main));
+    chain(&fake, Some("m1"), &names("f", feature));
+    let default = branch("main", &format!("m{}", main - 1), None);
+    let forked = branch("feature", &format!("f{}", feature - 1), Some(("main", "m1")));
+    fake.state.lock().unwrap().branches = vec![default.clone(), forked.clone()];
+    (fake, default, forked)
+}
+
+#[tokio::test]
+async fn each_call_carries_the_repository_its_token_and_its_request() {
+    let (fake, _, _) = forked(4, 2);
+    fake.state.lock().unwrap().revision = Some(Revision { signature: sig("m3"), ..Default::default() });
+    let lore = lore_at(fake.serve(None).await);
+    let tip = RevisionIdentifier { branch_id: sig("main"), number: 0 };
+
+    let revision = lore.revision(&REPO, TOKEN, RevisionRef::Number(tip.clone())).await.unwrap();
+    assert_eq!(revision.signature, sig("m3"));
+    lore.diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), RevisionRef::Number(tip)).await.unwrap();
+    let query = HistoryQuery { branch: Some(sig("main")), limit: 500, ..Default::default() };
+    let page = lore.history(&REPO, TOKEN, query).await.unwrap();
+    let ids: Vec<_> = page.revisions.iter().map(|r| r.id.clone()).collect();
+    assert_eq!(ids, [sig("m3"), sig("m2"), sig("m1"), sig("m0")]);
+    assert_eq!(page.revisions[0].commit_message, "commit m3");
+    assert!(!page.more, "the walk reached the root");
+    lore.locks(&REPO, TOKEN, None).await.unwrap();
+
+    let methods = ["RevisionInfo", "RevisionDiff", "BranchRevisionList", "LockQuery"];
+    assert_eq!(fake.seen(), methods.map(seen).to_vec());
+    let asked = fake.state.lock().unwrap().histories.clone();
+    assert_eq!(asked[0].limit, Some(HISTORY_PAGE), "a limit past loreserver's page is clamped to it");
+}
+
+#[tokio::test]
+async fn a_history_page_stops_at_its_limit_and_says_there_is_more() {
+    let (fake, _, _) = forked(5, 1);
+    let lore = lore_at(fake.serve(None).await);
+
+    let query = HistoryQuery { branch: Some(sig("main")), limit: 2, ..Default::default() };
+    let page = lore.history(&REPO, TOKEN, query).await.unwrap();
+    assert_eq!(page.revisions.len(), 2);
+    assert!(page.more);
+    // The next page starts at the last revision's parent.
+    let source = page.revisions[1].parent_self.clone();
+    let query = HistoryQuery { branch: Some(sig("main")), source, limit: 2, ..Default::default() };
+    let page = lore.history(&REPO, TOKEN, query).await.unwrap();
+    let ids: Vec<_> = page.revisions.iter().map(|r| r.id.clone()).collect();
+    assert_eq!(ids, [sig("m2"), sig("m1")]);
+}
+
+#[tokio::test]
+async fn ahead_and_behind_count_the_two_walks_from_the_fork_point() {
+    let (fake, default, feature) = forked(4, 3);
+    let lore = lore_at(fake.serve(None).await);
+
+    let divergence = lore.divergence(&REPO, TOKEN, &feature, &default).await.unwrap();
+    let ahead = Count { revisions: 3, more: false };
+    let behind = Count { revisions: 2, more: false };
+    assert_eq!(divergence, Some(Divergence { ahead, behind }));
+    assert_eq!((ahead.label(), behind.label()), ("3".to_string(), "2".to_string()));
+
+    let mut asked = fake.state.lock().unwrap().histories.clone();
+    asked.sort_by_key(|request| request.branch.is_none());
+    assert_eq!(asked[0].branch, Some(sig("feature")), "ahead walks the branch to its own fork point");
+    assert_eq!((asked[0].source.clone(), asked[0].target.clone()), (None, None));
+    assert_eq!(asked[1].branch, None);
+    assert_eq!(asked[1].source, Some(sig("m3")), "behind walks from the default branch's tip");
+    assert_eq!(asked[1].target, Some(sig("m1")), "behind stops at the fork point");
+    assert!(asked.iter().all(|request| request.limit == Some(HISTORY_PAGE)));
+}
+
+#[tokio::test]
+async fn a_walk_with_more_than_a_page_counts_as_100_plus() {
+    let (fake, default, feature) = forked(150, 1);
+    let lore = lore_at(fake.serve(None).await);
+
+    let divergence = lore.divergence(&REPO, TOKEN, &feature, &default).await.unwrap().unwrap();
+    assert_eq!(divergence.behind, Count { revisions: 100, more: true });
+    assert_eq!(divergence.behind.label(), "100+");
+    assert_eq!(divergence.ahead.label(), "1");
+}
+
+#[tokio::test]
+async fn no_walk_for_the_default_branch_or_a_branch_forked_from_another() {
+    let (fake, default, feature) = forked(4, 2);
+    let lore = lore_at(fake.serve(None).await);
+    let nested = branch("nested", "f1", Some(("feature", "f0")));
+
+    assert_eq!(lore.divergence(&REPO, TOKEN, &default, &default).await.unwrap(), None);
+    assert_eq!(lore.divergence(&REPO, TOKEN, &nested, &default).await.unwrap(), None);
+    assert!(lore.divergence(&REPO, TOKEN, &feature, &default).await.unwrap().is_some());
+    assert_eq!(fake.seen().len(), 2, "only the forked branch is walked");
+}
+
+fn change(path: &str) -> RevisionDiffResponse {
+    RevisionDiffResponse { payload: Some(Payload::Change(DiffChange { path: path.to_string(), ..Default::default() })) }
+}
+
+#[tokio::test]
+async fn a_diff_keeps_its_header_and_is_cut_at_the_cap() {
+    let fake = FakeLore::default();
+    let header = RevisionDiffHeader { signature_to: sig("m3"), ..Default::default() };
+    let mut answers = vec![RevisionDiffResponse { payload: Some(Payload::Header(header.clone())) }];
+    answers.extend((0..DIFF_CAP).map(|i| change(&format!("file{i}"))));
+    fake.state.lock().unwrap().diff = answers.clone();
+    let lore = lore_at(fake.serve(None).await);
+    let to = || RevisionRef::Signature(sig("m3"));
+
+    let whole = lore.diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), to()).await.unwrap();
+    assert_eq!(whole.header, Some(header));
+    assert_eq!(whole.changes.len(), DIFF_CAP);
+    assert!(!whole.cut, "a diff of exactly the cap is whole");
+
+    answers.push(change("one-too-many"));
+    fake.state.lock().unwrap().diff = answers;
+    let cut = lore.diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), to()).await.unwrap();
+    assert_eq!(cut.changes.len(), DIFF_CAP);
+    assert!(cut.cut);
+    assert!(cut.changes.iter().all(|c| c.path != "one-too-many"));
+}
+
+#[tokio::test]
+async fn a_revision_info_with_no_revision_is_not_found() {
+    let fake = FakeLore::default();
+    let lore = lore_at(fake.serve(None).await);
+    let answer = lore.revision(&REPO, TOKEN, RevisionRef::Signature(sig("gone"))).await;
+    assert!(matches!(answer, Err(LoreError::NotFound)), "{answer:?}");
+}
+
+#[tokio::test]
+async fn the_lock_query_is_read_only_and_its_locks_are_mapped() {
+    let fake = FakeLore::default();
+    let resource =
+        |branch: &str, path: &str| Resource { branch: sig(branch), hash: sig("h"), description: path.to_string() };
+    let mut held = Lock { resource: Some(resource("main", "art/hero.psd")), owner: "ada".to_string(), locked_at: None };
+    held.locked_at.get_or_insert_with(Default::default).seconds = 1_700_000_000;
+    let other = Lock { resource: Some(resource("feature", "art/map.psd")), owner: "bo".to_string(), locked_at: None };
+    let bare = Lock { resource: None, owner: "nobody".to_string(), locked_at: None };
+    fake.state.lock().unwrap().locks = vec![held, other, bare];
+    let lore = lore_at(fake.serve(None).await);
+
+    let on_main = lore.locks(&REPO, TOKEN, Some(sig("main"))).await.unwrap();
+    let expected = HeldLock {
+        branch: sig("main"),
+        hash: sig("h"),
+        description: "art/hero.psd".to_string(),
+        owner: "ada".to_string(),
+        locked_at: Some(1_700_000_000),
+    };
+    assert_eq!(on_main, vec![expected]);
+    let all = lore.locks(&REPO, TOKEN, None).await.unwrap();
+    let owners: Vec<_> = all.iter().map(|l| l.owner.as_str()).collect();
+    assert_eq!(owners, ["ada", "bo"], "a lock with no resource is skipped");
+    assert_eq!(all[1].locked_at, None);
+    assert_eq!(fake.seen(), vec![seen("LockQuery"), seen("LockQuery")], "Query is the only lock call");
+}
+
+#[tokio::test]
+async fn a_stalled_server_times_out_each_call_into_the_retry_page() {
+    let (fake, default, feature) = forked(4, 2);
+    fake.state.lock().unwrap().stall = true;
+    let addr = fake.serve(None).await;
+    let timeouts = Timeouts { connect: Duration::from_secs(10), request: Duration::from_millis(300) };
+    let lore = Lore::new(&Url::parse(&format!("http://{addr}")).unwrap(), None, timeouts).unwrap();
+    let at = || RevisionRef::Signature(sig("m3"));
+
+    // The server never answers, so the bound is the only way each call ends.
+    let errors = [
+        stalled(lore.revision(&REPO, TOKEN, at())).await,
+        stalled(lore.diff(&REPO, TOKEN, at(), at())).await,
+        stalled(lore.history(&REPO, TOKEN, HistoryQuery::default())).await,
+        stalled(lore.divergence(&REPO, TOKEN, &feature, &default)).await,
+        stalled(lore.locks(&REPO, TOKEN, None)).await,
+    ];
+    for error in errors {
+        assert!(matches!(error, LoreError::Timeout), "{error:?}");
+    }
+}
+
+async fn stalled<T: std::fmt::Debug>(call: impl Future<Output = Result<T, LoreError>>) -> LoreError {
+    tokio::time::timeout(Duration::from_secs(30), call).await.expect("bounded").expect_err("stalled")
+}

@@ -8,8 +8,11 @@
 use std::time::Instant;
 
 use lore_wire::lore::model::v1::{Address, Branch};
+use lore_wire::lore::thin_client::v1::Revision;
+use tonic::codegen::Bytes;
 
 use super::content::Content;
+use super::history::{Diff, Divergence, HeldLock, History, HistoryQuery, RevisionRef};
 use super::{BranchQuery, ListedRepository, Lore, LoreError, RepositoryId, Tree, TreeQuery};
 use crate::auth::exchange::{repo_token, RepoError};
 use crate::session::Session;
@@ -93,5 +96,31 @@ impl<'a> Repo<'a> {
     /// The content at `address`, a file node's, as D7 reads it.
     pub(crate) async fn content(&self, address: Address) -> Result<Content, BrowseError> {
         Ok(self.lore.content(&self.id, &self.token, address).await?)
+    }
+
+    pub(crate) async fn revision(&self, at: RevisionRef) -> Result<Revision, BrowseError> {
+        Ok(self.lore.revision(&self.id, &self.token, at).await?)
+    }
+
+    pub(crate) async fn diff(&self, from: RevisionRef, to: RevisionRef) -> Result<Diff, BrowseError> {
+        Ok(self.lore.diff(&self.id, &self.token, from, to).await?)
+    }
+
+    pub(crate) async fn history(&self, query: HistoryQuery) -> Result<History, BrowseError> {
+        Ok(self.lore.history(&self.id, &self.token, query).await?)
+    }
+
+    /// How far `branch` has moved from `default`; see [`Lore::divergence`].
+    pub(crate) async fn divergence(
+        &self,
+        branch: &Branch,
+        default: &Branch,
+    ) -> Result<Option<Divergence>, BrowseError> {
+        Ok(self.lore.divergence(&self.id, &self.token, branch, default).await?)
+    }
+
+    /// The locks held in the repository, read only; on `branch` only when given.
+    pub(crate) async fn locks(&self, branch: Option<Bytes>) -> Result<Vec<HeldLock>, BrowseError> {
+        Ok(self.lore.locks(&self.id, &self.token, branch).await?)
     }
 }

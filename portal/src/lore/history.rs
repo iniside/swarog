@@ -1,0 +1,241 @@
+//! A repository's history as loreserver tells it: one revision (`RevisionInfo`), what a revision
+//! changed (`RevisionDiff`), a page of a branch's first-parent history (the legacy
+//! `BranchRevisionList`, at most [`HISTORY_PAGE`] revisions a call), how far a branch has moved
+//! from the default branch since it forked, and the locks held on it (`LockService.Query`, read
+//! only). Every call is bounded and mapped like the rest of the client (D5b, D6).
+
+use lore_wire::lore::model::v1::{Branch, RevisionIdentifier};
+use lore_wire::lore::thin_client::v1::revision_diff_response::Payload;
+use lore_wire::lore::thin_client::v1::thin_client_service_client::ThinClientServiceClient;
+use lore_wire::lore::thin_client::v1::{
+    revision_diff_request, revision_info_request, DiffChange, DiffConflict, Revision, RevisionDiffHeader,
+    RevisionDiffRequest, RevisionInfoRequest,
+};
+use lore_wire::urc::lock::lock_service_client::LockServiceClient;
+use lore_wire::urc::lock::QueryRequest;
+use lore_wire::urc::model::{BranchRevisionListRequest, Revision as ListedRevision};
+use lore_wire::urc::rpc_legacy::revision_service_client::RevisionServiceClient;
+use tonic::codegen::Bytes;
+
+use super::{Lore, LoreError, RepositoryId};
+
+/// The most revisions one `BranchRevisionList` answers: loreserver's own cap (`REVISIONS_LIMIT`).
+pub(crate) const HISTORY_PAGE: u32 = 100;
+/// The most changes and conflicts the portal keeps of one diff; `RevisionDiff` is not paged, so
+/// the portal stops reading there and marks the diff cut.
+pub(crate) const DIFF_CAP: usize = 1000;
+
+/// A revision named by its branch and number (0 is the branch's tip) or by its signature.
+#[derive(Clone, Debug)]
+pub(crate) enum RevisionRef {
+    Number(RevisionIdentifier),
+    Signature(Bytes),
+}
+
+/// What `RevisionDiff` answered: the header naming both sides, then at most [`DIFF_CAP`] changes
+/// and conflicts (3-way only), `cut` when the server had more.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Diff {
+    pub(crate) header: Option<RevisionDiffHeader>,
+    pub(crate) changes: Vec<DiffChange>,
+    pub(crate) conflicts: Vec<DiffConflict>,
+    pub(crate) cut: bool,
+}
+
+/// Which history `BranchRevisionList` walks: from `source` (a revision signature; the tip of
+/// `branch` when unset) back along first parents to `target` (a signature; the branch's fork point
+/// when unset), at most `limit` revisions, clamped to [`HISTORY_PAGE`].
+#[derive(Clone, Debug, Default)]
+pub(crate) struct HistoryQuery {
+    pub(crate) branch: Option<Bytes>,
+    pub(crate) source: Option<Bytes>,
+    pub(crate) target: Option<Bytes>,
+    pub(crate) limit: u32,
+}
+
+/// One page of history, newest first; `more` when the walk stopped at its limit.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct History {
+    pub(crate) revisions: Vec<ListedRevision>,
+    pub(crate) more: bool,
+}
+
+/// A count of revisions read from one page: exact, or at least `revisions` when the page had more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Count {
+    pub(crate) revisions: usize,
+    pub(crate) more: bool,
+}
+
+impl Count {
+    fn of(history: &History) -> Count {
+        Count { revisions: history.revisions.len(), more: history.more }
+    }
+
+    /// The count as a page shows it: `"3"`, or `"100+"` when the page had more.
+    pub(crate) fn label(&self) -> String {
+        if self.more { format!("{}+", self.revisions) } else { self.revisions.to_string() }
+    }
+}
+
+/// How far a branch forked from the default branch has moved from it: its own revisions since the
+/// fork (`ahead`) and the default branch's since the fork (`behind`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Divergence {
+    pub(crate) ahead: Count,
+    pub(crate) behind: Count,
+}
+
+/// A lock held on a file, as `LockService.Query` answered it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HeldLock {
+    pub(crate) branch: Bytes,
+    pub(crate) hash: Bytes,
+    /// What the locker named the resource by, usually its path.
+    pub(crate) description: String,
+    pub(crate) owner: String,
+    /// Unix seconds, when loreserver said.
+    pub(crate) locked_at: Option<i64>,
+}
+
+impl Lore {
+    /// The revision `at` names; an answer with no revision is not found.
+    pub(crate) async fn revision(
+        &self,
+        repository: &RepositoryId,
+        token: &str,
+        at: RevisionRef,
+    ) -> Result<Revision, LoreError> {
+        let query = match at {
+            RevisionRef::Number(identifier) => revision_info_request::Query::Identifier(identifier),
+            RevisionRef::Signature(signature) => revision_info_request::Query::Signature(signature),
+        };
+        let request = self.request(RevisionInfoRequest { query: Some(query) }, Some(repository), token)?;
+        let mut client = ThinClientServiceClient::new(self.channel.clone());
+        let answer = self.bounded(async move { Ok(client.revision_info(request).await?.into_inner()) }).await?;
+        answer.revision.ok_or(LoreError::NotFound)
+    }
+
+    /// What changed from `from` to `to`, read up to [`DIFF_CAP`] changes and conflicts.
+    pub(crate) async fn diff(
+        &self,
+        repository: &RepositoryId,
+        token: &str,
+        from: RevisionRef,
+        to: RevisionRef,
+    ) -> Result<Diff, LoreError> {
+        let message = RevisionDiffRequest {
+            autoresolve: false,
+            query_from: Some(match from {
+                RevisionRef::Number(identifier) => revision_diff_request::QueryFrom::IdentifierFrom(identifier),
+                RevisionRef::Signature(signature) => revision_diff_request::QueryFrom::SignatureFrom(signature),
+            }),
+            query_to: Some(match to {
+                RevisionRef::Number(identifier) => revision_diff_request::QueryTo::IdentifierTo(identifier),
+                RevisionRef::Signature(signature) => revision_diff_request::QueryTo::SignatureTo(signature),
+            }),
+        };
+        let request = self.request(message, Some(repository), token)?;
+        let mut client = ThinClientServiceClient::new(self.channel.clone());
+        self.bounded(async move {
+            let mut stream = client.revision_diff(request).await?.into_inner();
+            let mut diff = Diff::default();
+            while let Some(answer) = stream.message().await? {
+                let full = diff.changes.len() + diff.conflicts.len() >= DIFF_CAP;
+                match answer.payload {
+                    Some(Payload::Header(header)) => diff.header = Some(header),
+                    Some(Payload::Change(_) | Payload::Conflict(_)) if full => {
+                        // Dropping the stream cancels the call: the rest is never read.
+                        diff.cut = true;
+                        break;
+                    }
+                    Some(Payload::Change(change)) => diff.changes.push(change),
+                    Some(Payload::Conflict(conflict)) => diff.conflicts.push(conflict),
+                    // A link to another repository's partition: the portal shows no linked content.
+                    Some(Payload::Partition(_)) | None => {}
+                }
+            }
+            Ok(diff)
+        })
+        .await
+    }
+
+    /// One page of the history `query` names.
+    pub(crate) async fn history(
+        &self,
+        repository: &RepositoryId,
+        token: &str,
+        query: HistoryQuery,
+    ) -> Result<History, LoreError> {
+        let message = BranchRevisionListRequest {
+            branch: query.branch,
+            limit: Some(query.limit.clamp(1, HISTORY_PAGE)),
+            source: query.source,
+            target: query.target,
+        };
+        let request = self.request(message, Some(repository), token)?;
+        let mut client = RevisionServiceClient::new(self.channel.clone());
+        let answer = self.bounded(async move { Ok(client.branch_revision_list(request).await?.into_inner()) }).await?;
+        Ok(History { revisions: answer.revisions, more: answer.has_more })
+    }
+
+    /// How far `branch` has moved from `default` since it forked from it, each side counted from
+    /// one page: `ahead` walks `branch` from its tip to its fork point, `behind` walks `default`
+    /// from its tip to that fork point. `None` for the default branch itself and for a branch whose
+    /// parent (`stack[0]`) is another branch, which no walk of the default branch reaches.
+    pub(crate) async fn divergence(
+        &self,
+        repository: &RepositoryId,
+        token: &str,
+        branch: &Branch,
+        default: &Branch,
+    ) -> Result<Option<Divergence>, LoreError> {
+        let Some(fork) = branch.stack.first() else { return Ok(None) };
+        if branch.id == default.id || fork.branch_id != default.id {
+            return Ok(None);
+        }
+        let ahead = HistoryQuery { branch: Some(branch.id.clone()), limit: HISTORY_PAGE, ..Default::default() };
+        let behind = HistoryQuery {
+            source: Some(default.latest.clone()),
+            target: Some(fork.revision_signature.clone()),
+            limit: HISTORY_PAGE,
+            ..Default::default()
+        };
+        let (ahead, behind) =
+            tokio::try_join!(self.history(repository, token, ahead), self.history(repository, token, behind))?;
+        Ok(Some(Divergence { ahead: Count::of(&ahead), behind: Count::of(&behind) }))
+    }
+
+    /// The locks held in `repository`, on `branch` only when given. A lock with no resource is
+    /// skipped.
+    pub(crate) async fn locks(
+        &self,
+        repository: &RepositoryId,
+        token: &str,
+        branch: Option<Bytes>,
+    ) -> Result<Vec<HeldLock>, LoreError> {
+        let message = QueryRequest { branch, owner: None, description: None };
+        let request = self.request(message, Some(repository), token)?;
+        let mut client = LockServiceClient::new(self.channel.clone());
+        let answer = self.bounded(async move { Ok(client.query(request).await?.into_inner()) }).await?;
+        let mut held = Vec::with_capacity(answer.result.len());
+        for lock in answer.result {
+            let Some(resource) = lock.resource else {
+                tracing::warn!("loreserver answered a lock with no resource; skipped");
+                continue;
+            };
+            held.push(HeldLock {
+                branch: resource.branch,
+                hash: resource.hash,
+                description: resource.description,
+                owner: lock.owner,
+                locked_at: lock.locked_at.map(|at| at.seconds),
+            });
+        }
+        Ok(held)
+    }
+}
+
+#[cfg(test)]
+#[path = "history_tests.rs"]
+mod tests;
