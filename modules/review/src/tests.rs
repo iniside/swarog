@@ -281,8 +281,11 @@ impl Directory for FakeDirectory {
         if *self.down.lock().unwrap() || *self.handle_lookups_down.lock().unwrap() {
             return Err(Error::internal("fake directory down"));
         }
+        // Folds case one character at a time like Postgres `lower`, so a final sigma folds to σ
+        // where `str::to_lowercase` gives ς.
+        let fold = |s: &str| s.chars().flat_map(char::to_lowercase).collect::<String>();
         let players = self.players.lock().unwrap();
-        Ok(players.iter().find(|(_, h)| h.eq_ignore_ascii_case(&handle)).map(|(id, h)| Self::summary(id, h)))
+        Ok(players.iter().find(|(_, h)| fold(h) == fold(&handle)).map(|(id, h)| Self::summary(id, h)))
     }
 }
 

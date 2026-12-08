@@ -372,7 +372,9 @@ impl Service {
     }
 
     /// The players `body` mentions who may read `repository`, in mention order; an unknown handle,
-    /// and the actor's own are left out. A body without a mention calls nobody.
+    /// the actor's own and a repeated player are left out. A body without a mention calls nobody.
+    /// The player-id dedup is the authority for "once": the directory folds handle case its own way
+    /// (Postgres `lower`), not like `str::to_lowercase`, so two distinct handles can name one player.
     async fn resolve_mentions(&self, actor: &str, repository: &str, body: &str) -> Result<Vec<String>, Error> {
         let handles = mentioned_handles(body);
         if handles.is_empty() {
@@ -380,11 +382,12 @@ impl Service {
         }
         let lookups = handles.into_iter().map(|h| self.directory().find_by_handle(h.to_string()));
         let found = futures::future::try_join_all(lookups).await.map_err(directory_unavailable)?;
+        let mut seen = HashSet::new();
         let players: Vec<String> = found
             .into_iter()
             .flatten()
             .map(|summary| summary.player_id)
-            .filter(|id| !id.eq_ignore_ascii_case(actor))
+            .filter(|id| !id.eq_ignore_ascii_case(actor) && seen.insert(id.to_ascii_lowercase()))
             .collect();
         let reads = futures::future::try_join_all(players.iter().map(|id| self.may_read(id, repository))).await?;
         Ok(players.into_iter().zip(reads).filter_map(|(id, read)| read.then_some(id)).collect())

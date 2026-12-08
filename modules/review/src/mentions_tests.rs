@@ -125,6 +125,30 @@ async fn commented_names_the_readable_mentions_the_reviewers_and_the_draft_flag(
 }
 
 #[tokio::test]
+async fn two_handles_the_directory_folds_to_one_player_name_that_player_once() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let (author, odos) = (player(), player());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        for who in [&author, &odos] {
+            f.authz.grant_read(who, &repository);
+        }
+        f.directory.insert(&author, "Ann#0001");
+        f.directory.insert(&odos, "ΟΔΟΣ#0006");
+        let body = "@ΟΔΟΣ#0006 and @οδοσ#0006";
+        assert_eq!(mentioned_handles(body), vec!["ΟΔΟΣ#0006", "οδοσ#0006"], "str::to_lowercase keeps the final sigma apart");
+        let mr = create_with(&f, &author, &repository, &target, 0, &[]).await;
+        let comment = comment_on(&f, &author, &mr.id, body, "").await.unwrap();
+        let events = events_of(&p, "review.commented", &mr.id).await;
+        let mentioning = events.iter().find(|e| e["comment_id"] == comment.id.as_str()).expect("the mention's event");
+        assert_eq!(strings(&mentioning["mentioned_ids"]), vec![odos.clone()]);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_comment_on_a_draft_says_draft_and_names_the_reviewers() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
