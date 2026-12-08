@@ -95,9 +95,15 @@ swarog_resolve_answer lore_domain "--lore-domain (the portal's public name)" "$l
 swarog_resolve_answer grpc_url "--lore-grpc-url (loreserver's gRPC URL)" "$grpc_url" "$(recorded LORE_GRPC_URL)" || exit 1
 [ -n "$grpc_ca" ] || grpc_ca="$(recorded LORE_GRPC_CA)"
 [ -n "$acme_email" ] || acme_email="$(recorded ACME_EMAIL)"
+# Lowercased before anything is derived: the server refuses an uppercase root
+# domain at boot, and swarog.env is written once.
+swarog_domain="${swarog_domain,,}"
+lore_domain="${lore_domain,,}"
+swarog_lower_url_authority grpc_url "$grpc_url"
 for d in "$swarog_domain" "$lore_domain"; do
+  swarog_root_domain_ok "$d" \
+    || die "domain '$d' is not a DNS name of '.'-separated labels of a-z, 0-9 and inner '-' (1-63 bytes each)"
   case "$d" in
-    *[!A-Za-z0-9.-]*|*.|.*|*..*|"") die "domain '$d' is not a DNS name of letters, digits, '.' and '-'" ;;
     *.*) ;;
     *) die "domain '$d' is not a DNS name with a dot" ;;
   esac
@@ -137,6 +143,9 @@ esac
 case "$database_url" in
   *[[:space:]\"\'\\]*) die "the database URL holds whitespace, a quote or a backslash, which a systemd env file does not keep" ;;
 esac
+
+# Before the password prompt and the build: Caddy's certificate needs 80 and 443.
+swarog_firewall_open_for_caddy || exit 1
 
 # Asked now, so the long build below runs unattended.
 admin_password=""
@@ -275,7 +284,9 @@ swarog_bridge_env "$grpc_url" "$ca_env" "$bridge_id" "$bridge_secret" \
   | swarog_write_private "$bridge_env" || die "writing $bridge_env failed"
 unset bridge_secret
 systemctl restart swarog.service
-swarog_wait_http "swarog with the event bridge" "http://127.0.0.1:8080/readyz" "journalctl -u swarog" || exit 1
+# Only that the server came back: lore-bridge is red until loreserver runs with
+# the settings printed at the end.
+swarog_wait_http "swarog after the restart" "http://127.0.0.1:8080/readyz" "journalctl -u swarog" || exit 1
 
 # The portal.
 swarog_portal_env "$swarog_domain" "$lore_domain" "$grpc_url" "$lore_host" "$ca_env" "$portal_id" "$portal_secret" \
@@ -303,8 +314,11 @@ systemctl daemon-reload
 systemctl enable swarog-caddy.service >/dev/null
 systemctl restart swarog-caddy.service
 # Through Caddy on 127.0.0.1, certificate issuance included; --connect-to keeps
-# SNI and the certificate check on the name.
-swarog_wait_http "Swarog through caddy" "https://$swarog_domain/readyz" "journalctl -u swarog-caddy" \
+# SNI and the certificate check on the name. The discovery document proves the
+# issuer URL; /readyz is not polled, as lore-bridge turns it red until loreserver
+# takes the settings printed below.
+swarog_wait_http "the OIDC issuer through caddy" "https://$swarog_domain/accounts/oidc/.well-known/openid-configuration" \
+  "journalctl -u swarog-caddy" \
   --connect-to "$swarog_domain:443:127.0.0.1:443" || exit 1
 swarog_wait_http "the portal through caddy" "https://$lore_domain/healthz" "journalctl -u swarog-caddy" \
   --connect-to "$lore_domain:443:127.0.0.1:443" || exit 1
@@ -321,8 +335,7 @@ fi
 echo
 echo "lore-install: Swarog:  https://$swarog_domain (admin: https://$swarog_domain/admin)"
 echo "lore-install: portal:  https://$lore_domain"
-echo "lore-install: open only TCP 80 and 443 in the host firewall, e.g. 'ufw allow 80/tcp && ufw allow 443/tcp'"
-echo "lore-install: or 'firewall-cmd --permanent --add-service=http --add-service=https && firewall-cmd --reload'"
+echo "lore-install: Swarog's /readyz check lore-bridge goes green only once loreserver runs with the settings below"
 echo "lore-install: the OIDC client ids and secrets are in $clients (mode 600)"
 echo
 echo "Apply to loreserver's config (and restart it), then log in with 'lore login lore://$lore_host':"

@@ -74,14 +74,69 @@ swarog_grpc_url_host h https://159.69.137.186:41339 && expect "gRPC URL host wit
 h=""
 swarog_grpc_url_host h http://lore.example/ && expect "gRPC URL host with a path" "$h" lore.example
 h=""
-swarog_grpc_url_host h 'https://[2001:db8::7]:41339' && expect "gRPC URL IPv6 host loses its brackets" "$h" 2001:db8::7
-for bad in lore://x.example:41339 https://u:p@x.example x.example:41339 'https://x;y.example'; do
+h=""
+swarog_grpc_url_host h https://Lore.Example:41339 && expect "gRPC URL host is lowercased" "$h" lore.example
+for bad in lore://x.example:41339 https://u:p@x.example x.example:41339 'https://x;y.example' \
+  'https://[2001:db8::7]:41339' https://x_y.example https://-x.example https://x..example; do
   if swarog_grpc_url_host h "$bad" 2>/dev/null; then
     fail "gRPC URL '$bad' was accepted"
   else
     pass "gRPC URL '$bad' is refused"
   fi
 done
+# The server's root-domain rule (authzapi::root_domain_refusal).
+long_label="$(printf 'a%.0s' $(seq 64))"
+for good in swarog.example 159.69.137.186 a-b.c0.example localhost "$(printf 'a%.0s' $(seq 63)).example"; do
+  swarog_root_domain_ok "$good" && pass "root domain '$good' passes" || fail "root domain '$good' was refused"
+done
+for bad in Swarog.Example "" .example example. a..example -a.example a-.example a_b.example 2001:db8::7 \
+  "$long_label.example" "$(printf 'a.%.0s' $(seq 127))a"; do
+  if swarog_root_domain_ok "$bad"; then
+    fail "root domain '$bad' passed"
+  else
+    pass "root domain '$bad' is refused"
+  fi
+done
+u=""
+swarog_lower_url_authority u HTTPS://Lore.Example:41339/Path && expect "URL authority lowercased, path kept" "$u" \
+  https://lore.example:41339/Path
+swarog_lower_url_authority u Lore.Example:41339 && expect "a value without :// is kept" "$u" Lore.Example:41339
+
+# The host firewall: active firewalld or ufw must have TCP 80 and 443 open.
+fw_state=1 fw_open="" ufw_status=""
+firewall-cmd() {
+  case "$1" in
+    --state) return "$fw_state" ;;
+    --query-service=*|--query-port=*) [[ " $fw_open " == *" ${1#--query-*=} "* ]] ;;
+    *) return 1 ;;
+  esac
+}
+ufw() { [ -n "$ufw_status" ] && printf '%s\n' "$ufw_status"; }
+fw_case() { # name want(0|1) [stderr substring]
+  local log rc=0
+  log="$(swarog_firewall_open_for_caddy 2>&1)" || rc=$?
+  if [ "$rc" = "$2" ] && [[ "$log" == *"${3:-}"* ]]; then pass "$1"; else fail "$1: rc $rc, $log"; fi
+}
+fw_case "no active firewall passes" 0
+fw_state=0
+fw_case "firewalld with 80 and 443 closed is refused with the advice" 1 "firewall-cmd --permanent --add-service=http"
+fw_open="http 443/tcp"
+fw_case "firewalld with http and 443/tcp open passes" 0
+fw_open="http"
+fw_case "firewalld with only http open names 443" 1 "TCP 443 is closed"
+fw_state=1
+ufw_status="Status: inactive"
+fw_case "inactive ufw passes" 0
+ufw_status="$(printf 'Status: active\nDefault: deny (incoming), allow (outgoing)\n\nTo  Action  From\n22/tcp  ALLOW IN  Anywhere\n80/udp  ALLOW IN  Anywhere')"
+fw_case "ufw without 80/tcp and 443 is refused with the advice" 1 "ufw allow 80/tcp"
+ufw_status="$(printf 'Status: active\nDefault: deny (incoming), allow (outgoing)\n\nTo  Action  From\n80,443/tcp  ALLOW IN  Anywhere')"
+fw_case "ufw with 80,443/tcp passes" 0
+ufw_status="$(printf 'Status: active\nDefault: deny (incoming), allow (outgoing)\n\nTo  Action  From\n80  ALLOW IN  Anywhere\n400:500/tcp  ALLOW IN  Anywhere')"
+fw_case "ufw with 80 and a range holding 443 passes" 0
+ufw_status="$(printf 'Status: active\nDefault: allow (incoming), allow (outgoing)')"
+fw_case "ufw allowing all incoming passes" 0
+unset -f firewall-cmd ufw
+
 expect "root domains: Swarog's name and the loreserver host" \
   "$(swarog_proxied_lore_env swarog.example 159.69.137.186 | sed -n 's/^LORE_ROOT_DOMAINS=//p')" \
   "swarog.example,159.69.137.186"

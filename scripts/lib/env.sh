@@ -143,10 +143,43 @@ swarog_env_write() {
   echo "${SWAROG_INSTALLER:-install}: wrote $file (mode 600)"
 }
 
-# swarog_grpc_url_host OUTVAR url: the host of an http:// or https:// URL (an IPv6
-# literal without its brackets). Returns 1, with a message, for another scheme,
-# a URL with user info, or a host with characters other than letters, digits,
-# '.', '-' and ':'.
+# swarog_root_domain_ok name: whether name passes the server's root-domain rule
+# (authzapi::root_domain_refusal): at most 253 bytes, '.'-separated labels of
+# 1-63 bytes of a-z, 0-9 and inner '-'. An IPv4 literal passes; uppercase does not.
+swarog_root_domain_ok() {
+  local name="$1" label labels
+  [ -n "$name" ] && [ "${#name}" -le 253 ] || return 1
+  case "$name" in
+    *[!abcdefghijklmnopqrstuvwxyz0123456789.-]*|.*|*.|*..*) return 1 ;;
+  esac
+  IFS=. read -r -a labels <<<"$name"
+  for label in "${labels[@]}"; do
+    [ "${#label}" -le 63 ] || return 1
+    case "$label" in
+      -*|*-) return 1 ;;
+    esac
+  done
+}
+
+# swarog_lower_url_authority OUTVAR url: url with its scheme and authority (host
+# and port) lowercased and its path kept; a value without "://" is kept as given.
+swarog_lower_url_authority() {
+  local _swarog_lu_scheme _swarog_lu_rest _swarog_lu_auth _swarog_lu_out="$2"
+  case "$2" in
+    *://*)
+      _swarog_lu_scheme="${2%%://*}"
+      _swarog_lu_rest="${2#*://}"
+      _swarog_lu_auth="${_swarog_lu_rest%%/*}"
+      _swarog_lu_out="${_swarog_lu_scheme,,}://${_swarog_lu_auth,,}${_swarog_lu_rest#"$_swarog_lu_auth"}"
+      ;;
+  esac
+  printf -v "$1" '%s' "$_swarog_lu_out"
+}
+
+# swarog_grpc_url_host OUTVAR url: the host of an http:// or https:// URL,
+# lowercased. Returns 1, with a message, for another scheme, a URL with user
+# info, an IPv6 literal, or a host the server refuses as a root domain
+# (swarog_root_domain_ok): the host becomes one of LORE_ROOT_DOMAINS.
 swarog_grpc_url_host() {
   local _swarog_gh_rest _swarog_gh_auth _swarog_gh_host
   case "$2" in
@@ -157,12 +190,12 @@ swarog_grpc_url_host() {
   _swarog_gh_auth="${_swarog_gh_rest%%/*}"
   case "$_swarog_gh_auth" in
     *@*) _swarog_err "'$2' holds user info; give the bare URL"; return 1 ;;
-    \[*\]*) _swarog_gh_host="${_swarog_gh_auth#\[}"; _swarog_gh_host="${_swarog_gh_host%%\]*}" ;;
+    \[*) _swarog_err "'$2' has an IPv6 host; LORE_ROOT_DOMAINS takes DNS names and IPv4 only, so give a DNS name or an IPv4 address"; return 1 ;;
     *) _swarog_gh_host="${_swarog_gh_auth%%:*}" ;;
   esac
-  case "$_swarog_gh_host" in
-    ""|*[!A-Za-z0-9.:-]*) _swarog_err "'$2' has no host of letters, digits, '.', '-' and ':'"; return 1 ;;
-  esac
+  _swarog_gh_host="${_swarog_gh_host,,}"
+  swarog_root_domain_ok "$_swarog_gh_host" \
+    || { _swarog_err "'$2' has no host of '.'-separated labels of a-z, 0-9 and inner '-' (1-63 bytes each)"; return 1; }
   printf -v "$1" '%s' "$_swarog_gh_host"
 }
 

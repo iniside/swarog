@@ -272,7 +272,7 @@ password of URL-safe characters (it is embedded in `DATABASE_URL`), then:
 docker compose up
 ```
 
-On a Linux host, `scripts/docker-install.sh <host> [--profile <name> | --modules a,b,c] [--self-signed] [--lore-audience] [--admin <name>]`
+On a Linux host, `scripts/docker-install.sh <host> [--profile <name> | --modules a,b,c] [--self-signed] [--admin <name>]`
 does the steps below in one go: it builds the server with the chosen module profile, writes `.env` with a random database password and signing KEK
 (and the TLS and OIDC issuer settings for `<host>`), creates a self-signed certificate under `tls/`
 on request (run as root: the key is chowned to uid 65532), builds, starts, waits for `/readyz` and
@@ -362,7 +362,7 @@ Per-platform details (Linux, macOS, Windows) are in
 
 ### Native install (systemd)
 
-`scripts/native-install.sh <host> [--profile <name> | --modules a,b,c] [--self-signed] [--lore-audience] [--admin <name>]`
+`scripts/native-install.sh <host> [--profile <name> | --modules a,b,c] [--self-signed] [--admin <name>]`
 installs the monolith without containers on a Linux host with systemd. Run it as root from a checkout; it
 needs rustup and cargo, a C linker, openssl, curl, sudo and a running local PostgreSQL 14+ on
 `127.0.0.1:5432` (it does not install PostgreSQL). It builds the server with the selected profile (the same

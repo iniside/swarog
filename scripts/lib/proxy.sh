@@ -119,6 +119,58 @@ swarog_caddy_install() {
   echo "${SWAROG_INSTALLER:-install}: installed caddy v${SWAROG_CADDY_VERSION} (SHA-512 checked) in $dest"
 }
 
+# _swarog_ufw_allows status port: whether ufw's status text holds an ALLOW rule
+# whose ports (a list, a range, any protocol but udp) take TCP port.
+_swarog_ufw_allows() {
+  awk -v p="$2" '
+    /ALLOW/ {
+      spec = $1; proto = ""; n = index(spec, "/")
+      if (n) { proto = substr(spec, n + 1); spec = substr(spec, 1, n - 1) }
+      if (proto == "udp") next
+      k = split(spec, parts, ",")
+      for (i = 1; i <= k; i++) {
+        m = split(parts[i], r, ":")
+        if (m == 1 && parts[i] == p) found = 1
+        if (m == 2 && p + 0 >= r[1] + 0 && p + 0 <= r[2] + 0) found = 1
+      }
+    }
+    END { exit !found }' <<<"$1"
+}
+
+# swarog_firewall_open_for_caddy: when firewalld or ufw is active, TCP 80 and 443
+# are open in it (firewalld: its default zone). Returns 1 with the commands that
+# open them otherwise, so Caddy's certificate wait never runs into a closed port.
+swarog_firewall_open_for_caddy() {
+  local missing="" status port
+  if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+    firewall-cmd --query-service=http >/dev/null 2>&1 || firewall-cmd --query-port=80/tcp >/dev/null 2>&1 \
+      || missing="$missing 80"
+    firewall-cmd --query-service=https >/dev/null 2>&1 || firewall-cmd --query-port=443/tcp >/dev/null 2>&1 \
+      || missing="$missing 443"
+    if [ -n "$missing" ]; then
+      _swarog_err "firewalld is active and TCP$missing is closed; run 'firewall-cmd --permanent --add-service=http --add-service=https && firewall-cmd --reload' and re-run"
+      return 1
+    fi
+  fi
+  if command -v ufw >/dev/null 2>&1; then
+    status="$(ufw status verbose 2>/dev/null)" || status=""
+    case "$status" in
+      "Status: active"*) ;;
+      *) return 0 ;;
+    esac
+    case "$status" in
+      *"allow (incoming)"*) return 0 ;;
+    esac
+    for port in 80 443; do
+      _swarog_ufw_allows "$status" "$port" || missing="$missing $port"
+    done
+    if [ -n "$missing" ]; then
+      _swarog_err "ufw is active and TCP$missing is closed; run 'ufw allow 80/tcp && ufw allow 443/tcp' and re-run"
+      return 1
+    fi
+  fi
+}
+
 # swarog_ports_free_for_caddy port...: each TCP port is free or held by caddy
 # (a re-run). Returns 1 naming the holder otherwise. Needs ss and root.
 swarog_ports_free_for_caddy() {
@@ -141,7 +193,7 @@ swarog_wait_http() {
   shift 3
   echo "$prefix: waiting for $url"
   while [ "$i" -lt 60 ]; do
-    if curl -fsS -o /dev/null "$@" "$url" 2>/dev/null; then
+    if curl -fsS --connect-timeout 5 --max-time 10 -o /dev/null "$@" "$url" 2>/dev/null; then
       echo "$prefix: $label is ready"
       return 0
     fi
