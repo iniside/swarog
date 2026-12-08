@@ -44,7 +44,8 @@ pub(crate) enum Kind {
     Own,
     /// A link mount of this repository: shown as a [`Link`].
     Link,
-    /// Content of a linked repository, or anything under a mount: dropped.
+    /// Content of a linked repository, or a link under a mount (nested in a linked repository):
+    /// dropped.
     Hidden,
 }
 

@@ -13,6 +13,7 @@ use axum::http::{header, Request, StatusCode};
 use axum::response::Response;
 use axum::Router;
 use lore_wire::lore::model::v1::{Address, Branch, BranchPoint, Fragment, Repository, RevisionIdentifier};
+use lore_wire::lore::thin_client::v1::revision_tree_request::Query as TreeAt;
 use lore_wire::lore::thin_client::v1::revision_tree_response::Payload;
 use lore_wire::lore::thin_client::v1::{NodeType, Revision, RevisionTreeResponse, TreeNode};
 use lore_wire::urc::model::Revision as ListedRevision;
@@ -289,6 +290,74 @@ async fn a_missing_file_of_a_whole_folder_is_not_found() {
     let (status, body) = page(&app, &format!("/r/{REPO}/blob/small/gone.txt"), &session).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert!(body.contains(">Not found<") && !body.contains("too large to search"), "{body}");
+}
+
+#[tokio::test]
+async fn a_folder_or_file_whose_parent_level_is_too_large_to_search_says_so() {
+    let issuer = FakeIssuer::start().await;
+    // `zz` stands past the scan bound of the root level, so reaching it gives up (D12 Q24).
+    let mut root: Vec<_> = (0..200).map(|i| node(&format!("f{i:04}.txt"), 0)).collect();
+    root.push(typed("zz", NodeType::Directory, 0));
+    let fake = rooted(lore(vec![node("zz/a.txt", 0)]), root);
+    let (app, session) = portal_scanning(&issuer, &fake, 100).await;
+    for path in ["tree/zz", "blob/zz/a.txt", "tree/zz/sub"] {
+        let (status, body) = page(&app, &format!("/r/{REPO}/{path}"), &session).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {body}");
+        assert!(body.contains("This folder is too large to search") && !body.contains(">Not found<"), "{path}: {body}");
+    }
+    let asked: Vec<_> = fake.state.lock().unwrap().trees.iter().map(|t| t.path_prefix.clone()).collect();
+    assert!(asked.iter().all(Option::is_none), "only the root level is read: {asked:?}");
+}
+
+/// `lore` whose `main` names the revision `tip` as its latest.
+fn at_tip(tree: Vec<RevisionTreeResponse>) -> FakeLore {
+    let fake = lore(tree);
+    fake.state.lock().unwrap().branches[0].latest = sig("tip");
+    fake
+}
+
+#[tokio::test]
+async fn every_tree_request_of_a_page_names_the_revision_the_branch_named_when_the_page_opened() {
+    let issuer = FakeIssuer::start().await;
+    let fake = rooted(at_tip(vec![node("docs/sub/a.txt", 0)]), vec![typed("docs", NodeType::Directory, 0)]);
+    let blob = Fragment { flags: 0, size_payload: 5, size_content: 5 };
+    {
+        let mut state = fake.state.lock().unwrap();
+        state.levels.insert("docs".to_string(), vec![typed("docs/sub", NodeType::Directory, 0)]);
+        state.blobs.insert(vec![7; 32], (blob, b"# doc".to_vec()));
+    }
+    let (app, session) = portal(&issuer, &fake).await;
+    for path in ["blob/docs/sub/a.txt", "tree/docs/sub"] {
+        let (status, body) = page(&app, &format!("/r/{REPO}/{path}"), &session).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert!(body.contains("a.txt"), "{path}: {body}");
+    }
+    let trees = fake.state.lock().unwrap().trees.clone();
+    assert_eq!(trees.len(), 6, "each page reads the root, docs and docs/sub: {trees:?}");
+    for asked in &trees {
+        assert_eq!(asked.query, Some(TreeAt::Signature(sig("tip"))), "{asked:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_push_between_two_tree_requests_of_a_page_leaves_the_page_on_the_revision_it_opened() {
+    // The push after the first RevisionTree call makes the own folder `docs` a mount: a request for
+    // the tip would then stream the linked repository under `docs`, its nested link `Nested` among it.
+    let issuer = FakeIssuer::start().await;
+    let fake = rooted(at_tip(Vec::new()), vec![typed("docs", NodeType::Directory, 0)]);
+    {
+        let mut state = fake.state.lock().unwrap();
+        state.levels.insert("docs".to_string(), vec![node("docs/guide.md", 0)]);
+        let mut pushed = std::collections::HashMap::new();
+        pushed.insert(String::new(), vec![typed("docs", NodeType::Link, 1)]);
+        pushed.insert("docs".to_string(), vec![node("docs/a.txt", 1), typed("docs/Nested", NodeType::Link, 2)]);
+        state.pushed = Some(pushed);
+    }
+    let (app, session) = portal(&issuer, &fake).await;
+    let (status, body) = page(&app, &format!("/r/{REPO}/tree/docs"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("guide.md") && !body.contains("Nested"), "{body}");
+    assert_eq!(fake.state.lock().unwrap().trees.len(), 2, "the level is read past the push");
 }
 
 /// `lore` with a `main` of two revisions, m0 and m1, and `feature` forked from main at m1 with no

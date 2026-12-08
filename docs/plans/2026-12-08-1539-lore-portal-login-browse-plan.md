@@ -170,13 +170,17 @@ Workspace:
     the root, one own directory at a time, so no tree request names a prefix under a mount (loreserver walks such a
     prefix inside the linked repository and never streams the mount). In a stream only a link is dropped for lying
     under a mount; any other entry is judged by its link index alone. A deleted mount is not a mount: an own folder
-    added at its path is kept. A link sent twice in one diff (a re-pin) is one change.
+    added at its path is kept. A link sent twice in one diff (a re-pin) is one change. Every tree request of one
+    page names the revision the default branch's `latest` named when the page opened it, never the tip, so a push
+    between two requests cannot make a later one read a mount's linked repository.
   - Q20: every portal page sends `Referrer-Policy: same-origin` and `Content-Security-Policy` with
     `script-src 'self'`.
   - Q21: relative README links are rewritten to the portal's own `/r/<id>/blob/...` or `/r/<id>/tree/...` pages
     (overrides "links not rewritten" in D9); absolute and scheme links stay as they are.
   - Q22: the revision page diffs at most 20 files and the branches page reads details for at most 50 branches.
   - Q23 (2026-12-08): the gateway push_ws per-IP connection cap keys IPv6 per /64 through httpmw::bucket_key.
+  - Q24 (2026-12-08): a folder or file whose parent level is too large to search answers "This folder is too large
+    to search", not 404.
   - The portal reads `X-Forwarded-For` only; `X-Real-IP` is never read.
 
 ## Steps

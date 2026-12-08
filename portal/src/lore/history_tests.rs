@@ -274,7 +274,7 @@ async fn a_link_change_counts_against_the_diff_cap() {
 }
 
 #[tokio::test]
-async fn a_diff_drops_a_nested_link_and_every_change_or_conflict_under_a_mount() {
+async fn a_diff_drops_linked_content_and_a_link_or_conflict_nested_under_a_mount() {
     let fake = FakeLore::default();
     let lib = RepositoryId([9; 16]);
     let answers = vec![

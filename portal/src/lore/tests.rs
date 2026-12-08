@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lore_wire::lore::model::v1::{Address, Branch, BranchPoint, Fragment, Repository, RevisionIdentifier};
+use lore_wire::lore::thin_client::v1::revision_tree_request::Query as TreeAt;
 use lore_wire::lore::thin_client::v1::revision_tree_response::Payload;
 use lore_wire::lore::thin_client::v1::{
     DiffPartition, NodeType, Revision, RevisionTreeHeader, RevisionTreeResponse, TreeNode, TreeRevision,
@@ -154,10 +155,9 @@ async fn branches_a_branch_and_a_tree_each_carry_the_repository_and_its_token() 
     assert!(matches!(missing, Err(LoreError::NotFound)), "{missing:?}");
 
     let query = TreeQuery {
-        branch_id: Bytes::from_static(b"main-id"),
+        revision: Bytes::from_static(b"rev-7"),
         path_prefix: Some("docs".to_string()),
         last_revision: true,
-        ..Default::default()
     };
     let tree = lore.tree(&REPO, TOKEN, query).await.unwrap();
     let paths: Vec<_> = tree
@@ -180,6 +180,7 @@ async fn branches_a_branch_and_a_tree_each_carry_the_repository_and_its_token() 
     let asked = fake.state.lock().unwrap().trees[0].clone();
     assert_eq!(asked.path_prefix.as_deref(), Some("docs"));
     assert_eq!(asked.max_depth, Some(1), "one folder level per request");
+    assert_eq!(asked.query, Some(TreeAt::Signature(Bytes::from_static(b"rev-7"))), "the revision itself, never a tip");
 }
 
 const LINKED: RepositoryId = RepositoryId([9; 16]);
@@ -321,6 +322,7 @@ async fn permission_denied_and_not_found_are_not_found_and_unavailable_is_the_re
                 BrowseError::NotFound => "not found",
                 BrowseError::Unavailable(_) => "retry",
                 BrowseError::Failed(_) => "failed",
+                BrowseError::PastCut => "past the cut",
             };
             assert_eq!(shown, page, "{code:?}");
         }
@@ -349,8 +351,7 @@ async fn a_stalled_server_times_out_into_the_retry_page() {
 /// The lookup of a missing file in the level `big`, whose one node is `big/a.txt`.
 fn big_lookup(lore: &Lore) -> impl Future<Output = Result<Lookup, LoreError>> + '_ {
     let query = TreeQuery {
-        branch_id: Bytes::from_static(b"main"),
-        number: 1,
+        revision: Bytes::from_static(b"rev-1"),
         path_prefix: Some("big".to_string()),
         last_revision: false,
     };

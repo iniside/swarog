@@ -57,8 +57,9 @@ pub(crate) fn failed(portal: &Portal, session: &Session, error: &BrowseError) ->
         BrowseError::NotFound => (StatusCode::NOT_FOUND, StateKind::NotFound),
         BrowseError::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, StateKind::Unavailable),
         BrowseError::Failed(_) => (StatusCode::INTERNAL_SERVER_ERROR, StateKind::Failed),
+        BrowseError::PastCut => (StatusCode::NOT_FOUND, StateKind::PastCut),
     };
-    if !matches!(error, BrowseError::NotFound) {
+    if !matches!(error, BrowseError::NotFound | BrowseError::PastCut) {
         tracing::warn!("a Lore page failed: {error}");
     }
     state_page(portal, session, kind, status)
@@ -123,10 +124,12 @@ impl Opened<'_> {
     }
 
     /// The query of one folder level of the default branch's tip, with each entry's last revision.
+    /// Every tree request of a page names the revision the branch's `latest` named when the page
+    /// opened it, so a push between two requests cannot hand a later one another tree: one whose own
+    /// directory became a mount would stream the linked repository's links as this one's.
     fn query(&self, folder: &Reached) -> TreeQuery {
         TreeQuery {
-            branch_id: self.default_branch.id.clone(),
-            number: 0,
+            revision: self.default_branch.latest.clone(),
             path_prefix: (!folder.0.is_empty()).then(|| folder.0.clone()),
             last_revision: true,
         }
@@ -137,7 +140,8 @@ impl Opened<'_> {
     /// request names a prefix under a link mount (D12 Q19). loreserver walks such a prefix inside
     /// the linked repository and never streams the mount, so a stream could not tell its nodes from
     /// the repository's own. A segment that is a mount, a linked node, a file or missing is
-    /// [`BrowseError::NotFound`], and so is one past the scan bound of its parent's level.
+    /// [`BrowseError::NotFound`]; one its parent's level is too large to search for is
+    /// [`BrowseError::PastCut`] (D12 Q24).
     async fn reach(&self, folder: &str) -> Result<Reached, BrowseError> {
         let mut reached = Reached(String::new());
         if folder.is_empty() {
@@ -148,7 +152,8 @@ impl Opened<'_> {
             let own_dir = |node: &TreeNode| node.node_type == NodeType::Directory as i32 && node.path == path;
             match self.repo.find(self.query(&reached), own_dir).await? {
                 Lookup::Found(_) => reached = Reached(path.to_string()),
-                Lookup::Missing | Lookup::TooLarge => return Err(BrowseError::NotFound),
+                Lookup::Missing => return Err(BrowseError::NotFound),
+                Lookup::TooLarge => return Err(BrowseError::PastCut),
             }
         }
         Ok(reached)
@@ -255,7 +260,7 @@ async fn file(
                     (&unattributed, &found)
                 }
                 Lookup::Missing => return Err(BrowseError::NotFound),
-                Lookup::TooLarge => return Ok(Built::PastCut),
+                Lookup::TooLarge => return Err(BrowseError::PastCut),
             },
         };
         let address = node.address.clone().ok_or_else(|| BrowseError::Failed("a file node has no address".into()))?;
@@ -291,7 +296,6 @@ async fn file(
     match built {
         Ok(Built::Text(model)) => page(&portal, "file-text.html", &model),
         Ok(Built::Asset(model)) => page(&portal, "file-asset.html", &model),
-        Ok(Built::PastCut) => state_page(&portal, &session, StateKind::PastCut, StatusCode::NOT_FOUND),
         Err(error) => failed(&portal, &session, &error),
     }
 }
@@ -300,10 +304,6 @@ async fn file(
 enum Built {
     Text(pages::FileTextPage),
     Asset(pages::FileAssetPage),
-    /// Not in the first [`crate::lore::LISTING_CAP`] entries of its folder's level, nor in the
-    /// level's first [`crate::lore::SCAN_BOUND`] messages or within [`crate::lore::SCAN_TIME`]: the
-    /// folder is too large to search.
-    PastCut,
 }
 
 #[cfg(test)]

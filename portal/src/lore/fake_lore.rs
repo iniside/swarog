@@ -56,6 +56,10 @@ pub(crate) struct State {
     /// `RevisionTree`'s stream for a request whose path prefix is a key here (the root is `""`), in
     /// place of `tree`.
     pub(crate) levels: HashMap<String, Vec<thin::RevisionTreeResponse>>,
+    /// The levels, keyed like `levels`, of a revision pushed once the first `RevisionTree` call was
+    /// answered: a later request naming the branch tip (number 0) walks these, as loreserver resolves
+    /// a tip anew for each request; one naming a signature walks `levels`.
+    pub(crate) pushed: Option<HashMap<String, Vec<thin::RevisionTreeResponse>>>,
     /// The `RevisionTree` requests, in order.
     pub(crate) trees: Vec<thin::RevisionTreeRequest>,
     /// `Get`'s blobs by hash; an address not here is answered with an in-band `NOT_FOUND`.
@@ -338,7 +342,15 @@ impl ThinClientService for FakeLore {
             let mut state = self.state.lock().unwrap();
             state.trees.push(request.get_ref().clone());
             let prefix = request.get_ref().path_prefix.as_deref().unwrap_or_default();
-            let tree = state.levels.get(prefix).unwrap_or(&state.tree).clone();
+            let tip = matches!(
+                &request.get_ref().query,
+                Some(thin::revision_tree_request::Query::Identifier(id)) if id.number == 0
+            );
+            let levels = match &state.pushed {
+                Some(pushed) if tip && state.trees.len() > 1 => pushed,
+                _ => &state.levels,
+            };
+            let tree = levels.get(prefix).unwrap_or(&state.tree).clone();
             (state.trees.len() - 1, tree, state.endless_tree, state.late_tree)
         };
         let level = match late {

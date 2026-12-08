@@ -28,6 +28,11 @@ pub(crate) enum BrowseError {
     /// Any other failure: the error page.
     #[error("failed: {0}")]
     Failed(String),
+    /// A folder or file not in the first [`crate::lore::LISTING_CAP`] entries of its parent's level,
+    /// nor in the level's first [`crate::lore::SCAN_BOUND`] messages or within
+    /// [`crate::lore::SCAN_TIME`]: the folder is too large to search (D12 Q24).
+    #[error("past the cut")]
+    PastCut,
 }
 
 impl From<RepoError> for BrowseError {

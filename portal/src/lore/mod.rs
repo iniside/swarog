@@ -22,7 +22,7 @@ use std::future::Future;
 use std::path::Path;
 use std::time::Duration;
 
-use lore_wire::lore::model::v1::{Branch, RevisionIdentifier};
+use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::repository::v1::repository_service_client::RepositoryServiceClient;
 use lore_wire::lore::repository::v1::RepositoryListRequest;
 use lore_wire::lore::revision::v1::revision_service_client::RevisionServiceClient;
@@ -121,12 +121,13 @@ pub(crate) struct ListedRepository {
 }
 
 /// Which folder `RevisionTree` reads: the direct children of `path_prefix` (the root when unset)
-/// in revision `number` of a branch (0 is its tip), with each node's last revision when
-/// `last_revision` is set. One folder level per request (D11 Q9).
+/// in the revision whose signature is `revision`, with each node's last revision when
+/// `last_revision` is set. One folder level per request (D11 Q9). A query names a revision, never a
+/// branch tip: loreserver resolves a tip anew for each request, so the requests of one page would
+/// read different trees when a push lands between them.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TreeQuery {
-    pub(crate) branch_id: Bytes,
-    pub(crate) number: u64,
+    pub(crate) revision: Bytes,
     pub(crate) path_prefix: Option<String>,
     pub(crate) last_revision: bool,
 }
@@ -275,7 +276,7 @@ impl Lore {
 
     /// The folder level of `repository` that `query` names, read up to [`LISTING_CAP`] entries
     /// (`max_depth` 1 on the wire). A link mount of this repository is kept as a [`Link`]; a node
-    /// or revision of a linked repository and anything under a mount already seen are dropped before
+    /// or revision of a linked repository and a link under a mount already seen are dropped before
     /// they count ([`Partitions::admit`]).
     pub(crate) async fn tree(
         &self,
@@ -410,11 +411,10 @@ impl Lore {
 
 /// The `RevisionTree` request of the folder level `query` names: one level (`max_depth` 1, D11 Q9).
 fn tree_request(query: TreeQuery) -> RevisionTreeRequest {
-    let identifier = RevisionIdentifier { branch_id: query.branch_id, number: query.number };
     RevisionTreeRequest {
         path_prefix: query.path_prefix,
         max_depth: Some(1),
         include_last_revision: query.last_revision,
-        query: Some(revision_tree_request::Query::Identifier(identifier)),
+        query: Some(revision_tree_request::Query::Signature(query.revision)),
     }
 }
