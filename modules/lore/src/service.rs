@@ -348,7 +348,13 @@ async fn delete_granted(store: &Store, bus: &Bus, id: &RepositoryId, by: String)
 /// Renames the granted row of `id` to `name` and emits `lore.repository_changed` `renamed` by `by`
 /// in the same transaction; a row that holds `name` already writes and emits nothing, and one
 /// deleted or ungranted meanwhile is NotFound [`UNKNOWN_REPOSITORY`].
-async fn rename_granted(store: &Store, bus: &Bus, id: &RepositoryId, name: String, by: String) -> Result<(), Error> {
+pub(crate) async fn rename_granted(
+    store: &Store,
+    bus: &Bus,
+    id: &RepositoryId,
+    name: String,
+    by: String,
+) -> Result<(), Error> {
     let mut tx = store.pool.begin().await.map_err(internal)?;
     match store.rename_granted(&mut tx, id, &name).await.map_err(internal)? {
         Renamed::Now => emit_changed(bus, &mut tx, id, name, CHANGE_RENAMED, by).await?,

@@ -1378,6 +1378,30 @@ async fn the_rename_write_requires_a_granted_row() {
     forget(&pool, &[pending, id]).await;
 }
 
+/// The transaction `rename` runs once its read found the row granted: a row deleted or ungranted
+/// since is NotFound and emits nothing, and a granted row is never NotFound.
+#[tokio::test]
+async fn the_rename_transaction_answers_not_found_only_without_a_granted_row() {
+    let Some((pool, _fake, _svc)) = registry(None).await else { return };
+    let transport = asyncevents::testing::transport(pool.clone());
+    let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
+    let store = store::Store::new(pool.clone());
+    let (absent, pending, id) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
+    insert_pending(&pool, &pending, "p1").await;
+    insert_row(&pool, &id).await;
+    for target in [&absent, &pending] {
+        let gone = service::rename_granted(&store, ctx.bus(), target, "beta".into(), "p3".into()).await;
+        assert_error(gone, Status::NotFound, UNKNOWN_REPOSITORY);
+        assert_eq!(changes(&pool, target).await, vec![], "a row not granted emits nothing");
+    }
+    assert_eq!(stored_name(&pool, &absent).await, None, "an absent id inserts nothing");
+    assert_eq!(stored_name(&pool, &pending).await.as_deref(), Some("alpha"), "the pending row keeps its name");
+
+    service::rename_granted(&store, ctx.bus(), &id, "repo".into(), "p3".into()).await.unwrap();
+    assert_eq!(changes(&pool, &id).await, vec![], "the granted row's own name is Ok and emits nothing");
+    forget(&pool, &[pending, id]).await;
+}
+
 #[tokio::test]
 async fn list_pages_every_repository_for_a_global_reader() {
     let Some((pool, fake, svc)) = registry(None).await else { return };

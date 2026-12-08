@@ -25,7 +25,8 @@ pub(crate) enum Marked {
 pub(crate) enum Renamed {
     /// This call wrote the new name.
     Now,
-    /// The granted row holds that name already.
+    /// The granted row held that name when the write looked; a concurrent rename may have
+    /// changed it since, so the row being still granted is all this answer claims.
     Same,
     /// No granted row of the id is there.
     Gone,
@@ -157,15 +158,16 @@ impl Store {
         if renamed.is_some() {
             return Ok(Renamed::Now);
         }
-        let same: Option<bool> =
-            sqlx::query_scalar("SELECT name = $2 FROM lore.repositories WHERE id = $1 AND granted")
-                .bind(&id[..])
-                .bind(name)
-                .fetch_optional(&mut *conn)
-                .await?;
-        Ok(match same {
-            Some(true) => Renamed::Same,
-            _ => Renamed::Gone,
+        // The write skipped the row, so it was gone, ungranted or held `name`. A rename committed
+        // since may have changed the name again, so the name is not compared here: a granted row
+        // that is still there is never Gone.
+        let granted: Option<bool> = sqlx::query_scalar("SELECT granted FROM lore.repositories WHERE id = $1 AND granted")
+            .bind(&id[..])
+            .fetch_optional(&mut *conn)
+            .await?;
+        Ok(match granted {
+            Some(_) => Renamed::Same,
+            None => Renamed::Gone,
         })
     }
 
