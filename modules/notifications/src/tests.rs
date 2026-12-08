@@ -2675,35 +2675,43 @@ async fn mark_all_read_stamps_only_the_callers_unread_rows_and_keeps_first_times
 }
 
 #[tokio::test]
-async fn migrate_refuses_a_messages_table_without_the_structured_columns() {
+async fn migrate_refuses_a_messages_table_without_a_declared_column() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     ensure_schema(&pool).await;
-    crate::refuse_stale_messages(&pool, "notifications").await.unwrap();
+    crate::migrate_in(&pool, "notifications").await.unwrap();
 
     let suffix = unique_player(&pool).await.replace('-', "");
     let schema = format!("notifications_stale_{suffix}");
-    crate::refuse_stale_messages(&pool, &schema)
+    crate::migrate_in(&pool, &schema)
         .await
         .expect("a schema without the table passes: the DDL creates it");
+
+    // Every column the DDL declares but its last one, `line`: the refusal must read the
+    // whole column list out of SCHEMA_DDL, not just its head.
+    let columns = crate::message_columns().unwrap();
+    assert_eq!(columns.first(), Some(&"id"), "{columns:?}");
+    assert_eq!(columns.last(), Some(&"line"), "{columns:?}");
 
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "CREATE SCHEMA {schema}; \
          CREATE TABLE {schema}.messages (id uuid PRIMARY KEY, player_id uuid NOT NULL, \
            kind text NOT NULL, title text NOT NULL, body text NOT NULL, \
            created_at timestamptz NOT NULL DEFAULT now(), read_at timestamptz, \
-           source_event_id text);"
+           source_event_id text, actor_handle text NOT NULL DEFAULT '', \
+           repository text NOT NULL DEFAULT '', subject text NOT NULL DEFAULT '', \
+           file text NOT NULL DEFAULT '');"
     )))
     .execute(&pool)
     .await
     .unwrap();
-    let refused = crate::refuse_stale_messages(&pool, &schema).await;
+    let refused = crate::migrate_in(&pool, &schema).await;
     let _ = sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
         .execute(&pool)
         .await;
     let msg = refused.expect_err("an old messages table must be refused").to_string();
     assert!(
-        msg.contains("actor_handle") && msg.contains(&format!("DROP SCHEMA {schema} CASCADE")),
+        msg.contains("has no line column") && msg.contains(&format!("DROP SCHEMA {schema} CASCADE")),
         "{msg}"
     );
 }

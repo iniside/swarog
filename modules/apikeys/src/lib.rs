@@ -113,7 +113,7 @@ characters.create,characters.list,characters.delete,\
 inventory.grant,inventory.listMine,inventory.listCharacter,\
 leaderboard.topScores,\
 wallet.myBalances,wallet.listCurrencies,\
-notifications.list,notifications.markRead,notifications.delete,\
+notifications.list,notifications.markRead,notifications.markAllRead,notifications.delete,\
 friends.request,friends.accept,friends.decline,friends.remove,friends.list,friends.pending,\
 groups.create,groups.listMine,groups.members,groups.pending,groups.join,groups.leave,\
 groups.invite,groups.respond,groups.decide,\

@@ -6,9 +6,9 @@
 //! pool-owned transaction) and the durable fan-in (the event plane's handed delivery
 //! transaction) share one implementation and one input policy.
 //!
-//! `migrate` refuses a `notifications.messages` without the structured columns
-//! (`ADDED_MESSAGE_COLUMNS`): the remedy is `DROP SCHEMA notifications CASCADE` and a fresh
-//! boot, no data migration.
+//! `migrate` refuses an existing `notifications.messages` that lacks any column
+//! `SCHEMA_DDL` declares for it (read from the DDL text, `message_columns`): the remedy is
+//! `DROP SCHEMA notifications CASCADE` and a fresh boot, no data migration.
 
 mod admin;
 pub mod conformance;
@@ -150,32 +150,7 @@ impl Module for NotificationsModule {
         let pool = ctx
             .db()
             .ok_or_else(|| anyhow::anyhow!("notifications requires a DB pool"))?;
-        refuse_stale_messages(pool, "notifications").await?;
-        Ddl::new(pool)
-            .sql(SCHEMA_DDL)
-            .index(
-                "notifications.notifications_source_event_idx",
-                "CREATE UNIQUE INDEX notifications_source_event_idx \
-                 ON notifications.messages (source_event_id) WHERE source_event_id IS NOT NULL",
-            )
-            .index(
-                "notifications.notifications_inbox_idx",
-                "CREATE INDEX notifications_inbox_idx \
-                 ON notifications.messages (player_id, created_at DESC, id DESC)",
-            )
-            .index(
-                "notifications.notifications_created_at_idx",
-                "CREATE INDEX notifications_created_at_idx \
-                 ON notifications.messages (created_at)",
-            )
-            .index(
-                "notifications.purged_players_pending_idx",
-                "CREATE INDEX purged_players_pending_idx \
-                 ON notifications.purged_players (player_id) WHERE swept_at IS NULL",
-            )
-            .run()
-            .await?;
-        Ok(())
+        migrate_in(pool, "notifications").await
     }
 
     fn init(&self, ctx: &Context) -> anyhow::Result<()> {
@@ -268,14 +243,85 @@ impl Module for NotificationsModule {
     }
 }
 
-/// Columns added to `notifications.messages` after it first shipped. `CREATE TABLE IF NOT
-/// EXISTS` keeps an older table as it is, so `migrate` checks them before the DDL runs.
-pub(crate) const ADDED_MESSAGE_COLUMNS: [&str; 5] =
-    ["actor_handle", "repository", "subject", "file", "line"];
+/// `migrate` with the schema whose existing `messages` table is checked named, so a test
+/// can point the check at a scratch schema. The DDL that follows is always `SCHEMA_DDL`.
+pub(crate) async fn migrate_in(pool: &sqlx::PgPool, schema: &str) -> anyhow::Result<()> {
+    refuse_stale_messages(pool, schema).await?;
+    Ddl::new(pool)
+        .sql(SCHEMA_DDL)
+        .index(
+            "notifications.notifications_source_event_idx",
+            "CREATE UNIQUE INDEX notifications_source_event_idx \
+             ON notifications.messages (source_event_id) WHERE source_event_id IS NOT NULL",
+        )
+        .index(
+            "notifications.notifications_inbox_idx",
+            "CREATE INDEX notifications_inbox_idx \
+             ON notifications.messages (player_id, created_at DESC, id DESC)",
+        )
+        .index(
+            "notifications.notifications_created_at_idx",
+            "CREATE INDEX notifications_created_at_idx \
+             ON notifications.messages (created_at)",
+        )
+        .index(
+            "notifications.purged_players_pending_idx",
+            "CREATE INDEX purged_players_pending_idx \
+             ON notifications.purged_players (player_id) WHERE swept_at IS NULL",
+        )
+        .run()
+        .await?;
+    Ok(())
+}
 
-/// Refuses an existing `{schema}.messages` without one of [`ADDED_MESSAGE_COLUMNS`]; an
-/// absent table passes. The remedy is a wipe, never an `ALTER`.
-pub(crate) async fn refuse_stale_messages(pool: &sqlx::PgPool, schema: &str) -> anyhow::Result<()> {
+/// The columns `SCHEMA_DDL` declares for `notifications.messages`, read from the DDL text
+/// itself: `CREATE TABLE IF NOT EXISTS` keeps an older table as it is, so every declared
+/// column is required of an existing one and a column added to the DDL needs no second list.
+pub(crate) fn message_columns() -> anyhow::Result<Vec<&'static str>> {
+    const HEAD: &str = "CREATE TABLE IF NOT EXISTS notifications.messages (";
+    const TABLE_CONSTRAINTS: [&str; 6] =
+        ["CONSTRAINT", "PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "EXCLUDE"];
+    let start = SCHEMA_DDL
+        .find(HEAD)
+        .ok_or_else(|| anyhow::anyhow!("SCHEMA_DDL has no `{HEAD}`"))?
+        + HEAD.len();
+    let mut columns = Vec::new();
+    let mut entry = start;
+    let mut depth = 0usize;
+    for (offset, ch) in SCHEMA_DDL[start..].char_indices() {
+        let at = start + offset;
+        let closed = match ch {
+            '(' => {
+                depth += 1;
+                false
+            }
+            ')' if depth == 0 => true,
+            ')' => {
+                depth -= 1;
+                false
+            }
+            ',' if depth == 0 => false,
+            _ => continue,
+        };
+        if ch == ',' || closed {
+            let first = SCHEMA_DDL[entry..at].split_whitespace().next().unwrap_or("");
+            let table_constraint = TABLE_CONSTRAINTS.iter().any(|kw| first.eq_ignore_ascii_case(kw));
+            if !first.is_empty() && !table_constraint {
+                columns.push(first);
+            }
+            entry = at + 1;
+        }
+        if closed {
+            return Ok(columns);
+        }
+    }
+    anyhow::bail!("SCHEMA_DDL's notifications.messages column list is never closed")
+}
+
+/// Refuses an existing `{schema}.messages` without one of [`message_columns`]; an absent
+/// table passes. The remedy is a wipe, never an `ALTER`.
+async fn refuse_stale_messages(pool: &sqlx::PgPool, schema: &str) -> anyhow::Result<()> {
+    let columns = message_columns()?;
     let missing: Option<String> = sqlx::query_scalar(
         "SELECT c FROM unnest($2::text[]) AS c \
           WHERE EXISTS (SELECT 1 FROM information_schema.tables \
@@ -286,7 +332,7 @@ pub(crate) async fn refuse_stale_messages(pool: &sqlx::PgPool, schema: &str) -> 
           LIMIT 1",
     )
     .bind(schema)
-    .bind(&ADDED_MESSAGE_COLUMNS[..])
+    .bind(&columns[..])
     .fetch_optional(pool)
     .await?;
     if let Some(column) = missing {
