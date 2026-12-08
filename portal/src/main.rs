@@ -7,6 +7,7 @@
 mod assets;
 mod auth;
 mod config;
+mod lore;
 mod session;
 mod views;
 
@@ -21,25 +22,29 @@ use axum::{middleware, Router};
 
 use crate::auth::{Issuer, Timeouts};
 use crate::config::Config;
+use crate::lore::Lore;
 use crate::session::{Capped, PreLogin, Session, MAX_LOGINS, MAX_SESSIONS};
 use crate::views::{User, Views};
 
 /// What every handler shares: the configuration read once at startup, the templates, the
-/// issuer client, the sign-ins in flight and the sessions.
+/// issuer client, the loreserver client, the sign-ins in flight and the sessions.
 pub(crate) struct Portal {
     pub(crate) config: Config,
     pub(crate) views: Views,
     pub(crate) issuer: Issuer,
+    pub(crate) lore: Lore,
     pub(crate) logins: Capped<PreLogin>,
     pub(crate) sessions: Capped<Arc<Session>>,
 }
 
 impl Portal {
     pub(crate) fn new(config: Config, timeouts: Timeouts) -> anyhow::Result<Self> {
+        let lore = Lore::new(&config.lore_grpc_url, config.lore_grpc_ca_file.as_deref(), timeouts)?;
         Ok(Portal {
             config,
             views: Views::new()?,
             issuer: Issuer::new(timeouts)?,
+            lore,
             logins: Capped::new(MAX_LOGINS),
             sessions: Capped::new(MAX_SESSIONS),
         })

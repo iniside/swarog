@@ -140,6 +140,13 @@ impl FakeIssuer {
         *self.fake.faults.lock().unwrap() = faults;
     }
 
+    /// A live login access token, as a code grant would answer it.
+    pub(crate) fn mint_login(&self) -> String {
+        let token = random_token();
+        self.fake.access_tokens.lock().unwrap().insert(token.clone());
+        token
+    }
+
     /// How many refresh grants the token endpoint saw.
     pub(crate) fn refreshes(&self) -> usize {
         self.fake.refreshes.load(Ordering::SeqCst)

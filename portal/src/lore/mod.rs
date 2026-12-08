@@ -1,0 +1,251 @@
+//! The portal's gRPC client to loreserver: one lazily dialed channel ([`channel`]: TLS for
+//! `https`, verified against the configured CA file or the OS trust store; h2c for `http`), every
+//! call bounded by [`Timeouts`] (D5b) and answered as a [`LoreError`] that maps to a page (D6).
+//! Every call carries `authorization: Bearer <token>`; a call on one repository also carries
+//! `lore-partition-bin`, the repository's 16-byte id. [`browse`] binds the calls to a session:
+//! `RepositoryList` with the login access token, every other call with that repository's exchanged
+//! token.
+
+pub(crate) mod browse;
+mod channel;
+#[cfg(test)]
+pub(crate) mod fake_lore;
+#[cfg(test)]
+mod tests;
+
+use std::future::Future;
+use std::path::Path;
+use std::time::Duration;
+
+use lore_wire::lore::model::v1::{Branch, RevisionIdentifier};
+use lore_wire::lore::repository::v1::repository_service_client::RepositoryServiceClient;
+use lore_wire::lore::repository::v1::RepositoryListRequest;
+use lore_wire::lore::revision::v1::revision_service_client::RevisionServiceClient;
+use lore_wire::lore::revision::v1::{BranchGetRequest, BranchListRequest};
+use lore_wire::lore::thin_client::v1::revision_tree_response::Payload;
+use lore_wire::lore::thin_client::v1::thin_client_service_client::ThinClientServiceClient;
+use lore_wire::lore::thin_client::v1::{
+    revision_tree_request, RevisionTreeHeader, RevisionTreeRequest, TreeNode, TreeRevision,
+};
+use tonic::codegen::Bytes;
+use tonic::metadata::{AsciiMetadataValue, BinaryMetadataValue};
+use tonic::transport::Channel;
+use tonic::{Code, Request, Status};
+use url::Url;
+
+use crate::auth::Timeouts;
+
+pub(crate) use lore_wire::lore::revision::v1::branch_get_request::Query as BranchQuery;
+
+/// The request metadata loreserver reads a call's repository from.
+pub(crate) const PARTITION_KEY: &str = "lore-partition-bin";
+
+/// A repository's id: Lore's 16 bytes, shown as 32 lowercase hex digits (its authz resource).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct RepositoryId(pub(crate) [u8; 16]);
+
+impl RepositoryId {
+    /// The id written as 32 lowercase hex digits; anything else is no id.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the views (step 5) read it from the URL"))]
+    pub(crate) fn parse(hex: &str) -> Option<RepositoryId> {
+        if hex.len() != 32 || !hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            return None;
+        }
+        let mut id = [0u8; 16];
+        for (i, byte) in id.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()?;
+        }
+        Some(RepositoryId(id))
+    }
+
+    /// The id as 32 lowercase hex digits.
+    pub(crate) fn hex(&self) -> String {
+        self.0.iter().map(|b| format!("{b:02x}")).collect()
+    }
+}
+
+/// A repository the caller may read, as `RepositoryList` answered it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ListedRepository {
+    pub(crate) id: RepositoryId,
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) default_branch: String,
+}
+
+/// Which tree `RevisionTree` reads: revision `number` of a branch (0 is its tip), under
+/// `path_prefix`, at most `max_depth` levels deep, with each node's last revision when
+/// `last_revision` is set.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TreeQuery {
+    pub(crate) branch_id: Bytes,
+    pub(crate) number: u64,
+    pub(crate) path_prefix: Option<String>,
+    pub(crate) max_depth: Option<u32>,
+    pub(crate) last_revision: bool,
+}
+
+/// A revision's tree as `RevisionTree` streamed it: the header naming the revision, the nodes in
+/// order, and the revisions the nodes' `last_revision_index` point at.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Tree {
+    pub(crate) header: Option<RevisionTreeHeader>,
+    pub(crate) nodes: Vec<TreeNode>,
+    pub(crate) revisions: Vec<TreeRevision>,
+}
+
+/// Why a loreserver call gave no answer, by the page it maps to (D6).
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum LoreError {
+    /// `PERMISSION_DENIED` or `NOT_FOUND`: one answer for both, so a page is no existence oracle.
+    #[error("loreserver: not found or not permitted")]
+    NotFound,
+    /// The call outlived its bound, or loreserver said `DEADLINE_EXCEEDED`: the retry page.
+    #[error("loreserver did not answer in time")]
+    Timeout,
+    /// `UNAVAILABLE`, a failed dial included: the retry page.
+    #[error("loreserver is unavailable: {0}")]
+    Unavailable(String),
+    /// Any other status.
+    #[error("loreserver answered {code:?}: {message}")]
+    Failed { code: Code, message: String },
+}
+
+impl From<Status> for LoreError {
+    fn from(status: Status) -> Self {
+        match status.code() {
+            Code::PermissionDenied | Code::NotFound => LoreError::NotFound,
+            Code::DeadlineExceeded => LoreError::Timeout,
+            Code::Unavailable => LoreError::Unavailable(status.message().to_string()),
+            code => LoreError::Failed { code, message: status.message().to_string() },
+        }
+    }
+}
+
+/// The client: one channel, dialed on first use, and the bound of each call.
+pub(crate) struct Lore {
+    channel: Channel,
+    request: Duration,
+}
+
+impl Lore {
+    /// A client of the loreserver at `url` (`http` or `https`); an `https` one is verified
+    /// against the certificates of `ca_file` when given, else the OS trust store. Each call is
+    /// bounded by `timeouts.request`, its dial by `timeouts.connect`. Needs a runtime.
+    pub(crate) fn new(url: &Url, ca_file: Option<&Path>, timeouts: Timeouts) -> anyhow::Result<Lore> {
+        Ok(Lore { channel: channel::connect(url, ca_file, timeouts.connect)?, request: timeouts.request })
+    }
+
+    /// The repositories `login_token` may read, with no partition: loreserver asks Swarog's
+    /// registry with that bearer. An answer whose id is not 16 bytes is skipped.
+    pub(crate) async fn repositories(&self, login_token: &str) -> Result<Vec<ListedRepository>, LoreError> {
+        let request = self.request(RepositoryListRequest { creator: None }, None, login_token)?;
+        let mut client = RepositoryServiceClient::new(self.channel.clone());
+        self.bounded(async move {
+            let mut stream = client.repository_list(request).await?.into_inner();
+            let mut listed = Vec::new();
+            while let Some(answer) = stream.message().await? {
+                let Some(repository) = answer.repository else { continue };
+                let Ok(id) = <[u8; 16]>::try_from(repository.id.as_ref()) else {
+                    tracing::warn!("loreserver listed a repository whose id is not 16 bytes; skipped");
+                    continue;
+                };
+                listed.push(ListedRepository {
+                    id: RepositoryId(id),
+                    name: repository.name,
+                    description: repository.description,
+                    default_branch: repository.default_branch_name,
+                });
+            }
+            Ok(listed)
+        })
+        .await
+    }
+
+    /// The live branches of `repository`.
+    pub(crate) async fn branches(&self, repository: &RepositoryId, token: &str) -> Result<Vec<Branch>, LoreError> {
+        let message = BranchListRequest { creator: None, include_deleted: false };
+        let request = self.request(message, Some(repository), token)?;
+        let mut client = RevisionServiceClient::new(self.channel.clone());
+        self.bounded(async move {
+            let mut stream = client.branch_list(request).await?.into_inner();
+            let mut branches = Vec::new();
+            while let Some(answer) = stream.message().await? {
+                branches.extend(answer.branch);
+            }
+            Ok(branches)
+        })
+        .await
+    }
+
+    /// The branch of `repository` that `query` names; an answer with no branch is not found.
+    pub(crate) async fn branch(
+        &self,
+        repository: &RepositoryId,
+        token: &str,
+        query: BranchQuery,
+    ) -> Result<Branch, LoreError> {
+        let request = self.request(BranchGetRequest { query: Some(query) }, Some(repository), token)?;
+        let mut client = RevisionServiceClient::new(self.channel.clone());
+        let answer = self.bounded(async move { Ok(client.branch_get(request).await?.into_inner()) }).await?;
+        answer.branch.ok_or(LoreError::NotFound)
+    }
+
+    /// The tree of `repository` that `query` names, read to its end.
+    pub(crate) async fn tree(
+        &self,
+        repository: &RepositoryId,
+        token: &str,
+        query: TreeQuery,
+    ) -> Result<Tree, LoreError> {
+        let identifier = RevisionIdentifier { branch_id: query.branch_id, number: query.number };
+        let message = RevisionTreeRequest {
+            path_prefix: query.path_prefix,
+            max_depth: query.max_depth,
+            include_last_revision: query.last_revision,
+            query: Some(revision_tree_request::Query::Identifier(identifier)),
+        };
+        let request = self.request(message, Some(repository), token)?;
+        let mut client = ThinClientServiceClient::new(self.channel.clone());
+        self.bounded(async move {
+            let mut stream = client.revision_tree(request).await?.into_inner();
+            let mut tree = Tree::default();
+            while let Some(answer) = stream.message().await? {
+                match answer.payload {
+                    Some(Payload::Header(header)) => tree.header = Some(header),
+                    Some(Payload::Node(node)) => tree.nodes.push(node),
+                    Some(Payload::Revision(revision)) => tree.revisions.push(revision),
+                    // A link to another repository's partition: the portal shows no linked content.
+                    Some(Payload::Partition(_)) | None => {}
+                }
+            }
+            Ok(tree)
+        })
+        .await
+    }
+
+    /// `message` with the bearer and the partition of `repository` when given. It sends no
+    /// `grpc-timeout`: tonic would enforce that one itself and answer `CANCELLED`, so
+    /// [`Lore::bounded`] is the call's only bound.
+    fn request<M>(&self, message: M, repository: Option<&RepositoryId>, token: &str) -> Result<Request<M>, LoreError> {
+        let mut request = Request::new(message);
+        if let Some(repository) = repository {
+            request.metadata_mut().insert_bin(PARTITION_KEY, BinaryMetadataValue::from_bytes(&repository.0));
+        }
+        let mut bearer = AsciiMetadataValue::try_from(format!("Bearer {token}")).map_err(|_| LoreError::Failed {
+            code: Code::Internal,
+            message: "the token is no valid header value".to_string(),
+        })?;
+        bearer.set_sensitive(true);
+        request.metadata_mut().insert("authorization", bearer);
+        Ok(request)
+    }
+
+    /// Runs `call`, the dial, the answer and the whole stream, within the request bound.
+    async fn bounded<T>(&self, call: impl Future<Output = Result<T, Status>>) -> Result<T, LoreError> {
+        match tokio::time::timeout(self.request, call).await {
+            Err(_) => Err(LoreError::Timeout),
+            Ok(answer) => answer.map_err(LoreError::from),
+        }
+    }
+}

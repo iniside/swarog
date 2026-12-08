@@ -35,9 +35,7 @@ pub(crate) struct Config {
     pub(crate) client_id: String,
     pub(crate) client_secret: ClientSecret,
     pub(crate) redirect_uri: Url,
-    #[expect(dead_code, reason = "the Lore client reads it")]
     pub(crate) lore_grpc_url: Url,
-    #[expect(dead_code, reason = "the Lore client reads it")]
     pub(crate) lore_grpc_ca_file: Option<PathBuf>,
     pub(crate) clone_host: String,
     pub(crate) listen: SocketAddr,

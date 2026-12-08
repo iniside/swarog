@@ -1,0 +1,91 @@
+//! The Lore calls of a signed-in session: `RepositoryList` with the login access token, every
+//! call on one repository with that repository's exchanged token (D4). A repository the user may
+//! not read gets no token, so loreserver is never asked about it. Every failure is one of the
+//! pages D6 names.
+
+#![cfg_attr(not(test), expect(dead_code, reason = "the views (step 5) call it"))]
+
+use std::time::Instant;
+
+use lore_wire::lore::model::v1::Branch;
+
+use super::{BranchQuery, ListedRepository, Lore, LoreError, RepositoryId, Tree, TreeQuery};
+use crate::auth::exchange::{repo_token, RepoError};
+use crate::session::Session;
+use crate::Portal;
+
+/// Why a Lore page could not be had, as the page that answers it (D6).
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum BrowseError {
+    /// The same page for a repository the user may not read and one that does not exist.
+    #[error("not found")]
+    NotFound,
+    /// The issuer or loreserver timed out or is down: the retry page.
+    #[error("unavailable: {0}")]
+    Unavailable(String),
+    /// Any other failure: the error page.
+    #[error("failed: {0}")]
+    Failed(String),
+}
+
+impl From<RepoError> for BrowseError {
+    fn from(error: RepoError) -> Self {
+        match error {
+            RepoError::NotFound => BrowseError::NotFound,
+            RepoError::Unavailable(error) => BrowseError::Unavailable(error.to_string()),
+            RepoError::Failed(error) => BrowseError::Failed(error.to_string()),
+        }
+    }
+}
+
+impl From<LoreError> for BrowseError {
+    fn from(error: LoreError) -> Self {
+        match error {
+            LoreError::NotFound => BrowseError::NotFound,
+            LoreError::Timeout | LoreError::Unavailable(_) => BrowseError::Unavailable(error.to_string()),
+            LoreError::Failed { .. } => BrowseError::Failed(error.to_string()),
+        }
+    }
+}
+
+/// The repositories the session's user may read, listed with the login access token.
+pub(crate) async fn repositories(portal: &Portal, session: &Session) -> Result<Vec<ListedRepository>, BrowseError> {
+    let token = session.login.lock().await.access_token.clone();
+    Ok(portal.lore.repositories(&token).await?)
+}
+
+/// One repository opened for a session: its id and the session's exchanged token for it.
+pub(crate) struct Repo<'a> {
+    lore: &'a Lore,
+    id: RepositoryId,
+    token: String,
+}
+
+impl<'a> Repo<'a> {
+    /// `id` with the session's token for it at `now`, cached or freshly exchanged.
+    pub(crate) async fn open(
+        portal: &'a Portal,
+        session: &Session,
+        id: RepositoryId,
+        now: Instant,
+    ) -> Result<Repo<'a>, BrowseError> {
+        let token = repo_token(portal, session, &id.hex(), now).await?;
+        Ok(Repo { lore: &portal.lore, id, token })
+    }
+
+    pub(crate) fn id(&self) -> RepositoryId {
+        self.id
+    }
+
+    pub(crate) async fn branches(&self) -> Result<Vec<Branch>, BrowseError> {
+        Ok(self.lore.branches(&self.id, &self.token).await?)
+    }
+
+    pub(crate) async fn branch(&self, query: BranchQuery) -> Result<Branch, BrowseError> {
+        Ok(self.lore.branch(&self.id, &self.token, query).await?)
+    }
+
+    pub(crate) async fn tree(&self, query: TreeQuery) -> Result<Tree, BrowseError> {
+        Ok(self.lore.tree(&self.id, &self.token, query).await?)
+    }
+}

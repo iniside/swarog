@@ -2,8 +2,6 @@
 //! repository's resource, cached per session until it or the login access token expires (D4).
 //! A repository the user may not read, or one the issuer does not know, is not found (D6).
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the Lore client (step 4) calls it"))]
-
 use std::time::Instant;
 
 use super::{deadline, AuthError};

@@ -52,7 +52,6 @@ pub(crate) struct Session {
     /// token twice.
     pub(crate) login: tokio::sync::Mutex<Login>,
     /// Each repository's exchanged token, keyed by the repository id.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the Lore client (step 4) reads it"))]
     pub(crate) exchanged: Mutex<HashMap<String, Exchanged>>,
 }
 
@@ -87,7 +86,6 @@ impl Login {
 }
 
 /// A repository's exchanged token, never kept past the login access token it came from.
-#[cfg_attr(not(test), expect(dead_code, reason = "the Lore client (step 4) reads it"))]
 #[derive(Clone)]
 pub(crate) struct Exchanged {
     pub(crate) token: String,

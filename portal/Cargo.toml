@@ -18,6 +18,8 @@ axum = { workspace = true }
 axum-extra = { workspace = true }
 base64 = { workspace = true }
 jsonwebtoken = { workspace = true }
+# Lore's wire types and gRPC stubs, the portal's one workspace dependency.
+lore-wire = { workspace = true }
 minijinja = { workspace = true }
 rand = { workspace = true }
 reqwest = { workspace = true }
@@ -25,6 +27,13 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
+# The loreserver channel: tonic's client, dialed through the portal's own connector with rustls on
+# ring (tokio-rustls), the OS trust store (rustls-platform-verifier) and hyper-util's TokioIo.
+tonic = { workspace = true }
+rustls = { workspace = true }
+rustls-platform-verifier = { workspace = true }
+tokio-rustls = { workspace = true }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 # The workspace set plus the listener and the stop signal, so the crate builds alone.
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal"] }
 tracing = { workspace = true }
@@ -32,6 +41,10 @@ tracing-subscriber = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
+# The fake loreserver: lore-wire's server side over loopback HTTP/2, over TLS with an rcgen test CA.
+futures = { workspace = true }
+hyper = { version = "1", default-features = false, features = ["server", "http2"] }
+rcgen = { workspace = true }
 # The fake issuer's ES256 signing key.
 ring = { workspace = true }
 tower = { version = "0.5", features = ["util"] }

@@ -25,7 +25,7 @@ use url::Url;
 use crate::config::Config;
 use crate::session::PreLogin;
 
-/// The bounds of one issuer call.
+/// The bounds of one issuer or loreserver call: its dial and the whole call.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Timeouts {
     pub(crate) connect: Duration,
