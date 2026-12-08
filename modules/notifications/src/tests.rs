@@ -2831,6 +2831,44 @@ async fn a_delivery_committed_after_the_list_sorts_above_it_whatever_its_start()
     cleanup(&pool, &[&pid]).await;
 }
 
+/// The clock-regression arm of the stamp: with the player's newest row an hour AHEAD of the
+/// database clock (a clock stepped back, or a row stamped by a faster host), the next delivery
+/// is stamped exactly one microsecond past it, never at `clock_timestamp()`, so it still sorts
+/// first and above every `newest` a screen was handed.
+#[tokio::test]
+async fn a_delivery_after_a_future_stamped_row_sorts_one_microsecond_above_it() {
+    let Some(pool) = test_pool().await else { return };
+    let _serialized = DB_LOCK.lock().await;
+    let (_ctx, svc) = wired(&pool).await;
+    let pid = unique_player(&pool).await;
+
+    let ahead = seed_row(&svc, &pool, &pid, "stamped an hour ahead").await;
+    sqlx::query(
+        "UPDATE notifications.messages SET created_at = now() + interval '1 hour' \
+          WHERE id = $1::uuid",
+    )
+    .bind(&ahead)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let next = seed_row(&svc, &pool, &pid, "delivered after").await;
+
+    let (one_past,): (bool,) = sqlx::query_as(
+        "SELECT n.created_at = a.created_at + interval '1 microsecond' \
+           FROM notifications.messages n, notifications.messages a \
+          WHERE n.id = $1::uuid AND a.id = $2::uuid",
+    )
+    .bind(&next)
+    .bind(&ahead)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(one_past, "the next row is stamped one microsecond past the player's newest");
+    assert_eq!(list_ids(&svc, &pid, 0, "", "").await.0, [next, ahead], "commit order, newest first");
+
+    cleanup(&pool, &[&pid]).await;
+}
+
 /// A screen filtered to one repository and kind marks only what that filter lists: a row of
 /// another repository or kind that sorts BELOW the page's `newest` stays unread.
 #[tokio::test]

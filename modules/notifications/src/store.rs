@@ -96,6 +96,13 @@ pub(crate) struct ListFilter<'a> {
     pub(crate) kind: &'a str,
 }
 
+/// The [`ListFilter`] predicate over `notifications.messages`, binding `$2` unread_only,
+/// `$3` repository and `$4` kind (an empty string filters nothing). The list and
+/// `mark_all_read` both splice it, so a screen marks exactly the rows it lists.
+const LIST_FILTER_SQL: &str = "AND (NOT $2::boolean OR read_at IS NULL) \
+                               AND ($3::text = '' OR repository = $3::text) \
+                               AND ($4::text = '' OR kind = $4::text)";
+
 /// Every write takes `&mut PgConnection`, never the pool, so one implementation serves a
 /// pool-owned transaction and the event plane's HANDED delivery transaction alike; reads
 /// use the pool.
@@ -139,9 +146,7 @@ impl Store {
                LEFT JOIN LATERAL ( \
                  SELECT created_at AS sort_at, id AS sort_id, {COLS} FROM notifications.messages \
                   WHERE player_id = $1::uuid \
-                    AND (NOT $2::boolean OR read_at IS NULL) \
-                    AND ($3::text = '' OR repository = $3::text) \
-                    AND ($4::text = '' OR kind = $4::text) \
+                    {LIST_FILTER_SQL} \
                     {keyset} \
                   ORDER BY created_at DESC, id DESC LIMIT $5) p ON true \
               ORDER BY p.sort_at DESC, p.sort_id DESC"
@@ -165,31 +170,31 @@ impl Store {
         }
     }
 
-    /// Stamps every unread row of the player that matches `repository` and `kind` (the
-    /// predicates of [`Self::page_by_player`], empty filtering nothing) at or older than
-    /// `up_to`, on the same `(created_at, id)` keyset; `read_at IS NULL` leaves a row
+    /// Stamps every unread row of the player that `filter` lists ([`LIST_FILTER_SQL`], the
+    /// predicate of [`Self::page_by_player`], so `unread_only` changes nothing here) at or
+    /// older than `up_to`, on the same `(created_at, id)` keyset; `read_at IS NULL` leaves a row
     /// already read with its FIRST timestamp. A `player_id` that is not a uuid owns no rows;
     /// `up_to` comes from [`crate::service::decode_cursor`], so its casts cannot fail.
     pub(crate) async fn mark_all_read(
         &self,
         player_id: &str,
-        repository: &str,
-        kind: &str,
+        filter: &ListFilter<'_>,
         up_to: (&str, &str),
     ) -> Result<(), sqlx::Error> {
-        let res = sqlx::query(
+        let sql = format!(
             "UPDATE notifications.messages SET read_at = now() \
               WHERE player_id = $1::uuid AND read_at IS NULL \
-                AND ($4::text = '' OR repository = $4::text) \
-                AND ($5::text = '' OR kind = $5::text) \
-                AND (created_at, id) <= ($2::timestamptz, $3::uuid)",
-        )
-        .bind(player_id)
-        .bind(up_to.0)
-        .bind(up_to.1)
-        .bind(repository)
-        .bind(kind)
-        .execute(&self.pool)
+                {LIST_FILTER_SQL} \
+                AND (created_at, id) <= ($5::timestamptz, $6::uuid)"
+        );
+        let res = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(player_id)
+            .bind(filter.unread_only)
+            .bind(filter.repository)
+            .bind(filter.kind)
+            .bind(up_to.0)
+            .bind(up_to.1)
+            .execute(&self.pool)
         .await;
         match res {
             Ok(_) => Ok(()),

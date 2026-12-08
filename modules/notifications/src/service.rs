@@ -513,9 +513,14 @@ impl Player for Service {
         let player_id = identity
             .player_id()
             .ok_or_else(|| Error::invalid("missing player identity"))?;
+        let filter = ListFilter {
+            unread_only: false,
+            repository: &repository,
+            kind: &kind,
+        };
         let (created_at, id) = decode_cursor(&up_to)?.ok_or_else(|| Error::invalid(EMPTY_UP_TO))?;
         self.store
-            .mark_all_read(player_id, &repository, &kind, (&created_at, &id))
+            .mark_all_read(player_id, &filter, (&created_at, &id))
             .await
             .map_err(internal)
     }
