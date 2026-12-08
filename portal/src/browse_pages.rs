@@ -60,8 +60,9 @@ pub(crate) fn failed(portal: &Portal, session: &Session, error: &BrowseError) ->
         BrowseError::PastCut => (StatusCode::NOT_FOUND, StateKind::PastCut),
         BrowseError::Empty => (StatusCode::OK, StateKind::Empty),
     };
-    if !matches!(error, BrowseError::NotFound | BrowseError::PastCut | BrowseError::Empty) {
-        tracing::warn!("a Lore page failed: {error}");
+    match error {
+        BrowseError::PastCut | BrowseError::Empty => tracing::info!("a Lore page answered: {error}"),
+        _ => tracing::warn!("a Lore page failed: {error}"),
     }
     state_page(portal, session, kind, status)
 }
@@ -110,9 +111,19 @@ pub(crate) struct Opened<'a> {
 }
 
 pub(crate) async fn open<'a>(portal: &'a Portal, session: &Session, id: &str) -> Result<Opened<'a>, BrowseError> {
-    let id = RepositoryId::parse(id).ok_or(BrowseError::NotFound)?;
+    let Some(id) = RepositoryId::parse(id) else {
+        tracing::warn!("the repository id {id:?} in the URL is not a repository id");
+        return Err(BrowseError::NotFound);
+    };
     let known = browse::repositories(portal, session).await?.entries;
-    let listed = known.iter().find(|r| r.id == id).cloned().ok_or(BrowseError::NotFound)?;
+    let Some(listed) = known.iter().find(|r| r.id == id).cloned() else {
+        tracing::warn!(
+            "repository {} is not among the {} repositories RepositoryList answered for this user",
+            id.hex(),
+            known.len()
+        );
+        return Err(BrowseError::NotFound);
+    };
     let repo = Repo::open(portal, session, id, Instant::now()).await?;
     let branches = repo.branches().await?;
     let default_branch = repo.branch(BranchQuery::Name(listed.default_branch.clone())).await?;

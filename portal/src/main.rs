@@ -94,6 +94,7 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
         .merge(auth::routes::routes())
         .merge(assets::routes())
         .layer(middleware::from_fn(security_headers))
+        .layer(middleware::from_fn(access_log))
         .with_state(portal)
 }
 
@@ -115,6 +116,23 @@ const CONTENT_SECURITY_POLICY: &str = concat!(
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https:; ",
     "object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
 );
+
+/// Logs every request: method, path (never the query, which carries the sign-in code), status
+/// and time taken, so a page that went wrong can be found in the journal.
+async fn access_log(request: Request, next: Next) -> Response {
+    let method = request.method().clone();
+    let path = request.uri().path().to_string();
+    let started = std::time::Instant::now();
+    let response = next.run(request).await;
+    let status = response.status();
+    let ms = started.elapsed().as_millis();
+    if status.is_server_error() || status.is_client_error() {
+        tracing::warn!("{method} {path} answered {status} in {ms} ms");
+    } else {
+        tracing::info!("{method} {path} answered {status} in {ms} ms");
+    }
+    response
+}
 
 /// Sets `Referrer-Policy: same-origin` (a link out of the portal does not carry a repository's
 /// path) and the Content-Security-Policy on every response: pages, state pages, sign-in, redirects,

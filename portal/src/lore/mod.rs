@@ -186,7 +186,10 @@ pub(crate) enum LoreError {
 impl From<Status> for LoreError {
     fn from(status: Status) -> Self {
         match status.code() {
-            Code::PermissionDenied | Code::NotFound => LoreError::NotFound,
+            Code::PermissionDenied | Code::NotFound => {
+                tracing::warn!("loreserver answered {:?}: {}", status.code(), status.message());
+                LoreError::NotFound
+            }
             Code::DeadlineExceeded => LoreError::Timeout,
             Code::Unavailable => LoreError::Unavailable(status.message().to_string()),
             code => LoreError::Failed { code, message: status.message().to_string() },
@@ -278,7 +281,10 @@ impl Lore {
         let request = self.request(BranchGetRequest { query: Some(query) }, Some(repository), token)?;
         let mut client = RevisionServiceClient::new(self.channel.clone());
         let answer = self.bounded(async move { Ok(client.branch_get(request).await?.into_inner()) }).await?;
-        answer.branch.ok_or(LoreError::NotFound)
+        answer.branch.ok_or_else(|| {
+            tracing::warn!("loreserver answered BranchGet for repository {} with no branch", repository.hex());
+            LoreError::NotFound
+        })
     }
 
     /// The folder level of `repository` that `query` names, read up to [`LISTING_CAP`] entries

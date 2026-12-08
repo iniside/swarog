@@ -65,7 +65,10 @@ pub(crate) async fn repositories(
     session: &Session,
 ) -> Result<Listing<ListedRepository>, BrowseError> {
     let token = session.login.lock().await.access_token.clone();
-    Ok(portal.lore.repositories(&token).await?)
+    let listing = portal.lore.repositories(&token).await?;
+    let ids: Vec<String> = listing.entries.iter().map(|r| r.id.hex()).collect();
+    tracing::info!("RepositoryList answered {} repositories: {}", ids.len(), ids.join(", "));
+    Ok(listing)
 }
 
 /// One repository opened for a session: its id and the session's exchanged token for it.

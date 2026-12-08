@@ -46,7 +46,13 @@ pub(crate) async fn repo_token(
         let login = session.login.lock().await;
         (login.access_token.clone(), login.expires)
     };
-    let tokens = portal.issuer.exchange(&portal.config, &access_token, repository).await?;
+    let tokens = match portal.issuer.exchange(&portal.config, &access_token, repository).await {
+        Ok(tokens) => tokens,
+        Err(error) => {
+            tracing::warn!("the token exchange for repository {repository} failed: {error}");
+            return Err(error.into());
+        }
+    };
     let expires = deadline(now, tokens.expires_in).map_or(login_expires, |expires| expires.min(login_expires));
     if expires > now {
         let mut exchanged = lock(session);
