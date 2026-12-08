@@ -7,10 +7,12 @@
 mod assets;
 mod auth;
 mod config;
+mod limiter;
 mod lore;
 mod session;
 mod views;
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::extract::State;
@@ -22,17 +24,19 @@ use axum::{middleware, Router};
 
 use crate::auth::{Issuer, Timeouts};
 use crate::config::Config;
+use crate::limiter::Limiter;
 use crate::lore::Lore;
 use crate::session::{Capped, PreLogin, Session, MAX_LOGINS, MAX_SESSIONS};
 use crate::views::{User, Views};
 
 /// What every handler shares: the configuration read once at startup, the templates, the
-/// issuer client, the loreserver client, the sign-ins in flight and the sessions.
+/// issuer client, the loreserver client, the sign-in limiter, the sign-ins in flight and the sessions.
 pub(crate) struct Portal {
     pub(crate) config: Config,
     pub(crate) views: Views,
     pub(crate) issuer: Issuer,
     pub(crate) lore: Lore,
+    pub(crate) login_limiter: Limiter,
     pub(crate) logins: Capped<PreLogin>,
     pub(crate) sessions: Capped<Arc<Session>>,
 }
@@ -40,11 +44,13 @@ pub(crate) struct Portal {
 impl Portal {
     pub(crate) fn new(config: Config, timeouts: Timeouts) -> anyhow::Result<Self> {
         let lore = Lore::new(&config.lore_grpc_url, config.lore_grpc_ca_file.as_deref(), timeouts)?;
+        let views = Views::new(config.deployment_name.as_deref())?;
         Ok(Portal {
             config,
-            views: Views::new()?,
+            views,
             issuer: Issuer::new(timeouts)?,
             lore,
+            login_limiter: Limiter::login(),
             logins: Capped::new(MAX_LOGINS),
             sessions: Capped::new(MAX_SESSIONS),
         })
@@ -66,7 +72,9 @@ async fn main() -> anyhow::Result<()> {
     let portal = Arc::new(Portal::new(config, Timeouts::DEFAULT)?);
     let listener = tokio::net::TcpListener::bind(listen).await?;
     tracing::info!("portal listening on {listen}");
-    axum::serve(listener, router(portal)).with_graceful_shutdown(stop_signal()).await?;
+    // The peer address is the sign-in limiter's client IP unless a trusted proxy names another.
+    let app = router(portal).into_make_service_with_connect_info::<SocketAddr>();
+    axum::serve(listener, app).with_graceful_shutdown(stop_signal()).await?;
     tracing::info!("portal stopped");
     Ok(())
 }

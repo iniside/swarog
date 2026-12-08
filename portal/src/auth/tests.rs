@@ -1,10 +1,12 @@
 //! Sign-in against the in-process fake issuer: the code flow end to end, and each way a
 //! callback or an ID token is refused.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::body::{to_bytes, Body};
+use axum::extract::connect_info::{ConnectInfo, MockConnectInfo};
 use axum::http::{header, Request, StatusCode};
 use axum::response::Response;
 use axum::Router;
@@ -13,6 +15,7 @@ use url::Url;
 
 use super::routes::safe_return_to;
 use super::{deadline, Timeouts, MAX_TOKEN_LIFETIME};
+use crate::limiter::Limiter;
 use crate::config::{self, Config};
 use crate::fake_issuer::{silent_issuer, FakeIssuer, Faults, HANDLE};
 use crate::session::{Capped, LOGIN_COOKIE, SESSION_COOKIE};
@@ -25,9 +28,12 @@ pub(super) fn config_for(issuer: &Url) -> Config {
     load(&vars).expect("config")
 }
 
+/// The TCP peer of a request that names none.
+const PEER: ([u8; 4], u16) = ([192, 0, 2, 1], 40000);
+
 pub(super) fn app_with(portal: Portal) -> (Router, Arc<Portal>) {
     let portal = Arc::new(portal);
-    (router(portal.clone()), portal)
+    (router(portal.clone()).layer(MockConnectInfo(SocketAddr::from(PEER))), portal)
 }
 
 pub(super) fn app(issuer: &FakeIssuer) -> (Router, Arc<Portal>) {
@@ -183,10 +189,10 @@ async fn an_id_token_failing_any_check_is_refused() {
 
 #[tokio::test]
 async fn a_token_endpoint_outage_is_the_retry_page() {
-    for json in [true, false] {
-        let fault = Faults { token_status: Some((StatusCode::SERVICE_UNAVAILABLE, json)), ..Faults::default() };
+    for error in [Some("temporarily_unavailable"), None] {
+        let fault = Faults { token_status: Some((StatusCode::SERVICE_UNAVAILABLE, error)), ..Faults::default() };
         let (response, portal, _issuer) = sign_in_with(fault, Timeouts::DEFAULT).await;
-        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "json body: {json}");
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "OAuth error: {error:?}");
         assert_eq!(portal.sessions.len(), 0);
         assert!(body(response).await.contains("Swarog is unreachable."));
     }
@@ -250,4 +256,68 @@ fn only_a_local_path_is_a_return_target() {
     for unsafe_target in [None, Some(""), Some("https://evil.example/"), Some("//evil.example/"), Some("/\\evil")] {
         assert_eq!(safe_return_to(unsafe_target), "/", "{unsafe_target:?}");
     }
+}
+
+/// `POST /login` from `peer` with these `X-Forwarded-For` lines.
+async fn start_from(app: &Router, peer: &str, forwarded: &[&str]) -> Response {
+    let mut request = Request::post("/login").header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    for line in forwarded {
+        request = request.header("x-forwarded-for", *line);
+    }
+    let mut request = request.body(Body::from("next=%2F")).unwrap();
+    request.extensions_mut().insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+    send(app, request).await
+}
+
+/// A portal whose issuer is `issuer`, with `trusted_proxies` and a limiter of `burst` sign-ins
+/// that never refills.
+fn limited(issuer: &FakeIssuer, trusted_proxies: Option<&str>, burst: u32) -> (Router, Arc<Portal>) {
+    let mut vars = complete();
+    vars.insert(config::ISSUER, issuer.issuer.to_string());
+    if let Some(list) = trusted_proxies {
+        vars.insert(config::TRUSTED_PROXIES, list.to_string());
+    }
+    let portal = Portal::new(load(&vars).unwrap(), Timeouts::DEFAULT).unwrap();
+    app_with(Portal { login_limiter: Limiter::new(0.0, burst, 16), ..portal })
+}
+
+#[tokio::test]
+async fn a_client_over_its_sign_in_limit_gets_429_and_stores_nothing() {
+    let issuer = FakeIssuer::start().await;
+    let (app, portal) = limited(&issuer, None, 2);
+    for _ in 0..2 {
+        assert_eq!(start_from(&app, "203.0.113.9:5000", &[]).await.status(), StatusCode::SEE_OTHER);
+    }
+    assert_eq!(portal.logins.len(), 2);
+
+    let response = start_from(&app, "203.0.113.9:5001", &[]).await;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.headers()[header::RETRY_AFTER], "1");
+    assert_eq!(set_cookie(&response, LOGIN_COOKIE), None, "no pre-login cookie");
+    assert!(body(response).await.contains("Too many sign-in attempts"));
+    assert_eq!(portal.logins.len(), 2, "no pre-login entry was stored");
+    assert_eq!(start_from(&app, "203.0.113.10:5000", &[]).await.status(), StatusCode::SEE_OTHER, "another peer");
+}
+
+#[tokio::test]
+async fn forwarded_for_is_ignored_from_an_untrusted_peer() {
+    let issuer = FakeIssuer::start().await;
+    let (app, portal) = limited(&issuer, Some("10.0.0.0/8"), 1);
+    assert_eq!(start_from(&app, "203.0.113.9:5000", &["198.51.100.1"]).await.status(), StatusCode::SEE_OTHER);
+    let spoofed = start_from(&app, "203.0.113.9:5000", &["198.51.100.2"]).await;
+    assert_eq!(spoofed.status(), StatusCode::TOO_MANY_REQUESTS, "the peer is the client, whatever the header says");
+    assert_eq!(portal.logins.len(), 1);
+}
+
+#[tokio::test]
+async fn forwarded_for_names_the_client_behind_a_trusted_proxy() {
+    let issuer = FakeIssuer::start().await;
+    let (app, portal) = limited(&issuer, Some("10.0.0.0/8, 192.0.2.7"), 1);
+    for client in ["198.51.100.1", "198.51.100.2"] {
+        let response = start_from(&app, "10.1.2.3:5000", &[client]).await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER, "{client} has its own limit");
+    }
+    let spoofed_left = start_from(&app, "192.0.2.7:5000", &["198.51.100.2, 198.51.100.1"]).await;
+    assert_eq!(spoofed_left.status(), StatusCode::TOO_MANY_REQUESTS, "the proxy's rightmost hop is the client");
+    assert_eq!(portal.logins.len(), 2);
 }

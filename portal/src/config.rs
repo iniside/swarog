@@ -2,9 +2,10 @@
 //! or unusable required value fails startup. The client secret comes from the environment
 //! only (never argv) and never reaches a log: [`ClientSecret`] prints redacted.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
+use ipnet::{IpNet, Ipv4Net, Ipv6Net};
 use url::Url;
 
 /// The issuer URL of Swarog's OIDC provider (`.../accounts/oidc`).
@@ -27,6 +28,10 @@ pub(crate) const CLONE_HOST: &str = "PORTAL_CLONE_HOST";
 pub(crate) const LISTEN_ADDR: &str = "PORTAL_LISTEN_ADDR";
 /// `0`, `false` or `off` drops the Secure flag of the portal's cookies (local development).
 pub(crate) const COOKIE_SECURE: &str = "PORTAL_COOKIE_SECURE";
+/// Optional comma-separated CIDRs or IPs of the proxies whose `X-Forwarded-For` names the client.
+pub(crate) const TRUSTED_PROXIES: &str = "PORTAL_TRUSTED_PROXIES";
+/// Optional name of the deployment, shown on the sign-in page and in the shell.
+pub(crate) const DEPLOYMENT_NAME: &str = "PORTAL_DEPLOYMENT_NAME";
 
 /// The portal's configuration.
 #[derive(Debug)]
@@ -37,9 +42,12 @@ pub(crate) struct Config {
     pub(crate) redirect_uri: Url,
     pub(crate) lore_grpc_url: Url,
     pub(crate) lore_grpc_ca_file: Option<PathBuf>,
+    #[expect(dead_code, reason = "the repository page (step 5) shows it")]
     pub(crate) clone_host: String,
     pub(crate) listen: SocketAddr,
     pub(crate) cookie_secure: bool,
+    pub(crate) trusted_proxies: Vec<IpNet>,
+    pub(crate) deployment_name: Option<String>,
 }
 
 /// The client secret; its `Debug` never prints the value.
@@ -113,6 +121,11 @@ impl Config {
                 return Err(invalid(COOKIE_SECURE, format!("`{other}` is not 0/false/off or 1/true/on")));
             }
         };
+        let trusted_proxies = match value(TRUSTED_PROXIES) {
+            Some(list) => trusted_proxies(&list).map_err(|reason| invalid(TRUSTED_PROXIES, reason))?,
+            None => Vec::new(),
+        };
+        let deployment_name = value(DEPLOYMENT_NAME);
         Ok(Config {
             issuer,
             client_id,
@@ -123,6 +136,24 @@ impl Config {
             clone_host,
             listen,
             cookie_secure,
+            trusted_proxies,
+            deployment_name,
         })
     }
+}
+
+/// The networks of `list`: comma-separated CIDRs or IPs (a bare IP is that one host); blank
+/// items are skipped and any other item that does not parse is an error.
+fn trusted_proxies(list: &str) -> Result<Vec<IpNet>, String> {
+    let item = |item: &str| -> Result<IpNet, String> {
+        if let Ok(net) = item.parse::<IpNet>() {
+            return Ok(net);
+        }
+        match item.parse::<IpAddr>() {
+            Ok(IpAddr::V4(ip)) => Ok(IpNet::V4(Ipv4Net::from(ip))),
+            Ok(IpAddr::V6(ip)) => Ok(IpNet::V6(Ipv6Net::from(ip))),
+            Err(_) => Err(format!("`{item}` is not a CIDR or an IP")),
+        }
+    };
+    list.split(',').map(str::trim).filter(|item| !item.is_empty()).map(item).collect()
 }

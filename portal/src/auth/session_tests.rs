@@ -202,9 +202,18 @@ async fn two_requests_due_together_refresh_once_and_the_session_survives() {
 
 #[tokio::test]
 async fn an_issuer_outage_keeps_the_session_and_answers_the_retry_page_once_the_token_expires() {
-    let outages = [("503", StatusCode::SERVICE_UNAVAILABLE), ("429 with no OAuth body", StatusCode::TOO_MANY_REQUESTS)];
-    for (name, status) in outages {
-        let outage = Faults { token_status: Some((status, false)), ..Faults::default() };
+    // A 429 is an outage whatever its body, and so are `temporarily_unavailable` and `slow_down`
+    // whatever the status (owner decision Q7).
+    let outages = [
+        ("503", StatusCode::SERVICE_UNAVAILABLE, None),
+        ("429 with no OAuth body", StatusCode::TOO_MANY_REQUESTS, None),
+        ("429 invalid_grant", StatusCode::TOO_MANY_REQUESTS, Some("invalid_grant")),
+        ("429 slow_down", StatusCode::TOO_MANY_REQUESTS, Some("slow_down")),
+        ("400 temporarily_unavailable", StatusCode::BAD_REQUEST, Some("temporarily_unavailable")),
+        ("400 slow_down", StatusCode::BAD_REQUEST, Some("slow_down")),
+    ];
+    for (name, status, error) in outages {
+        let outage = Faults { token_status: Some((status, error)), ..Faults::default() };
         let issuer = FakeIssuer::start().await;
         let (app, portal) = app(&issuer);
         let id = sign_in(&app).await;
@@ -268,4 +277,25 @@ async fn a_full_exchange_cache_drops_expired_tokens_first_then_everything() {
     let exchanged = session.exchanged.lock().unwrap();
     let left: Vec<&String> = exchanged.keys().collect();
     assert_eq!(left, vec!["second-new"], "with every token live the cache starts over");
+}
+
+#[tokio::test]
+async fn any_other_oauth_error_on_a_refresh_ends_the_session() {
+    let refusals = [
+        (StatusCode::BAD_REQUEST, "invalid_grant"),
+        (StatusCode::UNAUTHORIZED, "invalid_client"),
+        (StatusCode::BAD_REQUEST, "access_denied"),
+    ];
+    for (status, error) in refusals {
+        let issuer = FakeIssuer::start().await;
+        let (app, portal) = app(&issuer);
+        let id = sign_in(&app).await;
+        let session = session(&portal, &id);
+        let expires = session.login.lock().await.expires;
+        issuer.set_faults(Faults { token_status: Some((status, Some(error))), ..Faults::default() });
+
+        let fresh = keep_fresh(&portal, &id, &session, || expires - REFRESH_MARGIN).await;
+        assert!(matches!(fresh, Fresh::Ended), "{status} {error}");
+        assert_eq!(portal.sessions.len(), 0, "{status} {error}");
+    }
 }

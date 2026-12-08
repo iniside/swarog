@@ -1,7 +1,7 @@
 //! The page templates: one minijinja environment, HTML autoescape on every template, and
 //! the shell (sidebar, top bar, main area) taken from the portal mockups' common frame.
 
-use minijinja::{context, AutoEscape, Environment, UndefinedBehavior};
+use minijinja::{context, AutoEscape, Environment, UndefinedBehavior, Value};
 use serde::Serialize;
 
 use crate::config::Config;
@@ -33,9 +33,11 @@ pub(crate) struct Views {
 }
 
 impl Views {
-    /// Compiles every template; a template that does not compile fails startup.
-    pub(crate) fn new() -> Result<Self, minijinja::Error> {
+    /// Compiles every template; a template that does not compile fails startup. Every template
+    /// sees `deployment`, the configured deployment name or none (rendered "—").
+    pub(crate) fn new(deployment: Option<&str>) -> Result<Self, minijinja::Error> {
         let mut env = Environment::new();
+        env.add_global("deployment", Value::from(deployment.map(str::to_string)));
         env.set_auto_escape_callback(|_| AutoEscape::Html);
         env.set_undefined_behavior(UndefinedBehavior::SemiStrict);
         env.add_template("shell.html", include_str!("templates/shell.html"))?;
@@ -59,7 +61,6 @@ impl Views {
         let next: String = url::form_urlencoded::byte_serialize(return_to.as_bytes()).collect();
         let retry = format!("/login?next={next}");
         self.env.get_template("sign-in.html")?.render(context! {
-            deployment => config.clone_host,
             issuer_host => config.issuer.host_str().unwrap_or_default(),
             error,
             next => return_to,

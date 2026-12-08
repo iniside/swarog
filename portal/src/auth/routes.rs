@@ -1,12 +1,13 @@
 //! The sign-in and sign-out routes, and the layer that keeps a session's login fresh and sends
 //! a request without a live session to `/login`.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Instant;
 
-use axum::extract::{Query, Request, State};
-use axum::http::header::SET_COOKIE;
-use axum::http::{HeaderValue, StatusCode};
+use axum::extract::{ConnectInfo, Query, Request, State};
+use axum::http::header::{RETRY_AFTER, SET_COOKIE};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{AppendHeaders, Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
@@ -17,6 +18,7 @@ use serde::Deserialize;
 use super::refresh::{keep_fresh, Fresh};
 use super::{deadline, AuthError};
 use crate::config::CALLBACK_PATH;
+use crate::limiter::client_ip;
 use crate::session::{random_token, Login, PreLogin, Session, LOGIN_COOKIE, LOGIN_TTL, SESSION_COOKIE};
 use crate::Portal;
 
@@ -91,7 +93,22 @@ async fn sign_in_page(State(portal): State<Arc<Portal>>, Query(query): Query<Ret
 }
 
 /// Opens a sign-in in flight under a fresh pre-login cookie and sends the browser to the issuer.
-async fn start(State(portal): State<Arc<Portal>>, Form(form): Form<ReturnTo>) -> Response {
+/// A client over its sign-in limit (owner decision Q2) gets 429 and nothing is stored.
+async fn start(
+    State(portal): State<Arc<Portal>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Form(form): Form<ReturnTo>,
+) -> Response {
+    let forwarded = headers.get_all("x-forwarded-for").iter().filter_map(|value| value.to_str().ok());
+    let client = client_ip(peer.ip(), forwarded, &portal.config.trusted_proxies);
+    if !portal.login_limiter.allow(client, Instant::now()) {
+        tracing::warn!("sign-in refused: {client} is over its sign-in limit");
+        let message = "Too many sign-in attempts from your address. Wait a moment.";
+        let return_to = safe_return_to(form.next.as_deref());
+        let retry = AppendHeaders([(RETRY_AFTER, HeaderValue::from_static("1"))]);
+        return (retry, page(&portal, StatusCode::TOO_MANY_REQUESTS, Some(message), &return_to)).into_response();
+    }
     let login = PreLogin {
         state: random_token(),
         nonce: random_token(),

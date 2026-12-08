@@ -1,0 +1,112 @@
+//! The per-client limit on starting a sign-in (`POST /login`, owner decision Q2): a token bucket per
+//! client IP, as the admin's login limiter (5 a second, a burst of 20). The client IP is the TCP
+//! peer, or the `X-Forwarded-For` hop a configured trusted proxy names ([`client_ip`]). The bucket
+//! map is capped: a full bucket admits exactly what a new one would, so at the cap the full buckets
+//! are dropped (at most once a [`SWEEP_EVERY`]), and a new IP that still finds the map full is refused.
+
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use ipnet::IpNet;
+
+/// Sign-ins a client IP may start per second once its burst is spent.
+pub(crate) const LOGIN_RATE: f64 = 5.0;
+/// Sign-ins a client IP may start at once.
+pub(crate) const LOGIN_BURST: u32 = 20;
+/// The most client IPs the limiter tracks at once.
+pub(crate) const MAX_CLIENTS: usize = 65_536;
+/// The least time between two sweeps of the full map.
+const SWEEP_EVERY: Duration = Duration::from_secs(1);
+
+struct Bucket {
+    tokens: f64,
+    last: Instant,
+}
+
+struct Buckets {
+    by_ip: HashMap<IpAddr, Bucket>,
+    last_sweep: Option<Instant>,
+}
+
+/// A token bucket per client IP: `rate` tokens a second up to `burst`, one spent per admitted call.
+pub(crate) struct Limiter {
+    rate: f64,
+    burst: f64,
+    max_clients: usize,
+    buckets: Mutex<Buckets>,
+}
+
+impl Limiter {
+    pub(crate) fn new(rate: f64, burst: u32, max_clients: usize) -> Self {
+        let buckets = Buckets { by_ip: HashMap::new(), last_sweep: None };
+        Limiter { rate, burst: f64::from(burst), max_clients, buckets: Mutex::new(buckets) }
+    }
+
+    /// The sign-in limiter: [`LOGIN_RATE`], [`LOGIN_BURST`], [`MAX_CLIENTS`].
+    pub(crate) fn login() -> Self {
+        Self::new(LOGIN_RATE, LOGIN_BURST, MAX_CLIENTS)
+    }
+
+    /// Whether `ip` may go on at `now`, spending one of its tokens; a new IP starts with a full
+    /// bucket. `now` must not go backwards for one IP (an earlier `now` refills nothing).
+    pub(crate) fn allow(&self, ip: IpAddr, now: Instant) -> bool {
+        let (rate, burst) = (self.rate, self.burst);
+        let refilled = |bucket: &Bucket| {
+            (bucket.tokens + now.saturating_duration_since(bucket.last).as_secs_f64() * rate).min(burst)
+        };
+        let mut buckets = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
+        if !buckets.by_ip.contains_key(&ip) && buckets.by_ip.len() >= self.max_clients {
+            if buckets.last_sweep.is_none_or(|last| now.saturating_duration_since(last) >= SWEEP_EVERY) {
+                buckets.last_sweep = Some(now);
+                buckets.by_ip.retain(|_, bucket| refilled(bucket) < burst);
+            }
+            if buckets.by_ip.len() >= self.max_clients {
+                return false;
+            }
+        }
+        let bucket = buckets.by_ip.entry(ip).or_insert(Bucket { tokens: burst, last: now });
+        bucket.tokens = refilled(bucket);
+        bucket.last = bucket.last.max(now);
+        if bucket.tokens >= 1.0 {
+            bucket.tokens -= 1.0;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// How many client IPs hold a bucket.
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.buckets.lock().unwrap().by_ip.len()
+    }
+}
+
+/// The client behind a request from `peer`: `peer` itself unless it is in `trusted`; then the
+/// rightmost hop of `forwarded` (the `X-Forwarded-For` lines, in order) that parses and is not
+/// trusted, else `peer`. A hop the client wrote sits left of every hop a trusted proxy appended,
+/// so it is never chosen over the proxy's own view of the client.
+pub(crate) fn client_ip<'a>(
+    peer: IpAddr,
+    forwarded: impl DoubleEndedIterator<Item = &'a str>,
+    trusted: &[IpNet],
+) -> IpAddr {
+    let peer = peer.to_canonical();
+    let is_trusted = |ip: &IpAddr| trusted.iter().any(|net| net.contains(ip));
+    if !is_trusted(&peer) {
+        return peer;
+    }
+    forwarded
+        .rev()
+        .flat_map(|line| line.rsplit(','))
+        .filter_map(|hop| hop.trim().parse::<IpAddr>().ok())
+        .map(|ip| ip.to_canonical())
+        .find(|ip| !is_trusted(ip))
+        .unwrap_or(peer)
+}
+
+#[cfg(test)]
+#[path = "limiter_tests.rs"]
+mod tests;

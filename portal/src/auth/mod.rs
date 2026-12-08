@@ -105,6 +105,31 @@ struct IdClaims {
     preferred_username: String,
 }
 
+/// OAuth error codes that say "not now" rather than "no": the call may succeed later unchanged.
+const NOT_NOW: [&str; 2] = ["temporarily_unavailable", "slow_down"];
+
+/// What a non-success answer from the issuer's `endpoint` means. A 5xx, a 429, or an OAuth
+/// error in [`NOT_NOW`] (whatever the status) is an outage, never a refusal (D4 erratum, owner
+/// decision Q7); any other OAuth error is a refusal; an answer with no OAuth error is `no_body`.
+async fn failure(
+    endpoint: &str,
+    response: reqwest::Response,
+    no_body: impl FnOnce(String) -> AuthError,
+) -> AuthError {
+    let status = response.status();
+    let outage = || AuthError::Unreachable(format!("{endpoint} answered {status}"));
+    if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return outage();
+    }
+    match response.json::<OAuthError>().await {
+        Ok(refusal) if NOT_NOW.contains(&refusal.error.as_str()) => {
+            AuthError::Unreachable(format!("{endpoint} answered {status} {}", refusal.error))
+        }
+        Ok(refusal) => AuthError::Refused(refusal.error),
+        Err(_) => no_body(format!("{endpoint} answered {status}")),
+    }
+}
+
 /// The issuer as the portal's confidential client sees it.
 pub(crate) struct Issuer {
     http: reqwest::Client,
@@ -210,36 +235,22 @@ impl Issuer {
             ("client_secret", config.client_secret.expose()),
         ];
         let response = self.http.post(endpoint).form(&form).send().await?;
-        let status = response.status();
-        if status.is_server_error() {
-            return Err(AuthError::Unreachable(format!("revocation endpoint answered {status}")));
-        }
-        if !status.is_success() {
-            return Err(match response.json::<OAuthError>().await {
-                Ok(refusal) => AuthError::Refused(refusal.error),
-                Err(_) => AuthError::Invalid(format!("revocation endpoint answered {status}")),
-            });
+        if !response.status().is_success() {
+            return Err(failure("revocation endpoint", response, AuthError::Invalid).await);
         }
         Ok(())
     }
 
     /// One call to the token endpoint with `grant` and the client's credentials: the tokens, the
-    /// OAuth error code of a refusal, or an outage. A 5xx is an outage whatever its body says.
+    /// OAuth error code of a refusal, or an outage ([`failure`]).
     async fn token_call(&self, config: &Config, grant: &[(&str, &str)]) -> Result<Tokens, AuthError> {
         let endpoint = &self.discovery(config).await?.token_endpoint;
         let mut form = grant.to_vec();
         form.extend([("client_id", config.client_id.as_str()), ("client_secret", config.client_secret.expose())]);
         let response = self.http.post(endpoint).form(&form).send().await?;
-        let status = response.status();
-        if status.is_server_error() {
-            return Err(AuthError::Unreachable(format!("token endpoint answered {status}")));
-        }
-        if !status.is_success() {
-            return Err(match response.json::<OAuthError>().await {
-                Ok(refusal) => AuthError::Refused(refusal.error),
-                // No OAuth answer (a 429, a proxy's page): the issuer is not refusing this grant.
-                Err(_) => AuthError::Unreachable(format!("token endpoint answered {status}")),
-            });
+        if !response.status().is_success() {
+            // No OAuth answer (a proxy's page): the issuer is not refusing this grant.
+            return Err(failure("token endpoint", response, AuthError::Unreachable).await);
         }
         Ok(response.json().await?)
     }

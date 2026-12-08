@@ -21,7 +21,8 @@ pub(crate) enum Fresh {
 /// [`REFRESH_MARGIN`] of `clock()`, and moves the session's deadline with it. The time is read
 /// once the login lock is held, so a request that waited behind another's refresh judges the
 /// login as that refresh left it, at the time it got the lock. An issuer outage (a timeout, no
-/// connection, a 5xx or a 4xx with no OAuth error) keeps the session: the request goes on while
+/// connection, a 5xx, a 429, an OAuth `temporarily_unavailable` or `slow_down`, or a 4xx with no
+/// OAuth error) keeps the session: the request goes on while
 /// the old access token lives, else it gets the retry page. A refused or unusable refresh, or an
 /// expired login with no refresh token, ends the session.
 pub(crate) async fn keep_fresh(portal: &Portal, id: &str, session: &Session, clock: impl Fn() -> Instant) -> Fresh {

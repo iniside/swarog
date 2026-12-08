@@ -54,9 +54,9 @@ pub(crate) struct Faults {
     pub(crate) expired: bool,
     /// The access token's `expires_in`.
     pub(crate) expires_in: Option<u64>,
-    /// The token endpoint answers this status, with `{"error": "temporarily_unavailable"}` when
-    /// the flag is set and an empty body otherwise.
-    pub(crate) token_status: Option<(StatusCode, bool)>,
+    /// The token endpoint answers this status, with `{"error": <code>}` when a code is given and
+    /// an empty body otherwise.
+    pub(crate) token_status: Option<(StatusCode, Option<&'static str>)>,
     /// The token endpoint never answers.
     pub(crate) token_stall: bool,
     /// Every refresh is `invalid_grant`.
@@ -235,8 +235,11 @@ async fn token(State(fake): State<Arc<Fake>>, Form(form): Form<HashMap<String, S
     if stall {
         tokio::time::sleep(Duration::from_secs(600)).await;
     }
-    if let Some((status, json)) = status {
-        return if json { refusal(status, "temporarily_unavailable") } else { status.into_response() };
+    if let Some((status, error)) = status {
+        return match error {
+            Some(error) => refusal(status, error),
+            None => status.into_response(),
+        };
     }
     match param("grant_type") {
         Some("authorization_code") => code_grant(&fake, &form),

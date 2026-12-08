@@ -122,12 +122,53 @@ async fn assets_are_served_with_their_content_type() {
 #[test]
 fn the_shell_escapes_what_it_renders() {
     let user = User::new("<b>aiko</b>.tanaka", "csrf\"token");
-    let page = Views::new().unwrap().shell("<script>x</script>", Some(&user)).unwrap();
+    let page = Views::new(Some("<i>prod</i>")).unwrap().shell("<script>x</script>", Some(&user)).unwrap();
     assert!(page.contains("<title>Lore Portal: &lt;script&gt;x"), "{page}");
     assert!(!page.contains("<script>x</script>"));
     assert!(page.contains(r#"href="/assets/bundle.css""#));
     assert!(page.contains("&lt;b&gt;aiko&lt;&#x2f;b&gt;.tanaka"), "{page}");
     assert!(page.contains(r#"name="csrf" value="csrf&quot;token""#), "{page}");
+    assert!(page.contains(r#"<div class="brand-sub">&lt;i&gt;prod&lt;&#x2f;i&gt;</div>"#), "{page}");
     assert_eq!(User::new("aiko.tanaka", "").initials, "AT");
     assert_eq!(User::new("Name#1234", "").initials, "N");
+}
+
+#[test]
+fn trusted_proxies_take_cidrs_and_ips_and_refuse_anything_else() {
+    assert!(load(&complete()).unwrap().trusted_proxies.is_empty());
+    let mut vars = complete();
+    vars.insert(config::TRUSTED_PROXIES, " 10.0.0.0/8, ,192.0.2.7, fd00::/8 ".to_string());
+    let trusted: Vec<String> = load(&vars).unwrap().trusted_proxies.iter().map(ToString::to_string).collect();
+    assert_eq!(trusted, ["10.0.0.0/8", "192.0.2.7/32", "fd00::/8"]);
+    for malformed in ["10.0.0.0/33", "proxy.example", "10.0.0.0/8;192.0.2.7"] {
+        vars.insert(config::TRUSTED_PROXIES, malformed.to_string());
+        match load(&vars) {
+            Err(ConfigError::Invalid { name, .. }) => assert_eq!(name, config::TRUSTED_PROXIES, "{malformed}"),
+            other => panic!("{malformed}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn the_deployment_name_is_optional_and_blank_is_unset() {
+    assert_eq!(load(&complete()).unwrap().deployment_name, None);
+    let mut vars = complete();
+    vars.insert(config::DEPLOYMENT_NAME, "   ".to_string());
+    assert_eq!(load(&vars).unwrap().deployment_name, None);
+    vars.insert(config::DEPLOYMENT_NAME, " emberline-prod ".to_string());
+    assert_eq!(load(&vars).unwrap().deployment_name.as_deref(), Some("emberline-prod"));
+}
+
+#[tokio::test]
+async fn the_sign_in_page_and_the_shell_name_the_deployment_or_show_a_dash() {
+    let mut vars = complete();
+    vars.insert(config::DEPLOYMENT_NAME, "emberline-prod".to_string());
+    let named = Portal::new(load(&vars).unwrap(), Timeouts::DEFAULT).unwrap();
+    let unnamed = Portal::new(load(&complete()).unwrap(), Timeouts::DEFAULT).unwrap();
+    for (portal, shown) in [(named, "emberline-prod"), (unnamed, "—")] {
+        let sign_in = portal.views.sign_in(&portal.config, None, "/").unwrap();
+        assert!(sign_in.contains(&format!(r#"font-size: 11px">{shown}</div>"#)), "{sign_in}");
+        let shell = portal.views.shell("Repositories", None).unwrap();
+        assert!(shell.contains(&format!(r#"<div class="brand-sub">{shown}</div>"#)), "{shell}");
+    }
 }

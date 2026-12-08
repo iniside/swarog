@@ -17,6 +17,8 @@ anyhow = { workspace = true }
 axum = { workspace = true }
 axum-extra = { workspace = true }
 base64 = { workspace = true }
+# The trusted-proxy networks of the sign-in limiter's client IP rule.
+ipnet = { workspace = true }
 jsonwebtoken = { workspace = true }
 # Lore content leaves: LZ4 raw blocks and Zstd frames, decoded in pure Rust (D7).
 lz4_flex = { workspace = true }
