@@ -1,5 +1,5 @@
-//! `[RV1]`-`[RV5]` (tag `m` in the monolith): review's merge requests (review-module step 10h),
-//! and `[DL16]`: review's purge of a deleted player.
+//! `[RV1]`-`[RV7]` (tag `m` in the monolith): review's merge requests (review-module step 10h), their
+//! inbox rows (review-notifications step 11e), and `[DL16]`: review's purge of a deleted player.
 //!
 //! The at-risk path is the split's crossings. Every op goes through gateway-svc's front door
 //! Remote to review-svc, which asks authz-svc for `read` on the repository, accounts-svc's
@@ -36,6 +36,18 @@
 //!   create-queued source re-check still pending at the move would read main at M, walk and mark
 //!   MR1 merged with no `lore.branch_pushed` delivery at all. The cursor only records which leg
 //!   failed (no delivery vs. a handler that did nothing); `merged` already implies it.
+//! - [RV6] notifications' `notifications.review-opened.v1` cursor at or past MR1's `review.opened`
+//!   (in the split notifications-svc pulls review-svc's event off the shared log), then the
+//!   reviewer's `/notifications/list` through the front door holds exactly one
+//!   `review.requested` row: subject MR1, the author's handle, the repository, MR1's title.
+//! - [RV7] the author comments on MR2 mentioning the reviewer by handle -> 201, the
+//!   `review.commented` naming the reviewer in `mentioned_ids`, its delivery cursor at or past
+//!   it; the reviewer's list holds exactly one MR2 row, `review.mentioned` with the author's
+//!   handle and the comment, and the author's list none for MR2. The author is MR2's author, so
+//!   the comment's fan names them as a participant by construction and only the actor rule keeps
+//!   their inbox clean; their `review.commented` row for RV2's comment on MR1 shows the list read
+//!   is the inbox the deliveries write. Both checks wait on the cursor, not on a row appearing: a
+//!   delivery commits its rows in the transaction that moves it, so the counts are final.
 //! - [RV0] / [RV0m] report a fault no check records: a refused fixture write or a failed read.
 //!
 //! The revisions are built here with Lore's state header (restated from
@@ -57,6 +69,11 @@
 //!   `revision_lists=0`); RV1-RV4 and DL16 in both topologies green; 440 passed, 38 failed: 36
 //!   expected, 2 new, 0 stale. Without the drain a create-queued check could still mark MR1 merged
 //!   here.
+//! - (2026-12-08, step 11e; its green run 446 passed, 36 failed, all expected) notifications'
+//!   `review.opened` and `review.commented` handlers in `modules/notifications/src/lib.rs` each fed
+//!   `deliver_fan` an empty `Fan`: RV6, RV7, RV6m and RV7m red (cursors delivered=1, the reviewer's
+//!   inbox only its starter `wallet.credit`, the author's without RV2's `review.commented`); RV1-RV5
+//!   and DL16 in both topologies green; 442 passed, 40 failed: 36 expected, 4 new, 0 stale.
 //!
 //! Not break-run, each by its assertion: RV1 catches a create that fails the crossing, stores
 //! heads other than S1/S2 and T0, drops the named reviewer or skips `review.opened` (that `open`
@@ -78,7 +95,7 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
 use crate::lore_bridge_checks::{events, hex, id, poll_events, wire_branch, FakeLore, Repo};
-use crate::{cursor_at_or_past, friends_call, friends_player, pass_nonce, Ctx, FriendPlayer, Proof};
+use crate::{cursor_at_or_past, friends_call, friends_player, inbox_page, pass_nonce, Ctx, FriendPlayer, Proof};
 
 /// The authz kind of a Lore repository, whose `read` every review op needs.
 const KIND: &str = "lore";
@@ -394,7 +411,97 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
             && text(&merged_view, "/merge_request/state") == STATE_MERGED,
         format!("pushed={pushed:?} delivered={delivered} merged={merged:?} mr1={mr1_merged:?} mr2={mr2_after:?} revision_lists={revision_lists} get={merged_get_code}"),
     );
+
+    // ---- [RV6] review.opened -> B's inbox, read through the front door ------------------------
+    // notifications pulls review's review.opened off the shared log (another process in the
+    // split); once its cursor is at or past MR1's event, every row that event makes is there.
+    let opened_delivered = match opened_mr1 {
+        Some((event_id, _)) => inbox_delivered(pool, "notifications.review-opened.v1", event_id).await,
+        None => 0,
+    };
+    let (b_code, b_rows) = inbox(ctx, front, &b).await?;
+    let requested: Vec<&Row> = b_rows.iter().filter(|row| row.0 == "review.requested").collect();
+    let want_requested = (
+        "review.requested".to_string(), mr1.clone(), a.handle.clone(), repo.clone(), "Merge feature".to_string(), String::new(),
+    );
+    p.check(
+        &format!("[RV6{tag}] MR1 opened (not a draft) naming B -> notifications delivered review.opened and B's /notifications/list holds exactly one review.requested row: subject MR1, A's handle, the repository, MR1's title"),
+        opened_delivered == 1 && b_code == 200 && requested == vec![&want_requested],
+        format!("delivered={opened_delivered} code={b_code} rows={b_rows:?}"),
+    );
+
+    // ---- [RV7] A mentions B in a comment on MR2 ---------------------------------------------
+    // A is MR2's author, so the comment's fan names A as a participant: only the actor rule keeps
+    // A's inbox free of it. B is no reviewer of MR2, so B's one row comes from the mention alone.
+    let mention = format!("@{} can you check the lighting?", b.handle);
+    let (mention_code, mention_body) = friends_call(ctx, front, &a.token, Method::POST, &format!("/review/merge-requests/{mr2}/comments"),
+        Some(json!({ "body": &mention, "file": "", "line": 0, "revision": "", "thread_root": "" }))).await?;
+    let mention_comment = text(&mention_body, "/id").to_string();
+    let commented_all = poll_events(pool, "review.commented", &repo, 2).await?;
+    let mention_event = commented_all.iter().find(|(_, e)| !mention_comment.is_empty() && text(e, "/comment_id") == mention_comment);
+    let mention_delivered = match mention_event {
+        Some((event_id, _)) => inbox_delivered(pool, "notifications.review-commented.v1", event_id).await,
+        None => 0,
+    };
+    // B's RV2 comment on MR1 is the other review.commented; its row in A's inbox shows A's
+    // inbox is read and delivered to, so A's empty MR2 list is not an unread inbox.
+    let rv2_delivered = match commented.first() {
+        Some((event_id, _)) => inbox_delivered(pool, "notifications.review-commented.v1", event_id).await,
+        None => 0,
+    };
+    let (b_code, b_rows) = inbox(ctx, front, &b).await?;
+    let (a_code, a_rows) = inbox(ctx, front, &a).await?;
+    let b_on_mr2: Vec<&Row> = b_rows.iter().filter(|row| row.1 == mr2).collect();
+    let a_on_mr2: Vec<&Row> = a_rows.iter().filter(|row| row.1 == mr2).collect();
+    let a_commented_mr1 = a_rows.iter().filter(|row| row.0 == "review.commented" && row.1 == mr1 && row.2 == b.handle).count();
+    let want_mentioned =
+        ("review.mentioned".to_string(), mr2.clone(), a.handle.clone(), repo.clone(), "Merge other".to_string(), mention.clone());
+    p.check(
+        &format!("[RV7{tag}] A comments on MR2 mentioning B -> 201, notifications delivered the review.commented (mentioned_ids [B]); B's list holds exactly one MR2 row, review.mentioned with A's handle and the comment, and A's list none for MR2 (A, the author, is the actor) while it holds B's RV2 review.commented on MR1"),
+        mention_code == 201
+            && mention_event.is_some_and(|(_, e)| e["mentioned_ids"] == json!([b.player_id]))
+            && mention_delivered == 1
+            && rv2_delivered == 1
+            && b_code == 200
+            && b_on_mr2 == vec![&want_mentioned]
+            && a_code == 200
+            && a_on_mr2.is_empty()
+            && a_commented_mr1 == 1,
+        format!("code={mention_code} body={mention_body} event={mention_event:?} delivered={mention_delivered}/{rv2_delivered} b={b_code} {b_rows:?} a={a_code} {a_rows:?}"),
+    );
     Ok(())
+}
+
+/// `(kind, subject, actor_handle, repository, title, body)` of one inbox row.
+type Row = (String, String, String, String, String, String);
+
+/// Every row of `player`'s inbox, read as that player through `front`'s `/notifications/list`
+/// (one page: the pass's players hold a handful of rows), with the status.
+async fn inbox(ctx: &Ctx, front: &str, player: &FriendPlayer) -> Result<(u16, Vec<Row>)> {
+    let (code, items, _) = inbox_page(ctx, front, &player.token, "", 50).await?;
+    let field = |item: &Value, key: &str| item[key].as_str().unwrap_or_default().to_string();
+    let rows = items
+        .iter()
+        .map(|item| {
+            (field(item, "kind"), field(item, "subject"), field(item, "actor_handle"), field(item, "repository"), field(item, "title"),
+                field(item, "body"))
+        })
+        .collect();
+    Ok((code, rows))
+}
+
+/// 1 once notifications' `subscription_id` cursor is at or past `event_id`, else what
+/// [`cursor_at_or_past`] answers after [`WAIT`]. A delivery commits its inbox rows in the
+/// transaction that moves the cursor, so a 1 means every row of that event is readable.
+async fn inbox_delivered(pool: &PgPool, subscription_id: &str, event_id: &str) -> i64 {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let at = cursor_at_or_past(pool, subscription_id, event_id).await;
+        if at == 1 || Instant::now() >= deadline {
+            return at;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
 }
 
 /// The `[DL16]` fixture, seeded by SQL BEFORE the delete in a repository of this pass: `s`
