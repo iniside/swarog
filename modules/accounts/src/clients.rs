@@ -28,7 +28,8 @@ pub(crate) const MAX_REDIRECT_URI_BYTES: usize = 512;
 pub(crate) const DEFAULT_GRANTS: [&str; 3] = [PASSWORD, GUEST, REFRESH_TOKEN];
 
 /// The only grants a confidential client may hold.
-pub(crate) const CONFIDENTIAL_GRANTS: [&str; 4] = [AUTHORIZATION_CODE, REFRESH_TOKEN, TOKEN_EXCHANGE, CLIENT_CREDENTIALS];
+pub(crate) const CONFIDENTIAL_GRANTS: [&str; 4] =
+    [AUTHORIZATION_CODE, REFRESH_TOKEN, TOKEN_EXCHANGE, CLIENT_CREDENTIALS];
 
 /// The bounds of a client's device code lifetime, and the lifetime a client is created with.
 pub(crate) const MIN_DEVICE_CODE_TTL_SECS: i32 = 2 * 60;

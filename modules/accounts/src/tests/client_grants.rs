@@ -4,7 +4,9 @@
 
 use super::*;
 
-use accountsapi::grant_types::{AUTHORIZATION_CODE, CLIENT_CREDENTIALS, GUEST, PASSWORD, REFRESH_TOKEN};
+use accountsapi::grant_types::{
+    AUTHORIZATION_CODE, CLIENT_CREDENTIALS, DEVICE_CODE, GUEST, PASSWORD, REFRESH_TOKEN, TOKEN_EXCHANGE,
+};
 
 fn assert_invalid_client(err: Error, what: &str) {
     assert_eq!(err.status, opsapi::Status::Unauthorized, "{what}: {err:?}");
@@ -351,15 +353,18 @@ async fn boot_refusal_fires_on_a_clients_table_missing_a_column() {
     crate::refuse_stale_clients(&pool, "accounts").await.unwrap();
 }
 
-/// `client_credentials` is for a confidential client only: a public client whose row lists it (a
-/// row the portal refuses, written here by SQL) is not allowed it, a confidential one is, and the
-/// confidential one is still refused a public grant its row lists.
+/// `client_credentials` is for a confidential client only, and a confidential client is allowed
+/// only `authorization_code`, `client_credentials` and token exchange: a public client whose row
+/// lists `client_credentials` (a row the portal refuses, written here by SQL) is not allowed it,
+/// and a confidential client is refused every public grant its row lists and a provider login
+/// (no grant).
 #[tokio::test(flavor = "multi_thread")]
-async fn only_a_confidential_client_is_allowed_client_credentials() {
+async fn a_confidential_client_is_allowed_only_confidential_grants() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let public = insert_client(&pool, &[PASSWORD, CLIENT_CREDENTIALS]).await;
-    let confidential = insert_client(&pool, &[PASSWORD, CLIENT_CREDENTIALS]).await;
+    let listed = [PASSWORD, GUEST, DEVICE_CODE, AUTHORIZATION_CODE, CLIENT_CREDENTIALS, TOKEN_EXCHANGE];
+    let confidential = insert_client(&pool, &listed).await;
     sqlx::query("UPDATE accounts.oidc_clients SET secret_digest = 'x' WHERE client_id = $1")
         .bind(&confidential)
         .execute(&pool)
@@ -369,18 +374,23 @@ async fn only_a_confidential_client_is_allowed_client_credentials() {
     let mut conn = pool.acquire().await.unwrap();
     let mut allowed = Vec::new();
     let asks = [
-        (&public, CLIENT_CREDENTIALS),
-        (&public, PASSWORD),
-        (&confidential, CLIENT_CREDENTIALS),
-        (&confidential, PASSWORD),
+        (&public, Some(CLIENT_CREDENTIALS)),
+        (&public, Some(PASSWORD)),
+        (&confidential, Some(AUTHORIZATION_CODE)),
+        (&confidential, Some(CLIENT_CREDENTIALS)),
+        (&confidential, Some(TOKEN_EXCHANGE)),
+        (&confidential, Some(PASSWORD)),
+        (&confidential, Some(GUEST)),
+        (&confidential, Some(DEVICE_CODE)),
+        (&confidential, None),
     ];
     for (client, grant) in asks {
-        allowed.push(svc.store.client_allows_tx(&mut conn, client, Some(grant)).await.unwrap().is_some());
+        allowed.push(svc.store.client_allows_tx(&mut conn, client, grant).await.unwrap().is_some());
     }
     drop(conn);
     delete_client(&pool, &public).await;
     delete_client(&pool, &confidential).await;
 
-    let what = "public cc, public password, confidential cc, confidential password";
-    assert_eq!(allowed, [false, true, true, false], "{what}");
+    let what = "public: cc, password; confidential: code, cc, exchange, password, guest, device, provider login";
+    assert_eq!(allowed, [false, true, true, true, true, false, false, false, false], "{what}");
 }
