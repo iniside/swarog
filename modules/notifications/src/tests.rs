@@ -2685,7 +2685,7 @@ async fn migrate_refuses_a_messages_table_without_a_declared_column() {
     let schema = format!("notifications_stale_{suffix}");
     crate::migrate_in(&pool, &schema)
         .await
-        .expect("a schema without the table passes: the DDL creates it");
+        .expect("a schema without a messages table passes the refusal");
 
     // Every column the DDL declares but its last one, `line`: the refusal must read the
     // whole column list out of SCHEMA_DDL, not just its head.
