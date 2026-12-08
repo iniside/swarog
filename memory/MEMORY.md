@@ -87,4 +87,5 @@
 - [Hetzner installer test host](hetzner-installer-test-host.md) — Swarog monolith = loreserver IdP; live run passed 2026-12-01; old arc services deleted
 - [Lore Hetzner deploy decisions](lore-hetzner-deploy-decisions.md) — 2026-12-08: profile-lore + portal, Caddy by subdomain (lore/swarog.arcx.dev), native, auto OIDC client, fresh DB
 - [Weles out of scope](weles-out-of-scope.md) — don't raise or fix weles gate failures; owner said it twice
+- [Lore admin access UX decisions](lore-admin-access-ux-decisions.md) — 2026-12-08: per-repo grants only, no global role, never type IDs; Add User / Add Repository flows
 - [Agent tracker idea](agent-tracker-idea.md) — research only, after the Lore portal plan; repo-independent, simple API, closed vocabulary
