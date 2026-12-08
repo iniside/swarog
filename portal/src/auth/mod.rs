@@ -1,8 +1,13 @@
 //! Sign-in through Swarog's OIDC issuer: the discovery document, the authorization request
-//! (code with PKCE S256, `state` and `nonce`), the code redemption and the ID token check.
-//! Every issuer call is bounded by [`Timeouts`].
+//! (code with PKCE S256, `state` and `nonce`), the code redemption and the ID token check; then
+//! the session's refresh ([`refresh`]), its per-repository token exchange ([`exchange`]) and the
+//! revocation at sign-out. Every issuer call is bounded by [`Timeouts`].
 
+pub(crate) mod exchange;
+pub(crate) mod refresh;
 pub(crate) mod routes;
+#[cfg(test)]
+mod session_tests;
 #[cfg(test)]
 mod tests;
 
@@ -72,9 +77,15 @@ struct Discovery {
     authorization_endpoint: String,
     token_endpoint: String,
     jwks_uri: String,
+    revocation_endpoint: Option<String>,
 }
 
-/// The token endpoint's answer to a code redemption.
+/// RFC 8693's grant and token type for an access token.
+const TOKEN_EXCHANGE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
+const TOKEN_TYPE_ACCESS: &str = "urn:ietf:params:oauth:token-type:access_token";
+
+/// The token endpoint's answer: a code redemption and a refresh carry a refresh token, a code
+/// redemption an ID token.
 #[derive(Deserialize)]
 pub(crate) struct Tokens {
     pub(crate) access_token: String,
@@ -163,6 +174,53 @@ impl Issuer {
         let id_token = tokens.id_token.as_deref().ok_or_else(|| AuthError::Invalid("no id_token".into()))?;
         let handle = self.check_id_token(config, discovery, id_token, &login.nonce).await?;
         Ok((tokens, handle))
+    }
+
+    /// A new login for `refresh_token`; the answer's refresh token replaces it when present.
+    pub(crate) async fn refresh(&self, config: &Config, refresh_token: &str) -> Result<Tokens, AuthError> {
+        self.token_call(config, &[("grant_type", "refresh_token"), ("refresh_token", refresh_token)]).await
+    }
+
+    /// The login `access_token` exchanged for a token of the one `resource`.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the Lore client (step 4) calls it"))]
+    pub(crate) async fn exchange(
+        &self,
+        config: &Config,
+        access_token: &str,
+        resource: &str,
+    ) -> Result<Tokens, AuthError> {
+        let grant = [
+            ("grant_type", TOKEN_EXCHANGE),
+            ("subject_token", access_token),
+            ("subject_token_type", TOKEN_TYPE_ACCESS),
+            ("resource", resource),
+        ];
+        self.token_call(config, &grant).await
+    }
+
+    /// Revokes `refresh_token` and with it its token family (RFC 7009).
+    pub(crate) async fn revoke(&self, config: &Config, refresh_token: &str) -> Result<(), AuthError> {
+        let discovery = self.discovery(config).await?;
+        let endpoint = discovery.revocation_endpoint.as_deref();
+        let endpoint = endpoint.ok_or_else(|| AuthError::Invalid("discovery names no revocation_endpoint".into()))?;
+        let form = [
+            ("token", refresh_token),
+            ("token_type_hint", "refresh_token"),
+            ("client_id", config.client_id.as_str()),
+            ("client_secret", config.client_secret.expose()),
+        ];
+        let response = self.http.post(endpoint).form(&form).send().await?;
+        let status = response.status();
+        if status.is_server_error() {
+            return Err(AuthError::Unreachable(format!("revocation endpoint answered {status}")));
+        }
+        if !status.is_success() {
+            return Err(match response.json::<OAuthError>().await {
+                Ok(refusal) => AuthError::Refused(refusal.error),
+                Err(_) => AuthError::Invalid(format!("revocation endpoint answered {status}")),
+            });
+        }
+        Ok(())
     }
 
     /// One call to the token endpoint with `grant` and the client's credentials: the tokens, the

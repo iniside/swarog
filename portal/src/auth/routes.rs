@@ -1,4 +1,5 @@
-//! The sign-in routes and the layer that sends a request without a live session to `/login`.
+//! The sign-in and sign-out routes, and the layer that keeps a session's login fresh and sends
+//! a request without a live session to `/login`.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -8,19 +9,24 @@ use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{AppendHeaders, Html, IntoResponse, Redirect, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Form, Router};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 
+use super::refresh::{keep_fresh, Fresh};
 use super::{deadline, AuthError};
 use crate::config::CALLBACK_PATH;
-use crate::session::{random_token, PreLogin, Session, LOGIN_COOKIE, LOGIN_TTL, SESSION_COOKIE};
+use crate::session::{random_token, Login, PreLogin, Session, LOGIN_COOKIE, LOGIN_TTL, SESSION_COOKIE};
 use crate::Portal;
 
-/// `GET /login` (the sign-in page), `POST /login` (start a sign-in) and `GET /callback`.
+/// `GET /login` (the sign-in page), `POST /login` (start a sign-in), `GET /callback` and
+/// `POST /logout`.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
-    Router::new().route("/login", get(sign_in_page).post(start)).route(CALLBACK_PATH, get(callback))
+    Router::new()
+        .route("/login", get(sign_in_page).post(start))
+        .route(CALLBACK_PATH, get(callback))
+        .route("/logout", post(logout))
 }
 
 /// The page a sign-in returns to: a local path, never another origin.
@@ -137,8 +143,9 @@ async fn callback(State(portal): State<Arc<Portal>>, jar: CookieJar, Query(query
         return failed(&portal, &error, &login.return_to);
     };
     let id = random_token();
-    let session = Session { access_token: tokens.access_token, refresh_token: tokens.refresh_token, handle };
-    portal.sessions.insert(id.clone(), session, expires, now);
+    let signed_in = Login { access_token: tokens.access_token, refresh_token: tokens.refresh_token, expires };
+    let session_deadline = signed_in.session_deadline(now);
+    portal.sessions.insert(id.clone(), Session::new(handle, signed_in), session_deadline, now);
     let cookies = AppendHeaders([
         (SET_COOKIE, cookie(&portal, LOGIN_COOKIE, "", Some(0))),
         (SET_COOKIE, cookie(&portal, SESSION_COOKIE, &id, None)),
@@ -146,23 +153,68 @@ async fn callback(State(portal): State<Arc<Portal>>, jar: CookieJar, Query(query
     (cookies, Redirect::to(&login.return_to)).into_response()
 }
 
-/// Passes a request with a live session on, the [`Session`] in its extensions; any other goes
-/// to `/login`, which returns to the requested page.
+/// Passes a request with a live session on, its login refreshed when due ([`keep_fresh`]) and
+/// the `Arc<Session>` in its extensions; any other goes to `/login`, which returns to the
+/// requested page. An issuer outage with an expired login answers the retry page.
 pub(crate) async fn require_session(
     State(portal): State<Arc<Portal>>,
     jar: CookieJar,
     mut request: Request,
     next: Next,
 ) -> Response {
-    let session = jar.get(SESSION_COOKIE).and_then(|c| portal.sessions.get(c.value(), Instant::now()));
-    match session {
-        Some(session) => {
+    let now = Instant::now();
+    let target = request.uri().path_and_query().map_or("/", |p| p.as_str()).to_string();
+    let to_login = Redirect::to(&format!("/login?next={}", encode(&target)));
+    let Some(id) = jar.get(SESSION_COOKIE).map(|c| c.value().to_string()) else {
+        return to_login.into_response();
+    };
+    let Some(session) = portal.sessions.get(&id, now) else {
+        return to_login.into_response();
+    };
+    match keep_fresh(&portal, &id, &session, now).await {
+        Fresh::Ready => {
             request.extensions_mut().insert(session);
             next.run(request).await
         }
-        None => {
-            let target = request.uri().path_and_query().map_or("/", |p| p.as_str());
-            Redirect::to(&format!("/login?next={}", encode(target))).into_response()
+        Fresh::Ended => {
+            let clear = AppendHeaders([(SET_COOKIE, cookie(&portal, SESSION_COOKIE, "", Some(0)))]);
+            (clear, to_login).into_response()
+        }
+        Fresh::Unavailable(error) => failed(&portal, &error, &target),
+    }
+}
+
+#[derive(Deserialize)]
+struct Logout {
+    csrf: Option<String>,
+}
+
+/// Whether `a` and `b` are equal, in a time that depends only on their lengths.
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Ends the session named by the cookie when the form carries its CSRF token: the session is
+/// dropped, its refresh token revoked at the issuer (a failed revocation is logged; the session
+/// is gone either way) and the cookie cleared. A post without the session's token is refused
+/// and changes nothing; one without a live session only clears the cookie.
+async fn logout(State(portal): State<Arc<Portal>>, jar: CookieJar, Form(form): Form<Logout>) -> Response {
+    let now = Instant::now();
+    let clear = AppendHeaders([(SET_COOKIE, cookie(&portal, SESSION_COOKIE, "", Some(0)))]);
+    let id = jar.get(SESSION_COOKIE).map(|c| c.value().to_string());
+    let Some((id, session)) = id.and_then(|id| portal.sessions.get(&id, now).map(|session| (id, session))) else {
+        return (clear, Redirect::to("/login")).into_response();
+    };
+    if !form.csrf.as_deref().is_some_and(|csrf| same(csrf, &session.csrf)) {
+        tracing::warn!("sign-out refused: the form does not carry the session's CSRF token");
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    portal.sessions.take(&id, now);
+    let refresh_token = session.login.lock().await.refresh_token.take();
+    if let Some(refresh_token) = refresh_token {
+        if let Err(error) = portal.issuer.revoke(&portal.config, &refresh_token).await {
+            tracing::warn!("sign-out: the refresh token was not revoked: {error}");
         }
     }
+    (clear, Redirect::to("/login")).into_response()
 }

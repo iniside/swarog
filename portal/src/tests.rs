@@ -121,12 +121,13 @@ async fn assets_are_served_with_their_content_type() {
 
 #[test]
 fn the_shell_escapes_what_it_renders() {
-    let user = User::new("<b>aiko</b>.tanaka");
+    let user = User::new("<b>aiko</b>.tanaka", "csrf\"token");
     let page = Views::new().unwrap().shell("<script>x</script>", Some(&user)).unwrap();
     assert!(page.contains("<title>Lore Portal: &lt;script&gt;x"), "{page}");
     assert!(!page.contains("<script>x</script>"));
     assert!(page.contains(r#"href="/assets/bundle.css""#));
     assert!(page.contains("&lt;b&gt;aiko&lt;&#x2f;b&gt;.tanaka"), "{page}");
-    assert_eq!(User::new("aiko.tanaka").initials, "AT");
-    assert_eq!(User::new("Name#1234").initials, "N");
+    assert!(page.contains(r#"name="csrf" value="csrf&quot;token""#), "{page}");
+    assert_eq!(User::new("aiko.tanaka", "").initials, "AT");
+    assert_eq!(User::new("Name#1234", "").initials, "N");
 }

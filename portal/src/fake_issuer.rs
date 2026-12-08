@@ -1,8 +1,10 @@
 //! An in-process OIDC issuer for the portal's tests, shaped like Swarog's under
 //! `/accounts/oidc`: discovery, JWKS, an authorize endpoint that grants every valid request a
-//! code, the token endpoint (code grant with PKCE S256 and the client secret) and revocation.
+//! code, the token endpoint (code grant with PKCE S256, refresh and token exchange, each with the
+//! client secret) and revocation.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -27,6 +29,12 @@ use crate::session::random_token;
 pub(crate) const CLIENT_ID: &str = "lore-portal";
 pub(crate) const CLIENT_SECRET: &str = "portal-secret-value";
 pub(crate) const HANDLE: &str = "aiko.tanaka";
+/// A repository the signed-in user may not read: its exchange is `access_denied`.
+pub(crate) const REPO_DENIED: &str = "dddddddddddddddddddddddddddddddd";
+/// A resource the issuer does not know: its exchange is `invalid_target`.
+pub(crate) const REPO_UNKNOWN: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+const TOKEN_EXCHANGE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
+const TOKEN_TYPE_ACCESS: &str = "urn:ietf:params:oauth:token-type:access_token";
 const KID: &str = "fake-key-1";
 
 /// What the token endpoint answers instead of the right values.
@@ -51,6 +59,10 @@ pub(crate) struct Faults {
     pub(crate) token_status: Option<(StatusCode, bool)>,
     /// The token endpoint never answers.
     pub(crate) token_stall: bool,
+    /// Every refresh is `invalid_grant`.
+    pub(crate) refuse_refresh: bool,
+    /// An exchanged token's `expires_in`.
+    pub(crate) exchange_expires_in: Option<u64>,
 }
 
 struct Grant {
@@ -65,6 +77,11 @@ struct Fake {
     jwk: serde_json::Value,
     codes: Mutex<HashMap<String, Grant>>,
     faults: Mutex<Faults>,
+    access_tokens: Mutex<HashSet<String>>,
+    refresh_tokens: Mutex<HashSet<String>>,
+    revoked: Mutex<Vec<String>>,
+    refreshes: AtomicUsize,
+    exchanges: AtomicUsize,
 }
 
 /// A running fake issuer; dropping it stops the server.
@@ -100,6 +117,11 @@ impl FakeIssuer {
             jwk,
             codes: Mutex::new(HashMap::new()),
             faults: Mutex::new(Faults::default()),
+            access_tokens: Mutex::new(HashSet::new()),
+            refresh_tokens: Mutex::new(HashSet::new()),
+            revoked: Mutex::new(Vec::new()),
+            refreshes: AtomicUsize::new(0),
+            exchanges: AtomicUsize::new(0),
         });
         let app = Router::new()
             .route("/accounts/oidc/.well-known/openid-configuration", get(discovery))
@@ -116,6 +138,21 @@ impl FakeIssuer {
 
     pub(crate) fn set_faults(&self, faults: Faults) {
         *self.fake.faults.lock().unwrap() = faults;
+    }
+
+    /// How many refresh grants the token endpoint saw.
+    pub(crate) fn refreshes(&self) -> usize {
+        self.fake.refreshes.load(Ordering::SeqCst)
+    }
+
+    /// How many token exchanges the token endpoint saw.
+    pub(crate) fn exchanges(&self) -> usize {
+        self.fake.exchanges.load(Ordering::SeqCst)
+    }
+
+    /// Every token revoked so far, oldest first.
+    pub(crate) fn revoked(&self) -> Vec<String> {
+        self.fake.revoked.lock().unwrap().clone()
     }
 }
 
@@ -184,9 +221,6 @@ async fn token(State(fake): State<Arc<Fake>>, Form(form): Form<HashMap<String, S
     if param("client_id") != Some(CLIENT_ID) || param("client_secret") != Some(CLIENT_SECRET) {
         return refusal(StatusCode::UNAUTHORIZED, "invalid_client");
     }
-    if param("grant_type") != Some("authorization_code") {
-        return refusal(StatusCode::BAD_REQUEST, "unsupported_grant_type");
-    }
     let (stall, status) = {
         let faults = fake.faults.lock().unwrap();
         (faults.token_stall, faults.token_status)
@@ -197,6 +231,30 @@ async fn token(State(fake): State<Arc<Fake>>, Form(form): Form<HashMap<String, S
     if let Some((status, json)) = status {
         return if json { refusal(status, "temporarily_unavailable") } else { status.into_response() };
     }
+    match param("grant_type") {
+        Some("authorization_code") => code_grant(&fake, &form),
+        Some("refresh_token") => refresh_grant(&fake, &form),
+        Some(TOKEN_EXCHANGE) => exchange_grant(&fake, &form),
+        _ => refusal(StatusCode::BAD_REQUEST, "unsupported_grant_type"),
+    }
+}
+
+/// A fresh login: an access token and a refresh token the fake remembers as live.
+fn login(fake: &Fake, faults: &Faults) -> serde_json::Value {
+    let access_token = random_token();
+    let refresh_token = random_token();
+    fake.access_tokens.lock().unwrap().insert(access_token.clone());
+    fake.refresh_tokens.lock().unwrap().insert(refresh_token.clone());
+    json!({
+        "access_token": access_token,
+        "token_type": "Bearer",
+        "expires_in": faults.expires_in.unwrap_or(900),
+        "refresh_token": refresh_token,
+    })
+}
+
+fn code_grant(fake: &Fake, form: &HashMap<String, String>) -> Response {
+    let param = |name: &str| form.get(name).map(String::as_str);
     let grant = param("code").and_then(|code| fake.codes.lock().unwrap().remove(code));
     let Some(grant) = grant.filter(|grant| {
         param("redirect_uri") == Some(grant.redirect_uri.as_str())
@@ -219,17 +277,53 @@ async fn token(State(fake): State<Arc<Fake>>, Form(form): Form<HashMap<String, S
     let mut header = Header::new(Algorithm::ES256);
     header.typ = Some(faults.typ.as_deref().unwrap_or("JWT").to_string());
     header.kid = Some(faults.kid.as_deref().unwrap_or(KID).to_string());
-    let id_token = encode(&header, &claims, &fake.key).unwrap();
-    Json(json!({
-        "access_token": random_token(),
-        "token_type": "Bearer",
-        "expires_in": faults.expires_in.unwrap_or(900),
-        "refresh_token": random_token(),
-        "id_token": id_token,
-    }))
-    .into_response()
+    let mut answer = login(fake, &faults);
+    answer["id_token"] = json!(encode(&header, &claims, &fake.key).unwrap());
+    Json(answer).into_response()
 }
 
-async fn revoke() -> StatusCode {
-    StatusCode::OK
+/// Rotates a live refresh token, unless the faults refuse every refresh.
+fn refresh_grant(fake: &Fake, form: &HashMap<String, String>) -> Response {
+    fake.refreshes.fetch_add(1, Ordering::SeqCst);
+    let faults = fake.faults.lock().unwrap();
+    let live = form.get("refresh_token").is_some_and(|token| fake.refresh_tokens.lock().unwrap().remove(token));
+    if faults.refuse_refresh || !live {
+        return refusal(StatusCode::BAD_REQUEST, "invalid_grant");
+    }
+    Json(login(fake, &faults)).into_response()
+}
+
+/// A live access token for a token of [`REPO_DENIED`] (`access_denied`), [`REPO_UNKNOWN`]
+/// (`invalid_target`) or any other resource (granted).
+fn exchange_grant(fake: &Fake, form: &HashMap<String, String>) -> Response {
+    fake.exchanges.fetch_add(1, Ordering::SeqCst);
+    let param = |name: &str| form.get(name).map(String::as_str);
+    let live = param("subject_token").is_some_and(|token| fake.access_tokens.lock().unwrap().contains(token));
+    if param("subject_token_type") != Some(TOKEN_TYPE_ACCESS) || !live {
+        return refusal(StatusCode::BAD_REQUEST, "invalid_grant");
+    }
+    match param("resource") {
+        Some(REPO_DENIED) => refusal(StatusCode::BAD_REQUEST, "access_denied"),
+        Some(REPO_UNKNOWN) | None => refusal(StatusCode::BAD_REQUEST, "invalid_target"),
+        Some(_) => Json(json!({
+            "access_token": random_token(),
+            "token_type": "Bearer",
+            "expires_in": fake.faults.lock().unwrap().exchange_expires_in.unwrap_or(900),
+            "issued_token_type": TOKEN_TYPE_ACCESS,
+        }))
+        .into_response(),
+    }
+}
+
+/// Records the token and forgets it as a refresh token (RFC 7009: always 200 for its client).
+async fn revoke(State(fake): State<Arc<Fake>>, Form(form): Form<HashMap<String, String>>) -> Response {
+    let param = |name: &str| form.get(name).map(String::as_str);
+    if param("client_id") != Some(CLIENT_ID) || param("client_secret") != Some(CLIENT_SECRET) {
+        return refusal(StatusCode::UNAUTHORIZED, "invalid_client");
+    }
+    if let Some(token) = param("token") {
+        fake.refresh_tokens.lock().unwrap().remove(token);
+        fake.revoked.lock().unwrap().push(token.to_string());
+    }
+    StatusCode::OK.into_response()
 }

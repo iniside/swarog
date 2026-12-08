@@ -1,0 +1,181 @@
+//! A signed-in session against the in-process fake issuer: the refresh before the access token
+//! expires, a refused refresh, the sign-out and its CSRF check, and the per-repository exchange
+//! cache with its not-found mapping.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::body::Body;
+use axum::http::{header, Request, StatusCode};
+use axum::response::Response;
+use axum::Router;
+
+use super::exchange::{repo_token, RepoError};
+use super::refresh::{keep_fresh, Fresh};
+use super::AuthError;
+use super::tests::{app, authorize, callback, get, location, send, set_cookie, start};
+use crate::fake_issuer::{FakeIssuer, Faults, REPO_DENIED, REPO_UNKNOWN};
+use crate::session::{Session, REFRESH_MARGIN, SESSION_COOKIE, SESSION_IDLE};
+use crate::Portal;
+
+const REPO: &str = "0123456789abcdef0123456789abcdef";
+
+/// Signs in through `app`: the session cookie value.
+async fn sign_in(app: &Router) -> String {
+    let (cookie, url) = start(app, "/").await;
+    let (code, state) = authorize(&url).await;
+    let response = callback(app, &cookie, &code, &state).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    set_cookie(&response, SESSION_COOKIE).expect("session cookie")
+}
+
+fn session(portal: &Portal, id: &str) -> Arc<Session> {
+    portal.sessions.get(id, Instant::now()).expect("a live session")
+}
+
+async fn logout(app: &Router, id: &str, csrf: Option<&str>) -> Response {
+    let form = csrf.map(|csrf| format!("csrf={csrf}")).unwrap_or_default();
+    let request = Request::post("/logout")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(header::COOKIE, format!("{SESSION_COOKIE}={id}"))
+        .body(Body::from(form))
+        .unwrap();
+    send(app, request).await
+}
+
+#[tokio::test]
+async fn a_login_is_refreshed_once_its_access_token_nears_expiry() {
+    let issuer = FakeIssuer::start().await;
+    let (app, portal) = app(&issuer);
+    let id = sign_in(&app).await;
+    let session = session(&portal, &id);
+    assert_eq!(get(&app, "/", Some(&id)).await.status(), StatusCode::OK);
+    assert_eq!(issuer.refreshes(), 0, "a login far from expiry is not refreshed");
+
+    let (before, expires) = {
+        let login = session.login.lock().await;
+        (login.access_token.clone(), login.expires)
+    };
+    let due = expires - REFRESH_MARGIN;
+    assert!(matches!(keep_fresh(&portal, &id, &session, due).await, Fresh::Ready));
+    assert_eq!(issuer.refreshes(), 1);
+    let login = session.login.lock().await;
+    assert_ne!(login.access_token, before);
+    assert!(login.expires > expires, "the refresh moved the access token's expiry");
+    drop(login);
+    assert!(portal.sessions.get(&id, expires + Duration::from_secs(1)).is_some(), "the session outlives the old token");
+    let past_the_sign_in_idle = Instant::now() + SESSION_IDLE + Duration::from_secs(1);
+    assert!(portal.sessions.get(&id, past_the_sign_in_idle).is_some(), "the refresh moved the session's deadline");
+}
+
+#[tokio::test]
+async fn a_request_refreshes_a_login_that_expires_within_the_margin_and_the_session_outlives_it() {
+    let issuer = FakeIssuer::start().await;
+    issuer.set_faults(Faults { expires_in: Some(30), ..Faults::default() });
+    let (app, portal) = app(&issuer);
+    let id = sign_in(&app).await;
+    let first = session(&portal, &id).login.lock().await.access_token.clone();
+
+    assert_eq!(get(&app, "/", Some(&id)).await.status(), StatusCode::OK);
+    assert_eq!(issuer.refreshes(), 1);
+    assert_ne!(session(&portal, &id).login.lock().await.access_token, first);
+    let past_the_token = Instant::now() + Duration::from_secs(31);
+    assert!(portal.sessions.get(&id, past_the_token).is_some(), "the session is not the access token's lifetime");
+}
+
+#[tokio::test]
+async fn a_refused_refresh_ends_the_session() {
+    let issuer = FakeIssuer::start().await;
+    issuer.set_faults(Faults { expires_in: Some(30), ..Faults::default() });
+    let (app, portal) = app(&issuer);
+    let id = sign_in(&app).await;
+    issuer.set_faults(Faults { refuse_refresh: true, ..Faults::default() });
+
+    let response = get(&app, "/?tab=files", Some(&id)).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&response), "/login?next=%2F%3Ftab%3Dfiles");
+    assert_eq!(set_cookie(&response, SESSION_COOKIE).as_deref(), Some(""), "the session cookie is cleared");
+    assert_eq!(issuer.refreshes(), 1);
+    assert_eq!(portal.sessions.len(), 0);
+}
+
+#[tokio::test]
+async fn sign_out_revokes_the_refresh_token_and_drops_the_session() {
+    let issuer = FakeIssuer::start().await;
+    let (app, portal) = app(&issuer);
+    let id = sign_in(&app).await;
+    let session = session(&portal, &id);
+    let refresh_token = session.login.lock().await.refresh_token.clone().expect("a refresh token");
+
+    let response = logout(&app, &id, Some(&session.csrf)).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&response), "/login");
+    assert_eq!(set_cookie(&response, SESSION_COOKIE).as_deref(), Some(""));
+    assert_eq!(issuer.revoked(), vec![refresh_token]);
+    assert_eq!(portal.sessions.len(), 0);
+    assert_eq!(get(&app, "/", Some(&id)).await.status(), StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn a_sign_out_without_the_csrf_token_is_refused_and_changes_nothing() {
+    let issuer = FakeIssuer::start().await;
+    let (app, portal) = app(&issuer);
+    let id = sign_in(&app).await;
+    let csrf = session(&portal, &id).csrf.clone();
+    let page = get(&app, "/", Some(&id)).await;
+    let html = super::tests::body(page).await;
+    assert!(html.contains(&format!(r#"name="csrf" value="{csrf}""#)), "the sign-out form carries the token");
+
+    for forged in [None, Some("forged"), Some("")] {
+        let response = logout(&app, &id, forged).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{forged:?}");
+        assert_eq!(set_cookie(&response, SESSION_COOKIE), None, "{forged:?}");
+    }
+    assert!(issuer.revoked().is_empty());
+    assert_eq!(get(&app, "/", Some(&id)).await.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn the_exchange_cache_answers_without_the_issuer_and_expires_with_the_access_token() {
+    let issuer = FakeIssuer::start().await;
+    issuer.set_faults(Faults { exchange_expires_in: Some(3600), ..Faults::default() });
+    let (app, portal) = app(&issuer);
+    let id = sign_in(&app).await;
+    let session = session(&portal, &id);
+    let now = Instant::now();
+    let access_expires = session.login.lock().await.expires;
+
+    let token = repo_token(&portal, &session, REPO, now).await.expect("a repository token");
+    assert_eq!(issuer.exchanges(), 1);
+    let cached = repo_token(&portal, &session, REPO, access_expires - Duration::from_secs(1)).await.unwrap();
+    assert_eq!(cached, token);
+    assert_eq!(issuer.exchanges(), 1, "the cache answered without the issuer");
+
+    let renewed = repo_token(&portal, &session, REPO, access_expires).await.unwrap();
+    assert_eq!(issuer.exchanges(), 2, "the cached token expired with the access token, not at its own expiry");
+    assert_ne!(renewed, token);
+}
+
+#[test]
+fn exchange_errors_map_to_not_found_retry_or_failure() {
+    let map = |error: AuthError| RepoError::from(error);
+    assert!(matches!(map(AuthError::Refused("access_denied".into())), RepoError::NotFound));
+    assert!(matches!(map(AuthError::Refused("invalid_target".into())), RepoError::NotFound));
+    assert!(matches!(map(AuthError::Timeout), RepoError::Unavailable(AuthError::Timeout)));
+    assert!(matches!(map(AuthError::Unreachable("x".into())), RepoError::Unavailable(AuthError::Unreachable(_))));
+    assert!(matches!(map(AuthError::Refused("invalid_grant".into())), RepoError::Failed(AuthError::Refused(_))));
+    assert!(matches!(map(AuthError::Invalid("x".into())), RepoError::Failed(AuthError::Invalid(_))));
+}
+
+#[tokio::test]
+async fn a_denied_or_unknown_repository_is_not_found_and_not_cached() {
+    let issuer = FakeIssuer::start().await;
+    let (app, portal) = app(&issuer);
+    let id = sign_in(&app).await;
+    let session = session(&portal, &id);
+    for repository in [REPO_DENIED, REPO_UNKNOWN, REPO_DENIED] {
+        let answer = repo_token(&portal, &session, repository, Instant::now()).await;
+        assert!(matches!(answer, Err(RepoError::NotFound)), "{repository}: {answer:?}");
+    }
+    assert_eq!(issuer.exchanges(), 3);
+}

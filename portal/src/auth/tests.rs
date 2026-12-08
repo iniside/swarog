@@ -19,43 +19,43 @@ use crate::session::{Capped, LOGIN_COOKIE, SESSION_COOKIE};
 use crate::tests::{complete, load};
 use crate::{router, Portal};
 
-fn config_for(issuer: &Url) -> Config {
+pub(super) fn config_for(issuer: &Url) -> Config {
     let mut vars = complete();
     vars.insert(config::ISSUER, issuer.to_string());
     load(&vars).expect("config")
 }
 
-fn app_with(portal: Portal) -> (Router, Arc<Portal>) {
+pub(super) fn app_with(portal: Portal) -> (Router, Arc<Portal>) {
     let portal = Arc::new(portal);
     (router(portal.clone()), portal)
 }
 
-fn app(issuer: &FakeIssuer) -> (Router, Arc<Portal>) {
+pub(super) fn app(issuer: &FakeIssuer) -> (Router, Arc<Portal>) {
     app_with(Portal::new(config_for(&issuer.issuer), Timeouts::DEFAULT).unwrap())
 }
 
-async fn send(app: &Router, request: Request<Body>) -> Response {
+pub(super) async fn send(app: &Router, request: Request<Body>) -> Response {
     app.clone().oneshot(request).await.unwrap()
 }
 
 /// The value `response` sets the cookie `name` to.
-fn set_cookie(response: &Response, name: &str) -> Option<String> {
+pub(super) fn set_cookie(response: &Response, name: &str) -> Option<String> {
     response.headers().get_all(header::SET_COOKIE).iter().find_map(|value| {
         let value = value.to_str().unwrap();
         value.strip_prefix(&format!("{name}=")).map(|rest| rest.split(';').next().unwrap().to_string())
     })
 }
 
-fn location(response: &Response) -> String {
+pub(super) fn location(response: &Response) -> String {
     response.headers()[header::LOCATION].to_str().unwrap().to_string()
 }
 
-async fn body(response: Response) -> String {
+pub(super) async fn body(response: Response) -> String {
     String::from_utf8(to_bytes(response.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap()
 }
 
 /// `POST /login` returning to `next`: the pre-login cookie and the issuer's authorize URL.
-async fn start(app: &Router, next: &str) -> (String, Url) {
+pub(super) async fn start(app: &Router, next: &str) -> (String, Url) {
     let form = format!("next={}", url::form_urlencoded::byte_serialize(next.as_bytes()).collect::<String>());
     let request = Request::post("/login")
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
@@ -68,7 +68,7 @@ async fn start(app: &Router, next: &str) -> (String, Url) {
 }
 
 /// What the issuer redirects the browser back with: `(code, state)`.
-async fn authorize(url: &Url) -> (String, String) {
+pub(super) async fn authorize(url: &Url) -> (String, String) {
     let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
     let response = http.get(url.clone()).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::SEE_OTHER, "{url}");
@@ -78,13 +78,13 @@ async fn authorize(url: &Url) -> (String, String) {
     (param("code"), param("state"))
 }
 
-async fn callback(app: &Router, cookie: &str, code: &str, state: &str) -> Response {
+pub(super) async fn callback(app: &Router, cookie: &str, code: &str, state: &str) -> Response {
     let uri = format!("/callback?code={code}&state={state}");
     let request = Request::get(uri).header(header::COOKIE, format!("{LOGIN_COOKIE}={cookie}")).body(Body::empty());
     send(app, request.unwrap()).await
 }
 
-async fn get(app: &Router, path: &str, session: Option<&str>) -> Response {
+pub(super) async fn get(app: &Router, path: &str, session: Option<&str>) -> Response {
     let mut request = Request::get(path);
     if let Some(session) = session {
         request = request.header(header::COOKIE, format!("{SESSION_COOKIE}={session}"));

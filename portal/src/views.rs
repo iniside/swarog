@@ -6,23 +6,24 @@ use serde::Serialize;
 
 use crate::config::Config;
 
-/// The signed-in user as the shell shows them.
+/// The signed-in user as the shell shows them, with the CSRF token its sign-out form posts.
 #[derive(Serialize)]
 pub(crate) struct User {
     pub(crate) handle: String,
     pub(crate) initials: String,
+    pub(crate) csrf: String,
 }
 
 impl User {
     /// The first letter of each of the handle's first two runs of letters, upper case.
-    pub(crate) fn new(handle: &str) -> Self {
+    pub(crate) fn new(handle: &str, csrf: &str) -> Self {
         let initials = handle
             .split(|c: char| !c.is_alphabetic())
             .filter_map(|run| run.chars().next())
             .take(2)
             .flat_map(char::to_uppercase)
             .collect();
-        User { handle: handle.to_string(), initials }
+        User { handle: handle.to_string(), initials, csrf: csrf.to_string() }
     }
 }
 

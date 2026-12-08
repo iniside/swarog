@@ -33,6 +33,10 @@
         <span class="avatar">{{ user.initials }}</span>
         <div class="grow"><div>{{ user.handle }}</div></div>
       </div>
+      <form method="post" action="/logout">
+        <input type="hidden" name="csrf" value="{{ user.csrf }}">
+        <button class="btn ghost sm" type="submit">Sign out</button>
+      </form>
     </div>
     {%- endif %}
   </aside>

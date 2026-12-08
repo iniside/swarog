@@ -31,7 +31,7 @@ pub(crate) struct Portal {
     pub(crate) views: Views,
     pub(crate) issuer: Issuer,
     pub(crate) logins: Capped<PreLogin>,
-    pub(crate) sessions: Capped<Session>,
+    pub(crate) sessions: Capped<Arc<Session>>,
 }
 
 impl Portal {
@@ -85,8 +85,8 @@ async fn healthz() -> &'static str {
 }
 
 /// The page shell with no content yet.
-async fn home(State(portal): State<Arc<Portal>>, Extension(session): Extension<Session>) -> Response {
-    match portal.views.shell("Repositories", Some(&User::new(&session.handle))) {
+async fn home(State(portal): State<Arc<Portal>>, Extension(session): Extension<Arc<Session>>) -> Response {
+    match portal.views.shell("Repositories", Some(&User::new(&session.handle, &session.csrf))) {
         Ok(page) => Html(page).into_response(),
         Err(error) => {
             tracing::error!("render the shell: {error:#}");

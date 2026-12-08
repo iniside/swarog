@@ -3,7 +3,7 @@
 //! entries, so anonymous `/login` hits cannot grow memory without bound.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -20,6 +20,12 @@ pub(crate) const LOGIN_TTL: Duration = Duration::from_secs(600);
 pub(crate) const MAX_LOGINS: usize = 10_000;
 /// At most this many sessions are live.
 pub(crate) const MAX_SESSIONS: usize = 10_000;
+/// A session that can refresh lives this long past its sign-in or its last refresh.
+pub(crate) const SESSION_IDLE: Duration = Duration::from_secs(12 * 60 * 60);
+/// A login access token is refreshed once it expires within this margin.
+pub(crate) const REFRESH_MARGIN: Duration = Duration::from_secs(60);
+/// At most this many repositories' exchanged tokens are cached per session.
+pub(crate) const MAX_EXCHANGED: usize = 256;
 
 /// 32 bytes from the OS generator, base64url: a cookie value, a PKCE verifier, a `state` or a
 /// `nonce`.
@@ -37,14 +43,55 @@ pub(crate) struct PreLogin {
     pub(crate) return_to: String,
 }
 
-/// A signed-in user's tokens; the browser holds only the cookie naming them.
-#[derive(Clone)]
+/// A signed-in user; the browser holds only the cookie naming the session.
 pub(crate) struct Session {
-    #[expect(dead_code, reason = "the Lore client reads it")]
-    pub(crate) access_token: String,
-    #[expect(dead_code, reason = "the refresh and the logout read it")]
-    pub(crate) refresh_token: Option<String>,
     pub(crate) handle: String,
+    /// What every form this session posts carries; a cross-site page cannot read it.
+    pub(crate) csrf: String,
+    /// The login tokens. A refresh holds this lock, so two requests never spend one refresh
+    /// token twice.
+    pub(crate) login: tokio::sync::Mutex<Login>,
+    /// Each repository's exchanged token, keyed by the repository id.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the Lore client (step 4) reads it"))]
+    pub(crate) exchanged: Mutex<HashMap<String, Exchanged>>,
+}
+
+impl Session {
+    pub(crate) fn new(handle: String, login: Login) -> Arc<Session> {
+        Arc::new(Session {
+            handle,
+            csrf: random_token(),
+            login: tokio::sync::Mutex::new(login),
+            exchanged: Mutex::new(HashMap::new()),
+        })
+    }
+}
+
+/// The tokens of the sign-in itself, for the issuer's login audience.
+pub(crate) struct Login {
+    pub(crate) access_token: String,
+    pub(crate) refresh_token: Option<String>,
+    /// When `access_token` expires.
+    pub(crate) expires: Instant,
+}
+
+impl Login {
+    /// Until when the session holding this login lives: [`SESSION_IDLE`] from `now` when it
+    /// can refresh, else until its access token expires.
+    pub(crate) fn session_deadline(&self, now: Instant) -> Instant {
+        match &self.refresh_token {
+            Some(_) => self.expires.max(now + SESSION_IDLE),
+            None => self.expires,
+        }
+    }
+}
+
+/// A repository's exchanged token, never kept past the login access token it came from.
+#[cfg_attr(not(test), expect(dead_code, reason = "the Lore client (step 4) reads it"))]
+#[derive(Clone)]
+pub(crate) struct Exchanged {
+    pub(crate) token: String,
+    pub(crate) expires: Instant,
 }
 
 struct Entry<V> {
@@ -81,6 +128,13 @@ impl<V> Capped<V> {
             }
         }
         entries.insert(key, Entry { value, expires });
+    }
+
+    /// Moves the live entry under `key` to expire at `expires`.
+    pub(crate) fn extend(&self, key: &str, expires: Instant, now: Instant) {
+        if let Some(entry) = self.lock().get_mut(key).filter(|entry| entry.expires > now) {
+            entry.expires = expires;
+        }
     }
 
     /// Removes the entry under `key` and answers its value when it is live.
