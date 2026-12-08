@@ -5,6 +5,10 @@
 //! CALLER-OWNED connection and never touches transaction control, so operator mail (a
 //! pool-owned transaction) and the durable fan-in (the event plane's handed delivery
 //! transaction) share one implementation and one input policy.
+//!
+//! `migrate` refuses a `notifications.messages` without the structured columns
+//! (`ADDED_MESSAGE_COLUMNS`): the remedy is `DROP SCHEMA notifications CASCADE` and a fresh
+//! boot, no data migration.
 
 mod admin;
 pub mod conformance;
@@ -64,9 +68,18 @@ CREATE TABLE IF NOT EXISTS notifications.messages (
 	created_at      timestamptz NOT NULL DEFAULT now(),
 	read_at         timestamptz,
 	source_event_id text,
+	actor_handle    text        NOT NULL DEFAULT '',
+	repository      text        NOT NULL DEFAULT '',
+	subject         text        NOT NULL DEFAULT '',
+	file            text        NOT NULL DEFAULT '',
+	line            bigint      NOT NULL DEFAULT 0,
 	CONSTRAINT notifications_title_len_check CHECK (octet_length(title) <= 200),
 	CONSTRAINT notifications_body_len_check  CHECK (octet_length(body)  <= 4000),
-	CONSTRAINT notifications_kind_len_check  CHECK (octet_length(kind)  <= 64)
+	CONSTRAINT notifications_kind_len_check  CHECK (octet_length(kind)  <= 64),
+	CONSTRAINT notifications_actor_handle_len_check CHECK (octet_length(actor_handle) <= 256),
+	CONSTRAINT notifications_repository_len_check   CHECK (octet_length(repository)   <= 64),
+	CONSTRAINT notifications_subject_len_check      CHECK (octet_length(subject)      <= 64),
+	CONSTRAINT notifications_file_len_check         CHECK (octet_length(file)         <= 1024)
 );
 
 CREATE TABLE IF NOT EXISTS notifications.purged_players (
@@ -137,6 +150,7 @@ impl Module for NotificationsModule {
         let pool = ctx
             .db()
             .ok_or_else(|| anyhow::anyhow!("notifications requires a DB pool"))?;
+        refuse_stale_messages(pool, "notifications").await?;
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
             .index(
@@ -252,4 +266,34 @@ impl Module for NotificationsModule {
         ctx.contribute(controlplane::PROVIDER_SLOT, provider);
         Ok(())
     }
+}
+
+/// Columns added to `notifications.messages` after it first shipped. `CREATE TABLE IF NOT
+/// EXISTS` keeps an older table as it is, so `migrate` checks them before the DDL runs.
+pub(crate) const ADDED_MESSAGE_COLUMNS: [&str; 5] =
+    ["actor_handle", "repository", "subject", "file", "line"];
+
+/// Refuses an existing `{schema}.messages` without one of [`ADDED_MESSAGE_COLUMNS`]; an
+/// absent table passes. The remedy is a wipe, never an `ALTER`.
+pub(crate) async fn refuse_stale_messages(pool: &sqlx::PgPool, schema: &str) -> anyhow::Result<()> {
+    let missing: Option<String> = sqlx::query_scalar(
+        "SELECT c FROM unnest($2::text[]) AS c \
+          WHERE EXISTS (SELECT 1 FROM information_schema.tables \
+                         WHERE table_schema = $1 AND table_name = 'messages') \
+            AND NOT EXISTS (SELECT 1 FROM information_schema.columns \
+                             WHERE table_schema = $1 AND table_name = 'messages' \
+                               AND column_name = c) \
+          LIMIT 1",
+    )
+    .bind(schema)
+    .bind(&ADDED_MESSAGE_COLUMNS[..])
+    .fetch_optional(pool)
+    .await?;
+    if let Some(column) = missing {
+        anyhow::bail!(
+            "notifications: {schema}.messages has no {column} column. \
+             Remedy: DROP SCHEMA {schema} CASCADE; and reboot."
+        );
+    }
+    Ok(())
 }

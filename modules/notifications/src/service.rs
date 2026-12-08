@@ -3,13 +3,15 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use base64::Engine;
 use notificationsapi::{
-    Notification, Page, Player, DEFAULT_PAGE_LIMIT, MAX_BODY_BYTES, MAX_CURSOR_BYTES,
-    MAX_KIND_BYTES, MAX_PAGE_LIMIT, MAX_TITLE_BYTES, PUSH_NEW_TOPIC,
+    Notification, Page, Player, DEFAULT_PAGE_LIMIT, MAX_ACTOR_HANDLE_BYTES, MAX_BODY_BYTES,
+    MAX_CURSOR_BYTES, MAX_FILE_BYTES, MAX_KIND_BYTES, MAX_PAGE_LIMIT, MAX_REPOSITORY_BYTES,
+    MAX_SUBJECT_BYTES, MAX_TITLE_BYTES, PUSH_NEW_TOPIC,
 };
 use opsapi::{Error, Identity};
 use push::{Message, Push, Target};
 use sqlx::{PgConnection, PgPool};
 
+use crate::store::ListFilter;
 use crate::{internal, Store};
 
 /// The ONE answer for a row that is absent AND for a row owned by somebody else. A 403
@@ -134,6 +136,16 @@ pub(crate) fn cursor_within_cap(cursor: &str) -> bool {
     cursor.len() <= MAX_CURSOR_BYTES
 }
 
+/// `unread_only` is a 0/1 flag carried as `i64` (the contract has no `bool`); any other
+/// value is refused rather than read as "true".
+pub(crate) fn resolve_unread_only(unread_only: i64) -> Result<bool, Error> {
+    match unread_only {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(Error::invalid("unread_only must be 0 or 1")),
+    }
+}
+
 /// The opaque page token: base64url-no-pad over `"{created_at}|{id}"`, the keyset the next
 /// page resumes from. Opaque so the shape stays this module's business, not a client's.
 pub(crate) fn encode_cursor(created_at: &str, id: &str) -> String {
@@ -188,12 +200,18 @@ pub(crate) fn resolve_limit(limit: i64) -> Result<i64, Error> {
 /// disjoint by that prefix, which
 /// [`Service::send_operator_mail`] requires of every operator send, so no caller of the
 /// operator entry can pre-empt a real event's row.
+#[derive(Default)]
 pub(crate) struct NewNotification<'a> {
     pub(crate) player_id: &'a str,
     pub(crate) kind: &'a str,
     pub(crate) title: &'a str,
     pub(crate) body: &'a str,
     pub(crate) source_event_id: &'a str,
+    pub(crate) actor_handle: &'a str,
+    pub(crate) repository: &'a str,
+    pub(crate) subject: &'a str,
+    pub(crate) file: &'a str,
+    pub(crate) line: i64,
 }
 
 /// What the dedup index did with one operator send.
@@ -231,6 +249,16 @@ pub(crate) fn validate_new(n: &NewNotification<'_>) -> Result<(), Error> {
         return Err(Error::invalid(format!(
             "body exceeds {MAX_BODY_BYTES} bytes"
         )));
+    }
+    for (name, value, cap) in [
+        ("actor_handle", n.actor_handle, MAX_ACTOR_HANDLE_BYTES),
+        ("repository", n.repository, MAX_REPOSITORY_BYTES),
+        ("subject", n.subject, MAX_SUBJECT_BYTES),
+        ("file", n.file, MAX_FILE_BYTES),
+    ] {
+        if value.len() > cap {
+            return Err(Error::invalid(format!("{name} exceeds {cap} bytes")));
+        }
     }
     // A keyless row is stored as NULL, which the PARTIAL unique index skips — so it would
     // dedup nothing and an operator re-drive would append a second copy into a player's
@@ -352,7 +380,7 @@ impl Service {
         }
         let appended = self
             .store
-            .insert_tx(conn, n.player_id, n.kind, n.title, n.body, n.source_event_id)
+            .insert_tx(conn, n)
             .await
             .map_err(|e| {
                 if crate::is_invalid_uuid(&e) {
@@ -426,19 +454,32 @@ impl Service {
 impl Player for Service {
     /// The player id comes from `identity` (gateway-verified), NEVER from a body field — so
     /// a client cannot page another player's inbox.
-    async fn list(&self, identity: Identity, cursor: String, limit: i64) -> Result<Page, Error> {
+    async fn list(
+        &self,
+        identity: Identity,
+        cursor: String,
+        limit: i64,
+        unread_only: i64,
+        repository: String,
+        kind: String,
+    ) -> Result<Page, Error> {
         let player_id = identity
             .player_id()
             .ok_or_else(|| Error::invalid("missing player identity"))?;
         let limit = resolve_limit(limit)?;
+        let filter = ListFilter {
+            unread_only: resolve_unread_only(unread_only)?,
+            repository: &repository,
+            kind: &kind,
+        };
         let after = decode_cursor(&cursor)?;
         let after = after.as_ref().map(|(at, id)| (at.as_str(), id.as_str()));
 
         // One row past the page: its presence IS `next_cursor`, so a full last page never
         // hands out a cursor that would answer empty.
-        let mut items: Vec<Notification> = self
+        let (mut items, unread): (Vec<Notification>, i64) = self
             .store
-            .page_by_player(player_id, after, limit + 1)
+            .page_by_player(player_id, &filter, after, limit + 1)
             .await
             .map_err(internal)?;
         let has_more = items.len() as i64 > limit;
@@ -447,7 +488,18 @@ impl Player for Service {
             Some(last) if has_more => encode_cursor(&last.created_at, &last.id),
             _ => String::new(),
         };
-        Ok(Page { items, next_cursor })
+        Ok(Page {
+            items,
+            next_cursor,
+            unread,
+        })
+    }
+
+    async fn mark_all_read(&self, identity: Identity) -> Result<(), Error> {
+        let player_id = identity
+            .player_id()
+            .ok_or_else(|| Error::invalid("missing player identity"))?;
+        self.store.mark_all_read(player_id).await.map_err(internal)
     }
 
     async fn mark_read(&self, identity: Identity, notification_id: String) -> Result<(), Error> {

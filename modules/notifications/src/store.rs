@@ -1,6 +1,8 @@
 use notificationsapi::Notification;
 use sqlx::{PgConnection, PgPool};
 
+use crate::service::NewNotification;
+
 /// "Invalid text representation": both id columns are `uuid` while the contract and the
 /// event payloads carry `String`, so a malformed id arrives as this SQLSTATE from the
 /// `$n::uuid` cast rather than as a match failure. Reads and the two owned mutations
@@ -31,22 +33,67 @@ fn player_lock_key(player_id: &str) -> i64 {
 /// date/time feature: the columns arrive as text already in the contract's RFC3339 shape,
 /// and the cursor codec's shape check (`service::is_cursor_time`) is pinned to it.
 /// An unread row's `read_at` is the EMPTY STRING, which is the contract's "unread".
-const COLS: &str = r#"id::text, kind, title, body,
-	     to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
-	     COALESCE(to_char(read_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), '')"#;
+const COLS: &str = r#"id::text AS id_text, kind, title, body,
+	     to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_text,
+	     COALESCE(to_char(read_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), '') AS read_text,
+	     actor_handle, repository, subject, file, line"#;
 
-type Row = (String, String, String, String, String, String);
+/// [`COLS`] read back through the page's `LEFT JOIN LATERAL`, NULL on the one row an empty
+/// page returns.
+const PAGE_COLS: &str = "p.id_text, p.kind, p.title, p.body, p.created_text, p.read_text, \
+                         p.actor_handle, p.repository, p.subject, p.file, p.line";
 
-fn row_to_notification(row: Row) -> Notification {
-    let (id, kind, title, body, created_at, read_at) = row;
-    Notification {
+type PageRow = (
+    i64,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+);
+
+fn page_row_to_notification(row: PageRow) -> Option<Notification> {
+    let (
+        _,
         id,
         kind,
         title,
         body,
         created_at,
         read_at,
-    }
+        actor_handle,
+        repository,
+        subject,
+        file,
+        line,
+    ) = row;
+    Some(Notification {
+        id: id?,
+        kind: kind?,
+        title: title?,
+        body: body?,
+        created_at: created_at?,
+        read_at: read_at?,
+        actor_handle: actor_handle?,
+        repository: repository?,
+        subject: subject?,
+        file: file?,
+        line: line?,
+    })
+}
+
+/// The `list` filters; the default filters nothing.
+#[derive(Default)]
+pub(crate) struct ListFilter<'a> {
+    pub(crate) unread_only: bool,
+    pub(crate) repository: &'a str,
+    pub(crate) kind: &'a str,
 }
 
 /// Every write takes `&mut PgConnection`, never the pool, so one implementation serves a
@@ -57,54 +104,80 @@ pub(crate) struct Store {
 }
 
 impl Store {
-    /// One page of a player's inbox, newest first. `after` is the previous page's last
+    /// One page of a player's inbox, newest first, and the player's unread count over the
+    /// whole inbox. `after` is the previous page's last
     /// `(created_at, id)`; the KEYSET tuple comparison — not `OFFSET` — is what keeps paging
     /// correct while rows are deleted underneath the client, and `(created_at, id)` breaks
     /// the tie on rows sharing a timestamp, which a bare `created_at <` would skip or repeat.
     ///
     /// The caller asks for `limit + 1`: the surplus row is how the page decides whether a
-    /// `next_cursor` exists, with no second COUNT over a table that grows per player.
+    /// `next_cursor` exists, with no second COUNT over a table that grows per player. The
+    /// unread count rides the same statement: the page is a `LEFT JOIN LATERAL` on it, so an
+    /// empty page still returns the one count row.
     ///
     /// A `player_id` that is not a uuid is an EMPTY inbox, not a 500 (wallet's
     /// `list_balances` convention): a dev/non-uuid identity owns no rows, which is the same
-    /// answer the statement would give if it could run. `$2`/`$3` cannot raise a cast error —
-    /// [`crate::service::decode_cursor`] admits only a real calendar timestamp and the
-    /// canonical uuid spelling — so this arm can only be `$1`.
+    /// answer the statement would give if it could run. The cursor halves cannot raise a cast
+    /// error — [`crate::service::decode_cursor`] admits only a real calendar timestamp and
+    /// the canonical uuid spelling — so this arm can only be `$1`.
     pub(crate) async fn page_by_player(
         &self,
         player_id: &str,
+        filter: &ListFilter<'_>,
         after: Option<(&str, &str)>,
         limit: i64,
-    ) -> Result<Vec<Notification>, sqlx::Error> {
-        let res = match after {
-            Some((created_at, id)) => {
-                sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(format!(
-                    "SELECT {COLS} FROM notifications.messages \
-                      WHERE player_id = $1::uuid \
-                        AND (created_at, id) < ($2::timestamptz, $3::uuid) \
-                      ORDER BY created_at DESC, id DESC LIMIT $4"
-                )))
-                .bind(player_id)
-                .bind(created_at)
-                .bind(id)
-                .bind(limit)
-                .fetch_all(&self.pool)
-                .await
-            }
-            None => {
-                sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(format!(
-                    "SELECT {COLS} FROM notifications.messages WHERE player_id = $1::uuid \
-                      ORDER BY created_at DESC, id DESC LIMIT $2"
-                )))
-                .bind(player_id)
-                .bind(limit)
-                .fetch_all(&self.pool)
-                .await
-            }
+    ) -> Result<(Vec<Notification>, i64), sqlx::Error> {
+        let keyset = if after.is_some() {
+            "AND (created_at, id) < ($6::timestamptz, $7::uuid)"
+        } else {
+            ""
         };
+        let sql = format!(
+            "SELECT u.unread, {PAGE_COLS} \
+               FROM (SELECT count(*) AS unread FROM notifications.messages \
+                      WHERE player_id = $1::uuid AND read_at IS NULL) u \
+               LEFT JOIN LATERAL ( \
+                 SELECT created_at AS sort_at, id AS sort_id, {COLS} FROM notifications.messages \
+                  WHERE player_id = $1::uuid \
+                    AND (NOT $2::boolean OR read_at IS NULL) \
+                    AND ($3::text = '' OR repository = $3::text) \
+                    AND ($4::text = '' OR kind = $4::text) \
+                    {keyset} \
+                  ORDER BY created_at DESC, id DESC LIMIT $5) p ON true \
+              ORDER BY p.sort_at DESC, p.sort_id DESC"
+        );
+        let mut query = sqlx::query_as::<_, PageRow>(sqlx::AssertSqlSafe(sql))
+            .bind(player_id)
+            .bind(filter.unread_only)
+            .bind(filter.repository)
+            .bind(filter.kind)
+            .bind(limit);
+        if let Some((created_at, id)) = after {
+            query = query.bind(created_at).bind(id);
+        }
+        match query.fetch_all(&self.pool).await {
+            Ok(rows) => {
+                let unread = rows.first().map_or(0, |row| row.0);
+                Ok((rows.into_iter().filter_map(page_row_to_notification).collect(), unread))
+            }
+            Err(e) if is_invalid_uuid(&e) => Ok((Vec::new(), 0)),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Stamps every unread row of the player; `read_at IS NULL` leaves a row already read
+    /// with its FIRST timestamp. A `player_id` that is not a uuid owns no rows.
+    pub(crate) async fn mark_all_read(&self, player_id: &str) -> Result<(), sqlx::Error> {
+        let res = sqlx::query(
+            "UPDATE notifications.messages SET read_at = now() \
+              WHERE player_id = $1::uuid AND read_at IS NULL",
+        )
+        .bind(player_id)
+        .execute(&self.pool)
+        .await;
         match res {
-            Ok(rows) => Ok(rows.into_iter().map(row_to_notification).collect()),
-            Err(e) if is_invalid_uuid(&e) => Ok(Vec::new()),
+            Ok(_) => Ok(()),
+            Err(e) if is_invalid_uuid(&e) => Ok(()),
             Err(e) => Err(e),
         }
     }
@@ -183,24 +256,27 @@ impl Store {
     pub(crate) async fn insert_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
-        kind: &str,
-        title: &str,
-        body: &str,
-        source_event_id: &str,
+        n: &NewNotification<'_>,
     ) -> Result<Option<(String, String)>, sqlx::Error> {
         sqlx::query_as(
             "INSERT INTO notifications.messages \
-                 (id, player_id, kind, title, body, source_event_id) \
-             VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4, NULLIF($5, '')) \
+                 (id, player_id, kind, title, body, source_event_id, \
+                  actor_handle, repository, subject, file, line) \
+             VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4, NULLIF($5, ''), \
+                     $6, $7, $8, $9, $10) \
              ON CONFLICT (source_event_id) WHERE source_event_id IS NOT NULL DO NOTHING \
              RETURNING id::text, player_id::text",
         )
-        .bind(player_id)
-        .bind(kind)
-        .bind(title)
-        .bind(body)
-        .bind(source_event_id)
+        .bind(n.player_id)
+        .bind(n.kind)
+        .bind(n.title)
+        .bind(n.body)
+        .bind(n.source_event_id)
+        .bind(n.actor_handle)
+        .bind(n.repository)
+        .bind(n.subject)
+        .bind(n.file)
+        .bind(n.line)
         .fetch_optional(&mut *conn)
         .await
     }

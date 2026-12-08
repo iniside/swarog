@@ -36,6 +36,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "match.report", verb: "POST", path: "/match/report", auth: "none", success: 202, path_args: &[] },
     OpInfo { method: "notifications.delete", verb: "DELETE", path: "/notifications/{id}", auth: "player", success: 204, path_args: &[("notification_id", "id")] },
     OpInfo { method: "notifications.list", verb: "POST", path: "/notifications/list", auth: "player", success: 200, path_args: &[] },
+    OpInfo { method: "notifications.markAllRead", verb: "POST", path: "/notifications/read", auth: "player", success: 204, path_args: &[] },
     OpInfo { method: "notifications.markRead", verb: "POST", path: "/notifications/{id}/read", auth: "player", success: 204, path_args: &[("notification_id", "id")] },
     OpInfo { method: "party.accept", verb: "POST", path: "/party/accept", auth: "player", success: 200, path_args: &[] },
     OpInfo { method: "party.create", verb: "POST", path: "/party/create", auth: "player", success: 201, path_args: &[] },

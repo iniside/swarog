@@ -206,6 +206,7 @@ pub(crate) fn on_wallet_changed<'a>(
                 title: "Currency received",
                 body: &wallet_credit_body(&e),
                 source_event_id: event_id,
+                ..Default::default()
             },
         )
         .await
@@ -229,6 +230,7 @@ pub(crate) fn on_player_promoted<'a>(
                 title: "Welcome — your account is permanent",
                 body: &promoted_body(&e),
                 source_event_id: event_id,
+                ..Default::default()
             },
         )
         .await
@@ -253,6 +255,7 @@ pub(crate) fn on_friend_requested<'a>(
                 title: "New friend request",
                 body: &friend_requested_body(&e),
                 source_event_id: event_id,
+                ..Default::default()
             },
         )
         .await
@@ -279,6 +282,7 @@ pub(crate) fn on_friend_accepted<'a>(
                 title: "Friend request accepted",
                 body: &friend_accepted_body(&e),
                 source_event_id: event_id,
+                ..Default::default()
             },
         )
         .await

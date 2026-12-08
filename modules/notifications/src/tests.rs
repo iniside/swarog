@@ -15,7 +15,8 @@ use crate::service::{
     NewNotification, Sent, MAX_DEDUP_KEY_BYTES, OPERATOR_DEDUP_PREFIX,
 };
 use notificationsapi::{
-    DEFAULT_PAGE_LIMIT, MAX_BODY_BYTES, MAX_CURSOR_BYTES, MAX_KIND_BYTES, MAX_PAGE_LIMIT,
+    Page, DEFAULT_PAGE_LIMIT, MAX_ACTOR_HANDLE_BYTES, MAX_BODY_BYTES, MAX_CURSOR_BYTES,
+    MAX_FILE_BYTES, MAX_KIND_BYTES, MAX_PAGE_LIMIT, MAX_REPOSITORY_BYTES, MAX_SUBJECT_BYTES,
     MAX_TITLE_BYTES,
 };
 
@@ -121,6 +122,7 @@ async fn seed_row(svc: &Service, pool: &PgPool, player_id: &str, title: &str) ->
                 title,
                 body: "seeded",
                 source_event_id: &key,
+                ..Default::default()
             },
         )
         .await
@@ -408,6 +410,7 @@ fn the_input_policy_requires_a_bounded_dedup_key() {
         title: "t",
         body: "b",
         source_event_id: "admin-send-mail-0123456789abcdef0123456789abcdef",
+        ..Default::default()
     };
     validate_new(&base).expect("the canonical shape must validate");
 
@@ -455,6 +458,7 @@ fn the_input_policy_caps_every_column_the_ddl_checks() {
         title: "t",
         body: "b",
         source_event_id: key,
+        ..Default::default()
     };
     // DRIVEN BY `DDL_CAPS`, not by a hand-written trio: a cap added to that list (and to the
     // DDL) with no matching `*_within_cap` line in `validate_new` fails HERE, where a
@@ -504,6 +508,10 @@ const DDL_CAPS: &[(&str, &str, usize)] = &[
     ("notifications_title_len_check", "title", MAX_TITLE_BYTES),
     ("notifications_body_len_check", "body", MAX_BODY_BYTES),
     ("notifications_kind_len_check", "kind", MAX_KIND_BYTES),
+    ("notifications_actor_handle_len_check", "actor_handle", MAX_ACTOR_HANDLE_BYTES),
+    ("notifications_repository_len_check", "repository", MAX_REPOSITORY_BYTES),
+    ("notifications_subject_len_check", "subject", MAX_SUBJECT_BYTES),
+    ("notifications_file_len_check", "file", MAX_FILE_BYTES),
 ];
 
 /// Every `octet_length(<column>) <= <bytes>` the DDL declares, as `(column, bytes)`. The
@@ -543,6 +551,10 @@ fn over_cap_notification<'a>(
         "title" => NewNotification { title: over, ..*base },
         "body" => NewNotification { body: over, ..*base },
         "kind" => NewNotification { kind: over, ..*base },
+        "actor_handle" => NewNotification { actor_handle: over, ..*base },
+        "repository" => NewNotification { repository: over, ..*base },
+        "subject" => NewNotification { subject: over, ..*base },
+        "file" => NewNotification { file: over, ..*base },
         other => panic!(
             "DDL_CAPS names column {other:?} with no arm here — add one, and check \
              `validate_new` refuses it at all"
@@ -748,7 +760,10 @@ async fn keyset_paging_walks_rows_sharing_one_created_at_exactly_once() {
     let exhausted = loop {
         pages += 1;
         assert!(pages <= 6, "the walk never exhausted the inbox: saw {seen:?}");
-        let page = svc.list(identity.clone(), cursor.clone(), 2).await.unwrap();
+        let page = svc
+            .list(identity.clone(), cursor.clone(), 2, 0, String::new(), String::new())
+            .await
+            .unwrap();
         seen.extend(page.items.iter().map(|n| n.id.clone()));
         if page.next_cursor.is_empty() {
             break true;
@@ -873,7 +888,7 @@ async fn mark_read_twice_keeps_the_first_read_at() {
         "a replay must keep the FIRST read timestamp"
     );
 
-    let page = svc.list(identity, String::new(), 0).await.unwrap();
+    let page = svc.list(identity, String::new(), 0, 0, String::new(), String::new()).await.unwrap();
     assert_eq!(page.items.len(), 1);
     assert!(
         !page.items[0].read_at.is_empty(),
@@ -903,6 +918,7 @@ async fn one_dedup_key_appends_dedups_and_refuses_an_edited_resubmit() {
         title: "Hello",
         body: "first",
         source_event_id: &key,
+        ..Default::default()
     };
     let edited = NewNotification {
         body: "edited",
@@ -948,6 +964,7 @@ async fn operator_mail_refuses_a_key_that_is_not_an_operator_key() {
             title: "t",
             body: "b",
             source_event_id: "3f2504e0-4f89-11d3-9a0c-0305e82c3301",
+            ..Default::default()
         })
         .await;
     let Err(e) = sent else {
@@ -1547,6 +1564,7 @@ async fn the_inbox_nudge_is_addressed_by_the_rows_canonical_player_id() {
             title: "Hello",
             body: "first",
             source_event_id: &key,
+            ..Default::default()
         })
         .await
         .expect("the cast accepts an uppercase uuid, so the row lands");
@@ -1575,6 +1593,7 @@ async fn the_inbox_nudge_is_addressed_by_the_rows_canonical_player_id() {
             title: "Hello",
             body: "first",
             source_event_id: &key,
+            ..Default::default()
         })
         .await
         .expect("a re-drive is a no-op, not an error");
@@ -2003,6 +2022,7 @@ async fn race_write(
                 title: "Race",
                 body: "race",
                 source_event_id: &key,
+                ..Default::default()
             })
             .await;
         return match sent {
@@ -2064,6 +2084,7 @@ async fn operator_mail_to_a_malformed_player_id_is_invalid() {
             title: "t",
             body: "b",
             source_event_id: &key,
+            ..Default::default()
         })
         .await
         .err()
@@ -2431,6 +2452,7 @@ async fn operator_mail_releases_the_lock_before_it_answers_a_refusal() {
             title: "t",
             body: "b",
             source_event_id: &key,
+            ..Default::default()
         })
         .await;
 
@@ -2441,4 +2463,275 @@ async fn operator_mail_releases_the_lock_before_it_answers_a_refusal() {
     let e = sent.err().expect("operator mail to a purged recipient must be refused");
     assert_eq!((e.status, e.msg.as_str()), (Status::Invalid, crate::service::PLAYER_DELETED));
     assert!(!held, "a refused operator mail must not leave its transaction's lock held");
+}
+
+// ============================================================================
+// Inbox screen ops: list filters, the unread count, mark_all_read, the old-table refusal.
+// ============================================================================
+
+/// One row with the structured fields, through the insert authority; returns its id.
+async fn seed_review_row(
+    svc: &Service,
+    pool: &PgPool,
+    player_id: &str,
+    kind: &str,
+    repository: &str,
+) -> String {
+    let key = unique_player(pool).await;
+    let mut conn = pool.acquire().await.unwrap();
+    assert!(svc
+        .deliver_on(
+            &mut conn,
+            &NewNotification {
+                player_id,
+                kind,
+                title: "Fix the loader",
+                body: "quoted",
+                source_event_id: &key,
+                actor_handle: "Alice#1234",
+                repository,
+                subject: "mr-1",
+                file: "src/a.rs",
+                line: 7,
+            },
+        )
+        .await
+        .unwrap());
+    let (id,): (String,) =
+        sqlx::query_as("SELECT id::text FROM notifications.messages WHERE source_event_id = $1")
+            .bind(&key)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    id
+}
+
+async fn list_ids(
+    svc: &Service,
+    pid: &str,
+    unread_only: i64,
+    repository: &str,
+    kind: &str,
+) -> (Vec<String>, i64) {
+    let page = svc
+        .list(
+            Identity::player(pid),
+            String::new(),
+            0,
+            unread_only,
+            repository.to_string(),
+            kind.to_string(),
+        )
+        .await
+        .unwrap();
+    (page.items.into_iter().map(|n| n.id).collect(), page.unread)
+}
+
+#[tokio::test]
+async fn list_filters_rows_and_counts_unread_over_the_whole_inbox() {
+    let Some(pool) = test_pool().await else { return };
+    let _serialized = DB_LOCK.lock().await;
+    let (_ctx, svc) = wired(&pool).await;
+    let pid = unique_player(&pool).await;
+    let stranger = unique_player(&pool).await;
+
+    let r1 = seed_review_row(&svc, &pool, &pid, "review.requested", "repo-a").await;
+    let r2 = seed_review_row(&svc, &pool, &pid, "review.mentioned", "repo-a").await;
+    let r3 = seed_review_row(&svc, &pool, &pid, "review.requested", "repo-b").await;
+    let r4 = seed_review_row(&svc, &pool, &pid, "wallet.credit", "").await;
+    seed_review_row(&svc, &pool, &stranger, "review.requested", "repo-a").await;
+    svc.mark_read(Identity::player(pid.as_str()), r1.clone()).await.unwrap();
+
+    let sorted = |mut ids: Vec<String>| {
+        ids.sort();
+        ids
+    };
+    let expect = |ids: &[&String]| sorted(ids.iter().map(|s| s.to_string()).collect());
+
+    let (all, unread) = list_ids(&svc, &pid, 0, "", "").await;
+    assert_eq!(sorted(all), expect(&[&r1, &r2, &r3, &r4]));
+    assert_eq!(unread, 3, "three of the caller's rows are unread; the stranger's never count");
+
+    let (ids, unread) = list_ids(&svc, &pid, 1, "", "").await;
+    assert_eq!(sorted(ids), expect(&[&r2, &r3, &r4]), "unread_only drops the read row");
+    assert_eq!(unread, 3);
+
+    let (ids, unread) = list_ids(&svc, &pid, 0, "repo-a", "").await;
+    assert_eq!(sorted(ids), expect(&[&r1, &r2]), "the repository filter is exact");
+    assert_eq!(unread, 3, "the count ignores the filters");
+
+    let (ids, _) = list_ids(&svc, &pid, 0, "", "review.requested").await;
+    assert_eq!(sorted(ids), expect(&[&r1, &r3]), "the kind filter is exact");
+
+    let (ids, unread) = list_ids(&svc, &pid, 1, "repo-a", "review.requested").await;
+    assert!(ids.is_empty(), "the filters combine: r1 matches both but is read");
+    assert_eq!(unread, 3, "an empty page still carries the unread count");
+
+    let e = svc
+        .list(Identity::player(pid.as_str()), String::new(), 0, 2, String::new(), String::new())
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, Status::Invalid, "unread_only is 0 or 1, nothing else");
+
+    // A filtered walk pages through the filtered rows only.
+    let mut seen = Vec::new();
+    let mut cursor = String::new();
+    for _ in 0..4 {
+        let page = svc
+            .list(
+                Identity::player(pid.as_str()),
+                cursor.clone(),
+                1,
+                0,
+                String::new(),
+                "review.requested".to_string(),
+            )
+            .await
+            .unwrap();
+        seen.extend(page.items.into_iter().map(|n| n.id));
+        if page.next_cursor.is_empty() {
+            break;
+        }
+        cursor = page.next_cursor;
+    }
+    assert_eq!(sorted(seen), expect(&[&r1, &r3]));
+
+    let page = svc
+        .list(
+            Identity::player(pid.as_str()),
+            String::new(),
+            0,
+            0,
+            String::new(),
+            "review.mentioned".to_string(),
+        )
+        .await
+        .unwrap();
+    let row = &page.items[0];
+    assert_eq!(
+        (
+            row.actor_handle.as_str(),
+            row.repository.as_str(),
+            row.subject.as_str(),
+            row.file.as_str(),
+            row.line
+        ),
+        ("Alice#1234", "repo-a", "mr-1", "src/a.rs", 7),
+        "the structured fields round-trip through insert_tx and the page"
+    );
+
+    let (ids, unread) = list_ids(&svc, "not-a-uuid", 0, "", "").await;
+    assert!(ids.is_empty());
+    assert_eq!(unread, 0, "a non-uuid identity owns an empty inbox, not a 500");
+
+    cleanup(&pool, &[&pid, &stranger]).await;
+}
+
+#[tokio::test]
+async fn mark_all_read_stamps_only_the_callers_unread_rows_and_keeps_first_timestamps() {
+    let Some(pool) = test_pool().await else { return };
+    let _serialized = DB_LOCK.lock().await;
+    let (_ctx, svc) = wired(&pool).await;
+    let pid = unique_player(&pool).await;
+    let stranger = unique_player(&pool).await;
+
+    let first = seed_row(&svc, &pool, &pid, "first").await;
+    seed_row(&svc, &pool, &pid, "second").await;
+    seed_row(&svc, &pool, &pid, "third").await;
+    seed_row(&svc, &pool, &stranger, "theirs").await;
+    sqlx::query(
+        "UPDATE notifications.messages SET read_at = timestamptz '2026-01-02 03:04:05+00' \
+          WHERE id = $1::uuid",
+    )
+    .bind(&first)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let identity = Identity::player(pid.as_str());
+    svc.mark_all_read(identity.clone()).await.unwrap();
+    let after_once = rows_of(&pool, &pid).await;
+    assert!(after_once.iter().all(|(_, _, read_at)| !read_at.is_empty()), "{after_once:?}");
+    let first_read = |rows: &[(String, String, String)]| {
+        rows.iter().find(|(id, _, _)| *id == first).unwrap().2.clone()
+    };
+    assert!(
+        first_read(&after_once).starts_with("2026-01-02 03:04:05"),
+        "an already-read row keeps its FIRST read timestamp: {after_once:?}"
+    );
+
+    svc.mark_all_read(identity.clone()).await.unwrap();
+    assert_eq!(rows_of(&pool, &pid).await, after_once, "a replay changes nothing");
+
+    assert!(
+        rows_of(&pool, &stranger).await.iter().all(|(_, _, read_at)| read_at.is_empty()),
+        "another player's rows are never touched"
+    );
+    assert_eq!(list_ids(&svc, &pid, 0, "", "").await.1, 0);
+
+    svc.mark_all_read(Identity::player("not-a-uuid")).await.unwrap();
+
+    cleanup(&pool, &[&pid, &stranger]).await;
+}
+
+#[tokio::test]
+async fn migrate_refuses_a_messages_table_without_the_structured_columns() {
+    let Some(pool) = test_pool().await else { return };
+    let _serialized = DB_LOCK.lock().await;
+    ensure_schema(&pool).await;
+    crate::refuse_stale_messages(&pool, "notifications").await.unwrap();
+
+    let suffix = unique_player(&pool).await.replace('-', "");
+    let schema = format!("notifications_stale_{suffix}");
+    crate::refuse_stale_messages(&pool, &schema)
+        .await
+        .expect("a schema without the table passes: the DDL creates it");
+
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE SCHEMA {schema}; \
+         CREATE TABLE {schema}.messages (id uuid PRIMARY KEY, player_id uuid NOT NULL, \
+           kind text NOT NULL, title text NOT NULL, body text NOT NULL, \
+           created_at timestamptz NOT NULL DEFAULT now(), read_at timestamptz, \
+           source_event_id text);"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let refused = crate::refuse_stale_messages(&pool, &schema).await;
+    let _ = sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
+        .execute(&pool)
+        .await;
+    let msg = refused.expect_err("an old messages table must be refused").to_string();
+    assert!(
+        msg.contains("actor_handle") && msg.contains(&format!("DROP SCHEMA {schema} CASCADE")),
+        "{msg}"
+    );
+}
+
+/// The gateway's own decode → in-process invoke → encode, fed a body that predates the
+/// filters: the generated request struct must read the missing keys as "no filter".
+#[tokio::test]
+async fn a_list_body_without_the_filter_fields_lists_everything() {
+    let Some(pool) = test_pool().await else { return };
+    let _serialized = DB_LOCK.lock().await;
+    let (_ctx, svc) = wired(&pool).await;
+    let pid = unique_player(&pool).await;
+    let read = seed_row(&svc, &pool, &pid, "read").await;
+    seed_row(&svc, &pool, &pid, "unread").await;
+    svc.mark_read(Identity::player(pid.as_str()), read).await.unwrap();
+
+    let op = notificationsapi::player_rpc::operations(svc.clone())
+        .into_iter()
+        .find(|op| op.operation.path == "/notifications/list")
+        .expect("list is an #[http] op");
+    let wire = (op.binding.decode)(Some(br#"{"cursor":"","limit":0}"#), &Default::default())
+        .expect("a body without the filter keys decodes");
+    let response = (op.local.invoke)(Identity::player(pid.as_str()), wire).await.unwrap();
+    let (body, status) = (op.binding.encode)(&response).unwrap();
+    assert_eq!(status, Status::Ok);
+    let page: Page = serde_json::from_slice(&body.unwrap()).unwrap();
+    assert_eq!(page.items.len(), 2, "no filter applies: {page:?}");
+    assert_eq!(page.unread, 1);
+
+    cleanup(&pool, &[&pid]).await;
 }

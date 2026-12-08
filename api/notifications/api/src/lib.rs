@@ -26,6 +26,18 @@ pub const MAX_BODY_BYTES: usize = 4000;
 /// Byte cap on [`Notification::kind`].
 pub const MAX_KIND_BYTES: usize = 64;
 
+/// Byte cap on [`Notification::actor_handle`].
+pub const MAX_ACTOR_HANDLE_BYTES: usize = 256;
+
+/// Byte cap on [`Notification::repository`].
+pub const MAX_REPOSITORY_BYTES: usize = 64;
+
+/// Byte cap on [`Notification::subject`].
+pub const MAX_SUBJECT_BYTES: usize = 64;
+
+/// Byte cap on [`Notification::file`].
+pub const MAX_FILE_BYTES: usize = 1024;
+
 /// Byte cap on the opaque paging cursor accepted by [`Player::list`]. A longer cursor is
 /// `Status::Invalid` (400) before it is decoded.
 pub const MAX_CURSOR_BYTES: usize = 128;
@@ -50,7 +62,12 @@ pub const PUSH_NEW_TOPIC: &str = "notifications.new";
 /// One inbox row, addressed to exactly one player.
 ///
 /// `kind` is the classifier the client renders on (`"wallet.credit"`,
-/// `"account.promoted"`, operator mail); `created_at` is RFC3339.
+/// `"account.promoted"`, `"review.mentioned"`, operator mail); `created_at` is RFC3339.
+/// `title` is the one-line summary; `body` is the quoted text, empty when the kind has none.
+/// The structured fields are EMPTY (or `line` 0) when the kind has no such value:
+/// `actor_handle` is the acting player's handle as it was when the event happened,
+/// `repository` an opaque repository id, `subject` the id of the thing acted on (a merge
+/// request id for `review.*`), `file` and `line` the commented location.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notification {
     pub id: String,
@@ -62,6 +79,11 @@ pub struct Notification {
     /// `csharp-client-gen`'s type lattice does not model `bool` on a player-facing
     /// surface, and the column is a nullable timestamp anyway.
     pub read_at: String,
+    pub actor_handle: String,
+    pub repository: String,
+    pub subject: String,
+    pub file: String,
+    pub line: i64,
 }
 
 /// One page of [`Player::list`], newest first.
@@ -72,6 +94,8 @@ pub struct Notification {
 pub struct Page {
     pub items: Vec<Notification>,
     pub next_cursor: String,
+    /// The caller's unread rows in the whole inbox, whatever the filters.
+    pub unread: i64,
 }
 
 /// The player-facing inbox capability. No wire-only face exists: nothing else in the repo
@@ -85,9 +109,28 @@ pub trait Player: Send + Sync {
     /// [`MAX_PAGE_LIMIT`] is clamped to it. A negative `limit`, or a cursor that is
     /// malformed or longer than [`MAX_CURSOR_BYTES`], is `Status::Invalid` (400) — never a
     /// silent reset to the first page.
+    ///
+    /// Filters: `unread_only` 1 keeps unread rows only (any value but 0 or 1 is
+    /// `Status::Invalid`); a non-empty `repository` or `kind` keeps rows with exactly that
+    /// value. A body that omits a filter key reads it as 0 or empty, so it filters nothing.
+    /// A cursor is only meaningful with the filters of the page that minted it.
     #[http(verb = "POST", path = "/notifications/list", auth = "player", success = 200)]
     #[retry_safe]
-    async fn list(&self, identity: Identity, cursor: String, limit: i64) -> Result<Page, Error>;
+    async fn list(
+        &self,
+        identity: Identity,
+        cursor: String,
+        limit: i64,
+        unread_only: i64,
+        repository: String,
+        kind: String,
+    ) -> Result<Page, Error>;
+
+    /// Stamps every unread row of the caller read. A row already read keeps its FIRST read
+    /// timestamp, so a replay changes nothing — which licenses `#[retry_safe]`.
+    #[http(verb = "POST", path = "/notifications/read", auth = "player", success = 204)]
+    #[retry_safe]
+    async fn mark_all_read(&self, identity: Identity) -> Result<(), Error>;
 
     /// Stamps the row read, keeping the FIRST read timestamp, so a replay returns the same
     /// state — which is what licenses `#[retry_safe]`. A row belonging to another player is

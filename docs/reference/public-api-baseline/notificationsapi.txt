@@ -34,7 +34,10 @@ impl core::panic::unwind_safe::RefUnwindSafe for notificationsapi::player_rpc::D
 impl core::panic::unwind_safe::UnwindSafe for notificationsapi::player_rpc::DeleteResponse
 pub struct notificationsapi::player_rpc::ListRequest
 pub notificationsapi::player_rpc::ListRequest::cursor: alloc::string::String
+pub notificationsapi::player_rpc::ListRequest::kind: alloc::string::String
 pub notificationsapi::player_rpc::ListRequest::limit: i64
+pub notificationsapi::player_rpc::ListRequest::repository: alloc::string::String
+pub notificationsapi::player_rpc::ListRequest::unread_only: i64
 impl core::default::Default for notificationsapi::player_rpc::ListRequest
 pub fn notificationsapi::player_rpc::ListRequest::default() -> Self
 impl serde_core::ser::Serialize for notificationsapi::player_rpc::ListRequest
@@ -65,6 +68,36 @@ impl core::marker::Unpin for notificationsapi::player_rpc::ListResponse
 impl core::marker::UnsafeUnpin for notificationsapi::player_rpc::ListResponse
 impl core::panic::unwind_safe::RefUnwindSafe for notificationsapi::player_rpc::ListResponse
 impl core::panic::unwind_safe::UnwindSafe for notificationsapi::player_rpc::ListResponse
+pub struct notificationsapi::player_rpc::MarkAllReadRequest
+impl core::default::Default for notificationsapi::player_rpc::MarkAllReadRequest
+pub fn notificationsapi::player_rpc::MarkAllReadRequest::default() -> Self
+impl serde_core::ser::Serialize for notificationsapi::player_rpc::MarkAllReadRequest
+pub fn notificationsapi::player_rpc::MarkAllReadRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for notificationsapi::player_rpc::MarkAllReadRequest where notificationsapi::player_rpc::MarkAllReadRequest: core::default::Default
+pub fn notificationsapi::player_rpc::MarkAllReadRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for notificationsapi::player_rpc::MarkAllReadRequest
+impl core::marker::Freeze for notificationsapi::player_rpc::MarkAllReadRequest
+impl core::marker::Send for notificationsapi::player_rpc::MarkAllReadRequest
+impl core::marker::Sync for notificationsapi::player_rpc::MarkAllReadRequest
+impl core::marker::Unpin for notificationsapi::player_rpc::MarkAllReadRequest
+impl core::marker::UnsafeUnpin for notificationsapi::player_rpc::MarkAllReadRequest
+impl core::panic::unwind_safe::RefUnwindSafe for notificationsapi::player_rpc::MarkAllReadRequest
+impl core::panic::unwind_safe::UnwindSafe for notificationsapi::player_rpc::MarkAllReadRequest
+pub struct notificationsapi::player_rpc::MarkAllReadResponse
+pub notificationsapi::player_rpc::MarkAllReadResponse::err: alloc::string::String
+pub notificationsapi::player_rpc::MarkAllReadResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for notificationsapi::player_rpc::MarkAllReadResponse
+pub fn notificationsapi::player_rpc::MarkAllReadResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for notificationsapi::player_rpc::MarkAllReadResponse
+pub fn notificationsapi::player_rpc::MarkAllReadResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for notificationsapi::player_rpc::MarkAllReadResponse
+impl core::marker::Freeze for notificationsapi::player_rpc::MarkAllReadResponse
+impl core::marker::Send for notificationsapi::player_rpc::MarkAllReadResponse
+impl core::marker::Sync for notificationsapi::player_rpc::MarkAllReadResponse
+impl core::marker::Unpin for notificationsapi::player_rpc::MarkAllReadResponse
+impl core::marker::UnsafeUnpin for notificationsapi::player_rpc::MarkAllReadResponse
+impl core::panic::unwind_safe::RefUnwindSafe for notificationsapi::player_rpc::MarkAllReadResponse
+impl core::panic::unwind_safe::UnwindSafe for notificationsapi::player_rpc::MarkAllReadResponse
 pub struct notificationsapi::player_rpc::MarkReadRequest
 pub notificationsapi::player_rpc::MarkReadRequest::notification_id: alloc::string::String
 impl core::default::Default for notificationsapi::player_rpc::MarkReadRequest
@@ -98,6 +131,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for notificationsapi::player_rpc::M
 impl core::panic::unwind_safe::UnwindSafe for notificationsapi::player_rpc::MarkReadResponse
 pub const notificationsapi::player_rpc::METHOD_DELETE: &str
 pub const notificationsapi::player_rpc::METHOD_LIST: &str
+pub const notificationsapi::player_rpc::METHOD_MARK_ALL_READ: &str
 pub const notificationsapi::player_rpc::METHOD_MARK_READ: &str
 pub const notificationsapi::player_rpc::REGISTRY_KEY: &str
 pub fn notificationsapi::player_rpc::describe() -> opsapi::DescribeManifest
@@ -105,11 +139,16 @@ pub fn notificationsapi::player_rpc::operations(alloc::rcs::arc::Arc<(dyn notifi
 pub fn notificationsapi::player_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
 pub fn notificationsapi::player_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
 pub struct notificationsapi::Notification
+pub notificationsapi::Notification::actor_handle: alloc::string::String
 pub notificationsapi::Notification::body: alloc::string::String
 pub notificationsapi::Notification::created_at: alloc::string::String
+pub notificationsapi::Notification::file: alloc::string::String
 pub notificationsapi::Notification::id: alloc::string::String
 pub notificationsapi::Notification::kind: alloc::string::String
+pub notificationsapi::Notification::line: i64
 pub notificationsapi::Notification::read_at: alloc::string::String
+pub notificationsapi::Notification::repository: alloc::string::String
+pub notificationsapi::Notification::subject: alloc::string::String
 pub notificationsapi::Notification::title: alloc::string::String
 impl core::clone::Clone for notificationsapi::Notification
 pub fn notificationsapi::Notification::clone(&self) -> Self
@@ -134,6 +173,7 @@ impl core::panic::unwind_safe::UnwindSafe for notificationsapi::Notification
 pub struct notificationsapi::Page
 pub notificationsapi::Page::items: alloc::vec::Vec<notificationsapi::Notification>
 pub notificationsapi::Page::next_cursor: alloc::string::String
+pub notificationsapi::Page::unread: i64
 impl core::clone::Clone for notificationsapi::Page
 pub fn notificationsapi::Page::clone(&self) -> Self
 impl core::cmp::Eq for notificationsapi::Page
@@ -155,13 +195,18 @@ impl core::marker::UnsafeUnpin for notificationsapi::Page
 impl core::panic::unwind_safe::RefUnwindSafe for notificationsapi::Page
 impl core::panic::unwind_safe::UnwindSafe for notificationsapi::Page
 pub const notificationsapi::DEFAULT_PAGE_LIMIT: i64
+pub const notificationsapi::MAX_ACTOR_HANDLE_BYTES: usize
 pub const notificationsapi::MAX_BODY_BYTES: usize
 pub const notificationsapi::MAX_CURSOR_BYTES: usize
+pub const notificationsapi::MAX_FILE_BYTES: usize
 pub const notificationsapi::MAX_KIND_BYTES: usize
 pub const notificationsapi::MAX_PAGE_LIMIT: i64
+pub const notificationsapi::MAX_REPOSITORY_BYTES: usize
+pub const notificationsapi::MAX_SUBJECT_BYTES: usize
 pub const notificationsapi::MAX_TITLE_BYTES: usize
 pub const notificationsapi::PUSH_NEW_TOPIC: &str
 pub trait notificationsapi::Player: core::marker::Send + core::marker::Sync
 pub fn notificationsapi::Player::delete<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn notificationsapi::Player::list<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<notificationsapi::Page, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn notificationsapi::Player::list<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, i64, i64, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<notificationsapi::Page, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn notificationsapi::Player::mark_all_read<'life0, 'async_trait>(&'life0 self, opsapi::Identity) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn notificationsapi::Player::mark_read<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait

@@ -37,6 +37,7 @@ fn base() -> NewNotification<'static> {
         title: PROBE_TITLE,
         body: PROBE_BODY,
         source_event_id: PROBE_DEDUP_KEY,
+        ..Default::default()
     }
 }
 
@@ -116,6 +117,9 @@ pub fn conformance_cursor_rejected(len: usize) -> bool {
         Identity::player("conformance-cursor-probe"),
         "a".repeat(len),
         0,
+        0,
+        String::new(),
+        String::new(),
     ));
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid && e.msg != MALFORMED_CURSOR)
 }

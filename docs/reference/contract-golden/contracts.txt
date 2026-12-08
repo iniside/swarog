@@ -267,6 +267,7 @@ rpc module=leaderboardapi::leaderboard_rpc method=leaderboard.topScores verb=GET
 rpc module=matchapi::match_rpc method=match.report verb=POST path=/match/report auth=None success=202 retry=OnceAfterReconnect
 rpc module=notificationsapi::player_rpc method=notifications.delete verb=DELETE path=/notifications/{id} auth=Player success=204 retry=Never
 rpc module=notificationsapi::player_rpc method=notifications.list verb=POST path=/notifications/list auth=Player success=200 retry=OnceAfterReconnect
+rpc module=notificationsapi::player_rpc method=notifications.markAllRead verb=POST path=/notifications/read auth=Player success=204 retry=OnceAfterReconnect
 rpc module=notificationsapi::player_rpc method=notifications.markRead verb=POST path=/notifications/{id}/read auth=Player success=204 retry=OnceAfterReconnect
 rpc module=partyapi::player_rpc method=party.accept verb=POST path=/party/accept auth=Player success=200 retry=Never
 rpc module=partyapi::player_rpc method=party.create verb=POST path=/party/create auth=Player success=201 retry=Never
@@ -350,7 +351,10 @@ rpc-arg module=matchapi::match_rpc method=match.report param=report_id wire_key=
 rpc-arg module=matchapi::match_rpc method=match.report param=winner wire_key=Winner source=body
 rpc-arg module=notificationsapi::player_rpc method=notifications.delete param=notification_id wire_key=notification_id source=path:id
 rpc-arg module=notificationsapi::player_rpc method=notifications.list param=cursor wire_key=cursor source=body
+rpc-arg module=notificationsapi::player_rpc method=notifications.list param=kind wire_key=kind source=body
 rpc-arg module=notificationsapi::player_rpc method=notifications.list param=limit wire_key=limit source=body
+rpc-arg module=notificationsapi::player_rpc method=notifications.list param=repository wire_key=repository source=body
+rpc-arg module=notificationsapi::player_rpc method=notifications.list param=unread_only wire_key=unread_only source=body
 rpc-arg module=notificationsapi::player_rpc method=notifications.markRead param=notification_id wire_key=notification_id source=path:id
 rpc-arg module=partyapi::player_rpc method=party.accept param=invite_id wire_key=invite_id source=body
 rpc-arg module=partyapi::player_rpc method=party.decline param=invite_id wire_key=invite_id source=body
@@ -462,7 +466,11 @@ rpc-body module=matchapi::match_rpc method=match.report body.ReportId:string
 rpc-body module=matchapi::match_rpc method=match.report body.Winner:string
 rpc-body module=notificationsapi::player_rpc method=notifications.delete body:object{}
 rpc-body module=notificationsapi::player_rpc method=notifications.list body.cursor:string
+rpc-body module=notificationsapi::player_rpc method=notifications.list body.kind:string
 rpc-body module=notificationsapi::player_rpc method=notifications.list body.limit:number
+rpc-body module=notificationsapi::player_rpc method=notifications.list body.repository:string
+rpc-body module=notificationsapi::player_rpc method=notifications.list body.unread_only:number
+rpc-body module=notificationsapi::player_rpc method=notifications.markAllRead body:object{}
 rpc-body module=notificationsapi::player_rpc method=notifications.markRead body:object{}
 rpc-body module=partyapi::player_rpc method=party.accept body.invite_id:string
 rpc-body module=partyapi::player_rpc method=party.create body:object{}
@@ -579,6 +587,7 @@ wire module=loreapi::revisions_rpc method=lore.mergedHeads retry=OnceAfterReconn
 wire module=matchapi::match_rpc method=match.report retry=OnceAfterReconnect
 wire module=notificationsapi::player_rpc method=notifications.delete retry=Never
 wire module=notificationsapi::player_rpc method=notifications.list retry=OnceAfterReconnect
+wire module=notificationsapi::player_rpc method=notifications.markAllRead retry=OnceAfterReconnect
 wire module=notificationsapi::player_rpc method=notifications.markRead retry=OnceAfterReconnect
 wire module=partyapi::player_rpc method=party.accept retry=Never
 wire module=partyapi::player_rpc method=party.create retry=Never

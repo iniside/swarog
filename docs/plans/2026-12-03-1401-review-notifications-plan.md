@@ -189,3 +189,9 @@ screen 16, lock rows ("asked you to release", "released the lock"), the merger's
 - 2026-12-03 plan review (core-reviewer): B1 title cut, B2 lowercased ids and sweep lock order, B3 recipients
   read after the lock, B4 the role/kind table, M1 mention grammar, M2 topiccheck premise, M3 tests, M4 the oracle
   limit, and the title/body/quote split, folded into invariants 1-6 and Steps 11a-11d.
+- 2026-12-08 Step 11b: invariant 7's per-filter `#[serde(default)]` is not written anywhere. The `#[rpc]` macro
+  already puts `#[serde(default)]` on the whole request struct of every `#[http]` method
+  (`tools/rpc-macro/src/lib.rs` `gen_request_struct`), and it takes no attribute on a parameter, so a body
+  without the new keys reads them as 0 or empty. The test `a_list_body_without_the_filter_fields_lists_everything`
+  runs that path. Invariant 6's caps are `notificationsapi` constants with a column CHECK under each:
+  `actor_handle` 256, `repository` 64, `subject` 64 and `file` 1024 bytes. `line` has no cap.

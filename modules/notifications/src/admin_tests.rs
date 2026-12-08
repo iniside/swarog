@@ -26,6 +26,11 @@ fn message(i: usize, kind: &str, read: bool) -> Notification {
         body: format!("Body {i}"),
         created_at: format!("2026-11-22T12:{:02}:00.000000Z", 59 - i % 60),
         read_at: if read { "2026-11-22T13:00:00.000000Z".to_string() } else { String::new() },
+        actor_handle: String::new(),
+        repository: String::new(),
+        subject: String::new(),
+        file: String::new(),
+        line: 0,
     }
 }
 

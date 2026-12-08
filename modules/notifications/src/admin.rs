@@ -18,6 +18,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use crate::internal;
+use crate::store::ListFilter;
 use crate::projection::{KIND_FRIEND_ACCEPTED, KIND_FRIEND_REQUESTED, KIND_WALLET_CREDIT};
 use crate::service::{
     body_within_cap, decode_cursor, encode_cursor, is_uuid_text, title_within_cap, NewNotification, Sent, Service,
@@ -80,6 +81,7 @@ impl NotificationsAdmin {
             title,
             body,
             source_event_id: &key,
+            ..Default::default()
         };
         match self.svc.send_operator_mail(&n).await? {
             Sent::Appended | Sent::Duplicate => Ok(InvokeOutcome::Ok {
@@ -98,7 +100,12 @@ impl NotificationsAdmin {
         let before = decode_cursor(req.before.as_deref().unwrap_or(""))?;
         let before = before.as_ref().map(|(at, id)| (at.as_str(), id.as_str()));
         let (total, unread) = self.svc.store.player_stats(id).await.map_err(internal)?;
-        let rows = self.svc.store.page_by_player(id, before, PAGE_SIZE as i64 + 1).await.map_err(internal)?;
+        let (rows, _) = self
+            .svc
+            .store
+            .page_by_player(id, &ListFilter::default(), before, PAGE_SIZE as i64 + 1)
+            .await
+            .map_err(internal)?;
         Ok(inbox_body(&rows, total, unread))
     }
 
