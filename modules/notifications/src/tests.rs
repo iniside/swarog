@@ -1270,6 +1270,10 @@ async fn a_faulting_handler_is_uncounted_and_backed_off() {
 
     let pid = unique_player(&pool).await;
     emit_changed(&ctx, &pool, &pid, 120).await;
+    let (before_delivery,): (String,) = sqlx::query_as("SELECT clock_timestamp()::text")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(
         transport.deliver_all().await.unwrap(),
         1,
@@ -1279,14 +1283,17 @@ async fn a_faulting_handler_is_uncounted_and_backed_off() {
     assert_eq!(rows_of(&pool, &pid).await.len(), 1);
     assert_subscription_unpoisoned(&pool, WALLET_CHANGED_SUB.id).await;
 
-    let (state, failures, last_error): (String, i32, Option<String>) = sqlx::query_as(
-        "SELECT state, consecutive_failures, last_error FROM asyncevents.subscriptions \
-          WHERE subscription_id = $1",
-    )
-    .bind(DECOY_SUB)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let (state, failures, last_error, backed_off): (String, i32, Option<String>, Option<bool>) =
+        sqlx::query_as(
+            "SELECT state, consecutive_failures, last_error, \
+                    next_attempt_at > $2::timestamptz \
+               FROM asyncevents.subscriptions WHERE subscription_id = $1",
+        )
+        .bind(DECOY_SUB)
+        .bind(&before_delivery)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(state, "active", "one failure backs off, it does not pause yet");
     // At least one, not exactly one: the 1 s backoff is wall-clock, and a drain pass over all
     // the module's subscriptions can outlast it, so `deliver_all`'s closing pass may retry
@@ -1297,6 +1304,15 @@ async fn a_faulting_handler_is_uncounted_and_backed_off() {
          elsewhere are not vacuous (got {failures})"
     );
     assert!(last_error.is_some(), "the failure is recorded, not swallowed");
+    // The count above tolerates retries, so it alone cannot show a backoff was set. Each
+    // failure sets next_attempt_at to now() + backoff with now() later than the stamp read
+    // before delivery, so the last one lands after the stamp however many retries ran; the
+    // comparison stays in SQL so only the database clock is involved.
+    assert_eq!(
+        backed_off,
+        Some(true),
+        "a failure sets next_attempt_at past the delivery start (None = never set)"
+    );
 
     reset_subscription(&pool, DECOY_SUB).await;
     cleanup(&pool, &[&pid]).await;
