@@ -237,7 +237,8 @@ impl Issuer {
         if !status.is_success() {
             return Err(match response.json::<OAuthError>().await {
                 Ok(refusal) => AuthError::Refused(refusal.error),
-                Err(_) => AuthError::Invalid(format!("token endpoint answered {status}")),
+                // No OAuth answer (a 429, a proxy's page): the issuer is not refusing this grant.
+                Err(_) => AuthError::Unreachable(format!("token endpoint answered {status}")),
             });
         }
         Ok(response.json().await?)

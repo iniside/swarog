@@ -171,7 +171,7 @@ pub(crate) async fn require_session(
     let Some(session) = portal.sessions.get(&id, now) else {
         return to_login.into_response();
     };
-    match keep_fresh(&portal, &id, &session, now).await {
+    match keep_fresh(&portal, &id, &session, Instant::now).await {
         Fresh::Ready => {
             request.extensions_mut().insert(session);
             next.run(request).await

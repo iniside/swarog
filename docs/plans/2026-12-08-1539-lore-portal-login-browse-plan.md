@@ -107,6 +107,9 @@ Workspace:
   the access token's expiry. The pre-login map and the session map are capped and swept (expired entries dropped), so
   anonymous `/login` hits cannot grow memory without bound. Lost on restart (the user signs in again; a signed-in Swarog browser gets the code with no
   prompt). Refresh shortly before expiry; a failed refresh ends the session.
+  Erratum (2026-12-08, step 3b review): the rule as implemented is that a refused refresh (an OAuth error from the
+  issuer) ends the session; a timeout or outage (no answer, a 5xx, a 4xx with no OAuth error) keeps it, the request
+  goes on while the access token lives, and once it has expired the request gets the D6 retry page.
 - **D5 Login.** Authorization code + PKCE S256 with `state` and `nonce` bound to a short-lived pre-login cookie; the
   ID token is verified (issuer, audience = client id, nonce, ES256 against the issuer's JWKS). Logout is a POST with a
   CSRF token; it revokes the refresh token and drops the session.

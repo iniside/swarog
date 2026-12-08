@@ -15,7 +15,7 @@ use super::refresh::{keep_fresh, Fresh};
 use super::AuthError;
 use super::tests::{app, authorize, callback, get, location, send, set_cookie, start};
 use crate::fake_issuer::{FakeIssuer, Faults, REPO_DENIED, REPO_UNKNOWN};
-use crate::session::{Session, REFRESH_MARGIN, SESSION_COOKIE, SESSION_IDLE};
+use crate::session::{Exchanged, Session, MAX_EXCHANGED, REFRESH_MARGIN, SESSION_COOKIE, SESSION_IDLE};
 use crate::Portal;
 
 const REPO: &str = "0123456789abcdef0123456789abcdef";
@@ -57,7 +57,7 @@ async fn a_login_is_refreshed_once_its_access_token_nears_expiry() {
         (login.access_token.clone(), login.expires)
     };
     let due = expires - REFRESH_MARGIN;
-    assert!(matches!(keep_fresh(&portal, &id, &session, due).await, Fresh::Ready));
+    assert!(matches!(keep_fresh(&portal, &id, &session, || due).await, Fresh::Ready));
     assert_eq!(issuer.refreshes(), 1);
     let login = session.login.lock().await;
     assert_ne!(login.access_token, before);
@@ -178,4 +178,94 @@ async fn a_denied_or_unknown_repository_is_not_found_and_not_cached() {
         assert!(matches!(answer, Err(RepoError::NotFound)), "{repository}: {answer:?}");
     }
     assert_eq!(issuer.exchanges(), 3);
+}
+
+#[tokio::test]
+async fn two_requests_due_together_refresh_once_and_the_session_survives() {
+    let issuer = FakeIssuer::start().await;
+    let (app, portal) = app(&issuer);
+    let id = sign_in(&app).await;
+    let session = session(&portal, &id);
+    let expires = session.login.lock().await.expires;
+    let due = expires - REFRESH_MARGIN;
+
+    // The fake rotates the refresh token and refuses a spent one, so a second refresh with the
+    // old token would end the session.
+    let (first, second) =
+        tokio::join!(keep_fresh(&portal, &id, &session, || due), keep_fresh(&portal, &id, &session, || due));
+    assert!(matches!(first, Fresh::Ready));
+    assert!(matches!(second, Fresh::Ready));
+    assert_eq!(issuer.refreshes(), 1, "the waiter found the login already refreshed");
+    assert_eq!(portal.sessions.len(), 1);
+    assert!(session.login.lock().await.expires > expires);
+}
+
+#[tokio::test]
+async fn an_issuer_outage_keeps_the_session_and_answers_the_retry_page_once_the_token_expires() {
+    let outages = [("503", StatusCode::SERVICE_UNAVAILABLE), ("429 with no OAuth body", StatusCode::TOO_MANY_REQUESTS)];
+    for (name, status) in outages {
+        let outage = Faults { token_status: Some((status, false)), ..Faults::default() };
+        let issuer = FakeIssuer::start().await;
+        let (app, portal) = app(&issuer);
+        let id = sign_in(&app).await;
+        let session = session(&portal, &id);
+        let expires = session.login.lock().await.expires;
+        issuer.set_faults(outage);
+
+        let live = keep_fresh(&portal, &id, &session, || expires - REFRESH_MARGIN).await;
+        assert!(matches!(live, Fresh::Ready), "{name}: a live token carries the request");
+        assert_eq!(portal.sessions.len(), 1, "{name}");
+        let expired = keep_fresh(&portal, &id, &session, || expires).await;
+        assert!(matches!(expired, Fresh::Unavailable(AuthError::Unreachable(_))), "{name}: the retry page");
+        assert_eq!(issuer.refreshes(), 0, "{name}: the fault answered before the grant");
+        assert!(portal.sessions.get(&id, expires).is_some(), "{name}: the session stays");
+    }
+}
+
+#[tokio::test]
+async fn a_repository_token_that_expires_before_the_login_is_cached_only_until_its_own_expiry() {
+    let issuer = FakeIssuer::start().await;
+    issuer.set_faults(Faults { exchange_expires_in: Some(60), ..Faults::default() });
+    let (app, portal) = app(&issuer);
+    let id = sign_in(&app).await;
+    let session = session(&portal, &id);
+    let now = Instant::now();
+    assert!(session.login.lock().await.expires > now + Duration::from_secs(60));
+
+    let token = repo_token(&portal, &session, REPO, now).await.unwrap();
+    let cached = repo_token(&portal, &session, REPO, now + Duration::from_secs(59)).await.unwrap();
+    assert_eq!(cached, token);
+    assert_eq!(issuer.exchanges(), 1);
+    let renewed = repo_token(&portal, &session, REPO, now + Duration::from_secs(60)).await.unwrap();
+    assert_eq!(issuer.exchanges(), 2, "the cached token expired at its own expiry");
+    assert_ne!(renewed, token);
+}
+
+#[tokio::test]
+async fn a_full_exchange_cache_drops_expired_tokens_first_then_everything() {
+    let issuer = FakeIssuer::start().await;
+    let (app, portal) = app(&issuer);
+    let id = sign_in(&app).await;
+    let session = session(&portal, &id);
+    let now = Instant::now();
+    let entry = |expires| Exchanged { token: "cached".into(), expires };
+    {
+        let mut exchanged = session.exchanged.lock().unwrap();
+        exchanged.insert("expired".into(), entry(now));
+        for n in 1..MAX_EXCHANGED {
+            exchanged.insert(format!("live-{n}"), entry(now + Duration::from_secs(60)));
+        }
+    }
+
+    repo_token(&portal, &session, "first-new", now).await.unwrap();
+    {
+        let exchanged = session.exchanged.lock().unwrap();
+        assert_eq!(exchanged.len(), MAX_EXCHANGED);
+        assert!(!exchanged.contains_key("expired"), "the expired token went first");
+        assert!(exchanged.contains_key("live-1") && exchanged.contains_key("first-new"));
+    }
+    repo_token(&portal, &session, "second-new", now).await.unwrap();
+    let exchanged = session.exchanged.lock().unwrap();
+    let left: Vec<&String> = exchanged.keys().collect();
+    assert_eq!(left, vec!["second-new"], "with every token live the cache starts over");
 }
