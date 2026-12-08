@@ -5,25 +5,45 @@
 //! The browser never holds a token; pages are minijinja templates rendered here.
 
 mod assets;
+mod auth;
 mod config;
+mod session;
 mod views;
 
 use std::sync::Arc;
 
 use axum::extract::State;
+use axum::Extension;
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
-use axum::Router;
+use axum::{middleware, Router};
 
+use crate::auth::{Issuer, Timeouts};
 use crate::config::Config;
-use crate::views::Views;
+use crate::session::{Capped, PreLogin, Session, MAX_LOGINS, MAX_SESSIONS};
+use crate::views::{User, Views};
 
-/// What every handler shares: the configuration read once at startup and the templates.
+/// What every handler shares: the configuration read once at startup, the templates, the
+/// issuer client, the sign-ins in flight and the sessions.
 pub(crate) struct Portal {
-    #[expect(dead_code, reason = "the sign-in and the Lore client read it")]
     pub(crate) config: Config,
     pub(crate) views: Views,
+    pub(crate) issuer: Issuer,
+    pub(crate) logins: Capped<PreLogin>,
+    pub(crate) sessions: Capped<Session>,
+}
+
+impl Portal {
+    pub(crate) fn new(config: Config, timeouts: Timeouts) -> anyhow::Result<Self> {
+        Ok(Portal {
+            config,
+            views: Views::new()?,
+            issuer: Issuer::new(timeouts)?,
+            logins: Capped::new(MAX_LOGINS),
+            sessions: Capped::new(MAX_SESSIONS),
+        })
+    }
 }
 
 #[tokio::main]
@@ -38,7 +58,7 @@ async fn main() -> anyhow::Result<()> {
         );
     }
     let listen = config.listen;
-    let portal = Arc::new(Portal { config, views: Views::new()? });
+    let portal = Arc::new(Portal::new(config, Timeouts::DEFAULT)?);
     let listener = tokio::net::TcpListener::bind(listen).await?;
     tracing::info!("portal listening on {listen}");
     axum::serve(listener, router(portal)).with_graceful_shutdown(stop_signal()).await?;
@@ -48,9 +68,13 @@ async fn main() -> anyhow::Result<()> {
 
 /// Every route the portal serves.
 pub(crate) fn router(portal: Arc<Portal>) -> Router {
+    let signed_in = Router::new()
+        .route("/", get(home))
+        .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session));
     Router::new()
         .route("/healthz", get(healthz))
-        .route("/", get(home))
+        .merge(signed_in)
+        .merge(auth::routes::routes())
         .merge(assets::routes())
         .with_state(portal)
 }
@@ -61,8 +85,8 @@ async fn healthz() -> &'static str {
 }
 
 /// The page shell with no content yet.
-async fn home(State(portal): State<Arc<Portal>>) -> Response {
-    match portal.views.shell("Repositories") {
+async fn home(State(portal): State<Arc<Portal>>, Extension(session): Extension<Session>) -> Response {
+    match portal.views.shell("Repositories", Some(&User::new(&session.handle))) {
         Ok(page) => Html(page).into_response(),
         Err(error) => {
             tracing::error!("render the shell: {error:#}");
@@ -100,6 +124,8 @@ async fn stop_signal() {
     }
 }
 
+#[cfg(test)]
+mod fake_issuer;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

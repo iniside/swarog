@@ -7,12 +7,13 @@ use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use tower::ServiceExt as _;
 
+use crate::auth::Timeouts;
 use crate::config::{self, Config, ConfigError};
-use crate::views::Views;
+use crate::views::{User, Views};
 use crate::{router, Portal};
 
 /// A complete configuration's variables.
-fn complete() -> HashMap<&'static str, String> {
+pub(crate) fn complete() -> HashMap<&'static str, String> {
     HashMap::from([
         (config::ISSUER, "https://swarog.example/accounts/oidc".to_string()),
         (config::CLIENT_ID, "lore-portal".to_string()),
@@ -24,7 +25,7 @@ fn complete() -> HashMap<&'static str, String> {
     ])
 }
 
-fn load(vars: &HashMap<&'static str, String>) -> Result<Config, ConfigError> {
+pub(crate) fn load(vars: &HashMap<&'static str, String>) -> Result<Config, ConfigError> {
     Config::from_lookup(|name| vars.get(name).cloned())
 }
 
@@ -55,6 +56,7 @@ fn unusable_values_fail_naming_the_variable() {
     let cases = [
         (config::ISSUER, "not a url"),
         (config::REDIRECT_URI, "ftp://portal.example/callback"),
+        (config::REDIRECT_URI, "https://portal.example/oidc/callback"),
         (config::LORE_GRPC_URL, "lore.example:41337"),
         (config::LISTEN_ADDR, "localhost"),
         (config::COOKIE_SECURE, "maybe"),
@@ -92,7 +94,7 @@ fn the_cookie_secure_opt_out_takes_only_its_spellings() {
 
 fn app() -> axum::Router {
     let config = load(&complete()).expect("complete config");
-    router(Arc::new(Portal { config, views: Views::new().expect("templates compile") }))
+    router(Arc::new(Portal::new(config, Timeouts::DEFAULT).expect("portal")))
 }
 
 async fn get(path: &str) -> axum::response::Response {
@@ -119,8 +121,12 @@ async fn assets_are_served_with_their_content_type() {
 
 #[test]
 fn the_shell_escapes_what_it_renders() {
-    let page = Views::new().unwrap().shell("<script>x</script>").unwrap();
+    let user = User::new("<b>aiko</b>.tanaka");
+    let page = Views::new().unwrap().shell("<script>x</script>", Some(&user)).unwrap();
     assert!(page.contains("<title>Lore Portal: &lt;script&gt;x"), "{page}");
     assert!(!page.contains("<script>x</script>"));
     assert!(page.contains(r#"href="/assets/bundle.css""#));
+    assert!(page.contains("&lt;b&gt;aiko&lt;&#x2f;b&gt;.tanaka"), "{page}");
+    assert_eq!(User::new("aiko.tanaka").initials, "AT");
+    assert_eq!(User::new("Name#1234").initials, "N");
 }

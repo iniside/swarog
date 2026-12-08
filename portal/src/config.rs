@@ -13,8 +13,10 @@ pub(crate) const ISSUER: &str = "PORTAL_OIDC_ISSUER";
 pub(crate) const CLIENT_ID: &str = "PORTAL_OIDC_CLIENT_ID";
 /// The portal's client secret.
 pub(crate) const CLIENT_SECRET: &str = "PORTAL_OIDC_CLIENT_SECRET";
-/// The redirect URI registered for the client, byte for byte.
+/// The redirect URI registered for the client, byte for byte; its path is the portal's `/callback`.
 pub(crate) const REDIRECT_URI: &str = "PORTAL_OIDC_REDIRECT_URI";
+/// The path the portal serves the issuer's redirect on.
+pub(crate) const CALLBACK_PATH: &str = "/callback";
 /// The loreserver gRPC URL (`http` or `https`).
 pub(crate) const LORE_GRPC_URL: &str = "PORTAL_LORE_GRPC_URL";
 /// Optional PEM file whose certificates replace the system roots for an `https` loreserver.
@@ -29,19 +31,14 @@ pub(crate) const COOKIE_SECURE: &str = "PORTAL_COOKIE_SECURE";
 /// The portal's configuration.
 #[derive(Debug)]
 pub(crate) struct Config {
-    #[expect(dead_code, reason = "the sign-in reads it")]
     pub(crate) issuer: Url,
-    #[expect(dead_code, reason = "the sign-in reads it")]
     pub(crate) client_id: String,
-    #[expect(dead_code, reason = "the sign-in reads it")]
     pub(crate) client_secret: ClientSecret,
-    #[expect(dead_code, reason = "the sign-in reads it")]
     pub(crate) redirect_uri: Url,
     #[expect(dead_code, reason = "the Lore client reads it")]
     pub(crate) lore_grpc_url: Url,
     #[expect(dead_code, reason = "the Lore client reads it")]
     pub(crate) lore_grpc_ca_file: Option<PathBuf>,
-    #[expect(dead_code, reason = "the repository page reads it")]
     pub(crate) clone_host: String,
     pub(crate) listen: SocketAddr,
     pub(crate) cookie_secure: bool,
@@ -52,7 +49,6 @@ pub(crate) struct ClientSecret(String);
 
 impl ClientSecret {
     /// The secret itself, for the token endpoint's client authentication only.
-    #[expect(dead_code, reason = "the sign-in reads it")]
     pub(crate) fn expose(&self) -> &str {
         &self.0
     }
@@ -100,6 +96,9 @@ impl Config {
             get(CLIENT_SECRET).filter(|v| !v.trim().is_empty()).ok_or(ConfigError::Missing(CLIENT_SECRET))?,
         );
         let redirect_uri = web_url(REDIRECT_URI)?;
+        if redirect_uri.path() != CALLBACK_PATH {
+            return Err(invalid(REDIRECT_URI, format!("the path is not {CALLBACK_PATH}")));
+        }
         let lore_grpc_url = web_url(LORE_GRPC_URL)?;
         let lore_grpc_ca_file = value(LORE_GRPC_CA_FILE).map(PathBuf::from);
         if lore_grpc_ca_file.is_some() && lore_grpc_url.scheme() != "https" {
