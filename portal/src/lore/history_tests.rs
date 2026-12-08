@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use lore_wire::lore::model::v1::{Branch, BranchPoint, RevisionIdentifier};
 use lore_wire::lore::thin_client::v1::revision_diff_response::Payload;
-use lore_wire::lore::thin_client::v1::{DiffChange, Revision, RevisionDiffHeader, RevisionDiffResponse};
+use lore_wire::lore::thin_client::v1::{
+    DiffChange, DiffConflict, DiffPartition, Revision, RevisionDiffHeader, RevisionDiffResponse,
+};
 use lore_wire::urc::lock::{Lock, Resource};
 use lore_wire::urc::model::Revision as ListedRevision;
 use tonic::codegen::Bytes;
@@ -192,6 +194,39 @@ async fn a_diff_keeps_its_header_and_is_cut_at_the_cap() {
     assert_eq!(cut.changes.len(), DIFF_CAP);
     assert!(cut.cut);
     assert!(cut.changes.iter().all(|c| c.path != "one-too-many"));
+}
+
+fn linked(path: &str) -> DiffChange {
+    DiffChange { path: path.to_string(), link_repository_index: 1, ..Default::default() }
+}
+
+fn conflict(from: DiffChange, to: DiffChange) -> RevisionDiffResponse {
+    RevisionDiffResponse {
+        payload: Some(Payload::Conflict(DiffConflict { change_from: Some(from), change_to: Some(to) })),
+    }
+}
+
+#[tokio::test]
+async fn a_diff_drops_what_lives_in_a_linked_repository_before_the_cap() {
+    let fake = FakeLore::default();
+    let partition = DiffPartition { index: 1, link_partition: sig("linked") };
+    let mut answers = vec![RevisionDiffResponse { payload: Some(Payload::Partition(partition)) }];
+    answers.push(RevisionDiffResponse { payload: Some(Payload::Change(linked("lib/linked.txt"))) });
+    let here = || DiffChange { path: "both.txt".to_string(), ..Default::default() };
+    answers.push(conflict(linked("lib/both.txt"), here()));
+    answers.push(conflict(here(), linked("lib/both.txt")));
+    answers.extend((1..DIFF_CAP).map(|i| change(&format!("file{i}"))));
+    answers.push(conflict(here(), here()));
+    fake.state.lock().unwrap().diff = answers;
+    let lore = lore_at(fake.serve(None).await);
+
+    let diff = lore.diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), RevisionRef::Signature(sig("m3"))).await;
+    let diff = diff.unwrap();
+    let linked_kept: Vec<_> = diff.changes.iter().filter(|c| c.link_repository_index != 0).collect();
+    assert!(linked_kept.is_empty(), "{linked_kept:?}");
+    assert_eq!(diff.changes.len(), DIFF_CAP - 1);
+    assert_eq!(diff.conflicts.len(), 1, "a conflict with either half linked is dropped whole");
+    assert!(!diff.cut, "linked entries do not count against the cap");
 }
 
 #[tokio::test]

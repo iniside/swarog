@@ -27,6 +27,7 @@ pub(crate) const DIFF_CAP: usize = 1000;
 
 /// A revision named by its branch and number (0 is the branch's tip) or by its signature.
 #[derive(Clone, Debug)]
+#[cfg_attr(not(test), expect(dead_code, reason = "the views (step 5) name the revisions"))]
 pub(crate) enum RevisionRef {
     Number(RevisionIdentifier),
     Signature(Bytes),
@@ -73,6 +74,7 @@ impl Count {
     }
 
     /// The count as a page shows it: `"3"`, or `"100+"` when the page had more.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the views (step 5) call it"))]
     pub(crate) fn label(&self) -> String {
         if self.more { format!("{}+", self.revisions) } else { self.revisions.to_string() }
     }
@@ -116,7 +118,11 @@ impl Lore {
         answer.revision.ok_or(LoreError::NotFound)
     }
 
-    /// What changed from `from` to `to`, read up to [`DIFF_CAP`] changes and conflicts.
+    /// What changed from `from` to `to`, read up to [`DIFF_CAP`] changes and conflicts of this
+    /// repository. A change whose content lives in a linked repository's partition
+    /// (`link_repository_index` non-zero) is dropped before it counts against the cap, and so is a
+    /// conflict with either half linked: the portal fetches content only from this repository, and
+    /// half a conflict is not one.
     pub(crate) async fn diff(
         &self,
         repository: &RepositoryId,
@@ -144,6 +150,8 @@ impl Lore {
                 let full = diff.changes.len() + diff.conflicts.len() >= DIFF_CAP;
                 match answer.payload {
                     Some(Payload::Header(header)) => diff.header = Some(header),
+                    Some(Payload::Change(change)) if change.link_repository_index != 0 => {}
+                    Some(Payload::Conflict(conflict)) if linked(&conflict) => {}
                     Some(Payload::Change(_) | Payload::Conflict(_)) if full => {
                         // Dropping the stream cancels the call: the rest is never read.
                         diff.cut = true;
@@ -151,7 +159,7 @@ impl Lore {
                     }
                     Some(Payload::Change(change)) => diff.changes.push(change),
                     Some(Payload::Conflict(conflict)) => diff.conflicts.push(conflict),
-                    // A link to another repository's partition: the portal shows no linked content.
+                    // Announces the partition a linked change resolves under; those are dropped above.
                     Some(Payload::Partition(_)) | None => {}
                 }
             }
@@ -234,6 +242,11 @@ impl Lore {
         }
         Ok(held)
     }
+}
+
+/// Whether either half of `conflict` lives in a linked repository's partition.
+fn linked(conflict: &DiffConflict) -> bool {
+    conflict.change_from.iter().chain(&conflict.change_to).any(|change| change.link_repository_index != 0)
 }
 
 #[cfg(test)]
