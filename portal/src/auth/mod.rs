@@ -6,7 +6,7 @@ pub(crate) mod routes;
 #[cfg(test)]
 mod tests;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
@@ -29,6 +29,15 @@ pub(crate) struct Timeouts {
 
 impl Timeouts {
     pub(crate) const DEFAULT: Timeouts = Timeouts { connect: Duration::from_secs(5), request: Duration::from_secs(10) };
+}
+
+/// The longest lifetime the portal takes from an issuer's `expires_in`; a larger one is cut to it.
+pub(crate) const MAX_TOKEN_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// When a token the issuer answered at `now` with `expires_in` expires, at most
+/// [`MAX_TOKEN_LIFETIME`] away; `None` when even that does not fit in an [`Instant`].
+pub(crate) fn deadline(now: Instant, expires_in: u64) -> Option<Instant> {
+    now.checked_add(Duration::from_secs(expires_in).min(MAX_TOKEN_LIFETIME))
 }
 
 /// Why a sign-in step failed.
@@ -143,31 +152,37 @@ impl Issuer {
         code: &str,
         login: &PreLogin,
     ) -> Result<(Tokens, String), AuthError> {
+        let grant = [
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", config.redirect_uri.as_str()),
+            ("code_verifier", &login.verifier),
+        ];
+        let tokens = self.token_call(config, &grant).await?;
         let discovery = self.discovery(config).await?;
-        let response = self
-            .http
-            .post(&discovery.token_endpoint)
-            .form(&[
-                ("grant_type", "authorization_code"),
-                ("code", code),
-                ("redirect_uri", config.redirect_uri.as_str()),
-                ("code_verifier", &login.verifier),
-                ("client_id", &config.client_id),
-                ("client_secret", config.client_secret.expose()),
-            ])
-            .send()
-            .await?;
-        if !response.status().is_success() {
-            let status = response.status();
+        let id_token = tokens.id_token.as_deref().ok_or_else(|| AuthError::Invalid("no id_token".into()))?;
+        let handle = self.check_id_token(config, discovery, id_token, &login.nonce).await?;
+        Ok((tokens, handle))
+    }
+
+    /// One call to the token endpoint with `grant` and the client's credentials: the tokens, the
+    /// OAuth error code of a refusal, or an outage. A 5xx is an outage whatever its body says.
+    async fn token_call(&self, config: &Config, grant: &[(&str, &str)]) -> Result<Tokens, AuthError> {
+        let endpoint = &self.discovery(config).await?.token_endpoint;
+        let mut form = grant.to_vec();
+        form.extend([("client_id", config.client_id.as_str()), ("client_secret", config.client_secret.expose())]);
+        let response = self.http.post(endpoint).form(&form).send().await?;
+        let status = response.status();
+        if status.is_server_error() {
+            return Err(AuthError::Unreachable(format!("token endpoint answered {status}")));
+        }
+        if !status.is_success() {
             return Err(match response.json::<OAuthError>().await {
                 Ok(refusal) => AuthError::Refused(refusal.error),
                 Err(_) => AuthError::Invalid(format!("token endpoint answered {status}")),
             });
         }
-        let tokens: Tokens = response.json().await?;
-        let id_token = tokens.id_token.as_deref().ok_or_else(|| AuthError::Invalid("no id_token".into()))?;
-        let handle = self.check_id_token(config, discovery, id_token, &login.nonce).await?;
-        Ok((tokens, handle))
+        Ok(response.json().await?)
     }
 
     /// The handle in `id_token` once its signature, `typ`, issuer, audience, expiry and nonce hold.

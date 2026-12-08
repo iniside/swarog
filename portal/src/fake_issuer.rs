@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{Form, Query, State};
 use axum::http::StatusCode;
@@ -29,11 +29,28 @@ pub(crate) const CLIENT_SECRET: &str = "portal-secret-value";
 pub(crate) const HANDLE: &str = "aiko.tanaka";
 const KID: &str = "fake-key-1";
 
-/// What the next ID tokens carry instead of the right values.
+/// What the token endpoint answers instead of the right values.
 #[derive(Default)]
 pub(crate) struct Faults {
+    /// The ID token's `nonce`.
     pub(crate) nonce: Option<String>,
+    /// The ID token's `aud`.
     pub(crate) audience: Option<String>,
+    /// The ID token's header `typ`.
+    pub(crate) typ: Option<String>,
+    /// The ID token's `iss`.
+    pub(crate) issuer: Option<String>,
+    /// The ID token's header `kid`.
+    pub(crate) kid: Option<String>,
+    /// The ID token expired an hour ago.
+    pub(crate) expired: bool,
+    /// The access token's `expires_in`.
+    pub(crate) expires_in: Option<u64>,
+    /// The token endpoint answers this status, with `{"error": "temporarily_unavailable"}` when
+    /// the flag is set and an empty body otherwise.
+    pub(crate) token_status: Option<(StatusCode, bool)>,
+    /// The token endpoint never answers.
+    pub(crate) token_stall: bool,
 }
 
 struct Grant {
@@ -170,6 +187,16 @@ async fn token(State(fake): State<Arc<Fake>>, Form(form): Form<HashMap<String, S
     if param("grant_type") != Some("authorization_code") {
         return refusal(StatusCode::BAD_REQUEST, "unsupported_grant_type");
     }
+    let (stall, status) = {
+        let faults = fake.faults.lock().unwrap();
+        (faults.token_stall, faults.token_status)
+    };
+    if stall {
+        tokio::time::sleep(Duration::from_secs(600)).await;
+    }
+    if let Some((status, json)) = status {
+        return if json { refusal(status, "temporarily_unavailable") } else { status.into_response() };
+    }
     let grant = param("code").and_then(|code| fake.codes.lock().unwrap().remove(code));
     let Some(grant) = grant.filter(|grant| {
         param("redirect_uri") == Some(grant.redirect_uri.as_str())
@@ -180,23 +207,23 @@ async fn token(State(fake): State<Arc<Fake>>, Form(form): Form<HashMap<String, S
     let iat = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     let faults = fake.faults.lock().unwrap();
     let claims = json!({
-        "iss": fake.issuer,
+        "iss": faults.issuer.as_deref().unwrap_or(&fake.issuer),
         "sub": "player-1",
         "aud": faults.audience.as_deref().unwrap_or(CLIENT_ID),
         "iat": iat,
-        "exp": iat + 900,
+        "exp": if faults.expired { iat - 3600 } else { iat + 900 },
         "auth_time": iat,
         "nonce": faults.nonce.as_ref().or(grant.nonce.as_ref()),
         "preferred_username": HANDLE,
     });
     let mut header = Header::new(Algorithm::ES256);
-    header.typ = Some("JWT".to_string());
-    header.kid = Some(KID.to_string());
+    header.typ = Some(faults.typ.as_deref().unwrap_or("JWT").to_string());
+    header.kid = Some(faults.kid.as_deref().unwrap_or(KID).to_string());
     let id_token = encode(&header, &claims, &fake.key).unwrap();
     Json(json!({
         "access_token": random_token(),
         "token_type": "Bearer",
-        "expires_in": 900,
+        "expires_in": faults.expires_in.unwrap_or(900),
         "refresh_token": random_token(),
         "id_token": id_token,
     }))

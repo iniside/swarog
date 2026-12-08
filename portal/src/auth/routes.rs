@@ -1,7 +1,7 @@
 //! The sign-in routes and the layer that sends a request without a live session to `/login`.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use axum::extract::{Query, Request, State};
 use axum::http::header::SET_COOKIE;
@@ -13,7 +13,7 @@ use axum::{Form, Router};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 
-use super::AuthError;
+use super::{deadline, AuthError};
 use crate::config::CALLBACK_PATH;
 use crate::session::{random_token, PreLogin, Session, LOGIN_COOKIE, LOGIN_TTL, SESSION_COOKIE};
 use crate::Portal;
@@ -132,9 +132,13 @@ async fn callback(State(portal): State<Arc<Portal>>, jar: CookieJar, Query(query
         Ok(redeemed) => redeemed,
         Err(error) => return failed(&portal, &error, &login.return_to),
     };
+    let Some(expires) = deadline(now, tokens.expires_in) else {
+        let error = AuthError::Invalid(format!("expires_in {} is out of range", tokens.expires_in));
+        return failed(&portal, &error, &login.return_to);
+    };
     let id = random_token();
     let session = Session { access_token: tokens.access_token, refresh_token: tokens.refresh_token, handle };
-    portal.sessions.insert(id.clone(), session, now + Duration::from_secs(tokens.expires_in), now);
+    portal.sessions.insert(id.clone(), session, expires, now);
     let cookies = AppendHeaders([
         (SET_COOKIE, cookie(&portal, LOGIN_COOKIE, "", Some(0))),
         (SET_COOKIE, cookie(&portal, SESSION_COOKIE, &id, None)),

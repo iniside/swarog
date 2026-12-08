@@ -2,7 +2,7 @@
 //! callback or an ID token is refused.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, StatusCode};
@@ -12,7 +12,7 @@ use tower::ServiceExt as _;
 use url::Url;
 
 use super::routes::safe_return_to;
-use super::Timeouts;
+use super::{deadline, Timeouts, MAX_TOKEN_LIFETIME};
 use crate::config::{self, Config};
 use crate::fake_issuer::{silent_issuer, FakeIssuer, Faults, HANDLE};
 use crate::session::{Capped, LOGIN_COOKIE, SESSION_COOKIE};
@@ -152,23 +152,63 @@ async fn a_replayed_callback_is_refused() {
     assert!(body(replay).await.contains("This sign-in expired or was already used."));
 }
 
+/// A sign-in through an issuer with `faults`, up to the callback's answer.
+async fn sign_in_with(faults: Faults, timeouts: Timeouts) -> (Response, Arc<Portal>, FakeIssuer) {
+    let issuer = FakeIssuer::start().await;
+    let (app, portal) = app_with(Portal::new(config_for(&issuer.issuer), timeouts).unwrap());
+    let (cookie, url) = start(&app, "/").await;
+    let (code, state) = authorize(&url).await;
+    issuer.set_faults(faults);
+    let response = tokio::time::timeout(Duration::from_secs(30), callback(&app, &cookie, &code, &state)).await;
+    (response.expect("bounded"), portal, issuer)
+}
+
 #[tokio::test]
-async fn an_id_token_with_a_wrong_nonce_or_audience_is_refused() {
+async fn an_id_token_failing_any_check_is_refused() {
     let faults = [
-        Faults { nonce: Some("another-nonce".into()), ..Faults::default() },
-        Faults { audience: Some("another-client".into()), ..Faults::default() },
+        ("nonce", Faults { nonce: Some("another-nonce".into()), ..Faults::default() }),
+        ("audience", Faults { audience: Some("another-client".into()), ..Faults::default() }),
+        ("an access token's typ", Faults { typ: Some("at+jwt".into()), ..Faults::default() }),
+        ("issuer", Faults { issuer: Some("http://127.0.0.1:1/accounts/oidc".into()), ..Faults::default() }),
+        ("expired", Faults { expired: true, ..Faults::default() }),
+        ("unknown kid", Faults { kid: Some("another-key".into()), ..Faults::default() }),
     ];
-    for fault in faults {
-        let issuer = FakeIssuer::start().await;
-        issuer.set_faults(fault);
-        let (app, portal) = app(&issuer);
-        let (cookie, url) = start(&app, "/").await;
-        let (code, state) = authorize(&url).await;
-        let response = callback(&app, &cookie, &code, &state).await;
-        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
-        assert_eq!(set_cookie(&response, SESSION_COOKIE), None);
-        assert_eq!(portal.sessions.len(), 0);
+    for (name, fault) in faults {
+        let (response, portal, _issuer) = sign_in_with(fault, Timeouts::DEFAULT).await;
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY, "{name}");
+        assert_eq!(set_cookie(&response, SESSION_COOKIE), None, "{name}");
+        assert_eq!(portal.sessions.len(), 0, "{name}");
     }
+}
+
+#[tokio::test]
+async fn a_token_endpoint_outage_is_the_retry_page() {
+    for json in [true, false] {
+        let fault = Faults { token_status: Some((StatusCode::SERVICE_UNAVAILABLE, json)), ..Faults::default() };
+        let (response, portal, _issuer) = sign_in_with(fault, Timeouts::DEFAULT).await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "json body: {json}");
+        assert_eq!(portal.sessions.len(), 0);
+        assert!(body(response).await.contains("Swarog is unreachable."));
+    }
+}
+
+#[tokio::test]
+async fn a_token_endpoint_that_never_answers_times_out_to_the_retry_page() {
+    let timeouts = Timeouts { connect: Duration::from_secs(5), request: Duration::from_millis(300) };
+    let (response, portal, _issuer) = sign_in_with(Faults { token_stall: true, ..Faults::default() }, timeouts).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(portal.sessions.len(), 0);
+    assert!(body(response).await.contains("Swarog did not answer in time."));
+}
+
+#[tokio::test]
+async fn an_extreme_expires_in_is_cut_to_the_longest_token_lifetime() {
+    let fault = Faults { expires_in: Some(u64::MAX), ..Faults::default() };
+    let (response, portal, _issuer) = sign_in_with(fault, Timeouts::DEFAULT).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(portal.sessions.len(), 1);
+    let now = Instant::now();
+    assert!(deadline(now, u64::MAX) == Some(now + MAX_TOKEN_LIFETIME));
 }
 
 #[tokio::test]
