@@ -11,14 +11,15 @@ use std::time::Duration;
 use lore_wire::lore::model::v1::{Branch, BranchPoint, RevisionIdentifier};
 use lore_wire::lore::thin_client::v1::revision_diff_response::Payload;
 use lore_wire::lore::thin_client::v1::{
-    DiffChange, DiffConflict, DiffPartition, Revision, RevisionDiffHeader, RevisionDiffResponse,
+    Action, DiffChange, DiffConflict, DiffPartition, NodeType, Revision, RevisionDiffHeader, RevisionDiffResponse,
 };
 use lore_wire::urc::lock::{Lock, Resource};
 use lore_wire::urc::model::Revision as ListedRevision;
 use tonic::codegen::Bytes;
 use url::Url;
 
-use super::{Count, Divergence, HeldLock, HistoryQuery, RevisionRef, DIFF_CAP, HISTORY_PAGE};
+use super::{Count, Divergence, HeldLock, HistoryQuery, LinkChange, RevisionRef, DIFF_CAP, HISTORY_PAGE};
+use crate::lore::linked::Link;
 use crate::auth::Timeouts;
 use crate::lore::fake_lore::{FakeLore, Seen};
 use crate::lore::{Lore, LoreError, RepositoryId};
@@ -207,15 +208,19 @@ fn conflict(from: DiffChange, to: DiffChange) -> RevisionDiffResponse {
 }
 
 #[tokio::test]
-async fn a_diff_drops_what_lives_in_a_linked_repository_before_the_cap() {
+async fn a_diff_keeps_a_link_mount_as_a_link_and_drops_the_rest_of_a_linked_repository_before_the_cap() {
     let fake = FakeLore::default();
-    let partition = DiffPartition { index: 1, link_partition: sig("linked") };
+    let linked_repo = RepositoryId([9; 16]);
+    let partition = DiffPartition { index: 1, link_partition: Bytes::copy_from_slice(&linked_repo.0) };
     let mut answers = vec![RevisionDiffResponse { payload: Some(Payload::Partition(partition)) }];
     answers.push(RevisionDiffResponse { payload: Some(Payload::Change(linked("lib/linked.txt"))) });
     let here = || DiffChange { path: "both.txt".to_string(), ..Default::default() };
     answers.push(conflict(linked("lib/both.txt"), here()));
     answers.push(conflict(here(), linked("lib/both.txt")));
-    answers.extend((1..DIFF_CAP).map(|i| change(&format!("file{i}"))));
+    // A re-pin as loreserver sends it: the mount, LINK-typed, `Keep`, under the linked index.
+    let pin = DiffChange { node_type: NodeType::Link as i32, action: Action::Keep as i32, ..linked("lib") };
+    answers.push(RevisionDiffResponse { payload: Some(Payload::Change(pin)) });
+    answers.extend((2..DIFF_CAP).map(|i| change(&format!("file{i}"))));
     answers.push(conflict(here(), here()));
     fake.state.lock().unwrap().diff = answers;
     let lore = lore_at(fake.serve(None).await);
@@ -224,9 +229,12 @@ async fn a_diff_drops_what_lives_in_a_linked_repository_before_the_cap() {
     let diff = diff.unwrap();
     let linked_kept: Vec<_> = diff.changes.iter().filter(|c| c.link_repository_index != 0).collect();
     assert!(linked_kept.is_empty(), "{linked_kept:?}");
-    assert_eq!(diff.changes.len(), DIFF_CAP - 1);
+    assert_eq!(diff.changes.len(), DIFF_CAP - 2);
     assert_eq!(diff.conflicts.len(), 1, "a conflict with either half linked is dropped whole");
-    assert!(!diff.cut, "linked entries do not count against the cap");
+    let link = Link { path: "lib".to_string(), repository: Some(linked_repo), tracking: false };
+    assert_eq!(diff.links, vec![LinkChange { link, action: Action::Keep }]);
+    assert!(!diff.cut, "linked content does not count against the cap, the link does");
+    assert_eq!(fake.seen(), vec![seen("RevisionDiff")], "no call names a linked partition");
 }
 
 #[tokio::test]

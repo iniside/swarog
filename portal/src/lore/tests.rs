@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use lore_wire::lore::model::v1::{Address, Branch, BranchPoint, Fragment, Repository, RevisionIdentifier};
 use lore_wire::lore::thin_client::v1::revision_tree_response::Payload;
 use lore_wire::lore::thin_client::v1::{
-    NodeType, Revision, RevisionTreeHeader, RevisionTreeResponse, TreeNode, TreeRevision,
+    DiffPartition, NodeType, Revision, RevisionTreeHeader, RevisionTreeResponse, TreeNode, TreeRevision,
 };
 use tonic::codegen::Bytes;
 use tonic::Code;
@@ -21,7 +21,8 @@ use super::browse::{repositories, BrowseError, Repo};
 use super::content::Content;
 use super::fake_lore::{FakeLore, Seen};
 use super::history::{HistoryQuery, RevisionRef};
-use super::{BranchQuery, ListedRepository, Lore, LoreError, RepositoryId, TreeQuery};
+use super::linked::Link;
+use super::{BranchQuery, ListedRepository, Lore, LoreError, RepositoryId, TreeEntry, TreeQuery, LISTING_CAP};
 use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_issuer::{FakeIssuer, HANDLE, REPO_DENIED};
@@ -129,7 +130,8 @@ async fn the_list_carries_the_login_token_and_no_partition() {
         description: "the game".to_string(),
         default_branch: "main".to_string(),
     };
-    assert_eq!(listed, vec![game], "an id that is not 16 bytes is skipped");
+    assert_eq!(listed.entries, vec![game], "an id that is not 16 bytes is skipped");
+    assert!(!listed.cut);
     assert_eq!(fake.seen(), vec![seen("RepositoryList", None, "login-token")]);
 }
 
@@ -138,7 +140,7 @@ async fn branches_a_branch_and_a_tree_each_carry_the_repository_and_its_token() 
     let fake = stocked();
     let lore = lore_at(fake.serve(None).await);
 
-    let branches = lore.branches(&REPO, TOKEN).await.unwrap();
+    let branches = lore.branches(&REPO, TOKEN).await.unwrap().entries;
     assert_eq!(branches.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), ["main", "feature"]);
     assert_eq!(branches[0].stack[0].branch_id, Bytes::from_static(b"root"), "the fork point arrives");
 
@@ -152,13 +154,20 @@ async fn branches_a_branch_and_a_tree_each_carry_the_repository_and_its_token() 
     let query = TreeQuery {
         branch_id: Bytes::from_static(b"main-id"),
         path_prefix: Some("docs".to_string()),
-        max_depth: Some(1),
         last_revision: true,
         ..Default::default()
     };
     let tree = lore.tree(&REPO, TOKEN, query).await.unwrap();
     assert_eq!(tree.header.unwrap().signature, Bytes::from_static(b"rev-7"));
-    let paths: Vec<_> = tree.nodes.iter().map(|n| (n.path.as_str(), n.node_type())).collect();
+    let paths: Vec<_> = tree
+        .listing
+        .entries
+        .iter()
+        .map(|entry| match entry {
+            TreeEntry::Node(n) => (n.path.as_str(), n.node_type()),
+            TreeEntry::Link(link) => panic!("no link here: {link:?}"),
+        })
+        .collect();
     assert_eq!(paths, [("docs", NodeType::Directory), ("docs/README.md", NodeType::File)]);
     assert_eq!(tree.revisions[0].revision.as_ref().unwrap().commit_message, "add the readme");
 
@@ -167,6 +176,86 @@ async fn branches_a_branch_and_a_tree_each_carry_the_repository_and_its_token() 
         .map(|method| seen(method, Some(&REPO), TOKEN))
         .collect();
     assert_eq!(fake.seen(), expected);
+    let asked = fake.state.lock().unwrap().trees[0].clone();
+    assert_eq!(asked.path_prefix.as_deref(), Some("docs"));
+    assert_eq!(asked.max_depth, Some(1), "one folder level per request");
+}
+
+const LINKED: RepositoryId = RepositoryId([9; 16]);
+
+fn tree_answer(payload: Payload) -> RevisionTreeResponse {
+    RevisionTreeResponse { payload: Some(payload) }
+}
+
+fn tree_node(path: &str, node_type: NodeType, link_repository_index: u32) -> TreeNode {
+    let address = Address { hash: Bytes::from_static(&[3; 32]), context: Bytes::new() };
+    TreeNode {
+        path: path.to_string(),
+        node_type: node_type as i32,
+        address: Some(address),
+        link_repository_index,
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn a_link_mount_is_a_link_and_nothing_of_a_linked_repository_is_kept_or_read() {
+    let fake = FakeLore::default();
+    let announce = |index, bytes: &[u8]| {
+        tree_answer(Payload::Partition(DiffPartition { index, link_partition: Bytes::copy_from_slice(bytes) }))
+    };
+    let mut tracked = tree_node("lib", NodeType::Link, 1);
+    tracked.tracking = true;
+    let linked_revision = TreeRevision { index: 1, revision: Some(Box::default()), link_repository_index: 1 };
+    fake.state.lock().unwrap().tree = vec![
+        announce(1, &LINKED.0),
+        tree_answer(Payload::Node(tracked)),
+        tree_answer(Payload::Revision(linked_revision)),
+        tree_answer(Payload::Node(tree_node("lib/inner.txt", NodeType::File, 1))),
+        tree_answer(Payload::Node(tree_node("lib/deep", NodeType::Directory, 1))),
+        announce(2, b"no id"),
+        tree_answer(Payload::Node(tree_node("art", NodeType::Link, 2))),
+        tree_answer(Payload::Node(tree_node("docs", NodeType::Directory, 0))),
+    ];
+    let lore = lore_at(fake.serve(None).await);
+
+    let tree = lore.tree(&REPO, TOKEN, TreeQuery::default()).await.unwrap();
+    let lib = Link { path: "lib".to_string(), repository: Some(LINKED), tracking: true };
+    let art = Link { path: "art".to_string(), repository: None, tracking: false };
+    let docs = tree_node("docs", NodeType::Directory, 0);
+    assert_eq!(tree.listing.entries, vec![TreeEntry::Link(lib), TreeEntry::Link(art), TreeEntry::Node(docs)]);
+    assert!(tree.revisions.is_empty(), "a linked repository's revision is dropped");
+    assert_eq!(fake.seen(), vec![seen("RevisionTree", Some(&REPO), TOKEN)], "no call names a linked partition");
+}
+
+/// A 16-byte repository id numbered `i`.
+fn numbered(i: usize) -> Bytes {
+    Bytes::copy_from_slice(&(i as u128).to_be_bytes())
+}
+
+#[tokio::test]
+async fn every_listing_keeps_the_cap_whole_and_cuts_one_more() {
+    let fake = FakeLore::default();
+    let lore = lore_at(fake.serve(None).await);
+    for count in [LISTING_CAP, LISTING_CAP + 1] {
+        let cut = count > LISTING_CAP;
+        let mut state = fake.state.lock().unwrap();
+        state.repositories = (0..count).map(|i| Repository { id: numbered(i), ..Default::default() }).collect();
+        state.branches = (0..count).map(|i| branch(b"id", &format!("b{i}"))).collect();
+        // A linked repository's nodes count for nothing.
+        state.tree = vec![tree_answer(Payload::Node(tree_node("lib/x", NodeType::File, 1)))];
+        let own = (0..count).map(|i| tree_answer(Payload::Node(tree_node(&format!("f{i}"), NodeType::File, 0))));
+        state.tree.extend(own);
+        drop(state);
+
+        let repositories = lore.repositories("t").await.unwrap();
+        assert_eq!((repositories.entries.len(), repositories.cut), (LISTING_CAP, cut), "repositories of {count}");
+        let branches = lore.branches(&REPO, TOKEN).await.unwrap();
+        assert_eq!((branches.entries.len(), branches.cut), (LISTING_CAP, cut), "branches of {count}");
+        assert_eq!(branches.entries.last().unwrap().name, format!("b{}", LISTING_CAP - 1));
+        let tree = lore.tree(&REPO, TOKEN, TreeQuery::default()).await.unwrap().listing;
+        assert_eq!((tree.entries.len(), tree.cut), (LISTING_CAP, cut), "a tree level of {count}");
+    }
 }
 
 #[tokio::test]
@@ -294,7 +383,7 @@ async fn https_is_verified_against_the_configured_ca() {
     let refused = Lore::new(&url, Some(&untrusted), Timeouts::DEFAULT).unwrap().repositories("t").await;
     let _ = std::fs::remove_file(&trusted);
     let _ = std::fs::remove_file(&untrusted);
-    assert_eq!(read.unwrap().len(), 1);
+    assert_eq!(read.unwrap().entries.len(), 1);
     assert!(refused.is_err(), "a server the CA did not sign is refused");
     assert_eq!(fake.seen().len(), 1, "the refused handshake made no call");
 }
@@ -336,7 +425,7 @@ async fn a_session_lists_with_its_login_token_and_reads_a_repository_with_its_ex
     let login = session.login.lock().await.access_token.clone();
 
     let listed = repositories(&portal, &session).await.unwrap();
-    assert_eq!(listed[0].id, REPO);
+    assert_eq!(listed.entries[0].id, REPO);
     let repo = Repo::open(&portal, &session, REPO, Instant::now()).await.unwrap();
     assert_eq!(repo.id(), REPO);
     repo.branches().await.unwrap();

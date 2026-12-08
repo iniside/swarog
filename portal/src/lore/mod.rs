@@ -5,7 +5,8 @@
 //! `lore-partition-bin`, the repository's 16-byte id. [`browse`] binds the calls to a session:
 //! `RepositoryList` with the login access token, every other call with that repository's exchanged
 //! token. [`content`] reads a file's content through its fragments (D7); [`history`] reads
-//! revisions, diffs, a branch's history and its locks.
+//! revisions, diffs, a branch's history and its locks; [`linked`] decides what of a linked
+//! repository a stream shows (only its link). Every listing keeps at most [`LISTING_CAP`] entries.
 
 pub(crate) mod browse;
 mod channel;
@@ -13,6 +14,7 @@ pub(crate) mod content;
 #[cfg(test)]
 pub(crate) mod fake_lore;
 pub(crate) mod history;
+pub(crate) mod linked;
 #[cfg(test)]
 mod tests;
 
@@ -36,12 +38,43 @@ use tonic::transport::Channel;
 use tonic::{Code, Request, Status};
 use url::Url;
 
+use self::linked::{Kind, Link, Partitions};
 use crate::auth::Timeouts;
 
 pub(crate) use lore_wire::lore::revision::v1::branch_get_request::Query as BranchQuery;
 
 /// The request metadata loreserver reads a call's repository from.
 pub(crate) const PARTITION_KEY: &str = "lore-partition-bin";
+
+/// The most entries the portal keeps of one listing (repositories, branches, one tree level,
+/// D11 Q9); it stops reading the stream there and marks the listing cut.
+pub(crate) const LISTING_CAP: usize = 1000;
+
+/// A listing read up to [`LISTING_CAP`] entries; `cut` when the server had more.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Listing<T> {
+    pub(crate) entries: Vec<T>,
+    pub(crate) cut: bool,
+}
+
+impl<T> Default for Listing<T> {
+    fn default() -> Self {
+        Listing { entries: Vec::new(), cut: false }
+    }
+}
+
+impl<T> Listing<T> {
+    /// Keeps `entry`, or, when the listing already holds [`LISTING_CAP`], marks it cut and answers
+    /// false: the caller stops reading, and dropping the stream cancels the call.
+    fn keep(&mut self, entry: T) -> bool {
+        if self.entries.len() >= LISTING_CAP {
+            self.cut = true;
+            return false;
+        }
+        self.entries.push(entry);
+        true
+    }
+}
 
 /// A repository's id: Lore's 16 bytes, shown as 32 lowercase hex digits (its authz resource).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -76,24 +109,31 @@ pub(crate) struct ListedRepository {
     pub(crate) default_branch: String,
 }
 
-/// Which tree `RevisionTree` reads: revision `number` of a branch (0 is its tip), under
-/// `path_prefix`, at most `max_depth` levels deep, with each node's last revision when
-/// `last_revision` is set.
+/// Which folder `RevisionTree` reads: the direct children of `path_prefix` (the root when unset)
+/// in revision `number` of a branch (0 is its tip), with each node's last revision when
+/// `last_revision` is set. One folder level per request (D11 Q9).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TreeQuery {
     pub(crate) branch_id: Bytes,
     pub(crate) number: u64,
     pub(crate) path_prefix: Option<String>,
-    pub(crate) max_depth: Option<u32>,
     pub(crate) last_revision: bool,
 }
 
-/// A revision's tree as `RevisionTree` streamed it: the header naming the revision, the nodes in
-/// order, and the revisions the nodes' `last_revision_index` point at.
+/// One entry of a tree level: a node of this repository, or a link mount (D11 Q16).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum TreeEntry {
+    Node(TreeNode),
+    Link(Link),
+}
+
+/// One folder level as `RevisionTree` streamed it: the header naming the revision, the entries in
+/// order (at most [`LISTING_CAP`]), and the revisions of this repository the nodes'
+/// `last_revision_index` point at.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Tree {
     pub(crate) header: Option<RevisionTreeHeader>,
-    pub(crate) nodes: Vec<TreeNode>,
+    pub(crate) listing: Listing<TreeEntry>,
     pub(crate) revisions: Vec<TreeRevision>,
 }
 
@@ -140,41 +180,52 @@ impl Lore {
     }
 
     /// The repositories `login_token` may read, with no partition: loreserver asks Swarog's
-    /// registry with that bearer. An answer whose id is not 16 bytes is skipped.
-    pub(crate) async fn repositories(&self, login_token: &str) -> Result<Vec<ListedRepository>, LoreError> {
+    /// registry with that bearer, read up to [`LISTING_CAP`]. An answer whose id is not 16 bytes is
+    /// skipped.
+    pub(crate) async fn repositories(&self, login_token: &str) -> Result<Listing<ListedRepository>, LoreError> {
         let request = self.request(RepositoryListRequest { creator: None }, None, login_token)?;
         let mut client = RepositoryServiceClient::new(self.channel.clone());
         self.bounded(async move {
             let mut stream = client.repository_list(request).await?.into_inner();
-            let mut listed = Vec::new();
+            let mut listed = Listing::default();
             while let Some(answer) = stream.message().await? {
                 let Some(repository) = answer.repository else { continue };
                 let Ok(id) = <[u8; 16]>::try_from(repository.id.as_ref()) else {
                     tracing::warn!("loreserver listed a repository whose id is not 16 bytes; skipped");
                     continue;
                 };
-                listed.push(ListedRepository {
+                let entry = ListedRepository {
                     id: RepositoryId(id),
                     name: repository.name,
                     description: repository.description,
                     default_branch: repository.default_branch_name,
-                });
+                };
+                if !listed.keep(entry) {
+                    break;
+                }
             }
             Ok(listed)
         })
         .await
     }
 
-    /// The live branches of `repository`.
-    pub(crate) async fn branches(&self, repository: &RepositoryId, token: &str) -> Result<Vec<Branch>, LoreError> {
+    /// The live branches of `repository`, read up to [`LISTING_CAP`].
+    pub(crate) async fn branches(
+        &self,
+        repository: &RepositoryId,
+        token: &str,
+    ) -> Result<Listing<Branch>, LoreError> {
         let message = BranchListRequest { creator: None, include_deleted: false };
         let request = self.request(message, Some(repository), token)?;
         let mut client = RevisionServiceClient::new(self.channel.clone());
         self.bounded(async move {
             let mut stream = client.branch_list(request).await?.into_inner();
-            let mut branches = Vec::new();
+            let mut branches = Listing::default();
             while let Some(answer) = stream.message().await? {
-                branches.extend(answer.branch);
+                let Some(branch) = answer.branch else { continue };
+                if !branches.keep(branch) {
+                    break;
+                }
             }
             Ok(branches)
         })
@@ -194,7 +245,9 @@ impl Lore {
         answer.branch.ok_or(LoreError::NotFound)
     }
 
-    /// The tree of `repository` that `query` names, read to its end.
+    /// The folder level of `repository` that `query` names, read up to [`LISTING_CAP`] entries
+    /// (`max_depth` 1 on the wire). A link mount is kept as a [`Link`]; a node or revision of a
+    /// linked repository is dropped before it counts ([`linked`]).
     pub(crate) async fn tree(
         &self,
         repository: &RepositoryId,
@@ -204,7 +257,7 @@ impl Lore {
         let identifier = RevisionIdentifier { branch_id: query.branch_id, number: query.number };
         let message = RevisionTreeRequest {
             path_prefix: query.path_prefix,
-            max_depth: query.max_depth,
+            max_depth: Some(1),
             include_last_revision: query.last_revision,
             query: Some(revision_tree_request::Query::Identifier(identifier)),
         };
@@ -213,13 +266,35 @@ impl Lore {
         self.bounded(async move {
             let mut stream = client.revision_tree(request).await?.into_inner();
             let mut tree = Tree::default();
+            let mut partitions = Partitions::new(*repository);
             while let Some(answer) = stream.message().await? {
-                match answer.payload {
-                    Some(Payload::Header(header)) => tree.header = Some(header),
-                    Some(Payload::Node(node)) => tree.nodes.push(node),
-                    Some(Payload::Revision(revision)) => tree.revisions.push(revision),
-                    // A link to another repository's partition: the portal shows no linked content.
-                    Some(Payload::Partition(_)) | None => {}
+                let entry = match answer.payload {
+                    Some(Payload::Header(header)) => {
+                        tree.header = Some(header);
+                        continue;
+                    }
+                    Some(Payload::Partition(announcement)) => {
+                        partitions.announce(&announcement);
+                        continue;
+                    }
+                    Some(Payload::Revision(revision)) => {
+                        if !linked::is_linked(revision.link_repository_index) {
+                            tree.revisions.push(revision);
+                        }
+                        continue;
+                    }
+                    Some(Payload::Node(node)) => match linked::kind(node.node_type, node.link_repository_index) {
+                        Kind::Own => TreeEntry::Node(node),
+                        Kind::Link => {
+                            let index = node.link_repository_index;
+                            TreeEntry::Link(partitions.link(node.path, index, node.tracking))
+                        }
+                        Kind::Hidden => continue,
+                    },
+                    None => continue,
+                };
+                if !tree.listing.keep(entry) {
+                    break;
                 }
             }
             Ok(tree)

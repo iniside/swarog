@@ -8,8 +8,8 @@ use lore_wire::lore::model::v1::{Branch, RevisionIdentifier};
 use lore_wire::lore::thin_client::v1::revision_diff_response::Payload;
 use lore_wire::lore::thin_client::v1::thin_client_service_client::ThinClientServiceClient;
 use lore_wire::lore::thin_client::v1::{
-    revision_diff_request, revision_info_request, DiffChange, DiffConflict, Revision, RevisionDiffHeader,
-    RevisionDiffRequest, RevisionInfoRequest,
+    revision_diff_request, revision_info_request, Action, DiffChange, DiffConflict, NodeType, Revision,
+    RevisionDiffHeader, RevisionDiffRequest, RevisionInfoRequest,
 };
 use lore_wire::urc::lock::lock_service_client::LockServiceClient;
 use lore_wire::urc::lock::QueryRequest;
@@ -17,6 +17,7 @@ use lore_wire::urc::model::{BranchRevisionListRequest, Revision as ListedRevisio
 use lore_wire::urc::rpc_legacy::revision_service_client::RevisionServiceClient;
 use tonic::codegen::Bytes;
 
+use super::linked::{self, Kind, Link, Partitions};
 use super::{Lore, LoreError, RepositoryId};
 
 /// The most revisions one `BranchRevisionList` answers: loreserver's own cap (`REVISIONS_LIMIT`).
@@ -33,14 +34,29 @@ pub(crate) enum RevisionRef {
     Signature(Bytes),
 }
 
-/// What `RevisionDiff` answered: the header naming both sides, then at most [`DIFF_CAP`] changes
-/// and conflicts (3-way only), `cut` when the server had more.
+/// What `RevisionDiff` answered: the header naming both sides, then at most [`DIFF_CAP`] changes,
+/// conflicts (3-way only) and link changes together, `cut` when the server had more.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Diff {
     pub(crate) header: Option<RevisionDiffHeader>,
     pub(crate) changes: Vec<DiffChange>,
     pub(crate) conflicts: Vec<DiffConflict>,
+    pub(crate) links: Vec<LinkChange>,
     pub(crate) cut: bool,
+}
+
+impl Diff {
+    fn len(&self) -> usize {
+        self.changes.len() + self.conflicts.len() + self.links.len()
+    }
+}
+
+/// A link mount the diff added, removed, moved or re-pinned: shown as the link, never read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LinkChange {
+    pub(crate) link: Link,
+    /// What happened at the mount; a re-pin is `Keep` (loreserver's `link_pin_change_to_diff_change`).
+    pub(crate) action: Action,
 }
 
 /// Which history `BranchRevisionList` walks: from `source` (a revision signature; the tip of
@@ -118,11 +134,11 @@ impl Lore {
         answer.revision.ok_or(LoreError::NotFound)
     }
 
-    /// What changed from `from` to `to`, read up to [`DIFF_CAP`] changes and conflicts of this
-    /// repository. A change whose content lives in a linked repository's partition
-    /// (`link_repository_index` non-zero) is dropped before it counts against the cap, and so is a
-    /// conflict with either half linked: the portal fetches content only from this repository, and
-    /// half a conflict is not one.
+    /// What changed from `from` to `to`, read up to [`DIFF_CAP`] entries. A LINK-typed change (a
+    /// mount added, removed, moved or re-pinned) is kept as a [`LinkChange`] naming the linked
+    /// repository; any other change of a linked repository is dropped before it counts against the
+    /// cap, and so is a conflict with either half linked ([`linked`]): the portal shows no content
+    /// of a linked repository, and half a conflict is not one.
     pub(crate) async fn diff(
         &self,
         repository: &RepositoryId,
@@ -146,21 +162,28 @@ impl Lore {
         self.bounded(async move {
             let mut stream = client.revision_diff(request).await?.into_inner();
             let mut diff = Diff::default();
+            let mut partitions = Partitions::new(*repository);
             while let Some(answer) = stream.message().await? {
-                let full = diff.changes.len() + diff.conflicts.len() >= DIFF_CAP;
+                let full = diff.len() >= DIFF_CAP;
                 match answer.payload {
                     Some(Payload::Header(header)) => diff.header = Some(header),
-                    Some(Payload::Change(change)) if change.link_repository_index != 0 => {}
-                    Some(Payload::Conflict(conflict)) if linked(&conflict) => {}
+                    Some(Payload::Partition(announcement)) => partitions.announce(&announcement),
+                    Some(Payload::Change(change))
+                        if linked::kind(change.node_type, change.link_repository_index) == Kind::Hidden => {}
+                    Some(Payload::Conflict(conflict)) if linked::conflict_is_linked(&conflict) => {}
                     Some(Payload::Change(_) | Payload::Conflict(_)) if full => {
                         // Dropping the stream cancels the call: the rest is never read.
                         diff.cut = true;
                         break;
                     }
+                    Some(Payload::Change(change)) if change.node_type() == NodeType::Link => {
+                        let action = change.action();
+                        let link = partitions.link(change.path, change.link_repository_index, change.tracking);
+                        diff.links.push(LinkChange { link, action });
+                    }
                     Some(Payload::Change(change)) => diff.changes.push(change),
                     Some(Payload::Conflict(conflict)) => diff.conflicts.push(conflict),
-                    // Announces the partition a linked change resolves under; those are dropped above.
-                    Some(Payload::Partition(_)) | None => {}
+                    None => {}
                 }
             }
             Ok(diff)
@@ -242,11 +265,6 @@ impl Lore {
         }
         Ok(held)
     }
-}
-
-/// Whether either half of `conflict` lives in a linked repository's partition.
-fn linked(conflict: &DiffConflict) -> bool {
-    conflict.change_from.iter().chain(&conflict.change_to).any(|change| change.link_repository_index != 0)
 }
 
 #[cfg(test)]

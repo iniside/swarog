@@ -52,6 +52,8 @@ pub(crate) struct State {
     pub(crate) repositories: Vec<Repository>,
     pub(crate) branches: Vec<Branch>,
     pub(crate) tree: Vec<thin::RevisionTreeResponse>,
+    /// The `RevisionTree` requests, in order.
+    pub(crate) trees: Vec<thin::RevisionTreeRequest>,
     /// `Get`'s blobs by hash; an address not here is answered with an in-band `NOT_FOUND`.
     pub(crate) blobs: HashMap<Vec<u8>, (Fragment, Vec<u8>)>,
     /// `Get` answers a hash here with this answer as is, in place of the blob map's.
@@ -319,7 +321,10 @@ impl ThinClientService for FakeLore {
 
     async fn revision_tree(&self, request: Request<thin::RevisionTreeRequest>) -> Answer<Self::RevisionTreeStream> {
         self.take("RevisionTree", &request).await?;
-        let tree = self.state.lock().unwrap().tree.clone();
+        let mut state = self.state.lock().unwrap();
+        state.trees.push(request.get_ref().clone());
+        let tree = state.tree.clone();
+        drop(state);
         Ok(Response::new(stream(tree)))
     }
 

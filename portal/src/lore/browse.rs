@@ -13,7 +13,7 @@ use tonic::codegen::Bytes;
 
 use super::content::Content;
 use super::history::{Diff, Divergence, HeldLock, History, HistoryQuery, RevisionRef};
-use super::{BranchQuery, ListedRepository, Lore, LoreError, RepositoryId, Tree, TreeQuery};
+use super::{BranchQuery, ListedRepository, Listing, Lore, LoreError, RepositoryId, Tree, TreeQuery};
 use crate::auth::exchange::{repo_token, RepoError};
 use crate::session::Session;
 use crate::Portal;
@@ -53,7 +53,10 @@ impl From<LoreError> for BrowseError {
 }
 
 /// The repositories the session's user may read, listed with the login access token.
-pub(crate) async fn repositories(portal: &Portal, session: &Session) -> Result<Vec<ListedRepository>, BrowseError> {
+pub(crate) async fn repositories(
+    portal: &Portal,
+    session: &Session,
+) -> Result<Listing<ListedRepository>, BrowseError> {
     let token = session.login.lock().await.access_token.clone();
     Ok(portal.lore.repositories(&token).await?)
 }
@@ -81,7 +84,7 @@ impl<'a> Repo<'a> {
         self.id
     }
 
-    pub(crate) async fn branches(&self) -> Result<Vec<Branch>, BrowseError> {
+    pub(crate) async fn branches(&self) -> Result<Listing<Branch>, BrowseError> {
         Ok(self.lore.branches(&self.id, &self.token).await?)
     }
 
