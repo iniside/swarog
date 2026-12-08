@@ -1402,21 +1402,55 @@ async fn the_rename_transaction_answers_not_found_only_without_a_granted_row() {
     forget(&pool, &[pending, id]).await;
 }
 
-/// Returns once a backend waits on a lock the backend `holder` holds. It polls the lock graph and
-/// never a clock, so a test proves the wait through the lock alone.
-async fn blocked_by(pool: &PgPool, holder: i32) {
-    loop {
-        let waiting: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))")
-                .bind(holder)
+/// Renames `id` to `name` by `by` in a transaction of its own, as `service::rename_granted` does,
+/// and commits `holder` only once that transaction's own backend waits on a lock `holder`'s backend
+/// holds; returns the rename's answer. It polls the lock graph for that pair and never a clock,
+/// so the wait is proven through the lock alone; a rename that finishes before it was seen waiting
+/// panics, and the timeout is only a hang guard.
+async fn rename_behind(
+    pool: &PgPool,
+    store: &store::Store,
+    bus: &bus::Bus,
+    mut holder: sqlx::Transaction<'_, sqlx::Postgres>,
+    id: &RepositoryId,
+    name: &str,
+    by: &str,
+) -> Result<(), Error> {
+    let holder_pid = backend_pid(&mut holder).await;
+    let mut waiter = pool.begin().await.unwrap();
+    let waiter_pid = backend_pid(&mut waiter).await;
+    let waiting = async {
+        let answer = service::rename_on(store, bus, &mut waiter, id, name.into(), by.into()).await;
+        (answer, waiter)
+    };
+    tokio::pin!(waiting);
+    let blocked = async {
+        loop {
+            let blocked: bool = sqlx::query_scalar("SELECT $1 = ANY(pg_blocking_pids($2))")
+                .bind(holder_pid)
+                .bind(waiter_pid)
                 .fetch_one(pool)
                 .await
                 .unwrap();
-        if waiting {
-            return;
+            if blocked {
+                return;
+            }
+            tokio::task::yield_now().await;
         }
-        tokio::task::yield_now().await;
+    };
+    let seen = async {
+        tokio::select! {
+            () = blocked => {}
+            _ = &mut waiting => panic!("the rename finished before it waited on the holder's lock"),
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(60), seen).await.expect("the rename never waited on the holder's lock");
+    holder.commit().await.unwrap();
+    let (answer, waiter) = waiting.await;
+    if answer.is_ok() {
+        waiter.commit().await.unwrap();
     }
+    answer
 }
 
 /// The backend pid of `conn`.
@@ -1436,14 +1470,8 @@ async fn of_two_renames_to_one_name_only_the_first_writes_and_emits() {
     insert_row(&pool, &id).await;
 
     let mut first = pool.begin().await.unwrap();
-    let holder = backend_pid(&mut first).await;
     service::rename_on(&store, ctx.bus(), &mut first, &id, "x".into(), "p1".into()).await.unwrap();
-    let waiting = service::rename_granted(&store, ctx.bus(), &id, "x".into(), "p2".into());
-    let release = async {
-        blocked_by(&pool, holder).await;
-        first.commit().await.unwrap();
-    };
-    let (waited, ()) = tokio::join!(waiting, release);
+    let waited = rename_behind(&pool, &store, ctx.bus(), first, &id, "x", "p2").await;
     waited.unwrap();
     service::rename_granted(&store, ctx.bus(), &id, "x".into(), "p3".into()).await.unwrap();
 
@@ -1465,14 +1493,8 @@ async fn a_rename_that_waited_on_another_name_writes_after_it() {
     insert_row(&pool, &id).await;
 
     let mut first = pool.begin().await.unwrap();
-    let holder = backend_pid(&mut first).await;
     service::rename_on(&store, ctx.bus(), &mut first, &id, "y".into(), "p1".into()).await.unwrap();
-    let waiting = service::rename_granted(&store, ctx.bus(), &id, "x".into(), "p2".into());
-    let release = async {
-        blocked_by(&pool, holder).await;
-        first.commit().await.unwrap();
-    };
-    let (waited, ()) = tokio::join!(waiting, release);
+    let waited = rename_behind(&pool, &store, ctx.bus(), first, &id, "x", "p2").await;
     waited.unwrap();
 
     assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("x"), "the rename that waited wins");
@@ -1493,19 +1515,13 @@ async fn a_rename_that_waited_on_a_delete_and_reinsert_is_not_found() {
     insert_row(&pool, &id).await;
 
     let mut first = pool.begin().await.unwrap();
-    let holder = backend_pid(&mut first).await;
     sqlx::query("DELETE FROM lore.repositories WHERE id = $1").bind(&id[..]).execute(&mut *first).await.unwrap();
     sqlx::query("INSERT INTO lore.repositories (id, name, registered_by, granted) VALUES ($1, 'alpha', 'p0', true)")
         .bind(&id[..])
         .execute(&mut *first)
         .await
         .unwrap();
-    let waiting = service::rename_granted(&store, ctx.bus(), &id, "x".into(), "p2".into());
-    let release = async {
-        blocked_by(&pool, holder).await;
-        first.commit().await.unwrap();
-    };
-    let (waited, ()) = tokio::join!(waiting, release);
+    let waited = rename_behind(&pool, &store, ctx.bus(), first, &id, "x", "p2").await;
 
     assert_error(waited, Status::NotFound, UNKNOWN_REPOSITORY);
     assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("alpha"), "the re-inserted row keeps its name");
