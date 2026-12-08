@@ -97,8 +97,8 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   emit durable `lore.repository_changed` (`registered`/`renamed`/`unregistered`) in the same transaction. `list`
   pages the granted rows on which the caller holds `read`.
   Every authz error passes through (an unreachable authz is Unavailable, never allow); a caller is a player
-  or a service client, each authorized as itself. `LORE_LOGIN_AUDIENCE` (the Lore CLI login client's token
-  audience) is required: unset fails `migrate`; blank, malformed, web or `swarog` fails `init`
+  or a service client, each authorized as itself. `LORE_LOGIN_AUDIENCE` (the token audience of the Lore CLI's
+  and the Lore portal's login clients) is required: unset fails `migrate`; blank, malformed, web or `swarog` fails `init`
   (setup: `docs/reference/lore.md`). lore
   requires `accounts` and resolves its `TokenVerifier` and `Directory` at `init` (lore-svc dials accounts-svc). A configured resource server declares the wildcard `urc-*`
   (`modules/lore/src/catalog.rs`), the `resource_id` of a service token for the whole server; `LORE_ROOT_DOMAINS` gives that server's tokens

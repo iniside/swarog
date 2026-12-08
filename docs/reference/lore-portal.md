@@ -1,0 +1,114 @@
+# Lore portal
+
+The Lore portal is a server-rendered web front (a backend for the browser) where a signed-in user browses the Lore
+repositories they may read: the repositories list, a repository's files and folders, a file (text, or metadata for
+anything else), history, a revision with its diff, and branches. Source: `portal/` (`portal/src/main.rs` and the
+modules it names). The plan it landed under:
+[lore-portal-login-browse](../plans/2026-12-08-1539-lore-portal-login-browse-plan.md).
+
+## What it is
+
+- A standalone binary (crate `portal`). devctl, verifyctl, the installer and the Swarog fleets never start it or
+  know it; it runs on its own.
+- It reaches Swarog only over the public OIDC endpoints and loreserver only over gRPC. archcheck rule 24
+  (`tools/archcheck/src/main.rs`) holds it to that: a `Portal` crate depends on no workspace crate but
+  `lore-wire` (normal, build or dev dependency), nothing depends on it, and the rule fails when no workspace member
+  is at `portal/Cargo.toml`.
+- The browser never holds a token. Pages are minijinja templates rendered by the portal; the CSS and `boot.js` are
+  embedded at build time from `UILayout/` (`portal/src/assets.rs`).
+- Routes: `GET /healthz` (liveness only; it checks neither the issuer nor loreserver), `GET`/`POST /login`,
+  `GET /callback`, `POST /logout`, `/assets/*`, and behind a session: `/`, `/r/{id}`, `/r/{id}/tree/{*path}`,
+  `/r/{id}/blob/{*path}`, `/r/{id}/history`, `/r/{id}/rev/{signature}`, `/r/{id}/branches`. A request without a
+  live session is redirected to `/login`.
+
+## Configuration
+
+Read once from the environment at startup (`portal/src/config.rs`); a missing required variable or an unusable value
+fails startup. A blank value counts as unset.
+
+| Variable | Meaning |
+|---|---|
+| `PORTAL_OIDC_ISSUER` | **Required.** Swarog's issuer URL (`.../accounts/oidc`), `http` or `https`. |
+| `PORTAL_OIDC_CLIENT_ID` | **Required.** The portal's client id at the issuer. |
+| `PORTAL_OIDC_CLIENT_SECRET` | **Required.** The client secret, from the environment only; never logged. |
+| `PORTAL_OIDC_REDIRECT_URI` | **Required.** `http` or `https`; its path must be `/callback`. Registered on the client byte for byte. |
+| `PORTAL_LORE_GRPC_URL` | **Required.** loreserver's gRPC URL; `http` is h2c, `https` is TLS. |
+| `PORTAL_LORE_GRPC_CA_FILE` | Optional. A PEM file whose certificates replace the system roots; needs an `https` gRPC URL. |
+| `PORTAL_CLONE_HOST` | **Required.** The host shown in a repository's clone command. |
+| `PORTAL_LISTEN_ADDR` | **Required.** The socket address to listen on (`ip:port`). |
+| `PORTAL_COOKIE_SECURE` | Optional, default on. `0`, `false` or `off` drops the cookies' `Secure` flag (local development; logged as a warning); `1`, `true`, `on` keep it; anything else fails startup. |
+| `PORTAL_TRUSTED_PROXIES` | Optional. Comma-separated CIDRs or IPs of the proxies whose `X-Forwarded-For` names the client. Unset: none. |
+| `PORTAL_DEPLOYMENT_NAME` | Optional. The deployment's name on the sign-in page and in the shell; unset shows "—". |
+
+## Client registration
+
+Create the portal's client in the admin's Clients page ([accounts-oidc](accounts-oidc.md)):
+
+- confidential (it gets a secret);
+- grants `authorization_code`, `refresh_token` and `token-exchange`;
+- audience = the value of `LORE_LOGIN_AUDIENCE` (the same audience as the Lore CLI's login client;
+  [lore](lore.md)), so `lore.user.v1` accepts the login token;
+- redirect URI = `PORTAL_OIDC_REDIRECT_URI`;
+- scope `openid` (the only scope the portal asks for).
+
+Sign-in is the authorization code grant with PKCE S256, `state` and `nonce`; the ID token is checked against the
+issuer's JWKS (ES256, issuer, audience = the client id, nonce). The repositories list calls loreserver's
+`RepositoryList` with the login access token; every other call uses a token exchanged per repository with
+`resource` = the repository's id, cached in the session until it or the login token expires.
+
+## Deploy requirements on loreserver
+
+- `jwt_audience` contains `LORE_LOGIN_AUDIENCE` as well as `LORE_AUDIENCE` ([lore](lore.md), loreserver settings).
+- `[environment.endpoint] user_url` is set, so loreserver answers `RepositoryList` through Swarog's
+  `lore.user.v1`.
+
+## Sessions
+
+- The session cookie `portal_session` and the pre-login cookie `portal_login` are `HttpOnly`, `SameSite=Lax`,
+  `Path=/`, and `Secure` unless `PORTAL_COOKIE_SECURE` turns it off.
+- Sessions live in memory: a restart signs everyone out. Each map (sign-ins in flight, sessions) holds at most
+  10,000 entries; a sign-in in flight lives 10 minutes, a session 12 hours idle (`portal/src/session.rs`).
+- The access token is refreshed 60 s before it expires. A refresh the issuer refuses with an OAuth error, or answers
+  unusably, ends the session; a timeout, an outage, a 5xx, a 429, a 4xx with no OAuth error, or
+  `temporarily_unavailable`/`slow_down` keeps it.
+- Sign-out is a `POST /logout` with the session's CSRF token; it revokes the refresh token and drops the session.
+- Every issuer and loreserver call is bounded: 5 s to connect, 10 s for the call.
+
+## Security behaviour
+
+- **Headers.** Every response carries `Referrer-Policy: same-origin` and
+  `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'
+  https:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'` (`portal/src/main.rs`).
+- **Sign-in limit.** `POST /login` is limited per client: a token bucket of 5 a second with a burst of 20. Over
+  the limit it answers 429 and stores no pre-login entry. An IPv4 address (a v4-mapped one included) is its own
+  bucket; an IPv6 address is keyed by its /64 (`portal/src/limiter.rs`).
+- **Client address.** The client is the TCP peer unless the peer is in `PORTAL_TRUSTED_PROXIES`. Then the
+  `X-Forwarded-For` hops are walked from the right past trusted proxies, and the first untrusted hop is the client;
+  when that hop does not parse, or its line is not visible ASCII, the client is the peer. `X-Real-IP` is never
+  read.
+- **Errors.** A repository the user may not read and one that does not exist answer the same "Not found" page; a
+  timeout or an unreachable issuer or loreserver answers a retry page. No token or error detail reaches the browser.
+- **README.** A folder's `README.md` (any case) is rendered with pulldown-cmark, its raw HTML escaped. A relative
+  link becomes the portal's own `/r/<id>/tree/...` or `/r/<id>/blob/...` page of its target; one that climbs above
+  the repository's root becomes plain text. Absolute, scheme, fragment-only and e-mail links stay as written, except
+  `javascript:`, `vbscript:` and `data:`, which become `#` (`portal/src/markdown.rs`).
+- **Empty repository.** A repository whose default branch has no revision shows "This repository is empty", and no
+  tree request is made.
+- **Link mounts.** The portal never shows content from a linked repository and never calls loreserver with a linked
+  partition. A link mounted in the browsed repository is shown as a link only: to that repository's portal page,
+  named from the user's repositories list when it is there, or as "Linked from another repository" when the stream
+  names no repository. A link under a mount is dropped, and a folder or file under a mount is not found
+  (`portal/src/lore/linked.rs`).
+
+## Limits
+
+- A file is shown as text when it is at most 1 MiB, valid UTF-8 and has no NUL; otherwise as an asset page with its
+  metadata. Fragmented content is walked to its leaves (at most 8 levels); LZ4 and Zstd are decoded; Oodle shows
+  "cannot preview".
+- Every listing (repositories, branches, one folder level) keeps at most 1,000 entries and says when it was cut. A
+  cut folder shows no README past its cut, and a file past the cut answers "This folder is too large to search".
+- A revision page diffs at most 20 files; the branches page reads ahead/behind for at most 50 branches, counted from
+  the fork point and labelled "since fork".
+- Lock state is shown read-only. Lock and release, per-line attribution and anonymous browsing are not built.
+
+Open work: [docs/todo/lore.md](../todo/lore.md).

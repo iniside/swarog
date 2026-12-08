@@ -51,6 +51,16 @@ _None._
   an operator import (id, name, owner) in the Repositories page, or a bridge reconcile that offers loreserver's
   unregistered repositories.
 
+### Known limits (lore-portal-login-browse step 5)
+
+- [ ] **No preview of Oodle-compressed content in the portal**
+  The portal decodes LZ4 and Zstd only (`portal/src/lore/content.rs`); a file stored with Oodle shows "Stored with
+  a codec the portal cannot preview." on its asset page.
+- [ ] **No per-line attribution in the portal's file view**
+  The text view has no attribution column: Lore has no blame RPC.
+- [ ] **No lock or release from the portal**
+  The file-asset page shows the lock state read-only (`LockService.Query`); it has no lock or release button.
+
 ### Known limits (lore-portal-login-browse step 4c)
 
 - [ ] **Client-address rule lives in two copies**

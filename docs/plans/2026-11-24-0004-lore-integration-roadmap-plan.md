@@ -537,6 +537,11 @@ Implementation waits until Step 11 finishes.
   Per-line attribution is out of the first cut, because there is no server audit.
   Only logged-in users browse in Step 12; anonymous browsing of public repositories comes with 12b.
 - (d) Several steps in the phase plan: `[opus]` BFF, `mockup-implementer` views.
+- Erratum (2026-12-08, [lore-portal-login-browse plan](2026-12-08-1539-lore-portal-login-browse-plan.md)): Step 12
+  landed with these corrections to (a) and (c): there is no exchange without a resource; the repositories list calls
+  `RepositoryList` with the login token (client audience `LORE_LOGIN_AUDIENCE`), and only per-repository calls use
+  an exchanged token. Step 12 calls no gateway `#[http]` op, so the apikeys role for the portal moves to 12b, where
+  the first such op appears. Reference: [Lore portal](../reference/lore-portal.md).
 
 **Step 12b: My repositories (repository management).**
 - (a) New player `#[http]` ops in `modules/lore` (option A: not in `authz`, not a separate module), with

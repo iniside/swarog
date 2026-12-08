@@ -39,7 +39,7 @@ from the agent). The route is a gRPC passthrough:
 
 | Variable | Meaning |
 |---|---|
-| `LORE_LOGIN_AUDIENCE` | **Required**: unset fails `migrate`. The `aud` of the Lore CLI login client's tokens. Refused: blank, surrounding whitespace or control character, an `http(s)` URL, `swarog`. |
+| `LORE_LOGIN_AUDIENCE` | **Required**: unset fails `migrate`. The `aud` of the login tokens of the Lore CLI's client and the [Lore portal](lore-portal.md)'s client. Refused: blank, surrounding whitespace or control character, an `http(s)` URL, `swarog`. |
 | `LORE_AUDIENCE`, `LORE_RESOURCE_TEMPLATE` | Both or neither. The resource server's token audience (an `http` or `https` URL) and a repository's URL with `{id}`. Declared with authz. |
 | `LORE_CLONE_HOST` | Optional. The host of a repository's clone URL `lore://<host>/<name>` on its admin page; unset, the Clone fact shows "—". Refused at `init`: blank, non-UTF-8, whitespace, a control character, `/`, `@`, `?` or `#`. |
 | `LORE_ROOT_DOMAINS` | Comma list, needs the pair above. Copied into every token for the server, so the Lore client sends it to hosts under them: they must cover the host `user_url` and the server are dialed at. |
