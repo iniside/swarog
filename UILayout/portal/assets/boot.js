@@ -17,6 +17,25 @@
     return '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + body + "</svg>";
   }
 
+  // Mockup-only account menu: the design system's .menu, anchored under the avatar button.
+  var style = document.createElement("style");
+  style.textContent = ".acct { position: relative; display: inline-flex; }" +
+    ".acct .menu { display: none; position: absolute; right: 0; top: calc(100% + 6px); }" +
+    ".acct.open .menu { display: block; }" +
+    ".acct .menu-item { text-decoration: none; }";
+  document.head.appendChild(style);
+
+  document.addEventListener("click", function (e) {
+    var acct = document.querySelector(".acct");
+    if (!acct) return;
+    var onBtn = e.target.closest('[aria-label="Account menu"]');
+    var open = onBtn ? !acct.classList.contains("open") : false;
+    if (onBtn || !e.target.closest(".acct")) {
+      acct.classList.toggle("open", open);
+      acct.querySelector('[aria-label="Account menu"]').setAttribute("aria-expanded", String(open));
+    }
+  });
+
   document.addEventListener("DOMContentLoaded", function () {
     var bar = document.querySelector(".topbar");
     if (!bar) return;
@@ -36,6 +55,6 @@
     });
     paint();
     var account = bar.querySelector('[aria-label="Account menu"]');
-    bar.insertBefore(btn, account);
+    bar.insertBefore(btn, account.closest(".acct") || account);
   });
 })();
