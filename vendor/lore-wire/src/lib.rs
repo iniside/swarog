@@ -1,10 +1,11 @@
-//! Lore's wire types and gRPC stubs, vendored from Lore v0.14.0 (tag commit
-//! 317f48b918f0b4d43de104d99e80ac4a57b697df). Every `*.rs` file beside this one except
+//! Lore's wire types and gRPC stubs, vendored from Lore v0.15.0 (tag commit
+//! ff0e65de98db84c8d258d2739a9335c029aaf0e2). Every `*.rs` file beside this one except
 //! `lib.rs` and `urc.rpc.legacy.rs` is the same-named file of `lore-proto/src/grpc/` of that commit byte for byte
 //! (client and server modules both): `lore.user.v1.rs`, `lore.notification.rs`,
 //! `lore.revision.v1.rs`, `lore.model.v1.rs` (which `lore.revision.v1` references),
 //! `urc.lock.rs` and `urc.model.rs` (which `lore.notification` references),
-//! `lore.repository.v1.rs` (references `crate::lore::model`) and `urc.rpc.rs` (references
+//! `lore.repository.v1.rs`, `lore.thin_client.v1.rs` and `lore.storage.v1.rs` (all three reference
+//! `crate::lore::model`) and `urc.rpc.rs` (references
 //! `super::super::model`, so it sits in `urc` beside `model`). `urc.rpc.legacy.rs` is the
 //! file `lore-server/src/legacy/generated/urc.rpc.rs` of that commit, byte for byte, under a
 //! different local name because it is a different file with the same package; it names its
@@ -43,6 +44,16 @@ pub mod lore {
     pub mod repository {
         pub mod v1 {
             include!("lore.repository.v1.rs");
+        }
+    }
+    pub mod thin_client {
+        pub mod v1 {
+            include!("lore.thin_client.v1.rs");
+        }
+    }
+    pub mod storage {
+        pub mod v1 {
+            include!("lore.storage.v1.rs");
         }
     }
 }

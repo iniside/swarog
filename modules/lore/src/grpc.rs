@@ -21,7 +21,7 @@ use lore_wire::lore::user::v1::{
     user_find_request::Query,
     user_service_server::{self, UserService, UserServiceServer},
     RepositoryListRequest, RepositoryListResponse, RepositoryRegisterRequest, RepositoryRegisterResponse,
-    RepositoryUnregisterRequest, RepositoryUnregisterResponse, User, UserFindRequest, UserFindResponse,
+    RepositoryRenameRequest, RepositoryRenameResponse, RepositoryUnregisterRequest, RepositoryUnregisterResponse, User, UserFindRequest, UserFindResponse,
     UserGetRequest, UserGetResponse,
 };
 use opsapi::{Error, Status};
@@ -162,6 +162,14 @@ impl RepositoryRegistryService for Api {
         let id = request.into_inner().id;
         self.svc.unregister(caller, id.to_vec()).await.map_err(status)?;
         Ok(Response::new(RepositoryUnregisterResponse {}))
+    }
+
+    // Placeholder: Step 2 of lore-v015-axum-08-bump serves the rename.
+    async fn repository_rename(
+        &self,
+        _: Request<RepositoryRenameRequest>,
+    ) -> Result<Response<RepositoryRenameResponse>, tonic::Status> {
+        Err(tonic::Status::unimplemented("repository rename is not served yet"))
     }
 }
 

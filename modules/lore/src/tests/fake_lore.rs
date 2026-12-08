@@ -14,7 +14,9 @@ use lore_wire::lore::repository::v1::repository_service_server::{RepositoryServi
 use lore_wire::lore::repository::v1::{
     RepositoryCreateRequest, RepositoryCreateResponse, RepositoryDeleteRequest, RepositoryDeleteResponse, RepositoryGetRequest,
     RepositoryGetResponse, RepositoryListRequest, RepositoryListResponse, RepositoryMetadataGetRequest,
-    RepositoryMetadataGetResponse, RepositoryMetadataSetRequest, RepositoryMetadataSetResponse,
+    RepositoryMetadataGetResponse, RepositoryMetadataSetRequest, RepositoryMetadataSetResponse, RepositoryRenameRequest,
+    RepositoryRenameResponse, ScopeArchiveRequest, ScopeArchiveResponse, ScopeCreateRequest, ScopeCreateResponse,
+    ScopeGetRequest, ScopeGetResponse, ScopeRenameRequest, ScopeRenameResponse,
 };
 use lore_wire::lore::revision::v1::revision_service_server::{RevisionService, RevisionServiceServer};
 use lore_wire::lore::revision::v1::*;
@@ -484,6 +486,26 @@ impl RepositoryService for FakeLore {
     }
 
     async fn repository_metadata_set(&self, _: Request<RepositoryMetadataSetRequest>) -> Answer<RepositoryMetadataSetResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn repository_rename(&self, _: Request<RepositoryRenameRequest>) -> Answer<RepositoryRenameResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn scope_create(&self, _: Request<ScopeCreateRequest>) -> Answer<ScopeCreateResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn scope_get(&self, _: Request<ScopeGetRequest>) -> Answer<ScopeGetResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn scope_rename(&self, _: Request<ScopeRenameRequest>) -> Answer<ScopeRenameResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn scope_archive(&self, _: Request<ScopeArchiveRequest>) -> Answer<ScopeArchiveResponse> {
         Err(GrpcStatus::unimplemented("fake"))
     }
 }
