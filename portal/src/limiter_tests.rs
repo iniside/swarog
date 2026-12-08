@@ -3,6 +3,7 @@
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
+use axum::http::{HeaderMap, HeaderValue};
 use ipnet::IpNet;
 
 use super::{client_ip, Limiter, LOGIN_BURST};
@@ -57,11 +58,31 @@ fn an_ipv6_slash_64_is_one_bucket_and_v4_mapped_is_its_v4_address() {
     assert_eq!(limiter.len(), 4);
 }
 
+/// A header map carrying `lines` as separate `X-Forwarded-For` lines, in order.
+fn forwarded(lines: &[&str]) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    for line in lines {
+        headers.append("x-forwarded-for", HeaderValue::from_str(line).unwrap());
+    }
+    headers
+}
+
+#[test]
+fn an_unreadable_forwarded_line_is_an_unparsable_hop_and_the_line_left_of_it_never_decides() {
+    let trusted: Vec<IpNet> = vec!["10.0.0.0/8".parse().unwrap()];
+    let proxy = ip("10.0.0.5");
+    let mut headers = forwarded(&["198.51.100.7"]);
+    headers.append("x-forwarded-for", HeaderValue::from_bytes(b"203.0.113.\xff").unwrap());
+    assert_eq!(client_ip(proxy, &headers, &trusted), proxy);
+    headers.append("x-forwarded-for", HeaderValue::from_static("203.0.113.7"));
+    assert_eq!(client_ip(proxy, &headers, &trusted), ip("203.0.113.7"), "a readable client hop right of it");
+}
+
 #[test]
 fn forwarded_hops_count_only_behind_a_trusted_proxy() {
     let trusted: Vec<IpNet> = vec!["10.0.0.0/8".parse().unwrap()];
     let proxy = ip("10.0.0.5");
-    let resolve = |peer: IpAddr, lines: &[&str]| client_ip(peer, lines.iter().copied(), &trusted);
+    let resolve = |peer: IpAddr, lines: &[&str]| client_ip(peer, &forwarded(lines), &trusted);
     assert_eq!(resolve(ip("203.0.113.9"), &["198.51.100.7"]), ip("203.0.113.9"), "an untrusted peer is the client");
     assert_eq!(resolve(proxy, &["198.51.100.7"]), ip("198.51.100.7"));
     assert_eq!(resolve(proxy, &["1.1.1.1, 198.51.100.7, 10.0.0.9"]), ip("198.51.100.7"), "the rightmost untrusted hop");

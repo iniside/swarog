@@ -91,11 +91,7 @@ pub(crate) fn client_ip(
     trusted: &[IpNet],
 ) -> IpAddr {
     let remote = peer.map(|p| p.ip()).unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
-    httpmw::client_ip(
-        remote,
-        headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()),
-        trusted,
-    )
+    httpmw::client_ip(remote, headers, trusted)
 }
 
 async fn run(

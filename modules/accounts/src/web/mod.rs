@@ -91,8 +91,7 @@ impl LoginLimiter {
     }
 
     pub(crate) fn client_ip(&self, peer: SocketAddr, headers: &HeaderMap) -> IpAddr {
-        let xff = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok());
-        httpmw::client_ip(peer.ip(), xff, &self.trusted)
+        httpmw::client_ip(peer.ip(), headers, &self.trusted)
     }
 
     /// Takes a token from the request's client bucket; `false` is answered with 429.

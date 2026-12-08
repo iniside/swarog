@@ -11,6 +11,7 @@
 
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 
+use axum::http::HeaderMap;
 use ipnet::{IpNet, Ipv4Net, Ipv6Net};
 
 /// Parses a comma-separated trusted-proxy list (`TRUSTED_PROXY_CIDRS`). Blank entries
@@ -50,36 +51,37 @@ fn is_trusted(ip: IpAddr, trusted: &[IpNet]) -> bool {
 }
 
 /// Resolves the trustworthy client IP for `remote` (the direct peer), consulting
-/// `X-Forwarded-For` ONLY when `remote` is itself a trusted proxy. `xff` is every
-/// `X-Forwarded-For` line of the request in arrival order, read as one comma list: a
+/// `X-Forwarded-For` ONLY when `remote` is itself a trusted proxy. Every
+/// `X-Forwarded-For` line of `headers` is read, in arrival order, as one comma list: a
 /// proxy may append its hop as a separate line, so the first line alone is the client's.
 /// `X-Real-IP` is never read; the client controls it.
 ///
 /// - `remote` not trusted → return `remote`; the forwarding header is spoofable and
 ///   ignored.
-/// - `remote` trusted → walk `xff` right-to-left past the hops that parse and are
+/// - `remote` trusted → walk the chain right-to-left past the hops that parse and are
 ///   trusted; the first other hop is the client. A hop the client wrote sits left of
 ///   every hop a trusted proxy appended, so the walk stops there: when that hop does not
-///   parse (garbage, `unknown`, an empty hop), the client is `remote`, never a hop
-///   further left the client also wrote.
-/// - only trusted hops, or no `xff` → `remote`.
+///   parse (garbage, `unknown`, an empty hop, a line that is not visible ASCII), the
+///   client is `remote`, never a hop further left the client also wrote.
+/// - only trusted hops, or no `X-Forwarded-For` → `remote`.
 ///
 /// Addresses come back canonical (a v4-mapped v6 address is v4), and a hop may carry a
 /// port or brackets (`ip:port`, `[v6]`, `[v6]:port`).
-pub fn client_ip<'a>(
-    remote: IpAddr,
-    xff: impl IntoIterator<Item = &'a str, IntoIter: DoubleEndedIterator>,
-    trusted: &[IpNet],
-) -> IpAddr {
+pub fn client_ip(remote: IpAddr, headers: &HeaderMap, trusted: &[IpNet]) -> IpAddr {
     let remote = remote.to_canonical();
     if !is_trusted(remote, trusted) {
         return remote;
     }
-    for hop in xff.into_iter().rev().flat_map(|line| line.rsplit(',')) {
-        match hop_ip(hop.trim()) {
-            Some(ip) if is_trusted(ip, trusted) => continue,
-            Some(ip) => return ip,
-            None => return remote,
+    for line in headers.get_all("x-forwarded-for").iter().rev() {
+        let Ok(line) = line.to_str() else {
+            return remote;
+        };
+        for hop in line.rsplit(',') {
+            match hop_ip(hop.trim()) {
+                Some(ip) if is_trusted(ip, trusted) => continue,
+                Some(ip) => return ip,
+                None => return remote,
+            }
         }
     }
     remote

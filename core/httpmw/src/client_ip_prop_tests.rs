@@ -37,9 +37,9 @@ proptest! {
         let remote = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)); // a trusted proxy
         let addrs: Vec<Ipv4Addr> = hops.iter().map(|&n| Ipv4Addr::from(n)).collect();
         let joined = join(&addrs);
-        let xff = if addrs.is_empty() { None } else { Some(joined.as_str()) };
+        let xff: Vec<&str> = if addrs.is_empty() { vec![] } else { vec![joined.as_str()] };
 
-        let got = client_ip(remote, xff, &trusted);
+        let got = client_ip(remote, &super::client_ip_tests::xff(xff.as_slice()), &trusted);
 
         let expected = addrs
             .iter()
@@ -67,9 +67,9 @@ proptest! {
         let remote = IpAddr::V4(Ipv4Addr::from(r));
         let addrs: Vec<Ipv4Addr> = hops.iter().map(|&n| Ipv4Addr::from(n)).collect();
         let joined = join(&addrs);
-        let xff = if addrs.is_empty() { None } else { Some(joined.as_str()) };
+        let xff: Vec<&str> = if addrs.is_empty() { vec![] } else { vec![joined.as_str()] };
 
-        let got = client_ip(remote, xff, &trusted);
+        let got = client_ip(remote, &super::client_ip_tests::xff(xff.as_slice()), &trusted);
         prop_assert_eq!(got, remote);
     }
 }

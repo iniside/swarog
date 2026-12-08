@@ -182,8 +182,7 @@ impl AdminState {
     /// `X-Forwarded-For` line only when the peer is a trusted proxy
     /// (`TRUSTED_PROXY_CIDRS` — the same walk the app-level rate limiter uses).
     fn resolve_ip(&self, peer: SocketAddr, headers: &HeaderMap) -> IpAddr {
-        let xff = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok());
-        httpmw::client_ip(peer.ip(), xff, &self.trusted)
+        httpmw::client_ip(peer.ip(), headers, &self.trusted)
     }
 
     /// Appends the one `admin.action` event of a control-plane invoke attempt, whose

@@ -108,6 +108,18 @@ fn build_xff_keeps_every_incoming_line_in_order() {
 }
 
 #[test]
+fn build_xff_forwards_only_the_peer_when_an_incoming_line_is_unreadable() {
+    // An unreadable line is an unparsable hop: forwarding the readable lines around it would
+    // hand the upstream walk the line the client forged.
+    let peer: SocketAddr = "10.0.0.2:9000".parse().unwrap();
+    let mut h = HeaderMap::new();
+    h.append("x-forwarded-for", HeaderValue::from_static("198.51.100.1"));
+    h.append("x-forwarded-for", HeaderValue::from_bytes(b"203.0.113.\xff").unwrap());
+    assert_eq!(build_xff(&h, Some(peer)).unwrap().to_str().unwrap(), "10.0.0.2");
+    assert!(build_xff(&h, None).is_none(), "no peer: the header is left unset");
+}
+
+#[test]
 fn strip_hop_by_hop_honors_connection_tokens() {
     // A single connection-scoped header is removed along with the `connection` header
     // itself; an unrelated header survives.

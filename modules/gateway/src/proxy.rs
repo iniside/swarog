@@ -434,9 +434,12 @@ fn strip_hop_by_hop(headers: &mut HeaderMap) {
 /// incoming line in order, joined as one comma list — a proxy in front of us may append
 /// its hop as a separate line) with the direct peer's IP appended. Returns `None` only
 /// when there is neither an existing chain nor a known peer (e.g. a unit test with no
-/// connection info) — then the header is left unset.
+/// connection info) — then the header is left unset. An incoming line that is not visible
+/// ASCII is an unparsable hop: the chain left of it is the client's own, so none of the
+/// incoming chain is forwarded, only the peer.
 fn build_xff(headers: &HeaderMap, peer: Option<SocketAddr>) -> Option<HeaderValue> {
-    let lines: Vec<&str> = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).collect();
+    let lines: Option<Vec<&str>> = headers.get_all("x-forwarded-for").iter().map(|v| v.to_str().ok()).collect();
+    let lines = lines.unwrap_or_default();
     let existing = (!lines.is_empty()).then(|| lines.join(", "));
     let peer_ip = peer.map(|p| p.ip().to_string());
     let chain = match (existing, peer_ip) {

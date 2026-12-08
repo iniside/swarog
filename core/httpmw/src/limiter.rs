@@ -41,8 +41,9 @@ pub fn table_saturation_collector() -> Box<dyn prometheus::core::Collector> {
 
 /// The bucket a client address draws from: an IPv4 address (a v4-mapped v6 address is
 /// its v4 address) as itself, an IPv6 address as its /64, since one client holds a whole
-/// /64 and would otherwise mint a fresh bucket per address. Every per-client cap keys
-/// through this, so one client is one key everywhere.
+/// /64 and would otherwise mint a fresh bucket per address. [`IpLimiter`] (the app-level
+/// rate limiter and the admin and accounts login limiters) and the gateway's per-IP push
+/// cap key through this, so one client is one key across them.
 pub fn bucket_key(ip: IpAddr) -> IpAddr {
     match ip.to_canonical() {
         IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & (u128::MAX << 64))),

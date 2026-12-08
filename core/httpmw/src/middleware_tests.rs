@@ -60,6 +60,31 @@ async fn separate_ips_have_separate_buckets() {
     assert_eq!(status(&app, "/x", "2.2.2.2:1").await, StatusCode::OK);
 }
 
+/// The middleware keys a client behind a trusted proxy by every `X-Forwarded-For` line:
+/// the proxy's own line names the client, and the line the client forged never decides.
+/// Reading only the first line would key each forgery as a fresh client.
+#[tokio::test]
+async fn a_trusted_proxy_client_is_keyed_by_every_forwarded_line() {
+    let trusted = crate::parse_cidrs("10.0.0.0/8").unwrap();
+    let base = Router::new().route("/x", get(|| async { "ok" }));
+    let app = mount(base, IpLimiter::new("test", 0.0, 1), Arc::new(trusted));
+    let status = |lines: &[&str]| {
+        let mut r = req("/x", "10.0.0.1:1");
+        for line in lines {
+            r.headers_mut().append("x-forwarded-for", line.parse().unwrap());
+        }
+        app.clone().oneshot(r)
+    };
+    assert_eq!(status(&["1.2.3.4", "203.0.113.7"]).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(
+        status(&["5.6.7.8", "203.0.113.7"]).await.unwrap().status(),
+        StatusCode::TOO_MANY_REQUESTS,
+        "a fresh forged first line is the same client"
+    );
+    let other = status(&["1.2.3.4", "203.0.113.8"]).await.unwrap().status();
+    assert_eq!(other, StatusCode::OK, "another client");
+}
+
 #[tokio::test]
 async fn skip_infra_never_limited() {
     // A limiter with zero capacity blocks every non-infra path; /metrics is exempt.

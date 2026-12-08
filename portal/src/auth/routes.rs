@@ -100,8 +100,7 @@ async fn start(
     headers: HeaderMap,
     Form(form): Form<ReturnTo>,
 ) -> Response {
-    let forwarded = headers.get_all("x-forwarded-for").iter().filter_map(|value| value.to_str().ok());
-    let client = client_ip(peer.ip(), forwarded, &portal.config.trusted_proxies);
+    let client = client_ip(peer.ip(), &headers, &portal.config.trusted_proxies);
     if !portal.login_limiter.allow(client, Instant::now()) {
         tracing::warn!("sign-in refused: {client} is over its sign-in limit");
         let message = "Too many sign-in attempts from your address. Wait a moment.";

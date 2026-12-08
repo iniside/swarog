@@ -1238,6 +1238,8 @@ async fn the_per_ip_cap_keys_ipv6_per_64_and_ipv4_alone() {
     let (_v4_next, _w4) = accept(&hub, IpAddr::V4(Ipv4Addr::new(192, 0, 2, 2)));
 
     drop(first);
+    let emptied = httpmw::bucket_key(v6("2001:db8:1:2::1"));
+    assert!(!hub.state.lock().unwrap().per_ip.contains_key(&emptied), "the emptied /64 entry is removed");
     let (_back, _w5) = accept(&hub, v6("2001:db8:1:2:ffff::9"));
 }
 

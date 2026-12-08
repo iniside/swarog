@@ -51,8 +51,7 @@ async fn rate_limit(State(state): State<RateLimitState>, req: Request, next: Nex
         return next.run(req).await;
     };
 
-    let xff = req.headers().get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok());
-    let ip = client_ip(peer.ip(), xff, &state.trusted);
+    let ip = client_ip(peer.ip(), req.headers(), &state.trusted);
 
     if state.limiter.allow(ip) {
         next.run(req).await

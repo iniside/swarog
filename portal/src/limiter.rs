@@ -10,6 +10,7 @@ use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use axum::http::HeaderMap;
 use ipnet::IpNet;
 
 /// Sign-ins a client IP may start per second once its burst is spent.
@@ -97,26 +98,27 @@ fn bucket_key(ip: IpAddr) -> IpAddr {
 }
 
 /// The client behind a request from `peer`: `peer` itself unless it is in `trusted`; then the
-/// hops of `forwarded` (the `X-Forwarded-For` lines, in order) are walked from the right past
+/// hops of every `X-Forwarded-For` line of `headers`, in order, are walked from the right past
 /// trusted proxies, and the first other hop is the client, with any port or brackets dropped. A
 /// hop the client wrote sits left of every hop a trusted proxy appended, so the walk stops at the
-/// first untrusted hop: when that hop does not parse, the client is `peer`, never a hop further
-/// left. Only trusted hops, or none: `peer`.
-pub(crate) fn client_ip<'a>(
-    peer: IpAddr,
-    forwarded: impl DoubleEndedIterator<Item = &'a str>,
-    trusted: &[IpNet],
-) -> IpAddr {
+/// first untrusted hop: when that hop does not parse, or its line is not visible ASCII, the client
+/// is `peer`, never a hop further left. Only trusted hops, or none: `peer`.
+pub(crate) fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted: &[IpNet]) -> IpAddr {
     let peer = peer.to_canonical();
     let is_trusted = |ip: &IpAddr| trusted.iter().any(|net| net.contains(ip));
     if !is_trusted(&peer) {
         return peer;
     }
-    for hop in forwarded.rev().flat_map(|line| line.rsplit(',')) {
-        match hop_ip(hop.trim()) {
-            Some(ip) if is_trusted(&ip) => continue,
-            Some(ip) => return ip,
-            None => return peer,
+    for line in headers.get_all("x-forwarded-for").iter().rev() {
+        let Ok(line) = line.to_str() else {
+            return peer;
+        };
+        for hop in line.rsplit(',') {
+            match hop_ip(hop.trim()) {
+                Some(ip) if is_trusted(&ip) => continue,
+                Some(ip) => return ip,
+                None => return peer,
+            }
         }
     }
     peer
