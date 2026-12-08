@@ -1365,6 +1365,31 @@ async fn create_client_reveals_a_confidential_secret_once_and_stores_only_its_di
     assert_eq!(row.default_audience, None, "no default audience unless the form sets one");
 }
 
+/// A confidential client may hold the token exchange beside the code grant: the create reveals
+/// its secret and stores both grants.
+#[tokio::test]
+async fn create_client_accepts_the_token_exchange_on_a_confidential_client() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let admin = AccountsAdmin::new(svc);
+    let call = create_client_call(
+        &format!("confidential-exchange-{}", suffix()),
+        Some(r#"["urn:ietf:params:oauth:grant-type:token-exchange","authorization_code"]"#),
+        &[(FIELD_CONFIDENTIAL, "true"), (FIELD_REDIRECT_URIS, "https://game.example/callback")],
+    );
+    let created = admin.invoke(call).await.unwrap();
+    let InvokeOutcome::Ok { reveal: Some(reveal), .. } = created else {
+        panic!("a confidential create with the token exchange reveals its secret: {created:?}");
+    };
+    let id = reveal.label.strip_prefix("Client created — ").expect("the label names the id").to_string();
+    let row = admin.svc.store.client(&id).await.unwrap().expect("the created client is stored");
+    delete_client(&pool, &id).await;
+
+    assert!(row.confidential, "the row reads back confidential");
+    let grants = ["authorization_code", accountsapi::grant_types::TOKEN_EXCHANGE];
+    assert_eq!(row.grant_types, grants, "grants in grant_types::ALL order");
+}
+
 /// 63 + 1 + 63 + 1 + 63 + 1 + 61 bytes: a valid root domain of exactly the 253-byte cap,
 /// made distinct by `lead`.
 fn longest_root_domain(lead: char) -> String {
@@ -1437,7 +1462,7 @@ async fn create_client_refuses_each_bad_field_with_a_field_error_and_stores_noth
                 &[(FIELD_CONFIDENTIAL, "true"), (FIELD_REDIRECT_URIS, "https://game.example/cb")],
             ),
             FIELD_GRANTS,
-            "only authorization_code, refresh_token and client_credentials",
+            "only authorization_code, refresh_token, token-exchange and client_credentials",
         ),
         (
             create_client_call(
@@ -1446,16 +1471,7 @@ async fn create_client_refuses_each_bad_field_with_a_field_error_and_stores_noth
                 &[(FIELD_CONFIDENTIAL, "true")],
             ),
             FIELD_GRANTS,
-            "only authorization_code, refresh_token and client_credentials",
-        ),
-        (
-            create_client_call(
-                &name(),
-                Some(r#"["authorization_code","urn:ietf:params:oauth:grant-type:token-exchange"]"#),
-                &[(FIELD_CONFIDENTIAL, "true"), (FIELD_REDIRECT_URIS, "https://game.example/cb")],
-            ),
-            FIELD_GRANTS,
-            "only authorization_code, refresh_token and client_credentials",
+            "only authorization_code, refresh_token, token-exchange and client_credentials",
         ),
         (
             create_client_call(&name(), Some(r#"["client_credentials"]"#), &[]),

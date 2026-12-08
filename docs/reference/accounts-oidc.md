@@ -35,8 +35,8 @@ Every client is made by an operator in the admin portal (Clients page); none is 
 
 - A **public** client authenticates by `client_id` alone.
 - A **confidential** client gets a secret (shown once, stored as a digest) and may hold only the
-  `authorization_code`, `refresh_token` and `client_credentials` grants. The op path
-  (`/accounts/login`, `/accounts/refresh`) refuses it.
+  `authorization_code`, `refresh_token`, `token-exchange` and `client_credentials` grants. The op
+  path (`/accounts/login`, `/accounts/refresh`) refuses it.
 - A client with `authorization_code` must register at least one redirect URI.
 - `urn:ietf:params:oauth:grant-type:device_code` (`grant_types::DEVICE_CODE`) is in the grant
   picker. A public client only: the portal refuses it for a confidential client, and `/token`

@@ -126,8 +126,8 @@ pub mod grant_types {
     pub const REFRESH_TOKEN: &str = "refresh_token";
     /// The OAuth device authorization grant (RFC 8628), for a public client only.
     pub const DEVICE_CODE: &str = "urn:ietf:params:oauth:grant-type:device_code";
-    /// The OAuth token exchange (RFC 8693), for a public client only: an access token for one
-    /// resource of a resource server.
+    /// The OAuth token exchange (RFC 8693), for a public or a confidential client: its own access
+    /// token for a token of one resource of a resource server.
     pub const TOKEN_EXCHANGE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
     /// The OAuth client credentials grant (RFC 6749 §4.4), for a confidential client only: a
     /// service token of the client itself for one resource server.

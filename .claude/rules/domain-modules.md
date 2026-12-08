@@ -39,8 +39,8 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   approval pages under `/device` (RFC 8628) and `/revoke` (RFC 7009) under the issuer path. A
   code lives 60 s, is single-use and bound to the browser session (`ON DELETE SET NULL`, so
   signing out kills it); a second redemption is refused and revokes the first one's tokens.
-  A confidential client holds only `authorization_code`, `refresh_token` and `client_credentials` and the op path
-  refuses it; a client refreshes only its own families. `client_credentials` mints a 15-minute service token
+  A confidential client holds only `authorization_code`, `refresh_token`, `token-exchange` and `client_credentials`
+  and the op path refuses it; a client refreshes only its own families. `client_credentials` mints a 15-minute service token
   (`is_service_account`, no refresh token) whose `resources` come from authz for the client principal;
   deleting a client emits durable `client.deleted`; `accounts.client_directory`
   (`accountsapi::ClientDirectory`, wire-only) lets authz check a client principal; `accounts.service_tokens`

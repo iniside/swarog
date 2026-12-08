@@ -390,7 +390,7 @@ pub(crate) fn create_client_form() -> FormSpec {
             "Confidential",
             FieldKind::Bool,
             "A confidential client gets a secret, shown once, and may hold only authorization_code, \
-             refresh_token and client_credentials.",
+             refresh_token, token-exchange and client_credentials.",
             None,
         )
     };
@@ -1378,7 +1378,8 @@ impl AccountsAdmin {
         if confidential && grants.iter().any(|g| !CONFIDENTIAL_GRANTS.contains(&g.as_str())) {
             return Ok(field_error(
                 FIELD_GRANTS,
-                "a confidential client may hold only authorization_code, refresh_token and client_credentials",
+                "a confidential client may hold only authorization_code, refresh_token, token-exchange and \
+                 client_credentials",
             ));
         }
         if !confidential && grants.iter().any(|g| g == grant_types::CLIENT_CREDENTIALS) {

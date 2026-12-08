@@ -1,8 +1,9 @@
 //! `POST /accounts/oidc/token`: the token endpoint. A client authenticates (a confidential one
 //! with its secret, a public one by `client_id` alone), then exchanges an authorization code
 //! with its PKCE verifier, polls a device code (RFC 8628 §3.4), rotates a refresh token of its
-//! own families, or exchanges an access token of its own for a resource token (RFC 8693); a
-//! confidential client gets a service token of its own for a resource server (RFC 6749 §4.4).
+//! own families, or exchanges an access token of its own for a resource token (RFC 8693), the
+//! last a public or a confidential client alike; a confidential client gets a service token of
+//! its own for a resource server (RFC 6749 §4.4).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -263,9 +264,7 @@ async fn grant(svc: &Service, headers: &HeaderMap, form: &HashMap<String, String
         AUTHORIZATION_CODE if listed(AUTHORIZATION_CODE) => code_grant(svc, &client, form).await,
         REFRESH_TOKEN if listed(REFRESH_TOKEN) => refresh_grant(svc, &client, form).await,
         DEVICE_CODE if listed(DEVICE_CODE) && client.secret_digest.is_none() => device_grant(svc, &client, form).await,
-        TOKEN_EXCHANGE if listed(TOKEN_EXCHANGE) && client.secret_digest.is_none() => {
-            exchange_grant(svc, &client, form).await
-        }
+        TOKEN_EXCHANGE if listed(TOKEN_EXCHANGE) => exchange_grant(svc, &client, form).await,
         CLIENT_CREDENTIALS if listed(CLIENT_CREDENTIALS) && client.secret_digest.is_some() => {
             client_credentials_grant(svc, &client, form).await
         }
@@ -289,13 +288,13 @@ async fn refresh_grant(
     Ok(TokenResponse::new(session))
 }
 
-/// A token exchange (RFC 8693) by a public client: its own access token `subject_token` for a
-/// token of the one `resource`. The request and the subject are checked first (the subject
-/// against the token state, [`Tokens::verify_subject`]), then authz answers the resource OUTSIDE
-/// any accounts transaction, so no accounts row stays locked while authz is asked; then
-/// [`mint_exchange_tx`] re-checks and mints in one transaction. The token carries authz's
-/// audience and grant as answered; accounts reads no kind or action. No refresh token, and the
-/// family's own token state is left as it was.
+/// A token exchange (RFC 8693) by a public or a confidential client: its own access token
+/// `subject_token` for a token of the one `resource`. The request and the subject are checked
+/// first (the subject against the token state, [`Tokens::verify_subject`]), then authz answers the
+/// resource OUTSIDE any accounts transaction, so no accounts row stays locked while authz is
+/// asked; then [`mint_exchange_tx`] re-checks and mints in one transaction. The token carries
+/// authz's audience and grant as answered; accounts reads no kind or action. No refresh token,
+/// and the family's own token state is left as it was.
 async fn exchange_grant(
     svc: &Service,
     client: &TokenClient,

@@ -13,7 +13,7 @@ use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, PrincipalKind, Resou
 use opsapi::Error;
 
 use super::hosted_login::serve_default;
-use super::token::{assert_error, json, post, refresh_used, set, token_client, SECRET};
+use super::token::{assert_error, exchange as code_form, issue, json, post, refresh_used, set, token_client, SECRET};
 use super::*;
 use crate::jwt::{AccessClaims, ResourceAnswer, Tokens};
 use crate::providers::ProviderConfig;
@@ -431,19 +431,19 @@ async fn a_subject_at_its_exp_is_refused() {
     delete_client(&pool, &s.client_id).await;
 }
 
-/// Only a public client listing the grant may exchange: a confidential client listing it, or a
-/// public one not listing it, is `unauthorized_client`; a client that stops listing it while
-/// authz answers is `invalid_grant`.
+/// Only a client listing the grant may exchange: a public or a confidential client not listing
+/// it is `unauthorized_client`; a client that stops listing it while authz answers is
+/// `invalid_grant`.
 #[tokio::test(flavor = "multi_thread")]
-async fn only_a_public_client_listing_the_grant_exchanges() {
+async fn only_a_client_listing_the_grant_exchanges() {
     let Some(pool) = test_pool().await else { return };
     let s = setup(&pool, granted(&resource_audience())).await;
     let session = subject(&s.svc, &s.client_id).await;
 
-    let confidential = token_client(&pool, &[AUTHORIZATION_CODE, TOKEN_EXCHANGE], true).await;
-    let form = set(exchange_form(&confidential, &session.token), "client_id", None);
-    let resp = post(&s.base, &form, Some((&confidential, SECRET))).await;
-    assert_error(resp, 400, "unauthorized_client", "a confidential client listing it").await;
+    let confidential = token_client(&pool, &[AUTHORIZATION_CODE], true).await;
+    let form = set(exchange_form(&confidential, &session.token), "client_secret", Some(SECRET));
+    let resp = post(&s.base, &form, None).await;
+    assert_error(resp, 400, "unauthorized_client", "a confidential client not listing it").await;
     let unlisted = insert_client(&pool, &[PASSWORD]).await;
     let resp = post(&s.base, &exchange_form(&unlisted, &session.token), None).await;
     assert_error(resp, 400, "unauthorized_client", "a public client not listing it").await;
@@ -461,6 +461,49 @@ async fn only_a_public_client_listing_the_grant_exchanges() {
     for client_id in [confidential, unlisted, s.client_id.clone()] {
         delete_client(&pool, &client_id).await;
     }
+}
+
+/// A confidential client listing the grant exchanges its own access token with its secret, by
+/// Basic or in the body; a wrong secret is `invalid_client` and another client's token is
+/// `invalid_grant`, both before authz. The grant opens no op-path login: the shared mint
+/// predicate still refuses the confidential client a password registration it lists.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_confidential_client_exchanges_its_own_token_with_its_secret() {
+    let Some(pool) = test_pool().await else { return };
+    let audience = resource_audience();
+    let s = setup(&pool, granted(&audience)).await;
+    let others = subject(&s.svc, &s.client_id).await;
+    let confidential = token_client(&pool, &[AUTHORIZATION_CODE, PASSWORD, TOKEN_EXCHANGE], true).await;
+    let code = issue(&s.svc, &confidential, &others.player_id, "openid", None).await;
+    let resp = post(&s.base, &code_form(&confidential, &code), Some((&confidential, SECRET))).await;
+    assert_eq!(resp.status(), 200, "the code grant mints the confidential client's own token");
+    let own = json(resp).await["access_token"].as_str().unwrap().to_string();
+
+    let wrong = set(exchange_form(&confidential, &own), "client_secret", Some("cs_wrong"));
+    assert_error(post(&s.base, &wrong, None).await, 401, "invalid_client", "a wrong secret").await;
+    let foreign = set(exchange_form(&confidential, &others.token), "client_secret", Some(SECRET));
+    assert_error(post(&s.base, &foreign, None).await, 400, "invalid_grant", "another client's token").await;
+    assert!(s.fake.asked().is_empty(), "authz never asked: {:?}", s.fake.asked());
+
+    let body = set(exchange_form(&confidential, &own), "client_secret", Some(SECRET));
+    let resp = post(&s.base, &body, None).await;
+    assert_eq!(resp.status(), 200, "a confidential client exchanges with its secret in the body");
+    let claims = unverified_claims(json(resp).await["access_token"].as_str().unwrap());
+    assert_eq!(claims["aud"], audience.as_str());
+    assert_eq!(claims["client_id"], confidential.as_str());
+    assert_eq!(claims["sub"], others.player_id.as_str());
+    let resp = post(&s.base, &exchange_form(&confidential, &own), Some((&confidential, SECRET))).await;
+    assert_eq!(resp.status(), 200, "and by Basic");
+    let player = user(&others.player_id);
+    assert_eq!(s.fake.asked(), [(player.clone(), RESOURCE.to_string()), (player, RESOURCE.to_string())]);
+
+    let email = format!("exchange-conf-{}@test.local", suffix().to_ascii_lowercase());
+    let e = s.svc.register(email, "pw".into(), "Conf".into(), confidential.clone()).await.unwrap_err();
+    assert_eq!(e.status, opsapi::Status::Unauthorized, "no op-path login for a confidential client");
+
+    cleanup_player(&pool, &others.player_id).await;
+    delete_client(&pool, &confidential).await;
+    delete_client(&pool, &s.client_id).await;
 }
 
 /// `init` takes the authz query from the registry under
