@@ -5,7 +5,7 @@
 //! are dropped (at most once a [`SWEEP_EVERY`]), and a new IP that still finds the map full is refused.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -85,9 +85,11 @@ impl Limiter {
 }
 
 /// The client behind a request from `peer`: `peer` itself unless it is in `trusted`; then the
-/// rightmost hop of `forwarded` (the `X-Forwarded-For` lines, in order) that parses and is not
-/// trusted, else `peer`. A hop the client wrote sits left of every hop a trusted proxy appended,
-/// so it is never chosen over the proxy's own view of the client.
+/// hops of `forwarded` (the `X-Forwarded-For` lines, in order) are walked from the right past
+/// trusted proxies, and the first other hop is the client, with any port or brackets dropped. A
+/// hop the client wrote sits left of every hop a trusted proxy appended, so the walk stops at the
+/// first untrusted hop: when that hop does not parse, the client is `peer`, never a hop further
+/// left. Only trusted hops, or none: `peer`.
 pub(crate) fn client_ip<'a>(
     peer: IpAddr,
     forwarded: impl DoubleEndedIterator<Item = &'a str>,
@@ -98,13 +100,24 @@ pub(crate) fn client_ip<'a>(
     if !is_trusted(&peer) {
         return peer;
     }
-    forwarded
-        .rev()
-        .flat_map(|line| line.rsplit(','))
-        .filter_map(|hop| hop.trim().parse::<IpAddr>().ok())
-        .map(|ip| ip.to_canonical())
-        .find(|ip| !is_trusted(ip))
-        .unwrap_or(peer)
+    for hop in forwarded.rev().flat_map(|line| line.rsplit(',')) {
+        match hop_ip(hop.trim()) {
+            Some(ip) if is_trusted(&ip) => continue,
+            Some(ip) => return ip,
+            None => return peer,
+        }
+    }
+    peer
+}
+
+/// One `X-Forwarded-For` hop as an address: `ip`, `ip:port`, `[v6]` or `[v6]:port`.
+fn hop_ip(hop: &str) -> Option<IpAddr> {
+    let ip = hop
+        .parse::<IpAddr>()
+        .ok()
+        .or_else(|| hop.parse::<SocketAddr>().ok().map(|addr| addr.ip()))
+        .or_else(|| hop.strip_prefix('[')?.strip_suffix(']')?.parse::<Ipv6Addr>().ok().map(IpAddr::V6))?;
+    Some(ip.to_canonical())
 }
 
 #[cfg(test)]

@@ -52,7 +52,15 @@ fn forwarded_hops_count_only_behind_a_trusted_proxy() {
     assert_eq!(resolve(proxy, &["198.51.100.7"]), ip("198.51.100.7"));
     assert_eq!(resolve(proxy, &["1.1.1.1, 198.51.100.7, 10.0.0.9"]), ip("198.51.100.7"), "the rightmost untrusted hop");
     assert_eq!(resolve(proxy, &["1.1.1.1", "198.51.100.7"]), ip("198.51.100.7"), "a later line is nearer the proxy");
-    assert_eq!(resolve(proxy, &["198.51.100.7, junk"]), ip("198.51.100.7"), "a malformed hop is skipped");
+    assert_eq!(resolve(proxy, &["198.51.100.7, junk"]), proxy, "an unparsable first untrusted hop: the peer");
+    assert_eq!(resolve(proxy, &["1.1.1.1, unknown"]), proxy, "unknown is not skipped to reach a hop the client wrote");
+    assert_eq!(resolve(proxy, &["1.1.1.1, garbage, 10.0.0.9"]), proxy, "garbage behind a trusted hop: the peer");
+    assert_eq!(resolve(proxy, &["1.1.1.1, 198.51.100.7:5678"]), ip("198.51.100.7"), "ip:port loses its port");
+    assert_eq!(resolve(proxy, &["1.1.1.1, [2001:db8::1]:443"]), ip("2001:db8::1"), "[v6]:port loses port and brackets");
+    assert_eq!(resolve(proxy, &["1.1.1.1, [2001:db8::1]"]), ip("2001:db8::1"), "[v6] loses its brackets");
+    assert_eq!(resolve(proxy, &["1.1.1.1, 2001:db8::1"]), ip("2001:db8::1"), "a bare v6 hop");
+    assert_eq!(resolve(proxy, &["10.0.0.9:80"]), proxy, "a trusted hop with a port is still trusted");
+    assert_eq!(resolve(proxy, &["1.1.1.1", "unknown"]), proxy, "a spoofed earlier line is never chosen");
     assert_eq!(resolve(proxy, &["10.0.0.9"]), proxy, "only trusted hops: the peer");
     assert_eq!(resolve(proxy, &[]), proxy);
     assert_eq!(resolve(ip("::ffff:10.0.0.5"), &["198.51.100.7"]), ip("198.51.100.7"), "a v4-mapped peer is v4");
