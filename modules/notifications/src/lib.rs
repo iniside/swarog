@@ -6,9 +6,10 @@
 //! pool-owned transaction) and the durable fan-in (the event plane's handed delivery
 //! transaction) share one implementation and one input policy.
 //!
-//! `migrate` refuses an existing `notifications.messages` that lacks any column
-//! `SCHEMA_DDL` declares for it (read from the DDL text, `message_columns`): the remedy is
-//! `DROP SCHEMA notifications CASCADE` and a fresh boot, no data migration.
+//! `migrate` refuses an existing `notifications.messages` that lacks a column `SCHEMA_DDL`
+//! declares for it, or holds one of another type (read from `MESSAGE_COLUMNS` by
+//! `message_columns`): the remedy is `DROP SCHEMA notifications CASCADE` and a fresh boot,
+//! no data migration.
 
 mod admin;
 pub mod conformance;
@@ -24,13 +25,42 @@ use store::*;
 
 pub use service::Service;
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 use async_trait::async_trait;
 use lifecycle::{Context, Ddl, Module};
 use notificationsapi::Player;
 
-/// The column CHECKs below are `octet_length`, not `char_length`, because their Rust twins
+/// The `notifications.messages` column list of [`SCHEMA_DDL`], held apart so
+/// [`message_columns`] reads it without touching the DDL. It reads it BY HAND, splitting at
+/// top-level commas and taking each column's name and type word: no comment, no non-empty
+/// string literal and no quoted identifier may go inside this list (an empty `''` default
+/// is the one quote it admits), and every type word used here needs a row in
+/// [`DATA_TYPES`].
+pub(crate) const MESSAGE_COLUMNS: &str = "
+	id              uuid        PRIMARY KEY,
+	player_id       uuid        NOT NULL,
+	kind            text        NOT NULL,
+	title           text        NOT NULL,
+	body            text        NOT NULL,
+	created_at      timestamptz NOT NULL DEFAULT now(),
+	read_at         timestamptz,
+	source_event_id text,
+	actor_handle    text        NOT NULL DEFAULT '',
+	repository      text        NOT NULL DEFAULT '',
+	subject         text        NOT NULL DEFAULT '',
+	file            text        NOT NULL DEFAULT '',
+	line            bigint      NOT NULL DEFAULT 0,
+	CONSTRAINT notifications_title_len_check CHECK (octet_length(title) <= 200),
+	CONSTRAINT notifications_body_len_check  CHECK (octet_length(body)  <= 4000),
+	CONSTRAINT notifications_kind_len_check  CHECK (octet_length(kind)  <= 64),
+	CONSTRAINT notifications_actor_handle_len_check CHECK (octet_length(actor_handle) <= 256),
+	CONSTRAINT notifications_repository_len_check   CHECK (octet_length(repository)   <= 64),
+	CONSTRAINT notifications_subject_len_check      CHECK (octet_length(subject)      <= 64),
+	CONSTRAINT notifications_file_len_check         CHECK (octet_length(file)         <= 1024)
+";
+
+/// The column CHECKs in [`MESSAGE_COLUMNS`] are `octet_length`, not `char_length`, because their Rust twins
 /// (`notificationsapi::MAX_*_BYTES`, enforced in [`Service::deliver_on`]) are `str::len()`
 /// BYTE counts — a 200-character multibyte title is more than 200 octets. The CHECK is the
 /// class fail-safe UNDER those caps, not a second policy, and a bump on one side without
@@ -56,38 +86,24 @@ use notificationsapi::Player;
 /// reads instead of writing a row nobody can ever see, and a genuine typo is a loud 22P02.
 /// The DURABLE path is deliberately stricter and never reaches the cast: see
 /// `projection::deliverable_player_id` for why a delivery transaction cannot afford one.
-const SCHEMA_DDL: &str = r#"
+///
+/// The `notifications.messages` column list is [`MESSAGE_COLUMNS`], which [`message_columns`]
+/// reads by hand: no comment, string literal or quoted identifier goes inside it (see there).
+static SCHEMA_DDL: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        r#"
 CREATE SCHEMA IF NOT EXISTS notifications;
 
-CREATE TABLE IF NOT EXISTS notifications.messages (
-	id              uuid        PRIMARY KEY,
-	player_id       uuid        NOT NULL,
-	kind            text        NOT NULL,
-	title           text        NOT NULL,
-	body            text        NOT NULL,
-	created_at      timestamptz NOT NULL DEFAULT now(),
-	read_at         timestamptz,
-	source_event_id text,
-	actor_handle    text        NOT NULL DEFAULT '',
-	repository      text        NOT NULL DEFAULT '',
-	subject         text        NOT NULL DEFAULT '',
-	file            text        NOT NULL DEFAULT '',
-	line            bigint      NOT NULL DEFAULT 0,
-	CONSTRAINT notifications_title_len_check CHECK (octet_length(title) <= 200),
-	CONSTRAINT notifications_body_len_check  CHECK (octet_length(body)  <= 4000),
-	CONSTRAINT notifications_kind_len_check  CHECK (octet_length(kind)  <= 64),
-	CONSTRAINT notifications_actor_handle_len_check CHECK (octet_length(actor_handle) <= 256),
-	CONSTRAINT notifications_repository_len_check   CHECK (octet_length(repository)   <= 64),
-	CONSTRAINT notifications_subject_len_check      CHECK (octet_length(subject)      <= 64),
-	CONSTRAINT notifications_file_len_check         CHECK (octet_length(file)         <= 1024)
-);
+CREATE TABLE IF NOT EXISTS notifications.messages ({MESSAGE_COLUMNS});
 
 CREATE TABLE IF NOT EXISTS notifications.purged_players (
 	player_id  uuid        PRIMARY KEY,
 	handle     text        NOT NULL DEFAULT '',
 	created_at timestamptz NOT NULL DEFAULT now(),
 	swept_at   timestamptz
-);"#;
+);"#
+    )
+});
 
 pub(crate) fn internal<E: std::fmt::Display>(e: E) -> opsapi::Error {
     opsapi::Error::internal(e.to_string())
@@ -248,7 +264,7 @@ impl Module for NotificationsModule {
 pub(crate) async fn migrate_in(pool: &sqlx::PgPool, schema: &str) -> anyhow::Result<()> {
     refuse_stale_messages(pool, schema).await?;
     Ddl::new(pool)
-        .sql(SCHEMA_DDL)
+        .sql(&SCHEMA_DDL)
         .index(
             "notifications.notifications_source_event_idx",
             "CREATE UNIQUE INDEX notifications_source_event_idx \
@@ -274,72 +290,91 @@ pub(crate) async fn migrate_in(pool: &sqlx::PgPool, schema: &str) -> anyhow::Res
     Ok(())
 }
 
-/// The columns `SCHEMA_DDL` declares for `notifications.messages`, read from the DDL text
-/// itself: `CREATE TABLE IF NOT EXISTS` keeps an older table as it is, so every declared
-/// column is required of an existing one and a column added to the DDL needs no second list.
-pub(crate) fn message_columns() -> anyhow::Result<Vec<&'static str>> {
-    const HEAD: &str = "CREATE TABLE IF NOT EXISTS notifications.messages (";
+/// `information_schema.columns.data_type` for each type word the `notifications.messages`
+/// column list of `SCHEMA_DDL` uses; [`message_columns`] refuses a word missing here.
+pub(crate) const DATA_TYPES: [(&str, &str); 4] = [
+    ("uuid", "uuid"),
+    ("text", "text"),
+    ("timestamptz", "timestamp with time zone"),
+    ("bigint", "bigint"),
+];
+
+/// The columns `SCHEMA_DDL` declares for `notifications.messages`, each with the
+/// `information_schema` `data_type` of its declared type, read from [`MESSAGE_COLUMNS`]:
+/// `CREATE TABLE IF NOT EXISTS` keeps an older table as it is, so every declared column is
+/// required of an existing one and a column added to the DDL needs no second list.
+pub(crate) fn message_columns() -> anyhow::Result<Vec<(&'static str, &'static str)>> {
     const TABLE_CONSTRAINTS: [&str; 6] =
         ["CONSTRAINT", "PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "EXCLUDE"];
-    let start = SCHEMA_DDL
-        .find(HEAD)
-        .ok_or_else(|| anyhow::anyhow!("SCHEMA_DDL has no `{HEAD}`"))?
-        + HEAD.len();
+    let list = MESSAGE_COLUMNS;
     let mut columns = Vec::new();
-    let mut entry = start;
+    let mut entry = 0;
     let mut depth = 0usize;
-    for (offset, ch) in SCHEMA_DDL[start..].char_indices() {
-        let at = start + offset;
-        let closed = match ch {
-            '(' => {
-                depth += 1;
-                false
-            }
-            ')' if depth == 0 => true,
+    for (at, ch) in list.char_indices().chain(std::iter::once((list.len(), ','))) {
+        match ch {
+            '(' => depth += 1,
             ')' => {
-                depth -= 1;
-                false
+                depth = depth
+                    .checked_sub(1)
+                    .ok_or_else(|| anyhow::anyhow!("MESSAGE_COLUMNS has an unbalanced `)`"))?;
             }
-            ',' if depth == 0 => false,
-            _ => continue,
-        };
-        if ch == ',' || closed {
-            let first = SCHEMA_DDL[entry..at].split_whitespace().next().unwrap_or("");
-            let table_constraint = TABLE_CONSTRAINTS.iter().any(|kw| first.eq_ignore_ascii_case(kw));
-            if !first.is_empty() && !table_constraint {
-                columns.push(first);
+            ',' if depth == 0 => {
+                let mut words = list[entry..at].split_whitespace();
+                let name = words.next().unwrap_or("");
+                let table_constraint =
+                    TABLE_CONSTRAINTS.iter().any(|kw| name.eq_ignore_ascii_case(kw));
+                if !name.is_empty() && !table_constraint {
+                    let word = words.next().unwrap_or("");
+                    let (_, data_type) = DATA_TYPES
+                        .iter()
+                        .find(|(ddl, _)| word.eq_ignore_ascii_case(ddl))
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "SCHEMA_DDL declares notifications.messages.{name} as \
+                                 `{word}`, which DATA_TYPES does not map"
+                            )
+                        })?;
+                    columns.push((name, *data_type));
+                }
+                entry = at + 1;
             }
-            entry = at + 1;
-        }
-        if closed {
-            return Ok(columns);
+            _ => {}
         }
     }
-    anyhow::bail!("SCHEMA_DDL's notifications.messages column list is never closed")
+    Ok(columns)
 }
 
-/// Refuses an existing `{schema}.messages` without one of [`message_columns`]; an absent
-/// table passes. The remedy is a wipe, never an `ALTER`.
+/// Refuses an existing `{schema}.messages` without one of [`message_columns`], or with one
+/// whose `data_type` differs from the declared one; an absent table passes. The remedy is a
+/// wipe, never an `ALTER`.
 async fn refuse_stale_messages(pool: &sqlx::PgPool, schema: &str) -> anyhow::Result<()> {
     let columns = message_columns()?;
-    let missing: Option<String> = sqlx::query_scalar(
-        "SELECT c FROM unnest($2::text[]) AS c \
+    let (names, types): (Vec<&str>, Vec<&str>) = columns.iter().copied().unzip();
+    let stale: Option<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT d.name, d.data_type, c.data_type::text \
+           FROM unnest($2::text[], $3::text[]) AS d(name, data_type) \
+           LEFT JOIN information_schema.columns c \
+             ON c.table_schema = $1 AND c.table_name = 'messages' \
+            AND c.column_name = d.name \
           WHERE EXISTS (SELECT 1 FROM information_schema.tables \
                          WHERE table_schema = $1 AND table_name = 'messages') \
-            AND NOT EXISTS (SELECT 1 FROM information_schema.columns \
-                             WHERE table_schema = $1 AND table_name = 'messages' \
-                               AND column_name = c) \
+            AND c.data_type::text IS DISTINCT FROM d.data_type \
           LIMIT 1",
     )
     .bind(schema)
-    .bind(&columns[..])
+    .bind(&names[..])
+    .bind(&types[..])
     .fetch_optional(pool)
     .await?;
-    if let Some(column) = missing {
-        anyhow::bail!(
+    match stale {
+        None => Ok(()),
+        Some((column, _, None)) => anyhow::bail!(
             "notifications: {schema}.messages has no {column} column. \
              Remedy: DROP SCHEMA {schema} CASCADE; and reboot."
-        );
+        ),
+        Some((column, declared, Some(found))) => anyhow::bail!(
+            "notifications: {schema}.messages.{column} is {found}, SCHEMA_DDL declares \
+             {declared}. Remedy: DROP SCHEMA {schema} CASCADE; and reboot."
+        ),
     }
-    Ok(())
 }

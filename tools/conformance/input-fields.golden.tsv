@@ -146,6 +146,7 @@ notifications.delete	notification_id	external
 notifications.list	cursor	external
 notifications.list	kind	external
 notifications.list	repository	external
+notifications.markAllRead	up_to	external
 notifications.markRead	notification_id	external
 party.accept	invite_id	external
 party.decline	invite_id	external

@@ -253,6 +253,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("notifications.list", "cursor", External), Validated { cap: notificationsapi::MAX_CURSOR_BYTES, basis: "notifications::service::decode_cursor applies MAX_CURSOR_BYTES as its first check after the empty-cursor arm — before the base64 decode, before the keyset halves are parsed and before any store read — and notificationsapi::Player::list calls it ahead of Store::page_by_player. The \"notifications list cursor\" CapCase drives that op ITSELF against a pool that cannot connect, and discriminates on the VERDICT rather than the status because both arms are Status::Invalid: at the cap the value cannot be a well-formed keyset and answers the malformed-cursor verdict, over the cap the cap verdict answers first. Delete the cap and the over-cap value falls through to malformed; delete the decode_cursor call and both arms reach the dead store and answer Internal — either way the case goes red" }),
         (key("notifications.list", "kind", External), Opaque { rationale: "list filter: bound as a text parameter in an equality predicate (kind = $4) of the page's own SELECT, which also binds the caller's player_id; it is never persisted, interpolated or echoed, so its length reaches no column" }),
         (key("notifications.list", "repository", External), Opaque { rationale: "list filter: bound as a text parameter in an equality predicate (repository = $3) of the page's own SELECT, which also binds the caller's player_id; it is never persisted, interpolated or echoed, so its length reaches no column" }),
+        (key("notifications.markAllRead", "up_to", External), Validated { cap: notificationsapi::MAX_CURSOR_BYTES, basis: "up_to is a Page.newest position, decoded by the SAME notifications::service::decode_cursor notifications.list's cursor row states — Player::mark_all_read calls it before the UPDATE, and refuses its empty arm too. The \"notifications mark all read up_to\" CapCase drives Player::mark_all_read ITSELF against a pool that cannot connect, on the list case's verdict discrimination: at the cap the value answers the malformed-cursor verdict, over the cap the cap verdict answers first; delete the decode_cursor call and both arms reach the dead store and answer Internal" }),
         (key("notifications.markRead", "notification_id", External), Opaque { rationale: "opaque notification UUID, bound as $1::uuid in the UPDATE's own predicate alongside the caller's player_id; a value that is not a uuid raises 22P02, which notifications::is_invalid_uuid folds into the same 404 an unknown id gets, so it is never persisted, interpolated or echoed" }),
         (key("party.accept", "invite_id", External), Opaque { rationale: "opaque invite UUID: party::service::uuid_arg answers Status::Invalid for any value that is not a uuid shape before a statement runs, and an accepted value is lowercased and bound as a parameter, never interpolated or echoed" }),
         (key("party.decline", "invite_id", External), Opaque { rationale: "opaque invite UUID: party::service::uuid_arg answers Status::Invalid for any value that is not a uuid shape before a statement runs, and an accepted value is lowercased and bound as a parameter, never interpolated or echoed" }),
@@ -2274,6 +2275,15 @@ fn notifications() -> Entry {
                         credential: None,
                         proves: &[("notifications.list", "cursor")],
                         probe: Arc::new(notifications::conformance::conformance_cursor_rejected),
+                    },
+                    CapCase {
+                        name: "notifications mark all read up_to",
+                        cap: notificationsapi::MAX_CURSOR_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("notifications.markAllRead", "up_to")],
+                        probe: Arc::new(notifications::conformance::conformance_up_to_rejected),
                     },
                     CapCase {
                         name: "cp.invoke notifications input value",

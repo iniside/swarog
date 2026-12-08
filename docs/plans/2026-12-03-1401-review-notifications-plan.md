@@ -195,3 +195,10 @@ screen 16, lock rows ("asked you to release", "released the lock"), the merger's
   without the new keys reads them as 0 or empty. The test `a_list_body_without_the_filter_fields_lists_everything`
   runs that path. Invariant 6's caps are `notificationsapi` constants with a column CHECK under each:
   `actor_handle` 256, `repository` 64, `subject` 64 and `file` 1024 bytes. `line` has no cap.
+- 2026-12-08 Step 11b review fix (owner-approved): `mark_all_read` takes `up_to`, the `Page.newest` of the
+  page the screen showed (the position of its first row, same codec as `next_cursor`, empty for an empty page),
+  and stamps only the caller's unread rows at or older than it. Without the bound, a row that arrived after the
+  click, or before a reconnect replay of the `#[retry_safe]` request, was marked read without ever being shown.
+  An empty `up_to` is `Status::Invalid`, because the macro's `#[serde(default)]` reads an old `{}` body as
+  empty. The old-table refusal also compares each column's `data_type`, and the messages column list moved to
+  `MESSAGE_COLUMNS` so `message_columns` reads it without naming `SCHEMA_DDL` (archcheck rule 22).

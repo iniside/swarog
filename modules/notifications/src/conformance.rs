@@ -124,6 +124,22 @@ pub fn conformance_cursor_rejected(len: usize) -> bool {
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid && e.msg != MALFORMED_CURSOR)
 }
 
+/// `mark_all_read`'s `up_to` cap, executed through `notificationsapi::Player::mark_all_read`
+/// ITSELF on the same verdict discrimination as [`conformance_cursor_rejected`]: at the cap
+/// the value answers `MALFORMED_CURSOR`, one byte over the cap answers first, and neither
+/// reaches the store behind the dead pool.
+#[doc(hidden)]
+pub fn conformance_up_to_rejected(len: usize) -> bool {
+    let rt = runtime();
+    let svc = {
+        let _guard = rt.enter();
+        Service::new(dead_pool(), Arc::new(push::Push::new()))
+    };
+    let outcome =
+        rt.block_on(svc.mark_all_read(Identity::player("conformance-up-to-probe"), "a".repeat(len)));
+    matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid && e.msg != MALFORMED_CURSOR)
+}
+
 /// The provider's own first check on every `cp.invoke`, executed through
 /// `NotificationsAdmin::invoke` against a store that cannot connect. The send carries a valid
 /// title, body, request id and player, so an at-cap extra value reaches the store and answers

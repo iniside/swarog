@@ -89,11 +89,14 @@ pub struct Notification {
 /// One page of [`Player::list`], newest first.
 ///
 /// `next_cursor` is opaque and EMPTY when the page is the last one — a caller pages until
-/// it is empty, never on a short page.
+/// it is empty, never on a short page. `newest` is the position of `items[0]`, opaque in the
+/// same encoding, and EMPTY when `items` is: a screen hands the `newest` of the first page it
+/// showed to [`Player::mark_all_read`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Page {
     pub items: Vec<Notification>,
     pub next_cursor: String,
+    pub newest: String,
     /// The caller's unread rows in the whole inbox, whatever the filters.
     pub unread: i64,
 }
@@ -126,11 +129,18 @@ pub trait Player: Send + Sync {
         kind: String,
     ) -> Result<Page, Error>;
 
-    /// Stamps every unread row of the caller read. A row already read keeps its FIRST read
-    /// timestamp, so a replay changes nothing — which licenses `#[retry_safe]`.
+    /// Stamps read every unread row of the caller at or older than `up_to`, a
+    /// [`Page::newest`]; the list filters do not apply. A row that arrives after the page
+    /// was listed sorts above `up_to` and stays unread, also when a reconnect replays the
+    /// request later. A row already read keeps its FIRST read timestamp, so a replay with the
+    /// same `up_to` changes nothing — which licenses `#[retry_safe]`.
+    ///
+    /// An EMPTY `up_to` is `Status::Invalid` (400), never "everything": a body that omits
+    /// the key reads it as empty. A malformed one, or one longer than [`MAX_CURSOR_BYTES`],
+    /// is `Status::Invalid` too.
     #[http(verb = "POST", path = "/notifications/read", auth = "player", success = 204)]
     #[retry_safe]
-    async fn mark_all_read(&self, identity: Identity) -> Result<(), Error>;
+    async fn mark_all_read(&self, identity: Identity, up_to: String) -> Result<(), Error>;
 
     /// Stamps the row read, keeping the FIRST read timestamp, so a replay returns the same
     /// state — which is what licenses `#[retry_safe]`. A row belonging to another player is

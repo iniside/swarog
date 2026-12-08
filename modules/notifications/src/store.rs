@@ -165,14 +165,23 @@ impl Store {
         }
     }
 
-    /// Stamps every unread row of the player; `read_at IS NULL` leaves a row already read
-    /// with its FIRST timestamp. A `player_id` that is not a uuid owns no rows.
-    pub(crate) async fn mark_all_read(&self, player_id: &str) -> Result<(), sqlx::Error> {
+    /// Stamps every unread row of the player at or older than `up_to`, the same
+    /// `(created_at, id)` keyset [`Self::page_by_player`] pages on; `read_at IS NULL` leaves
+    /// a row already read with its FIRST timestamp. A `player_id` that is not a uuid owns no
+    /// rows; `up_to` comes from [`crate::service::decode_cursor`], so its casts cannot fail.
+    pub(crate) async fn mark_all_read(
+        &self,
+        player_id: &str,
+        up_to: (&str, &str),
+    ) -> Result<(), sqlx::Error> {
         let res = sqlx::query(
             "UPDATE notifications.messages SET read_at = now() \
-              WHERE player_id = $1::uuid AND read_at IS NULL",
+              WHERE player_id = $1::uuid AND read_at IS NULL \
+                AND (created_at, id) <= ($2::timestamptz, $3::uuid)",
         )
         .bind(player_id)
+        .bind(up_to.0)
+        .bind(up_to.1)
         .execute(&self.pool)
         .await;
         match res {

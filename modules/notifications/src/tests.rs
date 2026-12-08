@@ -12,7 +12,7 @@ use crate::projection::{
 };
 use crate::service::{
     decode_cursor, encode_cursor, is_operator_dedup_key, resolve_limit, validate_new,
-    NewNotification, Sent, MAX_DEDUP_KEY_BYTES, OPERATOR_DEDUP_PREFIX,
+    NewNotification, Sent, EMPTY_UP_TO, MAX_DEDUP_KEY_BYTES, OPERATOR_DEDUP_PREFIX,
 };
 use notificationsapi::{
     Page, DEFAULT_PAGE_LIMIT, MAX_ACTOR_HANDLE_BYTES, MAX_BODY_BYTES, MAX_CURSOR_BYTES,
@@ -2649,7 +2649,8 @@ async fn mark_all_read_stamps_only_the_callers_unread_rows_and_keeps_first_times
     .unwrap();
 
     let identity = Identity::player(pid.as_str());
-    svc.mark_all_read(identity.clone()).await.unwrap();
+    let up_to = newest_of(&svc, &pid).await;
+    svc.mark_all_read(identity.clone(), up_to.clone()).await.unwrap();
     let after_once = rows_of(&pool, &pid).await;
     assert!(after_once.iter().all(|(_, _, read_at)| !read_at.is_empty()), "{after_once:?}");
     let first_read = |rows: &[(String, String, String)]| {
@@ -2660,7 +2661,7 @@ async fn mark_all_read_stamps_only_the_callers_unread_rows_and_keeps_first_times
         "an already-read row keeps its FIRST read timestamp: {after_once:?}"
     );
 
-    svc.mark_all_read(identity.clone()).await.unwrap();
+    svc.mark_all_read(identity.clone(), up_to.clone()).await.unwrap();
     assert_eq!(rows_of(&pool, &pid).await, after_once, "a replay changes nothing");
 
     assert!(
@@ -2669,9 +2670,130 @@ async fn mark_all_read_stamps_only_the_callers_unread_rows_and_keeps_first_times
     );
     assert_eq!(list_ids(&svc, &pid, 0, "", "").await.1, 0);
 
-    svc.mark_all_read(Identity::player("not-a-uuid")).await.unwrap();
+    svc.mark_all_read(Identity::player("not-a-uuid"), up_to).await.unwrap();
 
     cleanup(&pool, &[&pid, &stranger]).await;
+}
+
+/// The `newest` of the caller's first unfiltered page.
+async fn newest_of(svc: &Service, pid: &str) -> String {
+    let page = svc
+        .list(Identity::player(pid), String::new(), 0, 0, String::new(), String::new())
+        .await
+        .unwrap();
+    let first = page.items.first().expect("the inbox has a row");
+    assert_eq!(page.newest, encode_cursor(&first.created_at, &first.id));
+    page.newest
+}
+
+#[tokio::test]
+async fn mark_all_read_leaves_a_row_newer_than_the_listed_page_unread() {
+    let Some(pool) = test_pool().await else { return };
+    let _serialized = DB_LOCK.lock().await;
+    let (_ctx, svc) = wired(&pool).await;
+    let pid = unique_player(&pool).await;
+    let identity = Identity::player(pid.as_str());
+
+    let page = svc
+        .list(identity.clone(), String::new(), 0, 0, String::new(), String::new())
+        .await
+        .unwrap();
+    assert_eq!(page.newest, "", "an empty page has no newest row");
+
+    let shown = [seed_row(&svc, &pool, &pid, "a").await, seed_row(&svc, &pool, &pid, "b").await];
+    let up_to = newest_of(&svc, &pid).await;
+    let late = seed_row(&svc, &pool, &pid, "arrived after the list").await;
+    // Never race the clock: the late row sorts above the page by construction.
+    sqlx::query(
+        "UPDATE notifications.messages SET created_at = created_at + interval '1 hour' \
+          WHERE id = $1::uuid",
+    )
+    .bind(&late)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    svc.mark_all_read(identity.clone(), up_to.clone()).await.unwrap();
+    let after_once = rows_of(&pool, &pid).await;
+    let read_at = |id: &str| after_once.iter().find(|row| row.0 == id).unwrap().2.clone();
+    assert!(shown.iter().all(|id| !read_at(id).is_empty()), "{after_once:?}");
+    assert_eq!(read_at(&late), "", "a row the screen never showed stays unread");
+
+    svc.mark_all_read(identity.clone(), up_to).await.unwrap();
+    assert_eq!(rows_of(&pool, &pid).await, after_once, "a replay changes nothing");
+
+    let over_cap = "A".repeat(MAX_CURSOR_BYTES + 1);
+    for (up_to, why) in [("", "empty"), ("!!!", "malformed"), (over_cap.as_str(), "over-long")] {
+        let e = svc.mark_all_read(identity.clone(), up_to.to_string()).await.unwrap_err();
+        assert_eq!(e.status, Status::Invalid, "an {why} up_to is refused");
+    }
+    assert_eq!(rows_of(&pool, &pid).await, after_once, "a refused call stamps nothing");
+
+    cleanup(&pool, &[&pid]).await;
+}
+
+/// The gateway's own decode → in-process invoke, fed a body that predates `up_to`: the
+/// generated request struct reads the missing key as empty, which must be refused, not read
+/// as "mark everything".
+#[tokio::test]
+async fn a_mark_all_read_body_without_up_to_is_refused() {
+    let Some(pool) = test_pool().await else { return };
+    let _serialized = DB_LOCK.lock().await;
+    let (_ctx, svc) = wired(&pool).await;
+    let pid = unique_player(&pool).await;
+    seed_row(&svc, &pool, &pid, "unread").await;
+
+    let op = notificationsapi::player_rpc::operations(svc.clone())
+        .into_iter()
+        .find(|op| op.operation.path == "/notifications/read")
+        .expect("mark_all_read is an #[http] op");
+    let wire = (op.binding.decode)(Some(b"{}"), &Default::default())
+        .expect("a body without up_to decodes");
+    let response = (op.local.invoke)(Identity::player(pid.as_str()), wire).await.unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&response).unwrap();
+    assert_eq!(answer["status"], "Invalid", "{answer}");
+    assert_eq!(answer["err"], EMPTY_UP_TO, "{answer}");
+    assert!(rows_of(&pool, &pid).await.iter().all(|row| row.2.is_empty()));
+
+    cleanup(&pool, &[&pid]).await;
+}
+
+#[test]
+fn message_columns_reads_every_declared_column_and_its_type() {
+    let columns = crate::message_columns().unwrap();
+    assert_eq!(
+        columns,
+        [
+            ("id", "uuid"),
+            ("player_id", "uuid"),
+            ("kind", "text"),
+            ("title", "text"),
+            ("body", "text"),
+            ("created_at", "timestamp with time zone"),
+            ("read_at", "timestamp with time zone"),
+            ("source_event_id", "text"),
+            ("actor_handle", "text"),
+            ("repository", "text"),
+            ("subject", "text"),
+            ("file", "text"),
+            ("line", "bigint"),
+        ]
+    );
+}
+
+/// `message_columns` splits the column list by hand: a comment, a non-empty string literal
+/// or a quoted identifier there could hide or invent a comma. The empty default `''` is
+/// the one quote it admits.
+#[test]
+fn the_messages_column_list_holds_nothing_the_hand_parser_misreads() {
+    let list = crate::MESSAGE_COLUMNS;
+    let without_empty_literals = list.replace("''", "");
+    for token in ["--", "/*", "'", "\""] {
+        assert!(
+            !without_empty_literals.contains(token),
+            "the messages column list contains {token}: {list}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -2688,10 +2810,10 @@ async fn migrate_refuses_a_messages_table_without_a_declared_column() {
         .expect("a schema without a messages table passes the refusal");
 
     // Every column the DDL declares but its last one, `line`: the refusal must read the
-    // whole column list out of SCHEMA_DDL, not just its head.
+    // whole column list out of MESSAGE_COLUMNS, not just its head.
     let columns = crate::message_columns().unwrap();
-    assert_eq!(columns.first(), Some(&"id"), "{columns:?}");
-    assert_eq!(columns.last(), Some(&"line"), "{columns:?}");
+    assert_eq!(columns.first().map(|c| c.0), Some("id"), "{columns:?}");
+    assert_eq!(columns.last().map(|c| c.0), Some("line"), "{columns:?}");
 
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "CREATE SCHEMA {schema}; \
@@ -2712,6 +2834,30 @@ async fn migrate_refuses_a_messages_table_without_a_declared_column() {
     let msg = refused.expect_err("an old messages table must be refused").to_string();
     assert!(
         msg.contains("has no line column") && msg.contains(&format!("DROP SCHEMA {schema} CASCADE")),
+        "{msg}"
+    );
+
+    // Every declared column present, but `line` as an `integer`: the names alone match.
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE SCHEMA {schema}; \
+         CREATE TABLE {schema}.messages (id uuid PRIMARY KEY, player_id uuid NOT NULL, \
+           kind text NOT NULL, title text NOT NULL, body text NOT NULL, \
+           created_at timestamptz NOT NULL DEFAULT now(), read_at timestamptz, \
+           source_event_id text, actor_handle text NOT NULL DEFAULT '', \
+           repository text NOT NULL DEFAULT '', subject text NOT NULL DEFAULT '', \
+           file text NOT NULL DEFAULT '', line integer NOT NULL DEFAULT 0);"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let refused = crate::migrate_in(&pool, &schema).await;
+    let _ = sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
+        .execute(&pool)
+        .await;
+    let msg = refused.expect_err("a column of another type must be refused").to_string();
+    assert!(
+        msg.contains("messages.line is integer, SCHEMA_DDL declares bigint")
+            && msg.contains(&format!("DROP SCHEMA {schema} CASCADE")),
         "{msg}"
     );
 }

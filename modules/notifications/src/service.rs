@@ -21,6 +21,10 @@ pub(crate) const NOT_FOUND: &str = "notification not found";
 
 pub(crate) const MALFORMED_CURSOR: &str = "cursor is malformed";
 
+/// `mark_all_read` with no `up_to`: refused, because the request struct defaults a missing
+/// key to empty and an old `{}` body must not stamp rows the screen never showed.
+pub(crate) const EMPTY_UP_TO: &str = "up_to is empty: pass the newest of the page shown";
+
 pub(crate) const MALFORMED_PLAYER_ID: &str = "player_id is not a valid uuid";
 
 /// A deleted player's inbox takes no row. `Status::Invalid`, the status the durable fan-in
@@ -488,18 +492,26 @@ impl Player for Service {
             Some(last) if has_more => encode_cursor(&last.created_at, &last.id),
             _ => String::new(),
         };
+        let newest = items
+            .first()
+            .map_or_else(String::new, |first| encode_cursor(&first.created_at, &first.id));
         Ok(Page {
             items,
             next_cursor,
+            newest,
             unread,
         })
     }
 
-    async fn mark_all_read(&self, identity: Identity) -> Result<(), Error> {
+    async fn mark_all_read(&self, identity: Identity, up_to: String) -> Result<(), Error> {
         let player_id = identity
             .player_id()
             .ok_or_else(|| Error::invalid("missing player identity"))?;
-        self.store.mark_all_read(player_id).await.map_err(internal)
+        let (created_at, id) = decode_cursor(&up_to)?.ok_or_else(|| Error::invalid(EMPTY_UP_TO))?;
+        self.store
+            .mark_all_read(player_id, (&created_at, &id))
+            .await
+            .map_err(internal)
     }
 
     async fn mark_read(&self, identity: Identity, notification_id: String) -> Result<(), Error> {

@@ -355,6 +355,7 @@ rpc-arg module=notificationsapi::player_rpc method=notifications.list param=kind
 rpc-arg module=notificationsapi::player_rpc method=notifications.list param=limit wire_key=limit source=body
 rpc-arg module=notificationsapi::player_rpc method=notifications.list param=repository wire_key=repository source=body
 rpc-arg module=notificationsapi::player_rpc method=notifications.list param=unread_only wire_key=unread_only source=body
+rpc-arg module=notificationsapi::player_rpc method=notifications.markAllRead param=up_to wire_key=up_to source=body
 rpc-arg module=notificationsapi::player_rpc method=notifications.markRead param=notification_id wire_key=notification_id source=path:id
 rpc-arg module=partyapi::player_rpc method=party.accept param=invite_id wire_key=invite_id source=body
 rpc-arg module=partyapi::player_rpc method=party.decline param=invite_id wire_key=invite_id source=body
@@ -470,7 +471,7 @@ rpc-body module=notificationsapi::player_rpc method=notifications.list body.kind
 rpc-body module=notificationsapi::player_rpc method=notifications.list body.limit:number
 rpc-body module=notificationsapi::player_rpc method=notifications.list body.repository:string
 rpc-body module=notificationsapi::player_rpc method=notifications.list body.unread_only:number
-rpc-body module=notificationsapi::player_rpc method=notifications.markAllRead body:object{}
+rpc-body module=notificationsapi::player_rpc method=notifications.markAllRead body.up_to:string
 rpc-body module=notificationsapi::player_rpc method=notifications.markRead body:object{}
 rpc-body module=partyapi::player_rpc method=party.accept body.invite_id:string
 rpc-body module=partyapi::player_rpc method=party.create body:object{}
