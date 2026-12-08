@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use lore_wire::lore::model::v1::{Address, Branch, BranchPoint, Repository, RevisionIdentifier};
+use lore_wire::lore::model::v1::{Address, Branch, BranchPoint, Fragment, Repository, RevisionIdentifier};
 use lore_wire::lore::thin_client::v1::revision_tree_response::Payload;
 use lore_wire::lore::thin_client::v1::{
     NodeType, Revision, RevisionTreeHeader, RevisionTreeResponse, TreeNode, TreeRevision,
@@ -17,6 +17,7 @@ use tonic::Code;
 use url::Url;
 
 use super::browse::{repositories, BrowseError, Repo};
+use super::content::Content;
 use super::fake_lore::{FakeLore, Seen};
 use super::{BranchQuery, ListedRepository, Lore, LoreError, RepositoryId, TreeQuery};
 use crate::auth::Timeouts;
@@ -292,6 +293,8 @@ fn signed_in(issuer: &FakeIssuer, addr: SocketAddr) -> (Portal, Arc<Session>) {
 async fn a_session_lists_with_its_login_token_and_reads_a_repository_with_its_exchanged_token() {
     let issuer = FakeIssuer::start().await;
     let fake = stocked();
+    let readme = Fragment { flags: 0, size_payload: 6, size_content: 6 };
+    fake.state.lock().unwrap().blobs.insert(vec![7; 32], (readme, b"# game".to_vec()));
     let (portal, session) = signed_in(&issuer, fake.serve(None).await);
     let login = session.login.lock().await.access_token.clone();
 
@@ -302,6 +305,8 @@ async fn a_session_lists_with_its_login_token_and_reads_a_repository_with_its_ex
     repo.branches().await.unwrap();
     repo.branch(BranchQuery::Name("main".to_string())).await.unwrap();
     repo.tree(TreeQuery::default()).await.unwrap();
+    let readme = Address { hash: Bytes::from_static(&[7; 32]), context: Bytes::new() };
+    assert_eq!(repo.content(readme).await.unwrap(), Content::Bytes(b"# game".to_vec()));
 
     let exchanged = session.exchanged.lock().unwrap()[REPO_HEX].token.clone();
     assert_ne!(exchanged, login);
@@ -310,6 +315,7 @@ async fn a_session_lists_with_its_login_token_and_reads_a_repository_with_its_ex
         seen("BranchList", Some(&REPO), &exchanged),
         seen("BranchGet", Some(&REPO), &exchanged),
         seen("RevisionTree", Some(&REPO), &exchanged),
+        seen("Get", Some(&REPO), &exchanged),
     ];
     assert_eq!(fake.seen(), expected);
     assert_eq!(issuer.exchanges(), 1);

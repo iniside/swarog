@@ -7,8 +7,9 @@
 
 use std::time::Instant;
 
-use lore_wire::lore::model::v1::Branch;
+use lore_wire::lore::model::v1::{Address, Branch};
 
+use super::content::Content;
 use super::{BranchQuery, ListedRepository, Lore, LoreError, RepositoryId, Tree, TreeQuery};
 use crate::auth::exchange::{repo_token, RepoError};
 use crate::session::Session;
@@ -87,5 +88,10 @@ impl<'a> Repo<'a> {
 
     pub(crate) async fn tree(&self, query: TreeQuery) -> Result<Tree, BrowseError> {
         Ok(self.lore.tree(&self.id, &self.token, query).await?)
+    }
+
+    /// The content at `address`, a file node's, as D7 reads it.
+    pub(crate) async fn content(&self, address: Address) -> Result<Content, BrowseError> {
+        Ok(self.lore.content(&self.id, &self.token, address).await?)
     }
 }

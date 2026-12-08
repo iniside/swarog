@@ -1,25 +1,29 @@
 //! A fake loreserver in-process: lore-wire's own server traits behind a loopback HTTP/2 listener
 //! (over TLS when given a server config). It records each call's method, partition and bearer,
 //! answers from its state, and can refuse every call with one status or take every call and
-//! never answer.
+//! never answer. Its `Get` answers from a blob map, in a scripted order when given one.
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use futures::Stream;
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use lore_wire::lore::model::v1::{Branch, Repository};
+use lore_wire::lore::model::v1::{Address, Branch, Fragment, ItemStatus, Repository};
 use lore_wire::lore::repository::v1 as repo;
 use lore_wire::lore::repository::v1::repository_service_server::{RepositoryService, RepositoryServiceServer};
 use lore_wire::lore::revision::v1 as rev;
 use lore_wire::lore::revision::v1::branch_get_request::Query;
 use lore_wire::lore::revision::v1::revision_service_server::{RevisionService, RevisionServiceServer};
+use lore_wire::lore::storage::v1 as store;
+use lore_wire::lore::storage::v1::storage_service_server::{StorageService, StorageServiceServer};
 use lore_wire::lore::thin_client::v1 as thin;
 use lore_wire::lore::thin_client::v1::thin_client_service_server::{ThinClientService, ThinClientServiceServer};
 use tokio::net::TcpListener;
-use tonic::codegen::Service as _;
-use tonic::{Code, Request, Response, Status};
+use tonic::codegen::tokio_stream::wrappers::UnboundedReceiverStream;
+use tonic::codegen::{Bytes, Service as _};
+use tonic::{Code, Request, Response, Status, Streaming};
 
 use super::PARTITION_KEY;
 
@@ -40,6 +44,13 @@ pub(crate) struct State {
     pub(crate) repositories: Vec<Repository>,
     pub(crate) branches: Vec<Branch>,
     pub(crate) tree: Vec<thin::RevisionTreeResponse>,
+    /// `Get`'s blobs by hash; an address not here is answered with an in-band `NOT_FOUND`.
+    pub(crate) blobs: HashMap<Vec<u8>, (Fragment, Vec<u8>)>,
+    /// `Get` answers these hashes in this order, each held until it and those before it were asked
+    /// for; any other hash is answered at once.
+    pub(crate) order: Vec<Vec<u8>>,
+    /// The hashes `Get` was asked for, in the order they arrived.
+    pub(crate) gets: Vec<Vec<u8>>,
     /// Every call answers this code instead.
     pub(crate) refuse: Option<Code>,
     /// Every call is taken and never answered.
@@ -79,15 +90,36 @@ impl FakeLore {
         }
     }
 
+    /// The answer to one `Get` of `address`, recorded.
+    fn get_one(&self, address: Address) -> store::GetResponse {
+        let mut state = self.state.lock().unwrap();
+        state.gets.push(address.hash.to_vec());
+        match state.blobs.get(address.hash.as_ref()) {
+            Some((fragment, payload)) => store::GetResponse {
+                address: Some(address),
+                fragment: Some(*fragment),
+                payload: Bytes::copy_from_slice(payload),
+                status: None,
+            },
+            None => store::GetResponse {
+                address: Some(address),
+                status: Some(ItemStatus { code: Code::NotFound as u32, message: "no such blob".to_string() }),
+                ..Default::default()
+            },
+        }
+    }
+
     /// Serves the fake on a loopback port, over TLS when `tls` is set.
     pub(crate) async fn serve(&self, tls: Option<Arc<rustls::ServerConfig>>) -> SocketAddr {
         use lore_wire::lore::repository::v1::repository_service_server::SERVICE_NAME as REPOSITORY;
         use lore_wire::lore::revision::v1::revision_service_server::SERVICE_NAME as REVISION;
+        use lore_wire::lore::storage::v1::storage_service_server::SERVICE_NAME as STORAGE;
         use lore_wire::lore::thin_client::v1::thin_client_service_server::SERVICE_NAME as THIN_CLIENT;
         let router = axum::Router::new()
             .route_service(&format!("/{REPOSITORY}/{{*method}}"), RepositoryServiceServer::new(self.clone()))
             .route_service(&format!("/{REVISION}/{{*method}}"), RevisionServiceServer::new(self.clone()))
-            .route_service(&format!("/{THIN_CLIENT}/{{*method}}"), ThinClientServiceServer::new(self.clone()));
+            .route_service(&format!("/{THIN_CLIENT}/{{*method}}"), ThinClientServiceServer::new(self.clone()))
+            .route_service(&format!("/{STORAGE}/{{*method}}"), StorageServiceServer::new(self.clone()));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
@@ -272,6 +304,91 @@ impl ThinClientService for FakeLore {
     }
 
     async fn revision_diff(&self, _: Request<thin::RevisionDiffRequest>) -> Answer<Self::RevisionDiffStream> {
+        unimplemented()
+    }
+}
+
+#[tonic::async_trait]
+impl StorageService for FakeLore {
+    type GetStream = Boxed<store::GetResponse>;
+    type GetMetadataStream = Boxed<store::GetResponse>;
+    type GetResolvedStream = Boxed<store::GetResolvedResponse>;
+    type PutResolvedStream = Boxed<store::PutResolvedResponse>;
+    type PutStream = Boxed<store::PutResponse>;
+    type CopyStream = Boxed<store::CopyResponse>;
+
+    async fn get(&self, request: Request<Streaming<Address>>) -> Answer<Self::GetStream> {
+        self.take("Get", &request).await?;
+        let mut requests = request.into_inner();
+        let (send, receive) = tokio::sync::mpsc::unbounded_channel();
+        let fake = self.clone();
+        tokio::spawn(async move {
+            let order = fake.state.lock().unwrap().order.clone();
+            let mut held = Vec::new();
+            let mut next = 0;
+            while let Ok(Some(address)) = requests.message().await {
+                let answer = fake.get_one(address);
+                let hash = answer.address.as_ref().map(|a| a.hash.to_vec()).unwrap_or_default();
+                if !order.contains(&hash) {
+                    let _ = send.send(Ok(answer));
+                    continue;
+                }
+                held.push((hash, answer));
+                while let Some(at) = order.get(next).and_then(|h| held.iter().position(|(waiting, _)| waiting == h)) {
+                    let _ = send.send(Ok(held.remove(at).1));
+                    next += 1;
+                }
+            }
+        });
+        Ok(Response::new(Box::pin(UnboundedReceiverStream::new(receive))))
+    }
+
+    async fn get_metadata(&self, _: Request<Streaming<Address>>) -> Answer<Self::GetMetadataStream> {
+        unimplemented()
+    }
+
+    async fn get_resolved(
+        &self,
+        _: Request<Streaming<store::GetResolvedRequest>>,
+    ) -> Answer<Self::GetResolvedStream> {
+        unimplemented()
+    }
+
+    async fn put_resolved(
+        &self,
+        _: Request<Streaming<store::PutResolvedRequest>>,
+    ) -> Answer<Self::PutResolvedStream> {
+        unimplemented()
+    }
+
+    async fn put(&self, _: Request<Streaming<store::PutRequest>>) -> Answer<Self::PutStream> {
+        unimplemented()
+    }
+
+    async fn query(&self, _: Request<store::QueryRequest>) -> Answer<store::QueryResponse> {
+        unimplemented()
+    }
+
+    async fn verify(&self, _: Request<store::VerifyRequest>) -> Answer<store::VerifyResponse> {
+        unimplemented()
+    }
+
+    async fn copy(&self, _: Request<Streaming<store::CopyRequest>>) -> Answer<Self::CopyStream> {
+        unimplemented()
+    }
+
+    async fn mutable_load(&self, _: Request<store::MutableLoadRequest>) -> Answer<store::MutableLoadResponse> {
+        unimplemented()
+    }
+
+    async fn mutable_store(&self, _: Request<store::MutableStoreRequest>) -> Answer<store::MutableStoreResponse> {
+        unimplemented()
+    }
+
+    async fn mutable_compare_and_swap(
+        &self,
+        _: Request<store::MutableCompareAndSwapRequest>,
+    ) -> Answer<store::MutableCompareAndSwapResponse> {
         unimplemented()
     }
 }

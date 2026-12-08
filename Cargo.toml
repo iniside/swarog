@@ -354,6 +354,11 @@ tracing-subscriber = "0.3"
 # rendered over serde view models, auto-escaping on the `.html` template name.
 minijinja = "2"
 
+# The Lore portal's content decoders, pure Rust (archcheck rule 24 keeps the portal off C): LZ4
+# raw blocks and standard Zstd frames, the two codecs loreserver stores content with.
+lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
+ruzstd = "0.9"
+
 # HTTP metrics (Go used prometheus/client_golang): a PRIVATE registry + the two labeled
 # collectors + text exposition. `default-features = false` drops the `process` collector
 # (procfs/libc — unavailable/awkward on Windows); the registry, vecs and TextEncoder we
