@@ -2,11 +2,11 @@
 //! `RepositoryRegistryService`, mounted on the process router under their two service paths.
 //!
 //! Every RPC reads `authorization: Bearer <token>` and has accounts' `TokenVerifier` check it
-//! for the accepted audiences: the Lore CLI login client's and, when lore declares a resource
-//! server, that server's. A missing, empty or refused token is UNAUTHENTICATED. The verified
-//! subject is the caller, a player or a service client. The registry RPCs are the `Service`
-//! methods, authorized there by authz; a token's `resources` are never consulted. `UserGet` and
-//! `UserFind` answer any verified caller through accounts' `Directory`.
+//! for the accepted audiences: the login clients' (`LORE_LOGIN_AUDIENCE`, shared by the Lore CLI and
+//! the Lore portal) and, when lore declares a resource server, that server's. A missing, empty or
+//! refused token is UNAUTHENTICATED. The verified subject is the caller, a player or a service
+//! client. The registry RPCs are the `Service` methods, authorized there by authz; a token's
+//! `resources` are never consulted. `UserGet` and `UserFind` answer any verified caller through accounts' `Directory`.
 
 use std::collections::VecDeque;
 use std::pin::Pin;
