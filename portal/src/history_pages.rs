@@ -245,3 +245,7 @@ async fn branches(
         Err(error) => failed(&portal, &session, &error),
     }
 }
+
+#[cfg(test)]
+#[path = "history_pages_tests.rs"]
+mod tests;

@@ -177,6 +177,7 @@ fn the_revision_page_shows_a_line_diff_sizes_links_and_a_cut_note() {
             change("Content/Hub.umap", Action::Keep, true, true),
             change("Content/New.uasset", Action::Add, false, true),
             change("Config/Old.ini", Action::Delete, true, false),
+            change("Content/Shrunk.uasset", Action::Keep, true, true),
         ],
         conflicts: Vec::new(),
         links: vec![link("Engine", Some(id(9)), Action::Keep), link("Vendor/third<party>", None, Action::Add)],
@@ -187,6 +188,7 @@ fn the_revision_page_shows_a_line_diff_sizes_links_and_a_cut_note() {
         (Read::Content(Content::Bytes(vec![0, 1, 2])), Read::Content(Content::TooLarge { size: 4 * 1024 * 1024 })),
         (Read::None, Read::Content(Content::CannotPreview { size: 2048 })),
         (Read::Failed, Read::None),
+        (Read::Content(Content::CannotPreview { size: 3072 }), Read::Content(Content::CannotPreview { size: 1024 })),
     ];
     let revision = the_revision();
     let page = render("revision.html", &pages_history::revision(revision_input(&revision, Some(&diff), reads, &known)));
@@ -199,9 +201,10 @@ fn the_revision_page_shows_a_line_diff_sizes_links_and_a_cut_note() {
     assert!(page.contains("@@ -2,7 +2,7 @@"), "{page}");
     assert!(page.contains(r#"<tr class="del">"#) && page.contains(r#"<tr class="add">"#), "{page}");
     assert!(page.contains("E &lt;x&gt;") && page.contains("Source/&lt;Vendor&gt;.cpp"), "{page}");
-    assert!(page.contains("+1") && page.contains("−1") && page.contains("4 files"), "{page}");
+    assert!(page.contains("+1") && page.contains("−1") && page.contains("5 files"), "{page}");
     assert!(page.contains("4.0 MB") && page.contains("3 B") && page.contains("2.0 KB"), "{page}");
     assert!(page.contains("+4.0 MB"), "a modified binary shows how much it grew: {page}");
+    assert!(page.contains("−2.0 KB"), "a modified binary shows how much it shrank: {page}");
     assert!(page.contains("compares sizes, not contents") && page.contains("could not be read"), "{page}");
     assert!(page.contains("cut at 1,000"), "{page}");
     assert!(page.contains(&format!(r#"<a href="/r/{}">Engine</a>"#, id(9).hex())), "{page}");
@@ -230,7 +233,7 @@ fn lines(prefix: &str, n: usize) -> String {
 }
 
 #[test]
-fn a_diff_past_its_row_cap_the_page_cap_or_the_deadline_is_too_large_to_show() {
+fn a_diff_past_a_row_cap_is_too_large_and_one_past_the_deadline_took_too_long() {
     let revision = the_revision();
     let file = |n: usize| change(&format!("f{n}.txt"), Action::Keep, true, true);
     let deleted = |page: &str| page.matches(r#"<tr class="del">"#).count();
@@ -252,13 +255,35 @@ fn a_diff_past_its_row_cap_the_page_cap_or_the_deadline_is_too_large_to_show() {
     assert_eq!(deleted(&page), MAX_PAGE_ROWS);
     assert_eq!(page.matches("too large to show").count(), 1);
 
-    // A diff begun at or past the deadline is too large, however small.
+    // A diff begun at or past the deadline took too long, however small; it is not called too large.
     let diff = Diff { changes: vec![file(0)], ..Default::default() };
     let mut input = revision_input(&revision, Some(&diff), vec![(text("a\n"), text("b\n"))], &[]);
     input.deadline = Instant::now();
     let page = render("revision.html", &pages_history::revision(input));
     assert_eq!(deleted(&page), 0);
-    assert!(page.contains("too large to show. Lines before: 1, after: 1."), "{page}");
+    assert!(page.contains("This diff took too long to compute. Lines before: 1, after: 1."), "{page}");
+    assert!(!page.contains("too large to show"), "{page}");
+}
+
+#[test]
+fn a_page_whose_reads_ran_late_says_loreserver_did_not_answer_in_time() {
+    let revision = the_revision();
+    let changes = (0..3).map(|n| change(&format!("f{n}.txt"), Action::Add, false, true)).collect();
+    let diff = Diff { changes, ..Default::default() };
+    let mut input = revision_input(&revision, Some(&diff), vec![(Read::None, text("x\n"))], &[]);
+    input.late = true;
+    let page = render("revision.html", &pages_history::revision(input));
+    let banner = "Loreserver did not answer in time: 1 changed file is diffed, the other 2 are only listed.";
+    assert!(page.contains(banner), "{page}");
+    assert!(!page.contains("Diffs are shown for the first"), "{page}");
+
+    let main = branch(1, "main");
+    let inputs = [BranchInput { branch: &main, head: None, divergence: None }];
+    let page = render("branches.html", &pages_history::branches(user(), view(), &main, &inputs, false, true, NOW));
+    let banner = "Loreserver did not answer in time: some branches are shown without their head and movement.";
+    assert!(page.contains(banner), "{page}");
+    let page = render("branches.html", &pages_history::branches(user(), view(), &main, &inputs, false, false, NOW));
+    assert!(!page.contains("did not answer in time"), "{page}");
 }
 
 fn branch(n: u8, name: &str) -> Branch {

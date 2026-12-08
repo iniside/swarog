@@ -33,7 +33,7 @@ const CONTEXT: usize = 3;
 pub(crate) const MAX_FILE_ROWS: usize = 2_000;
 /// The most diff rows one revision page shows, its files together; past it a diff is too large.
 pub(crate) const MAX_PAGE_ROWS: usize = 10_000;
-/// How long the line diffs of one revision page may take together; a diff past it is too large.
+/// How long the line diffs of one revision page may take together; a diff past it says it took too long.
 pub(crate) const DIFF_TIME: Duration = Duration::from_secs(2);
 
 /// `bytes` as lower-case hex.
@@ -246,7 +246,7 @@ struct FileDiff {
     path: String,
     add: String,
     del: String,
-    /// "text", "asset" or "unread".
+    /// "text", "asset", "unread", "large" (past a row cap) or "slow" (past the diff deadline).
     kind: &'static str,
     hunks: Vec<Hunk>,
     before: Option<SideView>,
@@ -320,7 +320,7 @@ pub(crate) struct RevisionInput<'a> {
     pub(crate) reads: Vec<(Read, Read)>,
     /// The reads stopped at the page's deadline, before all of the first [`MAX_DIFFS`] were read.
     pub(crate) late: bool,
-    /// When the line diffs give up: a file not diffed by then says its diff is too large.
+    /// When the line diffs give up: a file not diffed by then says its diff took too long.
     pub(crate) deadline: Instant,
     pub(crate) known: &'a [ListedRepository],
     pub(crate) now_ms: u64,
@@ -365,8 +365,10 @@ fn side(read: &Read, change_hash: Option<&[u8]>) -> Option<SideView> {
 /// What the line diff of one file came to.
 enum LineDiff {
     Shown { hunks: Vec<Hunk>, added: usize, removed: usize, rows: usize },
-    /// The deadline passed, or the diff has more rows than the file may show.
+    /// The diff has more rows than the file may show.
     TooLarge,
+    /// The deadline passed before the diff was done.
+    TooSlow,
 }
 
 /// The rows a group of diff operations shows: its kept lines once, its replaced lines on both sides.
@@ -381,16 +383,16 @@ fn rows_of(group: &[similar::DiffOp]) -> usize {
 }
 
 /// The hunks of the line diff from `old` to `new` with its added, removed and shown row counts;
-/// too large when `deadline` passes or it has more than `max_rows` rows.
+/// too slow when `deadline` passes, too large when it has more than `max_rows` rows.
 fn line_diff(old: &str, new: &str, deadline: Instant, max_rows: usize) -> LineDiff {
     if Instant::now() >= deadline {
-        return LineDiff::TooLarge;
+        return LineDiff::TooSlow;
     }
     // At the deadline `similar` stops looking for the shortest diff and answers a coarse one, which
     // the check after it turns down.
     let diff = TextDiff::configure().deadline(deadline).diff_lines(old, new);
     if Instant::now() >= deadline {
-        return LineDiff::TooLarge;
+        return LineDiff::TooSlow;
     }
     let groups = diff.grouped_ops(CONTEXT);
     let rows = groups.iter().map(|group| rows_of(group)).sum::<usize>();
@@ -476,9 +478,13 @@ fn file_diff(change: &DiffChange, from: &Read, to: &Read, deadline: Instant, max
                 shown.hunks = hunks;
                 Shown { diff: shown, added, removed, rows }
             }
-            LineDiff::TooLarge => {
+            given_up @ (LineDiff::TooLarge | LineDiff::TooSlow) => {
                 let (before, after) = (old.lines().count(), new.lines().count());
-                only(base("large", format!("This diff is too large to show. Lines before: {before}, after: {after}.")))
+                let (kind, why) = match given_up {
+                    LineDiff::TooSlow => ("slow", "took too long to compute"),
+                    _ => ("large", "is too large to show"),
+                };
+                only(base(kind, format!("This diff {why}. Lines before: {before}, after: {after}.")))
             }
         };
     }

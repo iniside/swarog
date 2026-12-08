@@ -58,3 +58,5 @@ rcgen = { workspace = true }
 # The fake issuer's ES256 signing key.
 ring = { workspace = true }
 tower = { version = "0.5", features = ["util"] }
+# Paused time for the page-deadline tests.
+tokio = { workspace = true, features = ["test-util"] }
