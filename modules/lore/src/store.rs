@@ -23,12 +23,11 @@ pub(crate) enum Marked {
 /// What [`Store::rename_granted`] found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Renamed {
-    /// This call wrote the new name.
+    /// This call wrote the new name to the granted row it holds locked.
     Now,
-    /// The granted row held that name when the write looked; a concurrent rename may have
-    /// changed it since, so the row being still granted is all this answer claims.
+    /// The granted row this call holds locked has that name already; nothing was written.
     Same,
-    /// No granted row of the id is there.
+    /// No granted row of the id was there for this call to lock.
     Gone,
 }
 
@@ -139,36 +138,35 @@ impl Store {
             .await
     }
 
-    /// Renames the repository while it is granted, on `conn`. Only a name that differs is
-    /// written, so of two concurrent renames to one name one answers [`Renamed::Now`]: the other
-    /// waits on the row lock, then finds the name.
+    /// Renames the repository while it is granted, on `conn`: locks the granted row `FOR UPDATE`
+    /// in the caller's transaction and decides on that one locked version, writing only a name
+    /// that differs. A rename that commits first is waited for and its name is what this call
+    /// compares, so of two concurrent renames to one name one answers [`Renamed::Now`] and the
+    /// other [`Renamed::Same`]. A row deleted (even if re-inserted) while this call waits is
+    /// [`Renamed::Gone`]: the lock follows only the row's own versions.
     pub(crate) async fn rename_granted(
         &self,
         conn: &mut PgConnection,
         id: &RepositoryId,
         name: &str,
     ) -> Result<Renamed, sqlx::Error> {
-        let renamed: Option<Vec<u8>> = sqlx::query_scalar(
-            "UPDATE lore.repositories SET name = $2 WHERE id = $1 AND granted AND name <> $2 RETURNING id",
-        )
-        .bind(&id[..])
-        .bind(name)
-        .fetch_optional(&mut *conn)
-        .await?;
-        if renamed.is_some() {
-            return Ok(Renamed::Now);
+        let held: Option<String> =
+            sqlx::query_scalar("SELECT name FROM lore.repositories WHERE id = $1 AND granted FOR UPDATE")
+                .bind(&id[..])
+                .fetch_optional(&mut *conn)
+                .await?;
+        match held {
+            None => Ok(Renamed::Gone),
+            Some(held) if held == name => Ok(Renamed::Same),
+            Some(_) => {
+                sqlx::query("UPDATE lore.repositories SET name = $2 WHERE id = $1")
+                    .bind(&id[..])
+                    .bind(name)
+                    .execute(&mut *conn)
+                    .await?;
+                Ok(Renamed::Now)
+            }
         }
-        // The write skipped the row, so it was gone, ungranted or held `name`. A rename committed
-        // since may have changed the name again, so the name is not compared here: a granted row
-        // that is still there is never Gone.
-        let granted: Option<bool> = sqlx::query_scalar("SELECT granted FROM lore.repositories WHERE id = $1 AND granted")
-            .bind(&id[..])
-            .fetch_optional(&mut *conn)
-            .await?;
-        Ok(match granted {
-            Some(_) => Renamed::Same,
-            None => Renamed::Gone,
-        })
     }
 
     /// Up to `limit` granted ids in id order, after `after` when given.

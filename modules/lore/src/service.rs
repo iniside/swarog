@@ -345,9 +345,7 @@ async fn delete_granted(store: &Store, bus: &Bus, id: &RepositoryId, by: String)
     tx.commit().await.map_err(internal)
 }
 
-/// Renames the granted row of `id` to `name` and emits `lore.repository_changed` `renamed` by `by`
-/// in the same transaction; a row that holds `name` already writes and emits nothing, and one
-/// deleted or ungranted meanwhile is NotFound [`UNKNOWN_REPOSITORY`].
+/// [`rename_on`] in a transaction of its own, committed when it succeeds.
 pub(crate) async fn rename_granted(
     store: &Store,
     bus: &Bus,
@@ -356,12 +354,27 @@ pub(crate) async fn rename_granted(
     by: String,
 ) -> Result<(), Error> {
     let mut tx = store.pool.begin().await.map_err(internal)?;
-    match store.rename_granted(&mut tx, id, &name).await.map_err(internal)? {
-        Renamed::Now => emit_changed(bus, &mut tx, id, name, CHANGE_RENAMED, by).await?,
-        Renamed::Same => {}
-        Renamed::Gone => return Err(Error::not_found(UNKNOWN_REPOSITORY)),
-    }
+    rename_on(store, bus, &mut tx, id, name, by).await?;
     tx.commit().await.map_err(internal)
+}
+
+/// Renames the granted row of `id` to `name` on `conn`, deciding on the row version
+/// [`Store::rename_granted`] holds locked: a different name is written and emits
+/// `lore.repository_changed` `renamed` by `by` on `conn`; the same name writes and emits
+/// nothing; no granted row to lock is NotFound [`UNKNOWN_REPOSITORY`].
+pub(crate) async fn rename_on(
+    store: &Store,
+    bus: &Bus,
+    conn: &mut sqlx::PgConnection,
+    id: &RepositoryId,
+    name: String,
+    by: String,
+) -> Result<(), Error> {
+    match store.rename_granted(conn, id, &name).await.map_err(internal)? {
+        Renamed::Now => emit_changed(bus, conn, id, name, CHANGE_RENAMED, by).await,
+        Renamed::Same => Ok(()),
+        Renamed::Gone => Err(Error::not_found(UNKNOWN_REPOSITORY)),
+    }
 }
 
 async fn emit_changed(
