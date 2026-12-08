@@ -1,6 +1,6 @@
 # Notifications
 
-Last updated: 2026-11-23
+Last updated: 2026-12-08
 
 ## In progress
 
@@ -22,6 +22,20 @@ _None._
   NOTIFICATIONS-04. Every module wanting an inbox row edits notifications; mail
   closed this for itself with `mail.send_requested`. Source:
   docs/plans/2026-09-05-1921-friends-module-plan.md:591 (2026-09-05).
+
+### Known limits (review-notifications step 11b)
+
+- [ ] **`created_at DEFAULT now()` invites the old ordering bug back**
+  `Store::insert_tx` stamps `created_at` in commit order under the player lock, but
+  `MESSAGE_COLUMNS` (modules/notifications/src/lib.rs) keeps `DEFAULT now()` for test
+  fixtures. A new insert path that leaves `created_at` out would get the transaction-start
+  stamp, and `mark_all_read` and keyset paging would again miss rows committed late.
+  Removing the default is a DROP SCHEMA rollout and needs every fixture insert to supply
+  `created_at`.
+- [ ] **An empty filtered page cannot mark all read**
+  `Page.newest` is empty when the filtered page has no rows, so a screen has no `up_to`
+  and `mark_all_read` answers 400, while `Page.unread` counts the whole inbox and can be
+  above 0. The screen must hide "mark all read" then; the contract doc says so.
 
 ### Known limits (admin-control-plane-redesign step 20)
 
