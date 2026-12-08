@@ -69,7 +69,8 @@ fn safe(dest: CowStr<'_>) -> CowStr<'_> {
 
 /// Where a link to `dest` goes: a relative destination resolved against `folder` as the portal's
 /// page of its target, its query dropped and its fragment kept; `None` when it climbs above the
-/// root; an empty, absolute, scheme or fragment-only destination as written.
+/// root; an empty, absolute, scheme or fragment-only destination as written. A folder named without a
+/// trailing `/` goes to its `/blob/` page, which redirects to the folder's.
 fn target<'a>(dest: CowStr<'a>, repo_href: &str, folder: &str) -> Option<CowStr<'a>> {
     if dest.starts_with(['#', '/', '\\', '?']) || dest.is_empty() || scheme(&dest).is_some() {
         return Some(dest);

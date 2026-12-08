@@ -1,8 +1,8 @@
 //! The browse routes end to end over the fake issuer and the fake loreserver: a path that is not
 //! clean, a repository the user may not read, a path under a link mount, a file past the cut of its
 //! folder's level and a lookup there that runs out of time, a cut folder's README, a fresh branch's
-//! head, a history page continued from a revision that is not the default branch's, and an empty
-//! repository.
+//! head, a history page continued from a revision that is not the default branch's, an empty
+//! repository and a folder a `/blob/` URL names, redirected to its folder page.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -297,6 +297,60 @@ async fn a_missing_file_of_a_whole_folder_is_not_found() {
     let (status, body) = page(&app, &format!("/r/{REPO}/blob/small/gone.txt"), &session).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert!(body.contains(">Not found<") && !body.contains("too large to search"), "{body}");
+}
+
+/// Where `path` redirects to; panics unless it answers 303 See Other.
+async fn redirect(app: &Router, path: &str, session: &str) -> String {
+    let response = get(app, path, session).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER, "{path}");
+    response.headers()[header::LOCATION].to_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn a_readme_link_to_a_folder_without_a_trailing_slash_redirects_to_the_folder_page() {
+    let issuer = FakeIssuer::start().await;
+    let root = vec![node("README.md", 0), typed("d", NodeType::Directory, 0), typed("Engine", NodeType::Link, 1)];
+    let fake = rooted(lore(Vec::new()), root);
+    {
+        let mut state = fake.state.lock().unwrap();
+        let readme = b"[d](d)";
+        let blob = Fragment { flags: 0, size_payload: 6, size_content: 6 };
+        state.blobs.insert(vec![7; 32], (blob, readme.to_vec()));
+        state.levels.insert("d".to_string(), vec![node("d/inner.txt", 0)]);
+    }
+    let (app, session) = portal(&issuer, &fake).await;
+    let (status, body) = page(&app, &format!("/r/{REPO}"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let link = format!("/r/{REPO}/blob/d");
+    assert!(body.contains(&format!("href=\"{link}\"")), "the README names the folder as a file: {body}");
+
+    let folder = redirect(&app, &link, &session).await;
+    assert_eq!(folder, format!("/r/{REPO}/tree/d"));
+    let (status, body) = page(&app, &folder, &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("inner.txt"), "{body}");
+
+    // A link mount at the path is no folder of this repository.
+    let (status, body) = page(&app, &format!("/r/{REPO}/blob/Engine"), &session).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(body.contains(">Not found<"), "{body}");
+}
+
+#[tokio::test]
+async fn a_folder_named_as_a_file_past_the_cut_redirects_and_a_linked_one_is_not_found() {
+    let issuer = FakeIssuer::start().await;
+    let fake = big_folder(typed("big/a b", NodeType::Directory, 0));
+    let (app, session) = portal(&issuer, &fake).await;
+    let folder = redirect(&app, &format!("/r/{REPO}/blob/big/a%20b"), &session).await;
+    assert_eq!(folder, format!("/r/{REPO}/tree/big/a%20b"));
+    assert!(!methods(&fake).contains(&"Get"), "{:?}", fake.seen());
+
+    // What loreserver streams of a link mounted in the level: the linked repository's nodes.
+    let fake = big_folder(typed("big/a b", NodeType::Directory, 1));
+    let (app, session) = portal(&issuer, &fake).await;
+    let (status, body) = page(&app, &format!("/r/{REPO}/blob/big/a%20b"), &session).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(body.contains(">Not found<"), "{body}");
 }
 
 #[tokio::test]

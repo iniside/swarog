@@ -7,7 +7,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Extension, Router};
 use lore_wire::lore::model::v1::Branch;
@@ -257,10 +257,10 @@ async fn file(
         // found there comes without attribution: the search asks for none (Lore::find).
         let unattributed = Tree::default();
         let found;
-        let (tree, node) = match pages::file_node(&level, &path) {
+        let (tree, node) = match pages::file_or_folder_node(&level, &path) {
             Some(node) => (&level, node),
             None if !level.listing.cut => return Err(BrowseError::NotFound),
-            None => match opened.find(&folder, |node| pages::is_file_at(node, &path)).await? {
+            None => match opened.find(&folder, |node| pages::is_file_or_folder_at(node, &path)).await? {
                 Lookup::Found(node) => {
                     found = node;
                     (&unattributed, &found)
@@ -269,6 +269,12 @@ async fn file(
                 Lookup::TooLarge => return Err(BrowseError::PastCut),
             },
         };
+        // A link's text cannot tell a file from a folder, so a README's `[docs](docs)` names a
+        // folder as a file: the folder's own page answers it. Both lookups return only this
+        // repository's nodes, so a link mount or a linked folder stays Not found.
+        if node.node_type == NodeType::Directory as i32 {
+            return Ok(Built::Folder(format!("{}/tree/{}", opened.view(&portal).href, pages::encode_path(&path))));
+        }
         let address = node.address.clone().ok_or_else(|| BrowseError::Failed("a file node has no address".into()))?;
         let content = opened.repo.content(address).await?;
         let input = FileInput {
@@ -302,14 +308,16 @@ async fn file(
     match built {
         Ok(Built::Text(model)) => page(&portal, "file-text.html", &model),
         Ok(Built::Asset(model)) => page(&portal, "file-asset.html", &model),
+        Ok(Built::Folder(href)) => Redirect::to(&href).into_response(),
         Err(error) => failed(&portal, &session, &error),
     }
 }
 
-/// The file page a path became.
+/// The page a `/blob/` path became: its file's, or the redirect to the folder it names.
 enum Built {
     Text(pages::FileTextPage),
     Asset(pages::FileAssetPage),
+    Folder(String),
 }
 
 #[cfg(test)]

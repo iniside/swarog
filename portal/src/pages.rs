@@ -170,9 +170,10 @@ fn revision_of<'a>(tree: &'a Tree, node: &TreeNode) -> Option<&'a Revision> {
         .and_then(|r| r.revision.as_deref())
 }
 
-/// Whether `node` is the file at `path`.
-pub(crate) fn is_file_at(node: &TreeNode, path: &str) -> bool {
-    node.node_type == NodeType::File as i32 && node.path == path
+/// Whether `node` is the file or the folder at `path`.
+pub(crate) fn is_file_or_folder_at(node: &TreeNode, path: &str) -> bool {
+    let kind = node.node_type;
+    (kind == NodeType::File as i32 || kind == NodeType::Directory as i32) && node.path == path
 }
 
 /// Whether `node` is a `README.md` (any case) file.
@@ -180,10 +181,10 @@ fn is_readme(node: &TreeNode) -> bool {
     node.node_type == NodeType::File as i32 && base_name(&node.path).eq_ignore_ascii_case("README.md")
 }
 
-/// The node of the file at `path` in `tree`, a level of its folder.
-pub(crate) fn file_node<'a>(tree: &'a Tree, path: &str) -> Option<&'a TreeNode> {
+/// The node of the file or the folder at `path` in `tree`, a level of its parent folder.
+pub(crate) fn file_or_folder_node<'a>(tree: &'a Tree, path: &str) -> Option<&'a TreeNode> {
     tree.listing.entries.iter().find_map(|entry| match entry {
-        TreeEntry::Node(node) if is_file_at(node, path) => Some(node),
+        TreeEntry::Node(node) if is_file_or_folder_at(node, path) => Some(node),
         _ => None,
     })
 }
