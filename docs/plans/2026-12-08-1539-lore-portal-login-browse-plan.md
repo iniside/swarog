@@ -159,6 +159,19 @@ Workspace:
     listing (repositories, branches, tree level) keeps at most 1,000 entries and says when it was cut.
   - Q3 (expired entries swept only at the cap) and Q5 (SESSION_IDLE 12 h should be configurable) are todos; Q4 (fake
     issuer checked against accounts) is not done; Step 7 covers the real issuer.
+- **D12 Owner decisions after Step 5 (2026-12-08).** The owner took every recommendation.
+  - Q17: the admin's `core/httpmw` `client_ip` reads `X-Forwarded-For` with the portal's rule: walk right to left,
+    skip only parsed trusted hops, the first untrusted hop is the client, and an unparsable one falls back to the peer.
+  - Q18: an IPv6 client is limited per /64 in both limiters (the portal's and `httpmw::IpLimiter`); IPv4 and
+    v4-mapped addresses stay per address.
+  - Q19: only links mounted in the browsed repository are shown; an entry under a mount already seen is dropped and
+    nothing is read across a mount, so nested links never appear.
+  - Q20: every portal page sends `Referrer-Policy: same-origin` and `Content-Security-Policy` with
+    `script-src 'self'`.
+  - Q21: relative README links are rewritten to the portal's own `/r/<id>/blob/...` or `/r/<id>/tree/...` pages
+    (overrides "links not rewritten" in D9); absolute and scheme links stay as they are.
+  - Q22: the revision page diffs at most 20 files and the branches page reads details for at most 50 branches.
+  - The portal reads `X-Forwarded-For` only; `X-Real-IP` is never read.
 
 ## Steps
 
