@@ -2,13 +2,14 @@
 //!
 //! The direct peer (the kernel-observed connection address) is the ground truth.
 //! `X-Forwarded-For` is honored ONLY when that peer is itself a trusted proxy; then the
-//! chain is walked RIGHT-TO-LEFT and the first hop NOT in the trusted set is returned —
-//! never index 0. A reverse proxy APPENDS the real peer on the right, so `XFF[0]` is
-//! fully attacker-controlled: trusting it would let a fresh fake per request mint a
-//! fresh bucket and bypass the limit. This is the exact spoof the framework XFF
+//! chain is walked RIGHT-TO-LEFT and the first hop NOT in the trusted set is returned
+//! (or the peer, when that hop does not parse) — never index 0. A reverse proxy
+//! APPENDS the real peer on the right, so `XFF[0]` is fully attacker-controlled:
+//! trusting it would let a fresh fake per request mint a fresh bucket and bypass the
+//! limit. This is the exact spoof the framework XFF
 //! extractors (which trust the header unconditionally) do NOT guard.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 
 use ipnet::{IpNet, Ipv4Net, Ipv6Net};
 
@@ -54,38 +55,53 @@ fn is_trusted(ip: IpAddr, trusted: &[IpNet]) -> bool {
 ///
 /// - `remote` not trusted → return `remote`; the forwarding headers are spoofable and
 ///   ignored.
-/// - `remote` trusted → walk `xff` right-to-left; return the first hop that PARSES and
-///   is NOT trusted. A malformed hop is skipped (Go would have returned its raw string;
-///   returning a typed address means we fall through instead — strictly safer).
-/// - no untrusted hop found → `x_real_ip` if it parses, else `remote`.
+/// - `remote` trusted → walk `xff` right-to-left past the hops that parse and are
+///   trusted; the first other hop is the client. A hop the client wrote sits left of
+///   every hop a trusted proxy appended, so the walk stops there: when that hop does not
+///   parse (garbage, `unknown`, an empty hop), the client is `remote`, never a hop
+///   further left the client also wrote.
+/// - only trusted hops, or no `xff` → `x_real_ip` if it parses, else `remote`.
+///
+/// Addresses come back canonical (a v4-mapped v6 address is v4), and a hop may carry a
+/// port or brackets (`ip:port`, `[v6]`, `[v6]:port`).
 pub fn client_ip(
     remote: IpAddr,
     xff: Option<&str>,
     x_real_ip: Option<&str>,
     trusted: &[IpNet],
 ) -> IpAddr {
+    let remote = remote.to_canonical();
     if !is_trusted(remote, trusted) {
         return remote;
     }
     if let Some(xff) = xff {
-        for hop in xff.split(',').rev() {
-            let hop = hop.trim();
-            if hop.is_empty() {
-                continue;
-            }
-            match hop.parse::<IpAddr>() {
-                Ok(ip) if !is_trusted(ip, trusted) => return ip,
-                // A trusted hop (keep walking left) or a malformed one (skip).
-                _ => continue,
+        for hop in xff.rsplit(',') {
+            match hop_ip(hop.trim()) {
+                Some(ip) if is_trusted(ip, trusted) => continue,
+                Some(ip) => return ip,
+                None => return remote,
             }
         }
     }
     if let Some(xr) = x_real_ip {
-        if let Ok(ip) = xr.trim().parse::<IpAddr>() {
+        if let Some(ip) = hop_ip(xr.trim()) {
             return ip;
         }
     }
     remote
+}
+
+/// One forwarded address as a canonical [`IpAddr`]: `ip`, `ip:port`, `[v6]` or `[v6]:port`.
+fn hop_ip(hop: &str) -> Option<IpAddr> {
+    let ip = hop
+        .parse::<IpAddr>()
+        .ok()
+        .or_else(|| hop.parse::<SocketAddr>().ok().map(|addr| addr.ip()))
+        .or_else(|| {
+            let inner = hop.strip_prefix('[')?.strip_suffix(']')?;
+            inner.parse::<Ipv6Addr>().ok().map(IpAddr::V6)
+        })?;
+    Some(ip.to_canonical())
 }
 
 #[cfg(test)]

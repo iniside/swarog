@@ -1,10 +1,10 @@
 //! The per-IP token-bucket rate limiter (port of Go's `IPLimiter` over
-//! `golang.org/x/time/rate`). Each distinct client IP gets its own bucket (rate `r`,
-//! burst `b`); buckets idle longer than [`EVICT_AFTER`] are reaped by a background task
-//! so the map stays bounded.
+//! `golang.org/x/time/rate`). Each client gets its own bucket (rate `r`, burst `b`),
+//! keyed by [`bucket_key`]: an IPv4 address, or an IPv6 /64; buckets idle longer than
+//! [`EVICT_AFTER`] are reaped by a background task so the map stays bounded.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -37,6 +37,16 @@ fn table_saturated_total() -> &'static prometheus::IntCounterVec {
 #[doc(hidden)]
 pub fn table_saturation_collector() -> Box<dyn prometheus::core::Collector> {
     Box::new(table_saturated_total().clone())
+}
+
+/// The bucket a client address draws from: an IPv4 address (a v4-mapped v6 address is
+/// its v4 address) as itself, an IPv6 address as its /64, since one client holds a whole
+/// /64 and would otherwise mint a fresh bucket per address.
+fn bucket_key(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & (u128::MAX << 64))),
+        v4 => v4,
+    }
 }
 
 /// A single token bucket, a faithful-enough port of `x/time/rate.Limiter`: `tokens`
@@ -146,6 +156,7 @@ impl IpLimiter {
     /// for tests that pin a limiter's burst and refill rate. `now` must not go backwards
     /// for one IP (an earlier `now` refills nothing).
     pub fn allow_at(&self, ip: IpAddr, now: Instant) -> bool {
+        let ip = bucket_key(ip);
         let mut visitors = self.visitors.lock().unwrap();
 
         if let Some(visitor) = visitors.get_mut(&ip) {
@@ -209,14 +220,14 @@ impl IpLimiter {
     /// Test-only: whether a bucket exists for `ip`.
     #[cfg(test)]
     pub(crate) fn has_bucket(&self, ip: IpAddr) -> bool {
-        self.visitors.lock().unwrap().contains_key(&ip)
+        self.visitors.lock().unwrap().contains_key(&bucket_key(ip))
     }
 
     /// Test-only: backdate a bucket's last-seen so a subsequent [`IpLimiter::evict_idle`]
     /// reaps it (mirrors Go's test reaching into `visitors[ip].lastSeen`).
     #[cfg(test)]
     pub(crate) fn backdate(&self, ip: IpAddr, age: Duration) {
-        if let Some(v) = self.visitors.lock().unwrap().get_mut(&ip) {
+        if let Some(v) = self.visitors.lock().unwrap().get_mut(&bucket_key(ip)) {
             v.last_seen = Instant::now() - age;
         }
     }

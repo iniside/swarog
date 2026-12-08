@@ -52,6 +52,20 @@ fn buckets_are_per_ip() {
 }
 
 #[test]
+fn an_ipv6_slash_64_is_one_bucket_and_v4_mapped_is_its_v4_address() {
+    let lim = IpLimiter::new("test", 0.0, 1);
+    let v6 = |text: &str| text.parse::<IpAddr>().unwrap();
+    assert!(lim.allow(v6("2001:db8:1:2::1")));
+    assert!(!lim.allow(v6("2001:db8:1:2:ffff:ffff:ffff:ffff")), "another address in the same /64");
+    assert!(lim.allow(v6("2001:db8:1:3::1")), "the next /64 has its own bucket");
+    assert_eq!(lim.bucket_count(), 2);
+    assert!(lim.allow(ip(192, 0, 2, 1)));
+    assert!(!lim.allow(v6("::ffff:192.0.2.1")), "a v4-mapped address is its v4 address");
+    assert!(lim.allow(ip(192, 0, 2, 2)), "IPv4 stays per address");
+    assert_eq!(lim.bucket_count(), 4);
+}
+
+#[test]
 fn refills_over_time() {
     // rate 100/s, burst 1: spend it, then after ~50ms a token is back (100/s refills 1
     // token in 10ms, so 50ms is comfortably enough — not timing-fragile).

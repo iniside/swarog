@@ -71,12 +71,34 @@ fn all_trusted_and_no_x_real_ip_falls_back_to_remote() {
 }
 
 #[test]
-fn malformed_xff_hop_is_skipped_not_returned() {
-    // Refinement over Go (which would have returned the raw garbage string as the client
-    // IP): a malformed rightmost hop is skipped, and the next valid untrusted hop wins.
+fn unparsable_first_untrusted_hop_is_the_peer_never_a_hop_further_left() {
+    // The first hop left of the trusted ones is the client's own: when it does not
+    // parse, walking on would let the client plant the address it is keyed by.
     let trusted = parse_cidrs("10.0.0.0/8").unwrap();
-    let got = client_ip(v4(10, 0, 0, 1), Some("203.0.113.7, garbage"), None, &trusted);
-    assert_eq!(got, v4(203, 0, 113, 7));
+    let proxy = v4(10, 0, 0, 1);
+    let resolve = |xff: &str| client_ip(proxy, Some(xff), Some("198.51.100.2"), &trusted);
+    assert_eq!(resolve("203.0.113.7, garbage"), proxy, "garbage is not skipped");
+    assert_eq!(resolve("203.0.113.7, unknown, 10.0.0.9"), proxy, "unknown behind a trusted hop");
+    assert_eq!(resolve("203.0.113.7,"), proxy, "a trailing comma is an empty hop");
+    assert_eq!(resolve("203.0.113.7, , 10.0.0.9"), proxy, "an empty hop in the middle");
+    assert_eq!(resolve(""), proxy, "an empty header");
+}
+
+#[test]
+fn hops_lose_port_and_brackets_and_v4_mapped_is_v4() {
+    let trusted = parse_cidrs("10.0.0.0/8").unwrap();
+    let proxy = v4(10, 0, 0, 1);
+    let resolve = |xff: &str| client_ip(proxy, Some(xff), None, &trusted);
+    let v6: IpAddr = "2001:db8::1".parse().unwrap();
+    assert_eq!(resolve("1.1.1.1, 203.0.113.7:5678"), v4(203, 0, 113, 7), "ip:port");
+    assert_eq!(resolve("1.1.1.1, [2001:db8::1]:443"), v6, "[v6]:port");
+    assert_eq!(resolve("1.1.1.1, [2001:db8::1]"), v6, "[v6]");
+    assert_eq!(resolve("1.1.1.1, 10.0.0.9:80"), v4(1, 1, 1, 1), "a trusted hop with a port is trusted");
+    assert_eq!(resolve("::ffff:203.0.113.7"), v4(203, 0, 113, 7), "a v4-mapped hop is v4");
+    let mapped_proxy: IpAddr = "::ffff:10.0.0.1".parse().unwrap();
+    assert_eq!(client_ip(mapped_proxy, Some("203.0.113.7"), None, &trusted), v4(203, 0, 113, 7));
+    let mapped_peer: IpAddr = "::ffff:203.0.113.50".parse().unwrap();
+    assert_eq!(client_ip(mapped_peer, None, None, &trusted), v4(203, 0, 113, 50), "the peer is canonical");
 }
 
 #[test]

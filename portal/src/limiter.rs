@@ -1,5 +1,6 @@
 //! The per-client limit on starting a sign-in (`POST /login`, owner decision Q2): a token bucket per
-//! client IP, as the admin's login limiter (5 a second, a burst of 20). The client IP is the TCP
+//! client, as the admin's login limiter (5 a second, a burst of 20), keyed by [`bucket_key`]: an IPv4
+//! address, or an IPv6 /64. The client IP is the TCP
 //! peer, or the `X-Forwarded-For` hop a configured trusted proxy names ([`client_ip`]). The bucket
 //! map is capped: a full bucket admits exactly what a new one would, so at the cap the full buckets
 //! are dropped (at most once a [`SWEEP_EVERY`]), and a new IP that still finds the map full is refused.
@@ -52,6 +53,7 @@ impl Limiter {
     /// Whether `ip` may go on at `now`, spending one of its tokens; a new IP starts with a full
     /// bucket. `now` must not go backwards for one IP (an earlier `now` refills nothing).
     pub(crate) fn allow(&self, ip: IpAddr, now: Instant) -> bool {
+        let ip = bucket_key(ip);
         let (rate, burst) = (self.rate, self.burst);
         let refilled = |bucket: &Bucket| {
             (bucket.tokens + now.saturating_duration_since(bucket.last).as_secs_f64() * rate).min(burst)
@@ -81,6 +83,16 @@ impl Limiter {
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.buckets.lock().unwrap().by_ip.len()
+    }
+}
+
+/// The bucket a client address draws from: an IPv4 address (a v4-mapped v6 address is its v4
+/// address) as itself, an IPv6 address as its /64, since one client holds a whole /64 and would
+/// otherwise mint a fresh bucket per address.
+fn bucket_key(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & (u128::MAX << 64))),
+        v4 => v4,
     }
 }
 

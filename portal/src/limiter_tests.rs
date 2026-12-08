@@ -44,6 +44,20 @@ fn at_the_cap_full_buckets_go_and_a_new_client_is_refused_while_none_is_full() {
 }
 
 #[test]
+fn an_ipv6_slash_64_is_one_bucket_and_v4_mapped_is_its_v4_address() {
+    let limiter = Limiter::new(0.0, 1, 16);
+    let now = Instant::now();
+    assert!(limiter.allow(ip("2001:db8:1:2::1"), now));
+    assert!(!limiter.allow(ip("2001:db8:1:2:ffff:ffff:ffff:ffff"), now), "another address in the same /64");
+    assert!(limiter.allow(ip("2001:db8:1:3::1"), now), "the next /64 has its own bucket");
+    assert_eq!(limiter.len(), 2);
+    assert!(limiter.allow(ip("192.0.2.1"), now));
+    assert!(!limiter.allow(ip("::ffff:192.0.2.1"), now), "a v4-mapped address is its v4 address");
+    assert!(limiter.allow(ip("192.0.2.2"), now), "IPv4 stays per address");
+    assert_eq!(limiter.len(), 4);
+}
+
+#[test]
 fn forwarded_hops_count_only_behind_a_trusted_proxy() {
     let trusted: Vec<IpNet> = vec!["10.0.0.0/8".parse().unwrap()];
     let proxy = ip("10.0.0.5");
@@ -61,6 +75,19 @@ fn forwarded_hops_count_only_behind_a_trusted_proxy() {
     assert_eq!(resolve(proxy, &["1.1.1.1, 2001:db8::1"]), ip("2001:db8::1"), "a bare v6 hop");
     assert_eq!(resolve(proxy, &["10.0.0.9:80"]), proxy, "a trusted hop with a port is still trusted");
     assert_eq!(resolve(proxy, &["1.1.1.1", "unknown"]), proxy, "a spoofed earlier line is never chosen");
+    assert_eq!(resolve(proxy, &["198.51.100.7,"]), proxy, "a trailing comma is an empty hop: the peer");
+    assert_eq!(resolve(proxy, &["198.51.100.7, , 10.0.0.9"]), proxy, "an empty hop behind a trusted one: the peer");
+    assert_eq!(resolve(proxy, &[""]), proxy, "an empty line: the peer");
+    assert_eq!(
+        resolve(proxy, &["198.51.100.7", "10.0.0.9", "10.0.0.8"]),
+        ip("198.51.100.7"),
+        "trusted later lines are walked past to the client on an earlier line"
+    );
+    assert_eq!(
+        resolve(proxy, &["1.1.1.1, 198.51.100.7", "10.0.0.9"]),
+        ip("198.51.100.7"),
+        "the earlier line's rightmost hop, not its leftmost"
+    );
     assert_eq!(resolve(proxy, &["10.0.0.9"]), proxy, "only trusted hops: the peer");
     assert_eq!(resolve(proxy, &[]), proxy);
     assert_eq!(resolve(ip("::ffff:10.0.0.5"), &["198.51.100.7"]), ip("198.51.100.7"), "a v4-mapped peer is v4");
