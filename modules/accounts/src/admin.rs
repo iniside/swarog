@@ -1389,7 +1389,7 @@ impl AccountsAdmin {
         let created = match crate::clients::create(&self.svc.store, &self.svc.tokens, &spec).await {
             Ok(created) => created,
             Err(ClientRefusal::Invalid { field, reason }) => return Ok(field_error(client_field_key(field), reason)),
-            Err(ClientRefusal::Failed(e)) => return Err(Error::internal(format!("{e:#}"))),
+            Err(ClientRefusal::Failed(e)) => return Err(Error::internal(e.to_string())),
         };
         let message = format!("Client created — {}", created.client_id);
         let Some(secret) = created.client_secret else {

@@ -60,14 +60,13 @@ async fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
-        ["client-exists", id] => match exists(id).await {
-            Ok(true) => ExitCode::SUCCESS,
-            Ok(false) => ExitCode::FAILURE,
-            Err(e) => {
+        ["client-exists", id] => {
+            let found = exists(id).await;
+            if let Err(e) = &found {
                 eprintln!("accountsctl: {e:#}");
-                ExitCode::from(2)
             }
-        },
+            ExitCode::from(exists_code(&found))
+        }
         ["check-db"] => report(check_db().await),
         [] | ["help" | "-h" | "--help"] => {
             println!("{USAGE}");
@@ -196,9 +195,8 @@ async fn create(spec: NewClientSpec) -> ExitCode {
     };
     match created.await {
         Ok(Ok(created)) => {
-            println!("client_id={}", created.client_id);
-            if let Some(secret) = created.client_secret {
-                println!("client_secret={secret}");
+            for line in created_lines(&created.client_id, created.client_secret.as_deref()) {
+                println!("{line}");
             }
             ExitCode::SUCCESS
         }
@@ -211,6 +209,22 @@ async fn create(spec: NewClientSpec) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The `client-exists` exit code: 0 present, 1 absent, 2 an error.
+fn exists_code(found: &Result<bool>) -> u8 {
+    match found {
+        Ok(true) => 0,
+        Ok(false) => 1,
+        Err(_) => 2,
+    }
+}
+
+/// The stdout lines of a created client: its id, then its secret when it is confidential.
+fn created_lines(client_id: &str, secret: Option<&str>) -> Vec<String> {
+    let mut lines = vec![format!("client_id={client_id}")];
+    lines.extend(secret.map(|s| format!("client_secret={s}")));
+    lines
 }
 
 async fn exists(id: &str) -> Result<bool> {

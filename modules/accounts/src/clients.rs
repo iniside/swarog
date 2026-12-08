@@ -1,6 +1,7 @@
 //! The OIDC clients in `accounts.oidc_clients`: the programs tokens are issued to. The admin
 //! portal and `accountsctl create-client` create them through [`create`], the portal deletes them;
-//! `ACCOUNTS_DEV_SEED` (explicit-only, default OFF) inserts the well-known [`accountsapi::DEV_GAME_CLIENT_ID`] on a dev or proof boot.
+//! `ACCOUNTS_DEV_SEED` (explicit-only, default OFF) inserts the well-known
+//! [`accountsapi::DEV_GAME_CLIENT_ID`] on a dev or proof boot.
 
 use std::ffi::OsString;
 use std::sync::{Arc, OnceLock};

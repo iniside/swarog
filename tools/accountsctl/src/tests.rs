@@ -1,4 +1,4 @@
-use super::{create_client_spec, flag_of};
+use super::{create_client_spec, created_lines, exists_code, flag_of};
 use accounts::ClientField;
 
 #[test]
@@ -45,4 +45,17 @@ fn malformed_create_client_flags_are_refused() {
 fn each_refused_field_names_its_flag() {
     assert_eq!(flag_of(ClientField::Grants), "--grant");
     assert_eq!(flag_of(ClientField::RedirectUris), "--redirect-uri");
+}
+
+#[test]
+fn client_exists_exit_code_separates_absent_from_error() {
+    assert_eq!(exists_code(&Ok(true)), 0);
+    assert_eq!(exists_code(&Ok(false)), 1);
+    assert_eq!(exists_code(&Err(anyhow::anyhow!("db down"))), 2);
+}
+
+#[test]
+fn created_client_prints_the_secret_only_when_it_has_one() {
+    assert_eq!(created_lines("c1", Some("s3cret")), ["client_id=c1", "client_secret=s3cret"]);
+    assert_eq!(created_lines("c2", None), ["client_id=c2"]);
 }
