@@ -1,7 +1,8 @@
 //! The Lore client against the in-process fake loreserver: the list, branch and tree reads with
 //! their metadata on every call, the D6 mapping of loreserver's refusals, the request bound on a
-//! stalled server, TLS through the configured CA, and the session binding (the login token for the
-//! list, the exchanged token for a repository, no call for a repository the user may not read).
+//! stalled server, the lookup's scan time under a short request bound, TLS through the configured
+//! CA, and the session binding (the login token for the list, the exchanged token for a repository,
+//! no call for a repository the user may not read).
 //! The history calls' own behaviour is in `history::tests`.
 
 use std::net::SocketAddr;
@@ -22,7 +23,7 @@ use super::content::Content;
 use super::fake_lore::{FakeLore, Seen};
 use super::history::{HistoryQuery, RevisionRef};
 use super::linked::Link;
-use super::{BranchQuery, ListedRepository, Lore, LoreError, RepositoryId, TreeEntry, TreeQuery, LISTING_CAP};
+use super::{BranchQuery, ListedRepository, Lookup, Lore, LoreError, RepositoryId, TreeEntry, TreeQuery, LISTING_CAP};
 use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_issuer::{FakeIssuer, HANDLE, REPO_DENIED};
@@ -307,6 +308,41 @@ async fn a_stalled_server_times_out_into_the_retry_page() {
     let error = answer.expect_err("stalled");
     assert!(matches!(error, LoreError::Timeout), "{error:?}");
     assert!(matches!(BrowseError::from(error), BrowseError::Unavailable(_)));
+}
+
+#[tokio::test]
+async fn under_a_short_request_bound_a_lookup_scans_for_half_of_it_and_says_too_large() {
+    let fake = FakeLore::default();
+    {
+        let mut state = fake.state.lock().unwrap();
+        state.tree = vec![tree_answer(Payload::Node(tree_node("big/a.txt", NodeType::File, 0)))];
+        state.trickling_tree = true;
+    }
+    let addr = fake.serve(None).await;
+    let timeouts = Timeouts { connect: Duration::from_secs(10), request: Duration::from_secs(2) };
+    let lore = Lore::new(&http(addr), None, timeouts).unwrap();
+    let query = TreeQuery {
+        branch_id: Bytes::from_static(b"main"),
+        number: 1,
+        path_prefix: Some("big".to_string()),
+        last_revision: false,
+    };
+
+    // The stream keeps sending past the level and never ends; once it has sent the level the
+    // clock is paused, so it jumps between the fake's messages and the lookup's deadlines.
+    let begun = tokio::time::Instant::now();
+    let lookup = lore.find(&REPO, TOKEN, query, |node| node.path == "big/gone.txt");
+    let drained = async {
+        while !fake.state.lock().unwrap().drained.contains(&0) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::pause();
+    };
+    let (answer, ()) = tokio::join!(lookup, drained);
+    assert!(matches!(answer, Ok(Lookup::TooLarge)), "{answer:?}");
+    // The scan's 5 s is cut to half the 2 s bound: a lookup that ran to the bound would end at 2 s.
+    let took = begun.elapsed();
+    assert!(took < Duration::from_millis(1500), "{took:?}");
 }
 
 #[tokio::test]

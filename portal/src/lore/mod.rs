@@ -55,10 +55,11 @@ pub(crate) const LISTING_CAP: usize = 1000;
 /// not without end: past this many it answers [`Lookup::TooLarge`].
 pub(crate) const SCAN_BOUND: usize = 1_000_000;
 
-/// The longest [`Lore::find`] reads one level's stream before it gives up with [`Lookup::TooLarge`].
-/// It is shorter than the request bound (10 s in [`Timeouts::DEFAULT`]) so a level too large to read
-/// in time ends as too large to search; under the request bound alone it would end as a loreserver
-/// that does not answer, the retry page, and a retry would read the same level again.
+/// The longest [`Lore::find`] reads one level's stream, counted from loreserver's answer to the call,
+/// before it gives up with [`Lookup::TooLarge`]. It is shorter than the request bound (10 s in
+/// [`Timeouts::DEFAULT`]) so a level too large to read in time ends as too large to search; under the
+/// request bound alone it would end as a loreserver that does not answer, the retry page, and a retry
+/// would read the same level again.
 pub(crate) const SCAN_TIME: Duration = Duration::from_secs(5);
 
 /// A listing read up to [`LISTING_CAP`] entries; `cut` when the server had more.
@@ -153,7 +154,7 @@ pub(crate) enum Lookup {
     /// The level was read whole and no node of this repository matched.
     Missing,
     /// No node matched within the level's first [`Lore::scan_bound`] messages, or before the
-    /// lookup's own deadline ([`SCAN_TIME`]) passed.
+    /// lookup's own deadline ([`Lore::find`]) passed while the level was still streaming.
     TooLarge,
 }
 
@@ -191,8 +192,8 @@ pub(crate) struct Lore {
     request: Duration,
     /// The most messages [`Lore::find`] reads of one level: [`SCAN_BOUND`], smaller in tests.
     pub(crate) scan_bound: usize,
-    /// How long [`Lore::find`] reads: [`SCAN_TIME`], at most half the request bound so it always
-    /// ends first.
+    /// How long [`Lore::find`] reads once loreserver has answered the call: [`SCAN_TIME`], at most
+    /// half the request bound, so a level that opens in the first half is judged by its scan.
     scan_time: Duration,
 }
 
@@ -321,10 +322,13 @@ impl Lore {
 
     /// The first node of this repository that `wanted` accepts in the folder level `query` names,
     /// read with the request [`Lore::tree`] sends and kept by no listing: the stream is read until
-    /// the match, past [`LISTING_CAP`], up to [`Lore::scan_bound`] messages and until [`SCAN_TIME`]
-    /// after the call began, whichever comes first: either answers [`Lookup::TooLarge`]. A link
-    /// mount and a node of a linked repository are never returned ([`linked`]). The level is asked
-    /// for without attribution, whatever `query` says: keeping the revisions it streams would grow
+    /// the match, past [`LISTING_CAP`], up to [`Lore::scan_bound`] messages (then
+    /// [`Lookup::TooLarge`]) and for [`Lore::scan_time`] after loreserver answered the call, cut to
+    /// the request bound. A stream still sending when that time runs out is a level too large to
+    /// search ([`Lookup::TooLarge`]); one silent for the last fifth of it, or silent throughout, is a
+    /// loreserver that stopped answering ([`LoreError::Unavailable`], the retry page). A link mount
+    /// and a node of a linked repository are never returned ([`linked`]). The level is asked for
+    /// without attribution, whatever `query` says: keeping the revisions it streams would grow
     /// with it.
     pub(crate) async fn find(
         &self,
@@ -336,13 +340,24 @@ impl Lore {
         let query = TreeQuery { last_revision: false, ..query };
         let request = self.request(tree_request(query), Some(repository), token)?;
         let mut client = ThinClientServiceClient::new(self.channel.clone());
-        let bound = self.scan_bound;
-        let deadline = tokio::time::Instant::now() + self.scan_time;
+        let (bound, scan_time, request_bound) = (self.scan_bound, self.scan_time, self.request);
+        let started = tokio::time::Instant::now();
         self.bounded(async move {
             let mut stream = client.revision_tree(request).await?.into_inner();
+            // The scan's clock starts once the call is answered, so a slow answer is not charged to
+            // the level. It is cut to the request bound, which `bounded` started after `started`
+            // and polls after this future, so the scan's own answer always wins over `Timeout`.
+            let opened = tokio::time::Instant::now();
+            let deadline = (opened + scan_time).min(started + request_bound);
+            // A stall and a large level both run the scan out of time; what tells them apart is
+            // whether a message arrived in the last fifth of the scan time (1 s by default): still
+            // streaming is too large; silent, or nothing sent at all, is a loreserver that stopped.
+            let quiet = scan_time / 5;
+            let mut last = None;
             let scan = async {
                 let mut read = 0usize;
                 while let Some(answer) = stream.message().await? {
+                    last = Some(tokio::time::Instant::now());
                     read += 1;
                     if read > bound {
                         return Ok(Lookup::TooLarge);
@@ -355,7 +370,14 @@ impl Lore {
                 }
                 Ok::<_, Status>(Lookup::Missing)
             };
-            tokio::time::timeout_at(deadline, scan).await.unwrap_or(Ok(Lookup::TooLarge))
+            let scanned = tokio::time::timeout_at(deadline, scan).await;
+            match scanned {
+                Ok(answer) => answer,
+                Err(_) if last.is_some_and(|at| deadline.saturating_duration_since(at) < quiet) => {
+                    Ok(Lookup::TooLarge)
+                }
+                Err(_) => Err(Status::unavailable("the level stopped streaming")),
+            }
         })
         .await
     }

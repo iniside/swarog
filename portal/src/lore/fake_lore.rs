@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use futures::{Stream, StreamExt as _};
 use hyper_util::rt::{TokioExecutor, TokioIo};
@@ -80,9 +81,12 @@ pub(crate) struct State {
     pub(crate) refuse: Option<Code>,
     /// Every call is taken and never answered.
     pub(crate) stall: bool,
-    /// Every `RevisionTree` stream sends `tree` and then never ends.
+    /// Every `RevisionTree` stream sends `tree` and then never ends, silent.
     pub(crate) endless_tree: bool,
-    /// The indexes in `trees` of the endless `RevisionTree` streams that have sent all of `tree`.
+    /// Every `RevisionTree` stream sends `tree` and then an empty message every 10 ms, never ending.
+    pub(crate) trickling_tree: bool,
+    /// The indexes in `trees` of the endless or trickling `RevisionTree` streams that have sent all of
+    /// `tree`.
     pub(crate) drained: Vec<usize>,
     pub(crate) seen: Vec<Seen>,
 }
@@ -329,16 +333,24 @@ impl ThinClientService for FakeLore {
         self.take("RevisionTree", &request).await?;
         let mut state = self.state.lock().unwrap();
         state.trees.push(request.get_ref().clone());
-        let (call, tree, endless) = (state.trees.len() - 1, state.tree.clone(), state.endless_tree);
+        let (call, tree) = (state.trees.len() - 1, state.tree.clone());
+        let (endless, trickling) = (state.endless_tree, state.trickling_tree);
         drop(state);
-        if !endless {
+        if !endless && !trickling {
             return Ok(Response::new(stream(tree)));
         }
         let shared = Arc::clone(&self.state);
-        let tail = futures::stream::once(async move { shared.lock().unwrap().drained.push(call) })
-            .filter_map(|()| async { None })
-            .chain(futures::stream::pending());
-        Ok(Response::new(Box::pin(stream(tree).chain(tail))))
+        let drained = futures::stream::once(async move { shared.lock().unwrap().drained.push(call) })
+            .filter_map(|()| async { None });
+        let tail: Boxed<thin::RevisionTreeResponse> = if trickling {
+            Box::pin(futures::stream::unfold((), |()| async {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                Some((Ok(thin::RevisionTreeResponse::default()), ()))
+            }))
+        } else {
+            Box::pin(futures::stream::pending())
+        };
+        Ok(Response::new(Box::pin(stream(tree).chain(drained).chain(tail))))
     }
 
     async fn content_diff(&self, _: Request<thin::ContentDiffRequest>) -> Answer<Self::ContentDiffStream> {

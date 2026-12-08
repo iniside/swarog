@@ -187,27 +187,44 @@ fn lookup_drained(fake: &FakeLore) -> bool {
     fake.state.lock().unwrap().drained.contains(&1)
 }
 
-#[tokio::test]
-async fn a_lookup_that_runs_out_of_time_says_the_folder_is_too_large_not_that_lore_is_not_answering() {
-    let issuer = FakeIssuer::start().await;
-    let fake = big_folder(node("big/past.txt", 0));
-    fake.state.lock().unwrap().endless_tree = true;
-    let (app, session) = portal(&issuer, &fake).await;
+/// The page for a missing file of `fake`'s big folder, whose lookup stream never ends: once it has
+/// sent the whole level only a deadline ends the lookup, and the paused clock then jumps to the
+/// earliest one instead of a real wait.
+async fn page_past_the_level(issuer: &FakeIssuer, fake: &FakeLore) -> (StatusCode, String) {
+    let (app, session) = portal(issuer, fake).await;
     let path = format!("/r/{REPO}/blob/big/gone.txt");
     let request = tokio::spawn(async move { page(&app, &path, &session).await });
-    // Once the lookup's stream has sent the whole level it never ends, so only a deadline ends the
-    // lookup; the paused clock then jumps to the earliest one instead of a real wait.
     let drained = async {
-        while !lookup_drained(&fake) {
+        while !lookup_drained(fake) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     };
     tokio::time::timeout(Duration::from_secs(30), drained).await.expect("the lookup streamed the level");
     tokio::time::pause();
-    let (status, body) = request.await.unwrap();
+    request.await.unwrap()
+}
+
+#[tokio::test]
+async fn a_lookup_still_streaming_when_its_time_runs_out_says_the_folder_is_too_large() {
+    let issuer = FakeIssuer::start().await;
+    let fake = big_folder(node("big/past.txt", 0));
+    fake.state.lock().unwrap().trickling_tree = true;
+    let (status, body) = page_past_the_level(&issuer, &fake).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert!(body.contains("This folder is too large to search"), "{body}");
     assert!(!body.contains("Lore is not answering"), "{body}");
+    assert!(!methods(&fake).contains(&"Get"), "{:?}", fake.seen());
+}
+
+#[tokio::test]
+async fn a_lookup_whose_stream_stalls_is_the_retry_page_not_a_folder_too_large() {
+    let issuer = FakeIssuer::start().await;
+    let fake = big_folder(node("big/past.txt", 0));
+    fake.state.lock().unwrap().endless_tree = true;
+    let (status, body) = page_past_the_level(&issuer, &fake).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(body.contains("Lore is not answering"), "{body}");
+    assert!(!body.contains("too large to search"), "{body}");
     assert!(!methods(&fake).contains(&"Get"), "{:?}", fake.seen());
 }
 

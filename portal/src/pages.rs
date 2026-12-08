@@ -333,7 +333,7 @@ pub(crate) fn files(input: FolderInput<'_>) -> FilesPage {
         summary,
         cap: CAP,
         cut: tree.listing.cut,
-        // A cut level may hold its README past the cut: the page then claims none.
+        // A cut level may hold a README past its cut, so only a level read whole says it has none.
         no_readme: readme.is_none() && !tree.listing.cut,
         readme_unchecked: readme_node.is_none() && tree.listing.cut,
         readme: readme.map(crate::markdown::render),

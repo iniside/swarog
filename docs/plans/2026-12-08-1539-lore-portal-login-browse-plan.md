@@ -126,6 +126,8 @@ Workspace:
   under the D7 rule; a binary change shows sizes only.
 - **D9 README.** A folder view renders `README.md` (case-insensitive) from that folder with pulldown-cmark, raw
   HTML escaped, links not rewritten.
+  Erratum (2026-12-08, step 5a review): a folder cut at the listing cap shows no README past its cut; the page says
+  the folder is too large to check for a README (D11 Q9).
 - **D2b Standalone.** The portal is its own binary, outside devctl, verifyctl, the installer and the Swarog fleets
   (owner Q2).
 - **D10 Config** is typed and read once in the portal's `main`: issuer URL, client id, client secret (from env, never
