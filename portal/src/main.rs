@@ -20,6 +20,10 @@ mod views;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use axum::extract::Request;
+use axum::http::{header, HeaderValue};
+use axum::middleware::Next;
+use axum::response::Response;
 use axum::routing::get;
 use axum::{middleware, Router};
 
@@ -89,7 +93,38 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
         .merge(signed_in)
         .merge(auth::routes::routes())
         .merge(assets::routes())
+        .layer(middleware::from_fn(security_headers))
         .with_state(portal)
+}
+
+/// The Content-Security-Policy of every response (D12 Q20), the least the pages need:
+/// - `default-src 'self'`: fetches, fonts, frames and whatever is not named below come from the
+///   portal only;
+/// - `script-src 'self'`: only `/assets/boot.js`; no inline script or event-handler attribute
+///   runs, so markup a README, a file name or a commit message smuggles in cannot run script;
+/// - `style-src 'self' 'unsafe-inline'`: the two stylesheets, the templates' `<style>` blocks and
+///   `style` attributes (the mockups' markup) and the account-menu style `boot.js` adds;
+/// - `img-src 'self' https:`: a README's images on other HTTPS hosts (their sources are not
+///   rewritten); `data:` stays out, the README renderer neutralises it anyway;
+/// - `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'`: no plugin, no `<base>`
+///   re-rooting relative links, no page framed by another site.
+///
+/// `form-action` is left unset: the sign-in form posts to `/login`, which redirects to the issuer,
+/// and browsers hold a form's redirects to `form-action` too.
+const CONTENT_SECURITY_POLICY: &str = concat!(
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https:; ",
+    "object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+);
+
+/// Sets `Referrer-Policy: same-origin` (a link out of the portal does not carry a repository's
+/// path) and the Content-Security-Policy on every response: pages, state pages, sign-in, redirects,
+/// assets and the router's own 404.
+async fn security_headers(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
+    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CONTENT_SECURITY_POLICY));
+    response
 }
 
 /// Liveness: the process serves requests. It checks neither the issuer nor loreserver.

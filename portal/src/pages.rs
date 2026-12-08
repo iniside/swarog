@@ -336,7 +336,7 @@ pub(crate) fn files(input: FolderInput<'_>) -> FilesPage {
         // A cut level may hold a README past its cut, so only a level read whole says it has none.
         no_readme: readme.is_none() && !tree.listing.cut,
         readme_unchecked: readme_node.is_none() && tree.listing.cut,
-        readme: readme.map(crate::markdown::render),
+        readme: readme.map(|source| crate::markdown::render(source, &repo.href, folder)),
         readme_href: readme_node.map(|n| format!("{}/blob/{}", repo.href, encode_path(&n.path))),
         readme_name: readme_node.map(|n| base_name(&n.path).to_string()),
         user,
@@ -476,7 +476,7 @@ pub(crate) fn file_asset(input: FileInput<'_>, reason: &'static str, lock: LockV
 pub(crate) struct StatePage {
     title: &'static str,
     user: User,
-    /// "denied" (not found), "err" (unavailable or failed).
+    /// "denied" (not found, too large to search), "err" (unavailable or failed), "empty".
     kind: &'static str,
     heading: &'static str,
     detail: &'static str,
@@ -494,6 +494,9 @@ pub(crate) fn state(user: User, kind: StateKind) -> StatePage {
         }
         StateKind::Failed => {
             ("err", "Could not load this page", "The request failed. Try again, or ask a lead if it persists.", true)
+        }
+        StateKind::Empty => {
+            ("empty", "This repository is empty", "Nothing has been pushed to its default branch yet.", false)
         }
         StateKind::PastCut => (
             "denied",
@@ -515,6 +518,8 @@ pub(crate) enum StateKind {
     /// [`crate::lore::SCAN_BOUND`] messages or within [`crate::lore::SCAN_TIME`] either: the
     /// folder is too large to search.
     PastCut,
+    /// The default branch names no revision: nothing was pushed to the repository.
+    Empty,
 }
 
 #[cfg(test)]

@@ -16,7 +16,7 @@ use serde::Serialize;
 
 use crate::lore::browse::{self, BrowseError, Repo};
 use crate::lore::content::Content;
-use crate::lore::{BranchQuery, ListedRepository, Listing, Lookup, RepositoryId, Tree, TreeQuery};
+use crate::lore::{unpushed, BranchQuery, ListedRepository, Listing, Lookup, RepositoryId, Tree, TreeQuery};
 use crate::history_pages;
 use crate::pages::{self, FileInput, FolderInput, RepoView, StateKind};
 use crate::session::Session;
@@ -58,8 +58,9 @@ pub(crate) fn failed(portal: &Portal, session: &Session, error: &BrowseError) ->
         BrowseError::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, StateKind::Unavailable),
         BrowseError::Failed(_) => (StatusCode::INTERNAL_SERVER_ERROR, StateKind::Failed),
         BrowseError::PastCut => (StatusCode::NOT_FOUND, StateKind::PastCut),
+        BrowseError::Empty => (StatusCode::OK, StateKind::Empty),
     };
-    if !matches!(error, BrowseError::NotFound | BrowseError::PastCut) {
+    if !matches!(error, BrowseError::NotFound | BrowseError::PastCut | BrowseError::Empty) {
         tracing::warn!("a Lore page failed: {error}");
     }
     state_page(portal, session, kind, status)
@@ -123,19 +124,24 @@ impl Opened<'_> {
         RepoView::new(&self.listed, &self.branches, &portal.config.clone_host)
     }
 
-    /// The query of one folder level of the default branch's tip, with each entry's last revision.
-    /// Every tree request of a page names the revision the branch's `latest` named when the page
-    /// opened it, so a push between two requests cannot hand a later one another tree: one whose own
-    /// directory became a mount would stream the linked repository's links as this one's.
-    fn query(&self, folder: &Reached) -> TreeQuery {
-        TreeQuery {
+    /// The query of one folder level of the revision pinned when the page opened, with each entry's
+    /// last revision. Every tree request of a page names the revision the default branch's `latest`
+    /// named when the page opened it, so a push between two requests cannot hand a later one another
+    /// tree: one whose own directory became a mount would stream the linked repository's links as
+    /// this one's. A branch nothing was pushed to names no revision, and loreserver refuses the tree
+    /// of a zeroed one: the repository is empty, [`BrowseError::Empty`], and no request is made.
+    fn query(&self, folder: &Reached) -> Result<TreeQuery, BrowseError> {
+        if unpushed(&self.default_branch.latest) {
+            return Err(BrowseError::Empty);
+        }
+        Ok(TreeQuery {
             revision: self.default_branch.latest.clone(),
             path_prefix: (!folder.0.is_empty()).then(|| folder.0.clone()),
             last_revision: true,
-        }
+        })
     }
 
-    /// `folder` of the default branch's tip, reached from the root one own directory at a time:
+    /// `folder` of the revision pinned when the page opened, reached from the root one own directory at a time:
     /// each level is read only once its parent listed it as a directory of this repository, so no
     /// request names a prefix under a link mount (D12 Q19). loreserver walks such a prefix inside
     /// the linked repository and never streams the mount, so a stream could not tell its nodes from
@@ -150,7 +156,7 @@ impl Opened<'_> {
         for (end, _) in folder.match_indices('/').chain([(folder.len(), "")]) {
             let path = &folder[..end];
             let own_dir = |node: &TreeNode| node.node_type == NodeType::Directory as i32 && node.path == path;
-            match self.repo.find(self.query(&reached), own_dir).await? {
+            match self.repo.find(self.query(&reached)?, own_dir).await? {
                 Lookup::Found(_) => reached = Reached(path.to_string()),
                 Lookup::Missing => return Err(BrowseError::NotFound),
                 Lookup::TooLarge => return Err(BrowseError::PastCut),
@@ -159,16 +165,16 @@ impl Opened<'_> {
         Ok(reached)
     }
 
-    /// One folder level of the default branch's tip, with each entry's last revision.
+    /// One folder level of the revision pinned when the page opened, with each entry's last revision.
     async fn level(&self, folder: &Reached) -> Result<Tree, BrowseError> {
-        self.repo.tree(self.query(folder)).await
+        self.repo.tree(self.query(folder)?).await
     }
 
     /// The first node `wanted` accepts in `folder`'s level, searched past the cut a listing
     /// stops at (D11 Q9 caps what a listing shows, not which file a URL reaches); see
     /// [`crate::lore::Lore::find`].
     async fn find(&self, folder: &Reached, wanted: impl Fn(&TreeNode) -> bool) -> Result<Lookup, BrowseError> {
-        self.repo.find(self.query(folder), wanted).await
+        self.repo.find(self.query(folder)?, wanted).await
     }
 }
 

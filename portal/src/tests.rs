@@ -104,6 +104,20 @@ async fn get(path: &str) -> axum::response::Response {
 }
 
 #[tokio::test]
+async fn every_response_carries_the_referrer_policy_and_the_content_security_policy() {
+    // A page behind the session check without a session, a sign-in route, an asset, the health
+    // route and a path no route serves.
+    for path in ["/", "/r/0123456789abcdef0123456789abcdef", "/login", "/assets/boot.js", "/healthz", "/nope"] {
+        let response = get(path).await;
+        let headers = response.headers();
+        assert_eq!(headers.get(header::REFERRER_POLICY).map(|v| v.to_str().unwrap()), Some("same-origin"), "{path}");
+        let policy = headers.get(header::CONTENT_SECURITY_POLICY).map(|v| v.to_str().unwrap()).unwrap_or_default();
+        assert!(policy.contains("script-src 'self';"), "{path}: {policy}");
+        assert!(policy.contains("frame-ancestors 'none'") && !policy.contains("form-action"), "{path}: {policy}");
+    }
+}
+
+#[tokio::test]
 async fn healthz_answers_200() {
     assert_eq!(get("/healthz").await.status(), StatusCode::OK);
 }

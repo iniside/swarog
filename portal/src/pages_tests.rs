@@ -164,6 +164,17 @@ fn a_link_row_has_no_last_change_cells_and_a_folder_has_an_up_row_and_crumbs() {
     assert!(page.contains(r#"<span class="sz"></span><span class="when"></span>"#), "{page}");
 }
 
+#[test]
+fn a_folders_readme_links_resolve_against_that_folder() {
+    let known = [repo(1, "ashfall-game", "game")];
+    let tree = tree(vec![node("Content/README.md", NodeType::File, 10, 1)], false);
+    let model = pages::files(folder_input(&tree, "Content", &known, Some("[m](Maps/a.md) [up](../)")));
+    let page = render("repo-folder.html", &model);
+    let repo_href = format!("/r/{}", id(1).hex());
+    assert!(page.contains(&format!(r#"<a href="{repo_href}/blob/Content/Maps/a.md">m</a>"#)), "{page}");
+    assert!(page.contains(&format!(r#"<a href="{repo_href}">up</a>"#)), "{page}");
+}
+
 fn file_input<'a>(tree: &'a Tree, node: &'a TreeNode, path: &'a str, known: &'a [ListedRepository]) -> FileInput<'a> {
     FileInput { user: user(), repo: view(&known[0]), path, tree, node, now_ms: NOW }
 }
@@ -258,6 +269,7 @@ fn the_state_pages_say_what_failed_and_the_shell_has_the_account_menu() {
         (StateKind::Unavailable, "Lore is not answering", true),
         (StateKind::Failed, "Could not load this page", true),
         (StateKind::PastCut, "This folder is too large to search", false),
+        (StateKind::Empty, "This repository is empty", false),
     ] {
         let page = render("state.html", &pages::state(user(), kind));
         assert!(page.contains(heading), "{page}");

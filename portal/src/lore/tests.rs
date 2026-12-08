@@ -41,6 +41,11 @@ fn http(addr: SocketAddr) -> Url {
     Url::parse(&format!("http://{addr}")).unwrap()
 }
 
+/// A tree query of the root level of a pushed revision.
+fn pinned() -> TreeQuery {
+    TreeQuery { revision: Bytes::from_static(&[1; 32]), ..Default::default() }
+}
+
 fn lore_at(addr: SocketAddr) -> Lore {
     Lore::new(&http(addr), None, Timeouts::DEFAULT).unwrap()
 }
@@ -221,7 +226,7 @@ async fn a_link_mount_is_a_link_and_nothing_of_a_linked_repository_is_kept_or_re
     ];
     let lore = lore_at(fake.serve(None).await);
 
-    let tree = lore.tree(&REPO, TOKEN, TreeQuery::default()).await.unwrap();
+    let tree = lore.tree(&REPO, TOKEN, pinned()).await.unwrap();
     let lib = Link { path: "lib".to_string(), repository: Some(LINKED), tracking: true };
     let art = Link { path: "art".to_string(), repository: None, tracking: false };
     let docs = tree_node("docs", NodeType::Directory, 0);
@@ -250,14 +255,14 @@ async fn only_a_mount_of_the_browsed_repository_is_a_link_and_no_linked_node_is_
     ];
     let lore = lore_at(fake.serve(None).await);
 
-    let tree = lore.tree(&REPO, TOKEN, TreeQuery::default()).await.unwrap();
+    let tree = lore.tree(&REPO, TOKEN, pinned()).await.unwrap();
     let lib = Link { path: "lib".to_string(), repository: Some(LINKED), tracking: false };
     let zero = Link { path: "zero".to_string(), repository: None, tracking: false };
     let library = tree_node("library", NodeType::Directory, 0);
     let expected = vec![TreeEntry::Link(lib), TreeEntry::Link(zero), TreeEntry::Node(library)];
     assert_eq!(tree.listing.entries, expected);
 
-    let readme = lore.find(&REPO, TOKEN, TreeQuery::default(), |node| node.path.ends_with("README.md")).await;
+    let readme = lore.find(&REPO, TOKEN, pinned(), |node| node.path.ends_with("README.md")).await;
     assert!(matches!(readme, Ok(Lookup::Missing)), "{readme:?}");
 }
 
@@ -287,7 +292,7 @@ async fn every_listing_keeps_the_cap_whole_and_cuts_one_more() {
         let branches = lore.branches(&REPO, TOKEN).await.unwrap();
         assert_eq!((branches.entries.len(), branches.cut), (LISTING_CAP, cut), "branches of {count}");
         assert_eq!(branches.entries.last().unwrap().name, format!("b{}", LISTING_CAP - 1));
-        let tree = lore.tree(&REPO, TOKEN, TreeQuery::default()).await.unwrap().listing;
+        let tree = lore.tree(&REPO, TOKEN, pinned()).await.unwrap().listing;
         assert_eq!((tree.entries.len(), tree.cut), (LISTING_CAP, cut), "a tree level of {count}");
     }
 }
@@ -309,7 +314,7 @@ async fn permission_denied_and_not_found_are_not_found_and_unavailable_is_the_re
             lore.repositories("login-token").await.map(drop),
             lore.branches(&REPO, TOKEN).await.map(drop),
             lore.branch(&REPO, TOKEN, BranchQuery::Name("main".to_string())).await.map(drop),
-            lore.tree(&REPO, TOKEN, TreeQuery::default()).await.map(drop),
+            lore.tree(&REPO, TOKEN, pinned()).await.map(drop),
             lore.revision(&REPO, TOKEN, RevisionRef::Signature(Bytes::from_static(b"rev-7"))).await.map(drop),
             lore.diff(&REPO, TOKEN, RevisionRef::Signature(Bytes::new()), RevisionRef::Signature(Bytes::new()))
                 .await
@@ -323,6 +328,7 @@ async fn permission_denied_and_not_found_are_not_found_and_unavailable_is_the_re
                 BrowseError::Unavailable(_) => "retry",
                 BrowseError::Failed(_) => "failed",
                 BrowseError::PastCut => "past the cut",
+                BrowseError::Empty => "empty",
             };
             assert_eq!(shown, page, "{code:?}");
         }
@@ -543,7 +549,7 @@ async fn a_session_lists_with_its_login_token_and_reads_a_repository_with_its_ex
     let repo = Repo::open(&portal, &session, REPO, Instant::now()).await.unwrap();
     repo.branches().await.unwrap();
     repo.branch(BranchQuery::Name("main".to_string())).await.unwrap();
-    repo.tree(TreeQuery::default()).await.unwrap();
+    repo.tree(pinned()).await.unwrap();
     let readme = Address { hash: Bytes::from_static(&[7; 32]), context: Bytes::new() };
     assert_eq!(repo.content(readme).await.unwrap(), Content::Bytes(b"# game".to_vec()));
     let rev = || RevisionRef::Signature(Bytes::from_static(b"tip-signature"));

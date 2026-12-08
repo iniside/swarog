@@ -195,9 +195,9 @@ async fn branches(
         // shown without them, and only the first MAX_BRANCH_DETAIL branches are read.
         let details = opened.branches.entries.iter().take(MAX_BRANCH_DETAIL).map(|branch| async {
             // A branch's head is the revision its `latest` names: a fresh branch has no revision of
-            // its own, so a walk of its history finds none.
+            // its own, so a walk of its history finds none. A branch nothing was pushed to names none.
             let head = async {
-                if branch.latest.is_empty() {
+                if crate::lore::unpushed(&branch.latest) {
                     return None;
                 }
                 match opened.repo.revision(RevisionRef::Signature(branch.latest.clone())).await {

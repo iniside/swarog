@@ -338,6 +338,12 @@ impl ThinClientService for FakeLore {
 
     async fn revision_tree(&self, request: Request<thin::RevisionTreeRequest>) -> Answer<Self::RevisionTreeStream> {
         self.take("RevisionTree", &request).await?;
+        // loreserver resolves the revision first and refuses a zeroed one.
+        if let Some(thin::revision_tree_request::Query::Signature(signature)) = &request.get_ref().query {
+            if super::unpushed(signature) {
+                return Err(Status::invalid_argument("Cannot get the tree of a zeroed revision"));
+            }
+        }
         let (call, tree, endless, late) = {
             let mut state = self.state.lock().unwrap();
             state.trees.push(request.get_ref().clone());

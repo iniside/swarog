@@ -1,7 +1,8 @@
 //! The browse routes end to end over the fake issuer and the fake loreserver: a path that is not
 //! clean, a repository the user may not read, a path under a link mount, a file past the cut of its
 //! folder's level and a lookup there that runs out of time, a cut folder's README, a fresh branch's
-//! head, and a history page continued from a revision that is not the default branch's.
+//! head, a history page continued from a revision that is not the default branch's, and an empty
+//! repository.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -67,7 +68,12 @@ fn lore(tree: Vec<RevisionTreeResponse>) -> FakeLore {
         default_branch_name: "main".to_string(),
         ..Default::default()
     }];
-    let main = Branch { id: Bytes::from_static(b"main-id"), name: "main".to_string(), ..Default::default() };
+    let main = Branch {
+        id: Bytes::from_static(b"main-id"),
+        name: "main".to_string(),
+        latest: Bytes::from_static(&[1; 32]),
+        ..Default::default()
+    };
     state.branches = vec![main];
     state.tree = tree;
     drop(state);
@@ -255,7 +261,8 @@ async fn a_cut_folder_shows_no_readme_past_its_cut_and_never_searches_for_one() 
     let (status, body) = page(&app, &format!("/r/{REPO}/tree/big"), &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("This folder is too large to check for a README"), "{body}");
-    assert!(!body.contains("ReadMe.md") && !body.contains(">big</h1>"), "the README is neither named nor shown: {body}");
+    let named = body.contains("ReadMe.md") || body.contains(">big</h1>");
+    assert!(!named, "the README is neither named nor shown: {body}");
     // The root level is read to reach `big`, and `big` once, for its listing; nothing reads it past
     // the cut.
     assert_eq!(fake.state.lock().unwrap().trees.len(), 2);
@@ -307,6 +314,29 @@ async fn a_folder_or_file_whose_parent_level_is_too_large_to_search_says_so() {
     }
     let asked: Vec<_> = fake.state.lock().unwrap().trees.iter().map(|t| t.path_prefix.clone()).collect();
     assert!(asked.iter().all(Option::is_none), "only the root level is read: {asked:?}");
+}
+
+#[tokio::test]
+async fn an_empty_repository_answers_the_empty_page_and_reads_no_tree() {
+    let issuer = FakeIssuer::start().await;
+    // loreserver's latest of a branch nothing was pushed to is 32 zero bytes; empty names none too.
+    for latest in [Bytes::from_static(&[0; 32]), Bytes::new()] {
+        let fake = lore(vec![node("a.txt", 0)]);
+        fake.state.lock().unwrap().branches[0].latest = latest.clone();
+        let (app, session) = portal(&issuer, &fake).await;
+        for path in ["", "/tree/docs", "/blob/a.txt", "/blob/docs/a.txt"] {
+            let (status, body) = page(&app, &format!("/r/{REPO}{path}"), &session).await;
+            assert_eq!(status, StatusCode::OK, "{latest:?} {path}: {body}");
+            assert!(body.contains("This repository is empty"), "{latest:?} {path}: {body}");
+        }
+        let (status, body) = page(&app, &format!("/r/{REPO}/history"), &session).await;
+        assert_eq!(status, StatusCode::OK, "{latest:?}: {body}");
+        assert!(body.contains("No revisions."), "{latest:?}: {body}");
+        let (status, body) = page(&app, &format!("/r/{REPO}/branches"), &session).await;
+        assert_eq!(status, StatusCode::OK, "{latest:?}: {body}");
+        let called = methods(&fake);
+        assert!(!called.contains(&"RevisionTree") && !called.contains(&"RevisionInfo"), "{latest:?}: {called:?}");
+    }
 }
 
 /// `lore` whose `main` names the revision `tip` as its latest.

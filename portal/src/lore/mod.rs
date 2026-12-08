@@ -132,6 +132,13 @@ pub(crate) struct TreeQuery {
     pub(crate) last_revision: bool,
 }
 
+/// Whether `signature` names no revision: loreserver answers the `latest` of a branch nothing was
+/// pushed to with 32 zero bytes (lore-revision `load_latest`) and refuses the tree of a zeroed
+/// revision; an empty signature names none either.
+pub(crate) fn unpushed(signature: &[u8]) -> bool {
+    signature.iter().all(|byte| *byte == 0)
+}
+
 /// One entry of a tree level: a node of this repository, or a link mount (D11 Q16).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum TreeEntry {
