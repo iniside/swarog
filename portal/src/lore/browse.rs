@@ -6,12 +6,12 @@
 use std::time::Instant;
 
 use lore_wire::lore::model::v1::{Address, Branch};
-use lore_wire::lore::thin_client::v1::Revision;
+use lore_wire::lore::thin_client::v1::{Revision, TreeNode};
 use tonic::codegen::Bytes;
 
 use super::content::Content;
 use super::history::{Diff, Divergence, HeldLock, History, HistoryQuery, RevisionRef};
-use super::{BranchQuery, ListedRepository, Listing, Lore, LoreError, RepositoryId, Tree, TreeQuery};
+use super::{BranchQuery, ListedRepository, Listing, Lookup, Lore, LoreError, RepositoryId, Tree, TreeQuery};
 use crate::auth::exchange::{repo_token, RepoError};
 use crate::session::Session;
 use crate::Portal;
@@ -88,6 +88,16 @@ impl<'a> Repo<'a> {
 
     pub(crate) async fn tree(&self, query: TreeQuery) -> Result<Tree, BrowseError> {
         Ok(self.lore.tree(&self.id, &self.token, query).await?)
+    }
+
+    /// The first node of this repository `wanted` accepts in the level `query` names; see
+    /// [`Lore::find`].
+    pub(crate) async fn find(
+        &self,
+        query: TreeQuery,
+        wanted: impl Fn(&TreeNode) -> bool,
+    ) -> Result<Lookup, BrowseError> {
+        Ok(self.lore.find(&self.id, &self.token, query, wanted).await?)
     }
 
     /// The content at `address`, a file node's, as D7 reads it.

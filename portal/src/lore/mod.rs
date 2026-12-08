@@ -50,6 +50,11 @@ pub(crate) const PARTITION_KEY: &str = "lore-partition-bin";
 /// D11 Q9); it stops reading the stream there and marks the listing cut.
 pub(crate) const LISTING_CAP: usize = 1000;
 
+/// The most messages [`Lore::find`] reads of one level's stream before it gives up. D11 Q9 caps what
+/// a listing shows, not which node a direct URL reaches, so a lookup reads past [`LISTING_CAP`], but
+/// not without end: past this many it answers [`Lookup::TooLarge`].
+pub(crate) const SCAN_BOUND: usize = 1_000_000;
+
 /// A listing read up to [`LISTING_CAP`] entries; `cut` when the server had more.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Listing<T> {
@@ -134,6 +139,17 @@ pub(crate) struct Tree {
     pub(crate) revisions: Vec<TreeRevision>,
 }
 
+/// What [`Lore::find`] made of a folder level.
+#[derive(Debug)]
+pub(crate) enum Lookup {
+    /// The first node of this repository in the level that matched.
+    Found(TreeNode),
+    /// The level was read whole and no node of this repository matched.
+    Missing,
+    /// No node matched within the level's first [`Lore::scan_bound`] messages.
+    TooLarge,
+}
+
 /// Why a loreserver call gave no answer, by the page it maps to (D6).
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum LoreError {
@@ -166,6 +182,8 @@ impl From<Status> for LoreError {
 pub(crate) struct Lore {
     channel: Channel,
     request: Duration,
+    /// The most messages [`Lore::find`] reads of one level: [`SCAN_BOUND`], smaller in tests.
+    pub(crate) scan_bound: usize,
 }
 
 impl Lore {
@@ -173,7 +191,8 @@ impl Lore {
     /// against the certificates of `ca_file` when given, else the OS trust store. Each call is
     /// bounded by `timeouts.request`, its dial by `timeouts.connect`. Needs a runtime.
     pub(crate) fn new(url: &Url, ca_file: Option<&Path>, timeouts: Timeouts) -> anyhow::Result<Lore> {
-        Ok(Lore { channel: channel::connect(url, ca_file, timeouts.connect)?, request: timeouts.request })
+        let channel = channel::connect(url, ca_file, timeouts.connect)?;
+        Ok(Lore { channel, request: timeouts.request, scan_bound: SCAN_BOUND })
     }
 
     /// The repositories `login_token` may read, with no partition: loreserver asks Swarog's
@@ -251,14 +270,7 @@ impl Lore {
         token: &str,
         query: TreeQuery,
     ) -> Result<Tree, LoreError> {
-        let identifier = RevisionIdentifier { branch_id: query.branch_id, number: query.number };
-        let message = RevisionTreeRequest {
-            path_prefix: query.path_prefix,
-            max_depth: Some(1),
-            include_last_revision: query.last_revision,
-            query: Some(revision_tree_request::Query::Identifier(identifier)),
-        };
-        let request = self.request(message, Some(repository), token)?;
+        let request = self.request(tree_request(query), Some(repository), token)?;
         let mut client = ThinClientServiceClient::new(self.channel.clone());
         self.bounded(async move {
             let mut stream = client.revision_tree(request).await?.into_inner();
@@ -296,6 +308,41 @@ impl Lore {
         .await
     }
 
+    /// The first node of this repository that `wanted` accepts in the folder level `query` names,
+    /// read with the request [`Lore::tree`] sends and kept by no listing: the stream is read until
+    /// the match, past [`LISTING_CAP`], up to [`Lore::scan_bound`] messages. A link mount and a node
+    /// of a linked repository are never returned ([`linked`]). The level is asked for without
+    /// attribution, whatever `query` says: keeping the revisions it streams would grow with it.
+    pub(crate) async fn find(
+        &self,
+        repository: &RepositoryId,
+        token: &str,
+        query: TreeQuery,
+        wanted: impl Fn(&TreeNode) -> bool,
+    ) -> Result<Lookup, LoreError> {
+        let query = TreeQuery { last_revision: false, ..query };
+        let request = self.request(tree_request(query), Some(repository), token)?;
+        let mut client = ThinClientServiceClient::new(self.channel.clone());
+        let bound = self.scan_bound;
+        self.bounded(async move {
+            let mut stream = client.revision_tree(request).await?.into_inner();
+            let mut read = 0usize;
+            while let Some(answer) = stream.message().await? {
+                read += 1;
+                if read > bound {
+                    return Ok(Lookup::TooLarge);
+                }
+                if let Some(Payload::Node(node)) = answer.payload {
+                    if linked::kind(node.node_type, node.link_repository_index) == Kind::Own && wanted(&node) {
+                        return Ok(Lookup::Found(node));
+                    }
+                }
+            }
+            Ok(Lookup::Missing)
+        })
+        .await
+    }
+
     /// `message` with the bearer and the partition of `repository` when given. It sends no
     /// `grpc-timeout`: tonic would enforce that one itself and answer `CANCELLED`, so
     /// [`Lore::bounded`] is the call's only bound.
@@ -319,5 +366,16 @@ impl Lore {
             Err(_) => Err(LoreError::Timeout),
             Ok(answer) => answer.map_err(LoreError::from),
         }
+    }
+}
+
+/// The `RevisionTree` request of the folder level `query` names: one level (`max_depth` 1, D11 Q9).
+fn tree_request(query: TreeQuery) -> RevisionTreeRequest {
+    let identifier = RevisionIdentifier { branch_id: query.branch_id, number: query.number };
+    RevisionTreeRequest {
+        path_prefix: query.path_prefix,
+        max_depth: Some(1),
+        include_last_revision: query.last_revision,
+        query: Some(revision_tree_request::Query::Identifier(identifier)),
     }
 }

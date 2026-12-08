@@ -170,10 +170,20 @@ fn revision_of<'a>(tree: &'a Tree, node: &TreeNode) -> Option<&'a Revision> {
         .and_then(|r| r.revision.as_deref())
 }
 
+/// Whether `node` is the file at `path`.
+pub(crate) fn is_file_at(node: &TreeNode, path: &str) -> bool {
+    node.node_type == NodeType::File as i32 && node.path == path
+}
+
+/// Whether `node` is a `README.md` (any case) file.
+pub(crate) fn is_readme(node: &TreeNode) -> bool {
+    node.node_type == NodeType::File as i32 && base_name(&node.path).eq_ignore_ascii_case("README.md")
+}
+
 /// The node of the file at `path` in `tree`, a level of its folder.
 pub(crate) fn file_node<'a>(tree: &'a Tree, path: &str) -> Option<&'a TreeNode> {
     tree.listing.entries.iter().find_map(|entry| match entry {
-        TreeEntry::Node(node) if node.node_type == NodeType::File as i32 && node.path == path => Some(node),
+        TreeEntry::Node(node) if is_file_at(node, path) => Some(node),
         _ => None,
     })
 }
@@ -181,11 +191,7 @@ pub(crate) fn file_node<'a>(tree: &'a Tree, path: &str) -> Option<&'a TreeNode> 
 /// The folder's `README.md` (any case) file node.
 pub(crate) fn readme_node(tree: &Tree) -> Option<&TreeNode> {
     tree.listing.entries.iter().find_map(|entry| match entry {
-        TreeEntry::Node(node)
-            if node.node_type == NodeType::File as i32 && base_name(&node.path).eq_ignore_ascii_case("README.md") =>
-        {
-            Some(node)
-        }
+        TreeEntry::Node(node) if is_readme(node) => Some(node),
         _ => None,
     })
 }
@@ -252,6 +258,8 @@ pub(crate) struct FolderInput<'a> {
     pub(crate) tree: &'a Tree,
     /// The repositories the user may read, to name a link's target.
     pub(crate) known: &'a [ListedRepository],
+    /// The folder's README node: in `tree`, or found past the cut of a cut level.
+    pub(crate) readme_node: Option<&'a TreeNode>,
     /// The README's markdown source, when the folder has one and it read as text.
     pub(crate) readme: Option<&'a str>,
     pub(crate) now_ms: u64,
@@ -259,7 +267,7 @@ pub(crate) struct FolderInput<'a> {
 
 /// The folder page (`repo-files.html` at the root, `repo-folder.html` below it).
 pub(crate) fn files(input: FolderInput<'_>) -> FilesPage {
-    let FolderInput { user, repo, folder, tree, known, readme, now_ms } = input;
+    let FolderInput { user, repo, folder, tree, known, readme_node, readme, now_ms } = input;
     let mut rows = Vec::new();
     for entry in &tree.listing.entries {
         rows.push(match entry {
@@ -312,7 +320,6 @@ pub(crate) fn files(input: FolderInput<'_>) -> FilesPage {
     } else {
         format!("{}/history?path={}", repo.href, encode_path(folder))
     };
-    let readme_node = readme_node(tree);
     FilesPage {
         title: repo.name.clone(),
         crumbs: crumbs(&repo, folder),
@@ -500,7 +507,8 @@ pub(crate) enum StateKind {
     NotFound,
     Unavailable,
     Failed,
-    /// A file not among the first entries of a level that was cut (D11 Q9).
+    /// A file not among the first entries of a cut level, and not found in the level's first
+    /// [`crate::lore::SCAN_BOUND`] messages either: the folder is too large to search.
     PastCut,
 }
 

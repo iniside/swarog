@@ -11,11 +11,12 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::{Extension, Router};
 use lore_wire::lore::model::v1::Branch;
+use lore_wire::lore::thin_client::v1::TreeNode;
 use serde::Serialize;
 
 use crate::lore::browse::{self, BrowseError, Repo};
 use crate::lore::content::Content;
-use crate::lore::{BranchQuery, ListedRepository, Listing, RepositoryId, Tree, TreeQuery};
+use crate::lore::{BranchQuery, ListedRepository, Listing, Lookup, RepositoryId, Tree, TreeQuery};
 use crate::history_pages;
 use crate::pages::{self, FileInput, FolderInput, RepoView, StateKind};
 use crate::session::Session;
@@ -121,16 +122,26 @@ impl Opened<'_> {
         RepoView::new(&self.listed, &self.branches, &portal.config.clone_host)
     }
 
+    /// The query of one folder level of the default branch's tip, with each entry's last revision.
+    fn query(&self, folder: &str) -> TreeQuery {
+        TreeQuery {
+            branch_id: self.default_branch.id.clone(),
+            number: 0,
+            path_prefix: (!folder.is_empty()).then(|| folder.to_string()),
+            last_revision: true,
+        }
+    }
+
     /// One folder level of the default branch's tip, with each entry's last revision.
     async fn level(&self, folder: &str) -> Result<Tree, BrowseError> {
-        self.repo
-            .tree(TreeQuery {
-                branch_id: self.default_branch.id.clone(),
-                number: 0,
-                path_prefix: (!folder.is_empty()).then(|| folder.to_string()),
-                last_revision: true,
-            })
-            .await
+        self.repo.tree(self.query(folder)).await
+    }
+
+    /// The first node `wanted` accepts in `folder`'s level, searched past the cut a listing
+    /// stops at (D11 Q9 caps what a listing shows, not which file a URL reaches); see
+    /// [`crate::lore::Lore::find`].
+    async fn find(&self, folder: &str, wanted: impl Fn(&TreeNode) -> bool) -> Result<Lookup, BrowseError> {
+        self.repo.find(self.query(folder), wanted).await
     }
 }
 
@@ -160,9 +171,26 @@ async fn folder_page(portal: &Portal, session: &Session, id: &str, folder: &str)
         if !folder.is_empty() && tree.listing.entries.is_empty() {
             return Err(BrowseError::NotFound);
         }
-        // A README that cannot be read leaves the folder without one; it never fails the page.
+        // A cut level may hold its README past the cut, so the level is searched for it. A README
+        // that cannot be found or read leaves the folder without one; it never fails the page.
+        let past_cut;
+        let readme_node = match pages::readme_node(&tree) {
+            Some(node) => Some(node),
+            None if tree.listing.cut => {
+                past_cut = match opened.find(folder, pages::is_readme).await {
+                    Ok(Lookup::Found(node)) => Some(node),
+                    Ok(Lookup::Missing | Lookup::TooLarge) => None,
+                    Err(error) => {
+                        tracing::warn!("the README could not be searched for: {error}");
+                        None
+                    }
+                };
+                past_cut.as_ref()
+            }
+            None => None,
+        };
         let mut readme = None;
-        if let Some(address) = pages::readme_node(&tree).and_then(|n| n.address.clone()) {
+        if let Some(address) = readme_node.and_then(|n| n.address.clone()) {
             match opened.repo.content(address).await {
                 Ok(Content::Bytes(bytes)) => readme = text(bytes).ok(),
                 Ok(_) => {}
@@ -175,6 +203,7 @@ async fn folder_page(portal: &Portal, session: &Session, id: &str, folder: &str)
             folder,
             tree: &tree,
             known: &opened.known,
+            readme_node,
             readme: readme.as_deref(),
             now_ms: now_ms(),
         });
@@ -198,11 +227,23 @@ async fn file(
     let built: Result<Built, BrowseError> = async {
         let opened = open(&portal, &session, &id).await?;
         let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-        let tree = opened.level(folder).await?;
+        let level = opened.level(folder).await?;
         // RevisionTree has no exact-node query (a `path_prefix` naming a file is refused), so the
-        // file is found in its folder's level; past a cut level its absence proves nothing (D11 Q9).
-        let Some(node) = pages::file_node(&tree, &path) else {
-            return if tree.listing.cut { Ok(Built::PastCut) } else { Err(BrowseError::NotFound) };
+        // file is found in its folder's level, and a cut level is searched on past its cut. A node
+        // found there comes without attribution: the search asks for none (Lore::find).
+        let unattributed = Tree::default();
+        let found;
+        let (tree, node) = match pages::file_node(&level, &path) {
+            Some(node) => (&level, node),
+            None if !level.listing.cut => return Err(BrowseError::NotFound),
+            None => match opened.find(folder, |node| pages::is_file_at(node, &path)).await? {
+                Lookup::Found(node) => {
+                    found = node;
+                    (&unattributed, &found)
+                }
+                Lookup::Missing => return Err(BrowseError::NotFound),
+                Lookup::TooLarge => return Ok(Built::PastCut),
+            },
         };
         let address = node.address.clone().ok_or_else(|| BrowseError::Failed("a file node has no address".into()))?;
         let content = opened.repo.content(address).await?;
@@ -210,7 +251,7 @@ async fn file(
             user: user(&session),
             repo: opened.view(&portal),
             path: &path,
-            tree: &tree,
+            tree,
             node,
             now_ms: now_ms(),
         };
@@ -246,7 +287,8 @@ async fn file(
 enum Built {
     Text(pages::FileTextPage),
     Asset(pages::FileAssetPage),
-    /// Not in the first [`crate::lore::LISTING_CAP`] entries of its folder's level.
+    /// Not in the first [`crate::lore::LISTING_CAP`] entries of its folder's level, nor in the
+    /// level's first [`crate::lore::SCAN_BOUND`] messages: the folder is too large to search.
     PastCut,
 }
 

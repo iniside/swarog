@@ -1,7 +1,7 @@
 //! The browse routes end to end over the fake issuer and the fake loreserver: a path that is not
-//! clean, a repository the user may not read, a path under a link mount, a file past the cut of its
-//! folder's level, a fresh branch's head, and a history page continued from a revision that is not
-//! the default branch's.
+//! clean, a repository the user may not read, a path under a link mount, a file or README past the
+//! cut of its folder's level, a fresh branch's head, and a history page continued from a revision
+//! that is not the default branch's.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{header, Request, StatusCode};
 use axum::response::Response;
 use axum::Router;
-use lore_wire::lore::model::v1::{Address, Branch, BranchPoint, Repository, RevisionIdentifier};
+use lore_wire::lore::model::v1::{Address, Branch, BranchPoint, Fragment, Repository, RevisionIdentifier};
 use lore_wire::lore::thin_client::v1::revision_tree_response::Payload;
 use lore_wire::lore::thin_client::v1::{NodeType, Revision, RevisionTreeResponse, TreeNode};
 use lore_wire::urc::model::Revision as ListedRevision;
@@ -24,7 +24,7 @@ use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_issuer::{FakeIssuer, HANDLE};
 use crate::lore::fake_lore::FakeLore;
-use crate::lore::LISTING_CAP;
+use crate::lore::{LISTING_CAP, SCAN_BOUND};
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
 use crate::{router, Portal};
 
@@ -62,11 +62,18 @@ fn lore(tree: Vec<RevisionTreeResponse>) -> FakeLore {
 
 /// The portal over `issuer` and `fake`, and the cookie of a session signed in there.
 async fn portal(issuer: &FakeIssuer, fake: &FakeLore) -> (Router, String) {
+    portal_scanning(issuer, fake, SCAN_BOUND).await
+}
+
+/// [`portal`] whose lookups past a cut read at most `scan_bound` messages of a level.
+async fn portal_scanning(issuer: &FakeIssuer, fake: &FakeLore, scan_bound: usize) -> (Router, String) {
     let addr = fake.serve(None).await;
     let mut vars = crate::tests::complete();
     vars.insert(config::ISSUER, issuer.issuer.to_string());
     vars.insert(config::LORE_GRPC_URL, format!("http://{addr}"));
-    let portal = Arc::new(Portal::new(crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap());
+    let mut portal = Portal::new(crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap();
+    portal.lore.scan_bound = scan_bound;
+    let portal = Arc::new(portal);
     let now = Instant::now();
     let expires = now + Duration::from_secs(900);
     let login = Login { access_token: issuer.mint_login(), refresh_token: None, expires };
@@ -144,18 +151,69 @@ async fn a_file_or_folder_under_a_link_mount_is_not_found_and_its_content_never_
     assert!(!methods(&fake).contains(&"Get"), "no content of a linked repository is read: {:?}", fake.seen());
 }
 
+/// A level of 1,500 files under `big/`, cut at [`LISTING_CAP`]; entry 1,200 is `at_1200`, and
+/// `big/f*.txt` with `*` an index fills the rest. The blob every node names reads `# big`.
+fn big_folder(at_1200: RevisionTreeResponse) -> FakeLore {
+    let mut level: Vec<_> = (0..1500).map(|i| node(&format!("big/f{i:04}.txt"), 0)).collect();
+    level[1200] = at_1200;
+    assert!(LISTING_CAP < 1200);
+    let fake = lore(level);
+    let blob = Fragment { flags: 0, size_payload: 5, size_content: 5 };
+    fake.state.lock().unwrap().blobs.insert(vec![7; 32], (blob, b"# big".to_vec()));
+    fake
+}
+
 #[tokio::test]
-async fn a_file_past_the_cut_of_its_folder_says_so_and_a_missing_file_of_a_whole_folder_is_not_found() {
+async fn a_file_past_the_cut_of_its_folder_opens_and_a_missing_one_is_not_found() {
     let issuer = FakeIssuer::start().await;
-    let mut cut: Vec<_> = (0..LISTING_CAP).map(|i| node(&format!("big/f{i:04}.txt"), 0)).collect();
-    cut.push(node("big/past.txt", 0));
-    let fake = lore(cut);
+    let fake = big_folder(node("big/past.txt", 0));
     let (app, session) = portal(&issuer, &fake).await;
+    let (status, body) = page(&app, &format!("/r/{REPO}/blob/big/past.txt"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("past.txt") && body.contains("# big"), "{body}");
+    assert!(methods(&fake).contains(&"Get"), "{:?}", fake.seen());
+    // The search past the cut reads the same one level, without attribution.
+    let search = fake.state.lock().unwrap().trees.last().cloned().unwrap();
+    assert_eq!((search.path_prefix.as_deref(), search.max_depth), (Some("big"), Some(1)));
+    assert!(!search.include_last_revision);
+
+    let (status, body) = page(&app, &format!("/r/{REPO}/blob/big/gone.txt"), &session).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(body.contains(">Not found<") && !body.contains("first 1,000"), "{body}");
+}
+
+#[tokio::test]
+async fn a_readme_past_the_cut_of_its_folder_is_shown() {
+    let issuer = FakeIssuer::start().await;
+    let fake = big_folder(node("big/ReadMe.md", 0));
+    let (app, session) = portal(&issuer, &fake).await;
+    let (status, body) = page(&app, &format!("/r/{REPO}/tree/big"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("ReadMe.md") && body.contains(">big</h1>"), "{body}");
+}
+
+#[tokio::test]
+async fn a_file_past_the_scan_bound_says_so_and_a_linked_node_past_the_cut_is_not_found() {
+    let issuer = FakeIssuer::start().await;
+    let fake = big_folder(node("big/past.txt", 0));
+    let (app, session) = portal_scanning(&issuer, &fake, 1100).await;
     let (status, body) = page(&app, &format!("/r/{REPO}/blob/big/past.txt"), &session).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert!(body.contains("Not in the first 1,000 entries") && !body.contains(">Not found<"), "{body}");
     assert!(!methods(&fake).contains(&"Get"), "{:?}", fake.seen());
 
+    // What loreserver streams of a link mounted in the level: the linked repository's nodes.
+    let fake = big_folder(node("big/past.txt", 1));
+    let (app, session) = portal(&issuer, &fake).await;
+    let (status, body) = page(&app, &format!("/r/{REPO}/blob/big/past.txt"), &session).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(body.contains(">Not found<"), "{body}");
+    assert!(!methods(&fake).contains(&"Get"), "no content of a linked repository is read: {:?}", fake.seen());
+}
+
+#[tokio::test]
+async fn a_missing_file_of_a_whole_folder_is_not_found() {
+    let issuer = FakeIssuer::start().await;
     let fake = lore(vec![node("small/a.txt", 0)]);
     let (app, session) = portal(&issuer, &fake).await;
     let (status, body) = page(&app, &format!("/r/{REPO}/blob/small/gone.txt"), &session).await;

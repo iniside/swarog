@@ -89,7 +89,8 @@ fn folder_input<'a>(
     known: &'a [ListedRepository],
     readme: Option<&'a str>,
 ) -> FolderInput<'a> {
-    FolderInput { user: user(), repo: view(&known[0]), folder, tree, known, readme, now_ms: NOW }
+    let readme_node = crate::pages::readme_node(tree);
+    FolderInput { user: user(), repo: view(&known[0]), folder, tree, known, readme_node, readme, now_ms: NOW }
 }
 
 #[test]
