@@ -51,6 +51,16 @@ _None._
   an operator import (id, name, owner) in the Repositories page, or a bridge reconcile that offers loreserver's
   unregistered repositories.
 
+### Portal sign-up
+
+- [ ] **Self-registration switch for the portal**
+  Owner request 2026-12-08: the portal should have a setting that turns self-registration on, so a new user can make
+  an account from `https://lore.arcx.dev` instead of an operator creating it. Today the portal has no sign-up page
+  (`portal/src` has no register route), and Swarog's password registration (`POST /accounts/register`) is gated by
+  `ACCOUNTS_OPEN_REGISTRATION`, default off (`modules/accounts/src/lib.rs:580`). Not checked: whether the accounts
+  OIDC sign-in page links to registration when the flag is on. Production-grade sign-up (email verification, password
+  reset, throttling) is a separate tracker row (`docs/roadmap/feature-tracker.md:144`).
+
 ### Known limits (lore-portal-login-browse step 5)
 
 - [ ] **No preview of Oodle-compressed content in the portal**
