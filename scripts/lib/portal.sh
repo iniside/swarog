@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# The Lore deployment files of lore-install.sh: the answers file, the OIDC client
+# records, portal.env, bridge.env, the two systemd units and the loreserver
+# settings it prints. Source from the repository root after scripts/lib/modules.sh
+# (_swarog_err) and scripts/lib/env.sh. The text builders print to stdout and
+# touch nothing, so scripts/tests/lore_install_test.sh runs them without root.
+#
+# Secrets (client secrets) pass only through shell variables, files written with
+# umask 077 and stdin; never through a process's argv, never to the terminal.
+
+# swarog_write_private file [owner]: writes stdin to file with mode 600 (and the
+# owner, when given) through a temp file in the same directory renamed over it,
+# so a reader never sees a partial file and a failure leaves the old one.
+swarog_write_private() {
+  local file="$1" owner="${2:-}" tmp
+  tmp="$(umask 077 && mktemp "$(dirname "$file")/.$(basename "$file").XXXXXX")" || return 1
+  if ! cat >"$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  chmod 600 "$tmp" || { rm -f "$tmp"; return 1; }
+  if [ -n "$owner" ]; then
+    chown "$owner" "$tmp" || { rm -f "$tmp"; return 1; }
+  fi
+  mv -f "$tmp" "$file" || { rm -f "$tmp"; return 1; }
+}
+
+# swarog_resolve_answer OUTVAR label flag_value recorded_value [secret]: the
+# value given on the command line, else the one install.conf recorded, else one
+# read from the terminal (silently when secret is 1). Returns 1, with a message
+# naming the flag, when all are empty and stdin is not a terminal.
+swarog_resolve_answer() {
+  local _swarog_ra_value="$3"
+  [ -n "$_swarog_ra_value" ] || _swarog_ra_value="$4"
+  if [ -z "$_swarog_ra_value" ]; then
+    if [ ! -t 0 ]; then
+      _swarog_err "$2 is required and stdin is not a terminal to ask for it; pass it as a flag"
+      return 1
+    fi
+    printf '%s: ' "$2" >&2
+    if [ "${5:-0}" = 1 ]; then
+      read -rs _swarog_ra_value || return 1
+      echo >&2
+    else
+      read -r _swarog_ra_value || return 1
+    fi
+    [ -n "$_swarog_ra_value" ] || { _swarog_err "$2 is required"; return 1; }
+  fi
+  printf -v "$1" '%s' "$_swarog_ra_value"
+}
+
+# swarog_install_conf swarog_domain lore_domain grpc_url ca_file acme_email: the
+# answers file text. It holds no secret (the database URL lives in swarog.env).
+swarog_install_conf() {
+  echo "SWAROG_DOMAIN=$1"
+  echo "LORE_DOMAIN=$2"
+  echo "LORE_GRPC_URL=$3"
+  echo "LORE_GRPC_CA=$4"
+  echo "ACME_EMAIL=$5"
+}
+
+# swarog_check_answers conf swarog_domain lore_domain grpc_url: a missing conf
+# passes; otherwise the domains and the loreserver URL must be the recorded ones
+# (the clients' redirect URI and root domains were made from them).
+swarog_check_answers() {
+  local conf="$1" key want got differs=0 i=0
+  local keys=(SWAROG_DOMAIN LORE_DOMAIN LORE_GRPC_URL)
+  [ -e "$conf" ] || return 0
+  shift
+  for key in "${keys[@]}"; do
+    i=$((i + 1))
+    want="${!i}"
+    swarog_env_get got "$conf" "$key" || got=""
+    if [ "$got" != "$want" ]; then
+      _swarog_err "$conf records $key=$got; this run gives $want"
+      differs=1
+    fi
+  done
+  [ "$differs" = 0 ] && return 0
+  _swarog_err "the domains and the loreserver URL are fixed at the first install: to change them, stop swarog,"
+  _swarog_err "delete swarog.env, install.conf and clients.conf in $(dirname "$conf"), drop and recreate the database, and re-run"
+  return 1
+}
+
+# swarog_record_client conf prefix output confidential: merges the client_id=
+# (and, when confidential is 1, client_secret=) lines of an accountsctl
+# create-client output file into conf as <prefix>_CLIENT_ID and
+# <prefix>_CLIENT_SECRET, replacing that prefix's old entry and keeping the
+# others. Returns 1, leaving conf unchanged, when a line is missing.
+swarog_record_client() {
+  local conf="$1" prefix="$2" output="$3" confidential="$4" id="" secret="" line
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      client_id=*) id="${line#client_id=}" ;;
+      client_secret=*) secret="${line#client_secret=}" ;;
+    esac
+  done <"$output"
+  [ -n "$id" ] || { _swarog_err "accountsctl printed no client_id for $prefix"; return 1; }
+  if [ "$confidential" = 1 ] && [ -z "$secret" ]; then
+    _swarog_err "accountsctl printed no client_secret for $prefix"
+    return 1
+  fi
+  {
+    if [ -e "$conf" ]; then
+      while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+          "${prefix}_CLIENT_ID="*|"${prefix}_CLIENT_SECRET="*) ;;
+          *) printf '%s\n' "$line" ;;
+        esac
+      done <"$conf"
+    fi
+    echo "${prefix}_CLIENT_ID=$id"
+    if [ "$confidential" = 1 ]; then
+      echo "${prefix}_CLIENT_SECRET=$secret"
+    fi
+  } | swarog_write_private "$conf"
+}
+
+# swarog_portal_env swarog_domain lore_domain grpc_url lore_host ca_file client_id
+#   client_secret: portal.env, the portal behind the proxy at https://<lore_domain>.
+swarog_portal_env() {
+  echo "PORTAL_OIDC_ISSUER=https://$1/accounts/oidc"
+  echo "PORTAL_OIDC_CLIENT_ID=$6"
+  echo "PORTAL_OIDC_CLIENT_SECRET=$7"
+  echo "PORTAL_OIDC_REDIRECT_URI=https://$2/callback"
+  echo "PORTAL_LORE_GRPC_URL=$3"
+  if [ -n "$5" ]; then
+    echo "PORTAL_LORE_GRPC_CA_FILE=$5"
+  fi
+  echo "PORTAL_CLONE_HOST=$4"
+  echo "PORTAL_LISTEN_ADDR=127.0.0.1:8081"
+  echo "PORTAL_TRUSTED_PROXIES=127.0.0.1,::1"
+  echo "PORTAL_DEPLOYMENT_NAME=$2"
+}
+
+# swarog_bridge_env grpc_url ca_file client_id client_secret: bridge.env, the
+# lore event bridge's variables (the server loads it as an optional env file).
+swarog_bridge_env() {
+  echo "LORE_GRPC_URL=$1"
+  if [ -n "$2" ]; then
+    echo "LORE_GRPC_CA_FILE=$2"
+  fi
+  echo "LORE_BRIDGE_CLIENT_ID=$3"
+  echo "LORE_BRIDGE_CLIENT_SECRET=$4"
+}
+
+# swarog_service_unit description env_file optional_env_file exec after: a
+# systemd unit for a swarog-user service listening on 127.0.0.1 behind the
+# proxy; no capability (no privileged port), otherwise native-install.sh's
+# hardening. optional_env_file may be empty.
+swarog_service_unit() {
+  cat <<UNIT
+[Unit]
+Description=$1
+After=network-online.target $5
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=swarog
+Group=swarog
+EnvironmentFile=$2
+UNIT
+  if [ -n "$3" ]; then
+    # '-': the file is optional; it exists only once its clients exist.
+    echo "EnvironmentFile=-$3"
+  fi
+  cat <<UNIT
+ExecStart=$4
+StateDirectory=swarog
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/swarog
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+}
+
+# swarog_loreserver_settings swarog_domain cli_client_id: the loreserver settings
+# that make Swarog its issuer (docs/reference/lore.md).
+swarog_loreserver_settings() {
+  cat <<TOML
+[environment.endpoint]
+user_url = "https://$1"
+
+[server.auth]
+jwt_issuer = ["https://$1/accounts/oidc"]
+jwt_audience = ["https://$1/lore", "lore-cli"]
+jwt_typ = ["at+jwt"]
+resource_claim = "resources"
+
+[server.auth.oidc]
+client_id = "$2"
+scopes = []
+resource_template = "https://$1/lore/repo/{id}"
+TOML
+}

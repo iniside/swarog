@@ -2,15 +2,13 @@
 # Installs Swarog (the monolith) with Docker Compose on a Linux host.
 #
 #   scripts/docker-install.sh <host> [--profile <name> | --modules a,b,c]
-#                             [--self-signed] [--lore-audience] [--admin <name>]
+#                             [--self-signed] [--admin <name>]
 #
 #   <host>            the public IP or DNS name clients dial (required)
 #   --profile <name>  the module profile the server is built with (listed below)
 #   --modules a,b,c   build these modules (plus the base and what they require)
 #                     instead of a profile
 #   --self-signed     create tls/cert.pem + tls/key.pem with openssl when absent
-#   --lore-audience   write LORE_AUDIENCE, LORE_RESOURCE_TEMPLATE, LORE_ROOT_DOMAINS
-#                     (derived from <host>) so loreserver can use Swarog as its issuer
 #   --admin <name>    create one admin login; the password is prompted (needs a
 #                     terminal) before the build, never echoed
 #
@@ -44,13 +42,11 @@ die() { echo "docker-install: $*" >&2; exit 1; }
 
 host=""
 self_signed=0
-lore=0
 admin=""
 select_args=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --self-signed) self_signed=1 ;;
-    --lore-audience) lore=1 ;;
     --profile|--modules)
       [ $# -ge 2 ] || usage
       select_args+=("$1" "$2"); shift ;;
@@ -100,11 +96,7 @@ fi
 swarog_select ${select_args[@]+"${select_args[@]}"} || exit 1
 swarog_env_check_features .env "$SWAROG_FEATURES" || exit 1
 echo "docker-install: building features '${SWAROG_FEATURES}' (modules: ${SWAROG_MODULES[*]})"
-env_args=(--target compose --file .env --host "$host" --features "$SWAROG_FEATURES")
-if [ "$lore" = 1 ]; then
-  env_args+=(--lore-audience)
-fi
-swarog_env_write "${env_args[@]}"
+swarog_env_write --target compose --file .env --host "$host" --features "$SWAROG_FEATURES"
 
 # Asked now, so the long build below runs unattended.
 ADMINCTL_PASSWORD=""

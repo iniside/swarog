@@ -47,7 +47,7 @@ async fn main() -> ExitCode {
                 ExitCode::from(USAGE_ERROR)
             }
         },
-        [] | ["help" | "-h" | "--help"] => {
+        ["help" | "-h" | "--help"] => {
             println!("{USAGE}");
             ExitCode::SUCCESS
         }

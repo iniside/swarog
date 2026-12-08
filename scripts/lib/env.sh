@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # The env file of a Swarog monolith install. Source after scripts/lib/modules.sh
 # and swarog_modules_load. Defines swarog_url_host, swarog_env_get,
-# swarog_env_db_password, swarog_env_check_features and swarog_env_write.
+# swarog_env_db_password, swarog_env_check_features and swarog_env_write, and
+# for a monolith behind a reverse proxy (lore-install.sh) swarog_grpc_url_host,
+# swarog_proxied_lore_env, swarog_env_write_proxied and swarog_env_check_proxied.
 #
 # Secrets are generated inside swarog_env_write and go only into the file: never
 # on argv, never on stdout. The file is created with mode 600 and never
@@ -64,20 +66,19 @@ swarog_env_check_features() {
 }
 
 # swarog_env_write --target compose|native --file <path> --host <host>
-#   --features <cargo feature string> [--lore-audience]
+#   --features <cargo feature string>
 # Writes the env file unless it exists. compose: the keys compose.yaml reads
 # from .env. native: also what compose.yaml sets inline (database, ports, paths),
 # with the database role and name swarog on 127.0.0.1. LORE_* only when lore is
 # selected, MAIL_* only when mail is.
 swarog_env_write() {
-  local target="" file="" host="" features="" have_features=0 lore_audience=0 url_host set
+  local target="" file="" host="" features="" have_features=0 url_host set
   while [ $# -gt 0 ]; do
     case "$1" in
       --target) [ $# -ge 2 ] || { _swarog_err "--target needs a value"; return 1; }; target="$2"; shift ;;
       --file) [ $# -ge 2 ] || { _swarog_err "--file needs a path"; return 1; }; file="$2"; shift ;;
       --host) [ $# -ge 2 ] || { _swarog_err "--host needs a value"; return 1; }; host="$2"; shift ;;
       --features) [ $# -ge 2 ] || { _swarog_err "--features needs a value"; return 1; }; features="$2"; have_features=1; shift ;;
-      --lore-audience) lore_audience=1 ;;
       *) _swarog_err "swarog_env_write: unknown argument $1"; return 1 ;;
     esac
     shift
@@ -91,10 +92,6 @@ swarog_env_write() {
   local has_lore=0 has_mail=0
   case " $set " in *" lore "*) has_lore=1 ;; esac
   case " $set " in *" mail "*) has_mail=1 ;; esac
-  if [ "$lore_audience" = 1 ] && [ "$has_lore" = 0 ]; then
-    _swarog_err "--lore-audience needs the lore module in the selection"
-    return 1
-  fi
   if [ -e "$file" ]; then
     echo "${SWAROG_INSTALLER:-install}: $file exists, left unchanged"
     return 0
@@ -139,14 +136,124 @@ swarog_env_write() {
         # Mail goes to the log; an IP literal is not a routable sender domain.
         echo "MAIL_FROM=noreply@localhost"
       fi
-      if [ "$lore_audience" = 1 ]; then
-        echo "LORE_AUDIENCE=https://$url_host/lore"
-        echo "LORE_RESOURCE_TEMPLATE=https://$url_host/lore/repo/{id}"
-        echo "LORE_ROOT_DOMAINS=$host"
-      fi
       echo "SWAROG_FEATURES=$features"
     } >"$file" || exit 1
     chmod 600 "$file" || exit 1
   ) || { _swarog_err "writing $file failed"; return 1; }
   echo "${SWAROG_INSTALLER:-install}: wrote $file (mode 600)"
+}
+
+# swarog_grpc_url_host OUTVAR url: the host of an http:// or https:// URL (an IPv6
+# literal without its brackets). Returns 1, with a message, for another scheme,
+# a URL with user info, or a host with characters other than letters, digits,
+# '.', '-' and ':'.
+swarog_grpc_url_host() {
+  local _swarog_gh_rest _swarog_gh_auth _swarog_gh_host
+  case "$2" in
+    http://*|https://*) ;;
+    *) _swarog_err "'$2' is not an http:// or https:// URL"; return 1 ;;
+  esac
+  _swarog_gh_rest="${2#*://}"
+  _swarog_gh_auth="${_swarog_gh_rest%%/*}"
+  case "$_swarog_gh_auth" in
+    *@*) _swarog_err "'$2' holds user info; give the bare URL"; return 1 ;;
+    \[*\]*) _swarog_gh_host="${_swarog_gh_auth#\[}"; _swarog_gh_host="${_swarog_gh_host%%\]*}" ;;
+    *) _swarog_gh_host="${_swarog_gh_auth%%:*}" ;;
+  esac
+  case "$_swarog_gh_host" in
+    ""|*[!A-Za-z0-9.:-]*) _swarog_err "'$2' has no host of letters, digits, '.', '-' and ':'"; return 1 ;;
+  esac
+  printf -v "$1" '%s' "$_swarog_gh_host"
+}
+
+# swarog_proxied_lore_env swarog_domain lore_host: the Lore keys of a monolith
+# behind a reverse proxy at https://<swarog_domain>, whose loreserver is dialed
+# at lore_host, one KEY=value per line. swarog_env_write_proxied writes them and
+# swarog_env_check_proxied compares a written file against them.
+swarog_proxied_lore_env() {
+  local swarog="$1" lore_host="$2" roots
+  roots="$swarog"
+  [ "$lore_host" = "$swarog" ] || roots="$swarog,$lore_host"
+  echo "ACCOUNTS_OIDC_ISSUER=https://$swarog/accounts/oidc"
+  echo "LORE_LOGIN_AUDIENCE=lore-cli"
+  # LORE_AUDIENCE and LORE_RESOURCE_TEMPLATE go together: a lone one fails startup.
+  echo "LORE_AUDIENCE=https://$swarog/lore"
+  echo "LORE_RESOURCE_TEMPLATE=https://$swarog/lore/repo/{id}"
+  echo "LORE_ROOT_DOMAINS=$roots"
+  echo "LORE_CLONE_HOST=$lore_host"
+  echo "ADMIN_DEPLOYMENT_NAME=$swarog"
+}
+
+# swarog_env_write_proxied --file <path> --swarog-domain <d> --lore-host <h>
+#   --database-url <url>
+# Writes the env file of a profile-lore monolith behind a reverse proxy on this
+# host (plain HTTP on 127.0.0.1:8080, the player edge on 127.0.0.1:9100, no TLS
+# keys) unless it exists. The signing KEK is generated here; the database URL is
+# taken as given (the database and role exist already).
+swarog_env_write_proxied() {
+  local file="" swarog="" lore_host="" database_url=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --file|--swarog-domain|--lore-host|--database-url)
+        [ $# -ge 2 ] || { _swarog_err "$1 needs a value"; return 1; }
+        case "$1" in
+          --file) file="$2" ;;
+          --swarog-domain) swarog="$2" ;;
+          --lore-host) lore_host="$2" ;;
+          --database-url) database_url="$2" ;;
+        esac
+        shift ;;
+      *) _swarog_err "swarog_env_write_proxied: unknown argument $1"; return 1 ;;
+    esac
+    shift
+  done
+  [ -n "$file" ] && [ -n "$swarog" ] && [ -n "$lore_host" ] \
+    || { _swarog_err "swarog_env_write_proxied: --file, --swarog-domain and --lore-host are required"; return 1; }
+  if [ -e "$file" ]; then
+    echo "${SWAROG_INSTALLER:-install}: $file exists, left unchanged"
+    return 0
+  fi
+  [ -n "$database_url" ] || { _swarog_err "swarog_env_write_proxied: --database-url is required for a new file"; return 1; }
+  # As swarog_env_write: a subshell for umask and the secrets, noclobber against
+  # a file that appeared since the check.
+  (
+    set -o noclobber
+    umask 077
+    mkdir -p "$(dirname "$file")" || exit 1
+    # Standard base64 of exactly 32 bytes: what accounts' SigningKek::parse accepts.
+    kek="$(openssl rand -base64 32)" || exit 1
+    {
+      echo "DATABASE_URL=$database_url"
+      echo "ACCOUNTS_SIGNING_KEK=$kek"
+      echo "PORT=127.0.0.1:8080"
+      echo "PLAYER_EDGE_ADDR=127.0.0.1:9100"
+      echo "TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128"
+      swarog_proxied_lore_env "$swarog" "$lore_host"
+      echo "SWAROG_FEATURES=profile-lore"
+    } >"$file" || exit 1
+    chmod 600 "$file" || exit 1
+  ) || { _swarog_err "writing $file failed"; return 1; }
+  echo "${SWAROG_INSTALLER:-install}: wrote $file (mode 600)"
+}
+
+# swarog_env_check_proxied file swarog_domain lore_host: a missing file passes;
+# an existing one passes only when every key swarog_proxied_lore_env derives
+# holds the value derived from these answers. The file is never rewritten, so a
+# changed domain or loreserver host is refused with the wipe advice.
+swarog_env_check_proxied() {
+  local file="$1" line key want got differs=0
+  [ -e "$file" ] || return 0
+  while IFS= read -r line; do
+    key="${line%%=*}"
+    want="${line#*=}"
+    swarog_env_get got "$file" "$key" || got="(unset)"
+    if [ "$got" != "$want" ]; then
+      _swarog_err "$file has $key=$got; these answers derive $key=$want"
+      differs=1
+    fi
+  done < <(swarog_proxied_lore_env "$2" "$3")
+  [ "$differs" = 0 ] && return 0
+  _swarog_err "$file is never rewritten: to change the domains or the loreserver URL, stop swarog, delete $file"
+  _swarog_err "and the files next to it (install.conf, clients.conf), drop and recreate the database, and re-run"
+  return 1
 }

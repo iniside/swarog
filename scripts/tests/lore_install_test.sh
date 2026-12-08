@@ -1,0 +1,279 @@
+#!/usr/bin/env bash
+# Tests scripts/lore-install.sh (its argument handling before root) and the
+# helpers it uses from scripts/lib/{env,portal,proxy}.sh. No root, no systemd,
+# no cargo, no network; runs in Git Bash and on Linux.
+#
+#   bash scripts/tests/lore_install_test.sh
+set -uo pipefail
+
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+lib="$root/scripts/lib"
+script="$root/scripts/lore-install.sh"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+failures=0
+fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
+pass() { echo "ok: $*"; }
+expect() { # name got want
+  [ "$2" = "$3" ] && pass "$1" || fail "$1: got '$2', want '$3'"
+}
+
+# run args...: runs the installer with stdin closed; sets out, rc.
+run() {
+  out="$(bash "$script" "$@" </dev/null 2>&1)"
+  rc=$?
+}
+
+run --help
+if [ "$rc" = 2 ] && grep -q -- '--swarog-domain d' <<<"$out" && grep -q -- '--database-url u' <<<"$out"; then
+  pass "--help prints the usage and exits 2"
+else
+  fail "--help: rc=$rc out=$out"
+fi
+run --bogus
+if [ "$rc" = 2 ] && grep -q 'unknown argument --bogus' <<<"$out"; then
+  pass "an unknown argument exits 2 and names it"
+else
+  fail "unknown argument: rc=$rc out=$out"
+fi
+run --swarog-domain
+[ "$rc" = 2 ] && pass "a flag without a value exits 2" || fail "flag without value: rc=$rc out=$out"
+run --admin ops
+if [ "$rc" = 1 ] && grep -q -- '--admin prompts for the password and stdin is not a terminal' <<<"$out"; then
+  pass "--admin without a terminal is refused up-front"
+else
+  fail "--admin without a tty: rc=$rc out=$out"
+fi
+if [ "$(id -u)" = 0 ]; then
+  echo "skip: running as root, the non-root refusal is not testable here"
+else
+  run --swarog-domain s.example --lore-domain l.example
+  if [ "$rc" = 1 ] && grep -q 'must run as root' <<<"$out"; then
+    pass "a non-root run is refused before it touches anything"
+  else
+    fail "non-root: rc=$rc out=$out"
+  fi
+fi
+
+# shellcheck source=../lib/modules.sh
+. "$lib/modules.sh"
+# shellcheck source=../lib/env.sh
+. "$lib/env.sh"
+# shellcheck source=../lib/portal.sh
+. "$lib/portal.sh"
+# shellcheck source=../lib/proxy.sh
+. "$lib/proxy.sh"
+SWAROG_INSTALLER=lore_install_test
+perm_checked=1
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) perm_checked=0 ;; esac
+keys_of() { sed 's/=.*//' "$1" | tr '\n' ' '; }
+
+# The loreserver host: the root domains and the clone host come from it.
+h=""
+swarog_grpc_url_host h https://159.69.137.186:41339 && expect "gRPC URL host with a port" "$h" 159.69.137.186
+h=""
+swarog_grpc_url_host h http://lore.example/ && expect "gRPC URL host with a path" "$h" lore.example
+h=""
+swarog_grpc_url_host h 'https://[2001:db8::7]:41339' && expect "gRPC URL IPv6 host loses its brackets" "$h" 2001:db8::7
+for bad in lore://x.example:41339 https://u:p@x.example x.example:41339 'https://x;y.example'; do
+  if swarog_grpc_url_host h "$bad" 2>/dev/null; then
+    fail "gRPC URL '$bad' was accepted"
+  else
+    pass "gRPC URL '$bad' is refused"
+  fi
+done
+expect "root domains: Swarog's name and the loreserver host" \
+  "$(swarog_proxied_lore_env swarog.example 159.69.137.186 | sed -n 's/^LORE_ROOT_DOMAINS=//p')" \
+  "swarog.example,159.69.137.186"
+expect "root domains: one entry when the loreserver host is Swarog's name" \
+  "$(swarog_proxied_lore_env swarog.example swarog.example | sed -n 's/^LORE_ROOT_DOMAINS=//p')" "swarog.example"
+expect "clone host is the loreserver host" \
+  "$(swarog_proxied_lore_env swarog.example 159.69.137.186 | sed -n 's/^LORE_CLONE_HOST=//p')" "159.69.137.186"
+
+# swarog.env: behind the proxy, written once.
+f="$tmp/etc/swarog.env"
+dsn='postgres://swarog:pw0rd@127.0.0.1:5432/swarog?sslmode=disable'
+log="$(swarog_env_write_proxied --file "$f" --swarog-domain swarog.example --lore-host 159.69.137.186 \
+  --database-url "$dsn" 2>&1)" || fail "swarog_env_write_proxied failed: $log"
+want_keys="DATABASE_URL ACCOUNTS_SIGNING_KEK PORT PLAYER_EDGE_ADDR TRUSTED_PROXY_CIDRS ACCOUNTS_OIDC_ISSUER LORE_LOGIN_AUDIENCE LORE_AUDIENCE LORE_RESOURCE_TEMPLATE LORE_ROOT_DOMAINS LORE_CLONE_HOST ADMIN_DEPLOYMENT_NAME SWAROG_FEATURES "
+expect "swarog.env keys, in order, and no TLS_*" "$(keys_of "$f")" "$want_keys"
+want_values="DATABASE_URL=$dsn
+PORT=127.0.0.1:8080
+PLAYER_EDGE_ADDR=127.0.0.1:9100
+TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128
+ACCOUNTS_OIDC_ISSUER=https://swarog.example/accounts/oidc
+LORE_LOGIN_AUDIENCE=lore-cli
+LORE_AUDIENCE=https://swarog.example/lore
+LORE_RESOURCE_TEMPLATE=https://swarog.example/lore/repo/{id}
+LORE_ROOT_DOMAINS=swarog.example,159.69.137.186
+LORE_CLONE_HOST=159.69.137.186
+ADMIN_DEPLOYMENT_NAME=swarog.example
+SWAROG_FEATURES=profile-lore"
+expect "swarog.env values" "$(grep -v '^ACCOUNTS_SIGNING_KEK=' "$f")" "$want_values"
+kek=""
+swarog_env_get kek "$f" ACCOUNTS_SIGNING_KEK
+if [ -n "$kek" ] && [[ "$log" != *"$kek"* ]] && [[ "$log" != *pw0rd* ]]; then
+  pass "the KEK is generated into the file and no secret is in the writer's output"
+else
+  fail "KEK missing or a secret leaked: log=$log"
+fi
+if [ "$perm_checked" = 1 ]; then
+  expect "swarog.env mode 600" "$(stat -c %a "$f")" 600
+else
+  echo "skip: file mode (not enforced by this filesystem)"
+fi
+sum="$(cksum <"$f")"
+log="$(swarog_env_write_proxied --file "$f" --swarog-domain other.example --lore-host 198.51.100.1 \
+  --database-url postgres://x@y/z 2>&1)"
+if [ "$(cksum <"$f")" = "$sum" ] && [[ "$log" == *"exists, left unchanged"* ]]; then
+  pass "an existing swarog.env is left untouched"
+else
+  fail "existing swarog.env rewritten: $log"
+fi
+swarog_env_check_proxied "$f" swarog.example 159.69.137.186 2>/dev/null \
+  && pass "the same answers pass the swarog.env check" || fail "same answers refused"
+swarog_env_check_proxied "$tmp/none.env" a.example b.example \
+  && pass "no swarog.env passes the check" || fail "missing swarog.env refused"
+log="$(swarog_env_check_proxied "$f" swarog2.example 159.69.137.186 2>&1)"
+if [ $? = 1 ] && [[ "$log" == *"ACCOUNTS_OIDC_ISSUER=https://swarog.example/accounts/oidc"* ]] \
+  && [[ "$log" == *"drop and recreate the database"* ]] && [ "$(cksum <"$f")" = "$sum" ]; then
+  pass "a changed Swarog domain against swarog.env is refused with the wipe advice"
+else
+  fail "changed Swarog domain: $log"
+fi
+log="$(swarog_env_check_proxied "$f" swarog.example 198.51.100.1 2>&1)"
+if [ $? = 1 ] && [[ "$log" == *"LORE_CLONE_HOST=159.69.137.186"* ]]; then
+  pass "a changed loreserver host against swarog.env is refused"
+else
+  fail "changed loreserver host: $log"
+fi
+
+# install.conf: the recorded answers.
+c="$tmp/etc/install.conf"
+swarog_install_conf swarog.example lore.example https://159.69.137.186:41339 /root/ca.pem "" | swarog_write_private "$c"
+swarog_check_answers "$c" swarog.example lore.example https://159.69.137.186:41339 2>/dev/null \
+  && pass "the recorded answers pass" || fail "recorded answers refused"
+log="$(swarog_check_answers "$c" swarog.example lore2.example https://159.69.137.186:41339 2>&1)"
+[ $? = 1 ] && [[ "$log" == *"LORE_DOMAIN=lore.example"* ]] \
+  && pass "a changed portal domain is refused" || fail "changed portal domain: $log"
+log="$(swarog_check_answers "$c" swarog.example lore.example https://159.69.137.186:41340 2>&1)"
+[ $? = 1 ] && pass "a changed gRPC URL is refused" || fail "changed gRPC URL: $log"
+
+# The answers: flag, else recorded, else a terminal, else refused.
+a=""
+swarog_resolve_answer a "--lore-domain" given.example recorded.example </dev/null && expect "a flag wins" "$a" given.example
+a=""
+swarog_resolve_answer a "--lore-domain" "" recorded.example </dev/null && expect "the recorded answer is reused" "$a" recorded.example
+a=""
+log="$(swarog_resolve_answer a "--lore-grpc-url" "" "" </dev/null 2>&1)"
+if [ $? = 1 ] && [[ "$log" == *"--lore-grpc-url is required and stdin is not a terminal"* ]]; then
+  pass "a missing required answer without a terminal is refused"
+else
+  fail "missing answer without a tty: $log"
+fi
+
+# clients.conf and portal.env: a recreated client reaches portal.env.
+cl="$tmp/etc/clients.conf"
+printf 'client_id=c_cli1\n' >"$tmp/out"
+swarog_record_client "$cl" LORE_CLI "$tmp/out" 0 || fail "recording the CLI client"
+printf 'client_id=c_portal1\nclient_secret=cs_one\n' >"$tmp/out"
+swarog_record_client "$cl" PORTAL "$tmp/out" 1 || fail "recording the portal client"
+portal_text() {
+  local id secret
+  swarog_env_get id "$cl" PORTAL_CLIENT_ID
+  swarog_env_get secret "$cl" PORTAL_CLIENT_SECRET
+  swarog_portal_env swarog.example lore.example https://159.69.137.186:41339 159.69.137.186 /etc/swarog/lore-ca.pem \
+    "$id" "$secret" | swarog_write_private "$tmp/etc/portal.env"
+}
+portal_text
+want_portal="PORTAL_OIDC_ISSUER=https://swarog.example/accounts/oidc
+PORTAL_OIDC_CLIENT_ID=c_portal1
+PORTAL_OIDC_CLIENT_SECRET=cs_one
+PORTAL_OIDC_REDIRECT_URI=https://lore.example/callback
+PORTAL_LORE_GRPC_URL=https://159.69.137.186:41339
+PORTAL_LORE_GRPC_CA_FILE=/etc/swarog/lore-ca.pem
+PORTAL_CLONE_HOST=159.69.137.186
+PORTAL_LISTEN_ADDR=127.0.0.1:8081
+PORTAL_TRUSTED_PROXIES=127.0.0.1,::1
+PORTAL_DEPLOYMENT_NAME=lore.example"
+expect "portal.env text" "$(cat "$tmp/etc/portal.env")" "$want_portal"
+printf 'client_id=c_portal2\nclient_secret=cs_two\n' >"$tmp/out"
+swarog_record_client "$cl" PORTAL "$tmp/out" 1 || fail "recording the recreated portal client"
+expect "clients.conf replaces only the recreated entry" "$(cat "$cl")" "LORE_CLI_CLIENT_ID=c_cli1
+PORTAL_CLIENT_ID=c_portal2
+PORTAL_CLIENT_SECRET=cs_two"
+portal_text
+if grep -qx 'PORTAL_OIDC_CLIENT_ID=c_portal2' "$tmp/etc/portal.env" && grep -qx 'PORTAL_OIDC_CLIENT_SECRET=cs_two' "$tmp/etc/portal.env" \
+  && ! grep -q c_portal1 "$tmp/etc/portal.env"; then
+  pass "portal.env regenerated with the new client id and secret"
+else
+  fail "portal.env after a new client: $(cat "$tmp/etc/portal.env")"
+fi
+if [ "$perm_checked" = 1 ]; then
+  expect "clients.conf mode 600" "$(stat -c %a "$cl")" 600
+  expect "portal.env mode 600" "$(stat -c %a "$tmp/etc/portal.env")" 600
+fi
+sum="$(cksum <"$cl")"
+printf 'client_id=c_bridge\n' >"$tmp/out"
+if swarog_record_client "$cl" BRIDGE "$tmp/out" 1 2>/dev/null || [ "$(cksum <"$cl")" != "$sum" ]; then
+  fail "a confidential client output without a secret was recorded"
+else
+  pass "a confidential client output without a secret is refused, clients.conf unchanged"
+fi
+expect "bridge.env without a CA" "$(swarog_bridge_env http://lore.example:41339 "" c_b cs_b)" "LORE_GRPC_URL=http://lore.example:41339
+LORE_BRIDGE_CLIENT_ID=c_b
+LORE_BRIDGE_CLIENT_SECRET=cs_b"
+
+# The units.
+u="$(swarog_service_unit "Swarog" /etc/swarog/swarog.env /etc/swarog/bridge.env /opt/swarog/bin/server postgresql.service)"
+if grep -qx 'EnvironmentFile=/etc/swarog/swarog.env' <<<"$u" && grep -qx 'EnvironmentFile=-/etc/swarog/bridge.env' <<<"$u" \
+  && ! grep -q CAP_NET_BIND_SERVICE <<<"$u"; then
+  pass "swarog unit: optional bridge.env, no bind capability"
+else
+  fail "swarog unit: $u"
+fi
+u="$(swarog_service_unit "Lore portal" /etc/swarog/portal.env "" /opt/swarog/bin/portal swarog.service)"
+if ! grep -q 'EnvironmentFile=-' <<<"$u" && grep -qx 'After=network-online.target swarog.service' <<<"$u"; then
+  pass "portal unit: after swarog, no optional env file"
+else
+  fail "portal unit: $u"
+fi
+grep -qx 'AmbientCapabilities=CAP_NET_BIND_SERVICE' <<<"$(swarog_caddy_unit)" && grep -qx 'User=caddy' <<<"$(swarog_caddy_unit)" \
+  && pass "caddy unit: own user, bind capability" || fail "caddy unit"
+
+# The Caddyfile.
+want_caddy="$(printf '{\n\temail ops@example.com\n}\n\nlore.example {\n\treverse_proxy 127.0.0.1:8081\n}\n\nswarog.example {\n\t@grpc path /lore.user.v1.*\n\treverse_proxy @grpc h2c://127.0.0.1:8080\n\treverse_proxy 127.0.0.1:8080\n}')"
+expect "Caddyfile with an email: gRPC over h2c first, then the catch-all" \
+  "$(swarog_caddyfile swarog.example lore.example ops@example.com)" "$want_caddy"
+if ! grep -q email <<<"$(swarog_caddyfile swarog.example lore.example "")"; then
+  pass "Caddyfile without an email has no global block"
+else
+  fail "Caddyfile without an email: $(swarog_caddyfile swarog.example lore.example "")"
+fi
+
+# The release checksum lookup.
+printf '%s  caddy_2.11.9_linux_arm64.tar.gz\n%s  caddy_2.11.9_linux_amd64.tar.gz\r\n' "$(printf 'b%.0s' {1..128})" \
+  "$(printf 'a%.0s' {1..128})" >"$tmp/sums"
+s=""
+swarog_checksum_of s "$tmp/sums" caddy_2.11.9_linux_amd64.tar.gz && expect "checksum of the amd64 asset" "$s" "$(printf 'a%.0s' {1..128})"
+if swarog_checksum_of s "$tmp/sums" caddy_2.11.9_linux_amd64.tar.gz.sig 2>/dev/null; then
+  fail "an unlisted asset got a checksum"
+else
+  pass "an unlisted asset has no checksum"
+fi
+expect "the pinned asset name" "$SWAROG_CADDY_ASSET" caddy_2.11.9_linux_amd64.tar.gz
+
+# The loreserver settings.
+settings="$(swarog_loreserver_settings swarog.example c_cli1)"
+if grep -qx 'client_id = "c_cli1"' <<<"$settings" && grep -qx 'jwt_audience = \["https://swarog.example/lore", "lore-cli"\]' <<<"$settings" \
+  && grep -qx 'user_url = "https://swarog.example"' <<<"$settings"; then
+  pass "loreserver settings name the CLI client and both audiences"
+else
+  fail "loreserver settings: $settings"
+fi
+
+if [ "$failures" -gt 0 ]; then
+  echo "$failures failure(s)" >&2
+  exit 1
+fi
+echo "all passed"

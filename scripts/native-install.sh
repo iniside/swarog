@@ -2,7 +2,7 @@
 # Installs Swarog (the monolith) natively on a Linux host as a systemd service.
 #
 #   scripts/native-install.sh <host> [--profile <name> | --modules a,b,c]
-#                             [--self-signed] [--lore-audience] [--admin <name>]
+#                             [--self-signed] [--admin <name>]
 #
 #   <host>            the public IP or DNS name clients dial (required)
 #   --profile <name>  build a profile from cmd/server/Cargo.toml (profile-lore, ...)
@@ -10,8 +10,6 @@
 #                     (neither: the selection /etc/swarog/swarog.env records, else a
 #                     prompt on a terminal, else profile-full)
 #   --self-signed     create /etc/swarog/tls/cert.pem + key.pem with openssl when absent
-#   --lore-audience   write LORE_AUDIENCE, LORE_RESOURCE_TEMPLATE, LORE_ROOT_DOMAINS
-#                     (derived from <host>) so loreserver can use Swarog as its issuer
 #   --admin <name>    create one admin login; the password is prompted (needs a
 #                     terminal) before the build, never echoed
 #
@@ -23,14 +21,13 @@
 set -euo pipefail
 
 usage() {
-  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 die() { echo "native-install: $*" >&2; exit 1; }
 
 host=""
 self_signed=0
-lore=0
 admin=""
 select_args=()
 while [ $# -gt 0 ]; do
@@ -39,7 +36,6 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || usage
       select_args+=("$1" "$2"); shift ;;
     --self-signed) self_signed=1 ;;
-    --lore-audience) lore=1 ;;
     --admin)
       [ $# -ge 2 ] || usage
       admin="$2"; shift ;;
@@ -71,6 +67,8 @@ SWAROG_INSTALLER=native-install
 . scripts/lib/env.sh
 # shellcheck source=lib/tls.sh
 . scripts/lib/tls.sh
+# shellcheck source=lib/host.sh
+. scripts/lib/host.sh
 swarog_modules_load cmd/server/Cargo.toml
 
 etc=/etc/swarog
@@ -79,13 +77,10 @@ tls="$etc/tls"
 bin=/opt/swarog/bin
 unit=/etc/systemd/system/swarog.service
 
-[ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1 || die "systemd is not running on this host"
+swarog_require_build_host || exit 1
 for tool in openssl curl sudo; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
 done
-command -v cc >/dev/null 2>&1 || die "a C linker (cc) is required; Debian/Ubuntu: apt install build-essential, Fedora/RHEL: dnf install gcc"
-command -v rustup >/dev/null 2>&1 && command -v cargo >/dev/null 2>&1 \
-  || die "rustup and cargo are required in root's PATH; install them from https://rustup.rs (then source ~/.cargo/env)"
 
 # The local PostgreSQL. The installer never installs it: the distro package does.
 pg_hint="install PostgreSQL 14+ and start it; Debian/Ubuntu: apt install postgresql, Fedora/RHEL: dnf install postgresql-server && postgresql-setup --initdb && systemctl enable --now postgresql"
@@ -117,29 +112,17 @@ if [ -n "$admin" ]; then
   [ -n "$admin_password" ] || die "empty password"
 fi
 
-# One toolchain pin for both installers: the Dockerfile's.
-toolchain="$(sed -n 's/^ENV RUSTUP_TOOLCHAIN=\([^[:space:]]*\).*$/\1/p' Dockerfile | head -n 1)"
-[ -n "$toolchain" ] || die "no 'ENV RUSTUP_TOOLCHAIN=' line in Dockerfile"
-export RUSTUP_TOOLCHAIN="$toolchain"
-rustup toolchain install "$toolchain" --profile minimal
+swarog_pin_toolchain || exit 1
 
 # Build before touching the system, so a failed build changes nothing. adminctl is
 # its own invocation so the server's selection does not unify with its features.
 cargo build --release --locked -p server --no-default-features --features "$SWAROG_FEATURES"
 cargo build --release --locked -p adminctl
 
-if ! id -u swarog >/dev/null 2>&1; then
-  nologin="$(command -v nologin || echo /usr/sbin/nologin)"
-  useradd --system --user-group --home-dir /var/lib/swarog --no-create-home --shell "$nologin" swarog
-  echo "native-install: created system user swarog"
-fi
+swarog_ensure_system_user swarog /var/lib/swarog || exit 1
 
 install -d -m 750 -o root -g swarog "$etc"
-env_args=(--target native --file "$env_file" --host "$host" --features "$SWAROG_FEATURES")
-if [ "$lore" = 1 ]; then
-  env_args+=(--lore-audience)
-fi
-swarog_env_write "${env_args[@]}"
+swarog_env_write --target native --file "$env_file" --host "$host" --features "$SWAROG_FEATURES"
 chown root:swarog "$env_file"
 chmod 600 "$env_file"
 
@@ -177,12 +160,7 @@ fi
 [ -r "$tls/cert.pem" ] && [ -e "$tls/key.pem" ] || die "$tls/cert.pem and key.pem are missing; add them (key root:swarog 640) or pass --self-signed"
 
 # Replace the binaries by rename, so a running server keeps its open file.
-install -d -m 755 "$bin"
-for b in server adminctl; do
-  install -m 755 -o root -g root "target/release/$b" "$bin/.$b.new"
-  mv -f "$bin/.$b.new" "$bin/$b"
-done
-echo "native-install: installed server and adminctl in $bin"
+swarog_install_bins "$bin" server adminctl || exit 1
 
 # The unit is the installer's own file and is rewritten on every run.
 cat >"$unit.new" <<UNIT

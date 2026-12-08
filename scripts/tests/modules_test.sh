@@ -102,9 +102,9 @@ keys_of() { sed 's/=.*//' "$1" | tr '\n' ' '; }
 perm_checked=1
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) perm_checked=0 ;; esac
 
-today_keys="SWAROG_DB_PASSWORD ACCOUNTS_SIGNING_KEK SWAROG_BIND SWAROG_HTTP_PORT TLS_MODE TLS_CERT_PATH TLS_KEY_PATH ACCOUNTS_OIDC_ISSUER LORE_LOGIN_AUDIENCE MAIL_PROVIDER MAIL_FROM LORE_AUDIENCE LORE_RESOURCE_TEMPLATE LORE_ROOT_DOMAINS SWAROG_FEATURES "
+today_keys="SWAROG_DB_PASSWORD ACCOUNTS_SIGNING_KEK SWAROG_BIND SWAROG_HTTP_PORT TLS_MODE TLS_CERT_PATH TLS_KEY_PATH ACCOUNTS_OIDC_ISSUER LORE_LOGIN_AUDIENCE MAIL_PROVIDER MAIL_FROM SWAROG_FEATURES "
 f="$tmp/full.env"
-log="$(swarog_env_write --target compose --file "$f" --host 2001:db8::1 --features profile-full --lore-audience 2>&1)" || fail "compose profile-full write failed: $log"
+log="$(swarog_env_write --target compose --file "$f" --host 2001:db8::1 --features profile-full 2>&1)" || fail "compose profile-full write failed: $log"
 if [ "$(keys_of "$f")" = "$today_keys" ]; then
   pass "compose profile-full writes today's .env keys, in order, plus SWAROG_FEATURES"
 else
@@ -141,11 +141,6 @@ else
 fi
 
 f="$tmp/game.env"
-if swarog_env_write --target compose --file "$f" --host g.example --features profile-game --lore-audience >/dev/null 2>&1 || [ -e "$f" ]; then
-  fail "--lore-audience without lore was accepted"
-else
-  pass "--lore-audience without lore is refused and writes nothing"
-fi
 swarog_env_write --target compose --file "$f" --host g.example --features profile-game >/dev/null 2>&1
 if grep -q '^MAIL_PROVIDER=' "$f" && ! grep -q '^LORE_' "$f"; then
   pass "profile-game: MAIL_*, no LORE_*"
