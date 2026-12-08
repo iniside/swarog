@@ -83,10 +83,10 @@ pub(crate) struct State {
     pub(crate) stall: bool,
     /// Every `RevisionTree` stream sends `tree` and then never ends, silent.
     pub(crate) endless_tree: bool,
-    /// Every `RevisionTree` stream sends `tree` and then an empty message every 10 ms, never ending.
-    pub(crate) trickling_tree: bool,
-    /// The indexes in `trees` of the endless or trickling `RevisionTree` streams that have sent all of
-    /// `tree`.
+    /// Every `RevisionTree` call is answered after the first wait, and its stream sends `tree` after
+    /// the second.
+    pub(crate) late_tree: Option<(Duration, Duration)>,
+    /// The indexes in `trees` of the endless `RevisionTree` streams that have sent all of `tree`.
     pub(crate) drained: Vec<usize>,
     pub(crate) seen: Vec<Seen>,
 }
@@ -331,26 +331,26 @@ impl ThinClientService for FakeLore {
 
     async fn revision_tree(&self, request: Request<thin::RevisionTreeRequest>) -> Answer<Self::RevisionTreeStream> {
         self.take("RevisionTree", &request).await?;
-        let mut state = self.state.lock().unwrap();
-        state.trees.push(request.get_ref().clone());
-        let (call, tree) = (state.trees.len() - 1, state.tree.clone());
-        let (endless, trickling) = (state.endless_tree, state.trickling_tree);
-        drop(state);
-        if !endless && !trickling {
-            return Ok(Response::new(stream(tree)));
+        let (call, tree, endless, late) = {
+            let mut state = self.state.lock().unwrap();
+            state.trees.push(request.get_ref().clone());
+            (state.trees.len() - 1, state.tree.clone(), state.endless_tree, state.late_tree)
+        };
+        let level = match late {
+            None => stream(tree),
+            Some((answer, first)) => {
+                tokio::time::sleep(answer).await;
+                let wait = futures::stream::once(tokio::time::sleep(first)).filter_map(|()| async { None });
+                Box::pin(wait.chain(stream(tree)))
+            }
+        };
+        if !endless {
+            return Ok(Response::new(level));
         }
         let shared = Arc::clone(&self.state);
         let drained = futures::stream::once(async move { shared.lock().unwrap().drained.push(call) })
             .filter_map(|()| async { None });
-        let tail: Boxed<thin::RevisionTreeResponse> = if trickling {
-            Box::pin(futures::stream::unfold((), |()| async {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-                Some((Ok(thin::RevisionTreeResponse::default()), ()))
-            }))
-        } else {
-            Box::pin(futures::stream::pending())
-        };
-        Ok(Response::new(Box::pin(stream(tree).chain(drained).chain(tail))))
+        Ok(Response::new(Box::pin(level.chain(drained).chain(futures::stream::pending()))))
     }
 
     async fn content_diff(&self, _: Request<thin::ContentDiffRequest>) -> Answer<Self::ContentDiffStream> {

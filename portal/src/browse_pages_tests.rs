@@ -205,26 +205,16 @@ async fn page_past_the_level(issuer: &FakeIssuer, fake: &FakeLore) -> (StatusCod
 }
 
 #[tokio::test]
-async fn a_lookup_still_streaming_when_its_time_runs_out_says_the_folder_is_too_large() {
-    let issuer = FakeIssuer::start().await;
-    let fake = big_folder(node("big/past.txt", 0));
-    fake.state.lock().unwrap().trickling_tree = true;
-    let (status, body) = page_past_the_level(&issuer, &fake).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    assert!(body.contains("This folder is too large to search"), "{body}");
-    assert!(!body.contains("Lore is not answering"), "{body}");
-    assert!(!methods(&fake).contains(&"Get"), "{:?}", fake.seen());
-}
-
-#[tokio::test]
-async fn a_lookup_whose_stream_stalls_is_the_retry_page_not_a_folder_too_large() {
+async fn a_lookup_whose_stream_goes_silent_after_the_header_says_the_folder_is_too_large() {
+    // loreserver computes a whole level before it streams the first node, so a large level is a
+    // header and then silence; past the scan time that is a folder too large, not the retry page.
     let issuer = FakeIssuer::start().await;
     let fake = big_folder(node("big/past.txt", 0));
     fake.state.lock().unwrap().endless_tree = true;
     let (status, body) = page_past_the_level(&issuer, &fake).await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
-    assert!(body.contains("Lore is not answering"), "{body}");
-    assert!(!body.contains("too large to search"), "{body}");
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(body.contains("This folder is too large to search"), "{body}");
+    assert!(!body.contains("Lore is not answering"), "{body}");
     assert!(!methods(&fake).contains(&"Get"), "{:?}", fake.seen());
 }
 

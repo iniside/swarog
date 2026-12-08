@@ -5,6 +5,7 @@
 //! no call for a repository the user may not read).
 //! The history calls' own behaviour is in `history::tests`.
 
+use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -308,41 +309,86 @@ async fn a_stalled_server_times_out_into_the_retry_page() {
     let error = answer.expect_err("stalled");
     assert!(matches!(error, LoreError::Timeout), "{error:?}");
     assert!(matches!(BrowseError::from(error), BrowseError::Unavailable(_)));
+    // A lookup never answered runs into the same bound, never into a folder too large.
+    let answer = tokio::time::timeout(Duration::from_secs(30), big_lookup(&lore)).await.expect("bounded");
+    let error = answer.expect_err("stalled");
+    assert!(matches!(error, LoreError::Timeout), "{error:?}");
 }
 
-#[tokio::test]
-async fn under_a_short_request_bound_a_lookup_scans_for_half_of_it_and_says_too_large() {
-    let fake = FakeLore::default();
-    {
-        let mut state = fake.state.lock().unwrap();
-        state.tree = vec![tree_answer(Payload::Node(tree_node("big/a.txt", NodeType::File, 0)))];
-        state.trickling_tree = true;
-    }
-    let addr = fake.serve(None).await;
-    let timeouts = Timeouts { connect: Duration::from_secs(10), request: Duration::from_secs(2) };
-    let lore = Lore::new(&http(addr), None, timeouts).unwrap();
+/// The lookup of a missing file in the level `big`, whose one node is `big/a.txt`.
+fn big_lookup(lore: &Lore) -> impl Future<Output = Result<Lookup, LoreError>> + '_ {
     let query = TreeQuery {
         branch_id: Bytes::from_static(b"main"),
         number: 1,
         path_prefix: Some("big".to_string()),
         last_revision: false,
     };
+    lore.find(&REPO, TOKEN, query, |node| node.path == "big/gone.txt")
+}
 
-    // The stream keeps sending past the level and never ends; once it has sent the level the
-    // clock is paused, so it jumps between the fake's messages and the lookup's deadlines.
-    let begun = tokio::time::Instant::now();
-    let lookup = lore.find(&REPO, TOKEN, query, |node| node.path == "big/gone.txt");
+/// A fake whose level `big` holds one node, `big/a.txt`.
+fn big_level() -> FakeLore {
+    let fake = FakeLore::default();
+    fake.state.lock().unwrap().tree = vec![tree_answer(Payload::Node(tree_node("big/a.txt", NodeType::File, 0)))];
+    fake
+}
+
+#[tokio::test]
+async fn under_a_short_request_bound_a_lookup_scans_for_half_of_it_and_says_too_large() {
+    let fake = big_level();
+    fake.state.lock().unwrap().endless_tree = true;
+    let addr = fake.serve(None).await;
+    let timeouts = Timeouts { connect: Duration::from_secs(10), request: Duration::from_secs(2) };
+    let lore = Lore::new(&http(addr), None, timeouts).unwrap();
+
+    // The stream sends the level and then nothing, never ending; once it has sent the level the
+    // clock is paused, so it jumps to the lookup's deadline instead of a real wait.
     let drained = async {
         while !fake.state.lock().unwrap().drained.contains(&0) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         tokio::time::pause();
+        tokio::time::Instant::now()
     };
-    let (answer, ()) = tokio::join!(lookup, drained);
+    let (answer, paused) = tokio::join!(big_lookup(&lore), drained);
     assert!(matches!(answer, Ok(Lookup::TooLarge)), "{answer:?}");
-    // The scan's 5 s is cut to half the 2 s bound: a lookup that ran to the bound would end at 2 s.
-    let took = begun.elapsed();
-    assert!(took < Duration::from_millis(1500), "{took:?}");
+    // The scan's 5 s is cut to half the 2 s bound and counted from the answer, which came before the
+    // pause, so it ends within 1 s of paused time. Unhalved, the request bound would cut the scan.
+    let took = paused.elapsed();
+    assert!(took <= Duration::from_secs(1), "{took:?}");
+}
+
+#[tokio::test]
+async fn a_lookup_answered_after_its_scan_time_still_reads_the_level() {
+    let fake = big_level();
+    // Answered past the 2 s scan time, then the level takes another 200 ms.
+    fake.state.lock().unwrap().late_tree = Some((Duration::from_millis(2500), Duration::from_millis(200)));
+    let addr = fake.serve(None).await;
+    let timeouts = Timeouts { connect: Duration::from_secs(10), request: Duration::from_secs(4) };
+    let lore = Lore::new(&http(addr), None, timeouts).unwrap();
+
+    // A scan counted from the call instead of the answer would be over before the level came.
+    let answer = tokio::time::timeout(Duration::from_secs(30), big_lookup(&lore)).await.expect("bounded");
+    assert!(matches!(answer, Ok(Lookup::Missing)), "{answer:?}");
+}
+
+#[tokio::test]
+async fn a_lookup_answered_too_late_to_scan_is_the_retry_page_not_a_folder_too_large() {
+    let fake = big_level();
+    {
+        let mut state = fake.state.lock().unwrap();
+        state.endless_tree = true;
+        // Answered 1.5 s into the 2 s bound, so the request bound cuts the 1 s scan to its last 0.5 s.
+        state.late_tree = Some((Duration::from_millis(1500), Duration::ZERO));
+    }
+    let addr = fake.serve(None).await;
+    let timeouts = Timeouts { connect: Duration::from_secs(10), request: Duration::from_secs(2) };
+    let lore = Lore::new(&http(addr), None, timeouts).unwrap();
+
+    let answer = tokio::time::timeout(Duration::from_secs(30), big_lookup(&lore)).await.expect("bounded");
+    let error = answer.expect_err("the scan was cut by the request bound");
+    assert!(matches!(error, LoreError::Unavailable(_)), "{error:?}");
+    assert!(matches!(BrowseError::from(error), BrowseError::Unavailable(_)));
 }
 
 #[tokio::test]
