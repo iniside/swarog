@@ -8,7 +8,7 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use lore_wire::lore::model::v1::{Branch, BranchPoint, RevisionIdentifier};
+use lore_wire::lore::model::v1::{Branch, BranchPoint};
 use lore_wire::lore::thin_client::v1::revision_diff_response::Payload;
 use lore_wire::lore::thin_client::v1::{
     Action, DiffChange, DiffConflict, DiffPartition, NodeType, Revision, RevisionDiffHeader, RevisionDiffResponse,
@@ -90,11 +90,11 @@ async fn each_call_carries_the_repository_its_token_and_its_request() {
     let (fake, _, _) = forked(4, 2);
     fake.state.lock().unwrap().revision = Some(Revision { signature: sig("m3"), ..Default::default() });
     let lore = lore_at(fake.serve(None).await);
-    let tip = RevisionIdentifier { branch_id: sig("main"), number: 0 };
+    let tip = || RevisionRef::Signature(sig("m3"));
 
-    let revision = lore.revision(&REPO, TOKEN, RevisionRef::Number(tip.clone())).await.unwrap();
+    let revision = lore.revision(&REPO, TOKEN, tip()).await.unwrap();
     assert_eq!(revision.signature, sig("m3"));
-    lore.diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), RevisionRef::Number(tip)).await.unwrap();
+    lore.diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), tip()).await.unwrap();
     let query = HistoryQuery { branch: Some(sig("main")), limit: 500, ..Default::default() };
     let page = lore.history(&REPO, TOKEN, query).await.unwrap();
     let ids: Vec<_> = page.revisions.iter().map(|r| r.id.clone()).collect();
@@ -175,17 +175,16 @@ fn change(path: &str) -> RevisionDiffResponse {
 }
 
 #[tokio::test]
-async fn a_diff_keeps_its_header_and_is_cut_at_the_cap() {
+async fn a_diff_skips_its_header_and_is_cut_at_the_cap() {
     let fake = FakeLore::default();
     let header = RevisionDiffHeader { signature_to: sig("m3"), ..Default::default() };
-    let mut answers = vec![RevisionDiffResponse { payload: Some(Payload::Header(header.clone())) }];
+    let mut answers = vec![RevisionDiffResponse { payload: Some(Payload::Header(header)) }];
     answers.extend((0..DIFF_CAP).map(|i| change(&format!("file{i}"))));
     fake.state.lock().unwrap().diff = answers.clone();
     let lore = lore_at(fake.serve(None).await);
     let to = || RevisionRef::Signature(sig("m3"));
 
     let whole = lore.diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), to()).await.unwrap();
-    assert_eq!(whole.header, Some(header));
     assert_eq!(whole.changes.len(), DIFF_CAP);
     assert!(!whole.cut, "a diff of exactly the cap is whole");
 

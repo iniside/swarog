@@ -1,6 +1,7 @@
 //! The browse routes end to end over the fake issuer and the fake loreserver: a path that is not
-//! clean, a repository the user may not read, a path under a link mount, and a file past the cut of
-//! its folder's level.
+//! clean, a repository the user may not read, a path under a link mount, a file past the cut of its
+//! folder's level, a fresh branch's head, and a history page continued from a revision that is not
+//! the default branch's.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -11,9 +12,10 @@ use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{header, Request, StatusCode};
 use axum::response::Response;
 use axum::Router;
-use lore_wire::lore::model::v1::{Address, Branch, Repository};
+use lore_wire::lore::model::v1::{Address, Branch, BranchPoint, Repository, RevisionIdentifier};
 use lore_wire::lore::thin_client::v1::revision_tree_response::Payload;
-use lore_wire::lore::thin_client::v1::{NodeType, RevisionTreeResponse, TreeNode};
+use lore_wire::lore::thin_client::v1::{NodeType, Revision, RevisionTreeResponse, TreeNode};
+use lore_wire::urc::model::Revision as ListedRevision;
 use tonic::codegen::Bytes;
 use tower::ServiceExt as _;
 
@@ -159,4 +161,82 @@ async fn a_file_past_the_cut_of_its_folder_says_so_and_a_missing_file_of_a_whole
     let (status, body) = page(&app, &format!("/r/{REPO}/blob/small/gone.txt"), &session).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert!(body.contains(">Not found<") && !body.contains("first 1,000"), "{body}");
+}
+
+/// `lore` with a `main` of two revisions, m0 and m1, and `feature` forked from main at m1 with no
+/// revision of its own; RevisionInfo knows m0, m1 and f9, a revision of another branch.
+fn forked() -> FakeLore {
+    let fake = lore(Vec::new());
+    let mut state = fake.state.lock().unwrap();
+    let (main_id, feature_id) = (Bytes::from_static(b"main-id"), Bytes::from_static(b"feature-id"));
+    let main = Branch { id: main_id.clone(), name: "main".to_string(), latest: sig("m1"), ..Default::default() };
+    let fork = BranchPoint { branch_id: main_id.clone(), revision_signature: sig("m1"), ..Default::default() };
+    let feature = Branch {
+        id: feature_id.clone(),
+        name: "feature".to_string(),
+        latest: sig("m1"),
+        stack: vec![fork],
+        ..Default::default()
+    };
+    state.branches = vec![main, feature];
+    for (name, parent, number) in [("m0", None, 0), ("m1", Some("m0"), 1)] {
+        let listed = ListedRevision {
+            id: sig(name),
+            commit_message: format!("commit {name}"),
+            parent_self: parent.map(sig),
+            number,
+            ..Default::default()
+        };
+        state.graph.insert(sig(name).to_vec(), listed);
+    }
+    for (name, branch, number) in [("m0", &main_id, 0), ("m1", &main_id, 1), ("f9", &feature_id, 9)] {
+        let revision = Revision {
+            signature: sig(name),
+            identifier: Some(RevisionIdentifier { branch_id: branch.clone(), number }),
+            commit_message: format!("commit {name}"),
+            created_by: "marta.k".to_string(),
+            number,
+            ..Default::default()
+        };
+        state.revisions.insert(sig(name).to_vec(), revision);
+    }
+    drop(state);
+    fake
+}
+
+fn sig(name: &str) -> Bytes {
+    Bytes::from(name.as_bytes().to_vec())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[tokio::test]
+async fn a_fresh_branch_shows_the_head_its_latest_names() {
+    let issuer = FakeIssuer::start().await;
+    let fake = forked();
+    let (app, session) = portal(&issuer, &fake).await;
+    let (status, body) = page(&app, &format!("/r/{REPO}/branches"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, row) = body.split_once(">feature</span>").expect("a feature row");
+    let row = &row[..row.find("</tr>").unwrap()];
+    assert!(row.contains("rev:1") && row.contains("commit m1") && row.contains("marta.k"), "{row}");
+}
+
+#[tokio::test]
+async fn a_history_page_continued_from_an_unknown_revision_or_another_branchs_is_not_found() {
+    let issuer = FakeIssuer::start().await;
+    let fake = forked();
+    let (app, session) = portal(&issuer, &fake).await;
+    for older in [sig("gone"), sig("f9")] {
+        let (status, body) = page(&app, &format!("/r/{REPO}/history?older={}", hex(&older)), &session).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{older:?}: {body}");
+        assert!(body.contains("Not found"), "{older:?}: {body}");
+    }
+    assert!(!methods(&fake).contains(&"BranchRevisionList"), "{:?}", fake.seen());
+
+    let (status, body) = page(&app, &format!("/r/{REPO}/history?older={}", hex(&sig("m0"))), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("commit m0") && !body.contains("commit m1"), "{body}");
 }

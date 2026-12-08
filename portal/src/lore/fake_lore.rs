@@ -63,7 +63,9 @@ pub(crate) struct State {
     pub(crate) order: Vec<Vec<u8>>,
     /// The hashes `Get` was asked for, in the order they arrived.
     pub(crate) gets: Vec<Vec<u8>>,
-    /// `RevisionInfo`'s answer; none is `NOT_FOUND`.
+    /// `RevisionInfo`'s answer to a signature here, as loreserver keeps each revision.
+    pub(crate) revisions: HashMap<Vec<u8>, thin::Revision>,
+    /// `RevisionInfo`'s answer to any other query; none is `NOT_FOUND`.
     pub(crate) revision: Option<thin::Revision>,
     /// `RevisionDiff`'s stream.
     pub(crate) diff: Vec<thin::RevisionDiffResponse>,
@@ -334,7 +336,12 @@ impl ThinClientService for FakeLore {
 
     async fn revision_info(&self, request: Request<thin::RevisionInfoRequest>) -> Answer<thin::RevisionInfoResponse> {
         self.take("RevisionInfo", &request).await?;
-        match self.state.lock().unwrap().revision.clone() {
+        let state = self.state.lock().unwrap();
+        let kept = match &request.get_ref().query {
+            Some(thin::revision_info_request::Query::Signature(signature)) => state.revisions.get(signature.as_ref()),
+            _ => None,
+        };
+        match kept.or(state.revision.as_ref()).cloned() {
             Some(revision) => Ok(Response::new(thin::RevisionInfoResponse { revision: Some(revision) })),
             None => Err(Status::not_found("no such revision")),
         }

@@ -27,6 +27,8 @@ ruzstd = { workspace = true }
 pulldown-cmark = { workspace = true }
 # A revision's line diffs (D8).
 similar = { workspace = true }
+# A page's reads, a few at once (`buffered`).
+futures = { workspace = true }
 # Lore's wire types and gRPC stubs, the portal's one workspace dependency.
 lore-wire = { workspace = true }
 minijinja = { workspace = true }
@@ -51,7 +53,6 @@ url = { workspace = true }
 
 [dev-dependencies]
 # The fake loreserver: lore-wire's server side over loopback HTTP/2, over TLS with an rcgen test CA.
-futures = { workspace = true }
 hyper = { version = "1", default-features = false, features = ["server", "http2"] }
 rcgen = { workspace = true }
 # The fake issuer's ES256 signing key.

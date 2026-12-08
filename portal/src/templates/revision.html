@@ -29,7 +29,9 @@
       {%- if cut %}
       <div class="banner warn">Only the first {{ cap }} changes of this revision are shown: the diff was cut at {{ cap }}.</div>
       {%- endif %}
-      {%- if undiffed %}
+      {%- if late %}
+      <div class="banner warn">Loreserver did not answer in time: {{ diffs | length }} changed files are diffed, the other {{ undiffed }} are only listed.</div>
+      {%- elif undiffed %}
       <div class="banner info">Diffs are shown for the first {{ max_diffs }} changed files; the other {{ undiffed }} are only listed.</div>
       {%- endif %}
       <div class="grid" style="grid-template-columns: 340px 1fr; gap: 16px; align-items: start">

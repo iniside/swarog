@@ -30,7 +30,7 @@ use lore_wire::lore::revision::v1::{BranchGetRequest, BranchListRequest};
 use lore_wire::lore::thin_client::v1::revision_tree_response::Payload;
 use lore_wire::lore::thin_client::v1::thin_client_service_client::ThinClientServiceClient;
 use lore_wire::lore::thin_client::v1::{
-    revision_tree_request, RevisionTreeHeader, RevisionTreeRequest, TreeNode, TreeRevision,
+    revision_tree_request, RevisionTreeRequest, TreeNode, TreeRevision,
 };
 use tonic::codegen::Bytes;
 use tonic::metadata::{AsciiMetadataValue, BinaryMetadataValue};
@@ -126,12 +126,10 @@ pub(crate) enum TreeEntry {
     Link(Link),
 }
 
-/// One folder level as `RevisionTree` streamed it: the header naming the revision, the entries in
-/// order (at most [`LISTING_CAP`]), and the revisions of this repository the nodes'
-/// `last_revision_index` point at.
+/// One folder level as `RevisionTree` streamed it: the entries in order (at most [`LISTING_CAP`])
+/// and the revisions of this repository the nodes' `last_revision_index` point at.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Tree {
-    pub(crate) header: Option<RevisionTreeHeader>,
     pub(crate) listing: Listing<TreeEntry>,
     pub(crate) revisions: Vec<TreeRevision>,
 }
@@ -268,10 +266,7 @@ impl Lore {
             let mut partitions = Partitions::new(*repository);
             while let Some(answer) = stream.message().await? {
                 let entry = match answer.payload {
-                    Some(Payload::Header(header)) => {
-                        tree.header = Some(header);
-                        continue;
-                    }
+                    Some(Payload::Header(_)) => continue,
                     Some(Payload::Partition(announcement)) => {
                         partitions.announce(&announcement);
                         continue;

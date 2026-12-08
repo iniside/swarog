@@ -6,8 +6,10 @@
 use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::thin_client::v1::{Action, DiffChange, NodeType, Revision};
 use lore_wire::urc::model::Revision as ListedRevision;
+use std::time::{Duration, Instant};
+
 use serde::Serialize;
-use similar::{ChangeTag, TextDiff};
+use similar::{ChangeTag, DiffTag, TextDiff};
 
 use crate::lore::content::Content;
 use crate::lore::history::{Diff, Divergence, DIFF_CAP};
@@ -27,6 +29,12 @@ pub(crate) const MAX_DIFFS: usize = 20;
 pub(crate) const MAX_BRANCH_DETAIL: usize = 50;
 /// Lines of context around a change in a diff.
 const CONTEXT: usize = 3;
+/// The most diff rows one changed file shows; a file with more says its diff is too large.
+pub(crate) const MAX_FILE_ROWS: usize = 2_000;
+/// The most diff rows one revision page shows, its files together; past it a diff is too large.
+pub(crate) const MAX_PAGE_ROWS: usize = 10_000;
+/// How long the line diffs of one revision page may take together; a diff past it is too large.
+pub(crate) const DIFF_TIME: Duration = Duration::from_secs(2);
 
 /// `bytes` as lower-case hex.
 pub(crate) fn hex(bytes: &[u8]) -> String {
@@ -35,7 +43,7 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 
 /// The bytes `text` is the hex of; none for an odd length, a non-hex digit or more than 128 digits.
 pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
-    if text.is_empty() || text.len() % 2 != 0 || text.len() > 128 || !text.is_ascii() {
+    if text.is_empty() || !text.len().is_multiple_of(2) || text.len() > 128 || !text.is_ascii() {
         return None;
     }
     (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok()).collect()
@@ -243,7 +251,7 @@ struct FileDiff {
     hunks: Vec<Hunk>,
     before: Option<SideView>,
     after: Option<SideView>,
-    note: &'static str,
+    note: String,
 }
 
 #[derive(Serialize)]
@@ -294,6 +302,8 @@ pub(crate) struct RevisionPage {
     diffs: Vec<FileDiff>,
     /// Changed files listed without a diff.
     undiffed: usize,
+    /// The reads stopped at the page's deadline: the files past them are listed without a diff.
+    late: bool,
     max_diffs: usize,
     cut: bool,
     cap: &'static str,
@@ -306,8 +316,12 @@ pub(crate) struct RevisionInput<'a> {
     pub(crate) revision: &'a Revision,
     /// The diff from the first parent; none when the revision has no parent.
     pub(crate) diff: Option<&'a Diff>,
-    /// What was read of the first [`MAX_DIFFS`] of [`file_changes`], both sides each.
+    /// What was read of the first [`MAX_DIFFS`] of [`file_changes`], both sides each, in order.
     pub(crate) reads: Vec<(Read, Read)>,
+    /// The reads stopped at the page's deadline, before all of the first [`MAX_DIFFS`] were read.
+    pub(crate) late: bool,
+    /// When the line diffs give up: a file not diffed by then says its diff is too large.
+    pub(crate) deadline: Instant,
     pub(crate) known: &'a [ListedRepository],
     pub(crate) now_ms: u64,
 }
@@ -348,12 +362,44 @@ fn side(read: &Read, change_hash: Option<&[u8]>) -> Option<SideView> {
     }
 }
 
-/// The hunks of the line diff from `old` to `new`, and its added and removed line counts.
-fn line_diff(old: &str, new: &str) -> (Vec<Hunk>, usize, usize) {
-    let diff = TextDiff::from_lines(old, new);
+/// What the line diff of one file came to.
+enum LineDiff {
+    Shown { hunks: Vec<Hunk>, added: usize, removed: usize, rows: usize },
+    /// The deadline passed, or the diff has more rows than the file may show.
+    TooLarge,
+}
+
+/// The rows a group of diff operations shows: its kept lines once, its replaced lines on both sides.
+fn rows_of(group: &[similar::DiffOp]) -> usize {
+    group
+        .iter()
+        .map(|op| match op.tag() {
+            DiffTag::Equal => op.old_range().len(),
+            _ => op.old_range().len() + op.new_range().len(),
+        })
+        .sum()
+}
+
+/// The hunks of the line diff from `old` to `new` with its added, removed and shown row counts;
+/// too large when `deadline` passes or it has more than `max_rows` rows.
+fn line_diff(old: &str, new: &str, deadline: Instant, max_rows: usize) -> LineDiff {
+    if Instant::now() >= deadline {
+        return LineDiff::TooLarge;
+    }
+    // At the deadline `similar` stops looking for the shortest diff and answers a coarse one, which
+    // the check after it turns down.
+    let diff = TextDiff::configure().deadline(deadline).diff_lines(old, new);
+    if Instant::now() >= deadline {
+        return LineDiff::TooLarge;
+    }
+    let groups = diff.grouped_ops(CONTEXT);
+    let rows = groups.iter().map(|group| rows_of(group)).sum::<usize>();
+    if rows > max_rows {
+        return LineDiff::TooLarge;
+    }
     let (mut added, mut removed) = (0, 0);
     let mut hunks = Vec::new();
-    for group in diff.grouped_ops(CONTEXT) {
+    for group in groups {
         let (Some(first), Some(last)) = (group.first(), group.last()) else { continue };
         let old_range = first.old_range().start..last.old_range().end;
         let new_range = first.new_range().start..last.new_range().end;
@@ -390,14 +436,23 @@ fn line_diff(old: &str, new: &str) -> (Vec<Hunk>, usize, usize) {
         }
         hunks.push(Hunk { header, rows });
     }
-    (hunks, added, removed)
+    LineDiff::Shown { hunks, added, removed, rows }
 }
 
-/// The shown diff of one changed file from what was read of its two sides.
-fn file_diff(change: &DiffChange, from: &Read, to: &Read) -> (FileDiff, usize, usize) {
+/// What one shown file diff came to: the diff, its added and removed lines and the rows it shows.
+struct Shown {
+    diff: FileDiff,
+    added: usize,
+    removed: usize,
+    rows: usize,
+}
+
+/// The shown diff of one changed file from what was read of its two sides; a line diff shows at
+/// most `max_rows` rows and gives up at `deadline`.
+fn file_diff(change: &DiffChange, from: &Read, to: &Read, deadline: Instant, max_rows: usize) -> Shown {
     let hash = |a: &Option<lore_wire::lore::model::v1::Address>| a.as_ref().map(|a| a.hash.to_vec());
     let (from_hash, to_hash) = (hash(&change.content_from), hash(&change.content_to));
-    let base = |kind, note| FileDiff {
+    let base = |kind, note: String| FileDiff {
         status: status(change),
         path: path_of(change),
         add: String::new(),
@@ -408,30 +463,43 @@ fn file_diff(change: &DiffChange, from: &Read, to: &Read) -> (FileDiff, usize, u
         after: None,
         note,
     };
+    let only = |diff| Shown { diff, added: 0, removed: 0, rows: 0 };
     if matches!(from, Read::Failed) || matches!(to, Read::Failed) {
-        return (base("unread", "The content of this file could not be read."), 0, 0);
+        return only(base("unread", "The content of this file could not be read.".to_string()));
     }
     if let (Some(old), Some(new)) = (read_text(from), read_text(to)) {
-        let (hunks, added, removed) = line_diff(old, new);
-        let mut shown = base("text", "");
-        shown.add = if added > 0 { format!("+{added}") } else { String::new() };
-        shown.del = if removed > 0 { format!("−{removed}") } else { String::new() };
-        shown.hunks = hunks;
-        return (shown, added, removed);
+        return match line_diff(old, new, deadline, max_rows) {
+            LineDiff::Shown { hunks, added, removed, rows } => {
+                let mut shown = base("text", String::new());
+                shown.add = if added > 0 { format!("+{added}") } else { String::new() };
+                shown.del = if removed > 0 { format!("−{removed}") } else { String::new() };
+                shown.hunks = hunks;
+                Shown { diff: shown, added, removed, rows }
+            }
+            LineDiff::TooLarge => {
+                let (before, after) = (old.lines().count(), new.lines().count());
+                only(base("large", format!("This diff is too large to show. Lines before: {before}, after: {after}.")))
+            }
+        };
     }
-    let mut shown = base("asset", "Binary file, or larger than 1 MiB. The portal compares sizes, not contents.");
+    let note = "Binary file, or larger than 1 MiB. The portal compares sizes, not contents.".to_string();
+    let mut shown = base("asset", note);
     shown.before = side(from, from_hash.as_deref());
     shown.after = side(to, to_hash.as_deref());
     let sized = |read: &Read| match read {
-        Read::Content(content) => Some(size(content_size(content))),
+        Read::Content(content) => Some(content_size(content)),
         _ => None,
     };
-    match change.action() {
-        Action::Add => shown.add = sized(to).map(|s| format!("+{s}")).unwrap_or_default(),
-        Action::Delete => shown.del = sized(from).map(|s| format!("−{s}")).unwrap_or_default(),
-        _ => shown.add = sized(to).unwrap_or_default(),
+    match (change.action(), sized(from), sized(to)) {
+        (Action::Add, _, Some(after)) => shown.add = format!("+{}", size(after)),
+        (Action::Delete, Some(before), _) => shown.del = format!("−{}", size(before)),
+        (Action::Add | Action::Delete, _, _) => {}
+        // A modified file shows how much it grew or shrank.
+        (_, Some(before), Some(after)) if after >= before => shown.add = format!("+{}", size(after - before)),
+        (_, Some(before), Some(after)) => shown.del = format!("−{}", size(before - after)),
+        _ => {}
     }
-    (shown, 0, 0)
+    only(shown)
 }
 
 fn parent_view(repo: &RepoView, parent: &lore_wire::lore::thin_client::v1::revision::Parent) -> ParentView {
@@ -462,16 +530,19 @@ fn link_row(link: &Link, action: Action, known: &[ListedRepository]) -> LinkRow 
 
 /// The revision page: its header, the changed files and a diff of each of the first [`MAX_DIFFS`].
 pub(crate) fn revision(input: RevisionInput<'_>) -> RevisionPage {
-    let RevisionInput { user, repo, revision, diff, reads, known, now_ms } = input;
+    let RevisionInput { user, repo, revision, diff, reads, late, deadline, known, now_ms } = input;
     let changes = diff.map(file_changes).unwrap_or_default();
-    let (mut diffs, mut added, mut removed) = (Vec::new(), 0, 0);
+    let (mut diffs, mut added, mut removed, mut rows) = (Vec::new(), 0, 0, 0);
     let mut files = Vec::new();
     for (index, change) in changes.iter().enumerate() {
         match reads.get(index) {
             Some((from, to)) => {
-                let (shown, a, d) = file_diff(change, from, to);
+                let max_rows = MAX_FILE_ROWS.min(MAX_PAGE_ROWS - rows);
+                let Shown { diff: shown, added: a, removed: d, rows: r } =
+                    file_diff(change, from, to, deadline, max_rows);
                 added += a;
                 removed += d;
+                rows += r;
                 files.push(FileRow {
                     status: shown.status,
                     path: shown.path.clone(),
@@ -506,6 +577,7 @@ pub(crate) fn revision(input: RevisionInput<'_>) -> RevisionPage {
         no_parent: revision.parent_self.is_none(),
         count: files.len(),
         undiffed: files.len().saturating_sub(diffs.len()),
+        late,
         max_diffs: MAX_DIFFS,
         cut: diff.is_some_and(|d| d.cut),
         cap: DIFF_CAP_LABEL,
@@ -522,11 +594,11 @@ pub(crate) fn revision(input: RevisionInput<'_>) -> RevisionPage {
 
 // ---------------------------------------------------------------- branches
 
-/// What one branch row is built from: the branch, its head revision and its movement from the
-/// default branch, when they were read.
+/// What one branch row is built from: the branch, its head revision (the one its `latest` names)
+/// and its movement from the default branch, when they were read.
 pub(crate) struct BranchInput<'a> {
     pub(crate) branch: &'a Branch,
-    pub(crate) head: Option<&'a ListedRevision>,
+    pub(crate) head: Option<&'a Revision>,
     pub(crate) divergence: Option<Divergence>,
 }
 
@@ -569,6 +641,8 @@ pub(crate) struct BranchesPage {
     cap: &'static str,
     detail: usize,
     detail_cut: bool,
+    /// The reads stopped at the page's deadline: some branches are shown without their details.
+    late: bool,
 }
 
 /// The bar width in pixels of a count: none for 0, growing with the count's magnitude up to 60.
@@ -577,13 +651,14 @@ fn bar(count: usize) -> u32 {
 }
 
 /// The branches page; ahead/behind are "since fork" (D11 Q15) and absent for a branch not forked
-/// from the default branch.
+/// from the default branch. `late` when the reads stopped at the page's deadline.
 pub(crate) fn branches(
     user: User,
     repo: RepoView,
     default: &Branch,
     inputs: &[BranchInput<'_>],
     cut: bool,
+    late: bool,
     now_ms: u64,
 ) -> BranchesPage {
     let rows = inputs
@@ -593,7 +668,7 @@ pub(crate) fn branches(
             default: input.branch.id == default.id,
             head: input.head.map(|r| Head {
                 number: r.number,
-                href: format!("{}/rev/{}", repo.href, hex(&r.id)),
+                href: format!("{}/rev/{}", repo.href, hex(&r.signature)),
                 message: first_line(&r.commit_message).to_string(),
                 initials: initials(&r.created_by),
                 author: r.created_by.clone(),
@@ -617,6 +692,7 @@ pub(crate) fn branches(
         cap: "1,000",
         rows,
         cut,
+        late,
         user,
         repo,
     }

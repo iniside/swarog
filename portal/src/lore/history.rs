@@ -4,12 +4,12 @@
 //! from the default branch since it forked, and the locks held on it (`LockService.Query`, read
 //! only). Every call is bounded and mapped like the rest of the client (D5b, D6).
 
-use lore_wire::lore::model::v1::{Branch, RevisionIdentifier};
+use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::thin_client::v1::revision_diff_response::Payload;
 use lore_wire::lore::thin_client::v1::thin_client_service_client::ThinClientServiceClient;
 use lore_wire::lore::thin_client::v1::{
     revision_diff_request, revision_info_request, Action, DiffChange, DiffConflict, NodeType, Revision,
-    RevisionDiffHeader, RevisionDiffRequest, RevisionInfoRequest,
+    RevisionDiffRequest, RevisionInfoRequest,
 };
 use lore_wire::urc::lock::lock_service_client::LockServiceClient;
 use lore_wire::urc::lock::QueryRequest;
@@ -26,19 +26,16 @@ pub(crate) const HISTORY_PAGE: u32 = 100;
 /// the portal stops reading there and marks the diff cut.
 pub(crate) const DIFF_CAP: usize = 1000;
 
-/// A revision named by its branch and number (0 is the branch's tip) or by its signature.
+/// A revision named by its signature.
 #[derive(Clone, Debug)]
-#[cfg_attr(not(test), expect(dead_code, reason = "the views (step 5) name the revisions"))]
 pub(crate) enum RevisionRef {
-    Number(RevisionIdentifier),
     Signature(Bytes),
 }
 
-/// What `RevisionDiff` answered: the header naming both sides, then at most [`DIFF_CAP`] changes,
-/// conflicts (3-way only) and link changes together, `cut` when the server had more.
+/// What `RevisionDiff` answered: at most [`DIFF_CAP`] changes, conflicts (3-way only) and link
+/// changes together, `cut` when the server had more.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Diff {
-    pub(crate) header: Option<RevisionDiffHeader>,
     pub(crate) changes: Vec<DiffChange>,
     pub(crate) conflicts: Vec<DiffConflict>,
     pub(crate) links: Vec<LinkChange>,
@@ -125,7 +122,6 @@ impl Lore {
         at: RevisionRef,
     ) -> Result<Revision, LoreError> {
         let query = match at {
-            RevisionRef::Number(identifier) => revision_info_request::Query::Identifier(identifier),
             RevisionRef::Signature(signature) => revision_info_request::Query::Signature(signature),
         };
         let request = self.request(RevisionInfoRequest { query: Some(query) }, Some(repository), token)?;
@@ -149,11 +145,9 @@ impl Lore {
         let message = RevisionDiffRequest {
             autoresolve: false,
             query_from: Some(match from {
-                RevisionRef::Number(identifier) => revision_diff_request::QueryFrom::IdentifierFrom(identifier),
                 RevisionRef::Signature(signature) => revision_diff_request::QueryFrom::SignatureFrom(signature),
             }),
             query_to: Some(match to {
-                RevisionRef::Number(identifier) => revision_diff_request::QueryTo::IdentifierTo(identifier),
                 RevisionRef::Signature(signature) => revision_diff_request::QueryTo::SignatureTo(signature),
             }),
         };
@@ -166,7 +160,7 @@ impl Lore {
             while let Some(answer) = stream.message().await? {
                 let full = diff.len() >= DIFF_CAP;
                 match answer.payload {
-                    Some(Payload::Header(header)) => diff.header = Some(header),
+                    Some(Payload::Header(_)) => {}
                     Some(Payload::Partition(announcement)) => partitions.announce(&announcement),
                     Some(Payload::Change(change))
                         if linked::kind(change.node_type, change.link_repository_index) == Kind::Hidden => {}

@@ -158,7 +158,6 @@ async fn branches_a_branch_and_a_tree_each_carry_the_repository_and_its_token() 
         ..Default::default()
     };
     let tree = lore.tree(&REPO, TOKEN, query).await.unwrap();
-    assert_eq!(tree.header.unwrap().signature, Bytes::from_static(b"rev-7"));
     let paths: Vec<_> = tree
         .listing
         .entries
@@ -427,7 +426,6 @@ async fn a_session_lists_with_its_login_token_and_reads_a_repository_with_its_ex
     let listed = repositories(&portal, &session).await.unwrap();
     assert_eq!(listed.entries[0].id, REPO);
     let repo = Repo::open(&portal, &session, REPO, Instant::now()).await.unwrap();
-    assert_eq!(repo.id(), REPO);
     repo.branches().await.unwrap();
     repo.branch(BranchQuery::Name("main".to_string())).await.unwrap();
     repo.tree(TreeQuery::default()).await.unwrap();

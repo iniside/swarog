@@ -75,7 +75,6 @@ fn revision(index: u32, number: u64, author: &str, message: &str, age_ms: u64) -
 
 fn tree(entries: Vec<TreeEntry>, cut: bool) -> Tree {
     Tree {
-        header: None,
         listing: Listing { entries, cut },
         revisions: vec![
             revision(1, 42, "diego.r", "Frostreach: north gate <blockout>", 6 * 60_000),

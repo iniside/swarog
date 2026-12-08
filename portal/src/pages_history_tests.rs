@@ -5,6 +5,8 @@ use lore_wire::lore::model::v1::{Address, Branch, RevisionIdentifier};
 use lore_wire::lore::thin_client::v1::revision::Parent;
 use lore_wire::lore::thin_client::v1::{Action, DiffChange, NodeType, Revision};
 use lore_wire::urc::model::Revision as ListedRevision;
+use std::time::{Duration, Instant};
+
 use tonic::codegen::Bytes;
 
 use super::*;
@@ -142,7 +144,8 @@ fn revision_input<'a>(
     reads: Vec<(Read, Read)>,
     known: &'a [ListedRepository],
 ) -> RevisionInput<'a> {
-    RevisionInput { user: user(), repo: view(), revision, diff, reads, known, now_ms: NOW }
+    let deadline = Instant::now() + Duration::from_secs(3600);
+    RevisionInput { user: user(), repo: view(), revision, diff, reads, late: false, deadline, known, now_ms: NOW }
 }
 
 fn the_revision() -> Revision {
@@ -169,7 +172,6 @@ fn the_revision_page_shows_a_line_diff_sizes_links_and_a_cut_note() {
         action,
     };
     let diff = Diff {
-        header: None,
         changes: vec![
             change("Source/<Vendor>.cpp", Action::Keep, true, true),
             change("Content/Hub.umap", Action::Keep, true, true),
@@ -199,6 +201,7 @@ fn the_revision_page_shows_a_line_diff_sizes_links_and_a_cut_note() {
     assert!(page.contains("E &lt;x&gt;") && page.contains("Source/&lt;Vendor&gt;.cpp"), "{page}");
     assert!(page.contains("+1") && page.contains("−1") && page.contains("4 files"), "{page}");
     assert!(page.contains("4.0 MB") && page.contains("3 B") && page.contains("2.0 KB"), "{page}");
+    assert!(page.contains("+4.0 MB"), "a modified binary shows how much it grew: {page}");
     assert!(page.contains("compares sizes, not contents") && page.contains("could not be read"), "{page}");
     assert!(page.contains("cut at 1,000"), "{page}");
     assert!(page.contains(&format!(r#"<a href="/r/{}">Engine</a>"#, id(9).hex())), "{page}");
@@ -221,6 +224,43 @@ fn the_revision_page_lists_files_past_the_diff_cap_and_a_first_revision_has_no_d
     assert!(page.contains("nothing to compare it with") && page.contains("No files changed."), "{page}");
 }
 
+/// `n` numbered lines.
+fn lines(prefix: &str, n: usize) -> String {
+    (0..n).map(|i| format!("{prefix}{i}\n")).collect()
+}
+
+#[test]
+fn a_diff_past_its_row_cap_the_page_cap_or_the_deadline_is_too_large_to_show() {
+    let revision = the_revision();
+    let file = |n: usize| change(&format!("f{n}.txt"), Action::Keep, true, true);
+    let deleted = |page: &str| page.matches(r#"<tr class="del">"#).count();
+
+    // One file shows MAX_FILE_ROWS rows; one more row is too large.
+    let diff = Diff { changes: vec![file(0), file(1)], ..Default::default() };
+    let reads = vec![(text(&lines("a", MAX_FILE_ROWS)), text("")), (text(&lines("b", MAX_FILE_ROWS + 1)), text(""))];
+    let page = render("revision.html", &pages_history::revision(revision_input(&revision, Some(&diff), reads, &[])));
+    assert_eq!(deleted(&page), MAX_FILE_ROWS);
+    let note = format!("too large to show. Lines before: {}, after: 0.", MAX_FILE_ROWS + 1);
+    assert!(page.contains(&note), "{note}");
+
+    // The files of one page show MAX_PAGE_ROWS rows together; the next file is too large.
+    assert_eq!(MAX_PAGE_ROWS % MAX_FILE_ROWS, 0);
+    let count = MAX_PAGE_ROWS / MAX_FILE_ROWS + 1;
+    let diff = Diff { changes: (0..count).map(file).collect(), ..Default::default() };
+    let reads = (0..count).map(|_| (text(&lines("c", MAX_FILE_ROWS)), text(""))).collect();
+    let page = render("revision.html", &pages_history::revision(revision_input(&revision, Some(&diff), reads, &[])));
+    assert_eq!(deleted(&page), MAX_PAGE_ROWS);
+    assert_eq!(page.matches("too large to show").count(), 1);
+
+    // A diff begun at or past the deadline is too large, however small.
+    let diff = Diff { changes: vec![file(0)], ..Default::default() };
+    let mut input = revision_input(&revision, Some(&diff), vec![(text("a\n"), text("b\n"))], &[]);
+    input.deadline = Instant::now();
+    let page = render("revision.html", &pages_history::revision(input));
+    assert_eq!(deleted(&page), 0);
+    assert!(page.contains("too large to show. Lines before: 1, after: 1."), "{page}");
+}
+
 fn branch(n: u8, name: &str) -> Branch {
     Branch { id: Bytes::from(vec![n]), name: name.to_string(), ..Default::default() }
 }
@@ -230,7 +270,14 @@ fn the_branches_page_labels_since_fork_and_shows_none_for_an_unforked_branch() {
     let main = branch(1, "main");
     let feature = branch(2, "feature/<fog>");
     let other = branch(3, "spike");
-    let head = listed(5, 7, "aiko", "Night <fog> density", NOW - 41 * 60_000);
+    let head = Revision {
+        signature: Bytes::from(vec![5; 4]),
+        number: 7,
+        created_by: "aiko".to_string(),
+        commit_message: "Night <fog> density".to_string(),
+        timestamp: NOW - 41 * 60_000,
+        ..Default::default()
+    };
     let moved = Divergence {
         behind: Count { revisions: 3, more: false },
         ahead: Count { revisions: 100, more: true },
@@ -240,7 +287,7 @@ fn the_branches_page_labels_since_fork_and_shows_none_for_an_unforked_branch() {
         BranchInput { branch: &feature, head: Some(&head), divergence: Some(moved) },
         BranchInput { branch: &other, head: None, divergence: None },
     ];
-    let model = pages_history::branches(user(), view(), &main, &inputs, true, NOW);
+    let model = pages_history::branches(user(), view(), &main, &inputs, true, false, NOW);
     let page = render("branches.html", &model);
     assert!(page.contains("Behind / ahead of") && page.contains("since fork"), "{page}");
     assert!(page.contains("feature/&lt;fog&gt;") && page.contains("Night &lt;fog&gt; density"), "{page}");

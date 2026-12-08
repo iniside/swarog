@@ -3,8 +3,6 @@
 //! not read gets no token, so loreserver is never asked about it. Every failure is one of the
 //! pages D6 names.
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the views (step 5) call it"))]
-
 use std::time::Instant;
 
 use lore_wire::lore::model::v1::{Address, Branch};
@@ -78,10 +76,6 @@ impl<'a> Repo<'a> {
     ) -> Result<Repo<'a>, BrowseError> {
         let token = repo_token(portal, session, &id.hex(), now).await?;
         Ok(Repo { lore: &portal.lore, id, token })
-    }
-
-    pub(crate) fn id(&self) -> RepositoryId {
-        self.id
     }
 
     pub(crate) async fn branches(&self) -> Result<Listing<Branch>, BrowseError> {

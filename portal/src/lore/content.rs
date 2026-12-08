@@ -213,7 +213,9 @@ fn references(fragment: &Fragment, payload: &[u8]) -> Result<Vec<(Bytes, u64)>, 
         return Err(corrupt("a fragment list is not a whole number of references"));
     }
     Ok(payload
-        .chunks_exact(REFERENCE_SIZE)
+        .as_chunks::<REFERENCE_SIZE>()
+        .0
+        .iter()
         .map(|reference| {
             let (hash, offset) = reference.split_at(32);
             let offset = u64::from_le_bytes(offset.try_into().expect("8 bytes of a 40-byte reference"));

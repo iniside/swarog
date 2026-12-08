@@ -7,6 +7,9 @@
       {%- if detail_cut %}
       <div class="banner info">The head and the movement are read for the first {{ detail }} branches only.</div>
       {%- endif %}
+      {%- if late %}
+      <div class="banner warn">Loreserver did not answer in time: some branches are shown without their head and movement.</div>
+      {%- endif %}
       <div class="panel">
         <div class="tbl-toolbar">
           <span class="grow"></span>
