@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 9570e57a-08e4-4e5a-b854-e693d5fd8c3d
-  modified: 2026-12-08T19:39:18.866Z
+  modified: 2026-12-08T19:50:51.829Z
 ---
 
 Owner decisions 2026-12-08 for the new installer (Swarog profile-lore + Lore portal) and the Hetzner redeploy:
@@ -18,3 +18,5 @@ Owner decisions 2026-12-08 for the new installer (Swarog profile-lore + Lore por
 
 **Why:** first real deploy of the portal; owner wants one-shot install.
 **How to apply:** the installer plan follows these; ask before touching the host. Related: [[hetzner-installer-test-host]], [[lore-integration-decisions]].
+
+Installer plan approved 2026-12-08 (`docs/plans/2026-12-08-2000-lore-deploy-installer-plan.md`): bridge gets built-in `creator` on kind lore; loreserver keeps its self-signed IP cert for now (portal/bridge dial https://159.69.137.186:41339 with it as CA); installer takes `--database-url`, no role/db creation; Caddy pinned release binary, not COPR; `--lore-audience` removed from native/docker installers.
