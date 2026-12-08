@@ -8,10 +8,12 @@ mod assets;
 mod auth;
 mod browse_pages;
 mod config;
+mod history_pages;
 mod limiter;
 mod lore;
 mod markdown;
 mod pages;
+mod pages_history;
 mod session;
 mod views;
 

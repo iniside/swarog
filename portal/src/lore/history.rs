@@ -90,7 +90,6 @@ impl Count {
     }
 
     /// The count as a page shows it: `"3"`, or `"100+"` when the page had more.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the views (step 5) call it"))]
     pub(crate) fn label(&self) -> String {
         if self.more { format!("{}+", self.revisions) } else { self.revisions.to_string() }
     }

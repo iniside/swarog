@@ -25,6 +25,8 @@ lz4_flex = { workspace = true }
 ruzstd = { workspace = true }
 # The folder view's README.md (D9).
 pulldown-cmark = { workspace = true }
+# A revision's line diffs (D8).
+similar = { workspace = true }
 # Lore's wire types and gRPC stubs, the portal's one workspace dependency.
 lore-wire = { workspace = true }
 minijinja = { workspace = true }

@@ -13,7 +13,7 @@
             <span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ last.initials }}</span>
             <span>{{ last.author }}</span>
             <span class="muted grow">{{ last.message }}</span>
-            <span class="mono" style="color: var(--text-2)">rev:{{ last.number }}</span>
+            {% if last.href %}<a class="mono" href="{{ last.href }}" style="color: var(--text-2)">rev:{{ last.number }}</a>{% else %}<span class="mono" style="color: var(--text-2)">rev:{{ last.number }}</span>{% endif %}
             <span class="dim">{{ last.when }}</span>
             {%- else %}
             <span class="dim grow">No revision is recorded for this file.</span>

@@ -23,7 +23,7 @@
                 <dt>Size</dt><dd>{{ size }}</dd>
                 <dt>Content hash</dt><dd class="mono">{{ hash }}</dd>
                 {%- if last %}
-                <dt>Last revision</dt><dd><span class="mono">rev:{{ last.number }}</span> · {{ last.author }} · {{ last.when }}</dd>
+                <dt>Last revision</dt><dd>{% if last.href %}<a class="mono" href="{{ last.href }}">rev:{{ last.number }}</a>{% else %}<span class="mono">rev:{{ last.number }}</span>{% endif %} · {{ last.author }} · {{ last.when }}</dd>
                 {%- endif %}
               </dl>
               {%- if lock.state == "free" %}

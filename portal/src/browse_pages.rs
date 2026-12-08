@@ -16,6 +16,7 @@ use serde::Serialize;
 use crate::lore::browse::{self, BrowseError, Repo};
 use crate::lore::content::Content;
 use crate::lore::{BranchQuery, ListedRepository, Listing, RepositoryId, Tree, TreeQuery};
+use crate::history_pages;
 use crate::pages::{self, FileInput, FolderInput, RepoView, StateKind};
 use crate::session::Session;
 use crate::views::User;
@@ -28,17 +29,18 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
         .route("/r/{id}", get(root))
         .route("/r/{id}/tree/{*path}", get(folder))
         .route("/r/{id}/blob/{*path}", get(file))
+        .merge(history_pages::routes())
 }
 
-fn user(session: &Session) -> User {
+pub(crate) fn user(session: &Session) -> User {
     User::new(&session.handle, &session.csrf)
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
-fn page(portal: &Portal, template: &str, model: &impl Serialize) -> Response {
+pub(crate) fn page(portal: &Portal, template: &str, model: &impl Serialize) -> Response {
     match portal.views.render(template, model) {
         Ok(html) => Html(html).into_response(),
         Err(error) => {
@@ -49,7 +51,7 @@ fn page(portal: &Portal, template: &str, model: &impl Serialize) -> Response {
 }
 
 /// The page D6 names for `error`; nothing of the error but its class reaches the browser.
-fn failed(portal: &Portal, session: &Session, error: &BrowseError) -> Response {
+pub(crate) fn failed(portal: &Portal, session: &Session, error: &BrowseError) -> Response {
     let (status, kind) = match error {
         BrowseError::NotFound => (StatusCode::NOT_FOUND, StateKind::NotFound),
         BrowseError::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, StateKind::Unavailable),
@@ -91,15 +93,15 @@ async fn repositories(State(portal): State<Arc<Portal>>, Extension(session): Ext
 
 /// A repository opened for one page: what the user may read, the repository's own listing entry,
 /// its branches and its default branch.
-struct Opened<'a> {
-    repo: Repo<'a>,
-    known: Vec<ListedRepository>,
+pub(crate) struct Opened<'a> {
+    pub(crate) repo: Repo<'a>,
+    pub(crate) known: Vec<ListedRepository>,
     listed: ListedRepository,
-    branches: Listing<Branch>,
-    default_branch: Branch,
+    pub(crate) branches: Listing<Branch>,
+    pub(crate) default_branch: Branch,
 }
 
-async fn open<'a>(portal: &'a Portal, session: &Session, id: &str) -> Result<Opened<'a>, BrowseError> {
+pub(crate) async fn open<'a>(portal: &'a Portal, session: &Session, id: &str) -> Result<Opened<'a>, BrowseError> {
     let id = RepositoryId::parse(id).ok_or(BrowseError::NotFound)?;
     let known = browse::repositories(portal, session).await?.entries;
     let listed = known.iter().find(|r| r.id == id).cloned().ok_or(BrowseError::NotFound)?;
@@ -110,7 +112,7 @@ async fn open<'a>(portal: &'a Portal, session: &Session, id: &str) -> Result<Ope
 }
 
 impl Opened<'_> {
-    fn view(&self, portal: &Portal) -> RepoView {
+    pub(crate) fn view(&self, portal: &Portal) -> RepoView {
         RepoView::new(&self.listed, &self.branches, &portal.config.clone_host)
     }
 

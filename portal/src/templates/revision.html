@@ -1,0 +1,77 @@
+{% extends "shell.html" %}
+{% block head %}
+  <style>
+    .mr-id { font-family: var(--font-mono); color: var(--text-3); font-size: 12px; }
+    .ref { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
+    .small { font-size: 12px; }
+  </style>
+{% endblock %}
+{% block crumbs %}<a href="/">Repositories</a><span class="sep">/</span><a class="mono" href="{{ repo.href }}">{{ repo.name }}</a><span class="sep">/</span><a href="{{ repo.href }}/history">History</a><span class="sep">/</span><span class="cur mono">rev:{{ number }}</span>{% endblock %}
+{% block content %}
+      <div class="page-head">
+        <div class="grow">
+          <div class="dim small mono">rev:{{ number }}</div>
+          <h1>{{ headline }}</h1>
+          <div class="row muted" style="gap: 8px; font-size: 13px"><span class="user-cell"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ initials }}</span>{{ author }}</span><span>committed {{ committed }}</span><span class="dim">·</span><span>{{ stamp }}</span>{% if merge %}<span class="dim">·</span><span>merge</span>{% endif %}</div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-body">
+          {%- if body %}
+          <p style="margin: 0 0 10px; font-size: 13px; line-height: 1.5; white-space: pre-wrap">{{ body }}</p>
+          {%- endif %}
+          <dl class="props">
+            <dt>Parents</dt><dd>{% for parent in parents %}{% if not loop.first %} · {% endif %}<a class="mono" href="{{ parent.href }}">{{ parent.label }}</a>{% else %}<span class="dim">none</span>{% endfor %}</dd>
+            <dt>Changes</dt><dd>{% if no_parent %}<span class="dim">This is the first revision: there is nothing to compare it with.</span>{% else %}{{ count }} {{ "file" if count == 1 else "files" }}{% if links %} · {{ links | length }} {{ "link" if links | length == 1 else "links" }}{% endif %}{% if diffs %} · <span class="chg"><span class="a">+{{ added }}</span> <span class="d">−{{ removed }}</span> lines</span>{% endif %}{% endif %}</dd>
+          </dl>
+        </div>
+      </div>
+      {%- if cut %}
+      <div class="banner warn">Only the first {{ cap }} changes of this revision are shown: the diff was cut at {{ cap }}.</div>
+      {%- endif %}
+      {%- if undiffed %}
+      <div class="banner info">Diffs are shown for the first {{ max_diffs }} changed files; the other {{ undiffed }} are only listed.</div>
+      {%- endif %}
+      <div class="grid" style="grid-template-columns: 340px 1fr; gap: 16px; align-items: start">
+        <div class="panel">
+          <div class="panel-head"><div class="panel-title">Changed files</div><div class="panel-meta">{{ count }} {{ "file" if count == 1 else "files" }}</div></div>
+          <div class="panel-body flush" style="padding: 4px 0">
+            {%- for file in files %}<div class="fl-row"><span class="st {{ file.status }}">{{ file.status }}</span><span class="p">{{ file.path }}</span><span class="chg"><span class="a">{{ file.add }}</span> <span class="d">{{ file.del }}</span></span><span></span></div>
+            {%- endfor %}
+            {%- for link in links %}<div class="fl-row"><span class="st">L</span><span class="p">{% if link.href %}<a href="{{ link.href }}">{{ link.name }}</a>{% else %}{{ link.name }}{% endif %}</span><span class="dim small">{{ link.action }}{% if link.unnamed %}, linked from another repository{% elif link.target %}, link to <span class="mono">{{ link.target }}</span>{% endif %}</span><span></span></div>
+            {%- endfor %}
+            {%- if not files and not links %}
+            <div class="dim small" style="padding: 6px 12px">No files changed.</div>
+            {%- endif %}
+          </div>
+        </div>
+        <div class="stack" style="gap: 14px">
+          {%- for diff in diffs %}
+          <div class="dfile"><div class="dfile-head"><span class="st {{ diff.status }}">{{ diff.status }}</span><span class="path grow">{{ diff.path }}</span><span class="chg"><span class="a">{{ diff.add }}</span> <span class="d">{{ diff.del }}</span></span></div>
+            {%- if diff.kind == "text" %}
+            {%- if diff.hunks %}
+            <table class="dv">
+              {%- for hunk in diff.hunks %}
+              <tr class="hunk"><td colspan="4">{{ hunk.header }}</td></tr>
+              {%- for row in hunk.rows %}
+              <tr{% if row.kind != "ctx" %} class="{{ row.kind }}"{% endif %}><td class="o">{% if row.old is not none %}{{ row.old }}{% endif %}</td><td class="n">{% if row.new is not none %}{{ row.new }}{% endif %}</td><td class="s">{{ row.sign }}</td><td class="c">{{ row.text }}</td></tr>
+              {%- endfor %}
+              {%- endfor %}
+            </table>
+            {%- else %}
+            <div style="padding: 8px 14px" class="dim small">No line changes.</div>
+            {%- endif %}
+            {%- elif diff.kind == "asset" %}
+            <div class="adiff">
+              <div><div class="lbl">Before</div>{% if diff.before %}<dl class="props"><dt>Size</dt><dd>{{ diff.before.size or "unknown" }}</dd><dt>Content hash</dt><dd><span class="mono">{{ diff.before.hash }}</span></dd></dl>{% else %}<div class="dim small">Not present.</div>{% endif %}</div>
+              <div><div class="lbl">After</div>{% if diff.after %}<dl class="props"><dt>Size</dt><dd>{{ diff.after.size or "unknown" }}</dd><dt>Content hash</dt><dd><span class="mono">{{ diff.after.hash }}</span></dd></dl>{% else %}<div class="dim small">Not present.</div>{% endif %}</div>
+            </div>
+            <div style="padding: 8px 14px; border-top: 1px solid var(--border)" class="dim small">{{ diff.note }}</div>
+            {%- else %}
+            <div style="padding: 8px 14px" class="dim small">{{ diff.note }}</div>
+            {%- endif %}
+          </div>
+          {%- endfor %}
+        </div>
+      </div>
+{% endblock %}

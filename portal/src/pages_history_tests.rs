@@ -1,0 +1,253 @@
+//! Render tests of the history, revision and branch pages over fake data: the data is on the page,
+//! what a user typed is escaped, a cut diff and both link forms say so.
+
+use lore_wire::lore::model::v1::{Address, Branch, RevisionIdentifier};
+use lore_wire::lore::thin_client::v1::revision::Parent;
+use lore_wire::lore::thin_client::v1::{Action, DiffChange, NodeType, Revision};
+use lore_wire::urc::model::Revision as ListedRevision;
+use tonic::codegen::Bytes;
+
+use super::*;
+use crate::pages_history;
+use crate::lore::history::{Count, LinkChange};
+use crate::lore::{Listing, RepositoryId};
+use crate::views::Views;
+
+const NOW: u64 = 1_795_000_000_000;
+
+fn render(name: &str, model: &impl serde::Serialize) -> String {
+    Views::new(Some("emberline-prod")).unwrap().render(name, model).unwrap().replace("&#x2f;", "/")
+}
+
+fn user() -> User {
+    User::new("aiko.tanaka", "csrf-token")
+}
+
+fn id(n: u8) -> RepositoryId {
+    RepositoryId([n; 16])
+}
+
+fn repo(n: u8, name: &str) -> ListedRepository {
+    ListedRepository {
+        id: id(n),
+        name: name.to_string(),
+        description: "game".to_string(),
+        default_branch: "main".to_string(),
+    }
+}
+
+fn view() -> RepoView {
+    let branches = Listing { entries: vec![Branch::default(); 3], cut: false };
+    RepoView::new(&repo(1, "ashfall-game"), &branches, "lore.emberline.gg")
+}
+
+fn href() -> String {
+    format!("/r/{}", id(1).hex())
+}
+
+fn listed(sig: u8, number: u64, author: &str, message: &str, at: u64) -> ListedRevision {
+    ListedRevision {
+        id: Bytes::from(vec![sig; 4]),
+        commit_message: message.to_string(),
+        timestamp: at,
+        created_by: author.to_string(),
+        number,
+        parent_self: Some(Bytes::from(vec![sig - 1; 4])),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn hex_round_trips_and_refuses_what_is_not_hex() {
+    assert_eq!(hex(&[0, 0xab, 0x7f]), "00ab7f");
+    assert_eq!(unhex("00ab7F"), Some(vec![0, 0xab, 0x7f]));
+    for bad in ["", "abc", "zz", "é1", &"ab".repeat(65)] {
+        assert_eq!(unhex(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn days_are_named_in_utc() {
+    // 2026-11-23 13:58 UTC.
+    let at = 1_795_442_280_000;
+    assert_eq!(date(at), "23 Nov 2026");
+    assert_eq!(clock(at), "13:58");
+    assert_eq!(day_label(at, at + 3_600_000), "Today · 23 Nov 2026");
+    assert_eq!(day_label(at, at + 86_400_000), "Yesterday · 23 Nov 2026");
+    assert_eq!(day_label(at, at + 3 * 86_400_000), "23 Nov 2026");
+}
+
+#[test]
+fn the_history_page_groups_by_day_marks_head_and_merge_and_escapes() {
+    let mut merge = listed(9, 41, "marta.k", "Merge of the <b>feature</b>", NOW - 3_600_000);
+    merge.parent_other = Some(Bytes::from_static(b"other"));
+    let revisions = vec![
+        listed(10, 42, "diego.r", "Frostreach: fix <script>x</script>", NOW - 60_000),
+        merge,
+        listed(8, 40, "jonas.l", "Old work", NOW - 5 * 86_400_000),
+    ];
+    let page = history(HistoryInput {
+        user: user(),
+        repo: view(),
+        revisions: &revisions,
+        more: true,
+        first: true,
+        path: Some("Content/<Maps>"),
+        now_ms: NOW,
+    });
+    let page = render("history.html", &page);
+    let rev = format!("{}/rev/{}", href(), "0a0a0a0a");
+    assert!(page.contains(&format!(r#"<a href="{rev}" style="color: var(--text); font-weight: 500">"#)), "{page}");
+    assert!(page.contains("rev:42") && page.contains("rev:41") && page.contains("rev:40"), "{page}");
+    assert!(page.contains("Today ·") && page.contains("diego.r") && page.contains("head of main"), "{page}");
+    assert_eq!(page.matches("head of main").count(), 1, "{page}");
+    assert!(page.contains("· merge") && page.contains("Merge of the &lt;b&gt;feature&lt;/b&gt;"), "{page}");
+    assert!(page.contains("fix &lt;script&gt;x&lt;/script&gt;") && !page.contains("<script>x"), "{page}");
+    assert!(page.contains("Content/&lt;Maps&gt;") && page.contains("cannot be filtered by path"), "{page}");
+    assert!(page.contains(&format!(r#"href="{}/history?older=07070707""#, href())), "{page}");
+    assert!(page.contains("Showing 3 revisions; older revisions follow"), "{page}");
+    assert!(page.contains(r#"class="tab on" href="/r/"#) && page.contains(">History</a>"), "{page}");
+    let empty = history(HistoryInput {
+        user: user(),
+        repo: view(),
+        revisions: &[],
+        more: false,
+        first: false,
+        path: None,
+        now_ms: NOW,
+    });
+    let page = render("history.html", &empty);
+    assert!(page.contains("No revisions.") && page.contains(&format!(r#"href="{}/history">Newer"#, href())), "{page}");
+}
+
+fn change(path: &str, action: Action, from: bool, to: bool) -> DiffChange {
+    let address = |n: u8| Some(Address { hash: Bytes::from(vec![n; 2]), context: Bytes::new() });
+    DiffChange {
+        path: path.to_string(),
+        action: action as i32,
+        node_type: NodeType::File as i32,
+        content_from: from.then(|| address(0xa1)).flatten(),
+        content_to: to.then(|| address(0xb2)).flatten(),
+        ..Default::default()
+    }
+}
+
+fn text(s: &str) -> Read {
+    Read::Content(Content::Bytes(s.as_bytes().to_vec()))
+}
+
+fn revision_input<'a>(
+    revision: &'a Revision,
+    diff: Option<&'a Diff>,
+    reads: Vec<(Read, Read)>,
+    known: &'a [ListedRepository],
+) -> RevisionInput<'a> {
+    RevisionInput { user: user(), repo: view(), revision, diff, reads, known, now_ms: NOW }
+}
+
+fn the_revision() -> Revision {
+    Revision {
+        signature: Bytes::from_static(&[0x9b, 0x31]),
+        commit_message: "Hub <Ashgate>: vendor stalls\n\nAdds <i>six</i> stalls.".to_string(),
+        created_by: "marta.k".to_string(),
+        timestamp: NOW - 86_400_000,
+        number: 38,
+        parent_self: Some(Parent {
+            signature: Bytes::from_static(&[0xd3]),
+            identifier: Some(RevisionIdentifier { branch_id: Bytes::new(), number: 37 }),
+        }),
+        parent_other: Some(Parent { signature: Bytes::from_static(&[0x4c, 0x7a]), identifier: None }),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn the_revision_page_shows_a_line_diff_sizes_links_and_a_cut_note() {
+    let known = [repo(1, "ashfall-game"), repo(9, "engine-fork")];
+    let link = |path: &str, repository: Option<RepositoryId>, action| LinkChange {
+        link: Link { path: path.to_string(), repository, tracking: false },
+        action,
+    };
+    let diff = Diff {
+        header: None,
+        changes: vec![
+            change("Source/<Vendor>.cpp", Action::Keep, true, true),
+            change("Content/Hub.umap", Action::Keep, true, true),
+            change("Content/New.uasset", Action::Add, false, true),
+            change("Config/Old.ini", Action::Delete, true, false),
+        ],
+        conflicts: Vec::new(),
+        links: vec![link("Engine", Some(id(9)), Action::Keep), link("Vendor/third<party>", None, Action::Add)],
+        cut: true,
+    };
+    let reads = vec![
+        (text("a\nb\nc\nd\ne\nf\ng\nh\n"), text("a\nb\nc\nd\nE <x>\nf\ng\nh\n")),
+        (Read::Content(Content::Bytes(vec![0, 1, 2])), Read::Content(Content::TooLarge { size: 4 * 1024 * 1024 })),
+        (Read::None, Read::Content(Content::CannotPreview { size: 2048 })),
+        (Read::Failed, Read::None),
+    ];
+    let revision = the_revision();
+    let page = render("revision.html", &pages_history::revision(revision_input(&revision, Some(&diff), reads, &known)));
+    assert!(page.contains("<h1>Hub &lt;Ashgate&gt;: vendor stalls</h1>"), "{page}");
+    assert!(page.contains("Adds &lt;i&gt;six&lt;/i&gt; stalls."), "{page}");
+    assert!(page.contains("rev:38") && page.contains("marta.k") && page.contains("committed 1 d ago"), "{page}");
+    assert!(page.contains("<span>merge</span>"), "{page}");
+    assert!(page.contains(&format!(r#"href="{}/rev/d3">rev:37</a>"#, href())), "{page}");
+    assert!(page.contains(&format!(r#"href="{}/rev/4c7a">rev:4c7a"#, href())), "{page}");
+    assert!(page.contains("@@ -2,7 +2,7 @@"), "{page}");
+    assert!(page.contains(r#"<tr class="del">"#) && page.contains(r#"<tr class="add">"#), "{page}");
+    assert!(page.contains("E &lt;x&gt;") && page.contains("Source/&lt;Vendor&gt;.cpp"), "{page}");
+    assert!(page.contains("+1") && page.contains("−1") && page.contains("4 files"), "{page}");
+    assert!(page.contains("4.0 MB") && page.contains("3 B") && page.contains("2.0 KB"), "{page}");
+    assert!(page.contains("compares sizes, not contents") && page.contains("could not be read"), "{page}");
+    assert!(page.contains("cut at 1,000"), "{page}");
+    assert!(page.contains(&format!(r#"<a href="/r/{}">Engine</a>"#, id(9).hex())), "{page}");
+    assert!(page.contains(r#"link to <span class="mono">engine-fork</span>"#), "{page}");
+    assert!(page.contains("third&lt;party&gt;") && page.contains("linked from another repository"), "{page}");
+    assert!(page.contains("2 links"), "{page}");
+}
+
+#[test]
+fn the_revision_page_lists_files_past_the_diff_cap_and_a_first_revision_has_no_diff() {
+    let changes = (0..MAX_DIFFS + 2).map(|n| change(&format!("f{n}.txt"), Action::Add, false, true)).collect();
+    let diff = Diff { changes, ..Default::default() };
+    let reads = (0..MAX_DIFFS).map(|_| (Read::None, text("x\n"))).collect();
+    let revision = the_revision();
+    let page = render("revision.html", &pages_history::revision(revision_input(&revision, Some(&diff), reads, &[])));
+    assert!(page.contains("f21.txt") && page.contains("the other 2 are only listed"), "{page}");
+    assert!(!page.contains("cut at 1,000"), "{page}");
+    let first = Revision { parent_self: None, parent_other: None, ..the_revision() };
+    let page = render("revision.html", &pages_history::revision(revision_input(&first, None, Vec::new(), &[])));
+    assert!(page.contains("nothing to compare it with") && page.contains("No files changed."), "{page}");
+}
+
+fn branch(n: u8, name: &str) -> Branch {
+    Branch { id: Bytes::from(vec![n]), name: name.to_string(), ..Default::default() }
+}
+
+#[test]
+fn the_branches_page_labels_since_fork_and_shows_none_for_an_unforked_branch() {
+    let main = branch(1, "main");
+    let feature = branch(2, "feature/<fog>");
+    let other = branch(3, "spike");
+    let head = listed(5, 7, "aiko", "Night <fog> density", NOW - 41 * 60_000);
+    let moved = Divergence {
+        behind: Count { revisions: 3, more: false },
+        ahead: Count { revisions: 100, more: true },
+    };
+    let inputs = [
+        BranchInput { branch: &main, head: Some(&head), divergence: None },
+        BranchInput { branch: &feature, head: Some(&head), divergence: Some(moved) },
+        BranchInput { branch: &other, head: None, divergence: None },
+    ];
+    let model = pages_history::branches(user(), view(), &main, &inputs, true, NOW);
+    let page = render("branches.html", &model);
+    assert!(page.contains("Behind / ahead of") && page.contains("since fork"), "{page}");
+    assert!(page.contains("feature/&lt;fog&gt;") && page.contains("Night &lt;fog&gt; density"), "{page}");
+    assert!(page.contains("41 min ago") && page.contains("rev:7") && page.contains("aiko"), "{page}");
+    assert!(page.contains(r#"<span class="n">3</span>"#) && page.contains(r#"<span class="n">100+</span>"#), "{page}");
+    assert!(page.contains("base") && page.contains("default"), "{page}");
+    assert_eq!(page.matches(r#"<div class="ab">"#).count(), 1, "{page}");
+    assert!(page.contains("cut at 1,000") && page.contains("Showing 3 branches"), "{page}");
+    assert!(page.contains(r#"class="tab on" href="/r/"#) && page.contains(">Branches"), "{page}");
+}

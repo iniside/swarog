@@ -12,13 +12,16 @@ use crate::lore::{ListedRepository, Listing, Tree, TreeEntry, LISTING_CAP};
 use crate::views::{initials, User};
 
 /// The page templates, registered next to the shell and the sign-in page.
-pub(crate) const TEMPLATES: [(&str, &str); 7] = [
+pub(crate) const TEMPLATES: [(&str, &str); 10] = [
     ("repositories.html", include_str!("templates/repositories.html")),
     ("repo.html", include_str!("templates/repo.html")),
     ("repo-files.html", include_str!("templates/repo-files.html")),
     ("repo-folder.html", include_str!("templates/repo-folder.html")),
     ("file-text.html", include_str!("templates/file-text.html")),
     ("file-asset.html", include_str!("templates/file-asset.html")),
+    ("history.html", include_str!("templates/history.html")),
+    ("revision.html", include_str!("templates/revision.html")),
+    ("branches.html", include_str!("templates/branches.html")),
     ("state.html", include_str!("templates/state.html")),
 ];
 
@@ -110,10 +113,10 @@ pub(crate) fn repositories(user: User, listing: &Listing<ListedRepository>) -> R
 /// What every repository page shows above its body.
 #[derive(Serialize)]
 pub(crate) struct RepoView {
-    name: String,
+    pub(crate) name: String,
     description: String,
-    href: String,
-    branch: String,
+    pub(crate) href: String,
+    pub(crate) branch: String,
     branches: String,
     clone: String,
 }
@@ -140,10 +143,14 @@ pub(crate) struct LastChange {
     message: String,
     number: u64,
     when: String,
+    /// The revision's page, when the stream gave its signature.
+    href: Option<String>,
 }
 
-fn last_change(revision: &Revision, now_ms: u64) -> LastChange {
+fn last_change(revision: &Revision, now_ms: u64, repo_href: &str) -> LastChange {
     LastChange {
+        href: (!revision.signature.is_empty())
+            .then(|| format!("{repo_href}/rev/{}", crate::pages_history::hex(&revision.signature))),
         initials: initials(&revision.created_by),
         author: revision.created_by.clone(),
         message: revision.commit_message.clone(),
@@ -263,7 +270,7 @@ pub(crate) fn files(input: FolderInput<'_>) -> FilesPage {
                     href: Some(format!("{}/{route}/{}", repo.href, encode_path(&node.path))),
                     unnamed_link: false,
                     target: None,
-                    revision: revision_of(tree, node).map(|r| last_change(r, now_ms)),
+                    revision: revision_of(tree, node).map(|r| last_change(r, now_ms, &repo.href)),
                     size: Some(size(node.size)),
                 }
             }
@@ -293,7 +300,7 @@ pub(crate) fn files(input: FolderInput<'_>) -> FilesPage {
         .filter(|r| r.link_repository_index == 0)
         .filter_map(|r| r.revision.as_deref())
         .max_by_key(|r| (r.timestamp, r.number))
-        .map(|r| last_change(r, now_ms));
+        .map(|r| last_change(r, now_ms, &repo.href));
     let up = (!folder.is_empty()).then(|| match folder.rsplit_once('/') {
         Some((parent, _)) => format!("{}/tree/{}", repo.href, encode_path(parent)),
         None => repo.href.clone(),
@@ -407,7 +414,7 @@ impl FileInput<'_> {
     fn parts(&self) -> (Vec<Crumb>, String, String, Option<LastChange>) {
         let folder = self.path.rsplit_once('/').map_or("", |(folder, _)| folder);
         let history = format!("{}/history?path={}", self.repo.href, encode_path(self.path));
-        let last = revision_of(self.tree, self.node).map(|r| last_change(r, self.now_ms));
+        let last = revision_of(self.tree, self.node).map(|r| last_change(r, self.now_ms, &self.repo.href));
         (crumbs(&self.repo, folder), base_name(self.path).to_string(), history, last)
     }
 }

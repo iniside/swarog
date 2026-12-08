@@ -22,9 +22,9 @@
         <a class="btn" href="{{ repo.href }}/branches">{{ repo.branches }} {{ "branch" if repo.branches == "1" else "branches" }}</a>
       </div>
       <div class="tabs">
-        <a class="tab on" href="{{ repo.href }}">Files</a>
-        <a class="tab" href="{{ repo.href }}/history">History</a>
-        <a class="tab" href="{{ repo.href }}/branches">Branches <span class="count">{{ repo.branches }}</span></a>
+        <a class="tab{% if tab is not defined %} on{% endif %}" href="{{ repo.href }}">Files</a>
+        <a class="tab{% if tab is defined and tab == "history" %} on{% endif %}" href="{{ repo.href }}/history">History</a>
+        <a class="tab{% if tab is defined and tab == "branches" %} on{% endif %}" href="{{ repo.href }}/branches">Branches <span class="count">{{ repo.branches }}</span></a>
       </div>
       {%- block body %}{% endblock %}
 {% endblock %}

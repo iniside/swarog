@@ -19,7 +19,7 @@
               <span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ bar.initials }}</span>
               <span>{{ bar.author }}</span>
               <span class="grow muted" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ bar.message }}</span>
-              <span class="mono small" style="color: var(--text-2)">rev:{{ bar.number }}</span>
+              {% if bar.href %}<a class="mono small" href="{{ bar.href }}" style="color: var(--text-2)">rev:{{ bar.number }}</a>{% else %}<span class="mono small" style="color: var(--text-2)">rev:{{ bar.number }}</span>{% endif %}
               <span class="dim small">{{ bar.when }}</span>
               <a class="btn sm ghost" href="{{ history }}">History</a>
             </div>
@@ -35,7 +35,7 @@
                 {%- if row.kind == "link" %}
                 <span class="msg dim">{% if row.unnamed_link %}Linked from another repository{% elif row.target %}Link to <span class="mono">{{ row.target }}</span>{% else %}Link{% endif %}</span><span class="sz"></span><span class="when"></span>
                 {%- else %}
-                <span class="msg">{% if row.revision %}{{ row.revision.message }} <span class="mono">rev:{{ row.revision.number }}</span> · {{ row.revision.author }}{% endif %}</span><span class="sz">{{ row.size }}</span><span class="when">{% if row.revision %}{{ row.revision.when }}{% endif %}</span>
+                <span class="msg">{% if row.revision %}{{ row.revision.message }} {% if row.revision.href %}<a class="mono" href="{{ row.revision.href }}">rev:{{ row.revision.number }}</a>{% else %}<span class="mono">rev:{{ row.revision.number }}</span>{% endif %} · {{ row.revision.author }}{% endif %}</span><span class="sz">{{ row.size }}</span><span class="when">{% if row.revision %}{{ row.revision.when }}{% endif %}</span>
                 {%- endif %}
               </div>
               {%- endfor %}
