@@ -5,6 +5,10 @@ port 443). Run `cargo run -p verifyctl -- --all --strict` before deploying; its
 blocking split-proof stage covers split/monolith parity locally.
 Companion plan: `docs/plans/2026-07-10-2314-admin-hardening-plan.md`.
 
+A Lore host installed by `scripts/lore-install.sh` ([lore-deploy](lore-deploy.md)) differs from the rest of this
+checklist: Caddy owns 80 and 443 and gets the certificates, Swarog listens on `127.0.0.1:8080` with no `TLS_*`, and the
+units are `swarog`, `swarog-portal` and `swarog-caddy`.
+
 ## Prerequisites
 
 - [ ] DNS `A`/`AAAA` record for the public domain points at the server

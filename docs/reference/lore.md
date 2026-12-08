@@ -95,10 +95,9 @@ Create in the portal a public client with grants `device_code`, `refresh_token` 
 
 ## Install and login
 
-`scripts/docker-install.sh <host> --profile profile-lore [--self-signed] [--lore-audience] [--admin <name>]`
-installs the monolith built with the `profile-lore` module profile (base modules plus lore, review, audit and notifications;
-`scripts/native-install.sh` takes the same options). It always writes `LORE_LOGIN_AUDIENCE=lore-cli`; `--lore-audience` additionally writes `LORE_AUDIENCE`,
-`LORE_RESOURCE_TEMPLATE` and `LORE_ROOT_DOMAINS` derived from `<host>`. `--self-signed` needs root.
+`scripts/lore-install.sh` installs Swarog (`profile-lore`) and the portal behind Caddy and creates the OIDC clients:
+[lore-deploy](lore-deploy.md). `scripts/docker-install.sh` and `scripts/native-install.sh` with `--profile profile-lore`
+write only `LORE_LOGIN_AUDIENCE=lore-cli`.
 
 The CLI dials loreserver by a host in `root_domains`: `lore login lore://<host>`, then
 `lore clone lore://<host>/<repo>`. `lore login` does not accept an `https://` URL.

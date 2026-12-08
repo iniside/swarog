@@ -8,7 +8,7 @@
 #
 #   --swarog-domain d   Swarog's public name (API, /admin, the OIDC issuer, gRPC)
 #   --lore-domain d     the portal's public name
-#   --lore-grpc-url u   loreserver's gRPC URL, e.g. https://203.0.113.7:41339
+#   --lore-grpc-url u   loreserver's gRPC URL, e.g. http://203.0.113.7:41337
 #   --lore-grpc-ca f    a PEM file that replaces the system roots for that URL
 #   --database-url u    the DSN of an existing PostgreSQL 14+ database (the role and
 #                       database exist); asked silently when omitted, which keeps
