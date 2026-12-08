@@ -42,6 +42,19 @@ fn node(path: &str, link_repository_index: u32) -> RevisionTreeResponse {
     RevisionTreeResponse { payload: Some(Payload::Node(node)) }
 }
 
+/// A tree node of `node_type` at `path`, with no address.
+fn typed(path: &str, node_type: NodeType, link_repository_index: u32) -> RevisionTreeResponse {
+    let node =
+        TreeNode { path: path.to_string(), node_type: node_type as i32, link_repository_index, ..Default::default() };
+    RevisionTreeResponse { payload: Some(Payload::Node(node)) }
+}
+
+/// `fake` whose root level is `root`; every other level stays its `tree`.
+fn rooted(fake: FakeLore, root: Vec<RevisionTreeResponse>) -> FakeLore {
+    fake.state.lock().unwrap().levels.insert(String::new(), root);
+    fake
+}
+
 /// A fake loreserver holding repository `REPO` with branch `main`, whose tree stream is `tree`.
 fn lore(tree: Vec<RevisionTreeResponse>) -> FakeLore {
     let fake = FakeLore::default();
@@ -137,18 +150,32 @@ async fn a_repository_not_in_the_users_list_is_not_found_and_never_opened() {
 }
 
 #[tokio::test]
-async fn a_file_or_folder_under_a_link_mount_is_not_found_and_its_content_never_read() {
+async fn a_file_or_folder_under_a_link_mount_is_not_found_and_no_level_under_it_is_asked_for() {
     let issuer = FakeIssuer::start().await;
-    // What loreserver streams below a link mount: the linked repository's nodes.
-    let fake = lore(vec![node("Engine/a.txt", 1)]);
+    // What loreserver streams for a prefix under the mount `Engine`: the linked repository's nodes,
+    // a link nested there among them, and never the mount itself.
+    let under = vec![
+        node("Engine/a.txt", 1),
+        typed("Engine/sub", NodeType::Directory, 1),
+        typed("Engine/Nested", NodeType::Link, 2),
+    ];
+    let root = vec![typed("Engine", NodeType::Link, 1), typed("docs", NodeType::Directory, 0)];
+    let fake = rooted(lore(under), root);
+    fake.state.lock().unwrap().levels.insert("docs".to_string(), vec![node("docs/a.txt", 0)]);
     let (app, session) = portal(&issuer, &fake).await;
-    for path in ["blob/Engine/a.txt", "tree/Engine"] {
+    for path in ["blob/Engine/a.txt", "tree/Engine", "tree/Engine/sub", "blob/Engine/sub/b.txt", "tree/Engine/Nested"] {
         let (status, body) = page(&app, &format!("/r/{REPO}/{path}"), &session).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {body}");
         assert!(body.contains("Not found"), "{path}: {body}");
     }
-    assert!(methods(&fake).contains(&"RevisionTree"), "{:?}", fake.seen());
+    let asked: Vec<_> = fake.state.lock().unwrap().trees.iter().map(|t| t.path_prefix.clone()).collect();
+    assert!(asked.iter().all(Option::is_none), "only the root level is read: {asked:?}");
     assert!(!methods(&fake).contains(&"Get"), "no content of a linked repository is read: {:?}", fake.seen());
+
+    // An own folder beside the mount is reached through the root level.
+    let (status, body) = page(&app, &format!("/r/{REPO}/tree/docs"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("a.txt"), "{body}");
 }
 
 /// A level of 1,500 files under `big/`, cut at [`LISTING_CAP`]; entry 1,200 is `at_1200`, and
@@ -157,7 +184,7 @@ fn big_folder(at_1200: RevisionTreeResponse) -> FakeLore {
     let mut level: Vec<_> = (0..1500).map(|i| node(&format!("big/f{i:04}.txt"), 0)).collect();
     level[1200] = at_1200;
     const { assert!(LISTING_CAP < 1200) };
-    let fake = lore(level);
+    let fake = rooted(lore(level), vec![typed("big", NodeType::Directory, 0)]);
     let blob = Fragment { flags: 0, size_payload: 5, size_content: 5 };
     fake.state.lock().unwrap().blobs.insert(vec![7; 32], (blob, b"# big".to_vec()));
     fake
@@ -182,9 +209,10 @@ async fn a_file_past_the_cut_of_its_folder_opens_and_a_missing_one_is_not_found(
     assert!(body.contains(">Not found<") && !body.contains("too large to search"), "{body}");
 }
 
-/// Whether `fake`'s lookup, its second `RevisionTree` call, has streamed the whole level.
+/// Whether `fake`'s lookup, its third `RevisionTree` call (after the root level that reaches
+/// `big` and `big`'s listing), has streamed the whole level.
 fn lookup_drained(fake: &FakeLore) -> bool {
-    fake.state.lock().unwrap().drained.contains(&1)
+    fake.state.lock().unwrap().drained.contains(&2)
 }
 
 /// The page for a missing file of `fake`'s big folder, whose lookup stream never ends: once it has
@@ -227,8 +255,9 @@ async fn a_cut_folder_shows_no_readme_past_its_cut_and_never_searches_for_one() 
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("This folder is too large to check for a README"), "{body}");
     assert!(!body.contains("ReadMe.md") && !body.contains(">big</h1>"), "the README is neither named nor shown: {body}");
-    // The level is read once, for its listing; nothing reads it past the cut.
-    assert_eq!(fake.state.lock().unwrap().trees.len(), 1);
+    // The root level is read to reach `big`, and `big` once, for its listing; nothing reads it past
+    // the cut.
+    assert_eq!(fake.state.lock().unwrap().trees.len(), 2);
     assert!(!methods(&fake).contains(&"Get"), "{:?}", fake.seen());
 }
 
@@ -254,7 +283,8 @@ async fn a_file_past_the_scan_bound_says_so_and_a_linked_node_past_the_cut_is_no
 #[tokio::test]
 async fn a_missing_file_of_a_whole_folder_is_not_found() {
     let issuer = FakeIssuer::start().await;
-    let fake = lore(vec![node("small/a.txt", 0)]);
+    let root = vec![typed("small", NodeType::Directory, 0)];
+    let fake = rooted(lore(vec![node("small/a.txt", 0)]), root);
     let (app, session) = portal(&issuer, &fake).await;
     let (status, body) = page(&app, &format!("/r/{REPO}/blob/small/gone.txt"), &session).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");

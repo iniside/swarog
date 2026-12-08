@@ -7,9 +7,11 @@
 //!
 //! The portal never shows content from a linked repository and never calls with a linked partition:
 //! only a LINK-typed entry (a mount) of the browsed repository becomes a [`Link`] to the repository
-//! it names. Any other entry that [`is_linked`], and every entry under a mount the stream already
-//! showed, is dropped, so nothing is read across a mount and a link nested in a linked repository
-//! never appears ([`Partitions::admit`]).
+//! it names. Any other entry that [`is_linked`], and every link under a mount the stream already
+//! showed, is dropped, so a link nested in a linked repository never appears ([`Partitions::admit`]).
+//! A request whose path prefix lies under a mount is never sent: loreserver walks such a prefix
+//! inside the linked repository and never streams the mount, so no stream could drop what it sends
+//! (the browse pages reach a folder only through its own ancestors, `browse_pages::Reached`).
 
 use std::collections::HashMap;
 
@@ -66,28 +68,39 @@ impl Partitions {
     }
 
     /// The kind of the entry at `path` of `node_type` (a `NodeType` value) whose
-    /// `link_repository_index` is `index`: the one test every stream applies. An entry under a mount
-    /// already admitted is [`Kind::Hidden`] whatever it says of itself (D12 Q19); a mount admitted
-    /// here is remembered, so what the stream sends under it later is dropped.
-    pub(crate) fn admit(&mut self, path: &str, node_type: i32, index: u32) -> Kind {
-        if self.mounts.iter().any(|mount| under(path, mount)) {
-            Kind::Hidden
-        } else if node_type == NodeType::Link as i32 {
-            self.mounts.push(path.to_string());
-            Kind::Link
-        } else if is_linked(index) {
-            Kind::Hidden
-        } else {
-            Kind::Own
+    /// `link_repository_index` is `index`; `deleted` when it is a diff's Delete: the one test every
+    /// stream applies. Any entry but a link is judged by its index alone, so an own file at the path
+    /// of a mount a diff deletes is kept. A link under a mount already admitted is nested in a linked
+    /// repository and [`Kind::Hidden`] (D12 Q19). A link admitted here is remembered as a mount unless
+    /// it is deleted: a deleted mount is no mount (D12 Q19 erratum).
+    pub(crate) fn admit(&mut self, path: &str, node_type: i32, index: u32, deleted: bool) -> Kind {
+        if node_type != NodeType::Link as i32 {
+            return if is_linked(index) { Kind::Hidden } else { Kind::Own };
         }
+        if self.nested(path) {
+            return Kind::Hidden;
+        }
+        if !deleted {
+            self.mounts.push(path.to_string());
+        }
+        Kind::Link
     }
 
-    /// Whether `conflict` is dropped whole: either half lives in a linked repository or under a
-    /// mount already admitted. Half a conflict is not one.
+    /// Whether `conflict` is dropped whole: a half that is no link lives in a linked repository, or
+    /// a half that is a link lies under a mount already admitted. Half a conflict is not one.
     pub(crate) fn hides(&self, conflict: &DiffConflict) -> bool {
         conflict.change_from.iter().chain(&conflict.change_to).any(|change| {
-            is_linked(change.link_repository_index) || self.mounts.iter().any(|mount| under(&change.path, mount))
+            if change.node_type == NodeType::Link as i32 {
+                self.nested(&change.path)
+            } else {
+                is_linked(change.link_repository_index)
+            }
         })
+    }
+
+    /// Whether `path` lies under a mount already admitted.
+    fn nested(&self, path: &str) -> bool {
+        self.mounts.iter().any(|mount| under(path, mount))
     }
 
     /// The link mounted at `path` whose `link_repository_index` is `index`. An index the stream

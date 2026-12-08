@@ -230,7 +230,7 @@ async fn a_link_mount_is_a_link_and_nothing_of_a_linked_repository_is_kept_or_re
 }
 
 #[tokio::test]
-async fn only_a_mount_of_the_browsed_repository_is_a_link_and_nothing_under_a_mount_is_kept_or_found() {
+async fn only_a_mount_of_the_browsed_repository_is_a_link_and_no_linked_node_is_kept_or_found() {
     let fake = FakeLore::default();
     let announce = |index, bytes: &[u8]| {
         tree_answer(Payload::Partition(DiffPartition { index, link_partition: Bytes::copy_from_slice(bytes) }))
@@ -241,8 +241,8 @@ async fn only_a_mount_of_the_browsed_repository_is_a_link_and_nothing_under_a_mo
         tree_answer(Payload::Node(tree_node("lib", NodeType::Link, 1))),
         // A link of the linked repository, mounted in it: nested, so never shown (D12 Q19).
         tree_answer(Payload::Node(tree_node("lib/vendor", NodeType::Link, 2))),
-        // Whatever an entry under the mount says of its index, nothing is read across a mount.
-        tree_answer(Payload::Node(tree_node("lib/README.md", NodeType::File, 0))),
+        // A node of the linked repository, judged by its index.
+        tree_answer(Payload::Node(tree_node("lib/README.md", NodeType::File, 1))),
         // A mount at index 0 names no announced repository: the view's "linked from another" note.
         tree_answer(Payload::Node(tree_node("zero", NodeType::Link, 0))),
         tree_answer(Payload::Node(tree_node("library", NodeType::Directory, 0))),

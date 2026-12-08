@@ -236,6 +236,10 @@ async fn a_diff_keeps_a_link_mount_as_a_link_and_drops_the_rest_of_a_linked_repo
     assert_eq!(fake.seen(), vec![seen("RevisionDiff")], "no call names a linked partition");
 }
 
+fn nested(path: &str) -> DiffChange {
+    DiffChange { node_type: NodeType::Link as i32, link_repository_index: 2, ..change_at(path) }
+}
+
 fn mount(path: &str, index: u32) -> RevisionDiffResponse {
     let change = DiffChange { node_type: NodeType::Link as i32, link_repository_index: index, ..change_at(path) };
     RevisionDiffResponse { payload: Some(Payload::Change(change)) }
@@ -279,9 +283,10 @@ async fn a_diff_drops_a_nested_link_and_every_change_or_conflict_under_a_mount()
         mount("lib", 1),
         // A link mounted in the linked repository: nested, so never shown (D12 Q19).
         mount("lib/vendor", 2),
-        // Under the mount whatever its index says: nothing is read across a mount.
-        change("lib/notes.txt"),
-        conflict(change_at("lib/both.txt"), change_at("lib/both.txt")),
+        // Content of the linked repository, judged by its index.
+        RevisionDiffResponse { payload: Some(Payload::Change(linked("lib/notes.txt"))) },
+        // A conflict on the nested link: a half that is a link under a mount.
+        conflict(nested("lib/vendor"), nested("lib/vendor")),
         mount("zero", 0),
         change("own.txt"),
     ];
@@ -298,6 +303,56 @@ async fn a_diff_drops_a_nested_link_and_every_change_or_conflict_under_a_mount()
     let zero = Link { path: "zero".to_string(), repository: None, tracking: false };
     let action = Action::default();
     assert_eq!(diff.links, vec![LinkChange { link: lib, action }, LinkChange { link: zero, action }]);
+}
+
+#[tokio::test]
+async fn a_deleted_mount_is_no_mount_and_an_own_folder_added_at_its_path_is_kept() {
+    // Lore walks a link replaced by an own folder as a delete and an add; the deleted link keeps its
+    // LINK type and its index (revision.rs:978-981).
+    let fake = FakeLore::default();
+    let deleted = DiffChange {
+        node_type: NodeType::Link as i32,
+        link_repository_index: 1,
+        action: Action::Delete as i32,
+        ..change_at("m")
+    };
+    let added = DiffChange { action: Action::Add as i32, ..change_at("m/x.txt") };
+    let answers = vec![
+        partition(1, RepositoryId([9; 16])),
+        RevisionDiffResponse { payload: Some(Payload::Change(deleted)) },
+        RevisionDiffResponse { payload: Some(Payload::Change(added)) },
+        conflict(change_at("m/y.txt"), change_at("m/y.txt")),
+    ];
+    fake.state.lock().unwrap().diff = answers;
+    let lore = lore_at(fake.serve(None).await);
+
+    let diff = lore.diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), RevisionRef::Signature(sig("m3"))).await;
+    let diff = diff.unwrap();
+    let paths: Vec<_> = diff.changes.iter().map(|c| c.path.as_str()).collect();
+    assert_eq!(paths, vec!["m/x.txt"]);
+    assert_eq!(diff.conflicts.len(), 1, "{:?}", diff.conflicts);
+    let link = Link { path: "m".to_string(), repository: Some(RepositoryId([9; 16])), tracking: false };
+    assert_eq!(diff.links, vec![LinkChange { link, action: Action::Delete }]);
+}
+
+#[tokio::test]
+async fn a_re_pinned_link_sent_twice_is_one_link_change_and_counts_once_against_the_cap() {
+    // A two-way diff sends a re-pin as the pin change and again as the walk's Modify.
+    let fake = FakeLore::default();
+    let pin = || {
+        let change = DiffChange { node_type: NodeType::Link as i32, action: Action::Keep as i32, ..linked("lib") };
+        RevisionDiffResponse { payload: Some(Payload::Change(change)) }
+    };
+    let mut answers = vec![partition(1, RepositoryId([9; 16])), pin(), pin()];
+    answers.extend((1..DIFF_CAP).map(|i| change(&format!("file{i}"))));
+    fake.state.lock().unwrap().diff = answers;
+    let lore = lore_at(fake.serve(None).await);
+
+    let diff = lore.diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), RevisionRef::Signature(sig("m3"))).await;
+    let diff = diff.unwrap();
+    let link = Link { path: "lib".to_string(), repository: Some(RepositoryId([9; 16])), tracking: false };
+    assert_eq!(diff.links, vec![LinkChange { link, action: Action::Keep }]);
+    assert_eq!((diff.changes.len(), diff.cut), (DIFF_CAP - 1, false), "the link counts once");
 }
 
 #[tokio::test]

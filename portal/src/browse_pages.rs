@@ -11,7 +11,7 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::{Extension, Router};
 use lore_wire::lore::model::v1::Branch;
-use lore_wire::lore::thin_client::v1::TreeNode;
+use lore_wire::lore::thin_client::v1::{NodeType, TreeNode};
 use serde::Serialize;
 
 use crate::lore::browse::{self, BrowseError, Repo};
@@ -123,27 +123,53 @@ impl Opened<'_> {
     }
 
     /// The query of one folder level of the default branch's tip, with each entry's last revision.
-    fn query(&self, folder: &str) -> TreeQuery {
+    fn query(&self, folder: &Reached) -> TreeQuery {
         TreeQuery {
             branch_id: self.default_branch.id.clone(),
             number: 0,
-            path_prefix: (!folder.is_empty()).then(|| folder.to_string()),
+            path_prefix: (!folder.0.is_empty()).then(|| folder.0.clone()),
             last_revision: true,
         }
     }
 
+    /// `folder` of the default branch's tip, reached from the root one own directory at a time:
+    /// each level is read only once its parent listed it as a directory of this repository, so no
+    /// request names a prefix under a link mount (D12 Q19). loreserver walks such a prefix inside
+    /// the linked repository and never streams the mount, so a stream could not tell its nodes from
+    /// the repository's own. A segment that is a mount, a linked node, a file or missing is
+    /// [`BrowseError::NotFound`], and so is one past the scan bound of its parent's level.
+    async fn reach(&self, folder: &str) -> Result<Reached, BrowseError> {
+        let mut reached = Reached(String::new());
+        if folder.is_empty() {
+            return Ok(reached);
+        }
+        for (end, _) in folder.match_indices('/').chain([(folder.len(), "")]) {
+            let path = &folder[..end];
+            let own_dir = |node: &TreeNode| node.node_type == NodeType::Directory as i32 && node.path == path;
+            match self.repo.find(self.query(&reached), own_dir).await? {
+                Lookup::Found(_) => reached = Reached(path.to_string()),
+                Lookup::Missing | Lookup::TooLarge => return Err(BrowseError::NotFound),
+            }
+        }
+        Ok(reached)
+    }
+
     /// One folder level of the default branch's tip, with each entry's last revision.
-    async fn level(&self, folder: &str) -> Result<Tree, BrowseError> {
+    async fn level(&self, folder: &Reached) -> Result<Tree, BrowseError> {
         self.repo.tree(self.query(folder)).await
     }
 
     /// The first node `wanted` accepts in `folder`'s level, searched past the cut a listing
     /// stops at (D11 Q9 caps what a listing shows, not which file a URL reaches); see
     /// [`crate::lore::Lore::find`].
-    async fn find(&self, folder: &str, wanted: impl Fn(&TreeNode) -> bool) -> Result<Lookup, BrowseError> {
+    async fn find(&self, folder: &Reached, wanted: impl Fn(&TreeNode) -> bool) -> Result<Lookup, BrowseError> {
         self.repo.find(self.query(folder), wanted).await
     }
 }
+
+/// A folder [`Opened::reach`] reached: the root, or a directory of this repository whose every
+/// ancestor is one. The only path a tree request names.
+struct Reached(String);
 
 async fn root(
     State(portal): State<Arc<Portal>>,
@@ -167,7 +193,7 @@ async fn folder(
 async fn folder_page(portal: &Portal, session: &Session, id: &str, folder: &str) -> Response {
     let built = async {
         let opened = open(portal, session, id).await?;
-        let tree = opened.level(folder).await?;
+        let tree = opened.level(&opened.reach(folder).await?).await?;
         if !folder.is_empty() && tree.listing.entries.is_empty() {
             return Err(BrowseError::NotFound);
         }
@@ -213,7 +239,8 @@ async fn file(
     let built: Result<Built, BrowseError> = async {
         let opened = open(&portal, &session, &id).await?;
         let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-        let level = opened.level(folder).await?;
+        let folder = opened.reach(folder).await?;
+        let level = opened.level(&folder).await?;
         // RevisionTree has no exact-node query (a `path_prefix` naming a file is refused), so the
         // file is found in its folder's level, and a cut level is searched on past its cut. A node
         // found there comes without attribution: the search asks for none (Lore::find).
@@ -222,7 +249,7 @@ async fn file(
         let (tree, node) = match pages::file_node(&level, &path) {
             Some(node) => (&level, node),
             None if !level.listing.cut => return Err(BrowseError::NotFound),
-            None => match opened.find(folder, |node| pages::is_file_at(node, &path)).await? {
+            None => match opened.find(&folder, |node| pages::is_file_at(node, &path)).await? {
                 Lookup::Found(node) => {
                     found = node;
                     (&unattributed, &found)

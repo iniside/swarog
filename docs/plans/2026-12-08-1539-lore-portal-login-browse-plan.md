@@ -166,6 +166,11 @@ Workspace:
     v4-mapped addresses stay per address.
   - Q19: only links mounted in the browsed repository are shown; an entry under a mount already seen is dropped and
     nothing is read across a mount, so nested links never appear.
+    Erratum (2026-12-08, step 4d review): a folder or file under a mount is not found. A page reaches a folder from
+    the root, one own directory at a time, so no tree request names a prefix under a mount (loreserver walks such a
+    prefix inside the linked repository and never streams the mount). In a stream only a link is dropped for lying
+    under a mount; any other entry is judged by its link index alone. A deleted mount is not a mount: an own folder
+    added at its path is kept. A link sent twice in one diff (a re-pin) is one change.
   - Q20: every portal page sends `Referrer-Policy: same-origin` and `Content-Security-Policy` with
     `script-src 'self'`.
   - Q21: relative README links are rewritten to the portal's own `/r/<id>/blob/...` or `/r/<id>/tree/...` pages

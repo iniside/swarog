@@ -53,6 +53,9 @@ pub(crate) struct State {
     pub(crate) repositories: Vec<Repository>,
     pub(crate) branches: Vec<Branch>,
     pub(crate) tree: Vec<thin::RevisionTreeResponse>,
+    /// `RevisionTree`'s stream for a request whose path prefix is a key here (the root is `""`), in
+    /// place of `tree`.
+    pub(crate) levels: HashMap<String, Vec<thin::RevisionTreeResponse>>,
     /// The `RevisionTree` requests, in order.
     pub(crate) trees: Vec<thin::RevisionTreeRequest>,
     /// `Get`'s blobs by hash; an address not here is answered with an in-band `NOT_FOUND`.
@@ -334,7 +337,9 @@ impl ThinClientService for FakeLore {
         let (call, tree, endless, late) = {
             let mut state = self.state.lock().unwrap();
             state.trees.push(request.get_ref().clone());
-            (state.trees.len() - 1, state.tree.clone(), state.endless_tree, state.late_tree)
+            let prefix = request.get_ref().path_prefix.as_deref().unwrap_or_default();
+            let tree = state.levels.get(prefix).unwrap_or(&state.tree).clone();
+            (state.trees.len() - 1, tree, state.endless_tree, state.late_tree)
         };
         let level = match late {
             None => stream(tree),

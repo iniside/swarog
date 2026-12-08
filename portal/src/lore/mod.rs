@@ -303,7 +303,7 @@ impl Lore {
                         continue;
                     }
                     Some(Payload::Node(node)) => {
-                        match partitions.admit(&node.path, node.node_type, node.link_repository_index) {
+                        match partitions.admit(&node.path, node.node_type, node.link_repository_index, false) {
                             Kind::Own => TreeEntry::Node(node),
                             Kind::Link => {
                                 let index = node.link_repository_index;
@@ -364,7 +364,7 @@ impl Lore {
                         return Ok(Lookup::TooLarge);
                     }
                     if let Some(Payload::Node(node)) = answer.payload {
-                        let kind = mounts.admit(&node.path, node.node_type, node.link_repository_index);
+                        let kind = mounts.admit(&node.path, node.node_type, node.link_repository_index, false);
                         if kind == Kind::Own && wanted(&node) {
                             return Ok(Lookup::Found(node));
                         }

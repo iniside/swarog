@@ -132,8 +132,8 @@ impl Lore {
 
     /// What changed from `from` to `to`, read up to [`DIFF_CAP`] entries. A LINK-typed change (a
     /// mount added, removed, moved or re-pinned) is kept as a [`LinkChange`] naming the linked
-    /// repository and counts against the cap; any other change of a linked repository, any change
-    /// under a mount already seen (a nested link included) and a conflict with either half hidden are
+    /// repository and counts against the cap, once per path; any other change of a linked repository,
+    /// a link under a mount already seen (a nested link) and a conflict with either half hidden are
     /// dropped before they count ([`Partitions::admit`]): the portal shows no content of a linked
     /// repository, and half a conflict is not one.
     pub(crate) async fn diff(
@@ -162,7 +162,13 @@ impl Lore {
                 let full = diff.len() >= DIFF_CAP;
                 let kind = match &answer.payload {
                     Some(Payload::Change(change)) => {
-                        partitions.admit(&change.path, change.node_type, change.link_repository_index)
+                        let deleted = change.action() == Action::Delete;
+                        match partitions.admit(&change.path, change.node_type, change.link_repository_index, deleted) {
+                            // A re-pinned link arrives as its pin change and as the walk's Modify;
+                            // it is one change and counts once against the cap.
+                            Kind::Link if diff.links.iter().any(|seen| seen.link.path == change.path) => Kind::Hidden,
+                            kind => kind,
+                        }
                     }
                     Some(Payload::Conflict(conflict)) if partitions.hides(conflict) => Kind::Hidden,
                     _ => Kind::Own,
