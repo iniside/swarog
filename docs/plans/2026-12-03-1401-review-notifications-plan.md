@@ -210,3 +210,6 @@ screen 16, lock rows ("asked you to release", "released the lock"), the merger's
   order; the column keeps `DEFAULT now()` for test fixtures. `mark_all_read` also takes the list's `repository`
   and `kind` filters (empty = no filter) and stamps only the rows they match, so a filtered screen no longer
   marks rows of other repositories; a screen passes the filters it listed with and its first page's `newest`.
+- 2026-12-08 Step 11c: (c) asks for a topiccheck golden for the new subscriptions, but `tools/topiccheck/src/golden.rs`
+  goldens only event samples and RPC shapes; subscriptions are checked by rules on every run, so there is no
+  golden to write and the step adds none.
