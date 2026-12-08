@@ -1223,6 +1223,24 @@ async fn the_per_ip_cap_refuses_at_the_boundary_and_releases_its_bucket() {
     let (_third, _w3) = accept(&hub, local());
 }
 
+/// The per-IP cap keys an IPv6 client by its /64, as the request limiters do: a second
+/// address in the same /64 is the same client, one in another /64 is not, and an IPv4
+/// address keys alone.
+#[tokio::test]
+async fn the_per_ip_cap_keys_ipv6_per_64_and_ipv4_alone() {
+    let hub = hub_with(PushLimits { max_per_ip: 1, ..test_limits() });
+    let v6 = |s: &str| s.parse::<IpAddr>().unwrap();
+
+    let (first, _w1) = accept(&hub, v6("2001:db8:1:2::1"));
+    assert!(matches!(hub.accept(v6("2001:db8:1:2:ffff::9")), Err(AcceptError::IpFull)));
+    let (_other_64, _w2) = accept(&hub, v6("2001:db8:1:3::1"));
+    let (_v4, _w3) = accept(&hub, IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)));
+    let (_v4_next, _w4) = accept(&hub, IpAddr::V4(Ipv4Addr::new(192, 0, 2, 2)));
+
+    drop(first);
+    let (_back, _w5) = accept(&hub, v6("2001:db8:1:2:ffff::9"));
+}
+
 /// The per-player cap evicts the LONGEST-BOUND device (so a player's newest device always
 /// connects), the eviction is a typed close on the victim, and the slot is released when
 /// that victim's task ends.

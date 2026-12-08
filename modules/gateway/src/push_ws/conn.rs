@@ -93,8 +93,7 @@ pub(crate) fn client_ip(
     let remote = peer.map(|p| p.ip()).unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
     httpmw::client_ip(
         remote,
-        headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()),
-        headers.get("x-real-ip").and_then(|v| v.to_str().ok()),
+        headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()),
         trusted,
     )
 }

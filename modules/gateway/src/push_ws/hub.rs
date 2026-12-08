@@ -73,6 +73,8 @@ pub(super) struct HubState {
     /// connection longest, which is the one this ordering is meant to name; an unbound
     /// socket carries no player identity and is bounded by the handshake grace instead.
     by_player: HashMap<String, VecDeque<ConnId>>,
+    /// Live connections per client, keyed by `httpmw::bucket_key` (an IPv4 address, or an
+    /// IPv6 /64), the key the request limiters use.
     pub(super) per_ip: HashMap<IpAddr, usize>,
     /// Group membership, filled by the hub's join/leave verbs. Cleared per connection
     /// here because membership dies with the connection.
@@ -189,7 +191,7 @@ impl PushHub {
             if state.conns.len() >= self.limits.max_connections {
                 return Err(AcceptError::Full);
             }
-            let per_ip = state.per_ip.entry(ip).or_insert(0);
+            let per_ip = state.per_ip.entry(httpmw::bucket_key(ip)).or_insert(0);
             if *per_ip >= self.limits.max_per_ip {
                 return Err(AcceptError::IpFull);
             }
@@ -439,10 +441,11 @@ impl Drop for Slot {
         // offline, latching "offline" on a player who is connected.
         let departed = {
             let mut state = self.hub.state.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(count) = state.per_ip.get_mut(&self.ip) {
+            let key = httpmw::bucket_key(self.ip);
+            if let Some(count) = state.per_ip.get_mut(&key) {
                 *count -= 1;
                 if *count == 0 {
-                    state.per_ip.remove(&self.ip);
+                    state.per_ip.remove(&key);
                 }
             }
             let mut departed = None;

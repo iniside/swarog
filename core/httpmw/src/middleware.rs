@@ -27,7 +27,7 @@ struct RateLimitState {
 /// `metrics::mount`). The boot layer applies this UNDER the metrics layer, so a `429`
 /// the limiter issues is still recorded (Go's `metrics(ratelimit(mux))`). Infra
 /// endpoints are skipped; the client IP is resolved trust-aware from the connection
-/// peer + `X-Forwarded-For`/`X-Real-IP`.
+/// peer + every `X-Forwarded-For` line.
 pub fn mount(router: Router, limiter: Arc<IpLimiter>, trusted: Arc<Vec<IpNet>>) -> Router {
     router.layer(middleware::from_fn_with_state(
         RateLimitState { limiter, trusted },
@@ -51,9 +51,8 @@ async fn rate_limit(State(state): State<RateLimitState>, req: Request, next: Nex
         return next.run(req).await;
     };
 
-    let xff = header_str(&req, "x-forwarded-for");
-    let x_real_ip = header_str(&req, "x-real-ip");
-    let ip = client_ip(peer.ip(), xff.as_deref(), x_real_ip.as_deref(), &state.trusted);
+    let xff = req.headers().get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok());
+    let ip = client_ip(peer.ip(), xff, &state.trusted);
 
     if state.limiter.allow(ip) {
         next.run(req).await
@@ -65,14 +64,6 @@ async fn rate_limit(State(state): State<RateLimitState>, req: Request, next: Nex
         )
             .into_response()
     }
-}
-
-/// Reads a request header as an owned `String`, or `None` when absent/non-ASCII.
-fn header_str(req: &Request, name: &str) -> Option<String> {
-    req.headers()
-        .get(name)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned)
 }
 
 #[cfg(test)]

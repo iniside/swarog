@@ -176,6 +176,7 @@ Workspace:
   - Q21: relative README links are rewritten to the portal's own `/r/<id>/blob/...` or `/r/<id>/tree/...` pages
     (overrides "links not rewritten" in D9); absolute and scheme links stay as they are.
   - Q22: the revision page diffs at most 20 files and the branches page reads details for at most 50 branches.
+  - Q23 (2026-12-08): the gateway push_ws per-IP connection cap keys IPv6 per /64 through httpmw::bucket_key.
   - The portal reads `X-Forwarded-For` only; `X-Real-IP` is never read.
 
 ## Steps

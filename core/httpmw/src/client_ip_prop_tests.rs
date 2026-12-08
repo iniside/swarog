@@ -39,7 +39,7 @@ proptest! {
         let joined = join(&addrs);
         let xff = if addrs.is_empty() { None } else { Some(joined.as_str()) };
 
-        let got = client_ip(remote, xff, None, &trusted);
+        let got = client_ip(remote, xff, &trusted);
 
         let expected = addrs
             .iter()
@@ -57,7 +57,7 @@ proptest! {
     }
 
     /// An untrusted peer: forwarding headers are spoofable and MUST be ignored — the
-    /// result is always the remote regardless of the chain or X-Real-IP.
+    /// result is always the remote regardless of the chain.
     #[test]
     fn untrusted_remote_always_returns_remote(
         hops in proptest::collection::vec(any::<u32>(), 0..8),
@@ -69,7 +69,7 @@ proptest! {
         let joined = join(&addrs);
         let xff = if addrs.is_empty() { None } else { Some(joined.as_str()) };
 
-        let got = client_ip(remote, xff, Some("8.8.8.8"), &trusted);
+        let got = client_ip(remote, xff, &trusted);
         prop_assert_eq!(got, remote);
     }
 }

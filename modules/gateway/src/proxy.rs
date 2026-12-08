@@ -430,15 +430,14 @@ fn strip_hop_by_hop(headers: &mut HeaderMap) {
     }
 }
 
-/// Computes the `X-Forwarded-For` value to send upstream: the existing chain (if the
-/// client already sent one — we are a downstream proxy) with the direct peer's IP
-/// appended. Returns `None` only when there is neither an existing chain nor a known
-/// peer (e.g. a unit test with no connection info) — then the header is left unset.
+/// Computes the `X-Forwarded-For` value to send upstream: the existing chain (every
+/// incoming line in order, joined as one comma list — a proxy in front of us may append
+/// its hop as a separate line) with the direct peer's IP appended. Returns `None` only
+/// when there is neither an existing chain nor a known peer (e.g. a unit test with no
+/// connection info) — then the header is left unset.
 fn build_xff(headers: &HeaderMap, peer: Option<SocketAddr>) -> Option<HeaderValue> {
-    let existing = headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_string);
+    let lines: Vec<&str> = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).collect();
+    let existing = (!lines.is_empty()).then(|| lines.join(", "));
     let peer_ip = peer.map(|p| p.ip().to_string());
     let chain = match (existing, peer_ip) {
         (Some(chain), Some(ip)) => format!("{chain}, {ip}"),

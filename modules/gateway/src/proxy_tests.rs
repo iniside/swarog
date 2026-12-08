@@ -96,6 +96,18 @@ fn xff_chain_building() {
 }
 
 #[test]
+fn build_xff_keeps_every_incoming_line_in_order() {
+    // A proxy in front of us may append its hop as a second line; dropping it would make
+    // the client's own first line the chain the upstream walks.
+    let peer: SocketAddr = "10.0.0.2:9000".parse().unwrap();
+    let mut h = HeaderMap::new();
+    h.append("x-forwarded-for", HeaderValue::from_static("1.2.3.4, 198.51.100.1"));
+    h.append("x-forwarded-for", HeaderValue::from_static("203.0.113.7"));
+    let v = build_xff(&h, Some(peer)).unwrap();
+    assert_eq!(v.to_str().unwrap(), "1.2.3.4, 198.51.100.1, 203.0.113.7, 10.0.0.2");
+}
+
+#[test]
 fn strip_hop_by_hop_honors_connection_tokens() {
     // A single connection-scoped header is removed along with the `connection` header
     // itself; an unrelated header survives.
