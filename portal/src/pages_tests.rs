@@ -1,0 +1,252 @@
+//! Render tests of the browse pages over fake data: the data is on the page and what a user
+//! typed is escaped.
+
+use lore_wire::lore::model::v1::{Address, Branch};
+use lore_wire::lore::thin_client::v1::{NodeType, Revision, TreeNode, TreeRevision};
+use tonic::codegen::Bytes;
+
+use super::*;
+use crate::pages;
+use crate::lore::history::HeldLock;
+use crate::lore::linked::Link;
+use crate::lore::RepositoryId;
+use crate::views::Views;
+
+const NOW: u64 = 1_800_000_000_000;
+
+fn views() -> Views {
+    Views::new(Some("emberline-prod")).unwrap()
+}
+
+/// The page with minijinja's `&#x2f;` (its escape of a slash) read back as the slash it means.
+fn render(name: &str, model: &impl serde::Serialize) -> String {
+    views().render(name, model).unwrap().replace("&#x2f;", "/")
+}
+
+fn user() -> User {
+    User::new("aiko.tanaka", "csrf-token")
+}
+
+fn id(n: u8) -> RepositoryId {
+    RepositoryId([n; 16])
+}
+
+fn repo(n: u8, name: &str, description: &str) -> ListedRepository {
+    ListedRepository {
+        id: id(n),
+        name: name.to_string(),
+        description: description.to_string(),
+        default_branch: "main".to_string(),
+    }
+}
+
+fn branches(count: usize, cut: bool) -> Listing<Branch> {
+    Listing { entries: vec![Branch::default(); count], cut }
+}
+
+fn view(repo: &ListedRepository) -> RepoView {
+    RepoView::new(repo, &branches(23, false), "lore.emberline.gg")
+}
+
+fn node(path: &str, kind: NodeType, size: u64, revision: u32) -> TreeEntry {
+    TreeEntry::Node(TreeNode {
+        path: path.to_string(),
+        node_type: kind as i32,
+        address: Some(Address { hash: Bytes::from_static(&[0x7e, 0x1f, 0xa0]), context: Bytes::new() }),
+        size,
+        last_revision_index: revision,
+        ..Default::default()
+    })
+}
+
+fn revision(index: u32, number: u64, author: &str, message: &str, age_ms: u64) -> TreeRevision {
+    TreeRevision {
+        index,
+        link_repository_index: 0,
+        revision: Some(Box::new(Revision {
+            number,
+            created_by: author.to_string(),
+            commit_message: message.to_string(),
+            timestamp: NOW - age_ms,
+            ..Default::default()
+        })),
+    }
+}
+
+fn tree(entries: Vec<TreeEntry>, cut: bool) -> Tree {
+    Tree {
+        header: None,
+        listing: Listing { entries, cut },
+        revisions: vec![
+            revision(1, 42, "diego.r", "Frostreach: north gate <blockout>", 6 * 60_000),
+            revision(2, 40, "jonas.l", "Describe layout", 4 * 86_400_000),
+        ],
+    }
+}
+
+fn folder_input<'a>(
+    tree: &'a Tree,
+    folder: &'a str,
+    known: &'a [ListedRepository],
+    readme: Option<&'a str>,
+) -> FolderInput<'a> {
+    FolderInput { user: user(), repo: view(&known[0]), folder, tree, known, readme, now_ms: NOW }
+}
+
+#[test]
+fn the_repositories_page_lists_names_escapes_text_and_says_when_cut() {
+    let listing = Listing {
+        entries: vec![repo(1, "ashfall-game", "maps <script>alert(1)"), repo(2, "ashfall-art", "art")],
+        cut: true,
+    };
+    let page = render("repositories.html", &pages::repositories(user(), &listing));
+    assert!(page.contains(&format!(r#"<a class="repo-name" href="/r/{}">ashfall-game</a>"#, id(1).hex())), "{page}");
+    assert!(page.contains("ashfall-art") && page.contains("2 repositories you can access in emberline-prod"), "{page}");
+    assert!(page.contains("maps &lt;script&gt;alert(1)") && !page.contains("<script>alert"), "{page}");
+    assert!(page.contains("cut at 1,000"), "{page}");
+    let empty = Listing::<ListedRepository>::default();
+    let page = render("repositories.html", &pages::repositories(user(), &empty));
+    assert!(page.contains("No repositories") && !page.contains("cut at"), "{page}");
+}
+
+#[test]
+fn the_root_page_shows_rows_a_cut_note_the_readme_and_both_link_forms() {
+    let known = [repo(1, "ashfall-game", "game"), repo(9, "engine-fork", "engine")];
+    let entries = vec![
+        node("README.md", NodeType::File, 2662, 2),
+        node("Content", NodeType::Directory, 58_911 * 1024, 1),
+        node("<i>x.txt", NodeType::File, 400, 0),
+        TreeEntry::Link(Link { path: "Engine".into(), repository: Some(id(9)), tracking: true }),
+        TreeEntry::Link(Link { path: "Vendor/third<party>".into(), repository: None, tracking: false }),
+    ];
+    let tree = tree(entries, true);
+    let model = pages::files(folder_input(&tree, "", &known, Some("# Title\n\n<script>x</script>\n")));
+    let page = render("repo-files.html", &model);
+    let repo_href = format!("/r/{}", id(1).hex());
+    assert!(page.contains(&format!(r#"<a class="nm" href="{repo_href}/tree/Content">Content</a>"#)), "{page}");
+    assert!(page.contains(&format!(r#"href="{repo_href}/blob/README.md""#)), "{page}");
+    assert!(page.contains("rev:42") && page.contains("diego.r") && page.contains("6 min ago"), "{page}");
+    assert!(page.contains("Frostreach: north gate &lt;blockout&gt;"), "{page}");
+    assert!(page.contains("rev:40") && page.contains("4 d ago") && page.contains("2.6 KB"), "{page}");
+    assert!(page.contains("&lt;i&gt;x.txt") && !page.contains("<i>x"), "{page}");
+    // A link with a repository links to its page and names it; one without says where it is from.
+    assert!(page.contains(&format!(r#"<a class="nm" href="/r/{}">Engine</a>"#, id(9).hex())), "{page}");
+    assert!(page.contains("Link to <span class=\"mono\">engine-fork</span>"), "{page}");
+    assert!(page.contains(r#"<span class="nm">third&lt;party&gt;</span>"#), "{page}");
+    assert!(page.contains("Linked from another repository"), "{page}");
+    assert!(page.contains("1 folder, 2 files, 2 links"), "{page}");
+    assert!(page.contains("cut at 1,000"), "{page}");
+    assert!(page.contains("<h1>Title</h1>") && page.contains("&lt;script&gt;x&lt;/script&gt;"), "{page}");
+    assert!(!page.contains("No README in this folder"), "{page}");
+    assert!(page.contains("lore clone lore://lore.emberline.gg/ashfall-game"), "{page}");
+    // Folders come before files, links with the folders.
+    let at = |needle: &str| page.find(needle).unwrap();
+    assert!(at(">Content<") < at("README.md</a>") && at(">Engine<") < at("README.md</a>"), "{page}");
+}
+
+#[test]
+fn a_link_row_has_no_last_change_cells_and_a_folder_has_an_up_row_and_crumbs() {
+    let known = [repo(1, "ashfall-game", "game")];
+    let tree = tree(
+        vec![
+            node("Content/Maps", NodeType::Directory, 10, 1),
+            TreeEntry::Link(Link { path: "Content/Link".into(), repository: Some(id(1)), tracking: false }),
+        ],
+        false,
+    );
+    let model = pages::files(folder_input(&tree, "Content", &known, None));
+    let page = render("repo-folder.html", &model);
+    let repo_href = format!("/r/{}", id(1).hex());
+    assert!(page.contains(&format!(r#"<a class="nm" href="{repo_href}">..</a>"#)), "{page}");
+    assert!(page.contains(&format!(r#"href="{repo_href}/tree/Content/Maps""#)), "{page}");
+    assert!(page.contains("<b>Content</b>") && page.contains("History of this folder"), "{page}");
+    assert!(page.contains("No README in this folder") && !page.contains("cut at"), "{page}");
+    assert!(page.contains(r#"<span class="sz"></span><span class="when"></span>"#), "{page}");
+}
+
+fn file_input<'a>(tree: &'a Tree, node: &'a TreeNode, path: &'a str, known: &'a [ListedRepository]) -> FileInput<'a> {
+    FileInput { user: user(), repo: view(&known[0]), path, tree, node, now_ms: NOW }
+}
+
+fn first_node(tree: &Tree) -> &TreeNode {
+    match &tree.listing.entries[0] {
+        TreeEntry::Node(node) => node,
+        TreeEntry::Link(_) => unreachable!(),
+    }
+}
+
+#[test]
+fn the_text_file_page_numbers_and_escapes_lines_and_has_no_attribution_column() {
+    let known = [repo(1, "ashfall-game", "game")];
+    let tree = tree(vec![node("Source/a<b>.cpp", NodeType::File, 4700, 1)], false);
+    let input = file_input(&tree, first_node(&tree), "Source/a<b>.cpp", &known);
+    let model = pages::file_text(input, "int x = 1 < 2;\n\nreturn;\n");
+    let page = render("file-text.html", &model);
+    assert!(page.contains(r#"<td class="ln">1</td><td class="src">int x = 1 &lt; 2;</td>"#), "{page}");
+    assert!(page.contains(r#"<td class="ln">3</td><td class="src">return;</td>"#), "{page}");
+    assert!(page.contains("3 lines · 4.6 KB") && page.contains("a&lt;b&gt;.cpp"), "{page}");
+    assert!(page.contains("rev:42") && page.contains("diego.r"), "{page}");
+    assert!(!page.contains(r#"class="att""#) && !page.contains("attribution") && !page.contains("<script>"), "{page}");
+}
+
+#[test]
+fn the_asset_page_shows_metadata_and_the_lock_state_without_a_lock_button() {
+    let known = [repo(1, "ashfall-game", "game")];
+    let tree = tree(vec![node("Content/Frost<1>.umap", NodeType::File, 96_400_000, 1)], false);
+    let node = first_node(&tree);
+    let path = "Content/Frost<1>.umap";
+    let held = |owner: &str| HeldLock {
+        branch: Bytes::new(),
+        hash: Bytes::new(),
+        description: path.to_string(),
+        owner: owner.to_string(),
+        locked_at: Some(i64::try_from(NOW / 1000).unwrap() - 7 * 3600),
+    };
+    let render = |lock: LockView| {
+        let input = file_input(&tree, node, path, &known);
+        let model = pages::file_asset(input, "Binary content, not shown as text.", lock);
+        render("file-asset.html", &model)
+    };
+    let free = render(pages::lock_view(Some(&[]), path, node, "aiko.tanaka", NOW));
+    assert!(free.contains("Not locked") && free.contains("Frost&lt;1&gt;.umap") && free.contains("91.9 MB"), "{free}");
+    assert!(free.contains("7e1fa0") && free.contains("rev:42") && free.contains("Binary content"), "{free}");
+    let other = render(pages::lock_view(Some(&[held("marta<k>")]), path, node, "aiko.tanaka", NOW));
+    assert!(other.contains("Locked by marta&lt;k&gt;") && other.contains("Since 7 h ago"), "{other}");
+    let mine = render(pages::lock_view(Some(&[held("aiko.tanaka")]), path, node, "aiko.tanaka", NOW));
+    assert!(mine.contains("Locked by you") && mine.contains("lockbox mine"), "{mine}");
+    let unknown = render(pages::lock_view(None, path, node, "aiko.tanaka", NOW));
+    assert!(unknown.contains("Lock state unavailable"), "{unknown}");
+    for page in [&free, &other, &mine, &unknown] {
+        assert!(!page.contains("<button") || !page.contains("Lock</button>"), "{page}");
+        assert!(!page.contains("Release lock") && !page.contains("Ask to release"), "{page}");
+    }
+}
+
+#[test]
+fn the_state_pages_say_what_failed_and_the_shell_has_the_account_menu() {
+    for (kind, heading, retry) in [
+        (StateKind::NotFound, "Not found", false),
+        (StateKind::Unavailable, "Lore is not answering", true),
+        (StateKind::Failed, "Could not load this page", true),
+    ] {
+        let page = render("state.html", &pages::state(user(), kind));
+        assert!(page.contains(heading), "{page}");
+        assert_eq!(page.contains(">Retry<"), retry, "{page}");
+    }
+    let page = render("state.html", &pages::state(user(), StateKind::NotFound));
+    assert!(page.contains(r#"aria-label="Account menu""#) && page.contains("Signed in as"), "{page}");
+    assert!(page.contains(r#"<form method="post" action="/logout">"#) && page.contains("csrf-token"), "{page}");
+    assert_eq!(page.matches("action=\"/logout\"").count(), 1, "sign-out only in the account menu: {page}");
+}
+
+#[test]
+fn sizes_times_and_paths_read_as_the_mockup_shows_them() {
+    assert_eq!(size(0), "0 B");
+    assert_eq!(size(410), "410 B");
+    assert_eq!(size(1536), "1.5 KB");
+    assert_eq!(size(412 * 1024 * 1024), "412 MB");
+    assert_eq!(ago(NOW, NOW), "just now");
+    assert_eq!(ago(NOW - 3 * 3_600_000, NOW), "3 h ago");
+    assert_eq!(ago(NOW - 2 * 31_536_000_000, NOW), "2 y ago");
+    assert_eq!(encode_path("a b/ü.txt"), "a%20b/%C3%BC.txt");
+}

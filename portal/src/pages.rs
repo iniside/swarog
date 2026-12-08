@@ -1,0 +1,494 @@
+//! The view models of the browse pages (repositories, folder, file) and how each is built from
+//! what the Lore client answered. A model carries finished strings: the templates only lay them
+//! out. Linked entries are never read (D11 Q16): a link mount is a row that links to the
+//! repository it names, or says it is linked from another repository.
+
+use lore_wire::lore::model::v1::Branch;
+use lore_wire::lore::thin_client::v1::{NodeType, Revision, TreeNode};
+use serde::Serialize;
+
+use crate::lore::history::HeldLock;
+use crate::lore::{ListedRepository, Listing, Tree, TreeEntry, LISTING_CAP};
+use crate::views::{initials, User};
+
+/// The page templates, registered next to the shell and the sign-in page.
+pub(crate) const TEMPLATES: [(&str, &str); 7] = [
+    ("repositories.html", include_str!("templates/repositories.html")),
+    ("repo.html", include_str!("templates/repo.html")),
+    ("repo-files.html", include_str!("templates/repo-files.html")),
+    ("repo-folder.html", include_str!("templates/repo-folder.html")),
+    ("file-text.html", include_str!("templates/file-text.html")),
+    ("file-asset.html", include_str!("templates/file-asset.html")),
+    ("state.html", include_str!("templates/state.html")),
+];
+
+/// `bytes` as "412 B", "0.4 KB", "96.4 MB", "412 MB".
+pub(crate) fn size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if value >= 100.0 {
+        format!("{value:.0} {}", UNITS[unit])
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+/// How long before `now_ms` `at_ms` was (both Unix milliseconds): "6 min ago", "3 d ago".
+pub(crate) fn ago(at_ms: u64, now_ms: u64) -> String {
+    let secs = now_ms.saturating_sub(at_ms) / 1000;
+    match secs {
+        0..=59 => "just now".to_string(),
+        60..=3599 => format!("{} min ago", secs / 60),
+        3600..=86_399 => format!("{} h ago", secs / 3600),
+        86_400..=2_591_999 => format!("{} d ago", secs / 86_400),
+        2_592_000..=31_535_999 => format!("{} mo ago", secs / 2_592_000),
+        _ => format!("{} y ago", secs / 31_536_000),
+    }
+}
+
+/// `path` as URL path segments: every byte but an unreserved one is percent-encoded.
+pub(crate) fn encode_path(path: &str) -> String {
+    let mut out = String::new();
+    for byte in path.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => out.push(byte as char),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+fn base_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// The "cut at 1,000" note's number.
+const CAP: &str = "1,000";
+const _: () = assert!(LISTING_CAP == 1000, "the cut note names 1,000");
+
+#[derive(Serialize)]
+pub(crate) struct RepositoriesPage {
+    title: &'static str,
+    user: User,
+    count: usize,
+    cap: &'static str,
+    cut: bool,
+    rows: Vec<RepositoryRow>,
+}
+
+#[derive(Serialize)]
+struct RepositoryRow {
+    name: String,
+    href: String,
+    description: String,
+    default_branch: String,
+}
+
+/// The repositories page over `listing`.
+pub(crate) fn repositories(user: User, listing: &Listing<ListedRepository>) -> RepositoriesPage {
+    let rows = listing
+        .entries
+        .iter()
+        .map(|r| RepositoryRow {
+            name: r.name.clone(),
+            href: format!("/r/{}", r.id.hex()),
+            description: r.description.clone(),
+            default_branch: r.default_branch.clone(),
+        })
+        .collect::<Vec<_>>();
+    RepositoriesPage { title: "Repositories", user, count: rows.len(), cap: CAP, cut: listing.cut, rows }
+}
+
+/// What every repository page shows above its body.
+#[derive(Serialize)]
+pub(crate) struct RepoView {
+    name: String,
+    description: String,
+    href: String,
+    branch: String,
+    branches: String,
+    clone: String,
+}
+
+impl RepoView {
+    pub(crate) fn new(repo: &ListedRepository, branches: &Listing<Branch>, clone_host: &str) -> Self {
+        let count = branches.entries.len();
+        RepoView {
+            name: repo.name.clone(),
+            description: repo.description.clone(),
+            href: format!("/r/{}", repo.id.hex()),
+            branch: repo.default_branch.clone(),
+            branches: if branches.cut { format!("{count}+") } else { count.to_string() },
+            clone: format!("lore clone lore://{clone_host}/{}", repo.name),
+        }
+    }
+}
+
+/// The revision a bar or a row names.
+#[derive(Serialize)]
+pub(crate) struct LastChange {
+    initials: String,
+    author: String,
+    message: String,
+    number: u64,
+    when: String,
+}
+
+fn last_change(revision: &Revision, now_ms: u64) -> LastChange {
+    LastChange {
+        initials: initials(&revision.created_by),
+        author: revision.created_by.clone(),
+        message: revision.commit_message.clone(),
+        number: revision.number,
+        when: ago(revision.timestamp, now_ms),
+    }
+}
+
+/// The revision of this repository that last changed `node`, when the stream attributed it.
+fn revision_of<'a>(tree: &'a Tree, node: &TreeNode) -> Option<&'a Revision> {
+    if node.last_revision_index == 0 {
+        return None;
+    }
+    tree.revisions
+        .iter()
+        .find(|r| r.index == node.last_revision_index && r.link_repository_index == 0)
+        .and_then(|r| r.revision.as_deref())
+}
+
+/// The node of the file at `path` in `tree`, a level of its folder.
+pub(crate) fn file_node<'a>(tree: &'a Tree, path: &str) -> Option<&'a TreeNode> {
+    tree.listing.entries.iter().find_map(|entry| match entry {
+        TreeEntry::Node(node) if node.node_type == NodeType::File as i32 && node.path == path => Some(node),
+        _ => None,
+    })
+}
+
+/// The folder's `README.md` (any case) file node.
+pub(crate) fn readme_node(tree: &Tree) -> Option<&TreeNode> {
+    tree.listing.entries.iter().find_map(|entry| match entry {
+        TreeEntry::Node(node)
+            if node.node_type == NodeType::File as i32 && base_name(&node.path).eq_ignore_ascii_case("README.md") =>
+        {
+            Some(node)
+        }
+        _ => None,
+    })
+}
+
+#[derive(Serialize)]
+struct Crumb {
+    name: String,
+    href: String,
+}
+
+fn crumbs(repo: &RepoView, folder: &str) -> Vec<Crumb> {
+    let mut out = Vec::new();
+    let mut so_far = String::new();
+    for segment in folder.split('/').filter(|s| !s.is_empty()) {
+        if !so_far.is_empty() {
+            so_far.push('/');
+        }
+        so_far.push_str(segment);
+        out.push(Crumb { name: segment.to_string(), href: format!("{}/tree/{}", repo.href, encode_path(&so_far)) });
+    }
+    out
+}
+
+#[derive(Serialize)]
+struct Row {
+    /// "dir", "file" or "link".
+    kind: &'static str,
+    name: String,
+    href: Option<String>,
+    /// A link whose repository the stream did not name.
+    unnamed_link: bool,
+    /// The name the user's repository list gives a link's repository.
+    target: Option<String>,
+    revision: Option<LastChange>,
+    size: Option<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct FilesPage {
+    title: String,
+    user: User,
+    repo: RepoView,
+    crumbs: Vec<Crumb>,
+    up: Option<String>,
+    history: String,
+    bar: Option<LastChange>,
+    rows: Vec<Row>,
+    summary: String,
+    cap: &'static str,
+    cut: bool,
+    readme: Option<String>,
+    readme_href: Option<String>,
+    readme_name: Option<String>,
+}
+
+/// What a folder page is built from.
+pub(crate) struct FolderInput<'a> {
+    pub(crate) user: User,
+    pub(crate) repo: RepoView,
+    /// The folder's path, empty at the root.
+    pub(crate) folder: &'a str,
+    pub(crate) tree: &'a Tree,
+    /// The repositories the user may read, to name a link's target.
+    pub(crate) known: &'a [ListedRepository],
+    /// The README's markdown source, when the folder has one and it read as text.
+    pub(crate) readme: Option<&'a str>,
+    pub(crate) now_ms: u64,
+}
+
+/// The folder page (`repo-files.html` at the root, `repo-folder.html` below it).
+pub(crate) fn files(input: FolderInput<'_>) -> FilesPage {
+    let FolderInput { user, repo, folder, tree, known, readme, now_ms } = input;
+    let mut rows = Vec::new();
+    for entry in &tree.listing.entries {
+        rows.push(match entry {
+            TreeEntry::Node(node) => {
+                let is_dir = node.node_type == NodeType::Directory as i32;
+                let (kind, route) = if is_dir { ("dir", "tree") } else { ("file", "blob") };
+                Row {
+                    kind,
+                    name: base_name(&node.path).to_string(),
+                    href: Some(format!("{}/{route}/{}", repo.href, encode_path(&node.path))),
+                    unnamed_link: false,
+                    target: None,
+                    revision: revision_of(tree, node).map(|r| last_change(r, now_ms)),
+                    size: Some(size(node.size)),
+                }
+            }
+            // A link mount has no last-change data: its cells stay empty.
+            TreeEntry::Link(link) => Row {
+                kind: "link",
+                name: base_name(&link.path).to_string(),
+                href: link.repository.map(|r| format!("/r/{}", r.hex())),
+                unnamed_link: link.repository.is_none(),
+                target: link.repository.and_then(|r| known.iter().find(|k| k.id == r)).map(|k| k.name.clone()),
+                revision: None,
+                size: None,
+            },
+        });
+    }
+    rows.sort_by_key(|row| row.kind == "file");
+    let dirs = rows.iter().filter(|r| r.kind == "dir").count();
+    let files = rows.iter().filter(|r| r.kind == "file").count();
+    let links = rows.iter().filter(|r| r.kind == "link").count();
+    let mut summary = format!("{dirs} {}, {files} {}", plural(dirs, "folder"), plural(files, "file"));
+    if links > 0 {
+        summary.push_str(&format!(", {links} {}", plural(links, "link")));
+    }
+    let bar = tree
+        .revisions
+        .iter()
+        .filter(|r| r.link_repository_index == 0)
+        .filter_map(|r| r.revision.as_deref())
+        .max_by_key(|r| (r.timestamp, r.number))
+        .map(|r| last_change(r, now_ms));
+    let up = (!folder.is_empty()).then(|| match folder.rsplit_once('/') {
+        Some((parent, _)) => format!("{}/tree/{}", repo.href, encode_path(parent)),
+        None => repo.href.clone(),
+    });
+    let history = if folder.is_empty() {
+        format!("{}/history", repo.href)
+    } else {
+        format!("{}/history?path={}", repo.href, encode_path(folder))
+    };
+    let readme_node = readme_node(tree);
+    FilesPage {
+        title: repo.name.clone(),
+        crumbs: crumbs(&repo, folder),
+        up,
+        history,
+        bar,
+        rows,
+        summary,
+        cap: CAP,
+        cut: tree.listing.cut,
+        readme: readme.map(crate::markdown::render),
+        readme_href: readme_node.map(|n| format!("{}/blob/{}", repo.href, encode_path(&n.path))),
+        readme_name: readme_node.map(|n| base_name(&n.path).to_string()),
+        user,
+        repo,
+    }
+}
+
+fn plural(count: usize, word: &str) -> String {
+    match (count, word) {
+        (1, w) => w.to_string(),
+        (_, "folder") => "folders".to_string(),
+        (_, "file") => "files".to_string(),
+        (_, w) => format!("{w}s"),
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct LockView {
+    /// "free", "mine", "other" or "unknown" (the locks could not be read).
+    state: &'static str,
+    owner: String,
+    since: Option<String>,
+}
+
+/// The lock on `node` at `path` among `held`, read only; `None` held list means it could not be read.
+pub(crate) fn lock_view(
+    held: Option<&[HeldLock]>,
+    path: &str,
+    node: &TreeNode,
+    handle: &str,
+    now_ms: u64,
+) -> LockView {
+    let Some(held) = held else {
+        return LockView { state: "unknown", owner: String::new(), since: None };
+    };
+    let hash = node.address.as_ref().map(|a| a.hash.as_ref());
+    match held.iter().find(|l| l.description == path || (hash.is_some() && hash == Some(l.hash.as_ref()))) {
+        None => LockView { state: "free", owner: String::new(), since: None },
+        Some(lock) => LockView {
+            state: if lock.owner == handle { "mine" } else { "other" },
+            owner: lock.owner.clone(),
+            since: lock.locked_at.map(|s| ago(u64::try_from(s).unwrap_or(0).saturating_mul(1000), now_ms)),
+        },
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct FileTextPage {
+    title: String,
+    user: User,
+    repo: RepoView,
+    crumbs: Vec<Crumb>,
+    name: String,
+    path: String,
+    history: String,
+    last: Option<LastChange>,
+    lines: Vec<String>,
+    size: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct FileAssetPage {
+    title: String,
+    user: User,
+    repo: RepoView,
+    crumbs: Vec<Crumb>,
+    name: String,
+    path: String,
+    history: String,
+    last: Option<LastChange>,
+    kind: String,
+    reason: &'static str,
+    size: String,
+    hash: String,
+    lock: LockView,
+}
+
+/// What a file page is built from.
+pub(crate) struct FileInput<'a> {
+    pub(crate) user: User,
+    pub(crate) repo: RepoView,
+    pub(crate) path: &'a str,
+    /// The folder level that holds the file, read with attribution.
+    pub(crate) tree: &'a Tree,
+    pub(crate) node: &'a TreeNode,
+    pub(crate) now_ms: u64,
+}
+
+impl FileInput<'_> {
+    fn parts(&self) -> (Vec<Crumb>, String, String, Option<LastChange>) {
+        let folder = self.path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let history = format!("{}/history?path={}", self.repo.href, encode_path(self.path));
+        let last = revision_of(self.tree, self.node).map(|r| last_change(r, self.now_ms));
+        (crumbs(&self.repo, folder), base_name(self.path).to_string(), history, last)
+    }
+}
+
+/// The text file page: `text` split into lines, no attribution column.
+pub(crate) fn file_text(input: FileInput<'_>, text: &str) -> FileTextPage {
+    let (crumbs, name, history, last) = input.parts();
+    FileTextPage {
+        title: name.clone(),
+        lines: text.lines().map(str::to_string).collect(),
+        size: size(input.node.size),
+        path: input.path.to_string(),
+        crumbs,
+        name,
+        history,
+        last,
+        user: input.user,
+        repo: input.repo,
+    }
+}
+
+/// The asset file page: metadata and the lock state, read only.
+pub(crate) fn file_asset(input: FileInput<'_>, reason: &'static str, lock: LockView) -> FileAssetPage {
+    let (crumbs, name, history, last) = input.parts();
+    FileAssetPage {
+        title: name.clone(),
+        kind: name.rsplit_once('.').map_or("file", |(_, ext)| ext).to_string(),
+        size: size(input.node.size),
+        hash: input
+            .node
+            .address
+            .as_ref()
+            .map(|a| a.hash.iter().map(|b| format!("{b:02x}")).collect())
+            .unwrap_or_default(),
+        path: input.path.to_string(),
+        crumbs,
+        name,
+        history,
+        last,
+        reason,
+        lock,
+        user: input.user,
+        repo: input.repo,
+    }
+}
+
+/// A page that says why there is nothing to show.
+#[derive(Serialize)]
+pub(crate) struct StatePage {
+    title: &'static str,
+    user: User,
+    /// "denied" (not found), "err" (unavailable or failed).
+    kind: &'static str,
+    heading: &'static str,
+    detail: &'static str,
+    retry: bool,
+}
+
+/// The D6 pages: not found, retry, error.
+pub(crate) fn state(user: User, kind: StateKind) -> StatePage {
+    let (kind, heading, detail, retry) = match kind {
+        StateKind::NotFound => {
+            ("denied", "Not found", "This page does not exist, or you may not read it.", false)
+        }
+        StateKind::Unavailable => {
+            ("err", "Lore is not answering", "The server did not answer in time. Try again in a moment.", true)
+        }
+        StateKind::Failed => {
+            ("err", "Could not load this page", "The request failed. Try again, or ask a lead if it persists.", true)
+        }
+    };
+    StatePage { title: heading, user, kind, heading, detail, retry }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum StateKind {
+    NotFound,
+    Unavailable,
+    Failed,
+}
+
+#[cfg(test)]
+#[path = "pages_tests.rs"]
+mod tests;

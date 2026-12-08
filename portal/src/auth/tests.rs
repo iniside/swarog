@@ -31,6 +31,10 @@ pub(super) fn config_for(issuer: &Url) -> Config {
 /// The TCP peer of a request that names none.
 const PEER: ([u8; 4], u16) = ([192, 0, 2, 1], 40000);
 
+/// What a request with a live session gets from `/` here: the repositories page, which finds no
+/// loreserver and answers the retry page. A request with no session gets a redirect instead.
+pub(super) const SIGNED_IN: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
+
 pub(super) fn app_with(portal: Portal) -> (Router, Arc<Portal>) {
     let portal = Arc::new(portal);
     (router(portal.clone()).layer(MockConnectInfo(SocketAddr::from(PEER))), portal)
@@ -124,7 +128,7 @@ async fn a_sign_in_lands_on_the_requested_page_with_a_session() {
     let session = set_cookie(&response, SESSION_COOKIE).expect("session cookie");
 
     let page = get(&app, "/", Some(&session)).await;
-    assert_eq!(page.status(), StatusCode::OK);
+    assert_eq!(page.status(), SIGNED_IN);
     assert!(body(page).await.contains(HANDLE));
     assert_eq!(get(&app, "/", Some("forged")).await.status(), StatusCode::SEE_OTHER);
 }

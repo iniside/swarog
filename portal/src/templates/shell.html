@@ -10,7 +10,10 @@
     html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font-sans); }
     .app { height: auto; min-height: 100vh; background: var(--bg); color: var(--text); }
     .nav-item.sub { padding-left: 32px; }
+    .acct form { margin: 0; }
+    .acct button.menu-item { width: 100%; box-sizing: border-box; background: none; border: 0; font: inherit; text-align: left; cursor: pointer; color: inherit; }
   </style>
+  {%- block head %}{% endblock %}
   <script src="/assets/boot.js" defer></script>
 </head>
 <body>
@@ -33,17 +36,24 @@
         <span class="avatar">{{ user.initials }}</span>
         <div class="grow"><div>{{ user.handle }}</div></div>
       </div>
-      <form method="post" action="/logout">
-        <input type="hidden" name="csrf" value="{{ user.csrf }}">
-        <button class="btn ghost sm" type="submit">Sign out</button>
-      </form>
     </div>
     {%- endif %}
   </aside>
   <header class="topbar">
     <nav class="crumbs" aria-label="Breadcrumbs">{% block crumbs %}<span class="cur">{{ title }}</span>{% endblock %}</nav>
     {%- if user %}
-    <button class="top-btn" type="button" aria-label="Account menu"><span class="avatar">{{ user.initials }}</span></button>
+    <div class="acct">
+      <button class="top-btn" type="button" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false"><span class="avatar">{{ user.initials }}</span></button>
+      <div class="menu" role="menu">
+        <div class="menu-group"><span>Signed in as</span></div>
+        <div class="menu-item" role="presentation"><span class="avatar">{{ user.initials }}</span><span class="mono">{{ user.handle }}</span></div>
+        <div class="menu-sep"></div>
+        <form method="post" action="/logout">
+          <input type="hidden" name="csrf" value="{{ user.csrf }}">
+          <button class="menu-item danger" role="menuitem" type="submit"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4"></path><path d="M16 8l4 4-4 4M20 12H9"></path></svg><span>Sign out</span></button>
+        </form>
+      </div>
+    </div>
     {%- endif %}
   </header>
   <main class="main">

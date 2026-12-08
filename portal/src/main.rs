@@ -6,19 +6,18 @@
 
 mod assets;
 mod auth;
+mod browse_pages;
 mod config;
 mod limiter;
 mod lore;
+mod markdown;
+mod pages;
 mod session;
 mod views;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use axum::extract::State;
-use axum::Extension;
-use axum::http::StatusCode;
-use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::{middleware, Router};
 
@@ -27,7 +26,7 @@ use crate::config::Config;
 use crate::limiter::Limiter;
 use crate::lore::Lore;
 use crate::session::{Capped, PreLogin, Session, MAX_LOGINS, MAX_SESSIONS};
-use crate::views::{User, Views};
+use crate::views::Views;
 
 /// What every handler shares: the configuration read once at startup, the templates, the
 /// issuer client, the loreserver client, the sign-in limiter, the sign-ins in flight and the sessions.
@@ -81,8 +80,7 @@ async fn main() -> anyhow::Result<()> {
 
 /// Every route the portal serves.
 pub(crate) fn router(portal: Arc<Portal>) -> Router {
-    let signed_in = Router::new()
-        .route("/", get(home))
+    let signed_in = browse_pages::routes()
         .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session));
     Router::new()
         .route("/healthz", get(healthz))
@@ -95,17 +93,6 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
 /// Liveness: the process serves requests. It checks neither the issuer nor loreserver.
 async fn healthz() -> &'static str {
     "ok"
-}
-
-/// The page shell with no content yet.
-async fn home(State(portal): State<Arc<Portal>>, Extension(session): Extension<Arc<Session>>) -> Response {
-    match portal.views.shell("Repositories", Some(&User::new(&session.handle, &session.csrf))) {
-        Ok(page) => Html(page).into_response(),
-        Err(error) => {
-            tracing::error!("render the shell: {error:#}");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
-    }
 }
 
 /// Resolves on Ctrl-C, or on SIGTERM on Unix; axum then finishes the open requests.

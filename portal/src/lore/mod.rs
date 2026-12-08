@@ -82,7 +82,6 @@ pub(crate) struct RepositoryId(pub(crate) [u8; 16]);
 
 impl RepositoryId {
     /// The id written as 32 lowercase hex digits; anything else is no id.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the views (step 5) read it from the URL"))]
     pub(crate) fn parse(hex: &str) -> Option<RepositoryId> {
         if hex.len() != 32 || !hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
             return None;

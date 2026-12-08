@@ -207,7 +207,6 @@ impl Issuer {
     }
 
     /// The login `access_token` exchanged for a token of the one `resource`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the Lore client (step 4) calls it"))]
     pub(crate) async fn exchange(
         &self,
         config: &Config,

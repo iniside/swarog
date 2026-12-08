@@ -15,16 +15,19 @@ pub(crate) struct User {
 }
 
 impl User {
-    /// The first letter of each of the handle's first two runs of letters, upper case.
+    /// The user `handle` is, with the CSRF token their sign-out form posts.
     pub(crate) fn new(handle: &str, csrf: &str) -> Self {
-        let initials = handle
-            .split(|c: char| !c.is_alphabetic())
-            .filter_map(|run| run.chars().next())
-            .take(2)
-            .flat_map(char::to_uppercase)
-            .collect();
-        User { handle: handle.to_string(), initials, csrf: csrf.to_string() }
+        User { handle: handle.to_string(), initials: initials(handle), csrf: csrf.to_string() }
     }
+}
+
+/// The first letter of each of `name`'s first two runs of letters, upper case.
+pub(crate) fn initials(name: &str) -> String {
+    name.split(|c: char| !c.is_alphabetic())
+        .filter_map(|run| run.chars().next())
+        .take(2)
+        .flat_map(char::to_uppercase)
+        .collect()
 }
 
 /// The compiled templates.
@@ -42,13 +45,22 @@ impl Views {
         env.set_undefined_behavior(UndefinedBehavior::SemiStrict);
         env.add_template("shell.html", include_str!("templates/shell.html"))?;
         env.add_template("sign-in.html", include_str!("templates/sign-in.html"))?;
+        for (name, source) in crate::pages::TEMPLATES {
+            env.add_template(name, source)?;
+        }
         Ok(Views { env })
     }
 
+    #[cfg(test)]
     /// The shell with `title` as its page title and current crumb, `user` in its sidebar and
     /// top bar, and an empty main area.
     pub(crate) fn shell(&self, title: &str, user: Option<&User>) -> Result<String, minijinja::Error> {
         self.env.get_template("shell.html")?.render(context! { title, user })
+    }
+
+    /// The template `name` rendered over `page`, a serializable view model.
+    pub(crate) fn render(&self, name: &str, page: &impl Serialize) -> Result<String, minijinja::Error> {
+        self.env.get_template(name)?.render(page)
     }
 
     /// The sign-in page: its button signs in and returns to `return_to`, its banner shows `error`.

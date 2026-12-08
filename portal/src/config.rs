@@ -42,7 +42,6 @@ pub(crate) struct Config {
     pub(crate) redirect_uri: Url,
     pub(crate) lore_grpc_url: Url,
     pub(crate) lore_grpc_ca_file: Option<PathBuf>,
-    #[expect(dead_code, reason = "the repository page (step 5) shows it")]
     pub(crate) clone_host: String,
     pub(crate) listen: SocketAddr,
     pub(crate) cookie_secure: bool,

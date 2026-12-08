@@ -1,0 +1,36 @@
+{% extends "shell.html" %}
+{% block head %}
+  <style>
+    .repo-name { font-family: var(--font-mono); font-weight: 600; color: var(--text); text-decoration: none; }
+    .ref { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
+    .small { font-size: 12px; }
+  </style>
+{% endblock %}
+{% block content %}
+      <div class="page-head">
+        <div class="grow">
+          <h1>Repositories</h1>
+          <div class="muted">{{ count }} {{ "repository" if count == 1 else "repositories" }} you can access in {{ deployment or "—" }}. Access is set by a lead in Swarog Admin.</div>
+        </div>
+      </div>
+      {%- if cut %}
+      <div class="banner warn">Only the first {{ cap }} repositories are shown: the list was cut at {{ cap }}.</div>
+      {%- endif %}
+      <div class="panel">
+        <div class="panel-body flush">
+          {%- if rows %}
+          <table class="tbl">
+            <thead><tr><th>Name</th><th>Description</th><th>Default branch</th></tr></thead>
+            <tbody>
+              {%- for row in rows %}
+              <tr><td><a class="repo-name" href="{{ row.href }}">{{ row.name }}</a></td><td class="wrap muted">{{ row.description }}</td><td><span class="ref">{{ row.default_branch }}</span></td></tr>
+              {%- endfor %}
+            </tbody>
+          </table>
+          {%- else %}
+          <div class="state compact"><div class="state-title">No repositories</div><div class="state-detail">You cannot read any repository yet. Ask a lead to add you.</div></div>
+          {%- endif %}
+        </div>
+        <div class="panel-foot"><span class="dim small">Repositories you have no access to are not listed. Ask a lead to add you.</span></div>
+      </div>
+{% endblock %}

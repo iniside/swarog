@@ -1,0 +1,237 @@
+//! The signed-in browse routes: the repositories list, a repository's folders and its files. Each
+//! page reads through [`Repo`] (one exchanged token per repository), builds a model in
+//! [`crate::pages`] and renders it; a Lore failure becomes the D6 page.
+
+use std::sync::Arc;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::get;
+use axum::{Extension, Router};
+use lore_wire::lore::model::v1::Branch;
+use serde::Serialize;
+
+use crate::lore::browse::{self, BrowseError, Repo};
+use crate::lore::content::Content;
+use crate::lore::{BranchQuery, ListedRepository, Listing, RepositoryId, Tree, TreeQuery};
+use crate::pages::{self, FileInput, FolderInput, RepoView, StateKind};
+use crate::session::Session;
+use crate::views::User;
+use crate::Portal;
+
+/// The routes behind the session check.
+pub(crate) fn routes() -> Router<Arc<Portal>> {
+    Router::new()
+        .route("/", get(repositories))
+        .route("/r/{id}", get(root))
+        .route("/r/{id}/tree/{*path}", get(folder))
+        .route("/r/{id}/blob/{*path}", get(file))
+}
+
+fn user(session: &Session) -> User {
+    User::new(&session.handle, &session.csrf)
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+fn page(portal: &Portal, template: &str, model: &impl Serialize) -> Response {
+    match portal.views.render(template, model) {
+        Ok(html) => Html(html).into_response(),
+        Err(error) => {
+            tracing::error!("render {template}: {error:#}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+/// The page D6 names for `error`; nothing of the error but its class reaches the browser.
+fn failed(portal: &Portal, session: &Session, error: &BrowseError) -> Response {
+    let (status, kind) = match error {
+        BrowseError::NotFound => (StatusCode::NOT_FOUND, StateKind::NotFound),
+        BrowseError::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, StateKind::Unavailable),
+        BrowseError::Failed(_) => (StatusCode::INTERNAL_SERVER_ERROR, StateKind::Failed),
+    };
+    if !matches!(error, BrowseError::NotFound) {
+        tracing::warn!("a Lore page failed: {error}");
+    }
+    let mut response = page(portal, "state.html", &pages::state(user(session), kind));
+    if response.status() == StatusCode::OK {
+        *response.status_mut() = status;
+    }
+    response
+}
+
+/// A folder or file path from the URL: no empty, `.` or `..` segment, no control character.
+fn clean(path: &str) -> Option<String> {
+    let path = path.trim_end_matches('/');
+    let ok = !path.is_empty()
+        && path.split('/').all(|s| !s.is_empty() && s != "." && s != "..")
+        && !path.chars().any(char::is_control);
+    ok.then(|| path.to_string())
+}
+
+/// The text a file's bytes are (D7): valid UTF-8 with no NUL.
+fn text(bytes: Vec<u8>) -> Result<String, ()> {
+    match String::from_utf8(bytes) {
+        Ok(text) if !text.contains('\0') => Ok(text),
+        _ => Err(()),
+    }
+}
+
+async fn repositories(State(portal): State<Arc<Portal>>, Extension(session): Extension<Arc<Session>>) -> Response {
+    match browse::repositories(&portal, &session).await {
+        Ok(listing) => page(&portal, "repositories.html", &pages::repositories(user(&session), &listing)),
+        Err(error) => failed(&portal, &session, &error),
+    }
+}
+
+/// A repository opened for one page: what the user may read, the repository's own listing entry,
+/// its branches and its default branch.
+struct Opened<'a> {
+    repo: Repo<'a>,
+    known: Vec<ListedRepository>,
+    listed: ListedRepository,
+    branches: Listing<Branch>,
+    default_branch: Branch,
+}
+
+async fn open<'a>(portal: &'a Portal, session: &Session, id: &str) -> Result<Opened<'a>, BrowseError> {
+    let id = RepositoryId::parse(id).ok_or(BrowseError::NotFound)?;
+    let known = browse::repositories(portal, session).await?.entries;
+    let listed = known.iter().find(|r| r.id == id).cloned().ok_or(BrowseError::NotFound)?;
+    let repo = Repo::open(portal, session, id, Instant::now()).await?;
+    let branches = repo.branches().await?;
+    let default_branch = repo.branch(BranchQuery::Name(listed.default_branch.clone())).await?;
+    Ok(Opened { repo, known, listed, branches, default_branch })
+}
+
+impl Opened<'_> {
+    fn view(&self, portal: &Portal) -> RepoView {
+        RepoView::new(&self.listed, &self.branches, &portal.config.clone_host)
+    }
+
+    /// One folder level of the default branch's tip, with each entry's last revision.
+    async fn level(&self, folder: &str) -> Result<Tree, BrowseError> {
+        self.repo
+            .tree(TreeQuery {
+                branch_id: self.default_branch.id.clone(),
+                number: 0,
+                path_prefix: (!folder.is_empty()).then(|| folder.to_string()),
+                last_revision: true,
+            })
+            .await
+    }
+}
+
+async fn root(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(id): Path<String>,
+) -> Response {
+    folder_page(&portal, &session, &id, "").await
+}
+
+async fn folder(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path((id, path)): Path<(String, String)>,
+) -> Response {
+    match clean(&path) {
+        Some(path) => folder_page(&portal, &session, &id, &path).await,
+        None => failed(&portal, &session, &BrowseError::NotFound),
+    }
+}
+
+async fn folder_page(portal: &Portal, session: &Session, id: &str, folder: &str) -> Response {
+    let built = async {
+        let opened = open(portal, session, id).await?;
+        let tree = opened.level(folder).await?;
+        if !folder.is_empty() && tree.listing.entries.is_empty() {
+            return Err(BrowseError::NotFound);
+        }
+        // A README that cannot be read leaves the folder without one; it never fails the page.
+        let mut readme = None;
+        if let Some(address) = pages::readme_node(&tree).and_then(|n| n.address.clone()) {
+            match opened.repo.content(address).await {
+                Ok(Content::Bytes(bytes)) => readme = text(bytes).ok(),
+                Ok(_) => {}
+                Err(error) => tracing::warn!("the README could not be read: {error}"),
+            }
+        }
+        let page = pages::files(FolderInput {
+            user: user(session),
+            repo: opened.view(portal),
+            folder,
+            tree: &tree,
+            known: &opened.known,
+            readme: readme.as_deref(),
+            now_ms: now_ms(),
+        });
+        Ok(page)
+    }
+    .await;
+    match built {
+        Ok(model) => page(portal, if folder.is_empty() { "repo-files.html" } else { "repo-folder.html" }, &model),
+        Err(error) => failed(portal, session, &error),
+    }
+}
+
+async fn file(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path((id, path)): Path<(String, String)>,
+) -> Response {
+    let Some(path) = clean(&path) else {
+        return failed(&portal, &session, &BrowseError::NotFound);
+    };
+    let built: Result<Built, BrowseError> = async {
+        let opened = open(&portal, &session, &id).await?;
+        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let tree = opened.level(folder).await?;
+        let node = pages::file_node(&tree, &path).ok_or(BrowseError::NotFound)?;
+        let address = node.address.clone().ok_or_else(|| BrowseError::Failed("a file node has no address".into()))?;
+        let content = opened.repo.content(address).await?;
+        let input = FileInput {
+            user: user(&session),
+            repo: opened.view(&portal),
+            path: &path,
+            tree: &tree,
+            node,
+            now_ms: now_ms(),
+        };
+        let reason = match content {
+            Content::Bytes(bytes) => match text(bytes) {
+                Ok(text) => return Ok(Built::Text(pages::file_text(input, &text))),
+                Err(()) => "Binary content, not shown as text.",
+            },
+            Content::TooLarge { .. } => "Larger than 1 MiB, not shown as text.",
+            Content::CannotPreview { .. } => "Stored with a codec the portal cannot preview.",
+        };
+        // The lock state is read only; a failed read shows "unavailable" rather than failing the page.
+        let held = match opened.repo.locks(Some(opened.default_branch.id.clone())).await {
+            Ok(held) => Some(held),
+            Err(error) => {
+                tracing::warn!("the locks could not be read: {error}");
+                None
+            }
+        };
+        let lock = pages::lock_view(held.as_deref(), &path, node, &session.handle, now_ms());
+        Ok(Built::Asset(pages::file_asset(input, reason, lock)))
+    }
+    .await;
+    match built {
+        Ok(Built::Text(model)) => page(&portal, "file-text.html", &model),
+        Ok(Built::Asset(model)) => page(&portal, "file-asset.html", &model),
+        Err(error) => failed(&portal, &session, &error),
+    }
+}
+
+/// The file page a path became.
+enum Built {
+    Text(pages::FileTextPage),
+    Asset(pages::FileAssetPage),
+}

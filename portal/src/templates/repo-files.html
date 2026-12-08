@@ -1,0 +1,70 @@
+{% extends "repo.html" %}
+{% block body %}
+      <div class="grid g-21">
+        <div class="stack">
+          <div class="row" style="gap: 10px">
+            <span class="refpicker" aria-label="Branch"><span class="k">Branch</span>{{ repo.branch }}</span>
+            {%- block pathbar %}
+            <span class="ref" style="font-size: 13px"><a href="{{ repo.href }}" style="color: var(--accent)">{{ repo.name }}</a></span>
+            {%- endblock %}
+            <span class="grow"></span>
+            {%- block pathtools %}{% endblock %}
+          </div>
+          {%- if cut %}
+          <div class="banner warn">Only the first {{ cap }} entries of this folder are shown: the listing was cut at {{ cap }}.</div>
+          {%- endif %}
+          <div class="panel">
+            {%- if bar %}
+            <div class="ft-head">
+              <span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ bar.initials }}</span>
+              <span>{{ bar.author }}</span>
+              <span class="grow muted" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ bar.message }}</span>
+              <span class="mono small" style="color: var(--text-2)">rev:{{ bar.number }}</span>
+              <span class="dim small">{{ bar.when }}</span>
+              <a class="btn sm ghost" href="{{ history }}">History</a>
+            </div>
+            {%- endif %}
+            <div class="ft" role="tree" aria-label="{{ repo.name }}">
+              {%- if up %}
+              <div class="ft-row"><svg class="ft-ico dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg><a class="nm" href="{{ up }}">..</a><span></span><span></span><span></span></div>
+              {%- endif %}
+              {%- for row in rows %}
+              <div class="ft-row">
+                {%- if row.kind == "file" %}<svg class="ft-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"></path><path d="M14 3v5h5"></path></svg>{% else %}<svg class="ft-ico dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>{% endif %}
+                {%- if row.href %}<a class="nm" href="{{ row.href }}">{{ row.name }}</a>{% else %}<span class="nm">{{ row.name }}</span>{% endif %}
+                {%- if row.kind == "link" %}
+                <span class="msg dim">{% if row.unnamed_link %}Linked from another repository{% elif row.target %}Link to <span class="mono">{{ row.target }}</span>{% else %}Link{% endif %}</span><span class="sz"></span><span class="when"></span>
+                {%- else %}
+                <span class="msg">{% if row.revision %}{{ row.revision.message }} <span class="mono">rev:{{ row.revision.number }}</span> · {{ row.revision.author }}{% endif %}</span><span class="sz">{{ row.size }}</span><span class="when">{% if row.revision %}{{ row.revision.when }}{% endif %}</span>
+                {%- endif %}
+              </div>
+              {%- endfor %}
+            </div>
+            <div class="tbl-foot">{{ summary }}.{% if not readme %} No README in this folder.{% endif %}</div>
+          </div>
+          {%- if readme %}
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">{{ readme_name }}</div><div class="panel-tools"><a class="btn sm ghost" href="{{ readme_href }}">View file</a></div></div>
+            <div class="panel-body md">{{ readme | safe }}</div>
+          </div>
+          {%- endif %}
+        </div>
+        <div class="stack">
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Clone</div></div>
+            <div class="panel-body stack" style="gap: 10px">
+              <div class="clone"><span class="mono">{{ repo.clone }}</span></div>
+              <div class="dim small">Needs the <span class="mono">lore</span> CLI signed in on this device.</div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">About</div></div>
+            <div class="panel-body">
+              <dl class="props">
+                <dt>Default branch</dt><dd class="mono">{{ repo.branch }}</dd>
+              </dl>
+            </div>
+          </div>
+        </div>
+      </div>
+{% endblock %}

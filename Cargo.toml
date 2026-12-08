@@ -359,6 +359,9 @@ minijinja = "2"
 lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
 ruzstd = "0.9"
 
+# The Lore portal renders a folder's README.md (D9); the HTML writer only, no CLI or SIMD features.
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+
 # HTTP metrics (Go used prometheus/client_golang): a PRIVATE registry + the two labeled
 # collectors + text exposition. `default-features = false` drops the `process` collector
 # (procfs/libc — unavailable/awkward on Windows); the registry, vecs and TextEncoder we
