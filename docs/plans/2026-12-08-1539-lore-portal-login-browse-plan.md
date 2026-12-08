@@ -115,6 +115,10 @@ Workspace:
   CSRF token; it revokes the refresh token and drops the session.
 - **D5b Bounded calls.** Every issuer HTTP call and every loreserver gRPC call has a timeout (connect and request);
   a timeout renders the D6 retry page.
+  Erratum (2026-12-08, step 5a review): a lookup for a file opened by its address past the listing cap
+  that runs out of its scan time after loreserver answered says the folder is too large to search, not the retry
+  page; a mid-stream hang reads the same (accepted). A call never answered, or one answered too late to scan, still
+  renders the retry page.
 - **D6 Errors map to pages, never to a token leak.** Exchange `access_denied`/`invalid_target` and gRPC
   `PERMISSION_DENIED`/`NOT_FOUND` render "not found" (no existence oracle); `UNAVAILABLE` renders a retry page.
 - **D7 Content.** A file is rendered as text when it is at most 1 MiB, valid UTF-8 and has no NUL; otherwise the
@@ -128,8 +132,6 @@ Workspace:
   HTML escaped, links not rewritten.
   Erratum (2026-12-08, step 5a review): a folder cut at the listing cap shows no README past its cut; the page says
   the folder is too large to check for a README (D11 Q9).
-  Erratum (2026-12-08, step 5a review): a lookup that runs out of time after loreserver answered says the folder is
-  too large; a mid-stream hang reads the same (accepted).
 - **D2b Standalone.** The portal is its own binary, outside devctl, verifyctl, the installer and the Swarog fleets
   (owner Q2).
 - **D10 Config** is typed and read once in the portal's `main`: issuer URL, client id, client secret (from env, never
