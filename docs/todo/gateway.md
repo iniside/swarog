@@ -1,6 +1,6 @@
 # Gateway
 
-Last updated: 2026-11-26
+Last updated: 2026-12-08
 
 ## In progress
 
@@ -25,3 +25,10 @@ _None._
 - [ ] **Test that `POOL_STOP_BUDGET` fan-out is concurrent**
   GATEWAY-06. Needs `remote::Pool::with_factory` (core/remote/src/lib.rs:804, private)
   reachable from gateway tests. Source: modules/gateway/src/tests.rs:2477 (2026-07-28).
+
+- [ ] **Forwarded chain with an unreadable line hides real clients upstream**
+  `build_xff` (modules/gateway/src/proxy.rs:440-454) forwards only the peer when any incoming X-Forwarded-For line is
+  unreadable, while the gateway's own `client_ip` still keys a readable client hop to the right of that line. Behind a
+  trusted load balancer, admin and accounts then key every such client as the gateway's address and share one bucket.
+  Candidate: forward the readable lines right of the last unreadable one, with an `unknown` hop in its place.
+  Source: review of fc29968d (2026-12-08).

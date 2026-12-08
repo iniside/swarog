@@ -51,6 +51,13 @@ _None._
   an operator import (id, name, owner) in the Repositories page, or a bridge reconcile that offers loreserver's
   unregistered repositories.
 
+### Known limits (lore-portal-login-browse step 4c)
+
+- [ ] **Client-address rule lives in two copies**
+  `core/httpmw/src/client_ip.rs` and `portal/src/limiter.rs` hold the same X-Forwarded-For rule (the portal may not
+  depend on httpmw, archcheck rule 24); only reviews keep them in step. Candidate: a tiny crate with just this rule that
+  rule 24 allows, or one shared table of cases both test suites run. Source: review of fc29968d (2026-12-08).
+
 ### Known limits (lore-portal-login-browse step 4b)
 
 - [ ] **Ahead/behind count from the fork point, not a merge base**
