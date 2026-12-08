@@ -1,0 +1,28 @@
+[package]
+name = "portal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The Lore portal: a server-rendered web front where a signed-in user browses the Lore
+# repositories they may read. A standalone binary outside Swarog's fleets and tools; it
+# depends on no workspace crate but `lore-wire` (archcheck rule 24).
+[[bin]]
+name = "portal"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+axum = { workspace = true }
+minijinja = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+# The workspace set plus the listener and the stop signal, so the crate builds alone.
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

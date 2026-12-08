@@ -12,7 +12,7 @@ use super::{
     Kind, DEMO_HOST, FORBIDDEN_API_DEPS, FRONT_DOOR_HOSTS, GATEWAY_CRATE, LOCKING_DDL_EXCLUDE,
     comment_spans, grep_locking_ddl, missing_scope_violations, skip_literal_or_comment,
     DDL_CREATE_PHRASES, LOCKING_DDL_SCOPE, SVC_EXEMPT_MODULES, WORKSPACE_SRC_DIRS,
-    unknown_shape_violations, workspace_violations, OTHER_PLACES,
+    unknown_shape_violations, workspace_violations, OTHER_PLACES, portal_isolation_violations,
 };
 
 #[test]
@@ -2442,6 +2442,7 @@ fn workspace_violations_runs_every_rule() {
         member(&ws, "alphaapi", "api/alpha/api", &["edge"]),
         member(&ws, "alphaevents", "api/alpha/events", &["omegaapi"]),
         member(&ws, "omegaapi", "api/omega/api", &[]),
+        member(&ws, "portal", "portal", &["bus"]),
     ];
     let report = workspace_violations(&root, &packages);
     let _ = std::fs::remove_dir_all(&root);
@@ -2478,6 +2479,7 @@ fn workspace_violations_runs_every_rule() {
         ("22", "core/admin/: a locking-DDL rule (rule 22) scope directory"),
         ("22", "`ADD COLUMN` takes ACCESS EXCLUSIVE"),
         ("22", "`ALTER TABLE` locks the table"),
+        ("24", "portal (portal/) depends on workspace crate `bus`"),
     ];
     let all = report.violations.join("\n");
     for (rule, needle) in expected {
@@ -2486,4 +2488,68 @@ fn workspace_violations_runs_every_rule() {
     }
     assert_eq!(report.violations.len(), expected.len(), "unexpected violations:\n{all}");
     assert_eq!(report.http_domains, vec!["alpha".to_string()], "rule 17's checked set");
+}
+
+// --- Rule 24: the Lore portal stays outside Swarog --------------------------------
+
+#[test]
+fn classifies_the_portal_manifest() {
+    assert!(matches!(classify("/repo", "/repo/portal/Cargo.toml"), Kind::Portal));
+    assert!(matches!(classify(r"C:\repo", r"C:\repo\portal\Cargo.toml"), Kind::Portal));
+    assert_refused("/repo/portal/sub/Cargo.toml", "portal/sub/Cargo.toml");
+}
+
+/// A workspace at `/repo` with the portal (dependencies `portal_deps` as `(name, kind)`),
+/// `lore-wire`, core `app` and a tool depending on `tool_deps`.
+fn portal_workspace(portal_deps: &[(&str, Option<&str>)], tool_deps: &[(&str, Option<&str>)])
+    -> Vec<serde_json::Value> {
+    let deps = |list: &[(&str, Option<&str>)]| -> Vec<serde_json::Value> {
+        list.iter().map(|(name, kind)| serde_json::json!({ "name": name, "kind": kind })).collect()
+    };
+    vec![
+        serde_json::json!({ "name": "portal", "manifest_path": "/repo/portal/Cargo.toml",
+                            "dependencies": deps(portal_deps) }),
+        serde_json::json!({ "name": "lore-wire", "manifest_path": "/repo/vendor/lore-wire/Cargo.toml",
+                            "dependencies": [] }),
+        serde_json::json!({ "name": "app", "manifest_path": "/repo/core/app/Cargo.toml",
+                            "dependencies": [] }),
+        serde_json::json!({ "name": "tool", "manifest_path": "/repo/tools/tool/Cargo.toml",
+                            "dependencies": deps(tool_deps) }),
+    ]
+}
+
+#[test]
+fn a_portal_depending_on_lore_wire_and_external_crates_passes() {
+    let pkgs = portal_workspace(&[("lore-wire", None), ("axum", None), ("tower", Some("dev"))], &[]);
+    let v = portal_isolation_violations("/repo", &pkgs);
+    assert!(v.is_empty(), "{v:?}");
+}
+
+#[test]
+fn a_portal_depending_on_another_workspace_crate_is_a_violation_at_every_kind() {
+    for kind in [None, Some("build"), Some("dev")] {
+        let pkgs = portal_workspace(&[("lore-wire", None), ("app", kind)], &[]);
+        let v = portal_isolation_violations("/repo", &pkgs);
+        assert_eq!(v.len(), 1, "{kind:?}: {v:?}");
+        assert!(v[0].contains("portal (portal/) depends on workspace crate `app`"), "{v:?}");
+    }
+}
+
+#[test]
+fn a_crate_depending_on_the_portal_is_a_violation_at_every_kind() {
+    for kind in [None, Some("build"), Some("dev")] {
+        let pkgs = portal_workspace(&[], &[("portal", kind)]);
+        let v = portal_isolation_violations("/repo", &pkgs);
+        assert_eq!(v.len(), 1, "{kind:?}: {v:?}");
+        assert!(v[0].contains("tool depends on the portal crate `portal`"), "{v:?}");
+    }
+}
+
+#[test]
+fn a_workspace_without_a_portal_member_is_a_violation() {
+    let mut pkgs = portal_workspace(&[], &[]);
+    pkgs.remove(0);
+    let v = portal_isolation_violations("/repo", &pkgs);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert!(v[0].contains("no workspace member is at portal/Cargo.toml"), "{v:?}");
 }

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lore Portal: {{ title }}</title>
+  <link rel="stylesheet" href="/assets/tokens.css">
+  <link rel="stylesheet" href="/assets/bundle.css">
+  <style>
+    html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font-sans); }
+    .app { height: auto; min-height: 100vh; background: var(--bg); color: var(--text); }
+    .nav-item.sub { padding-left: 32px; }
+  </style>
+  <script src="/assets/boot.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">L</div>
+      <div><div class="brand-name">Lore Portal</div></div>
+    </div>
+    <nav class="nav" aria-label="Main">
+      <div class="nav-section">
+        {%- block nav %}
+        <a class="nav-item active" href="/"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h12a2 2 0 0 1 2 2v16H7a2 2 0 0 1-2-2z"></path><path d="M5 19a2 2 0 0 1 2-2h12"></path></svg>Repositories</a>
+        {%- endblock %}
+      </div>
+    </nav>
+    {%- if user %}
+    <div class="sidebar-foot">
+      <div class="me">
+        <span class="avatar">{{ user.initials }}</span>
+        <div class="grow"><div>{{ user.handle }}</div></div>
+      </div>
+    </div>
+    {%- endif %}
+  </aside>
+  <header class="topbar">
+    <nav class="crumbs" aria-label="Breadcrumbs">{% block crumbs %}<span class="cur">{{ title }}</span>{% endblock %}</nav>
+    {%- if user %}
+    <button class="top-btn" type="button" aria-label="Account menu"><span class="avatar">{{ user.initials }}</span></button>
+    {%- endif %}
+  </header>
+  <main class="main">
+    <div class="page">
+      {%- block content %}{% endblock %}
+    </div>
+  </main>
+</div>
+</body>
+</html>

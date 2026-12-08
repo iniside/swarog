@@ -193,6 +193,9 @@ members = [
     # one patch (archcheck place `vendor/*`): Lore's generated `lore.user.v1` gRPC
     # bindings, which lore-svc serves.
     "vendor/lore-wire",
+    # The Lore portal: a standalone web binary outside the fleets (archcheck rule 24: no
+    # workspace dependency but lore-wire, and nothing depends on it).
+    "portal",
     # Process entrypoints (Go's cmd/).
     "cmd/server",
     "cmd/characters-svc",
