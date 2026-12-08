@@ -3,7 +3,8 @@
 
 use bus::AnyTx;
 use notificationsapi::{
-    MAX_ACTOR_HANDLE_BYTES, MAX_BODY_BYTES, MAX_FILE_BYTES, MAX_REPOSITORY_BYTES, MAX_TITLE_BYTES,
+    MAX_ACTOR_HANDLE_BYTES, MAX_BODY_BYTES, MAX_FILE_BYTES, MAX_REPOSITORY_BYTES, MAX_SUBJECT_BYTES,
+    MAX_TITLE_BYTES,
 };
 use sqlx::PgPool;
 
@@ -164,6 +165,12 @@ fn a_review_tells_the_author_its_verdict_and_the_mentioned() {
     assert_eq!(rows(&changes), vec![row(AUTHOR, KIND_REVIEW_CHANGES_REQUESTED)]);
     let unknown = reviewed_fan(reviewed("shrug", &[MENTIONED]));
     assert_eq!(rows(&unknown), vec![row(MENTIONED, KIND_REVIEW_MENTIONED)], "no guessed author kind");
+    let author_mentioned = reviewed_fan(reviewed(reviewapi::VERDICT_APPROVE, &[AUTHOR]));
+    assert_eq!(
+        rows(&author_mentioned),
+        vec![row(AUTHOR, KIND_REVIEW_MENTIONED)],
+        "a mentioned author gets the mention, not the verdict"
+    );
 }
 
 #[test]
@@ -380,17 +387,19 @@ async fn over_cap_fields_are_cut_on_a_character_boundary_and_delivered() {
     e.actor_handle = straddle(MAX_ACTOR_HANDLE_BYTES);
     e.repository = straddle(MAX_REPOSITORY_BYTES);
     e.file = straddle(MAX_FILE_BYTES);
+    e.merge_request_id = straddle(MAX_SUBJECT_BYTES);
     deliver(&svc, &pool, &event_id, commented_fan(e)).await;
 
     let rows = review_rows(&pool, &author).await;
     assert_eq!(rows.len(), 1, "an over-cap payload is cut, never dropped");
-    let (_, title, body, handle, repository, _, file, _) = &rows[0];
+    let (_, title, body, handle, repository, subject, file, _) = &rows[0];
     assert_eq!(*title, full_title, "a {MAX_TITLE_BYTES}-byte title fits whole");
     let cut_to = |cap: usize| "a".repeat(cap - 1);
     assert_eq!(*body, cut_to(MAX_BODY_BYTES));
     assert_eq!(*handle, cut_to(MAX_ACTOR_HANDLE_BYTES));
     assert_eq!(*repository, cut_to(MAX_REPOSITORY_BYTES));
     assert_eq!(*file, cut_to(MAX_FILE_BYTES));
+    assert_eq!(*subject, cut_to(MAX_SUBJECT_BYTES));
 
     // A title past the cap (review's cap could grow) is cut the same way.
     let author2 = unique_player(&pool).await;
@@ -405,31 +414,112 @@ async fn over_cap_fields_are_cut_on_a_character_boundary_and_delivered() {
     cleanup(&pool, &[&author, &author2, &actor]).await;
 }
 
+/// Emits one durable event in its own committed transaction.
+async fn emit<T: serde::Serialize>(ctx: &crate::Context, pool: &PgPool, topic: &bus::EventType<T>, e: &T) {
+    let mut tx = pool.begin().await.unwrap();
+    ctx.bus().emit_tx(AnyTx::new(&mut *tx), topic, e).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// Each of the seven `review.*` topics, emitted once through the plane, lands as its own row:
+/// a topic wired to the wrong fan, or not wired at all, misses its recipient's expected kind.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_emitted_review_event_reaches_the_inbox_through_its_subscription() {
+async fn every_emitted_review_event_reaches_the_inbox_through_its_subscription() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
-    // A fresh cursor, so `wired_for_delivery`'s first pass reconciles it BEFORE the emit.
-    reset_subscription(&pool, REVIEW_OPENED_SUB.id).await;
+    // Fresh cursors, so `wired_for_delivery`'s first pass reconciles them BEFORE the emits.
+    for sub in [
+        REVIEW_OPENED_SUB,
+        REVIEW_UPDATED_SUB,
+        REVIEW_COMMENTED_SUB,
+        REVIEW_REVIEWED_SUB,
+        REVIEW_CLOSED_SUB,
+        REVIEW_REOPENED_SUB,
+        REVIEW_MERGED_SUB,
+    ] {
+        reset_subscription(&pool, sub.id).await;
+    }
     let (ctx, _svc, transport) = wired_for_delivery(&pool).await;
-    let author = unique_player(&pool).await;
-    let reviewer = unique_player(&pool).await;
+    // One author per topic, so each row is traceable to the one event that made it.
+    let mut authors = Vec::new();
+    for _ in 0..7 {
+        authors.push(unique_player(&pool).await);
+    }
+    let opened_reviewer = unique_player(&pool).await;
+    let ready_reviewer = unique_player(&pool).await;
+    let commenter = unique_player(&pool).await;
 
-    let mut e = opened(0, &[reviewer.as_str()]);
-    e.author_id = author.clone();
-    let mut tx = pool.begin().await.unwrap();
-    ctx.bus()
-        .emit_tx(AnyTx::new(&mut *tx), &reviewevents::OPENED, &e)
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
+    let mut e = opened(0, &[opened_reviewer.as_str()]);
+    e.author_id = authors[0].clone();
+    emit(&ctx, &pool, &reviewevents::OPENED, &e).await;
+
+    let mut e = updated(reviewevents::CHANGE_READY, 0, &authors[1], &[ready_reviewer.as_str()], &[]);
+    e.author_id = authors[1].clone();
+    emit(&ctx, &pool, &reviewevents::UPDATED, &e).await;
+
+    let mut e = commented(&commenter, 0, &[commenter.as_str()], &[]);
+    e.author_id = authors[2].clone();
+    emit(&ctx, &pool, &reviewevents::COMMENTED, &e).await;
+
+    let mut e = reviewed(reviewapi::VERDICT_APPROVE, &[]);
+    e.author_id = authors[3].clone();
+    emit(&ctx, &pool, &reviewevents::REVIEWED, &e).await;
+
+    let closed = reviewevents::Closed {
+        merge_request_id: "mr-1".into(),
+        repository: "repo-1".into(),
+        title: "Add the thing".into(),
+        author_id: authors[4].clone(),
+        actor_id: REVIEWER.into(),
+        actor_handle: "Reviewer#0002".into(),
+    };
+    emit(&ctx, &pool, &reviewevents::CLOSED, &closed).await;
+
+    let reopened = reviewevents::Reopened {
+        merge_request_id: "mr-1".into(),
+        repository: "repo-1".into(),
+        title: "Add the thing".into(),
+        author_id: authors[5].clone(),
+        actor_id: REVIEWER.into(),
+        actor_handle: "Reviewer#0002".into(),
+    };
+    emit(&ctx, &pool, &reviewevents::REOPENED, &reopened).await;
+
+    let merged = reviewevents::Merged {
+        merge_request_id: "mr-1".into(),
+        repository: "repo-1".into(),
+        title: "Add the thing".into(),
+        author_id: authors[6].clone(),
+        target_branch: "main".into(),
+        source_head: "s".into(),
+        target_head: "t".into(),
+    };
+    emit(&ctx, &pool, &reviewevents::MERGED, &merged).await;
+
     transport.deliver_all().await.unwrap();
 
-    let rows = review_rows(&pool, &reviewer).await;
-    assert_eq!(rows.len(), 1, "review.opened is wired to the inbox");
-    assert_eq!(rows[0].0, KIND_REVIEW_REQUESTED);
-    assert!(review_rows(&pool, &author).await.is_empty());
+    let expected = [
+        ("review.opened", opened_reviewer.as_str(), KIND_REVIEW_REQUESTED),
+        ("review.updated", ready_reviewer.as_str(), KIND_REVIEW_REQUESTED),
+        ("review.commented", authors[2].as_str(), KIND_REVIEW_COMMENTED),
+        ("review.reviewed", authors[3].as_str(), KIND_REVIEW_APPROVED),
+        ("review.closed", authors[4].as_str(), KIND_REVIEW_CLOSED),
+        ("review.reopened", authors[5].as_str(), KIND_REVIEW_REOPENED),
+        ("review.merged", authors[6].as_str(), KIND_REVIEW_MERGED),
+    ];
+    for (topic, recipient, kind) in expected {
+        let kinds: Vec<String> = review_rows(&pool, recipient).await.into_iter().map(|r| r.0).collect();
+        assert_eq!(kinds, vec![kind.to_string()], "{topic} is wired to the inbox");
+    }
+    for (i, author) in authors[..2].iter().enumerate() {
+        assert!(review_rows(&pool, author).await.is_empty(), "author {i} acted and gets nothing");
+    }
+    assert!(review_rows(&pool, &commenter).await.is_empty(), "the commenter gets nothing");
 
-    cleanup(&pool, &[&author, &reviewer]).await;
-    let _ = asyncevents::testing::cleanup_events(&pool, "author_id", &author).await;
+    let mut players: Vec<&str> = authors.iter().map(String::as_str).collect();
+    players.extend([opened_reviewer.as_str(), ready_reviewer.as_str(), commenter.as_str()]);
+    cleanup(&pool, &players).await;
+    for author in &authors {
+        let _ = asyncevents::testing::cleanup_events(&pool, "author_id", author).await;
+    }
 }
