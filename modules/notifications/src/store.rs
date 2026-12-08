@@ -195,7 +195,7 @@ impl Store {
             .bind(up_to.0)
             .bind(up_to.1)
             .execute(&self.pool)
-        .await;
+            .await;
         match res {
             Ok(_) => Ok(()),
             Err(e) if is_invalid_uuid(&e) => Ok(()),
