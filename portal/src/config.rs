@@ -26,10 +26,6 @@ pub(crate) const LISTEN_ADDR: &str = "PORTAL_LISTEN_ADDR";
 /// `0`, `false` or `off` drops the Secure flag of the portal's cookies (local development).
 pub(crate) const COOKIE_SECURE: &str = "PORTAL_COOKIE_SECURE";
 
-/// Every variable whose absence fails startup.
-pub(crate) const REQUIRED: [&str; 7] =
-    [ISSUER, CLIENT_ID, CLIENT_SECRET, REDIRECT_URI, LORE_GRPC_URL, CLONE_HOST, LISTEN_ADDR];
-
 /// The portal's configuration.
 #[derive(Debug)]
 pub(crate) struct Config {

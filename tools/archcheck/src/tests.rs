@@ -2527,11 +2527,15 @@ fn a_portal_depending_on_lore_wire_and_external_crates_passes() {
 
 #[test]
 fn a_portal_depending_on_another_workspace_crate_is_a_violation_at_every_kind() {
-    for kind in [None, Some("build"), Some("dev")] {
-        let pkgs = portal_workspace(&[("lore-wire", None), ("app", kind)], &[]);
-        let v = portal_isolation_violations("/repo", &pkgs);
-        assert_eq!(v.len(), 1, "{kind:?}: {v:?}");
-        assert!(v[0].contains("portal (portal/) depends on workspace crate `app`"), "{v:?}");
+    // `app` is a core member, `tool` a non-core one: the allowlist admits lore-wire only.
+    for dep in ["app", "tool"] {
+        for kind in [None, Some("build"), Some("dev")] {
+            let pkgs = portal_workspace(&[("lore-wire", None), (dep, kind)], &[]);
+            let v = portal_isolation_violations("/repo", &pkgs);
+            assert_eq!(v.len(), 1, "{dep} {kind:?}: {v:?}");
+            let want = format!("portal (portal/) depends on workspace crate `{dep}`");
+            assert!(v[0].contains(&want), "{v:?}");
+        }
     }
 }
 

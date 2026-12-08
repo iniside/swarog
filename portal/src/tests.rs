@@ -40,7 +40,8 @@ fn a_complete_config_loads_with_secure_cookies_and_a_redacted_secret() {
 
 #[test]
 fn each_missing_or_blank_required_variable_fails_naming_it() {
-    for name in config::REQUIRED {
+    // complete() holds exactly the required variables: the optional ones are left out.
+    for name in complete().into_keys() {
         let mut vars = complete();
         vars.remove(name);
         assert_eq!(load(&vars).unwrap_err(), ConfigError::Missing(name));
