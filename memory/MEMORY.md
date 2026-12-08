@@ -41,6 +41,7 @@
 - [C# client: leave it alone](csharp-client-after-contract-is-final.md) — not in any plan; don't fix, schedule or raise it until the owner asks
 - [Plan while long tests run](plan-while-long-tests-run.md) — write the next plan during the plan-end verification, not after
 - [Report gaps, don't auto-todo](report-gaps-dont-auto-todo.md) — new gaps go to the owner as a decision list; todo only on owner say-so
+- [Portal: non-portal findings → todo](portal-scope-non-portal-findings-to-todo.md) — during portal work, non-portal findings: report + write todo; max 2 review rounds per sub-step
 - [Reference checkouts location](reference-checkouts-location.md) — external sources (Lore etc.) in G:\References\<project>, not G:\tmp/scratchpads
 - [Team = solo + agents](team-is-solo-plus-agents-forever.md) — scaling means more agents; speak as we/our
 
