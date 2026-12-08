@@ -15,8 +15,8 @@ use opsapi::{Error, Status};
 use accountsapi::{PlayerSummary, VerifiedSubject};
 use service::{
     from_hex, to_hex, Listed, CREATE_REPO, MALFORMED_CURSOR, MALFORMED_ID, MALFORMED_NAME,
-    MAX_PAGE_LIMIT, MAY_NOT_REGISTER, MAY_NOT_UNREGISTER, REGISTERED_ELSEWHERE, REGISTER_RACED, REGISTRATION_PENDING,
-    ZERO_LIMIT,
+    MAX_PAGE_LIMIT, MAY_NOT_REGISTER, MAY_NOT_RENAME, MAY_NOT_UNREGISTER, REGISTERED_ELSEWHERE, REGISTER_RACED,
+    REGISTRATION_PENDING, UNKNOWN_REPOSITORY, ZERO_LIMIT,
 };
 use sqlx::PgPool;
 use std::collections::{HashMap, VecDeque};
@@ -1272,6 +1272,113 @@ async fn a_global_owner_removes_a_pending_row_and_drops_it() {
 }
 
 #[tokio::test]
+async fn an_owner_renames_and_each_rename_emits_one_renamed_event() {
+    let Some((pool, fake, svc)) = registry(None).await else { return };
+    fake.holds_globally("p1", &[CREATE_REPO]);
+    let (id, other) = (fresh_id(&pool).await, fresh_id(&pool).await);
+    svc.register(player("p1"), id.to_vec(), "alpha".into()).await.unwrap();
+    svc.register(player("p1"), other.to_vec(), "delta".into()).await.unwrap();
+    let registered = change(loreevents::CHANGE_REGISTERED, "alpha", "p1");
+
+    svc.rename(player("p1"), id.to_vec(), "beta".into()).await.unwrap();
+    assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("beta"));
+    let renamed = change(loreevents::CHANGE_RENAMED, "beta", "p1");
+    assert_eq!(changes(&pool, &id).await, vec![registered.clone(), renamed.clone()], "the new name, by the caller");
+
+    svc.rename(player("p1"), id.to_vec(), "beta".into()).await.unwrap();
+    assert_eq!(changes(&pool, &id).await, vec![registered.clone(), renamed.clone()], "the stored name emits nothing");
+
+    // Names are not unique here: Lore owns name uniqueness.
+    svc.rename(player("p1"), id.to_vec(), "delta".into()).await.unwrap();
+    assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("delta"));
+
+    // A global owner renames a repository it holds nothing on.
+    fake.holds_globally("p3", &["owner"]);
+    svc.rename(player("p3"), id.to_vec(), "gamma".into()).await.unwrap();
+    let want = vec![
+        registered,
+        renamed,
+        change(loreevents::CHANGE_RENAMED, "delta", "p1"),
+        change(loreevents::CHANGE_RENAMED, "gamma", "p3"),
+    ];
+    assert_eq!(changes(&pool, &id).await, want);
+    assert_eq!(stored_name(&pool, &other).await.as_deref(), Some("delta"), "the other repository keeps its name");
+    assert!(fake.grants().len() == 2 && fake.drops().is_empty(), "a rename grants and drops nothing");
+    forget(&pool, &[id, other]).await;
+}
+
+#[tokio::test]
+async fn a_rename_without_owner_changes_nothing_whatever_the_name() {
+    let Some((pool, fake, svc)) = registry(None).await else { return };
+    fake.holds_globally("p1", &[CREATE_REPO]);
+    let (id, unknown) = (fresh_id(&pool).await, fresh_id(&pool).await);
+    svc.register(player("p1"), id.to_vec(), "alpha".into()).await.unwrap();
+    fake.holds_on("p2", &id, &["read", "write", "admin"]);
+    fake.holds_globally("p2", &["read", "write", "admin"]);
+
+    for name in ["beta", "alpha", "", "al\npha"] {
+        let refused = svc.rename(player("p2"), id.to_vec(), name.into()).await;
+        assert_error(refused, Status::Forbidden, MAY_NOT_RENAME);
+    }
+    assert_error(svc.rename(player("p2"), unknown.to_vec(), "beta".into()).await, Status::Forbidden, MAY_NOT_RENAME);
+    assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("alpha"), "the name stays");
+    let registered = change(loreevents::CHANGE_REGISTERED, "alpha", "p1");
+    assert_eq!(changes(&pool, &id).await, vec![registered], "a refused rename emits nothing");
+    forget(&pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn an_owners_rename_checks_the_name_then_the_row() {
+    let Some((pool, fake, svc)) = registry(None).await else { return };
+    fake.holds_globally("p3", &["owner"]);
+    let (unknown, pending, id) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
+    insert_row(&pool, &id).await;
+    insert_pending(&pool, &pending, "p1").await;
+    fake.holds_on("p1", &pending, &["owner"]);
+
+    for name in [String::new(), "n".repeat(256), "al\npha".to_string()] {
+        for target in [&id, &unknown] {
+            let refused = svc.rename(player("p3"), target.to_vec(), name.clone()).await;
+            assert_error(refused, Status::Invalid, MALFORMED_NAME);
+        }
+    }
+    assert_error(svc.rename(player("p3"), vec![7; 15], "beta".into()).await, Status::Invalid, MALFORMED_ID);
+    let unknown_answer = svc.rename(player("p3"), unknown.to_vec(), "beta".into()).await;
+    assert_error(unknown_answer, Status::NotFound, UNKNOWN_REPOSITORY);
+    assert_eq!(stored_name(&pool, &unknown).await, None, "an unknown id inserts nothing");
+    for caller in ["p1", "p3"] {
+        let refused = svc.rename(player(caller), pending.to_vec(), "beta".into()).await;
+        assert_error(refused, Status::Unavailable, REGISTRATION_PENDING);
+    }
+    assert_eq!(stored_name(&pool, &pending).await.as_deref(), Some("alpha"), "the pending row keeps its name");
+    assert_eq!(changes(&pool, &pending).await, vec![], "a pending row is never announced");
+
+    svc.rename(player("p3"), id.to_vec(), "n".repeat(255)).await.unwrap();
+    assert_eq!(stored_name(&pool, &id).await.map(|name| name.len()), Some(255), "a 255-byte name renames");
+    forget(&pool, &[id, pending]).await;
+}
+
+/// The write itself requires the row granted and the name changed, so a row deleted or ungranted
+/// after `rename` read it is NotFound and emits nothing.
+#[tokio::test]
+async fn the_rename_write_requires_a_granted_row() {
+    let Some((pool, _fake, _svc)) = registry(None).await else { return };
+    let store = store::Store::new(pool.clone());
+    let (absent, pending, id) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
+    insert_pending(&pool, &pending, "p1").await;
+    insert_row(&pool, &id).await;
+    let mut tx = pool.begin().await.unwrap();
+    assert_eq!(store.rename_granted(&mut tx, &absent, "beta").await.unwrap(), store::Renamed::Gone);
+    assert_eq!(store.rename_granted(&mut tx, &pending, "beta").await.unwrap(), store::Renamed::Gone);
+    assert_eq!(store.rename_granted(&mut tx, &id, "repo").await.unwrap(), store::Renamed::Same);
+    assert_eq!(store.rename_granted(&mut tx, &id, "beta").await.unwrap(), store::Renamed::Now);
+    tx.commit().await.unwrap();
+    assert_eq!(stored_name(&pool, &pending).await.as_deref(), Some("alpha"));
+    assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("beta"));
+    forget(&pool, &[pending, id]).await;
+}
+
+#[tokio::test]
 async fn list_pages_every_repository_for_a_global_reader() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
     fake.holds_globally("p1", &["read", CREATE_REPO, "presign"]);
@@ -1406,7 +1513,8 @@ async fn an_unreachable_authz_answers_unavailable_everywhere() {
     assert_eq!(stored_name(&pool, &id).await, None, "no row without the permission check");
     is_unreachable(svc.unregister(player("p1"), id.to_vec()).await);
     is_unreachable(svc.unregister(player("p1"), registered.to_vec()).await);
-    assert!(stored_name(&pool, &registered).await.is_some(), "the row stays without the permission check");
+    is_unreachable(svc.rename(player("p1"), registered.to_vec(), "beta".into()).await);
+    assert_eq!(stored_name(&pool, &registered).await.as_deref(), Some("repo"), "the row stays without the permission check");
     assert_error(svc.list(player("p1"), None, 10).await, Status::Unavailable, "authz unreachable");
     forget(&pool, &[registered]).await;
 }
@@ -1426,6 +1534,7 @@ async fn malformed_input_is_invalid_before_authz() {
         assert_error(svc.register(caller, id, name).await, Status::Invalid, msg);
     }
     assert_error(svc.unregister(player("p1"), vec![7; 15]).await, Status::Invalid, MALFORMED_ID);
+    assert_error(svc.rename(player("p1"), vec![7; 15], "alpha".into()).await, Status::Invalid, MALFORMED_ID);
     assert!(fake.calls().is_empty(), "no authz call: {:?}", fake.calls());
 
     let id = fresh_id(&pool).await;
@@ -1532,7 +1641,7 @@ use accountsapi::SubjectKind;
 use grpc::{NO_QUERY, NO_TOKEN, REFUSED_TOKEN};
 use lore_wire::lore::user::v1::{
     repository_registry_service_client::RepositoryRegistryServiceClient, user_find_request::Query,
-    user_service_client::UserServiceClient, RepositoryListRequest, RepositoryRegisterRequest,
+    user_service_client::UserServiceClient, RepositoryListRequest, RepositoryRegisterRequest, RepositoryRenameRequest,
     RepositoryUnregisterRequest, User, UserFindRequest, UserGetRequest,
 };
 use tonic::Code;
@@ -1704,7 +1813,13 @@ async fn codes(router: &axum::Router, value: Option<&str>) -> Vec<(Code, String)
         code(repositories(router).repository_register(authorized(register, value)).await.map(drop)),
         code(
             repositories(router)
-                .repository_unregister(authorized(RepositoryUnregisterRequest { id: id.into() }, value))
+                .repository_unregister(authorized(RepositoryUnregisterRequest { id: id.clone().into() }, value))
+                .await
+                .map(drop),
+        ),
+        code(
+            repositories(router)
+                .repository_rename(authorized(RepositoryRenameRequest { id: id.into(), name: "beta".into() }, value))
                 .await
                 .map(drop),
         ),
@@ -1716,16 +1831,16 @@ async fn every_rpc_without_an_accepted_token_is_unauthenticated() {
     let (verifier, directory) = (FakeVerifier::new(), FakeDirectory::new());
     let router = grpc_router(idle_registry(), verifier.clone(), directory.clone());
     for value in [None, Some(""), Some("Bearer"), Some("Bearer "), Some("Basic login-p1"), Some("login-p1")] {
-        let expected = vec![(Code::Unauthenticated, NO_TOKEN.to_string()); 5];
+        let expected = vec![(Code::Unauthenticated, NO_TOKEN.to_string()); 6];
         assert_eq!(codes(&router, value).await, expected, "{value:?}");
     }
     assert!(verifier.asked().is_empty(), "no usable token reaches the verifier");
     for token in ["unknown", SWAROG_P1] {
-        let expected = vec![(Code::Unauthenticated, REFUSED_TOKEN.to_string()); 5];
+        let expected = vec![(Code::Unauthenticated, REFUSED_TOKEN.to_string()); 6];
         assert_eq!(codes(&router, Some(&format!("Bearer {token}"))).await, expected, "{token}");
     }
     let accepted = vec![LOGIN_AUDIENCE.to_string(), AUDIENCE.to_string()];
-    assert_eq!(verifier.asked(), vec![accepted; 10], "both audiences asked, never the Swarog one");
+    assert_eq!(verifier.asked(), vec![accepted; 12], "both audiences asked, never the Swarog one");
     assert_eq!(directory.calls(), 0);
 
     let get = UserGetRequest {
@@ -1736,10 +1851,10 @@ async fn every_rpc_without_an_accepted_token_is_unauthenticated() {
     assert_eq!(found.unwrap().into_inner().user.len(), 1, "the scheme in any case, the token trimmed");
 
     *verifier.fails.lock().unwrap() = Some(Error::unavailable("accounts unreachable"));
-    let expected = vec![(Code::Unavailable, "accounts unreachable".to_string()); 5];
+    let expected = vec![(Code::Unavailable, "accounts unreachable".to_string()); 6];
     assert_eq!(codes(&router, Some("Bearer login-p1")).await, expected);
     *verifier.fails.lock().unwrap() = Some(Error::invalid("audiences must name 1 to MAX_VERIFY_AUDIENCES resource servers"));
-    let expected = vec![(Code::Internal, "lore: token verification failed".to_string()); 5];
+    let expected = vec![(Code::Internal, "lore: token verification failed".to_string()); 6];
     assert_eq!(codes(&router, Some("Bearer login-p1")).await, expected, "lore's request gone wrong is not the caller's");
 }
 
@@ -1748,7 +1863,7 @@ async fn no_accepted_audience_accepts_no_token() {
     let verifier = FakeVerifier::new();
     let api = grpc::Api::new(Arc::new(idle_registry()), verifier.clone(), FakeDirectory::new(), Vec::new());
     let router = grpc::router(api);
-    let expected = vec![(Code::Unauthenticated, REFUSED_TOKEN.to_string()); 5];
+    let expected = vec![(Code::Unauthenticated, REFUSED_TOKEN.to_string()); 6];
     assert_eq!(codes(&router, Some("Bearer login-p1")).await, expected);
     assert!(verifier.asked().is_empty(), "the verifier is never asked with no audience");
 }
@@ -1798,6 +1913,15 @@ async fn the_registry_rpcs_answer_for_a_login_an_exchanged_and_a_service_token()
         let router = router.clone();
         async move { repositories(&router).repository_unregister(request).await.map(drop) }
     };
+    let rename = |id: &RepositoryId, name: &str, token: &str| {
+        let request = RepositoryRenameRequest {
+            id: id.to_vec().into(),
+            name: name.into(),
+        };
+        let router = router.clone();
+        let request = bearing(request, token);
+        async move { repositories(&router).repository_rename(request).await.map(drop) }
+    };
     let (a, b, unknown) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
 
     assert_code(register(&a, "alpha", LOGIN_P1).await, Code::PermissionDenied, MAY_NOT_REGISTER);
@@ -1811,12 +1935,19 @@ async fn the_registry_rpcs_answer_for_a_login_an_exchanged_and_a_service_token()
     assert!(fake.grants().contains(&Call::GrantCreator(to_hex(&b), "client ci".into(), true)), "the client is the creator");
     assert_code(unregister(vec![7; 15], LOGIN_P1).await, Code::InvalidArgument, MALFORMED_ID);
 
+    assert_code(rename(&a, "gamma", LOGIN_P2).await, Code::PermissionDenied, MAY_NOT_RENAME);
+    assert_code(rename(&a, "", EXCHANGED_P1).await, Code::InvalidArgument, MALFORMED_NAME);
+    rename(&a, "gamma", EXCHANGED_P1).await.unwrap();
+    assert_eq!(stored_name(&pool, &a).await.as_deref(), Some("gamma"));
+
     assert_code(unregister(a.to_vec(), LOGIN_P2).await, Code::PermissionDenied, MAY_NOT_UNREGISTER);
     unregister(a.to_vec(), EXCHANGED_P1).await.unwrap();
     assert_eq!(stored_name(&pool, &a).await, None);
     let drops = fake.drops().len();
     unregister(unknown.to_vec(), LOGIN_P2).await.unwrap();
     assert_eq!(fake.drops().len(), drops, "an unknown id is Ok and drops nothing");
+    fake.holds_on("client ci", &unknown, &["owner"]);
+    assert_code(rename(&unknown, "delta", SERVICE_CI).await, Code::NotFound, UNKNOWN_REPOSITORY);
     unregister(b.to_vec(), SERVICE_CI).await.unwrap();
     assert_eq!(stored_name(&pool, &b).await, None);
 
@@ -1824,6 +1955,7 @@ async fn the_registry_rpcs_answer_for_a_login_an_exchanged_and_a_service_token()
     let c = fresh_id(&pool).await;
     assert_code(register(&c, "gamma", LOGIN_P1).await, Code::Unavailable, "authz unreachable");
     assert_code(unregister(c.to_vec(), SERVICE_CI).await, Code::Unavailable, "authz unreachable");
+    assert_code(rename(&b, "delta", SERVICE_CI).await, Code::Unavailable, "authz unreachable");
 }
 
 /// The repositories a `RepositoryList` with `token` streams, or the status that ended it.

@@ -4,8 +4,8 @@
 //!
 //! Every id is lowercase hex: a repository is 32 characters, the form of its authz resource.
 //! The topics ride the **durable** plane. [`REPOSITORY_CHANGED`] is emitted INSIDE the
-//! transaction that marks a `lore.repositories` row granted or deletes a granted one, so the
-//! event is durable iff the registration change is.
+//! transaction that marks a `lore.repositories` row granted, renames a granted one or deletes a
+//! granted one, so the event is durable iff the registration change is.
 //!
 //! A branch's first sighting emits [`BRANCH_CREATED`] only, its `head` being the state; a later
 //! head change emits [`BRANCH_PUSHED`].
@@ -20,6 +20,8 @@ use serde::{Deserialize, Serialize};
 pub const CHANGE_REGISTERED: &str = "registered";
 /// [`RepositoryChanged::change`] when a granted repository was unregistered.
 pub const CHANGE_UNREGISTERED: &str = "unregistered";
+/// [`RepositoryChanged::change`] when a granted repository was renamed; `name` is the new name.
+pub const CHANGE_RENAMED: &str = "renamed";
 
 /// A known branch's head moved from `previous_head` to `head`. `pushed_by` and
 /// `revision_number` come from Lore's push hint and are set only when the hint's revision is
@@ -73,10 +75,11 @@ pub struct LockChanged {
     pub locked: bool,
 }
 
-/// A repository named `name` was registered or unregistered (`change` is
-/// [`CHANGE_REGISTERED`]/[`CHANGE_UNREGISTERED`]). `by` is the caller: a player by its id, a
-/// service client as `client:<id>`. For `registered` it is the caller whose insert created the
-/// row, which is the one that settles the grant.
+/// A repository named `name` was registered, unregistered or renamed (`change` is
+/// [`CHANGE_REGISTERED`]/[`CHANGE_UNREGISTERED`]/[`CHANGE_RENAMED`]; for a rename `name` is the new
+/// name). `by` is the caller: a player by its id, a service client as `client:<id>`. For
+/// `registered` it is the caller whose insert created the row, which is the one that settles the
+/// grant. A consumer must accept a `change` it does not know: the set grows additively.
 ///
 /// Evolve additively — see [`BranchPushed`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

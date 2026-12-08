@@ -57,6 +57,7 @@ pub(crate) fn on_repository_changed<'a>(
         let planted = match e.change.as_str() {
             loreevents::CHANGE_UNREGISTERED => svc.store.plant_purged_repository_tx(conn, &e.repository).await,
             loreevents::CHANGE_REGISTERED => svc.store.clear_after_sweep_tx(conn, &e.repository).await,
+            // `renamed`, and any change added later, touches no tombstone.
             _ => Ok(()),
         };
         planted.map_err(BusError::transport)

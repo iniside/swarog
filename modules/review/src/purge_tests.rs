@@ -112,6 +112,28 @@ fn reader(f: &Fixture, repository: &str, handle: &str) -> String {
     id
 }
 
+/// A `renamed` change neither plants nor clears a tombstone, before or after its sweep.
+#[tokio::test]
+async fn a_rename_leaves_tombstones_untouched() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (unregistered, live) = (lore_id(), lore_id());
+    let p = pool.clone();
+    with_purge_cleanup(&pool, vec![unregistered.clone(), live.clone()], Vec::new(), async move {
+        let _purges = PURGES.lock().await;
+        repository_changed(&f, &p, &live, loreevents::CHANGE_RENAMED).await;
+        assert_eq!(tombstone(&p, &live).await, None, "a rename plants nothing");
+
+        repository_changed(&f, &p, &unregistered, loreevents::CHANGE_UNREGISTERED).await;
+        repository_changed(&f, &p, &unregistered, loreevents::CHANGE_RENAMED).await;
+        assert_eq!(tombstone(&p, &unregistered).await, Some((false, false)), "a rename clears nothing");
+        sweep(&f, &p, MRS_PER_FIRE).await;
+        repository_changed(&f, &p, &unregistered, loreevents::CHANGE_RENAMED).await;
+        assert_eq!(tombstone(&p, &unregistered).await, Some((false, true)), "nor after the sweep");
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn an_unregister_sweeps_every_request_and_check_of_the_repository() {
     let Some(pool) = test_pool().await else { return };

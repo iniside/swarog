@@ -1,6 +1,6 @@
 # Lore on Swarog
 
-Setup notes for a stock loreserver (v0.14.0) using Swarog as its identity provider and as the server behind its
+Setup notes for a stock loreserver (v0.15.0) using Swarog as its identity provider and as the server behind its
 `user_url`. Source: `modules/lore/src/lib.rs` and `grpc.rs` (headers), `modules/gateway/src/proxy.rs`,
 `cmd/gateway-svc/src/addrs.rs`, `modules/lore/src/bridge.rs` and `leader.rs` (the event bridge). Open limits: [docs/todo/lore.md](../todo/lore.md). Token rules:
 [accounts-oidc.md](accounts-oidc.md).
@@ -12,6 +12,13 @@ Setup notes for a stock loreserver (v0.14.0) using Swarog as its identity provid
 router; in the split it is lore-svc's HTTP port. Every RPC reads `authorization: Bearer <token>` and has
 accounts' `TokenVerifier` check it for the login audience and, when set, `LORE_AUDIENCE`; a missing, empty or
 refused token is `UNAUTHENTICATED`. `UserFind` by display name answers nobody.
+
+`RepositoryRename` (new in v0.15.0; v0.15.0's server does not call it yet) renames a registered repository. The
+caller needs `owner` on it, globally or on the repository, checked first, so a caller without it is
+`PERMISSION_DENIED` whatever the name. A malformed name is `INVALID_ARGUMENT`, an unregistered id `NOT_FOUND`, a
+registration still pending `UNAVAILABLE`. The stored name is Ok and changes nothing. Names are not unique in
+`lore.repositories` (Lore owns name uniqueness), so a rename never answers `ALREADY_EXISTS`. The new name and a
+durable `lore.repository_changed` `renamed` event carrying it commit in one transaction.
 
 ## Reaching it from loreserver
 
@@ -113,8 +120,8 @@ server's `root_domains`.
 ## The event bridge
 
 lore follows loreserver's notification stream and publishes durable `lore.branch_pushed`, `lore.branch_created`,
-`lore.branch_deleted`, `lore.lock_changed` and `lore.repository_changed` (the last from Swarog's own register and
-unregister); each has an audit sink. `Subscribe` is lossy, so its events are hints: every reconcile reads
+`lore.branch_deleted`, `lore.lock_changed` and `lore.repository_changed` (the last from Swarog's own register,
+rename and unregister); each has an audit sink. `Subscribe` is lossy, so its events are hints: every reconcile reads
 `BranchList` and lock `Query` and emits the differences from `lore.branch_heads` and `lore.locks`, and a sweep
 reconciles every granted repository each period. Events are state differences, not push history: A→B→C between two
 reads is one push A→C, and A→B→A or a lock plus unlock inside one window emit nothing. A branch rename emits no event.

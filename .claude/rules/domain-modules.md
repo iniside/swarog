@@ -89,8 +89,10 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   to the inserting caller, then marks the row `granted`; it answers Ok only for a granted row (an id under
   another name is Conflict, another caller's repeat while the grant is pending is Unavailable
   `REGISTRATION_PENDING`, the inserting caller's repeat finishes the grant). `unregister` needs `owner`
-  (global or on the resource), deletes the row, then `drop_resource`; marking a row granted and deleting a granted one each emit durable
-  `lore.repository_changed` in the same transaction; a pending row answers Unavailable
+  (global or on the resource), deletes the row, then `drop_resource`; `rename` needs `owner` too, checked before
+  the name, and never conflicts (names are not unique; Lore owns that): unknown id NotFound, pending row Unavailable,
+  the stored name a no-op; marking a row granted, renaming a granted one and deleting a granted one each emit durable
+  `lore.repository_changed` (`registered`/`renamed`/`unregistered`) in the same transaction; a pending row answers Unavailable
   unless the caller holds global `owner`; an id with no row and no holder is unknown and Ok. `list` pages the granted rows on which the caller holds `read`.
   Every authz error passes through (an unreachable authz is Unavailable, never allow); a caller is a player
   or a service client, each authorized as itself. `LORE_LOGIN_AUDIENCE` (the Lore CLI login client's token

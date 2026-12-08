@@ -1,4 +1,4 @@
-//! The repository registry: register, unregister and list, each checked with authz.
+//! The repository registry: register, unregister, rename and list, each checked with authz.
 //!
 //! A repository id is Lore's 16-byte id; its authz resource is the id as 32 lowercase hex
 //! characters. Only the caller whose insert created the row is granted the creator role, and no
@@ -9,27 +9,28 @@
 //! A caller is a player or a service client, each authorized by authz as itself. The row keeps
 //! its inserting caller as [`registrant`], so a player and a client are never the same caller.
 //!
-//! Marking a row granted and deleting a granted row each emit `lore.repository_changed`
-//! (`registered`/`unregistered`) and write its `lore.events` row (`event_log.rs`) in the same
-//! transaction, so the event is durable iff the change is. A repeat that finds the row granted, a failed grant and the removal of a pending row emit
-//! nothing: only a granted row was ever announced.
+//! Marking a row granted, renaming a granted row and deleting a granted row each emit
+//! `lore.repository_changed` (`registered`/`renamed`/`unregistered`) and write its `lore.events`
+//! row (`event_log.rs`) in the same transaction, so the event is durable iff the change is. A
+//! repeat that finds the row granted, a rename to the stored name, a failed grant and the removal
+//! of a pending row emit nothing: only a granted row was ever announced.
 
 use std::fmt::Display;
 use std::sync::Arc;
 
 use authzapi::{Actions, AuthzQuery, AuthzWrite, Principal, PrincipalKind, Resources, MAX_CURSOR_BYTES};
 use bus::Bus;
-use loreevents::{RepositoryChanged, CHANGE_REGISTERED, CHANGE_UNREGISTERED, REPOSITORY_CHANGED};
+use loreevents::{RepositoryChanged, CHANGE_REGISTERED, CHANGE_RENAMED, CHANGE_UNREGISTERED, REPOSITORY_CHANGED};
 use opsapi::{Error, Status};
 use sqlx::PgPool;
 
 use crate::catalog::{ACTIONS, KIND};
 use crate::event_log::{record, Row};
-use crate::store::{Marked, Registration, RepositoryId, Store};
+use crate::store::{Marked, Registration, Renamed, RepositoryId, Store};
 
 /// The global action that allows registering a repository. Swarog's own: never listed to Lore.
 pub(crate) const CREATE_REPO: &str = "create-repo";
-/// The action that allows unregistering a repository.
+/// The action that allows unregistering or renaming a repository.
 pub(crate) const OWNER_ACTION: &str = "owner";
 /// The action a repository is listed for.
 pub(crate) const READ: &str = loreapi::READ_ACTION;
@@ -57,6 +58,10 @@ pub(crate) const MALFORMED_CURSOR: &str = "lore: malformed cursor";
 pub(crate) const MAY_NOT_REGISTER: &str = "lore: may not register a repository";
 /// Forbidden: the caller lacks [`OWNER_ACTION`] on the repository.
 pub(crate) const MAY_NOT_UNREGISTER: &str = "lore: may not unregister the repository";
+/// Forbidden: the caller lacks [`OWNER_ACTION`] on the repository it went to rename.
+pub(crate) const MAY_NOT_RENAME: &str = "lore: may not rename the repository";
+/// NotFound: no granted repository has the id.
+pub(crate) const UNKNOWN_REPOSITORY: &str = "lore: unknown repository";
 /// Conflict: the id is registered under another name.
 pub(crate) const REGISTERED_ELSEWHERE: &str = "lore: repository id registered under another name";
 /// Unavailable: the id's row changed under the call: it was unregistered between the insert and
@@ -181,6 +186,34 @@ impl Service {
         })
         .await
         .map_err(internal)?
+    }
+
+    /// Renames `id` to `name`; the caller must hold [`OWNER_ACTION`] on it, globally or on the
+    /// repository, and that is checked before anything else, so a caller without it learns
+    /// nothing, whatever the name. Then `name` passes the checks of `register`; an unregistered id
+    /// is NotFound [`UNKNOWN_REPOSITORY`] and a row whose creator grant is not settled is
+    /// Unavailable [`REGISTRATION_PENDING`]. The stored name is Ok and writes nothing. Names are not
+    /// unique here (Lore owns name uniqueness), so a rename never conflicts. The new name and its
+    /// `renamed` event commit in one transaction while the row is still granted; a row deleted or
+    /// ungranted since the read is NotFound and emits nothing.
+    pub(crate) async fn rename(&self, caller: Principal, id: Vec<u8>, name: String) -> Result<(), Error> {
+        let id = repository_id(&id)?;
+        let by = registrant(&caller);
+        let held = self.query.actions(caller, KIND.into(), Some(to_hex(&id))).await?;
+        if !holds(&held, OWNER_ACTION) {
+            return Err(Error::forbidden(MAY_NOT_RENAME));
+        }
+        check_name(&name)?;
+        let Some(registration) = self.store.registration(&id).await.map_err(internal)? else {
+            return Err(Error::not_found(UNKNOWN_REPOSITORY));
+        };
+        if !registration.granted {
+            return Err(Error::unavailable(REGISTRATION_PENDING));
+        }
+        if registration.name == name {
+            return Ok(());
+        }
+        rename_granted(&self.store, &self.bus, &id, name, by).await
     }
 
     /// One page of the repositories on which `caller` holds [`READ`], each with the actions it
@@ -308,6 +341,19 @@ async fn delete_granted(store: &Store, bus: &Bus, id: &RepositoryId, by: String)
     let mut tx = store.pool.begin().await.map_err(internal)?;
     if let Some(name) = store.delete_granted(&mut tx, id).await.map_err(internal)? {
         emit_changed(bus, &mut tx, id, name, CHANGE_UNREGISTERED, by).await?;
+    }
+    tx.commit().await.map_err(internal)
+}
+
+/// Renames the granted row of `id` to `name` and emits `lore.repository_changed` `renamed` by `by`
+/// in the same transaction; a row that holds `name` already writes and emits nothing, and one
+/// deleted or ungranted meanwhile is NotFound [`UNKNOWN_REPOSITORY`].
+async fn rename_granted(store: &Store, bus: &Bus, id: &RepositoryId, name: String, by: String) -> Result<(), Error> {
+    let mut tx = store.pool.begin().await.map_err(internal)?;
+    match store.rename_granted(&mut tx, id, &name).await.map_err(internal)? {
+        Renamed::Now => emit_changed(bus, &mut tx, id, name, CHANGE_RENAMED, by).await?,
+        Renamed::Same => {}
+        Renamed::Gone => return Err(Error::not_found(UNKNOWN_REPOSITORY)),
     }
     tx.commit().await.map_err(internal)
 }

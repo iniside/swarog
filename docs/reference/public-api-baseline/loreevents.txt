@@ -131,6 +131,7 @@ impl core::marker::UnsafeUnpin for loreevents::RepositoryChanged
 impl core::panic::unwind_safe::RefUnwindSafe for loreevents::RepositoryChanged
 impl core::panic::unwind_safe::UnwindSafe for loreevents::RepositoryChanged
 pub const loreevents::CHANGE_REGISTERED: &str
+pub const loreevents::CHANGE_RENAMED: &str
 pub const loreevents::CHANGE_UNREGISTERED: &str
 pub static loreevents::BRANCH_CREATED: std::sync::lazy_lock::LazyLock<bus::EventType<loreevents::BranchCreated>>
 pub static loreevents::BRANCH_DELETED: std::sync::lazy_lock::LazyLock<bus::EventType<loreevents::BranchDeleted>>

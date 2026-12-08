@@ -1,7 +1,8 @@
 //! The SQL layer over `lore.repositories`. Each method is one statement, except
-//! [`Store::mark_granted`]; the rules live in `service.rs`. The two writes that settle a
-//! registration, [`Store::mark_granted`] and [`Store::delete_granted`], run on the caller's
-//! transaction, which emits `lore.repository_changed` beside them.
+//! [`Store::mark_granted`] and [`Store::rename_granted`]; the rules live in `service.rs`. The
+//! writes that announce a registration change, [`Store::mark_granted`], [`Store::rename_granted`]
+//! and [`Store::delete_granted`], run on the caller's transaction, which emits
+//! `lore.repository_changed` beside them.
 
 use sqlx::{PgConnection, PgPool};
 
@@ -16,6 +17,17 @@ pub(crate) enum Marked {
     /// The row `registered_by` inserted was granted already.
     Already,
     /// No row `registered_by` inserted is there.
+    Gone,
+}
+
+/// What [`Store::rename_granted`] found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Renamed {
+    /// This call wrote the new name.
+    Now,
+    /// The granted row holds that name already.
+    Same,
+    /// No granted row of the id is there.
     Gone,
 }
 
@@ -124,6 +136,37 @@ impl Store {
             .bind(&id[..])
             .fetch_optional(&mut *conn)
             .await
+    }
+
+    /// Renames the repository while it is granted, on `conn`. Only a name that differs is
+    /// written, so of two concurrent renames to one name one answers [`Renamed::Now`]: the other
+    /// waits on the row lock, then finds the name.
+    pub(crate) async fn rename_granted(
+        &self,
+        conn: &mut PgConnection,
+        id: &RepositoryId,
+        name: &str,
+    ) -> Result<Renamed, sqlx::Error> {
+        let renamed: Option<Vec<u8>> = sqlx::query_scalar(
+            "UPDATE lore.repositories SET name = $2 WHERE id = $1 AND granted AND name <> $2 RETURNING id",
+        )
+        .bind(&id[..])
+        .bind(name)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if renamed.is_some() {
+            return Ok(Renamed::Now);
+        }
+        let same: Option<bool> =
+            sqlx::query_scalar("SELECT name = $2 FROM lore.repositories WHERE id = $1 AND granted")
+                .bind(&id[..])
+                .bind(name)
+                .fetch_optional(&mut *conn)
+                .await?;
+        Ok(match same {
+            Some(true) => Renamed::Same,
+            _ => Renamed::Gone,
+        })
     }
 
     /// Up to `limit` granted ids in id order, after `after` when given.
