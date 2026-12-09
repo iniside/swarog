@@ -12,7 +12,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, ResourceAccess, Resources};
+use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, ResourceAccess, Resources, RoleInfo};
 use controlplane::{InvokeCall, Provider as _};
 use loreapi::Revisions;
 use opsapi::Error;
@@ -98,6 +98,10 @@ impl AuthzQuery for NoAuthz {
     }
 
     async fn holders(&self, _: String, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+        Err(Error::unavailable("conformance: no authz"))
+    }
+
+    async fn roles(&self, _: String) -> Result<Vec<RoleInfo>, Error> {
         Err(Error::unavailable("conformance: no authz"))
     }
 

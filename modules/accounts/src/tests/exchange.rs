@@ -9,7 +9,9 @@ use std::pin::Pin;
 
 use accountsapi::grant_types::{AUTHORIZATION_CODE, PASSWORD, REFRESH_TOKEN, TOKEN_EXCHANGE};
 use accountsapi::{Session, TOKEN_TYPE_ACCESS};
-use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, PrincipalKind, ResourceAccess, ResourceGrant, Resources};
+use authzapi::{
+    Actions, AuthzQuery, HoldersPage, Principal, PrincipalKind, ResourceAccess, ResourceGrant, Resources, RoleInfo,
+};
 use opsapi::Error;
 
 use super::hosted_login::serve_default;
@@ -117,6 +119,10 @@ impl AuthzQuery for FakeAuthz {
     }
 
     async fn holders(&self, _: String, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+        unreachable!("the token endpoint asks only resource_access and audience_access")
+    }
+
+    async fn roles(&self, _: String) -> Result<Vec<RoleInfo>, Error> {
         unreachable!("the token endpoint asks only resource_access and audience_access")
     }
 

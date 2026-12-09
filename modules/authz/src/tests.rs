@@ -2373,5 +2373,7 @@ async fn a_purge_pending_player_is_answered_flagged_and_counted_until_the_sweep(
 
 #[path = "resource_servers_tests.rs"]
 mod resource_servers_tests;
+#[path = "role_decl_tests.rs"]
+mod role_decl_tests;
 #[path = "wire_tests.rs"]
 mod wire_tests;

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use accountsapi::{Directory, PlayerSummary, MAX_HANDLE_BYTES};
 use async_trait::async_trait;
-use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, PrincipalKind, ResourceAccess, Resources};
+use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, PrincipalKind, ResourceAccess, Resources, RoleInfo};
 use lifecycle::{Context, Module};
 use loreapi::{BranchHead, MergedHeads, Revisions, NO_HEAD, UNKNOWN_BRANCH};
 use opsapi::{Error, Identity, Status};
@@ -155,6 +155,10 @@ impl AuthzQuery for FakeAuthz {
 
     async fn holders(&self, _: String, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
         unreachable!("review asks for no holders")
+    }
+
+    async fn roles(&self, _: String) -> Result<Vec<RoleInfo>, Error> {
+        unreachable!("review lists no roles")
     }
 
     async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {

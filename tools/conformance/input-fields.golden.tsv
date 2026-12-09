@@ -42,6 +42,10 @@ authz.declareResourceServer	server.resource_id_template	wire
 authz.declareResourceServer	server.resource_template	wire
 authz.declareResourceServer	server.resource_wildcard	wire
 authz.declareResourceServer	server.root_domains	wire
+authz.declareRoles	kind	wire
+authz.declareRoles	owner	wire
+authz.declareRoles	roles.actions	wire
+authz.declareRoles	roles.name	wire
 authz.dropResource	kind	wire
 authz.dropResource	resource	wire
 authz.grant	kind	wire
@@ -70,6 +74,7 @@ authz.revoke	kind	wire
 authz.revoke	principal.id	wire
 authz.revoke	principal.kind	wire
 authz.revoke	resource	wire
+authz.roles	kind	wire
 characters.create	class	external
 characters.create	name	external
 characters.delete	character_id	external

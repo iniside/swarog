@@ -63,8 +63,40 @@ impl core::marker::Unpin for authzapi::authz_catalog_rpc::DeclareResourceServerR
 impl core::marker::UnsafeUnpin for authzapi::authz_catalog_rpc::DeclareResourceServerResponse
 impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_catalog_rpc::DeclareResourceServerResponse
 impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_catalog_rpc::DeclareResourceServerResponse
+pub struct authzapi::authz_catalog_rpc::DeclareRolesRequest
+pub authzapi::authz_catalog_rpc::DeclareRolesRequest::kind: alloc::string::String
+pub authzapi::authz_catalog_rpc::DeclareRolesRequest::owner: alloc::string::String
+pub authzapi::authz_catalog_rpc::DeclareRolesRequest::roles: alloc::vec::Vec<authzapi::RoleDecl>
+impl serde_core::ser::Serialize for authzapi::authz_catalog_rpc::DeclareRolesRequest
+pub fn authzapi::authz_catalog_rpc::DeclareRolesRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for authzapi::authz_catalog_rpc::DeclareRolesRequest
+pub fn authzapi::authz_catalog_rpc::DeclareRolesRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for authzapi::authz_catalog_rpc::DeclareRolesRequest
+impl core::marker::Freeze for authzapi::authz_catalog_rpc::DeclareRolesRequest
+impl core::marker::Send for authzapi::authz_catalog_rpc::DeclareRolesRequest
+impl core::marker::Sync for authzapi::authz_catalog_rpc::DeclareRolesRequest
+impl core::marker::Unpin for authzapi::authz_catalog_rpc::DeclareRolesRequest
+impl core::marker::UnsafeUnpin for authzapi::authz_catalog_rpc::DeclareRolesRequest
+impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_catalog_rpc::DeclareRolesRequest
+impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_catalog_rpc::DeclareRolesRequest
+pub struct authzapi::authz_catalog_rpc::DeclareRolesResponse
+pub authzapi::authz_catalog_rpc::DeclareRolesResponse::err: alloc::string::String
+pub authzapi::authz_catalog_rpc::DeclareRolesResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for authzapi::authz_catalog_rpc::DeclareRolesResponse
+pub fn authzapi::authz_catalog_rpc::DeclareRolesResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for authzapi::authz_catalog_rpc::DeclareRolesResponse
+pub fn authzapi::authz_catalog_rpc::DeclareRolesResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for authzapi::authz_catalog_rpc::DeclareRolesResponse
+impl core::marker::Freeze for authzapi::authz_catalog_rpc::DeclareRolesResponse
+impl core::marker::Send for authzapi::authz_catalog_rpc::DeclareRolesResponse
+impl core::marker::Sync for authzapi::authz_catalog_rpc::DeclareRolesResponse
+impl core::marker::Unpin for authzapi::authz_catalog_rpc::DeclareRolesResponse
+impl core::marker::UnsafeUnpin for authzapi::authz_catalog_rpc::DeclareRolesResponse
+impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_catalog_rpc::DeclareRolesResponse
+impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_catalog_rpc::DeclareRolesResponse
 pub const authzapi::authz_catalog_rpc::METHOD_DECLARE_KIND: &str
 pub const authzapi::authz_catalog_rpc::METHOD_DECLARE_RESOURCE_SERVER: &str
+pub const authzapi::authz_catalog_rpc::METHOD_DECLARE_ROLES: &str
 pub const authzapi::authz_catalog_rpc::REGISTRY_KEY: &str
 pub fn authzapi::authz_catalog_rpc::describe() -> opsapi::DescribeManifest
 pub fn authzapi::authz_catalog_rpc::operations(alloc::rcs::arc::Arc<(dyn authzapi::AuthzCatalog + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
@@ -264,12 +296,43 @@ impl core::marker::Unpin for authzapi::authz_query_rpc::ResourcesForResponse
 impl core::marker::UnsafeUnpin for authzapi::authz_query_rpc::ResourcesForResponse
 impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_query_rpc::ResourcesForResponse
 impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_query_rpc::ResourcesForResponse
+pub struct authzapi::authz_query_rpc::RolesRequest
+pub authzapi::authz_query_rpc::RolesRequest::kind: alloc::string::String
+impl serde_core::ser::Serialize for authzapi::authz_query_rpc::RolesRequest
+pub fn authzapi::authz_query_rpc::RolesRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for authzapi::authz_query_rpc::RolesRequest
+pub fn authzapi::authz_query_rpc::RolesRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for authzapi::authz_query_rpc::RolesRequest
+impl core::marker::Freeze for authzapi::authz_query_rpc::RolesRequest
+impl core::marker::Send for authzapi::authz_query_rpc::RolesRequest
+impl core::marker::Sync for authzapi::authz_query_rpc::RolesRequest
+impl core::marker::Unpin for authzapi::authz_query_rpc::RolesRequest
+impl core::marker::UnsafeUnpin for authzapi::authz_query_rpc::RolesRequest
+impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_query_rpc::RolesRequest
+impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_query_rpc::RolesRequest
+pub struct authzapi::authz_query_rpc::RolesResponse
+pub authzapi::authz_query_rpc::RolesResponse::err: alloc::string::String
+pub authzapi::authz_query_rpc::RolesResponse::status: opsapi::Status
+pub authzapi::authz_query_rpc::RolesResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for authzapi::authz_query_rpc::RolesResponse
+pub fn authzapi::authz_query_rpc::RolesResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for authzapi::authz_query_rpc::RolesResponse
+pub fn authzapi::authz_query_rpc::RolesResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for authzapi::authz_query_rpc::RolesResponse
+impl core::marker::Freeze for authzapi::authz_query_rpc::RolesResponse
+impl core::marker::Send for authzapi::authz_query_rpc::RolesResponse
+impl core::marker::Sync for authzapi::authz_query_rpc::RolesResponse
+impl core::marker::Unpin for authzapi::authz_query_rpc::RolesResponse
+impl core::marker::UnsafeUnpin for authzapi::authz_query_rpc::RolesResponse
+impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_query_rpc::RolesResponse
+impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_query_rpc::RolesResponse
 pub const authzapi::authz_query_rpc::METHOD_ACTIONS: &str
 pub const authzapi::authz_query_rpc::METHOD_AUDIENCE_ACCESS: &str
 pub const authzapi::authz_query_rpc::METHOD_HOLDERS: &str
 pub const authzapi::authz_query_rpc::METHOD_HOLDERS_OF_KIND: &str
 pub const authzapi::authz_query_rpc::METHOD_RESOURCES_FOR: &str
 pub const authzapi::authz_query_rpc::METHOD_RESOURCE_ACCESS: &str
+pub const authzapi::authz_query_rpc::METHOD_ROLES: &str
 pub const authzapi::authz_query_rpc::REGISTRY_KEY: &str
 pub fn authzapi::authz_query_rpc::describe() -> opsapi::DescribeManifest
 pub fn authzapi::authz_query_rpc::operations(alloc::rcs::arc::Arc<(dyn authzapi::AuthzQuery + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
@@ -643,6 +706,52 @@ impl core::marker::Unpin for authzapi::ResourceServer
 impl core::marker::UnsafeUnpin for authzapi::ResourceServer
 impl core::panic::unwind_safe::RefUnwindSafe for authzapi::ResourceServer
 impl core::panic::unwind_safe::UnwindSafe for authzapi::ResourceServer
+pub struct authzapi::RoleDecl
+pub authzapi::RoleDecl::actions: alloc::vec::Vec<alloc::string::String>
+pub authzapi::RoleDecl::name: alloc::string::String
+impl core::clone::Clone for authzapi::RoleDecl
+pub fn authzapi::RoleDecl::clone(&self) -> Self
+impl core::cmp::Eq for authzapi::RoleDecl
+impl core::cmp::PartialEq for authzapi::RoleDecl
+pub fn authzapi::RoleDecl::eq(&self, &Self) -> bool
+impl core::fmt::Debug for authzapi::RoleDecl
+pub fn authzapi::RoleDecl::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for authzapi::RoleDecl
+impl serde_core::ser::Serialize for authzapi::RoleDecl
+pub fn authzapi::RoleDecl::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for authzapi::RoleDecl
+pub fn authzapi::RoleDecl::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for authzapi::RoleDecl
+impl core::marker::Freeze for authzapi::RoleDecl
+impl core::marker::Send for authzapi::RoleDecl
+impl core::marker::Sync for authzapi::RoleDecl
+impl core::marker::Unpin for authzapi::RoleDecl
+impl core::marker::UnsafeUnpin for authzapi::RoleDecl
+impl core::panic::unwind_safe::RefUnwindSafe for authzapi::RoleDecl
+impl core::panic::unwind_safe::UnwindSafe for authzapi::RoleDecl
+pub struct authzapi::RoleInfo
+pub authzapi::RoleInfo::actions: alloc::vec::Vec<alloc::string::String>
+pub authzapi::RoleInfo::name: alloc::string::String
+impl core::clone::Clone for authzapi::RoleInfo
+pub fn authzapi::RoleInfo::clone(&self) -> Self
+impl core::cmp::Eq for authzapi::RoleInfo
+impl core::cmp::PartialEq for authzapi::RoleInfo
+pub fn authzapi::RoleInfo::eq(&self, &Self) -> bool
+impl core::fmt::Debug for authzapi::RoleInfo
+pub fn authzapi::RoleInfo::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for authzapi::RoleInfo
+impl serde_core::ser::Serialize for authzapi::RoleInfo
+pub fn authzapi::RoleInfo::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for authzapi::RoleInfo
+pub fn authzapi::RoleInfo::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for authzapi::RoleInfo
+impl core::marker::Freeze for authzapi::RoleInfo
+impl core::marker::Send for authzapi::RoleInfo
+impl core::marker::Sync for authzapi::RoleInfo
+impl core::marker::Unpin for authzapi::RoleInfo
+impl core::marker::UnsafeUnpin for authzapi::RoleInfo
+impl core::panic::unwind_safe::RefUnwindSafe for authzapi::RoleInfo
+impl core::panic::unwind_safe::UnwindSafe for authzapi::RoleInfo
 pub const authzapi::AUDIENCE_TAKEN: &str
 pub const authzapi::CLIENT_DELETED: &str
 pub const authzapi::CREATOR_ROLE: &str
@@ -666,6 +775,7 @@ pub const authzapi::MAX_RESOURCE_ROOT_DOMAINS_BYTES: usize
 pub const authzapi::MAX_RESOURCE_ROOT_DOMAINS_JSON_BYTES: usize
 pub const authzapi::MAX_RESOURCE_TEMPLATE_BYTES: usize
 pub const authzapi::MAX_RESOURCE_URL_BYTES: usize
+pub const authzapi::MAX_ROLE_DECLS: usize
 pub const authzapi::MAX_ROOT_DOMAIN_BYTES: usize
 pub const authzapi::PLAYER_DELETED: &str
 pub const authzapi::RESOURCE_DROPPED: &str
@@ -679,6 +789,7 @@ pub const authzapi::UNKNOWN_ROLE: &str
 pub trait authzapi::AuthzCatalog: core::marker::Send + core::marker::Sync
 pub fn authzapi::AuthzCatalog::declare_kind<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, alloc::vec::Vec<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzCatalog::declare_resource_server<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::ResourceServer) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn authzapi::AuthzCatalog::declare_roles<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, alloc::vec::Vec<authzapi::RoleDecl>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait authzapi::AuthzQuery: core::marker::Send + core::marker::Sync
 pub fn authzapi::AuthzQuery::actions<'life0, 'async_trait>(&'life0 self, authzapi::Principal, alloc::string::String, core::option::Option<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<authzapi::Actions, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzQuery::audience_access<'life0, 'async_trait>(&'life0 self, authzapi::Principal, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<authzapi::ResourceAccess, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
@@ -686,6 +797,7 @@ pub fn authzapi::AuthzQuery::holders<'life0, 'async_trait>(&'life0 self, alloc::
 pub fn authzapi::AuthzQuery::holders_of_kind<'life0, 'async_trait>(&'life0 self, alloc::string::String, core::option::Option<alloc::string::String>, u32) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<authzapi::HoldersPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzQuery::resource_access<'life0, 'async_trait>(&'life0 self, authzapi::Principal, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<authzapi::ResourceAccess, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzQuery::resources_for<'life0, 'async_trait>(&'life0 self, authzapi::Principal, alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, u32) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<authzapi::Resources, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn authzapi::AuthzQuery::roles<'life0, 'async_trait>(&'life0 self, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<authzapi::RoleInfo>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait authzapi::AuthzWrite: core::marker::Send + core::marker::Sync
 pub fn authzapi::AuthzWrite::drop_resource<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzWrite::grant<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::Principal, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait

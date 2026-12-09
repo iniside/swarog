@@ -64,6 +64,7 @@ fn caps_are_pinned() {
     assert_eq!(MAX_RESOURCE_ROOT_DOMAINS_BYTES, 256);
     assert_eq!(MAX_RESOURCE_ROOT_DOMAINS_JSON_BYTES, 269);
     assert_eq!(MAX_RESOURCE_ANSWER_JSON_BYTES, 1551);
+    assert_eq!(MAX_ROLE_DECLS, 64);
 }
 
 #[test]
@@ -83,6 +84,7 @@ fn wire_methods_are_distinct_and_retry_safe() {
             "authz.audienceAccess",
             "authz.declareKind",
             "authz.declareResourceServer",
+            "authz.declareRoles",
             "authz.dropResource",
             "authz.grant",
             "authz.grantCreator",
@@ -91,6 +93,7 @@ fn wire_methods_are_distinct_and_retry_safe() {
             "authz.resourceAccess",
             "authz.resourcesFor",
             "authz.revoke",
+            "authz.roles",
         ]
     );
     for op in &ops {

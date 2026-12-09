@@ -10,6 +10,7 @@
 //! `authz_checks`.
 
 use super::*;
+use authzapi::{RoleDecl, RoleInfo};
 use authzrpc::{authz_catalog_rpc, authz_query_rpc, authz_write_rpc};
 use opsapi::Caller;
 
@@ -82,6 +83,22 @@ async fn every_op_crosses_the_edge_with_its_answer() {
     // A role edit is not on the wire. `reader` is not `full_catalog`, so its answer is its
     // stored actions filtered by the catalog.
     svc.create_role(&kind, "reader", strings(&["read", "write"])).await.unwrap();
+
+    let decls = vec![
+        RoleDecl { name: "reader".into(), actions: strings(&["read"]) },
+        RoleDecl { name: "viewer".into(), actions: strings(&["read"]) },
+    ];
+    wire.catalog.declare_roles(kind.clone(), OWNER.into(), decls).await.unwrap();
+    let roles = wire.query.roles(kind.clone()).await.unwrap();
+    assert_eq!(roles, svc.roles(kind.clone()).await.unwrap());
+    assert_eq!(
+        roles,
+        vec![
+            RoleInfo { name: CREATOR_ROLE.into(), actions: strings(&["read", "write"]) },
+            RoleInfo { name: "reader".into(), actions: strings(&["read", "write"]) },
+            RoleInfo { name: "viewer".into(), actions: strings(&["read"]) },
+        ]
+    );
 
     // AuthzWrite: grant and grant_creator write the row the wire named.
     wire.write.grant(kind.clone(), "r1".into(), user(&a), "reader".into()).await.unwrap();

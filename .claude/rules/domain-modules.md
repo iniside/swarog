@@ -67,9 +67,10 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   purges in the delivery tx and keeps a permanent tombstone). Tracker row and open gaps:
   `docs/roadmap/feature-tracker.md` (`accounts` self-delete),
   `docs/todo/account-deletion.md`, `docs/todo/accounts.md`.
-- **authz** — wire-only: `AuthzCatalog` (a module declares a kind and its actions),
-  `AuthzWrite` (grant/revoke/creator grant/drop resource) and `AuthzQuery` (actions,
-  resources, holders) over `authz-svc`'s internal edge; role editing is `Service`
+- **authz** — wire-only: `AuthzCatalog` (a module declares a kind and its actions, and
+  adds the roles a kind lacks, leaving an existing role as stored), `AuthzWrite`
+  (grant/revoke/creator grant/drop resource) and `AuthzQuery` (actions, resources, holders,
+  a kind's roles) over `authz-svc`'s internal edge; editing or deleting a role is `Service`
   methods, not on the wire. A principal is a player or a service client (a client
   write is checked through `accountsapi::ClientDirectory`). A deleted player's grants and global roles are
   purged on the `player-purge` schedule, a deleted client's (`client.deleted`) on the same fire

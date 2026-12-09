@@ -1,8 +1,8 @@
 //! `authz` — owns who may do what on whose resources. A consumer module declares its
-//! resource kinds and their actions ([`authzapi::AuthzCatalog`]) and writes grants as its
-//! own resources come and go ([`authzapi::AuthzWrite`]), and asks what a principal may do
-//! ([`authzapi::AuthzQuery`]); the roles that bundle actions are edited through [`Service`]'s
-//! methods, which are not on the wire. A kind's owner may declare the resource server that
+//! resource kinds, their actions and the roles a kind lacks ([`authzapi::AuthzCatalog`]), writes
+//! grants as its own resources come and go ([`authzapi::AuthzWrite`]), and asks what a principal
+//! may do and which roles a kind has ([`authzapi::AuthzQuery`]); editing or deleting a role goes
+//! through [`Service`]'s methods, which are not on the wire. A kind's owner may declare the resource server that
 //! serves the kind's resources; a token issuer asks which server takes a resource and what a
 //! token for it carries (`resource_servers`), or for every resource of one server by its audience
 //! (`audience_access`). A principal is a player or a service client. `migrate` refuses an `authz.resource_servers`

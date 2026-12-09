@@ -14,7 +14,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, ResourceAccess, Resources};
+use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, ResourceAccess, Resources, RoleInfo};
 use bus::Bus;
 use opsapi::{Error, Identity, Status};
 use reviewapi::{Player as _, LORE_ID_LEN, MAX_CURSOR_BYTES, MAX_VIEWED_CURSOR_BYTES};
@@ -46,6 +46,10 @@ impl AuthzQuery for DownAuthz {
     }
 
     async fn holders(&self, _: String, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+        Err(Error::unavailable("conformance: authz down"))
+    }
+
+    async fn roles(&self, _: String) -> Result<Vec<RoleInfo>, Error> {
         Err(Error::unavailable("conformance: authz down"))
     }
 

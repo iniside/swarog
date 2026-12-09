@@ -1,5 +1,5 @@
 //! Minimal factual probes consumed by `tools/conformance`: each answers "does the authz op
-//! itself reject this field at this many bytes (or this many actions)?".
+//! itself reject this field at this many bytes (or this many actions or roles)?".
 //!
 //! Every probe runs the trait op on [`Service`] against a pool that cannot connect, with
 //! directories that know every player and every client. Only the field under test varies, and every other input
@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use authzapi::{
-    AuthzCatalog, AuthzQuery, AuthzWrite, Principal, PrincipalKind, ResourceAccess, ResourceServer, MAX_NAME_BYTES,
-    RESOURCE_ID_PLACEHOLDER,
+    AuthzCatalog, AuthzQuery, AuthzWrite, Principal, PrincipalKind, ResourceAccess, ResourceServer, RoleDecl,
+    MAX_NAME_BYTES, RESOURCE_ID_PLACEHOLDER,
 };
 use controlplane::{EntityRef, InvokeCall, Provider};
 use opsapi::Error;
@@ -75,6 +75,41 @@ pub fn conformance_declare_kind_action_rejected(len: usize) -> bool {
 pub fn conformance_declare_kind_action_count_rejected(count: usize) -> bool {
     let actions: Vec<String> = (0..count).map(|i| format!("a{i}")).collect();
     rejected(|s| async move { s.declare_kind(PROBE_KIND.into(), PROBE_OWNER.into(), actions).await })
+}
+
+fn probe_role(name: String, actions: Vec<String>) -> Vec<RoleDecl> {
+    vec![RoleDecl { name, actions }]
+}
+
+#[doc(hidden)]
+pub fn conformance_declare_roles_kind_rejected(len: usize) -> bool {
+    let roles = probe_role(PROBE_ROLE.into(), probe_actions());
+    rejected(|s| async move { s.declare_roles(long(len), PROBE_OWNER.into(), roles).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_declare_roles_owner_rejected(len: usize) -> bool {
+    let roles = probe_role(PROBE_ROLE.into(), probe_actions());
+    rejected(|s| async move { s.declare_roles(PROBE_KIND.into(), long(len), roles).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_declare_roles_name_rejected(len: usize) -> bool {
+    let roles = probe_role(long(len), probe_actions());
+    rejected(|s| async move { s.declare_roles(PROBE_KIND.into(), PROBE_OWNER.into(), roles).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_declare_roles_action_rejected(len: usize) -> bool {
+    let roles = probe_role(PROBE_ROLE.into(), vec![long(len)]);
+    rejected(|s| async move { s.declare_roles(PROBE_KIND.into(), PROBE_OWNER.into(), roles).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_declare_roles_count_rejected(count: usize) -> bool {
+    let roles: Vec<RoleDecl> =
+        (0..count).map(|i| RoleDecl { name: format!("r{i}"), actions: probe_actions() }).collect();
+    rejected(|s| async move { s.declare_roles(PROBE_KIND.into(), PROBE_OWNER.into(), roles).await })
 }
 
 #[doc(hidden)]
@@ -201,6 +236,11 @@ pub fn conformance_holders_of_kind_kind_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_holders_of_kind_cursor_rejected(len: usize) -> bool {
     cursor_rejected(|s| async move { s.holders_of_kind(PROBE_KIND.into(), Some(long(len)), 1).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_roles_kind_rejected(len: usize) -> bool {
+    rejected(|s| async move { s.roles(long(len)).await })
 }
 
 /// A declaration [`ResourceServer::validate`] accepts, which each resource server probe changes

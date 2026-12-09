@@ -1606,6 +1606,10 @@ impl AuthzQuery for RoleAuthz {
         Ok(two_a_page(all, cursor))
     }
 
+    async fn roles(&self, _: String) -> Result<Vec<authzapi::RoleInfo>, Error> {
+        unreachable!("the admin lists no roles")
+    }
+
     async fn holders_of_kind(&self, kind: String, cursor: Option<String>, limit: u32) -> Result<HoldersPage, Error> {
         self.check(&kind)?;
         assert_eq!(limit, authzapi::MAX_PAGE_LIMIT);

@@ -36,6 +36,8 @@ pub const MAX_RESOURCE_BYTES: usize = 256;
 pub const MAX_PRINCIPAL_ID_BYTES: usize = 64;
 /// Actions in one `declare_kind`, which may not repeat an action.
 pub const MAX_ACTIONS: usize = 64;
+/// Roles in one [`AuthzCatalog::declare_roles`], which may not repeat a name.
+pub const MAX_ROLE_DECLS: usize = 64;
 /// The recommended `limit` for a paged query.
 pub const DEFAULT_PAGE_LIMIT: u32 = 100;
 /// The largest page a paged query answers; a larger `limit` is clamped to it, 0 is Invalid.
@@ -273,6 +275,22 @@ pub enum ResourceAccess {
     Granted { audience: String, root_domains: Vec<String>, grant: ResourceGrant },
 }
 
+/// A role [`AuthzCatalog::declare_roles`] adds to a kind: its name and its actions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoleDecl {
+    pub name: String,
+    pub actions: Vec<String>,
+}
+
+/// A role of a kind as [`AuthzQuery::roles`] lists it: its name and the actions it answers,
+/// those of its stored actions the kind's current catalog lists (the whole catalog for
+/// [`CREATOR_ROLE`]), in catalog order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoleInfo {
+    pub name: String,
+    pub actions: Vec<String>,
+}
+
 /// The catalog of resource kinds: each kind has one owner and a set of actions.
 #[rpc(prefix = "authz")]
 #[async_trait]
@@ -310,6 +328,17 @@ pub trait AuthzCatalog: Send + Sync {
         owner: String,
         server: ResourceServer,
     ) -> Result<(), Error>;
+
+    /// Adds to `kind`, for its `owner`, each role of `roles` the kind does not have, holding its
+    /// `actions`, in one transaction. A role the kind already has keeps its stored actions
+    /// whatever the declaration says, so a consumer declares on every boot and an operator's
+    /// later edit survives it. A `kind`, `owner` or role name failing [`check_name`], a role's
+    /// actions failing [`check_actions`], more than [`MAX_ROLE_DECLS`] roles or a repeated name
+    /// are Invalid, checked first. Then an undeclared kind is NotFound [`UNKNOWN_KIND`], a kind
+    /// of another owner Conflict [`KIND_OWNED_ELSEWHERE`], and an action outside the kind's
+    /// current catalog, in any declared role, Invalid [`UNKNOWN_ACTION`].
+    #[retry_safe]
+    async fn declare_roles(&self, kind: String, owner: String, roles: Vec<RoleDecl>) -> Result<(), Error>;
 }
 
 /// Grant writes. Each op is an idempotent upsert or delete: a replay gives the same answer and
@@ -399,6 +428,11 @@ pub trait AuthzQuery: Send + Sync {
         cursor: Option<String>,
         limit: u32,
     ) -> Result<Resources, Error>;
+
+    /// The roles of `kind` by name, bytewise, each with the actions it answers ([`RoleInfo`]). A
+    /// `kind` failing [`check_name`] is Invalid; an undeclared kind is NotFound [`UNKNOWN_KIND`].
+    #[retry_safe]
+    async fn roles(&self, kind: String) -> Result<Vec<RoleInfo>, Error>;
 
     /// One page of the grants on `resource`, ordered by principal kind, then id. A deleted
     /// player or client is left out.

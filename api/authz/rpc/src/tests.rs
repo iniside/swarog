@@ -1,4 +1,4 @@
-//! The resource server ops through the clients `remote_factories()` provides, over a live
+//! The resource server and role ops through the clients `remote_factories()` provides, over a live
 //! edge to the generated server adapters: every argument arrives as sent and every answer,
 //! error status included, comes back as the peer gave it.
 
@@ -6,14 +6,15 @@ use std::sync::{Arc, Mutex};
 
 use authzapi::{
     Actions, AuthzCatalog, AuthzQuery, HoldersPage, Principal, PrincipalKind, ResourceAccess, ResourceGrant,
-    ResourceServer, Resources,
+    ResourceServer, Resources, RoleDecl, RoleInfo,
 };
 use lifecycle::Context;
 use opsapi::{Caller, Error, Status};
 
-/// An `AuthzCatalog` that keeps each resource server declaration and answers `answer`.
+/// An `AuthzCatalog` that keeps each resource server and role declaration and answers `answer`.
 struct Catalog {
     seen: Mutex<Vec<(String, String, ResourceServer)>>,
+    roles_seen: Mutex<Vec<(String, String, Vec<RoleDecl>)>>,
     answer: Result<(), Error>,
 }
 
@@ -27,18 +28,26 @@ impl AuthzCatalog for Catalog {
         self.seen.lock().unwrap().push((kind, owner, server));
         self.answer.clone()
     }
+
+    async fn declare_roles(&self, kind: String, owner: String, roles: Vec<RoleDecl>) -> Result<(), Error> {
+        self.roles_seen.lock().unwrap().push((kind, owner, roles));
+        self.answer.clone()
+    }
 }
 
-/// An `AuthzQuery` that keeps each resource or audience access question and answers `answer`.
+/// An `AuthzQuery` that keeps each resource or audience access question and answers `answer`,
+/// and each `roles` kind, answering `roles`.
 struct Query {
     seen: Mutex<Vec<(Principal, String)>>,
     answer: Result<ResourceAccess, Error>,
+    kinds_seen: Mutex<Vec<String>>,
+    roles: Result<Vec<RoleInfo>, Error>,
 }
 
 #[async_trait::async_trait]
 impl AuthzQuery for Query {
     async fn actions(&self, _: Principal, _: String, _: Option<String>) -> Result<Actions, Error> {
-        unreachable!("the tests ask only resource_access and audience_access")
+        unreachable!("the tests ask only resource_access, audience_access and roles")
     }
 
     async fn resources_for(
@@ -49,15 +58,20 @@ impl AuthzQuery for Query {
         _: Option<String>,
         _: u32,
     ) -> Result<Resources, Error> {
-        unreachable!("the tests ask only resource_access and audience_access")
+        unreachable!("the tests ask only resource_access, audience_access and roles")
+    }
+
+    async fn roles(&self, kind: String) -> Result<Vec<RoleInfo>, Error> {
+        self.kinds_seen.lock().unwrap().push(kind);
+        self.roles.clone()
     }
 
     async fn holders(&self, _: String, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
-        unreachable!("the tests ask only resource_access and audience_access")
+        unreachable!("the tests ask only resource_access, audience_access and roles")
     }
 
     async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
-        unreachable!("the tests ask only resource_access and audience_access")
+        unreachable!("the tests ask only resource_access, audience_access and roles")
     }
 
     async fn resource_access(&self, principal: Principal, resource: String) -> Result<ResourceAccess, Error> {
@@ -118,11 +132,15 @@ async fn over_edge(
 }
 
 fn catalog(answer: Result<(), Error>) -> Arc<Catalog> {
-    Arc::new(Catalog { seen: Mutex::new(Vec::new()), answer })
+    Arc::new(Catalog { seen: Mutex::new(Vec::new()), roles_seen: Mutex::new(Vec::new()), answer })
 }
 
 fn query(answer: Result<ResourceAccess, Error>) -> Arc<Query> {
-    Arc::new(Query { seen: Mutex::new(Vec::new()), answer })
+    roles_query(answer, Ok(Vec::new()))
+}
+
+fn roles_query(answer: Result<ResourceAccess, Error>, roles: Result<Vec<RoleInfo>, Error>) -> Arc<Query> {
+    Arc::new(Query { seen: Mutex::new(Vec::new()), answer, kinds_seen: Mutex::new(Vec::new()), roles })
 }
 
 #[tokio::test]
@@ -201,5 +219,60 @@ async fn resource_access_error_comes_back_with_its_status() {
     let err = client.resource_access(player(), RESOURCE.into()).await.unwrap_err();
     assert_eq!(err.status, Status::Unavailable);
     assert_eq!(err.msg, "authz: resource servers not served yet");
+    running.close();
+}
+
+fn viewer() -> RoleDecl {
+    RoleDecl { name: "viewer".into(), actions: vec!["read".into(), "presign".into()] }
+}
+
+#[tokio::test]
+async fn declare_roles_round_trips_over_the_edge() {
+    let served = catalog(Ok(()));
+    let (client, _, running) = over_edge(served.clone(), query(Ok(ResourceAccess::Denied))).await;
+
+    let roles = vec![viewer(), RoleDecl { name: "developer".into(), actions: vec!["write".into()] }];
+    client.declare_roles("lore".into(), "lore".into(), roles.clone()).await.unwrap();
+    assert_eq!(
+        *served.roles_seen.lock().unwrap(),
+        vec![("lore".to_string(), "lore".to_string(), roles)],
+        "the peer receives every argument as sent"
+    );
+    running.close();
+}
+
+#[tokio::test]
+async fn declare_roles_error_comes_back_with_its_status() {
+    let served = catalog(Err(Error::conflict(authzapi::KIND_OWNED_ELSEWHERE)));
+    let (client, _, running) = over_edge(served, query(Ok(ResourceAccess::Denied))).await;
+
+    let err = client.declare_roles("lore".into(), "other".into(), vec![viewer()]).await.unwrap_err();
+    assert_eq!(err.status, Status::Conflict);
+    assert_eq!(err.msg, authzapi::KIND_OWNED_ELSEWHERE);
+    running.close();
+}
+
+#[tokio::test]
+async fn roles_round_trips_over_the_edge() {
+    let roles = vec![
+        RoleInfo { name: "creator".into(), actions: vec!["presign".into(), "read".into(), "write".into()] },
+        RoleInfo { name: "viewer".into(), actions: vec!["presign".into(), "read".into()] },
+    ];
+    let served = roles_query(Ok(ResourceAccess::Denied), Ok(roles.clone()));
+    let (_, client, running) = over_edge(catalog(Ok(())), served.clone()).await;
+
+    assert_eq!(client.roles("lore".into()).await.unwrap(), roles);
+    assert_eq!(*served.kinds_seen.lock().unwrap(), vec!["lore".to_string()], "the peer receives the kind as sent");
+    running.close();
+}
+
+#[tokio::test]
+async fn roles_error_comes_back_with_its_status() {
+    let served = roles_query(Ok(ResourceAccess::Denied), Err(Error::not_found(authzapi::UNKNOWN_KIND)));
+    let (_, client, running) = over_edge(catalog(Ok(())), served).await;
+
+    let err = client.roles("lore".into()).await.unwrap_err();
+    assert_eq!(err.status, Status::NotFound);
+    assert_eq!(err.msg, authzapi::UNKNOWN_KIND);
     running.close();
 }

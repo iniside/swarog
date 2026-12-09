@@ -4,8 +4,8 @@
 
 use super::*;
 use authzapi::{
-    Actions, Holder, HoldersPage, Principal, PrincipalKind, ResourceAccess, ResourceServer, Resources, AUDIENCE_TAKEN,
-    KIND_OWNED_ELSEWHERE, RESOURCE_DROPPED,
+    Actions, Holder, HoldersPage, Principal, PrincipalKind, ResourceAccess, ResourceServer, Resources, RoleDecl,
+    RoleInfo, AUDIENCE_TAKEN, KIND_OWNED_ELSEWHERE, RESOURCE_DROPPED,
 };
 use catalog::{
     ACTIONS, AUDIENCE_VAR, FIRST_BACKOFF, KIND, MAX_BACKOFF, OWNER, READY_CHECK, RESOURCE_TEMPLATE_VAR,
@@ -96,6 +96,9 @@ impl AuthzCatalog for FakeCatalog {
         self.order.lock().unwrap().push("server");
         self.server_answers.lock().unwrap().pop_front().unwrap_or(Ok(()))
     }
+    async fn declare_roles(&self, _: String, _: String, _: Vec<RoleDecl>) -> Result<(), Error> {
+        Err(Error::unavailable("the fake catalog declares no roles"))
+    }
 }
 
 /// Answers `declare_kind` with Conflict every time.
@@ -110,6 +113,9 @@ impl AuthzCatalog for OwnedElsewhere {
     async fn declare_resource_server(&self, _: String, _: String, _: ResourceServer) -> Result<(), Error> {
         unreachable!("lore with no LORE_* variables declares no resource server")
     }
+    async fn declare_roles(&self, _: String, _: String, _: Vec<RoleDecl>) -> Result<(), Error> {
+        unreachable!("lore declares no roles")
+    }
 }
 
 /// Never answers `declare_kind`.
@@ -123,6 +129,9 @@ impl AuthzCatalog for Silent {
 
     async fn declare_resource_server(&self, _: String, _: String, _: ResourceServer) -> Result<(), Error> {
         unreachable!("lore with no LORE_* variables declares no resource server")
+    }
+    async fn declare_roles(&self, _: String, _: String, _: Vec<RoleDecl>) -> Result<(), Error> {
+        unreachable!("lore declares no roles")
     }
 }
 
@@ -178,6 +187,10 @@ impl AuthzQuery for Unused {
     }
 
     async fn holders(&self, _: String, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+        unreachable!("the kind loop asks nothing")
+    }
+
+    async fn roles(&self, _: String) -> Result<Vec<RoleInfo>, Error> {
         unreachable!("the kind loop asks nothing")
     }
 
@@ -792,6 +805,10 @@ impl AuthzQuery for FakeAuthz {
             })
             .collect();
         Ok(HoldersPage { holders, next: None })
+    }
+
+    async fn roles(&self, _: String) -> Result<Vec<RoleInfo>, Error> {
+        unreachable!("the registry lists no roles")
     }
 
     async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
