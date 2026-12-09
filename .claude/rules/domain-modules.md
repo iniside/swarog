@@ -71,7 +71,9 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   adds the roles a kind lacks, leaving an existing role as stored; a declared role an operator
   deletes returns at the next declaration), `AuthzWrite`
   (grant/revoke, a checked grant and revoke that write only while the principal's role on the
-  resource is the one the caller saw, creator grant/drop resource) and `AuthzQuery` (actions, resources, holders,
+  resource is the one the caller saw, creator grant/drop resource; the checked pair refuses strictly,
+  a held role equal to the one asked for or an already absent grant included, and is not
+  `#[retry_safe]`, so a lost answer is Unavailable) and `AuthzQuery` (actions, resources, holders,
   a kind's roles, a principal's grants on a kind) over `authz-svc`'s internal edge; editing or deleting a role is `Service`
   methods, not on the wire. A principal is a player or a service client (a client
   write is checked through `accountsapi::ClientDirectory`). A deleted player's grants and global roles are
@@ -103,8 +105,8 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   pages the granted rows on which the caller holds `read`. The admin Access tab shows a repository's holders by name
   with their role and its actions, never a global role; Add User… / Change role… / Remove write the grant through
   `AuthzWrite`'s checked grant and revoke and work with no loreserver: Add refuses a player who already holds a role
-  there, and Change role and Remove act only while the holder's role is the one the row showed (else the operator is
-  asked to reload); and lore also resolves accounts' `ClientDirectory` to name client holders. A player's page has a
+  there (the role asked for too), and Change role and Remove act only while the holder's role is the one the row showed
+  (else, a holder already gone or already at the new role included, the operator is asked to reload); and lore also resolves accounts' `ClientDirectory` to name client holders. A player's page has a
   Repositories tab listing the player's lore grants by repository name (`urc-*` or an id with no granted row shows as
   an unknown repository), with Add Repository… / Change role… / Remove through the same checked writes.
   Every authz error passes through (an unreachable authz is Unavailable, never allow); a caller is a player

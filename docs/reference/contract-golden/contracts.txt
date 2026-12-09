@@ -558,10 +558,10 @@ wire module=authzapi::authz_query_rpc method=authz.resourcesFor retry=OnceAfterR
 wire module=authzapi::authz_query_rpc method=authz.roles retry=OnceAfterReconnect
 wire module=authzapi::authz_write_rpc method=authz.dropResource retry=OnceAfterReconnect
 wire module=authzapi::authz_write_rpc method=authz.grant retry=OnceAfterReconnect
-wire module=authzapi::authz_write_rpc method=authz.grantChecked retry=OnceAfterReconnect
+wire module=authzapi::authz_write_rpc method=authz.grantChecked retry=Never
 wire module=authzapi::authz_write_rpc method=authz.grantCreator retry=OnceAfterReconnect
 wire module=authzapi::authz_write_rpc method=authz.revoke retry=OnceAfterReconnect
-wire module=authzapi::authz_write_rpc method=authz.revokeChecked retry=OnceAfterReconnect
+wire module=authzapi::authz_write_rpc method=authz.revokeChecked retry=Never
 wire module=charactersapi::ownership_rpc method=characters.ownerOf retry=OnceAfterReconnect
 wire module=charactersapi::player_rpc method=characters.create retry=Never
 wire module=charactersapi::player_rpc method=characters.delete retry=Never

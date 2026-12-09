@@ -158,8 +158,10 @@ not to the operator. Operators grant per-repository access on the repository's A
 role… / Remove, with the preset roles viewer, developer, lead and admin, authz's
 creator and any other role on the kind; `repo-creator` acts only globally and is not
 offered on a repository); the authz page remains for clients and global roles. Add User refuses a player who already
-holds a role on the repository, and Change role and Remove act only while the holder's role is the one the tab showed;
-otherwise nothing is written and the operator reloads the tab. A player's page has a Repositories tab listing the
+holds a role on the repository (the role asked for included), and Change role and Remove act only while the holder's
+role is the one the tab showed (a holder already removed, or already at the new role, included); otherwise nothing is
+written and the operator reloads the tab. The checked writes are not retried: a lost answer shows as authz unavailable,
+and a reload shows whether it landed. A player's page has a Repositories tab listing the
 player's grants on kind `lore` (never a global role) by repository name; a grant on the `urc-*` wildcard, or on an id
 no registered repository row names, shows as "unknown repository" with its short id. Its Add Repository… picks a
 repository from lore's own table and a role, and refuses a repository on which the player already holds a role; its

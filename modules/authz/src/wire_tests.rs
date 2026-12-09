@@ -126,6 +126,8 @@ async fn every_op_crosses_the_edge_with_its_answer() {
     assert_eq!((stale.status, stale.msg.as_str()), (Status::Conflict, authzapi::GRANT_CHANGED));
     wire.write.revoke_checked(kind.clone(), "r3".into(), user(&a), "reader".into()).await.unwrap();
     assert_eq!(grant_of(&pool, &kind, "r3", &a).await, None);
+    let absent = wire.write.revoke_checked(kind.clone(), "r3".into(), user(&a), "reader".into()).await.unwrap_err();
+    assert_eq!((absent.status, absent.msg.as_str()), (Status::Conflict, authzapi::GRANT_CHANGED));
 
     // AuthzQuery: each answer is the in-process answer, and the expected one.
     let actions = wire.query.actions(user(&a), kind.clone(), Some("r1".into())).await.unwrap();

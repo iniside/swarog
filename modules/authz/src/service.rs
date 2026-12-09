@@ -552,25 +552,13 @@ impl Service {
                 .map_err(internal)?,
         };
         if !wrote {
-            // A replayed call whose first attempt committed finds the role it wrote: that is
-            // the write having landed, so it answers Ok and writes nothing.
-            let now = self
-                .store
-                .grant_role_tx(&mut tx, &kind, &resource, stored, &principal_id)
-                .await
-                .map_err(internal)?;
-            if now.as_deref() == Some(role.as_str()) {
-                return Ok(());
-            }
             let code = if matches!(held, Held::Nothing) { ALREADY_GRANTED } else { GRANT_CHANGED };
             return Err(Error::conflict(code));
         }
         tx.commit().await.map_err(internal)
     }
 
-    /// [`AuthzWrite::revoke_checked`]: the grant goes only while its role is `shown`; an
-    /// absent grant is Ok. The delete is the one conditional statement and the read after a
-    /// refused one only picks the answer, so a newer role is never deleted.
+    /// [`AuthzWrite::revoke_checked`]: the grant goes only while its role is `shown`.
     pub(crate) async fn revoke_checked_role(
         &self,
         kind: &str,
@@ -580,13 +568,9 @@ impl Service {
     ) -> Result<(), Error> {
         check_name("shown", shown)?;
         if self.delete_grant(kind, resource, principal, Some(shown)).await? {
-            return Ok(());
-        }
-        let (principal_kind, principal_id) = write_principal(principal)?;
-        let stored = stored_kind(principal_kind);
-        match self.store.grant_role(kind, resource, stored, &principal_id).await.map_err(internal)? {
-            None => Ok(()),
-            Some(_) => Err(Error::conflict(GRANT_CHANGED)),
+            Ok(())
+        } else {
+            Err(Error::conflict(GRANT_CHANGED))
         }
     }
 
