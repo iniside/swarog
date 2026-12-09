@@ -159,7 +159,12 @@ role… / Remove, with the preset roles viewer, developer, lead and admin, authz
 creator and any other role on the kind; `repo-creator` acts only globally and is not
 offered on a repository); the authz page remains for clients and global roles. Add User refuses a player who already
 holds a role on the repository, and Change role and Remove act only while the holder's role is the one the tab showed;
-otherwise nothing is written and the operator reloads the tab.
+otherwise nothing is written and the operator reloads the tab. A player's page has a Repositories tab listing the
+player's grants on kind `lore` (never a global role) by repository name; a grant on the `urc-*` wildcard, or on an id
+no registered repository row names, shows as "unknown repository" with its short id. Its Add Repository… picks a
+repository from lore's own table and a role, and refuses a repository on which the player already holds a role; its
+Change role… and Remove act as the Access tab's. Both tabs write through authz alone, so they work with no
+loreserver configured.
 
 The admin provider shares this token cache: a refusal either one meets holds for both until the sweep period has
 passed (`modules/lore/src/token.rs`).

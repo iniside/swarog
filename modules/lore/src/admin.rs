@@ -154,6 +154,22 @@ pub(crate) const NO_ACCESS: &str = "no access";
 /// What the Change role and Remove modals call a holder accounts no longer knows.
 pub(crate) const UNKNOWN_PLAYER_NAME: &str = "a deleted player";
 pub(crate) const UNKNOWN_CLIENT_NAME: &str = "a deleted service client";
+
+/// The player page's Repositories tab with its count, its Add Repository tool and each row's
+/// Change role and Remove: the lore grants of the player, written as the Access tab writes them.
+pub(crate) const TAB_REPOSITORIES: &str = "repositories";
+pub(crate) const PLAYER_REPOS: &str = "player.repos";
+pub(crate) const PLAYER_REPOS_COUNT: &str = "player.repos.count";
+pub(crate) const PLAYER_REPO_ADD: &str = "player.repos.add";
+pub(crate) const PLAYER_REPO_CHANGE: &str = "player.repos.change";
+pub(crate) const PLAYER_REPO_REMOVE: &str = "player.repos.remove";
+pub(crate) const FIELD_REPOSITORY: &str = "repository";
+/// A grant on a resource no granted repository row names: the `urc-*` wildcard, a pending or
+/// unregistered id.
+pub(crate) const UNKNOWN_REPOSITORY: &str = "unknown repository";
+pub(crate) const NOT_A_REPOSITORY: &str = "is not a repository";
+/// Add Repository of a repository on which the player already holds a role.
+pub(crate) const ALREADY_ON_REPOSITORY: &str = "this user already has access to this repository; use Change role…";
 /// The Locks tables' filters: the repository name (page only) and the stale select.
 pub(crate) const PARAM_REPO: &str = "repo";
 pub(crate) const PARAM_STALE: &str = "stale";
@@ -670,25 +686,181 @@ impl LoreAdmin {
                 (None, Principal { kind: PrincipalKind::User, id: player.to_string() })
             }
         };
-        let label = req.input.get(FIELD_ROLE).map(String::as_str).unwrap_or_default();
-        let Some(role) = chosen_role(&self.offered_roles().await?, label) else {
-            return Ok(field_error(FIELD_ROLE, NOT_A_ROLE));
+        let taken = (FIELD_PLAYER, ALREADY_HAS_ACCESS);
+        let role = match self.grant_chosen(req, &resource, &principal, shown, taken).await? {
+            Ok(role) => role,
+            Err(answer) => return Ok(answer),
         };
-        let granted =
-            self.access.write.grant_checked(AUTHZ_KIND.into(), resource.clone(), principal.clone(), shown, role.clone());
-        match granted.await {
-            Ok(()) => {}
-            Err(e) if is_conflict(&e, authzapi::ALREADY_GRANTED) => {
-                return Ok(field_error(FIELD_PLAYER, ALREADY_HAS_ACCESS));
-            }
-            Err(e) => return Err(access_changed(e)),
-        }
         tracing::info!(
             operator = %req.operator, repository = %resource, principal = ?principal, role = %role,
             "lore admin: repository access granted"
         );
         let what = if req.action == ACCESS_ADD { "User added" } else { "Role changed" };
         Ok(done(format!("{what}: {} on {}.", role_label(&role), repo.name)))
+    }
+
+    /// Gives `principal` the role `req`'s role field names on `resource` through authz's checked
+    /// grant: with `shown` None only while it holds no role there, else only while its role is
+    /// `shown`. The role written, or the form's answer: a role not offered, or, for an Add, the
+    /// principal already holding one, which `taken` (field, message) points to Change role….
+    async fn grant_chosen(
+        &self,
+        req: &InvokeCall,
+        resource: &str,
+        principal: &Principal,
+        shown: Option<String>,
+        taken: (&str, &str),
+    ) -> Result<Result<String, InvokeOutcome>, Error> {
+        let label = req.input.get(FIELD_ROLE).map(String::as_str).unwrap_or_default();
+        let Some(role) = chosen_role(&self.offered_roles().await?, label) else {
+            return Ok(Err(field_error(FIELD_ROLE, NOT_A_ROLE)));
+        };
+        let granted = self.access.write.grant_checked(
+            AUTHZ_KIND.into(),
+            resource.to_string(),
+            principal.clone(),
+            shown,
+            role.clone(),
+        );
+        match granted.await {
+            Ok(()) => Ok(Ok(role)),
+            Err(e) if is_conflict(&e, authzapi::ALREADY_GRANTED) => Ok(Err(field_error(taken.0, taken.1))),
+            Err(e) => Err(access_changed(e)),
+        }
+    }
+
+    /// Every lore grant of `principal` by resource, read across authz's pages; never a global role.
+    async fn grants_of(&self, principal: &Principal) -> Result<BTreeMap<String, String>, Error> {
+        let mut grants = BTreeMap::new();
+        let mut cursor = None;
+        loop {
+            let query = &self.access.query;
+            let page = query.grants_of(principal.clone(), AUTHZ_KIND.into(), cursor, MAX_PAGE_LIMIT).await?;
+            grants.extend(page.grants.into_iter().map(|g| (g.resource, g.role)));
+            match page.next {
+                Some(next) => cursor = Some(next),
+                None => return Ok(grants),
+            }
+        }
+    }
+
+    /// The names of the granted repositories among `resources`, by resource; a resource no granted
+    /// row names (the `urc-*` wildcard, a pending or unregistered id) is left out.
+    async fn repo_names<'a>(
+        &self,
+        resources: impl IntoIterator<Item = &'a str>,
+    ) -> Result<BTreeMap<String, String>, Error> {
+        let ids: Vec<RepositoryId> = resources.into_iter().filter_map(from_hex).collect();
+        if ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let mut conn = self.conn().await?;
+        let names = admin_reads::names(&mut conn, &ids).await.map_err(db_error)?;
+        Ok(names.into_iter().map(|(id, name)| (to_hex(&id), name)).collect())
+    }
+
+    /// How a modal names the repository of `resource`: its name, else [`unknown_repository`].
+    async fn repo_label(&self, resource: &str) -> Result<String, Error> {
+        let name = self.repo_names([resource]).await?.remove(resource);
+        Ok(name.unwrap_or_else(|| unknown_repository(resource)))
+    }
+
+    /// The player's Repositories tab: a page of the player's lore grants in authz's resource order,
+    /// each with its repository's name, or [`UNKNOWN_REPOSITORY`] and the short id.
+    async fn player_repos(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
+        let principal = player_of(req.entity.as_ref())?;
+        let start = match req.cursor.as_deref() {
+            Some(cursor) => Bound::Excluded(parse_player_repo_cursor(cursor)?),
+            None => Bound::Unbounded,
+        };
+        let grants = self.grants_of(&principal).await?;
+        let total = grants.len();
+        let mut page: Vec<(String, String)> = grants
+            .range((start, Bound::Unbounded))
+            .take(PAGE_SIZE + 1)
+            .map(|(resource, role)| (resource.clone(), role.clone()))
+            .collect();
+        let next_cursor = if page.len() > PAGE_SIZE {
+            page.truncate(PAGE_SIZE);
+            page.last().map(|(resource, _)| resource.clone())
+        } else {
+            None
+        };
+        let mut names = self.repo_names(page.iter().map(|(resource, _)| resource.as_str())).await?;
+        let rows = page
+            .into_iter()
+            .map(|(resource, role)| PlayerRepoRow { name: names.remove(&resource), resource, role })
+            .collect();
+        Ok(player_repos_body(rows, total as u64, next_cursor))
+    }
+
+    async fn player_repo_count(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
+        let grants = self.grants_of(&player_of(req.entity.as_ref())?).await?;
+        Ok(PanelBody::new(Primitive::Cell(cell(CellKind::Number, grants.len().to_string()))))
+    }
+
+    /// The Add Repository form, the Change role form or the Remove confirmation of the player
+    /// `req.entity` names; the row actions name the grant their item binds.
+    async fn prepare_player_repos(&self, req: &PrepareCall) -> Result<Then, Error> {
+        let principal = player_of(req.entity.as_ref())?;
+        if req.action == PLAYER_REPO_ADD {
+            let name = self.holder_name(&principal).await?;
+            return Ok(Then::Form(add_repository_form(&self.offered_roles().await?, &name)));
+        }
+        let (role, resource) = parse_player_repo_item(req.item.as_deref())?;
+        let (name, repo) = (self.holder_name(&principal).await?, self.repo_label(&resource).await?);
+        if req.action == PLAYER_REPO_CHANGE {
+            return Ok(Then::Form(change_role_form(&self.offered_roles().await?, &role, &name, &repo)));
+        }
+        Ok(Then::Confirm(remove_confirm(&role, &name, &repo)))
+    }
+
+    /// Gives the player `req.entity` names a role on a repository (Add Repository), another role
+    /// (Change role) or removes it (Remove), through authz's checked writes as [`Self::write_access`]
+    /// does: Add only on a granted repository and while the player holds no role there, Change role
+    /// and Remove only while the player's role is the one the row showed.
+    async fn write_player_repos(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
+        let principal = player_of(req.entity.as_ref())?;
+        let (resource, shown, repo) = match req.action.as_str() {
+            PLAYER_REPO_REMOVE => {
+                let (shown, resource) = parse_player_repo_item(req.item.as_deref())?;
+                let repo = self.repo_label(&resource).await?;
+                let write = &self.access.write;
+                let removed = write.revoke_checked(AUTHZ_KIND.into(), resource.clone(), principal.clone(), shown);
+                removed.await.map_err(access_changed)?;
+                tracing::info!(
+                    operator = %req.operator, repository = %resource, principal = ?principal,
+                    "lore admin: repository access removed"
+                );
+                return Ok(done(format!("Access to {repo} removed.")));
+            }
+            PLAYER_REPO_CHANGE => {
+                let (shown, resource) = parse_player_repo_item(req.item.as_deref())?;
+                let repo = self.repo_label(&resource).await?;
+                (resource, Some(shown), repo)
+            }
+            _ => {
+                let picked = req.input.get(FIELD_REPOSITORY).map(String::as_str).unwrap_or_default();
+                if picked.is_empty() {
+                    return Ok(field_error(FIELD_REPOSITORY, REQUIRED));
+                }
+                let Some(repo) = self.repo_names([picked]).await?.remove(picked) else {
+                    return Ok(field_error(FIELD_REPOSITORY, NOT_A_REPOSITORY));
+                };
+                (picked.to_string(), None, repo)
+            }
+        };
+        let taken = (FIELD_REPOSITORY, ALREADY_ON_REPOSITORY);
+        let role = match self.grant_chosen(req, &resource, &principal, shown, taken).await? {
+            Ok(role) => role,
+            Err(answer) => return Ok(answer),
+        };
+        tracing::info!(
+            operator = %req.operator, repository = %resource, principal = ?principal, role = %role,
+            "lore admin: repository access granted"
+        );
+        let what = if req.action == PLAYER_REPO_ADD { "Repository added" } else { "Role changed" };
+        Ok(done(format!("{what}: {} on {repo}.", role_label(&role))))
     }
 
     /// The lock `item` names, read from `lore.locks` of a granted repository; Invalid for a
@@ -1025,6 +1197,21 @@ fn holder_cell(p: &Principal) -> Cell {
     }
 }
 
+/// The player `entity` names, as an authz principal; Invalid for any other entity.
+fn player_of(entity: Option<&EntityRef>) -> Result<Principal, Error> {
+    match entity {
+        Some(e) if e.kind == PLAYER_KIND && !e.id.is_empty() => {
+            Ok(Principal { kind: PrincipalKind::User, id: e.id.clone() })
+        }
+        _ => Err(Error::invalid(format!("{MODULE}: needs the {PLAYER_KIND} it acts on"))),
+    }
+}
+
+/// A resource no granted repository row names, as the tab and its modals show it.
+pub(crate) fn unknown_repository(resource: &str) -> String {
+    format!("{UNKNOWN_REPOSITORY} {}", short_hex(resource))
+}
+
 /// A principal's cell, labelled as a player: the portal draws the player's handle, and a
 /// service client's id, which names no player, as it is.
 fn principal(kind: CellKind, id: &str) -> Cell {
@@ -1297,6 +1484,7 @@ pub(crate) fn manifest() -> Manifest {
                 },
             ])
             .chain(repository_contributions())
+            .chain(player_contributions())
             .collect(),
         actions: vec![
             ActionDecl {
@@ -1337,6 +1525,7 @@ pub(crate) fn manifest() -> Manifest {
         .into_iter()
         .chain([lock_action(true), lock_action(false)])
         .chain(access_actions())
+        .chain(player_repo_actions())
         .chain(event_actions())
         .collect(),
         search: vec![SearchDecl {
@@ -1455,6 +1644,28 @@ fn repository_contributions() -> Vec<ContributionDecl> {
     ]
 }
 
+/// The player page's Repositories tab and its count, each reading every page of the player's grants.
+fn player_contributions() -> Vec<ContributionDecl> {
+    let tab = Point::EntityTab {
+        kind: PLAYER_KIND.to_string(),
+        tab: TAB_REPOSITORIES.to_string(),
+        tab_label: "Repositories".to_string(),
+        columns: 1,
+        params: Vec::new(),
+    };
+    let count = Point::EntityTabCount { kind: PLAYER_KIND.to_string(), tab: TAB_REPOSITORIES.to_string() };
+    vec![
+        ContributionDecl {
+            deadline_ms: ACCESS_DEADLINE_MS,
+            ..contribution(PLAYER_REPOS, tab, 10, "Lore repositories this player can access")
+        },
+        ContributionDecl {
+            deadline_ms: ACCESS_DEADLINE_MS,
+            ..contribution(PLAYER_REPOS_COUNT, count, 0, "Repositories")
+        },
+    ]
+}
+
 /// The Locks table's Force unlock of a row or a selection: `page` the Locks page's, else the
 /// Locks tab's.
 fn lock_action(page: bool) -> ActionDecl {
@@ -1481,6 +1692,25 @@ fn lock_action(page: bool) -> ActionDecl {
 /// The Access tab's Add User tool and each row's Change role and Remove, every one prepared so
 /// its modal lists the kind's current roles and names the repository and the holder.
 fn access_actions() -> Vec<ActionDecl> {
+    let ids = [ACCESS_ADD, ACCESS_CHANGE, ACCESS_REMOVE];
+    grant_actions(REPO_ACCESS, ids, "Add User…", add_user_form(&[], ""))
+}
+
+/// The player Repositories tab's Add Repository tool and each row's Change role and Remove,
+/// prepared as the Access tab's.
+fn player_repo_actions() -> Vec<ActionDecl> {
+    let ids = [PLAYER_REPO_ADD, PLAYER_REPO_CHANGE, PLAYER_REPO_REMOVE];
+    grant_actions(PLAYER_REPOS, ids, "Add Repository…", add_repository_form(&[], ""))
+}
+
+/// A grant table's `[add, change, remove]` actions: the add tool labelled `add_label` over
+/// `add_form`, and the row actions.
+fn grant_actions(
+    table: &str,
+    [add, change, remove]: [&str; 3],
+    add_label: &str,
+    add_form: FormSpec,
+) -> Vec<ActionDecl> {
     let action = |id: &str, point: ActionPoint, label: &str, icon: &str, order: i32, then: Then| ActionDecl {
         id: id.to_string(),
         point,
@@ -1498,16 +1728,19 @@ fn access_actions() -> Vec<ActionDecl> {
         when_empty: false,
         prepare: true,
     };
-    let tool = ActionPoint::PanelTool(REPO_ACCESS.to_string());
-    let row = ActionPoint::TableRow(REPO_ACCESS.to_string());
+    let tool = ActionPoint::PanelTool(table.to_string());
+    let row = ActionPoint::TableRow(table.to_string());
     vec![
         ActionDecl {
             emphasis: Emphasis::Default,
             when_empty: true,
-            ..action(ACCESS_ADD, tool, "Add User…", "plus", 10, Then::Form(add_user_form(&[], "")))
+            ..action(add, tool, add_label, "plus", 10, Then::Form(add_form))
         },
-        action(ACCESS_CHANGE, row.clone(), "Change role…", "shield", 10, Then::Form(change_role_form(&[], "", "", ""))),
-        ActionDecl { danger: true, ..action(ACCESS_REMOVE, row, "Remove", "trash", 20, Then::Confirm(remove_confirm("", "", ""))) },
+        action(change, row.clone(), "Change role…", "shield", 10, Then::Form(change_role_form(&[], "", "", ""))),
+        ActionDecl {
+            danger: true,
+            ..action(remove, row, "Remove", "trash", 20, Then::Confirm(remove_confirm("", "", "")))
+        },
     ]
 }
 
@@ -1603,6 +1836,16 @@ pub(crate) fn add_user_form(roles: &[RoleInfo], repo: &str) -> FormSpec {
         ..access_field(FIELD_PLAYER, "User", FieldKind::Ref(PLAYER_KIND.to_string()))
     };
     access_form(vec![player, role_field(roles)], "Add", format!("Add a user to {repo}"))
+}
+
+/// Add Repository for the player `player`: a repository picked by name from lore's own table, and
+/// one of `roles`.
+pub(crate) fn add_repository_form(roles: &[RoleInfo], player: &str) -> FormSpec {
+    let repository = Field {
+        placeholder: Some("Search repositories by name".to_string()),
+        ..access_field(FIELD_REPOSITORY, "Repository", FieldKind::Ref(KIND.to_string()))
+    };
+    access_form(vec![repository, role_field(roles)], "Add", format!("Give {player} access to a repository"))
 }
 
 /// Change role of the holder `name` on the repository `repo`: one of `roles`, `current` preselected
@@ -2364,6 +2607,84 @@ pub(crate) fn parse_access_item(item: Option<&str>) -> Result<(String, Principal
     Ok((role.to_string(), Principal { kind, id }))
 }
 
+/// One grant of the player's Repositories tab: the resource, the role there, and the repository's
+/// name when a granted row names the resource.
+#[derive(Clone, Debug)]
+pub(crate) struct PlayerRepoRow {
+    pub(crate) resource: String,
+    pub(crate) role: String,
+    pub(crate) name: Option<String>,
+}
+
+/// A hand-edited cursor only moves the page; an empty one names no resource and is Invalid.
+pub(crate) fn parse_player_repo_cursor(raw: &str) -> Result<String, Error> {
+    if raw.is_empty() {
+        return Err(Error::invalid(format!("{MODULE}: malformed cursor {raw:?}")));
+    }
+    Ok(raw.to_string())
+}
+
+/// A grant row's item, `"<role> <resource>"`: a role name holds no space. Within
+/// `controlplane::MAX_ITEM_BYTES`, as a role name and a resource are each at most 64 bytes.
+pub(crate) fn player_repo_item(role: &str, resource: &str) -> String {
+    format!("{role} {resource}")
+}
+
+/// The role and the resource a [`player_repo_item`] names; Invalid for anything else.
+pub(crate) fn parse_player_repo_item(item: Option<&str>) -> Result<(String, String), Error> {
+    let refused = || Error::invalid(format!("{MODULE}: needs the repository row it acts on"));
+    match item.and_then(|item| item.split_once(' ')) {
+        Some((role, resource)) if !role.is_empty() && !resource.is_empty() => {
+            Ok((role.to_string(), resource.to_string()))
+        }
+        _ => Err(refused()),
+    }
+}
+
+fn player_repo_row(row: &PlayerRepoRow) -> Row {
+    let id = from_hex(&row.resource);
+    let (entity, repository) = match (&row.name, id) {
+        (Some(name), Some(id)) => (
+            Some(repo_ref(&id)),
+            Cell { link: Some(Link::Entity(repo_ref(&id))), ..cell(CellKind::Text, name.clone()) },
+        ),
+        _ => (
+            None,
+            Cell {
+                row: true,
+                more: vec![cell(CellKind::Mono, short_hex(&row.resource))],
+                ..cell(CellKind::Muted, UNKNOWN_REPOSITORY)
+            },
+        ),
+    };
+    Row {
+        entity,
+        cells: vec![repository, cell(CellKind::Label, role_label(&row.role))],
+        highlight: false,
+        item: Some(player_repo_item(&row.role, &row.resource)),
+        actions: vec![PLAYER_REPO_CHANGE.to_string(), PLAYER_REPO_REMOVE.to_string()],
+    }
+}
+
+/// The player's Repositories table of `rows`, one page of the player's `total` grants.
+pub(crate) fn player_repos_body(rows: Vec<PlayerRepoRow>, total: u64, next_cursor: Option<String>) -> PanelBody {
+    let table = DataTable {
+        columns: vec![
+            column("repository", "Repository", CellKind::Text, Align::Left),
+            column("role", "Role", CellKind::Label, Align::Left),
+        ],
+        rows: rows.iter().map(player_repo_row).collect(),
+        page: PageInfo { next_cursor, size: PAGE_SIZE as u32, total: Some(total) },
+        filters: Vec::new(),
+        search_placeholder: None,
+        selectable: false,
+        list_columns_for: None,
+        list_columns_at: 0,
+        item_noun: Some(Noun::new("repository", "repositories")),
+    };
+    PanelBody::new(Primitive::DataTable(table))
+}
+
 fn access_row(row: &AccessRow) -> Row {
     let role = cell(CellKind::Label, role_label(&row.role));
     let actions = match row.actions.split_first() {
@@ -2500,6 +2821,8 @@ impl Provider for LoreAdmin {
             }
             REPO_LOCKS_COUNT => self.lock_count(&req).await,
             REPO_ACCESS => self.access(&req).await,
+            PLAYER_REPOS => self.player_repos(&req).await,
+            PLAYER_REPOS_COUNT => self.player_repo_count(&req).await,
             EVENT_TIMELINE => self.events(&req, None).await,
             EVENT_COUNTS => self.event_counts().await,
             REPO_EVENTS => {
@@ -2523,9 +2846,9 @@ impl Provider for LoreAdmin {
         self.search_repositories(&req).await
     }
 
-    /// Refuses an input value over the cap first. The Access writes go to authz alone, so they run
-    /// with no loreserver; every other lore write calls loreserver, so a provider with none
-    /// answers it Unavailable before it looks at the action.
+    /// Refuses an input value over the cap first. The Access and player Repositories writes go to
+    /// authz alone, so they run with no loreserver; every other lore write calls loreserver, so a
+    /// provider with none answers it Unavailable before it looks at the action.
     async fn invoke(&self, req: InvokeCall) -> Result<InvokeOutcome, Error> {
         if !controlplane::input_within_cap(&req.input) {
             return Err(Error::invalid(format!(
@@ -2536,6 +2859,9 @@ impl Provider for LoreAdmin {
         if matches!(req.action.as_str(), ACCESS_ADD | ACCESS_CHANGE | ACCESS_REMOVE) {
             return self.write_access(&req).await;
         }
+        if matches!(req.action.as_str(), PLAYER_REPO_ADD | PLAYER_REPO_CHANGE | PLAYER_REPO_REMOVE) {
+            return self.write_player_repos(&req).await;
+        }
         self.lore()?;
         match req.action.as_str() {
             REPOS_CREATE => self.create(&req.input).await,
@@ -2545,11 +2871,14 @@ impl Provider for LoreAdmin {
         }
     }
 
-    /// As `invoke`: the Access modals with or without loreserver, any other Unavailable with no
+    /// As `invoke`: the Access and player Repositories modals with or without loreserver, any other Unavailable with no
     /// loreserver before it looks at the action.
     async fn prepare(&self, req: PrepareCall) -> Result<Then, Error> {
         if matches!(req.action.as_str(), ACCESS_ADD | ACCESS_CHANGE | ACCESS_REMOVE) {
             return self.prepare_access(&req).await;
+        }
+        if matches!(req.action.as_str(), PLAYER_REPO_ADD | PLAYER_REPO_CHANGE | PLAYER_REPO_REMOVE) {
+            return self.prepare_player_repos(&req).await;
         }
         self.lore()?;
         match req.action.as_str() {
