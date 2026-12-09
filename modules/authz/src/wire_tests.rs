@@ -138,6 +138,13 @@ async fn every_op_crosses_the_edge_with_its_answer() {
     assert_eq!((shown.status, shown.msg.as_str()), (Status::Conflict, authzapi::GRANT_CHANGED));
     wire.write.revoke_global_checked(kind.clone(), user(&a), "viewer".into()).await.unwrap();
     assert_eq!(wire.query.global_role(user(&a), kind.clone()).await.unwrap(), None);
+    // A client principal crosses too: the directory, which knows no client, refuses the grant;
+    // the revoke asks it nothing and finds no global role.
+    let bot = client("svc-unknown");
+    let e = wire.write.grant_global_checked(kind.clone(), bot.clone(), None, "viewer".into()).await.unwrap_err();
+    assert_eq!((e.status, e.msg.as_str()), (Status::NotFound, authzapi::UNKNOWN_CLIENT));
+    let e = wire.write.revoke_global_checked(kind.clone(), bot, "viewer".into()).await.unwrap_err();
+    assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, authzapi::GRANT_CHANGED));
 
     // AuthzQuery: each answer is the in-process answer, and the expected one.
     let actions = wire.query.actions(user(&a), kind.clone(), Some("r1".into())).await.unwrap();

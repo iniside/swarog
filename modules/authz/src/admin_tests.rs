@@ -816,6 +816,14 @@ async fn the_global_actions_act_on_the_row_they_showed() {
     let change = |item: &str, role: &str| call(GLOBAL_CHANGE, &kind, Some(item), &[(FIELD_ROLE, role)], None);
     let e = admin.invoke(change(&stale_item, "editor")).await.unwrap_err();
     assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, ROW_CHANGED));
+    // A shown role no role can be named is a changed row to change and to clear alike.
+    let malformed = format!("Bad-Role {}", p[0]);
+    for e in [
+        admin.invoke(change(&malformed, "editor")).await.unwrap_err(),
+        admin.invoke(call(GLOBAL_CLEAR, &kind, Some(&malformed), &[], None)).await.unwrap_err(),
+    ] {
+        assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, ROW_CHANGED));
+    }
     assert!(matches!(admin.invoke(change(&item, "editor")).await.unwrap(), InvokeOutcome::NoOp { .. }));
     assert_ok(admin.invoke(change(&item, CREATOR_ROLE)).await.unwrap());
     assert_eq!(svc.explain(&user(&p[0]), &kind, None).await.unwrap().global.unwrap().role, CREATOR_ROLE);

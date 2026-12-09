@@ -69,50 +69,43 @@ fn caps_are_pinned() {
 
 #[test]
 fn wire_methods_are_distinct_with_their_retry_modes() {
+    // Every op with its mode: the checked writes refuse a replay of a landed call, so they are
+    // never replayed; every other op is #[retry_safe]. An op without a row, or a row without
+    // an op, fails.
+    use RetryMode::{Never, OnceAfterReconnect as Once};
+    let table = [
+        ("authz.actions", Once),
+        ("authz.audienceAccess", Once),
+        ("authz.declareKind", Once),
+        ("authz.declareResourceServer", Once),
+        ("authz.declareRoles", Once),
+        ("authz.dropResource", Once),
+        ("authz.globalRole", Once),
+        ("authz.grant", Once),
+        ("authz.grantChecked", Never),
+        ("authz.grantCreator", Once),
+        ("authz.grantGlobalChecked", Never),
+        ("authz.grantsOf", Once),
+        ("authz.holders", Once),
+        ("authz.holdersOfKind", Once),
+        ("authz.resourceAccess", Once),
+        ("authz.resourcesFor", Once),
+        ("authz.revoke", Once),
+        ("authz.revokeChecked", Never),
+        ("authz.revokeGlobalChecked", Never),
+        ("authz.roles", Once),
+    ];
     let ops: Vec<opsapi::WireOp> = [
         authz_catalog_rpc::wire_ops(),
         authz_write_rpc::wire_ops(),
         authz_query_rpc::wire_ops(),
     ]
     .concat();
-    let mut methods: Vec<&str> = ops.iter().map(|op| op.method).collect();
-    methods.sort_unstable();
-    assert_eq!(
-        methods,
-        [
-            "authz.actions",
-            "authz.audienceAccess",
-            "authz.declareKind",
-            "authz.declareResourceServer",
-            "authz.declareRoles",
-            "authz.dropResource",
-            "authz.globalRole",
-            "authz.grant",
-            "authz.grantChecked",
-            "authz.grantCreator",
-            "authz.grantGlobalChecked",
-            "authz.grantsOf",
-            "authz.holders",
-            "authz.holdersOfKind",
-            "authz.resourceAccess",
-            "authz.resourcesFor",
-            "authz.revoke",
-            "authz.revokeChecked",
-            "authz.revokeGlobalChecked",
-            "authz.roles",
-        ]
-    );
-    // The checked writes refuse a replay of a landed call, so they must not be replayed.
-    let never = ["authz.grantChecked", "authz.revokeChecked", "authz.grantGlobalChecked", "authz.revokeGlobalChecked"];
-    for op in &ops {
-        if never.contains(&op.method) {
-            assert!(matches!(op.retry_mode, RetryMode::Never), "{} is #[retry_safe]", op.method);
-        } else {
-            assert!(
-                matches!(op.retry_mode, RetryMode::OnceAfterReconnect),
-                "{} is not #[retry_safe]",
-                op.method
-            );
-        }
-    }
+    let mut served: Vec<(&str, RetryMode)> = ops.iter().map(|op| (op.method, op.retry_mode)).collect();
+    served.sort_unstable_by_key(|(method, _)| *method);
+    // Sorted and strictly increasing on both sides: the methods are distinct and the two lists
+    // are equal row for row, a missing row, an extra op and a wrong mode alike.
+    assert!(table.windows(2).all(|w| w[0].0 < w[1].0), "the table is sorted and distinct");
+    assert!(served.windows(2).all(|w| w[0].0 < w[1].0), "a wire method is served twice");
+    assert_eq!(served, table);
 }

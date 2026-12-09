@@ -559,7 +559,9 @@ impl Service {
         tx.commit().await.map_err(internal)
     }
 
-    /// [`AuthzWrite::revoke_checked`]: the grant goes only while its role is `shown`.
+    /// [`AuthzWrite::revoke_checked`]: the grant goes only while its role is `shown`. It differs
+    /// from the admin page's [`Self::revoke_shown`] in its answers only: a malformed `shown` is
+    /// Invalid and a refusal is [`GRANT_CHANGED`], where the page answers [`ROW_CHANGED`] for both.
     pub(crate) async fn revoke_checked_role(
         &self,
         kind: &str,
@@ -692,7 +694,9 @@ impl Service {
     }
 
     /// As [`Self::set_global_role`], but only while `principal`'s global role is `shown`;
-    /// one that no longer is answers Conflict [`ROW_CHANGED`] and keeps its role.
+    /// one that no longer is answers Conflict [`ROW_CHANGED`] and keeps its role. A `shown` no
+    /// role can be named is a row that changed too, as [`Self::clear_global_role_shown`] answers
+    /// it, not the Invalid of [`AuthzWrite::grant_global_checked`]'s `expected`.
     pub(crate) async fn change_global_role(
         &self,
         kind: &str,
@@ -700,6 +704,9 @@ impl Service {
         shown: &str,
         role: &str,
     ) -> Result<(), Error> {
+        if check_name("shown", shown).is_err() {
+            return Err(Error::conflict(ROW_CHANGED));
+        }
         if self.write_global_role(kind, principal, role, Held::Role(shown.to_string())).await? {
             Ok(())
         } else {
@@ -830,7 +837,8 @@ impl Service {
     }
 
     /// As [`AuthzWrite::revoke`], but only while the grant's role is `shown`; one that no
-    /// longer is, or none, answers Conflict [`ROW_CHANGED`] and keeps its role.
+    /// longer is, or none, or a malformed `shown`, answers Conflict [`ROW_CHANGED`] and keeps
+    /// its role (the wire's [`Self::revoke_checked_role`] answers in its own codes).
     pub(crate) async fn revoke_shown(
         &self,
         kind: &str,

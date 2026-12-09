@@ -363,16 +363,16 @@ pub trait AuthzCatalog: Send + Sync {
     async fn declare_roles(&self, kind: String, owner: String, roles: Vec<RoleDecl>) -> Result<(), Error>;
 }
 
-/// Grant writes. Each op but the checked pair is idempotent: a replay after the write landed
-/// answers Ok and leaves the same state. The checked ones refuse a replay of a landed write as
-/// they refuse any other mismatch, so they are not retry-safe. An undeclared kind is NotFound
-/// [`UNKNOWN_KIND`]. `grant` and
-/// `grant_creator` ask accounts for the principal first, before the kind is checked: the
-/// Directory for a `User`, the ClientDirectory for a `Client`. A player it does not know is
-/// NotFound [`UNKNOWN_PLAYER`], a client it does not know (or a deleted one) NotFound
-/// [`UNKNOWN_CLIENT`], and an outage is Unavailable, even when the kind is undeclared. A player
-/// authz has recorded as deleted is Conflict [`PLAYER_DELETED`] and such a client Conflict
-/// [`CLIENT_DELETED`], checked inside the write's transaction.
+/// Grant writes. Each op but the four checked ones is idempotent: a replay after the write
+/// landed answers Ok and leaves the same state. The checked ones refuse a replay of a landed
+/// write as they refuse any other mismatch, so they are not retry-safe. An undeclared kind is
+/// NotFound [`UNKNOWN_KIND`]. `grant` and `grant_creator` ask accounts for the principal
+/// first, before the kind is checked: the Directory for a `User`, the ClientDirectory for a
+/// `Client`. A player it does not know is NotFound [`UNKNOWN_PLAYER`], a client it does not
+/// know (or a deleted one) NotFound [`UNKNOWN_CLIENT`], and an outage is Unavailable, even when
+/// the kind is undeclared. A player authz has recorded as deleted is Conflict
+/// [`PLAYER_DELETED`] and such a client Conflict [`CLIENT_DELETED`], checked inside the
+/// write's transaction.
 #[rpc(prefix = "authz")]
 #[async_trait]
 pub trait AuthzWrite: Send + Sync {

@@ -73,6 +73,13 @@ async fn revoke_checked_removes_only_the_shown_role() {
     expect_err(revoke(&b, "reader").await, Status::Conflict, GRANT_CHANGED);
     assert_eq!(grant_of(&pool, &kind, "r1", &b).await, None);
 
+    // A dropped resource holds no grant: revoking the role it showed is refused too.
+    grant(&svc, &kind, "r2", &a, "reader").await.unwrap();
+    svc.drop_resource(kind.clone(), "r2".into()).await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, "r2", &a).await, None);
+    let dropped = svc.revoke_checked(kind.clone(), "r2".into(), user(&a), "reader".into()).await;
+    expect_err(dropped, Status::Conflict, GRANT_CHANGED);
+
     expect_invalid(revoke(&a, "Not A Name").await);
     let undeclared = unique_kind(&pool, "rc").await;
     let unknown = svc.revoke_checked(undeclared, "r1".into(), user(&a), "reader".into()).await;
@@ -113,9 +120,14 @@ async fn grant_global_checked_writes_only_over_the_expected_role() {
     expect_err(checked(&b, Some("reader"), "writer").await, Status::Conflict, GRANT_CHANGED);
     assert_eq!(global_of(&pool, &kind, &b).await, None);
 
-    // `grant`'s own checks, in its order: the principal before the kind, then the role.
+    // `grant`'s own checks, in its order: the names (`expected` included) and the principal
+    // before the kind, then the role.
     expect_invalid(checked(&b, Some("Not A Name"), "reader").await);
     let undeclared = unique_kind(&pool, "ggc").await;
+    let e = svc.grant_global_checked(undeclared.clone(), user(&b), Some("Not A Name".into()), "reader".into()).await;
+    assert!(e.unwrap_err().msg.starts_with("expected:"), "the expected name is checked before the kind");
+    let e = svc.grant_global_checked(undeclared.clone(), user("not-a-uuid"), None, "reader".into()).await;
+    expect_err(e, Status::Invalid, MALFORMED_PLAYER_ID);
     let unknown_first = svc.grant_global_checked(undeclared.clone(), user(&stranger), None, "reader".into()).await;
     expect_err(unknown_first, Status::NotFound, UNKNOWN_PLAYER);
     let no_kind = svc.grant_global_checked(undeclared, user(&b), None, "reader".into()).await;
@@ -147,11 +159,59 @@ async fn revoke_global_checked_removes_only_the_shown_role() {
     expect_err(revoke(&a, "writer").await, Status::Conflict, GRANT_CHANGED);
     expect_err(revoke(&b, "reader").await, Status::Conflict, GRANT_CHANGED);
 
+    // In its order: the shown name before the kind's, the principal before the kind.
     expect_invalid(revoke(&a, "Not A Name").await);
+    let e = svc.revoke_global_checked("Not A Kind".into(), user(&a), "Not A Name".into()).await;
+    assert!(e.unwrap_err().msg.starts_with("shown:"), "the shown name is checked before the kind");
     let undeclared = unique_kind(&pool, "rgc").await;
+    let e = svc.revoke_global_checked(undeclared.clone(), user("not-a-uuid"), "reader".into()).await;
+    expect_err(e, Status::Invalid, MALFORMED_PLAYER_ID);
     let unknown = svc.revoke_global_checked(undeclared, user(&a), "reader".into()).await;
     expect_err(unknown, Status::NotFound, UNKNOWN_KIND);
     cleanup(&pool, &[&kind], &[&a, &b]).await;
+}
+
+/// A client principal: the checked global pair writes and refuses for a client the
+/// ClientDirectory knows as for a player. The grant asks the directory before the kind, so an
+/// unknown client is NotFound even on an undeclared kind; the revoke asks it nothing.
+#[tokio::test]
+async fn checked_global_pair_takes_a_client_principal() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired_with_clients(&pool, Some(&[]), Some(&["svc-a"])).await;
+    let kind = unique_kind(&pool, "ggcc").await;
+    declare(&svc, &kind, &["read"]).await;
+    svc.create_role(&kind, "reader", strings(&["read"])).await.unwrap();
+    let bot = || client("svc-a");
+    let global = || svc.global_role(bot(), kind.clone());
+
+    svc.grant_global_checked(kind.clone(), bot(), None, "reader".into()).await.unwrap();
+    assert_eq!(global().await.unwrap().as_deref(), Some("reader"));
+    let held = svc.grant_global_checked(kind.clone(), bot(), None, "reader".into()).await;
+    expect_err(held, Status::Conflict, ALREADY_GRANTED);
+    let stale = svc.revoke_global_checked(kind.clone(), bot(), "writer".into()).await;
+    expect_err(stale, Status::Conflict, GRANT_CHANGED);
+    assert_eq!(global().await.unwrap().as_deref(), Some("reader"));
+    svc.revoke_global_checked(kind.clone(), bot(), "reader".into()).await.unwrap();
+    assert_eq!(global().await.unwrap(), None);
+    let gone = svc.revoke_global_checked(kind.clone(), bot(), "reader".into()).await;
+    expect_err(gone, Status::Conflict, GRANT_CHANGED);
+
+    let undeclared = unique_kind(&pool, "ggcc").await;
+    let stranger = || client("svc-b");
+    let unknown = svc.grant_global_checked(undeclared.clone(), stranger(), None, "reader".into()).await;
+    expect_err(unknown, Status::NotFound, UNKNOWN_CLIENT);
+    let unknown = svc.grant_global_checked(kind.clone(), stranger(), None, "reader".into()).await;
+    expect_err(unknown, Status::NotFound, UNKNOWN_CLIENT);
+    let absent = svc.revoke_global_checked(kind.clone(), stranger(), "reader".into()).await;
+    expect_err(absent, Status::Conflict, GRANT_CHANGED);
+    let no_kind = svc.revoke_global_checked(undeclared.clone(), stranger(), "reader".into()).await;
+    expect_err(no_kind, Status::NotFound, UNKNOWN_KIND);
+    // An id over the cap is Invalid before the kind is looked up.
+    let oversized = || client(&"c".repeat(MAX_PRINCIPAL_ID_BYTES + 1));
+    expect_invalid(svc.grant_global_checked(undeclared.clone(), oversized(), None, "reader".into()).await);
+    expect_invalid(svc.revoke_global_checked(undeclared, oversized(), "reader".into()).await);
+    assert_eq!(principal_rows(&pool, &kind, "client", "svc-b").await, 0);
+    cleanup(&pool, &[&kind], &[]).await;
 }
 
 #[tokio::test]
