@@ -30,7 +30,7 @@ switches it and the choice is saved; the first visit follows the OS setting.
 | Sign in with Swarog | `sign-in.html` |
 | Device approval for the desktop client | `device-approval.html` |
 | Home | `index.html` |
-| Repositories | `repositories.html` |
+| Repositories (the `ashfall-trailers` row is Public with no grant, Access "—"; its files page shows "Your access: none (public)") | `repositories.html` |
 | Repository files (root, with the root README) | `repo-files.html` |
 | Repositories and repository files signed out: Sign in in the header, public repositories only | `repositories-anon.html`, `repo-files-anon.html` |
 | Repository folder (`Content/Maps/Frostreach`) | `repo-folder.html` |
