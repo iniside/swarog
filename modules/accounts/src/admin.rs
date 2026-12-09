@@ -21,6 +21,7 @@ use controlplane::{decode_field, duration_secs, encode_field, order, FieldValue}
 use accountsapi::{grant_types, scopes, SWAROG_AUDIENCE};
 use opsapi::Error;
 
+use crate::admin_client_label::client_labels;
 use crate::clients::{
     device_code_ttl_bounds, device_code_ttl_within, lifetime, ClientField, ClientRefusal, ClientRow, NewClientSpec,
     DEFAULT_DEVICE_CODE_TTL_SECS, DEFAULT_GRANTS, MAX_DEVICE_CODE_TTL_SECS, MIN_DEVICE_CODE_TTL_SECS,
@@ -50,6 +51,7 @@ const PROFILE: &str = "profile";
 const IDENTITIES: &str = "identities";
 const SESSIONS: &str = "sessions";
 const LABEL: &str = "label";
+const LABEL_CLIENT: &str = "label.client";
 
 const SUSPEND: &str = "suspend";
 const DELETE_ACCOUNT: &str = "delete-account";
@@ -271,7 +273,7 @@ fn fake_ip(family_id: &str) -> String {
     format!("{net}.{}", (hash >> 8) % 254 + 1)
 }
 
-fn text(kind: CellKind, value: impl Into<String>) -> Cell {
+pub(crate) fn text(kind: CellKind, value: impl Into<String>) -> Cell {
     Cell {
         kind,
         value: value.into(),
@@ -871,6 +873,7 @@ fn manifest() -> Manifest {
             tab(IDENTITIES, order::player_tab::ACCOUNTS_IDENTITIES, "Linked identities"),
             tab(SESSIONS, order::player_tab::ACCOUNTS_SESSIONS, "Active sessions"),
             contribution(LABEL, Point::EntityLabel { kind: KIND.to_string() }, 0, "Player", "", None),
+            contribution(LABEL_CLIENT, Point::EntityLabel { kind: CLIENT_KIND.to_string() }, 0, "OIDC client", "", None),
             contribution(CLIENTS, Point::Page(CLIENTS_PAGE.to_string()), 10, "Clients", "", None),
             contribution(SIGNING_KEYS, Point::Page(CLIENTS_PAGE.to_string()), 20, "Signing keys", "", None),
         ],
@@ -1571,6 +1574,7 @@ impl Provider for AccountsAdmin {
             IDENTITIES => self.identities(&req).await,
             SESSIONS => self.sessions(&req).await,
             LABEL => self.labels(&req).await.map(PanelBody::new),
+            LABEL_CLIENT => client_labels(&self.svc.store, &req.refs).await.map(PanelBody::new).map_err(internal),
             CLIENTS => self.clients().await,
             SIGNING_KEYS => self.signing_keys().await,
             other => Err(Error::not_found(format!(

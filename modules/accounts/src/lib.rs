@@ -41,6 +41,7 @@
 //! transaction — the event is durable iff the player row is.
 
 mod admin;
+mod admin_client_label;
 mod clients;
 mod codes;
 mod device_codes;
