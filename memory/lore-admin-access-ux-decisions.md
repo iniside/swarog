@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 9570e57a-08e4-4e5a-b854-e693d5fd8c3d
-  modified: 2026-12-08T21:38:54.770Z
+  modified: 2026-12-09T14:00:21.500Z
 ---
 
 Owner decisions 2026-12-08 (after using the live admin on Hetzner):
@@ -15,6 +15,7 @@ Owner decisions 2026-12-08 (after using the live admin on Hetzner):
 - The authz Grants page reached via "Edit overrides" (a raw resource-hex/holder/role table) was judged useless: it doesn't say which repository, and "Resource" is meaningless to the operator.
 - Order: admin access UX first, then anonymous browsing of public repos, then remaining portal work.
 - Hetzner: leave as is, no cleanup.
+- 2026-12-09 plan docs/plans/2026-12-08-2245-lore-admin-access-plan.md approved with Q1–Q5 as recommended: preset roles viewer/developer/lead/admin (+creator), declared only when absent; skip auto-detect of repos Swarog never saw; public/private toggle deferred to the anonymous-browsing plan; "Can create repositories" switch = global role repo-creator.
 
 **Why:** the first real use of the admin panel failed on usability, not function.
 **How to apply:** the Lore access plan follows these; this overrides the UILayout mockup's global-role + overrides model (update the mockup with the change). Related: [[lore-integration-decisions]], [[follow-uilayout-mockup-faithfully]], [[hetzner-installer-test-host]].
