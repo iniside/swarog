@@ -2,8 +2,9 @@
 //! than 90 days are deleted in batches inside the delivery transaction, so they commit with the
 //! checkpoint; a fire that spends its budget keeps what it deleted and the next fire goes on. The
 //! same fire deletes the expired `lore.repository_intents` rows, except one whose player's row is
-//! still pending: a later register repeat honours it to settle the grant. It is the one remover of
-//! a create intent whose register was undone after a failed grant, and of an unused intent.
+//! still pending: a later register repeat honours it to settle the grant. It removes an unused
+//! intent, and a create intent whose register was undone after a failed grant unless a later
+//! repeat's `mark_granted` removed it first.
 
 use bus::{Delivery, Error as BusError, TxHandler};
 use futures::future::BoxFuture;
