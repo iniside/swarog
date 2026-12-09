@@ -49,11 +49,19 @@ impl AuthzWrite for FakeGlobal {
         unreachable!("the default role writes only a global role")
     }
 
-    async fn grant_checked(&self, _: String, _: String, _: Principal, _: Option<String>, _: String) -> Result<(), Error> {
+    async fn grant_checked(
+        &self,
+        _: String,
+        _: String,
+        _: Principal,
+        _: Option<String>,
+        _: String,
+        _: Option<String>,
+    ) -> Result<(), Error> {
         unreachable!("the default role writes only a global role")
     }
 
-    async fn revoke_checked(&self, _: String, _: String, _: Principal, _: String) -> Result<(), Error> {
+    async fn revoke_checked(&self, _: String, _: String, _: Principal, _: String, _: Option<String>) -> Result<(), Error> {
         unreachable!("the default role writes only a global role")
     }
 

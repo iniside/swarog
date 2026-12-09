@@ -82,6 +82,7 @@ impl AuthzWrite for PlayerAuthz {
         principal: Principal,
         expected: Option<String>,
         role: String,
+        _: Option<String>,
     ) -> Result<(), Error> {
         assert_eq!(kind, KIND);
         if let Some(e) = self.checked_fails.lock().unwrap().clone() {
@@ -94,7 +95,7 @@ impl AuthzWrite for PlayerAuthz {
         Ok(())
     }
 
-    async fn revoke_checked(&self, _: String, _: String, _: Principal, _: String) -> Result<(), Error> {
+    async fn revoke_checked(&self, _: String, _: String, _: Principal, _: String, _: Option<String>) -> Result<(), Error> {
         unreachable!("the player ops revoke nothing")
     }
 

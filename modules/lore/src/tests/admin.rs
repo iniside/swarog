@@ -1836,6 +1836,7 @@ impl AuthzWrite for RoleAuthz {
         principal: Principal,
         expected: Option<String>,
         role: String,
+        _: Option<String>,
     ) -> Result<(), Error> {
         assert_eq!(kind, crate::catalog::KIND);
         let code = if expected.is_none() { authzapi::ALREADY_GRANTED } else { authzapi::GRANT_CHANGED };
@@ -1849,6 +1850,7 @@ impl AuthzWrite for RoleAuthz {
         resource: String,
         principal: Principal,
         shown: String,
+        _: Option<String>,
     ) -> Result<(), Error> {
         assert_eq!(kind, crate::catalog::KIND);
         let what = format!("revoke {resource} {}", access_cursor_of(&principal));

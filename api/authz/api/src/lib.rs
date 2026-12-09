@@ -108,6 +108,9 @@ pub const ALREADY_GRANTED: &str = "authz: already granted";
 /// Conflict: the principal's role on the resource (or its global role on the kind) is not the one
 /// a checked write expected, or it holds none there.
 pub const GRANT_CHANGED: &str = "authz: grant changed";
+/// Conflict: a checked write given `keep` would leave no player holding that action on the
+/// resource where one held it.
+pub const LAST_HOLDER: &str = "authz: last holder";
 /// Invalid: an edit of a `full_catalog` role, whose actions are the kind's whole current catalog.
 pub const FULL_CATALOG_ROLE: &str = "authz: full catalog role";
 /// Invalid: the action is outside the kind's current catalog.
@@ -414,8 +417,18 @@ pub trait AuthzWrite: Send + Sync {
     /// included, is Conflict [`ALREADY_GRANTED`]; `Some(r)` meeting a role other than `r`, or
     /// no grant, is Conflict [`GRANT_CHANGED`], even when the role held is now `role`; a refused
     /// call writes nothing. An `expected` failing [`check_name`] is Invalid, checked with
-    /// `role`. Not retry-safe: authz cannot tell a replay of a landed call from a real
-    /// mismatch, so a lost answer reaches the caller as Unavailable, never replayed.
+    /// `role`.
+    ///
+    /// With `keep` Some(action), the write is also refused with Conflict [`LAST_HOLDER`] when,
+    /// after it, no player (a [`PrincipalKind::User`] authz has not recorded as deleted) would
+    /// hold on the resource a role answering that action, while one did before; clients and
+    /// global roles never count, and a write that leaves at least one such player, or meets none
+    /// before it, is never refused by it. The count and the write run in one transaction under
+    /// the resource's lock, which every grant write on the resource takes. A `keep` failing
+    /// [`check_name`] is Invalid, checked with `role`; `None` guards nothing.
+    ///
+    /// Not retry-safe: authz cannot tell a replay of a landed call from a real mismatch, so a
+    /// lost answer reaches the caller as Unavailable, never replayed.
     async fn grant_checked(
         &self,
         kind: String,
@@ -423,19 +436,23 @@ pub trait AuthzWrite: Send + Sync {
         principal: Principal,
         expected: Option<String>,
         role: String,
+        keep: Option<String>,
     ) -> Result<(), Error>;
 
     /// As [`AuthzWrite::revoke`], but only while `principal`'s role on `resource` is `shown`, in
     /// the one statement: another role is Conflict [`GRANT_CHANGED`] and keeps it, and no grant
     /// is Conflict [`GRANT_CHANGED`] too. A `shown` failing [`check_name`] is Invalid, checked
-    /// before the kind. It asks accounts nothing. Not retry-safe, as [`AuthzWrite::grant_checked`]:
-    /// a lost answer reaches the caller as Unavailable.
+    /// before the kind. It asks accounts nothing. `keep` guards the revoke as it guards
+    /// [`AuthzWrite::grant_checked`] (Conflict [`LAST_HOLDER`], nothing written), and a `keep`
+    /// failing [`check_name`] is Invalid, checked with `shown`. Not retry-safe, as
+    /// [`AuthzWrite::grant_checked`]: a lost answer reaches the caller as Unavailable.
     async fn revoke_checked(
         &self,
         kind: String,
         resource: String,
         principal: Principal,
         shown: String,
+        keep: Option<String>,
     ) -> Result<(), Error>;
 
     /// Gives `principal` the global role `role` on `kind`, checked against the global role it

@@ -130,11 +130,11 @@ impl AuthzCatalog for Service {
 #[async_trait]
 impl AuthzWrite for Service {
     async fn grant(&self, kind: String, resource: String, principal: Principal, role: String) -> Result<(), Error> {
-        self.grant_role(kind, resource, principal, Some(role), Held::Any).await
+        self.grant_role(kind, resource, principal, Some(role), Held::Any, None).await
     }
 
     async fn revoke(&self, kind: String, resource: String, principal: Principal) -> Result<(), Error> {
-        self.delete_grant(&kind, &resource, &principal, None).await.map(drop)
+        self.delete_grant(&kind, &resource, &principal, None, None).await.map(drop)
     }
 
     async fn grant_checked(
@@ -144,13 +144,21 @@ impl AuthzWrite for Service {
         principal: Principal,
         expected: Option<String>,
         role: String,
+        keep: Option<String>,
     ) -> Result<(), Error> {
         let held = expected.map_or(Held::Nothing, Held::Role);
-        self.grant_role(kind, resource, principal, Some(role), held).await
+        self.grant_role(kind, resource, principal, Some(role), held, keep).await
     }
 
-    async fn revoke_checked(&self, kind: String, resource: String, principal: Principal, shown: String) -> Result<(), Error> {
-        self.revoke_checked_role(&kind, &resource, &principal, &shown).await
+    async fn revoke_checked(
+        &self,
+        kind: String,
+        resource: String,
+        principal: Principal,
+        shown: String,
+        keep: Option<String>,
+    ) -> Result<(), Error> {
+        self.revoke_checked_role(&kind, &resource, &principal, &shown, keep.as_deref()).await
     }
 
     async fn grant_global_checked(
@@ -168,7 +176,7 @@ impl AuthzWrite for Service {
     }
 
     async fn grant_creator(&self, kind: String, resource: String, principal: Principal) -> Result<(), Error> {
-        self.grant_role(kind, resource, principal, None, Held::Any).await
+        self.grant_role(kind, resource, principal, None, Held::Any, None).await
     }
 
     async fn drop_resource(&self, kind: String, resource: String) -> Result<(), Error> {

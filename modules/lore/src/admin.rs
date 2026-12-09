@@ -721,7 +721,8 @@ impl LoreAdmin {
         let (shown, principal) = match req.action.as_str() {
             ACCESS_REMOVE => {
                 let (shown, principal) = parse_access_item(req.item.as_deref())?;
-                let removed = self.access.write.revoke_checked(AUTHZ_KIND.into(), resource.clone(), principal.clone(), shown);
+                let removed =
+                    self.access.write.revoke_checked(AUTHZ_KIND.into(), resource.clone(), principal.clone(), shown, None);
                 removed.await.map_err(access_changed)?;
                 tracing::info!(
                     operator = %req.operator, repository = %resource, principal = ?principal,
@@ -776,6 +777,7 @@ impl LoreAdmin {
             principal.clone(),
             shown,
             role.clone(),
+            None,
         );
         match granted.await {
             Ok(()) => Ok(Ok(role)),
@@ -881,7 +883,7 @@ impl LoreAdmin {
                 let (shown, resource) = parse_player_repo_item(req.item.as_deref())?;
                 let repo = self.repo_label(&resource).await?;
                 let write = &self.access.write;
-                let removed = write.revoke_checked(AUTHZ_KIND.into(), resource.clone(), principal.clone(), shown);
+                let removed = write.revoke_checked(AUTHZ_KIND.into(), resource.clone(), principal.clone(), shown, None);
                 removed.await.map_err(access_changed)?;
                 tracing::info!(
                     operator = %req.operator, repository = %resource, principal = ?principal,
@@ -1054,9 +1056,9 @@ impl LoreAdmin {
             self.public_role_sound().await?;
         }
         let written = if public {
-            write.grant_checked(kind, resource.clone(), anonymous, None, PUBLIC_ROLE.to_string()).await
+            write.grant_checked(kind, resource.clone(), anonymous, None, PUBLIC_ROLE.to_string(), None).await
         } else {
-            write.revoke_checked(kind, resource.clone(), anonymous, PUBLIC_ROLE.to_string()).await
+            write.revoke_checked(kind, resource.clone(), anonymous, PUBLIC_ROLE.to_string(), None).await
         };
         written.map_err(visibility_changed)?;
         tracing::info!(

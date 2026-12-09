@@ -145,7 +145,8 @@ impl LorePlayer {
             return Err(Error::invalid(UNKNOWN_HANDLE));
         };
         let principal = Principal { kind: PrincipalKind::User, id: found.player_id.clone() };
-        let granted = self.write.grant_checked(KIND.to_string(), repository.clone(), principal, None, role.clone()).await;
+        let granted = self.write.grant_checked(KIND.to_string(), repository.clone(), principal, None, role.clone(), None);
+        let granted = granted.await;
         match granted {
             Ok(()) => {}
             Err(e) if is_conflict(&e, authzapi::ALREADY_GRANTED) => return Err(Error::conflict(ALREADY_MEMBER)),
@@ -223,7 +224,14 @@ impl LorePlayer {
         }
         if role != shown_role {
             let principal = target.principal.clone();
-            let granted = self.write.grant_checked(KIND.to_string(), repository.clone(), principal, Some(shown_role), role.clone());
+            let granted = self.write.grant_checked(
+                KIND.to_string(),
+                repository.clone(),
+                principal,
+                Some(shown_role),
+                role.clone(),
+                None,
+            );
             granted.await.map_err(member_write)?;
             tracing::info!(repository = %repository, by = %caller.id, player = %player, role = %role, "lore: member role changed");
         }
@@ -237,7 +245,8 @@ impl LorePlayer {
         if target.last_owner {
             return Err(Error::conflict(LAST_OWNER));
         }
-        let removed = self.write.revoke_checked(KIND.to_string(), repository.clone(), target.principal.clone(), shown_role);
+        let removed =
+            self.write.revoke_checked(KIND.to_string(), repository.clone(), target.principal.clone(), shown_role, None);
         removed.await.map_err(member_write)?;
         target.lock.commit().await.map_err(internal)?;
         tracing::info!(repository = %repository, by = %caller.id, player = %player, "lore: member removed");

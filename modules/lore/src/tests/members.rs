@@ -196,6 +196,7 @@ impl AuthzWrite for MemberAuthz {
         principal: Principal,
         expected: Option<String>,
         role: String,
+        _: Option<String>,
     ) -> Result<(), Error> {
         assert_eq!(kind, KIND);
         self.land_interfering();
@@ -214,7 +215,14 @@ impl AuthzWrite for MemberAuthz {
         Ok(())
     }
 
-    async fn revoke_checked(&self, kind: String, resource: String, principal: Principal, shown: String) -> Result<(), Error> {
+    async fn revoke_checked(
+        &self,
+        kind: String,
+        resource: String,
+        principal: Principal,
+        shown: String,
+        _: Option<String>,
+    ) -> Result<(), Error> {
         assert_eq!(kind, KIND);
         self.land_interfering();
         let key = (who(&principal), resource.clone());

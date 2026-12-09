@@ -107,26 +107,28 @@ async fn every_op_crosses_the_edge_with_its_answer() {
     assert_eq!(grant_of(&pool, &kind, "r2", &a).await.as_deref(), Some(CREATOR_ROLE));
     // The checked pair writes over the role it names, and its Conflict crosses with its code.
     wire.write
-        .grant_checked(kind.clone(), "r3".into(), user(&a), None, "viewer".into())
+        .grant_checked(kind.clone(), "r3".into(), user(&a), None, "viewer".into(), None)
         .await
         .unwrap();
     wire.write
-        .grant_checked(kind.clone(), "r3".into(), user(&a), Some("viewer".into()), "reader".into())
+        .grant_checked(kind.clone(), "r3".into(), user(&a), Some("viewer".into()), "reader".into(), None)
         .await
         .unwrap();
     assert_eq!(grant_of(&pool, &kind, "r3", &a).await.as_deref(), Some("reader"));
     let refused = wire
         .write
-        .grant_checked(kind.clone(), "r3".into(), user(&a), Some("viewer".into()), CREATOR_ROLE.into())
+        .grant_checked(kind.clone(), "r3".into(), user(&a), Some("viewer".into()), CREATOR_ROLE.into(), None)
         .await
         .unwrap_err();
     assert_eq!((refused.status, refused.msg.as_str()), (Status::Conflict, authzapi::GRANT_CHANGED));
     assert_eq!(grant_of(&pool, &kind, "r3", &a).await.as_deref(), Some("reader"));
-    let stale = wire.write.revoke_checked(kind.clone(), "r3".into(), user(&a), "viewer".into()).await.unwrap_err();
+    let stale =
+        wire.write.revoke_checked(kind.clone(), "r3".into(), user(&a), "viewer".into(), None).await.unwrap_err();
     assert_eq!((stale.status, stale.msg.as_str()), (Status::Conflict, authzapi::GRANT_CHANGED));
-    wire.write.revoke_checked(kind.clone(), "r3".into(), user(&a), "reader".into()).await.unwrap();
+    wire.write.revoke_checked(kind.clone(), "r3".into(), user(&a), "reader".into(), None).await.unwrap();
     assert_eq!(grant_of(&pool, &kind, "r3", &a).await, None);
-    let absent = wire.write.revoke_checked(kind.clone(), "r3".into(), user(&a), "reader".into()).await.unwrap_err();
+    let absent =
+        wire.write.revoke_checked(kind.clone(), "r3".into(), user(&a), "reader".into(), None).await.unwrap_err();
     assert_eq!((absent.status, absent.msg.as_str()), (Status::Conflict, authzapi::GRANT_CHANGED));
     // The checked global pair and the global role read cross too, a refusal with its code.
     assert_eq!(wire.query.global_role(user(&a), kind.clone()).await.unwrap(), None);

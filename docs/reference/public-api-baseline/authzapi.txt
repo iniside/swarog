@@ -437,6 +437,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_write_rpc::Drop
 impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_write_rpc::DropResourceResponse
 pub struct authzapi::authz_write_rpc::GrantCheckedRequest
 pub authzapi::authz_write_rpc::GrantCheckedRequest::expected: core::option::Option<alloc::string::String>
+pub authzapi::authz_write_rpc::GrantCheckedRequest::keep: core::option::Option<alloc::string::String>
 pub authzapi::authz_write_rpc::GrantCheckedRequest::kind: alloc::string::String
 pub authzapi::authz_write_rpc::GrantCheckedRequest::principal: authzapi::Principal
 pub authzapi::authz_write_rpc::GrantCheckedRequest::resource: alloc::string::String
@@ -564,6 +565,7 @@ impl core::marker::UnsafeUnpin for authzapi::authz_write_rpc::GrantResponse
 impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_write_rpc::GrantResponse
 impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_write_rpc::GrantResponse
 pub struct authzapi::authz_write_rpc::RevokeCheckedRequest
+pub authzapi::authz_write_rpc::RevokeCheckedRequest::keep: core::option::Option<alloc::string::String>
 pub authzapi::authz_write_rpc::RevokeCheckedRequest::kind: alloc::string::String
 pub authzapi::authz_write_rpc::RevokeCheckedRequest::principal: authzapi::Principal
 pub authzapi::authz_write_rpc::RevokeCheckedRequest::resource: alloc::string::String
@@ -1007,6 +1009,7 @@ pub const authzapi::DEFAULT_PAGE_LIMIT: u32
 pub const authzapi::FULL_CATALOG_ROLE: &str
 pub const authzapi::GRANT_CHANGED: &str
 pub const authzapi::KIND_OWNED_ELSEWHERE: &str
+pub const authzapi::LAST_HOLDER: &str
 pub const authzapi::MALFORMED_PLAYER_ID: &str
 pub const authzapi::MAX_ACTIONS: usize
 pub const authzapi::MAX_CURSOR_BYTES: usize
@@ -1052,11 +1055,11 @@ pub fn authzapi::AuthzQuery::roles<'life0, 'async_trait>(&'life0 self, alloc::st
 pub trait authzapi::AuthzWrite: core::marker::Send + core::marker::Sync
 pub fn authzapi::AuthzWrite::drop_resource<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzWrite::grant<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::Principal, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn authzapi::AuthzWrite::grant_checked<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::Principal, core::option::Option<alloc::string::String>, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn authzapi::AuthzWrite::grant_checked<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::Principal, core::option::Option<alloc::string::String>, alloc::string::String, core::option::Option<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzWrite::grant_creator<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::Principal) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzWrite::grant_global_checked<'life0, 'async_trait>(&'life0 self, alloc::string::String, authzapi::Principal, core::option::Option<alloc::string::String>, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzWrite::revoke<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::Principal) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn authzapi::AuthzWrite::revoke_checked<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::Principal, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn authzapi::AuthzWrite::revoke_checked<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::Principal, alloc::string::String, core::option::Option<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzWrite::revoke_global_checked<'life0, 'async_trait>(&'life0 self, alloc::string::String, authzapi::Principal, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::check_actions(&str, &[alloc::string::String]) -> core::result::Result<(), opsapi::Error>
 pub fn authzapi::check_name(&str, &str) -> core::result::Result<(), opsapi::Error>

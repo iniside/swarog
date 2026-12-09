@@ -17,6 +17,9 @@ fn message_constants_are_pinned() {
         (UNKNOWN_CLIENT, "authz: unknown client"),
         (AUDIENCE_TAKEN, "authz: audience taken"),
         (RESOURCE_TEMPLATE_OVERLAPS, "authz: resource template overlaps"),
+        (ALREADY_GRANTED, "authz: already granted"),
+        (GRANT_CHANGED, "authz: grant changed"),
+        (LAST_HOLDER, "authz: last holder"),
     ];
     for (constant, want) in pinned {
         assert_eq!(constant, want);

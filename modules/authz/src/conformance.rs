@@ -174,58 +174,101 @@ pub fn conformance_revoke_principal_id_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_grant_checked_kind_rejected(len: usize) -> bool {
     rejected(|s| async move {
-        s.grant_checked(long(len), PROBE_RESOURCE.into(), player(), Some(PROBE_ROLE.into()), PROBE_ROLE.into()).await
+        s.grant_checked(
+            long(len),
+            PROBE_RESOURCE.into(),
+            player(),
+            Some(PROBE_ROLE.into()),
+            PROBE_ROLE.into(),
+            None,
+        )
+        .await
     })
 }
 
 #[doc(hidden)]
 pub fn conformance_grant_checked_resource_rejected(len: usize) -> bool {
     rejected(|s| async move {
-        s.grant_checked(PROBE_KIND.into(), long(len), player(), Some(PROBE_ROLE.into()), PROBE_ROLE.into()).await
+        s.grant_checked(PROBE_KIND.into(), long(len), player(), Some(PROBE_ROLE.into()), PROBE_ROLE.into(), None).await
     })
 }
 
 #[doc(hidden)]
 pub fn conformance_grant_checked_principal_id_rejected(len: usize) -> bool {
     rejected(|s| async move {
-        s.grant_checked(PROBE_KIND.into(), PROBE_RESOURCE.into(), client_of(len), None, PROBE_ROLE.into()).await
+        s.grant_checked(PROBE_KIND.into(), PROBE_RESOURCE.into(), client_of(len), None, PROBE_ROLE.into(), None).await
     })
 }
 
 #[doc(hidden)]
 pub fn conformance_grant_checked_expected_rejected(len: usize) -> bool {
     rejected(|s| async move {
-        s.grant_checked(PROBE_KIND.into(), PROBE_RESOURCE.into(), player(), Some(long(len)), PROBE_ROLE.into()).await
+        s.grant_checked(
+            PROBE_KIND.into(),
+            PROBE_RESOURCE.into(),
+            player(),
+            Some(long(len)),
+            PROBE_ROLE.into(),
+            None,
+        )
+        .await
     })
 }
 
 #[doc(hidden)]
 pub fn conformance_grant_checked_role_rejected(len: usize) -> bool {
     rejected(|s| async move {
-        s.grant_checked(PROBE_KIND.into(), PROBE_RESOURCE.into(), player(), Some(PROBE_ROLE.into()), long(len)).await
+        s.grant_checked(
+            PROBE_KIND.into(),
+            PROBE_RESOURCE.into(),
+            player(),
+            Some(PROBE_ROLE.into()),
+            long(len),
+            None,
+        )
+        .await
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_grant_checked_keep_rejected(len: usize) -> bool {
+    rejected(|s| async move {
+        s.grant_checked(PROBE_KIND.into(), PROBE_RESOURCE.into(), player(), None, PROBE_ROLE.into(), Some(long(len)))
+            .await
     })
 }
 
 #[doc(hidden)]
 pub fn conformance_revoke_checked_kind_rejected(len: usize) -> bool {
-    rejected(|s| async move { s.revoke_checked(long(len), PROBE_RESOURCE.into(), player(), PROBE_ROLE.into()).await })
+    rejected(|s| async move {
+        s.revoke_checked(long(len), PROBE_RESOURCE.into(), player(), PROBE_ROLE.into(), None).await
+    })
 }
 
 #[doc(hidden)]
 pub fn conformance_revoke_checked_resource_rejected(len: usize) -> bool {
-    rejected(|s| async move { s.revoke_checked(PROBE_KIND.into(), long(len), player(), PROBE_ROLE.into()).await })
+    rejected(|s| async move { s.revoke_checked(PROBE_KIND.into(), long(len), player(), PROBE_ROLE.into(), None).await })
 }
 
 #[doc(hidden)]
 pub fn conformance_revoke_checked_principal_id_rejected(len: usize) -> bool {
     rejected(|s| async move {
-        s.revoke_checked(PROBE_KIND.into(), PROBE_RESOURCE.into(), client_of(len), PROBE_ROLE.into()).await
+        s.revoke_checked(PROBE_KIND.into(), PROBE_RESOURCE.into(), client_of(len), PROBE_ROLE.into(), None).await
     })
 }
 
 #[doc(hidden)]
 pub fn conformance_revoke_checked_shown_rejected(len: usize) -> bool {
-    rejected(|s| async move { s.revoke_checked(PROBE_KIND.into(), PROBE_RESOURCE.into(), player(), long(len)).await })
+    rejected(|s| async move {
+        s.revoke_checked(PROBE_KIND.into(), PROBE_RESOURCE.into(), player(), long(len), None).await
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_revoke_checked_keep_rejected(len: usize) -> bool {
+    rejected(|s| async move {
+        s.revoke_checked(PROBE_KIND.into(), PROBE_RESOURCE.into(), player(), PROBE_ROLE.into(), Some(long(len))).await
+    })
 }
 
 #[doc(hidden)]

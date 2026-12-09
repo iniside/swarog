@@ -33,6 +33,7 @@ use crate::store::{
     ResourceServerRow, RoleEntry, Store,
 };
 
+mod grants;
 mod wire;
 
 /// Conflict: the kind already has a role of that name.
@@ -500,83 +501,6 @@ impl Service {
         Ok(())
     }
 
-    /// `grant` with `role`, or `grant_creator` with `None`: the kind's creator role. `held`
-    /// is what the write checks the principal's current role on the resource against.
-    async fn grant_role(
-        &self,
-        kind: String,
-        resource: String,
-        principal: Principal,
-        role: Option<String>,
-        held: Held,
-    ) -> Result<(), Error> {
-        check_name("kind", &kind)?;
-        check_resource(&resource)?;
-        let (principal_kind, principal_id) = write_principal(&principal)?;
-        if let Some(role) = &role {
-            check_name("role", role)?;
-        }
-        if let Held::Role(expected) = &held {
-            check_name("expected", expected)?;
-        }
-        self.require_principal(principal_kind, &principal_id).await?;
-
-        let mut tx = self.begin().await?;
-        self.store.lock_tx(&mut tx, resource_lock_key(&kind, &resource)).await.map_err(internal)?;
-        let principal_lock = principal_lock_key(principal_kind, &principal_id);
-        self.store.lock_tx(&mut tx, principal_lock).await.map_err(internal)?;
-        let k = self.kind_in(&mut tx, &kind, Lock::None).await?;
-        let role = role.unwrap_or(k.creator_role);
-        self.hold_role(&mut tx, &kind, &role).await?;
-        if self.store.is_dropped_tx(&mut tx, &kind, &resource).await.map_err(internal)? {
-            return Err(Error::conflict(RESOURCE_DROPPED));
-        }
-        self.refuse_purged(&mut tx, principal_kind, &principal_id).await?;
-        let stored = stored_kind(principal_kind);
-        let wrote = match &held {
-            Held::Any => {
-                self.store
-                    .upsert_grant_tx(&mut tx, &kind, &resource, stored, &principal_id, &role)
-                    .await
-                    .map_err(internal)?;
-                true
-            }
-            Held::Nothing => self
-                .store
-                .insert_grant_absent_tx(&mut tx, &kind, &resource, stored, &principal_id, &role)
-                .await
-                .map_err(internal)?,
-            Held::Role(expected) => self
-                .store
-                .change_grant_tx(&mut tx, &kind, &resource, stored, &principal_id, expected, &role)
-                .await
-                .map_err(internal)?,
-        };
-        if !wrote {
-            let code = if matches!(held, Held::Nothing) { ALREADY_GRANTED } else { GRANT_CHANGED };
-            return Err(Error::conflict(code));
-        }
-        tx.commit().await.map_err(internal)
-    }
-
-    /// [`AuthzWrite::revoke_checked`]: the grant goes only while its role is `shown`. It differs
-    /// from the admin page's [`Self::revoke_shown`] in its answers only: a malformed `shown` is
-    /// Invalid and a refusal is [`GRANT_CHANGED`], where the page answers [`ROW_CHANGED`] for both.
-    pub(crate) async fn revoke_checked_role(
-        &self,
-        kind: &str,
-        resource: &str,
-        principal: &Principal,
-        shown: &str,
-    ) -> Result<(), Error> {
-        check_name("shown", shown)?;
-        if self.delete_grant(kind, resource, principal, Some(shown)).await? {
-            Ok(())
-        } else {
-            Err(Error::conflict(GRANT_CHANGED))
-        }
-    }
-
     /// Creates a role of `kind` holding `actions`; its revision. A name the kind already has is
     /// Conflict [`ROLE_EXISTS`]; an action outside the catalog is Invalid [`UNKNOWN_ACTION`].
     pub async fn create_role(&self, kind: &str, name: &str, actions: Vec<String>) -> Result<i64, Error> {
@@ -834,39 +758,6 @@ impl Service {
         self.kind_now(kind).await?;
         let stored = stored_kind(principal_kind);
         self.store.delete_global_role(kind, stored, &principal_id, shown).await.map_err(internal)
-    }
-
-    /// As [`AuthzWrite::revoke`], but only while the grant's role is `shown`; one that no
-    /// longer is, or none, or a malformed `shown`, answers Conflict [`ROW_CHANGED`] and keeps
-    /// its role (the wire's [`Self::revoke_checked_role`] answers in its own codes).
-    pub(crate) async fn revoke_shown(
-        &self,
-        kind: &str,
-        resource: &str,
-        principal: &Principal,
-        shown: &str,
-    ) -> Result<(), Error> {
-        if self.delete_grant(kind, resource, principal, Some(shown)).await? {
-            Ok(())
-        } else {
-            Err(Error::conflict(ROW_CHANGED))
-        }
-    }
-
-    /// Deletes the grant, with `shown` only while its role is `shown`; whether a row went.
-    async fn delete_grant(
-        &self,
-        kind: &str,
-        resource: &str,
-        principal: &Principal,
-        shown: Option<&str>,
-    ) -> Result<bool, Error> {
-        check_name("kind", kind)?;
-        check_resource(resource)?;
-        let (principal_kind, principal_id) = write_principal(principal)?;
-        self.kind_now(kind).await?;
-        let stored = stored_kind(principal_kind);
-        self.store.delete_grant(kind, resource, stored, &principal_id, shown).await.map_err(internal)
     }
 
     /// Makes `role` the kind's creator role when `revision` is the kind's current one; the new

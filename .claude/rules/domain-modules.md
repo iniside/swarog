@@ -75,7 +75,8 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   resource is the one the caller saw, the same checked grant and revoke of a principal's global role
   on a kind, creator grant/drop resource; the checked ops refuse strictly, a held role equal to the
   one asked for or an already absent grant included, and are not `#[retry_safe]`, so a lost answer
-  is Unavailable) and `AuthzQuery` (actions, resources, holders, a kind's roles, a principal's grants
+  is Unavailable; given `keep`, the checked grant and revoke on a resource refuse with `LAST_HOLDER` a write that
+  would leave no player holding that action there where one did, counted under the resource's lock) and `AuthzQuery` (actions, resources, holders, a kind's roles, a principal's grants
   on a kind, a principal's global role on a kind) over `authz-svc`'s internal edge; editing or
   deleting a role, and an unchecked set or clear of a global role, are `Service` methods, not on the
   wire. A principal is a player or a service client (a client

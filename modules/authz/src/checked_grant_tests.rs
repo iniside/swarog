@@ -2,10 +2,11 @@
 //! `grant_global_checked` and `revoke_global_checked`: each writes only while the principal's
 //! role on the resource (or its global role on the kind) is the one the caller expected, and
 //! otherwise answers its named Conflict and keeps the role, even when the role held is already
-//! the one the call asked for. `AuthzQuery::global_role` reads the global role.
+//! the one the call asked for. `AuthzQuery::global_role` reads the global role. Given `keep`, a
+//! checked grant or revoke on a resource also refuses to leave no player holding that action.
 
 use super::*;
-use authzapi::{AuthzQuery, AuthzWrite, ALREADY_GRANTED, GRANT_CHANGED, RESOURCE_DROPPED, UNKNOWN_ROLE};
+use authzapi::{AuthzQuery, AuthzWrite, ALREADY_GRANTED, GRANT_CHANGED, LAST_HOLDER, RESOURCE_DROPPED, UNKNOWN_ROLE};
 
 #[tokio::test]
 async fn grant_checked_writes_only_over_the_expected_role() {
@@ -17,7 +18,7 @@ async fn grant_checked_writes_only_over_the_expected_role() {
     svc.create_role(&kind, "reader", strings(&["read"])).await.unwrap();
     svc.create_role(&kind, "writer", strings(&["read", "write"])).await.unwrap();
     let checked = |who: &str, expected: Option<&str>, role: &str| {
-        svc.grant_checked(kind.clone(), "r1".into(), user(who), expected.map(String::from), role.into())
+        svc.grant_checked(kind.clone(), "r1".into(), user(who), expected.map(String::from), role.into(), None)
     };
 
     // Absent: expected None inserts; a second None meets a held role and keeps it, the same
@@ -45,7 +46,7 @@ async fn grant_checked_writes_only_over_the_expected_role() {
     expect_err(checked(&b, None, "nope").await, Status::NotFound, UNKNOWN_ROLE);
     expect_invalid(checked(&b, Some("Not A Name"), "reader").await);
     svc.drop_resource(kind.clone(), "r2".into()).await.unwrap();
-    let dropped = svc.grant_checked(kind.clone(), "r2".into(), user(&b), None, "reader".into()).await;
+    let dropped = svc.grant_checked(kind.clone(), "r2".into(), user(&b), None, "reader".into(), None).await;
     expect_err(dropped, Status::Conflict, RESOURCE_DROPPED);
     cleanup(&pool, &[&kind], &[&a, &b]).await;
 }
@@ -60,7 +61,7 @@ async fn revoke_checked_removes_only_the_shown_role() {
     svc.create_role(&kind, "reader", strings(&["read"])).await.unwrap();
     svc.create_role(&kind, "writer", strings(&["read", "write"])).await.unwrap();
     grant(&svc, &kind, "r1", &a, "writer").await.unwrap();
-    let revoke = |who: &str, shown: &str| svc.revoke_checked(kind.clone(), "r1".into(), user(who), shown.into());
+    let revoke = |who: &str, shown: &str| svc.revoke_checked(kind.clone(), "r1".into(), user(who), shown.into(), None);
 
     // Changed: another role is refused and kept.
     expect_err(revoke(&a, "reader").await, Status::Conflict, GRANT_CHANGED);
@@ -77,12 +78,12 @@ async fn revoke_checked_removes_only_the_shown_role() {
     grant(&svc, &kind, "r2", &a, "reader").await.unwrap();
     svc.drop_resource(kind.clone(), "r2".into()).await.unwrap();
     assert_eq!(grant_of(&pool, &kind, "r2", &a).await, None);
-    let dropped = svc.revoke_checked(kind.clone(), "r2".into(), user(&a), "reader".into()).await;
+    let dropped = svc.revoke_checked(kind.clone(), "r2".into(), user(&a), "reader".into(), None).await;
     expect_err(dropped, Status::Conflict, GRANT_CHANGED);
 
     expect_invalid(revoke(&a, "Not A Name").await);
     let undeclared = unique_kind(&pool, "rc").await;
-    let unknown = svc.revoke_checked(undeclared, "r1".into(), user(&a), "reader".into()).await;
+    let unknown = svc.revoke_checked(undeclared, "r1".into(), user(&a), "reader".into(), None).await;
     expect_err(unknown, Status::NotFound, UNKNOWN_KIND);
     cleanup(&pool, &[&kind], &[&a, &b]).await;
 }
@@ -261,4 +262,165 @@ async fn a_deleted_player_has_no_global_role() {
     expect_err(refused, Status::Conflict, PLAYER_DELETED);
     assert_eq!(global_of(&pool, &kind, &fresh).await, None);
     cleanup(&pool, &[&kind], &[&gone, &fresh]).await;
+}
+
+/// A kind with `own` in its catalog: `owner` answers it, `reader` and `lead` do not.
+async fn keep_kind(pool: &PgPool, svc: &Service, prefix: &str) -> (String, i64) {
+    let kind = unique_kind(pool, prefix).await;
+    declare(svc, &kind, &["read", "own"]).await;
+    svc.create_role(&kind, "owner", strings(&["read", "own"])).await.unwrap();
+    svc.create_role(&kind, "reader", strings(&["read"])).await.unwrap();
+    let lead = svc.create_role(&kind, "lead", strings(&["read"])).await.unwrap();
+    (kind, lead)
+}
+
+fn own() -> Option<String> {
+    Some("own".into())
+}
+
+#[tokio::test]
+async fn keep_refuses_to_take_the_last_player_holding_the_action() {
+    let Some(pool) = test_pool().await else { return };
+    let (a, b) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (_ctx, svc) = wired(&pool, Some(&[&a, &b])).await;
+    let (kind, _) = keep_kind(&pool, &svc, "keep").await;
+    let demote = |who: &str| {
+        svc.grant_checked(kind.clone(), "r1".into(), user(who), Some("owner".into()), "reader".into(), own())
+    };
+    let revoke = |who: &str| svc.revoke_checked(kind.clone(), "r1".into(), user(who), "owner".into(), own());
+    grant(&svc, &kind, "r1", &a, "owner").await.unwrap();
+
+    // The last owner can be neither demoted nor removed, and nothing is written.
+    expect_err(demote(&a).await, Status::Conflict, LAST_HOLDER);
+    expect_err(revoke(&a).await, Status::Conflict, LAST_HOLDER);
+    assert_eq!(grant_of(&pool, &kind, "r1", &a).await.as_deref(), Some("owner"));
+
+    // With a second owner either may go, and then the other is the last.
+    grant(&svc, &kind, "r1", &b, "owner").await.unwrap();
+    demote(&a).await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, "r1", &a).await.as_deref(), Some("reader"));
+    expect_err(revoke(&b).await, Status::Conflict, LAST_HOLDER);
+    expect_err(demote(&b).await, Status::Conflict, LAST_HOLDER);
+    assert_eq!(grant_of(&pool, &kind, "r1", &b).await.as_deref(), Some("owner"));
+
+    // Without `keep` the checked pair writes as before.
+    let unguarded = svc.revoke_checked(kind.clone(), "r1".into(), user(&b), "owner".into(), None).await;
+    unguarded.unwrap();
+    assert_eq!(grant_of(&pool, &kind, "r1", &b).await, None);
+
+    // `keep` is a name, checked before any statement.
+    let bad = || Some("Not A Name".to_string());
+    expect_invalid(svc.revoke_checked(kind.clone(), "r1".into(), user(&a), "reader".into(), bad()).await);
+    expect_invalid(svc.grant_checked(kind.clone(), "r1".into(), user(&b), None, "reader".into(), bad()).await);
+    cleanup(&pool, &[&kind], &[&a, &b]).await;
+}
+
+#[tokio::test]
+async fn keep_counts_players_holding_a_role_with_the_action_on_the_resource() {
+    let Some(pool) = test_pool().await else { return };
+    let (a, b) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (_ctx, svc) = wired_with_clients(&pool, Some(&[&a, &b]), Some(&["svc-keep"])).await;
+    let (kind, lead) = keep_kind(&pool, &svc, "keepc").await;
+    let revoke = |res: &str| svc.revoke_checked(kind.clone(), res.into(), user(&a), "owner".into(), own());
+
+    // A client holding the action on the resource does not count.
+    grant(&svc, &kind, "r1", &a, "owner").await.unwrap();
+    svc.grant(kind.clone(), "r1".into(), client("svc-keep"), "owner".into()).await.unwrap();
+    expect_err(revoke("r1").await, Status::Conflict, LAST_HOLDER);
+
+    // A player holding it as a global role on the kind does not count.
+    svc.set_global_role(&kind, &user(&b), "owner").await.unwrap();
+    expect_err(revoke("r1").await, Status::Conflict, LAST_HOLDER);
+
+    // A player's role counts by the actions it holds now: `lead` counts once an edit adds `own`.
+    grant(&svc, &kind, "r1", &b, "lead").await.unwrap();
+    expect_err(revoke("r1").await, Status::Conflict, LAST_HOLDER);
+    let lead = svc.update_role(&kind, "lead", strings(&["read", "own"]), lead).await.unwrap();
+    revoke("r1").await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, "r1", &a).await, None);
+
+    // A write that takes no holder away is never refused: a first grant where nobody held the
+    // action, a demotion while nobody does, and a new owner beside an existing one.
+    let checked = |who: &str, expected: Option<&str>, role: &str| {
+        svc.grant_checked(kind.clone(), "r2".into(), user(who), expected.map(String::from), role.into(), own())
+    };
+    checked(&a, None, "reader").await.unwrap();
+    checked(&a, Some("reader"), "lead").await.unwrap();
+    svc.update_role(&kind, "lead", strings(&["read"]), lead).await.unwrap();
+    checked(&a, Some("lead"), "reader").await.unwrap();
+    checked(&b, None, "owner").await.unwrap();
+    checked(&a, Some("reader"), "owner").await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, "r2", &a).await.as_deref(), Some("owner"));
+    cleanup(&pool, &[&kind], &[&a, &b]).await;
+}
+
+/// A player authz recorded as deleted holds nothing `keep` counts.
+#[tokio::test]
+async fn keep_does_not_count_a_deleted_player() {
+    let Some(pool) = test_pool().await else { return };
+    let _purge = PURGE_LOCK.lock().await;
+    let (a, gone) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (_ctx, svc) = wired(&pool, Some(&[&a, &gone])).await;
+    let (kind, _) = keep_kind(&pool, &svc, "keepd").await;
+    grant(&svc, &kind, "r1", &a, "owner").await.unwrap();
+    grant(&svc, &kind, "r1", &gone, "owner").await.unwrap();
+    plant_purged(&pool, &gone).await;
+    let revoke = svc.revoke_checked(kind.clone(), "r1".into(), user(&a), "owner".into(), own()).await;
+    expect_err(revoke, Status::Conflict, LAST_HOLDER);
+    assert_eq!(grant_of(&pool, &kind, "r1", &a).await.as_deref(), Some("owner"));
+    cleanup(&pool, &[&kind], &[&a, &gone]).await;
+}
+
+/// Two owners revoke their own grants at once. Another session holds the
+/// resource lock and both grant rows, and lets go only once both revokes wait on it, so without
+/// the guard's lock each would count the other as still holding and both would land.
+#[tokio::test]
+async fn keep_serializes_concurrent_revokes_of_the_last_two_holders() {
+    let Some(pool) = test_pool().await else { return };
+    let (a, b) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (_ctx, svc) = wired(&pool, Some(&[&a, &b])).await;
+    let (kind, _) = keep_kind(&pool, &svc, "keeps").await;
+    grant(&svc, &kind, "r1", &a, "owner").await.unwrap();
+    grant(&svc, &kind, "r1", &b, "owner").await.unwrap();
+
+    let mut gate = pool.begin().await.unwrap();
+    let gate_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *gate).await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(crate::store::resource_lock_key(&kind, "r1"))
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    sqlx::query("SELECT 1 FROM authz.grants WHERE kind = $1 AND resource = 'r1' FOR UPDATE")
+        .bind(&kind)
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+
+    let revoke = |who: &str| svc.revoke_checked(kind.clone(), "r1".into(), user(who), "owner".into(), own());
+    let release = async {
+        for _ in 0..500 {
+            let waiting: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))")
+                    .bind(gate_pid)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            if waiting == 2 {
+                return gate.commit().await.unwrap();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("the two revokes never both waited on the gate");
+    };
+    let ((first, second), ()) = tokio::join!(async { tokio::join!(revoke(&a), revoke(&b)) }, release);
+
+    let held = [grant_of(&pool, &kind, "r1", &a).await, grant_of(&pool, &kind, "r1", &b).await];
+    match (first, second) {
+        (Ok(()), Err(e)) | (Err(e), Ok(())) => {
+            assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, LAST_HOLDER));
+        }
+        other => panic!("exactly one revoke lands, got {other:?}"),
+    }
+    assert_eq!(held.iter().filter(|r| r.as_deref() == Some("owner")).count(), 1);
+    cleanup(&pool, &[&kind], &[&a, &b]).await;
 }

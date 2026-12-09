@@ -57,6 +57,7 @@ authz.grant	principal.kind	wire
 authz.grant	resource	wire
 authz.grant	role	wire
 authz.grantChecked	expected	wire
+authz.grantChecked	keep	wire
 authz.grantChecked	kind	wire
 authz.grantChecked	principal.id	wire
 authz.grantChecked	principal.kind	wire
@@ -92,6 +93,7 @@ authz.revoke	kind	wire
 authz.revoke	principal.id	wire
 authz.revoke	principal.kind	wire
 authz.revoke	resource	wire
+authz.revokeChecked	keep	wire
 authz.revokeChecked	kind	wire
 authz.revokeChecked	principal.id	wire
 authz.revokeChecked	principal.kind	wire

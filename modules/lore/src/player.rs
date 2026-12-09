@@ -104,7 +104,7 @@ impl LorePlayer {
         let (resource, anonymous) = (to_hex(id), Principal { kind: PrincipalKind::Client, id: client.to_string() });
         let granted = self
             .write
-            .grant_checked(KIND.to_string(), resource.clone(), anonymous.clone(), None, PUBLIC_ROLE.to_string())
+            .grant_checked(KIND.to_string(), resource.clone(), anonymous.clone(), None, PUBLIC_ROLE.to_string(), None)
             .await;
         let lost = match granted {
             Ok(()) => return Ok(()),
