@@ -61,6 +61,15 @@ _None._
   OIDC sign-in page links to registration when the flag is on. Production-grade sign-up (email verification, password
   reset, throttling) is a separate tracker row (`docs/roadmap/feature-tracker.md:144`).
 
+### Known limits (lore-deploy)
+
+- [ ] **Installer refuses a re-run on the Hetzner host**
+  The host's `/etc/swarog/swarog.env` holds a hand-set `LORE_CLONE_HOST=159.69.137.186` and
+  `LORE_ROOT_DOMAINS=swarog.arcx.dev,159.69.137.186`, while `scripts/lore-install.sh` derives both from the gRPC URL's
+  host (`127.0.0.1`) and refuses any difference, so a re-run there stops before building. Seen 2026-12-09 at the
+  lore-anonymous-browsing deploy, whose steps were run by hand. Wanted: a clone-host answer separate from the gRPC
+  URL (loreserver on the same host, reached by clients on the public address).
+
 ### Known limits (lore-anonymous-browsing step 5b)
 
 - [ ] **Repositories list misses mockup columns**
