@@ -9,10 +9,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use authzapi::{AuthzQuery, AuthzWrite, Principal, PrincipalKind};
 use loreapi::{Created, Repository, RepositoryPage, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES};
-use opsapi::{Error, Identity};
+use opsapi::{Error, Identity, Status};
 use tonic::Code;
 
-use crate::admin::{public_refusal, PUBLIC_NOT_CONFIGURED};
+use crate::admin::{anonymous_role_on, public_refusal, PUBLIC_NOT_CONFIGURED};
 use crate::bridge::Bridge;
 use crate::catalog::{KIND, PUBLIC_ROLE};
 use crate::client::{Answered, LazyClient, NewRepository};
@@ -31,6 +31,9 @@ pub(crate) const MALFORMED_DESCRIPTION: &str = "lore: malformed repository descr
 pub(crate) const NAME_MISMATCH: &str = "lore: confirm_name does not match the repository name";
 /// Conflict: loreserver already holds a repository of that name.
 pub(crate) const NAME_TAKEN: &str = "lore: a repository of that name already exists";
+/// Why a public create stays private: loreserver answered before its registration was granted to
+/// the caller.
+pub(crate) const NOT_SETTLED: &str = "its registration is not settled yet";
 /// Invalid: the caller is not a player.
 pub(crate) const MISSING_PLAYER: &str = "missing player identity";
 
@@ -67,24 +70,48 @@ fn loreserver_error(e: anyhow::Error, forbidden: &str) -> Error {
     }
 }
 
+/// Why a public create answers private.
+enum NotPublic {
+    /// The repository stays private, for this reason.
+    Private(String),
+    /// The grant's answer was lost and the read-back failed: the repository may be either.
+    Unknown(String),
+}
+
 impl LorePlayer {
     /// Grants the anonymous client [`PUBLIC_ROLE`] on `id` once `caller`'s registration of it is
-    /// granted; the reason it stays private otherwise.
-    async fn make_public(&self, caller: &Principal, id: &crate::store::RepositoryId, client: &str) -> Result<(), String> {
-        let registration = self.store.registration(id).await.map_err(|e| e.to_string())?;
+    /// granted. The checked grant is not retry-safe, so an Unavailable answer may hide an applied
+    /// grant: the anonymous client's role is read back before the answer says private.
+    async fn make_public(
+        &self,
+        caller: &Principal,
+        id: &crate::store::RepositoryId,
+        client: &str,
+    ) -> Result<(), NotPublic> {
+        let registration = self.store.registration(id).await.map_err(|e| NotPublic::Private(e.to_string()))?;
         match registration {
             Some(r) if r.granted && r.registered_by == caller.id => {}
-            _ => return Err("its registration is not settled yet".to_string()),
+            _ => return Err(NotPublic::Private(NOT_SETTLED.to_string())),
         }
-        let roles = self.query.roles(KIND.to_string()).await.map_err(|e| e.msg.clone())?;
+        let roles = self.query.roles(KIND.to_string()).await.map_err(|e| NotPublic::Private(e.msg))?;
         if let Some(refusal) = public_refusal(&roles) {
-            return Err(refusal);
+            return Err(NotPublic::Private(refusal));
         }
-        let anonymous = Principal { kind: PrincipalKind::Client, id: client.to_string() };
-        self.write
-            .grant_checked(KIND.to_string(), to_hex(id), anonymous, None, PUBLIC_ROLE.to_string())
-            .await
-            .map_err(|e| e.msg.clone())
+        let (resource, anonymous) = (to_hex(id), Principal { kind: PrincipalKind::Client, id: client.to_string() });
+        let granted = self
+            .write
+            .grant_checked(KIND.to_string(), resource.clone(), anonymous.clone(), None, PUBLIC_ROLE.to_string())
+            .await;
+        let lost = match granted {
+            Ok(()) => return Ok(()),
+            Err(e) if e.status == Status::Unavailable => e,
+            Err(e) => return Err(NotPublic::Private(e.msg)),
+        };
+        match anonymous_role_on(self.query.as_ref(), &resource, &anonymous).await {
+            Ok(Some(role)) if role == PUBLIC_ROLE => Ok(()),
+            Ok(_) => Err(NotPublic::Private(lost.msg)),
+            Err(e) => Err(NotPublic::Unknown(format!("{}; reading it back: {}", lost.msg, e.msg))),
+        }
     }
 }
 
@@ -143,14 +170,18 @@ impl loreapi::Player for LorePlayer {
         let Some(client) = public_client else {
             return Ok(Created { id, name: new.name, public: false, note: String::new() });
         };
-        match self.make_public(&caller, &new.id, client).await {
-            Ok(()) => Ok(Created { id, name: new.name, public: true, note: String::new() }),
-            Err(reason) => {
+        let note = match self.make_public(&caller, &new.id, client).await {
+            Ok(()) => return Ok(Created { id, name: new.name, public: true, note: String::new() }),
+            Err(NotPublic::Private(reason)) => {
                 tracing::warn!(repository = %id, reason = %reason, "lore: a created repository stays private");
-                let note = format!("The repository was created but stays private: {reason}");
-                Ok(Created { id, name: new.name, public: false, note })
+                format!("The repository was created but stays private: {reason}")
             }
-        }
+            Err(NotPublic::Unknown(reason)) => {
+                tracing::warn!(repository = %id, reason = %reason, "lore: a created repository's visibility unknown");
+                format!("The repository was created but its visibility is unknown: {reason}")
+            }
+        };
+        Ok(Created { id, name: new.name, public: false, note })
     }
 
     async fn delete(&self, identity: Identity, repository: String, confirm_name: String) -> Result<(), Error> {

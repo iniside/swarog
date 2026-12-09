@@ -999,19 +999,11 @@ impl LoreAdmin {
         p.kind == PrincipalKind::Client && self.public_client.as_deref() == Some(p.id.as_str())
     }
 
-    /// The anonymous client's role on `resource`, read across the pages of its holders.
+    /// The anonymous client's role on `resource`; none while no anonymous client is configured.
     async fn anonymous_role(&self, resource: &str) -> Result<Option<String>, Error> {
-        let mut cursor = None;
-        loop {
-            let query = &self.access.query;
-            let page = query.holders(AUTHZ_KIND.into(), resource.to_string(), cursor, MAX_PAGE_LIMIT).await?;
-            if let Some(holder) = page.holders.into_iter().find(|h| !h.global && self.is_anonymous(&h.principal)) {
-                return Ok(Some(holder.role));
-            }
-            match page.next {
-                Some(next) => cursor = Some(next),
-                None => return Ok(None),
-            }
+        match self.anonymous() {
+            Some(anonymous) => anonymous_role_on(self.access.query.as_ref(), resource, &anonymous).await,
+            None => Ok(None),
         }
     }
 
@@ -2417,6 +2409,26 @@ pub(crate) fn visibility_body(held: Option<&str>, refused: Option<&str>) -> Pane
         banner,
         foot: Some(VISIBILITY_HELP.to_string()),
         ..PanelBody::new(Primitive::DataTable(table))
+    }
+}
+
+/// `anonymous`'s own role on `resource` (never a global one), read across the pages of its
+/// holders.
+pub(crate) async fn anonymous_role_on(
+    query: &dyn AuthzQuery,
+    resource: &str,
+    anonymous: &Principal,
+) -> Result<Option<String>, Error> {
+    let mut cursor = None;
+    loop {
+        let page = query.holders(AUTHZ_KIND.into(), resource.to_string(), cursor, MAX_PAGE_LIMIT).await?;
+        if let Some(holder) = page.holders.into_iter().find(|h| !h.global && h.principal == *anonymous) {
+            return Ok(Some(holder.role));
+        }
+        match page.next {
+            Some(next) => cursor = Some(next),
+            None => return Ok(None),
+        }
     }
 }
 

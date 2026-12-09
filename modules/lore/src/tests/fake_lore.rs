@@ -115,6 +115,11 @@ pub(super) struct FakeState {
     /// Set: as loreserver, `RepositoryCreate` and `RepositoryDelete` call this registry's
     /// `register` and `unregister` as this bridge client before they answer, and answer its refusal.
     pub(super) registry: Option<(Arc<crate::service::Service>, String)>,
+    /// Set: runs before `registry` is called back, as a change landing between the op's check and
+    /// loreserver's callback.
+    pub(super) before_registry: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Set: `RepositoryCreate` and `RepositoryDelete` answer this code before anything else.
+    pub(super) repository_answer: Option<tonic::Code>,
 }
 
 #[derive(Clone, Default)]
@@ -461,8 +466,11 @@ impl RepositoryService for FakeLore {
     async fn repository_create(&self, request: Request<RepositoryCreateRequest>) -> Answer<RepositoryCreateResponse> {
         self.check("RepositoryCreate", &request)?;
         let request = request.into_inner();
-        let registry = {
+        let (registry, before) = {
             let mut state = self.state.lock().unwrap();
+            if let Some(code) = state.repository_answer {
+                return Err(GrpcStatus::new(code, "the fake answers this create so"));
+            }
             if state.deny_create {
                 return Err(GrpcStatus::permission_denied("the fake denies create-repo"));
             }
@@ -470,9 +478,12 @@ impl RepositoryService for FakeLore {
                 return Err(GrpcStatus::already_exists("the fake holds a repository of that name"));
             }
             state.created.push(request.clone());
-            state.registry.clone()
+            (state.registry.clone(), state.before_registry.clone())
         };
         if let Some((registry, bridge)) = registry {
+            if let Some(before) = before {
+                before();
+            }
             registry
                 .register(client(&bridge), request.id.to_vec(), request.name)
                 .await
@@ -484,12 +495,18 @@ impl RepositoryService for FakeLore {
     async fn repository_delete(&self, request: Request<RepositoryDeleteRequest>) -> Answer<RepositoryDeleteResponse> {
         self.check("RepositoryDelete", &request)?;
         let id = request.into_inner().id.to_vec();
-        let registry = {
+        let (registry, before) = {
             let mut state = self.state.lock().unwrap();
+            if let Some(code) = state.repository_answer {
+                return Err(GrpcStatus::new(code, "the fake answers this delete so"));
+            }
             state.deleted.push(id.clone());
-            state.registry.clone()
+            (state.registry.clone(), state.before_registry.clone())
         };
         if let Some((registry, bridge)) = registry {
+            if let Some(before) = before {
+                before();
+            }
             registry.unregister(client(&bridge), id).await.map_err(crate::grpc::status)?;
         }
         Ok(Response::new(RepositoryDeleteResponse { repository: None }))

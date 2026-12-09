@@ -9,7 +9,7 @@ use crate::admin::{PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING};
 use crate::bridge::Bridge;
 use crate::catalog::{PUBLIC_ACTIONS, PUBLIC_ROLE};
 use crate::client::{LazyClient, NO_LORESERVER};
-use crate::player::{LorePlayer, MISSING_PLAYER, NAME_MISMATCH, NAME_TAKEN};
+use crate::player::{LorePlayer, MISSING_PLAYER, NAME_MISMATCH, NAME_TAKEN, NOT_SETTLED};
 use crate::service::{Service, READ};
 use crate::store::Store;
 use authzapi::{AuthzQuery, AuthzWrite, GrantsPage};
@@ -27,7 +27,8 @@ type CheckedGrant = (String, String, Option<String>, String);
 
 /// `AuthzQuery` + `AuthzWrite` over in-memory grants, each principal keyed by [`who`]:
 /// `global` per principal, `on` per principal and resource. `resources_for` answers the
-/// resources `on` grants the action on, in one page; `grant_checked` records the write.
+/// resources `on` grants the action on, in one page; `grant_checked` records the write and
+/// `holders` answers the recorded writes on the resource.
 #[derive(Default)]
 struct PlayerAuthz {
     global: Mutex<HashMap<String, Vec<String>>>,
@@ -35,7 +36,11 @@ struct PlayerAuthz {
     roles: Mutex<Vec<RoleInfo>>,
     /// Set: `grant_checked` answers it.
     checked_fails: Mutex<Option<Error>>,
+    /// Set: `grant_checked` records the write, then answers Unavailable, as a lost answer.
+    checked_lost: Mutex<bool>,
     checked: Mutex<Vec<CheckedGrant>>,
+    /// Set: `holders` answers it.
+    holders_fail: Mutex<Option<Error>>,
 }
 
 impl PlayerAuthz {
@@ -83,6 +88,9 @@ impl AuthzWrite for PlayerAuthz {
             return Err(e);
         }
         self.checked.lock().unwrap().push((resource, who(&principal), expected, role));
+        if *self.checked_lost.lock().unwrap() {
+            return Err(Error::unavailable("the grant's answer was lost"));
+        }
         Ok(())
     }
 
@@ -150,8 +158,26 @@ impl AuthzQuery for PlayerAuthz {
         Ok(self.roles.lock().unwrap().clone())
     }
 
-    async fn holders(&self, _: String, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
-        unreachable!("the player ops list no holders")
+    async fn holders(&self, kind: String, resource: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+        assert_eq!(kind, KIND);
+        if let Some(e) = self.holders_fail.lock().unwrap().clone() {
+            return Err(e);
+        }
+        let holders = self
+            .checked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(on, ..)| *on == resource)
+            .map(|(_, key, _, role)| {
+                let principal = match key.strip_prefix("client ") {
+                    Some(id) => Principal { kind: PrincipalKind::Client, id: id.into() },
+                    None => Principal { kind: PrincipalKind::User, id: key.clone() },
+                };
+                authzapi::Holder { principal, role: role.clone(), global: false }
+            })
+            .collect();
+        Ok(HoldersPage { holders, next: None })
     }
 
     async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
@@ -404,6 +430,69 @@ async fn a_failed_public_grant_keeps_the_repository_private_with_a_note() {
     forget(&t.pool, &[id, created_id(&other)]).await;
 }
 
+#[tokio::test]
+async fn a_public_create_whose_grant_answer_is_lost_reads_the_visibility_back() {
+    let Some(t) = ops(Loreserver::Registering, Some(ANONYMOUS)).await else { return };
+    t.authz.holds_globally("p1", &[CREATE_REPO]);
+    t.authz.declares_public_viewer();
+    *t.authz.checked_lost.lock().unwrap() = true;
+
+    let created = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), true).await.unwrap();
+    assert_eq!((created.public, created.note.as_str()), (true, ""), "the grant landed: {created:?}");
+
+    // The read-back fails too: the answer says private and that the visibility is unknown.
+    *t.authz.holders_fail.lock().unwrap() = Some(Error::unavailable("holders unreachable"));
+    let other = t.player.create(as_player("p1"), "games/beta".into(), String::new(), true).await.unwrap();
+    assert!(!other.public, "{other:?}");
+    let note = other.note.as_str();
+    assert!(note.contains("visibility is unknown") && note.contains("holders unreachable"), "{note}");
+    forget(&t.pool, &[created_id(&created), created_id(&other)]).await;
+}
+
+#[tokio::test]
+async fn a_public_create_answered_before_its_registration_stays_private() {
+    let Some(t) = ops(Loreserver::Silent, Some(ANONYMOUS)).await else { return };
+    t.authz.holds_globally("p1", &[CREATE_REPO]);
+    t.authz.declares_public_viewer();
+
+    let created = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), true).await.unwrap();
+    let id = created_id(&created);
+    assert!(!created.public && created.note.contains(NOT_SETTLED), "{created:?}");
+    assert!(t.authz.checked.lock().unwrap().is_empty(), "nothing is granted to the anonymous client");
+    assert_eq!(stored_name(&t.pool, &id).await, None, "loreserver never registered it");
+    forget(&t.pool, &[id]).await;
+}
+
+/// The player loses `create-repo` between the op's check and loreserver's callback: lore's
+/// `register` refuses as the player, and loreserver passes that refusal on.
+#[tokio::test]
+async fn a_create_the_registry_callback_refuses_is_forbidden() {
+    let Some(t) = ops(Loreserver::Registering, None).await else { return };
+    t.authz.holds_globally("p1", &[CREATE_REPO]);
+    let authz = t.authz.clone();
+    t.fake.state.lock().unwrap().before_registry = Some(Arc::new(move || {
+        authz.global.lock().unwrap().remove("p1");
+    }));
+
+    let answer = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), false).await;
+    assert_refused(answer, Status::Forbidden, MAY_NOT_REGISTER);
+    let sent = t.fake.state.lock().unwrap().created.clone();
+    let id: RepositoryId = sent[0].id.to_vec().try_into().unwrap();
+    assert_eq!(stored_name(&t.pool, &id).await, None, "no registry row");
+    assert!(t.authz.on.lock().unwrap().is_empty(), "nothing granted");
+    forget(&t.pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn a_create_loreserver_answers_outside_the_map_is_unavailable() {
+    let Some(t) = ops(Loreserver::Registering, None).await else { return };
+    t.authz.holds_globally("p1", &[CREATE_REPO]);
+    t.fake.state.lock().unwrap().repository_answer = Some(Code::FailedPrecondition);
+
+    let e = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), false).await.unwrap_err();
+    assert_eq!(e.status, Status::Unavailable, "{e:?}");
+}
+
 // Delete.
 
 #[tokio::test]
@@ -493,5 +582,38 @@ async fn a_repeated_delete_refreshes_the_intent() {
     t.player.delete(as_player("p1"), to_hex(&id), "games/alpha".into()).await.unwrap();
     assert!(live_intent(&t.pool, &id, DELETE_INTENT).await, "the repeat writes a live intent over the expired one");
     assert_eq!(t.fake.state.lock().unwrap().deleted.len(), 2, "each delete reaches loreserver");
+    forget(&t.pool, &[id]).await;
+}
+
+/// The player loses `owner` between the op's check and loreserver's callback: lore's
+/// `unregister` refuses as the player although the bridge itself holds `owner`.
+#[tokio::test]
+async fn a_delete_the_registry_callback_refuses_is_forbidden() {
+    let Some(t) = ops(Loreserver::Registering, None).await else { return };
+    let id = fresh_id(&t.pool).await;
+    insert_named(&t.pool, &id, "games/alpha").await;
+    t.authz.holds_on("p1", &id, &[READ, OWNER_ACTION]);
+    let (authz, resource) = (t.authz.clone(), to_hex(&id));
+    t.fake.state.lock().unwrap().before_registry = Some(Arc::new(move || {
+        authz.on.lock().unwrap().insert(("p1".into(), resource.clone()), vec![READ.into()]);
+    }));
+
+    let answer = t.player.delete(as_player("p1"), to_hex(&id), "games/alpha".into()).await;
+    assert_refused(answer, Status::Forbidden, MAY_NOT_UNREGISTER);
+    assert_eq!(t.fake.state.lock().unwrap().deleted, [id.to_vec()], "loreserver was asked");
+    assert_eq!(granted(&t.pool, &id).await, Some(true), "the registry row is kept");
+    forget(&t.pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn a_delete_loreserver_does_not_know_is_not_found() {
+    let Some(t) = ops(Loreserver::Silent, None).await else { return };
+    let id = fresh_id(&t.pool).await;
+    insert_named(&t.pool, &id, "games/alpha").await;
+    t.authz.holds_on("p1", &id, &[READ, OWNER_ACTION]);
+    t.fake.state.lock().unwrap().repository_answer = Some(Code::NotFound);
+
+    let answer = t.player.delete(as_player("p1"), to_hex(&id), "games/alpha".into()).await;
+    assert_refused(answer, Status::NotFound, UNKNOWN_REPOSITORY);
     forget(&t.pool, &[id]).await;
 }

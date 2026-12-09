@@ -490,6 +490,9 @@ pub(crate) fn permissions(held: &Actions) -> Vec<String> {
         .collect()
 }
 
+// The player op's cursor bound is authz's plus the tag, so list never refuses its own next cursor.
+const _: () = assert!(loreapi::MAX_CURSOR_BYTES == MAX_CURSOR_BYTES + ONLY_TAG.len());
+
 fn parse_cursor(cursor: &str) -> Result<Cursor, Error> {
     if let Some(hex) = cursor.strip_prefix(ALL_TAG) {
         return from_hex(hex).map(Cursor::All).ok_or_else(|| Error::invalid(MALFORMED_CURSOR));
