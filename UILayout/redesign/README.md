@@ -23,7 +23,8 @@ Topbar controls (mockup only):
 | --- | --- |
 | Dashboard | `index.html` |
 | Users & players / user detail | `players.html`, `player.html?u=aiko.tanaka&tab=repositories` |
-| Lore repositories / detail | `lore-repos.html`, `lore-repo.html?r=ashfall-game` |
+| Lore repositories (Visibility column) / detail | `lore-repos.html`, `lore-repo.html?r=ashfall-game` |
+| Lore repository Access tab, Visibility panel states | `lore-repo.html?r=ashfall-game&tab=access` plus `&vis=public`, `&vis=not-configured`, `&vis=missing`, `&vis=managed` |
 | Lore permissions, locks, server, events, billing | `lore-*.html` |
 | API keys (secret reveal: `?reveal=1`), mail, scheduler, config, audit, event plane | `apikeys.html`, `mail.html`, `scheduler.html`, `config.html`, `audit.html`, `events.html` |
 | Economy | `economy.html` |

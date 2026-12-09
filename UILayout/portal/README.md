@@ -32,6 +32,7 @@ switches it and the choice is saved; the first visit follows the OS setting.
 | Home | `index.html` |
 | Repositories | `repositories.html` |
 | Repository files (root, with the root README) | `repo-files.html` |
+| Repositories and repository files signed out: Sign in in the header, public repositories only | `repositories-anon.html`, `repo-files-anon.html` |
 | Repository folder (`Content/Maps/Frostreach`) | `repo-folder.html` |
 | Repository merge requests | `repo-merge-requests.html` |
 | Repository locks (every holder) | `repo-locks.html` |
@@ -49,10 +50,10 @@ switches it and the choice is saved; the first visit follows the OS setting.
 | My locks | `my-locks.html` |
 | Notifications | `notifications.html` |
 | Profile | `profile.html` |
-| Panel states (ok, loading, empty, stale, error, read-only, denied) | `states.html` |
+| Panel states (ok, loading, empty, stale, error, read-only, denied; plus not found for a signed-out visitor) | `states.html` |
 
 ## Fake data
 
 Tenant `emberline-prod`, studio Emberline, game Ashfall. The signed-in user is
-Aiko Tanaka (`aiko.tanaka`). Ids are shown as `kind:id`, for example
+Aiko Tanaka (`aiko.tanaka`). Public repositories (Public badge, browsable without signing in): `ashfall-game`, `tools-pipeline`, `marketing-capture`; the others are Private. Ids are shown as `kind:id`, for example
 `rev:3fe88a1` and `lock:L-2290`.

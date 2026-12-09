@@ -28,12 +28,12 @@ window.DATA = (() => {
   const byHandle = Object.fromEntries(users.map(u => [u.handle, u]));
 
   const repos = [
-    { name: "ashfall-game", desc: "Main UE5 project (Content + Source)", branch: "main", lastPush: "6 min ago", pushBy: "diego.r", locks: 14, branches: 23, protected: 3 },
-    { name: "ashfall-art", desc: "Source art: .psd, .blend, .spp", branch: "main", lastPush: "41 min ago", pushBy: "aiko.tanaka", locks: 9, branches: 6, protected: 1 },
-    { name: "ashfall-audio", desc: "Wwise project + stems", branch: "main", lastPush: "3 h ago", pushBy: "tomasz.w", locks: 2, branches: 4, protected: 1 },
-    { name: "engine-fork", desc: "Emberline UE5 engine fork", branch: "ember/5.6", lastPush: "yesterday", pushBy: "jonas.l", locks: 0, branches: 11, protected: 2 },
-    { name: "tools-pipeline", desc: "Build scripts, DCC exporters", branch: "main", lastPush: "2 d ago", pushBy: "priya.n", locks: 1, branches: 8, protected: 1 },
-    { name: "marketing-capture", desc: "Trailer capture levels", branch: "main", lastPush: "12 d ago", pushBy: "elena.p", locks: 0, branches: 2, protected: 0 },
+    { name: "ashfall-game", public: true, desc: "Main UE5 project (Content + Source)", branch: "main", lastPush: "6 min ago", pushBy: "diego.r", locks: 14, branches: 23, protected: 3 },
+    { name: "ashfall-art", public: false, desc: "Source art: .psd, .blend, .spp", branch: "main", lastPush: "41 min ago", pushBy: "aiko.tanaka", locks: 9, branches: 6, protected: 1 },
+    { name: "ashfall-audio", public: false, desc: "Wwise project + stems", branch: "main", lastPush: "3 h ago", pushBy: "tomasz.w", locks: 2, branches: 4, protected: 1 },
+    { name: "engine-fork", public: false, desc: "Emberline UE5 engine fork", branch: "ember/5.6", lastPush: "yesterday", pushBy: "jonas.l", locks: 0, branches: 11, protected: 2 },
+    { name: "tools-pipeline", public: true, desc: "Build scripts, DCC exporters", branch: "main", lastPush: "2 d ago", pushBy: "priya.n", locks: 1, branches: 8, protected: 1 },
+    { name: "marketing-capture", public: true, desc: "Trailer capture levels", branch: "main", lastPush: "12 d ago", pushBy: "elena.p", locks: 0, branches: 2, protected: 0 },
   ];
 
   const locks = [
