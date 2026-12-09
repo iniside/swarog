@@ -68,7 +68,7 @@ fn caps_are_pinned() {
 }
 
 #[test]
-fn wire_methods_are_distinct_and_retry_safe() {
+fn wire_methods_are_distinct_with_their_retry_modes() {
     let ops: Vec<opsapi::WireOp> = [
         authz_catalog_rpc::wire_ops(),
         authz_write_rpc::wire_ops(),
@@ -99,11 +99,17 @@ fn wire_methods_are_distinct_and_retry_safe() {
             "authz.roles",
         ]
     );
+    // The checked writes refuse a replay of a landed call, so they must not be replayed.
+    let never = ["authz.grantChecked", "authz.revokeChecked"];
     for op in &ops {
-        assert!(
-            matches!(op.retry_mode, RetryMode::OnceAfterReconnect),
-            "{} is not #[retry_safe]",
-            op.method
-        );
+        if never.contains(&op.method) {
+            assert!(matches!(op.retry_mode, RetryMode::Never), "{} is #[retry_safe]", op.method);
+        } else {
+            assert!(
+                matches!(op.retry_mode, RetryMode::OnceAfterReconnect),
+                "{} is not #[retry_safe]",
+                op.method
+            );
+        }
     }
 }
