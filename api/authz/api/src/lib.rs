@@ -234,6 +234,21 @@ pub struct HoldersPage {
     pub next: Option<String>,
 }
 
+/// One role a principal holds on one resource of a kind, as [`AuthzQuery::grants_of`] lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Grant {
+    pub resource: String,
+    pub role: String,
+}
+
+/// One page of a principal's grants; `next` is the cursor of the following page, `None` on the
+/// last one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GrantsPage {
+    pub grants: Vec<Grant>,
+    pub next: Option<String>,
+}
+
 /// The resource server of one kind: the service that serves the kind's resources and takes the
 /// tokens issued for them. A resource is `resource_template` with a resource id (1 to
 /// [`MAX_RESOURCE_ID_BYTES`] of lowercase hex) in place of [`RESOURCE_ID_PLACEHOLDER`]; a token
@@ -457,6 +472,20 @@ pub trait AuthzQuery: Send + Sync {
         cursor: Option<String>,
         limit: u32,
     ) -> Result<HoldersPage, Error>;
+
+    /// One page of the grants `principal` holds on resources of `kind`, ordered by resource,
+    /// bytewise; its global role is not among them. A dropped resource has no grants left, and a
+    /// player or client authz has recorded as deleted answers an empty page. Checked first: a
+    /// `principal.id` over [`MAX_PRINCIPAL_ID_BYTES`] or a `User` id that is not a player uuid
+    /// ([`MALFORMED_PLAYER_ID`]) is Invalid; an undeclared kind is NotFound [`UNKNOWN_KIND`].
+    #[retry_safe]
+    async fn grants_of(
+        &self,
+        principal: Principal,
+        kind: String,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> Result<GrantsPage, Error>;
 
     /// What `principal` may get for `resource`: [`ResourceAccess::NotAResource`] when no
     /// declared server's template admits it. Else the actions `principal` holds on the id's

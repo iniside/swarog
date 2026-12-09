@@ -10,7 +10,7 @@
 //! `authz_checks`.
 
 use super::*;
-use authzapi::{RoleDecl, RoleInfo};
+use authzapi::{Grant, GrantsPage, RoleDecl, RoleInfo};
 use authzrpc::{authz_catalog_rpc, authz_query_rpc, authz_write_rpc};
 use opsapi::Caller;
 
@@ -131,6 +131,19 @@ async fn every_op_crosses_the_edge_with_its_answer() {
     assert_eq!(
         of_kind.holders,
         vec![holder(user(&a), CREATOR_ROLE, false), holder(user(&a), "reader", false)]
+    );
+
+    let grants = wire.query.grants_of(user(&a), kind.clone(), None, 10).await.unwrap();
+    assert_eq!(grants, svc.grants_of(user(&a), kind.clone(), None, 10).await.unwrap());
+    assert_eq!(
+        grants,
+        GrantsPage {
+            grants: vec![
+                Grant { resource: "r1".into(), role: "reader".into() },
+                Grant { resource: "r2".into(), role: CREATOR_ROLE.into() },
+            ],
+            next: None,
+        }
     );
 
     // A redeclare reshapes the answer the wire carries: `reader` still stores `write`, and

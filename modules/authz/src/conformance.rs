@@ -221,6 +221,21 @@ pub fn conformance_resources_for_cursor_rejected(len: usize) -> bool {
 }
 
 #[doc(hidden)]
+pub fn conformance_grants_of_kind_rejected(len: usize) -> bool {
+    rejected(|s| async move { s.grants_of(player(), long(len), None, 1).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_grants_of_principal_id_rejected(len: usize) -> bool {
+    rejected(|s| async move { s.grants_of(client_of(len), PROBE_KIND.into(), None, 1).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_grants_of_cursor_rejected(len: usize) -> bool {
+    cursor_rejected(|s| async move { s.grants_of(player(), PROBE_KIND.into(), Some(long(len)), 1).await })
+}
+
+#[doc(hidden)]
 pub fn conformance_holders_kind_rejected(len: usize) -> bool {
     rejected(|s| async move { s.holders(long(len), PROBE_RESOURCE.into(), None, 1).await })
 }

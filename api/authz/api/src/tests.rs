@@ -88,6 +88,7 @@ fn wire_methods_are_distinct_and_retry_safe() {
             "authz.dropResource",
             "authz.grant",
             "authz.grantCreator",
+            "authz.grantsOf",
             "authz.holders",
             "authz.holdersOfKind",
             "authz.resourceAccess",

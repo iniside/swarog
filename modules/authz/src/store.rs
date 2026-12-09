@@ -811,6 +811,33 @@ impl Store {
         .await
     }
 
+    /// Up to `limit` of the principal's grants on the kind as (resource, role), after `after` in
+    /// resource order, bytewise; none for a player or client recorded as deleted. The
+    /// principal's columns lead `grants_principal_idx`.
+    pub(crate) async fn grants_of_page(
+        &self,
+        kind: &str,
+        principal_kind: &str,
+        principal_id: &str,
+        after: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<(String, String)>, sqlx::Error> {
+        let sql = format!(
+            "SELECT h.resource, h.role FROM authz.grants h \
+             WHERE h.principal_kind = $1 AND h.principal_id = $2 AND h.kind = $3 AND {NOT_PURGED} \
+             AND ($4::text IS NULL OR h.resource COLLATE \"C\" > $4::text) \
+             ORDER BY h.resource COLLATE \"C\" LIMIT $5"
+        );
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(principal_kind)
+            .bind(principal_id)
+            .bind(kind)
+            .bind(after)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await
+    }
+
     /// Up to `limit` grants on the resource as (principal_kind, principal_id, role), after
     /// `after` in (principal_kind, principal_id) order, bytewise, without deleted players.
     pub(crate) async fn holders_page(

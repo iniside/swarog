@@ -1618,6 +1618,16 @@ impl AuthzQuery for RoleAuthz {
         Ok(two_a_page(global.chain(granted).collect(), cursor))
     }
 
+    async fn grants_of(
+        &self,
+        _: Principal,
+        _: String,
+        _: Option<String>,
+        _: u32,
+    ) -> Result<authzapi::GrantsPage, Error> {
+        unreachable!("the admin asks for no grants of a principal")
+    }
+
     async fn resource_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
         unreachable!("the Access tab asks for no resource access")
     }

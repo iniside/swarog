@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use authzapi::{RoleDecl, RoleInfo, MAX_ROLE_DECLS};
+use authzapi::{Grant, GrantsPage, RoleDecl, RoleInfo, MAX_ROLE_DECLS};
 
 use super::*;
 
@@ -249,6 +249,28 @@ impl AuthzQuery for Service {
             .map(|(k, id, global, role)| Ok(Holder { principal: principal_of(&k, id)?, role, global }))
             .collect::<Result<_, Error>>()?;
         Ok(HoldersPage { holders, next })
+    }
+
+    async fn grants_of(
+        &self,
+        principal: Principal,
+        kind: String,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> Result<GrantsPage, Error> {
+        let (principal_kind, principal_id) = query_principal(&principal)?;
+        check_name("kind", &kind)?;
+        let after = cursor.as_deref().map(decode_grants_of_cursor).transpose()?;
+        let limit = page_limit(limit)?;
+        self.kind_now(&kind).await?;
+        let mut rows = self
+            .store
+            .grants_of_page(&kind, principal_kind, &principal_id, after.as_deref(), limit as i64 + 1)
+            .await
+            .map_err(internal)?;
+        let next = cut_page(&mut rows, limit).map(|(resource, _)| encode_cursor(GRANTS_OF_CURSOR, &[resource.as_str()]));
+        let grants = rows.into_iter().map(|(resource, role)| Grant { resource, role }).collect();
+        Ok(GrantsPage { grants, next })
     }
 
     async fn resource_access(&self, principal: Principal, resource: String) -> Result<ResourceAccess, Error> {

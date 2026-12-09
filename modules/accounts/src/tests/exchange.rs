@@ -130,6 +130,16 @@ impl AuthzQuery for FakeAuthz {
         unreachable!("the token endpoint asks only resource_access and audience_access")
     }
 
+    async fn grants_of(
+        &self,
+        _: Principal,
+        _: String,
+        _: Option<String>,
+        _: u32,
+    ) -> Result<authzapi::GrantsPage, Error> {
+        unreachable!("the token endpoint asks only resource_access and audience_access")
+    }
+
     async fn resource_access(&self, principal: Principal, resource: String) -> Result<ResourceAccess, Error> {
         self.reply(&self.asked, principal, resource).await
     }

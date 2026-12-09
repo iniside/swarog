@@ -109,6 +109,16 @@ impl AuthzQuery for NoAuthz {
         Err(Error::unavailable("conformance: no authz"))
     }
 
+    async fn grants_of(
+        &self,
+        _: Principal,
+        _: String,
+        _: Option<String>,
+        _: u32,
+    ) -> Result<authzapi::GrantsPage, Error> {
+        Err(Error::unavailable("conformance: no authz"))
+    }
+
     async fn resource_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
         Err(Error::unavailable("conformance: no authz"))
     }

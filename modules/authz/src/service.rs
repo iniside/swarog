@@ -165,6 +165,7 @@ pub(crate) const HOLDERS_CURSOR: &str = "h";
 pub(crate) const HOLDERS_OF_KIND_CURSOR: &str = "k";
 pub(crate) const GLOBAL_CURSOR: &str = "g";
 pub(crate) const GRANTS_CURSOR: &str = "t";
+pub(crate) const GRANTS_OF_CURSOR: &str = "o";
 
 /// The opaque cursor: base64url-no-pad over `tag|field|...`, the last row of a page. The
 /// longest cursor minted here, a [`grants_cursor`] on a [`MAX_RESOURCE_BYTES`] resource for a
@@ -201,6 +202,13 @@ fn cursor_principal(kind: &str, id: &str) -> Result<(), Error> {
 /// `resources_for`'s cursor: the last resource of the page.
 pub(crate) fn decode_resources_cursor(cursor: &str) -> Result<String, Error> {
     let resource = decode_cursor(RESOURCES_CURSOR, cursor)?;
+    check_resource(&resource).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
+    Ok(resource)
+}
+
+/// `grants_of`'s cursor: the last resource of the page.
+pub(crate) fn decode_grants_of_cursor(cursor: &str) -> Result<String, Error> {
+    let resource = decode_cursor(GRANTS_OF_CURSOR, cursor)?;
     check_resource(&resource).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
     Ok(resource)
 }

@@ -198,6 +198,16 @@ impl AuthzQuery for Unused {
         unreachable!("the kind loop asks nothing")
     }
 
+    async fn grants_of(
+        &self,
+        _: Principal,
+        _: String,
+        _: Option<String>,
+        _: u32,
+    ) -> Result<authzapi::GrantsPage, Error> {
+        unreachable!("the kind loop asks nothing")
+    }
+
     async fn resource_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
         unreachable!("the kind loop asks nothing")
     }
@@ -813,6 +823,16 @@ impl AuthzQuery for FakeAuthz {
 
     async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
         unreachable!("the registry asks for no holders of the kind")
+    }
+
+    async fn grants_of(
+        &self,
+        _: Principal,
+        _: String,
+        _: Option<String>,
+        _: u32,
+    ) -> Result<authzapi::GrantsPage, Error> {
+        unreachable!("the registry asks for no grants of a principal")
     }
 
     async fn resource_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {

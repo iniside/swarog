@@ -1,12 +1,12 @@
-//! The resource server and role ops through the clients `remote_factories()` provides, over a live
+//! The resource server, role and grants_of ops through the clients `remote_factories()` provides, over a live
 //! edge to the generated server adapters: every argument arrives as sent and every answer,
 //! error status included, comes back as the peer gave it.
 
 use std::sync::{Arc, Mutex};
 
 use authzapi::{
-    Actions, AuthzCatalog, AuthzQuery, HoldersPage, Principal, PrincipalKind, ResourceAccess, ResourceGrant,
-    ResourceServer, Resources, RoleDecl, RoleInfo,
+    Actions, AuthzCatalog, AuthzQuery, Grant, GrantsPage, HoldersPage, Principal, PrincipalKind, ResourceAccess,
+    ResourceGrant, ResourceServer, Resources, RoleDecl, RoleInfo,
 };
 use lifecycle::Context;
 use opsapi::{Caller, Error, Status};
@@ -36,12 +36,14 @@ impl AuthzCatalog for Catalog {
 }
 
 /// An `AuthzQuery` that keeps each resource or audience access question and answers `answer`,
-/// and each `roles` kind, answering `roles`.
+/// each `roles` kind, answering `roles`, and each `grants_of` question, answering `grants`.
 struct Query {
     seen: Mutex<Vec<(Principal, String)>>,
     answer: Result<ResourceAccess, Error>,
     kinds_seen: Mutex<Vec<String>>,
     roles: Result<Vec<RoleInfo>, Error>,
+    grants_seen: Mutex<Vec<(Principal, String, Option<String>, u32)>>,
+    grants: Result<GrantsPage, Error>,
 }
 
 #[async_trait::async_trait]
@@ -72,6 +74,17 @@ impl AuthzQuery for Query {
 
     async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
         unreachable!("the tests ask only resource_access, audience_access and roles")
+    }
+
+    async fn grants_of(
+        &self,
+        principal: Principal,
+        kind: String,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> Result<GrantsPage, Error> {
+        self.grants_seen.lock().unwrap().push((principal, kind, cursor, limit));
+        self.grants.clone()
     }
 
     async fn resource_access(&self, principal: Principal, resource: String) -> Result<ResourceAccess, Error> {
@@ -140,7 +153,26 @@ fn query(answer: Result<ResourceAccess, Error>) -> Arc<Query> {
 }
 
 fn roles_query(answer: Result<ResourceAccess, Error>, roles: Result<Vec<RoleInfo>, Error>) -> Arc<Query> {
-    Arc::new(Query { seen: Mutex::new(Vec::new()), answer, kinds_seen: Mutex::new(Vec::new()), roles })
+    query_with(answer, roles, Ok(GrantsPage { grants: Vec::new(), next: None }))
+}
+
+fn grants_query(grants: Result<GrantsPage, Error>) -> Arc<Query> {
+    query_with(Ok(ResourceAccess::Denied), Ok(Vec::new()), grants)
+}
+
+fn query_with(
+    answer: Result<ResourceAccess, Error>,
+    roles: Result<Vec<RoleInfo>, Error>,
+    grants: Result<GrantsPage, Error>,
+) -> Arc<Query> {
+    Arc::new(Query {
+        seen: Mutex::new(Vec::new()),
+        answer,
+        kinds_seen: Mutex::new(Vec::new()),
+        roles,
+        grants_seen: Mutex::new(Vec::new()),
+        grants,
+    })
 }
 
 #[tokio::test]
@@ -272,6 +304,40 @@ async fn roles_error_comes_back_with_its_status() {
     let (_, client, running) = over_edge(catalog(Ok(())), served).await;
 
     let err = client.roles("lore".into()).await.unwrap_err();
+    assert_eq!(err.status, Status::NotFound);
+    assert_eq!(err.msg, authzapi::UNKNOWN_KIND);
+    running.close();
+}
+
+#[tokio::test]
+async fn grants_of_round_trips_over_the_edge() {
+    let page = GrantsPage {
+        grants: vec![
+            Grant { resource: "0a".repeat(16), role: "developer".into() },
+            Grant { resource: "0b".repeat(16), role: "viewer".into() },
+        ],
+        next: Some("bmV4dA".into()),
+    };
+    let served = grants_query(Ok(page.clone()));
+    let (_, client, running) = over_edge(catalog(Ok(())), served.clone()).await;
+
+    let got = client.grants_of(player(), "lore".into(), Some("Y3Vyc29y".into()), 50).await.unwrap();
+    assert_eq!(got, page);
+    assert_eq!(
+        *served.grants_seen.lock().unwrap(),
+        vec![(player(), "lore".to_string(), Some("Y3Vyc29y".to_string()), 50)],
+        "the peer receives every argument as sent"
+    );
+    running.close();
+}
+
+#[tokio::test]
+async fn grants_of_error_comes_back_with_its_status() {
+    let served = grants_query(Err(Error::not_found(authzapi::UNKNOWN_KIND)));
+    let (_, client, running) = over_edge(catalog(Ok(())), served).await;
+
+    let principal = Principal { kind: PrincipalKind::Client, id: "svc".into() };
+    let err = client.grants_of(principal, "lore".into(), None, 1).await.unwrap_err();
     assert_eq!(err.status, Status::NotFound);
     assert_eq!(err.msg, authzapi::UNKNOWN_KIND);
     running.close();

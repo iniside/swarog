@@ -165,6 +165,16 @@ impl AuthzQuery for FakeAuthz {
         unreachable!("review asks for no holders")
     }
 
+    async fn grants_of(
+        &self,
+        _: Principal,
+        _: String,
+        _: Option<String>,
+        _: u32,
+    ) -> Result<authzapi::GrantsPage, Error> {
+        unreachable!("review asks for no grants")
+    }
+
     async fn resource_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
         unreachable!("review asks for no resource access")
     }

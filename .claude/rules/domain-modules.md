@@ -71,7 +71,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   adds the roles a kind lacks, leaving an existing role as stored; a declared role an operator
   deletes returns at the next declaration), `AuthzWrite`
   (grant/revoke/creator grant/drop resource) and `AuthzQuery` (actions, resources, holders,
-  a kind's roles) over `authz-svc`'s internal edge; editing or deleting a role is `Service`
+  a kind's roles, a principal's grants on a kind) over `authz-svc`'s internal edge; editing or deleting a role is `Service`
   methods, not on the wire. A principal is a player or a service client (a client
   write is checked through `accountsapi::ClientDirectory`). A deleted player's grants and global roles are
   purged on the `player-purge` schedule, a deleted client's (`client.deleted`) on the same fire
