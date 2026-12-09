@@ -154,7 +154,10 @@ The portal's writes (force unlock, branch protection, New repository) are made w
 token, so that client's global lore role must hold `admin` and `create-repo` besides `read`: `admin` lets loreserver
 release another owner's lock and protect a branch, `create-repo` lets lore register a new repository. A
 repository made by New repository is registered under the service client, so the creator grant goes to that client,
-not to the operator; operators grant access to people on the authz page.
+not to the operator. Operators grant per-repository access on the repository's Access tab (Add User… / Change
+role… / Remove, with the preset roles viewer, developer, lead and admin, and authz's
+creator; `repo-creator` acts only globally and is not
+offered on a repository); the authz page remains for clients and global roles.
 
 The admin provider shares this token cache: a refusal either one meets holds for both until the sweep period has
 passed (`modules/lore/src/token.rs`).

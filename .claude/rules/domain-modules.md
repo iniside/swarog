@@ -99,7 +99,9 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   before the name, and never conflicts (names are not unique; Lore owns that): unknown id NotFound, pending row
   Unavailable, the stored name a no-op. Marking a row granted, renaming a granted one and deleting a granted one each
   emit durable `lore.repository_changed` (`registered`/`renamed`/`unregistered`) in the same transaction. `list`
-  pages the granted rows on which the caller holds `read`.
+  pages the granted rows on which the caller holds `read`. The admin Access tab shows a repository's holders by name
+  with their role and its actions, never a global role; Add User… / Change role… / Remove write the grant through
+  `AuthzWrite` and work with no loreserver, and lore also resolves accounts' `ClientDirectory` to name client holders.
   Every authz error passes through (an unreachable authz is Unavailable, never allow); a caller is a player
   or a service client, each authorized as itself. `LORE_LOGIN_AUDIENCE` (the token audience of the Lore CLI's
   and the Lore portal's login clients) is required: unset fails `migrate`; blank, malformed, web or `swarog` fails `init`
