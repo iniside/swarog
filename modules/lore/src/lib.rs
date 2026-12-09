@@ -167,7 +167,7 @@ impl Lore {
             env,
             catalog: OnceLock::new(),
             server: OnceLock::new(),
-            catalog_state: Arc::new(CatalogState::new("lore resource kind not declared yet".into())),
+            catalog_state: Arc::new(CatalogState::new("lore resource kind and roles not declared yet".into())),
             server_state: Arc::new(CatalogState::new("lore resource server not declared yet".into())),
             declaring: Mutex::new(None),
             bridge: OnceLock::new(),

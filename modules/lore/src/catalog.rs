@@ -150,7 +150,7 @@ where
 {
     let actions: Vec<String> = ACTIONS.iter().map(|action| action.to_string()).collect();
     let roles = role_decls();
-    until_done("resource kind", state, sleep, || async {
+    until_done("resource kind and roles", state, sleep, || async {
         catalog.declare_kind(KIND.into(), OWNER.into(), actions.clone()).await?;
         catalog.declare_roles(KIND.into(), OWNER.into(), roles.clone()).await
     })

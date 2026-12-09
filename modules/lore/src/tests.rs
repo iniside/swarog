@@ -49,6 +49,8 @@ struct FakeCatalog {
     order: Mutex<Vec<&'static str>>,
     role_answers: Mutex<VecDeque<Result<(), Error>>>,
     role_calls: Mutex<Vec<(String, String, Vec<RoleDecl>)>>,
+    /// The lore readiness verdict at the time of each `declare_roles` call.
+    role_ready: Mutex<Vec<Result<(), String>>>,
 }
 
 impl FakeCatalog {
@@ -77,6 +79,7 @@ impl FakeCatalog {
             order: Mutex::new(Vec::new()),
             role_answers: Mutex::new(VecDeque::new()),
             role_calls: Mutex::new(Vec::new()),
+            role_ready: Mutex::new(Vec::new()),
         })
     }
 }
@@ -108,6 +111,8 @@ impl AuthzCatalog for FakeCatalog {
         self.server_answers.lock().unwrap().pop_front().unwrap_or(Ok(()))
     }
     async fn declare_roles(&self, kind: String, owner: String, roles: Vec<RoleDecl>) -> Result<(), Error> {
+        let verdict = verdict(self.ready.get()).await;
+        self.role_ready.lock().unwrap().push(verdict);
         self.role_calls.lock().unwrap().push((kind, owner, roles));
         self.order.lock().unwrap().push("roles");
         self.role_answers.lock().unwrap().pop_front().unwrap_or(Ok(()))
@@ -407,7 +412,8 @@ async fn the_roles_are_declared_after_the_kind_and_a_failure_retries() {
 #[tokio::test]
 async fn readiness_stays_red_while_the_roles_are_undeclared() {
     let fake = FakeCatalog::with_role_answers([Err(Error::conflict("held"))]);
-    let (_ctx, module, _ready) = wired(fake.clone());
+    let (_ctx, module, ready) = wired(fake.clone());
+    let _ = fake.ready.set(ready);
     let mut naps = 0;
     catalog::declare_until_done(&*fake, &module.catalog_state, |_| {
         naps += 1;
@@ -416,6 +422,11 @@ async fn readiness_stays_red_while_the_roles_are_undeclared() {
     })
     .await;
     assert_eq!(naps, 1);
+    // The roles call itself ran with the kind declared; readiness must already be red then, so
+    // one loop for both (not a kind loop that turns it green, then a roles loop) is pinned.
+    let during = fake.role_ready.lock().unwrap().clone();
+    assert_eq!(during.len(), 2, "one failed call, one retry");
+    assert_eq!(during[0], Err("lore resource kind and roles not declared yet".into()), "red while the roles call is pending, kind already accepted");
 }
 
 const AUDIENCE: &str = "https://lore.example.com";
@@ -549,7 +560,7 @@ async fn no_lore_variable_declares_no_resource_server_and_adds_no_check() {
     }
     assert!(module.declaring.lock().unwrap().as_ref().is_some_and(|task| task.is_finished()), "the task ended");
     module.stop(&ctx).await.unwrap();
-    assert_eq!(*fake.order.lock().unwrap(), vec!["kind", "roles"], "the kind and nothing else");
+    assert_eq!(*fake.order.lock().unwrap(), vec!["kind", "roles"], "the kind and its roles, no server");
 }
 
 #[tokio::test]

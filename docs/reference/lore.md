@@ -110,7 +110,7 @@ push-protected), `admin` (lead + owner, admin, migrate, obliterate), and the glo
 only). A repository's creator holds authz's `creator` role. `lore-catalog` is green once the kind and the roles
 are both declared.
 
-Define a role holding lore's create-repository action and grant it globally to repository creators;
+Grant `repo-creator` globally to repository creators;
 `creator_role = owner` applies to the repositories they create. Readers get a per-repository grant (resource =
 the repository's 32-hex id). A reader can clone; a push is refused by loreserver with
 `Not authorized to access repository`.
@@ -120,7 +120,7 @@ the repository's 32-hex id). A reader can clone; a push is refused by loreserver
 For loreserver's own calls, create in the portal a confidential client holding `client_credentials` with its
 **Default audience** set to `LORE_AUDIENCE`: Lore's request names no target, so the default stands in. The
 client's Lore config must list no scopes: `/token` refuses any `scope` parameter with `invalid_scope`. The
-client needs lore's creator role as a global role in authz to register repositories. Its token carries the
+client needs the global `repo-creator` role in authz to register repositories. Its token carries the
 server's `root_domains`.
 ## The event bridge
 

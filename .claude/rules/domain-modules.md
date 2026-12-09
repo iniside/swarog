@@ -85,8 +85,10 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
 - **lore** — the Swarog side of a Lore server (`modules/lore`, `cmd/lore-svc`, schema `lore`); no player op; an
   admin provider in `PROVIDER_SLOT`; it serves the registry and user lookups as `lore.user.v1` gRPC on its router
   (`modules/lore/src/grpc.rs`), each caller's bearer token checked by accounts' `TokenVerifier`. `start` declares kind
-  `lore` (nine actions, `modules/lore/src/catalog.rs`) with authz in the background, retrying with a backoff
-  capped at 30 s; the `/readyz` check `lore-catalog` is red until it lands and `start` never waits. A
+  `lore` (nine actions, `modules/lore/src/catalog.rs`) plus the four preset roles (viewer/developer/lead/admin) and
+  the global `repo-creator` via `declare_roles`, each only when absent (a deleted one returns), with authz in the
+  background, retrying with a backoff capped at 30 s; the `/readyz` check `lore-catalog` is red until both the
+  kind and the roles land and `start` never waits. A
   repository is Lore's 16-byte id (authz resource: 32 lowercase hex) plus a name; lore keeps no permission
   table. `register` needs the global `create-repo`, inserts the row first and grants the creator role only
   to the inserting caller, then marks the row `granted`; it answers Ok only for a granted row (an id under
