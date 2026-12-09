@@ -706,6 +706,9 @@ pub authzapi::ResourceAccess::Granted
 pub authzapi::ResourceAccess::Granted::audience: alloc::string::String
 pub authzapi::ResourceAccess::Granted::grant: authzapi::ResourceGrant
 pub authzapi::ResourceAccess::Granted::root_domains: alloc::vec::Vec<alloc::string::String>
+pub authzapi::ResourceAccess::Listing
+pub authzapi::ResourceAccess::Listing::audience: alloc::string::String
+pub authzapi::ResourceAccess::Listing::root_domains: alloc::vec::Vec<alloc::string::String>
 pub authzapi::ResourceAccess::NotAResource
 impl core::clone::Clone for authzapi::ResourceAccess
 pub fn authzapi::ResourceAccess::clone(&self) -> Self

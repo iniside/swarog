@@ -853,6 +853,32 @@ impl Store {
         }))
     }
 
+    /// Whether the principal's role on at least one resource of the kind answers `action` by
+    /// [`ROLE_ANSWER`]; false for a player or client recorded as deleted. The principal's columns
+    /// lead `grants_principal_idx`.
+    pub(crate) async fn holds_on_any_resource(
+        &self,
+        kind: &str,
+        principal_kind: &str,
+        principal_id: &str,
+        action: &str,
+    ) -> Result<bool, sqlx::Error> {
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM authz.grants h \
+             JOIN authz.roles r ON r.kind = h.kind AND r.name = h.role \
+             JOIN authz.kinds k ON k.kind = h.kind \
+             WHERE h.principal_kind = $1 AND h.principal_id = $2 AND h.kind = $3 AND {NOT_PURGED} \
+             AND $4::text = ANY({ROLE_ANSWER}))"
+        );
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(principal_kind)
+            .bind(principal_id)
+            .bind(kind)
+            .bind(action)
+            .fetch_one(&self.pool)
+            .await
+    }
+
     /// Whether `action` is in the kind's catalog, and whether the principal's global role holds
     /// it; `None` when the kind is undeclared.
     pub(crate) async fn action_scope(

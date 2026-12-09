@@ -404,8 +404,8 @@ fn wildcard(kind: &str, permission: &[&str]) -> ResourceAccess {
     ResourceAccess::Granted { audience: format!("https://{kind}.example"), root_domains: root_domains_of(kind), grant }
 }
 
-/// The global role alone answers, cut to the server's actions and the current catalog, as a
-/// grant on the wildcard; a role on one resource grants nothing.
+/// The global role answers first, cut to the server's actions and the current catalog, as a
+/// grant on the wildcard; a role on one resource holding the required action is only Listing.
 #[tokio::test]
 async fn audience_access_grants_the_global_role_on_the_wildcard() {
     let Some(pool) = test_pool().await else { return };
@@ -422,11 +422,55 @@ async fn audience_access_grants_the_global_role_on_the_wildcard() {
     assert_eq!(audience_access(&svc, user(&p), &audience).await, wildcard(&kind, &["read", "write"]));
     let respelled = format!("HTTPS://{}.EXAMPLE/", kind.to_uppercase());
     assert_eq!(audience_access(&svc, client("svc-a"), &respelled).await, wildcard(&kind, &["read", "write"]));
-    assert_eq!(audience_access(&svc, client("svc-b"), &audience).await, ResourceAccess::Denied, "a resource role");
+    assert_eq!(audience_access(&svc, client("svc-b"), &audience).await, listing(&kind), "a resource role");
     assert_eq!(audience_access(&svc, client("svc-c"), &audience).await, ResourceAccess::Denied, "no role");
 
     declare(&svc, &kind, &["admin", "create-repo", "read"]).await;
     assert_eq!(audience_access(&svc, client("svc-a"), &audience).await, wildcard(&kind, &["read"]));
+    cleanup(&pool, &[&kind], &[]).await;
+}
+
+fn listing(kind: &str) -> ResourceAccess {
+    ResourceAccess::Listing { audience: format!("https://{kind}.example"), root_domains: root_domains_of(kind) }
+}
+
+/// Without a global role that answers, a role on one resource whose actions, in the current
+/// catalog, hold the required action is Listing; one that lacks it, no grant, and a client authz
+/// recorded as deleted are Denied.
+#[tokio::test]
+async fn audience_access_lists_for_a_role_on_one_resource() {
+    let Some(pool) = test_pool().await else { return };
+    let _purge = crate::tests::PURGE_LOCK.lock().await;
+    let (_ctx, svc) = wired(&pool, Some(&[])).await;
+    let (kind, _) = served_kind(&svc, &pool, "aud-list").await;
+    svc.create_role(&kind, "viewer", strings(&["read"])).await.unwrap();
+    svc.create_role(&kind, "writer", strings(&["admin", "write"])).await.unwrap();
+    plant_client_grant(&pool, &kind, "abc", "svc-v", "viewer").await;
+    plant_client_grant(&pool, &kind, "abc", "svc-w", "writer").await;
+    plant_client_global_role(&pool, &kind, "svc-w", "writer").await;
+    let gone = format!("svc-gone-{kind}");
+    plant_client_grant(&pool, &kind, "abc", &gone, "viewer").await;
+    let audience = format!("https://{kind}.example");
+    assert_eq!(audience_access(&svc, client(&gone), &audience).await, listing(&kind), "before the delete");
+    let mut tx = pool.begin().await.unwrap();
+    svc.store.plant_purged_client_tx(&mut tx, &gone).await.unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(audience_access(&svc, client("svc-v"), &audience).await, listing(&kind));
+    let p = unique_player(&pool).await;
+    sqlx::query(
+        "INSERT INTO authz.grants (kind, resource, principal_kind, principal_id, role) VALUES ($1, 'def', 'user', $2, 'viewer')",
+    )
+    .bind(&kind)
+    .bind(&p)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audience_access(&svc, user(&p), &audience).await, listing(&kind), "a player");
+    assert_eq!(audience_access(&svc, client("svc-w"), &audience).await, ResourceAccess::Denied, "no read anywhere");
+    assert_eq!(audience_access(&svc, client("svc-n"), &audience).await, ResourceAccess::Denied, "no grant");
+    assert_eq!(audience_access(&svc, client(&gone), &audience).await, ResourceAccess::Denied, "a deleted client");
+    let _ = sqlx::query("DELETE FROM authz.purged_clients WHERE client_id = $1").bind(&gone).execute(&pool).await;
     cleanup(&pool, &[&kind], &[]).await;
 }
 

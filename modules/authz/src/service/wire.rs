@@ -350,7 +350,18 @@ impl AuthzQuery for Service {
         let (catalog, global, _) = self.held_on_server(&stored.kind, (principal_kind, &principal_id), None).await?;
         let server = &stored.server;
         let Some(permission) = server_permission(server, catalog, &[global]) else {
-            return Ok(ResourceAccess::Denied);
+            let action = &server.required_action;
+            let on_one = server.actions.contains(action)
+                && self
+                    .store
+                    .holds_on_any_resource(&stored.kind, principal_kind, &principal_id, action)
+                    .await
+                    .map_err(internal)?;
+            if !on_one {
+                return Ok(ResourceAccess::Denied);
+            }
+            let root_domains = server.root_domains.clone();
+            return Ok(ResourceAccess::Listing { audience: server.audience.clone(), root_domains });
         };
         let grant = ResourceGrant { resource_id: server.resource_wildcard.clone(), permission };
         let root_domains = server.root_domains.clone();

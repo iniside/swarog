@@ -291,6 +291,10 @@ pub enum ResourceAccess {
     NotAResource,
     /// The principal does not hold the server's `required_action` where the question asks.
     Denied,
+    /// [`AuthzQuery::audience_access`] only: the principal holds the server's `required_action`
+    /// on at least one resource of its kind, not on every one. A token for it has `aud` `audience`
+    /// and `root_domains` and carries no resource: it may list, never read.
+    Listing { audience: String, root_domains: Vec<String> },
     /// A token for the resource or audience has `aud` `audience` and carries `grant`;
     /// `root_domains` are the server's.
     Granted { audience: String, root_domains: Vec<String>, grant: ResourceGrant },
@@ -588,9 +592,12 @@ pub trait AuthzQuery: Send + Sync {
     /// audiences: [`ResourceAccess::NotAResource`] when no declared server has it. Else the
     /// actions `principal`'s global role holds on that server's kind that are in the server's
     /// `actions` and the kind's current catalog, in catalog order: Granted when they hold
-    /// `required_action`, else [`ResourceAccess::Denied`]; a role on one resource counts for
-    /// nothing here. A Granted answer carries the server's declared `audience` and
-    /// `root_domains` and a grant on its `resource_wildcard`. Checked first: `principal` as [`AuthzQuery::resource_access`]
+    /// `required_action`. Else [`ResourceAccess::Listing`] when the principal's role on at least
+    /// one resource of the kind holds `required_action` there, within the server's `actions`
+    /// and the current catalog; a deleted player or client authz has recorded holds none. Else
+    /// [`ResourceAccess::Denied`]. A Granted answer carries the server's declared `audience` and
+    /// `root_domains` and a grant on its `resource_wildcard`, a Listing answer the same audience
+    /// and root domains. Checked first: `principal` as [`AuthzQuery::resource_access`]
     /// checks it, then an `audience` over [`MAX_RESOURCE_AUDIENCE_BYTES`] is Invalid.
     #[retry_safe]
     async fn audience_access(

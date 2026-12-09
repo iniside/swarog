@@ -61,6 +61,10 @@ pub(crate) enum TokenError {
     ExpiredToken,
     /// The database failed; never folded into a client error.
     Unavailable,
+    /// authz answered a list-only token (`authzapi::ResourceAccess::Listing`), which this path
+    /// does not mint: `server_error` on `/token`, Forbidden on the bridge's mint. Logged where
+    /// it is answered.
+    ListOnly,
 }
 
 impl IntoResponse for TokenError {
@@ -78,6 +82,7 @@ impl IntoResponse for TokenError {
             TokenError::AccessDenied => (StatusCode::BAD_REQUEST, "access_denied"),
             TokenError::ExpiredToken => (StatusCode::BAD_REQUEST, "expired_token"),
             TokenError::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable"),
+            TokenError::ListOnly => (StatusCode::INTERNAL_SERVER_ERROR, "server_error"),
         };
         let mut resp = no_store((status, Json(serde_json::json!({ "error": error }))).into_response());
         if self == (TokenError::InvalidClient { basic: true }) {
@@ -326,6 +331,10 @@ async fn exchange_grant(
         Ok(ResourceAccess::Granted { audience, root_domains, grant }) => ResourceAnswer { audience, root_domains, grant },
         Ok(ResourceAccess::NotAResource) => return Err(TokenError::InvalidTarget),
         Ok(ResourceAccess::Denied) => return Err(TokenError::AccessDenied),
+        Ok(ResourceAccess::Listing { audience, .. }) => {
+            tracing::error!(%audience, "token: authz answered a resource with a list-only token");
+            return Err(TokenError::ListOnly);
+        }
         Err(e) => return Err(unavailable("authz resource access", e)),
     };
     let mut tx = svc.store.pool.begin().await.map_err(|e| unavailable("exchange transaction", e))?;
@@ -473,6 +482,10 @@ async fn service_token(
         Ok(ResourceAccess::Granted { audience, root_domains, grant }) => ResourceAnswer { audience, root_domains, grant },
         Ok(ResourceAccess::NotAResource) => return Err(TokenError::InvalidTarget),
         Ok(ResourceAccess::Denied) => return Err(TokenError::AccessDenied),
+        Ok(ResourceAccess::Listing { audience, .. }) => {
+            tracing::error!(%audience, "token: authz answered a list-only token, which this grant does not mint");
+            return Err(TokenError::ListOnly);
+        }
         Err(e) => return Err(unavailable("authz service access", e)),
     };
     let now = Tokens::unix_now();
@@ -516,7 +529,9 @@ fn wire_error(e: TokenError) -> Error {
     match e {
         TokenError::InvalidClient { .. } | TokenError::UnauthorizedClient => Error::unauthorized("client refused"),
         TokenError::InvalidTarget => Error::invalid("audience names no resource server"),
-        TokenError::AccessDenied => Error::forbidden("the client holds no access to the audience"),
+        TokenError::AccessDenied | TokenError::ListOnly => {
+            Error::forbidden("the client holds no access to the audience")
+        }
         TokenError::Unavailable => Error::unavailable("service token unavailable"),
         other => {
             tracing::error!(?other, "token: the client credentials path answered an error it never makes");

@@ -97,7 +97,8 @@ async fn a_deleted_client_is_refused() {
     assert_eq!((refusal.status, refusal.msg.as_str()), (Status::Unauthorized, "client refused"));
 }
 
-/// A client holding no lore role authz admits gets no token, so no `urc-*`: `Forbidden`. An
+/// A client holding no lore role authz admits, or one authz lets only list, gets no token, so no
+/// `urc-*`: `Forbidden`. An
 /// audience no resource server has is `Invalid`, as is a padded one, refused before authz.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_without_access_or_an_unknown_audience_gets_no_token() {
@@ -106,6 +107,8 @@ async fn a_client_without_access_or_an_unknown_audience_gets_no_token() {
     let (_ctx, svc, fake, client_id) = setup(&pool, Answer::Access(ResourceAccess::Denied)).await;
 
     let denied = mint(&svc, &client_id, SECRET, &audience).await.unwrap_err();
+    fake.answer(Answer::Access(ResourceAccess::Listing { audience: audience.clone(), root_domains: Vec::new() }));
+    let listed = mint(&svc, &client_id, SECRET, &audience).await.unwrap_err();
     fake.answer(Answer::Access(ResourceAccess::NotAResource));
     let unknown = mint(&svc, &client_id, SECRET, &audience).await.unwrap_err();
     let asked = fake.asked_audience().len();
@@ -115,10 +118,11 @@ async fn a_client_without_access_or_an_unknown_audience_gets_no_token() {
     delete_client(&pool, &client_id).await;
 
     assert_eq!(denied.status, Status::Forbidden);
+    assert_eq!(listed.status, Status::Forbidden, "a list-only answer is no token for the bridge");
     assert_eq!(unknown.status, Status::Invalid);
     assert_eq!(padded.status, Status::Invalid);
     assert_eq!(belled.status, Status::Invalid);
-    assert_eq!((asked, asked_after), (2, 2), "a padded or control-character audience never reaches authz");
+    assert_eq!((asked, asked_after), (3, 3), "a padded or control-character audience never reaches authz");
 }
 
 /// authz is asked outside the mint's transaction, which re-checks the client: a client deleted

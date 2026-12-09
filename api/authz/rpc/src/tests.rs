@@ -214,7 +214,11 @@ async fn resource_access_round_trips_every_answer_over_the_edge() {
         root_domains: vec!["lore.example".into(), "example.net".into()],
         grant: ResourceGrant { resource_id: "urc-0a1b".into(), permission: vec!["read".into(), "write".into()] },
     };
-    for answer in [ResourceAccess::NotAResource, ResourceAccess::Denied, granted] {
+    let listing = ResourceAccess::Listing {
+        audience: "https://lore.example".into(),
+        root_domains: vec!["lore.example".into(), "example.net".into()],
+    };
+    for answer in [ResourceAccess::NotAResource, ResourceAccess::Denied, granted, listing] {
         let served = query(Ok(answer.clone()));
         let (_, client, running) = over_edge(catalog(Ok(())), served.clone()).await;
 
@@ -236,7 +240,9 @@ async fn audience_access_round_trips_every_answer_over_the_edge() {
         root_domains: vec!["lore.example".into()],
         grant: ResourceGrant { resource_id: "urc-*".into(), permission: vec!["read".into()] },
     };
-    for answer in [ResourceAccess::NotAResource, ResourceAccess::Denied, granted] {
+    let listing =
+        ResourceAccess::Listing { audience: AUDIENCE.into(), root_domains: vec!["lore.example".into()] };
+    for answer in [ResourceAccess::NotAResource, ResourceAccess::Denied, granted, listing] {
         let served = query(Ok(answer.clone()));
         let (_, client, running) = over_edge(catalog(Ok(())), served.clone()).await;
 
