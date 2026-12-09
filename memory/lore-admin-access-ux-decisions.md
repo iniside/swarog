@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 9570e57a-08e4-4e5a-b854-e693d5fd8c3d
-  modified: 2026-12-09T14:59:10.725Z
+  modified: 2026-12-09T15:54:41.688Z
 ---
 
 Owner decisions 2026-12-08 (after using the live admin on Hetzner):
@@ -20,3 +20,5 @@ Owner decisions 2026-12-08 (after using the live admin on Hetzner):
 
 **Why:** the first real use of the admin panel failed on usability, not function.
 **How to apply:** the Lore access plan follows these; this overrides the UILayout mockup's global-role + overrides model (update the mockup with the change). Related: [[lore-integration-decisions]], [[follow-uilayout-mockup-faithfully]], [[hetzner-installer-test-host]].
+
+2026-12-09 (Step 5 review): Change role / Remove act only while the holder still has the role the operator saw (checked grant/revoke added to `AuthzWrite`); Add User refuses a principal who already holds a role on the repository (points to Change role…), never silently replaces it. Applies to the player Repositories tab too.

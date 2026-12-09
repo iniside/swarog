@@ -176,6 +176,39 @@ column and the overrides link (`:28-29`, `:1460`, `:1472`, `:1521-1535`) rewritt
 refused.
 (d) `[opus core-implementer]`.
 
+### Step 5b: checked grant and revoke on `AuthzWrite` [opus core-implementer]
+
+Owner decision 2026-12-09 (Step 5 review, options 2A and 3A): Change role and Remove act only while the holder still
+has the role the operator saw, and Add User refuses a principal who already holds a role on the repository.
+
+(a) `api/authz/api/src/lib.rs:370` `AuthzWrite` gains two `#[retry_safe]` ops, carried through `authzrpc`,
+`modules/authz/src/wire.rs` and `service.rs`:
+- `grant_checked(kind, resource, principal, expected: Option<String>, role)`: with `expected` None it writes only when
+  the principal holds no role on the resource; with `Some(r)` only while the role is `r`. Otherwise Conflict with a
+  named code (one for "already holds a role", one for "the role changed"). Same principal, kind and role checks as
+  `grant`. The check and the write are one statement or one transaction (`store.rs:573` `upsert_grant_tx` today
+  replaces unconditionally).
+- `revoke_checked(kind, resource, principal, shown: String)`: wraps the existing `Service::revoke_shown`
+  (`service.rs:734`); a grant no longer `shown` (or absent) is Conflict "the role changed".
+(b) A lost update across two operators; an Add User that silently replaces a creator's role.
+(c) authz tests for each branch (absent/held/changed); public-api baseline, conformance policy rows and goldens as in
+Step 1b; every `AuthzWrite` fake gets the two methods. `verifyctl --fast`.
+(d) `[opus core-implementer]`.
+
+### Step 5c: the Access tab uses the checked ops [opus core-implementer]
+
+(a) `modules/lore/src/admin.rs` `write_access`: Add User calls `grant_checked(.., None, role)` and maps the
+"already holds a role" Conflict to a field error on the player field pointing to Change role…; Change role calls
+`grant_checked(.., Some(shown), role)` and Remove `revoke_checked(.., shown)`, `shown` taken from the row item;
+"the role changed" answers a message asking to reload.
+(b) Steps 2A/3A above.
+(c) Tests in `modules/lore/src/tests/admin.rs`: Add on a holder is refused and writes nothing; Change/Remove after a
+concurrent change are refused and write nothing; the happy paths still pass. Docs: the lore paragraph of
+`.claude/rules/domain-modules.md` and `docs/reference/lore.md`.
+(d) `[opus core-implementer]`.
+
+Step 6 writes through the same checked ops.
+
 ### Step 6: player Repositories tab: Add Repository, Remove, Can create repositories [opus core-implementer]
 
 (a) `modules/lore/src/admin.rs`: a tab on kind `player` (`Point::EntityTab`, pattern
