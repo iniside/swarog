@@ -403,6 +403,39 @@ impl core::marker::Unpin for authzapi::authz_write_rpc::DropResourceResponse
 impl core::marker::UnsafeUnpin for authzapi::authz_write_rpc::DropResourceResponse
 impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_write_rpc::DropResourceResponse
 impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_write_rpc::DropResourceResponse
+pub struct authzapi::authz_write_rpc::GrantCheckedRequest
+pub authzapi::authz_write_rpc::GrantCheckedRequest::expected: core::option::Option<alloc::string::String>
+pub authzapi::authz_write_rpc::GrantCheckedRequest::kind: alloc::string::String
+pub authzapi::authz_write_rpc::GrantCheckedRequest::principal: authzapi::Principal
+pub authzapi::authz_write_rpc::GrantCheckedRequest::resource: alloc::string::String
+pub authzapi::authz_write_rpc::GrantCheckedRequest::role: alloc::string::String
+impl serde_core::ser::Serialize for authzapi::authz_write_rpc::GrantCheckedRequest
+pub fn authzapi::authz_write_rpc::GrantCheckedRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for authzapi::authz_write_rpc::GrantCheckedRequest
+pub fn authzapi::authz_write_rpc::GrantCheckedRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for authzapi::authz_write_rpc::GrantCheckedRequest
+impl core::marker::Freeze for authzapi::authz_write_rpc::GrantCheckedRequest
+impl core::marker::Send for authzapi::authz_write_rpc::GrantCheckedRequest
+impl core::marker::Sync for authzapi::authz_write_rpc::GrantCheckedRequest
+impl core::marker::Unpin for authzapi::authz_write_rpc::GrantCheckedRequest
+impl core::marker::UnsafeUnpin for authzapi::authz_write_rpc::GrantCheckedRequest
+impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_write_rpc::GrantCheckedRequest
+impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_write_rpc::GrantCheckedRequest
+pub struct authzapi::authz_write_rpc::GrantCheckedResponse
+pub authzapi::authz_write_rpc::GrantCheckedResponse::err: alloc::string::String
+pub authzapi::authz_write_rpc::GrantCheckedResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for authzapi::authz_write_rpc::GrantCheckedResponse
+pub fn authzapi::authz_write_rpc::GrantCheckedResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for authzapi::authz_write_rpc::GrantCheckedResponse
+pub fn authzapi::authz_write_rpc::GrantCheckedResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for authzapi::authz_write_rpc::GrantCheckedResponse
+impl core::marker::Freeze for authzapi::authz_write_rpc::GrantCheckedResponse
+impl core::marker::Send for authzapi::authz_write_rpc::GrantCheckedResponse
+impl core::marker::Sync for authzapi::authz_write_rpc::GrantCheckedResponse
+impl core::marker::Unpin for authzapi::authz_write_rpc::GrantCheckedResponse
+impl core::marker::UnsafeUnpin for authzapi::authz_write_rpc::GrantCheckedResponse
+impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_write_rpc::GrantCheckedResponse
+impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_write_rpc::GrantCheckedResponse
 pub struct authzapi::authz_write_rpc::GrantCreatorRequest
 pub authzapi::authz_write_rpc::GrantCreatorRequest::kind: alloc::string::String
 pub authzapi::authz_write_rpc::GrantCreatorRequest::principal: authzapi::Principal
@@ -466,6 +499,38 @@ impl core::marker::Unpin for authzapi::authz_write_rpc::GrantResponse
 impl core::marker::UnsafeUnpin for authzapi::authz_write_rpc::GrantResponse
 impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_write_rpc::GrantResponse
 impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_write_rpc::GrantResponse
+pub struct authzapi::authz_write_rpc::RevokeCheckedRequest
+pub authzapi::authz_write_rpc::RevokeCheckedRequest::kind: alloc::string::String
+pub authzapi::authz_write_rpc::RevokeCheckedRequest::principal: authzapi::Principal
+pub authzapi::authz_write_rpc::RevokeCheckedRequest::resource: alloc::string::String
+pub authzapi::authz_write_rpc::RevokeCheckedRequest::shown: alloc::string::String
+impl serde_core::ser::Serialize for authzapi::authz_write_rpc::RevokeCheckedRequest
+pub fn authzapi::authz_write_rpc::RevokeCheckedRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for authzapi::authz_write_rpc::RevokeCheckedRequest
+pub fn authzapi::authz_write_rpc::RevokeCheckedRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for authzapi::authz_write_rpc::RevokeCheckedRequest
+impl core::marker::Freeze for authzapi::authz_write_rpc::RevokeCheckedRequest
+impl core::marker::Send for authzapi::authz_write_rpc::RevokeCheckedRequest
+impl core::marker::Sync for authzapi::authz_write_rpc::RevokeCheckedRequest
+impl core::marker::Unpin for authzapi::authz_write_rpc::RevokeCheckedRequest
+impl core::marker::UnsafeUnpin for authzapi::authz_write_rpc::RevokeCheckedRequest
+impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_write_rpc::RevokeCheckedRequest
+impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_write_rpc::RevokeCheckedRequest
+pub struct authzapi::authz_write_rpc::RevokeCheckedResponse
+pub authzapi::authz_write_rpc::RevokeCheckedResponse::err: alloc::string::String
+pub authzapi::authz_write_rpc::RevokeCheckedResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for authzapi::authz_write_rpc::RevokeCheckedResponse
+pub fn authzapi::authz_write_rpc::RevokeCheckedResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for authzapi::authz_write_rpc::RevokeCheckedResponse
+pub fn authzapi::authz_write_rpc::RevokeCheckedResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for authzapi::authz_write_rpc::RevokeCheckedResponse
+impl core::marker::Freeze for authzapi::authz_write_rpc::RevokeCheckedResponse
+impl core::marker::Send for authzapi::authz_write_rpc::RevokeCheckedResponse
+impl core::marker::Sync for authzapi::authz_write_rpc::RevokeCheckedResponse
+impl core::marker::Unpin for authzapi::authz_write_rpc::RevokeCheckedResponse
+impl core::marker::UnsafeUnpin for authzapi::authz_write_rpc::RevokeCheckedResponse
+impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_write_rpc::RevokeCheckedResponse
+impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_write_rpc::RevokeCheckedResponse
 pub struct authzapi::authz_write_rpc::RevokeRequest
 pub authzapi::authz_write_rpc::RevokeRequest::kind: alloc::string::String
 pub authzapi::authz_write_rpc::RevokeRequest::principal: authzapi::Principal
@@ -499,8 +564,10 @@ impl core::panic::unwind_safe::RefUnwindSafe for authzapi::authz_write_rpc::Revo
 impl core::panic::unwind_safe::UnwindSafe for authzapi::authz_write_rpc::RevokeResponse
 pub const authzapi::authz_write_rpc::METHOD_DROP_RESOURCE: &str
 pub const authzapi::authz_write_rpc::METHOD_GRANT: &str
+pub const authzapi::authz_write_rpc::METHOD_GRANT_CHECKED: &str
 pub const authzapi::authz_write_rpc::METHOD_GRANT_CREATOR: &str
 pub const authzapi::authz_write_rpc::METHOD_REVOKE: &str
+pub const authzapi::authz_write_rpc::METHOD_REVOKE_CHECKED: &str
 pub const authzapi::authz_write_rpc::REGISTRY_KEY: &str
 pub fn authzapi::authz_write_rpc::describe() -> opsapi::DescribeManifest
 pub fn authzapi::authz_write_rpc::operations(alloc::rcs::arc::Arc<(dyn authzapi::AuthzWrite + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
@@ -832,11 +899,13 @@ impl core::marker::Unpin for authzapi::RoleInfo
 impl core::marker::UnsafeUnpin for authzapi::RoleInfo
 impl core::panic::unwind_safe::RefUnwindSafe for authzapi::RoleInfo
 impl core::panic::unwind_safe::UnwindSafe for authzapi::RoleInfo
+pub const authzapi::ALREADY_GRANTED: &str
 pub const authzapi::AUDIENCE_TAKEN: &str
 pub const authzapi::CLIENT_DELETED: &str
 pub const authzapi::CREATOR_ROLE: &str
 pub const authzapi::DEFAULT_PAGE_LIMIT: u32
 pub const authzapi::FULL_CATALOG_ROLE: &str
+pub const authzapi::GRANT_CHANGED: &str
 pub const authzapi::KIND_OWNED_ELSEWHERE: &str
 pub const authzapi::MALFORMED_PLAYER_ID: &str
 pub const authzapi::MAX_ACTIONS: usize
@@ -882,8 +951,10 @@ pub fn authzapi::AuthzQuery::roles<'life0, 'async_trait>(&'life0 self, alloc::st
 pub trait authzapi::AuthzWrite: core::marker::Send + core::marker::Sync
 pub fn authzapi::AuthzWrite::drop_resource<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzWrite::grant<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::Principal, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn authzapi::AuthzWrite::grant_checked<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::Principal, core::option::Option<alloc::string::String>, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzWrite::grant_creator<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::Principal) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzWrite::revoke<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::Principal) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn authzapi::AuthzWrite::revoke_checked<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::Principal, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::check_actions(&str, &[alloc::string::String]) -> core::result::Result<(), opsapi::Error>
 pub fn authzapi::check_name(&str, &str) -> core::result::Result<(), opsapi::Error>
 pub fn authzapi::is_resource_id_digit(u8) -> bool

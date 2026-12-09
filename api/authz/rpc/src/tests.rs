@@ -35,6 +35,9 @@ impl AuthzCatalog for Catalog {
     }
 }
 
+/// One `grants_of` call as the peer received it: principal, kind, cursor and limit.
+type GrantsOfCall = (Principal, String, Option<String>, u32);
+
 /// An `AuthzQuery` that keeps each resource or audience access question and answers `answer`,
 /// each `roles` kind, answering `roles`, and each `grants_of` question, answering `grants`.
 struct Query {
@@ -42,7 +45,7 @@ struct Query {
     answer: Result<ResourceAccess, Error>,
     kinds_seen: Mutex<Vec<String>>,
     roles: Result<Vec<RoleInfo>, Error>,
-    grants_seen: Mutex<Vec<(Principal, String, Option<String>, u32)>>,
+    grants_seen: Mutex<Vec<GrantsOfCall>>,
     grants: Result<GrantsPage, Error>,
 }
 

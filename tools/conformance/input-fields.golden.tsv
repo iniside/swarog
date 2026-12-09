@@ -53,6 +53,12 @@ authz.grant	principal.id	wire
 authz.grant	principal.kind	wire
 authz.grant	resource	wire
 authz.grant	role	wire
+authz.grantChecked	expected	wire
+authz.grantChecked	kind	wire
+authz.grantChecked	principal.id	wire
+authz.grantChecked	principal.kind	wire
+authz.grantChecked	resource	wire
+authz.grantChecked	role	wire
 authz.grantCreator	kind	wire
 authz.grantCreator	principal.id	wire
 authz.grantCreator	principal.kind	wire
@@ -78,6 +84,11 @@ authz.revoke	kind	wire
 authz.revoke	principal.id	wire
 authz.revoke	principal.kind	wire
 authz.revoke	resource	wire
+authz.revokeChecked	kind	wire
+authz.revokeChecked	principal.id	wire
+authz.revokeChecked	principal.kind	wire
+authz.revokeChecked	resource	wire
+authz.revokeChecked	shown	wire
 authz.roles	kind	wire
 characters.create	class	external
 characters.create	name	external

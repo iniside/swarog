@@ -16,8 +16,8 @@ use accountsapi::{ClientDirectory, ClientSummary, Directory};
 use async_trait::async_trait;
 use authzapi::{
     check_actions, check_name, Actions, AuthzCatalog, AuthzQuery, AuthzWrite, Holder, HoldersPage, Principal,
-    PrincipalKind, ResourceAccess, ResourceGrant, ResourceServer, Resources, AUDIENCE_TAKEN, CLIENT_DELETED,
-    CREATOR_ROLE, FULL_CATALOG_ROLE, KIND_OWNED_ELSEWHERE, MALFORMED_PLAYER_ID,
+    PrincipalKind, ResourceAccess, ResourceGrant, ResourceServer, Resources, ALREADY_GRANTED, AUDIENCE_TAKEN,
+    CLIENT_DELETED, CREATOR_ROLE, FULL_CATALOG_ROLE, GRANT_CHANGED, KIND_OWNED_ELSEWHERE, MALFORMED_PLAYER_ID,
     MAX_CURSOR_BYTES, MAX_PAGE_LIMIT, MAX_PRINCIPAL_ID_BYTES, MAX_RESOURCE_AUDIENCE_BYTES, MAX_RESOURCE_BYTES,
     MAX_RESOURCE_URL_BYTES, PLAYER_DELETED, RESOURCE_DROPPED, RESOURCE_TEMPLATE_OVERLAPS, UNKNOWN_ACTION,
     UNKNOWN_CLIENT, UNKNOWN_KIND, UNKNOWN_PLAYER, UNKNOWN_ROLE,
@@ -91,6 +91,16 @@ fn action_set(mut actions: Vec<String>) -> Result<Vec<String>, Error> {
     check_actions("actions", &actions)?;
     actions.sort_unstable();
     Ok(actions)
+}
+
+/// What a grant write checks the principal's current role on the resource against.
+pub(crate) enum Held {
+    /// Nothing: the write replaces whatever role the principal holds.
+    Any,
+    /// The principal holds no role there.
+    Nothing,
+    /// The principal holds this role there.
+    Role(String),
 }
 
 /// The kind and stored id of a principal a write names: a `User`'s canonical uuid or a
@@ -489,19 +499,24 @@ impl Service {
         Ok(())
     }
 
-    /// `grant` with `role`, or `grant_creator` with `None`: the kind's creator role.
+    /// `grant` with `role`, or `grant_creator` with `None`: the kind's creator role. `held`
+    /// is what the write checks the principal's current role on the resource against.
     async fn grant_role(
         &self,
         kind: String,
         resource: String,
         principal: Principal,
         role: Option<String>,
+        held: Held,
     ) -> Result<(), Error> {
         check_name("kind", &kind)?;
         check_resource(&resource)?;
         let (principal_kind, principal_id) = write_principal(&principal)?;
         if let Some(role) = &role {
             check_name("role", role)?;
+        }
+        if let Held::Role(expected) = &held {
+            check_name("expected", expected)?;
         }
         self.require_principal(principal_kind, &principal_id).await?;
 
@@ -516,11 +531,47 @@ impl Service {
             return Err(Error::conflict(RESOURCE_DROPPED));
         }
         self.refuse_purged(&mut tx, principal_kind, &principal_id).await?;
-        self.store
-            .upsert_grant_tx(&mut tx, &kind, &resource, stored_kind(principal_kind), &principal_id, &role)
-            .await
-            .map_err(internal)?;
+        let stored = stored_kind(principal_kind);
+        let wrote = match &held {
+            Held::Any => {
+                self.store
+                    .upsert_grant_tx(&mut tx, &kind, &resource, stored, &principal_id, &role)
+                    .await
+                    .map_err(internal)?;
+                true
+            }
+            Held::Nothing => self
+                .store
+                .insert_grant_absent_tx(&mut tx, &kind, &resource, stored, &principal_id, &role)
+                .await
+                .map_err(internal)?,
+            Held::Role(expected) => self
+                .store
+                .change_grant_tx(&mut tx, &kind, &resource, stored, &principal_id, expected, &role)
+                .await
+                .map_err(internal)?,
+        };
+        if !wrote {
+            let code = if matches!(held, Held::Nothing) { ALREADY_GRANTED } else { GRANT_CHANGED };
+            return Err(Error::conflict(code));
+        }
         tx.commit().await.map_err(internal)
+    }
+
+    /// [`AuthzWrite::revoke_checked`]: the grant goes only while its role is `shown`.
+    pub(crate) async fn revoke_checked_role(
+        &self,
+        kind: &str,
+        resource: &str,
+        principal: &Principal,
+        shown: &str,
+    ) -> Result<(), Error> {
+        check_name("shown", shown)?;
+        if self.delete_grant(kind, resource, principal, Some(shown)).await? {
+            Ok(())
+        } else {
+            Err(Error::conflict(GRANT_CHANGED))
+        }
     }
 
     /// Creates a role of `kind` holding `actions`; its revision. A name the kind already has is

@@ -87,6 +87,7 @@ fn wire_methods_are_distinct_and_retry_safe() {
             "authz.declareRoles",
             "authz.dropResource",
             "authz.grant",
+            "authz.grantChecked",
             "authz.grantCreator",
             "authz.grantsOf",
             "authz.holders",
@@ -94,6 +95,7 @@ fn wire_methods_are_distinct_and_retry_safe() {
             "authz.resourceAccess",
             "authz.resourcesFor",
             "authz.revoke",
+            "authz.revokeChecked",
             "authz.roles",
         ]
     );

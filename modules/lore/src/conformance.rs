@@ -99,6 +99,14 @@ impl AuthzWrite for NoAuthz {
         Err(Error::unavailable("no authz in the conformance run"))
     }
 
+    async fn grant_checked(&self, _: String, _: String, _: Principal, _: Option<String>, _: String) -> Result<(), Error> {
+        Err(Error::unavailable("no authz in the conformance run"))
+    }
+
+    async fn revoke_checked(&self, _: String, _: String, _: Principal, _: String) -> Result<(), Error> {
+        Err(Error::unavailable("no authz in the conformance run"))
+    }
+
     async fn grant_creator(&self, _: String, _: String, _: Principal) -> Result<(), Error> {
         Err(Error::unavailable("no authz in the conformance run"))
     }

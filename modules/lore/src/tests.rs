@@ -192,6 +192,14 @@ impl AuthzWrite for Unused {
         unreachable!("the kind loop writes no grant")
     }
 
+    async fn grant_checked(&self, _: String, _: String, _: Principal, _: Option<String>, _: String) -> Result<(), Error> {
+        unreachable!("the kind loop writes no grant")
+    }
+
+    async fn revoke_checked(&self, _: String, _: String, _: Principal, _: String) -> Result<(), Error> {
+        unreachable!("the kind loop writes no grant")
+    }
+
     async fn grant_creator(&self, _: String, _: String, _: Principal) -> Result<(), Error> {
         unreachable!("the kind loop writes no grant")
     }
@@ -797,6 +805,14 @@ impl AuthzWrite for FakeAuthz {
     }
 
     async fn revoke(&self, _: String, _: String, _: Principal) -> Result<(), Error> {
+        unreachable!("the registry revokes nothing")
+    }
+
+    async fn grant_checked(&self, _: String, _: String, _: Principal, _: Option<String>, _: String) -> Result<(), Error> {
+        unreachable!("the registry writes no checked grant")
+    }
+
+    async fn revoke_checked(&self, _: String, _: String, _: Principal, _: String) -> Result<(), Error> {
         unreachable!("the registry revokes nothing")
     }
 

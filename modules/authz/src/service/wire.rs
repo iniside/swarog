@@ -130,15 +130,31 @@ impl AuthzCatalog for Service {
 #[async_trait]
 impl AuthzWrite for Service {
     async fn grant(&self, kind: String, resource: String, principal: Principal, role: String) -> Result<(), Error> {
-        self.grant_role(kind, resource, principal, Some(role)).await
+        self.grant_role(kind, resource, principal, Some(role), Held::Any).await
     }
 
     async fn revoke(&self, kind: String, resource: String, principal: Principal) -> Result<(), Error> {
         self.delete_grant(&kind, &resource, &principal, None).await.map(drop)
     }
 
+    async fn grant_checked(
+        &self,
+        kind: String,
+        resource: String,
+        principal: Principal,
+        expected: Option<String>,
+        role: String,
+    ) -> Result<(), Error> {
+        let held = expected.map_or(Held::Nothing, Held::Role);
+        self.grant_role(kind, resource, principal, Some(role), held).await
+    }
+
+    async fn revoke_checked(&self, kind: String, resource: String, principal: Principal, shown: String) -> Result<(), Error> {
+        self.revoke_checked_role(&kind, &resource, &principal, &shown).await
+    }
+
     async fn grant_creator(&self, kind: String, resource: String, principal: Principal) -> Result<(), Error> {
-        self.grant_role(kind, resource, principal, None).await
+        self.grant_role(kind, resource, principal, None, Held::Any).await
     }
 
     async fn drop_resource(&self, kind: String, resource: String) -> Result<(), Error> {

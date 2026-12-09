@@ -1700,6 +1700,14 @@ impl AuthzWrite for RoleAuthz {
         unreachable!("the Access tab gives no creator grant")
     }
 
+    async fn grant_checked(&self, _: String, _: String, _: Principal, _: Option<String>, _: String) -> Result<(), Error> {
+        unreachable!("these tests write no checked grant")
+    }
+
+    async fn revoke_checked(&self, _: String, _: String, _: Principal, _: String) -> Result<(), Error> {
+        unreachable!("these tests write no checked revoke")
+    }
+
     async fn drop_resource(&self, _: String, _: String) -> Result<(), Error> {
         unreachable!("the Access tab drops no resource")
     }
