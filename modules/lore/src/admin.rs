@@ -1571,9 +1571,12 @@ pub(crate) fn add_user_form(roles: &[RoleInfo], repo: &str) -> FormSpec {
     access_form(vec![player, role_field(roles)], "Add", format!("Add a user to {repo}"))
 }
 
-/// Change role of the holder `name` on the repository `repo`: one of `roles`, `current` first.
+/// Change role of the holder `name` on the repository `repo`: one of `roles`, `current` first
+/// when it is one of them. A role not offered (`repo-creator`, which authz's own page can grant on a
+/// repository, or one since deleted) is no default, since a default must be one of the choices.
 pub(crate) fn change_role_form(roles: &[RoleInfo], current: &str, name: &str, repo: &str) -> FormSpec {
-    let role = Field { default: Some(role_label(current)), ..role_field(roles) };
+    let default = roles.iter().any(|r| r.name == current).then(|| role_label(current));
+    let role = Field { default, ..role_field(roles) };
     access_form(vec![role], "Save", format!("Change the role of {name} on {repo}"))
 }
 

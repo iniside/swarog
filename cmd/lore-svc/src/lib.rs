@@ -9,7 +9,8 @@ use lifecycle::{Module, ProcessWiring};
 /// lore-svc hosts lore and fills its `authz` and `accounts` dependencies with `remote::Stub`s
 /// that dial authz-svc and accounts-svc over the QUIC edge: `Lore::requires` declares both and
 /// its `init` resolves the catalog, write and query capabilities under the `authz` keys, and the
-/// token verifier and player directory under the `accounts` keys, that the stubs `provide`.
+/// token verifier, the player and client directories and, with the event bridge configured, the
+/// service-token mint under the `accounts` keys, that the stubs `provide`.
 pub fn modules(wiring: &ProcessWiring) -> Vec<Box<dyn Module>> {
     vec![
         Box::new(metrics::Metrics::new()), // core-infra: mounts GET /metrics + contributes the record layer

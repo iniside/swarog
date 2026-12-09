@@ -1873,6 +1873,15 @@ async fn add_change_and_remove_write_the_repository_grant_through_authz_with_no_
         panic!("a form")
     };
     assert_eq!(of_client.title, Some(format!("Change the role of Bridge service on {name}")), "a client by name");
+    assert!(form_spec_errors(&change).is_empty(), "{:?}", form_spec_errors(&change));
+    for held in ["repo-creator", "gone"] {
+        let item = access_item(held, &player("p1"));
+        let Then::Form(form) = admin.prepare(prep(ACCESS_CHANGE, entity.clone(), Some(&item))).await.unwrap() else {
+            panic!("a form")
+        };
+        assert!(form_spec_errors(&form).is_empty(), "{held}: {:?}", form_spec_errors(&form));
+        assert_eq!(form.fields[0].default, None, "{held} is not offered, so it is no default");
+    }
     let gone = access_item("viewer", &player("p8"));
     let Then::Confirm(remove_gone) = admin.prepare(prep(ACCESS_REMOVE, entity.clone(), Some(&gone))).await.unwrap()
     else {

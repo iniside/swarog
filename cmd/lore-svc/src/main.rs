@@ -4,7 +4,8 @@
 //! lore owns schema `lore`, so this process needs a DB pool and thus hosts the durable-events
 //! plane (app-owned, DB ⇒ plane). It dials authz-svc for lore's authz capabilities: the
 //! catalog its resource kind is declared in, grant writes and queries; and accounts-svc for the
-//! token verifier and the player directory.
+//! token verifier, the player and client directories and, with the event bridge configured, the
+//! service-token mint.
 //!
 //! It hosts NO gateway (FrontDoor). Its HTTP port serves the infra surface (`/healthz`,
 //! `/readyz`, `/metrics`) and lore's `lore.user.v1` gRPC services, which gateway-svc
