@@ -9,7 +9,8 @@
 //!
 //! Every `loreapi::Player` probe runs the op on a `LorePlayer` with no bridge and an authz that
 //! answers Unavailable, as a player: within the cap `create` and `delete` reach the missing
-//! loreserver and `list` reaches authz, each answering Unavailable; past it only the field's own
+//! loreserver and `list` reaches authz, each answering Unavailable, and `members` and
+//! `add_member` reach the unreachable database, answering Internal; past it only the field's own
 //! check answers `Invalid`.
 
 use std::collections::BTreeMap;
@@ -48,6 +49,12 @@ pub const MAX_DESCRIPTION_BYTES: usize = loreapi::MAX_DESCRIPTION_BYTES;
 /// A `list` cursor.
 #[doc(hidden)]
 pub const MAX_CURSOR_BYTES: usize = loreapi::MAX_CURSOR_BYTES;
+/// A handle `add_member` takes.
+#[doc(hidden)]
+pub const MAX_HANDLE_BYTES: usize = loreapi::MAX_HANDLE_BYTES;
+/// A role `add_member` takes.
+#[doc(hidden)]
+pub const MAX_ROLE_BYTES: usize = loreapi::MAX_ROLE_BYTES;
 
 /// The cap every `cp.invoke` input value meets before `LoreAdmin::invoke` reads anything.
 #[doc(hidden)]
@@ -134,6 +141,30 @@ pub fn conformance_list_cursor_rejected(len: usize) -> bool {
     player_rejected(|p| async move { p.list(as_player(), format!("o:{}", "a".repeat(len - 2)), 10).await })
 }
 
+/// A `len`-digit repository id; at [`ID_HEX_BYTES`] `members` reaches the unreachable database.
+#[doc(hidden)]
+pub fn conformance_members_repository_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.members(as_player(), hex(len)).await })
+}
+
+/// A `len`-digit repository id with a valid handle and role.
+#[doc(hidden)]
+pub fn conformance_add_member_repository_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.add_member(as_player(), hex(len), "a#1234".to_string(), "viewer".to_string()).await })
+}
+
+/// A `len`-byte handle with a valid repository id and role.
+#[doc(hidden)]
+pub fn conformance_add_member_handle_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.add_member(as_player(), id(), "a".repeat(len), "viewer".to_string()).await })
+}
+
+/// A `len`-byte role with a valid repository id and handle.
+#[doc(hidden)]
+pub fn conformance_add_member_role_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.add_member(as_player(), id(), "a#1234".to_string(), "a".repeat(len)).await })
+}
+
 fn as_player() -> Identity {
     Identity::player("conformance")
 }
@@ -164,6 +195,7 @@ where
             bridge: None,
             client: LazyClient::default(),
             public_client: None,
+            players: Arc::new(NoAuthz),
         }
     };
     matches!(rt.block_on(op(player)), Err(e) if e.status == opsapi::Status::Invalid)

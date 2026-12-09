@@ -1,7 +1,7 @@
 //! `loreapi` — the lore module's PURE, transport-free contract under the `lore` prefix: the
 //! wire-only [`Revisions`] capability, which reads a Lore repository's branches and history from
 //! loreserver for a trusted peer, and the player-facing [`Player`] capability, which lists,
-//! creates and deletes the caller's repositories. `#[rpc]` generates their transport-free surface
+//! creates and deletes the caller's repositories and manages their members. `#[rpc]` generates their transport-free surface
 //! into the child `revisions_rpc` and `player_rpc` modules; the edge-dependent glue lives in the
 //! sibling `lorerpc`.
 //!
@@ -38,6 +38,12 @@ pub const MAX_DESCRIPTION_BYTES: usize = 4096;
 /// Bytes of a [`Player::list`] cursor; a longer one is Invalid.
 pub const MAX_CURSOR_BYTES: usize = 514;
 
+/// Bytes of a player's `Name#1234` handle, as accounts caps it; a longer one is Invalid.
+pub const MAX_HANDLE_BYTES: usize = 133;
+
+/// Bytes of a role name, as authz caps a name; a longer one is Invalid.
+pub const MAX_ROLE_BYTES: usize = 64;
+
 /// A repository the caller can read, with the lore actions it holds there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Repository {
@@ -66,6 +72,25 @@ pub struct Created {
     pub public: bool,
     /// Empty unless the repository stayed private against the request.
     pub note: String,
+}
+
+/// A player holding a role on a repository.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Member {
+    /// The player's id, which names the member in a later member write.
+    pub player: String,
+    /// The player's `Name#1234` handle.
+    pub handle: String,
+    pub role: String,
+}
+
+/// The answer of [`Player::members`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Members {
+    /// Ordered by handle.
+    pub members: Vec<Member>,
+    /// The roles the caller may give a member, presets first in level order, then the others by name.
+    pub grantable: Vec<String>,
 }
 
 /// A live branch as loreserver answers it.
@@ -120,7 +145,7 @@ pub trait Revisions: Send + Sync {
 
 /// The player-facing repository capability. Every op is `POST` with its arguments in the body,
 /// and needs a player identity. Without a configured loreserver, `create` and `delete` are
-/// Unavailable; `list` needs none.
+/// Unavailable; `list`, `members` and `add_member` need none.
 #[rpc(prefix = "lore")]
 #[async_trait]
 pub trait Player: Send + Sync {
@@ -144,6 +169,23 @@ pub trait Player: Send + Sync {
     #[http(verb = "POST", path = "/lore/repositories/{id}/delete", auth = "player", success = 204,
            path_args(repository = "id"))]
     async fn delete(&self, identity: Identity, repository: String, confirm_name: String) -> Result<(), Error>;
+
+    /// The players holding a role on `repository`, and the roles the caller may give. The caller
+    /// needs `admin` or `owner` there (else Forbidden); a repository the caller cannot read is
+    /// NotFound.
+    #[http(verb = "POST", path = "/lore/repositories/{id}/members/list", auth = "player", success = 200,
+           path_args(repository = "id"))]
+    #[retry_safe]
+    async fn members(&self, identity: Identity, repository: String) -> Result<Members, Error>;
+
+    /// Gives the player whose handle is `handle` the role `role` on `repository`, under the
+    /// rules of [`Player::members`]. A preset role above the caller's own level, a role holding
+    /// `owner` without the caller holding `owner`, and any role outside the presets without
+    /// `owner` are Forbidden; an unknown handle, or a role that cannot be given on a
+    /// repository, is Invalid; a player who already holds a role there is Conflict.
+    #[http(verb = "POST", path = "/lore/repositories/{id}/members", auth = "player", success = 201,
+           path_args(repository = "id"))]
+    async fn add_member(&self, identity: Identity, repository: String, handle: String, role: String) -> Result<Member, Error>;
 }
 
 #[cfg(test)]
@@ -161,5 +203,7 @@ mod tests {
         assert_eq!(MAX_NAME_BYTES, 255);
         assert_eq!(MAX_DESCRIPTION_BYTES, 4096);
         assert_eq!(MAX_CURSOR_BYTES, 514);
+        assert_eq!(MAX_HANDLE_BYTES, 133);
+        assert_eq!(MAX_ROLE_BYTES, 64);
     }
 }

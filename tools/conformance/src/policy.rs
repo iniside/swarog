@@ -274,11 +274,15 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("inventory.listCharacter", "character_id", External), Opaque { rationale: "opaque character UUID authorized through characters::Ownership" }),
         (key("lore.branchHead", "branch", Wire), Validated { cap: lore::conformance::ID_HEX_BYTES, basis: "lore's Revisions::branch_head refuses this branch with Invalid unless it is exactly 32 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lore branch head branch\" CapCase drives the op itself on the loreapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
         (key("lore.branchHead", "repository", Wire), Validated { cap: lore::conformance::ID_HEX_BYTES, basis: "lore's Revisions::branch_head refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lore branch head repository\" CapCase drives the op itself on the loreapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
+        (key("lore.addMember", "handle", External), Validated { cap: lore::conformance::MAX_HANDLE_BYTES, basis: "lore's Player::add_member refuses a handle over loreapi::MAX_HANDLE_BYTES (pinned at compile time to accountsapi::MAX_HANDLE_BYTES) with Invalid as its first check after the player identity, before the id check, any statement, authz or the accounts lookup; the handle goes to accounts' find_by_handle only, bound and never interpolated. The \"lore add member handle\" CapCase drives the op itself as a player with no reachable database: at the cap it answers Internal from the registration read, over it Invalid" }),
+        (key("lore.addMember", "repository", External), Validated { cap: lore::conformance::ID_HEX_BYTES, basis: "lore's Player::add_member refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, after the handle and role caps and before any statement or authz call. The \"lore add member repository\" CapCase drives the op itself as a player with no reachable database, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
+        (key("lore.addMember", "role", External), Validated { cap: lore::conformance::MAX_ROLE_BYTES, basis: "lore's Player::add_member refuses a role over loreapi::MAX_ROLE_BYTES (pinned at compile time to authzapi::MAX_NAME_BYTES) with Invalid after the handle cap and before the id check, any statement or authz; a role is then only matched against the kind's offered roles, never written unless it is one. The \"lore add member role\" CapCase drives the op itself as a player with no reachable database: at the cap it answers Internal from the registration read, over it Invalid" }),
         (key("lore.create", "description", External), Validated { cap: lore::conformance::MAX_DESCRIPTION_BYTES, basis: "lore's Player::create refuses a description over loreapi::MAX_DESCRIPTION_BYTES or holding a NUL with Invalid, after the name check and before the loreserver client, authz or the intent write; the description goes to loreserver only. The \"lore create description\" CapCase drives the op itself as a player with no bridge: at the cap it answers Unavailable, over it Invalid" }),
         (key("lore.create", "name", External), Validated { cap: lore::conformance::MAX_NAME_BYTES, basis: "lore's Player::create runs service::check_name first, the same check register uses: an empty name, one over loreapi::MAX_NAME_BYTES or one holding a control character is Invalid before the loreserver client, authz or the intent write; the name is bound, never interpolated. The \"lore create name\" CapCase drives the op itself as a player with no bridge: at the cap it answers Unavailable, over it Invalid" }),
         (key("lore.delete", "confirm_name", External), Validated { cap: lore::conformance::MAX_NAME_BYTES, basis: "lore's Player::delete refuses a confirm name over loreapi::MAX_NAME_BYTES with Invalid after the id check and before the loreserver client or any statement; it is only compared with the stored name, never written. The \"lore delete confirm name\" CapCase drives the op itself as a player with no bridge: at the cap it answers Unavailable, over it Invalid" }),
         (key("lore.delete", "repository", External), Validated { cap: lore::conformance::ID_HEX_BYTES, basis: "lore's Player::delete refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as its first check after the player identity, before the loreserver client or any statement. The \"lore delete repository\" CapCase drives the op itself as a player with no bridge, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
         (key("lore.list", "cursor", External), Validated { cap: lore::conformance::MAX_CURSOR_BYTES, basis: "lore's Player::list refuses a cursor over loreapi::MAX_CURSOR_BYTES with Invalid before Service::list parses it, asks authz or reads a row; a parsed cursor is an authz page cursor or a repository id, bound and never interpolated. The \"lore list cursor\" CapCase drives the op itself as a player with a well-formed cursor and an authz that answers Unavailable: at the cap it answers Unavailable, over it Invalid" }),
+        (key("lore.members", "repository", External), Validated { cap: lore::conformance::ID_HEX_BYTES, basis: "lore's Player::members refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as its first check after the player identity, before any statement or authz call. The \"lore members repository\" CapCase drives the op itself as a player with no reachable database, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
         (key("lore.mergedHeads", "candidates", Wire), Validated { cap: lore::conformance::REVISION_HEX_BYTES, basis: "lore's Revisions::merged_heads refuses more than loreapi::MAX_CANDIDATES candidates with Invalid, and each candidate unless it is exactly 64 lowercase hex characters, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lore merged heads candidate\" CapCase drives the op itself with one candidate of the probed length, every other field valid, so at 64 bytes it is not Invalid and over it, and one byte under it, Invalid; the \"lore merged heads candidate count\" CapCase drives it with MAX_CANDIDATES valid candidates (not Invalid) and one more (Invalid)" }),
         (key("lore.mergedHeads", "head", Wire), Validated { cap: lore::conformance::REVISION_HEX_BYTES, basis: "lore's Revisions::merged_heads refuses this head with Invalid unless it is exactly 64 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lore merged heads head\" CapCase drives the op itself on the loreapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
         (key("lore.mergedHeads", "repository", Wire), Validated { cap: lore::conformance::ID_HEX_BYTES, basis: "lore's Revisions::merged_heads refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lore merged heads repository\" CapCase drives the op itself on the loreapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
@@ -2143,8 +2147,9 @@ fn lore() -> Entry {
             (
                 Convention::InputByteCaps,
                 // Each case runs the op itself (a Revisions or Player op, or the admin invoke) with no
-                // loreserver (a list probe with an authz that is down): within the cap it passes its
-                // checks and answers Unavailable, over it
+                // loreserver (a list probe with an authz that is down, a member probe with no
+                // reachable database): within the cap it passes its checks and answers Unavailable
+                // (Internal for a member probe), over it
                 // (and, for an id of one admitted length, one byte under it) the field's own check
                 // answers Invalid.
                 Stance::Applies(Fixture::InputByteCaps(vec![
@@ -2255,6 +2260,42 @@ fn lore() -> Entry {
                         credential: None,
                         proves: &[("lore.list", "cursor")],
                         probe: Arc::new(lore::conformance::conformance_list_cursor_rejected),
+                    },
+                    CapCase {
+                        name: "lore members repository",
+                        cap: lore::conformance::ID_HEX_BYTES,
+                        exact: true,
+                        writer: None,
+                        credential: None,
+                        proves: &[("lore.members", "repository")],
+                        probe: Arc::new(lore::conformance::conformance_members_repository_rejected),
+                    },
+                    CapCase {
+                        name: "lore add member repository",
+                        cap: lore::conformance::ID_HEX_BYTES,
+                        exact: true,
+                        writer: None,
+                        credential: None,
+                        proves: &[("lore.addMember", "repository")],
+                        probe: Arc::new(lore::conformance::conformance_add_member_repository_rejected),
+                    },
+                    CapCase {
+                        name: "lore add member handle",
+                        cap: lore::conformance::MAX_HANDLE_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("lore.addMember", "handle")],
+                        probe: Arc::new(lore::conformance::conformance_add_member_handle_rejected),
+                    },
+                    CapCase {
+                        name: "lore add member role",
+                        cap: lore::conformance::MAX_ROLE_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("lore.addMember", "role")],
+                        probe: Arc::new(lore::conformance::conformance_add_member_role_rejected),
                     },
                     CapCase {
                         name: "cp.invoke lore input value",

@@ -1,4 +1,5 @@
-//! The player-facing repository ops (`loreapi::Player`): list, create and delete. Create and
+//! The player-facing repository ops (`loreapi::Player`): list, create and delete, and the member
+//! ops of `members.rs`. Create and
 //! delete call loreserver with the bridge's service token after writing the player's intent in
 //! `lore.repository_intents`; loreserver then registers or unregisters the repository with lore,
 //! and that callback acts as the intent's player (`service.rs`).
@@ -6,9 +7,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use accountsapi::Directory;
 use async_trait::async_trait;
 use authzapi::{AuthzQuery, AuthzWrite, Principal, PrincipalKind};
-use loreapi::{Created, Repository, RepositoryPage, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES};
+use loreapi::{Created, Member, Members, Repository, RepositoryPage, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES};
 use opsapi::{Error, Identity, Status};
 use tonic::Code;
 
@@ -46,6 +48,8 @@ pub(crate) struct LorePlayer {
     pub(crate) client: LazyClient,
     /// `LORE_PUBLIC_CLIENT_ID`: the anonymous client a public repository grants [`PUBLIC_ROLE`].
     pub(crate) public_client: Option<String>,
+    /// accounts' player lookups, which name a member by handle.
+    pub(crate) players: Arc<dyn Directory>,
 }
 
 fn player(identity: &Identity) -> Result<Principal, Error> {
@@ -212,5 +216,13 @@ impl loreapi::Player for LorePlayer {
         lore.delete_repository(&id)
             .await
             .map_err(|e| loreserver_error(e, MAY_NOT_UNREGISTER))
+    }
+
+    async fn members(&self, identity: Identity, repository: String) -> Result<Members, Error> {
+        self.list_members(player(&identity)?, repository).await
+    }
+
+    async fn add_member(&self, identity: Identity, repository: String, handle: String, role: String) -> Result<Member, Error> {
+        self.add(player(&identity)?, repository, handle, role).await
     }
 }

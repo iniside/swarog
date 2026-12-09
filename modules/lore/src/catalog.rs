@@ -9,15 +9,15 @@ use std::time::Duration;
 use authzapi::{AuthzCatalog, ResourceServer, RoleDecl};
 use opsapi::{Error, Status};
 
-use crate::service::{CREATE_REPO, READ};
+use crate::service::{ADMIN_ACTION, CREATE_REPO, OWNER_ACTION, READ};
 
 pub(crate) const KIND: &str = loreapi::AUTHZ_KIND;
 pub(crate) const OWNER: &str = "lore";
 pub(crate) const ACTIONS: [&str; 10] = [
     READ,
     "write",
-    "owner",
-    "admin",
+    OWNER_ACTION,
+    ADMIN_ACTION,
     "migrate",
     "push-protected",
     "obliterate",

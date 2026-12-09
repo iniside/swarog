@@ -648,20 +648,12 @@ impl LoreAdmin {
         let after = req.cursor.as_deref().map(parse_access_cursor).transpose()?;
         let resource = to_hex(&id);
         let mut held: BTreeMap<(String, String), AccessRow> = BTreeMap::new();
-        let mut cursor = None;
-        loop {
-            let page = self.access.query.holders(AUTHZ_KIND.into(), resource.clone(), cursor, MAX_PAGE_LIMIT).await?;
-            for holder in page.holders {
-                if self.is_anonymous(&holder.principal) {
-                    continue;
-                }
-                let row = AccessRow { principal: holder.principal, role: holder.role, actions: Vec::new() };
-                held.insert(access_key(&row.principal), row);
+        for holder in holders_on(self.access.query.as_ref(), &resource).await? {
+            if self.is_anonymous(&holder.principal) {
+                continue;
             }
-            match page.next {
-                Some(next) => cursor = Some(next),
-                None => break,
-            }
+            let row = AccessRow { principal: holder.principal, role: holder.role, actions: Vec::new() };
+            held.insert(access_key(&row.principal), row);
         }
         let total = held.len();
         let start = after.map_or(Bound::Unbounded, Bound::Excluded);
@@ -1439,7 +1431,7 @@ fn field_error(key: &str, message: &str) -> InvokeOutcome {
 }
 
 /// Whether `e` is authz's Conflict `code`.
-fn is_conflict(e: &Error, code: &str) -> bool {
+pub(crate) fn is_conflict(e: &Error, code: &str) -> bool {
     e.status == opsapi::Status::Conflict && e.msg == code
 }
 
@@ -2409,6 +2401,20 @@ pub(crate) fn visibility_body(held: Option<&str>, refused: Option<&str>) -> Pane
         banner,
         foot: Some(VISIBILITY_HELP.to_string()),
         ..PanelBody::new(Primitive::DataTable(table))
+    }
+}
+
+/// Every holder of a role on `resource`, read across authz's pages.
+pub(crate) async fn holders_on(query: &dyn AuthzQuery, resource: &str) -> Result<Vec<authzapi::Holder>, Error> {
+    let mut holders = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = query.holders(AUTHZ_KIND.into(), resource.to_string(), cursor, MAX_PAGE_LIMIT).await?;
+        holders.extend(page.holders);
+        match page.next {
+            Some(next) => cursor = Some(next),
+            None => return Ok(holders),
+        }
     }
 }
 

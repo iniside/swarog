@@ -78,6 +78,7 @@ mod default_role;
 mod event_log;
 mod grpc;
 mod leader;
+mod members;
 mod player;
 mod prune;
 mod reconcile;
@@ -353,6 +354,7 @@ impl Module for Lore {
             bridge: bridge.clone(),
             client: client::LazyClient::default(),
             public_client: public_client.clone(),
+            players: directory.clone(),
         });
         for op in loreapi::player_rpc::operations(player.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);

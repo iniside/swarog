@@ -123,7 +123,7 @@ party.kick,party.promote,party.setReady,party.heartbeat,\
 review.create,review.list,review.get,review.close,review.reopen,review.ready,\
 review.setReviewers,review.comment,review.resolve,review.review,review.viewed,\
 review.viewedFiles,\
-lore.list,lore.create,lore.delete";
+lore.list,lore.create,lore.delete,lore.members,lore.addMember";
 
 /// The well-known dev ROLES: `(name, policy)`. Seeded (FK order) BEFORE the keys.
 const DEV_SEED_ROLES: &[(&str, &str)] = &[

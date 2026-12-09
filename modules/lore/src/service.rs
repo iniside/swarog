@@ -36,6 +36,8 @@ use crate::store::{Marked, Registration, Renamed, RepositoryId, Store, CREATE_IN
 pub(crate) const CREATE_REPO: &str = "create-repo";
 /// The action that allows unregistering or renaming a repository.
 pub(crate) const OWNER_ACTION: &str = "owner";
+/// The action that, like [`OWNER_ACTION`], allows managing a repository's members.
+pub(crate) const ADMIN_ACTION: &str = "admin";
 /// The action a repository is listed for.
 pub(crate) const READ: &str = loreapi::READ_ACTION;
 /// Bytes of a repository name.

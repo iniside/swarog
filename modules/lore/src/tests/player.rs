@@ -254,21 +254,22 @@ async fn ops(loreserver: Loreserver, public: Option<&str>) -> Option<Ops> {
         bridge,
         client: LazyClient::default(),
         public_client: public.map(str::to_owned),
+        players: Arc::new(Unused),
     };
     Some(Ops { pool, authz, fake, player })
 }
 
-fn as_player(id: &str) -> Identity {
+pub(super) fn as_player(id: &str) -> Identity {
     Identity::player(id)
 }
 
-fn assert_refused<T: std::fmt::Debug>(answer: Result<T, Error>, status: Status, msg: &str) {
+pub(super) fn assert_refused<T: std::fmt::Debug>(answer: Result<T, Error>, status: Status, msg: &str) {
     let e = answer.expect_err("the op must refuse");
     assert_eq!((e.status, e.msg.as_str()), (status, msg), "{e:?}");
 }
 
 /// A granted repository named `name`.
-async fn insert_named(pool: &PgPool, id: &RepositoryId, name: &str) {
+pub(super) async fn insert_named(pool: &PgPool, id: &RepositoryId, name: &str) {
     sqlx::query("INSERT INTO lore.repositories (id, name, registered_by, granted) VALUES ($1, $2, 'p0', true)")
         .bind(&id[..])
         .bind(name)

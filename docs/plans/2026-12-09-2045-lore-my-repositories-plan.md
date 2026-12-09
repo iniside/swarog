@@ -178,6 +178,11 @@ review in the portal); the C# client; weles; admincheck; loreserver changes; ano
   a `loreapi::player_rpc` entry (its rpc-module hand-list refused the run without it) and a re-bless of
   `docs/reference/contract-golden/contracts.txt`; the `apikeys` test at `tests.rs:103` derives from the ops
   catalog and needed no edit.
+- Errata (step 4b1 implementation): `members` lists player holders only; a service client holding a role on the
+  repository (the anonymous client included) has no handle and stays on the admin Access tab. "Managing members needs
+  admin or owner" reads as holding the `admin` or the `owner` action there, global ones included. A role holding
+  `owner` is judged by its actions, so authz's creator role (whatever the kind's stored creator role is) needs `owner`
+  like any other.
 - (d) `[core-implementer]`, opus, effort medium, one per sub-step.
 
 ### Step 5: gateway-svc split wiring
