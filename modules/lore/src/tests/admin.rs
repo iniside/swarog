@@ -360,7 +360,7 @@ fn the_table_sorts_by_last_push_and_draws_pusher_stale_locks_and_dashes() {
     let anonymous = repo_row(2, Some(5), "beta");
     let never = repo_row(3, None, "gamma");
     let (pushed_id, anonymous_id) = (pushed.id, anonymous.id);
-    let body = repos_body(vec![pushed, anonymous, never], Some(3));
+    let body = repos_body(vec![pushed, anonymous, never], Some(3), &BTreeMap::new());
     let t = table(&body);
     let sorted: Vec<_> = t.columns.iter().filter(|c| c.sorted.is_some()).map(|c| (c.key.as_str(), c.sorted)).collect();
     assert_eq!(sorted, [("last_push", Some(SortDir::Desc))], "the arrow sits on Last push only");
@@ -404,7 +404,7 @@ fn the_table_sorts_by_last_push_and_draws_pusher_stale_locks_and_dashes() {
 fn a_full_page_has_a_cursor_on_its_last_row() {
     let rows: Vec<_> = (0..=crate::admin::PAGE_SIZE as u8).map(|i| repo_row(i, None, &format!("r{i:02}"))).collect();
     let last = rows[crate::admin::PAGE_SIZE - 1].clone();
-    let t = table(&repos_body(rows, None)).clone();
+    let t = table(&repos_body(rows, None, &BTreeMap::new())).clone();
     assert_eq!(t.rows.len(), crate::admin::PAGE_SIZE);
     assert_eq!(t.page.next_cursor, Some(cursor_of(&last)));
     assert_eq!(t.page.total, None);

@@ -45,6 +45,10 @@
 //! (optional, `bridge::health_target`) is loreserver's HTTP listener, its health check's target.
 //! `LORE_CLONE_HOST` (optional) is the host of the repository page's clone URL
 //! `lore://<host>/<name>`; unset, the page shows none, and a value that is not a bare host fails `init`.
+//! `LORE_PUBLIC_CLIENT_ID` (optional, blank = unset) is the anonymous client: a repository is public
+//! when that client holds `viewer` on it, which the repository's Access tab sets and the Repositories
+//! table shows. `init` checks only its format, since it cannot reach accounts in the split; a client
+//! accounts no longer knows shows as missing in the panel. Unset, the panel offers no toggle.
 //!
 //! Every `lore.*` event is also a `lore.events` row written in its transaction (`event_log.rs`),
 //! with no foreign key, so an unregister keeps its own event; the admin pages read it. Each
@@ -134,6 +138,8 @@ CREATE TABLE IF NOT EXISTS lore.billing_snapshots (
 /// The audience of the Lore CLI login client's tokens.
 const LOGIN_AUDIENCE_VAR: &str = "LORE_LOGIN_AUDIENCE";
 const CLONE_HOST_VAR: &str = "LORE_CLONE_HOST";
+/// The anonymous client whose `viewer` grant makes a repository public.
+const PUBLIC_CLIENT_VAR: &str = "LORE_PUBLIC_CLIENT_ID";
 
 /// Reads one process environment variable.
 type Env = Box<dyn Fn(&str) -> Option<OsString> + Send + Sync>;
@@ -235,6 +241,11 @@ impl Module for Lore {
         let bridge = bridge::config(&*self.env, server.as_ref())?;
         let health = bridge::health_target(&*self.env)?;
         let clone_host = clone_host(&*self.env)?;
+        let public_client = public_client(&*self.env)?;
+        match &public_client {
+            Some(id) => tracing::info!(client = %id, "lore: the anonymous client makes repositories public"),
+            None => tracing::info!("lore: LORE_PUBLIC_CLIENT_ID unset, so no repository can be made public"),
+        }
         match &server {
             Some(server) => tracing::info!(
                 audience = %server.audience,
@@ -303,7 +314,7 @@ impl Module for Lore {
         // No topology condition: the `cp.*` face serves it wherever lore runs.
         let (bridge, lead) = bridge.unzip();
         let access = admin::AccessDeps { query, write, players: directory, clients };
-        let mut admin = admin::LoreAdmin::new(pool, access, bridge, health, clone_host);
+        let mut admin = admin::LoreAdmin::new(pool, access, bridge, health, clone_host).with_public_client(public_client);
         if let Some(lead) = lead {
             admin = admin.leading_by(lead);
         }
@@ -343,6 +354,26 @@ impl Module for Lore {
         }
         Ok(())
     }
+}
+
+/// The anonymous client's id, read from [`PUBLIC_CLIENT_VAR`] through `env`: `None` when it is unset
+/// or blank, an error when it is not UTF-8, has surrounding whitespace or a control character, or is
+/// longer than a client id can be.
+fn public_client(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow::Result<Option<String>> {
+    let Some(raw) = env(PUBLIC_CLIENT_VAR) else {
+        return Ok(None);
+    };
+    let id = raw.into_string().map_err(|_| anyhow::anyhow!("invalid {PUBLIC_CLIENT_VAR}: value is not valid UTF-8"))?;
+    if id.trim().is_empty() {
+        return Ok(None);
+    }
+    if id.trim() != id || id.chars().any(char::is_control) {
+        anyhow::bail!("invalid {PUBLIC_CLIENT_VAR}: surrounding whitespace or a control character");
+    }
+    if id.len() > accountsapi::MAX_CLIENT_ID_BYTES {
+        anyhow::bail!("invalid {PUBLIC_CLIENT_VAR}: over {} bytes", accountsapi::MAX_CLIENT_ID_BYTES);
+    }
+    Ok(Some(id))
 }
 
 /// The clone URL's host, read from [`CLONE_HOST_VAR`] through `env`: `None` when it is unset, an

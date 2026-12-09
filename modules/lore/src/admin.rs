@@ -8,7 +8,11 @@
 //! the table-backed panels still draw.
 //! The health check goes to `LORE_HTTP_URL`, which needs no bridge.
 //! A repository's Access tab reads its holders and the kind's roles from authz and adds, changes and
-//! removes a holder through authz's checked grant writes; neither needs loreserver.
+//! removes a holder through authz's checked grant writes; neither needs loreserver. Its Visibility
+//! panel makes the repository public or private: public is the anonymous client
+//! (`LORE_PUBLIC_CLIENT_ID`) holding [`PUBLIC_ROLE`] there, written through the same checked writes,
+//! and that client never shows as a holder. The Repositories table reads its Visibility column from
+//! the anonymous client's grants.
 //! The Server instance page probes loreserver on each render and shows this replica's
 //! notification streams while it leads the bridge.
 
@@ -25,7 +29,7 @@ use futures::StreamExt;
 use accountsapi::{ClientDirectory, Directory};
 use authzapi::{AuthzQuery, AuthzWrite, Principal, PrincipalKind, RoleInfo, CREATOR_ROLE, MAX_PAGE_LIMIT};
 use controlplane::{
-    ago, ActionDecl, ActionPoint, Align, Cell, CellKind, Column, ConfirmSpec, ConfirmTone, ContributionDecl, DataTable,
+    ago, ActionDecl, ActionPoint, Align, Banner, Cell, CellKind, Column, ConfirmSpec, ConfirmTone, ContributionDecl, DataTable,
     Delta, Emphasis, EntityHeader, EntityKindDecl, EntityRef, Field, FieldKind, FilterDef, FilterKind, FormSpec,
     InvokeCall, InvokeOutcome, KpiTile, Layout, Link, Manifest, NavEntry, NavSection, Noun, PageDecl, PageInfo,
     Palette, PanelBody, PanelQuery, Point, PrepareCall, Primitive, PropertyList, Provider, ReasonReq, Role, Row,
@@ -178,6 +182,33 @@ pub(crate) const GLOBAL_ROLE_MANAGED: &str =
 /// The switch after the player's global role on lore changed since the form was shown.
 pub(crate) const GLOBAL_ROLE_CHANGED: &str = "This player's global role on lore changed since the tab was shown; \
      reload the tab and try again.";
+/// The Access tab's Visibility panel, a one-row table whose row offers the one action that
+/// applies: [`VISIBILITY_PUBLIC`] grants the anonymous client [`PUBLIC_ROLE`] on the repository
+/// while it holds none there, [`VISIBILITY_PRIVATE`] revokes [`PUBLIC_ROLE`] while it holds it. Two
+/// actions, so the `admin.action` record names the direction.
+pub(crate) const REPO_VISIBILITY: &str = "repo.visibility";
+pub(crate) const VISIBILITY_PUBLIC: &str = "repo.visibility.public";
+pub(crate) const VISIBILITY_PRIVATE: &str = "repo.visibility.private";
+pub(crate) const VISIBILITY: &str = "Visibility";
+/// The only role the panel gives the anonymous client: it reads, never writes.
+pub(crate) const PUBLIC_ROLE: &str = "viewer";
+pub(crate) const PUBLIC: &str = "Public";
+pub(crate) const PRIVATE: &str = "Private";
+pub(crate) const VISIBILITY_HELP: &str =
+    "Anyone can browse this repository in the portal without signing in. Cloning still needs access.";
+/// The panel, and a visibility write, with `LORE_PUBLIC_CLIENT_ID` unset.
+pub(crate) const PUBLIC_NOT_CONFIGURED: &str = "Anonymous browsing is not configured: LORE_PUBLIC_CLIENT_ID is unset \
+     on the lore module, so every repository stays private.";
+/// The panel when accounts no longer knows the configured anonymous client.
+pub(crate) const PUBLIC_CLIENT_MISSING: &str = "Anonymous client missing: the configured client no longer exists in \
+     accounts. Deleting the anonymous client makes every public repository private. Recreate the client, set \
+     LORE_PUBLIC_CLIENT_ID and make repositories public again.";
+/// A visibility write while the anonymous client holds another role than [`PUBLIC_ROLE`] there.
+pub(crate) const VISIBILITY_MANAGED: &str = "The anonymous client's role on this repository is managed on the \
+     Access control page; change it there.";
+/// A visibility write after the anonymous client's role there changed since the tab was shown.
+pub(crate) const VISIBILITY_CHANGED: &str = "This repository's visibility changed since the tab was shown; \
+     reload the tab and try again.";
 pub(crate) const FIELD_REPOSITORY: &str = "repository";
 /// A grant on a resource no granted repository row names: the `urc-*` wildcard, a pending or
 /// unregistered id.
@@ -266,6 +297,9 @@ pub(crate) struct LoreAdmin {
     lead: Option<Arc<Health>>,
     /// `LORE_CLONE_HOST`, the host of a repository's clone URL; `None` when unset.
     clone_host: Option<String>,
+    /// `LORE_PUBLIC_CLIENT_ID`, the anonymous client whose [`PUBLIC_ROLE`] grant makes a repository
+    /// public; `None` when unset.
+    public_client: Option<String>,
 }
 
 impl LoreAdmin {
@@ -276,10 +310,15 @@ impl LoreAdmin {
         health: Option<HealthTarget>,
         clone_host: Option<String>,
     ) -> LoreAdmin {
-        LoreAdmin { pool, access, bridge, client: LazyClient::default(), health, lead: None, clone_host }
+        LoreAdmin { pool, access, bridge, client: LazyClient::default(), health, lead: None, clone_host, public_client: None }
     }
 
     /// Shows the streams of the bridge whose lead `lead` records.
+    /// The provider with `client` as the anonymous client of the Visibility panel and column.
+    pub(crate) fn with_public_client(self, client: Option<String>) -> LoreAdmin {
+        LoreAdmin { public_client: client, ..self }
+    }
+
     pub(crate) fn leading_by(self, lead: Arc<Health>) -> LoreAdmin {
         LoreAdmin { lead: Some(lead), ..self }
     }
@@ -383,7 +422,12 @@ impl LoreAdmin {
         let rows = admin_reads::repositories(&mut conn, &query).await.map_err(db_error)?;
         let narrowed = search.is_some() || locks != LockFilter::Any;
         let total = if narrowed { None } else { Some(admin_reads::granted_count(&mut conn).await.map_err(db_error)?) };
-        Ok(repos_body(rows, total))
+        drop(conn);
+        let anonymous = match self.anonymous() {
+            Some(anonymous) => self.grants_of(&anonymous).await?,
+            None => BTreeMap::new(),
+        };
+        Ok(repos_body(rows, total, &anonymous))
     }
 
     /// Creates a repository on loreserver under two fresh random ids; lore's row appears once
@@ -607,6 +651,9 @@ impl LoreAdmin {
         loop {
             let page = self.access.query.holders(AUTHZ_KIND.into(), resource.clone(), cursor, MAX_PAGE_LIMIT).await?;
             for holder in page.holders {
+                if self.is_anonymous(&holder.principal) {
+                    continue;
+                }
                 let row = AccessRow { principal: holder.principal, role: holder.role, actions: Vec::new() };
                 held.insert(access_key(&row.principal), row);
             }
@@ -939,6 +986,83 @@ impl LoreAdmin {
         );
         let what = if on { "can now create repositories" } else { "can no longer create repositories" };
         Ok(done(format!("{name} {what}.")))
+    }
+
+    /// The anonymous client as an authz principal; `None` with `LORE_PUBLIC_CLIENT_ID` unset.
+    fn anonymous(&self) -> Option<Principal> {
+        self.public_client.as_ref().map(|id| Principal { kind: PrincipalKind::Client, id: id.clone() })
+    }
+
+    /// Whether `p` is the anonymous client, which the Access tab never lists as a holder.
+    fn is_anonymous(&self, p: &Principal) -> bool {
+        p.kind == PrincipalKind::Client && self.public_client.as_deref() == Some(p.id.as_str())
+    }
+
+    /// The anonymous client's role on `resource`, read across the pages of its holders.
+    async fn anonymous_role(&self, resource: &str) -> Result<Option<String>, Error> {
+        let mut cursor = None;
+        loop {
+            let query = &self.access.query;
+            let page = query.holders(AUTHZ_KIND.into(), resource.to_string(), cursor, MAX_PAGE_LIMIT).await?;
+            if let Some(holder) = page.holders.into_iter().find(|h| !h.global && self.is_anonymous(&h.principal)) {
+                return Ok(Some(holder.role));
+            }
+            match page.next {
+                Some(next) => cursor = Some(next),
+                None => return Ok(None),
+            }
+        }
+    }
+
+    /// The Access tab's Visibility panel of the repository `req.entity` names: a note with no
+    /// action while the anonymous client is not configured or accounts no longer knows it, else the
+    /// repository's visibility with the one action that changes it.
+    async fn visibility(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
+        let (id, _) = self.detail(req.entity.as_ref()).await?;
+        let Some(anonymous) = self.anonymous() else {
+            return Ok(visibility_note("not configured", Tone::Info, PUBLIC_NOT_CONFIGURED));
+        };
+        if self.access.clients.find_client(anonymous.id).await?.is_none() {
+            return Ok(visibility_note("anonymous client missing", Tone::Warn, PUBLIC_CLIENT_MISSING));
+        }
+        Ok(visibility_body(self.anonymous_role(&to_hex(&id)).await?.as_deref()))
+    }
+
+    /// The confirmation of Make public or Make private, once the anonymous client's role on the
+    /// repository is still the one the panel offered that action for.
+    async fn prepare_visibility(&self, req: &PrepareCall) -> Result<Then, Error> {
+        let (id, repo) = self.detail(req.entity.as_ref()).await?;
+        if self.anonymous().is_none() {
+            return Err(Error::invalid(PUBLIC_NOT_CONFIGURED));
+        }
+        visibility_offered(&req.action, self.anonymous_role(&to_hex(&id)).await?.as_deref())?;
+        Ok(Then::Confirm(visibility_confirm(&req.action, &repo.name)))
+    }
+
+    /// Makes the repository public (grants the anonymous client [`PUBLIC_ROLE`] while it holds no
+    /// role there) or private (revokes [`PUBLIC_ROLE`] while it holds it), through authz's checked
+    /// grant and revoke: the action names the state the panel showed. Any other role there, set on
+    /// the Access control page, is never replaced: authz refuses the write, which asks the operator
+    /// to reload, and the reloaded panel names that role.
+    async fn write_visibility(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
+        let (id, repo) = self.detail(req.entity.as_ref()).await?;
+        let Some(anonymous) = self.anonymous() else {
+            return Err(Error::invalid(PUBLIC_NOT_CONFIGURED));
+        };
+        let (write, kind, resource) = (&self.access.write, AUTHZ_KIND.to_string(), to_hex(&id));
+        let public = req.action == VISIBILITY_PUBLIC;
+        let written = if public {
+            write.grant_checked(kind, resource.clone(), anonymous, None, PUBLIC_ROLE.to_string()).await
+        } else {
+            write.revoke_checked(kind, resource.clone(), anonymous, PUBLIC_ROLE.to_string()).await
+        };
+        written.map_err(visibility_changed)?;
+        tracing::info!(
+            operator = %req.operator, repository = %resource, public,
+            "lore admin: repository visibility set"
+        );
+        let what = if public { "public" } else { "private" };
+        Ok(done(format!("{} is now {what}.", repo.name)))
     }
 
     /// The lock `item` names, read from `lore.locks` of a granted repository; Invalid for a
@@ -1317,6 +1441,27 @@ fn access_changed(e: Error) -> Error {
     e
 }
 
+/// authz's refusal of a visibility write, the anonymous client's role on the repository no longer
+/// being the one the panel showed, as a Conflict asking the operator to reload; any other error as
+/// it is.
+fn visibility_changed(e: Error) -> Error {
+    if is_conflict(&e, authzapi::GRANT_CHANGED) || is_conflict(&e, authzapi::ALREADY_GRANTED) {
+        return Error::conflict(VISIBILITY_CHANGED);
+    }
+    e
+}
+
+/// Whether the panel offers `action` while the anonymous client holds `held` on the repository:
+/// Make public with no role, Make private with [`PUBLIC_ROLE`]. The other one is a Conflict asking
+/// the operator to reload; any other role is Invalid, as it is managed on the Access control page.
+pub(crate) fn visibility_offered(action: &str, held: Option<&str>) -> Result<(), Error> {
+    match (held, action == VISIBILITY_PUBLIC) {
+        (None, true) | (Some(PUBLIC_ROLE), false) => Ok(()),
+        (None, false) | (Some(PUBLIC_ROLE), true) => Err(Error::conflict(VISIBILITY_CHANGED)),
+        (Some(_), _) => Err(Error::invalid(VISIBILITY_MANAGED)),
+    }
+}
+
 /// authz's refusal of a checked global write, the global role held no longer being the one the
 /// form showed, as a Conflict asking the operator to reload; any other error as it is.
 fn global_role_changed(e: Error) -> Error {
@@ -1612,6 +1757,7 @@ pub(crate) fn manifest() -> Manifest {
         .into_iter()
         .chain([lock_action(true), lock_action(false)])
         .chain(access_actions())
+        .chain(visibility_actions())
         .chain(player_repo_actions())
         .chain(event_actions())
         .collect(),
@@ -1693,6 +1839,10 @@ fn repository_contributions() -> Vec<ContributionDecl> {
         columns: 1,
         params: Vec::new(),
     };
+    let visibility = ContributionDecl {
+        deadline_ms: ACCESS_DEADLINE_MS,
+        ..contribution(REPO_VISIBILITY, access_tab.clone(), 5, VISIBILITY)
+    };
     let events_tab = Point::EntityTab {
         kind: KIND.to_string(),
         tab: TAB_EVENTS.to_string(),
@@ -1722,6 +1872,7 @@ fn repository_contributions() -> Vec<ContributionDecl> {
             0,
             "Locks",
         ),
+        visibility,
         ContributionDecl {
             deadline_ms: ACCESS_DEADLINE_MS,
             ..contribution(REPO_ACCESS, access_tab, 10, "Who can access this repository")
@@ -1786,6 +1937,32 @@ fn lock_action(page: bool) -> ActionDecl {
 fn access_actions() -> Vec<ActionDecl> {
     let ids = [ACCESS_ADD, ACCESS_CHANGE, ACCESS_REMOVE];
     grant_actions(REPO_ACCESS, ids, "Add User…", add_user_form(&[], ""))
+}
+
+/// The Visibility row's Make public and Make private, each prepared so its confirmation names the
+/// repository and is refused once the visibility changed; the row lists the one that applies.
+fn visibility_actions() -> Vec<ActionDecl> {
+    let row = ActionPoint::TableRow(REPO_VISIBILITY.to_string());
+    [(VISIBILITY_PUBLIC, "Make public", "unlock"), (VISIBILITY_PRIVATE, "Make private", "lock")]
+        .into_iter()
+        .map(|(id, label, icon)| ActionDecl {
+            id: id.to_string(),
+            point: row.clone(),
+            label: label.to_string(),
+            icon: icon.to_string(),
+            order: 10,
+            danger: false,
+            multi: false,
+            min_role: Role::Operator,
+            then: Then::Confirm(visibility_confirm(id, "")),
+            implemented: true,
+            emphasis: Emphasis::Default,
+            trailing_icon: false,
+            icon_only: false,
+            when_empty: false,
+            prepare: true,
+        })
+        .collect()
 }
 
 /// The player Repositories tab's Add Repository tool and each row's Change role and Remove,
@@ -2162,7 +2339,91 @@ pub(crate) fn parse_cursor(raw: &str) -> Result<After, Error> {
     Ok(After { last_push_us, name: name.to_string(), id })
 }
 
-fn repo_row(row: &RepoRow) -> Row {
+/// A repository's visibility from the anonymous client's role `held` on it: Public for
+/// [`PUBLIC_ROLE`], Private for none, and another role, set on the Access control page, by name.
+fn visibility_cell(held: Option<&str>) -> Cell {
+    match held {
+        None => cell(CellKind::Badge, PRIVATE),
+        Some(PUBLIC_ROLE) => Cell { tone: Some(Tone::Info), ..cell(CellKind::Badge, PUBLIC) },
+        Some(other) => Cell { tone: Some(Tone::Warn), ..cell(CellKind::Badge, format!("{PUBLIC} ({})", role_label(other))) },
+    }
+}
+
+/// The Visibility panel with no action: its `state`, and `text` in a `tone` banner.
+pub(crate) fn visibility_note(state: &str, tone: Tone, text: &str) -> PanelBody {
+    let list = PropertyList {
+        items: vec![(VISIBILITY.to_string(), cell(CellKind::Muted, state))],
+        columns: 1,
+        item: None,
+        code: None,
+    };
+    PanelBody { banner: Some(Banner { tone, text: text.to_string() }), ..PanelBody::new(Primitive::PropertyList(list)) }
+}
+
+/// The Visibility panel of a repository on which the anonymous client holds `held`: one row with
+/// the visibility and the action that changes it, Make public for none, Make private for
+/// [`PUBLIC_ROLE`]; another role offers neither and the banner sends the operator to the Access
+/// control page.
+pub(crate) fn visibility_body(held: Option<&str>) -> PanelBody {
+    let (actions, meta, banner) = match held {
+        None => (vec![VISIBILITY_PUBLIC.to_string()], Some("private"), None),
+        Some(PUBLIC_ROLE) => (vec![VISIBILITY_PRIVATE.to_string()], Some("public"), None),
+        Some(other) => {
+            let text = format!(
+                "Managed on the Access control page: the anonymous client holds role {other} on this repository. \
+                 Change it there."
+            );
+            (Vec::new(), None, Some(Banner { tone: Tone::Info, text }))
+        }
+    };
+    let table = DataTable {
+        columns: vec![column("visibility", VISIBILITY, CellKind::Badge, Align::Left)],
+        rows: vec![Row { entity: None, cells: vec![visibility_cell(held)], highlight: false, item: None, actions }],
+        page: PageInfo { next_cursor: None, size: 1, total: None },
+        filters: Vec::new(),
+        search_placeholder: None,
+        selectable: false,
+        list_columns_for: None,
+        list_columns_at: 0,
+        item_noun: None,
+    };
+    PanelBody {
+        meta: meta.map(str::to_string),
+        banner,
+        foot: Some(VISIBILITY_HELP.to_string()),
+        ..PanelBody::new(Primitive::DataTable(table))
+    }
+}
+
+/// Make public or Make private (`action`) of the repository `repo`.
+pub(crate) fn visibility_confirm(action: &str, repo: &str) -> ConfirmSpec {
+    let (title, body, label) = if action == VISIBILITY_PUBLIC {
+        (
+            format!("Make {repo} public?"),
+            format!("Anyone can browse {repo} in the portal without signing in. Cloning still needs access."),
+            "Make public",
+        )
+    } else {
+        (
+            format!("Make {repo} private?"),
+            format!("Only users granted access can browse {repo}; anonymous visitors no longer can."),
+            "Make private",
+        )
+    };
+    ConfirmSpec {
+        title,
+        body,
+        tone: ConfirmTone::Warn,
+        impact: Vec::new(),
+        reason: ReasonReq::None,
+        reason_hint: None,
+        type_to_confirm: None,
+        confirm_label: label.to_string(),
+    }
+}
+
+/// A Repositories row; `anonymous` is the anonymous client's role by resource.
+fn repo_row(row: &RepoRow, anonymous: &BTreeMap<String, String>) -> Row {
     let last_push = match row.last_push_ago_s {
         Some(secs) => Cell {
             row: true,
@@ -2187,6 +2448,7 @@ fn repo_row(row: &RepoRow) -> Row {
         entity: Some(repo_ref(&row.id)),
         cells: vec![
             Cell { link: Some(Link::Entity(repo_ref(&row.id))), ..cell(CellKind::Text, row.name.clone()) },
+            visibility_cell(anonymous.get(&to_hex(&row.id)).map(String::as_str)),
             cell(CellKind::Muted, NONE),
             last_push,
             cell(CellKind::Number, row.branches.to_string()),
@@ -2201,7 +2463,9 @@ fn repo_row(row: &RepoRow) -> Row {
 
 /// The Repositories table from up to `PAGE_SIZE + 1` rows: the surplus row only decides that a
 /// next page exists, and the cursor is then the last drawn row. `total` is `None` when narrowed.
-pub(crate) fn repos_body(mut rows: Vec<RepoRow>, total: Option<i64>) -> PanelBody {
+/// `anonymous` is the anonymous client's role by resource, every page of its grants, empty when
+/// it is not configured.
+pub(crate) fn repos_body(mut rows: Vec<RepoRow>, total: Option<i64>, anonymous: &BTreeMap<String, String>) -> PanelBody {
     let next_cursor = if rows.len() > PAGE_SIZE {
         rows.truncate(PAGE_SIZE);
         rows.last().map(cursor_of)
@@ -2211,13 +2475,14 @@ pub(crate) fn repos_body(mut rows: Vec<RepoRow>, total: Option<i64>) -> PanelBod
     let table = DataTable {
         columns: vec![
             column("name", "Repository", CellKind::Text, Align::Left),
+            column("visibility", VISIBILITY, CellKind::Badge, Align::Left),
             column("default_branch", "Default branch", CellKind::Muted, Align::Left),
             Column { sorted: Some(SortDir::Desc), ..column("last_push", "Last push", CellKind::Dim, Align::Left) },
             column("branches", "Branches", CellKind::Number, Align::Right),
             column("protected", "Protected", CellKind::Muted, Align::Right),
             column("locks", "Locks", CellKind::Number, Align::Right),
         ],
-        rows: rows.iter().map(repo_row).collect(),
+        rows: rows.iter().map(|row| repo_row(row, anonymous)).collect(),
         page: PageInfo { next_cursor, size: PAGE_SIZE as u32, total: total.map(|t| t.max(0) as u64) },
         filters: vec![FilterDef {
             key: PARAM_LOCKS.to_string(),
@@ -2965,6 +3230,7 @@ impl Provider for LoreAdmin {
             }
             REPO_LOCKS_COUNT => self.lock_count(&req).await,
             REPO_ACCESS => self.access(&req).await,
+            REPO_VISIBILITY => self.visibility(&req).await,
             PLAYER_REPOS => self.player_repos(&req).await,
             PLAYER_REPO_CREATOR => self.player_creator(&req).await,
             PLAYER_REPOS_COUNT => self.player_repo_count(&req).await,
@@ -2991,8 +3257,8 @@ impl Provider for LoreAdmin {
         self.search_repositories(&req).await
     }
 
-    /// Refuses an input value over the cap first. The Access and player Repositories writes go to
-    /// authz alone, so they run with no loreserver; every other lore write calls loreserver, so a
+    /// Refuses an input value over the cap first. The Access, Visibility and player Repositories
+    /// writes go to authz alone, so they run with no loreserver; every other lore write calls loreserver, so a
     /// provider with none answers it Unavailable before it looks at the action.
     async fn invoke(&self, req: InvokeCall) -> Result<InvokeOutcome, Error> {
         if !controlplane::input_within_cap(&req.input) {
@@ -3009,6 +3275,9 @@ impl Provider for LoreAdmin {
         }
         if req.action == PLAYER_REPO_CREATOR_SET {
             return self.write_can_create(&req).await;
+        }
+        if matches!(req.action.as_str(), VISIBILITY_PUBLIC | VISIBILITY_PRIVATE) {
+            return self.write_visibility(&req).await;
         }
         self.lore()?;
         match req.action.as_str() {
@@ -3030,6 +3299,9 @@ impl Provider for LoreAdmin {
         }
         if req.action == PLAYER_REPO_CREATOR_SET {
             return self.prepare_can_create(&req).await;
+        }
+        if matches!(req.action.as_str(), VISIBILITY_PUBLIC | VISIBILITY_PRIVATE) {
+            return self.prepare_visibility(&req).await;
         }
         self.lore()?;
         match req.action.as_str() {
