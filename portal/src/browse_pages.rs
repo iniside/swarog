@@ -99,7 +99,7 @@ async fn repositories(
     Extension(session): Extension<Option<Arc<Session>>>,
 ) -> Response {
     match browse::repositories(&portal, session.as_deref()).await {
-        Ok(listing) => page(&portal, "repositories.html", &pages::repositories(user(session.as_deref()), &listing)),
+        Ok(listing) => page(&portal, "repositories.html", &pages::repositories(user(session.as_deref()), &listing, portal.config.public_client.is_some())),
         Err(error) => failed(&portal, session.as_deref(), &error),
     }
 }

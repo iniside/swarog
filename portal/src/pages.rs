@@ -84,6 +84,8 @@ pub(crate) struct RepositoriesPage {
     count: usize,
     cap: &'static str,
     cut: bool,
+    /// Whether the Visibility column is drawn: only when the anonymous client is configured.
+    visibility: bool,
     rows: Vec<RepositoryRow>,
 }
 
@@ -96,8 +98,12 @@ struct RepositoryRow {
     public: bool,
 }
 
-/// The repositories page over `listing`.
-pub(crate) fn repositories(user: Option<User>, listing: &Listing<ListedRepository>) -> RepositoriesPage {
+/// The repositories page over `listing`; `visibility` draws the Public/Private column.
+pub(crate) fn repositories(
+    user: Option<User>,
+    listing: &Listing<ListedRepository>,
+    visibility: bool,
+) -> RepositoriesPage {
     let rows = listing
         .entries
         .iter()
@@ -109,7 +115,7 @@ pub(crate) fn repositories(user: Option<User>, listing: &Listing<ListedRepositor
             public: r.public,
         })
         .collect::<Vec<_>>();
-    RepositoriesPage { title: "Repositories", user, count: rows.len(), cap: CAP, cut: listing.cut, rows }
+    RepositoriesPage { title: "Repositories", user, count: rows.len(), cap: CAP, cut: listing.cut, visibility, rows }
 }
 
 /// What every repository page shows above its body.
@@ -119,6 +125,8 @@ pub(crate) struct RepoView {
     description: String,
     pub(crate) href: String,
     pub(crate) branch: String,
+    /// The anonymous client may read the repository (its title says Public).
+    public: bool,
     branches: String,
     clone: String,
 }
@@ -131,6 +139,7 @@ impl RepoView {
             description: repo.description.clone(),
             href: format!("/r/{}", repo.id.hex()),
             branch: repo.default_branch.clone(),
+            public: repo.public,
             branches: if branches.cut { format!("{count}+") } else { count.to_string() },
             clone: format!("lore clone lore://{clone_host}/{}", repo.name),
         }
@@ -484,11 +493,21 @@ pub(crate) struct StatePage {
     heading: &'static str,
     detail: &'static str,
     retry: bool,
+    /// A signed-out visitor at a page not found: the Sign in button replaces the links.
+    sign_in: bool,
 }
 
 /// The D6 pages: not found, retry, error.
 pub(crate) fn state(user: Option<User>, kind: StateKind) -> StatePage {
+    let signed_out = user.is_none();
+    let sign_in = signed_out && matches!(kind, StateKind::NotFound);
     let (kind, heading, detail, retry) = match kind {
+        StateKind::NotFound if signed_out => (
+            "denied",
+            "Not found — sign in to see private repositories",
+            "There is no public repository with this name.",
+            false,
+        ),
         StateKind::NotFound => {
             ("denied", "Not found", "This page does not exist, or you may not read it.", false)
         }
@@ -509,7 +528,7 @@ pub(crate) fn state(user: Option<User>, kind: StateKind) -> StatePage {
             false,
         ),
     };
-    StatePage { title: heading, user, kind, heading, detail, retry }
+    StatePage { title: heading, user, kind, heading, detail, retry, sign_in }
 }
 
 #[derive(Clone, Copy)]

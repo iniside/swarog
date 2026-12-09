@@ -6,7 +6,7 @@
             <div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v5M12 16h.01"></path></svg></div>
             <div class="state-title">{{ heading }}</div>
             <div class="state-detail">{{ detail }}</div>
-            <div style="margin-top: 10px">{% if retry %}<a class="btn sm" href="">Retry</a> {% endif %}<a class="btn sm" href="/">Repositories</a></div>
+            <div style="margin-top: 10px">{% if sign_in %}<a class="btn sm primary" href="/login">Sign in</a>{% else %}{% if retry %}<a class="btn sm" href="">Retry</a> {% endif %}<a class="btn sm" href="/">Repositories</a>{% endif %}</div>
           </div>
         </div>
       </div>

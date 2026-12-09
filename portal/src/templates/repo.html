@@ -16,7 +16,7 @@
 {% block content %}
       <div class="page-head">
         <div class="grow">
-          <h1 class="row" style="gap: 10px"><span class="mono">{{ repo.name }}</span></h1>
+          <h1 class="row" style="gap: 10px"><span class="mono">{{ repo.name }}</span>{% if repo.public %}<span class="badge info">Public</span>{% endif %}</h1>
           <div class="muted">{{ repo.description }}</div>
         </div>
         <a class="btn" href="{{ repo.href }}/branches">{{ repo.branches }} {{ "branch" if repo.branches == "1" else "branches" }}</a>

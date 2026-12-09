@@ -19,7 +19,16 @@ modules it names). The plan it landed under:
 - Routes: `GET /healthz` (liveness only; it checks neither the issuer nor loreserver), `GET`/`POST /login`,
   `GET /callback`, `POST /logout`, `/assets/*`, and behind a session: `/`, `/r/{id}`, `/r/{id}/tree/{*path}`,
   `/r/{id}/blob/{*path}`, `/r/{id}/history`, `/r/{id}/rev/{signature}`, `/r/{id}/branches`. A request without a
-  live session is redirected to `/login`.
+  live session is redirected to `/login`, unless the anonymous client is configured (below).
+
+**Anonymous browsing.** With `PORTAL_PUBLIC_CLIENT_ID` and `PORTAL_PUBLIC_CLIENT_SECRET` set, the browse routes above
+also serve a visitor without a session, who sees only the public repositories (those the anonymous client holds
+`viewer` on in Swarog; the portal never decides visibility). The shell shows a Sign in button instead of the account
+menu; the repositories page lists the public repositories with a Public badge (a signed-in list adds the Private ones
+the user may read); a repository that is private or unknown answers the same "Not found — sign in to see private
+repositories" page. A visitor is limited per client address; over the limit the answer is a plain-text 429. A
+visibility change can take up to 60 s to show, because the anonymous tokens are cached for at most 60 s. Without
+the two variables, browsing requires a session as before.
 
 ## Configuration
 
@@ -39,6 +48,7 @@ fails startup. A blank value counts as unset.
 | `PORTAL_LISTEN_ADDR` | **Required.** The socket address to listen on (`ip:port`). |
 | `PORTAL_COOKIE_SECURE` | Optional, default on. `0`, `false` or `off` drops the cookies' `Secure` flag (local development; logged as a warning); `1`, `true`, `on` keep it; anything else fails startup. |
 | `PORTAL_TRUSTED_PROXIES` | Optional. Comma-separated CIDRs or IPs of the proxies whose `X-Forwarded-For` names the client. Unset: none. |
+| `PORTAL_PUBLIC_CLIENT_ID`, `PORTAL_PUBLIC_CLIENT_SECRET` | Optional, both or neither (one alone fails startup). The anonymous client's id and secret at the issuer (`client_credentials`); set, they open browsing to visitors without a session. The secret comes from the environment only; never logged. |
 | `PORTAL_DEPLOYMENT_NAME` | Optional. The deployment's name on the sign-in page and in the shell; unset shows "—". |
 
 ## Client registration
@@ -114,6 +124,6 @@ expires.
   cut folder shows no README past its cut, and a file past the cut answers "This folder is too large to search".
 - A revision page diffs at most 20 files; the branches page reads ahead/behind for at most 50 branches, counted from
   the fork point and labelled "since fork".
-- Lock state is shown read-only. Lock and release, per-line attribution and anonymous browsing are not built.
+- Lock state is shown read-only. Lock and release and per-line attribution are not built.
 
 Open work: [docs/todo/lore.md](../todo/lore.md).

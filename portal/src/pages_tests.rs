@@ -100,13 +100,13 @@ fn the_repositories_page_lists_names_escapes_text_and_says_when_cut() {
         entries: vec![repo(1, "ashfall-game", "maps <script>alert(1)"), repo(2, "ashfall-art", "art")],
         cut: true,
     };
-    let page = render("repositories.html", &pages::repositories(user(), &listing));
+    let page = render("repositories.html", &pages::repositories(user(), &listing, false));
     assert!(page.contains(&format!(r#"<a class="repo-name" href="/r/{}">ashfall-game</a>"#, id(1).hex())), "{page}");
     assert!(page.contains("ashfall-art") && page.contains("2 repositories you can access in emberline-prod"), "{page}");
     assert!(page.contains("maps &lt;script&gt;alert(1)") && !page.contains("<script>alert"), "{page}");
     assert!(page.contains("cut at 1,000"), "{page}");
     let empty = Listing::<ListedRepository>::default();
-    let page = render("repositories.html", &pages::repositories(user(), &empty));
+    let page = render("repositories.html", &pages::repositories(user(), &empty, false));
     assert!(page.contains("No repositories") && !page.contains("cut at"), "{page}");
 }
 
@@ -280,6 +280,46 @@ fn the_state_pages_say_what_failed_and_the_shell_has_the_account_menu() {
     assert!(page.contains(r#"aria-label="Account menu""#) && page.contains("Signed in as"), "{page}");
     assert!(page.contains(r#"<form method="post" action="/logout">"#) && page.contains("csrf-token"), "{page}");
     assert_eq!(page.matches("action=\"/logout\"").count(), 1, "sign-out only in the account menu: {page}");
+}
+
+#[test]
+fn the_anonymous_repositories_page_has_the_sign_in_button_and_the_visibility_badges() {
+    let mut private = repo(2, "ashfall-art", "art");
+    private.public = false;
+    let mut public = repo(1, "ashfall-game", "game");
+    public.public = true;
+    let listing = Listing { entries: vec![public, private], cut: false };
+    let page = render("repositories.html", &pages::repositories(None, &listing, true));
+    assert!(page.contains(r#"<a class="btn primary" href="/login">Sign in</a>"#), "{page}");
+    assert!(page.contains("2 public repositories in emberline-prod"), "{page}");
+    assert!(page.contains("<th>Visibility</th>") && page.contains(r#"<span class="badge info">Public</span>"#), "{page}");
+    assert!(page.contains(r#"<span class="badge plain">Private</span>"#), "{page}");
+    assert!(page.contains("Private repositories are not listed. Sign in to see the ones you have access to."), "{page}");
+    assert!(!page.contains("Signed in as") && !page.contains("/logout"), "{page}");
+    // Signed in, the footer is the mockup's; with no anonymous client there is no column.
+    let page = render("repositories.html", &pages::repositories(user(), &listing, true));
+    assert!(page.contains("Private repositories you have no access to are not listed."), "{page}");
+    assert!(!page.contains(r#"href="/login">Sign in"#), "{page}");
+    let page = render("repositories.html", &pages::repositories(user(), &listing, false));
+    assert!(!page.contains("Visibility") && !page.contains("badge"), "{page}");
+}
+
+#[test]
+fn an_anonymous_repository_page_says_public_and_no_access_and_not_found_offers_sign_in() {
+    let mut listed = repo(1, "ashfall-game", "game");
+    listed.public = true;
+    let tree = tree(vec![node("Content", NodeType::Directory, 10, 1)], false);
+    let mut input = folder_input(&tree, "", std::slice::from_ref(&listed), None);
+    input.user = None;
+    input.repo = view(&listed);
+    let page = render("repo-files.html", &pages::files(input));
+    assert!(page.contains(r#"<span class="badge info">Public</span>"#), "{page}");
+    assert!(page.contains("<dt>Your access</dt><dd>none — sign in</dd>"), "{page}");
+    assert!(page.contains(r#"<a class="btn primary" href="/login">Sign in</a>"#), "{page}");
+    let page = render("state.html", &pages::state(None, StateKind::NotFound));
+    assert!(page.contains("Not found — sign in to see private repositories"), "{page}");
+    assert!(page.contains("There is no public repository with this name."), "{page}");
+    assert!(page.contains(r#"<a class="btn sm primary" href="/login">Sign in</a>"#) && !page.contains(">Retry<"), "{page}");
 }
 
 #[test]

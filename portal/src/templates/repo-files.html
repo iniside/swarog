@@ -62,6 +62,9 @@
             <div class="panel-body">
               <dl class="props">
                 <dt>Default branch</dt><dd class="mono">{{ repo.branch }}</dd>
+                {%- if not user %}
+                <dt>Your access</dt><dd>none — sign in</dd>
+                {%- endif %}
               </dl>
             </div>
           </div>
