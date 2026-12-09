@@ -2,11 +2,12 @@
 //! resource kinds, their actions and the roles a kind lacks ([`authzapi::AuthzCatalog`]), writes
 //! grants as its own resources come and go ([`authzapi::AuthzWrite`]), and asks what a principal
 //! may do and which roles a kind has ([`authzapi::AuthzQuery`]); editing or deleting a role goes
-//! through [`Service`]'s methods, which are not on the wire. A kind's owner may declare the resource server that
-//! serves the kind's resources; a token issuer asks which server takes a resource and what a
-//! token for it carries (`resource_servers`), or for every resource of one server by its audience
-//! (`audience_access`). A principal is a player or a service client. `migrate` refuses an `authz.resource_servers`
-//! without `root_domains`: `DROP SCHEMA authz CASCADE` and reboot.
+//! through [`Service`]'s methods, which are not on the wire. A kind's owner may declare the
+//! resource server that serves the kind's resources; a token issuer asks which server takes a
+//! resource and what a token for it carries (`resource_servers`), or for every resource of one
+//! server by its audience (`audience_access`). A principal is a player or a service client.
+//! `migrate` refuses an `authz.resource_servers` without `root_domains`: `DROP SCHEMA authz
+//! CASCADE` and reboot.
 //!
 //! Every op is wire-only: authz answers trusted peers over the internal edge, never a player.
 //! A deleted player's or client's grants and global roles are purged on the `player-purge` schedule

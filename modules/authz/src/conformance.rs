@@ -105,6 +105,13 @@ pub fn conformance_declare_roles_action_rejected(len: usize) -> bool {
     rejected(|s| async move { s.declare_roles(PROBE_KIND.into(), PROBE_OWNER.into(), roles).await })
 }
 
+/// `count` distinct valid actions on one declared role.
+#[doc(hidden)]
+pub fn conformance_declare_roles_action_count_rejected(count: usize) -> bool {
+    let roles = probe_role(PROBE_ROLE.into(), (0..count).map(|i| format!("a{i}")).collect());
+    rejected(|s| async move { s.declare_roles(PROBE_KIND.into(), PROBE_OWNER.into(), roles).await })
+}
+
 #[doc(hidden)]
 pub fn conformance_declare_roles_count_rejected(count: usize) -> bool {
     let roles: Vec<RoleDecl> =

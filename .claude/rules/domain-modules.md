@@ -68,7 +68,8 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   `docs/roadmap/feature-tracker.md` (`accounts` self-delete),
   `docs/todo/account-deletion.md`, `docs/todo/accounts.md`.
 - **authz** — wire-only: `AuthzCatalog` (a module declares a kind and its actions, and
-  adds the roles a kind lacks, leaving an existing role as stored), `AuthzWrite`
+  adds the roles a kind lacks, leaving an existing role as stored; a declared role an operator
+  deletes returns at the next declaration), `AuthzWrite`
   (grant/revoke/creator grant/drop resource) and `AuthzQuery` (actions, resources, holders,
   a kind's roles) over `authz-svc`'s internal edge; editing or deleting a role is `Service`
   methods, not on the wire. A principal is a player or a service client (a client

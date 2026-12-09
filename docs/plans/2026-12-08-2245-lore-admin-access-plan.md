@@ -84,7 +84,8 @@ loreserver changes; Hetzner cleanup; the C# client; weles.
   `register` gives (full catalog). Role names are lowercase (authz `check_name`); the admin shows them with a
   capital first letter, and `creator` as "Admin (creator)".
 - **Q2 Redeclaration.** Recommended: lore declares the four roles on every boot **only when absent**, so an operator's
-  later edit of a role on the authz page survives a restart.
+  later edit of a role on the authz page survives a restart. A deleted declared role is re-added at the next boot;
+  accepted 2026-12-09.
 - **Q3 Repos Swarog has never seen.** Recommended: **skip**; the "auto-detect" promised earlier is not feasible in
   the current catalog mode, and new repos register themselves. Alternatives: switch loreserver to the Baseline
   catalog (changes what end users see), or an "Adopt repository" action taking a Lore repo id (a typed id, against

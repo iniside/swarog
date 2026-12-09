@@ -336,7 +336,8 @@ pub trait AuthzCatalog: Send + Sync {
     /// actions failing [`check_actions`], more than [`MAX_ROLE_DECLS`] roles or a repeated name
     /// are Invalid, checked first. Then an undeclared kind is NotFound [`UNKNOWN_KIND`], a kind
     /// of another owner Conflict [`KIND_OWNED_ELSEWHERE`], and an action outside the kind's
-    /// current catalog, in any declared role, Invalid [`UNKNOWN_ACTION`].
+    /// current catalog, in any declared role, Invalid [`UNKNOWN_ACTION`]. A declared role an
+    /// operator deleted is absent, so the next declaration adds it again.
     #[retry_safe]
     async fn declare_roles(&self, kind: String, owner: String, roles: Vec<RoleDecl>) -> Result<(), Error>;
 }

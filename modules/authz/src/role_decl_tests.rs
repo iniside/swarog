@@ -56,6 +56,12 @@ async fn declare_roles_refuses_another_owner_and_unknown_actions() {
     expect_err(r, Status::NotFound, UNKNOWN_KIND);
     assert_eq!(role_count(&pool, &kind).await, 1, "only the creator role");
 
+    // An existing role's declared actions are checked against the catalog too, though they are not stored.
+    svc.declare_roles(kind.clone(), OWNER.into(), vec![decl("viewer", &["read"])]).await.unwrap();
+    let r = svc.declare_roles(kind.clone(), OWNER.into(), vec![decl("viewer", &["push"])]).await;
+    expect_err(r, Status::Invalid, UNKNOWN_ACTION);
+    assert_eq!(role_state(&pool, &kind, "viewer").await, Some((strings(&["read"]), false, 1)));
+
     expect_invalid(svc.declare_roles(kind.clone(), OWNER.into(), vec![decl("Viewer", &["read"])]).await);
     expect_invalid(svc.declare_roles(kind.clone(), OWNER.into(), vec![decl("viewer", &["read", "read"])]).await);
     let twice = vec![decl("viewer", &["read"]), decl("viewer", &["write"])];
@@ -64,7 +70,7 @@ async fn declare_roles_refuses_another_owner_and_unknown_actions() {
     expect_invalid(svc.declare_roles(kind.clone(), OWNER.into(), too_many).await);
     let most: Vec<RoleDecl> = (0..MAX_ROLE_DECLS).map(|i| decl(&format!("r{i}"), &["read"])).collect();
     svc.declare_roles(kind.clone(), OWNER.into(), most).await.unwrap();
-    assert_eq!(role_count(&pool, &kind).await, 1 + MAX_ROLE_DECLS as i64);
+    assert_eq!(role_count(&pool, &kind).await, 2 + MAX_ROLE_DECLS as i64, "creator, viewer and the declared roles");
     cleanup(&pool, &[&kind], &[]).await;
 }
 

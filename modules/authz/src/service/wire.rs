@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use authzapi::{RoleDecl, RoleInfo, MAX_ROLE_DECLS};
 
 use super::*;
@@ -60,14 +62,15 @@ impl AuthzCatalog for Service {
         if roles.len() > MAX_ROLE_DECLS {
             return Err(Error::invalid(format!("roles: at most {MAX_ROLE_DECLS}")));
         }
-        let mut names = BTreeSet::new();
-        let mut decls = Vec::with_capacity(roles.len());
+        // Keyed by name, so every declaration inserts, and takes row locks, in one order.
+        let mut decls = BTreeMap::new();
         for role in roles {
             check_name("role", &role.name)?;
-            if !names.insert(role.name.clone()) {
+            if decls.contains_key(&role.name) {
                 return Err(Error::invalid("roles: repeated role"));
             }
-            decls.push((role.name, action_set(role.actions)?));
+            let actions = action_set(role.actions)?;
+            decls.insert(role.name, actions);
         }
 
         let mut tx = self.begin().await?;
@@ -75,7 +78,7 @@ impl AuthzCatalog for Service {
         if row.owner != owner {
             return Err(Error::conflict(KIND_OWNED_ELSEWHERE));
         }
-        for (_, actions) in &decls {
+        for actions in decls.values() {
             check_in_catalog(&row, actions)?;
         }
         for (name, actions) in &decls {
