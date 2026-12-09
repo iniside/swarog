@@ -12,3 +12,4 @@
 [data-theme="dark"] .theme-moon, :root:not([data-theme="dark"]) .theme-sun { display: none; }
 td.num > .row { justify-content: flex-end; }
 button.menu-item { width: 100%; border: 0; background: transparent; text-align: left; }
+.input-icon > .ref-list { position: absolute; top: 100%; left: 0; right: 0; margin-top: 4px; z-index: 60; max-height: 240px; overflow: auto; background: var(--panel); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--shadow-pop); padding: 4px; font-size: 12.5px; }

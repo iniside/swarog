@@ -340,6 +340,114 @@
     next.scrollIntoView({ block: "nearest" });
   }
 
+  // ---------- Ref combobox ----------
+  // Without this script a Ref field is a text box named by its key. On first focus the
+  // empty-query search says whether the kind is searchable; if so the name moves to a
+  // hidden input carrying the picked id and the visible box submits nothing.
+  var ref = { timer: 0, seq: 0 };
+
+  function refBox(t) { return t && t.matches && t.matches("input[data-ref-search]") ? t : null; }
+  function refList(box) { return box.parentNode.querySelector("[data-ref-list]"); }
+  function refId(box) { return box.parentNode.querySelector("input[data-ref-id]"); }
+
+  function refClose(box) {
+    var l = refList(box);
+    if (l) {
+      l.hidden = true;
+      l.textContent = "";
+    }
+    box.setAttribute("aria-expanded", "false");
+  }
+
+  // Resolves the answer object, or null for any non-200, a redirect or a body that is not JSON.
+  function refFetch(box, q) {
+    return fetch(box.dataset.refSearch + "&q=" + encodeURIComponent(q), { headers: { "HX-Request": "true" }, credentials: "same-origin" })
+      .then(function (res) { return res.ok && !res.redirected ? res.json() : null; })
+      .catch(function () { return null; });
+  }
+
+  function refEnhance(box) {
+    if (box.dataset.refState) return;
+    box.dataset.refState = "pending";
+    refFetch(box, "").then(function (ans) {
+      if (!ans || !ans.searchable) {
+        box.dataset.refState = "plain";
+        return;
+      }
+      var hidden = document.createElement("input");
+      hidden.type = "hidden";
+      hidden.name = box.name;
+      hidden.value = box.value;
+      hidden.setAttribute("data-ref-id", "");
+      var list = document.createElement("div");
+      list.className = "ref-list";
+      list.hidden = true;
+      list.setAttribute("role", "listbox");
+      list.setAttribute("data-ref-list", "");
+      box.removeAttribute("name");
+      box.parentNode.appendChild(hidden);
+      box.parentNode.appendChild(list);
+      box.dataset.refState = "on";
+    });
+  }
+
+  function refRender(box, hits) {
+    var list = refList(box);
+    list.textContent = "";
+    if (!hits.length) {
+      refClose(box);
+      return;
+    }
+    hits.forEach(function (h) {
+      var item = document.createElement("div");
+      item.className = "palette-item";
+      item.setAttribute("role", "option");
+      item.dataset.id = h.id;
+      item.dataset.label = h.label;
+      item.appendChild(document.createTextNode(h.label));
+      if (h.detail) {
+        var sub = document.createElement("span");
+        sub.className = "sub";
+        sub.textContent = h.detail;
+        item.appendChild(sub);
+      }
+      list.appendChild(item);
+    });
+    list.hidden = false;
+    box.setAttribute("aria-expanded", "true");
+  }
+
+  function refRun(box) {
+    var q = box.value.trim();
+    var seq = ++ref.seq;
+    if (!q) {
+      refClose(box);
+      return;
+    }
+    refFetch(box, q).then(function (ans) {
+      if (seq !== ref.seq || box.dataset.refState !== "on") return;
+      refRender(box, ans && ans.hits ? ans.hits : []);
+    });
+  }
+
+  function refPick(box, item) {
+    refId(box).value = item.dataset.id;
+    box.value = item.dataset.label;
+    box.setCustomValidity("");
+    refClose(box);
+  }
+
+  function refHighlight(box, step) {
+    var list = refList(box);
+    var items = Array.prototype.slice.call(list.querySelectorAll(".palette-item"));
+    if (!items.length) return;
+    var at = items.findIndex(function (i) { return i.classList.contains("hl"); });
+    items.forEach(function (i) { i.classList.remove("hl"); });
+    var next = items[(at + step + items.length) % items.length];
+    next.classList.add("hl");
+    next.scrollIntoView({ block: "nearest" });
+  }
+
   // ---------- delegation ----------
   document.addEventListener("click", function (ev) {
     var t = ev.target;
@@ -449,8 +557,33 @@
       scheduleSearch();
       return;
     }
+    var box = refBox(t);
+    if (box && box.dataset.refState === "on") {
+      refId(box).value = "";
+      box.setCustomValidity(box.value.trim() ? "Pick a result from the list" : "");
+      clearTimeout(ref.timer);
+      ref.timer = setTimeout(function () { refRun(box); }, 150);
+    }
     var form = t.closest("form[data-gate]");
     if (form) gate(form);
+  });
+
+  document.addEventListener("focusin", function (ev) {
+    var box = refBox(ev.target);
+    if (box) refEnhance(box);
+  });
+
+  document.addEventListener("focusout", function (ev) {
+    var box = refBox(ev.target);
+    if (box && box.dataset.refState === "on") refClose(box);
+  });
+
+  // mousedown, so the box keeps focus and its blur does not close the list first.
+  document.addEventListener("mousedown", function (ev) {
+    var item = ev.target.closest && ev.target.closest("[data-ref-list] .palette-item");
+    if (!item) return;
+    ev.preventDefault();
+    refPick(item.closest(".input-icon").querySelector("input[data-ref-search]"), item);
   });
 
   document.addEventListener("change", function (ev) {
@@ -479,6 +612,28 @@
       ev.preventDefault();
       openPalette();
       return;
+    }
+    var rbox = refBox(ev.target);
+    if (rbox && rbox.dataset.refState === "on") {
+      var rl = refList(rbox);
+      if (!rl.hidden) {
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          refClose(rbox);
+          return;
+        }
+        if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+          ev.preventDefault();
+          refHighlight(rbox, ev.key === "ArrowDown" ? 1 : -1);
+          return;
+        }
+        var rhl = rl.querySelector(".palette-item.hl");
+        if (ev.key === "Enter" && rhl) {
+          ev.preventDefault();
+          refPick(rbox, rhl);
+          return;
+        }
+      }
     }
     var p = paletteEl();
     var paletteOpen = p && !p.hidden;
