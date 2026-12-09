@@ -1,6 +1,6 @@
 # Lore anonymous browsing: public repositories in the portal without signing in
 
-Status: approved 2026-12-09 (owner "ok to zaczynaj"; Q1 as recommended: no lore event)
+Status: done (Step 7 deployed to the Hetzner host and checked live by the owner 2026-12-09)
 
 Parent: `docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md`, Step 12b, the visibility slice only. Creating
 repositories in the portal, members, delete, rename and branch protection in the portal are a later 12b plan.
