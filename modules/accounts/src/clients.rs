@@ -486,6 +486,18 @@ impl Store {
         Ok(row.map(client_row))
     }
 
+    /// The display names of the clients in `ids` in one statement, keyed by client id; an id
+    /// naming no client is absent.
+    pub(crate) async fn client_names(&self, ids: &[String]) -> sqlx::Result<Vec<(String, String)>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        sqlx::query_as("SELECT client_id, display_name FROM accounts.oidc_clients WHERE client_id = ANY($1::text[])")
+            .bind(ids)
+            .fetch_all(&self.pool)
+            .await
+    }
+
     /// The [`accountsapi::ClientSummary`] of `client_id`, `None` when no row names it (a deleted
     /// client's row is gone).
     pub(crate) async fn client_summary(

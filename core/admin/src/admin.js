@@ -344,11 +344,14 @@
   // Without this script a Ref field is a text box named by its key. On first focus the
   // empty-query search says whether the kind is searchable; if so the name moves to a
   // hidden input carrying the picked id and the visible box submits nothing.
-  var ref = { timer: 0, seq: 0 };
+  var ref = { timer: 0, seq: 0, lists: 0 };
 
   function refBox(t) { return t && t.matches && t.matches("input[data-ref-search]") ? t : null; }
   function refList(box) { return box.parentNode.querySelector("[data-ref-list]"); }
   function refId(box) { return box.parentNode.querySelector("input[data-ref-id]"); }
+
+  // The server refused the box's value on a 422 re-render, so it is no pick.
+  function refRefused(box) { return box.classList.contains("invalid"); }
 
   function refClose(box) {
     var l = refList(box);
@@ -357,6 +360,7 @@
       l.textContent = "";
     }
     box.setAttribute("aria-expanded", "false");
+    box.removeAttribute("aria-activedescendant");
   }
 
   // Resolves the answer object, or null for any non-200, a redirect or a body that is not JSON.
@@ -377,29 +381,32 @@
       var hidden = document.createElement("input");
       hidden.type = "hidden";
       hidden.name = box.name;
-      // Text typed while the first search was in flight is not a pick: no id until one is chosen.
+      // Text typed while the first search was in flight is not a pick, nor is a value the server
+      // refused (a 422 re-render draws the box invalid): no id until one is chosen.
       var typed = box.value !== box.defaultValue;
-      hidden.value = typed ? "" : box.value;
+      var unpicked = typed || refRefused(box);
+      hidden.value = unpicked ? "" : box.value;
       hidden.setAttribute("data-ref-id", "");
       var list = document.createElement("div");
       list.className = "ref-list";
       list.hidden = true;
       list.setAttribute("role", "listbox");
       list.setAttribute("data-ref-list", "");
+      list.id = "ref-list-" + ++ref.lists;
+      box.setAttribute("aria-controls", list.id);
       box.removeAttribute("name");
       box.parentNode.appendChild(hidden);
       box.parentNode.appendChild(list);
       box.dataset.refState = "on";
-      if (typed) {
-        box.setCustomValidity(box.value.trim() ? "Pick a result from the list" : "");
-        refRun(box);
-      }
+      if (unpicked) box.setCustomValidity(box.value.trim() ? "Pick a result from the list" : "");
+      if (typed) refRun(box);
     });
   }
 
   function refRender(box, hits) {
     var list = refList(box);
     list.textContent = "";
+    box.removeAttribute("aria-activedescendant");
     if (!hits.length) {
       refClose(box);
       return;
@@ -408,6 +415,7 @@
       var item = document.createElement("div");
       item.className = "palette-item";
       item.setAttribute("role", "option");
+      item.id = list.id + "-" + list.children.length;
       item.dataset.id = h.id;
       item.dataset.label = h.label;
       item.appendChild(document.createTextNode(h.label));
@@ -453,6 +461,7 @@
     items.forEach(function (i) { i.classList.remove("hl"); });
     var next = items[(at + step + items.length) % items.length];
     next.classList.add("hl");
+    box.setAttribute("aria-activedescendant", next.id);
     next.scrollIntoView({ block: "nearest" });
   }
 
@@ -621,8 +630,9 @@
           if (box.dataset.refState !== "on") return;
           clearTimeout(ref.timer);
           ref.seq++;
-          refId(box).value = box.defaultValue;
-          box.setCustomValidity("");
+          var refused = refRefused(box);
+          refId(box).value = refused ? "" : box.defaultValue;
+          box.setCustomValidity(refused && box.value.trim() ? "Pick a result from the list" : "");
           refClose(box);
         });
       }, 0);

@@ -1587,8 +1587,9 @@ fn the_offered_roles_are_the_presets_in_order_then_the_rest_without_repo_creator
 /// authz and accounts over fixed data: `grants` per resource and principal, `roles` the kind's
 /// roles, `names` a name per principal id. `holders` answers two rows a page, so a reader must
 /// follow `next`; with `down` set every authz read is Unavailable, with `roles_down` only `roles`,
-/// with `names_down` every player lookup, with `refuse` every write answers it. Writes are recorded in `writes`, and the checked ones also in
-/// `held`, which the next checked write reads over `grants`, as authz checks the role it holds.
+/// with `names_down` every player lookup, with `refuse` every write answers it. Writes are
+/// recorded in `writes`, and the checked ones also in `held`, which the next checked write reads
+/// over `grants`, as authz checks the role it holds.
 #[derive(Default)]
 struct RoleAuthz {
     grants: Vec<(String, Principal, String)>,
@@ -2167,7 +2168,11 @@ fn repo_rows(body: &PanelBody) -> Vec<RepoRowView> {
 #[tokio::test]
 async fn the_player_repositories_tab_lists_names_the_wildcard_and_unknown_ids_across_pages() {
     let Some(pool) = migrated().await else { return };
-    let (g, p, u) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
+    let (mut g, mut p, mut u) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
+    // Below every `ff…` filler whatever the draw, so the first page ends on the last filler.
+    for id in [&mut g, &mut p, &mut u] {
+        id[0] &= 0x7f;
+    }
     let name = format!("t9r-{}", to_hex(&g));
     committed(&pool, &g, &name, true, &[]).await;
     committed(&pool, &p, &format!("{name}-p"), false, &[]).await;
@@ -2328,6 +2333,13 @@ async fn add_repository_change_role_and_remove_write_the_players_grant_with_no_l
     }
     let on_repo = InvokeCall { entity: Some(repo_ref(&g)), ..act(PLAYER_REPO_REMOVE, Some(&as_viewer), &[]) };
     assert_eq!(admin.invoke(on_repo).await.unwrap_err().status, Status::Invalid, "only a player");
+    for entity in [Some(repo_ref(&g)), None] {
+        let e = admin.prepare(prep(PLAYER_REPO_ADD, entity.clone(), None)).await.expect_err("not a player");
+        assert_eq!(e.status, Status::Invalid, "only a player has the Add Repository form: {entity:?}");
+        let input = [(FIELD_REPOSITORY, rh.as_str()), (FIELD_ROLE, "Lead")];
+        let add = InvokeCall { entity: entity.clone(), ..act(PLAYER_REPO_ADD, None, &input) };
+        assert_eq!(admin.invoke(add).await.unwrap_err().status, Status::Invalid, "only a player: {entity:?}");
+    }
     assert_eq!(authz.writes().len(), 4, "a refused call writes nothing");
 
     let refusing = Arc::new(RoleAuthz {

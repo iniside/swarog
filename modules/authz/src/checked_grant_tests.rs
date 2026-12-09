@@ -120,8 +120,8 @@ async fn grant_global_checked_writes_only_over_the_expected_role() {
     expect_err(checked(&b, Some("reader"), "writer").await, Status::Conflict, GRANT_CHANGED);
     assert_eq!(global_of(&pool, &kind, &b).await, None);
 
-    // `grant`'s own checks, in its order: the names (`expected` included) and the principal
-    // before the kind, then the role.
+    // `grant`'s own checks, in its order: the names and principal, then `expected`, before the
+    // kind, then the role.
     expect_invalid(checked(&b, Some("Not A Name"), "reader").await);
     let undeclared = unique_kind(&pool, "ggc").await;
     let e = svc.grant_global_checked(undeclared.clone(), user(&b), Some("Not A Name".into()), "reader".into()).await;
