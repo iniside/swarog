@@ -377,7 +377,9 @@
       var hidden = document.createElement("input");
       hidden.type = "hidden";
       hidden.name = box.name;
-      hidden.value = box.value;
+      // Text typed while the first search was in flight is not a pick: no id until one is chosen.
+      var typed = box.value !== box.defaultValue;
+      hidden.value = typed ? "" : box.value;
       hidden.setAttribute("data-ref-id", "");
       var list = document.createElement("div");
       list.className = "ref-list";
@@ -388,6 +390,10 @@
       box.parentNode.appendChild(hidden);
       box.parentNode.appendChild(list);
       box.dataset.refState = "on";
+      if (typed) {
+        box.setCustomValidity(box.value.trim() ? "Pick a result from the list" : "");
+        refRun(box);
+      }
     });
   }
 
@@ -431,6 +437,8 @@
   }
 
   function refPick(box, item) {
+    clearTimeout(ref.timer);
+    ref.seq++;
     refId(box).value = item.dataset.id;
     box.value = item.dataset.label;
     box.setCustomValidity("");
@@ -605,6 +613,20 @@
   document.addEventListener("reset", function (ev) {
     resetToggles(ev.target);
     resetModes(ev.target);
+    var rform = ev.target;
+    if (rform.querySelectorAll) {
+      // The browser applies the reset after this event, so read defaultValue once it has.
+      setTimeout(function () {
+        rform.querySelectorAll("input[data-ref-search]").forEach(function (box) {
+          if (box.dataset.refState !== "on") return;
+          clearTimeout(ref.timer);
+          ref.seq++;
+          refId(box).value = box.defaultValue;
+          box.setCustomValidity("");
+          refClose(box);
+        });
+      }, 0);
+    }
   });
 
   document.addEventListener("keydown", function (ev) {
