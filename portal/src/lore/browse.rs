@@ -68,7 +68,9 @@ impl From<LoreError> for BrowseError {
 }
 
 /// The repositories the session's user may read (none without a session), listed with the login
-/// access token, merged with the public ones the list-only token lists.
+/// access token, merged with the public ones the list-only token lists. A signed-in user whose
+/// public part fails gets their own list alone, so a broken anonymous client cannot break signed-in
+/// browsing; a visitor without a session gets the failure.
 pub(crate) async fn repositories(
     portal: &Portal,
     session: Option<&Session>,
@@ -80,11 +82,24 @@ pub(crate) async fn repositories(
         }
         None => Listing::default(),
     };
-    if let Some(token) = public::list_token(portal, Instant::now()).await? {
-        merge(&mut listing, portal.lore.repositories(&token).await?);
+    match public_repositories(portal).await {
+        Ok(Some(public)) => merge(&mut listing, public),
+        Ok(None) => {}
+        Err(error) if session.is_some() => {
+            tracing::warn!("the public repositories are left out of a signed-in user's list: {error}");
+        }
+        Err(error) => return Err(error),
     }
     tracing::info!("RepositoryList answered {} repositories", listing.entries.len());
     Ok(listing)
+}
+
+/// The repositories the list-only token lists; `None` when there is no such token.
+async fn public_repositories(portal: &Portal) -> Result<Option<Listing<ListedRepository>>, BrowseError> {
+    let Some(token) = public::list_token(portal, Instant::now()).await? else {
+        return Ok(None);
+    };
+    Ok(Some(portal.lore.repositories(&token).await?))
 }
 
 /// `public` merged into `listing`, one row per id: a repository in both keeps its row in `listing`,

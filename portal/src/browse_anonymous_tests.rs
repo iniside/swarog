@@ -1,7 +1,8 @@
 //! Anonymous browsing end to end over the fake issuer and the fake loreserver: the merged list, a
 //! public repository read with the anonymous token, a private one not found, the signed-in fallback,
-//! the browse pages behind `/login` when no anonymous client is configured, the anonymous limit
-//! and the 60 s life of a cached anonymous token.
+//! the browse pages behind `/login` when no anonymous client is configured, a failing anonymous
+//! client under a signed-in user and under a visitor, the anonymous limit and the 60 s life of a
+//! cached anonymous token.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -61,14 +62,19 @@ fn lore() -> FakeLore {
 /// The portal over `issuer` and `fake`, with the anonymous client when `anonymous`, and the
 /// cookie of a session signed in there.
 async fn portal(issuer: &FakeIssuer, fake: &FakeLore, anonymous: bool) -> (Router, Arc<Portal>, String) {
+    portal_with(issuer, fake, anonymous.then_some(PUBLIC_CLIENT_SECRET)).await
+}
+
+/// [`portal`], with the anonymous client configured with `secret` when one is given.
+async fn portal_with(issuer: &FakeIssuer, fake: &FakeLore, secret: Option<&str>) -> (Router, Arc<Portal>, String) {
     issuer.set_public(&[SHARED, PUBLIC_ONLY]);
     let addr = fake.serve(None).await;
     let mut vars = crate::tests::complete();
     vars.insert(config::ISSUER, issuer.issuer.to_string());
     vars.insert(config::LORE_GRPC_URL, format!("http://{addr}"));
-    if anonymous {
+    if let Some(secret) = secret {
         vars.insert(config::PUBLIC_CLIENT_ID, PUBLIC_CLIENT_ID.to_string());
-        vars.insert(config::PUBLIC_CLIENT_SECRET, PUBLIC_CLIENT_SECRET.to_string());
+        vars.insert(config::PUBLIC_CLIENT_SECRET, secret.to_string());
     }
     let portal = Arc::new(Portal::new(crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap());
     let now = Instant::now();
@@ -180,6 +186,37 @@ async fn a_signed_in_list_merges_the_public_one_with_one_row_per_repository() {
     for name in ["shared-game", "private-tools", "public-demo"] {
         assert!(body.contains(name), "{name}: {body}");
     }
+}
+
+#[tokio::test]
+async fn a_failing_list_token_leaves_a_signed_in_user_their_own_list_and_repositories() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    let (app, _, session) = portal_with(&issuer, &fake, Some("a-wrong-secret")).await;
+    let (status, body) = page(&app, "/", Some(&session)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("shared-game") && body.contains("private-tools"), "{body}");
+    assert!(!body.contains("public-demo"), "{body}");
+    let listed = bearers(&fake, "RepositoryList");
+    assert!(listed.iter().all(|b| !b.starts_with(&format!("Bearer {LIST_TOKEN_PREFIX}"))), "{listed:?}");
+    let (status, body) = page(&app, &format!("/r/{PRIVATE}"), Some(&session)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let read = bearers(&fake, "BranchList");
+    assert!(!read.is_empty() && read.iter().all(|b| !b.contains("anon-")), "{read:?}");
+    // A public repository the user holds no grant on is not in the list: not found, as before.
+    let (status, _) = page(&app, &format!("/r/{PUBLIC_ONLY}"), Some(&session)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_failing_list_token_gives_an_anonymous_visitor_the_error_page() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    let (app, _, _) = portal_with(&issuer, &fake, Some("a-wrong-secret")).await;
+    let (status, body) = page(&app, "/", None).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert!(!body.contains("shared-game"), "{body}");
+    assert!(fake.seen().is_empty(), "{:?}", fake.seen());
 }
 
 fn listed(n: u8, public: bool) -> ListedRepository {
