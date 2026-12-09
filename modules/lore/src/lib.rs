@@ -23,6 +23,7 @@
 //!
 //! The registry (`service.rs`) registers, unregisters and lists repositories for a player or a
 //! service client, each checked with authz; an unreachable authz answers Unavailable, never allow.
+//! The bridge client acts as the player of a live `lore.repository_intents` row (`service.rs`).
 //! `grpc.rs` serves it as `lore.user.v1` on the process router, beside the user lookups, and
 //! checks every caller's token with accounts' `TokenVerifier` for the login audience and, when
 //! set, `LORE_AUDIENCE`. Settling a registration and deleting a registered repository each emit
@@ -56,7 +57,8 @@
 //!
 //! Every `lore.*` event is also a `lore.events` row written in its transaction (`event_log.rs`),
 //! with no foreign key, so an unregister keeps its own event; the admin pages read it. Each
-//! `scheduler.fired{lore-events-prune}` deletes the rows older than 90 days (`prune.rs`).
+//! `scheduler.fired{lore-events-prune}` deletes the rows older than 90 days and the expired
+//! repository intents that have no pending row (`prune.rs`).
 //! `lore.locks.locked_at` is the time Lore took the lock, `NULL` when Lore sent none.
 //! `lore.billing_snapshots` holds the seat counts the billing page reads.
 //!
@@ -105,6 +107,17 @@ CREATE TABLE IF NOT EXISTS lore.repositories (
 	registered_by text        NOT NULL,
 	granted       boolean     NOT NULL DEFAULT false,
 	registered_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS lore.repository_intents (
+	repository_id bytea       NOT NULL
+	                          CONSTRAINT repository_intents_repository_id_check CHECK (octet_length(repository_id) = 16),
+	action        text        NOT NULL CONSTRAINT repository_intents_action_check CHECK (action IN ('create', 'delete')),
+	player_id     text        NOT NULL,
+	name          text,
+	expires_at    timestamptz NOT NULL,
+	CONSTRAINT repository_intents_pkey PRIMARY KEY (repository_id, action),
+	CONSTRAINT repository_intents_name_check CHECK (action = 'delete' OR name IS NOT NULL)
 );
 
 CREATE TABLE IF NOT EXISTS lore.branch_heads (
@@ -250,6 +263,7 @@ impl Module for Lore {
         let server = catalog::resource_server(&*self.env)?;
         let login_audience = login_audience(&*self.env)?;
         let bridge = bridge::config(&*self.env, server.as_ref())?;
+        let bridge_client = bridge.as_ref().map(|config| config.client_id.clone());
         let health = bridge::health_target(&*self.env)?;
         let clone_host = clone_host(&*self.env)?;
         let public_client = public_client(&*self.env)?;
@@ -315,7 +329,8 @@ impl Module for Lore {
         // Unset only where `migrate` never runs; such a boot accepts the resource server's
         // audience alone, or no token.
         let audiences = login_audience.into_iter().chain(server.iter().map(|s| s.audience.clone())).collect();
-        let svc = Arc::new(Service::new(pool.clone(), ctx.bus().clone(), write.clone(), query.clone()));
+        let svc = Service::new(pool.clone(), ctx.bus().clone(), write.clone(), query.clone()).with_bridge_client(bridge_client);
+        let svc = Arc::new(svc);
         ctx.mount(grpc::router(grpc::Api::new(svc, verifier, directory.clone(), audiences)));
         ctx.contribute(
             httpmw::READINESS_SLOT,

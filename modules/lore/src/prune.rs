@@ -1,6 +1,8 @@
 //! The retention of `lore.events`: on each `scheduler.fired{lore-events-prune}` the rows older
 //! than 90 days are deleted in batches inside the delivery transaction, so they commit with the
-//! checkpoint; a fire that spends its budget keeps what it deleted and the next fire goes on.
+//! checkpoint; a fire that spends its budget keeps what it deleted and the next fire goes on. The
+//! same fire deletes the expired `lore.repository_intents` rows, except one whose player's row is
+//! still pending: a later register repeat honours it to settle the grant.
 
 use bus::{Delivery, Error as BusError, TxHandler};
 use futures::future::BoxFuture;
@@ -39,6 +41,11 @@ pub(crate) const PRUNE_SQL: &str = "WITH stale AS ( \
        DELETE FROM lore.events e USING stale WHERE e.ctid = stale.ctid RETURNING e.at \
      ) \
      SELECT count(*)::bigint, max(at)::text FROM del";
+
+/// The expired intents whose repository has no pending row, in one statement.
+pub(crate) const PRUNE_INTENTS_SQL: &str = "DELETE FROM lore.repository_intents i \
+      WHERE i.expires_at < now() \
+        AND NOT EXISTS (SELECT 1 FROM lore.repositories r WHERE r.id = i.repository_id AND NOT r.granted)";
 
 /// Deletes the rows past retention in batches until a short one or the budget, answering how many
 /// went.
@@ -89,7 +96,8 @@ impl TxHandler for PruneHandler {
                 return Ok(());
             }
             let deleted = prune(conn).await.map_err(BusError::transport)?;
-            tracing::debug!(deleted, "lore: pruned lore.events");
+            let intents = sqlx::query(PRUNE_INTENTS_SQL).execute(&mut *conn).await.map_err(BusError::transport)?;
+            tracing::debug!(deleted, intents = intents.rows_affected(), "lore: pruned lore.events and expired intents");
             Ok(())
         })
     }

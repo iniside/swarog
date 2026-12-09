@@ -2,12 +2,18 @@
 //! [`Store::mark_granted`] and [`Store::rename_granted`]; the rules live in `service.rs`. The
 //! writes that announce a registration change, [`Store::mark_granted`], [`Store::rename_granted`]
 //! and [`Store::delete_granted`], run on the caller's transaction, which emits
-//! `lore.repository_changed` beside them.
+//! `lore.repository_changed` beside them. It also reads and deletes the `lore.repository_intents`
+//! rows a player op writes before it calls loreserver with the bridge's token.
 
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgExecutor, PgPool};
 
 /// A repository id: Lore's 16-byte `Partition`.
 pub(crate) type RepositoryId = [u8; 16];
+
+/// The `action` of a create intent.
+pub(crate) const CREATE_INTENT: &str = "create";
+/// The `action` of a delete intent.
+pub(crate) const DELETE_INTENT: &str = "delete";
 
 /// What [`Store::mark_granted`] found.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -167,6 +173,48 @@ impl Store {
                 Ok(Renamed::Now)
             }
         }
+    }
+
+    /// The player of the create intent for `id` under `name`: one not expired, or one of any age
+    /// whose player's row of `id` is pending, so an interrupted grant is settled by a later repeat.
+    pub(crate) async fn create_intent(&self, id: &RepositoryId, name: &str) -> Result<Option<String>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT i.player_id FROM lore.repository_intents i
+             WHERE i.repository_id = $1 AND i.action = 'create' AND i.name = $2
+               AND (i.expires_at > now() OR EXISTS (
+                    SELECT 1 FROM lore.repositories r
+                    WHERE r.id = i.repository_id AND r.registered_by = i.player_id AND NOT r.granted))",
+        )
+        .bind(&id[..])
+        .bind(name)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    /// The player of the delete intent for `id` that has not expired.
+    pub(crate) async fn delete_intent(&self, id: &RepositoryId) -> Result<Option<String>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT player_id FROM lore.repository_intents
+             WHERE repository_id = $1 AND action = 'delete' AND expires_at > now()",
+        )
+        .bind(&id[..])
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    /// Deletes the `action` intent for `id`, whatever its age.
+    pub(crate) async fn drop_intent<'c>(
+        &self,
+        conn: impl PgExecutor<'c>,
+        id: &RepositoryId,
+        action: &str,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query("DELETE FROM lore.repository_intents WHERE repository_id = $1 AND action = $2")
+            .bind(&id[..])
+            .bind(action)
+            .execute(conn)
+            .await?;
+        Ok(())
     }
 
     /// Up to `limit` granted ids in id order, after `after` when given.

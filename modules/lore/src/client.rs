@@ -26,7 +26,7 @@ use lore_wire::lore::revision::v1::{
     branch_get_request, revision_list_request, BranchGetRequest, BranchListRequest, BranchListResponse, RevisionListRequest,
 };
 use lore_wire::lore::repository::v1::repository_service_client::RepositoryServiceClient;
-use lore_wire::lore::repository::v1::RepositoryCreateRequest;
+use lore_wire::lore::repository::v1::{RepositoryCreateRequest, RepositoryDeleteRequest};
 use lore_wire::urc::lock::lock_service_client::LockServiceClient;
 use lore_wire::urc::lock::{QueryRequest, Resource, UnlockRequest};
 use lore_wire::urc::model::{BranchProtectRequest, BranchUnprotectRequest};
@@ -223,6 +223,20 @@ impl LoreClient {
             };
             let request = self.request(message, None, &token, Some(self.deadline))?;
             RepositoryServiceClient::new(self.channel.clone()).repository_create(request).await?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Deletes `repository` on loreserver, which unregisters it with lore's `RepositoryUnregister`
+    /// under the caller's bearer, the service client's. A repository loreserver does not know, or
+    /// one the client may not reach, is `NOT_FOUND` in [`Answered`].
+    #[cfg_attr(not(test), expect(dead_code, reason = "the player delete op calls it"))]
+    pub(crate) async fn delete_repository(&self, repository: &RepositoryId) -> anyhow::Result<()> {
+        self.authorized("RepositoryDelete", |token| async move {
+            let message = RepositoryDeleteRequest { id: Bytes::copy_from_slice(repository) };
+            let request = self.request(message, Some(repository), &token, Some(self.deadline))?;
+            RepositoryServiceClient::new(self.channel.clone()).repository_delete(request).await?;
             Ok(())
         })
         .await

@@ -346,10 +346,11 @@ async fn the_writes_carry_bearer_partition_and_deadline() {
     lore.protect(&REPO, &DEV, true).await.unwrap();
     lore.protect(&REPO, &DEV, false).await.unwrap();
     lore.create_repository(&new_repository("games/new")).await.unwrap();
+    lore.delete_repository(&REPO).await.unwrap();
 
     let seen = fake.seen();
     let methods: Vec<_> = seen.iter().map(|s| s.method).collect();
-    assert_eq!(methods, ["Unlock", "BranchProtect", "BranchUnprotect", "RepositoryCreate"]);
+    assert_eq!(methods, ["Unlock", "BranchProtect", "BranchUnprotect", "RepositoryCreate", "RepositoryDelete"]);
     for call in &seen {
         assert_eq!(call.bearer.as_deref(), Some("Bearer t1"), "{}", call.method);
         let timeout = call.timeout.as_deref().unwrap_or_else(|| panic!("{} carries no grpc-timeout", call.method));
@@ -370,6 +371,7 @@ async fn the_writes_carry_bearer_partition_and_deadline() {
     assert_eq!(created.default_branch_id.as_ref(), &MAIN[..]);
     assert_eq!(created.default_branch_name, "main");
     assert_eq!(created.creator, None, "the creator is the bearer's client (D7)");
+    assert_eq!(state.deleted, vec![REPO.to_vec()]);
 }
 
 #[tokio::test]

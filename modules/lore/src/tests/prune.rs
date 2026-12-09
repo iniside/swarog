@@ -4,6 +4,7 @@
 use super::*;
 use bus::{AnyTx, Delivery, TxHandler};
 use crate::prune::{prune, PruneHandler, PRUNE_BATCH, PRUNE_SCHEDULE_NAME, PRUNE_SUB};
+use crate::store::CREATE_INTENT;
 
 /// A migrated pool and a context over a real durable plane on which `init` ran, with every
 /// earlier `scheduler.fired` already delivered; `None` without a local Postgres.
@@ -165,5 +166,57 @@ async fn one_fire_loops_batched_deletes_and_never_exceeds_the_batch_per_statemen
     assert!(counts.iter().all(|n| *n <= PRUNE_BATCH), "no statement deletes more than PRUNE_BATCH rows; got {counts:?}");
     assert!(*counts.last().unwrap() < PRUNE_BATCH, "the loop ends on a short batch; got {counts:?}");
     assert_eq!(left, 0, "every stale row goes in the one fire; got {counts:?}");
+    tx.rollback().await.unwrap();
+}
+
+
+/// An expired intent goes unless its repository's row is pending, which a later register repeat
+/// settles through it; a live intent stays. Run in one transaction that is rolled back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prune_fire_keeps_live_intents_and_those_of_pending_rows() {
+    let Some(pool) = test_pool().await else { return };
+    Lore::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
+    let [lone, pending, granted, live]: [RepositoryId; 4] = rand::random();
+
+    let mut tx = pool.begin().await.unwrap();
+    for (id, row) in [(&pending, Some(false)), (&granted, Some(true)), (&lone, None), (&live, None)] {
+        if let Some(granted) = row {
+            sqlx::query("INSERT INTO lore.repositories (id, name, registered_by, granted) VALUES ($1, 'alpha', 'p1', $2)")
+                .bind(&id[..])
+                .bind(granted)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+        }
+        let minutes = if id == &live { 10 } else { -60 };
+        sqlx::query(
+            "INSERT INTO lore.repository_intents (repository_id, action, player_id, name, expires_at) \
+             VALUES ($1, $2, 'p1', 'alpha', now() + make_interval(mins => $3))",
+        )
+        .bind(&id[..])
+        .bind(CREATE_INTENT)
+        .bind(minutes)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
+
+    let payload = serde_json::to_vec(&schedulerevents::Fired { name: PRUNE_SCHEDULE_NAME.into() }).unwrap();
+    PruneHandler
+        .call(Delivery { event_id: "lore-intent-prune-event", tx: AnyTx::new(&mut *tx) }, payload)
+        .await
+        .expect("the prune must answer Ok");
+
+    let ids: Vec<Vec<u8>> = [lone, pending, granted, live].iter().map(|id| id.to_vec()).collect();
+    let mut left: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT repository_id FROM lore.repository_intents WHERE repository_id = ANY($1)")
+            .bind(&ids)
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+    left.sort();
+    let mut want = vec![pending.to_vec(), live.to_vec()];
+    want.sort();
+    assert_eq!(left, want, "the pending row's and the live intent stay");
     tx.rollback().await.unwrap();
 }

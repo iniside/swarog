@@ -89,6 +89,8 @@ pub(super) struct FakeState {
     pub(super) protected: Vec<(Vec<u8>, bool)>,
     /// Each `RepositoryCreate` request it answered.
     pub(super) created: Vec<RepositoryCreateRequest>,
+    /// The id of each `RepositoryDelete` it answered.
+    pub(super) deleted: Vec<Vec<u8>>,
     /// Repository names a `RepositoryCreate` answers `ALREADY_EXISTS` to.
     pub(super) taken: Vec<String>,
     /// `RepositoryCreate` answers `PERMISSION_DENIED`, as for a client without `create-repo`.
@@ -467,8 +469,10 @@ impl RepositoryService for FakeLore {
         Ok(Response::new(RepositoryCreateResponse { repository: None }))
     }
 
-    async fn repository_delete(&self, _: Request<RepositoryDeleteRequest>) -> Answer<RepositoryDeleteResponse> {
-        Err(GrpcStatus::unimplemented("fake"))
+    async fn repository_delete(&self, request: Request<RepositoryDeleteRequest>) -> Answer<RepositoryDeleteResponse> {
+        self.check("RepositoryDelete", &request)?;
+        self.state.lock().unwrap().deleted.push(request.into_inner().id.to_vec());
+        Ok(Response::new(RepositoryDeleteResponse { repository: None }))
     }
 
     async fn repository_get(&self, _: Request<RepositoryGetRequest>) -> Answer<RepositoryGetResponse> {

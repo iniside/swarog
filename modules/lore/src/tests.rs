@@ -15,8 +15,8 @@ use opsapi::{Error, Status};
 use accountsapi::{PlayerSummary, VerifiedSubject};
 use service::{
     from_hex, to_hex, Listed, CREATE_REPO, MALFORMED_CURSOR, MALFORMED_ID, MALFORMED_NAME,
-    MAX_PAGE_LIMIT, MAY_NOT_REGISTER, MAY_NOT_RENAME, MAY_NOT_UNREGISTER, REGISTERED_ELSEWHERE, REGISTER_RACED,
-    REGISTRATION_PENDING, UNKNOWN_REPOSITORY, ZERO_LIMIT,
+    MAX_PAGE_LIMIT, MAY_NOT_REGISTER, MAY_NOT_RENAME, MAY_NOT_UNREGISTER, OWNER_ACTION, REGISTERED_ELSEWHERE,
+    REGISTER_RACED, REGISTRATION_PENDING, UNKNOWN_REPOSITORY, ZERO_LIMIT,
 };
 use sqlx::PgPool;
 use std::collections::{HashMap, VecDeque};
@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
-use store::RepositoryId;
+use store::{RepositoryId, CREATE_INTENT, DELETE_INTENT};
 use testdb::test_pool;
 use tokio::sync::Notify;
 
@@ -1099,6 +1099,11 @@ async fn forget(pool: &PgPool, ids: &[RepositoryId]) {
         .execute(pool)
         .await
         .unwrap();
+    sqlx::query("DELETE FROM lore.repository_intents WHERE repository_id = ANY($1)")
+        .bind(&ids)
+        .execute(pool)
+        .await
+        .unwrap();
     sqlx::query("DELETE FROM lore.events WHERE repository = ANY($1)")
         .bind(&ids)
         .execute(pool)
@@ -1945,6 +1950,191 @@ async fn a_pending_row_tells_a_client_from_a_player_with_its_id() {
     svc.register(client("p9"), id.to_vec(), "alpha".into()).await.unwrap();
     assert_eq!(fake.grants(), vec![Call::GrantCreator(to_hex(&id), "client p9".into(), true)]);
     assert_eq!(granted(&pool, &id).await, Some(true), "the inserting client settled its grant");
+    forget(&pool, &[id]).await;
+}
+
+// Intents.
+
+const BRIDGE: &str = "c_bridge";
+
+/// Writes `player`'s `action` intent for `id`, expiring `minutes` after the database's `now()`
+/// (negative: expired already).
+async fn intend(pool: &PgPool, id: &RepositoryId, action: &str, player: &str, name: Option<&str>, minutes: i32) {
+    sqlx::query(
+        "INSERT INTO lore.repository_intents (repository_id, action, player_id, name, expires_at) \
+         VALUES ($1, $2, $3, $4, now() + make_interval(mins => $5))",
+    )
+    .bind(&id[..])
+    .bind(action)
+    .bind(player)
+    .bind(name)
+    .bind(minutes)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn intent_left(pool: &PgPool, id: &RepositoryId, action: &str) -> bool {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM lore.repository_intents WHERE repository_id = $1 AND action = $2)")
+        .bind(&id[..])
+        .bind(action)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn registered_by(pool: &PgPool, id: &RepositoryId) -> Option<String> {
+    sqlx::query_scalar("SELECT registered_by FROM lore.repositories WHERE id = $1")
+        .bind(&id[..])
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+}
+
+/// The registry with the bridge client configured; the bridge and `p1` may create repositories.
+async fn bridged() -> Option<(PgPool, Arc<FakeAuthz>, Service)> {
+    let (pool, fake, svc) = registry(None).await?;
+    fake.holds_globally(&format!("client {BRIDGE}"), &[CREATE_REPO, OWNER_ACTION]);
+    fake.holds_globally("p1", &[CREATE_REPO]);
+    Some((pool, fake, svc.with_bridge_client(Some(BRIDGE.into()))))
+}
+
+#[tokio::test]
+async fn the_bridge_with_a_create_intent_registers_as_the_player() {
+    let Some((pool, fake, svc)) = bridged().await else { return };
+    let id = fresh_id(&pool).await;
+    intend(&pool, &id, CREATE_INTENT, "p1", Some("alpha"), 10).await;
+
+    svc.register(client(BRIDGE), id.to_vec(), "alpha".into()).await.unwrap();
+    assert_eq!(fake.calls()[0], Call::Actions("p1".into(), None), "create-repo is checked on the player");
+    let grants = vec![Call::GrantCreator(to_hex(&id), "p1".into(), true)];
+    assert_eq!(fake.grants(), grants, "the creator role goes to the player");
+    assert_eq!(registered_by(&pool, &id).await.as_deref(), Some("p1"));
+    assert_eq!(granted(&pool, &id).await, Some(true));
+    assert!(!intent_left(&pool, &id, CREATE_INTENT).await, "the mark deletes the intent");
+
+    svc.register(client(BRIDGE), id.to_vec(), "alpha".into()).await.unwrap();
+    assert_eq!(fake.grants(), grants, "a repeated callback grants nothing");
+    let want = vec![change(loreevents::CHANGE_REGISTERED, "alpha", "p1")];
+    assert_eq!(changes(&pool, &id).await, want, "the player is the actor, once");
+    forget(&pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn the_bridge_without_an_intent_registers_as_itself() {
+    let Some((pool, fake, svc)) = bridged().await else { return };
+    let id = fresh_id(&pool).await;
+
+    svc.register(client(BRIDGE), id.to_vec(), "alpha".into()).await.unwrap();
+    let bridge = format!("client {BRIDGE}");
+    assert_eq!(fake.grants(), vec![Call::GrantCreator(to_hex(&id), bridge, true)]);
+    let by = format!("client:{BRIDGE}");
+    assert_eq!(changes(&pool, &id).await, vec![change(loreevents::CHANGE_REGISTERED, "alpha", &by)]);
+    forget(&pool, &[id]).await;
+}
+
+/// Another client, the bridge's id without a bridge configured, an expired intent on a first
+/// insert and an intent under another name each leave the caller acting as itself.
+#[tokio::test]
+async fn an_intent_is_ignored_unless_the_bridge_calls_with_a_live_one_for_the_name() {
+    let Some((pool, fake, svc)) = bridged().await else { return };
+    fake.holds_globally("client c_other", &[CREATE_REPO]);
+    let cases: [(&str, i32, &str); 3] = [("c_other", 10, "alpha"), (BRIDGE, -1, "alpha"), (BRIDGE, 10, "beta")];
+    for (caller, minutes, intended) in cases {
+        let id = fresh_id(&pool).await;
+        intend(&pool, &id, CREATE_INTENT, "p1", Some(intended), minutes).await;
+        svc.register(client(caller), id.to_vec(), "alpha".into()).await.unwrap();
+        let grant = Call::GrantCreator(to_hex(&id), format!("client {caller}"), true);
+        assert_eq!(fake.grants().last(), Some(&grant), "{caller} {minutes} {intended}");
+        assert_eq!(registered_by(&pool, &id).await, Some(format!("client:{caller}")));
+        forget(&pool, &[id]).await;
+    }
+
+    let Some((pool, fake, plain)) = registry(None).await else { return };
+    fake.holds_globally(&format!("client {BRIDGE}"), &[CREATE_REPO]);
+    let id = fresh_id(&pool).await;
+    intend(&pool, &id, CREATE_INTENT, "p1", Some("alpha"), 10).await;
+    plain.register(client(BRIDGE), id.to_vec(), "alpha".into()).await.unwrap();
+    assert_eq!(registered_by(&pool, &id).await, Some(format!("client:{BRIDGE}")), "no bridge configured");
+    forget(&pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn an_intent_grants_nothing_by_itself_and_a_failed_grant_takes_it() {
+    let Some((pool, fake, svc)) = bridged().await else { return };
+    fake.holds_globally("p2", &["read"]);
+    let id = fresh_id(&pool).await;
+    intend(&pool, &id, CREATE_INTENT, "p2", Some("alpha"), 10).await;
+    let refused = svc.register(client(BRIDGE), id.to_vec(), "alpha".into()).await;
+    assert_error(refused, Status::Forbidden, MAY_NOT_REGISTER);
+    assert_eq!(stored_name(&pool, &id).await, None);
+    forget(&pool, &[id]).await;
+
+    let id = fresh_id(&pool).await;
+    intend(&pool, &id, CREATE_INTENT, "p1", Some("alpha"), 10).await;
+    *fake.grant_fails.lock().unwrap() = Some(Error::internal("authz broke"));
+    let failed = svc.register(client(BRIDGE), id.to_vec(), "alpha".into()).await;
+    assert_error(failed, Status::Internal, "authz broke");
+    assert_eq!(stored_name(&pool, &id).await, None, "the undo deletes the row");
+    assert!(!intent_left(&pool, &id, CREATE_INTENT).await, "and the intent");
+    forget(&pool, &[id]).await;
+}
+
+/// A register interrupted after its insert leaves the player's row pending; the bridge's repeat
+/// honours the intent whatever its age, so the row is never stuck pending for the bridge.
+#[tokio::test]
+async fn an_expired_intent_settles_its_players_pending_row() {
+    let Some((pool, fake, svc)) = bridged().await else { return };
+    let id = fresh_id(&pool).await;
+    insert_pending(&pool, &id, "p1").await;
+    intend(&pool, &id, CREATE_INTENT, "p1", Some("alpha"), -60).await;
+
+    svc.register(client(BRIDGE), id.to_vec(), "alpha".into()).await.unwrap();
+    assert_eq!(fake.grants(), vec![Call::GrantCreator(to_hex(&id), "p1".into(), true)]);
+    assert_eq!(granted(&pool, &id).await, Some(true));
+    assert!(!intent_left(&pool, &id, CREATE_INTENT).await);
+    assert_eq!(changes(&pool, &id).await, vec![change(loreevents::CHANGE_REGISTERED, "alpha", "p1")]);
+    forget(&pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn the_bridge_with_a_delete_intent_unregisters_as_the_player() {
+    let Some((pool, fake, svc)) = bridged().await else { return };
+    let id = fresh_id(&pool).await;
+    insert_row(&pool, &id).await;
+    fake.holds_on("p1", &id, &[OWNER_ACTION]);
+    intend(&pool, &id, DELETE_INTENT, "p1", None, 10).await;
+
+    svc.unregister(client(BRIDGE), id.to_vec()).await.unwrap();
+    assert_eq!(stored_name(&pool, &id).await, None);
+    assert!(!intent_left(&pool, &id, DELETE_INTENT).await, "the intent goes with the row");
+    assert_eq!(changes(&pool, &id).await, vec![change(loreevents::CHANGE_UNREGISTERED, "repo", "p1")]);
+    forget(&pool, &[id]).await;
+}
+
+/// The bridge's global role holds `owner`: a player whose `owner` was revoked after the op wrote
+/// the intent is refused only because the player is checked, not the bridge.
+#[tokio::test]
+async fn a_delete_intent_of_a_player_without_owner_is_refused() {
+    let Some((pool, fake, svc)) = bridged().await else { return };
+    let id = fresh_id(&pool).await;
+    insert_row(&pool, &id).await;
+    intend(&pool, &id, DELETE_INTENT, "p1", None, 10).await;
+
+    let refused = svc.unregister(client(BRIDGE), id.to_vec()).await;
+    assert_error(refused, Status::Forbidden, MAY_NOT_UNREGISTER);
+    assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("repo"));
+    assert!(fake.drops().is_empty());
+
+    sqlx::query("UPDATE lore.repository_intents SET expires_at = now() - interval '1 minute' WHERE repository_id = $1")
+        .bind(&id[..])
+        .execute(&pool)
+        .await
+        .unwrap();
+    svc.unregister(client(BRIDGE), id.to_vec()).await.unwrap();
+    let by = format!("client:{BRIDGE}");
+    let want = vec![change(loreevents::CHANGE_UNREGISTERED, "repo", &by)];
+    assert_eq!(changes(&pool, &id).await, want, "an expired delete intent leaves the bridge acting as itself");
     forget(&pool, &[id]).await;
 }
 

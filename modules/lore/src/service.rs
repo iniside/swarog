@@ -8,6 +8,9 @@
 //!
 //! A caller is a player or a service client, each authorized by authz as itself. The row keeps
 //! its inserting caller as [`registrant`], so a player and a client are never the same caller.
+//! One exception: the bridge client (`LORE_BRIDGE_CLIENT_ID`) calling with a matching intent in
+//! `lore.repository_intents` acts as that intent's player, who is checked, granted and named as
+//! the actor; an intent grants nothing by itself.
 //!
 //! Marking a row granted, renaming a granted row and deleting a granted row each emit
 //! `lore.repository_changed` (`registered`/`renamed`/`unregistered`) and write its `lore.events`
@@ -26,7 +29,7 @@ use sqlx::PgPool;
 
 use crate::catalog::{ACTIONS, KIND};
 use crate::event_log::{record, Row};
-use crate::store::{Marked, Registration, Renamed, RepositoryId, Store};
+use crate::store::{Marked, Registration, Renamed, RepositoryId, Store, CREATE_INTENT, DELETE_INTENT};
 
 /// The global action that allows registering a repository. Swarog's own: never listed to Lore.
 pub(crate) const CREATE_REPO: &str = "create-repo";
@@ -96,6 +99,8 @@ pub(crate) struct Service {
     bus: Arc<Bus>,
     write: Arc<dyn AuthzWrite>,
     query: Arc<dyn AuthzQuery>,
+    /// The bridge's client id, the one caller whose intents are honoured.
+    bridge_client: Option<String>,
 }
 
 impl Service {
@@ -105,7 +110,41 @@ impl Service {
             bus,
             write,
             query,
+            bridge_client: None,
         }
+    }
+
+    pub(crate) fn with_bridge_client(mut self, client_id: Option<String>) -> Service {
+        self.bridge_client = client_id;
+        self
+    }
+
+    fn is_bridge(&self, caller: &Principal) -> bool {
+        caller.kind == PrincipalKind::Client && self.bridge_client.as_deref() == Some(caller.id.as_str())
+    }
+
+    /// The player of the create intent [`Store::create_intent`] finds for `id` under `name` when
+    /// `caller` is the bridge client, else `caller`.
+    async fn acting_creator(&self, caller: Principal, id: &RepositoryId, name: &str) -> Result<Principal, Error> {
+        if !self.is_bridge(&caller) {
+            return Ok(caller);
+        }
+        Ok(match self.store.create_intent(id, name).await.map_err(internal)? {
+            Some(player) => Principal { kind: PrincipalKind::User, id: player },
+            None => caller,
+        })
+    }
+
+    /// The player of the live delete intent for `id` when `caller` is the bridge client, else
+    /// `caller`.
+    async fn acting_deleter(&self, caller: Principal, id: &RepositoryId) -> Result<Principal, Error> {
+        if !self.is_bridge(&caller) {
+            return Ok(caller);
+        }
+        Ok(match self.store.delete_intent(id).await.map_err(internal)? {
+            Some(player) => Principal { kind: PrincipalKind::User, id: player },
+            None => caller,
+        })
     }
 
     /// Registers `id` under `name` for `caller`, whose global role must hold [`CREATE_REPO`],
@@ -116,9 +155,12 @@ impl Service {
     /// once the row is granted; before that the inserting caller's repeat grants again (which
     /// repairs a register that stopped before marking; a failed grant other than Unavailable
     /// deletes the row as above) and another caller's is Unavailable [`REGISTRATION_PENDING`].
+    /// The bridge client with a create intent for `id` under `name` is that intent's player in
+    /// all of this; the intent goes when the row is marked granted or the failed insert is undone.
     pub(crate) async fn register(&self, caller: Principal, id: Vec<u8>, name: String) -> Result<(), Error> {
         let id = repository_id(&id)?;
         check_name(&name)?;
+        let caller = self.acting_creator(caller, &id, &name).await?;
         let held = self.query.actions(caller.clone(), KIND.into(), None).await?;
         if !held.global.iter().any(|action| action == CREATE_REPO) {
             return Err(Error::forbidden(MAY_NOT_REGISTER));
@@ -142,9 +184,12 @@ impl Service {
     /// caller holding [`OWNER_ACTION`] globally: it deletes the row while it is still not
     /// granted, then drops the resource, which removes a pending row nobody repairs (an in-flight
     /// grant of it then fails or misses its mark). A row granted or gone meanwhile is Unavailable
-    /// [`UNREGISTER_RACED`] and drops nothing.
+    /// [`UNREGISTER_RACED`] and drops nothing. The bridge client with a live delete intent for `id`
+    /// is that intent's player in all of this, so the player's own [`OWNER_ACTION`] is checked; the
+    /// intent goes with the granted row.
     pub(crate) async fn unregister(&self, caller: Principal, id: Vec<u8>) -> Result<(), Error> {
         let id = repository_id(&id)?;
+        let caller = self.acting_deleter(caller, &id).await?;
         let resource = to_hex(&id);
         let Some(registration) = self.store.registration(&id).await.map_err(internal)? else {
             let held = self.query.actions(caller, KIND.into(), Some(resource.clone())).await?;
@@ -314,16 +359,22 @@ async fn insert_and_grant(
     Err(Error::unavailable(REGISTER_RACED))
 }
 
-/// Deletes the row `caller` inserted while it is not granted, after its grant failed.
+/// Deletes the row `caller` inserted while it is not granted, and the id's create intent, after
+/// its grant failed.
 async fn undo_insert(store: &Store, id: &RepositoryId, caller: &Principal, resource: &str) {
     if let Err(undo) = store.delete_pending(id, &registrant(caller)).await {
         tracing::error!(%resource, error = %undo, "lore: a repository whose creator grant failed stays registered without an owner");
+        return;
+    }
+    if let Err(e) = store.drop_intent(&store.pool, id, CREATE_INTENT).await {
+        tracing::warn!(%resource, error = %e, "lore: the create intent of an undone register stays until the prune");
     }
 }
 
 /// Marks the row `caller` inserted granted, after its creator grant, and emits
-/// `lore.repository_changed` `registered` in the same transaction; a row granted already emits
-/// nothing. Unavailable [`REGISTER_RACED`] when the row is gone.
+/// `lore.repository_changed` `registered` in the same transaction, which also deletes the id's
+/// create intent; a row granted already emits nothing. Unavailable [`REGISTER_RACED`] when the row
+/// is gone.
 async fn mark_granted(store: &Store, bus: &Bus, id: &RepositoryId, caller: &Principal) -> Result<(), Error> {
     let by = registrant(caller);
     let mut tx = store.pool.begin().await.map_err(internal)?;
@@ -332,15 +383,18 @@ async fn mark_granted(store: &Store, bus: &Bus, id: &RepositoryId, caller: &Prin
         Marked::Already => {}
         Marked::Gone => return Err(Error::unavailable(REGISTER_RACED)),
     }
+    store.drop_intent(&mut *tx, id, CREATE_INTENT).await.map_err(internal)?;
     tx.commit().await.map_err(internal)
 }
 
-/// Deletes the granted row of `id` and emits `lore.repository_changed` `unregistered` by `by`
-/// in the same transaction; a row granted or gone meanwhile deletes and emits nothing.
+/// Deletes the granted row of `id` and its delete intent and emits `lore.repository_changed`
+/// `unregistered` by `by` in the same transaction; a row granted or gone meanwhile deletes and
+/// emits nothing.
 async fn delete_granted(store: &Store, bus: &Bus, id: &RepositoryId, by: String) -> Result<(), Error> {
     let mut tx = store.pool.begin().await.map_err(internal)?;
     if let Some(name) = store.delete_granted(&mut tx, id).await.map_err(internal)? {
         emit_changed(bus, &mut tx, id, name, CHANGE_UNREGISTERED, by).await?;
+        store.drop_intent(&mut *tx, id, DELETE_INTENT).await.map_err(internal)?;
     }
     tx.commit().await.map_err(internal)
 }
