@@ -75,3 +75,45 @@ async fn grants_of_a_deleted_player_is_an_empty_page() {
     );
     cleanup(&pool, &[&kind], &[p.as_str()]).await;
 }
+
+#[tokio::test]
+async fn grants_of_orders_resources_bytewise_across_the_cursor() {
+    let Some(pool) = test_pool().await else { return };
+    let p = unique_player(&pool).await;
+    let (_ctx, svc) = wired(&pool, Some(&[p.as_str()])).await;
+    let kind = unique_kind(&pool, "gb").await;
+    declare(&svc, &kind, &["read"]).await;
+    svc.create_role(&kind, "reader", strings(&["read"])).await.unwrap();
+    // A linguistic collation puts "a" before "B"; bytewise "B" (0x42) comes first.
+    grant(&svc, &kind, "a", &p, "reader").await.unwrap();
+    grant(&svc, &kind, "B", &p, "reader").await.unwrap();
+
+    let first = svc.grants_of(user(&p), kind.clone(), None, 1).await.unwrap();
+    assert_eq!(first.grants, vec![row("B", "reader")]);
+    let second = svc.grants_of(user(&p), kind.clone(), first.next, 1).await.unwrap();
+    assert_eq!(second, GrantsPage { grants: vec![row("a", "reader")], next: None });
+    cleanup(&pool, &[&kind], &[p.as_str()]).await;
+}
+
+#[tokio::test]
+async fn grants_of_keeps_a_client_and_a_player_with_the_same_id_apart() {
+    let Some(pool) = test_pool().await else { return };
+    let p = unique_player(&pool).await;
+    let (_ctx, svc) = wired(&pool, Some(&[p.as_str()])).await;
+    let kind = unique_kind(&pool, "gk").await;
+    declare(&svc, &kind, &["read", "write"]).await;
+    svc.create_role(&kind, "reader", strings(&["read"])).await.unwrap();
+    svc.create_role(&kind, "writer", strings(&["read", "write"])).await.unwrap();
+    grant(&svc, &kind, "r1", &p, "reader").await.unwrap();
+    plant_client_grant(&pool, &kind, "r2", &p, "writer").await;
+
+    assert_eq!(
+        svc.grants_of(user(&p), kind.clone(), None, 10).await.unwrap(),
+        GrantsPage { grants: vec![row("r1", "reader")], next: None }
+    );
+    assert_eq!(
+        svc.grants_of(client(&p), kind.clone(), None, 10).await.unwrap(),
+        GrantsPage { grants: vec![row("r2", "writer")], next: None }
+    );
+    cleanup(&pool, &[&kind], &[p.as_str()]).await;
+}
