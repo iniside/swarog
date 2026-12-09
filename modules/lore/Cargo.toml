@@ -36,6 +36,9 @@ blake3 = { workspace = true }
 # transaction that settles a registration.
 bus = { workspace = true }
 loreevents = { workspace = true }
+# The accounts EVENT contract only: `player.registered` and `player.promoted` grant the default
+# global role (`default_role.rs`).
+accountsevents = { workspace = true }
 # The scheduler EVENT contract only: the `lore.events` prune is a raw sink on `scheduler.fired`.
 schedulerevents = { workspace = true }
 # `lore.events` keeps each emitted event's payload as its summary (`event_log.rs`).

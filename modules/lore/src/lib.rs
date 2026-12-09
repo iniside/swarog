@@ -49,6 +49,10 @@
 //! when that client holds `public-viewer` (lore's role for it, read and presign only) on it, which the
 //! repository's Access tab sets and the Repositories table shows. `init` checks only its format, since it cannot reach accounts in the split; a client
 //! accounts no longer knows shows as missing in the panel. Unset, the panel offers no toggle.
+//! `LORE_DEFAULT_GLOBAL_ROLE` (optional, blank = unset, format checked at `init`) is the global role
+//! on kind `lore` a non-guest player receives at registration or at a guest's promotion
+//! (`default_role.rs`); a player who holds a global role there keeps it. Set, `start` checks the kind
+//! declares it and the `/readyz` check `lore-default-role` is red while it does not.
 //!
 //! Every `lore.*` event is also a `lore.events` row written in its transaction (`event_log.rs`),
 //! with no foreign key, so an unregister keeps its own event; the admin pages read it. Each
@@ -68,6 +72,7 @@ mod ancestry;
 mod bridge;
 mod catalog;
 mod client;
+mod default_role;
 mod event_log;
 mod grpc;
 mod leader;
@@ -155,6 +160,10 @@ pub struct Lore {
     declaring: Mutex<Option<JoinHandle<()>>>,
     bridge: OnceLock<leader::Supervisor<leader::PgCandidacy, leader::BridgeSession>>,
     revisions: Arc<revisions::LoreRevisions>,
+    /// The configured default global role and the roles query its `start` check asks; `None`
+    /// when [`default_role::ROLE_VAR`] is unset.
+    default_role: OnceLock<Option<(String, Arc<dyn AuthzQuery>)>>,
+    default_role_state: Arc<CatalogState>,
 }
 
 impl Default for Lore {
@@ -178,6 +187,8 @@ impl Lore {
             declaring: Mutex::new(None),
             bridge: OnceLock::new(),
             revisions: Arc::default(),
+            default_role: OnceLock::new(),
+            default_role_state: Arc::new(CatalogState::new("lore default global role not checked yet".into())),
         }
     }
 
@@ -242,6 +253,11 @@ impl Module for Lore {
         let health = bridge::health_target(&*self.env)?;
         let clone_host = clone_host(&*self.env)?;
         let public_client = public_client(&*self.env)?;
+        let default_role = default_role::configured(&*self.env)?;
+        match &default_role {
+            Some(role) => tracing::info!(role = %role, "lore: non-guest players receive a default global role"),
+            None => tracing::info!("lore: LORE_DEFAULT_GLOBAL_ROLE unset, so players receive no global role"),
+        }
         match &public_client {
             Some(id) => tracing::info!(client = %id, "lore: the anonymous client makes repositories public"),
             None => tracing::info!("lore: LORE_PUBLIC_CLIENT_ID unset, so no repository can be made public"),
@@ -313,7 +329,8 @@ impl Module for Lore {
         }
         // No topology condition: the `cp.*` face serves it wherever lore runs.
         let (bridge, lead) = bridge.unzip();
-        let access = admin::AccessDeps { query, write, players: directory, clients };
+        let default_role_query = query.clone();
+        let access = admin::AccessDeps { query, write: write.clone(), players: directory, clients };
         let mut admin = admin::LoreAdmin::new(pool, access, bridge, health, clone_host).with_public_client(public_client);
         if let Some(lead) = lead {
             admin = admin.leading_by(lead);
@@ -321,6 +338,37 @@ impl Module for Lore {
         let provider: Arc<dyn controlplane::Provider> = Arc::new(admin);
         ctx.contribute(controlplane::PROVIDER_SLOT, provider);
         ctx.bus().on_tx_raw(prune::PRUNE_SUB, schedulerevents::FIRED.topic(), Arc::new(prune::PruneHandler));
+        // Subscribed with the role unset too: the cursors advance, so setting it later grants
+        // from then on and never backfills.
+        let granter = Arc::new(default_role::DefaultRole::new(
+            default_role.clone(),
+            write.clone(),
+            self.catalog_state.clone(),
+        ));
+        let on_registered = granter.clone();
+        ctx.bus().on_tx(
+            default_role::REGISTERED_SUB,
+            &accountsevents::PLAYER_REGISTERED,
+            move |_, e: accountsevents::PlayerRegistered| {
+                let granter = on_registered.clone();
+                Box::pin(async move { granter.registered(&e).await.map_err(bus::Error::transport) })
+            },
+        );
+        ctx.bus().on_tx(
+            default_role::PROMOTED_SUB,
+            &accountsevents::PLAYER_PROMOTED,
+            move |_, e: accountsevents::PlayerPromoted| {
+                let granter = granter.clone();
+                Box::pin(async move { granter.promoted(&e).await.map_err(bus::Error::transport) })
+            },
+        );
+        if default_role.is_some() {
+            ctx.contribute(
+                httpmw::READINESS_SLOT,
+                catalog::readiness_check(default_role::READY_CHECK, self.default_role_state.clone()),
+            );
+        }
+        let _ = self.default_role.set(default_role.map(|role| (role, default_role_query)));
         let _ = self.server.set(server);
         Ok(())
     }
@@ -330,11 +378,24 @@ impl Module for Lore {
         let state = self.catalog_state.clone();
         let server = self.server.get().cloned().flatten();
         let server_state = self.server_state.clone();
+        let default_role = self.default_role.get().cloned().flatten();
+        let default_role_state = self.default_role_state.clone();
         let task = tokio::spawn(async move {
             catalog::declare_until_done(&*catalog, &state, tokio::time::sleep).await;
-            if let Some(server) = server {
-                catalog::declare_server_until_done(&*catalog, &server, &server_state, tokio::time::sleep).await;
-            }
+            // Side by side: a resource server authz refuses until an operator acts must not keep
+            // the role check from running.
+            let server = async {
+                if let Some(server) = server {
+                    catalog::declare_server_until_done(&*catalog, &server, &server_state, tokio::time::sleep).await;
+                }
+            };
+            let role = async {
+                if let Some((role, query)) = default_role {
+                    let roles = || query.roles(catalog::KIND.into());
+                    default_role::check_until_declared(&role, &default_role_state, roles, tokio::time::sleep).await;
+                }
+            };
+            tokio::join!(server, role);
         });
         *self.declaring.lock().unwrap_or_else(|e| e.into_inner()) = Some(task);
         if let Some(bridge) = self.bridge.get() {

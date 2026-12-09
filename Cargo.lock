@@ -2942,6 +2942,7 @@ name = "lore"
 version = "0.1.0"
 dependencies = [
  "accountsapi",
+ "accountsevents",
  "anyhow",
  "async-trait",
  "asyncevents",

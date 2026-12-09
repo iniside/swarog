@@ -432,6 +432,8 @@ async fn the_roles_are_declared_after_the_kind_and_a_failure_retries() {
     assert_eq!(actions("viewer"), ["read", "presign"]);
     assert_eq!(actions("repo-creator"), ["create-repo"]);
     assert_eq!(actions("public-viewer"), ["read", "presign"]);
+    assert!(actions("admin").contains(&"set-protected".to_string()), "admin sets a branch's protection");
+    assert!(!actions("lead").contains(&"set-protected".to_string()), "only admin sets protection");
     for role in &calls[1].2 {
         assert!(role.actions.iter().all(|a| ACTIONS.contains(&a.as_str())), "{role:?} names a catalog action");
     }
@@ -465,7 +467,7 @@ fn lore_env() -> Env {
     env(&[(AUDIENCE_VAR, AUDIENCE), (RESOURCE_TEMPLATE_VAR, TEMPLATE)])
 }
 
-/// What lore declares with `lore_env`: the wildcard `urc-*` and the eight repository actions, never
+/// What lore declares with `lore_env`: the wildcard `urc-*` and the nine repository actions, never
 /// `create-repo`.
 fn lore_server() -> ResourceServer {
     ResourceServer {
@@ -474,9 +476,19 @@ fn lore_server() -> ResourceServer {
         resource_id_template: "urc-{id}".into(),
         resource_wildcard: "urc-*".into(),
         required_action: "read".into(),
-        actions: ["read", "write", "owner", "admin", "migrate", "push-protected", "obliterate", "presign"]
-            .map(String::from)
-            .to_vec(),
+        actions: [
+            "read",
+            "write",
+            "owner",
+            "admin",
+            "migrate",
+            "push-protected",
+            "obliterate",
+            "presign",
+            "set-protected",
+        ]
+        .map(String::from)
+        .to_vec(),
         root_domains: Vec::new(),
     }
 }
@@ -2357,6 +2369,7 @@ async fn user_get_and_user_find_answer_from_the_directory() {
 
 mod admin;
 mod bridge_config;
+mod default_role;
 mod event_log;
 mod fake_lore;
 mod leader;

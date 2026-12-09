@@ -13,7 +13,7 @@ use crate::service::{CREATE_REPO, READ};
 
 pub(crate) const KIND: &str = loreapi::AUTHZ_KIND;
 pub(crate) const OWNER: &str = "lore";
-pub(crate) const ACTIONS: [&str; 9] = [
+pub(crate) const ACTIONS: [&str; 10] = [
     READ,
     "write",
     "owner",
@@ -23,16 +23,20 @@ pub(crate) const ACTIONS: [&str; 9] = [
     "obliterate",
     "presign",
     CREATE_REPO,
+    "set-protected",
 ];
 
 /// The preset roles lore declares with its kind, each with the actions it holds: `viewer` reads,
 /// `developer` also writes, `lead` also pushes to protected branches, `admin` also owns, administers,
-/// migrates and obliterates. A repository's creator holds authz's own creator role instead.
+/// migrates, obliterates and sets or clears a branch's protection. A repository's creator holds authz's own creator role instead.
 pub(crate) const PRESET_ROLES: [(&str, &[&str]); 4] = [
     ("viewer", &[READ, "presign"]),
     ("developer", &[READ, "presign", "write"]),
     ("lead", &[READ, "presign", "write", "push-protected"]),
-    ("admin", &[READ, "presign", "write", "push-protected", "owner", "admin", "migrate", "obliterate"]),
+    (
+        "admin",
+        &[READ, "presign", "write", "push-protected", "owner", "admin", "migrate", "obliterate", "set-protected"],
+    ),
 ];
 /// The global role that only lets its holder register repositories (`create-repo`).
 pub(crate) const REPO_CREATOR_ROLE: &str = "repo-creator";
@@ -87,7 +91,7 @@ impl CatalogState {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    fn set(&self, verdict: Result<(), String>) {
+    pub(crate) fn set(&self, verdict: Result<(), String>) {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = verdict;
     }
 }

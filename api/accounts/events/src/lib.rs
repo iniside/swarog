@@ -32,8 +32,8 @@ pub struct PlayerRegistered {
     pub provider: String,
 }
 
-/// The `player.registered` topic. Consumed by `audit` (the raw ledger sink) and by
-/// `wallet` (the non-guest starter grant).
+/// The `player.registered` topic. Consumed by `audit` (the raw ledger sink), by
+/// `wallet` (the non-guest starter grant) and by `lore` (the non-guest default global role).
 ///
 /// `bus::define` is not `const`, so the descriptor is a `LazyLock` static; callers
 /// pass it as `&*accountsevents::PLAYER_REGISTERED`.

@@ -122,6 +122,12 @@ review in the portal); the C# client; weles; admincheck; loreserver changes; ano
   existing global role kept; unset config no grant; missing role → ack + red check; authz unavailable → handler
   error (plane retries).
 - (d) `[core-implementer]`, opus, effort medium.
+- Errata (step 2 implementation): a deleted player (Conflict `PLAYER_DELETED`, NotFound `UNKNOWN_PLAYER`) is
+  acknowledged with a log, not an error: retrying it could never succeed and would stall both subscriptions for every
+  later player. An unknown role is acknowledged only once lore's own roles declaration (`lore-catalog`) has landed;
+  before that it fails the delivery, so a delivery racing the boot declaration is retried, not lost. `set-protected`
+  is also in the resource server's actions (every action but `create-repo` is), so repository tokens carry it;
+  loreserver matches the actions it knows and ignores the rest.
 
 ### Step 3: intent records in register/unregister
 
