@@ -78,7 +78,7 @@ mod token;
 use std::ffi::OsString;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use accountsapi::{Directory, ServiceTokens, TokenVerifier, SWAROG_AUDIENCE};
+use accountsapi::{ClientDirectory, Directory, ServiceTokens, TokenVerifier, SWAROG_AUDIENCE};
 use async_trait::async_trait;
 use authzapi::{is_web_audience, AuthzCatalog, AuthzQuery, AuthzWrite, ResourceServer};
 use catalog::CatalogState;
@@ -190,7 +190,7 @@ impl Module for Lore {
     }
 
     /// `authz`: the catalog the kind and its resource server are declared in, and the grants on a
-    /// repository. `accounts`: the token verifier and the player directory.
+    /// repository. `accounts`: the token verifier, the player directory and the client directory.
     fn requires(&self) -> Vec<String> {
         vec!["authz".into(), "accounts".into()]
     }
@@ -249,6 +249,7 @@ impl Module for Lore {
         let query = registry.require::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY);
         let verifier = registry.require::<dyn TokenVerifier>(accountsapi::token_verifier_rpc::REGISTRY_KEY);
         let directory = registry.require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY);
+        let clients = registry.require::<dyn ClientDirectory>(accountsapi::client_directory_rpc::REGISTRY_KEY);
         // The config, token cache and lead state are shared with the admin provider; nothing else is.
         let bridge = match bridge {
             Some(config) => {
@@ -287,8 +288,8 @@ impl Module for Lore {
         // Unset only where `migrate` never runs; such a boot accepts the resource server's
         // audience alone, or no token.
         let audiences = login_audience.into_iter().chain(server.iter().map(|s| s.audience.clone())).collect();
-        let svc = Arc::new(Service::new(pool.clone(), ctx.bus().clone(), write, query.clone()));
-        ctx.mount(grpc::router(grpc::Api::new(svc, verifier, directory, audiences)));
+        let svc = Arc::new(Service::new(pool.clone(), ctx.bus().clone(), write.clone(), query.clone()));
+        ctx.mount(grpc::router(grpc::Api::new(svc, verifier, directory.clone(), audiences)));
         ctx.contribute(
             httpmw::READINESS_SLOT,
             catalog::readiness_check(catalog::READY_CHECK, self.catalog_state.clone()),
@@ -301,7 +302,8 @@ impl Module for Lore {
         }
         // No topology condition: the `cp.*` face serves it wherever lore runs.
         let (bridge, lead) = bridge.unzip();
-        let mut admin = admin::LoreAdmin::new(pool, query, bridge, health, clone_host);
+        let access = admin::AccessDeps { query, write, players: directory, clients };
+        let mut admin = admin::LoreAdmin::new(pool, access, bridge, health, clone_host);
         if let Some(lead) = lead {
             admin = admin.leading_by(lead);
         }

@@ -25,10 +25,12 @@ use crate::admin::{
     REPO_LOCKS_COUNT, TAB_LOCKS,
 };
 use crate::admin::{
-    access_body, access_cursor_of, overrides_link, parse_access_cursor, AccessRow, ACCESS_DEADLINE_MS, ACCESS_META,
-    AUTHZ_ENTITY, EDIT_OVERRIDES, GRANTS_PLAYER, GRANTS_RESOURCE, GRANTS_TAB, INHERIT, NO_ACCESS, REPO_ACCESS,
-    TAB_ACCESS,
+    access_body, access_cursor_of, access_item, chosen_role, offered, parse_access_cursor, parse_access_item,
+    role_label, AccessDeps, AccessRow, ACCESS_ADD, ACCESS_CHANGE, ACCESS_DEADLINE_MS, ACCESS_REMOVE, CLIENT_KIND,
+    FIELD_PLAYER, FIELD_ROLE, NOT_A_ROLE, NO_ACCESS, PLAYER_KIND, REPO_ACCESS, TAB_ACCESS, UNKNOWN_PLAYER_NAME,
 };
+use crate::catalog::PRESET_ROLES;
+use authzapi::RoleInfo;
 use crate::admin::{
     counts_body, event_cursor_of, events_body, events_link, parse_event_cursor, EVENT_ALL, EVENT_COUNTS, EVENT_META,
     EVENT_PAGE_SIZE, EVENT_PLANE, EVENT_TIMELINE, EVENT_TYPES, MAX_EVENT_CURSOR_MICROS, NO_EVENTS_MATCH, PARAM_TYPE, REPO_EVENTS, TAB_EVENTS,
@@ -59,6 +61,11 @@ pub(super) fn provider(ctx: &Context) -> Arc<dyn Provider> {
     let mut providers = ctx.contributions(PROVIDER_SLOT);
     assert_eq!(providers.len(), 1, "lore contributes one provider");
     providers.remove(0)
+}
+
+/// The Access tab's handles for a test that never opens the tab.
+fn unused_access() -> AccessDeps {
+    AccessDeps { query: Arc::new(Unused), write: Arc::new(Unused), players: Arc::new(Unused), clients: Arc::new(Unused) }
 }
 
 fn call(action: &str, input: &[(&str, &str)]) -> InvokeCall {
@@ -132,7 +139,7 @@ fn the_repositories_page_declares_its_tiles_table_counter_and_create_form() {
         assert_eq!(c.min_role, Role::Viewer, "{} is read by a viewer", c.id);
     }
 
-    assert_eq!(m.actions.len(), 11, "five writes, the five timeline type links and the event-plane link");
+    assert_eq!(m.actions.len(), 13, "seven writes, the five timeline type links and the event-plane link");
     let create = &m.actions[0];
     assert_eq!(create.id, REPOS_CREATE);
     assert_eq!(create.point, ActionPoint::PageHead(REPOS.into()));
@@ -225,7 +232,7 @@ async fn provider_over(fake: &FakeLore, pool: PgPool) -> LoreAdmin {
     let addr = fake.serve(None).await;
     let config = config_of(&bridge_vars(&format!("http://{addr}"))).unwrap().unwrap();
     let bridge = Bridge::new(config, Mint::answering(vec![token("t1"), token("t2")]));
-    LoreAdmin::new(pool, Arc::new(Unused), Some(Arc::new(bridge)), None, None)
+    LoreAdmin::new(pool, unused_access(), Some(Arc::new(bridge)), None, None)
 }
 
 #[tokio::test]
@@ -590,7 +597,7 @@ async fn the_table_orders_by_last_push_filters_by_locks_and_pages() {
 #[tokio::test]
 async fn the_page_draws_from_the_tables_without_a_bridge() {
     let Some(pool) = migrated().await else { return };
-    let admin = LoreAdmin::new(pool, Arc::new(Unused), None, None, None);
+    let admin = LoreAdmin::new(pool, unused_access(), None, None, None);
     let tiles = admin.panel(panel_query(REPOS_TILES)).await.unwrap();
     assert!(matches!(&tiles.primitive, Primitive::KpiTiles(t) if t.len() == 3), "{tiles:?}");
     let list = admin.panel(panel_query(REPOS_LIST)).await.unwrap();
@@ -803,7 +810,7 @@ async fn the_last_push_and_registered_facts_read_the_newest_push_and_the_registr
     let id = fresh_id(&pool).await;
     let mut conn = pool.acquire().await.unwrap();
     repo(&mut conn, &id, &format!("t9f-{}", to_hex(&id)), true, "timestamptz '2026-11-30 08:05:00+00'").await;
-    let admin = LoreAdmin::new(pool.clone(), Arc::new(Unused), None, None, None);
+    let admin = LoreAdmin::new(pool.clone(), unused_access(), None, None, None);
     let fact = |contribution| admin.panel(on(&id, contribution));
 
     let registered = fact(REPO_FACT_REGISTERED).await.unwrap();
@@ -888,8 +895,8 @@ async fn the_repository_page_reads_a_granted_repository_through_the_provider() {
     committed(&pool, &g, &name, true, &[(1, "main"), (2, "dev")]).await;
     committed(&pool, &p, &format!("{prefix}-p"), false, &[(3, "main")]).await;
     lock_on(&mut pool.acquire().await.unwrap(), &g, 2, 1, "now()").await;
-    let hosted = LoreAdmin::new(pool.clone(), Arc::new(Unused), None, None, Some("lore.test:7443".into()));
-    let bare = LoreAdmin::new(pool.clone(), Arc::new(Unused), None, None, None);
+    let hosted = LoreAdmin::new(pool.clone(), unused_access(), None, None, Some("lore.test:7443".into()));
+    let bare = LoreAdmin::new(pool.clone(), unused_access(), None, None, None);
 
     let header = hosted.panel(on(&g, REPO_HEADER)).await.unwrap();
     let Primitive::EntityHeader(h) = &header.primitive else { panic!("{header:?}") };
@@ -1137,7 +1144,7 @@ async fn the_locks_tables_read_granted_locks_in_held_order_filtered_searched_and
     lock_at(&pool, &g, 1, 4, "Maps/mid.umap", "p1", "now() - interval '2 days'").await;
     lock_at(&pool, &other, 1, 1, "Maps/other.umap", "p1", "now()").await;
     lock_at(&pool, &p, 1, 1, "Maps/pending.umap", "p1", "now() - interval '30 days'").await;
-    let admin = LoreAdmin::new(pool.clone(), Arc::new(Unused), None, None, None);
+    let admin = LoreAdmin::new(pool.clone(), unused_access(), None, None, None);
 
     let page = admin.panel(with(panel_query(LOCKS_LIST), PARAM_REPO, &name)).await.unwrap();
     let files: Vec<String> = rows_of(&page).into_iter().map(|(f, _)| f).collect();
@@ -1447,78 +1454,65 @@ async fn a_selection_unlocks_eight_at_a_time_and_tells_unanswered_from_never_sta
     assert_eq!(released, InvokeOutcome::NoOp { message: ALL_RELEASED.into() });
 }
 
-fn access_row(p: Principal, global: Option<&str>, grant: Option<&str>, actions: &[&str]) -> AccessRow {
-    AccessRow {
-        principal: p,
-        global: global.map(Into::into),
-        grant: grant.map(Into::into),
-        actions: actions.iter().map(|a| a.to_string()).collect(),
-    }
+fn access_row(p: Principal, role: &str, actions: &[&str]) -> AccessRow {
+    AccessRow { principal: p, role: role.into(), actions: actions.iter().map(|a| a.to_string()).collect() }
 }
 
-fn grants_link(pairs: &[(&str, &str)]) -> Option<Link> {
-    Some(overrides_link(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()))
+fn role_info(name: &str, actions: &[&str]) -> RoleInfo {
+    RoleInfo { name: name.into(), actions: strings(actions) }
 }
 
 #[test]
-fn the_access_table_draws_holder_global_role_override_and_effective_actions() {
-    let r = "ab".repeat(16);
+fn the_access_table_draws_holder_role_and_actions_and_binds_each_row_to_its_holder() {
     let rows = vec![
-        access_row(client("bridge"), Some("admin"), None, &["read", "write"]),
-        access_row(player("p1"), None, Some("owner"), &["read"]),
-        access_row(player("p2"), Some("reader"), None, &[]),
+        access_row(client("bridge"), "admin", &["read", "write"]),
+        access_row(player("p1"), "creator", &["read"]),
+        access_row(player("p2"), "custom", &[]),
     ];
-    let body = access_body(rows, 3, None, &r);
-    assert_eq!(body.meta.as_deref(), Some(ACCESS_META));
+    let body = access_body(rows, 3, None);
+    assert_eq!(body.meta, None, "no global-role legend");
     let t = table(&body);
     let labels: Vec<_> = t.columns.iter().map(|c| (c.label.as_str(), c.kind, c.wrap)).collect();
-    assert_eq!(
-        labels,
-        [
-            ("User", CellKind::User, false),
-            ("Global role", CellKind::Label, false),
-            ("Override", CellKind::Label, false),
-            ("Effective actions", CellKind::Ref, true),
-        ]
-    );
+    assert_eq!(labels, [("User", CellKind::User, false), ("Role", CellKind::Label, false), ("Actions", CellKind::Ref, true)]);
     assert_eq!((t.page.total, t.page.next_cursor.as_deref(), t.selectable), (Some(3), None, false));
-    assert!(t.filters.is_empty() && t.search_placeholder.is_none());
     assert_eq!(t.item_noun.as_ref().map(|n| n.of(2)), Some("users"));
 
-    let bridge = &t.rows[0].cells;
-    assert_eq!((bridge[0].kind, bridge[0].value.as_str()), (CellKind::Mono, "bridge"));
-    assert_eq!((&bridge[0].label, &bridge[0].link), (&None, &None), "a client is no player");
-    assert_eq!((bridge[1].kind, bridge[1].value.as_str(), bridge[1].tone), (CellKind::Label, "admin", None));
-    assert_eq!((bridge[2].kind, bridge[2].value.as_str()), (CellKind::Muted, INHERIT));
-    assert_eq!(bridge[2].link, grants_link(&[(GRANTS_RESOURCE, &r)]), "a client's link names no player");
-    assert_eq!((bridge[3].kind, bridge[3].value.as_str(), bridge[3].row), (CellKind::Ref, "read", true));
-    let more: Vec<_> = bridge[3].more.iter().map(|c| (c.kind, c.value.as_str())).collect();
+    let bridge = &t.rows[0];
+    assert_eq!(bridge.cells[0].label, Some(EntityRef { kind: CLIENT_KIND.into(), id: "bridge".into() }), "a client by name");
+    assert_eq!((bridge.cells[0].kind, &bridge.cells[0].link), (CellKind::Text, &None));
+    assert_eq!((bridge.cells[1].kind, bridge.cells[1].value.as_str()), (CellKind::Label, "Admin"));
+    assert_eq!((bridge.cells[2].kind, bridge.cells[2].value.as_str(), bridge.cells[2].row), (CellKind::Ref, "read", true));
+    let more: Vec<_> = bridge.cells[2].more.iter().map(|c| (c.kind, c.value.as_str())).collect();
     assert_eq!(more, [(CellKind::Ref, "write")]);
+    assert_eq!(bridge.item.as_deref(), Some("admin client:bridge"));
+    assert_eq!(bridge.actions, [ACCESS_CHANGE, ACCESS_REMOVE]);
 
     let p1 = &t.rows[1].cells;
     assert_eq!((p1[0].kind, p1[0].value.as_str()), (CellKind::User, "p1"));
-    assert_eq!(p1[0].label, Some(EntityRef { kind: "player".into(), id: "p1".into() }));
-    assert_eq!((p1[1].kind, p1[1].value.as_str()), (CellKind::Muted, "—"), "no global role");
-    assert_eq!((p1[2].kind, p1[2].value.as_str(), p1[2].tone), (CellKind::Label, "owner", Some(Tone::Accent)));
-    assert_eq!(p1[2].link, grants_link(&[(GRANTS_RESOURCE, &r), (GRANTS_PLAYER, "p1")]));
-    assert!(p1[3].more.is_empty());
-
+    assert_eq!(p1[0].label, Some(EntityRef { kind: PLAYER_KIND.into(), id: "p1".into() }), "a player by name");
+    assert_eq!(p1[1].value, "Admin (creator)");
+    assert_eq!(t.rows[1].item.as_deref(), Some("creator user:p1"));
     let p2 = &t.rows[2].cells;
-    assert_eq!((p2[2].value.as_str(), &p2[2].link), (INHERIT, &grants_link(&[(GRANTS_RESOURCE, &r), (GRANTS_PLAYER, "p2")])));
-    assert_eq!((p2[3].kind, p2[3].value.as_str(), p2[3].tone), (CellKind::Text, NO_ACCESS, Some(Tone::Err)));
+    assert_eq!((p2[1].value.as_str(), p2[2].kind, p2[2].value.as_str()), ("Custom", CellKind::Text, NO_ACCESS));
+    assert!(t.rows.iter().all(|r| r.cells.iter().all(|c| c.link.is_none())), "no link to authz's page");
 }
 
 #[test]
-fn an_access_cursor_round_trips_and_a_hand_edited_one_is_invalid() {
+fn an_access_cursor_and_item_round_trip_and_a_hand_edited_one_is_invalid() {
     assert_eq!(parse_access_cursor(&access_cursor_of(&client("a:b"))).unwrap(), ("client".into(), "a:b".into()));
     assert_eq!(parse_access_cursor(&access_cursor_of(&player("p1"))).unwrap(), ("user".into(), "p1".into()));
     for raw in ["", "user", "user:", "player:p1", "p1"] {
         assert_eq!(parse_access_cursor(raw).unwrap_err().status, Status::Invalid, "{raw:?}");
     }
+    assert_eq!(parse_access_item(Some(&access_item("lead", &client("a:b")))).unwrap(), ("lead".into(), client("a:b")));
+    assert_eq!(parse_access_item(Some(&access_item("viewer", &player("p1")))).unwrap(), ("viewer".into(), player("p1")));
+    for raw in [None, Some(""), Some("viewer"), Some(" user:p1"), Some("viewer user:"), Some("viewer player:p1")] {
+        assert_eq!(parse_access_item(raw).unwrap_err().status, Status::Invalid, "{raw:?}");
+    }
 }
 
 #[test]
-fn the_access_tab_declares_its_table_and_the_edit_overrides_link() {
+fn the_access_tab_declares_its_table_add_user_and_the_row_actions_and_no_authz_link() {
     let m = manifest();
     let c = m.contributions.iter().find(|c| c.id == REPO_ACCESS).expect("the Access table");
     let tab = Point::EntityTab {
@@ -1532,29 +1526,47 @@ fn the_access_tab_declares_its_table_and_the_edit_overrides_link() {
     assert_eq!((c.title.as_str(), c.deadline_ms, c.min_role), ("Who can access this repository", ACCESS_DEADLINE_MS, Role::Viewer));
     let counted = m.contributions.iter().any(|c| matches!(&c.point, Point::EntityTabCount { tab, .. } if tab == TAB_ACCESS));
     assert!(!counted, "the Access tab has no count");
-    let a = m.actions.iter().find(|a| a.id == EDIT_OVERRIDES).expect("Edit overrides");
-    assert_eq!(a.point, ActionPoint::PanelTool(REPO_ACCESS.into()));
-    let grants = Link::EntityTab {
-        entity: EntityRef { kind: AUTHZ_ENTITY.into(), id: crate::catalog::KIND.into() },
-        tab: GRANTS_TAB.into(),
-        params: BTreeMap::new(),
+    let at = |point: ActionPoint| -> Vec<&str> { m.actions.iter().filter(|a| a.point == point).map(|a| a.id.as_str()).collect() };
+    assert_eq!(at(ActionPoint::PanelTool(REPO_ACCESS.into())), [ACCESS_ADD], "Add User is the only tool");
+    assert_eq!(at(ActionPoint::TableRow(REPO_ACCESS.into())), [ACCESS_CHANGE, ACCESS_REMOVE]);
+    let shape = |id: &str| {
+        let a = m.actions.iter().find(|a| a.id == id).unwrap();
+        (a.label.as_str(), a.min_role, a.danger, a.when_empty, a.prepare, a.implemented, a.multi)
     };
-    assert_eq!(a.then, Then::Link(grants));
-    let shape = (a.label.as_str(), a.min_role, a.emphasis, a.danger, a.when_empty, a.prepare, a.implemented);
-    assert_eq!(shape, ("Edit overrides", Role::Viewer, Emphasis::Default, false, true, false, true));
+    assert_eq!(shape(ACCESS_ADD), ("Add User…", Role::Operator, false, true, true, true, false));
+    assert_eq!(shape(ACCESS_CHANGE), ("Change role…", Role::Operator, false, false, true, true, false));
+    assert_eq!(shape(ACCESS_REMOVE), ("Remove", Role::Operator, true, false, true, true, false));
+    let linked = m.actions.iter().any(|a| matches!(&a.then, Then::Link(Link::EntityTab { entity, .. }) if entity.kind == "authzkind"));
+    assert!(!linked, "no link to authz's Grants tab");
 }
 
-/// `AuthzQuery` over fixed roles: `global` per principal, `grants` per resource and principal, and
-/// `roles` the actions of each role. `holders` and `holders_of_kind` answer two rows a page, so a
-/// reader must follow `next`; with `down` set every call is Unavailable, with `actions_down` only `actions`.
+#[test]
+fn the_offered_roles_are_the_presets_in_order_then_the_rest_without_repo_creator() {
+    let all = ["admin", "creator", "custom", "developer", "lead", "repo-creator", "viewer"];
+    let offered: Vec<String> = offered(all.iter().map(|n| role_info(n, &[])).collect()).into_iter().map(|r| r.name).collect();
+    assert_eq!(offered, ["viewer", "developer", "lead", "admin", "creator", "custom"]);
+    let labels: Vec<String> = offered.iter().map(|n| role_label(n)).collect();
+    assert_eq!(labels, ["Viewer", "Developer", "Lead", "Admin", "Admin (creator)", "Custom"]);
+    let roles: Vec<RoleInfo> = offered.iter().map(|n| role_info(n, &[])).collect();
+    assert_eq!(chosen_role(&roles, "Admin (creator)").as_deref(), Some("creator"));
+    for label in ["admin", "Repo-creator", "Owner", ""] {
+        assert_eq!(chosen_role(&roles, label), None, "{label:?}");
+    }
+}
+
+/// authz and accounts over fixed data: `grants` per resource and principal, `roles` the kind's
+/// roles, `names` a name per principal id. `holders` answers two rows a page, so a reader must
+/// follow `next`; with `down` set every authz read is Unavailable, with `roles_down` only `roles`,
+/// with `refuse` every write answers it. Writes are recorded in `writes`.
 #[derive(Default)]
 struct RoleAuthz {
-    global: Vec<(Principal, String)>,
     grants: Vec<(String, Principal, String)>,
-    roles: HashMap<String, Vec<String>>,
+    roles: Vec<(String, Vec<String>)>,
+    names: HashMap<String, String>,
     down: bool,
-    actions_down: bool,
-    asked: Mutex<Vec<Principal>>,
+    roles_down: bool,
+    refuse: Option<Error>,
+    writes: Mutex<Vec<String>>,
 }
 
 impl RoleAuthz {
@@ -1566,8 +1578,16 @@ impl RoleAuthz {
         Ok(())
     }
 
-    fn actions_of(&self, role: Option<&String>) -> Vec<String> {
-        role.and_then(|role| self.roles.get(role)).cloned().unwrap_or_default()
+    fn write(&self, what: String) -> Result<(), Error> {
+        if let Some(e) = &self.refuse {
+            return Err(e.clone());
+        }
+        self.writes.lock().unwrap().push(what);
+        Ok(())
+    }
+
+    fn writes(&self) -> Vec<String> {
+        self.writes.lock().unwrap().clone()
     }
 }
 
@@ -1579,15 +1599,8 @@ fn two_a_page(all: Vec<Holder>, cursor: Option<String>) -> HoldersPage {
 
 #[async_trait]
 impl AuthzQuery for RoleAuthz {
-    async fn actions(&self, principal: Principal, kind: String, resource: Option<String>) -> Result<Actions, Error> {
-        self.check(&kind)?;
-        if self.actions_down {
-            return Err(Error::unavailable("authz unreachable"));
-        }
-        self.asked.lock().unwrap().push(principal.clone());
-        let global = self.global.iter().find(|(p, _)| *p == principal).map(|(_, role)| role);
-        let on = resource.and_then(|res| self.grants.iter().find(|(r, p, _)| *r == res && *p == principal).map(|(_, _, role)| role));
-        Ok(Actions { global: self.actions_of(global), resource: self.actions_of(on) })
+    async fn actions(&self, _: Principal, _: String, _: Option<String>) -> Result<Actions, Error> {
+        unreachable!("the Access tab reads the role's actions from roles")
     }
 
     async fn resources_for(&self, _: Principal, _: String, _: String, _: Option<String>, _: u32) -> Result<Resources, Error> {
@@ -1606,25 +1619,19 @@ impl AuthzQuery for RoleAuthz {
         Ok(two_a_page(all, cursor))
     }
 
-    async fn roles(&self, _: String) -> Result<Vec<authzapi::RoleInfo>, Error> {
-        unreachable!("the admin lists no roles")
-    }
-
-    async fn holders_of_kind(&self, kind: String, cursor: Option<String>, limit: u32) -> Result<HoldersPage, Error> {
+    async fn roles(&self, kind: String) -> Result<Vec<RoleInfo>, Error> {
         self.check(&kind)?;
-        assert_eq!(limit, authzapi::MAX_PAGE_LIMIT);
-        let global = self.global.iter().map(|(p, role)| Holder { principal: p.clone(), role: role.clone(), global: true });
-        let granted = self.grants.iter().map(|(_, p, role)| Holder { principal: p.clone(), role: role.clone(), global: false });
-        Ok(two_a_page(global.chain(granted).collect(), cursor))
+        if self.roles_down {
+            return Err(Error::unavailable("authz unreachable"));
+        }
+        Ok(self.roles.iter().map(|(name, actions)| RoleInfo { name: name.clone(), actions: actions.clone() }).collect())
     }
 
-    async fn grants_of(
-        &self,
-        _: Principal,
-        _: String,
-        _: Option<String>,
-        _: u32,
-    ) -> Result<authzapi::GrantsPage, Error> {
+    async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+        unreachable!("the Access tab reads no global role")
+    }
+
+    async fn grants_of(&self, _: Principal, _: String, _: Option<String>, _: u32) -> Result<authzapi::GrantsPage, Error> {
         unreachable!("the admin asks for no grants of a principal")
     }
 
@@ -1637,14 +1644,60 @@ impl AuthzQuery for RoleAuthz {
     }
 }
 
-fn access_rows(body: &PanelBody) -> Vec<(String, String, String, Vec<String>)> {
+#[async_trait]
+impl AuthzWrite for RoleAuthz {
+    async fn grant(&self, kind: String, resource: String, principal: Principal, role: String) -> Result<(), Error> {
+        assert_eq!(kind, crate::catalog::KIND);
+        self.write(format!("grant {resource} {} {role}", access_cursor_of(&principal)))
+    }
+
+    async fn revoke(&self, kind: String, resource: String, principal: Principal) -> Result<(), Error> {
+        assert_eq!(kind, crate::catalog::KIND);
+        self.write(format!("revoke {resource} {}", access_cursor_of(&principal)))
+    }
+
+    async fn grant_creator(&self, _: String, _: String, _: Principal) -> Result<(), Error> {
+        unreachable!("the Access tab gives no creator grant")
+    }
+
+    async fn drop_resource(&self, _: String, _: String) -> Result<(), Error> {
+        unreachable!("the Access tab drops no resource")
+    }
+}
+
+#[async_trait]
+impl Directory for RoleAuthz {
+    async fn players_by_id(&self, ids: Vec<String>) -> Result<Vec<PlayerSummary>, Error> {
+        let known = ids.into_iter().filter_map(|id| self.names.get(&id).map(|handle| (id, handle.clone())));
+        Ok(known.map(|(player_id, handle)| PlayerSummary { player_id, handle, ..PlayerSummary::default() }).collect())
+    }
+
+    async fn find_by_handle(&self, _: String) -> Result<Option<PlayerSummary>, Error> {
+        unreachable!("the Access tab finds no handle")
+    }
+}
+
+#[async_trait]
+impl ClientDirectory for RoleAuthz {
+    async fn find_client(&self, client_id: String) -> Result<Option<accountsapi::ClientSummary>, Error> {
+        let name = self.names.get(&client_id).cloned();
+        Ok(name.map(|display_name| accountsapi::ClientSummary { client_id, display_name, confidential: true }))
+    }
+}
+
+/// The Access tab's handles, all of them `authz`.
+fn access_over(authz: Arc<RoleAuthz>) -> AccessDeps {
+    AccessDeps { query: authz.clone(), write: authz.clone(), players: authz.clone(), clients: authz }
+}
+
+fn access_rows(body: &PanelBody) -> Vec<(String, String, Vec<String>)> {
     table(body)
         .rows
         .iter()
         .map(|r| {
             let c = &r.cells;
-            let effective = std::iter::once(&c[3]).chain(&c[3].more).map(|x| x.value.clone()).collect();
-            (c[0].value.clone(), c[1].value.clone(), c[2].value.clone(), effective)
+            let actions = std::iter::once(&c[2]).chain(&c[2].more).map(|x| x.value.clone()).collect();
+            (c[0].value.clone(), c[1].value.clone(), actions)
         })
         .collect()
 }
@@ -1653,61 +1706,55 @@ fn strings(v: &[&str]) -> Vec<String> {
     v.iter().map(|s| s.to_string()).collect()
 }
 
+/// The roles lore declares, as authz lists them by name, plus authz's creator with the full catalog.
+fn lore_roles() -> Vec<(String, Vec<String>)> {
+    let mut roles: Vec<(String, Vec<String>)> =
+        PRESET_ROLES.iter().map(|(name, actions)| (name.to_string(), strings(actions))).collect();
+    roles.push(("creator".to_string(), strings(&ACTIONS)));
+    roles.push(("repo-creator".to_string(), strings(&[CREATE_REPO])));
+    roles.sort();
+    roles
+}
+
 #[tokio::test]
-async fn the_access_tab_merges_global_and_repository_holders_and_asks_each_shown_ones_actions() {
+async fn the_access_tab_lists_the_repository_holders_with_their_role_and_its_actions() {
     let Some(pool) = migrated().await else { return };
     let (g, p, unknown) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
     committed(&pool, &g, &format!("t9h-{}", to_hex(&g)), true, &[]).await;
     committed(&pool, &p, &format!("t9h-{}-p", to_hex(&g)), false, &[]).await;
     let (r, elsewhere) = (to_hex(&g), to_hex(&unknown));
-    let roles = [
-        ("admin", ACTIONS.to_vec()),
-        ("owner", vec!["read", "write", "owner"]),
-        ("migrator", vec!["migrate"]),
-        ("maker", vec!["create-repo"]),
+    let mut grants = vec![
+        (r.clone(), client("bridge"), "creator".to_string()),
+        (r.clone(), player("p1"), "developer".to_string()),
+        (r.clone(), player("p2"), "gone".to_string()),
+        (elsewhere, player("p4"), "admin".to_string()),
     ];
-    let mut global = vec![
-        (client("bridge"), "admin".to_string()),
-        (player("p1"), "migrator".to_string()),
-        (player("p3"), "maker".to_string()),
-    ];
-    global.extend((0..26).map(|i| (player(&format!("q{i:02}")), "migrator".to_string())));
-    let authz = Arc::new(RoleAuthz {
-        roles: roles.iter().map(|(role, actions)| (role.to_string(), strings(actions))).collect(),
-        global,
-        grants: vec![
-            (r.clone(), player("p1"), "owner".to_string()),
-            (r.clone(), player("p2"), "owner".to_string()),
-            (elsewhere, player("p4"), "owner".to_string()),
-        ],
-        ..RoleAuthz::default()
-    });
-    let admin = LoreAdmin::new(pool.clone(), authz.clone(), None, None, None);
+    grants.extend((0..26).map(|i| (r.clone(), player(&format!("q{i:02}")), "viewer".to_string())));
+    let authz = Arc::new(RoleAuthz { grants, roles: lore_roles(), ..RoleAuthz::default() });
+    let admin = LoreAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None);
 
     let first = admin.panel(on(&g, REPO_ACCESS)).await.unwrap();
     let shown = access_rows(&first);
     let all: Vec<&str> = ACTIONS.iter().copied().filter(|a| *a != CREATE_REPO).collect();
-    let row = |who: &str, global: &str, grant: &str, actions: &[&str]| (who.to_string(), global.to_string(), grant.to_string(), strings(actions));
+    let row = |who: &str, role: &str, actions: &[&str]| (who.to_string(), role.to_string(), strings(actions));
     assert_eq!(
-        shown[..5],
+        shown[..4],
         [
-            row("bridge", "admin", INHERIT, &all),
-            row("p1", "migrator", "owner", &["read", "write", "owner", "migrate"]),
-            row("p2", "—", "owner", &["read", "write", "owner"]),
-            row("p3", "maker", INHERIT, &[NO_ACCESS]),
-            row("q00", "migrator", INHERIT, &["migrate"]),
+            row("bridge", "Admin (creator)", &all),
+            row("p1", "Developer", &["read", "presign", "write"]),
+            row("p2", "Gone", &[NO_ACCESS]),
+            row("q00", "Viewer", &["read", "presign"]),
         ],
         "clients first, then players by id; a grant elsewhere is no row"
     );
     let t = table(&first);
-    assert_eq!((t.rows.len(), t.page.total), (PAGE_SIZE, Some(30)));
-    assert_eq!(t.page.next_cursor.as_deref(), Some("user:q20"));
-    assert_eq!(authz.asked.lock().unwrap().len(), PAGE_SIZE, "actions are asked for the shown rows only");
+    assert_eq!((t.rows.len(), t.page.total), (PAGE_SIZE, Some(29)));
+    assert_eq!(t.page.next_cursor.as_deref(), Some("user:q21"));
 
     let rest = admin.panel(PanelQuery { cursor: t.page.next_cursor.clone(), ..on(&g, REPO_ACCESS) }).await.unwrap();
     let names: Vec<String> = access_rows(&rest).into_iter().map(|r| r.0).collect();
-    assert_eq!(names, ["q21", "q22", "q23", "q24", "q25"]);
-    assert_eq!((table(&rest).page.next_cursor.as_deref(), table(&rest).page.total), (None, Some(30)));
+    assert_eq!(names, ["q22", "q23", "q24", "q25"]);
+    assert_eq!((table(&rest).page.next_cursor.as_deref(), table(&rest).page.total), (None, Some(29)));
 
     let bad = admin.panel(PanelQuery { cursor: Some("q20".into()), ..on(&g, REPO_ACCESS) }).await.unwrap_err();
     assert_eq!(bad.status, Status::Invalid);
@@ -1715,28 +1762,110 @@ async fn the_access_tab_merges_global_and_repository_holders_and_asks_each_shown
         let e = admin.panel(on(id, REPO_ACCESS)).await.expect_err(what);
         assert_eq!(e.status, Status::NotFound, "{what}: {e:?}");
     }
-    let down = LoreAdmin::new(pool.clone(), Arc::new(RoleAuthz { down: true, ..RoleAuthz::default() }), None, None, None);
-    let e = down.panel(on(&g, REPO_ACCESS)).await.expect_err("authz is down");
-    assert_eq!(e.status, Status::Unavailable, "an unreachable authz never reads as no holders");
+    for authz in [RoleAuthz { down: true, ..RoleAuthz::default() }, RoleAuthz { roles_down: true, ..RoleAuthz::default() }] {
+        let down = LoreAdmin::new(pool.clone(), access_over(Arc::new(authz)), None, None, None);
+        let e = down.panel(on(&g, REPO_ACCESS)).await.expect_err("authz is down");
+        assert_eq!(e.status, Status::Unavailable, "an unreachable authz never reads as no holders");
+    }
     forget(&pool, &[g, p]).await;
 }
 
 #[tokio::test]
-async fn an_authz_failure_on_effective_actions_fails_the_access_tab() {
+async fn add_change_and_remove_write_the_repository_grant_through_authz_with_no_loreserver() {
     let Some(pool) = migrated().await else { return };
-    let g = fresh_id(&pool).await;
-    committed(&pool, &g, &format!("t9h-{}", to_hex(&g)), true, &[]).await;
+    let (g, p) = (fresh_id(&pool).await, fresh_id(&pool).await);
+    let name = format!("t9a-{}", to_hex(&g));
+    committed(&pool, &g, &name, true, &[]).await;
+    committed(&pool, &p, &format!("{name}-p"), false, &[]).await;
+    let r = to_hex(&g);
+    let names = [("p1", "Ann#0001"), ("bridge", "Bridge service")];
     let authz = Arc::new(RoleAuthz {
-        roles: [("owner".to_string(), strings(&["read", "owner"]))].into_iter().collect(),
-        global: vec![(client("bridge"), "owner".to_string())],
-        grants: vec![(to_hex(&g), player("p1"), "owner".to_string())],
-        actions_down: true,
+        roles: lore_roles(),
+        names: names.iter().map(|(id, n)| (id.to_string(), n.to_string())).collect(),
         ..RoleAuthz::default()
     });
-    let admin = LoreAdmin::new(pool.clone(), authz, None, None, None);
-    let e = admin.panel(on(&g, REPO_ACCESS)).await.expect_err("actions are unavailable");
-    assert_eq!(e.status, Status::Unavailable, "an unreachable actions read never renders a table");
-    forget(&pool, &[g]).await;
+    // No bridge: `self.lore()` answers Unavailable, so these must run before it.
+    let admin = LoreAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None);
+    let entity = Some(repo_ref(&g));
+    let act = |action: &str, item: Option<&str>, input: &[(&str, &str)]| InvokeCall {
+        entity: entity.clone(),
+        item: item.map(Into::into),
+        ..call(action, input)
+    };
+    let options = strings(&["Viewer", "Developer", "Lead", "Admin", "Admin (creator)"]);
+
+    let Then::Form(add) = admin.prepare(prep(ACCESS_ADD, entity.clone(), None)).await.unwrap() else { panic!("a form") };
+    assert_eq!(add.title, Some(format!("Add a user to {name}")));
+    let fields: Vec<_> = add.fields.iter().map(|f| (f.key.as_str(), f.kind.clone(), f.required)).collect();
+    assert_eq!(
+        fields,
+        [(FIELD_PLAYER, FieldKind::Ref(PLAYER_KIND.into()), true), (FIELD_ROLE, FieldKind::Enum(options.clone()), true)],
+        "a player picked by name and the offered roles, no repo-creator"
+    );
+    let added = admin.invoke(act(ACCESS_ADD, None, &[(FIELD_PLAYER, "p9"), (FIELD_ROLE, "Developer")])).await.unwrap();
+    assert!(matches!(added, InvokeOutcome::Ok { .. }), "{added:?}");
+    assert_eq!(authz.writes(), [format!("grant {r} user:p9 developer")]);
+    for role in ["Owner", "Repo-creator", "developer", ""] {
+        let refused = admin.invoke(act(ACCESS_ADD, None, &[(FIELD_PLAYER, "p9"), (FIELD_ROLE, role)])).await.unwrap();
+        assert_eq!(refused, errors(&[(FIELD_ROLE, NOT_A_ROLE)]), "{role:?}");
+    }
+    let nobody = admin.invoke(act(ACCESS_ADD, None, &[(FIELD_ROLE, "Viewer")])).await.unwrap();
+    assert_eq!(nobody, errors(&[(FIELD_PLAYER, REQUIRED)]));
+    assert_eq!(authz.writes().len(), 1, "a refused form writes nothing");
+
+    let p1 = access_item("viewer", &player("p1"));
+    let Then::Form(change) = admin.prepare(prep(ACCESS_CHANGE, entity.clone(), Some(&p1))).await.unwrap() else {
+        panic!("a form")
+    };
+    assert_eq!(change.title, Some(format!("Change the role of Ann#0001 on {name}")));
+    assert_eq!(change.fields.len(), 1);
+    assert_eq!((&change.fields[0].kind, change.fields[0].default.as_deref()), (&FieldKind::Enum(options), Some("Viewer")));
+    let bridge = access_item("creator", &client("bridge"));
+    let Then::Form(of_client) = admin.prepare(prep(ACCESS_CHANGE, entity.clone(), Some(&bridge))).await.unwrap() else {
+        panic!("a form")
+    };
+    assert_eq!(of_client.title, Some(format!("Change the role of Bridge service on {name}")), "a client by name");
+    let gone = access_item("viewer", &player("p8"));
+    let Then::Confirm(remove_gone) = admin.prepare(prep(ACCESS_REMOVE, entity.clone(), Some(&gone))).await.unwrap() else {
+        panic!("a confirm")
+    };
+    assert_eq!(remove_gone.title, format!("Remove {UNKNOWN_PLAYER_NAME} from {name}?"), "never the id");
+    let changed = admin.invoke(act(ACCESS_CHANGE, Some(&p1), &[(FIELD_ROLE, "Lead")])).await.unwrap();
+    assert!(matches!(changed, InvokeOutcome::Ok { .. }), "{changed:?}");
+    assert_eq!(authz.writes()[1], format!("grant {r} user:p1 lead"));
+
+    let Then::Confirm(remove) = admin.prepare(prep(ACCESS_REMOVE, entity.clone(), Some(&p1))).await.unwrap() else {
+        panic!("a confirm")
+    };
+    assert_eq!((remove.title.as_str(), remove.tone), (format!("Remove Ann#0001 from {name}?").as_str(), ConfirmTone::Danger));
+    assert!(remove.body.contains("Viewer"), "{}", remove.body);
+    let removed = admin.invoke(act(ACCESS_REMOVE, Some(&bridge), &[])).await.unwrap();
+    assert!(matches!(removed, InvokeOutcome::Ok { .. }), "{removed:?}");
+    assert_eq!(authz.writes()[2], format!("revoke {r} client:bridge"));
+
+    for (action, item) in [(ACCESS_CHANGE, None), (ACCESS_REMOVE, Some("viewer")), (ACCESS_CHANGE, Some("viewer player:p1"))] {
+        let e = admin.invoke(act(action, item, &[(FIELD_ROLE, "Lead")])).await.expect_err("no row");
+        assert_eq!(e.status, Status::Invalid, "{action} {item:?}");
+        let e = admin.prepare(prep(action, entity.clone(), item)).await.expect_err("no row");
+        assert_eq!(e.status, Status::Invalid, "{action} {item:?}");
+    }
+    for id in [&p, &fresh_id(&pool).await] {
+        let e = admin.invoke(InvokeCall { entity: Some(repo_ref(id)), ..act(ACCESS_REMOVE, Some(&p1), &[]) }).await.unwrap_err();
+        assert_eq!(e.status, Status::NotFound, "a pending or unknown repository: {e:?}");
+        let e = admin.prepare(prep(ACCESS_ADD, Some(repo_ref(id)), None)).await.unwrap_err();
+        assert_eq!(e.status, Status::NotFound, "{e:?}");
+    }
+    assert_eq!(authz.writes().len(), 3, "a refused call writes nothing");
+
+    let refusing = Arc::new(RoleAuthz {
+        roles: lore_roles(),
+        refuse: Some(Error::not_found("authz: unknown player p9")),
+        ..RoleAuthz::default()
+    });
+    let admin = LoreAdmin::new(pool.clone(), access_over(refusing), None, None, None);
+    let e = admin.invoke(act(ACCESS_ADD, None, &[(FIELD_PLAYER, "p9"), (FIELD_ROLE, "Lead")])).await.unwrap_err();
+    assert_eq!((e.status, e.msg.as_str()), (Status::NotFound, "authz: unknown player p9"), "authz's refusal passes through");
+    forget(&pool, &[g, p]).await;
 }
 
 #[test]
@@ -1888,7 +2017,7 @@ async fn the_timelines_read_granted_events_newest_first_by_type_and_page_by_keys
     let released = r#"{"path":"Maps/b.umap","owner":"p3","locked":false}"#;
     summary_event(&pool, &g, Some(9), lock, "1 minute", Some("p3"), released).await;
     summary_event(&pool, &p, Some(1), PUSHED, "1 minute", Some("p1"), pushed).await;
-    let admin = LoreAdmin::new(pool.clone(), Arc::new(Unused), None, None, None);
+    let admin = LoreAdmin::new(pool.clone(), unused_access(), None, None, None);
 
     let tab = admin.panel(on(&g, REPO_EVENTS)).await.unwrap();
     let t = timeline(&tab);
@@ -2076,7 +2205,7 @@ async fn the_health_check_needs_only_the_http_url_and_draws_an_ok_or_a_fail_row(
 #[tokio::test(start_paused = true)]
 async fn a_health_check_past_its_deadline_draws_a_timeout_row() {
     let (addr, _heads) = http_listener(None).await;
-    let admin = LoreAdmin::new(lazy_pool(), Arc::new(Unused), None, Some(health_target(addr)), None);
+    let admin = LoreAdmin::new(lazy_pool(), unused_access(), None, Some(health_target(addr)), None);
     let body = admin.panel(server_query(SERVER_HEALTH)).await.unwrap();
     let cells = &table(&body).rows[0].cells;
     assert_eq!((cells[2].value.as_str(), cells[2].tone), ("fail", Some(Tone::Err)));
@@ -2098,7 +2227,7 @@ async fn status_provider(fake: &FakeLore, health: Option<HealthTarget>) -> (Lore
     let addr = fake.serve(None).await;
     let config = config_of(&bridge_vars(&format!("http://{addr}"))).unwrap().unwrap();
     let bridge = Bridge::new(config, Mint::answering(vec![token("t1")]));
-    (LoreAdmin::new(lazy_pool(), Arc::new(Unused), Some(Arc::new(bridge)), health, None), addr.to_string())
+    (LoreAdmin::new(lazy_pool(), unused_access(), Some(Arc::new(bridge)), health, None), addr.to_string())
 }
 
 fn property<'a>(body: &'a PanelBody, label: &str) -> &'a Cell {
@@ -2151,7 +2280,7 @@ async fn a_server_info_that_never_answers_is_unavailable_at_the_provider_bound()
     let (silent, _heads) = http_listener(None).await;
     let config = config_of(&bridge_vars(&format!("http://{silent}"))).unwrap().unwrap();
     let bridge = Bridge::new(config, Mint::answering(vec![token("t1")]));
-    let admin = LoreAdmin::new(lazy_pool(), Arc::new(Unused), Some(Arc::new(bridge)), None, None);
+    let admin = LoreAdmin::new(lazy_pool(), unused_access(), Some(Arc::new(bridge)), None, None);
     let started = tokio::time::Instant::now();
     let e = admin.panel(server_query(SERVER_STATUS)).await.expect_err("no answer");
     assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, "loreserver did not answer ServerInfo within 4 s"));
@@ -2165,7 +2294,7 @@ async fn a_hung_server_info_and_health_check_answer_within_the_server_deadline()
     let config = config_of(&bridge_vars(&format!("http://{silent}"))).unwrap().unwrap();
     let bridge = Bridge::new(config, Mint::answering(vec![token("t1")]));
     let health = Some(health_target(silent_http));
-    let admin = LoreAdmin::new(lazy_pool(), Arc::new(Unused), Some(Arc::new(bridge)), health, None);
+    let admin = LoreAdmin::new(lazy_pool(), unused_access(), Some(Arc::new(bridge)), health, None);
     let started = tokio::time::Instant::now();
     let e = admin.panel(server_query(SERVER_STATUS)).await.expect_err("no answer");
     let took = started.elapsed();
@@ -2215,7 +2344,7 @@ async fn the_streams_panel_shows_only_the_leader_s_streams_by_repository_name() 
     let name = format!("t9j-{}", to_hex(&named));
     committed(&pool, &named, &name, true, &[]).await;
     let lead = Arc::new(Health::new(Duration::from_secs(60)));
-    let admin = LoreAdmin::new(pool.clone(), Arc::new(Unused), None, None, None).leading_by(lead.clone());
+    let admin = LoreAdmin::new(pool.clone(), unused_access(), None, None, None).leading_by(lead.clone());
 
     let body = admin.panel(server_query(SERVER_STREAMS)).await.unwrap();
     let Primitive::Empty { title, .. } = &body.primitive else { panic!("{body:?}") };

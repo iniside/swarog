@@ -7,7 +7,8 @@
 //! `LORE_GRPC_URL` unset there is no bridge and every loreserver-backed call answers Unavailable;
 //! the table-backed panels still draw.
 //! The health check goes to `LORE_HTTP_URL`, which needs no bridge.
-//! A repository's Access tab reads its holders and their actions from authz.
+//! A repository's Access tab reads its holders and the kind's roles from authz and adds, changes and
+//! removes a holder through authz's grant writes; neither needs loreserver.
 //! The Server instance page probes loreserver on each render and shows this replica's
 //! notification streams while it leads the bridge.
 
@@ -21,7 +22,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::StreamExt;
-use authzapi::{AuthzQuery, Principal, PrincipalKind, MAX_PAGE_LIMIT};
+use accountsapi::{ClientDirectory, Directory};
+use authzapi::{AuthzQuery, AuthzWrite, Principal, PrincipalKind, RoleInfo, CREATOR_ROLE, MAX_PAGE_LIMIT};
 use controlplane::{
     ago, ActionDecl, ActionPoint, Align, Cell, CellKind, Column, ConfirmSpec, ConfirmTone, ContributionDecl, DataTable,
     Delta, Emphasis, EntityHeader, EntityKindDecl, EntityRef, Field, FieldKind, FilterDef, FilterKind, FormSpec,
@@ -47,9 +49,9 @@ use crate::bridge::{Bridge, HealthTarget};
 use crate::client::{
     health, Answered, LazyClient, LoreClient, NewRepository, HEALTH_DEADLINE, HEALTH_PATH, NO_LORESERVER,
 };
-use crate::catalog::KIND as AUTHZ_KIND;
+use crate::catalog::{KIND as AUTHZ_KIND, PRESET_ROLES, REPO_CREATOR_ROLE};
 use crate::leader::Health;
-use crate::service::{from_hex, permissions, to_hex};
+use crate::service::{from_hex, to_hex, CREATE_REPO};
 use crate::store::RepositoryId;
 use crate::token::is_setup_error;
 
@@ -131,21 +133,22 @@ pub(crate) const REPO_LOCKS_COUNT: &str = "repo.locks.count";
 pub(crate) const FORCE_UNLOCK: &str = "lock.force-unlock";
 pub(crate) const REPO_FORCE_UNLOCK: &str = "repo.lock.force-unlock";
 
-/// The repository page's Access tab, and its Edit overrides tool.
+/// The repository page's Access tab, its Add User tool and each row's Change role and Remove.
 pub(crate) const TAB_ACCESS: &str = "access";
 pub(crate) const REPO_ACCESS: &str = "repo.access";
-pub(crate) const EDIT_OVERRIDES: &str = "repo.access.edit-overrides";
-/// One `actions` call per row on the page, each two hops in the split.
+pub(crate) const ACCESS_ADD: &str = "repo.access.add";
+pub(crate) const ACCESS_CHANGE: &str = "repo.access.change";
+pub(crate) const ACCESS_REMOVE: &str = "repo.access.remove";
+pub(crate) const FIELD_PLAYER: &str = "player";
+pub(crate) const FIELD_ROLE: &str = "role";
+pub(crate) const NOT_A_ROLE: &str = "is not one of the roles";
+/// Every page of the repository's holders and the kind's roles, each call two hops in the split.
 pub(crate) const ACCESS_DEADLINE_MS: u32 = 5000;
-pub(crate) const ACCESS_META: &str = "global role + override = effective";
-pub(crate) const INHERIT: &str = "inherit";
+/// A role whose stored actions the catalog no longer lists.
 pub(crate) const NO_ACCESS: &str = "no access";
-/// authz's page of a resource kind, its Grants tab and that tab's filters: where an override is
-/// edited.
-pub(crate) const AUTHZ_ENTITY: &str = "authzkind";
-pub(crate) const GRANTS_TAB: &str = "grants";
-pub(crate) const GRANTS_RESOURCE: &str = "resource";
-pub(crate) const GRANTS_PLAYER: &str = "player";
+/// What the Change role and Remove modals call a holder accounts no longer knows.
+pub(crate) const UNKNOWN_PLAYER_NAME: &str = "a deleted player";
+pub(crate) const UNKNOWN_CLIENT_NAME: &str = "a deleted service client";
 /// The Locks tables' filters: the repository name (page only) and the stale select.
 pub(crate) const PARAM_REPO: &str = "repo";
 pub(crate) const PARAM_STALE: &str = "stale";
@@ -203,11 +206,20 @@ pub(crate) const PAGE_SIZE: usize = 25;
 /// What a value the table has none of shows.
 const NONE: &str = "—";
 
+/// The handles the Access tab works through: authz's reads and grant writes, and accounts'
+/// player and client lookups that name a holder in a modal.
+pub(crate) struct AccessDeps {
+    pub(crate) query: Arc<dyn AuthzQuery>,
+    pub(crate) write: Arc<dyn AuthzWrite>,
+    pub(crate) players: Arc<dyn Directory>,
+    pub(crate) clients: Arc<dyn ClientDirectory>,
+}
+
 pub(crate) struct LoreAdmin {
     /// Lore's schema, read by the table-backed panels.
     pool: PgPool,
-    /// authz's holders and actions, read by the Access tab.
-    query: Arc<dyn AuthzQuery>,
+    /// The Access tab's authz and accounts handles.
+    access: AccessDeps,
     /// The configured bridge, shared with the leader's session for its config and token cache.
     bridge: Option<Arc<Bridge>>,
     /// Built on the first loreserver-backed call.
@@ -223,12 +235,12 @@ pub(crate) struct LoreAdmin {
 impl LoreAdmin {
     pub(crate) fn new(
         pool: PgPool,
-        query: Arc<dyn AuthzQuery>,
+        access: AccessDeps,
         bridge: Option<Arc<Bridge>>,
         health: Option<HealthTarget>,
         clone_host: Option<String>,
     ) -> LoreAdmin {
-        LoreAdmin { pool, query, bridge, client: LazyClient::default(), health, lead: None, clone_host }
+        LoreAdmin { pool, access, bridge, client: LazyClient::default(), health, lead: None, clone_host }
     }
 
     /// Shows the streams of the bridge whose lead `lead` records.
@@ -548,8 +560,8 @@ impl LoreAdmin {
         Ok(counts_body(&counts))
     }
 
-    /// The Access table: every principal holding a lore role globally or on this repository, a
-    /// page of them with the actions each holds here.
+    /// The Access table: every principal holding a role on this repository, a page of them with
+    /// the lore actions their role gives there.
     async fn access(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let (id, _) = self.detail(req.entity.as_ref()).await?;
         let after = req.cursor.as_deref().map(parse_access_cursor).transpose()?;
@@ -557,20 +569,10 @@ impl LoreAdmin {
         let mut held: BTreeMap<(String, String), AccessRow> = BTreeMap::new();
         let mut cursor = None;
         loop {
-            let page = self.query.holders(AUTHZ_KIND.into(), resource.clone(), cursor, MAX_PAGE_LIMIT).await?;
+            let page = self.access.query.holders(AUTHZ_KIND.into(), resource.clone(), cursor, MAX_PAGE_LIMIT).await?;
             for holder in page.holders {
-                access_entry(&mut held, holder.principal).grant = Some(holder.role);
-            }
-            match page.next {
-                Some(next) => cursor = Some(next),
-                None => break,
-            }
-        }
-        let mut cursor = None;
-        loop {
-            let page = self.query.holders_of_kind(AUTHZ_KIND.into(), cursor, MAX_PAGE_LIMIT).await?;
-            for holder in page.holders.into_iter().filter(|h| h.global) {
-                access_entry(&mut held, holder.principal).global = Some(holder.role);
+                let row = AccessRow { principal: holder.principal, role: holder.role, actions: Vec::new() };
+                held.insert(access_key(&row.principal), row);
             }
             match page.next {
                 Some(next) => cursor = Some(next),
@@ -587,12 +589,85 @@ impl LoreAdmin {
         } else {
             None
         };
-        let asks = rows.iter().map(|row| self.query.actions(row.principal.clone(), AUTHZ_KIND.into(), Some(resource.clone())));
-        let held_actions = futures::future::try_join_all(asks).await?;
-        for (row, actions) in rows.iter_mut().zip(held_actions) {
-            row.actions = permissions(&actions);
+        let roles = self.access.query.roles(AUTHZ_KIND.into()).await?;
+        for row in &mut rows {
+            let actions = roles.iter().find(|r| r.name == row.role).map(|r| r.actions.as_slice()).unwrap_or_default();
+            row.actions = actions.iter().filter(|a| *a != CREATE_REPO).cloned().collect();
         }
-        Ok(access_body(rows, total as u64, next_cursor, &resource))
+        Ok(access_body(rows, total as u64, next_cursor))
+    }
+
+    /// The roles an operator may give on a repository, as [`offered`] orders them.
+    async fn offered_roles(&self) -> Result<Vec<RoleInfo>, Error> {
+        Ok(offered(self.access.query.roles(AUTHZ_KIND.into()).await?))
+    }
+
+    /// The holder's name as accounts knows it: a player's handle, a client's display name; a
+    /// holder accounts no longer knows is named as deleted.
+    async fn holder_name(&self, p: &Principal) -> Result<String, Error> {
+        Ok(match p.kind {
+            PrincipalKind::User => match self.access.players.players_by_id(vec![p.id.clone()]).await?.pop() {
+                Some(player) => player.handle,
+                None => UNKNOWN_PLAYER_NAME.to_string(),
+            },
+            PrincipalKind::Client => match self.access.clients.find_client(p.id.clone()).await? {
+                Some(client) => client.display_name,
+                None => UNKNOWN_CLIENT_NAME.to_string(),
+            },
+        })
+    }
+
+    /// The Add User form, the Change role form or the Remove confirmation of the repository
+    /// `req.entity` names; the row actions name the holder their item binds.
+    async fn prepare_access(&self, req: &PrepareCall) -> Result<Then, Error> {
+        let (_, repo) = self.detail(req.entity.as_ref()).await?;
+        if req.action == ACCESS_ADD {
+            return Ok(Then::Form(add_user_form(&self.offered_roles().await?, &repo.name)));
+        }
+        let (role, principal) = parse_access_item(req.item.as_deref())?;
+        let name = self.holder_name(&principal).await?;
+        if req.action == ACCESS_CHANGE {
+            return Ok(Then::Form(change_role_form(&self.offered_roles().await?, &role, &name, &repo.name)));
+        }
+        Ok(Then::Confirm(remove_confirm(&role, &name, &repo.name)))
+    }
+
+    /// Gives a player a role on the repository (Add User), gives a holder another role (Change
+    /// role) or removes its role (Remove), through authz; authz's refusals pass through. Each
+    /// write is logged with the operator who made it.
+    async fn write_access(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
+        let (id, repo) = self.detail(req.entity.as_ref()).await?;
+        let resource = to_hex(&id);
+        let principal = match req.action.as_str() {
+            ACCESS_REMOVE => {
+                let (_, principal) = parse_access_item(req.item.as_deref())?;
+                self.access.write.revoke(AUTHZ_KIND.into(), resource.clone(), principal.clone()).await?;
+                tracing::info!(
+                    operator = %req.operator, repository = %resource, principal = ?principal,
+                    "lore admin: repository access removed"
+                );
+                return Ok(done(format!("Access to {} removed.", repo.name)));
+            }
+            ACCESS_CHANGE => parse_access_item(req.item.as_deref())?.1,
+            _ => {
+                let player = req.input.get(FIELD_PLAYER).map(String::as_str).unwrap_or_default();
+                if player.is_empty() {
+                    return Ok(field_error(FIELD_PLAYER, REQUIRED));
+                }
+                Principal { kind: PrincipalKind::User, id: player.to_string() }
+            }
+        };
+        let label = req.input.get(FIELD_ROLE).map(String::as_str).unwrap_or_default();
+        let Some(role) = chosen_role(&self.offered_roles().await?, label) else {
+            return Ok(field_error(FIELD_ROLE, NOT_A_ROLE));
+        };
+        self.access.write.grant(AUTHZ_KIND.into(), resource.clone(), principal.clone(), role.clone()).await?;
+        tracing::info!(
+            operator = %req.operator, repository = %resource, principal = ?principal, role = %role,
+            "lore admin: repository access granted"
+        );
+        let what = if req.action == ACCESS_ADD { "User added" } else { "Role changed" };
+        Ok(done(format!("{what}: {} on {}.", role_label(&role), repo.name)))
     }
 
     /// The lock `item` names, read from `lore.locks` of a granted repository; Invalid for a
@@ -914,18 +989,29 @@ pub(crate) fn repo_ref(id: &RepositoryId) -> EntityRef {
     EntityRef { kind: KIND.to_string(), id: to_hex(id) }
 }
 
-/// A holder's cell: a player labelled with its handle, a service client as its raw id.
+/// accounts' entity kinds of a player and of an OIDC client, each labelled with its name.
+pub(crate) const PLAYER_KIND: &str = "player";
+pub(crate) const CLIENT_KIND: &str = "oidc_client";
+
+/// A holder's cell: a player labelled with its handle, a service client with its display name.
 fn holder_cell(p: &Principal) -> Cell {
     match p.kind {
         PrincipalKind::User => principal(CellKind::User, &p.id),
-        PrincipalKind::Client => cell(CellKind::Mono, p.id.clone()),
+        PrincipalKind::Client => Cell {
+            label: Some(EntityRef { kind: CLIENT_KIND.to_string(), id: p.id.clone() }),
+            ..cell(CellKind::Text, p.id.clone())
+        },
     }
 }
 
 /// A principal's cell, labelled as a player: the portal draws the player's handle, and a
 /// service client's id, which names no player, as it is.
 fn principal(kind: CellKind, id: &str) -> Cell {
-    Cell { label: Some(EntityRef { kind: "player".to_string(), id: id.to_string() }), ..cell(kind, id) }
+    Cell { label: Some(EntityRef { kind: PLAYER_KIND.to_string(), id: id.to_string() }), ..cell(kind, id) }
+}
+
+fn done(message: String) -> InvokeOutcome {
+    InvokeOutcome::Ok { message, reveal: None, redirect: None }
 }
 
 fn field_error(key: &str, message: &str) -> InvokeOutcome {
@@ -1215,7 +1301,8 @@ pub(crate) fn manifest() -> Manifest {
             },
         ]
         .into_iter()
-        .chain([lock_action(true), lock_action(false), edit_overrides()])
+        .chain([lock_action(true), lock_action(false)])
+        .chain(access_actions())
         .chain(event_actions())
         .collect(),
         search: vec![SearchDecl {
@@ -1357,25 +1444,37 @@ fn lock_action(page: bool) -> ActionDecl {
     }
 }
 
-/// The Access tab's tool: authz's Grants tab of the lore kind, where an override is set.
-fn edit_overrides() -> ActionDecl {
-    ActionDecl {
-        id: EDIT_OVERRIDES.to_string(),
-        point: ActionPoint::PanelTool(REPO_ACCESS.to_string()),
-        label: "Edit overrides".to_string(),
-        icon: String::new(),
-        order: 10,
+/// The Access tab's Add User tool and each row's Change role and Remove, every one prepared so
+/// its modal lists the kind's current roles and names the repository and the holder.
+fn access_actions() -> Vec<ActionDecl> {
+    let action = |id: &str, point: ActionPoint, label: &str, icon: &str, order: i32, then: Then| ActionDecl {
+        id: id.to_string(),
+        point,
+        label: label.to_string(),
+        icon: icon.to_string(),
+        order,
         danger: false,
         multi: false,
-        min_role: Role::Viewer,
-        then: Then::Link(overrides_link(BTreeMap::new())),
+        min_role: Role::Operator,
+        then,
         implemented: true,
-        emphasis: Emphasis::Default,
+        emphasis: Emphasis::Ghost,
         trailing_icon: false,
         icon_only: false,
-        when_empty: true,
-        prepare: false,
-    }
+        when_empty: false,
+        prepare: true,
+    };
+    let tool = ActionPoint::PanelTool(REPO_ACCESS.to_string());
+    let row = ActionPoint::TableRow(REPO_ACCESS.to_string());
+    vec![
+        ActionDecl {
+            emphasis: Emphasis::Default,
+            when_empty: true,
+            ..action(ACCESS_ADD, tool, "Add User…", "plus", 10, Then::Form(add_user_form(&[], "")))
+        },
+        action(ACCESS_CHANGE, row.clone(), "Change role…", "shield", 10, Then::Form(change_role_form(&[], "", "", ""))),
+        ActionDecl { danger: true, ..action(ACCESS_REMOVE, row, "Remove", "trash", 20, Then::Confirm(remove_confirm("", "", ""))) },
+    ]
 }
 
 /// The timeline's type links, All first, and the counts panel's link to core admin's event plane.
@@ -1427,13 +1526,93 @@ pub(crate) fn events_link(kind: Option<&str>) -> Link {
     }
 }
 
-/// authz's Grants tab of the lore kind, filtered by `params`.
-pub(crate) fn overrides_link(params: BTreeMap<String, String>) -> Link {
-    Link::EntityTab {
-        entity: EntityRef { kind: AUTHZ_ENTITY.to_string(), id: AUTHZ_KIND.to_string() },
-        tab: GRANTS_TAB.to_string(),
-        params,
+/// A required field of an Access modal's form.
+fn access_field(key: &str, label: &str, kind: FieldKind) -> Field {
+    Field {
+        key: key.to_string(),
+        label: label.to_string(),
+        kind,
+        required: true,
+        help: None,
+        default: None,
+        readonly: false,
+        mono: false,
+        placeholder: None,
     }
+}
+
+/// An Access modal's form titled `title`: `fields` and a `submit` button.
+fn access_form(fields: Vec<Field>, submit: &str, title: String) -> FormSpec {
+    FormSpec {
+        fields,
+        hidden: BTreeMap::new(),
+        submit_label: submit.to_string(),
+        note: None,
+        revision: None,
+        title: Some(title),
+        modes: Vec::new(),
+        reason: ReasonReq::None,
+        reason_label: None,
+        reason_hint: None,
+    }
+}
+
+/// The role picker over `roles`, each shown as [`role_label`] shows it.
+fn role_field(roles: &[RoleInfo]) -> Field {
+    access_field(FIELD_ROLE, "Role", FieldKind::Enum(roles.iter().map(|r| role_label(&r.name)).collect()))
+}
+
+/// Add User on the repository `repo`: a player picked by name, and one of `roles`.
+pub(crate) fn add_user_form(roles: &[RoleInfo], repo: &str) -> FormSpec {
+    let player = Field {
+        placeholder: Some("Search players by name".to_string()),
+        ..access_field(FIELD_PLAYER, "User", FieldKind::Ref(PLAYER_KIND.to_string()))
+    };
+    access_form(vec![player, role_field(roles)], "Add", format!("Add a user to {repo}"))
+}
+
+/// Change role of the holder `name` on the repository `repo`: one of `roles`, `current` first.
+pub(crate) fn change_role_form(roles: &[RoleInfo], current: &str, name: &str, repo: &str) -> FormSpec {
+    let role = Field { default: Some(role_label(current)), ..role_field(roles) };
+    access_form(vec![role], "Save", format!("Change the role of {name} on {repo}"))
+}
+
+/// Remove of the holder `name`, holding `role` on the repository `repo`.
+pub(crate) fn remove_confirm(role: &str, name: &str, repo: &str) -> ConfirmSpec {
+    ConfirmSpec {
+        title: format!("Remove {name} from {repo}?"),
+        body: format!("{name} loses every action the {} role gives on {repo}.", role_label(role)),
+        tone: ConfirmTone::Danger,
+        impact: Vec::new(),
+        reason: ReasonReq::None,
+        reason_hint: None,
+        type_to_confirm: None,
+        confirm_label: "Remove".to_string(),
+    }
+}
+
+/// The roles of `roles` an operator may give on a repository: the presets in [`PRESET_ROLES`]
+/// order, then the others by name; never [`REPO_CREATOR_ROLE`], which acts only globally.
+pub(crate) fn offered(roles: Vec<RoleInfo>) -> Vec<RoleInfo> {
+    let rank = |name: &str| PRESET_ROLES.iter().position(|(preset, _)| *preset == name).unwrap_or(PRESET_ROLES.len());
+    let mut roles: Vec<RoleInfo> = roles.into_iter().filter(|r| r.name != REPO_CREATOR_ROLE).collect();
+    roles.sort_by(|a, b| (rank(&a.name), &a.name).cmp(&(rank(&b.name), &b.name)));
+    roles
+}
+
+/// A role as the admin shows it: authz's creator role as "Admin (creator)", any other with its
+/// first letter capitalised. Role names are lowercase ASCII, so no two roles show alike.
+pub(crate) fn role_label(name: &str) -> String {
+    if name == CREATOR_ROLE {
+        return "Admin (creator)".to_string();
+    }
+    let mut chars = name.chars();
+    chars.next().map_or_else(String::new, |first| first.to_ascii_uppercase().to_string() + chars.as_str())
+}
+
+/// The role of `roles` the picker showed as `label`; `None` for any other text.
+pub(crate) fn chosen_role(roles: &[RoleInfo], label: &str) -> Option<String> {
+    roles.iter().find(|r| role_label(&r.name) == label).map(|r| r.name.clone())
 }
 
 pub(crate) fn create_form() -> FormSpec {
@@ -2099,13 +2278,12 @@ pub(crate) fn locks_body(mut rows: Vec<LockRow>, total: i64, repos: Option<Vec<S
     PanelBody::new(Primitive::DataTable(table))
 }
 
-/// One principal of the Access tab: its global role, its role on the repository, and the lore
-/// actions both give it there.
+/// One holder of the Access tab: its role on the repository and the lore actions that role gives
+/// there.
 #[derive(Clone, Debug)]
 pub(crate) struct AccessRow {
     pub(crate) principal: Principal,
-    pub(crate) global: Option<String>,
-    pub(crate) grant: Option<String>,
+    pub(crate) role: String,
     pub(crate) actions: Vec<String>,
 }
 
@@ -2116,10 +2294,6 @@ fn access_key(p: &Principal) -> (String, String) {
         PrincipalKind::Client => "client",
     };
     (kind.to_string(), p.id.clone())
-}
-
-fn access_entry(held: &mut BTreeMap<(String, String), AccessRow>, principal: Principal) -> &mut AccessRow {
-    held.entry(access_key(&principal)).or_insert_with(|| AccessRow { principal, global: None, grant: None, actions: Vec::new() })
 }
 
 /// `"<kind>:<id>"` of the last principal shown; the id goes last, since a client id may hold colons.
@@ -2135,20 +2309,27 @@ pub(crate) fn parse_access_cursor(raw: &str) -> Result<(String, String), Error> 
     }
 }
 
-fn access_row(row: &AccessRow, resource: &str) -> Row {
-    let global = match &row.global {
-        Some(role) => cell(CellKind::Label, role.clone()),
-        None => cell(CellKind::Muted, NONE),
-    };
-    let mut params = BTreeMap::from([(GRANTS_RESOURCE.to_string(), resource.to_string())]);
-    if row.principal.kind == PrincipalKind::User {
-        params.insert(GRANTS_PLAYER.to_string(), row.principal.id.clone());
+/// A row's item, `"<role> <kind>:<id>"`: a role name holds no space. Within
+/// `controlplane::MAX_ITEM_BYTES`, as a role name and a client id are each at most 64 bytes.
+pub(crate) fn access_item(role: &str, p: &Principal) -> String {
+    format!("{role} {}", access_cursor_of(p))
+}
+
+/// The role and the holder an [`access_item`] names; Invalid for anything else.
+pub(crate) fn parse_access_item(item: Option<&str>) -> Result<(String, Principal), Error> {
+    let refused = || Error::invalid(format!("{MODULE}: needs the access row it acts on"));
+    let (role, who) = item.and_then(|item| item.split_once(' ')).ok_or_else(refused)?;
+    if role.is_empty() {
+        return Err(refused());
     }
-    let grant = match &row.grant {
-        Some(role) => Cell { tone: Some(Tone::Accent), ..cell(CellKind::Label, role.clone()) },
-        None => cell(CellKind::Muted, INHERIT),
-    };
-    let effective = match row.actions.split_first() {
+    let (kind, id) = parse_access_cursor(who).map_err(|_| refused())?;
+    let kind = if kind == "user" { PrincipalKind::User } else { PrincipalKind::Client };
+    Ok((role.to_string(), Principal { kind, id }))
+}
+
+fn access_row(row: &AccessRow) -> Row {
+    let role = cell(CellKind::Label, role_label(&row.role));
+    let actions = match row.actions.split_first() {
         Some((first, rest)) => Cell {
             row: true,
             more: rest.iter().map(|action| cell(CellKind::Ref, action.clone())).collect(),
@@ -2158,23 +2339,22 @@ fn access_row(row: &AccessRow, resource: &str) -> Row {
     };
     Row {
         entity: None,
-        cells: vec![holder_cell(&row.principal), global, Cell { link: Some(overrides_link(params)), ..grant }, effective],
+        cells: vec![holder_cell(&row.principal), role, actions],
         highlight: false,
-        item: None,
-        actions: Vec::new(),
+        item: Some(access_item(&row.role, &row.principal)),
+        actions: vec![ACCESS_CHANGE.to_string(), ACCESS_REMOVE.to_string()],
     }
 }
 
-/// The Access table of `rows`, one page of `total` principals of the repository `resource`.
-pub(crate) fn access_body(rows: Vec<AccessRow>, total: u64, next_cursor: Option<String>, resource: &str) -> PanelBody {
+/// The Access table of `rows`, one page of the repository's `total` holders.
+pub(crate) fn access_body(rows: Vec<AccessRow>, total: u64, next_cursor: Option<String>) -> PanelBody {
     let table = DataTable {
         columns: vec![
             column("user", "User", CellKind::User, Align::Left),
-            column("global", "Global role", CellKind::Label, Align::Left),
-            column("override", "Override", CellKind::Label, Align::Left),
-            Column { wrap: true, ..column("actions", "Effective actions", CellKind::Ref, Align::Left) },
+            column("role", "Role", CellKind::Label, Align::Left),
+            Column { wrap: true, ..column("actions", "Actions", CellKind::Ref, Align::Left) },
         ],
-        rows: rows.iter().map(|row| access_row(row, resource)).collect(),
+        rows: rows.iter().map(access_row).collect(),
         page: PageInfo { next_cursor, size: PAGE_SIZE as u32, total: Some(total) },
         filters: Vec::new(),
         search_placeholder: None,
@@ -2183,7 +2363,7 @@ pub(crate) fn access_body(rows: Vec<AccessRow>, total: u64, next_cursor: Option<
         list_columns_at: 0,
         item_noun: Some(Noun::new("user", "users")),
     };
-    PanelBody { meta: Some(ACCESS_META.to_string()), ..PanelBody::new(Primitive::DataTable(table)) }
+    PanelBody::new(Primitive::DataTable(table))
 }
 
 /// The force unlock modal of one lock.
@@ -2306,15 +2486,18 @@ impl Provider for LoreAdmin {
         self.search_repositories(&req).await
     }
 
-    /// Refuses an input value over the cap first; then, since every lore write calls
-    /// loreserver, a provider with no loreserver answers Unavailable before it looks at the
-    /// action.
+    /// Refuses an input value over the cap first. The Access writes go to authz alone, so they run
+    /// with no loreserver; every other lore write calls loreserver, so a provider with none
+    /// answers it Unavailable before it looks at the action.
     async fn invoke(&self, req: InvokeCall) -> Result<InvokeOutcome, Error> {
         if !controlplane::input_within_cap(&req.input) {
             return Err(Error::invalid(format!(
                 "an input value is longer than {} bytes",
                 controlplane::MAX_INPUT_VALUE_BYTES
             )));
+        }
+        if matches!(req.action.as_str(), ACCESS_ADD | ACCESS_CHANGE | ACCESS_REMOVE) {
+            return self.write_access(&req).await;
         }
         self.lore()?;
         match req.action.as_str() {
@@ -2325,8 +2508,12 @@ impl Provider for LoreAdmin {
         }
     }
 
-    /// As `invoke`, Unavailable with no loreserver before it looks at the action.
+    /// As `invoke`: the Access modals with or without loreserver, any other Unavailable with no
+    /// loreserver before it looks at the action.
     async fn prepare(&self, req: PrepareCall) -> Result<Then, Error> {
+        if matches!(req.action.as_str(), ACCESS_ADD | ACCESS_CHANGE | ACCESS_REMOVE) {
+            return self.prepare_access(&req).await;
+        }
         self.lore()?;
         match req.action.as_str() {
             FORCE_UNLOCK | REPO_FORCE_UNLOCK => self.prepare_unlock(&req).await,

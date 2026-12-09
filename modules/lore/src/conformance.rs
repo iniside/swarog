@@ -12,12 +12,13 @@ use std::future::Future;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, ResourceAccess, Resources, RoleInfo};
+use accountsapi::{ClientDirectory, ClientSummary, Directory, PlayerSummary};
+use authzapi::{Actions, AuthzQuery, AuthzWrite, HoldersPage, Principal, ResourceAccess, Resources, RoleInfo};
 use controlplane::{InvokeCall, Provider as _};
 use loreapi::Revisions;
 use opsapi::Error;
 
-use crate::admin::{LoreAdmin, REPOS_CREATE};
+use crate::admin::{AccessDeps, LoreAdmin, REPOS_CREATE};
 use crate::revisions::LoreRevisions;
 
 /// A repository or branch id: 16 bytes in lowercase hex.
@@ -87,6 +88,44 @@ pub fn conformance_merged_heads_candidate_count_rejected(count: usize) -> bool {
 /// An authz the invoke probe never reaches.
 struct NoAuthz;
 
+/// The Access tab's writes and name lookups, none of which the conformance run makes.
+#[async_trait]
+impl AuthzWrite for NoAuthz {
+    async fn grant(&self, _: String, _: String, _: Principal, _: String) -> Result<(), Error> {
+        Err(Error::unavailable("no authz in the conformance run"))
+    }
+
+    async fn revoke(&self, _: String, _: String, _: Principal) -> Result<(), Error> {
+        Err(Error::unavailable("no authz in the conformance run"))
+    }
+
+    async fn grant_creator(&self, _: String, _: String, _: Principal) -> Result<(), Error> {
+        Err(Error::unavailable("no authz in the conformance run"))
+    }
+
+    async fn drop_resource(&self, _: String, _: String) -> Result<(), Error> {
+        Err(Error::unavailable("no authz in the conformance run"))
+    }
+}
+
+#[async_trait]
+impl Directory for NoAuthz {
+    async fn players_by_id(&self, _: Vec<String>) -> Result<Vec<PlayerSummary>, Error> {
+        Err(Error::unavailable("no accounts in the conformance run"))
+    }
+
+    async fn find_by_handle(&self, _: String) -> Result<Option<PlayerSummary>, Error> {
+        Err(Error::unavailable("no accounts in the conformance run"))
+    }
+}
+
+#[async_trait]
+impl ClientDirectory for NoAuthz {
+    async fn find_client(&self, _: String) -> Result<Option<ClientSummary>, Error> {
+        Err(Error::unavailable("no accounts in the conformance run"))
+    }
+}
+
 #[async_trait]
 impl AuthzQuery for NoAuthz {
     async fn actions(&self, _: Principal, _: String, _: Option<String>) -> Result<Actions, Error> {
@@ -143,7 +182,13 @@ pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
             .acquire_timeout(std::time::Duration::from_millis(250))
             .connect_lazy("postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend?sslmode=disable")
             .expect("lazy pool from a well-formed DSN");
-        LoreAdmin::new(pool, Arc::new(NoAuthz), None, None, None)
+        let access = AccessDeps {
+            query: Arc::new(NoAuthz),
+            write: Arc::new(NoAuthz),
+            players: Arc::new(NoAuthz),
+            clients: Arc::new(NoAuthz),
+        };
+        LoreAdmin::new(pool, access, None, None, None)
     };
     let call = InvokeCall {
         module: "lore".to_string(),

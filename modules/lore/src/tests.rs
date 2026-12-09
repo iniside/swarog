@@ -176,6 +176,13 @@ impl Directory for Unused {
 }
 
 #[async_trait]
+impl ClientDirectory for Unused {
+    async fn find_client(&self, _: String) -> Result<Option<accountsapi::ClientSummary>, Error> {
+        unreachable!("the kind loop resolves no client")
+    }
+}
+
+#[async_trait]
 impl AuthzWrite for Unused {
     async fn grant(&self, _: String, _: String, _: Principal, _: String) -> Result<(), Error> {
         unreachable!("the kind loop writes no grant")
@@ -273,6 +280,7 @@ fn init_on(
     registry.provide::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY, Arc::new(Unused));
     registry.provide::<dyn TokenVerifier>(accountsapi::token_verifier_rpc::REGISTRY_KEY, verifier);
     registry.provide::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY, directory);
+    registry.provide::<dyn ClientDirectory>(accountsapi::client_directory_rpc::REGISTRY_KEY, Arc::new(Unused));
     let module = Lore::with_env(vars);
     module.register(ctx)?;
     module.init(ctx)?;
