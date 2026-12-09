@@ -28,6 +28,7 @@ use crate::admin::{
     access_body, access_cursor_of, access_item, chosen_role, offered, parse_access_cursor, parse_access_item,
     role_label, AccessDeps, AccessRow, ACCESS_ADD, ACCESS_CHANGE, ACCESS_DEADLINE_MS, ACCESS_REMOVE, CLIENT_KIND,
     FIELD_PLAYER, FIELD_ROLE, NOT_A_ROLE, NO_ACCESS, PLAYER_KIND, REPO_ACCESS, TAB_ACCESS, UNKNOWN_PLAYER_NAME,
+    ACCESS_CHANGED, ALREADY_HAS_ACCESS,
 };
 use crate::catalog::PRESET_ROLES;
 use authzapi::RoleInfo;
@@ -1578,7 +1579,8 @@ fn the_offered_roles_are_the_presets_in_order_then_the_rest_without_repo_creator
 /// authz and accounts over fixed data: `grants` per resource and principal, `roles` the kind's
 /// roles, `names` a name per principal id. `holders` answers two rows a page, so a reader must
 /// follow `next`; with `down` set every authz read is Unavailable, with `roles_down` only `roles`,
-/// with `refuse` every write answers it. Writes are recorded in `writes`.
+/// with `refuse` every write answers it. Writes are recorded in `writes`, and the checked ones also in
+/// `held`, which the next checked write reads over `grants`, as authz checks the role it holds.
 #[derive(Default)]
 struct RoleAuthz {
     grants: Vec<(String, Principal, String)>,
@@ -1588,6 +1590,7 @@ struct RoleAuthz {
     roles_down: bool,
     refuse: Option<Error>,
     writes: Mutex<Vec<String>>,
+    held: Mutex<Vec<(String, String, Option<String>)>>,
 }
 
 impl RoleAuthz {
@@ -1609,6 +1612,38 @@ impl RoleAuthz {
 
     fn writes(&self) -> Vec<String> {
         self.writes.lock().unwrap().clone()
+    }
+
+    /// The role `p` holds on `resource`: the last checked write's, else the one in `grants`.
+    fn role_of(&self, resource: &str, p: &Principal) -> Option<String> {
+        let who = access_cursor_of(p);
+        let held = self.held.lock().unwrap();
+        if let Some((_, _, role)) = held.iter().rev().find(|(r, w, _)| r == resource && *w == who) {
+            return role.clone();
+        }
+        let granted = self.grants.iter().find(|(r, g, _)| r == resource && access_cursor_of(g) == who);
+        granted.map(|(_, _, role)| role.clone())
+    }
+
+    /// A checked write: refused as `refuse` says, then Conflict `code` unless `p` holds `expected`
+    /// on `resource`, else recorded with `p`'s new role `now`.
+    fn checked(
+        &self,
+        resource: &str,
+        p: &Principal,
+        expected: Option<&str>,
+        code: &str,
+        now: Option<String>,
+        what: String,
+    ) -> Result<(), Error> {
+        if let Some(e) = &self.refuse {
+            return Err(e.clone());
+        }
+        if self.role_of(resource, p).as_deref() != expected {
+            return Err(Error::conflict(code));
+        }
+        self.held.lock().unwrap().push((resource.to_string(), access_cursor_of(p), now));
+        self.write(what)
     }
 }
 
@@ -1686,26 +1721,42 @@ impl AuthzQuery for RoleAuthz {
 
 #[async_trait]
 impl AuthzWrite for RoleAuthz {
-    async fn grant(&self, kind: String, resource: String, principal: Principal, role: String) -> Result<(), Error> {
-        assert_eq!(kind, crate::catalog::KIND);
-        self.write(format!("grant {resource} {} {role}", access_cursor_of(&principal)))
+    async fn grant(&self, _: String, _: String, _: Principal, _: String) -> Result<(), Error> {
+        unreachable!("the Access tab writes only checked grants")
     }
 
-    async fn revoke(&self, kind: String, resource: String, principal: Principal) -> Result<(), Error> {
-        assert_eq!(kind, crate::catalog::KIND);
-        self.write(format!("revoke {resource} {}", access_cursor_of(&principal)))
+    async fn revoke(&self, _: String, _: String, _: Principal) -> Result<(), Error> {
+        unreachable!("the Access tab writes only checked revokes")
     }
 
     async fn grant_creator(&self, _: String, _: String, _: Principal) -> Result<(), Error> {
         unreachable!("the Access tab gives no creator grant")
     }
 
-    async fn grant_checked(&self, _: String, _: String, _: Principal, _: Option<String>, _: String) -> Result<(), Error> {
-        unreachable!("these tests write no checked grant")
+    async fn grant_checked(
+        &self,
+        kind: String,
+        resource: String,
+        principal: Principal,
+        expected: Option<String>,
+        role: String,
+    ) -> Result<(), Error> {
+        assert_eq!(kind, crate::catalog::KIND);
+        let code = if expected.is_none() { authzapi::ALREADY_GRANTED } else { authzapi::GRANT_CHANGED };
+        let what = format!("grant {resource} {} {role}", access_cursor_of(&principal));
+        self.checked(&resource, &principal, expected.as_deref(), code, Some(role), what)
     }
 
-    async fn revoke_checked(&self, _: String, _: String, _: Principal, _: String) -> Result<(), Error> {
-        unreachable!("these tests write no checked revoke")
+    async fn revoke_checked(
+        &self,
+        kind: String,
+        resource: String,
+        principal: Principal,
+        shown: String,
+    ) -> Result<(), Error> {
+        assert_eq!(kind, crate::catalog::KIND);
+        let what = format!("revoke {resource} {}", access_cursor_of(&principal));
+        self.checked(&resource, &principal, Some(&shown), authzapi::GRANT_CHANGED, None, what)
     }
 
     async fn drop_resource(&self, _: String, _: String) -> Result<(), Error> {
@@ -1830,6 +1881,7 @@ async fn add_change_and_remove_write_the_repository_grant_through_authz_with_no_
     let r = to_hex(&g);
     let names = [("p1", "Ann#0001"), ("bridge", "Bridge service")];
     let authz = Arc::new(RoleAuthz {
+        grants: vec![(r.clone(), player("p1"), "viewer".into()), (r.clone(), client("bridge"), "creator".into())],
         roles: lore_roles(),
         names: names.iter().map(|(id, n)| (id.to_string(), n.to_string())).collect(),
         ..RoleAuthz::default()
@@ -1939,6 +1991,55 @@ async fn add_change_and_remove_write_the_repository_grant_through_authz_with_no_
         "authz's refusal passes through"
     );
     forget(&pool, &[g, p]).await;
+}
+
+#[tokio::test]
+async fn add_change_and_remove_refuse_a_holder_whose_role_is_not_the_one_shown_and_write_nothing() {
+    let Some(pool) = migrated().await else { return };
+    let g = fresh_id(&pool).await;
+    committed(&pool, &g, &format!("t9c-{}", to_hex(&g)), true, &[]).await;
+    let r = to_hex(&g);
+    let authz = Arc::new(RoleAuthz {
+        grants: vec![(r.clone(), player("p1"), "viewer".into())],
+        roles: lore_roles(),
+        ..RoleAuthz::default()
+    });
+    let admin = LoreAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None);
+    let act = |action: &str, item: Option<&str>, input: &[(&str, &str)]| InvokeCall {
+        entity: Some(repo_ref(&g)),
+        item: item.map(Into::into),
+        ..call(action, input)
+    };
+    let changed = |e: Error| assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, ACCESS_CHANGED), "asks to reload");
+
+    let again = admin.invoke(act(ACCESS_ADD, None, &[(FIELD_PLAYER, "p1"), (FIELD_ROLE, "Lead")])).await.unwrap();
+    assert_eq!(again, errors(&[(FIELD_PLAYER, ALREADY_HAS_ACCESS)]), "Add on a holder points to Change role");
+    let (as_lead, nobody) = (access_item("lead", &player("p1")), access_item("viewer", &player("p7")));
+    for item in [&as_lead, &nobody] {
+        changed(admin.invoke(act(ACCESS_CHANGE, Some(item), &[(FIELD_ROLE, "Admin")])).await.unwrap_err());
+        changed(admin.invoke(act(ACCESS_REMOVE, Some(item), &[])).await.unwrap_err());
+    }
+    assert!(authz.writes().is_empty(), "a refused write writes nothing: {:?}", authz.writes());
+
+    // The row drawn while p1 was a viewer, after another operator made p1 a lead.
+    let as_viewer = access_item("viewer", &player("p1"));
+    let made_lead = admin.invoke(act(ACCESS_CHANGE, Some(&as_viewer), &[(FIELD_ROLE, "Lead")])).await.unwrap();
+    assert!(matches!(made_lead, InvokeOutcome::Ok { .. }), "{made_lead:?}");
+    changed(admin.invoke(act(ACCESS_CHANGE, Some(&as_viewer), &[(FIELD_ROLE, "Admin")])).await.unwrap_err());
+    changed(admin.invoke(act(ACCESS_REMOVE, Some(&as_viewer), &[])).await.unwrap_err());
+    let removed = admin.invoke(act(ACCESS_REMOVE, Some(&as_lead), &[])).await.unwrap();
+    assert!(matches!(removed, InvokeOutcome::Ok { .. }), "{removed:?}");
+    assert_eq!(authz.writes(), [format!("grant {r} user:p1 lead"), format!("revoke {r} user:p1")]);
+
+    let refusing = Arc::new(RoleAuthz {
+        roles: lore_roles(),
+        refuse: Some(Error::conflict(authzapi::RESOURCE_DROPPED)),
+        ..RoleAuthz::default()
+    });
+    let admin = LoreAdmin::new(pool.clone(), access_over(refusing), None, None, None);
+    let e = admin.invoke(act(ACCESS_REMOVE, Some(&as_lead), &[])).await.unwrap_err();
+    assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, authzapi::RESOURCE_DROPPED), "another Conflict passes");
+    forget(&pool, &[g]).await;
 }
 
 #[test]

@@ -8,7 +8,7 @@
 //! the table-backed panels still draw.
 //! The health check goes to `LORE_HTTP_URL`, which needs no bridge.
 //! A repository's Access tab reads its holders and the kind's roles from authz and adds, changes and
-//! removes a holder through authz's grant writes; neither needs loreserver.
+//! removes a holder through authz's checked grant writes; neither needs loreserver.
 //! The Server instance page probes loreserver on each render and shows this replica's
 //! notification streams while it leads the bridge.
 
@@ -142,6 +142,11 @@ pub(crate) const ACCESS_REMOVE: &str = "repo.access.remove";
 pub(crate) const FIELD_PLAYER: &str = "player";
 pub(crate) const FIELD_ROLE: &str = "role";
 pub(crate) const NOT_A_ROLE: &str = "is not one of the roles";
+/// Add User on a player who already holds a role on the repository.
+pub(crate) const ALREADY_HAS_ACCESS: &str = "already has access to this repository; use Change role…";
+/// Change role or Remove after the holder's role changed since the tab was drawn.
+pub(crate) const ACCESS_CHANGED: &str = "This holder's role on the repository changed since the tab was shown; \
+     reload the tab and try again.";
 /// Every page of the repository's holders and the kind's roles, each call two hops in the split.
 pub(crate) const ACCESS_DEADLINE_MS: u32 = 5000;
 /// A role whose stored actions the catalog no longer lists.
@@ -633,35 +638,50 @@ impl LoreAdmin {
     }
 
     /// Gives a player a role on the repository (Add User), gives a holder another role (Change
-    /// role) or removes its role (Remove), through authz; authz's refusals pass through. Each
+    /// role) or removes its role (Remove), through authz's checked writes: Add only while the player
+    /// holds no role there, Change role and Remove only while the holder's role is the one its row
+    /// showed. Those two refusals answer the operator; authz's other refusals pass through. A
+    /// retried write whose first call landed is refused the same way, and a reload shows it. Each
     /// write is logged with the operator who made it.
     async fn write_access(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let (id, repo) = self.detail(req.entity.as_ref()).await?;
         let resource = to_hex(&id);
-        let principal = match req.action.as_str() {
+        let (shown, principal) = match req.action.as_str() {
             ACCESS_REMOVE => {
-                let (_, principal) = parse_access_item(req.item.as_deref())?;
-                self.access.write.revoke(AUTHZ_KIND.into(), resource.clone(), principal.clone()).await?;
+                let (shown, principal) = parse_access_item(req.item.as_deref())?;
+                let removed = self.access.write.revoke_checked(AUTHZ_KIND.into(), resource.clone(), principal.clone(), shown);
+                removed.await.map_err(access_changed)?;
                 tracing::info!(
                     operator = %req.operator, repository = %resource, principal = ?principal,
                     "lore admin: repository access removed"
                 );
                 return Ok(done(format!("Access to {} removed.", repo.name)));
             }
-            ACCESS_CHANGE => parse_access_item(req.item.as_deref())?.1,
+            ACCESS_CHANGE => {
+                let (shown, principal) = parse_access_item(req.item.as_deref())?;
+                (Some(shown), principal)
+            }
             _ => {
                 let player = req.input.get(FIELD_PLAYER).map(String::as_str).unwrap_or_default();
                 if player.is_empty() {
                     return Ok(field_error(FIELD_PLAYER, REQUIRED));
                 }
-                Principal { kind: PrincipalKind::User, id: player.to_string() }
+                (None, Principal { kind: PrincipalKind::User, id: player.to_string() })
             }
         };
         let label = req.input.get(FIELD_ROLE).map(String::as_str).unwrap_or_default();
         let Some(role) = chosen_role(&self.offered_roles().await?, label) else {
             return Ok(field_error(FIELD_ROLE, NOT_A_ROLE));
         };
-        self.access.write.grant(AUTHZ_KIND.into(), resource.clone(), principal.clone(), role.clone()).await?;
+        let granted =
+            self.access.write.grant_checked(AUTHZ_KIND.into(), resource.clone(), principal.clone(), shown, role.clone());
+        match granted.await {
+            Ok(()) => {}
+            Err(e) if is_conflict(&e, authzapi::ALREADY_GRANTED) => {
+                return Ok(field_error(FIELD_PLAYER, ALREADY_HAS_ACCESS));
+            }
+            Err(e) => return Err(access_changed(e)),
+        }
         tracing::info!(
             operator = %req.operator, repository = %resource, principal = ?principal, role = %role,
             "lore admin: repository access granted"
@@ -1016,6 +1036,19 @@ fn done(message: String) -> InvokeOutcome {
 
 fn field_error(key: &str, message: &str) -> InvokeOutcome {
     InvokeOutcome::FieldErrors(BTreeMap::from([(key.to_string(), message.to_string())]))
+}
+
+/// Whether `e` is authz's Conflict `code`.
+fn is_conflict(e: &Error, code: &str) -> bool {
+    e.status == opsapi::Status::Conflict && e.msg == code
+}
+
+/// authz's "the grant changed" as a Conflict asking the operator to reload; any other error as it is.
+fn access_changed(e: Error) -> Error {
+    if is_conflict(&e, authzapi::GRANT_CHANGED) {
+        return Error::conflict(ACCESS_CHANGED);
+    }
+    e
 }
 
 /// "last push 2 h ago by <pusher>", the pusher when the push named one; a dash with no push.
@@ -1571,7 +1604,7 @@ pub(crate) fn add_user_form(roles: &[RoleInfo], repo: &str) -> FormSpec {
     access_form(vec![player, role_field(roles)], "Add", format!("Add a user to {repo}"))
 }
 
-/// Change role of the holder `name` on the repository `repo`: one of `roles`, `current` first
+/// Change role of the holder `name` on the repository `repo`: one of `roles`, `current` preselected
 /// when it is one of them. A role not offered (`repo-creator`, which authz's own page can grant on a
 /// repository, or one since deleted) is no default, since a default must be one of the choices.
 pub(crate) fn change_role_form(roles: &[RoleInfo], current: &str, name: &str, repo: &str) -> FormSpec {

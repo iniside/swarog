@@ -155,9 +155,11 @@ token, so that client's global lore role must hold `admin` and `create-repo` bes
 release another owner's lock and protect a branch, `create-repo` lets lore register a new repository. A
 repository made by New repository is registered under the service client, so the creator grant goes to that client,
 not to the operator. Operators grant per-repository access on the repository's Access tab (Add User… / Change
-role… / Remove, with the preset roles viewer, developer, lead and admin, and authz's
-creator; `repo-creator` acts only globally and is not
-offered on a repository); the authz page remains for clients and global roles.
+role… / Remove, with the preset roles viewer, developer, lead and admin, authz's
+creator and any other role on the kind; `repo-creator` acts only globally and is not
+offered on a repository); the authz page remains for clients and global roles. Add User refuses a player who already
+holds a role on the repository, and Change role and Remove act only while the holder's role is the one the tab showed;
+otherwise nothing is written and the operator reloads the tab.
 
 The admin provider shares this token cache: a refusal either one meets holds for both until the sweep period has
 passed (`modules/lore/src/token.rs`).

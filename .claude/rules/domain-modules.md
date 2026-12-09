@@ -102,12 +102,15 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   emit durable `lore.repository_changed` (`registered`/`renamed`/`unregistered`) in the same transaction. `list`
   pages the granted rows on which the caller holds `read`. The admin Access tab shows a repository's holders by name
   with their role and its actions, never a global role; Add User… / Change role… / Remove write the grant through
-  `AuthzWrite` and work with no loreserver, and lore also resolves accounts' `ClientDirectory` to name client holders.
+  `AuthzWrite`'s checked grant and revoke and work with no loreserver: Add refuses a player who already holds a role
+  there, and Change role and Remove act only while the holder's role is the one the row showed (else the operator is
+  asked to reload); and lore also resolves accounts' `ClientDirectory` to name client holders.
   Every authz error passes through (an unreachable authz is Unavailable, never allow); a caller is a player
   or a service client, each authorized as itself. `LORE_LOGIN_AUDIENCE` (the token audience of the Lore CLI's
   and the Lore portal's login clients) is required: unset fails `migrate`; blank, malformed, web or `swarog` fails `init`
   (setup: `docs/reference/lore.md`). lore
-  requires `accounts` and resolves its `TokenVerifier` and `Directory` at `init` (lore-svc dials accounts-svc). A configured resource server declares the wildcard `urc-*`
+  requires `accounts` and resolves its `TokenVerifier`, `Directory`, `ClientDirectory` and (with the bridge) the
+  `ServiceTokens` mint at `init` (lore-svc dials accounts-svc). A configured resource server declares the wildcard `urc-*`
   (`modules/lore/src/catalog.rs`), the `resource_id` of a service token for the whole server; `LORE_ROOT_DOMAINS` gives that server's tokens
   their `root_domains`. `migrate` refuses a `lore.repositories` without `registered_by`/`granted`: `DROP SCHEMA lore
   CASCADE` and reboot. `scheduler.fired{lore-events-prune}` (daily) deletes `lore.events` rows older than
