@@ -207,7 +207,7 @@ concurrent change are refused and write nothing; the happy paths still pass. Doc
 `.claude/rules/domain-modules.md` and `docs/reference/lore.md`.
 (d) `[opus core-implementer]`.
 
-Step 6 writes through the same checked ops.
+Step 6 writes through the same checked ops. Its "Can create repositories" switch moved to Steps 6b-6c (owner 2026-12-09).
 
 ### Step 6: player Repositories tab: Add Repository, Remove, Can create repositories [opus core-implementer]
 
@@ -220,6 +220,47 @@ the short id); `PanelTool` **Add Repository…** (`Ref("repository")`, whose sea
 (b) The second owner flow.
 (c) Tests: the tab lists names; add/remove hit the right resource; paging past one page; the switch sets and
 clears the global role.
+(d) `[opus core-implementer]`.
+
+### Step 5d: checked ops are not retry-safe [opus core-implementer]
+
+Owner decision 2026-12-09 (option 1c of the Step 5c review): authz cannot tell a replay from a real duplicate, so
+`grant_checked` and `revoke_checked` drop `#[retry_safe]` and answer strictly again.
+(a) `api/authz/api/src/lib.rs` (the two ops and their docs), `modules/authz/src/service.rs` `grant_role` /
+`revoke_checked_role` (undo the same-role-is-Ok answers of dbc1545c), `modules/authz/src/checked_grant_tests.rs`,
+the lore `RoleAuthz` fake (`modules/lore/src/tests/admin.rs`), any golden or conformance row that lists the ops as
+retry-safe.
+(b) Add User and Add Repository refuse every holder, the same role included; Change role answers "reload" when the
+role is no longer the one shown, even if it is now the requested one; Remove of an absent grant answers "reload".
+A lost answer reaches the operator as Unavailable.
+(c) Tests: authz (None on a holder of the same role is `ALREADY_GRANTED`; Some(r) on a holder now at the target
+role is `GRANT_CHANGED`; revoke on an absent grant is `GRANT_CHANGED`); lore: Add User with the same role is
+refused and writes nothing. Docs: authz and lore paragraphs of `.claude/rules/domain-modules.md`,
+`docs/reference/lore.md`.
+(d) `[opus core-implementer]`; review core-reviewer (+ proof-auditor if a verify gate row changes).
+
+### Step 6b: global role on the wire [opus core-implementer]
+
+Owner decision 2026-12-09 (option 2A): Step 6's "Can create repositories" switch needs a global-role write and read
+that `AuthzWrite`/`AuthzQuery` lack (global roles were only `Service` methods, `modules/authz/src/service.rs:682-800`).
+(a) `api/authz/api/src/lib.rs`: `AuthzWrite` gains a checked global grant (writes only when the principal holds
+no global role on the kind, else `ALREADY_GRANTED`) and a checked global revoke (only while the global role is the
+shown one, else `GRANT_CHANGED`), not retry-safe, with `grant`'s principal checks; `AuthzQuery` gains the
+principal's global role on a kind (`Option<String>`). authzrpc, wire, service on the existing
+`write_global_role`/`delete_global_role` paths, conformance policy rows, goldens, lore fakes.
+(b) Step 6c uses them.
+(c) Tests: each answer of the three ops, over the wire too. Docs: authz paragraph of `domain-modules.md`.
+(d) `[opus core-implementer]`; review core-reviewer + proof-auditor (conformance rows).
+
+### Step 6c: the "Can create repositories" switch [opus core-implementer]
+
+(a) `modules/lore/src/admin.rs`: on the player Repositories tab, a switch reading the player's global role on
+`lore`: on when it is `repo-creator`; turning it on grants `repo-creator` globally (checked, None), off revokes it
+(checked, shown `repo-creator`). Another global role (set on the authz page) is shown read-only and the switch does not
+replace it. Dispatched before `self.lore()?`.
+(b) Q5.
+(c) Tests: on/off write the global role; another global role is shown and not replaced; a stale switch answers
+"reload". Docs: lore paragraph of `domain-modules.md`, `docs/reference/lore.md`.
 (d) `[opus core-implementer]`.
 
 ### Step 7: mockup update [sonnet mockup-implementer]

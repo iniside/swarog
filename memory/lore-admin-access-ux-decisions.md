@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 9570e57a-08e4-4e5a-b854-e693d5fd8c3d
-  modified: 2026-12-09T15:54:41.688Z
+  modified: 2026-12-09T16:52:58.895Z
 ---
 
 Owner decisions 2026-12-08 (after using the live admin on Hetzner):
@@ -22,3 +22,5 @@ Owner decisions 2026-12-08 (after using the live admin on Hetzner):
 **How to apply:** the Lore access plan follows these; this overrides the UILayout mockup's global-role + overrides model (update the mockup with the change). Related: [[lore-integration-decisions]], [[follow-uilayout-mockup-faithfully]], [[hetzner-installer-test-host]].
 
 2026-12-09 (Step 5 review): Change role / Remove act only while the holder still has the role the operator saw (checked grant/revoke added to `AuthzWrite`); Add User refuses a principal who already holds a role on the repository (points to Change role…), never silently replaces it. Applies to the player Repositories tab too.
+
+2026-12-09 (Step 5c review): owner chose 1c — `grant_checked`/`revoke_checked` drop `#[retry_safe]` and refuse strictly (Add with the same role is refused too; a lost reply surfaces as Unavailable and the operator reloads). Owner chose 2A — the "Can create repositories" switch gets a checked global-role grant/revoke and a global-role read on the authz wire (plan Steps 5d, 6b, 6c).
