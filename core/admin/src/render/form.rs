@@ -28,6 +28,8 @@ pub(crate) struct FieldView {
     pub(crate) currency_name: String,
     pub(crate) ref_icon: &'static str,
     pub(crate) ref_kind: String,
+    /// The `pick=1` search URL of a Ref field's kind, without `q`; empty for other kinds.
+    pub(crate) ref_search: String,
     pub(crate) error: Option<String>,
 }
 
@@ -135,6 +137,11 @@ fn field(f: &Field, posted: Option<&[(String, String)]>, errors: &BTreeMap<Strin
         value,
         options,
         ref_icon: if matches!(ref_kind.as_str(), "player" | "user") { "user" } else { "hash" },
+        ref_search: if ref_kind.is_empty() {
+            String::new()
+        } else {
+            format!("/admin/_search?pick=1&kind={}", super::url::encode(&ref_kind))
+        },
         ref_kind,
         error: errors.get(&f.key).cloned(),
     }

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use controlplane::{SearchDecl, SearchHit, SearchQuery, DEFAULT_SEARCH_DEADLINE_MS};
+use controlplane::{Link, SearchDecl, SearchHit, SearchQuery, DEFAULT_SEARCH_DEADLINE_MS};
 
 use super::manifests::Snapshot;
 
@@ -19,6 +19,47 @@ pub(crate) struct SearchGroup {
     pub(crate) icon: String,
     pub(crate) hits: Vec<SearchHit>,
     pub(crate) error: Option<String>,
+}
+
+/// One hit a Ref field can pick: the entity id it submits, the hit's title and subtitle.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub(crate) struct Pick {
+    pub(crate) id: String,
+    pub(crate) label: String,
+    pub(crate) detail: String,
+}
+
+/// The `pick=1` answer for one kind. `searchable` is false when no source declares the kind,
+/// so the field stays a text box; `errors` names each source that failed or timed out.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub(crate) struct Picks {
+    pub(crate) searchable: bool,
+    pub(crate) hits: Vec<Pick>,
+    pub(crate) errors: Vec<String>,
+}
+
+/// The hits of `groups` that open an entity of `kind`, first one per id; a hit linking to a
+/// page or to another kind is not pickable.
+pub(crate) fn picks(snapshot: &Snapshot, kind: &str, groups: Vec<SearchGroup>) -> Picks {
+    let searchable = snapshot.modules.values().any(|m| m.manifest.search.iter().any(|d| d.kind == kind));
+    let mut hits: Vec<Pick> = Vec::new();
+    let mut errors = Vec::new();
+    for g in groups {
+        if let Some(e) = g.error {
+            errors.push(format!("{}: {e}", g.module));
+        }
+        for hit in g.hits {
+            let entity = match hit.link {
+                Link::Entity(e) | Link::EntityTab { entity: e, .. } => e,
+                Link::Page { .. } => continue,
+            };
+            if entity.kind != kind || hits.iter().any(|p| p.id == entity.id) {
+                continue;
+            }
+            hits.push(Pick { id: entity.id, label: hit.title, detail: hit.subtitle });
+        }
+    }
+    Picks { searchable, hits, errors }
 }
 
 pub(crate) fn deadline(decl: &SearchDecl) -> Duration {

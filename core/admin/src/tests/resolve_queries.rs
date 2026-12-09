@@ -35,6 +35,95 @@ async fn a_search_hit_opens_its_entity_or_its_page() {
     cleanup_user(&pool, &user).await;
 }
 
+/// `pick=1` answers the hits that open an entity of the asked kind as JSON `{id, label,
+/// detail}`, once per id; page hits and other kinds are dropped. A kind no source declares
+/// is not searchable, and a pick without a kind is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pick_search_answers_the_entities_of_its_kind() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, st) = wired(&pool, false, true).await;
+    let user = uniq("t-search-pick");
+    let cookie = operator_cookie(&pool, &user).await;
+    let decl = SearchDecl {
+        kind: "player".to_string(),
+        label: "Players".to_string(),
+        icon: "user".to_string(),
+        deadline_ms: 0,
+    };
+    let manifest = Manifest { search: vec![decl], ..module("players", Vec::new(), Vec::new(), false) };
+    let recording = Recording::new(manifest, &[]);
+    let entity = |kind: &str, id: &str| EntityRef { kind: kind.to_string(), id: id.to_string() };
+    let hit = |title: &str, subtitle: &str, link: Link| SearchHit {
+        link,
+        title: title.to_string(),
+        subtitle: subtitle.to_string(),
+        badge: None,
+    };
+    recording.hits(vec![
+        hit("Anna#1001", "p-1", Link::Entity(entity("player", "p-1"))),
+        hit("Open tickets", "", Link::Page { module: "support".to_string(), page: "queue".to_string(), params: BTreeMap::new() }),
+        hit("Sword", "", Link::Entity(entity("item", "i-1"))),
+        hit("Anna again", "", Link::EntityTab { entity: entity("player", "p-1"), tab: "t".to_string(), params: BTreeMap::new() }),
+        hit("Bob#2002", "p-2", Link::EntityTab { entity: entity("player", "p-2"), tab: "t".to_string(), params: BTreeMap::new() }),
+    ]);
+    let engine = Arc::new(sourced(vec![recording as Arc<dyn controlplane::Provider>]).await);
+
+    let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/_search?pick=1&kind=player&q=a").await;
+    assert_eq!(status, StatusCode::OK, "{raw}");
+    let picks: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{e}: {raw}"));
+    let expected = serde_json::json!({
+        "searchable": true,
+        "hits": [
+            {"id": "p-1", "label": "Anna#1001", "detail": "p-1"},
+            {"id": "p-2", "label": "Bob#2002", "detail": "p-2"},
+        ],
+        "errors": [],
+    });
+    assert_eq!(picks, expected);
+
+    let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/_search?pick=1&kind=repository&q=a").await;
+    assert_eq!(status, StatusCode::OK, "{raw}");
+    let none: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{e}: {raw}"));
+    assert_eq!(none, serde_json::json!({"searchable": false, "hits": [], "errors": []}));
+
+    let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/_search?pick=1&q=a").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{raw}");
+
+    cleanup_user(&pool, &user).await;
+}
+
+/// A Ref field carries its kind's pick URL; other fields carry none.
+#[test]
+fn a_ref_field_carries_its_pick_url() {
+    use controlplane::{Field, FieldKind, FormSpec};
+    let field = |key: &str, kind: FieldKind| Field {
+        key: key.to_string(),
+        label: key.to_string(),
+        kind,
+        required: false,
+        readonly: false,
+        default: None,
+        placeholder: None,
+        help: None,
+        mono: false,
+    };
+    let spec = FormSpec {
+        fields: vec![field("owner", FieldKind::Ref("lore repo".to_string())), field("name", FieldKind::String)],
+        hidden: BTreeMap::new(),
+        submit_label: "Add".to_string(),
+        note: None,
+        revision: None,
+        title: None,
+        modes: Vec::new(),
+        reason: controlplane::ReasonReq::None,
+        reason_label: None,
+        reason_hint: None,
+    };
+    let view = crate::render::form(&spec, None, None, &BTreeMap::new());
+    assert_eq!(view.fields[0].ref_search, "/admin/_search?pick=1&kind=lore%20repo");
+    assert_eq!(view.fields[1].ref_search, "");
+}
+
 /// A Select filter's current value outside its declared options (a stale bookmark) is drawn
 /// as a selected option of its own, so the select does not read "all" over a filtered table.
 #[tokio::test(flavor = "multi_thread")]

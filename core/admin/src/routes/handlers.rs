@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum_extra::extract::CookieJar;
 use controlplane::{
     ActionPoint, ContributionDecl, EntityRef, Manifest, PanelBody, PanelQuery, Point, Primitive,
@@ -546,7 +546,7 @@ pub(super) async fn menu(State(p): State<Portal>, jar: CookieJar, Path((kind, id
     html(StatusCode::OK, render::fragment(&p.st.env, "primitives.html", "menu", &view))
 }
 
-/// `GET /admin/_search?q=&kind=`.
+/// `GET /admin/_search?q=&kind=`; with `pick=1` the JSON `search::Picks` of one kind.
 pub(super) async fn search_route(
     State(p): State<Portal>,
     jar: CookieJar,
@@ -561,6 +561,13 @@ pub(super) async fn search_route(
         return toast(&p, StatusCode::BAD_REQUEST, format!("q exceeds {} bytes", search::MAX_QUERY_BYTES));
     }
     let snapshot = p.engine.snapshot();
+    if query.get("pick").is_some_and(|v| v == "1") {
+        if kind.is_empty() {
+            return toast(&p, StatusCode::BAD_REQUEST, "pick needs a kind".to_string());
+        }
+        let groups = search::run(&snapshot, &q, &kind).await;
+        return axum::Json(search::picks(&snapshot, &kind, groups)).into_response();
+    }
     let groups = search::run(&snapshot, &q, &kind)
         .await
         .into_iter()
