@@ -426,11 +426,12 @@ async fn the_roles_are_declared_after_the_kind_and_a_failure_retries() {
     assert_eq!(slept, vec![FIRST_BACKOFF], "the failed roles declaration was retried once");
     let calls = fake.role_calls.lock().unwrap().clone();
     let names: Vec<&str> = calls[1].2.iter().map(|role| role.name.as_str()).collect();
-    assert_eq!(names, ["viewer", "developer", "lead", "admin", "repo-creator"]);
+    assert_eq!(names, ["viewer", "developer", "lead", "admin", "repo-creator", "public-viewer"]);
     assert_eq!((calls[1].0.as_str(), calls[1].1.as_str()), (KIND, OWNER));
     let actions = |name: &str| calls[1].2.iter().find(|role| role.name == name).unwrap().actions.clone();
     assert_eq!(actions("viewer"), ["read", "presign"]);
     assert_eq!(actions("repo-creator"), ["create-repo"]);
+    assert_eq!(actions("public-viewer"), ["read", "presign"]);
     for role in &calls[1].2 {
         assert!(role.actions.iter().all(|a| ACTIONS.contains(&a.as_str())), "{role:?} names a catalog action");
     }

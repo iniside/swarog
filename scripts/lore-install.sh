@@ -261,7 +261,7 @@ ensure_client PORTAL 1 --name "Lore portal" --confidential --grant authorization
 ensure_client BRIDGE 1 --name "Lore bridge" --confidential --grant client_credentials \
   --default-audience "$lore_audience"
 # The anonymous browsing client: no global role; the lore admin's visibility
-# toggle grants it viewer per repository. The portal asks for its list token
+# toggle grants it public-viewer per repository. The portal asks for its list token
 # with no audience, so the default audience is Lore's.
 ensure_client PUBLIC 1 --name "Lore portal (anonymous)" --confidential --grant client_credentials \
   --default-audience "$lore_audience"

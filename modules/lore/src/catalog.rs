@@ -36,8 +36,14 @@ pub(crate) const PRESET_ROLES: [(&str, &[&str]); 4] = [
 ];
 /// The global role that only lets its holder register repositories (`create-repo`).
 pub(crate) const REPO_CREATOR_ROLE: &str = "repo-creator";
+/// The role that makes a repository public: the anonymous client holds it there. Its own role, so
+/// editing `viewer` never widens anonymous access; the admin refuses Make public while it holds any
+/// action beyond [`PUBLIC_ACTIONS`].
+pub(crate) const PUBLIC_ROLE: &str = "public-viewer";
+/// The actions [`PUBLIC_ROLE`] is declared with, all an anonymous visitor may ever hold.
+pub(crate) const PUBLIC_ACTIONS: [&str; 2] = [READ, "presign"];
 
-/// The roles lore declares: [`PRESET_ROLES`] and [`REPO_CREATOR_ROLE`].
+/// The roles lore declares: [`PRESET_ROLES`], [`REPO_CREATOR_ROLE`] and [`PUBLIC_ROLE`].
 pub(crate) fn role_decls() -> Vec<RoleDecl> {
     let role = |name: &str, actions: &[&str]| RoleDecl {
         name: name.to_string(),
@@ -45,6 +51,7 @@ pub(crate) fn role_decls() -> Vec<RoleDecl> {
     };
     let mut roles: Vec<RoleDecl> = PRESET_ROLES.iter().map(|(name, actions)| role(name, actions)).collect();
     roles.push(role(REPO_CREATOR_ROLE, &[CREATE_REPO]));
+    roles.push(role(PUBLIC_ROLE, &PUBLIC_ACTIONS));
     roles
 }
 

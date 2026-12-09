@@ -53,7 +53,7 @@ use crate::bridge::{Bridge, HealthTarget};
 use crate::client::{
     health, Answered, LazyClient, LoreClient, NewRepository, HEALTH_DEADLINE, HEALTH_PATH, NO_LORESERVER,
 };
-use crate::catalog::{KIND as AUTHZ_KIND, PRESET_ROLES, REPO_CREATOR_ROLE};
+use crate::catalog::{KIND as AUTHZ_KIND, PRESET_ROLES, PUBLIC_ACTIONS, PUBLIC_ROLE, REPO_CREATOR_ROLE};
 use crate::leader::Health;
 use crate::service::{from_hex, to_hex, CREATE_REPO};
 use crate::store::RepositoryId;
@@ -190,8 +190,6 @@ pub(crate) const REPO_VISIBILITY: &str = "repo.visibility";
 pub(crate) const VISIBILITY_PUBLIC: &str = "repo.visibility.public";
 pub(crate) const VISIBILITY_PRIVATE: &str = "repo.visibility.private";
 pub(crate) const VISIBILITY: &str = "Visibility";
-/// The only role the panel gives the anonymous client: it reads, never writes.
-pub(crate) const PUBLIC_ROLE: &str = "viewer";
 pub(crate) const PUBLIC: &str = "Public";
 pub(crate) const PRIVATE: &str = "Private";
 pub(crate) const VISIBILITY_HELP: &str =
@@ -206,6 +204,9 @@ pub(crate) const PUBLIC_CLIENT_MISSING: &str = "Anonymous client missing: the co
 /// A visibility write while the anonymous client holds another role than [`PUBLIC_ROLE`] there.
 pub(crate) const VISIBILITY_MANAGED: &str = "The anonymous client's role on this repository is managed on the \
      Access control page; change it there.";
+/// The panel, and Make public, while lore's [`PUBLIC_ROLE`] is missing from authz.
+pub(crate) const PUBLIC_ROLE_MISSING: &str = "Make public is refused: lore's public-viewer role is missing (deleted \
+     on the Access control page). Lore declares it again when the lore module next starts.";
 /// A visibility write after the anonymous client's role there changed since the tab was shown.
 pub(crate) const VISIBILITY_CHANGED: &str = "This repository's visibility changed since the tab was shown; \
      reload the tab and try again.";
@@ -1025,7 +1026,17 @@ impl LoreAdmin {
         if self.access.clients.find_client(anonymous.id).await?.is_none() {
             return Ok(visibility_note("anonymous client missing", Tone::Warn, PUBLIC_CLIENT_MISSING));
         }
-        Ok(visibility_body(self.anonymous_role(&to_hex(&id)).await?.as_deref()))
+        let refused = public_refusal(&self.access.query.roles(AUTHZ_KIND.into()).await?);
+        Ok(visibility_body(self.anonymous_role(&to_hex(&id)).await?.as_deref(), refused.as_deref()))
+    }
+
+    /// Refuses Make public while lore's [`PUBLIC_ROLE`] is missing or holds an action beyond
+    /// [`PUBLIC_ACTIONS`], as authz lists it now.
+    async fn public_role_sound(&self) -> Result<(), Error> {
+        match public_refusal(&self.access.query.roles(AUTHZ_KIND.into()).await?) {
+            Some(text) => Err(Error::invalid(text)),
+            None => Ok(()),
+        }
     }
 
     /// The confirmation of Make public or Make private, once the anonymous client's role on the
@@ -1036,14 +1047,18 @@ impl LoreAdmin {
             return Err(Error::invalid(PUBLIC_NOT_CONFIGURED));
         }
         visibility_offered(&req.action, self.anonymous_role(&to_hex(&id)).await?.as_deref())?;
+        if req.action == VISIBILITY_PUBLIC {
+            self.public_role_sound().await?;
+        }
         Ok(Then::Confirm(visibility_confirm(&req.action, &repo.name)))
     }
 
     /// Makes the repository public (grants the anonymous client [`PUBLIC_ROLE`] while it holds no
     /// role there) or private (revokes [`PUBLIC_ROLE`] while it holds it), through authz's checked
-    /// grant and revoke: the action names the state the panel showed. Any other role there, set on
-    /// the Access control page, is never replaced: authz refuses the write, which asks the operator
-    /// to reload, and the reloaded panel names that role.
+    /// grant and revoke: the action names the state the panel showed. Make public is refused, and
+    /// writes nothing, while [`PUBLIC_ROLE`] is missing or holds more than [`PUBLIC_ACTIONS`]. Any
+    /// other role there, set on the Access control page, is never replaced: authz refuses the write,
+    /// which asks the operator to reload, and the reloaded panel names that role.
     async fn write_visibility(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let (id, repo) = self.detail(req.entity.as_ref()).await?;
         let Some(anonymous) = self.anonymous() else {
@@ -1051,6 +1066,9 @@ impl LoreAdmin {
         };
         let (write, kind, resource) = (&self.access.write, AUTHZ_KIND.to_string(), to_hex(&id));
         let public = req.action == VISIBILITY_PUBLIC;
+        if public {
+            self.public_role_sound().await?;
+        }
         let written = if public {
             write.grant_checked(kind, resource.clone(), anonymous, None, PUBLIC_ROLE.to_string()).await
         } else {
@@ -2192,10 +2210,12 @@ pub(crate) fn remove_confirm(role: &str, name: &str, repo: &str) -> ConfirmSpec 
 }
 
 /// The roles of `roles` an operator may give on a repository: the presets in [`PRESET_ROLES`]
-/// order, then the others by name; never [`REPO_CREATOR_ROLE`], which acts only globally.
+/// order, then the others by name; never [`REPO_CREATOR_ROLE`], which acts only globally, nor
+/// [`PUBLIC_ROLE`], which only the Visibility panel gives, to the anonymous client.
 pub(crate) fn offered(roles: Vec<RoleInfo>) -> Vec<RoleInfo> {
     let rank = |name: &str| PRESET_ROLES.iter().position(|(preset, _)| *preset == name).unwrap_or(PRESET_ROLES.len());
-    let mut roles: Vec<RoleInfo> = roles.into_iter().filter(|r| r.name != REPO_CREATOR_ROLE).collect();
+    let mut roles: Vec<RoleInfo> =
+        roles.into_iter().filter(|r| r.name != REPO_CREATOR_ROLE && r.name != PUBLIC_ROLE).collect();
     roles.sort_by(|a, b| (rank(&a.name), &a.name).cmp(&(rank(&b.name), &b.name)));
     roles
 }
@@ -2363,11 +2383,16 @@ pub(crate) fn visibility_note(state: &str, tone: Tone, text: &str) -> PanelBody 
 /// The Visibility panel of a repository on which the anonymous client holds `held`: one row with
 /// the visibility and the action that changes it, Make public for none, Make private for
 /// [`PUBLIC_ROLE`]; another role offers neither and the banner sends the operator to the Access
-/// control page.
-pub(crate) fn visibility_body(held: Option<&str>) -> PanelBody {
+/// control page. `refused`, from [`public_refusal`], withholds Make public and shows in a warning
+/// banner; Make private stays.
+pub(crate) fn visibility_body(held: Option<&str>, refused: Option<&str>) -> PanelBody {
+    let warn = |text: &str| Some(Banner { tone: Tone::Warn, text: text.to_string() });
     let (actions, meta, banner) = match held {
-        None => (vec![VISIBILITY_PUBLIC.to_string()], Some("private"), None),
-        Some(PUBLIC_ROLE) => (vec![VISIBILITY_PRIVATE.to_string()], Some("public"), None),
+        None => match refused {
+            Some(text) => (Vec::new(), Some("private"), warn(text)),
+            None => (vec![VISIBILITY_PUBLIC.to_string()], Some("private"), None),
+        },
+        Some(PUBLIC_ROLE) => (vec![VISIBILITY_PRIVATE.to_string()], Some("public"), refused.and_then(warn)),
         Some(other) => {
             let text = format!(
                 "Managed on the Access control page: the anonymous client holds role {other} on this repository. \
@@ -2393,6 +2418,24 @@ pub(crate) fn visibility_body(held: Option<&str>) -> PanelBody {
         foot: Some(VISIBILITY_HELP.to_string()),
         ..PanelBody::new(Primitive::DataTable(table))
     }
+}
+
+/// Why Make public is refused, from lore's `roles` as authz lists them: [`PUBLIC_ROLE_MISSING`]
+/// while [`PUBLIC_ROLE`] is absent, the actions it holds beyond [`PUBLIC_ACTIONS`] by name while it
+/// holds any, `None` while it holds no more than them.
+pub(crate) fn public_refusal(roles: &[RoleInfo]) -> Option<String> {
+    let Some(role) = roles.iter().find(|r| r.name == PUBLIC_ROLE) else {
+        return Some(PUBLIC_ROLE_MISSING.to_string());
+    };
+    let extra: Vec<&str> = role.actions.iter().map(String::as_str).filter(|a| !PUBLIC_ACTIONS.contains(a)).collect();
+    if extra.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "Make public is refused: lore's {PUBLIC_ROLE} role also holds {}, and anonymous visitors may only read and \
+         presign. Remove those actions from the role on the Access control page.",
+        extra.join(", ")
+    ))
 }
 
 /// Make public or Make private (`action`) of the repository `repo`.

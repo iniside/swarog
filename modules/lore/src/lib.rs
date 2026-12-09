@@ -46,8 +46,8 @@
 //! `LORE_CLONE_HOST` (optional) is the host of the repository page's clone URL
 //! `lore://<host>/<name>`; unset, the page shows none, and a value that is not a bare host fails `init`.
 //! `LORE_PUBLIC_CLIENT_ID` (optional, blank = unset) is the anonymous client: a repository is public
-//! when that client holds `viewer` on it, which the repository's Access tab sets and the Repositories
-//! table shows. `init` checks only its format, since it cannot reach accounts in the split; a client
+//! when that client holds `public-viewer` (lore's role for it, read and presign only) on it, which the
+//! repository's Access tab sets and the Repositories table shows. `init` checks only its format, since it cannot reach accounts in the split; a client
 //! accounts no longer knows shows as missing in the panel. Unset, the panel offers no toggle.
 //!
 //! Every `lore.*` event is also a `lore.events` row written in its transaction (`event_log.rs`),
@@ -138,7 +138,7 @@ CREATE TABLE IF NOT EXISTS lore.billing_snapshots (
 /// The audience of the Lore CLI login client's tokens.
 const LOGIN_AUDIENCE_VAR: &str = "LORE_LOGIN_AUDIENCE";
 const CLONE_HOST_VAR: &str = "LORE_CLONE_HOST";
-/// The anonymous client whose `viewer` grant makes a repository public.
+/// The anonymous client whose `public-viewer` grant makes a repository public.
 const PUBLIC_CLIENT_VAR: &str = "LORE_PUBLIC_CLIENT_ID";
 
 /// Reads one process environment variable.

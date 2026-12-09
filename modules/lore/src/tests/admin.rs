@@ -39,7 +39,7 @@ use crate::admin::{
     PLAYER_REPO_CREATOR_SET,
 };
 use crate::admin::{
-    PUBLIC_CLIENT_MISSING, PUBLIC_NOT_CONFIGURED, REPO_VISIBILITY, VISIBILITY_CHANGED, VISIBILITY_HELP, VISIBILITY_MANAGED,
+    PUBLIC_CLIENT_MISSING, PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING, REPO_VISIBILITY, VISIBILITY_CHANGED, VISIBILITY_HELP, VISIBILITY_MANAGED,
     VISIBILITY_PRIVATE, VISIBILITY_PUBLIC,
 };
 use crate::catalog::PRESET_ROLES;
@@ -365,7 +365,7 @@ fn the_table_sorts_by_last_push_and_draws_pusher_stale_locks_and_dashes() {
     let never = repo_row(3, None, "gamma");
     let (pushed_id, anonymous_id) = (pushed.id, anonymous.id);
     // The anonymous client's grants: viewer on alpha, developer on beta, none on gamma.
-    let held = BTreeMap::from([(to_hex(&pushed_id), "viewer".to_string()), (to_hex(&anonymous_id), "developer".to_string())]);
+    let held = BTreeMap::from([(to_hex(&pushed_id), "public-viewer".to_string()), (to_hex(&anonymous_id), "developer".to_string())]);
     let body = repos_body(vec![pushed, anonymous, never], Some(3), &held);
     let t = table(&body);
     let sorted: Vec<_> = t.columns.iter().filter(|c| c.sorted.is_some()).map(|c| (c.key.as_str(), c.sorted)).collect();
@@ -1601,8 +1601,8 @@ fn the_access_tab_declares_its_table_add_user_and_the_row_actions_and_no_authz_l
 }
 
 #[test]
-fn the_offered_roles_are_the_presets_in_order_then_the_rest_without_repo_creator() {
-    let all = ["admin", "creator", "custom", "developer", "lead", "repo-creator", "viewer"];
+fn the_offered_roles_are_the_presets_in_order_then_the_rest_without_repo_creator_or_public_viewer() {
+    let all = ["admin", "creator", "custom", "developer", "lead", "public-viewer", "repo-creator", "viewer"];
     let offered: Vec<String> =
         offered(all.iter().map(|n| role_info(n, &[])).collect()).into_iter().map(|r| r.name).collect();
     assert_eq!(offered, ["viewer", "developer", "lead", "admin", "creator", "custom"]);
@@ -1610,7 +1610,7 @@ fn the_offered_roles_are_the_presets_in_order_then_the_rest_without_repo_creator
     assert_eq!(labels, ["Viewer", "Developer", "Lead", "Admin", "Admin (creator)", "Custom"]);
     let roles: Vec<RoleInfo> = offered.iter().map(|n| role_info(n, &[])).collect();
     assert_eq!(chosen_role(&roles, "Admin (creator)").as_deref(), Some("creator"));
-    for label in ["admin", "Repo-creator", "Owner", ""] {
+    for label in ["admin", "Repo-creator", "Public-viewer", "Owner", ""] {
         assert_eq!(chosen_role(&roles, label), None, "{label:?}");
     }
 }
@@ -1910,6 +1910,7 @@ fn lore_roles() -> Vec<(String, Vec<String>)> {
         PRESET_ROLES.iter().map(|(name, actions)| (name.to_string(), strings(actions))).collect();
     roles.push(("creator".to_string(), strings(&ACTIONS)));
     roles.push(("repo-creator".to_string(), strings(&[CREATE_REPO])));
+    roles.push(("public-viewer".to_string(), strings(&["read", "presign"])));
     roles.sort();
     roles
 }
@@ -2011,7 +2012,7 @@ async fn add_change_and_remove_write_the_repository_grant_through_authz_with_no_
     let added = admin.invoke(act(ACCESS_ADD, None, &[(FIELD_PLAYER, "p9"), (FIELD_ROLE, "Developer")])).await.unwrap();
     assert!(matches!(added, InvokeOutcome::Ok { .. }), "{added:?}");
     assert_eq!(authz.writes(), [format!("grant {r} user:p9 developer")]);
-    for role in ["Owner", "Repo-creator", "developer", ""] {
+    for role in ["Owner", "Repo-creator", "Public-viewer", "developer", ""] {
         let refused = admin.invoke(act(ACCESS_ADD, None, &[(FIELD_PLAYER, "p9"), (FIELD_ROLE, role)])).await.unwrap();
         assert_eq!(refused, errors(&[(FIELD_ROLE, NOT_A_ROLE)]), "{role:?}");
     }
@@ -2202,7 +2203,7 @@ async fn make_private_and_make_public_write_the_anonymous_viewer_grant_and_the_h
     committed(&pool, &h, &format!("{name}-h"), true, &[]).await;
     let (r, s) = (to_hex(&g), to_hex(&h));
     let authz = Arc::new(RoleAuthz {
-        grants: vec![(r.clone(), client("anon"), "viewer".into()), (r.clone(), player("p1"), "lead".into())],
+        grants: vec![(r.clone(), client("anon"), "public-viewer".into()), (r.clone(), player("p1"), "lead".into())],
         roles: lore_roles(),
         names: anon_names(),
         ..RoleAuthz::default()
@@ -2232,7 +2233,7 @@ async fn make_private_and_make_public_write_the_anonymous_viewer_grant_and_the_h
     assert_eq!(confirm.title, format!("Make {name}-h public?"));
     let made = admin.invoke(act(VISIBILITY_PUBLIC, &h)).await.unwrap();
     assert!(matches!(made, InvokeOutcome::Ok { .. }), "{made:?}");
-    assert_eq!(authz.writes()[1], format!("grant {s} client:anon viewer"));
+    assert_eq!(authz.writes()[1], format!("grant {s} client:anon public-viewer"));
 
     let holders = admin.panel(on(&g, REPO_ACCESS)).await.unwrap();
     let shown: Vec<_> = access_rows(&holders).into_iter().map(|(who, role, _)| (who, role)).collect();
@@ -2254,7 +2255,7 @@ async fn a_visibility_write_on_a_changed_state_asks_to_reload_and_another_role_i
     committed(&pool, &k, &format!("{name}-k"), true, &[]).await;
     let r = to_hex(&g);
     let authz = Arc::new(RoleAuthz {
-        grants: vec![(r.clone(), client("anon"), "viewer".into()), (to_hex(&h), client("anon"), "developer".into())],
+        grants: vec![(r.clone(), client("anon"), "public-viewer".into()), (to_hex(&h), client("anon"), "developer".into())],
         roles: lore_roles(),
         names: anon_names(),
         ..RoleAuthz::default()
@@ -2287,6 +2288,54 @@ async fn a_visibility_write_on_a_changed_state_asks_to_reload_and_another_role_i
     }
     assert_eq!(authz.writes(), [format!("revoke {r} client:anon")]);
     forget(&pool, &[g, h, k]).await;
+}
+
+#[tokio::test]
+async fn make_public_is_refused_while_public_viewer_is_missing_or_widened_and_make_private_still_works() {
+    let Some(pool) = migrated().await else { return };
+    let (g, h) = (fresh_id(&pool).await, fresh_id(&pool).await);
+    let name = format!("t9w-{}", to_hex(&g));
+    committed(&pool, &g, &name, true, &[]).await;
+    committed(&pool, &h, &format!("{name}-h"), true, &[]).await;
+    let r = to_hex(&g);
+    let widened: Vec<(String, Vec<String>)> = lore_roles()
+        .into_iter()
+        .map(|(n, a)| if n == "public-viewer" { (n, strings(&["read", "presign", "write", "owner"])) } else { (n, a) })
+        .collect();
+    let missing: Vec<(String, Vec<String>)> = lore_roles().into_iter().filter(|(n, _)| n != "public-viewer").collect();
+    let act = |action: &str, id: &RepositoryId| InvokeCall { entity: Some(repo_ref(id)), ..call(action, &[]) };
+
+    for (roles, why) in [(widened, "also holds write, owner"), (missing, PUBLIC_ROLE_MISSING)] {
+        let authz = Arc::new(RoleAuthz {
+            grants: vec![(r.clone(), client("anon"), "public-viewer".into())],
+            roles,
+            names: anon_names(),
+            ..RoleAuthz::default()
+        });
+        let admin = public_admin(&pool, &authz);
+        let refused = |e: Error| assert!(e.status == Status::Invalid && e.msg.contains(why), "{why}: {e:?}");
+
+        // h is private: no Make public, and a warning names why.
+        let private = admin.panel(on(&h, REPO_VISIBILITY)).await.unwrap();
+        assert_eq!(visibility_row(&private), ("Private".into(), None, Vec::new()), "{why}: no Make public");
+        let banner = private.banner.as_ref().expect("a banner says why");
+        assert!(banner.tone == Tone::Warn && banner.text.contains(why), "{why}: {}", banner.text);
+        refused(admin.prepare(prep(VISIBILITY_PUBLIC, Some(repo_ref(&h)), None)).await.unwrap_err());
+        refused(admin.invoke(act(VISIBILITY_PUBLIC, &h)).await.unwrap_err());
+        assert!(authz.writes().is_empty(), "{why}: a refused Make public writes nothing: {:?}", authz.writes());
+
+        // g is public: Make private stays offered and still revokes.
+        let public = admin.panel(on(&g, REPO_VISIBILITY)).await.unwrap();
+        assert_eq!(visibility_row(&public), ("Public".into(), Some(Tone::Info), strings(&[VISIBILITY_PRIVATE])), "{why}");
+        assert!(public.banner.as_ref().is_some_and(|b| b.text.contains(why)), "{why}: the warning shows here too");
+        let Then::Confirm(_) = admin.prepare(prep(VISIBILITY_PRIVATE, Some(repo_ref(&g)), None)).await.unwrap() else {
+            panic!("a confirm")
+        };
+        let made = admin.invoke(act(VISIBILITY_PRIVATE, &g)).await.unwrap();
+        assert!(matches!(made, InvokeOutcome::Ok { .. }), "{why}: {made:?}");
+        assert_eq!(authz.writes(), [format!("revoke {r} client:anon")], "{why}");
+    }
+    forget(&pool, &[g, h]).await;
 }
 
 #[tokio::test]
@@ -2326,7 +2375,7 @@ async fn the_repositories_table_reads_visibility_from_every_page_of_the_anonymou
         committed(&pool, id, &format!("{prefix}-{i}"), true, &[]).await;
     }
     // Three public repositories, more than the fake's two grants a page; the fourth private.
-    let grants = ids[..3].iter().map(|id| (to_hex(id), client("anon"), "viewer".to_string())).collect();
+    let grants = ids[..3].iter().map(|id| (to_hex(id), client("anon"), "public-viewer".to_string())).collect();
     let authz = Arc::new(RoleAuthz { grants, roles: lore_roles(), names: anon_names(), ..RoleAuthz::default() });
     let query = PanelQuery { search: Some(prefix.clone()), ..panel_query(REPOS_LIST) };
     let shown = |body: PanelBody| -> BTreeMap<String, String> {
@@ -2509,6 +2558,7 @@ async fn add_repository_change_role_and_remove_write_the_players_grant_with_no_l
         ("urc-*", "Viewer", (FIELD_REPOSITORY, NOT_A_REPOSITORY)),
         ("", "Viewer", (FIELD_REPOSITORY, REQUIRED)),
         (rh.as_str(), "Repo-creator", (FIELD_ROLE, NOT_A_ROLE)),
+        (rh.as_str(), "Public-viewer", (FIELD_ROLE, NOT_A_ROLE)),
     ] {
         let refused = admin.invoke(act(PLAYER_REPO_ADD, None, &[(FIELD_REPOSITORY, picked), (FIELD_ROLE, role)])).await;
         assert_eq!(refused.unwrap(), errors(&[error]), "{picked:?} {role}");

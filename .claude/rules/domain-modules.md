@@ -91,8 +91,8 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
 - **lore** — the Swarog side of a Lore server (`modules/lore`, `cmd/lore-svc`, schema `lore`); no player op; an
   admin provider in `PROVIDER_SLOT`; it serves the registry and user lookups as `lore.user.v1` gRPC on its router
   (`modules/lore/src/grpc.rs`), each caller's bearer token checked by accounts' `TokenVerifier`. `start` declares kind
-  `lore` (nine actions, `modules/lore/src/catalog.rs`) plus the four preset roles (viewer/developer/lead/admin) and
-  the global `repo-creator` via `declare_roles`, each only when absent (a deleted one returns), with authz in the
+  `lore` (nine actions, `modules/lore/src/catalog.rs`) plus the four preset roles (viewer/developer/lead/admin),
+  the global `repo-creator` and `public-viewer` (read, presign; never offered in a role choice) via `declare_roles`, each only when absent (a deleted one returns), with authz in the
   background, retrying with a backoff capped at 30 s; the `/readyz` check `lore-catalog` is red until both the
   kind and the roles land and `start` never waits. A
   repository is Lore's 16-byte id (authz resource: 32 lowercase hex) plus a name; lore keeps no permission
@@ -115,8 +115,9 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   "Can create repositories" switch showing the player's global role on `lore` (yes for `repo-creator`, no for none,
   another global role by name, never replaced) that grants or revokes the global `repo-creator` through `AuthzWrite`'s
   checked global grant and revoke against the state the form showed (else the operator reloads). The Access tab's
-  Visibility panel makes a repository public or private by granting or revoking `viewer` of the anonymous client
-  `LORE_PUBLIC_CLIENT_ID` (optional, format-only check at `init`) through the same checked writes; that client is
+  Visibility panel makes a repository public or private by granting or revoking `public-viewer` of the anonymous client
+  `LORE_PUBLIC_CLIENT_ID` (optional, format-only check at `init`) through the same checked writes, refusing Make public
+  while that role is missing or holds an action beyond read and presign; that client is
   never shown as a holder, and the Repositories table shows each repository's visibility.
   Every authz error passes through (an unreachable authz is Unavailable, never allow); a caller is a player
   or a service client, each authorized as itself. `LORE_LOGIN_AUDIENCE` (the token audience of the Lore CLI's

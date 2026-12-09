@@ -23,7 +23,7 @@ modules it names). The plan it landed under:
 
 **Anonymous browsing.** With `PORTAL_PUBLIC_CLIENT_ID` and `PORTAL_PUBLIC_CLIENT_SECRET` set, the browse routes above
 also serve a visitor without a session, who sees only the public repositories (those the anonymous client holds
-`viewer` on in Swarog; the portal never decides visibility). The shell shows a Sign in button instead of the account
+`public-viewer` on in Swarog; the portal never decides visibility). The shell shows a Sign in button instead of the account
 menu; the repositories page lists the public repositories with a Public badge (a signed-in list adds the Private ones
 the user may read); a repository that is private or unknown answers the same "Not found — sign in to see private
 repositories" page. A visitor is limited per client address; over the limit the answer is a plain-text 429. A

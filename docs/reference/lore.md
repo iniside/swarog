@@ -42,7 +42,7 @@ from the agent). The route is a gRPC passthrough:
 | `LORE_LOGIN_AUDIENCE` | **Required**: unset fails `migrate`. The `aud` of the login tokens of the Lore CLI's client and the [Lore portal](lore-portal.md)'s client. Refused: blank, surrounding whitespace or control character, an `http(s)` URL, `swarog`. |
 | `LORE_AUDIENCE`, `LORE_RESOURCE_TEMPLATE` | Both or neither. The resource server's token audience (an `http` or `https` URL) and a repository's URL with `{id}`. Declared with authz. |
 | `LORE_CLONE_HOST` | Optional. The host of a repository's clone URL `lore://<host>/<name>` on its admin page; unset, the Clone fact shows "—". Refused at `init`: blank, non-UTF-8, whitespace, a control character, `/`, `@`, `?` or `#`. |
-| `LORE_PUBLIC_CLIENT_ID` | Optional, blank = unset. The anonymous client: a repository is public while that client holds `viewer` on it. `init` checks only the format (refused: non-UTF-8, surrounding whitespace, a control character, over the client id cap), since it cannot reach accounts in the split; a client accounts no longer knows shows as "anonymous client missing" on the Visibility panel and lore still boots. Unset, the panel says anonymous browsing is not configured and offers no toggle. |
+| `LORE_PUBLIC_CLIENT_ID` | Optional, blank = unset. The anonymous client: a repository is public while that client holds `public-viewer` on it. `init` checks only the format (refused: non-UTF-8, surrounding whitespace, a control character, over the client id cap), since it cannot reach accounts in the split; a client accounts no longer knows shows as "anonymous client missing" on the Visibility panel and lore still boots. Unset, the panel says anonymous browsing is not configured and offers no toggle. |
 | `LORE_ROOT_DOMAINS` | Comma list, needs the pair above. Copied into every token for the server, so the Lore client sends it to hosts under them: they must cover the host `user_url` and the server are dialed at. |
 
 The accepted audiences are `LORE_LOGIN_AUDIENCE` plus `LORE_AUDIENCE` when set. The gateway-side variable is
@@ -107,8 +107,8 @@ The CLI dials loreserver by a host in `root_domains`: `lore login lore://<host>`
 
 Lore declares these roles with its kind at every start, each only when absent (an edit on the authz page survives
 a restart; a deleted one returns): `viewer` (read, presign), `developer` (viewer + write), `lead` (developer +
-push-protected), `admin` (lead + owner, admin, migrate, obliterate), and the global `repo-creator` (create-repo
-only). A repository's creator holds authz's `creator` role. `lore-catalog` is green once the kind and the roles
+push-protected), `admin` (lead + owner, admin, migrate, obliterate), the global `repo-creator` (create-repo
+only), and `public-viewer` (read, presign), which only the Visibility panel gives, to the anonymous client. A repository's creator holds authz's `creator` role. `lore-catalog` is green once the kind and the roles
 are both declared.
 
 Grant `repo-creator` globally to repository creators;
@@ -157,8 +157,8 @@ release another owner's lock and protect a branch, `create-repo` lets lore regis
 repository made by New repository is registered under the service client, so the creator grant goes to that client,
 not to the operator. Operators grant per-repository access on the repository's Access tab (Add User… / Change
 role… / Remove, with the preset roles viewer, developer, lead and admin, authz's
-creator and any other role on the kind; `repo-creator` acts only globally and is not
-offered on a repository); the authz page remains for clients and global roles. Add User refuses a player who already
+creator and any other role on the kind; `repo-creator` acts only globally and `public-viewer` belongs to the
+anonymous client, so neither is offered on a repository); the authz page remains for clients and global roles. Add User refuses a player who already
 holds a role on the repository (the role asked for included), and Change role and Remove act only while the holder's
 role is the one the tab showed (a holder already removed, or already at the new role, included); otherwise nothing is
 written and the operator reloads the tab. The checked writes are not retried: a lost answer shows as authz unavailable,
@@ -174,10 +174,12 @@ role is never replaced, a role changed since the form was drawn makes the operat
 switch as shown writes nothing. Both tabs write through authz alone, so they work with no loreserver configured.
 
 The Access tab's Visibility panel, above the holders, shows whether the repository is public: Make public
-(`repo.visibility.public`) grants the anonymous client (`LORE_PUBLIC_CLIENT_ID`) `viewer` there while it holds
-no role, Make private (`repo.visibility.private`) revokes `viewer` while it holds it, both through the same checked
-grant and revoke, so the `admin.action` record names the direction; a state changed since the tab was drawn makes
-the operator reload. Another role of the anonymous client there (set on the authz page) is shown by name, never
+(`repo.visibility.public`) grants the anonymous client (`LORE_PUBLIC_CLIENT_ID`) `public-viewer` there while it
+holds no role, Make private (`repo.visibility.private`) revokes `public-viewer` while it holds it, both through the
+same checked grant and revoke, so the `admin.action` record names the direction; a state changed since the tab was
+drawn makes the operator reload. `public-viewer` is its own role, so editing `viewer` never widens anonymous
+access: while `public-viewer` is missing or holds any action beyond read and presign, the panel withholds Make
+public and names why (the extra actions), and a Make public written anyway is refused; Make private still works. Another role of the anonymous client there (set on the authz page) is shown by name, never
 replaced, and offers neither action. The anonymous client is never listed or counted as a holder. The Repositories
 table has a Visibility column (Public, Private, or Public with another role's name) read from every page of the
 anonymous client's grants. Deleting the anonymous client in accounts makes every public repository private: its
