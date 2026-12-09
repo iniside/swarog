@@ -34,6 +34,10 @@ use crate::admin::{
     player_repo_item, ALREADY_ON_REPOSITORY, FIELD_REPOSITORY, NOT_A_REPOSITORY, PLAYER_REPOS, PLAYER_REPOS_COUNT,
     PLAYER_REPO_ADD, PLAYER_REPO_CHANGE, PLAYER_REPO_REMOVE, TAB_REPOSITORIES, UNKNOWN_REPOSITORY,
 };
+use crate::admin::{
+    CAN_CREATE, FIELD_CAN_CREATE, GLOBAL_ROLE_CHANGED, GLOBAL_ROLE_MANAGED, HIDDEN_SHOWN, PLAYER_REPO_CREATOR,
+    PLAYER_REPO_CREATOR_SET,
+};
 use crate::catalog::PRESET_ROLES;
 use authzapi::RoleInfo;
 use crate::admin::{
@@ -149,7 +153,7 @@ fn the_repositories_page_declares_its_tiles_table_counter_and_create_form() {
         assert_eq!(c.min_role, Role::Viewer, "{} is read by a viewer", c.id);
     }
 
-    assert_eq!(m.actions.len(), 16, "ten writes, the five timeline type links and the event-plane link");
+    assert_eq!(m.actions.len(), 17, "eleven writes, the five timeline type links and the event-plane link");
     let create = &m.actions[0];
     assert_eq!(create.id, REPOS_CREATE);
     assert_eq!(create.point, ActionPoint::PageHead(REPOS.into()));
@@ -1595,7 +1599,13 @@ struct RoleAuthz {
     refuse: Option<Error>,
     writes: Mutex<Vec<String>>,
     held: Mutex<Vec<(String, String, Option<String>)>>,
+    /// Each principal's global role on lore before any checked global write, read over `held`
+    /// under [`GLOBAL`].
+    globals: Vec<(Principal, String)>,
 }
+
+/// The `held` key of a principal's global role, which no resource of the tests names.
+const GLOBAL: &str = "<global>";
 
 impl RoleAuthz {
     fn check(&self, kind: &str) -> Result<(), Error> {
@@ -1618,12 +1628,17 @@ impl RoleAuthz {
         self.writes.lock().unwrap().clone()
     }
 
-    /// The role `p` holds on `resource`: the last checked write's, else the one in `grants`.
+    /// The role `p` holds on `resource`: the last checked write's, else the one in `grants`; on
+    /// [`GLOBAL`], else the one in `globals`.
     fn role_of(&self, resource: &str, p: &Principal) -> Option<String> {
         let who = access_cursor_of(p);
         let held = self.held.lock().unwrap();
         if let Some((_, _, role)) = held.iter().rev().find(|(r, w, _)| r == resource && *w == who) {
             return role.clone();
+        }
+        if resource == GLOBAL {
+            let global = self.globals.iter().find(|(g, _)| access_cursor_of(g) == who);
+            return global.map(|(_, role)| role.clone());
         }
         let granted = self.grants.iter().find(|(r, g, _)| r == resource && access_cursor_of(g) == who);
         granted.map(|(_, _, role)| role.clone())
@@ -1706,12 +1721,14 @@ impl AuthzQuery for RoleAuthz {
         unreachable!("the Access tab reads no global role")
     }
 
-    /// As authz: the principal's grants by resource, bytewise, a page after `cursor`'s resource;
-    /// two a page, so a caller must follow `next`.
-    async fn global_role(&self, _: Principal, _: String) -> Result<Option<String>, Error> {
-        unreachable!("the admin tests ask for no global role")
+    /// As authz: the principal's global role on the kind, the last checked global write's.
+    async fn global_role(&self, principal: Principal, kind: String) -> Result<Option<String>, Error> {
+        self.check(&kind)?;
+        Ok(self.role_of(GLOBAL, &principal))
     }
 
+    /// As authz: the principal's grants by resource, bytewise, a page after `cursor`'s resource;
+    /// two a page, so a caller must follow `next`.
     async fn grants_of(
         &self,
         principal: Principal,
@@ -1753,12 +1770,26 @@ impl AuthzWrite for RoleAuthz {
         unreachable!("the Access tab writes only checked revokes")
     }
 
-    async fn grant_global_checked(&self, _: String, _: Principal, _: Option<String>, _: String) -> Result<(), Error> {
-        unreachable!("the admin tests write no global role")
+    /// As authz, strictly: None meeting any global role is `ALREADY_GRANTED`, `Some(r)` meeting
+    /// another one, or none, `GRANT_CHANGED`.
+    async fn grant_global_checked(
+        &self,
+        kind: String,
+        principal: Principal,
+        expected: Option<String>,
+        role: String,
+    ) -> Result<(), Error> {
+        assert_eq!(kind, crate::catalog::KIND);
+        let code = if expected.is_none() { authzapi::ALREADY_GRANTED } else { authzapi::GRANT_CHANGED };
+        let what = format!("grant-global {} {role}", access_cursor_of(&principal));
+        self.checked(GLOBAL, &principal, expected.as_deref(), code, Some(role), what)
     }
 
-    async fn revoke_global_checked(&self, _: String, _: Principal, _: String) -> Result<(), Error> {
-        unreachable!("the admin tests write no global role")
+    /// As authz: only while the global role is `shown`, else `GRANT_CHANGED`.
+    async fn revoke_global_checked(&self, kind: String, principal: Principal, shown: String) -> Result<(), Error> {
+        assert_eq!(kind, crate::catalog::KIND);
+        let what = format!("revoke-global {}", access_cursor_of(&principal));
+        self.checked(GLOBAL, &principal, Some(&shown), authzapi::GRANT_CHANGED, None, what)
     }
 
     async fn grant_creator(&self, _: String, _: String, _: Principal) -> Result<(), Error> {
@@ -2308,6 +2339,141 @@ async fn add_repository_change_role_and_remove_write_the_players_grant_with_no_l
     let e = down.invoke(act(PLAYER_REPO_ADD, None, &[(FIELD_REPOSITORY, &rh), (FIELD_ROLE, "Lead")])).await.unwrap_err();
     assert_eq!(e.status, Status::Unavailable, "an unreachable authz");
     forget(&pool, &[g, h, p]).await;
+}
+
+#[test]
+fn the_can_create_repositories_switch_is_a_prepared_tool_on_a_panel_above_the_repositories_table() {
+    let m = manifest();
+    let panel = m.contributions.iter().find(|c| c.id == PLAYER_REPO_CREATOR).expect("the panel");
+    let table = m.contributions.iter().find(|c| c.id == PLAYER_REPOS).expect("the table");
+    assert_eq!(panel.point, table.point, "on the Repositories tab");
+    assert!(panel.order < table.order, "above the table");
+    assert_eq!(panel.deadline_ms, ACCESS_DEADLINE_MS);
+    let switch = m.actions.iter().find(|a| a.id == PLAYER_REPO_CREATOR_SET).expect("the switch");
+    assert_eq!(
+        (switch.point.clone(), switch.label.as_str(), switch.min_role, switch.prepare, switch.danger),
+        (ActionPoint::PanelTool(PLAYER_REPO_CREATOR.into()), "Can create repositories…", Role::Operator, true, false)
+    );
+}
+
+/// What the switch's form submits with the box `on`: its hidden shown role, and the box only when
+/// checked, as an unchecked box posts nothing.
+fn switch_input(form: &controlplane::FormSpec, on: bool) -> BTreeMap<String, String> {
+    let mut input = form.hidden.clone();
+    if on {
+        input.insert(FIELD_CAN_CREATE.to_string(), "true".to_string());
+    }
+    input
+}
+
+fn can_create(body: &PanelBody) -> String {
+    property(body, CAN_CREATE).value.clone()
+}
+
+#[tokio::test]
+async fn the_can_create_repositories_switch_sets_and_clears_the_global_repo_creator_with_no_loreserver() {
+    let authz = Arc::new(RoleAuthz {
+        roles: lore_roles(),
+        names: HashMap::from([("p1".to_string(), "Ann#0001".to_string())]),
+        ..RoleAuthz::default()
+    });
+    // No bridge and no database: the switch reads and writes authz alone.
+    let admin = LoreAdmin::new(lazy_pool(), access_over(authz.clone()), None, None, None);
+    let shown = || PanelQuery { entity: Some(player_ref("p1")), ..panel_query(PLAYER_REPO_CREATOR) };
+    let form = || async {
+        let Then::Form(form) = admin.prepare(prep(PLAYER_REPO_CREATOR_SET, Some(player_ref("p1")), None)).await.unwrap()
+        else {
+            panic!("a form")
+        };
+        form
+    };
+    let act = |input: BTreeMap<String, String>| InvokeCall {
+        entity: Some(player_ref("p1")),
+        input,
+        ..call(PLAYER_REPO_CREATOR_SET, &[])
+    };
+    let reload = |e: Error| {
+        assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, GLOBAL_ROLE_CHANGED), "asks to reload")
+    };
+
+    assert_eq!(can_create(&admin.panel(shown()).await.unwrap()), "no");
+    let off = form().await;
+    assert_eq!(off.title.as_deref(), Some("Can Ann#0001 create repositories?"));
+    let fields: Vec<_> = off.fields.iter().map(|f| (f.key.as_str(), f.kind.clone(), f.default.as_deref())).collect();
+    assert_eq!(fields, [(FIELD_CAN_CREATE, FieldKind::Bool, Some("false"))], "one switch, preset off");
+    assert_eq!(off.hidden.get(HIDDEN_SHOWN).map(String::as_str), Some(""), "it carries the none it showed");
+    assert!(form_spec_errors(&off).is_empty(), "{:?}", form_spec_errors(&off));
+    let unchanged = admin.invoke(act(switch_input(&off, false))).await.unwrap();
+    assert!(matches!(unchanged, InvokeOutcome::NoOp { .. }), "{unchanged:?}");
+    assert!(authz.writes().is_empty(), "off again writes nothing");
+
+    let set = admin.invoke(act(switch_input(&off, true))).await.unwrap();
+    assert_eq!(set, InvokeOutcome::Ok {
+        message: "Ann#0001 can now create repositories.".into(),
+        reveal: None,
+        redirect: None
+    });
+    assert_eq!(authz.writes(), ["grant-global user:p1 repo-creator"], "checked against none");
+    assert_eq!(can_create(&admin.panel(shown()).await.unwrap()), "yes");
+    reload(admin.invoke(act(switch_input(&off, true))).await.unwrap_err());
+    assert_eq!(authz.writes().len(), 1, "a stale off form refuses to grant again");
+
+    let on = form().await;
+    assert_eq!(on.fields[0].default.as_deref(), Some("true"), "preset on");
+    assert_eq!(on.hidden.get(HIDDEN_SHOWN).map(String::as_str), Some("repo-creator"));
+    let unchanged = admin.invoke(act(switch_input(&on, true))).await.unwrap();
+    assert!(matches!(unchanged, InvokeOutcome::NoOp { .. }), "{unchanged:?}");
+    let cleared = admin.invoke(act(switch_input(&on, false))).await.unwrap();
+    assert!(matches!(cleared, InvokeOutcome::Ok { .. }), "{cleared:?}");
+    assert_eq!(authz.writes()[1..], ["revoke-global user:p1".to_string()], "checked against repo-creator");
+    assert_eq!(can_create(&admin.panel(shown()).await.unwrap()), "no");
+    reload(admin.invoke(act(switch_input(&on, false))).await.unwrap_err());
+    assert_eq!(authz.writes().len(), 2, "a stale on form refuses to revoke again");
+
+    let bad = BTreeMap::from([(HIDDEN_SHOWN.to_string(), String::new()), (FIELD_CAN_CREATE.to_string(), "yes".into())]);
+    assert_eq!(admin.invoke(act(bad)).await.unwrap(), errors(&[(FIELD_CAN_CREATE, "must be true or false")]));
+    let e = admin.invoke(act(BTreeMap::new())).await.expect_err("no shown role");
+    assert_eq!(e.status, Status::Invalid, "a call without the form's shown role");
+    let on_repo = InvokeCall { entity: Some(EntityRef { kind: KIND.into(), id: "r".into() }), ..act(switch_input(&on, true)) };
+    assert_eq!(admin.invoke(on_repo).await.unwrap_err().status, Status::Invalid, "only a player");
+    assert_eq!(authz.writes().len(), 2, "a refused call writes nothing");
+
+    let refusing = Arc::new(RoleAuthz { refuse: Some(Error::not_found("authz: unknown player p1")), ..RoleAuthz::default() });
+    let admin = LoreAdmin::new(lazy_pool(), access_over(refusing), None, None, None);
+    let e = admin.invoke(act(switch_input(&off, true))).await.unwrap_err();
+    assert_eq!((e.status, e.msg.as_str()), (Status::NotFound, "authz: unknown player p1"), "authz's refusal passes");
+    let down = LoreAdmin::new(lazy_pool(), access_over(Arc::new(RoleAuthz { down: true, ..RoleAuthz::default() })), None, None, None);
+    let e = down.panel(shown()).await.expect_err("authz is down");
+    assert_eq!(e.status, Status::Unavailable, "an unreachable authz never reads as no");
+    let e = down.prepare(prep(PLAYER_REPO_CREATOR_SET, Some(player_ref("p1")), None)).await.expect_err("authz is down");
+    assert_eq!(e.status, Status::Unavailable);
+}
+
+#[tokio::test]
+async fn another_global_role_is_shown_by_name_and_the_switch_never_replaces_it() {
+    let authz = Arc::new(RoleAuthz { roles: lore_roles(), globals: vec![(player("p1"), "admin".into())], ..RoleAuthz::default() });
+    let admin = LoreAdmin::new(lazy_pool(), access_over(authz.clone()), None, None, None);
+    let shown = PanelQuery { entity: Some(player_ref("p1")), ..panel_query(PLAYER_REPO_CREATOR) };
+    assert_eq!(can_create(&admin.panel(shown).await.unwrap()), "admin, set on the Access control page");
+    let e = admin.prepare(prep(PLAYER_REPO_CREATOR_SET, Some(player_ref("p1")), None)).await.expect_err("managed elsewhere");
+    assert_eq!((e.status, e.msg.as_str()), (Status::Invalid, GLOBAL_ROLE_MANAGED));
+    let act = |shown: &str, on: bool| {
+        let mut input = BTreeMap::from([(HIDDEN_SHOWN.to_string(), shown.to_string())]);
+        if on {
+            input.insert(FIELD_CAN_CREATE.to_string(), "true".to_string());
+        }
+        InvokeCall { entity: Some(player_ref("p1")), input, ..call(PLAYER_REPO_CREATOR_SET, &[]) }
+    };
+    // Forms drawn before the role was set: authz refuses both, so the operator reloads.
+    for (form_shown, on) in [("", true), ("repo-creator", false)] {
+        let e = admin.invoke(act(form_shown, on)).await.expect_err("the role changed");
+        assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, GLOBAL_ROLE_CHANGED), "{form_shown:?} {on}");
+    }
+    let e = admin.invoke(act("admin", false)).await.expect_err("never a form's role");
+    assert_eq!((e.status, e.msg.as_str()), (Status::Invalid, GLOBAL_ROLE_MANAGED));
+    assert!(authz.writes().is_empty(), "admin is kept");
+    let still = PanelQuery { entity: Some(player_ref("p1")), ..panel_query(PLAYER_REPO_CREATOR) };
+    assert_eq!(can_create(&admin.panel(still).await.unwrap()), "admin, set on the Access control page");
 }
 
 #[test]

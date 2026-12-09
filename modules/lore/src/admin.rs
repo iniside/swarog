@@ -163,6 +163,21 @@ pub(crate) const PLAYER_REPOS_COUNT: &str = "player.repos.count";
 pub(crate) const PLAYER_REPO_ADD: &str = "player.repos.add";
 pub(crate) const PLAYER_REPO_CHANGE: &str = "player.repos.change";
 pub(crate) const PLAYER_REPO_REMOVE: &str = "player.repos.remove";
+/// The tab's "Can create repositories" panel and its switch: the player's global role on lore,
+/// [`REPO_CREATOR_ROLE`] or none, written through authz's checked global grant and revoke.
+pub(crate) const PLAYER_REPO_CREATOR: &str = "player.repos.creator";
+pub(crate) const PLAYER_REPO_CREATOR_SET: &str = "player.repos.creator.set";
+pub(crate) const CAN_CREATE: &str = "Can create repositories";
+pub(crate) const FIELD_CAN_CREATE: &str = "can_create";
+/// The switch form's hidden copy of the global role the form showed: empty for none, else
+/// [`REPO_CREATOR_ROLE`].
+pub(crate) const HIDDEN_SHOWN: &str = "shown";
+/// The switch on a player whose global role on lore is another than [`REPO_CREATOR_ROLE`].
+pub(crate) const GLOBAL_ROLE_MANAGED: &str =
+    "This player's global role on lore is managed on the Access control page; change it there.";
+/// The switch after the player's global role on lore changed since the form was shown.
+pub(crate) const GLOBAL_ROLE_CHANGED: &str = "This player's global role on lore changed since the tab was shown; \
+     reload the tab and try again.";
 pub(crate) const FIELD_REPOSITORY: &str = "repository";
 /// A grant on a resource no granted repository row names: the `urc-*` wildcard, a pending or
 /// unregistered id.
@@ -863,6 +878,64 @@ impl LoreAdmin {
         Ok(done(format!("{what}: {} on {repo}.", role_label(&role))))
     }
 
+    /// The player's global role on lore, as authz answers it.
+    async fn global_role_of(&self, principal: &Principal) -> Result<Option<String>, Error> {
+        self.access.query.global_role(principal.clone(), AUTHZ_KIND.into()).await
+    }
+
+    /// The tab's "Can create repositories" panel of the player `req.entity` names.
+    async fn player_creator(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
+        let global = self.global_role_of(&player_of(req.entity.as_ref())?).await?;
+        Ok(can_create_body(global.as_deref()))
+    }
+
+    /// The switch's form, preset to the player's global role on lore and carrying it; Invalid
+    /// while the player holds another global role, which the switch never replaces.
+    async fn prepare_can_create(&self, req: &PrepareCall) -> Result<Then, Error> {
+        let principal = player_of(req.entity.as_ref())?;
+        let shown = self.global_role_of(&principal).await?;
+        if shown.as_deref().is_some_and(|role| role != REPO_CREATOR_ROLE) {
+            return Err(Error::invalid(GLOBAL_ROLE_MANAGED));
+        }
+        let name = self.holder_name(&principal).await?;
+        Ok(Then::Form(can_create_form(shown.as_deref(), &name)))
+    }
+
+    /// Sets or clears the player's global [`REPO_CREATOR_ROLE`] on lore through authz's checked
+    /// global grant and revoke, against the global role the form showed: on from none grants it,
+    /// off from [`REPO_CREATOR_ROLE`] revokes it, the shown state again writes nothing. Another
+    /// global role is never replaced: a form showing one is Invalid, and one set since the form was
+    /// shown makes authz refuse the write, which asks the operator to reload.
+    async fn write_can_create(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
+        let principal = player_of(req.entity.as_ref())?;
+        let shown = match req.input.get(HIDDEN_SHOWN).map(String::as_str) {
+            Some("") => None,
+            Some(REPO_CREATOR_ROLE) => Some(REPO_CREATOR_ROLE),
+            Some(_) => return Err(Error::invalid(GLOBAL_ROLE_MANAGED)),
+            None => return Err(Error::invalid(format!("{MODULE}: needs the global role the form showed"))),
+        };
+        // An unchecked box posts nothing.
+        let on = match req.input.get(FIELD_CAN_CREATE).map(String::as_str) {
+            Some("true") => true,
+            Some("false") | None => false,
+            Some(_) => return Ok(field_error(FIELD_CAN_CREATE, "must be true or false")),
+        };
+        let (write, kind, role) = (&self.access.write, AUTHZ_KIND.to_string(), REPO_CREATOR_ROLE.to_string());
+        let written = match (on, shown) {
+            (true, None) => write.grant_global_checked(kind, principal.clone(), None, role).await,
+            (false, Some(_)) => write.revoke_global_checked(kind, principal.clone(), role).await,
+            _ => return Ok(InvokeOutcome::NoOp { message: "Nothing changed.".to_string() }),
+        };
+        written.map_err(global_role_changed)?;
+        tracing::info!(
+            operator = %req.operator, principal = ?principal, on,
+            "lore admin: global repo-creator set"
+        );
+        let name = self.holder_name(&principal).await?;
+        let what = if on { "can now create repositories" } else { "can no longer create repositories" };
+        Ok(done(format!("{name} {what}.")))
+    }
+
     /// The lock `item` names, read from `lore.locks` of a granted repository; Invalid for a
     /// malformed item or one of another repository than `entity`, `None` once it is released.
     async fn held(&self, entity: Option<&EntityRef>, item: Option<&str>) -> Result<Option<LockRow>, Error> {
@@ -1235,6 +1308,15 @@ fn is_conflict(e: &Error, code: &str) -> bool {
 fn access_changed(e: Error) -> Error {
     if is_conflict(&e, authzapi::GRANT_CHANGED) {
         return Error::conflict(ACCESS_CHANGED);
+    }
+    e
+}
+
+/// authz's refusal of a checked global write, the global role held no longer being the one the
+/// form showed, as a Conflict asking the operator to reload; any other error as it is.
+fn global_role_changed(e: Error) -> Error {
+    if is_conflict(&e, authzapi::GRANT_CHANGED) || is_conflict(&e, authzapi::ALREADY_GRANTED) {
+        return Error::conflict(GLOBAL_ROLE_CHANGED);
     }
     e
 }
@@ -1644,7 +1726,8 @@ fn repository_contributions() -> Vec<ContributionDecl> {
     ]
 }
 
-/// The player page's Repositories tab and its count, each reading every page of the player's grants.
+/// The player page's Repositories tab: the "Can create repositories" panel above the table, and
+/// the tab's count, each table and count reading every page of the player's grants.
 fn player_contributions() -> Vec<ContributionDecl> {
     let tab = Point::EntityTab {
         kind: PLAYER_KIND.to_string(),
@@ -1655,6 +1738,10 @@ fn player_contributions() -> Vec<ContributionDecl> {
     };
     let count = Point::EntityTabCount { kind: PLAYER_KIND.to_string(), tab: TAB_REPOSITORIES.to_string() };
     vec![
+        ContributionDecl {
+            deadline_ms: ACCESS_DEADLINE_MS,
+            ..contribution(PLAYER_REPO_CREATOR, tab.clone(), 5, CAN_CREATE)
+        },
         ContributionDecl {
             deadline_ms: ACCESS_DEADLINE_MS,
             ..contribution(PLAYER_REPOS, tab, 10, "Lore repositories this player can access")
@@ -1697,10 +1784,29 @@ fn access_actions() -> Vec<ActionDecl> {
 }
 
 /// The player Repositories tab's Add Repository tool and each row's Change role and Remove,
-/// prepared as the Access tab's.
+/// prepared as the Access tab's, and the "Can create repositories" switch, prepared so its form
+/// shows and carries the player's global role.
 fn player_repo_actions() -> Vec<ActionDecl> {
     let ids = [PLAYER_REPO_ADD, PLAYER_REPO_CHANGE, PLAYER_REPO_REMOVE];
-    grant_actions(PLAYER_REPOS, ids, "Add Repository…", add_repository_form(&[], ""))
+    let mut actions = grant_actions(PLAYER_REPOS, ids, "Add Repository…", add_repository_form(&[], ""));
+    actions.push(ActionDecl {
+        id: PLAYER_REPO_CREATOR_SET.to_string(),
+        point: ActionPoint::PanelTool(PLAYER_REPO_CREATOR.to_string()),
+        label: format!("{CAN_CREATE}…"),
+        icon: "shield".to_string(),
+        order: 10,
+        danger: false,
+        multi: false,
+        min_role: Role::Operator,
+        then: Then::Form(can_create_form(None, "")),
+        implemented: true,
+        emphasis: Emphasis::Ghost,
+        trailing_icon: false,
+        icon_only: false,
+        when_empty: false,
+        prepare: true,
+    });
+    actions
 }
 
 /// A grant table's `[add, change, remove]` actions: the add tool labelled `add_label` over
@@ -1846,6 +1952,38 @@ pub(crate) fn add_repository_form(roles: &[RoleInfo], player: &str) -> FormSpec 
         ..access_field(FIELD_REPOSITORY, "Repository", FieldKind::Ref(KIND.to_string()))
     };
     access_form(vec![repository, role_field(roles)], "Add", format!("Give {player} access to a repository"))
+}
+
+/// The "Can create repositories" switch of the player `player`, preset to `shown`, the global role
+/// on lore the tab showed (none or [`REPO_CREATOR_ROLE`]), which the form carries so the write is
+/// checked against it. Optional, as an unchecked box posts nothing.
+pub(crate) fn can_create_form(shown: Option<&str>, player: &str) -> FormSpec {
+    let on = shown == Some(REPO_CREATOR_ROLE);
+    let switch = Field {
+        required: false,
+        default: Some(on.to_string()),
+        help: Some(format!("The global {REPO_CREATOR_ROLE} role on lore: the player may register repositories.")),
+        ..access_field(FIELD_CAN_CREATE, CAN_CREATE, FieldKind::Bool)
+    };
+    let mut form = access_form(vec![switch], "Save", format!("Can {player} create repositories?"));
+    form.hidden.insert(HIDDEN_SHOWN.to_string(), shown.unwrap_or_default().to_string());
+    form
+}
+
+/// The tab's "Can create repositories" panel: yes for [`REPO_CREATOR_ROLE`], no for no global role,
+/// and another global role, set on the Access control page, by its name.
+pub(crate) fn can_create_body(global: Option<&str>) -> PanelBody {
+    let value = match global {
+        None => "no".to_string(),
+        Some(REPO_CREATOR_ROLE) => "yes".to_string(),
+        Some(other) => format!("{other}, set on the Access control page"),
+    };
+    PanelBody::new(Primitive::PropertyList(PropertyList {
+        items: vec![(CAN_CREATE.to_string(), cell(CellKind::Text, value))],
+        columns: 1,
+        item: None,
+        code: None,
+    }))
 }
 
 /// Change role of the holder `name` on the repository `repo`: one of `roles`, `current` preselected
@@ -2625,7 +2763,8 @@ pub(crate) fn parse_player_repo_cursor(raw: &str) -> Result<String, Error> {
 }
 
 /// A grant row's item, `"<role> <resource>"`: a role name holds no space. Within
-/// `controlplane::MAX_ITEM_BYTES`, as a role name and a resource are each at most 64 bytes.
+/// `controlplane::MAX_ITEM_BYTES`: a role name is at most `authzapi::MAX_NAME_BYTES` (64) and a
+/// resource at most `authzapi::MAX_RESOURCE_BYTES` (256), so an item is at most 321 bytes.
 pub(crate) fn player_repo_item(role: &str, resource: &str) -> String {
     format!("{role} {resource}")
 }
@@ -2822,6 +2961,7 @@ impl Provider for LoreAdmin {
             REPO_LOCKS_COUNT => self.lock_count(&req).await,
             REPO_ACCESS => self.access(&req).await,
             PLAYER_REPOS => self.player_repos(&req).await,
+            PLAYER_REPO_CREATOR => self.player_creator(&req).await,
             PLAYER_REPOS_COUNT => self.player_repo_count(&req).await,
             EVENT_TIMELINE => self.events(&req, None).await,
             EVENT_COUNTS => self.event_counts().await,
@@ -2862,6 +3002,9 @@ impl Provider for LoreAdmin {
         if matches!(req.action.as_str(), PLAYER_REPO_ADD | PLAYER_REPO_CHANGE | PLAYER_REPO_REMOVE) {
             return self.write_player_repos(&req).await;
         }
+        if req.action == PLAYER_REPO_CREATOR_SET {
+            return self.write_can_create(&req).await;
+        }
         self.lore()?;
         match req.action.as_str() {
             REPOS_CREATE => self.create(&req.input).await,
@@ -2879,6 +3022,9 @@ impl Provider for LoreAdmin {
         }
         if matches!(req.action.as_str(), PLAYER_REPO_ADD | PLAYER_REPO_CHANGE | PLAYER_REPO_REMOVE) {
             return self.prepare_player_repos(&req).await;
+        }
+        if req.action == PLAYER_REPO_CREATOR_SET {
+            return self.prepare_can_create(&req).await;
         }
         self.lore()?;
         match req.action.as_str() {

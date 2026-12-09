@@ -110,7 +110,10 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   there (the role asked for too), and Change role and Remove act only while the holder's role is the one the row showed
   (else, a holder already gone or already at the new role included, the operator is asked to reload); and lore also resolves accounts' `ClientDirectory` to name client holders. A player's page has a
   Repositories tab listing the player's lore grants by repository name (`urc-*` or an id with no granted row shows as
-  an unknown repository), with Add Repository… / Change role… / Remove through the same checked writes.
+  an unknown repository), with Add Repository… / Change role… / Remove through the same checked writes, and a
+  "Can create repositories" switch showing the player's global role on `lore` (yes for `repo-creator`, no for none,
+  another global role by name, never replaced) that grants or revokes the global `repo-creator` through `AuthzWrite`'s
+  checked global grant and revoke against the state the form showed (else the operator reloads).
   Every authz error passes through (an unreachable authz is Unavailable, never allow); a caller is a player
   or a service client, each authorized as itself. `LORE_LOGIN_AUDIENCE` (the token audience of the Lore CLI's
   and the Lore portal's login clients) is required: unset fails `migrate`; blank, malformed, web or `swarog` fails `init`

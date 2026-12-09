@@ -162,11 +162,15 @@ holds a role on the repository (the role asked for included), and Change role an
 role is the one the tab showed (a holder already removed, or already at the new role, included); otherwise nothing is
 written and the operator reloads the tab. The checked writes are not retried: a lost answer shows as authz unavailable,
 and a reload shows whether it landed. A player's page has a Repositories tab listing the
-player's grants on kind `lore` (never a global role) by repository name; a grant on the `urc-*` wildcard, or on an id
-no registered repository row names, shows as "unknown repository" with its short id. Its Add Repository… picks a
+player's grants on kind `lore` by repository name; a grant on the `urc-*` wildcard, or on an id
+no granted repository row names, shows as "unknown repository" with its short id. Its Add Repository… picks a
 repository from lore's own table and a role, and refuses a repository on which the player already holds a role; its
-Change role… and Remove act as the Access tab's. Both tabs write through authz alone, so they work with no
-loreserver configured.
+Change role… and Remove act as the Access tab's. Above the table, "Can create repositories" shows the player's global
+role on `lore`: yes for `repo-creator`, no for none, and another global role (set on the authz page) by its name.
+Its Can create repositories… switch grants or revokes the global `repo-creator` through authz's checked global
+grant and revoke, against the state the form showed: a player holding another global role is refused and the
+role is never replaced, a role changed since the form was drawn makes the operator reload, and leaving the
+switch as shown writes nothing. Both tabs write through authz alone, so they work with no loreserver configured.
 
 The admin provider shares this token cache: a refusal either one meets holds for both until the sweep period has
 passed (`modules/lore/src/token.rs`).
