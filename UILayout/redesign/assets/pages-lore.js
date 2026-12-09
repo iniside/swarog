@@ -145,30 +145,8 @@
         body: `<div class="tbl-wrap"><table class="tbl matrix"><thead><tr><th>Role</th>${D.actions.map(a => `<th class="rot" title="${esc(a.desc)}"><span class="mono">${a.key}</span></th>`).join("")}<th class="num">Users</th></tr></thead><tbody>${D.roles.map(r => `<tr><td><div style="font-weight:500">${r.name} ${r.builtin ? `<span class="muted" title="built-in">${icon("lock")}</span>` : ""}</div><div class="muted" style="font-size:11.5px">${esc(r.desc)}</div></td>${D.actions.map(a => `<td class="cell"><span class="check-cell ${r.actions.includes(a.key) ? "on" : ""} ${r.builtin ? "locked" : ""}">${r.actions.includes(a.key) ? icon("check") : ""}</span></td>`).join("")}<td class="num">${r.users}</td></tr>`).join("")}</tbody></table></div>`,
         foot: `${icon("info")} Built-in roles are fixed. <span class="mono">presign … obliterate</span> use the Lore action vocabulary; <span class="mono">read</span>/<span class="mono">write</span> stand for repository access, and how they map to Lore grants is still open.` });
 
-      const loreUsers = D.users.filter(u => u.loreRole);
-      const assign = panel({ c: { module: "lore", point: "page", prim: "DataTable" }, title: "Global role assignment", meta: `${loreUsers.length} seats`, flush: true,
-        tools: `<button class="btn sm">${icon("plus")} Grant access</button>`,
-        body: table({ pager: false, cols: [{ label: "User" }, { label: "Role" }, { label: "Overrides", num: true }, { label: "Status" }], rows: loreUsers.map(u => [userCell(u.handle), `<select class="select" style="height:24px;font-size:12px">${D.roles.map(r => `<option ${r.name === u.loreRole ? "selected" : ""}>${r.name}</option>`).join("")}</select>`, Object.keys(D.overrides[u.handle] || {}).length || `<span class="muted">0</span>`, status(u.status)]), rowMenu: () => `<button class="btn sm icon ghost">${icon("more")}</button>` }) });
-
-      const eu = [D.byHandle[P.effUser], D.byHandle[new URLSearchParams(location.search).get("u")]].find(u => u?.loreRole) || D.byHandle["elena.p"], er = P.effRepo || "ashfall-art";
-      const ov = D.overrides[eu.handle]?.[er];
-      const effRole = ov || eu.loreRole;
-      const effActs = effRole === "none" ? [] : D.roles.find(r => r.name === effRole).actions;
-      const preview = `<div id="effective">` + panel({ c: { module: "lore", point: "page", prim: "EffectivePermissions" }, title: "Effective permissions preview",
-        body: `<div class="row" style="margin-bottom:12px;flex-wrap:wrap"><select class="select" onchange="PAGES.effUser=this.value;REG.render()">${loreUsers.map(u => `<option ${u === eu ? "selected" : ""}>${u.handle}</option>`).join("")}</select><span class="muted">on</span><select class="select" onchange="PAGES.effRepo=this.value;REG.render()">${D.repos.map(r => `<option ${r.name === er ? "selected" : ""}>${r.name}</option>`).join("")}</select></div>
-        <div class="impact" style="margin-top:0"><div><span>Global role</span><b>${eu.loreRole}</b></div><div><span>Override on ${er}</span><b>${ov ? badge(ov, ov === "none" ? "err" : "accent", true) : "none"}</b></div><div><span>Resolved</span><b>${effRole === "none" ? '<span style="color:var(--err)">no access</span>' : effRole}</b></div></div>
-        <table class="tbl" style="margin-top:8px">${D.actions.map(a => { const on = effActs.includes(a.key); return `<tr><td style="width:24px">${on ? `<span style="color:var(--ok)">${icon("check")}</span>` : `<span class="muted">${icon("x")}</span>`}</td><td><span class="mono">${a.key}</span></td><td class="muted wrap">${on ? (ov ? `via override → ${ov}` : `via global role ${eu.loreRole}`) : effRole === "none" ? "override removes all access" : `not in ${effRole}`}</td></tr>`; }).join("")}</table>` }) + `</div>`;
-
-      const repos = D.repos.map(r => r.name);
-      const pending = { u: "priya.n", r: "ashfall-art", to: "Lead" };
-      const matrix = panel({ c: { module: "lore", point: "page", prim: "PermissionMatrix" }, title: "Per-repository overrides", meta: "users × repositories", flush: true,
-        tools: `<span class="row" style="font-size:11.5px;color:var(--text-3);gap:10px"><span class="pcell inherit" style="min-width:0;padding:0 6px">inherit</span><span class="pcell override" style="min-width:0;padding:0 6px">override</span><span class="pcell none" style="min-width:0;padding:0 6px">no access</span></span>`,
-        banner: `<div class="banner warn">${icon("edit")} 1 unsaved change: priya.n on ashfall-art Developer → Lead<button class="btn sm">Discard</button><button class="btn sm primary" style="margin-left:0" onclick="UI.toast('Override applied')">Apply</button></div>`,
-        body: `<div class="tbl-wrap"><table class="tbl matrix"><thead><tr><th>User</th><th>Global</th>${repos.map(r => `<th class="rot"><span class="mono">${r}</span></th>`).join("")}</tr></thead><tbody>${loreUsers.map(u => `<tr><td>${userCell(u.handle)}</td><td>${badge(u.loreRole, "", true)}</td>${repos.map(r => { const o = D.overrides[u.handle]?.[r]; const p = pending.u === u.handle && pending.r === r; return p ? `<td class="cell"><span class="pcell override pending" title="unsaved">${pending.to}</span></td>` : `<td class="cell"><span class="pcell ${o === "none" ? "none" : o ? "override" : "inherit"}" title="click to change">${o === "none" ? "none" : o || u.loreRole}</span></td>`; }).join("")}</tr>`).join("")}</tbody></table></div>`,
-        foot: "Click a cell to set an override. Dashed = inherits the global role." });
-
-      return P.head("Permissions", "Roles, assignments and per-repository overrides for this deployment's Lore instance.", `<a class="btn" href="audit.html">${icon("list")} Change history</a>`) +
-        `<div class="stack">${roleMatrix}<div class="grid g-2">${assign}${preview}</div><div id="overrides">${matrix}</div></div>`;
+      return P.head("Permissions", "Preset role definitions for this deployment's Lore instance. Per-repository grants live on each repository's Access tab; global roles on the Access control page.", `<a class="btn" href="audit.html">${icon("list")} Change history</a>`) +
+        `<div class="stack">${roleMatrix}</div>`;
     },
   };
 
