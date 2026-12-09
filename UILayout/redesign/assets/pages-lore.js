@@ -125,12 +125,10 @@
       } else if (active === "locks") {
         body = locksTable(D.locks.filter(l => l.repo === r.name), { point: "entity.repository.tab", hideRepo: true, of: r.locks });
       } else if (active === "access") {
-        const rows = D.users.filter(u => u.loreRole).map(u => {
-          const o = D.overrides[u.handle]?.[r.name];
-          const eff = o || u.loreRole;
-          return [userCell(u.handle), badge(u.loreRole, "", true), o ? badge(o, o === "none" ? "err" : "accent", true) : `<span class="muted">inherit</span>`, eff === "none" ? `<span style="color:var(--err)">no access</span>` : (D.roles.find(x => x.name === eff).actions.map(a => `<span class="tag">${a}</span>`).join(" "))];
-        });
-        body = panel({ c: { module: "lore", point: "entity.repository.tab", prim: "DataTable" }, title: "Who can access this repository", meta: "global role + override = effective", flush: true, tools: `<a class="btn sm" href="lore-permissions.html#overrides">Edit overrides</a>`, body: table({ pager: false, cols: [{ label: "User" }, { label: "Global role" }, { label: "Override" }, { label: "Effective actions" }], rows }) });
+        // Access tab: holders of this repository by name. No global role, no overrides matrix (global roles live on the Access control page).
+        const rows = D.users.filter(u => u.loreRole && (D.overrides[u.handle]?.[r.name] || u.loreRole) !== "none").map(u => [userCell(u.handle), badge(D.overrides[u.handle]?.[r.name] || u.loreRole, "", true)]);
+        body = panel({ c: { module: "lore", point: "entity.repository.tab", prim: "DataTable" }, title: "Who can access this repository", meta: `${rows.length} ${rows.length === 1 ? "holder" : "holders"}`, flush: true, tools: `<button class="btn sm" onclick="UI.toast('Add User…','info')">${icon("plus")} Add User…</button>`,
+          body: table({ pager: false, cols: [{ label: "User" }, { label: "Role" }], rows, rowMenu: () => `<button class="btn sm ghost" onclick="UI.toast('Change role…','info')">Change role…</button><button class="btn sm danger-ghost" onclick="UI.toast('Remove','info')">Remove</button>` }) });
       } else if (active === "events") {
         body = panel({ c: { module: "lore", point: "entity.repository.tab", prim: "Timeline" }, title: "Events", flush: true, body: timeline(loreTimelineItems(D.loreEvents.filter(e => e.repo === r.name))) });
       }

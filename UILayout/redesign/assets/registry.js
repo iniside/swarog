@@ -70,7 +70,7 @@ window.REG = (() => {
     { module: "groups", id: "groups", label: "Groups", prim: "DataTable", count: u => D.memberships.filter(m => m.player_id === u.id).length },
     { module: "storage", id: "saves", label: "Cloud saves", prim: "DataTable", readonly: true },
     { module: "notifications", id: "inbox", label: "Inbox", prim: "Timeline", count: () => 4 },
-    { module: "lore", id: "lore", label: "Lore", prim: "PropertyList + Timeline", when: u => !!u.loreRole },
+    { module: "lore", id: "repositories", label: "Repositories", prim: "PropertyList + DataTable", when: u => !!u.loreRole },
   ];
 
   // entity.user.summary_field — facts shown in the entity header.
@@ -78,7 +78,6 @@ window.REG = (() => {
     { module: "accounts", render: u => `${icon("hash")} <span class="mono">${u.id.slice(0, 8)}</span>` },
     { module: "accounts", render: u => `${icon("clock")} joined ${u.created}` },
     { module: "characters", render: u => `${icon("swords")} ${D.characters.filter(c => c.player_id === u.id).length} characters` },
-    { module: "lore", render: u => u.loreRole ? `${icon("shield")} Lore ${u.loreRole}` : "" },
     { module: "wallet", render: () => `<span style="color:var(--err)">${icon("alert")} wallet unavailable</span>` },
   ];
 
@@ -110,7 +109,6 @@ window.REG = (() => {
 
   // entity.user.header_action
   const userHeaderActions = [
-    { module: "lore", label: "Change Lore role", icon: "shield", run: "PAGES.changeRole()", when: u => !!u.loreRole },
     { module: "notifications", label: "Notify", icon: "send", run: "UI.toast('Compose notification…','info')" },
     { module: "accounts", label: "Suspend", icon: "ban", danger: true, run: "PAGES.suspend()" },
   ];
@@ -129,7 +127,6 @@ window.REG = (() => {
     { module: "inventory", items: [{ label: "Grant item…", icon: "box", run: "PAGES.grantItem('$')" }] },
     { module: "notifications", items: [{ label: "Send notification…", icon: "send", run: "UI.toast('Compose notification…','info')" }] },
     { module: "lore", when: u => !!u.loreRole, items: [
-      { label: "Change Lore role…", icon: "shield", run: "PAGES.changeRole('$')" },
       { label: "Release all locks…", icon: "unlock", danger: true, run: "PAGES.releaseAll('$')" },
     ] },
   ];

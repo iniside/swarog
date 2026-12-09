@@ -207,11 +207,14 @@ window.PAGES = window.PAGES || {};
       { t: "17:44", day: "Oct 20", html: "jonas.l accepted your friend request", meta: "friends.accepted · read", icon: "heart" },
       { t: "11:02", day: "Oct 18", html: "Playtest Fri 24 Oct — RSVP", meta: "template playtest_invite · read", icon: "mail" },
     ]) });
-  tabRender.lore = u => {
-    const ov = D.overrides[u.handle] || {};
-    return `<div class="grid g-2">${panel({ c: { module: "lore", point: "entity.user.tab", prim: "PropertyList + DataTable" }, title: "Lore access", tools: `<a class="btn sm" href="lore-permissions.html?u=${u.handle}#effective">${icon("shield")} Permissions</a>`,
-      body: props([["Global role", badge(u.loreRole, "accent", true)], ["Seat", "since " + u.seatSince], ["Actions", (D.roles.find(r => r.name === u.loreRole)?.actions || []).map(a => `<span class="tag">${a}</span>`).join(" ")], ["Overrides", Object.keys(ov).length ? Object.entries(ov).map(([r, v]) => `${UI.repoLink(r)} → ${badge(v, v === "none" ? "err" : "", true)}`).join("<br>") : `<span class="muted">none — global role applies to all 6 repositories</span>`], ["Locks held", `${D.locks.filter(l => l.owner === u.handle).length} · <a href="lore-locks.html?owner=${u.handle}">view</a>`]]) })}
-      ${panel({ c: { module: "lore", point: "entity.user.tab", prim: "Timeline" }, title: "Recent pushes & locks", flush: true, body: timeline(D.loreEvents.filter(e => e.who === u.handle).map(e => ({ t: e.t, day: e.day, html: `${esc(e.text)} in ${UI.repoLink(e.repo)}`, meta: `${esc(e.branch)}${e.detail ? " · " + esc(e.detail) : ""}`, icon: e.icon, tone: e.tone }))) })}</div>`;
+  tabRender.repositories = u => {
+    // FAKE (mockup): create right and per-repo roles derived from the global role and overrides.
+    const canCreate = u.loreRole === "Admin" ? `Admin, set on the Access control page` : u.loreRole === "Lead" ? "yes" : "no";
+    const rows = D.repos.map(r => [r.name, D.overrides[u.handle]?.[r.name] || u.loreRole]).filter(x => x[1] !== "none").map(([n, role]) => [UI.repoLink(n), badge(role, "", true)]);
+    return `<div class="stack">${panel({ c: { module: "lore", point: "entity.user.tab", prim: "PropertyList" }, title: "Can create repositories", tools: `<button class="btn sm" onclick="UI.toast('Can create repositories…','info')">${icon("shield")} Can create repositories…</button>`,
+      body: props([["Can create repositories", canCreate]]) })}
+      ${panel({ c: { module: "lore", point: "entity.user.tab", prim: "DataTable" }, title: "Repositories", meta: `${rows.length}`, flush: true, tools: `<button class="btn sm" onclick="UI.toast('Add Repository…','info')">${icon("plus")} Add Repository…</button>`,
+        body: table({ pager: false, cols: [{ label: "Repository" }, { label: "Role" }], rows, rowMenu: () => `<button class="btn sm ghost" onclick="UI.toast('Change role…','info')">Change role…</button><button class="btn sm danger-ghost" onclick="UI.toast('Remove','info')">Remove</button>` }) })}</div>`;
   };
 
   P.player = {
