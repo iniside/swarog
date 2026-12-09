@@ -920,18 +920,23 @@ impl LoreAdmin {
             Some("false") | None => false,
             Some(_) => return Ok(field_error(FIELD_CAN_CREATE, "must be true or false")),
         };
+        if on == shown.is_some() {
+            return Ok(InvokeOutcome::NoOp { message: "Nothing changed.".to_string() });
+        }
+        // Named before the write: a name lookup failing after it would answer Unavailable for a
+        // write that landed, and the resubmit would be asked to reload.
+        let name = self.holder_name(&principal).await?;
         let (write, kind, role) = (&self.access.write, AUTHZ_KIND.to_string(), REPO_CREATOR_ROLE.to_string());
-        let written = match (on, shown) {
-            (true, None) => write.grant_global_checked(kind, principal.clone(), None, role).await,
-            (false, Some(_)) => write.revoke_global_checked(kind, principal.clone(), role).await,
-            _ => return Ok(InvokeOutcome::NoOp { message: "Nothing changed.".to_string() }),
+        let written = if on {
+            write.grant_global_checked(kind, principal.clone(), None, role).await
+        } else {
+            write.revoke_global_checked(kind, principal.clone(), role).await
         };
         written.map_err(global_role_changed)?;
         tracing::info!(
             operator = %req.operator, principal = ?principal, on,
             "lore admin: global repo-creator set"
         );
-        let name = self.holder_name(&principal).await?;
         let what = if on { "can now create repositories" } else { "can no longer create repositories" };
         Ok(done(format!("{name} {what}.")))
     }

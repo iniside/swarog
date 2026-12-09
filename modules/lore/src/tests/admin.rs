@@ -1587,7 +1587,7 @@ fn the_offered_roles_are_the_presets_in_order_then_the_rest_without_repo_creator
 /// authz and accounts over fixed data: `grants` per resource and principal, `roles` the kind's
 /// roles, `names` a name per principal id. `holders` answers two rows a page, so a reader must
 /// follow `next`; with `down` set every authz read is Unavailable, with `roles_down` only `roles`,
-/// with `refuse` every write answers it. Writes are recorded in `writes`, and the checked ones also in
+/// with `names_down` every player lookup, with `refuse` every write answers it. Writes are recorded in `writes`, and the checked ones also in
 /// `held`, which the next checked write reads over `grants`, as authz checks the role it holds.
 #[derive(Default)]
 struct RoleAuthz {
@@ -1596,6 +1596,7 @@ struct RoleAuthz {
     names: HashMap<String, String>,
     down: bool,
     roles_down: bool,
+    names_down: bool,
     refuse: Option<Error>,
     writes: Mutex<Vec<String>>,
     held: Mutex<Vec<(String, String, Option<String>)>>,
@@ -1830,6 +1831,9 @@ impl AuthzWrite for RoleAuthz {
 #[async_trait]
 impl Directory for RoleAuthz {
     async fn players_by_id(&self, ids: Vec<String>) -> Result<Vec<PlayerSummary>, Error> {
+        if self.names_down {
+            return Err(Error::unavailable("accounts unreachable"));
+        }
         let known = ids.into_iter().filter_map(|id| self.names.get(&id).map(|handle| (id, handle.clone())));
         Ok(known.map(|(player_id, handle)| PlayerSummary { player_id, handle, ..PlayerSummary::default() }).collect())
     }
@@ -2447,6 +2451,15 @@ async fn the_can_create_repositories_switch_sets_and_clears_the_global_repo_crea
     assert_eq!(e.status, Status::Unavailable, "an unreachable authz never reads as no");
     let e = down.prepare(prep(PLAYER_REPO_CREATOR_SET, Some(player_ref("p1")), None)).await.expect_err("authz is down");
     assert_eq!(e.status, Status::Unavailable);
+
+    // The player is named before the write, so an accounts outage leaves authz untouched.
+    let nameless = Arc::new(RoleAuthz { roles: lore_roles(), names_down: true, ..RoleAuthz::default() });
+    let admin = LoreAdmin::new(lazy_pool(), access_over(nameless.clone()), None, None, None);
+    for (shown, on) in [(&off, true), (&on, false)] {
+        let e = admin.invoke(act(switch_input(shown, on))).await.expect_err("accounts is down");
+        assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, "accounts unreachable"), "on: {on}");
+    }
+    assert!(nameless.writes().is_empty(), "no authz write without the player's name");
 }
 
 #[tokio::test]
