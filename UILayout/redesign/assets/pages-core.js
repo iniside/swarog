@@ -28,13 +28,6 @@ window.PAGES = window.PAGES || {};
     title: `Revoke all sessions of ${h}?`, body: "The player is signed out on every device and must log in again.",
     impact: [["Active sessions", `${sessions.length}`]], confirm: "Revoke all", done: "All sessions revoked",
   });
-  P.changeRole = (h = P.currentUser?.handle) => {
-    const u = D.byHandle[h];
-    UI.modal(`${frag({ module: "lore", point: "entity.user.header_action", prim: "Form" }, `<div class="modal-head"><div class="modal-icon ok">${icon("shield")}</div><div><h2>Change Lore role — ${esc(h)}</h2><div class="muted" style="font-size:12px">Global role; per-repository overrides stay in place.</div></div></div><div class="modal-body">${UI.form({ actions: false, fields: [
-      { label: "Global role", type: "select", typeName: "enum LoreRole", options: D.roles.map(r => r.name), value: u.loreRole },
-      { label: "Effective from", type: "select", typeName: "enum", options: ["Now (new tokens)", "Now + revoke live sessions"], value: "Now (new tokens)", help: "Lore checks permissions online on each request, so the change applies within seconds." },
-    ] })}<div class="impact"><div><span>Overrides kept</span><b>${Object.keys(D.overrides[h] || {}).length}</b></div><div><span>Seats billed</span><b>unchanged (8)</b></div></div></div>`, { left: true })}<div class="modal-foot"><button class="btn" onclick="UI.closeModal()">Cancel</button><button class="btn primary" onclick="UI.closeModal();UI.toast('Lore role updated')">Save role</button></div>`);
-  };
   P.grantItem = (h = P.currentUser?.handle) => {
     const u = D.byHandle[h];
     const chars = D.characters.filter(c => c.player_id === u.id).map(c => c.id);

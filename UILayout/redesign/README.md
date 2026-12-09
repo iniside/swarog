@@ -22,7 +22,7 @@ Topbar controls (mockup only):
 | Screen | File |
 | --- | --- |
 | Dashboard | `index.html` |
-| Users & players / user detail | `players.html`, `player.html?u=aiko.tanaka&tab=lore` |
+| Users & players / user detail | `players.html`, `player.html?u=aiko.tanaka&tab=repositories` |
 | Lore repositories / detail | `lore-repos.html`, `lore-repo.html?r=ashfall-game` |
 | Lore permissions, locks, server, events, billing | `lore-*.html` |
 | API keys (secret reveal: `?reveal=1`), mail, scheduler, config, audit, event plane | `apikeys.html`, `mail.html`, `scheduler.html`, `config.html`, `audit.html`, `events.html` |
