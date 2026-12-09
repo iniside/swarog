@@ -38,6 +38,10 @@ use crate::admin::{
     CAN_CREATE, FIELD_CAN_CREATE, GLOBAL_ROLE_CHANGED, GLOBAL_ROLE_MANAGED, HIDDEN_SHOWN, PLAYER_REPO_CREATOR,
     PLAYER_REPO_CREATOR_SET,
 };
+use crate::admin::{
+    PUBLIC_CLIENT_MISSING, PUBLIC_NOT_CONFIGURED, REPO_VISIBILITY, VISIBILITY_CHANGED, VISIBILITY_HELP, VISIBILITY_MANAGED,
+    VISIBILITY_PRIVATE, VISIBILITY_PUBLIC,
+};
 use crate::catalog::PRESET_ROLES;
 use authzapi::RoleInfo;
 use crate::admin::{
@@ -153,7 +157,7 @@ fn the_repositories_page_declares_its_tiles_table_counter_and_create_form() {
         assert_eq!(c.min_role, Role::Viewer, "{} is read by a viewer", c.id);
     }
 
-    assert_eq!(m.actions.len(), 17, "eleven writes, the five timeline type links and the event-plane link");
+    assert_eq!(m.actions.len(), 19, "thirteen writes, the five timeline type links and the event-plane link");
     let create = &m.actions[0];
     assert_eq!(create.id, REPOS_CREATE);
     assert_eq!(create.point, ActionPoint::PageHead(REPOS.into()));
@@ -360,12 +364,14 @@ fn the_table_sorts_by_last_push_and_draws_pusher_stale_locks_and_dashes() {
     let anonymous = repo_row(2, Some(5), "beta");
     let never = repo_row(3, None, "gamma");
     let (pushed_id, anonymous_id) = (pushed.id, anonymous.id);
-    let body = repos_body(vec![pushed, anonymous, never], Some(3), &BTreeMap::new());
+    // The anonymous client's grants: viewer on alpha, developer on beta, none on gamma.
+    let held = BTreeMap::from([(to_hex(&pushed_id), "viewer".to_string()), (to_hex(&anonymous_id), "developer".to_string())]);
+    let body = repos_body(vec![pushed, anonymous, never], Some(3), &held);
     let t = table(&body);
     let sorted: Vec<_> = t.columns.iter().filter(|c| c.sorted.is_some()).map(|c| (c.key.as_str(), c.sorted)).collect();
     assert_eq!(sorted, [("last_push", Some(SortDir::Desc))], "the arrow sits on Last push only");
     let labels: Vec<_> = t.columns.iter().map(|c| c.label.as_str()).collect();
-    assert_eq!(labels, ["Repository", "Default branch", "Last push", "Branches", "Protected", "Locks"]);
+    assert_eq!(labels, ["Repository", "Visibility", "Default branch", "Last push", "Branches", "Protected", "Locks"]);
     assert_eq!(t.search_placeholder.as_deref(), Some("Repository name"));
     assert_eq!(t.filters.len(), 1);
     assert_eq!(t.filters[0].key, PARAM_LOCKS);
@@ -380,24 +386,28 @@ fn the_table_sorts_by_last_push_and_draws_pusher_stale_locks_and_dashes() {
     let row = &t.rows[0].cells;
     assert_eq!((row[0].kind, row[0].value.as_str()), (CellKind::Text, "alpha"));
     assert_eq!(row[0].link, Some(Link::Entity(opened)), "the name links to the repository");
-    assert_eq!(row[1].value, "—", "the default branch is not bridged");
-    assert_eq!((row[2].kind, row[2].value.as_str(), row[2].row), (CellKind::Dim, "2 h ago", true));
-    assert_eq!(row[2].more.iter().map(|c| (c.kind, c.value.as_str())).collect::<Vec<_>>(), [(CellKind::User, "player-1")]);
-    let pusher = row[2].more[0].label.as_ref().map(|l| (l.kind.as_str(), l.id.as_str()));
+    assert_eq!((row[1].kind, row[1].value.as_str(), row[1].tone), (CellKind::Badge, "Public", Some(Tone::Info)));
+    assert_eq!(row[2].value, "—", "the default branch is not bridged");
+    assert_eq!((row[3].kind, row[3].value.as_str(), row[3].row), (CellKind::Dim, "2 h ago", true));
+    assert_eq!(row[3].more.iter().map(|c| (c.kind, c.value.as_str())).collect::<Vec<_>>(), [(CellKind::User, "player-1")]);
+    let pusher = row[3].more[0].label.as_ref().map(|l| (l.kind.as_str(), l.id.as_str()));
     assert_eq!(pusher, Some(("player", "player-1")), "the pusher is labelled as a player");
-    assert_eq!(row[3].value, "2");
-    assert_eq!(row[4].value, "—", "protection is not readable");
-    assert_eq!((row[5].kind, row[5].value.as_str(), row[5].tone, row[5].row), (CellKind::Badge, "1 stale", Some(Tone::Warn), true));
-    assert_eq!(row[5].more.iter().map(|c| (c.kind, c.value.as_str())).collect::<Vec<_>>(), [(CellKind::Number, "3")]);
+    assert_eq!(row[4].value, "2");
+    assert_eq!(row[5].value, "—", "protection is not readable");
+    assert_eq!((row[6].kind, row[6].value.as_str(), row[6].tone, row[6].row), (CellKind::Badge, "1 stale", Some(Tone::Warn), true));
+    assert_eq!(row[6].more.iter().map(|c| (c.kind, c.value.as_str())).collect::<Vec<_>>(), [(CellKind::Number, "3")]);
     let locks_tab = |id| Some(Link::EntityTab { entity: repo_ref(id), tab: TAB_LOCKS.into(), params: BTreeMap::new() });
-    assert_eq!(row[5].more[0].link, locks_tab(&pushed_id), "the count under the badge opens the Locks tab");
+    assert_eq!(row[6].more[0].link, locks_tab(&pushed_id), "the count under the badge opens the Locks tab");
 
     let row = &t.rows[1].cells;
-    assert!(row[2].more.is_empty(), "a push the sweep found names no pusher");
-    assert_eq!((row[5].kind, row[5].value.as_str(), row[5].tone), (CellKind::Number, "0", None), "a zero count is a cell");
-    assert_eq!(row[5].link, locks_tab(&anonymous_id), "the count opens the Locks tab");
+    let other_role = (row[1].kind, row[1].value.as_str(), row[1].tone);
+    assert_eq!(other_role, (CellKind::Badge, "Public (Developer)", Some(Tone::Warn)), "another role by name");
+    assert!(row[3].more.is_empty(), "a push the sweep found names no pusher");
+    assert_eq!((row[6].kind, row[6].value.as_str(), row[6].tone), (CellKind::Number, "0", None), "a zero count is a cell");
+    assert_eq!(row[6].link, locks_tab(&anonymous_id), "the count opens the Locks tab");
     let row = &t.rows[2].cells;
-    assert_eq!((row[2].kind, row[2].value.as_str()), (CellKind::Muted, "—"), "never pushed");
+    assert_eq!((row[1].kind, row[1].value.as_str(), row[1].tone), (CellKind::Badge, "Private", None));
+    assert_eq!((row[3].kind, row[3].value.as_str()), (CellKind::Muted, "—"), "never pushed");
 }
 
 #[test]
@@ -745,6 +755,27 @@ async fn the_clone_host_is_a_bare_host_or_init_fails() {
     let e = try_wired(Arc::new(Silent), env(&[(crate::CLONE_HOST_VAR, "a/b")])).map(|_| ()).expect_err("a path");
     assert!(format!("{e:#}").contains(refused), "init reads it: {e:#}");
     assert!(try_wired(Arc::new(Silent), env(&[(crate::CLONE_HOST_VAR, "lore.test")])).is_ok());
+}
+
+#[tokio::test]
+async fn the_anonymous_client_is_unset_when_blank_and_a_malformed_one_fails_init() {
+    let var = crate::PUBLIC_CLIENT_VAR;
+    assert_eq!(crate::public_client(&*env(&[])).unwrap(), None, "unset");
+    for blank in ["", " ", "\t"] {
+        assert_eq!(crate::public_client(&*env(&[(var, blank)])).unwrap(), None, "blank is unset: {blank:?}");
+    }
+    let id = crate::public_client(&*env(&[(var, "portal-anonymous")])).unwrap();
+    assert_eq!(id.as_deref(), Some("portal-anonymous"));
+    let long = "a".repeat(accountsapi::MAX_CLIENT_ID_BYTES + 1);
+    let at_cap = "a".repeat(accountsapi::MAX_CLIENT_ID_BYTES);
+    assert_eq!(crate::public_client(&*env(&[(var, at_cap.as_str())])).unwrap(), Some(at_cap.clone()));
+    for bad in [" anon", "anon ", "an\u{7}on", "an\non", long.as_str()] {
+        let e = crate::public_client(&*env(&[(var, bad)])).expect_err(bad);
+        assert!(e.to_string().starts_with("invalid LORE_PUBLIC_CLIENT_ID: "), "{bad:?}: {e}");
+    }
+    let e = try_wired(Arc::new(Silent), env(&[(var, "anon ")])).map(|_| ()).expect_err("padded");
+    assert!(format!("{e:#}").contains("invalid LORE_PUBLIC_CLIENT_ID"), "init reads it: {e:#}");
+    assert!(try_wired(Arc::new(Silent), env(&[(var, "anon")])).is_ok());
 }
 
 /// Inside one transaction, rolled back.
@@ -2115,6 +2146,201 @@ async fn add_change_and_remove_refuse_a_holder_whose_role_is_not_the_one_shown_a
     let e = admin.invoke(act(ACCESS_REMOVE, Some(&as_lead), &[])).await.unwrap_err();
     assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, authzapi::RESOURCE_DROPPED), "another Conflict passes");
     forget(&pool, &[g]).await;
+}
+
+#[test]
+fn the_access_tab_declares_the_visibility_panel_above_the_holders_with_make_public_and_make_private() {
+    let m = manifest();
+    let decl = |id: &str| m.contributions.iter().find(|c| c.id == id).unwrap();
+    let (visibility, holders) = (decl(REPO_VISIBILITY), decl(REPO_ACCESS));
+    assert_eq!(visibility.point, holders.point, "on the Access tab");
+    assert!(visibility.order < holders.order, "above the holders");
+    assert_eq!((visibility.title.as_str(), visibility.deadline_ms), ("Visibility", ACCESS_DEADLINE_MS));
+    let row: Vec<_> = m.actions.iter().filter(|a| a.point == ActionPoint::TableRow(REPO_VISIBILITY.into())).collect();
+    let shape: Vec<_> = row.iter().map(|a| (a.id.as_str(), a.label.as_str(), a.min_role, a.prepare, a.danger)).collect();
+    assert_eq!(
+        shape,
+        [
+            (VISIBILITY_PUBLIC, "Make public", Role::Operator, true, false),
+            (VISIBILITY_PRIVATE, "Make private", Role::Operator, true, false),
+        ],
+        "two actions, so the admin.action record names the direction"
+    );
+}
+
+/// A provider over `authz` with no loreserver whose anonymous client is `anon`.
+fn public_admin(pool: &PgPool, authz: &Arc<RoleAuthz>) -> LoreAdmin {
+    LoreAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None).with_public_client(Some("anon".into()))
+}
+
+/// The Visibility panel's one row: its value, tone and actions.
+fn visibility_row(body: &PanelBody) -> (String, Option<Tone>, Vec<String>) {
+    let t = table(body);
+    assert_eq!(t.rows.len(), 1, "one row");
+    let r = &t.rows[0];
+    (r.cells[0].value.clone(), r.cells[0].tone, r.actions.clone())
+}
+
+/// The Visibility panel's note with no action: its state and banner.
+fn visibility_note(body: &PanelBody) -> (String, Option<(Tone, String)>) {
+    let Primitive::PropertyList(list) = &body.primitive else { panic!("a PropertyList, got {body:?}") };
+    assert_eq!(list.items.len(), 1);
+    let banner = body.banner.as_ref().map(|b| (b.tone, b.text.clone()));
+    (list.items[0].1.value.clone(), banner)
+}
+
+fn anon_names() -> HashMap<String, String> {
+    HashMap::from([("anon".to_string(), "Anonymous browsing".to_string())])
+}
+
+#[tokio::test]
+async fn make_private_and_make_public_write_the_anonymous_viewer_grant_and_the_holders_leave_it_out() {
+    let Some(pool) = migrated().await else { return };
+    let (g, h) = (fresh_id(&pool).await, fresh_id(&pool).await);
+    let name = format!("t9v-{}", to_hex(&g));
+    committed(&pool, &g, &name, true, &[]).await;
+    committed(&pool, &h, &format!("{name}-h"), true, &[]).await;
+    let (r, s) = (to_hex(&g), to_hex(&h));
+    let authz = Arc::new(RoleAuthz {
+        grants: vec![(r.clone(), client("anon"), "viewer".into()), (r.clone(), player("p1"), "lead".into())],
+        roles: lore_roles(),
+        names: anon_names(),
+        ..RoleAuthz::default()
+    });
+    // No bridge: `self.lore()` answers Unavailable, so these must run before it.
+    let admin = public_admin(&pool, &authz);
+    let act = |action: &str, id: &RepositoryId| InvokeCall { entity: Some(repo_ref(id)), ..call(action, &[]) };
+
+    let public = admin.panel(on(&g, REPO_VISIBILITY)).await.unwrap();
+    assert_eq!(visibility_row(&public), ("Public".into(), Some(Tone::Info), strings(&[VISIBILITY_PRIVATE])));
+    let head = (public.meta.as_deref(), public.banner.is_none(), public.foot.as_deref());
+    assert_eq!(head, (Some("public"), true, Some(VISIBILITY_HELP)));
+    let Then::Confirm(confirm) = admin.prepare(prep(VISIBILITY_PRIVATE, Some(repo_ref(&g)), None)).await.unwrap() else {
+        panic!("a confirm")
+    };
+    assert_eq!((confirm.title.as_str(), confirm.confirm_label.as_str()), (format!("Make {name} private?").as_str(), "Make private"));
+    let made = admin.invoke(act(VISIBILITY_PRIVATE, &g)).await.unwrap();
+    assert!(matches!(made, InvokeOutcome::Ok { .. }), "{made:?}");
+    assert_eq!(authz.writes(), [format!("revoke {r} client:anon")]);
+
+    let private = admin.panel(on(&h, REPO_VISIBILITY)).await.unwrap();
+    assert_eq!(visibility_row(&private), ("Private".into(), None, strings(&[VISIBILITY_PUBLIC])));
+    assert_eq!(private.meta.as_deref(), Some("private"));
+    let Then::Confirm(confirm) = admin.prepare(prep(VISIBILITY_PUBLIC, Some(repo_ref(&h)), None)).await.unwrap() else {
+        panic!("a confirm")
+    };
+    assert_eq!(confirm.title, format!("Make {name}-h public?"));
+    let made = admin.invoke(act(VISIBILITY_PUBLIC, &h)).await.unwrap();
+    assert!(matches!(made, InvokeOutcome::Ok { .. }), "{made:?}");
+    assert_eq!(authz.writes()[1], format!("grant {s} client:anon viewer"));
+
+    let holders = admin.panel(on(&g, REPO_ACCESS)).await.unwrap();
+    let shown: Vec<_> = access_rows(&holders).into_iter().map(|(who, role, _)| (who, role)).collect();
+    assert_eq!(shown, [("p1".to_string(), "Lead".to_string())], "the anonymous client is no holder");
+    assert_eq!(table(&holders).page.total, Some(1), "nor counted");
+    // Unconfigured, the same client is an ordinary holder.
+    let plain = LoreAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None);
+    assert_eq!(table(&plain.panel(on(&g, REPO_ACCESS)).await.unwrap()).page.total, Some(2));
+    forget(&pool, &[g, h]).await;
+}
+
+#[tokio::test]
+async fn a_visibility_write_on_a_changed_state_asks_to_reload_and_another_role_is_never_replaced() {
+    let Some(pool) = migrated().await else { return };
+    let (g, h, k) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
+    let name = format!("t9x-{}", to_hex(&g));
+    committed(&pool, &g, &name, true, &[]).await;
+    committed(&pool, &h, &format!("{name}-h"), true, &[]).await;
+    committed(&pool, &k, &format!("{name}-k"), true, &[]).await;
+    let r = to_hex(&g);
+    let authz = Arc::new(RoleAuthz {
+        grants: vec![(r.clone(), client("anon"), "viewer".into()), (to_hex(&h), client("anon"), "developer".into())],
+        roles: lore_roles(),
+        names: anon_names(),
+        ..RoleAuthz::default()
+    });
+    let admin = public_admin(&pool, &authz);
+    let act = |action: &str, id: &RepositoryId| InvokeCall { entity: Some(repo_ref(id)), ..call(action, &[]) };
+    let changed = |e: Error| assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, VISIBILITY_CHANGED), "asks to reload");
+
+    // g is public and k private: the other action is from a stale tab.
+    changed(admin.prepare(prep(VISIBILITY_PUBLIC, Some(repo_ref(&g)), None)).await.unwrap_err());
+    changed(admin.prepare(prep(VISIBILITY_PRIVATE, Some(repo_ref(&k)), None)).await.unwrap_err());
+    changed(admin.invoke(act(VISIBILITY_PUBLIC, &g)).await.unwrap_err());
+    changed(admin.invoke(act(VISIBILITY_PRIVATE, &k)).await.unwrap_err());
+    assert!(authz.writes().is_empty(), "a refused write writes nothing: {:?}", authz.writes());
+    let made = admin.invoke(act(VISIBILITY_PRIVATE, &g)).await.unwrap();
+    assert!(matches!(made, InvokeOutcome::Ok { .. }), "{made:?}");
+    // Another operator's tab, drawn while g was public.
+    changed(admin.invoke(act(VISIBILITY_PRIVATE, &g)).await.unwrap_err());
+
+    let managed = admin.panel(on(&h, REPO_VISIBILITY)).await.unwrap();
+    assert_eq!(visibility_row(&managed), ("Public (Developer)".into(), Some(Tone::Warn), Vec::new()), "no action");
+    let banner = managed.banner.as_ref().expect("a banner names the role");
+    assert!(banner.text.contains("developer") && banner.text.contains("Access control"), "{}", banner.text);
+    assert_eq!(managed.meta, None);
+    for action in [VISIBILITY_PUBLIC, VISIBILITY_PRIVATE] {
+        let e = admin.prepare(prep(action, Some(repo_ref(&h)), None)).await.unwrap_err();
+        assert_eq!((e.status, e.msg.as_str()), (Status::Invalid, VISIBILITY_MANAGED), "{action}");
+        // authz refuses a write past a stale panel: the developer grant is never replaced.
+        changed(admin.invoke(act(action, &h)).await.unwrap_err());
+    }
+    assert_eq!(authz.writes(), [format!("revoke {r} client:anon")]);
+    forget(&pool, &[g, h, k]).await;
+}
+
+#[tokio::test]
+async fn without_a_configured_or_known_anonymous_client_the_visibility_panel_offers_no_toggle() {
+    let Some(pool) = migrated().await else { return };
+    let g = fresh_id(&pool).await;
+    committed(&pool, &g, &format!("t9y-{}", to_hex(&g)), true, &[]).await;
+    let authz = Arc::new(RoleAuthz { roles: lore_roles(), names: anon_names(), ..RoleAuthz::default() });
+    let act = InvokeCall { entity: Some(repo_ref(&g)), ..call(VISIBILITY_PUBLIC, &[]) };
+
+    let unset = LoreAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None);
+    let body = unset.panel(on(&g, REPO_VISIBILITY)).await.unwrap();
+    let note = ("not configured".to_string(), Some((Tone::Info, PUBLIC_NOT_CONFIGURED.to_string())));
+    assert_eq!(visibility_note(&body), note);
+    for action in [VISIBILITY_PUBLIC, VISIBILITY_PRIVATE] {
+        let e = unset.prepare(prep(action, Some(repo_ref(&g)), None)).await.unwrap_err();
+        assert_eq!((e.status, e.msg.as_str()), (Status::Invalid, PUBLIC_NOT_CONFIGURED), "{action}");
+        let e = unset.invoke(InvokeCall { action: action.into(), ..act.clone() }).await.unwrap_err();
+        assert_eq!((e.status, e.msg.as_str()), (Status::Invalid, PUBLIC_NOT_CONFIGURED), "{action}");
+    }
+    assert!(authz.writes().is_empty());
+
+    let ghost = LoreAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None)
+        .with_public_client(Some("ghost".into()));
+    let body = ghost.panel(on(&g, REPO_VISIBILITY)).await.unwrap();
+    let note = ("anonymous client missing".to_string(), Some((Tone::Warn, PUBLIC_CLIENT_MISSING.to_string())));
+    assert_eq!(visibility_note(&body), note, "accounts no longer knows it");
+    forget(&pool, &[g]).await;
+}
+
+#[tokio::test]
+async fn the_repositories_table_reads_visibility_from_every_page_of_the_anonymous_client_s_grants() {
+    let Some(pool) = migrated().await else { return };
+    let ids = [fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await];
+    let prefix = format!("t9z-{}", to_hex(&ids[0]));
+    for (i, id) in ids.iter().enumerate() {
+        committed(&pool, id, &format!("{prefix}-{i}"), true, &[]).await;
+    }
+    // Three public repositories, more than the fake's two grants a page; the fourth private.
+    let grants = ids[..3].iter().map(|id| (to_hex(id), client("anon"), "viewer".to_string())).collect();
+    let authz = Arc::new(RoleAuthz { grants, roles: lore_roles(), names: anon_names(), ..RoleAuthz::default() });
+    let query = PanelQuery { search: Some(prefix.clone()), ..panel_query(REPOS_LIST) };
+    let shown = |body: PanelBody| -> BTreeMap<String, String> {
+        table(&body).rows.iter().map(|r| (r.cells[0].value.clone(), r.cells[1].value.clone())).collect()
+    };
+    let expect = |public: usize| -> BTreeMap<String, String> {
+        (0..4).map(|i| (format!("{prefix}-{i}"), if i < public { "Public" } else { "Private" }.to_string())).collect()
+    };
+
+    let admin = public_admin(&pool, &authz);
+    assert_eq!(shown(admin.panel(query.clone()).await.unwrap()), expect(3));
+    let unset = LoreAdmin::new(pool.clone(), access_over(authz), None, None, None);
+    assert_eq!(shown(unset.panel(query).await.unwrap()), expect(0), "unconfigured, every repository is private");
+    forget(&pool, &ids).await;
 }
 
 #[test]

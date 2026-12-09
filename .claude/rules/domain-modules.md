@@ -114,7 +114,10 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   an unknown repository), with Add Repository… / Change role… / Remove through the same checked writes, and a
   "Can create repositories" switch showing the player's global role on `lore` (yes for `repo-creator`, no for none,
   another global role by name, never replaced) that grants or revokes the global `repo-creator` through `AuthzWrite`'s
-  checked global grant and revoke against the state the form showed (else the operator reloads).
+  checked global grant and revoke against the state the form showed (else the operator reloads). The Access tab's
+  Visibility panel makes a repository public or private by granting or revoking `viewer` of the anonymous client
+  `LORE_PUBLIC_CLIENT_ID` (optional, format-only check at `init`) through the same checked writes; that client is
+  never shown as a holder, and the Repositories table shows each repository's visibility.
   Every authz error passes through (an unreachable authz is Unavailable, never allow); a caller is a player
   or a service client, each authorized as itself. `LORE_LOGIN_AUDIENCE` (the token audience of the Lore CLI's
   and the Lore portal's login clients) is required: unset fails `migrate`; blank, malformed, web or `swarog` fails `init`

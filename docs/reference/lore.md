@@ -42,6 +42,7 @@ from the agent). The route is a gRPC passthrough:
 | `LORE_LOGIN_AUDIENCE` | **Required**: unset fails `migrate`. The `aud` of the login tokens of the Lore CLI's client and the [Lore portal](lore-portal.md)'s client. Refused: blank, surrounding whitespace or control character, an `http(s)` URL, `swarog`. |
 | `LORE_AUDIENCE`, `LORE_RESOURCE_TEMPLATE` | Both or neither. The resource server's token audience (an `http` or `https` URL) and a repository's URL with `{id}`. Declared with authz. |
 | `LORE_CLONE_HOST` | Optional. The host of a repository's clone URL `lore://<host>/<name>` on its admin page; unset, the Clone fact shows "—". Refused at `init`: blank, non-UTF-8, whitespace, a control character, `/`, `@`, `?` or `#`. |
+| `LORE_PUBLIC_CLIENT_ID` | Optional, blank = unset. The anonymous client: a repository is public while that client holds `viewer` on it. `init` checks only the format (refused: non-UTF-8, surrounding whitespace, a control character, over the client id cap), since it cannot reach accounts in the split; a client accounts no longer knows shows as "anonymous client missing" on the Visibility panel and lore still boots. Unset, the panel says anonymous browsing is not configured and offers no toggle. |
 | `LORE_ROOT_DOMAINS` | Comma list, needs the pair above. Copied into every token for the server, so the Lore client sends it to hosts under them: they must cover the host `user_url` and the server are dialed at. |
 
 The accepted audiences are `LORE_LOGIN_AUDIENCE` plus `LORE_AUDIENCE` when set. The gateway-side variable is
@@ -171,6 +172,17 @@ Its Can create repositories… switch grants or revokes the global `repo-creator
 grant and revoke, against the state the form showed: a player holding another global role is refused and the
 role is never replaced, a role changed since the form was drawn makes the operator reload, and leaving the
 switch as shown writes nothing. Both tabs write through authz alone, so they work with no loreserver configured.
+
+The Access tab's Visibility panel, above the holders, shows whether the repository is public: Make public
+(`repo.visibility.public`) grants the anonymous client (`LORE_PUBLIC_CLIENT_ID`) `viewer` there while it holds
+no role, Make private (`repo.visibility.private`) revokes `viewer` while it holds it, both through the same checked
+grant and revoke, so the `admin.action` record names the direction; a state changed since the tab was drawn makes
+the operator reload. Another role of the anonymous client there (set on the authz page) is shown by name, never
+replaced, and offers neither action. The anonymous client is never listed or counted as a holder. The Repositories
+table has a Visibility column (Public, Private, or Public with another role's name) read from every page of the
+anonymous client's grants. Deleting the anonymous client in accounts makes every public repository private: its
+`client.deleted` purges its grants on the next `player-purge` fire. No `lore.*` event records a visibility change; the operator's `admin.action` is
+the record.
 
 The admin provider shares this token cache: a refusal either one meets holds for both until the sweep period has
 passed (`modules/lore/src/token.rs`).
