@@ -35,6 +35,41 @@ impl core::marker::Unpin for loreapi::player_rpc::AddMemberResponse
 impl core::marker::UnsafeUnpin for loreapi::player_rpc::AddMemberResponse
 impl core::panic::unwind_safe::RefUnwindSafe for loreapi::player_rpc::AddMemberResponse
 impl core::panic::unwind_safe::UnwindSafe for loreapi::player_rpc::AddMemberResponse
+pub struct loreapi::player_rpc::ChangeMemberRequest
+pub loreapi::player_rpc::ChangeMemberRequest::player: alloc::string::String
+pub loreapi::player_rpc::ChangeMemberRequest::repository: alloc::string::String
+pub loreapi::player_rpc::ChangeMemberRequest::role: alloc::string::String
+pub loreapi::player_rpc::ChangeMemberRequest::shown_role: alloc::string::String
+impl core::default::Default for loreapi::player_rpc::ChangeMemberRequest
+pub fn loreapi::player_rpc::ChangeMemberRequest::default() -> Self
+impl serde_core::ser::Serialize for loreapi::player_rpc::ChangeMemberRequest
+pub fn loreapi::player_rpc::ChangeMemberRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for loreapi::player_rpc::ChangeMemberRequest where loreapi::player_rpc::ChangeMemberRequest: core::default::Default
+pub fn loreapi::player_rpc::ChangeMemberRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for loreapi::player_rpc::ChangeMemberRequest
+impl core::marker::Freeze for loreapi::player_rpc::ChangeMemberRequest
+impl core::marker::Send for loreapi::player_rpc::ChangeMemberRequest
+impl core::marker::Sync for loreapi::player_rpc::ChangeMemberRequest
+impl core::marker::Unpin for loreapi::player_rpc::ChangeMemberRequest
+impl core::marker::UnsafeUnpin for loreapi::player_rpc::ChangeMemberRequest
+impl core::panic::unwind_safe::RefUnwindSafe for loreapi::player_rpc::ChangeMemberRequest
+impl core::panic::unwind_safe::UnwindSafe for loreapi::player_rpc::ChangeMemberRequest
+pub struct loreapi::player_rpc::ChangeMemberResponse
+pub loreapi::player_rpc::ChangeMemberResponse::err: alloc::string::String
+pub loreapi::player_rpc::ChangeMemberResponse::status: opsapi::Status
+pub loreapi::player_rpc::ChangeMemberResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for loreapi::player_rpc::ChangeMemberResponse
+pub fn loreapi::player_rpc::ChangeMemberResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for loreapi::player_rpc::ChangeMemberResponse
+pub fn loreapi::player_rpc::ChangeMemberResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for loreapi::player_rpc::ChangeMemberResponse
+impl core::marker::Freeze for loreapi::player_rpc::ChangeMemberResponse
+impl core::marker::Send for loreapi::player_rpc::ChangeMemberResponse
+impl core::marker::Sync for loreapi::player_rpc::ChangeMemberResponse
+impl core::marker::Unpin for loreapi::player_rpc::ChangeMemberResponse
+impl core::marker::UnsafeUnpin for loreapi::player_rpc::ChangeMemberResponse
+impl core::panic::unwind_safe::RefUnwindSafe for loreapi::player_rpc::ChangeMemberResponse
+impl core::panic::unwind_safe::UnwindSafe for loreapi::player_rpc::ChangeMemberResponse
 pub struct loreapi::player_rpc::CreateRequest
 pub loreapi::player_rpc::CreateRequest::description: alloc::string::String
 pub loreapi::player_rpc::CreateRequest::name: alloc::string::String
@@ -166,11 +201,46 @@ impl core::marker::Unpin for loreapi::player_rpc::MembersResponse
 impl core::marker::UnsafeUnpin for loreapi::player_rpc::MembersResponse
 impl core::panic::unwind_safe::RefUnwindSafe for loreapi::player_rpc::MembersResponse
 impl core::panic::unwind_safe::UnwindSafe for loreapi::player_rpc::MembersResponse
+pub struct loreapi::player_rpc::RemoveMemberRequest
+pub loreapi::player_rpc::RemoveMemberRequest::player: alloc::string::String
+pub loreapi::player_rpc::RemoveMemberRequest::repository: alloc::string::String
+pub loreapi::player_rpc::RemoveMemberRequest::shown_role: alloc::string::String
+impl core::default::Default for loreapi::player_rpc::RemoveMemberRequest
+pub fn loreapi::player_rpc::RemoveMemberRequest::default() -> Self
+impl serde_core::ser::Serialize for loreapi::player_rpc::RemoveMemberRequest
+pub fn loreapi::player_rpc::RemoveMemberRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for loreapi::player_rpc::RemoveMemberRequest where loreapi::player_rpc::RemoveMemberRequest: core::default::Default
+pub fn loreapi::player_rpc::RemoveMemberRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for loreapi::player_rpc::RemoveMemberRequest
+impl core::marker::Freeze for loreapi::player_rpc::RemoveMemberRequest
+impl core::marker::Send for loreapi::player_rpc::RemoveMemberRequest
+impl core::marker::Sync for loreapi::player_rpc::RemoveMemberRequest
+impl core::marker::Unpin for loreapi::player_rpc::RemoveMemberRequest
+impl core::marker::UnsafeUnpin for loreapi::player_rpc::RemoveMemberRequest
+impl core::panic::unwind_safe::RefUnwindSafe for loreapi::player_rpc::RemoveMemberRequest
+impl core::panic::unwind_safe::UnwindSafe for loreapi::player_rpc::RemoveMemberRequest
+pub struct loreapi::player_rpc::RemoveMemberResponse
+pub loreapi::player_rpc::RemoveMemberResponse::err: alloc::string::String
+pub loreapi::player_rpc::RemoveMemberResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for loreapi::player_rpc::RemoveMemberResponse
+pub fn loreapi::player_rpc::RemoveMemberResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for loreapi::player_rpc::RemoveMemberResponse
+pub fn loreapi::player_rpc::RemoveMemberResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for loreapi::player_rpc::RemoveMemberResponse
+impl core::marker::Freeze for loreapi::player_rpc::RemoveMemberResponse
+impl core::marker::Send for loreapi::player_rpc::RemoveMemberResponse
+impl core::marker::Sync for loreapi::player_rpc::RemoveMemberResponse
+impl core::marker::Unpin for loreapi::player_rpc::RemoveMemberResponse
+impl core::marker::UnsafeUnpin for loreapi::player_rpc::RemoveMemberResponse
+impl core::panic::unwind_safe::RefUnwindSafe for loreapi::player_rpc::RemoveMemberResponse
+impl core::panic::unwind_safe::UnwindSafe for loreapi::player_rpc::RemoveMemberResponse
 pub const loreapi::player_rpc::METHOD_ADD_MEMBER: &str
+pub const loreapi::player_rpc::METHOD_CHANGE_MEMBER: &str
 pub const loreapi::player_rpc::METHOD_CREATE: &str
 pub const loreapi::player_rpc::METHOD_DELETE: &str
 pub const loreapi::player_rpc::METHOD_LIST: &str
 pub const loreapi::player_rpc::METHOD_MEMBERS: &str
+pub const loreapi::player_rpc::METHOD_REMOVE_MEMBER: &str
 pub const loreapi::player_rpc::REGISTRY_KEY: &str
 pub fn loreapi::player_rpc::describe() -> opsapi::DescribeManifest
 pub fn loreapi::player_rpc::operations(alloc::rcs::arc::Arc<(dyn loreapi::Player + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
@@ -423,16 +493,19 @@ pub const loreapi::MAX_CURSOR_BYTES: usize
 pub const loreapi::MAX_DESCRIPTION_BYTES: usize
 pub const loreapi::MAX_HANDLE_BYTES: usize
 pub const loreapi::MAX_NAME_BYTES: usize
+pub const loreapi::MAX_PLAYER_ID_BYTES: usize
 pub const loreapi::MAX_ROLE_BYTES: usize
 pub const loreapi::NO_HEAD: &str
 pub const loreapi::READ_ACTION: &str
 pub const loreapi::UNKNOWN_BRANCH: &str
 pub trait loreapi::Player: core::marker::Send + core::marker::Sync
 pub fn loreapi::Player::add_member<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<loreapi::Member, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn loreapi::Player::change_member<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<loreapi::Member, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn loreapi::Player::create<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, bool) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<loreapi::Created, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn loreapi::Player::delete<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn loreapi::Player::list<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, u32) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<loreapi::RepositoryPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn loreapi::Player::members<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<loreapi::Members, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn loreapi::Player::remove_member<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait loreapi::Revisions: core::marker::Send + core::marker::Sync
 pub fn loreapi::Revisions::branch_head<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<loreapi::BranchHead, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn loreapi::Revisions::merged_heads<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, alloc::string::String, alloc::vec::Vec<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<loreapi::MergedHeads, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait

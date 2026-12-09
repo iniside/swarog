@@ -170,6 +170,10 @@ lore.addMember	repository	external
 lore.addMember	role	external
 lore.branchHead	branch	wire
 lore.branchHead	repository	wire
+lore.changeMember	player	external
+lore.changeMember	repository	external
+lore.changeMember	role	external
+lore.changeMember	shown_role	external
 lore.create	description	external
 lore.create	name	external
 lore.delete	confirm_name	external
@@ -180,6 +184,9 @@ lore.mergedHeads	candidates	wire
 lore.mergedHeads	head	wire
 lore.mergedHeads	repository	wire
 lore.mergedHeads	stop_at	wire
+lore.removeMember	player	external
+lore.removeMember	repository	external
+lore.removeMember	shown_role	external
 match.report	Loser	external
 match.report	ReportId	external
 match.report	Winner	external

@@ -225,4 +225,19 @@ impl loreapi::Player for LorePlayer {
     async fn add_member(&self, identity: Identity, repository: String, handle: String, role: String) -> Result<Member, Error> {
         self.add(player(&identity)?, repository, handle, role).await
     }
+
+    async fn change_member(
+        &self,
+        identity: Identity,
+        repository: String,
+        player_id: String,
+        role: String,
+        shown_role: String,
+    ) -> Result<Member, Error> {
+        self.change(player(&identity)?, repository, player_id, role, shown_role).await
+    }
+
+    async fn remove_member(&self, identity: Identity, repository: String, player_id: String, shown_role: String) -> Result<(), Error> {
+        self.remove(player(&identity)?, repository, player_id, shown_role).await
+    }
 }

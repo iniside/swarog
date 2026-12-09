@@ -1,20 +1,21 @@
 //! The member ops over the local Postgres, an authz double that answers actions from stored roles
-//! and an accounts double: members and add_member, with no bridge configured.
+//! and an accounts double: members, add_member, change_member and remove_member, with no bridge
+//! configured.
 
 use super::player::{as_player, assert_refused, insert_named};
 use super::*;
 use crate::catalog::{role_decls, PUBLIC_ROLE, REPO_CREATOR_ROLE};
 use crate::client::LazyClient;
 use crate::members::{
-    ABOVE_LEVEL, ALREADY_MEMBER, MALFORMED_HANDLE, MALFORMED_ROLE, MAY_NOT_MANAGE, NEEDS_OWNER, NOT_A_ROLE,
-    UNKNOWN_HANDLE,
+    ABOVE_LEVEL, ALREADY_MEMBER, LAST_OWNER, MALFORMED_HANDLE, MALFORMED_PLAYER, MALFORMED_ROLE, MAY_NOT_MANAGE,
+    MEMBER_ABOVE_LEVEL, MEMBER_CHANGED, MEMBER_NEEDS_OWNER, NEEDS_OWNER, NOT_A_ROLE, UNKNOWN_HANDLE,
 };
 use crate::player::LorePlayer;
 use crate::service::{Service, READ};
-use crate::store::Store;
+use crate::store::{Store, MEMBERS_LOCK_NS};
 use accountsapi::Directory;
 use authzapi::{AuthzQuery, AuthzWrite, GrantsPage, CREATOR_ROLE};
-use loreapi::{Member, Members, Player, MAX_HANDLE_BYTES, MAX_ROLE_BYTES};
+use loreapi::{Member, Members, Player, MAX_HANDLE_BYTES, MAX_PLAYER_ID_BYTES, MAX_ROLE_BYTES};
 use std::sync::Mutex;
 
 /// The anonymous client a public repository grants `public-viewer`.
@@ -23,16 +24,23 @@ const ANONYMOUS: &str = "c_anonymous";
 /// A `grant_checked` as `(resource, principal, expected, role)`, the principal keyed by [`who`].
 type CheckedGrant = (String, String, Option<String>, String);
 
+/// A `revoke_checked` as `(resource, principal, shown)`, the principal keyed by [`who`].
+type CheckedRevoke = (String, String, String);
+
 /// Authz over stored roles: `actions` answers the actions of the principal's global role and of its
 /// role on the resource, `holders` the grants on the resource and the global roles (flagged
-/// `global`), `grant_checked` writes as authz does with `expected` None. Each principal is keyed
-/// by [`who`]. Also accounts' player directory over `players` (id, handle).
+/// `global`), `grant_checked` and `revoke_checked` write as authz does, after applying an
+/// [`MemberAuthz::interfere`] grant first. Each principal is keyed by [`who`]. Also accounts'
+/// player directory over `players` (id, handle).
 #[derive(Default)]
 struct MemberAuthz {
     roles: Mutex<Vec<RoleInfo>>,
     global: Mutex<HashMap<String, String>>,
     on: Mutex<HashMap<(String, String), String>>,
     checked: Mutex<Vec<CheckedGrant>>,
+    revoked: Mutex<Vec<CheckedRevoke>>,
+    /// A grant another writer (the admin Access tab) lands just before the next checked write.
+    interfering: Mutex<Option<(String, String, String)>>,
     players: Vec<(String, String)>,
 }
 
@@ -68,6 +76,25 @@ impl MemberAuthz {
 
     fn checked(&self) -> Vec<CheckedGrant> {
         self.checked.lock().unwrap().clone()
+    }
+
+    fn revoked(&self) -> Vec<CheckedRevoke> {
+        self.revoked.lock().unwrap().clone()
+    }
+
+    fn role_on(&self, principal: &str, id: &RepositoryId) -> Option<String> {
+        self.on.lock().unwrap().get(&(principal.to_string(), to_hex(id))).cloned()
+    }
+
+    /// Gives `principal` `role` on `id` just before the next checked write reaches authz.
+    fn interfere(&self, principal: &str, id: &RepositoryId, role: &str) {
+        *self.interfering.lock().unwrap() = Some((principal.into(), to_hex(id), role.into()));
+    }
+
+    fn land_interfering(&self) {
+        if let Some((principal, resource, role)) = self.interfering.lock().unwrap().take() {
+            self.on.lock().unwrap().insert((principal, resource), role);
+        }
     }
 
     fn summary(&self, id: &str, handle: &str) -> PlayerSummary {
@@ -147,7 +174,7 @@ impl AuthzWrite for MemberAuthz {
     }
 
     async fn revoke(&self, _: String, _: String, _: Principal) -> Result<(), Error> {
-        unreachable!("add_member revokes nothing")
+        unreachable!("the member ops write no unchecked revoke")
     }
 
     async fn grant_checked(
@@ -158,18 +185,30 @@ impl AuthzWrite for MemberAuthz {
         expected: Option<String>,
         role: String,
     ) -> Result<(), Error> {
-        assert_eq!((kind.as_str(), expected.as_deref()), (KIND, None), "add_member expects no role");
+        assert_eq!(kind, KIND);
+        self.land_interfering();
         let key = (who(&principal), resource.clone());
-        if self.on.lock().unwrap().contains_key(&key) {
-            return Err(Error::conflict(authzapi::ALREADY_GRANTED));
+        let held = self.on.lock().unwrap().get(&key).cloned();
+        match (&expected, held) {
+            (None, Some(_)) => return Err(Error::conflict(authzapi::ALREADY_GRANTED)),
+            (Some(expected), held) if held.as_ref() != Some(expected) => return Err(Error::conflict(authzapi::GRANT_CHANGED)),
+            _ => {}
         }
         self.checked.lock().unwrap().push((resource, key.0.clone(), expected, role.clone()));
         self.on.lock().unwrap().insert(key, role);
         Ok(())
     }
 
-    async fn revoke_checked(&self, _: String, _: String, _: Principal, _: String) -> Result<(), Error> {
-        unreachable!("add_member revokes nothing")
+    async fn revoke_checked(&self, kind: String, resource: String, principal: Principal, shown: String) -> Result<(), Error> {
+        assert_eq!(kind, KIND);
+        self.land_interfering();
+        let key = (who(&principal), resource.clone());
+        if self.on.lock().unwrap().get(&key) != Some(&shown) {
+            return Err(Error::conflict(authzapi::GRANT_CHANGED));
+        }
+        self.revoked.lock().unwrap().push((resource, key.0.clone(), shown));
+        self.on.lock().unwrap().remove(&key);
+        Ok(())
     }
 
     async fn grant_global_checked(&self, _: String, _: Principal, _: Option<String>, _: String) -> Result<(), Error> {
@@ -410,4 +449,223 @@ async fn add_member_refuses_a_player_who_already_holds_a_role_with_a_reload_mess
         assert_refused(added, Status::Conflict, ALREADY_MEMBER);
     }
     assert!(t.authz.checked().is_empty());
+}
+
+// Change and remove a member.
+
+/// `caller` changes `player`'s role on `id` from `shown` to `role`.
+async fn change(t: &Ops, caller: &str, id: &RepositoryId, player: &str, role: &str, shown: &str) -> Result<Member, Error> {
+    t.player.change_member(as_player(caller), to_hex(id), player.into(), role.into(), shown.into()).await
+}
+
+/// `caller` removes `player`'s role `shown` on `id`.
+async fn remove(t: &Ops, caller: &str, id: &RepositoryId, player: &str, shown: &str) -> Result<(), Error> {
+    t.player.remove_member(as_player(caller), to_hex(id), player.into(), shown.into()).await
+}
+
+fn untouched(t: &Ops) {
+    assert!(t.authz.checked().is_empty(), "no grant may be written");
+    assert!(t.authz.revoked().is_empty(), "no revoke may be written");
+}
+
+#[tokio::test]
+async fn change_and_remove_write_through_the_checked_grant_and_revoke_without_a_bridge() {
+    let Some(t) = ops(&PLAYERS).await else { return };
+    assert!(t.player.bridge.is_none());
+    t.authz.role("manager", &[READ, "presign", "write", "admin"]);
+    let id = managed_by(&t, "p-admin", "manager").await;
+    t.authz.grant_on("p-dev", &id, "viewer");
+    t.authz.grant_on("p-new", &id, "developer");
+
+    let changed = change(&t, "p-admin", &id, "p-dev", "developer", "viewer").await.unwrap();
+    assert_eq!(changed, Member { player: "p-dev".into(), handle: "bob#0002".into(), role: "developer".into() });
+    assert_eq!(t.authz.checked(), vec![(to_hex(&id), "p-dev".to_string(), Some("viewer".to_string()), "developer".to_string())]);
+    remove(&t, "p-admin", &id, "p-new", "developer").await.unwrap();
+    assert_eq!(t.authz.revoked(), vec![(to_hex(&id), "p-new".to_string(), "developer".to_string())]);
+    assert_eq!(t.authz.role_on("p-new", &id), None);
+
+    let same = change(&t, "p-admin", &id, "p-dev", "developer", "developer").await.unwrap();
+    assert_eq!(same.role, "developer");
+    assert_eq!(t.authz.checked().len(), 1, "the shown role itself writes nothing");
+}
+
+#[tokio::test]
+async fn change_refuses_a_new_role_above_the_level_holding_owner_or_not_a_role() {
+    let Some(t) = ops(&PLAYERS).await else { return };
+    t.authz.role("manager", &[READ, "presign", "write", "admin"]);
+    let id = managed_by(&t, "p-admin", "manager").await;
+    t.authz.grant_on("p-dev", &id, "viewer");
+
+    assert_refused(change(&t, "p-admin", &id, "p-dev", "lead", "viewer").await, Status::Forbidden, ABOVE_LEVEL);
+    assert_refused(change(&t, "p-admin", &id, "p-dev", "admin", "viewer").await, Status::Forbidden, NEEDS_OWNER);
+    assert_refused(change(&t, "p-admin", &id, "p-dev", CREATOR_ROLE, "viewer").await, Status::Forbidden, NEEDS_OWNER);
+    for role in ["nonsense", REPO_CREATOR_ROLE, PUBLIC_ROLE] {
+        assert_refused(change(&t, "p-admin", &id, "p-dev", role, "viewer").await, Status::Invalid, NOT_A_ROLE);
+    }
+    untouched(&t);
+}
+
+#[tokio::test]
+async fn a_member_above_the_callers_level_or_holding_owner_is_neither_changed_nor_removed() {
+    let Some(t) = ops(&PLAYERS).await else { return };
+    t.authz.role("manager", &[READ, "presign", "write", "admin"]);
+    t.authz.role("tester", &[READ]);
+    let id = managed_by(&t, "p-admin", "manager").await;
+    t.authz.grant_on("p-lead", &id, "lead");
+    t.authz.grant_on("p-dev", &id, "admin");
+    t.authz.grant_on("p-new", &id, "tester");
+
+    for (player, shown, refusal) in [
+        ("p-lead", "lead", MEMBER_ABOVE_LEVEL),
+        ("p-dev", "admin", MEMBER_NEEDS_OWNER),
+        ("p-new", "tester", MEMBER_NEEDS_OWNER),
+    ] {
+        assert_refused(change(&t, "p-admin", &id, player, "viewer", shown).await, Status::Forbidden, refusal);
+        assert_refused(remove(&t, "p-admin", &id, player, shown).await, Status::Forbidden, refusal);
+    }
+    untouched(&t);
+}
+
+#[tokio::test]
+async fn the_members_level_follows_an_edited_presets_stored_actions() {
+    let Some(t) = ops(&PLAYERS).await else { return };
+    t.authz.role("manager", &[READ, "presign", "write", "admin"]);
+    t.authz.role("developer", &[READ, "presign", "write", "migrate"]);
+    let id = managed_by(&t, "p-admin", "manager").await;
+    t.authz.grant_on("p-dev", &id, "developer");
+
+    let changed = change(&t, "p-admin", &id, "p-dev", "viewer", "developer").await;
+    assert_refused(changed, Status::Forbidden, MEMBER_ABOVE_LEVEL);
+    assert_refused(remove(&t, "p-admin", &id, "p-dev", "developer").await, Status::Forbidden, MEMBER_ABOVE_LEVEL);
+    untouched(&t);
+}
+
+#[tokio::test]
+async fn a_stale_shown_role_or_a_player_without_a_role_asks_for_a_reload() {
+    let Some(t) = ops(&PLAYERS).await else { return };
+    let id = managed_by(&t, "p-admin", "admin").await;
+    t.authz.grant_on("p-dev", &id, "developer");
+
+    assert_refused(change(&t, "p-admin", &id, "p-dev", "lead", "viewer").await, Status::Conflict, MEMBER_CHANGED);
+    assert_refused(remove(&t, "p-admin", &id, "p-dev", "viewer").await, Status::Conflict, MEMBER_CHANGED);
+    assert_refused(change(&t, "p-admin", &id, "p-new", "lead", "viewer").await, Status::Conflict, MEMBER_CHANGED);
+    assert_refused(remove(&t, "p-admin", &id, "p-new", "viewer").await, Status::Conflict, MEMBER_CHANGED);
+    untouched(&t);
+
+    // An Access tab write landing between the holder read and the checked write.
+    t.authz.interfere("p-dev", &id, "viewer");
+    assert_refused(change(&t, "p-admin", &id, "p-dev", "lead", "developer").await, Status::Conflict, MEMBER_CHANGED);
+    t.authz.interfere("p-dev", &id, "lead");
+    assert_refused(remove(&t, "p-admin", &id, "p-dev", "viewer").await, Status::Conflict, MEMBER_CHANGED);
+    assert_eq!(t.authz.role_on("p-dev", &id).as_deref(), Some("lead"));
+    untouched(&t);
+}
+
+#[tokio::test]
+async fn the_last_owner_is_neither_demoted_nor_removed_and_a_global_owner_does_not_count() {
+    let Some(t) = ops(&PLAYERS).await else { return };
+    let id = managed_by(&t, "p-admin", CREATOR_ROLE).await;
+    t.authz.grant_on("p-dev", &id, "lead");
+    t.authz.grant_globally("p-lead", CREATOR_ROLE);
+    t.authz.role("keeper", &[READ, "owner"]);
+
+    assert_refused(change(&t, "p-admin", &id, "p-admin", "lead", CREATOR_ROLE).await, Status::Conflict, LAST_OWNER);
+    assert_refused(remove(&t, "p-admin", &id, "p-admin", CREATOR_ROLE).await, Status::Conflict, LAST_OWNER);
+    untouched(&t);
+    // A role that keeps owner is no demotion.
+    change(&t, "p-admin", &id, "p-admin", "keeper", CREATOR_ROLE).await.unwrap();
+    assert_refused(remove(&t, "p-admin", &id, "p-admin", "keeper").await, Status::Conflict, LAST_OWNER);
+    assert_eq!(t.authz.role_on("p-admin", &id).as_deref(), Some("keeper"));
+}
+
+#[tokio::test]
+async fn of_two_owners_one_is_removed_and_then_the_other_is_the_last() {
+    let Some(t) = ops(&PLAYERS).await else { return };
+    let id = managed_by(&t, "p-admin", CREATOR_ROLE).await;
+    t.authz.grant_on("p-dev", &id, "admin");
+
+    remove(&t, "p-dev", &id, "p-admin", CREATOR_ROLE).await.unwrap();
+    assert_refused(change(&t, "p-dev", &id, "p-dev", "lead", "admin").await, Status::Conflict, LAST_OWNER);
+    assert_refused(remove(&t, "p-dev", &id, "p-dev", "admin").await, Status::Conflict, LAST_OWNER);
+    assert_eq!(t.authz.revoked().len(), 1);
+}
+
+#[tokio::test]
+async fn an_owner_demotes_itself_while_another_owner_remains() {
+    let Some(t) = ops(&PLAYERS).await else { return };
+    let id = managed_by(&t, "p-admin", "admin").await;
+    t.authz.grant_on("p-dev", &id, CREATOR_ROLE);
+
+    change(&t, "p-admin", &id, "p-admin", "developer", "admin").await.unwrap();
+    assert_eq!(t.authz.role_on("p-admin", &id).as_deref(), Some("developer"));
+}
+
+/// Whether a session waits on the members lock of `id`.
+async fn waits_on_members_lock(pool: &PgPool, id: &RepositoryId) -> bool {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objsubid = 2 \
+           AND classid = $1::bigint::oid AND objid = (hashtext($2)::bigint & 4294967295)::oid)",
+    )
+    .bind(i64::from(MEMBERS_LOCK_NS))
+    .bind(to_hex(id))
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_remove_counts_the_owners_under_the_members_lock() {
+    let Some(t) = ops(&PLAYERS).await else { return };
+    let id = managed_by(&t, "p-admin", CREATOR_ROLE).await;
+    t.authz.grant_on("p-dev", &id, "admin");
+    t.authz.grant_globally("p-lead", "admin");
+    let mut held = t.pool.begin().await.unwrap();
+    t.player.store.lock_members_tx(&mut held, &to_hex(&id)).await.unwrap();
+
+    let other = async {
+        let mut parked = false;
+        for _ in 0..500 {
+            if waits_on_members_lock(&t.pool, &id).await {
+                parked = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // The call holding the lock demotes the other owner, having counted two.
+        t.authz.grant_on("p-admin", &id, "lead");
+        held.commit().await.unwrap();
+        parked
+    };
+    let (removed, parked) = tokio::join!(remove(&t, "p-lead", &id, "p-dev", "admin"), other);
+    assert!(parked, "the remove must wait on the repository's members lock");
+    assert_refused(removed, Status::Conflict, LAST_OWNER);
+    untouched(&t);
+}
+
+#[tokio::test]
+async fn change_and_remove_answer_not_found_forbidden_and_invalid_as_the_other_member_ops() {
+    let Some(t) = ops(&PLAYERS).await else { return };
+    let theirs = managed_by(&t, "p-dev", "admin").await;
+    t.authz.grant_on("p-new", &theirs, "viewer");
+    assert_refused(change(&t, "p-admin", &theirs, "p-new", "developer", "viewer").await, Status::NotFound, UNKNOWN_REPOSITORY);
+    assert_refused(remove(&t, "p-admin", &theirs, "p-new", "viewer").await, Status::NotFound, UNKNOWN_REPOSITORY);
+
+    let read_only = managed_by(&t, "p-lead", "lead").await;
+    t.authz.grant_on("p-new", &read_only, "viewer");
+    assert_refused(change(&t, "p-lead", &read_only, "p-new", "viewer", "viewer").await, Status::Forbidden, MAY_NOT_MANAGE);
+    assert_refused(remove(&t, "p-lead", &read_only, "p-new", "viewer").await, Status::Forbidden, MAY_NOT_MANAGE);
+
+    let id = managed_by(&t, "p-admin", "admin").await;
+    let long_player = "p".repeat(MAX_PLAYER_ID_BYTES + 1);
+    let long_role = "a".repeat(MAX_ROLE_BYTES + 1);
+    for player in ["", long_player.as_str()] {
+        assert_refused(change(&t, "p-admin", &id, player, "viewer", "viewer").await, Status::Invalid, MALFORMED_PLAYER);
+        assert_refused(remove(&t, "p-admin", &id, player, "viewer").await, Status::Invalid, MALFORMED_PLAYER);
+    }
+    assert_refused(change(&t, "p-admin", &id, "p-new", &long_role, "viewer").await, Status::Invalid, MALFORMED_ROLE);
+    assert_refused(change(&t, "p-admin", &id, "p-new", "viewer", &long_role).await, Status::Invalid, MALFORMED_ROLE);
+    assert_refused(remove(&t, "p-admin", &id, "p-new", &long_role).await, Status::Invalid, MALFORMED_ROLE);
+    let malformed = t.player.remove_member(as_player("p-admin"), "zz".into(), "p-new".into(), "viewer".into()).await;
+    assert_refused(malformed, Status::Invalid, MALFORMED_ID);
+    untouched(&t);
 }

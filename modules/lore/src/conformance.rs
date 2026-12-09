@@ -9,9 +9,8 @@
 //!
 //! Every `loreapi::Player` probe runs the op on a `LorePlayer` with no bridge and an authz that
 //! answers Unavailable, as a player: within the cap `create` and `delete` reach the missing
-//! loreserver and `list` reaches authz, each answering Unavailable, and `members` and
-//! `add_member` reach the unreachable database, answering Internal; past it only the field's own
-//! check answers `Invalid`.
+//! loreserver and `list` reaches authz, each answering Unavailable, and the member ops reach the
+//! unreachable database, answering Internal; past it only the field's own check answers `Invalid`.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -52,9 +51,12 @@ pub const MAX_CURSOR_BYTES: usize = loreapi::MAX_CURSOR_BYTES;
 /// A handle `add_member` takes.
 #[doc(hidden)]
 pub const MAX_HANDLE_BYTES: usize = loreapi::MAX_HANDLE_BYTES;
-/// A role `add_member` takes.
+/// A role `add_member` and `change_member` take, and a shown role.
 #[doc(hidden)]
 pub const MAX_ROLE_BYTES: usize = loreapi::MAX_ROLE_BYTES;
+/// A player id `change_member` and `remove_member` take.
+#[doc(hidden)]
+pub const MAX_PLAYER_ID_BYTES: usize = loreapi::MAX_PLAYER_ID_BYTES;
 
 /// The cap every `cp.invoke` input value meets before `LoreAdmin::invoke` reads anything.
 #[doc(hidden)]
@@ -163,6 +165,50 @@ pub fn conformance_add_member_handle_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_add_member_role_rejected(len: usize) -> bool {
     player_rejected(|p| async move { p.add_member(as_player(), id(), "a#1234".to_string(), "a".repeat(len)).await })
+}
+
+/// A `len`-digit repository id with a valid player and roles; at [`ID_HEX_BYTES`]
+/// `change_member` reaches the unreachable database.
+#[doc(hidden)]
+pub fn conformance_change_member_repository_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.change_member(as_player(), hex(len), "p".to_string(), "viewer".to_string(), "viewer".to_string()).await })
+}
+
+/// A `len`-byte player id with a valid repository id and roles.
+#[doc(hidden)]
+pub fn conformance_change_member_player_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.change_member(as_player(), id(), "p".repeat(len), "viewer".to_string(), "viewer".to_string()).await })
+}
+
+/// A `len`-byte role with a valid repository id, player and shown role.
+#[doc(hidden)]
+pub fn conformance_change_member_role_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.change_member(as_player(), id(), "p".to_string(), "a".repeat(len), "viewer".to_string()).await })
+}
+
+/// A `len`-byte shown role with a valid repository id, player and role.
+#[doc(hidden)]
+pub fn conformance_change_member_shown_role_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.change_member(as_player(), id(), "p".to_string(), "viewer".to_string(), "a".repeat(len)).await })
+}
+
+/// A `len`-digit repository id with a valid player and shown role; at [`ID_HEX_BYTES`]
+/// `remove_member` reaches the unreachable database.
+#[doc(hidden)]
+pub fn conformance_remove_member_repository_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.remove_member(as_player(), hex(len), "p".to_string(), "viewer".to_string()).await })
+}
+
+/// A `len`-byte player id with a valid repository id and shown role.
+#[doc(hidden)]
+pub fn conformance_remove_member_player_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.remove_member(as_player(), id(), "p".repeat(len), "viewer".to_string()).await })
+}
+
+/// A `len`-byte shown role with a valid repository id and player.
+#[doc(hidden)]
+pub fn conformance_remove_member_shown_role_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.remove_member(as_player(), id(), "p".to_string(), "a".repeat(len)).await })
 }
 
 fn as_player() -> Identity {

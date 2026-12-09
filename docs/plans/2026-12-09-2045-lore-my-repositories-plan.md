@@ -183,6 +183,12 @@ review in the portal); the C# client; weles; admincheck; loreserver changes; ano
   admin or owner" reads as holding the `admin` or the `owner` action there, global ones included. A role holding
   `owner` is judged by its actions, so authz's creator role (whatever the kind's stored creator role is) needs `owner`
   like any other.
+- Errata (step 4b2 implementation): `player` is capped at `loreapi::MAX_PLAYER_ID_BYTES` (64, pinned to
+  `authzapi::MAX_PRINCIPAL_ID_BYTES`); empty is Invalid too. The per-repository serialization is a transaction-scoped
+  `pg_advisory_xact_lock(MEMBERS_LOCK_NS, hashtext(repository))` on a pooled transaction (review's
+  `lock_repository_tx` precedent), not a session lock: a cancelled call drops the transaction and the lock with it. It
+  is taken before `managed()`, so the caller's standing is read under it too. The last-owner count takes every
+  resource-level holder whose role holds `owner`, a service client included; global holders never count.
 - (d) `[core-implementer]`, opus, effort medium, one per sub-step.
 
 ### Step 5: gateway-svc split wiring

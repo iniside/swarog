@@ -265,10 +265,12 @@ rpc module=inventoryapi::holdings_rpc method=inventory.listCharacter verb=GET pa
 rpc module=inventoryapi::holdings_rpc method=inventory.listMine verb=GET path=/inventory/me auth=Player success=200 retry=OnceAfterReconnect
 rpc module=leaderboardapi::leaderboard_rpc method=leaderboard.topScores verb=GET path=/leaderboard auth=None success=200 retry=OnceAfterReconnect
 rpc module=loreapi::player_rpc method=lore.addMember verb=POST path=/lore/repositories/{id}/members auth=Player success=201 retry=Never
+rpc module=loreapi::player_rpc method=lore.changeMember verb=POST path=/lore/repositories/{id}/members/change auth=Player success=200 retry=Never
 rpc module=loreapi::player_rpc method=lore.create verb=POST path=/lore/repositories auth=Player success=201 retry=Never
 rpc module=loreapi::player_rpc method=lore.delete verb=POST path=/lore/repositories/{id}/delete auth=Player success=204 retry=Never
 rpc module=loreapi::player_rpc method=lore.list verb=POST path=/lore/repositories/list auth=Player success=200 retry=OnceAfterReconnect
 rpc module=loreapi::player_rpc method=lore.members verb=POST path=/lore/repositories/{id}/members/list auth=Player success=200 retry=OnceAfterReconnect
+rpc module=loreapi::player_rpc method=lore.removeMember verb=POST path=/lore/repositories/{id}/members/remove auth=Player success=204 retry=Never
 rpc module=matchapi::match_rpc method=match.report verb=POST path=/match/report auth=None success=202 retry=OnceAfterReconnect
 rpc module=notificationsapi::player_rpc method=notifications.delete verb=DELETE path=/notifications/{id} auth=Player success=204 retry=Never
 rpc module=notificationsapi::player_rpc method=notifications.list verb=POST path=/notifications/list auth=Player success=200 retry=OnceAfterReconnect
@@ -354,6 +356,10 @@ rpc-arg module=inventoryapi::holdings_rpc method=inventory.listCharacter param=c
 rpc-arg module=loreapi::player_rpc method=lore.addMember param=handle wire_key=handle source=body
 rpc-arg module=loreapi::player_rpc method=lore.addMember param=repository wire_key=repository source=path:id
 rpc-arg module=loreapi::player_rpc method=lore.addMember param=role wire_key=role source=body
+rpc-arg module=loreapi::player_rpc method=lore.changeMember param=player wire_key=player source=body
+rpc-arg module=loreapi::player_rpc method=lore.changeMember param=repository wire_key=repository source=path:id
+rpc-arg module=loreapi::player_rpc method=lore.changeMember param=role wire_key=role source=body
+rpc-arg module=loreapi::player_rpc method=lore.changeMember param=shown_role wire_key=shown_role source=body
 rpc-arg module=loreapi::player_rpc method=lore.create param=description wire_key=description source=body
 rpc-arg module=loreapi::player_rpc method=lore.create param=name wire_key=name source=body
 rpc-arg module=loreapi::player_rpc method=lore.create param=public wire_key=public source=body
@@ -362,6 +368,9 @@ rpc-arg module=loreapi::player_rpc method=lore.delete param=repository wire_key=
 rpc-arg module=loreapi::player_rpc method=lore.list param=cursor wire_key=cursor source=body
 rpc-arg module=loreapi::player_rpc method=lore.list param=limit wire_key=limit source=body
 rpc-arg module=loreapi::player_rpc method=lore.members param=repository wire_key=repository source=path:id
+rpc-arg module=loreapi::player_rpc method=lore.removeMember param=player wire_key=player source=body
+rpc-arg module=loreapi::player_rpc method=lore.removeMember param=repository wire_key=repository source=path:id
+rpc-arg module=loreapi::player_rpc method=lore.removeMember param=shown_role wire_key=shown_role source=body
 rpc-arg module=matchapi::match_rpc method=match.report param=loser wire_key=Loser source=body
 rpc-arg module=matchapi::match_rpc method=match.report param=report_id wire_key=ReportId source=body
 rpc-arg module=matchapi::match_rpc method=match.report param=winner wire_key=Winner source=body
@@ -482,6 +491,9 @@ rpc-body module=inventoryapi::holdings_rpc method=inventory.listMine body:object
 rpc-body module=leaderboardapi::leaderboard_rpc method=leaderboard.topScores body:object{}
 rpc-body module=loreapi::player_rpc method=lore.addMember body.handle:string
 rpc-body module=loreapi::player_rpc method=lore.addMember body.role:string
+rpc-body module=loreapi::player_rpc method=lore.changeMember body.player:string
+rpc-body module=loreapi::player_rpc method=lore.changeMember body.role:string
+rpc-body module=loreapi::player_rpc method=lore.changeMember body.shown_role:string
 rpc-body module=loreapi::player_rpc method=lore.create body.description:string
 rpc-body module=loreapi::player_rpc method=lore.create body.name:string
 rpc-body module=loreapi::player_rpc method=lore.create body.public:bool
@@ -489,6 +501,8 @@ rpc-body module=loreapi::player_rpc method=lore.delete body.confirm_name:string
 rpc-body module=loreapi::player_rpc method=lore.list body.cursor:string
 rpc-body module=loreapi::player_rpc method=lore.list body.limit:number
 rpc-body module=loreapi::player_rpc method=lore.members body:object{}
+rpc-body module=loreapi::player_rpc method=lore.removeMember body.player:string
+rpc-body module=loreapi::player_rpc method=lore.removeMember body.shown_role:string
 rpc-body module=matchapi::match_rpc method=match.report body.Loser:string
 rpc-body module=matchapi::match_rpc method=match.report body.ReportId:string
 rpc-body module=matchapi::match_rpc method=match.report body.Winner:string
@@ -621,10 +635,12 @@ wire module=inventoryapi::holdings_rpc method=inventory.listCharacter retry=Once
 wire module=inventoryapi::holdings_rpc method=inventory.listMine retry=OnceAfterReconnect
 wire module=leaderboardapi::leaderboard_rpc method=leaderboard.topScores retry=OnceAfterReconnect
 wire module=loreapi::player_rpc method=lore.addMember retry=Never
+wire module=loreapi::player_rpc method=lore.changeMember retry=Never
 wire module=loreapi::player_rpc method=lore.create retry=Never
 wire module=loreapi::player_rpc method=lore.delete retry=Never
 wire module=loreapi::player_rpc method=lore.list retry=OnceAfterReconnect
 wire module=loreapi::player_rpc method=lore.members retry=OnceAfterReconnect
+wire module=loreapi::player_rpc method=lore.removeMember retry=Never
 wire module=loreapi::revisions_rpc method=lore.branchHead retry=OnceAfterReconnect
 wire module=loreapi::revisions_rpc method=lore.mergedHeads retry=OnceAfterReconnect
 wire module=matchapi::match_rpc method=match.report retry=OnceAfterReconnect

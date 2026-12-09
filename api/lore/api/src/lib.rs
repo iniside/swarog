@@ -44,6 +44,9 @@ pub const MAX_HANDLE_BYTES: usize = 133;
 /// Bytes of a role name, as authz caps a name; a longer one is Invalid.
 pub const MAX_ROLE_BYTES: usize = 64;
 
+/// Bytes of a player id, as authz caps a principal id; an empty or longer one is Invalid.
+pub const MAX_PLAYER_ID_BYTES: usize = 64;
+
 /// A repository the caller can read, with the lore actions it holds there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Repository {
@@ -145,7 +148,7 @@ pub trait Revisions: Send + Sync {
 
 /// The player-facing repository capability. Every op is `POST` with its arguments in the body,
 /// and needs a player identity. Without a configured loreserver, `create` and `delete` are
-/// Unavailable; `list`, `members` and `add_member` need none.
+/// Unavailable; `list` and the member ops need none.
 #[rpc(prefix = "lore")]
 #[async_trait]
 pub trait Player: Send + Sync {
@@ -186,6 +189,31 @@ pub trait Player: Send + Sync {
     #[http(verb = "POST", path = "/lore/repositories/{id}/members", auth = "player", success = 201,
            path_args(repository = "id"))]
     async fn add_member(&self, identity: Identity, repository: String, handle: String, role: String) -> Result<Member, Error>;
+
+    /// Changes the role of `player` (a player id [`Player::members`] answered) on `repository`
+    /// from `shown_role` to `role`, under the rules of [`Player::add_member`] for `role`. The
+    /// caller also needs its own level at or above the member's current role, and `owner` when
+    /// that role holds `owner` or is outside the presets (else Forbidden). A member whose role is
+    /// no longer `shown_role`, or a player holding no role there, is Conflict asking for a reload;
+    /// taking `owner` from the repository's last member holding it is Conflict. `role` equal to
+    /// `shown_role` writes nothing.
+    #[http(verb = "POST", path = "/lore/repositories/{id}/members/change", auth = "player", success = 200,
+           path_args(repository = "id"))]
+    async fn change_member(
+        &self,
+        identity: Identity,
+        repository: String,
+        player: String,
+        role: String,
+        shown_role: String,
+    ) -> Result<Member, Error>;
+
+    /// Takes the role `shown_role` of `player` on `repository` away, under the member rules of
+    /// [`Player::change_member`]; removing the repository's last member holding `owner` is
+    /// Conflict (the repository is deleted instead).
+    #[http(verb = "POST", path = "/lore/repositories/{id}/members/remove", auth = "player", success = 204,
+           path_args(repository = "id"))]
+    async fn remove_member(&self, identity: Identity, repository: String, player: String, shown_role: String) -> Result<(), Error>;
 }
 
 #[cfg(test)]
@@ -205,5 +233,6 @@ mod tests {
         assert_eq!(MAX_CURSOR_BYTES, 514);
         assert_eq!(MAX_HANDLE_BYTES, 133);
         assert_eq!(MAX_ROLE_BYTES, 64);
+        assert_eq!(MAX_PLAYER_ID_BYTES, 64);
     }
 }
