@@ -33,7 +33,7 @@ switches it and the choice is saved; the first visit follows the OS setting.
 | Repositories (the `ashfall-trailers` row is Public with no grant, Access "—"; its files page shows "Your access: none (public)") | `repositories.html` |
 | Repository files (root, with the root README) | `repo-files.html` |
 | New repository (name, description, Public/Private, Create; error states); reached from the New repository button on Repositories | `repo-new.html` |
-| Repository settings tab: Members, Add member, Branch protection, Visibility, Danger zone, error states. The Settings tab shows only to holders of `admin` or `owner` (the mockup user is `admin` here); the other repository pages omit it for everyone else | `repo-settings.html` |
+| Repository settings tab: Members, Add member, Branch protection, Visibility, Danger zone, error states. `repo-settings.html` is the admin/owner view (the mockup user holds `admin`); the other repository pages are drawn as a non-admin viewer, so they omit the Settings tab. The real views render the Settings tab on every repository page by the caller's level (holders of `admin` or `owner` only) | `repo-settings.html` |
 | Repositories and repository files signed out: Sign in in the header, public repositories only | `repositories-anon.html`, `repo-files-anon.html` |
 | Repository folder (`Content/Maps/Frostreach`) | `repo-folder.html` |
 | Repository merge requests | `repo-merge-requests.html` |

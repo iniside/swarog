@@ -98,7 +98,7 @@
               <table class="tbl">
                 <thead><tr><th>Handle</th><th>Role</th><th class="act"></th></tr></thead>
                 <tbody>
-                  <tr><td><b class="mono">jonas.l</b></td><td><span class="badge ok">repo-creator</span></td><td class="act"><div class="row" style="gap: 6px; justify-content: flex-end"><select class="select" aria-label="New role for jonas.l"><option>viewer</option><option selected>developer</option><option>lead</option><option>admin</option></select><button class="btn sm" type="button">Change role</button><button class="btn sm danger-ghost" type="button">Remove</button></div></td></tr>
+                  <tr><td><b class="mono">jonas.l</b></td><td><span class="badge ok">creator</span></td><td class="act"><div class="row" style="gap: 6px; justify-content: flex-end"><select class="select" aria-label="New role for jonas.l"><option>viewer</option><option>developer</option><option>lead</option><option>admin</option><option selected>creator</option></select><button class="btn sm" type="button">Change role</button><button class="btn sm danger-ghost" type="button">Remove</button></div></td></tr>
                   <tr><td><b class="mono">aiko.tanaka</b> <span class="badge plain">you</span></td><td><span class="badge ok">admin</span></td><td class="act"><div class="row" style="gap: 6px; justify-content: flex-end"><select class="select" aria-label="New role for aiko.tanaka"><option>viewer</option><option>developer</option><option>lead</option><option selected>admin</option></select><button class="btn sm" type="button">Change role</button><button class="btn sm danger-ghost" type="button">Remove</button></div></td></tr>
                   <tr><td><b class="mono">elena.p</b></td><td><span class="badge accent">lead</span></td><td class="act"><div class="row" style="gap: 6px; justify-content: flex-end"><select class="select" aria-label="New role for elena.p"><option>viewer</option><option>developer</option><option selected>lead</option><option>admin</option></select><button class="btn sm" type="button">Change role</button><button class="btn sm danger-ghost" type="button">Remove</button></div></td></tr>
                   <tr><td><b class="mono">diego.r</b></td><td><span class="badge plain">developer</span></td><td class="act"><div class="row" style="gap: 6px; justify-content: flex-end"><select class="select" aria-label="New role for diego.r"><option>viewer</option><option selected>developer</option><option>lead</option><option>admin</option></select><button class="btn sm" type="button">Change role</button><button class="btn sm danger-ghost" type="button">Remove</button></div></td></tr>
@@ -107,7 +107,7 @@
                 </tbody>
               </table>
             </div>
-            <div class="panel-foot"><span class="dim small">You can grant roles up to your own. A role that holds owner needs you to hold owner. The last holder of owner cannot be removed or demoted.</span></div>
+            <div class="panel-foot"><span class="dim small">Only roles you may grant are listed in Change role. You can grant roles up to your own. A role that holds owner needs you to hold owner. The last holder of owner cannot be removed or demoted.</span></div>
           </div>
           <div class="panel">
             <div class="panel-head"><div class="panel-title">Add member</div></div>
@@ -152,9 +152,9 @@
             <div class="panel-body">
               <div class="form">
                 <div class="stack" style="gap: 8px">
-                <label class="row" style="gap: 8px"><input type="radio" name="vis2"><span class="badge plain">Private</span><span class="dim small">Only people you add can see it.</span></label>
-                <label class="row" style="gap: 8px"><input type="radio" name="vis2" checked><span class="badge info">Public</span><span class="dim small">Anyone can browse it, signed in or not. Only members can push.</span></label>
-              </div>
+                  <label class="row" style="gap: 8px"><input type="radio" name="vis2"><span class="badge plain">Private</span><span class="dim small">Only people you add can see it.</span></label>
+                  <label class="row" style="gap: 8px"><input type="radio" name="vis2" checked><span class="badge info">Public</span><span class="dim small">Anyone can browse it, signed in or not. Only members can push.</span></label>
+                </div>
                 <div class="form-actions"><button class="btn primary" type="submit">Save visibility</button></div>
               </div>
             </div>
