@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 9570e57a-08e4-4e5a-b854-e693d5fd8c3d
-  modified: 2026-12-09T14:00:21.500Z
+  modified: 2026-12-09T14:59:10.725Z
 ---
 
 Owner decisions 2026-12-08 (after using the live admin on Hetzner):
@@ -16,6 +16,7 @@ Owner decisions 2026-12-08 (after using the live admin on Hetzner):
 - Order: admin access UX first, then anonymous browsing of public repos, then remaining portal work.
 - Hetzner: leave as is, no cleanup.
 - 2026-12-09 plan docs/plans/2026-12-08-2245-lore-admin-access-plan.md approved with Q1–Q5 as recommended: preset roles viewer/developer/lead/admin (+creator), declared only when absent; skip auto-detect of repos Swarog never saw; public/private toggle deferred to the anonymous-browsing plan; "Can create repositories" switch = global role repo-creator.
+- 2026-12-09: a deleted declared role (e.g. viewer) comes back on the next lore boot; owner: "zostaw tak jak jest" — accept and document, no deleted-role memory in authz.
 
 **Why:** the first real use of the admin panel failed on usability, not function.
 **How to apply:** the Lore access plan follows these; this overrides the UILayout mockup's global-role + overrides model (update the mockup with the change). Related: [[lore-integration-decisions]], [[follow-uilayout-mockup-faithfully]], [[hetzner-installer-test-host]].
