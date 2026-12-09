@@ -229,6 +229,49 @@ pub fn conformance_revoke_checked_shown_rejected(len: usize) -> bool {
 }
 
 #[doc(hidden)]
+pub fn conformance_grant_global_checked_kind_rejected(len: usize) -> bool {
+    rejected(|s| async move {
+        s.grant_global_checked(long(len), player(), Some(PROBE_ROLE.into()), PROBE_ROLE.into()).await
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_grant_global_checked_principal_id_rejected(len: usize) -> bool {
+    rejected(|s| async move {
+        s.grant_global_checked(PROBE_KIND.into(), client_of(len), None, PROBE_ROLE.into()).await
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_grant_global_checked_expected_rejected(len: usize) -> bool {
+    rejected(|s| async move {
+        s.grant_global_checked(PROBE_KIND.into(), player(), Some(long(len)), PROBE_ROLE.into()).await
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_grant_global_checked_role_rejected(len: usize) -> bool {
+    rejected(|s| async move {
+        s.grant_global_checked(PROBE_KIND.into(), player(), Some(PROBE_ROLE.into()), long(len)).await
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_revoke_global_checked_kind_rejected(len: usize) -> bool {
+    rejected(|s| async move { s.revoke_global_checked(long(len), player(), PROBE_ROLE.into()).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_revoke_global_checked_principal_id_rejected(len: usize) -> bool {
+    rejected(|s| async move { s.revoke_global_checked(PROBE_KIND.into(), client_of(len), PROBE_ROLE.into()).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_revoke_global_checked_shown_rejected(len: usize) -> bool {
+    rejected(|s| async move { s.revoke_global_checked(PROBE_KIND.into(), player(), long(len)).await })
+}
+
+#[doc(hidden)]
 pub fn conformance_drop_resource_kind_rejected(len: usize) -> bool {
     rejected(|s| async move { s.drop_resource(long(len), PROBE_RESOURCE.into()).await })
 }
@@ -290,6 +333,16 @@ pub fn conformance_grants_of_principal_id_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_grants_of_cursor_rejected(len: usize) -> bool {
     cursor_rejected(|s| async move { s.grants_of(player(), PROBE_KIND.into(), Some(long(len)), 1).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_global_role_kind_rejected(len: usize) -> bool {
+    rejected(|s| async move { s.global_role(player(), long(len)).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_global_role_principal_id_rejected(len: usize) -> bool {
+    rejected(|s| async move { s.global_role(client_of(len), PROBE_KIND.into()).await })
 }
 
 #[doc(hidden)]

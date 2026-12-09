@@ -86,9 +86,11 @@ fn wire_methods_are_distinct_with_their_retry_modes() {
             "authz.declareResourceServer",
             "authz.declareRoles",
             "authz.dropResource",
+            "authz.globalRole",
             "authz.grant",
             "authz.grantChecked",
             "authz.grantCreator",
+            "authz.grantGlobalChecked",
             "authz.grantsOf",
             "authz.holders",
             "authz.holdersOfKind",
@@ -96,11 +98,12 @@ fn wire_methods_are_distinct_with_their_retry_modes() {
             "authz.resourcesFor",
             "authz.revoke",
             "authz.revokeChecked",
+            "authz.revokeGlobalChecked",
             "authz.roles",
         ]
     );
     // The checked writes refuse a replay of a landed call, so they must not be replayed.
-    let never = ["authz.grantChecked", "authz.revokeChecked"];
+    let never = ["authz.grantChecked", "authz.revokeChecked", "authz.grantGlobalChecked", "authz.revokeGlobalChecked"];
     for op in &ops {
         if never.contains(&op.method) {
             assert!(matches!(op.retry_mode, RetryMode::Never), "{} is #[retry_safe]", op.method);

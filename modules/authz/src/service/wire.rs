@@ -153,6 +153,20 @@ impl AuthzWrite for Service {
         self.revoke_checked_role(&kind, &resource, &principal, &shown).await
     }
 
+    async fn grant_global_checked(
+        &self,
+        kind: String,
+        principal: Principal,
+        expected: Option<String>,
+        role: String,
+    ) -> Result<(), Error> {
+        self.grant_global_checked_role(&kind, &principal, expected, &role).await
+    }
+
+    async fn revoke_global_checked(&self, kind: String, principal: Principal, shown: String) -> Result<(), Error> {
+        self.revoke_global_checked_role(&kind, &principal, &shown).await
+    }
+
     async fn grant_creator(&self, kind: String, resource: String, principal: Principal) -> Result<(), Error> {
         self.grant_role(kind, resource, principal, None, Held::Any).await
     }
@@ -287,6 +301,13 @@ impl AuthzQuery for Service {
         let next = cut_page(&mut rows, limit).map(|(resource, _)| encode_cursor(GRANTS_OF_CURSOR, &[resource.as_str()]));
         let grants = rows.into_iter().map(|(resource, role)| Grant { resource, role }).collect();
         Ok(GrantsPage { grants, next })
+    }
+
+    async fn global_role(&self, principal: Principal, kind: String) -> Result<Option<String>, Error> {
+        let (principal_kind, principal_id) = query_principal(&principal)?;
+        check_name("kind", &kind)?;
+        self.kind_now(&kind).await?;
+        self.store.global_role_of(&kind, principal_kind, &principal_id).await.map_err(internal)
     }
 
     async fn resource_access(&self, principal: Principal, resource: String) -> Result<ResourceAccess, Error> {

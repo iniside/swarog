@@ -130,6 +130,10 @@ impl AuthzQuery for FakeAuthz {
         unreachable!("the token endpoint asks only resource_access and audience_access")
     }
 
+    async fn global_role(&self, _: Principal, _: String) -> Result<Option<String>, Error> {
+        unreachable!("the token endpoint asks only resource_access and audience_access")
+    }
+
     async fn grants_of(
         &self,
         _: Principal,

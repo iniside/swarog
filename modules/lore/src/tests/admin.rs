@@ -1708,6 +1708,10 @@ impl AuthzQuery for RoleAuthz {
 
     /// As authz: the principal's grants by resource, bytewise, a page after `cursor`'s resource;
     /// two a page, so a caller must follow `next`.
+    async fn global_role(&self, _: Principal, _: String) -> Result<Option<String>, Error> {
+        unreachable!("the admin tests ask for no global role")
+    }
+
     async fn grants_of(
         &self,
         principal: Principal,
@@ -1747,6 +1751,14 @@ impl AuthzWrite for RoleAuthz {
 
     async fn revoke(&self, _: String, _: String, _: Principal) -> Result<(), Error> {
         unreachable!("the Access tab writes only checked revokes")
+    }
+
+    async fn grant_global_checked(&self, _: String, _: Principal, _: Option<String>, _: String) -> Result<(), Error> {
+        unreachable!("the admin tests write no global role")
+    }
+
+    async fn revoke_global_checked(&self, _: String, _: Principal, _: String) -> Result<(), Error> {
+        unreachable!("the admin tests write no global role")
     }
 
     async fn grant_creator(&self, _: String, _: String, _: Principal) -> Result<(), Error> {

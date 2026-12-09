@@ -93,7 +93,8 @@ fn action_set(mut actions: Vec<String>) -> Result<Vec<String>, Error> {
     Ok(actions)
 }
 
-/// What a grant write checks the principal's current role on the resource against.
+/// What a grant write checks the principal's current role on the resource (or a global role
+/// write its global role on the kind) against.
 pub(crate) enum Held {
     /// Nothing: the write replaces whatever role the principal holds.
     Any,
@@ -664,7 +665,7 @@ impl Service {
     /// Gives `principal` the role `role` on the whole kind, replacing its global role; checked
     /// as [`AuthzWrite::grant`] checks a grant, without a resource.
     pub async fn set_global_role(&self, kind: &str, principal: &Principal, role: &str) -> Result<(), Error> {
-        self.write_global_role(kind, principal, role, None).await
+        self.write_global_role(kind, principal, role, Held::Any).await.map(drop)
     }
 
     /// As [`Self::set_global_role`] for the client `client_id`, without asking accounts'
@@ -679,7 +680,9 @@ impl Service {
     ) -> Result<(), OperatorGrantError> {
         let principal = Principal { kind: PrincipalKind::Client, id: client_id.to_string() };
         let stored = match global_role_args(kind, &principal, role) {
-            Ok((principal_kind, id)) => self.store_global_role(kind, principal_kind, &id, role, None).await,
+            Ok((principal_kind, id)) => {
+                self.store_global_role(kind, principal_kind, &id, role, &Held::Any).await.map(drop)
+            }
             Err(e) => Err(e),
         };
         stored.map_err(|e| match (e.status, e.msg.as_str()) {
@@ -697,33 +700,73 @@ impl Service {
         shown: &str,
         role: &str,
     ) -> Result<(), Error> {
-        self.write_global_role(kind, principal, role, Some(shown)).await
+        if self.write_global_role(kind, principal, role, Held::Role(shown.to_string())).await? {
+            Ok(())
+        } else {
+            Err(Error::conflict(ROW_CHANGED))
+        }
     }
 
-    /// Upserts the global role, or with `shown` changes it in the checked transaction only
-    /// while it is `shown`.
+    /// [`AuthzWrite::grant_global_checked`]: with `expected` None the global role is written only
+    /// when the principal holds none, with `Some(r)` only while it is `r`.
+    pub(crate) async fn grant_global_checked_role(
+        &self,
+        kind: &str,
+        principal: &Principal,
+        expected: Option<String>,
+        role: &str,
+    ) -> Result<(), Error> {
+        let held = expected.map_or(Held::Nothing, Held::Role);
+        let code = if matches!(held, Held::Nothing) { ALREADY_GRANTED } else { GRANT_CHANGED };
+        if self.write_global_role(kind, principal, role, held).await? {
+            Ok(())
+        } else {
+            Err(Error::conflict(code))
+        }
+    }
+
+    /// [`AuthzWrite::revoke_global_checked`]: the global role goes only while it is `shown`.
+    pub(crate) async fn revoke_global_checked_role(
+        &self,
+        kind: &str,
+        principal: &Principal,
+        shown: &str,
+    ) -> Result<(), Error> {
+        check_name("shown", shown)?;
+        if self.delete_global_role(kind, principal, Some(shown)).await? {
+            Ok(())
+        } else {
+            Err(Error::conflict(GRANT_CHANGED))
+        }
+    }
+
+    /// Writes the global role checked against `held` (an `expected` role failing [`check_name`]
+    /// is Invalid, with the other arguments), after the principal check; whether it wrote.
     async fn write_global_role(
         &self,
         kind: &str,
         principal: &Principal,
         role: &str,
-        shown: Option<&str>,
-    ) -> Result<(), Error> {
+        held: Held,
+    ) -> Result<bool, Error> {
         let (principal_kind, principal_id) = global_role_args(kind, principal, role)?;
+        if let Held::Role(expected) = &held {
+            check_name("expected", expected)?;
+        }
         self.require_principal(principal_kind, &principal_id).await?;
-        self.store_global_role(kind, principal_kind, &principal_id, role, shown).await
+        self.store_global_role(kind, principal_kind, &principal_id, role, &held).await
     }
 
     /// [`Self::write_global_role`] after its argument and principal checks: the locked, checked
-    /// transaction.
+    /// transaction; whether it wrote (a write `held` does not match writes nothing).
     async fn store_global_role(
         &self,
         kind: &str,
         principal_kind: PrincipalKind,
         principal_id: &str,
         role: &str,
-        shown: Option<&str>,
-    ) -> Result<(), Error> {
+        held: &Held,
+    ) -> Result<bool, Error> {
         let stored = stored_kind(principal_kind);
         let mut tx = self.begin().await?;
         let principal_lock = principal_lock_key(principal_kind, principal_id);
@@ -731,24 +774,30 @@ impl Service {
         self.kind_in(&mut tx, kind, Lock::None).await?;
         self.hold_role(&mut tx, kind, role).await?;
         self.refuse_purged(&mut tx, principal_kind, principal_id).await?;
-        match shown {
-            None => self
+        let wrote = match held {
+            Held::Any => {
+                self.store
+                    .upsert_global_role_tx(&mut tx, kind, stored, principal_id, role)
+                    .await
+                    .map_err(internal)?;
+                true
+            }
+            Held::Nothing => self
                 .store
-                .upsert_global_role_tx(&mut tx, kind, stored, principal_id, role)
+                .insert_global_role_absent_tx(&mut tx, kind, stored, principal_id, role)
                 .await
                 .map_err(internal)?,
-            Some(shown) => {
-                if !self
-                    .store
-                    .change_global_role_tx(&mut tx, kind, stored, principal_id, shown, role)
-                    .await
-                    .map_err(internal)?
-                {
-                    return Err(Error::conflict(ROW_CHANGED));
-                }
-            }
+            Held::Role(shown) => self
+                .store
+                .change_global_role_tx(&mut tx, kind, stored, principal_id, shown, role)
+                .await
+                .map_err(internal)?,
+        };
+        if !wrote {
+            return Ok(false);
         }
-        tx.commit().await.map_err(internal)
+        tx.commit().await.map_err(internal)?;
+        Ok(true)
     }
 
     /// Removes `principal`'s global role on `kind`; removing an absent one is Ok.

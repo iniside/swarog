@@ -102,11 +102,11 @@ pub const UNKNOWN_ROLE: &str = "authz: unknown role";
 pub const MALFORMED_PLAYER_ID: &str = "authz: malformed player id";
 /// Conflict: the resource was dropped; its id is never reusable.
 pub const RESOURCE_DROPPED: &str = "authz: resource dropped";
-/// Conflict: [`AuthzWrite::grant_checked`] expected no role, and the principal holds one on the
-/// resource.
+/// Conflict: [`AuthzWrite::grant_checked`] or [`AuthzWrite::grant_global_checked`] expected no
+/// role, and the principal holds one on the resource, or a global one on the kind.
 pub const ALREADY_GRANTED: &str = "authz: already granted";
-/// Conflict: the principal's role on the resource is not the one a checked write expected, or
-/// it holds none there.
+/// Conflict: the principal's role on the resource (or its global role on the kind) is not the one
+/// a checked write expected, or it holds none there.
 pub const GRANT_CHANGED: &str = "authz: grant changed";
 /// Invalid: an edit of a `full_catalog` role, whose actions are the kind's whole current catalog.
 pub const FULL_CATALOG_ROLE: &str = "authz: full catalog role";
@@ -434,6 +434,39 @@ pub trait AuthzWrite: Send + Sync {
         shown: String,
     ) -> Result<(), Error>;
 
+    /// Gives `principal` the global role `role` on `kind`, checked against the global role it
+    /// holds there, in the one transaction: with `expected` None it writes only when the principal
+    /// holds no global role on the kind; with `Some(r)` it replaces the global role only while it
+    /// is `r`. None meeting any global role, `role` itself included, is Conflict
+    /// [`ALREADY_GRANTED`]; `Some(r)` meeting another global role, or none, is Conflict
+    /// [`GRANT_CHANGED`], even when the role held is now `role`; a refused call writes nothing.
+    /// Its checks run as [`AuthzWrite::grant`]'s, in the same order, without a resource: an
+    /// `expected` failing [`check_name`] is Invalid, checked with `role`; a principal accounts
+    /// does not know is NotFound [`UNKNOWN_PLAYER`] or [`UNKNOWN_CLIENT`] (an outage is
+    /// Unavailable) before an undeclared kind is NotFound [`UNKNOWN_KIND`] and a role the kind
+    /// lacks NotFound [`UNKNOWN_ROLE`]; a deleted player is Conflict [`PLAYER_DELETED`] and a
+    /// deleted client Conflict [`CLIENT_DELETED`]. Not retry-safe, as
+    /// [`AuthzWrite::grant_checked`]: a lost answer reaches the caller as Unavailable.
+    async fn grant_global_checked(
+        &self,
+        kind: String,
+        principal: Principal,
+        expected: Option<String>,
+        role: String,
+    ) -> Result<(), Error>;
+
+    /// Removes `principal`'s global role on `kind` only while it is `shown`, in the one
+    /// statement: another global role is Conflict [`GRANT_CHANGED`] and keeps it, and none is
+    /// Conflict [`GRANT_CHANGED`] too. A `shown` failing [`check_name`] is Invalid, checked
+    /// before the kind; an undeclared kind is NotFound [`UNKNOWN_KIND`]. It asks accounts
+    /// nothing. Not retry-safe, as [`AuthzWrite::grant_checked`].
+    async fn revoke_global_checked(
+        &self,
+        kind: String,
+        principal: Principal,
+        shown: String,
+    ) -> Result<(), Error>;
+
     /// Gives `principal` the kind's creator role on `resource`, as [`AuthzWrite::grant`] does
     /// with that role, with the same answers: the principal check runs first, so an unknown
     /// player is NotFound [`UNKNOWN_PLAYER`] and an unknown client NotFound [`UNKNOWN_CLIENT`]
@@ -525,6 +558,13 @@ pub trait AuthzQuery: Send + Sync {
         cursor: Option<String>,
         limit: u32,
     ) -> Result<GrantsPage, Error>;
+
+    /// The global role `principal` holds on `kind`, if any; a player or client authz has recorded
+    /// as deleted answers None. Checked first, as [`AuthzQuery::grants_of`] checks it: a
+    /// `principal.id` over [`MAX_PRINCIPAL_ID_BYTES`] or a `User` id that is not a player uuid
+    /// ([`MALFORMED_PLAYER_ID`]) is Invalid; an undeclared kind is NotFound [`UNKNOWN_KIND`].
+    #[retry_safe]
+    async fn global_role(&self, principal: Principal, kind: String) -> Result<Option<String>, Error>;
 
     /// What `principal` may get for `resource`: [`ResourceAccess::NotAResource`] when no
     /// declared server's template admits it. Else the actions `principal` holds on the id's

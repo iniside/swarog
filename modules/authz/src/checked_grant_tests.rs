@@ -1,9 +1,11 @@
-//! `AuthzWrite::grant_checked` and `revoke_checked`: each writes only while the principal's
-//! role on the resource is the one the caller expected, and otherwise answers its named
-//! Conflict and keeps the role, even when the role held is already the one the call asked for.
+//! `AuthzWrite::grant_checked` and `revoke_checked`, and their global-role pair
+//! `grant_global_checked` and `revoke_global_checked`: each writes only while the principal's
+//! role on the resource (or its global role on the kind) is the one the caller expected, and
+//! otherwise answers its named Conflict and keeps the role, even when the role held is already
+//! the one the call asked for. `AuthzQuery::global_role` reads the global role.
 
 use super::*;
-use authzapi::{AuthzWrite, ALREADY_GRANTED, GRANT_CHANGED, RESOURCE_DROPPED, UNKNOWN_ROLE};
+use authzapi::{AuthzQuery, AuthzWrite, ALREADY_GRANTED, GRANT_CHANGED, RESOURCE_DROPPED, UNKNOWN_ROLE};
 
 #[tokio::test]
 async fn grant_checked_writes_only_over_the_expected_role() {
@@ -76,4 +78,127 @@ async fn revoke_checked_removes_only_the_shown_role() {
     let unknown = svc.revoke_checked(undeclared, "r1".into(), user(&a), "reader".into()).await;
     expect_err(unknown, Status::NotFound, UNKNOWN_KIND);
     cleanup(&pool, &[&kind], &[&a, &b]).await;
+}
+
+#[tokio::test]
+async fn grant_global_checked_writes_only_over_the_expected_role() {
+    let Some(pool) = test_pool().await else { return };
+    let (a, b, stranger) = (unique_player(&pool).await, unique_player(&pool).await, unique_player(&pool).await);
+    let (_ctx, svc) = wired(&pool, Some(&[&a, &b])).await;
+    let kind = unique_kind(&pool, "ggc").await;
+    declare(&svc, &kind, &["read", "write"]).await;
+    svc.create_role(&kind, "reader", strings(&["read"])).await.unwrap();
+    svc.create_role(&kind, "writer", strings(&["read", "write"])).await.unwrap();
+    let checked = |who: &str, expected: Option<&str>, role: &str| {
+        svc.grant_global_checked(kind.clone(), user(who), expected.map(String::from), role.into())
+    };
+
+    // Absent: expected None inserts; a second None meets the global role and keeps it, the
+    // same role included.
+    checked(&a, None, "reader").await.unwrap();
+    assert_eq!(global_of(&pool, &kind, &a).await.as_deref(), Some("reader"));
+    expect_err(checked(&a, None, "writer").await, Status::Conflict, ALREADY_GRANTED);
+    expect_err(checked(&a, None, "reader").await, Status::Conflict, ALREADY_GRANTED);
+    assert_eq!(global_of(&pool, &kind, &a).await.as_deref(), Some("reader"));
+
+    // Held: the expected role is replaced; a stale one is refused and the role stays, even
+    // when the role held is the one asked for.
+    checked(&a, Some("reader"), "writer").await.unwrap();
+    assert_eq!(global_of(&pool, &kind, &a).await.as_deref(), Some("writer"));
+    expect_err(checked(&a, Some("reader"), "writer").await, Status::Conflict, GRANT_CHANGED);
+    expect_err(checked(&a, Some("reader"), "reader").await, Status::Conflict, GRANT_CHANGED);
+    assert_eq!(global_of(&pool, &kind, &a).await.as_deref(), Some("writer"));
+
+    // Changed to none: an expected role on a principal with no global role writes nothing.
+    expect_err(checked(&b, Some("reader"), "writer").await, Status::Conflict, GRANT_CHANGED);
+    assert_eq!(global_of(&pool, &kind, &b).await, None);
+
+    // `grant`'s own checks, in its order: the principal before the kind, then the role.
+    expect_invalid(checked(&b, Some("Not A Name"), "reader").await);
+    let undeclared = unique_kind(&pool, "ggc").await;
+    let unknown_first = svc.grant_global_checked(undeclared.clone(), user(&stranger), None, "reader".into()).await;
+    expect_err(unknown_first, Status::NotFound, UNKNOWN_PLAYER);
+    let no_kind = svc.grant_global_checked(undeclared, user(&b), None, "reader".into()).await;
+    expect_err(no_kind, Status::NotFound, UNKNOWN_KIND);
+    expect_err(checked(&b, None, "nope").await, Status::NotFound, UNKNOWN_ROLE);
+    assert_eq!(global_of(&pool, &kind, &b).await, None);
+    cleanup(&pool, &[&kind], &[&a, &b]).await;
+}
+
+#[tokio::test]
+async fn revoke_global_checked_removes_only_the_shown_role() {
+    let Some(pool) = test_pool().await else { return };
+    let (a, b) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (_ctx, svc) = wired(&pool, Some(&[&a, &b])).await;
+    let kind = unique_kind(&pool, "rgc").await;
+    declare(&svc, &kind, &["read", "write"]).await;
+    svc.create_role(&kind, "reader", strings(&["read"])).await.unwrap();
+    svc.create_role(&kind, "writer", strings(&["read", "write"])).await.unwrap();
+    svc.set_global_role(&kind, &user(&a), "writer").await.unwrap();
+    let revoke = |who: &str, shown: &str| svc.revoke_global_checked(kind.clone(), user(who), shown.into());
+
+    // Changed: another role is refused and kept.
+    expect_err(revoke(&a, "reader").await, Status::Conflict, GRANT_CHANGED);
+    assert_eq!(global_of(&pool, &kind, &a).await.as_deref(), Some("writer"));
+    // Held: the shown role goes.
+    revoke(&a, "writer").await.unwrap();
+    assert_eq!(global_of(&pool, &kind, &a).await, None);
+    // Absent: a repeat of the landed revoke, or a principal with no global role, is refused.
+    expect_err(revoke(&a, "writer").await, Status::Conflict, GRANT_CHANGED);
+    expect_err(revoke(&b, "reader").await, Status::Conflict, GRANT_CHANGED);
+
+    expect_invalid(revoke(&a, "Not A Name").await);
+    let undeclared = unique_kind(&pool, "rgc").await;
+    let unknown = svc.revoke_global_checked(undeclared, user(&a), "reader".into()).await;
+    expect_err(unknown, Status::NotFound, UNKNOWN_KIND);
+    cleanup(&pool, &[&kind], &[&a, &b]).await;
+}
+
+#[tokio::test]
+async fn global_role_reads_the_principals_global_role() {
+    let Some(pool) = test_pool().await else { return };
+    let a = unique_player(&pool).await;
+    let (_ctx, svc) = wired(&pool, Some(&[&a])).await;
+    let kind = unique_kind(&pool, "gr").await;
+    declare(&svc, &kind, &["read"]).await;
+    svc.create_role(&kind, "reader", strings(&["read"])).await.unwrap();
+
+    assert_eq!(svc.global_role(user(&a), kind.clone()).await.unwrap(), None);
+    // A grant on one resource is not a global role.
+    grant(&svc, &kind, "r1", &a, "reader").await.unwrap();
+    assert_eq!(svc.global_role(user(&a), kind.clone()).await.unwrap(), None);
+    svc.set_global_role(&kind, &user(&a), "reader").await.unwrap();
+    assert_eq!(svc.global_role(user(&a), kind.clone()).await.unwrap().as_deref(), Some("reader"));
+    // The uppercase spelling of the uuid names the same player.
+    let upper = svc.global_role(user(&a.to_uppercase()), kind.clone()).await.unwrap();
+    assert_eq!(upper.as_deref(), Some("reader"));
+
+    expect_invalid(svc.global_role(user("not-a-uuid"), kind.clone()).await);
+    expect_invalid(svc.global_role(client(&"c".repeat(MAX_PRINCIPAL_ID_BYTES + 1)), kind.clone()).await);
+    expect_invalid(svc.global_role(user(&a), "Not A Name".into()).await);
+    let undeclared = unique_kind(&pool, "gr").await;
+    expect_err(svc.global_role(user(&a), undeclared).await, Status::NotFound, UNKNOWN_KIND);
+    cleanup(&pool, &[&kind], &[&a]).await;
+}
+
+/// A deleted player: the checked global grant is refused, and its global role, until the sweep
+/// takes it, reads as none.
+#[tokio::test]
+async fn a_deleted_player_has_no_global_role() {
+    let Some(pool) = test_pool().await else { return };
+    let _purge = PURGE_LOCK.lock().await;
+    let (gone, fresh) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (_ctx, svc) = wired(&pool, Some(&[&gone, &fresh])).await;
+    let kind = unique_kind(&pool, "grdel").await;
+    declare(&svc, &kind, &["read"]).await;
+    svc.set_global_role(&kind, &user(&gone), CREATOR_ROLE).await.unwrap();
+    plant_purged(&pool, &gone).await;
+    plant_purged(&pool, &fresh).await;
+
+    assert_eq!(svc.global_role(user(&gone), kind.clone()).await.unwrap(), None);
+    assert_eq!(global_of(&pool, &kind, &gone).await.as_deref(), Some(CREATOR_ROLE));
+    let refused = svc.grant_global_checked(kind.clone(), user(&fresh), None, CREATOR_ROLE.into()).await;
+    expect_err(refused, Status::Conflict, PLAYER_DELETED);
+    assert_eq!(global_of(&pool, &kind, &fresh).await, None);
+    cleanup(&pool, &[&kind], &[&gone, &fresh]).await;
 }

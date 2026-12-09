@@ -79,6 +79,10 @@ impl AuthzQuery for Query {
         unreachable!("the tests ask only resource_access, audience_access and roles")
     }
 
+    async fn global_role(&self, _: Principal, _: String) -> Result<Option<String>, Error> {
+        unreachable!("these tests ask for no global role")
+    }
+
     async fn grants_of(
         &self,
         principal: Principal,

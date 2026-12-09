@@ -107,6 +107,14 @@ impl AuthzWrite for NoAuthz {
         Err(Error::unavailable("no authz in the conformance run"))
     }
 
+    async fn grant_global_checked(&self, _: String, _: Principal, _: Option<String>, _: String) -> Result<(), Error> {
+        Err(Error::unavailable("no authz in the conformance run"))
+    }
+
+    async fn revoke_global_checked(&self, _: String, _: Principal, _: String) -> Result<(), Error> {
+        Err(Error::unavailable("no authz in the conformance run"))
+    }
+
     async fn grant_creator(&self, _: String, _: String, _: Principal) -> Result<(), Error> {
         Err(Error::unavailable("no authz in the conformance run"))
     }
@@ -153,6 +161,10 @@ impl AuthzQuery for NoAuthz {
     }
 
     async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+        Err(Error::unavailable("conformance: no authz"))
+    }
+
+    async fn global_role(&self, _: Principal, _: String) -> Result<Option<String>, Error> {
         Err(Error::unavailable("conformance: no authz"))
     }
 

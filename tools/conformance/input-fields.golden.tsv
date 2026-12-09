@@ -48,6 +48,9 @@ authz.declareRoles	roles.actions	wire
 authz.declareRoles	roles.name	wire
 authz.dropResource	kind	wire
 authz.dropResource	resource	wire
+authz.globalRole	kind	wire
+authz.globalRole	principal.id	wire
+authz.globalRole	principal.kind	wire
 authz.grant	kind	wire
 authz.grant	principal.id	wire
 authz.grant	principal.kind	wire
@@ -63,6 +66,11 @@ authz.grantCreator	kind	wire
 authz.grantCreator	principal.id	wire
 authz.grantCreator	principal.kind	wire
 authz.grantCreator	resource	wire
+authz.grantGlobalChecked	expected	wire
+authz.grantGlobalChecked	kind	wire
+authz.grantGlobalChecked	principal.id	wire
+authz.grantGlobalChecked	principal.kind	wire
+authz.grantGlobalChecked	role	wire
 authz.grantsOf	cursor	wire
 authz.grantsOf	kind	wire
 authz.grantsOf	principal.id	wire
@@ -89,6 +97,10 @@ authz.revokeChecked	principal.id	wire
 authz.revokeChecked	principal.kind	wire
 authz.revokeChecked	resource	wire
 authz.revokeChecked	shown	wire
+authz.revokeGlobalChecked	kind	wire
+authz.revokeGlobalChecked	principal.id	wire
+authz.revokeGlobalChecked	principal.kind	wire
+authz.revokeGlobalChecked	shown	wire
 authz.roles	kind	wire
 characters.create	class	external
 characters.create	name	external

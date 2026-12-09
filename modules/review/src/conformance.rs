@@ -57,6 +57,10 @@ impl AuthzQuery for DownAuthz {
         Err(Error::unavailable("conformance: authz down"))
     }
 
+    async fn global_role(&self, _: Principal, _: String) -> Result<Option<String>, Error> {
+        Err(Error::unavailable("conformance: authz down"))
+    }
+
     async fn grants_of(
         &self,
         _: Principal,

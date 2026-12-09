@@ -128,6 +128,16 @@ async fn every_op_crosses_the_edge_with_its_answer() {
     assert_eq!(grant_of(&pool, &kind, "r3", &a).await, None);
     let absent = wire.write.revoke_checked(kind.clone(), "r3".into(), user(&a), "reader".into()).await.unwrap_err();
     assert_eq!((absent.status, absent.msg.as_str()), (Status::Conflict, authzapi::GRANT_CHANGED));
+    // The checked global pair and the global role read cross too, a refusal with its code.
+    assert_eq!(wire.query.global_role(user(&a), kind.clone()).await.unwrap(), None);
+    wire.write.grant_global_checked(kind.clone(), user(&a), None, "viewer".into()).await.unwrap();
+    assert_eq!(wire.query.global_role(user(&a), kind.clone()).await.unwrap().as_deref(), Some("viewer"));
+    let held = wire.write.grant_global_checked(kind.clone(), user(&a), None, "reader".into()).await.unwrap_err();
+    assert_eq!((held.status, held.msg.as_str()), (Status::Conflict, authzapi::ALREADY_GRANTED));
+    let shown = wire.write.revoke_global_checked(kind.clone(), user(&a), "reader".into()).await.unwrap_err();
+    assert_eq!((shown.status, shown.msg.as_str()), (Status::Conflict, authzapi::GRANT_CHANGED));
+    wire.write.revoke_global_checked(kind.clone(), user(&a), "viewer".into()).await.unwrap();
+    assert_eq!(wire.query.global_role(user(&a), kind.clone()).await.unwrap(), None);
 
     // AuthzQuery: each answer is the in-process answer, and the expected one.
     let actions = wire.query.actions(user(&a), kind.clone(), Some("r1".into())).await.unwrap();

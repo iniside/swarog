@@ -165,6 +165,10 @@ impl AuthzQuery for FakeAuthz {
         unreachable!("review asks for no holders")
     }
 
+    async fn global_role(&self, _: Principal, _: String) -> Result<Option<String>, Error> {
+        unreachable!("review asks for no global role")
+    }
+
     async fn grants_of(
         &self,
         _: Principal,

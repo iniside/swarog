@@ -200,6 +200,14 @@ impl AuthzWrite for Unused {
         unreachable!("the kind loop writes no grant")
     }
 
+    async fn grant_global_checked(&self, _: String, _: Principal, _: Option<String>, _: String) -> Result<(), Error> {
+        unreachable!("these fakes write no global role")
+    }
+
+    async fn revoke_global_checked(&self, _: String, _: Principal, _: String) -> Result<(), Error> {
+        unreachable!("these fakes write no global role")
+    }
+
     async fn grant_creator(&self, _: String, _: String, _: Principal) -> Result<(), Error> {
         unreachable!("the kind loop writes no grant")
     }
@@ -229,6 +237,10 @@ impl AuthzQuery for Unused {
 
     async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
         unreachable!("the kind loop asks nothing")
+    }
+
+    async fn global_role(&self, _: Principal, _: String) -> Result<Option<String>, Error> {
+        unreachable!("these fakes ask for no global role")
     }
 
     async fn grants_of(
@@ -816,6 +828,14 @@ impl AuthzWrite for FakeAuthz {
         unreachable!("the registry revokes nothing")
     }
 
+    async fn grant_global_checked(&self, _: String, _: Principal, _: Option<String>, _: String) -> Result<(), Error> {
+        unreachable!("these fakes write no global role")
+    }
+
+    async fn revoke_global_checked(&self, _: String, _: Principal, _: String) -> Result<(), Error> {
+        unreachable!("these fakes write no global role")
+    }
+
     async fn grant_creator(&self, kind: String, resource: String, principal: Principal) -> Result<(), Error> {
         assert_eq!(kind, KIND);
         let gate = self.gate.lock().unwrap().take();
@@ -911,6 +931,10 @@ impl AuthzQuery for FakeAuthz {
 
     async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
         unreachable!("the registry asks for no holders of the kind")
+    }
+
+    async fn global_role(&self, _: Principal, _: String) -> Result<Option<String>, Error> {
+        unreachable!("these fakes ask for no global role")
     }
 
     async fn grants_of(
