@@ -89,9 +89,10 @@ the C# client; weles; admincheck.
 
 ## Invariants
 
-- **I1.** A repository is public exactly when the anonymous client holds role `viewer` on its resource. Nothing
-  else stores visibility.
-- **I2.** The toggle grants only `viewer`, never a role with write actions, through `grant_checked` /
+- **I1.** A repository is public exactly when the anonymous client holds role `public-viewer` on its resource
+  (owner 2026-12-09: a dedicated role, not `viewer`; Step 4b). Nothing else stores visibility.
+- **I2.** The toggle grants only `public-viewer`, never a role with write actions (the panel refuses Make public
+  while that role holds any action beyond `read` and `presign`), through `grant_checked` /
   `revoke_checked` against the state the form showed; a changed state asks the operator to reload. When the
   anonymous client holds another role there (set on the authz page), the panel names that role and the toggle
   refuses, as `GLOBAL_ROLE_MANAGED` does for the creator switch.
@@ -174,6 +175,24 @@ the C# client; weles; admincheck.
 - (c) No new lore event: the authz write is not in a lore transaction, and the operator's change is already the
   durable `admin.action`. (This narrows the roadmap's "each change is a `lore.repository_changed`" for this one
   write; see Q1.)
+- (d) `[core-implementer]`, opus, effort medium.
+
+### Step 4b: dedicated `public-viewer` role
+
+Owner decision 2026-12-09 (Step 4 review, structural finding on I2): public visibility uses its own role, so editing
+`viewer` never widens anonymous access. Whether `viewer` itself may gain write actions stays an operator rule, no code.
+
+- (a) `modules/lore/src/catalog.rs`: lore declares `public-viewer` (`read`, `presign`) with its other roles, only
+  when absent, like the presets. `modules/lore/src/admin.rs`: `PUBLIC_ROLE` becomes `public-viewer`; the role choice of
+  Add User… / Change role… / Add Repository… leaves it out, as it does `repo-creator`. The Visibility panel reads
+  `roles(lore)`: while `public-viewer` is absent or holds any action beyond `read` and `presign`, Make public is
+  refused with a state naming the extra actions (Make private still works); the anonymous client holding `viewer` or
+  any other role is the existing `VISIBILITY_MANAGED` state. The Visibility column reads `public-viewer`.
+- (b) After step 4; before step 7.
+- (c) Tests in `modules/lore/src/tests/admin.rs`: Make public grants `public-viewer`; a widened role refuses and writes
+  nothing; Make private still revokes; the role is not offered in the three role choices; the declared roles include it.
+  Docs: `docs/reference/lore.md`, the lore bullet of `.claude/rules/domain-modules.md`, `docs/reference/lore-portal.md`,
+  the comment at `scripts/lore-install.sh:264`, the `modules/lore/src/lib.rs` header.
 - (d) `[core-implementer]`, opus, effort medium.
 
 ### Step 5a: portal anonymous data path

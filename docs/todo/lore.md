@@ -1,6 +1,6 @@
 # Lore
 
-Last updated: 2026-12-08
+Last updated: 2026-12-09
 
 ## In progress
 
@@ -60,6 +60,16 @@ _None._
   `ACCOUNTS_OPEN_REGISTRATION`, default off (`modules/accounts/src/lib.rs:580`). Not checked: whether the accounts
   OIDC sign-in page links to registration when the flag is on. Production-grade sign-up (email verification, password
   reset, throttling) is a separate tracker row (`docs/roadmap/feature-tracker.md:144`).
+
+### Known limits (lore-anonymous-browsing step 5b)
+
+- [ ] **Repositories list misses mockup columns**
+  `UILayout/portal/repositories.html:85` and `repositories-anon.html:58` show Last push, Open merge requests, Locks,
+  a name filter, filter chips and "Sorted by last push"; the portal list has none of them, signed in or not. Owner
+  2026-12-09: a later portal plan implements them.
+- [ ] **Signed-out not-found state lacks the mockup's lock icon and panel head**
+  The "not found, signed out" cell of `UILayout/portal/states.html` has a lock icon and a "Repository" panel head;
+  `portal/src/templates/state.html` keeps its generic icon. Owner 2026-12-09: with the plan above.
 
 ### Known limits (lore-portal-login-browse step 5)
 
