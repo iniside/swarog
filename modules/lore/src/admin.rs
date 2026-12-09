@@ -313,12 +313,12 @@ impl LoreAdmin {
         LoreAdmin { pool, access, bridge, client: LazyClient::default(), health, lead: None, clone_host, public_client: None }
     }
 
-    /// Shows the streams of the bridge whose lead `lead` records.
     /// The provider with `client` as the anonymous client of the Visibility panel and column.
     pub(crate) fn with_public_client(self, client: Option<String>) -> LoreAdmin {
         LoreAdmin { public_client: client, ..self }
     }
 
+    /// Shows the streams of the bridge whose lead `lead` records.
     pub(crate) fn leading_by(self, lead: Arc<Health>) -> LoreAdmin {
         LoreAdmin { lead: Some(lead), ..self }
     }
