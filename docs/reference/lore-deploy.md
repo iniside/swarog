@@ -43,14 +43,18 @@ printed. Answers go to `/etc/swarog/install.conf` (mode 600) and are reused on a
    `TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128`, no `TLS_*`, and the Lore keys `ACCOUNTS_OIDC_ISSUER`,
    `LORE_LOGIN_AUDIENCE=lore-cli`, `LORE_AUDIENCE`, `LORE_RESOURCE_TEMPLATE`, `LORE_ROOT_DOMAINS` (the Swarog domain and
    the gRPC host), `LORE_CLONE_HOST`, `ADMIN_DEPLOYMENT_NAME`, `SWAROG_FEATURES=profile-lore`.
-4. Starts `swarog.service`, then creates three OIDC clients with `accountsctl create-client` and records them in
+4. Starts `swarog.service`, then creates four OIDC clients with `accountsctl create-client` and records them in
    `/etc/swarog/clients.conf` (mode 600): the Lore CLI (public, device code), the portal (confidential, redirect
-   `https://<lore-domain>/callback`) and the bridge (confidential, `client_credentials`). A client is created only when
+   `https://<lore-domain>/callback`) the bridge (confidential, `client_credentials`) and the anonymous browsing client (confidential,
+   `client_credentials`, default audience `LORE_AUDIENCE`, no global role: lore's admin visibility toggle grants it
+   per repository). A client is created only when
    the id stored in `clients.conf` no longer exists (`accountsctl client-exists`).
 5. Gives the bridge client the built-in `creator` role on kind `lore` with `authzctl grant-global`, retried for 2
    minutes while lore has not declared the kind yet, writes `/etc/swarog/bridge.env` (`LORE_GRPC_URL`, the bridge
-   client's id and secret, `LORE_GRPC_CA_FILE` when a CA was given) and restarts Swarog.
-6. Writes `/etc/swarog/portal.env` and starts `swarog-portal.service` on `127.0.0.1:8081`. It sets
+   client's id and secret, `LORE_GRPC_CA_FILE` when a CA was given, and `LORE_PUBLIC_CLIENT_ID`, the anonymous client's id,
+   kept here because `swarog.env` is never rewritten) and restarts Swarog.
+6. Writes `/etc/swarog/portal.env` (with `PORTAL_PUBLIC_CLIENT_ID` and `PORTAL_PUBLIC_CLIENT_SECRET`, the anonymous
+   client) and starts `swarog-portal.service` on `127.0.0.1:8081`. It sets
    `PORTAL_LORE_RESOURCE_TEMPLATE`, equal to Swarog's `LORE_RESOURCE_TEMPLATE`; the two must match, see
    [lore-portal](lore-portal.md).
 7. Installs Caddy v2.11.9 into `/usr/local/bin/caddy` from its GitHub release (x86_64 only; SHA-512 checked against

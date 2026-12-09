@@ -238,7 +238,7 @@ portal_text() {
   swarog_env_get id "$cl" PORTAL_CLIENT_ID
   swarog_env_get secret "$cl" PORTAL_CLIENT_SECRET
   swarog_portal_env swarog.example lore.example https://159.69.137.186:41339 159.69.137.186 /etc/swarog/lore-ca.pem \
-    "$id" "$secret" | swarog_write_private "$tmp/etc/portal.env"
+    "$id" "$secret" c_public cs_public | swarog_write_private "$tmp/etc/portal.env"
 }
 portal_text
 want_portal="PORTAL_OIDC_ISSUER=https://swarog.example/accounts/oidc
@@ -251,7 +251,9 @@ PORTAL_LORE_RESOURCE_TEMPLATE=https://swarog.example/lore/repo/{id}
 PORTAL_CLONE_HOST=159.69.137.186
 PORTAL_LISTEN_ADDR=127.0.0.1:8081
 PORTAL_TRUSTED_PROXIES=127.0.0.1,::1
-PORTAL_DEPLOYMENT_NAME=lore.example"
+PORTAL_DEPLOYMENT_NAME=lore.example
+PORTAL_PUBLIC_CLIENT_ID=c_public
+PORTAL_PUBLIC_CLIENT_SECRET=cs_public"
 expect "portal.env text" "$(cat "$tmp/etc/portal.env")" "$want_portal"
 printf 'client_id=c_portal2\nclient_secret=cs_two\n' >"$tmp/out"
 swarog_record_client "$cl" PORTAL "$tmp/out" 1 || fail "recording the recreated portal client"
@@ -276,9 +278,10 @@ if swarog_record_client "$cl" BRIDGE "$tmp/out" 1 2>/dev/null || [ "$(cksum <"$c
 else
   pass "a confidential client output without a secret is refused, clients.conf unchanged"
 fi
-expect "bridge.env without a CA" "$(swarog_bridge_env http://lore.example:41339 "" c_b cs_b)" "LORE_GRPC_URL=http://lore.example:41339
+expect "bridge.env without a CA" "$(swarog_bridge_env http://lore.example:41339 "" c_b cs_b c_pub)" "LORE_GRPC_URL=http://lore.example:41339
 LORE_BRIDGE_CLIENT_ID=c_b
-LORE_BRIDGE_CLIENT_SECRET=cs_b"
+LORE_BRIDGE_CLIENT_SECRET=cs_b
+LORE_PUBLIC_CLIENT_ID=c_pub"
 
 # The units.
 u="$(swarog_service_unit "Swarog" /etc/swarog/swarog.env /etc/swarog/bridge.env /opt/swarog/bin/server postgresql.service)"

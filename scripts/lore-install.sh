@@ -260,13 +260,20 @@ ensure_client PORTAL 1 --name "Lore portal" --confidential --grant authorization
   --grant "$token_exchange" --audience lore-cli --redirect-uri "https://$lore_domain/callback" --scope openid
 ensure_client BRIDGE 1 --name "Lore bridge" --confidential --grant client_credentials \
   --default-audience "$lore_audience"
+# The anonymous browsing client: no global role; the lore admin's visibility
+# toggle grants it viewer per repository. The portal asks for its list token
+# with no audience, so the default audience is Lore's.
+ensure_client PUBLIC 1 --name "Lore portal (anonymous)" --confidential --grant client_credentials \
+  --default-audience "$lore_audience"
 
-cli_id="" portal_id="" portal_secret="" bridge_id="" bridge_secret=""
+cli_id="" portal_id="" portal_secret="" bridge_id="" bridge_secret="" public_id="" public_secret=""
 swarog_env_get cli_id "$clients" LORE_CLI_CLIENT_ID || die "no LORE_CLI_CLIENT_ID in $clients"
 swarog_env_get portal_id "$clients" PORTAL_CLIENT_ID || die "no PORTAL_CLIENT_ID in $clients"
 swarog_env_get portal_secret "$clients" PORTAL_CLIENT_SECRET || die "no PORTAL_CLIENT_SECRET in $clients"
 swarog_env_get bridge_id "$clients" BRIDGE_CLIENT_ID || die "no BRIDGE_CLIENT_ID in $clients"
 swarog_env_get bridge_secret "$clients" BRIDGE_CLIENT_SECRET || die "no BRIDGE_CLIENT_SECRET in $clients"
+swarog_env_get public_id "$clients" PUBLIC_CLIENT_ID || die "no PUBLIC_CLIENT_ID in $clients"
+swarog_env_get public_secret "$clients" PUBLIC_CLIENT_SECRET || die "no PUBLIC_CLIENT_SECRET in $clients"
 
 # The bridge client's global role on kind lore. Exit 3: lore has not declared the
 # kind yet (it does so in the background of start); retried for 2 minutes.
@@ -280,7 +287,7 @@ while :; do
   sleep 5
 done
 echo "lore-install: bridge client $bridge_id holds role creator on kind lore"
-swarog_bridge_env "$grpc_url" "$ca_env" "$bridge_id" "$bridge_secret" \
+swarog_bridge_env "$grpc_url" "$ca_env" "$bridge_id" "$bridge_secret" "$public_id" \
   | swarog_write_private "$bridge_env" || die "writing $bridge_env failed"
 unset bridge_secret
 systemctl restart swarog.service
@@ -290,8 +297,8 @@ swarog_wait_http "swarog after the restart" "http://127.0.0.1:8080/readyz" "jour
 
 # The portal.
 swarog_portal_env "$swarog_domain" "$lore_domain" "$grpc_url" "$lore_host" "$ca_env" "$portal_id" "$portal_secret" \
-  | swarog_write_private "$portal_env" || die "writing $portal_env failed"
-unset portal_secret
+  "$public_id" "$public_secret" | swarog_write_private "$portal_env" || die "writing $portal_env failed"
+unset portal_secret public_secret
 swarog_service_unit "Lore portal" "$portal_env" "" "$bin/portal" "swarog.service" >"$unit_dir/swarog-portal.service.new"
 chmod 644 "$unit_dir/swarog-portal.service.new"
 mv -f "$unit_dir/swarog-portal.service.new" "$unit_dir/swarog-portal.service"

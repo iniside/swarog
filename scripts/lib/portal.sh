@@ -117,7 +117,8 @@ swarog_record_client() {
 }
 
 # swarog_portal_env swarog_domain lore_domain grpc_url lore_host ca_file client_id
-#   client_secret: portal.env, the portal behind the proxy at https://<lore_domain>.
+#   client_secret public_id public_secret: portal.env, the portal behind the proxy
+#   at https://<lore_domain>; public_* is the anonymous browsing client.
 swarog_portal_env() {
   echo "PORTAL_OIDC_ISSUER=https://$1/accounts/oidc"
   echo "PORTAL_OIDC_CLIENT_ID=$6"
@@ -132,10 +133,14 @@ swarog_portal_env() {
   echo "PORTAL_LISTEN_ADDR=127.0.0.1:8081"
   echo "PORTAL_TRUSTED_PROXIES=127.0.0.1,::1"
   echo "PORTAL_DEPLOYMENT_NAME=$2"
+  echo "PORTAL_PUBLIC_CLIENT_ID=$8"
+  echo "PORTAL_PUBLIC_CLIENT_SECRET=$9"
 }
 
-# swarog_bridge_env grpc_url ca_file client_id client_secret: bridge.env, the
-# lore event bridge's variables (the server loads it as an optional env file).
+# swarog_bridge_env grpc_url ca_file client_id client_secret public_id: bridge.env,
+# the server's per-run variables (it loads it as an optional env file): the lore
+# event bridge's, and the anonymous browsing client's id. swarog.env is written
+# once, and a recreated client gets a new id, so the id lives here.
 swarog_bridge_env() {
   echo "LORE_GRPC_URL=$1"
   if [ -n "$2" ]; then
@@ -143,6 +148,7 @@ swarog_bridge_env() {
   fi
   echo "LORE_BRIDGE_CLIENT_ID=$3"
   echo "LORE_BRIDGE_CLIENT_SECRET=$4"
+  echo "LORE_PUBLIC_CLIENT_ID=$5"
 }
 
 # swarog_service_unit description env_file optional_env_file exec after: a

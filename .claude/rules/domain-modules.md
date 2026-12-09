@@ -42,7 +42,8 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   signing out kills it); a second redemption is refused and revokes the first one's tokens.
   A confidential client holds only `authorization_code`, `refresh_token`, `token-exchange` and `client_credentials`
   and the op path refuses it; a client refreshes only its own families. `client_credentials` mints a 15-minute service token
-  (`is_service_account`, no refresh token) whose `resources` come from authz for the client principal;
+  (`is_service_account`, no refresh token) whose `resources` come from authz for the client principal; with an audience,
+  a client that holds the action on at least one resource but no global role gets a list-only token (`resources: []`);
   deleting a client emits durable `client.deleted`; `accounts.client_directory`
   (`accountsapi::ClientDirectory`, wire-only) lets authz check a client principal; `accounts.service_tokens`
   (`accountsapi::ServiceTokens`, wire-only, no `#[http]` so the gateway never takes a client secret) mints that
