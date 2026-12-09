@@ -297,6 +297,13 @@ fn rpc_modules() -> Vec<RpcModule> {
             loreapi::revisions_rpc::describe().ops,
         ),
         (
+            "loreapi::player_rpc",
+            loreapi::player_rpc::route_bindings(),
+            loreapi::player_rpc::wire_ops(),
+            loreapi::player_rpc::body_shapes(),
+            loreapi::player_rpc::describe().ops,
+        ),
+        (
             "controlplane::control_plane_rpc",
             controlplane::control_plane_rpc::route_bindings(),
             controlplane::control_plane_rpc::wire_ops(),

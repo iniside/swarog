@@ -173,6 +173,11 @@ review in the portal); the C# client; weles; admincheck; loreserver changes; ano
   `modules/lore/src/conformance.rs` (review precedent, commit `508fbd39`), the lore entry (`policy.rs:2044`) gaining
   any new env var; the `topiccheck` golden (`tools/topiccheck/src/golden.rs:293`); the public-api baseline. Each
   sub-step one commit.
+- Errata (step 4a implementation): `modules/lore/src/conformance.rs` already existed (the `loreapi::Revisions` and
+  admin-invoke probes), so 4a extends it with the player probes rather than creating it. The topiccheck golden needed
+  a `loreapi::player_rpc` entry (its rpc-module hand-list refused the run without it) and a re-bless of
+  `docs/reference/contract-golden/contracts.txt`; the `apikeys` test at `tests.rs:103` derives from the ops
+  catalog and needed no edit.
 - (d) `[core-implementer]`, opus, effort medium, one per sub-step.
 
 ### Step 5: gateway-svc split wiring

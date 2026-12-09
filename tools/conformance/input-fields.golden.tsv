@@ -167,6 +167,11 @@ inventory.grant	item_id	external
 inventory.listCharacter	character_id	external
 lore.branchHead	branch	wire
 lore.branchHead	repository	wire
+lore.create	description	external
+lore.create	name	external
+lore.delete	confirm_name	external
+lore.delete	repository	external
+lore.list	cursor	external
 lore.mergedHeads	candidates	wire
 lore.mergedHeads	head	wire
 lore.mergedHeads	repository	wire

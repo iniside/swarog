@@ -6,6 +6,11 @@
 //! cap the op passes its checks and answers Unavailable from the missing loreserver; past it
 //! `Invalid` can come only from that field's own check. Deleting the check sends the long value
 //! on to the loreserver call too, and the case goes red.
+//!
+//! Every `loreapi::Player` probe runs the op on a `LorePlayer` with no bridge and an authz that
+//! answers Unavailable, as a player: within the cap `create` and `delete` reach the missing
+//! loreserver and `list` reaches authz, each answering Unavailable; past it only the field's own
+//! check answers `Invalid`.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -15,11 +20,15 @@ use async_trait::async_trait;
 use accountsapi::{ClientDirectory, ClientSummary, Directory, PlayerSummary};
 use authzapi::{Actions, AuthzQuery, AuthzWrite, HoldersPage, Principal, ResourceAccess, Resources, RoleInfo};
 use controlplane::{InvokeCall, Provider as _};
-use loreapi::Revisions;
-use opsapi::Error;
+use loreapi::{Player as _, Revisions};
+use opsapi::{Error, Identity};
 
 use crate::admin::{AccessDeps, LoreAdmin, REPOS_CREATE};
+use crate::client::LazyClient;
+use crate::player::LorePlayer;
 use crate::revisions::LoreRevisions;
+use crate::service::Service;
+use crate::store::Store;
 
 /// A repository or branch id: 16 bytes in lowercase hex.
 #[doc(hidden)]
@@ -30,6 +39,15 @@ pub const REVISION_HEX_BYTES: usize = 64;
 /// The most candidates one `merged_heads` call takes.
 #[doc(hidden)]
 pub const MAX_CANDIDATES: usize = loreapi::MAX_CANDIDATES;
+/// A repository name, as `create` takes it and `delete` compares it.
+#[doc(hidden)]
+pub const MAX_NAME_BYTES: usize = loreapi::MAX_NAME_BYTES;
+/// A repository description `create` takes.
+#[doc(hidden)]
+pub const MAX_DESCRIPTION_BYTES: usize = loreapi::MAX_DESCRIPTION_BYTES;
+/// A `list` cursor.
+#[doc(hidden)]
+pub const MAX_CURSOR_BYTES: usize = loreapi::MAX_CURSOR_BYTES;
 
 /// The cap every `cp.invoke` input value meets before `LoreAdmin::invoke` reads anything.
 #[doc(hidden)]
@@ -83,6 +101,72 @@ pub fn conformance_merged_heads_candidate_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_merged_heads_candidate_count_rejected(count: usize) -> bool {
     rejected(|r| async move { r.merged_heads(id(), revision(), revision(), vec![revision(); count]).await })
+}
+
+/// A `len`-byte name; within the cap `create` answers Unavailable from the missing loreserver.
+#[doc(hidden)]
+pub fn conformance_create_name_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.create(as_player(), "a".repeat(len), String::new(), false).await })
+}
+
+/// A `len`-byte description with a valid name.
+#[doc(hidden)]
+pub fn conformance_create_description_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.create(as_player(), "a".to_string(), "a".repeat(len), false).await })
+}
+
+/// A `len`-digit repository id; at [`ID_HEX_BYTES`] `delete` reaches the missing loreserver.
+#[doc(hidden)]
+pub fn conformance_delete_repository_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.delete(as_player(), hex(len), "a".to_string()).await })
+}
+
+/// A `len`-byte `confirm_name` with a valid repository id.
+#[doc(hidden)]
+pub fn conformance_delete_confirm_name_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.delete(as_player(), id(), "a".repeat(len)).await })
+}
+
+/// A well-formed `len`-byte cursor (the authz-page tag and an inner cursor); within the cap
+/// `list` parses it and asks authz, which answers Unavailable.
+#[doc(hidden)]
+pub fn conformance_list_cursor_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.list(as_player(), format!("o:{}", "a".repeat(len - 2)), 10).await })
+}
+
+fn as_player() -> Identity {
+    Identity::player("conformance")
+}
+
+/// Runs `op` on a `LorePlayer` with no bridge, no reachable database and an authz that answers
+/// Unavailable; true iff it answers `Invalid`.
+fn player_rejected<T, F, Fut>(op: F) -> bool
+where
+    F: FnOnce(LorePlayer) -> Fut,
+    Fut: Future<Output = Result<T, Error>>,
+{
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime");
+    let player = {
+        let _guard = rt.enter();
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(std::time::Duration::from_millis(250))
+            .connect_lazy("postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend?sslmode=disable")
+            .expect("lazy pool from a well-formed DSN");
+        let authz = Arc::new(NoAuthz);
+        LorePlayer {
+            svc: Arc::new(Service::new(pool.clone(), Arc::new(bus::Bus::new()), authz.clone(), authz.clone())),
+            store: Store::new(pool),
+            query: authz.clone(),
+            write: authz,
+            bridge: None,
+            client: LazyClient::default(),
+            public_client: None,
+        }
+    };
+    matches!(rt.block_on(op(player)), Err(e) if e.status == opsapi::Status::Invalid)
 }
 
 /// An authz the invoke probe never reaches.
