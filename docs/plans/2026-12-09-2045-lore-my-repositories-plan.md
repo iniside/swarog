@@ -239,6 +239,9 @@ review in the portal); the C# client; weles; admincheck; loreserver changes; ano
 
 - (a) splitproof: the lore player ops answer through gateway-svc in the split (`list`, `members`, `add_member`,
   `set_visibility` without a loreserver; `create` answers Unavailable without a bridge — I8).
+  Also update `tools/splitproof/src/lore_checks.rs`: `ACTIONS` gains `set-protected` (ten entries, matching
+  `modules/lore/src/catalog.rs` after step 2's 6b270c47), and "nine" becomes "ten" in its header and `[LO1]`
+  (found by the step 2 review: `[LO1]` is red in both topologies until then).
 - (b) After step 5; after code is final.
 - (d) `[test-author]`, opus, effort medium.
 
