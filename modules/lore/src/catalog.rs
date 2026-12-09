@@ -6,7 +6,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use authzapi::{AuthzCatalog, ResourceServer};
+use authzapi::{AuthzCatalog, ResourceServer, RoleDecl};
 use opsapi::{Error, Status};
 
 use crate::service::{CREATE_REPO, READ};
@@ -25,7 +25,30 @@ pub(crate) const ACTIONS: [&str; 9] = [
     CREATE_REPO,
 ];
 
-/// The `/readyz` check that is red until the kind is declared.
+/// The preset roles lore declares with its kind, each with the actions it holds: `viewer` reads,
+/// `developer` also writes, `lead` also pushes to protected branches, `admin` also owns, administers,
+/// migrates and obliterates. A repository's creator holds authz's own creator role instead.
+pub(crate) const PRESET_ROLES: [(&str, &[&str]); 4] = [
+    ("viewer", &[READ, "presign"]),
+    ("developer", &[READ, "presign", "write"]),
+    ("lead", &[READ, "presign", "write", "push-protected"]),
+    ("admin", &[READ, "presign", "write", "push-protected", "owner", "admin", "migrate", "obliterate"]),
+];
+/// The global role that only lets its holder register repositories (`create-repo`).
+pub(crate) const REPO_CREATOR_ROLE: &str = "repo-creator";
+
+/// The roles lore declares: [`PRESET_ROLES`] and [`REPO_CREATOR_ROLE`].
+pub(crate) fn role_decls() -> Vec<RoleDecl> {
+    let role = |name: &str, actions: &[&str]| RoleDecl {
+        name: name.to_string(),
+        actions: actions.iter().map(|action| action.to_string()).collect(),
+    };
+    let mut roles: Vec<RoleDecl> = PRESET_ROLES.iter().map(|(name, actions)| role(name, actions)).collect();
+    roles.push(role(REPO_CREATOR_ROLE, &[CREATE_REPO]));
+    roles
+}
+
+/// The `/readyz` check that is red until the kind and its roles are declared.
 pub(crate) const READY_CHECK: &str = "lore-catalog";
 /// The `/readyz` check that is red until the resource server is declared; absent when lore
 /// declares none.
@@ -115,18 +138,21 @@ pub(crate) fn resource_server(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow:
     Ok(Some(server))
 }
 
-/// Declares the kind until authz accepts it, waiting `sleep(backoff)` after each failure;
+/// Declares the kind and then its roles until authz accepts both, waiting `sleep(backoff)` after each failure;
 /// the backoff doubles from [`FIRST_BACKOFF`] up to [`MAX_BACKOFF`]. Every failure is retried:
 /// an outage ends on its own, a Conflict (another owner holds the kind) when an operator
-/// clears it.
+/// clears it. A failed roles declaration declares the kind again, which authz answers the same.
+/// The state turns Ok only when both have landed.
 pub(crate) async fn declare_until_done<S, F>(catalog: &dyn AuthzCatalog, state: &CatalogState, sleep: S)
 where
     S: FnMut(Duration) -> F,
     F: Future<Output = ()>,
 {
     let actions: Vec<String> = ACTIONS.iter().map(|action| action.to_string()).collect();
-    until_done("resource kind", state, sleep, || {
-        catalog.declare_kind(KIND.into(), OWNER.into(), actions.clone())
+    let roles = role_decls();
+    until_done("resource kind", state, sleep, || async {
+        catalog.declare_kind(KIND.into(), OWNER.into(), actions.clone()).await?;
+        catalog.declare_roles(KIND.into(), OWNER.into(), roles.clone()).await
     })
     .await;
 }

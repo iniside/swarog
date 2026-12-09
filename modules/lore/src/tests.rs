@@ -47,9 +47,18 @@ struct FakeCatalog {
     server_calls: Mutex<Vec<ServerCall>>,
     server_ready: OnceLock<httpmw::ReadyCheck>,
     order: Mutex<Vec<&'static str>>,
+    role_answers: Mutex<VecDeque<Result<(), Error>>>,
+    role_calls: Mutex<Vec<(String, String, Vec<RoleDecl>)>>,
 }
 
 impl FakeCatalog {
+    /// A fake whose `declare_roles` answers from `role_answers` (empty: Ok).
+    fn with_role_answers(role_answers: impl IntoIterator<Item = Result<(), Error>>) -> Arc<FakeCatalog> {
+        let fake = FakeCatalog::with_server([], []);
+        *fake.role_answers.lock().unwrap() = role_answers.into_iter().collect();
+        fake
+    }
+
     fn new(answers: impl IntoIterator<Item = Result<(), Error>>) -> Arc<FakeCatalog> {
         FakeCatalog::with_server(answers, [])
     }
@@ -66,6 +75,8 @@ impl FakeCatalog {
             server_calls: Mutex::new(Vec::new()),
             server_ready: OnceLock::new(),
             order: Mutex::new(Vec::new()),
+            role_answers: Mutex::new(VecDeque::new()),
+            role_calls: Mutex::new(Vec::new()),
         })
     }
 }
@@ -96,8 +107,10 @@ impl AuthzCatalog for FakeCatalog {
         self.order.lock().unwrap().push("server");
         self.server_answers.lock().unwrap().pop_front().unwrap_or(Ok(()))
     }
-    async fn declare_roles(&self, _: String, _: String, _: Vec<RoleDecl>) -> Result<(), Error> {
-        Err(Error::unavailable("the fake catalog declares no roles"))
+    async fn declare_roles(&self, kind: String, owner: String, roles: Vec<RoleDecl>) -> Result<(), Error> {
+        self.role_calls.lock().unwrap().push((kind, owner, roles));
+        self.order.lock().unwrap().push("roles");
+        self.role_answers.lock().unwrap().pop_front().unwrap_or(Ok(()))
     }
 }
 
@@ -114,7 +127,7 @@ impl AuthzCatalog for OwnedElsewhere {
         unreachable!("lore with no LORE_* variables declares no resource server")
     }
     async fn declare_roles(&self, _: String, _: String, _: Vec<RoleDecl>) -> Result<(), Error> {
-        unreachable!("lore declares no roles")
+        unreachable!("declare_kind never lands, so no roles are declared")
     }
 }
 
@@ -131,7 +144,7 @@ impl AuthzCatalog for Silent {
         unreachable!("lore with no LORE_* variables declares no resource server")
     }
     async fn declare_roles(&self, _: String, _: String, _: Vec<RoleDecl>) -> Result<(), Error> {
-        unreachable!("lore declares no roles")
+        unreachable!("declare_kind never answers, so no roles are declared")
     }
 }
 
@@ -365,6 +378,46 @@ async fn start_declares_in_the_background_and_stop_aborts_the_loop() {
     assert!(module.declaring.lock().unwrap().is_none(), "stop took the loop");
 }
 
+#[tokio::test]
+async fn the_roles_are_declared_after_the_kind_and_a_failure_retries() {
+    let fake = FakeCatalog::with_role_answers([Err(Error::unavailable("authz unreachable")), Ok(())]);
+    let (_ctx, module, ready) = wired(fake.clone());
+    let mut slept = Vec::new();
+    catalog::declare_until_done(&*fake, &module.catalog_state, |pause| {
+        slept.push(pause);
+        std::future::ready(())
+    })
+    .await;
+
+    assert_eq!(*fake.order.lock().unwrap(), vec!["kind", "roles", "kind", "roles"]);
+    assert_eq!(slept, vec![FIRST_BACKOFF], "the failed roles declaration was retried once");
+    let calls = fake.role_calls.lock().unwrap().clone();
+    let names: Vec<&str> = calls[1].2.iter().map(|role| role.name.as_str()).collect();
+    assert_eq!(names, ["viewer", "developer", "lead", "admin", "repo-creator"]);
+    assert_eq!((calls[1].0.as_str(), calls[1].1.as_str()), (KIND, OWNER));
+    let actions = |name: &str| calls[1].2.iter().find(|role| role.name == name).unwrap().actions.clone();
+    assert_eq!(actions("viewer"), ["read", "presign"]);
+    assert_eq!(actions("repo-creator"), ["create-repo"]);
+    for role in &calls[1].2 {
+        assert!(role.actions.iter().all(|a| ACTIONS.contains(&a.as_str())), "{role:?} names a catalog action");
+    }
+    assert_eq!(ready.run().await, Ok(()), "green once both landed");
+}
+
+#[tokio::test]
+async fn readiness_stays_red_while_the_roles_are_undeclared() {
+    let fake = FakeCatalog::with_role_answers([Err(Error::conflict("held"))]);
+    let (_ctx, module, _ready) = wired(fake.clone());
+    let mut naps = 0;
+    catalog::declare_until_done(&*fake, &module.catalog_state, |_| {
+        naps += 1;
+        assert!(module.catalog_state.get().is_err(), "red after the kind landed but the roles did not");
+        std::future::ready(())
+    })
+    .await;
+    assert_eq!(naps, 1);
+}
+
 const AUDIENCE: &str = "https://lore.example.com";
 const TEMPLATE: &str = "https://lore.example.com/repo/{id}";
 
@@ -496,7 +549,7 @@ async fn no_lore_variable_declares_no_resource_server_and_adds_no_check() {
     }
     assert!(module.declaring.lock().unwrap().as_ref().is_some_and(|task| task.is_finished()), "the task ended");
     module.stop(&ctx).await.unwrap();
-    assert_eq!(*fake.order.lock().unwrap(), vec!["kind"], "the kind and nothing else");
+    assert_eq!(*fake.order.lock().unwrap(), vec!["kind", "roles"], "the kind and nothing else");
 }
 
 #[tokio::test]
@@ -520,7 +573,7 @@ async fn both_lore_variables_declare_the_kind_then_the_resource_server() {
     module.stop(&ctx).await.unwrap();
 
     assert_eq!(server_ready.run().await, Ok(()), "green once the server is declared");
-    assert_eq!(*fake.order.lock().unwrap(), vec!["kind", "server"], "the kind first");
+    assert_eq!(*fake.order.lock().unwrap(), vec!["kind", "roles", "server"], "the kind first");
     let calls = fake.server_calls.lock().unwrap().clone();
     assert_eq!(calls.len(), 1);
     let (kind, owner, server, kind_ready, ready_then) = &calls[0];

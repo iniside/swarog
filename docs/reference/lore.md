@@ -104,6 +104,12 @@ The CLI dials loreserver by a host in `root_domains`: `lore login lore://<host>`
 
 ## Authz setup
 
+Lore declares these roles with its kind at every start, each only when absent (an edit on the authz page survives
+a restart; a deleted one returns): `viewer` (read, presign), `developer` (viewer + write), `lead` (developer +
+push-protected), `admin` (lead + owner, admin, migrate, obliterate), and the global `repo-creator` (create-repo
+only). A repository's creator holds authz's `creator` role. `lore-catalog` is green once the kind and the roles
+are both declared.
+
 Define a role holding lore's create-repository action and grant it globally to repository creators;
 `creator_role = owner` applies to the repositories they create. Readers get a per-repository grant (resource =
 the repository's 32-hex id). A reader can clone; a push is refused by loreserver with
