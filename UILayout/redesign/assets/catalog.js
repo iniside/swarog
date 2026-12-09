@@ -140,7 +140,7 @@ Allowed actions per item state are declared by the module:
     },
     {
       id: "PermissionMatrix", name: "Permission matrix editor", used: ["lore-permissions.html"],
-      desc: "Two-axis grid where each cell is a value from a small enum. Two modes: <b>boolean</b> (roles × actions) and <b>override</b> (subjects × resources with inherit / value / none). Edits are staged and applied as one change set; an effective-permissions preview resolves one cell.",
+      desc: "Two-axis grid where each cell is a value from a small enum. Two modes: <b>boolean</b> (roles × actions, read-only on lore-permissions.html) and <b>override</b> (subjects × resources with inherit / value / none; no page uses it now). Edits are staged and applied as one change set.",
       data: `
 PermissionMatrix {
   rows: { ref: EntityRef, label, base?: Value }[]   // users or roles
@@ -250,7 +250,6 @@ NavEntry   { section, id, label, icon, order, page: PageId,
 
   const compositions = [
     ["PoisonEventResolver", "events.html", "PropertyList + code block + three ActionDefs (resume, skip → ConfirmAction, copy)"],
-    ["EffectivePermissions", "lore-permissions.html", "PermissionMatrix <code>Explain(row, col)</code> rendered as a PropertyList + checklist"],
     ["AttentionList", "index.html", "Portal host that sorts AttentionItems from all modules"],
     ["FacetBar", "lore-locks.html", "DataTable filter values with counts, shown above the table"],
     ["ProcessStatus", "lore-server.html", "ServiceStatus single-item variant"],
