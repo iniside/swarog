@@ -19,7 +19,8 @@ fn resource_audience() -> String {
 
 fn answer(audience: &str) -> ResourceAnswer {
     let grant = ResourceGrant { resource_id: "urc-*".to_string(), permission: vec!["read".to_string()] };
-    ResourceAnswer { audience: audience.to_string(), root_domains: vec!["lore.example".to_string()], grant }
+    let root_domains = vec!["lore.example".to_string()];
+    ResourceAnswer { audience: audience.to_string(), root_domains, grant: Some(grant) }
 }
 
 /// A new player registered through a public client of `audience`, so its login token carries

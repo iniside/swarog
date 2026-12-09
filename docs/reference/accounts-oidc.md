@@ -137,7 +137,11 @@ The request names its target in one of three ways:
 - `resource`: one resource of a resource server, answered exactly as the token exchange answers it.
 - `audience`: the resource server itself. The answer is one entry whose `resource_id` is the server's
   declared wildcard (`urc-*` for Lore), carrying the actions of the client's global role on that kind
-  that the server accepts. A role on one resource counts for nothing here.
+  that the server accepts. A role on one resource counts for nothing in that entry. When the global
+  role yields nothing but the client's role on at least one resource of the server's kind holds the
+  required action, authz answers list-only (`ResourceAccess::Listing`) and the token carries the
+  server's audience and root domains with `resources: []`: it reads no resource, and the server lists
+  for it only what authz lets the client principal read.
 - neither: the client's default audience is used as if the request had sent it as `audience`.
 
 Refusals, all 400 JSON unless noted:
@@ -153,6 +157,11 @@ Refusals, all 400 JSON unless noted:
 - `invalid_client` (401): an unknown client or a wrong secret.
 - 503 `temporarily_unavailable`: authz is not reachable from this process, or the audience guard refuses
   what authz answered.
+- 500 `server_error`: authz answered list-only for a `resource` (it never does; logged). The token
+  exchange answers the same.
+
+`accountsapi::ServiceTokens::mint_service_token` (lore's bridge) mints only a Granted answer: a list-only
+answer is `Forbidden` there, as is no access.
 
 The audience guard: a token never carries `SWAROG_AUDIENCE`, another client's `audience`, or an audience
 that is not an `http` or `https` URL, so a service token is never accepted by the gateway or as another
@@ -194,7 +203,7 @@ family), `iat`, `exp`, `jti`, `preferred_username` (the player's handle, always 
 **Service access token** (`client_credentials`): ES256 JWT, header `typ=at+jwt`, 15 minutes. Claims: `iss`,
 `sub` and `client_id` (both the client id), `aud` (the resource server's audience as authz answered it),
 `iat`, `exp`, `is_service_account: true`, `root_domains` (the server's, absent when it declares none) and
-`resources` (one entry). There is no `sid`, `jti`,
+`resources` (one entry, or none on a list-only token). There is no `sid`, `jti`,
 `preferred_username` or refresh token.
 
 **ID token:** the same key, header `typ=JWT`, `aud` = `client_id`, the same lifetime. Claims:

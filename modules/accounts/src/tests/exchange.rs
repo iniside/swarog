@@ -41,7 +41,8 @@ const ROOT_DOMAINS: [&str; 2] = ["lore.example", "example.net"];
 
 /// An answer of [`grant`] for Swarog's own audience, which only a direct mint can carry.
 fn swarog_answer() -> ResourceAnswer {
-    ResourceAnswer { audience: accountsapi::SWAROG_AUDIENCE.to_string(), root_domains: Vec::new(), grant: grant() }
+    let audience = accountsapi::SWAROG_AUDIENCE.to_string();
+    ResourceAnswer { audience, root_domains: Vec::new(), grant: Some(grant()) }
 }
 
 /// What the fake answers.
@@ -285,17 +286,20 @@ async fn authz_is_asked_outside_any_accounts_transaction() {
     delete_client(&pool, &s.client_id).await;
 }
 
-/// NotAResource is `invalid_target`, Denied `access_denied`, and every authz error, or no authz
-/// query at all, `temporarily_unavailable`.
+/// NotAResource is `invalid_target`, Denied `access_denied`, a list-only answer (authz never
+/// gives one for a resource) `server_error`, and every authz error, or no authz query at all,
+/// `temporarily_unavailable`.
 #[tokio::test(flavor = "multi_thread")]
 async fn each_authz_answer_maps_to_its_token_error() {
     let Some(pool) = test_pool().await else { return };
     let s = setup(&pool, Answer::Access(ResourceAccess::NotAResource)).await;
     let session = subject(&s.svc, &s.client_id).await;
     let form = exchange_form(&s.client_id, &session.token);
-    let cases: [(Answer, u16, &str, &str); 6] = [
+    let listing = ResourceAccess::Listing { audience: resource_audience(), root_domains: Vec::new() };
+    let cases: [(Answer, u16, &str, &str); 7] = [
         (Answer::Access(ResourceAccess::NotAResource), 400, "invalid_target", "not a resource"),
         (Answer::Access(ResourceAccess::Denied), 400, "access_denied", "denied"),
+        (Answer::Access(listing), 500, "server_error", "list-only"),
         (Answer::Fail(|| Error::unavailable("authz down")), 503, "temporarily_unavailable", "unavailable"),
         (Answer::Fail(|| Error::internal("authz broke")), 503, "temporarily_unavailable", "internal"),
         (Answer::Fail(|| Error::not_found("no such kind")), 503, "temporarily_unavailable", "not found"),

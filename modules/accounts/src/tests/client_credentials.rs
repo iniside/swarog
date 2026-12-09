@@ -4,7 +4,7 @@
 //! request shape and each answer maps to its token error, and a Granted answer to the service token.
 
 use accountsapi::grant_types::{AUTHORIZATION_CODE, CLIENT_CREDENTIALS};
-use accountsapi::{ACCESS_TOKEN_TYP, SWAROG_AUDIENCE};
+use accountsapi::{SubjectKind, TokenVerifier as _, VerifiedSubject, ACCESS_TOKEN_TYP, SWAROG_AUDIENCE};
 use authzapi::{AuthzQuery, Principal, PrincipalKind, ResourceAccess, ResourceGrant, MAX_RESOURCE_AUDIENCE_BYTES};
 use opsapi::Error;
 
@@ -160,6 +160,47 @@ async fn each_authz_answer_maps_to_its_token_error() {
     let base = serve_default(no_authz).await;
     let resp = post(&base, &[("grant_type", CLIENT_CREDENTIALS), form[0]], Some((&s.client_id, SECRET))).await;
     assert_error(resp, 503, "temporarily_unavailable", "no authz query").await;
+
+    delete_client(&pool, &s.client_id).await;
+}
+
+/// A list-only answer for an `audience` (a client holding a role on some resource of the server
+/// and no global role) mints a service token with authz's audience and root domains and no
+/// resource (`resources: []`), which accounts' `TokenVerifier`, lore's check on a
+/// `lore.user.v1` call, accepts as the client for that audience.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_only_audience_mints_a_token_with_no_resource() {
+    let Some(pool) = test_pool().await else { return };
+    let audience = resource_audience();
+    let root_domains = vec!["lore.example".to_string()];
+    let answer = ResourceAccess::Listing { audience: audience.clone(), root_domains: root_domains.clone() };
+    let s = setup(&pool, Answer::Access(answer)).await;
+
+    let resp = s.post(&[("audience", audience.as_str())]).await;
+    assert_eq!(resp.status(), 200);
+    let token = json(resp).await["access_token"].as_str().unwrap().to_string();
+    let claims = unverified_claims(&token);
+    assert_eq!(claims["aud"], audience.as_str());
+    assert_eq!(claims["sub"], s.client_id.as_str());
+    assert_eq!(claims["is_service_account"], true);
+    assert_eq!(claims["root_domains"], serde_json::json!(root_domains));
+    assert_eq!(claims["resources"], serde_json::json!([]), "a list-only token carries no grant");
+    assert_eq!(s.fake.asked_audience(), [(s.principal(), audience.clone())]);
+    let verified = s.svc.verify_access_token(token.clone(), vec![audience.clone()]).await.unwrap();
+
+    delete_client(&pool, &s.client_id).await;
+    assert_eq!(verified, Some(VerifiedSubject { kind: SubjectKind::Client, id: s.client_id.clone() }));
+}
+
+/// A list-only answer for a `resource`, which authz never gives, is `server_error`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_only_resource_answer_is_a_server_error() {
+    let Some(pool) = test_pool().await else { return };
+    let answer = ResourceAccess::Listing { audience: resource_audience(), root_domains: Vec::new() };
+    let s = setup(&pool, Answer::Access(answer)).await;
+
+    assert_error(s.post(&[("resource", RESOURCE)]).await, 500, "server_error", "list-only resource").await;
+    assert_eq!(s.fake.asked(), [(s.principal(), RESOURCE.to_string())]);
 
     delete_client(&pool, &s.client_id).await;
 }

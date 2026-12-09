@@ -145,7 +145,7 @@ async fn the_boot_size_check_refuses_an_oversized_stored_client() {
 
 /// An answer of `grant` for `audience`, with no root domains.
 fn answer(audience: &str, grant: authzapi::ResourceGrant) -> ResourceAnswer {
-    ResourceAnswer { audience: audience.to_string(), root_domains: Vec::new(), grant }
+    ResourceAnswer { audience: audience.to_string(), root_domains: Vec::new(), grant: Some(grant) }
 }
 
 /// As many root domains as a resource server declares, as long together as it allows, built here
@@ -160,7 +160,7 @@ fn answer_with_most_domains(audience: &str, bytes: usize) -> ResourceAnswer {
     let mut answer = answer(audience, crate::jwt::grant_of_bytes(0));
     answer.root_domains = most_domains();
     let taken = crate::jwt::answer_json_bytes(&answer) - serde_json::to_vec(&answer.grant).unwrap().len();
-    answer.grant = crate::jwt::grant_of_bytes(bytes - taken);
+    answer.grant = Some(crate::jwt::grant_of_bytes(bytes - taken));
     assert_eq!(crate::jwt::answer_json_bytes(&answer), bytes);
     answer
 }
@@ -208,7 +208,7 @@ async fn the_resource_token_worst_case_fits_the_token_cap() {
         let modeled = ResourceAnswer {
             audience: claims.aud.clone(),
             root_domains: claims.root_domains.clone(),
-            grant: claims.resources[0].clone(),
+            grant: Some(claims.resources[0].clone()),
         };
         assert_eq!(crate::jwt::answer_json_bytes(&modeled), bytes, "an answer of {bytes} bytes");
         claims
@@ -244,8 +244,11 @@ async fn the_service_token_worst_case_bounds_every_service_mint() {
     let tokens = Tokens::new(pool.clone(), "accounts", issuer, Arc::new(OnceLock::from(dev_kek())));
     let bound = authzapi::MAX_RESOURCE_ANSWER_JSON_BYTES;
     let worst = tokens.longest_service_claims(bound);
-    let modeled =
-        ResourceAnswer { audience: worst.aud.clone(), root_domains: worst.root_domains.clone(), grant: worst.resources[0].clone() };
+    let modeled = ResourceAnswer {
+        audience: worst.aud.clone(),
+        root_domains: worst.root_domains.clone(),
+        grant: Some(worst.resources[0].clone()),
+    };
     assert_eq!(crate::jwt::answer_json_bytes(&modeled), bound, "an answer of the bound");
     let typ = accountsapi::ACCESS_TOKEN_TYP;
     let worst_len = tokens.sign_typed(&mut conn, typ, &worst).await.unwrap().len();
@@ -264,7 +267,7 @@ async fn the_service_token_worst_case_bounds_every_service_mint() {
     assert!(token.len() <= worst_len, "a mint of {} bytes past the worst case's {worst_len}", token.len());
 
     let mut over = at_bound;
-    over.grant = crate::jwt::grant_of_bytes(serde_json::to_vec(&over.grant).unwrap().len() + 1);
+    over.grant = Some(crate::jwt::grant_of_bytes(serde_json::to_vec(&over.grant).unwrap().len() + 1));
     let err = tokens.mint_service(&mut conn, &client_id, over, now).await.unwrap_err();
     assert!(err.to_string().contains("resource audience, root domains and grant"), "{err}");
 }
@@ -397,7 +400,7 @@ async fn a_mint_past_a_bound_is_refused() {
 
     let refused = "resource audience, root domains and grant";
     let mut over_grant = at_cap();
-    over_grant.grant = crate::jwt::grant_of_bytes(serde_json::to_vec(&over_grant.grant).unwrap().len() + 1);
+    over_grant.grant = Some(crate::jwt::grant_of_bytes(serde_json::to_vec(&over_grant.grant).unwrap().len() + 1));
     let err = tokens.mint_resource(&mut conn, &subject, over_grant, now).await.unwrap_err();
     assert!(err.to_string().contains(refused), "{err}");
 

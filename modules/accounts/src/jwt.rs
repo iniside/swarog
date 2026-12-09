@@ -50,7 +50,8 @@ pub(crate) struct AccessClaims {
 /// The claims of one service token, which the `client_credentials` grant mints for a
 /// confidential client itself: `sub` and `client_id` the client's id, `aud` the resource
 /// server's audience, `root_domains` its root domains (absent when it declares none) and
-/// `resources` the one grant authz answered, in authz's serde shape. No family and no handle.
+/// `resources` the one grant authz answered, in authz's serde shape, or none (`[]`) on a
+/// list-only token. No family and no handle.
 /// Its audience, never a client's, keeps it from the gateway's verifier and `verify_access`;
 /// only [`Tokens::verify_for`] takes it, for a resource server's own audience.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,13 +68,15 @@ pub(crate) struct ServiceClaims {
     pub(crate) resources: Vec<ResourceGrant>,
 }
 
-/// What authz answered a token request with (`authzapi::ResourceAccess::Granted`): the resource
-/// server's audience and root domains and the one grant, which a minted token carries as is.
+/// What authz answered a token request with: the resource server's audience and root domains and
+/// the one grant of `authzapi::ResourceAccess::Granted`, which a minted token carries as is, or no
+/// grant for a list-only service token (`authzapi::ResourceAccess::Listing`). A token exchange
+/// mints only a Granted answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ResourceAnswer {
     pub(crate) audience: String,
     pub(crate) root_domains: Vec<String>,
-    pub(crate) grant: ResourceGrant,
+    pub(crate) grant: Option<ResourceGrant>,
 }
 
 /// The `typ` header of an id_token. Both access verifiers accept only [`ACCESS_TOKEN_TYP`], so
@@ -188,7 +191,7 @@ impl Tokens {
             jti: crate::store::new_token(),
             preferred_username: subject.preferred_username.clone(),
             root_domains: answer.root_domains,
-            resources: vec![answer.grant],
+            resources: answer.grant.into_iter().collect(),
         }
     }
 
@@ -212,7 +215,8 @@ impl Tokens {
     }
 
     /// The claims of the service token client `client_id` gets at `now` (Unix seconds): `aud`,
-    /// `root_domains` and `resources` (`[grant]`) from `answer`, living [`ACCESS_TTL_SECS`].
+    /// `root_domains` and `resources` (`[grant]`, or `[]` with no grant) from `answer`, living
+    /// [`ACCESS_TTL_SECS`].
     fn service_claims(&self, client_id: &str, answer: ResourceAnswer, now: i64) -> ServiceClaims {
         ServiceClaims {
             iss: self.issuer.clone(),
@@ -223,7 +227,7 @@ impl Tokens {
             client_id: client_id.to_string(),
             is_service_account: true,
             root_domains: answer.root_domains,
-            resources: vec![answer.grant],
+            resources: answer.grant.into_iter().collect(),
         }
     }
 
@@ -616,13 +620,13 @@ fn revoked_since(list: &[Revoked], id: &str, iat: i64) -> bool {
     list.iter().any(|r| r.id == id && iat <= r.revoked_at_unix)
 }
 
-/// The `serde_json` bytes of `answer`'s audience, root domains and grant together, the measure
-/// [`MAX_RESOURCE_ANSWER_JSON_BYTES`] bounds.
+/// The `serde_json` bytes of `answer`'s audience, root domains and grant (none when absent)
+/// together, the measure [`MAX_RESOURCE_ANSWER_JSON_BYTES`] bounds.
 pub(crate) fn answer_json_bytes(answer: &ResourceAnswer) -> usize {
     let json = |bytes: serde_json::Result<Vec<u8>>| bytes.map_or(usize::MAX, |json| json.len());
     json(serde_json::to_vec(&answer.audience))
         .saturating_add(json(serde_json::to_vec(&answer.root_domains)))
-        .saturating_add(json(serde_json::to_vec(&answer.grant)))
+        .saturating_add(answer.grant.as_ref().map_or(0, |grant| json(serde_json::to_vec(grant))))
 }
 
 /// Refuses an `answer` whose `serde_json` forms are over [`MAX_RESOURCE_ANSWER_JSON_BYTES`]
@@ -652,9 +656,9 @@ pub(crate) fn longest_answer(answer_bytes: usize) -> ResourceAnswer {
             format!("{head}{}", "a".repeat(each.saturating_sub(head.len())))
         })
         .collect();
-    let mut answer = ResourceAnswer { audience: String::new(), root_domains, grant: grant_of_bytes(0) };
-    let taken = answer_json_bytes(&answer) - serde_json::to_vec(&answer.grant).map_or(0, |json| json.len());
-    answer.grant = grant_of_bytes(answer_bytes.saturating_sub(taken));
+    let mut answer = ResourceAnswer { audience: String::new(), root_domains, grant: None };
+    let taken = answer_json_bytes(&answer);
+    answer.grant = Some(grant_of_bytes(answer_bytes.saturating_sub(taken)));
     answer
 }
 

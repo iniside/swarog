@@ -61,9 +61,8 @@ pub(crate) enum TokenError {
     ExpiredToken,
     /// The database failed; never folded into a client error.
     Unavailable,
-    /// authz answered a list-only token (`authzapi::ResourceAccess::Listing`), which this path
-    /// does not mint: `server_error` on `/token`, Forbidden on the bridge's mint. Logged where
-    /// it is answered.
+    /// authz answered a list-only token (`authzapi::ResourceAccess::Listing`) for one resource,
+    /// which it never does: `server_error`. Logged where it is answered.
     ListOnly,
 }
 
@@ -328,7 +327,9 @@ async fn exchange_grant(
     };
     let principal = Principal { kind: PrincipalKind::User, id: subject.sub.clone() };
     let answer = match authz.resource_access(principal, resource.to_string()).await {
-        Ok(ResourceAccess::Granted { audience, root_domains, grant }) => ResourceAnswer { audience, root_domains, grant },
+        Ok(ResourceAccess::Granted { audience, root_domains, grant }) => {
+            ResourceAnswer { audience, root_domains, grant: Some(grant) }
+        }
         Ok(ResourceAccess::NotAResource) => return Err(TokenError::InvalidTarget),
         Ok(ResourceAccess::Denied) => return Err(TokenError::AccessDenied),
         Ok(ResourceAccess::Listing { audience, .. }) => {
@@ -448,7 +449,7 @@ async fn client_credentials_grant(
             _ => return Err(TokenError::InvalidTarget),
         },
     };
-    let (token, claims) = service_token(svc, client, target).await?;
+    let (token, claims) = service_token(svc, client, target, ListOnly::Mint).await?;
     Ok(TokenResponse {
         access_token: token,
         token_type: "Bearer",
@@ -460,32 +461,51 @@ async fn client_credentials_grant(
     })
 }
 
+/// What [`service_token`] does with a list-only answer (`authzapi::ResourceAccess::Listing`) for
+/// an audience: `/token` mints it, the bridge's [`wire_service_token`] refuses it.
+#[derive(Clone, Copy)]
+enum ListOnly {
+    Mint,
+    Refuse,
+}
+
 /// The service token of `client`, already authenticated and confidential, for `target`. authz
 /// answers for the client principal OUTSIDE any accounts transaction, so no accounts row stays
 /// locked while authz is asked; then [`mint_service_tx`] re-checks the client and mints in one
-/// transaction. The token carries authz's audience, root domains and grant as answered.
+/// transaction. The token carries authz's audience, root domains and grant as answered; a
+/// list-only answer for an audience carries no grant (`resources: []`) under [`ListOnly::Mint`]
+/// and is `access_denied` under [`ListOnly::Refuse`]. A list-only answer for a resource, which
+/// authz never gives, is `server_error`.
 async fn service_token(
     svc: &Service,
     client: &TokenClient,
     target: Target<'_>,
+    list_only: ListOnly,
 ) -> Result<(String, ServiceClaims), TokenError> {
     let Some(authz) = svc.authz.get() else {
         tracing::error!("token: a client credentials grant needs authz, and this process resolved no authz query");
         return Err(TokenError::Unavailable);
     };
     let principal = Principal { kind: PrincipalKind::Client, id: client.client_id.clone() };
+    let for_resource = matches!(target, Target::Resource(_));
     let access = match target {
         Target::Resource(resource) => authz.resource_access(principal, resource.to_string()).await,
         Target::Audience(audience) => authz.audience_access(principal, audience.to_string()).await,
     };
     let answer = match access {
-        Ok(ResourceAccess::Granted { audience, root_domains, grant }) => ResourceAnswer { audience, root_domains, grant },
+        Ok(ResourceAccess::Granted { audience, root_domains, grant }) => {
+            ResourceAnswer { audience, root_domains, grant: Some(grant) }
+        }
         Ok(ResourceAccess::NotAResource) => return Err(TokenError::InvalidTarget),
         Ok(ResourceAccess::Denied) => return Err(TokenError::AccessDenied),
-        Ok(ResourceAccess::Listing { audience, .. }) => {
-            tracing::error!(%audience, "token: authz answered a list-only token, which this grant does not mint");
+        Ok(ResourceAccess::Listing { audience, .. }) if for_resource => {
+            tracing::error!(%audience, "token: authz answered a resource with a list-only token");
             return Err(TokenError::ListOnly);
         }
+        Ok(ResourceAccess::Listing { audience, root_domains }) => match list_only {
+            ListOnly::Mint => ResourceAnswer { audience, root_domains, grant: None },
+            ListOnly::Refuse => return Err(TokenError::AccessDenied),
+        },
         Err(e) => return Err(unavailable("authz service access", e)),
     };
     let now = Tokens::unix_now();
@@ -503,7 +523,8 @@ async fn service_token(
 
 /// [`accountsapi::ServiceTokens::mint_service_token`]: the client credentials grant of
 /// `client_id` authenticated by `client_secret` for `audience`, answered as an [`Error`]. Every
-/// refusal of the client, before or inside the mint, is the one `Unauthorized`.
+/// refusal of the client, before or inside the mint, is the one `Unauthorized`; a list-only
+/// answer is no token here, `Forbidden`.
 pub(crate) async fn wire_service_token(
     svc: &Service,
     client_id: &str,
@@ -520,7 +541,8 @@ pub(crate) async fn wire_service_token(
     if !client.grant_types.iter().any(|g| g == CLIENT_CREDENTIALS) {
         return Err(refused());
     }
-    let (token, claims) = service_token(svc, &client, Target::Audience(audience)).await.map_err(wire_error)?;
+    let (token, claims) =
+        service_token(svc, &client, Target::Audience(audience), ListOnly::Refuse).await.map_err(wire_error)?;
     Ok(accountsapi::ServiceToken { token, expires_in_secs: claims.exp.saturating_sub(claims.iat) })
 }
 
@@ -529,9 +551,7 @@ fn wire_error(e: TokenError) -> Error {
     match e {
         TokenError::InvalidClient { .. } | TokenError::UnauthorizedClient => Error::unauthorized("client refused"),
         TokenError::InvalidTarget => Error::invalid("audience names no resource server"),
-        TokenError::AccessDenied | TokenError::ListOnly => {
-            Error::forbidden("the client holds no access to the audience")
-        }
+        TokenError::AccessDenied => Error::forbidden("the client holds no access to the audience"),
         TokenError::Unavailable => Error::unavailable("service token unavailable"),
         other => {
             tracing::error!(?other, "token: the client credentials path answered an error it never makes");
