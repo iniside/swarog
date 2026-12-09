@@ -112,6 +112,9 @@ pub(super) struct FakeState {
     /// The `repository` of each `Subscribe` body.
     pub(super) subscribed: Vec<Vec<u8>>,
     subscribers: Vec<Subscriber>,
+    /// Set: as loreserver, `RepositoryCreate` and `RepositoryDelete` call this registry's
+    /// `register` and `unregister` as this bridge client before they answer, and answer its refusal.
+    pub(super) registry: Option<(Arc<crate::service::Service>, String)>,
 }
 
 #[derive(Clone, Default)]
@@ -458,20 +461,37 @@ impl RepositoryService for FakeLore {
     async fn repository_create(&self, request: Request<RepositoryCreateRequest>) -> Answer<RepositoryCreateResponse> {
         self.check("RepositoryCreate", &request)?;
         let request = request.into_inner();
-        let mut state = self.state.lock().unwrap();
-        if state.deny_create {
-            return Err(GrpcStatus::permission_denied("the fake denies create-repo"));
+        let registry = {
+            let mut state = self.state.lock().unwrap();
+            if state.deny_create {
+                return Err(GrpcStatus::permission_denied("the fake denies create-repo"));
+            }
+            if state.taken.contains(&request.name) {
+                return Err(GrpcStatus::already_exists("the fake holds a repository of that name"));
+            }
+            state.created.push(request.clone());
+            state.registry.clone()
+        };
+        if let Some((registry, bridge)) = registry {
+            registry
+                .register(client(&bridge), request.id.to_vec(), request.name)
+                .await
+                .map_err(crate::grpc::status)?;
         }
-        if state.taken.contains(&request.name) {
-            return Err(GrpcStatus::already_exists("the fake holds a repository of that name"));
-        }
-        state.created.push(request);
         Ok(Response::new(RepositoryCreateResponse { repository: None }))
     }
 
     async fn repository_delete(&self, request: Request<RepositoryDeleteRequest>) -> Answer<RepositoryDeleteResponse> {
         self.check("RepositoryDelete", &request)?;
-        self.state.lock().unwrap().deleted.push(request.into_inner().id.to_vec());
+        let id = request.into_inner().id.to_vec();
+        let registry = {
+            let mut state = self.state.lock().unwrap();
+            state.deleted.push(id.clone());
+            state.registry.clone()
+        };
+        if let Some((registry, bridge)) = registry {
+            registry.unregister(client(&bridge), id).await.map_err(crate::grpc::status)?;
+        }
         Ok(Response::new(RepositoryDeleteResponse { repository: None }))
     }
 

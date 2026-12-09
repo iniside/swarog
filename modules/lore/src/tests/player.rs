@@ -1,0 +1,497 @@
+//! The player ops over the local Postgres, an in-memory authz double and the fake loreserver,
+//! which calls the registry back as loreserver does: list, create and delete.
+
+use super::bridge_config::{bridge_vars, config_of};
+use super::fake_lore::FakeLore;
+use super::token_cache::{token, Mint};
+use super::*;
+use crate::admin::{PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING};
+use crate::bridge::Bridge;
+use crate::catalog::{PUBLIC_ACTIONS, PUBLIC_ROLE};
+use crate::client::{LazyClient, NO_LORESERVER};
+use crate::player::{LorePlayer, MISSING_PLAYER, NAME_MISMATCH, NAME_TAKEN};
+use crate::service::{Service, READ};
+use crate::store::Store;
+use authzapi::{AuthzQuery, AuthzWrite, GrantsPage};
+use loreapi::{Created, Player, Repository, RepositoryPage, MAX_CURSOR_BYTES};
+use opsapi::Identity;
+use std::sync::Mutex;
+
+/// The bridge client of [`bridge_vars`].
+const BRIDGE_CLIENT: &str = "lore-bridge";
+/// The anonymous client of a public repository.
+const ANONYMOUS: &str = "c_anonymous";
+
+/// A `grant_checked` as `(resource, principal, expected, role)`, the principal keyed by [`who`].
+type CheckedGrant = (String, String, Option<String>, String);
+
+/// `AuthzQuery` + `AuthzWrite` over in-memory grants, each principal keyed by [`who`]:
+/// `global` per principal, `on` per principal and resource. `resources_for` answers the
+/// resources `on` grants the action on, in one page; `grant_checked` records the write.
+#[derive(Default)]
+struct PlayerAuthz {
+    global: Mutex<HashMap<String, Vec<String>>>,
+    on: Mutex<HashMap<(String, String), Vec<String>>>,
+    roles: Mutex<Vec<RoleInfo>>,
+    /// Set: `grant_checked` answers it.
+    checked_fails: Mutex<Option<Error>>,
+    checked: Mutex<Vec<CheckedGrant>>,
+}
+
+impl PlayerAuthz {
+    fn holds_globally(&self, principal: &str, actions: &[&str]) {
+        let actions = actions.iter().map(|action| action.to_string()).collect();
+        self.global.lock().unwrap().insert(principal.into(), actions);
+    }
+
+    fn holds_on(&self, principal: &str, id: &RepositoryId, actions: &[&str]) {
+        let actions = actions.iter().map(|action| action.to_string()).collect();
+        self.on.lock().unwrap().insert((principal.into(), to_hex(id)), actions);
+    }
+
+    fn held_on(&self, principal: &str, id: &RepositoryId) -> Option<Vec<String>> {
+        self.on.lock().unwrap().get(&(principal.to_string(), to_hex(id))).cloned()
+    }
+
+    /// The `public-viewer` role as lore declares it.
+    fn declares_public_viewer(&self) {
+        let actions = PUBLIC_ACTIONS.iter().map(|action| action.to_string()).collect();
+        *self.roles.lock().unwrap() = vec![RoleInfo { name: PUBLIC_ROLE.into(), actions }];
+    }
+}
+
+#[async_trait]
+impl AuthzWrite for PlayerAuthz {
+    async fn grant(&self, _: String, _: String, _: Principal, _: String) -> Result<(), Error> {
+        unreachable!("the player ops write no unchecked grant")
+    }
+
+    async fn revoke(&self, _: String, _: String, _: Principal) -> Result<(), Error> {
+        unreachable!("the player ops revoke nothing")
+    }
+
+    async fn grant_checked(
+        &self,
+        kind: String,
+        resource: String,
+        principal: Principal,
+        expected: Option<String>,
+        role: String,
+    ) -> Result<(), Error> {
+        assert_eq!(kind, KIND);
+        if let Some(e) = self.checked_fails.lock().unwrap().clone() {
+            return Err(e);
+        }
+        self.checked.lock().unwrap().push((resource, who(&principal), expected, role));
+        Ok(())
+    }
+
+    async fn revoke_checked(&self, _: String, _: String, _: Principal, _: String) -> Result<(), Error> {
+        unreachable!("the player ops revoke nothing")
+    }
+
+    async fn grant_global_checked(&self, _: String, _: Principal, _: Option<String>, _: String) -> Result<(), Error> {
+        unreachable!("the player ops write no global role")
+    }
+
+    async fn revoke_global_checked(&self, _: String, _: Principal, _: String) -> Result<(), Error> {
+        unreachable!("the player ops write no global role")
+    }
+
+    async fn grant_creator(&self, kind: String, resource: String, principal: Principal) -> Result<(), Error> {
+        assert_eq!(kind, KIND);
+        self.on.lock().unwrap().insert((who(&principal), resource), lore_actions());
+        Ok(())
+    }
+
+    async fn drop_resource(&self, kind: String, resource: String) -> Result<(), Error> {
+        assert_eq!(kind, KIND);
+        self.on.lock().unwrap().retain(|(_, held), _| *held != resource);
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl AuthzQuery for PlayerAuthz {
+    async fn actions(&self, principal: Principal, kind: String, resource: Option<String>) -> Result<Actions, Error> {
+        assert_eq!(kind, KIND);
+        let global = self.global.lock().unwrap().get(&who(&principal)).cloned().unwrap_or_default();
+        let on = match resource {
+            Some(resource) => self.on.lock().unwrap().get(&(who(&principal), resource)).cloned().unwrap_or_default(),
+            None => Vec::new(),
+        };
+        Ok(Actions { global, resource: on })
+    }
+
+    async fn resources_for(
+        &self,
+        principal: Principal,
+        kind: String,
+        action: String,
+        _: Option<String>,
+        _: u32,
+    ) -> Result<Resources, Error> {
+        assert_eq!(kind, KIND);
+        let key = who(&principal);
+        let mut resources: Vec<String> = self
+            .on
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|((held_by, _), actions)| *held_by == key && actions.contains(&action))
+            .map(|((_, resource), _)| resource.clone())
+            .collect();
+        resources.sort();
+        Ok(Resources::Only { resources, next: None })
+    }
+
+    async fn roles(&self, kind: String) -> Result<Vec<RoleInfo>, Error> {
+        assert_eq!(kind, KIND);
+        Ok(self.roles.lock().unwrap().clone())
+    }
+
+    async fn holders(&self, _: String, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+        unreachable!("the player ops list no holders")
+    }
+
+    async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+        unreachable!("the player ops list no holders of the kind")
+    }
+
+    async fn global_role(&self, _: Principal, _: String) -> Result<Option<String>, Error> {
+        unreachable!("the player ops ask for no global role")
+    }
+
+    async fn grants_of(&self, _: Principal, _: String, _: Option<String>, _: u32) -> Result<GrantsPage, Error> {
+        unreachable!("the player ops ask for no grants of a principal")
+    }
+
+    async fn resource_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
+        unreachable!("the player ops ask for no resource access")
+    }
+
+    async fn audience_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
+        unreachable!("the player ops ask for no audience access")
+    }
+}
+
+/// What stands behind the ops' bridge.
+#[derive(Clone, Copy, PartialEq)]
+enum Loreserver {
+    /// No bridge configured.
+    Absent,
+    /// The fake loreserver, which answers without calling the registry back.
+    Silent,
+    /// The fake loreserver, which registers and unregisters with the registry before it answers.
+    Registering,
+}
+
+struct Ops {
+    pool: PgPool,
+    authz: Arc<PlayerAuthz>,
+    fake: FakeLore,
+    player: LorePlayer,
+}
+
+/// The player ops over a migrated pool, a real durable plane and `loreserver`, with `public` as
+/// `LORE_PUBLIC_CLIENT_ID`; the bridge client may create and own repositories globally, as
+/// operators set it up. `None` without a local Postgres.
+async fn ops(loreserver: Loreserver, public: Option<&str>) -> Option<Ops> {
+    let pool = test_pool().await?;
+    let dsn = std::env::var("DATABASE_URL")
+        .unwrap_or_else(|_| "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable".into());
+    asyncevents::Plane::new(pool.clone(), dsn).unwrap().migrate().await.unwrap();
+    Lore::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
+    let transport = asyncevents::testing::transport(pool.clone());
+    let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
+    let authz = Arc::new(PlayerAuthz::default());
+    authz.holds_globally(&format!("client {BRIDGE_CLIENT}"), &[CREATE_REPO, OWNER_ACTION]);
+    let svc = Service::new(pool.clone(), ctx.bus().clone(), authz.clone(), authz.clone());
+    let svc = Arc::new(svc.with_bridge_client(Some(BRIDGE_CLIENT.into())));
+    let fake = FakeLore::default();
+    let bridge = match loreserver {
+        Loreserver::Absent => None,
+        Loreserver::Silent | Loreserver::Registering => {
+            if loreserver == Loreserver::Registering {
+                fake.state.lock().unwrap().registry = Some((svc.clone(), BRIDGE_CLIENT.into()));
+            }
+            let addr = fake.serve(None).await;
+            let config = config_of(&bridge_vars(&format!("http://{addr}"))).unwrap().unwrap();
+            Some(Arc::new(Bridge::new(config, Mint::answering(vec![token("t1"), token("t2")]))))
+        }
+    };
+    let player = LorePlayer {
+        svc,
+        store: Store::new(pool.clone()),
+        query: authz.clone(),
+        write: authz.clone(),
+        bridge,
+        client: LazyClient::default(),
+        public_client: public.map(str::to_owned),
+    };
+    Some(Ops { pool, authz, fake, player })
+}
+
+fn as_player(id: &str) -> Identity {
+    Identity::player(id)
+}
+
+fn assert_refused<T: std::fmt::Debug>(answer: Result<T, Error>, status: Status, msg: &str) {
+    let e = answer.expect_err("the op must refuse");
+    assert_eq!((e.status, e.msg.as_str()), (status, msg), "{e:?}");
+}
+
+/// A granted repository named `name`.
+async fn insert_named(pool: &PgPool, id: &RepositoryId, name: &str) {
+    sqlx::query("INSERT INTO lore.repositories (id, name, registered_by, granted) VALUES ($1, $2, 'p0', true)")
+        .bind(&id[..])
+        .bind(name)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// Whether `id` holds a live intent for `action`.
+async fn live_intent(pool: &PgPool, id: &RepositoryId, action: &str) -> bool {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM lore.repository_intents \
+         WHERE repository_id = $1 AND action = $2 AND expires_at > now())",
+    )
+    .bind(&id[..])
+    .bind(action)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+fn created_id(created: &Created) -> RepositoryId {
+    from_hex(&created.id).expect("the answer names the id in hex")
+}
+
+// List.
+
+#[tokio::test]
+async fn list_names_each_readable_repository_with_its_actions_and_nobody_elses() {
+    let Some(t) = ops(Loreserver::Absent, None).await else { return };
+    let (mine, theirs) = (fresh_id(&t.pool).await, fresh_id(&t.pool).await);
+    insert_named(&t.pool, &mine, "games/mine").await;
+    insert_named(&t.pool, &theirs, "games/theirs").await;
+    t.authz.holds_on("p1", &mine, &["write", READ]);
+    t.authz.holds_on("p2", &theirs, &[READ]);
+
+    let page = t.player.list(as_player("p1"), String::new(), 10).await.unwrap();
+    let want = Repository { id: to_hex(&mine), name: "games/mine".into(), actions: vec![READ.into(), "write".into()] };
+    assert_eq!(page, RepositoryPage { repositories: vec![want], next: String::new() }, "actions in catalog order");
+    let page = t.player.list(as_player("p2"), String::new(), 10).await.unwrap();
+    let names: Vec<_> = page.repositories.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, ["games/theirs"]);
+
+    let cursor = "a".repeat(MAX_CURSOR_BYTES + 1);
+    assert_refused(t.player.list(as_player("p1"), cursor, 10).await, Status::Invalid, MALFORMED_CURSOR);
+    assert_refused(t.player.list(Identity::none(), String::new(), 10).await, Status::Invalid, MISSING_PLAYER);
+    forget(&t.pool, &[mine, theirs]).await;
+}
+
+// Create.
+
+#[tokio::test]
+async fn create_registers_the_repository_as_the_player() {
+    let Some(t) = ops(Loreserver::Registering, None).await else { return };
+    t.authz.holds_globally("p1", &[CREATE_REPO]);
+
+    let created = t.player.create(as_player("p1"), "games/alpha".into(), "the game".into(), false).await.unwrap();
+    let id = created_id(&created);
+    let want = Created { id: to_hex(&id), name: "games/alpha".into(), public: false, note: String::new() };
+    assert_eq!(created, want);
+    {
+        let state = t.fake.state.lock().unwrap();
+        let sent: Vec<_> = state.created.iter().map(|c| (c.id.to_vec(), c.name.as_str(), c.description.as_str())).collect();
+        assert_eq!(sent, [(id.to_vec(), "games/alpha", "the game")]);
+        assert_eq!(state.created[0].default_branch_name, crate::player::DEFAULT_BRANCH);
+    }
+    assert_eq!(registered_by(&t.pool, &id).await.as_deref(), Some("p1"), "the player registered it");
+    assert_eq!(granted(&t.pool, &id).await, Some(true));
+    assert_eq!(t.authz.held_on("p1", &id), Some(lore_actions()), "the creator role goes to the player");
+    assert_eq!(t.authz.held_on(&format!("client {BRIDGE_CLIENT}"), &id), None, "never to the bridge");
+    assert!(!intent_left(&t.pool, &id, CREATE_INTENT).await, "the registration takes the intent");
+    let want = vec![change(loreevents::CHANGE_REGISTERED, "games/alpha", "p1")];
+    assert_eq!(changes(&t.pool, &id).await, want, "the player is the actor");
+    assert!(t.authz.checked.lock().unwrap().is_empty(), "a private repository grants no visibility");
+    forget(&t.pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn create_without_create_repo_is_forbidden_before_loreserver() {
+    let Some(t) = ops(Loreserver::Registering, None).await else { return };
+    t.authz.holds_globally("p1", &[READ, "write"]);
+
+    let answer = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), false).await;
+    assert_refused(answer, Status::Forbidden, MAY_NOT_REGISTER);
+    assert!(t.fake.seen().is_empty(), "loreserver is never called");
+}
+
+#[tokio::test]
+async fn a_public_create_without_a_public_client_is_invalid() {
+    let Some(t) = ops(Loreserver::Registering, None).await else { return };
+    t.authz.holds_globally("p1", &[CREATE_REPO]);
+    t.authz.declares_public_viewer();
+
+    let answer = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), true).await;
+    assert_refused(answer, Status::Invalid, PUBLIC_NOT_CONFIGURED);
+    assert!(t.fake.seen().is_empty(), "loreserver is never called");
+}
+
+#[tokio::test]
+async fn without_a_bridge_create_and_delete_are_unavailable() {
+    let Some(t) = ops(Loreserver::Absent, Some(ANONYMOUS)).await else { return };
+    let id = fresh_id(&t.pool).await;
+    insert_named(&t.pool, &id, "games/alpha").await;
+    t.authz.holds_globally("p1", &[CREATE_REPO]);
+    t.authz.holds_on("p1", &id, &[READ, OWNER_ACTION]);
+
+    let answer = t.player.create(as_player("p1"), "games/beta".into(), String::new(), true).await;
+    assert_refused(answer, Status::Unavailable, NO_LORESERVER);
+    let answer = t.player.delete(as_player("p1"), to_hex(&id), "games/alpha".into()).await;
+    assert_refused(answer, Status::Unavailable, NO_LORESERVER);
+    assert!(!intent_left(&t.pool, &id, DELETE_INTENT).await, "no intent without a loreserver to call");
+    forget(&t.pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn a_taken_name_is_conflict() {
+    let Some(t) = ops(Loreserver::Registering, None).await else { return };
+    t.authz.holds_globally("p1", &[CREATE_REPO]);
+    t.fake.state.lock().unwrap().taken.push("games/alpha".into());
+
+    let answer = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), false).await;
+    assert_refused(answer, Status::Conflict, NAME_TAKEN);
+    assert!(t.fake.state.lock().unwrap().created.is_empty());
+}
+
+#[tokio::test]
+async fn a_public_create_grants_public_viewer_to_the_anonymous_client() {
+    let Some(t) = ops(Loreserver::Registering, Some(ANONYMOUS)).await else { return };
+    t.authz.holds_globally("p1", &[CREATE_REPO]);
+    t.authz.declares_public_viewer();
+
+    let created = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), true).await.unwrap();
+    let id = created_id(&created);
+    assert_eq!((created.public, created.note.as_str()), (true, ""), "{created:?}");
+    let grants = t.authz.checked.lock().unwrap().clone();
+    assert_eq!(grants, [(to_hex(&id), format!("client {ANONYMOUS}"), None, PUBLIC_ROLE.to_string())]);
+    forget(&t.pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn a_failed_public_grant_keeps_the_repository_private_with_a_note() {
+    let Some(t) = ops(Loreserver::Registering, Some(ANONYMOUS)).await else { return };
+    t.authz.holds_globally("p1", &[CREATE_REPO]);
+    t.authz.declares_public_viewer();
+    *t.authz.checked_fails.lock().unwrap() = Some(Error::unavailable("authz unreachable"));
+
+    let created = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), true).await.unwrap();
+    let id = created_id(&created);
+    assert!(!created.public, "{created:?}");
+    assert!(created.note.contains("stays private") && created.note.contains("authz unreachable"), "{}", created.note);
+    assert_eq!(granted(&t.pool, &id).await, Some(true), "the repository itself is created");
+
+    // A missing public-viewer role refuses the grant before it is written.
+    t.authz.roles.lock().unwrap().clear();
+    *t.authz.checked_fails.lock().unwrap() = None;
+    let other = t.player.create(as_player("p1"), "games/beta".into(), String::new(), true).await.unwrap();
+    assert!(!other.public && other.note.contains(PUBLIC_ROLE_MISSING), "{other:?}");
+    assert!(t.authz.checked.lock().unwrap().is_empty());
+    forget(&t.pool, &[id, created_id(&other)]).await;
+}
+
+// Delete.
+
+#[tokio::test]
+async fn delete_of_a_repository_the_caller_cannot_read_is_not_found() {
+    let Some(t) = ops(Loreserver::Registering, None).await else { return };
+    let (theirs, pending, unknown) = (fresh_id(&t.pool).await, fresh_id(&t.pool).await, fresh_id(&t.pool).await);
+    insert_named(&t.pool, &theirs, "games/theirs").await;
+    insert_pending(&t.pool, &pending, "p1").await;
+    t.authz.holds_on("p1", &theirs, &[]);
+    t.authz.holds_on("p1", &pending, &[READ, OWNER_ACTION]);
+
+    let answer = t.player.delete(as_player("p1"), to_hex(&theirs), "games/theirs".into()).await;
+    assert_refused(answer, Status::NotFound, UNKNOWN_REPOSITORY);
+    let answer = t.player.delete(as_player("p1"), to_hex(&pending), "alpha".into()).await;
+    assert_refused(answer, Status::NotFound, UNKNOWN_REPOSITORY);
+    let answer = t.player.delete(as_player("p1"), to_hex(&unknown), "x".into()).await;
+    assert_refused(answer, Status::NotFound, UNKNOWN_REPOSITORY);
+    assert!(!intent_left(&t.pool, &theirs, DELETE_INTENT).await);
+    assert!(t.fake.seen().is_empty(), "loreserver is never called");
+    forget(&t.pool, &[theirs, pending]).await;
+}
+
+#[tokio::test]
+async fn delete_by_a_reader_who_is_not_owner_is_forbidden() {
+    let Some(t) = ops(Loreserver::Registering, None).await else { return };
+    let id = fresh_id(&t.pool).await;
+    insert_named(&t.pool, &id, "games/alpha").await;
+    t.authz.holds_on("p2", &id, &[READ, "write"]);
+
+    let answer = t.player.delete(as_player("p2"), to_hex(&id), "games/alpha".into()).await;
+    assert_refused(answer, Status::Forbidden, MAY_NOT_UNREGISTER);
+    assert!(!intent_left(&t.pool, &id, DELETE_INTENT).await);
+    assert!(t.fake.seen().is_empty(), "loreserver is never called");
+    forget(&t.pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn delete_with_another_confirm_name_is_invalid() {
+    let Some(t) = ops(Loreserver::Registering, None).await else { return };
+    let id = fresh_id(&t.pool).await;
+    insert_named(&t.pool, &id, "games/alpha").await;
+    t.authz.holds_on("p1", &id, &[READ, OWNER_ACTION]);
+
+    let answer = t.player.delete(as_player("p1"), to_hex(&id), "games/alph".into()).await;
+    assert_refused(answer, Status::Invalid, NAME_MISMATCH);
+    assert!(!intent_left(&t.pool, &id, DELETE_INTENT).await);
+    assert_eq!(granted(&t.pool, &id).await, Some(true));
+    forget(&t.pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn delete_unregisters_the_repository_as_the_player() {
+    let Some(t) = ops(Loreserver::Registering, None).await else { return };
+    t.authz.holds_globally("p1", &[CREATE_REPO]);
+    let created = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), false).await.unwrap();
+    let id = created_id(&created);
+
+    t.player.delete(as_player("p1"), created.id.clone(), "games/alpha".into()).await.unwrap();
+    assert_eq!(t.fake.state.lock().unwrap().deleted, [id.to_vec()]);
+    assert_eq!(stored_name(&t.pool, &id).await, None, "the registry row is gone");
+    assert_eq!(t.authz.held_on("p1", &id), None, "authz dropped the resource");
+    assert!(!intent_left(&t.pool, &id, DELETE_INTENT).await, "the intent goes with the row");
+    let want = vec![
+        change(loreevents::CHANGE_REGISTERED, "games/alpha", "p1"),
+        change(loreevents::CHANGE_UNREGISTERED, "games/alpha", "p1"),
+    ];
+    assert_eq!(changes(&t.pool, &id).await, want, "the player is the actor of both");
+    forget(&t.pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn a_repeated_delete_refreshes_the_intent() {
+    let Some(t) = ops(Loreserver::Silent, None).await else { return };
+    let id = fresh_id(&t.pool).await;
+    insert_named(&t.pool, &id, "games/alpha").await;
+    t.authz.holds_on("p1", &id, &[READ, OWNER_ACTION]);
+
+    t.player.delete(as_player("p1"), to_hex(&id), "games/alpha".into()).await.unwrap();
+    assert!(live_intent(&t.pool, &id, DELETE_INTENT).await);
+    sqlx::query("UPDATE lore.repository_intents SET expires_at = now() - interval '1 minute' WHERE repository_id = $1")
+        .bind(&id[..])
+        .execute(&t.pool)
+        .await
+        .unwrap();
+    assert!(!live_intent(&t.pool, &id, DELETE_INTENT).await);
+
+    t.player.delete(as_player("p1"), to_hex(&id), "games/alpha".into()).await.unwrap();
+    assert!(live_intent(&t.pool, &id, DELETE_INTENT).await, "the repeat writes a live intent over the expired one");
+    assert_eq!(t.fake.state.lock().unwrap().deleted.len(), 2, "each delete reaches loreserver");
+    forget(&t.pool, &[id]).await;
+}

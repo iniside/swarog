@@ -2595,6 +2595,7 @@ mod event_log;
 mod fake_lore;
 mod leader;
 mod lore_client;
+mod player;
 mod prune;
 mod reconcile;
 mod revisions;
