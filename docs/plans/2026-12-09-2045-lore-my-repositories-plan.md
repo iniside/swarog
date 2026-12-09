@@ -134,18 +134,22 @@ review in the portal); the C# client; weles; admincheck; loreserver changes; ano
 - (a) `lore.repository_intents(repository_id, action create|delete, player_id, name, expires_at)`, additive table.
   `register`: caller `Client(LORE_BRIDGE_CLIENT_ID)` with a live create intent for (id, name) → the player is the
   effective principal for the `create-repo` check, the insert, the creator grant, `registered_by` and `by`; the intent
-  is deleted inside `mark_granted`'s transaction (`service.rs:331-341`) and on the `undo_insert` path. The expiry
+  is deleted inside `mark_granted`'s transaction (`service.rs:331-341`); `undo_insert` keeps it, so a repeated
+  callback within the expiry after a failed grant still registers as the player. The expiry
   (10 minutes) gates only the FIRST insert: a repeated callback on a pending row honours that id's intent whatever its
   age, so an interrupted grant cannot leave a row stuck `REGISTRATION_PENDING` for the bridge
   (`service.rs:300`). `unregister`: a live delete intent for the id → re-check `owner` on the player, `by` is the
-  player; the intent is deleted with the row. The daily `lore-events-prune` fire deletes expired intents that have no
+  player; the intent is deleted with the row. The bridge client calling `unregister` with no live delete intent is
+  Forbidden: it never deletes as itself, since its global role holds `owner`. The daily `lore-events-prune` fire deletes expired intents that have no
   pending row.
   New `client.delete_repository` beside `create_repository` (`client.rs:211-231`).
 - (b) Before step 4a.
 - (c) Tests: bridge + intent → player grant and `by`; bridge without intent → as today (bridge is the actor); another
   client with a matching intent → ignored; expired intent on a first insert ignored; expired intent on a pending repeat
   honoured; name mismatch ignored; repeated callback idempotent; delete intent sets `by`; delete intent for a player
-  whose `owner` was revoked → refused; prune keeps intents of pending rows.
+  whose `owner` was revoked → refused; an expired delete intent or none → the bridge's unregister is Forbidden; a
+  failed grant keeps the create intent and a repeat within the expiry registers as the player; prune keeps intents of
+  pending rows.
 - (d) `[core-implementer]`, opus, effort medium.
 
 ### Step 4: lore player ops

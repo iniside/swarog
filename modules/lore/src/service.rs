@@ -10,7 +10,8 @@
 //! its inserting caller as [`registrant`], so a player and a client are never the same caller.
 //! One exception: the bridge client (`LORE_BRIDGE_CLIENT_ID`) calling with a matching intent in
 //! `lore.repository_intents` acts as that intent's player, who is checked, granted and named as
-//! the actor; an intent grants nothing by itself.
+//! the actor; an intent grants nothing by itself. The bridge client never deletes as itself: its
+//! unregister without a live delete intent is Forbidden.
 //!
 //! Marking a row granted, renaming a granted row and deleting a granted row each emit
 //! `lore.repository_changed` (`registered`/`renamed`/`unregistered`) and write its `lore.events`
@@ -136,15 +137,16 @@ impl Service {
     }
 
     /// The player of the live delete intent for `id` when `caller` is the bridge client, else
-    /// `caller`.
+    /// `caller`. The bridge client without one is Forbidden [`MAY_NOT_UNREGISTER`]: its global
+    /// role holds `owner`, so acting as itself would delete for a player whose intent expired.
     async fn acting_deleter(&self, caller: Principal, id: &RepositoryId) -> Result<Principal, Error> {
         if !self.is_bridge(&caller) {
             return Ok(caller);
         }
-        Ok(match self.store.delete_intent(id).await.map_err(internal)? {
-            Some(player) => Principal { kind: PrincipalKind::User, id: player },
-            None => caller,
-        })
+        match self.store.delete_intent(id).await.map_err(internal)? {
+            Some(player) => Ok(Principal { kind: PrincipalKind::User, id: player }),
+            None => Err(Error::forbidden(MAY_NOT_UNREGISTER)),
+        }
     }
 
     /// Registers `id` under `name` for `caller`, whose global role must hold [`CREATE_REPO`],
@@ -156,7 +158,8 @@ impl Service {
     /// repairs a register that stopped before marking; a failed grant other than Unavailable
     /// deletes the row as above) and another caller's is Unavailable [`REGISTRATION_PENDING`].
     /// The bridge client with a create intent for `id` under `name` is that intent's player in
-    /// all of this; the intent goes when the row is marked granted or the failed insert is undone.
+    /// all of this; the intent goes when the row is marked granted (an undone insert keeps it, so
+    /// a repeat within its expiry still registers as the player) or with the prune once expired.
     pub(crate) async fn register(&self, caller: Principal, id: Vec<u8>, name: String) -> Result<(), Error> {
         let id = repository_id(&id)?;
         check_name(&name)?;
@@ -186,7 +189,8 @@ impl Service {
     /// grant of it then fails or misses its mark). A row granted or gone meanwhile is Unavailable
     /// [`UNREGISTER_RACED`] and drops nothing. The bridge client with a live delete intent for `id`
     /// is that intent's player in all of this, so the player's own [`OWNER_ACTION`] is checked; the
-    /// intent goes with the granted row.
+    /// intent goes with the granted row. The bridge client without a live delete intent for `id`
+    /// is Forbidden [`MAY_NOT_UNREGISTER`] before anything is read.
     pub(crate) async fn unregister(&self, caller: Principal, id: Vec<u8>) -> Result<(), Error> {
         let id = repository_id(&id)?;
         let caller = self.acting_deleter(caller, &id).await?;
@@ -359,15 +363,12 @@ async fn insert_and_grant(
     Err(Error::unavailable(REGISTER_RACED))
 }
 
-/// Deletes the row `caller` inserted while it is not granted, and the id's create intent, after
-/// its grant failed.
+/// Deletes the row `caller` inserted while it is not granted, after its grant failed. The id's
+/// create intent stays, so the bridge's repeat within its expiry registers as the player again;
+/// [`mark_granted`] or the prune removes it.
 async fn undo_insert(store: &Store, id: &RepositoryId, caller: &Principal, resource: &str) {
     if let Err(undo) = store.delete_pending(id, &registrant(caller)).await {
         tracing::error!(%resource, error = %undo, "lore: a repository whose creator grant failed stays registered without an owner");
-        return;
-    }
-    if let Err(e) = store.drop_intent(&store.pool, id, CREATE_INTENT).await {
-        tracing::warn!(%resource, error = %e, "lore: the create intent of an undone register stays until the prune");
     }
 }
 

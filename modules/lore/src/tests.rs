@@ -2060,7 +2060,7 @@ async fn an_intent_is_ignored_unless_the_bridge_calls_with_a_live_one_for_the_na
 }
 
 #[tokio::test]
-async fn an_intent_grants_nothing_by_itself_and_a_failed_grant_takes_it() {
+async fn an_intent_grants_nothing_by_itself_and_outlives_a_failed_grant() {
     let Some((pool, fake, svc)) = bridged().await else { return };
     fake.holds_globally("p2", &["read"]);
     let id = fresh_id(&pool).await;
@@ -2076,7 +2076,15 @@ async fn an_intent_grants_nothing_by_itself_and_a_failed_grant_takes_it() {
     let failed = svc.register(client(BRIDGE), id.to_vec(), "alpha".into()).await;
     assert_error(failed, Status::Internal, "authz broke");
     assert_eq!(stored_name(&pool, &id).await, None, "the undo deletes the row");
-    assert!(!intent_left(&pool, &id, CREATE_INTENT).await, "and the intent");
+    assert!(intent_left(&pool, &id, CREATE_INTENT).await, "but keeps the intent");
+
+    // The repeated callback within the expiry registers as the player, never as the bridge.
+    *fake.grant_fails.lock().unwrap() = None;
+    svc.register(client(BRIDGE), id.to_vec(), "alpha".into()).await.unwrap();
+    assert_eq!(fake.grants().last(), Some(&Call::GrantCreator(to_hex(&id), "p1".into(), true)));
+    assert_eq!(registered_by(&pool, &id).await.as_deref(), Some("p1"));
+    assert!(!intent_left(&pool, &id, CREATE_INTENT).await, "the mark deletes the intent");
+    assert_eq!(changes(&pool, &id).await, vec![change(loreevents::CHANGE_REGISTERED, "alpha", "p1")]);
     forget(&pool, &[id]).await;
 }
 
@@ -2113,7 +2121,8 @@ async fn the_bridge_with_a_delete_intent_unregisters_as_the_player() {
 }
 
 /// The bridge's global role holds `owner`: a player whose `owner` was revoked after the op wrote
-/// the intent is refused only because the player is checked, not the bridge.
+/// the intent is refused because the player is checked, not the bridge, and once the intent has
+/// expired the bridge is refused as itself.
 #[tokio::test]
 async fn a_delete_intent_of_a_player_without_owner_is_refused() {
     let Some((pool, fake, svc)) = bridged().await else { return };
@@ -2131,11 +2140,33 @@ async fn a_delete_intent_of_a_player_without_owner_is_refused() {
         .execute(&pool)
         .await
         .unwrap();
-    svc.unregister(client(BRIDGE), id.to_vec()).await.unwrap();
-    let by = format!("client:{BRIDGE}");
-    let want = vec![change(loreevents::CHANGE_UNREGISTERED, "repo", &by)];
-    assert_eq!(changes(&pool, &id).await, want, "an expired delete intent leaves the bridge acting as itself");
+    let late = svc.unregister(client(BRIDGE), id.to_vec()).await;
+    assert_error(late, Status::Forbidden, MAY_NOT_UNREGISTER);
+    assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("repo"), "an expired intent deletes nothing");
+    assert!(fake.drops().is_empty());
+    assert!(changes(&pool, &id).await.is_empty());
     forget(&pool, &[id]).await;
+}
+
+/// The bridge never unregisters as itself, though its global role holds `owner`: without a
+/// delete intent it is Forbidden on a granted row, a pending row and an unregistered id alike.
+#[tokio::test]
+async fn the_bridge_without_a_delete_intent_may_not_unregister() {
+    let Some((pool, fake, svc)) = bridged().await else { return };
+    let (row, pending, gone) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
+    insert_row(&pool, &row).await;
+    insert_pending(&pool, &pending, "p1").await;
+    intend(&pool, &row, CREATE_INTENT, "p1", Some("repo"), 10).await;
+    for id in [row, pending, gone] {
+        let refused = svc.unregister(client(BRIDGE), id.to_vec()).await;
+        assert_error(refused, Status::Forbidden, MAY_NOT_UNREGISTER);
+    }
+    assert_eq!(stored_name(&pool, &row).await.as_deref(), Some("repo"));
+    assert_eq!(granted(&pool, &pending).await, Some(false));
+    assert!(fake.drops().is_empty());
+    assert!(fake.calls().is_empty(), "refused before authz is asked");
+    assert!(changes(&pool, &row).await.is_empty());
+    forget(&pool, &[row, pending, gone]).await;
 }
 
 // lore.user.v1.

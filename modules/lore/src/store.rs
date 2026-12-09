@@ -191,7 +191,8 @@ impl Store {
         .await
     }
 
-    /// The player of the delete intent for `id` that has not expired.
+    /// The player of the delete intent for `id` that has not expired; without one the bridge client
+    /// may not unregister `id`.
     pub(crate) async fn delete_intent(&self, id: &RepositoryId) -> Result<Option<String>, sqlx::Error> {
         sqlx::query_scalar(
             "SELECT player_id FROM lore.repository_intents
