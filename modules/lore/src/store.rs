@@ -230,6 +230,41 @@ impl Store {
         Ok(rows.into_iter().filter_map(|id| id.try_into().ok()).collect())
     }
 
+    /// The names of the granted rows among `ids`.
+    pub(crate) async fn names(&self, ids: &[RepositoryId]) -> Result<Vec<(RepositoryId, String)>, sqlx::Error> {
+        let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
+        let rows: Vec<(Vec<u8>, String)> =
+            sqlx::query_as("SELECT id, name FROM lore.repositories WHERE granted AND id = ANY($1)")
+                .bind(ids)
+                .fetch_all(&self.pool)
+                .await?;
+        Ok(rows.into_iter().filter_map(|(id, name)| Some((id.try_into().ok()?, name))).collect())
+    }
+
+    /// Writes `player`'s `action` intent for `id`, live for ten minutes. A repeat replaces the
+    /// earlier one, so a retry after a lost loreserver answer renews it under the player just checked.
+    pub(crate) async fn write_intent(
+        &self,
+        id: &RepositoryId,
+        action: &str,
+        player: &str,
+        name: Option<&str>,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO lore.repository_intents (repository_id, action, player_id, name, expires_at)
+             VALUES ($1, $2, $3, $4, now() + interval '10 minutes')
+             ON CONFLICT (repository_id, action) DO UPDATE
+             SET player_id = EXCLUDED.player_id, name = EXCLUDED.name, expires_at = EXCLUDED.expires_at",
+        )
+        .bind(&id[..])
+        .bind(action)
+        .bind(player)
+        .bind(name)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// The ids of `ids` that are registered and granted.
     pub(crate) async fn registered(&self, ids: &[RepositoryId]) -> Result<Vec<RepositoryId>, sqlx::Error> {
         let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();

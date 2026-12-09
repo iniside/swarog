@@ -39,7 +39,7 @@ pub(crate) const OWNER_ACTION: &str = "owner";
 /// The action a repository is listed for.
 pub(crate) const READ: &str = loreapi::READ_ACTION;
 /// Bytes of a repository name.
-pub(crate) const MAX_NAME_BYTES: usize = 255;
+pub(crate) const MAX_NAME_BYTES: usize = loreapi::MAX_NAME_BYTES;
 /// The largest page `list` answers; a larger `limit` is clamped to it, 0 is Invalid.
 pub(crate) const MAX_PAGE_LIMIT: u32 = 100;
 /// Inserts `register` tries when the row its insert lost to is gone before it is read.
@@ -452,7 +452,7 @@ async fn emit_changed(
         .map_err(|e| Error::internal(e.to_string()))
 }
 
-fn internal(e: impl Display) -> Error {
+pub(crate) fn internal(e: impl Display) -> Error {
     Error::internal(format!("lore: {e}"))
 }
 
@@ -469,14 +469,14 @@ fn repository_id(id: &[u8]) -> Result<RepositoryId, Error> {
     id.try_into().map_err(|_| Error::invalid(MALFORMED_ID))
 }
 
-fn check_name(name: &str) -> Result<(), Error> {
+pub(crate) fn check_name(name: &str) -> Result<(), Error> {
     if name.is_empty() || name.len() > MAX_NAME_BYTES || name.chars().any(char::is_control) {
         return Err(Error::invalid(MALFORMED_NAME));
     }
     Ok(())
 }
 
-fn holds(held: &Actions, action: &str) -> bool {
+pub(crate) fn holds(held: &Actions, action: &str) -> bool {
     held.global.iter().chain(&held.resource).any(|a| a == action)
 }
 

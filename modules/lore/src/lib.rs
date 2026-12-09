@@ -78,6 +78,7 @@ mod default_role;
 mod event_log;
 mod grpc;
 mod leader;
+mod player;
 mod prune;
 mod reconcile;
 mod revisions;
@@ -162,8 +163,8 @@ const PUBLIC_CLIENT_VAR: &str = "LORE_PUBLIC_CLIENT_ID";
 /// Reads one process environment variable.
 type Env = Box<dyn Fn(&str) -> Option<OsString> + Send + Sync>;
 
-/// The lore module. It serves no op; it mounts `lore.user.v1` (`grpc.rs`) and serves
-/// `loreapi::Revisions` on the internal edge.
+/// The lore module. It serves the `loreapi::Player` ops (`player.rs`), mounts `lore.user.v1`
+/// (`grpc.rs`) and serves `loreapi::Revisions` on the internal edge.
 pub struct Lore {
     env: Env,
     catalog: OnceLock<Arc<dyn AuthzCatalog>>,
@@ -331,7 +332,7 @@ impl Module for Lore {
         let audiences = login_audience.into_iter().chain(server.iter().map(|s| s.audience.clone())).collect();
         let svc = Service::new(pool.clone(), ctx.bus().clone(), write.clone(), query.clone()).with_bridge_client(bridge_client);
         let svc = Arc::new(svc);
-        ctx.mount(grpc::router(grpc::Api::new(svc, verifier, directory.clone(), audiences)));
+        ctx.mount(grpc::router(grpc::Api::new(svc.clone(), verifier, directory.clone(), audiences)));
         ctx.contribute(
             httpmw::READINESS_SLOT,
             catalog::readiness_check(catalog::READY_CHECK, self.catalog_state.clone()),
@@ -344,6 +345,25 @@ impl Module for Lore {
         }
         // No topology condition: the `cp.*` face serves it wherever lore runs.
         let (bridge, lead) = bridge.unzip();
+        let player = Arc::new(player::LorePlayer {
+            svc,
+            store: store::Store::new(pool.clone()),
+            query: query.clone(),
+            write: write.clone(),
+            bridge: bridge.clone(),
+            client: client::LazyClient::default(),
+            public_client: public_client.clone(),
+        });
+        for op in loreapi::player_rpc::operations(player.clone()) {
+            ctx.contribute(opsapi::SLOT, op.operation);
+            ctx.contribute(opsapi::BINDING_SLOT, op.binding);
+            ctx.contribute(opsapi::LOCAL_SLOT, op.local);
+        }
+        ctx.contribute(
+            edge::EDGE_SLOT,
+            edge::EdgeReg::new(move |server| lorerpc::player_rpc::register_server(server, player.clone())),
+        );
+        ctx.contribute(opsapi::DESCRIBE_SLOT, lorerpc::player_rpc::describe());
         let default_role_query = query.clone();
         let access = admin::AccessDeps { query, write: write.clone(), players: directory, clients };
         let mut admin = admin::LoreAdmin::new(pool, access, bridge, health, clone_host).with_public_client(public_client);

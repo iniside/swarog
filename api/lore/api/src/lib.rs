@@ -1,14 +1,16 @@
-//! `loreapi` — the lore module's PURE, transport-free contract: the wire-only [`Revisions`]
-//! capability under the `lore` prefix, which reads a Lore repository's branches and history
-//! from loreserver for a trusted peer. `#[rpc]` generates its transport-free surface into the
-//! child `revisions_rpc` module; the edge-dependent glue lives in the sibling `lorerpc`.
+//! `loreapi` — the lore module's PURE, transport-free contract under the `lore` prefix: the
+//! wire-only [`Revisions`] capability, which reads a Lore repository's branches and history from
+//! loreserver for a trusted peer, and the player-facing [`Player`] capability, which lists,
+//! creates and deletes the caller's repositories. `#[rpc]` generates their transport-free surface
+//! into the child `revisions_rpc` and `player_rpc` modules; the edge-dependent glue lives in the
+//! sibling `lorerpc`.
 //!
 //! Every id is lowercase hex, as in `loreevents`: a repository and a branch are 32 characters,
 //! a revision is its signature. Errors are `opsapi::Error`; a domain NotFound carries a message
 //! constant below, so a caller tells it from the edge's unknown-method NotFound by its `msg`.
 
 use async_trait::async_trait;
-use opsapi::Error;
+use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +28,45 @@ pub const UNKNOWN_BRANCH: &str = "lore: unknown branch";
 
 /// The branch is live but holds no revision yet, so it has no head.
 pub const NO_HEAD: &str = "lore: the branch has no revision";
+
+/// Bytes of a repository name, and of a delete's `confirm_name`.
+pub const MAX_NAME_BYTES: usize = 255;
+
+/// Bytes of a repository description.
+pub const MAX_DESCRIPTION_BYTES: usize = 4096;
+
+/// Bytes of a [`Player::list`] cursor; a longer one is Invalid.
+pub const MAX_CURSOR_BYTES: usize = 514;
+
+/// A repository the caller can read, with the lore actions it holds there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Repository {
+    /// 32 lowercase hex characters.
+    pub id: String,
+    pub name: String,
+    /// The caller's lore actions on the repository, global and on it, in catalog order.
+    pub actions: Vec<String>,
+}
+
+/// One page of [`Player::list`]. `next` is opaque and EMPTY when the page is the last one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepositoryPage {
+    pub repositories: Vec<Repository>,
+    pub next: String,
+}
+
+/// The answer of [`Player::create`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Created {
+    /// 32 lowercase hex characters.
+    pub id: String,
+    pub name: String,
+    /// Whether the repository is public. False when `public` was asked but the visibility grant
+    /// failed; `note` then says why.
+    pub public: bool,
+    /// Empty unless the repository stayed private against the request.
+    pub note: String,
+}
 
 /// A live branch as loreserver answers it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +118,34 @@ pub trait Revisions: Send + Sync {
     ) -> Result<MergedHeads, Error>;
 }
 
+/// The player-facing repository capability. Every op is `POST` with its arguments in the body,
+/// and needs a player identity. Without a configured loreserver, `create` and `delete` are
+/// Unavailable; `list` needs none.
+#[rpc(prefix = "lore")]
+#[async_trait]
+pub trait Player: Send + Sync {
+    /// One page of the granted repositories the caller can read, each with the caller's actions
+    /// there. An empty `cursor` starts at the first page; `limit` 0 is Invalid, a larger one is
+    /// clamped to 100.
+    #[http(verb = "POST", path = "/lore/repositories/list", auth = "player", success = 200)]
+    #[retry_safe]
+    async fn list(&self, identity: Identity, cursor: String, limit: u32) -> Result<RepositoryPage, Error>;
+
+    /// Creates a repository on loreserver with a default branch `main`; the caller needs lore's
+    /// global `create-repo` (else Forbidden) and becomes its creator. `public` also makes it
+    /// readable without signing in; with no anonymous client configured `public` is Invalid and
+    /// nothing is created. A name loreserver already holds is Conflict.
+    #[http(verb = "POST", path = "/lore/repositories", auth = "player", success = 201)]
+    async fn create(&self, identity: Identity, name: String, description: String, public: bool) -> Result<Created, Error>;
+
+    /// Deletes `repository` on loreserver; the caller needs `owner` there (else Forbidden) and
+    /// `confirm_name` must be its name (else Invalid). A repository the caller cannot read is
+    /// NotFound.
+    #[http(verb = "POST", path = "/lore/repositories/{id}/delete", auth = "player", success = 204,
+           path_args(repository = "id"))]
+    async fn delete(&self, identity: Identity, repository: String, confirm_name: String) -> Result<(), Error>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,5 +158,8 @@ mod tests {
         assert_eq!(MAX_CANDIDATES, 100);
         assert_eq!(AUTHZ_KIND, "lore");
         assert_eq!(READ_ACTION, "read");
+        assert_eq!(MAX_NAME_BYTES, 255);
+        assert_eq!(MAX_DESCRIPTION_BYTES, 4096);
+        assert_eq!(MAX_CURSOR_BYTES, 514);
     }
 }

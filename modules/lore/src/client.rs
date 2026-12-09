@@ -231,7 +231,6 @@ impl LoreClient {
     /// Deletes `repository` on loreserver, which unregisters it with lore's `RepositoryUnregister`
     /// under the caller's bearer, the service client's. A repository loreserver does not know, or
     /// one the client may not reach, is `NOT_FOUND` in [`Answered`].
-    #[cfg_attr(not(test), expect(dead_code, reason = "the player delete op calls it"))]
     pub(crate) async fn delete_repository(&self, repository: &RepositoryId) -> anyhow::Result<()> {
         self.authorized("RepositoryDelete", |token| async move {
             let message = RepositoryDeleteRequest { id: Bytes::copy_from_slice(repository) };
