@@ -118,6 +118,8 @@ pub(crate) struct ListedRepository {
     pub(crate) name: String,
     pub(crate) description: String,
     pub(crate) default_branch: String,
+    /// The anonymous client may read it too (its row says Public).
+    pub(crate) public: bool,
 }
 
 /// Which folder `RevisionTree` reads: the direct children of `path_prefix` (the root when unset)
@@ -238,6 +240,7 @@ impl Lore {
                     name: repository.name,
                     description: repository.description,
                     default_branch: repository.default_branch_name,
+                    public: false,
                 };
                 if !listed.keep(entry) {
                     break;

@@ -1,8 +1,9 @@
-//! The Lore calls of a signed-in session: `RepositoryList` with the login access token, every
-//! call on one repository with that repository's exchanged token (D4). A repository the user may
-//! not read gets no token, so loreserver is never asked about it. Every failure is one of the
-//! pages D6 names.
+//! The Lore calls of a page: `RepositoryList` with the login access token and with the anonymous
+//! client's list-only token, every call on one repository with a token of that repository alone
+//! (D4): the session's exchanged one, else the anonymous client's. A repository neither may read
+//! gets no token, so loreserver is never asked about it. Every failure is one of the pages D6 names.
 
+use std::collections::HashMap;
 use std::time::Instant;
 
 use lore_wire::lore::model::v1::{Address, Branch};
@@ -13,6 +14,7 @@ use super::content::Content;
 use super::history::{Diff, Divergence, HeldLock, History, HistoryQuery, RevisionRef};
 use super::{BranchQuery, ListedRepository, Listing, Lookup, Lore, LoreError, RepositoryId, Tree, TreeQuery};
 use crate::auth::exchange::{repo_token, RepoError};
+use crate::auth::public;
 use crate::session::Session;
 use crate::Portal;
 
@@ -65,15 +67,43 @@ impl From<LoreError> for BrowseError {
     }
 }
 
-/// The repositories the session's user may read, listed with the login access token.
+/// The repositories the session's user may read (none without a session), listed with the login
+/// access token, merged with the public ones the list-only token lists.
 pub(crate) async fn repositories(
     portal: &Portal,
-    session: &Session,
+    session: Option<&Session>,
 ) -> Result<Listing<ListedRepository>, BrowseError> {
-    let token = session.login.lock().await.access_token.clone();
-    let listing = portal.lore.repositories(&token).await?;
+    let mut listing = match session {
+        Some(session) => {
+            let token = session.login.lock().await.access_token.clone();
+            portal.lore.repositories(&token).await?
+        }
+        None => Listing::default(),
+    };
+    if let Some(token) = public::list_token(portal, Instant::now()).await? {
+        merge(&mut listing, portal.lore.repositories(&token).await?);
+    }
     tracing::info!("RepositoryList answered {} repositories", listing.entries.len());
     Ok(listing)
+}
+
+/// `public` merged into `listing`, one row per id: a repository in both keeps its row in `listing`,
+/// one only in `public` is appended; each row of `public` is marked public. Either listing's cut
+/// cuts the merge.
+pub(crate) fn merge(listing: &mut Listing<ListedRepository>, public: Listing<ListedRepository>) {
+    listing.cut |= public.cut;
+    let mut at: HashMap<RepositoryId, usize> = listing.entries.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
+    for mut entry in public.entries {
+        if let Some(&i) = at.get(&entry.id) {
+            listing.entries[i].public = true;
+            continue;
+        }
+        entry.public = true;
+        at.insert(entry.id, listing.entries.len());
+        if !listing.keep(entry) {
+            break;
+        }
+    }
 }
 
 /// One repository opened for a session: its id and the session's exchanged token for it.
@@ -84,14 +114,22 @@ pub(crate) struct Repo<'a> {
 }
 
 impl<'a> Repo<'a> {
-    /// `id` with the session's token for it at `now`, cached or freshly exchanged.
+    /// `id` with a token for it at `now`: the session's, cached or freshly exchanged; the anonymous
+    /// client's when the exchange is not found or there is no session.
     pub(crate) async fn open(
         portal: &'a Portal,
-        session: &Session,
+        session: Option<&Session>,
         id: RepositoryId,
         now: Instant,
     ) -> Result<Repo<'a>, BrowseError> {
-        let token = repo_token(portal, session, &id.hex(), now).await?;
+        let hex = id.hex();
+        let token = match session {
+            Some(session) => match repo_token(portal, session, &hex, now).await {
+                Err(RepoError::NotFound) => public::repo_token(portal, &hex, now).await?,
+                exchanged => exchanged?,
+            },
+            None => public::repo_token(portal, &hex, now).await?,
+        };
         Ok(Repo { lore: &portal.lore, id, token })
     }
 

@@ -1,7 +1,7 @@
 //! An in-process OIDC issuer for the portal's tests, shaped like Swarog's under
 //! `/accounts/oidc`: discovery, JWKS, an authorize endpoint that grants every valid request a
 //! code, the token endpoint (code grant with PKCE S256, refresh and token exchange, each with the
-//! client secret) and revocation.
+//! client secret; `client_credentials` for the anonymous client) and revocation.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -29,6 +29,13 @@ use crate::session::random_token;
 pub(crate) const CLIENT_ID: &str = "lore-portal";
 pub(crate) const CLIENT_SECRET: &str = "portal-secret-value";
 pub(crate) const HANDLE: &str = "aiko.tanaka";
+/// The anonymous client: its only grant is `client_credentials`.
+pub(crate) const PUBLIC_CLIENT_ID: &str = "lore-anonymous";
+pub(crate) const PUBLIC_CLIENT_SECRET: &str = "anonymous-secret-value";
+/// How every list-only token the fake mints starts.
+pub(crate) const LIST_TOKEN_PREFIX: &str = "anon-list-";
+/// How every anonymous repository token the fake mints starts.
+pub(crate) const REPO_TOKEN_PREFIX: &str = "anon-repo-";
 /// The resource template the fake admits, as Swarog's authz does: the one test configurations set.
 pub(crate) const RESOURCE_TEMPLATE: &str = "https://swarog.example/lore/repo/{id}";
 /// A repository the signed-in user may not read: its exchange is `access_denied`.
@@ -84,6 +91,9 @@ struct Fake {
     revoked: Mutex<Vec<String>>,
     refreshes: AtomicUsize,
     exchanges: AtomicUsize,
+    /// The repositories (hex ids) the anonymous client holds `viewer` on.
+    public: Mutex<HashSet<String>>,
+    anonymous: AtomicUsize,
 }
 
 /// A running fake issuer; dropping it stops the server.
@@ -124,6 +134,8 @@ impl FakeIssuer {
             revoked: Mutex::new(Vec::new()),
             refreshes: AtomicUsize::new(0),
             exchanges: AtomicUsize::new(0),
+            public: Mutex::new(HashSet::new()),
+            anonymous: AtomicUsize::new(0),
         });
         let app = Router::new()
             .route("/accounts/oidc/.well-known/openid-configuration", get(discovery))
@@ -157,6 +169,16 @@ impl FakeIssuer {
     /// How many token exchanges the token endpoint saw.
     pub(crate) fn exchanges(&self) -> usize {
         self.fake.exchanges.load(Ordering::SeqCst)
+    }
+
+    /// Makes `repositories` (hex ids) the ones the anonymous client may read.
+    pub(crate) fn set_public(&self, repositories: &[&str]) {
+        *self.fake.public.lock().unwrap() = repositories.iter().map(ToString::to_string).collect();
+    }
+
+    /// How many `client_credentials` grants the token endpoint saw.
+    pub(crate) fn anonymous(&self) -> usize {
+        self.fake.anonymous.load(Ordering::SeqCst)
     }
 
     /// Every token revoked so far, oldest first.
@@ -227,7 +249,9 @@ fn refusal(status: StatusCode, error: &str) -> Response {
 
 async fn token(State(fake): State<Arc<Fake>>, Form(form): Form<HashMap<String, String>>) -> Response {
     let param = |name: &str| form.get(name).map(String::as_str);
-    if param("client_id") != Some(CLIENT_ID) || param("client_secret") != Some(CLIENT_SECRET) {
+    let anonymous =
+        param("client_id") == Some(PUBLIC_CLIENT_ID) && param("client_secret") == Some(PUBLIC_CLIENT_SECRET);
+    if !anonymous && (param("client_id") != Some(CLIENT_ID) || param("client_secret") != Some(CLIENT_SECRET)) {
         return refusal(StatusCode::UNAUTHORIZED, "invalid_client");
     }
     let (stall, status) = {
@@ -241,6 +265,12 @@ async fn token(State(fake): State<Arc<Fake>>, Form(form): Form<HashMap<String, S
         return match error {
             Some(error) => refusal(status, error),
             None => status.into_response(),
+        };
+    }
+    if anonymous {
+        return match param("grant_type") {
+            Some("client_credentials") => anonymous_grant(&fake, &form),
+            _ => refusal(StatusCode::BAD_REQUEST, "unauthorized_client"),
         };
     }
     match param("grant_type") {
@@ -326,6 +356,28 @@ fn exchange_grant(fake: &Fake, form: &HashMap<String, String>) -> Response {
         }))
         .into_response(),
     }
+}
+
+/// The anonymous client's token, as accounts mints it: of a `resource` the client holds `viewer` on,
+/// else `access_denied`; with no `resource`, the list-only token while it holds any repository,
+/// else `access_denied`.
+fn anonymous_grant(fake: &Fake, form: &HashMap<String, String>) -> Response {
+    fake.anonymous.fetch_add(1, Ordering::SeqCst);
+    let public = fake.public.lock().unwrap();
+    let token = match form.get("resource") {
+        Some(resource) => match resource_id(resource).filter(|id| public.contains(*id)) {
+            Some(id) => format!("{REPO_TOKEN_PREFIX}{id}-{}", random_token()),
+            None => return refusal(StatusCode::BAD_REQUEST, "access_denied"),
+        },
+        None if public.is_empty() => return refusal(StatusCode::BAD_REQUEST, "access_denied"),
+        None => format!("{LIST_TOKEN_PREFIX}{}", random_token()),
+    };
+    Json(json!({
+        "access_token": token,
+        "token_type": "Bearer",
+        "expires_in": fake.faults.lock().unwrap().exchange_expires_in.unwrap_or(900),
+    }))
+    .into_response()
 }
 
 /// The id `resource` holds in [`RESOURCE_TEMPLATE`]'s placeholder, as authz reads it: 1 to 64

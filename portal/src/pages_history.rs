@@ -115,7 +115,7 @@ struct Day {
 pub(crate) struct HistoryPage {
     title: &'static str,
     tab: &'static str,
-    user: User,
+    user: Option<User>,
     repo: RepoView,
     /// Set when the page was asked for one path: the revision list has no path filter.
     path: Option<String>,
@@ -127,7 +127,7 @@ pub(crate) struct HistoryPage {
 
 /// What the history page is built from.
 pub(crate) struct HistoryInput<'a> {
-    pub(crate) user: User,
+    pub(crate) user: Option<User>,
     pub(crate) repo: RepoView,
     pub(crate) revisions: &'a [ListedRevision],
     /// Whether more revisions follow the last one.
@@ -281,7 +281,7 @@ struct ParentView {
 #[derive(Serialize)]
 pub(crate) struct RevisionPage {
     title: String,
-    user: User,
+    user: Option<User>,
     repo: RepoView,
     number: u64,
     headline: String,
@@ -311,7 +311,7 @@ pub(crate) struct RevisionPage {
 
 /// What the revision page is built from.
 pub(crate) struct RevisionInput<'a> {
-    pub(crate) user: User,
+    pub(crate) user: Option<User>,
     pub(crate) repo: RepoView,
     pub(crate) revision: &'a Revision,
     /// The diff from the first parent; none when the revision has no parent.
@@ -638,7 +638,7 @@ struct BranchRow {
 pub(crate) struct BranchesPage {
     title: &'static str,
     tab: &'static str,
-    user: User,
+    user: Option<User>,
     repo: RepoView,
     default_name: String,
     rows: Vec<BranchRow>,
@@ -659,7 +659,7 @@ fn bar(count: usize) -> u32 {
 /// The branches page; ahead/behind are "since fork" (D11 Q15) and absent for a branch not forked
 /// from the default branch. `late` when the reads stopped at the page's deadline.
 pub(crate) fn branches(
-    user: User,
+    user: Option<User>,
     repo: RepoView,
     default: &Branch,
     inputs: &[BranchInput<'_>],

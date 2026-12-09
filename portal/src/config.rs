@@ -37,6 +37,11 @@ pub(crate) const COOKIE_SECURE: &str = "PORTAL_COOKIE_SECURE";
 pub(crate) const TRUSTED_PROXIES: &str = "PORTAL_TRUSTED_PROXIES";
 /// Optional name of the deployment, shown on the sign-in page and in the shell.
 pub(crate) const DEPLOYMENT_NAME: &str = "PORTAL_DEPLOYMENT_NAME";
+/// The anonymous client's id at the issuer; set with [`PUBLIC_CLIENT_SECRET`] (both or neither), it
+/// opens the browse pages to visitors without a session.
+pub(crate) const PUBLIC_CLIENT_ID: &str = "PORTAL_PUBLIC_CLIENT_ID";
+/// The anonymous client's secret.
+pub(crate) const PUBLIC_CLIENT_SECRET: &str = "PORTAL_PUBLIC_CLIENT_SECRET";
 
 /// The portal's configuration.
 #[derive(Debug)]
@@ -53,6 +58,15 @@ pub(crate) struct Config {
     pub(crate) cookie_secure: bool,
     pub(crate) trusted_proxies: Vec<IpNet>,
     pub(crate) deployment_name: Option<String>,
+    /// The anonymous client; `None` keeps every browse page behind a session.
+    pub(crate) public_client: Option<PublicClient>,
+}
+
+/// The confidential client whose `client_credentials` tokens read the public repositories.
+#[derive(Debug)]
+pub(crate) struct PublicClient {
+    pub(crate) id: String,
+    pub(crate) secret: ClientSecret,
 }
 
 /// The client secret; its `Debug` never prints the value.
@@ -133,6 +147,13 @@ impl Config {
             None => Vec::new(),
         };
         let deployment_name = value(DEPLOYMENT_NAME);
+        let public_secret = get(PUBLIC_CLIENT_SECRET).filter(|v| !v.trim().is_empty());
+        let public_client = match (value(PUBLIC_CLIENT_ID), public_secret) {
+            (Some(id), Some(secret)) => Some(PublicClient { id, secret: ClientSecret(secret) }),
+            (None, None) => None,
+            (Some(_), None) => return Err(ConfigError::Missing(PUBLIC_CLIENT_SECRET)),
+            (None, Some(_)) => return Err(ConfigError::Missing(PUBLIC_CLIENT_ID)),
+        };
         Ok(Config {
             issuer,
             client_id,
@@ -146,6 +167,7 @@ impl Config {
             cookie_secure,
             trusted_proxies,
             deployment_name,
+            public_client,
         })
     }
 

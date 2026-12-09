@@ -1,5 +1,5 @@
-//! The sign-in and sign-out routes, and the layer that keeps a session's login fresh and sends
-//! a request without a live session to `/login`.
+//! The sign-in and sign-out routes, and the layers that keep a session's login fresh: one sends a
+//! request without a live session to `/login`, the other serves it as an anonymous visitor.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -170,7 +170,7 @@ async fn callback(State(portal): State<Arc<Portal>>, jar: CookieJar, Query(query
 }
 
 /// Passes a request with a live session on, its login refreshed when due ([`keep_fresh`]) and
-/// the `Arc<Session>` in its extensions; any other goes to `/login`, which returns to the
+/// `Some(Arc<Session>)` in its extensions; any other goes to `/login`, which returns to the
 /// requested page. An issuer outage with an expired login answers the retry page.
 pub(crate) async fn require_session(
     State(portal): State<Arc<Portal>>,
@@ -189,7 +189,7 @@ pub(crate) async fn require_session(
     };
     match keep_fresh(&portal, &id, &session, Instant::now).await {
         Fresh::Ready => {
-            request.extensions_mut().insert(session);
+            request.extensions_mut().insert(Some(session));
             next.run(request).await
         }
         Fresh::Ended => {
@@ -198,6 +198,48 @@ pub(crate) async fn require_session(
         }
         Fresh::Unavailable(error) => failed(&portal, &error, &target),
     }
+}
+
+/// Passes a request with a live session on as [`require_session`] does; any other goes on with
+/// `None::<Arc<Session>>` in its extensions, an ended session's cookie cleared, unless its client
+/// is over the anonymous limit: then 429, nothing read.
+pub(crate) async fn optional_session(
+    State(portal): State<Arc<Portal>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    jar: CookieJar,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let now = Instant::now();
+    let mut ended = false;
+    let id = jar.get(SESSION_COOKIE).map(|c| c.value().to_string());
+    if let Some((id, session)) = id.and_then(|id| portal.sessions.get(&id, now).map(|session| (id, session))) {
+        match keep_fresh(&portal, &id, &session, Instant::now).await {
+            Fresh::Ready => {
+                request.extensions_mut().insert(Some(session));
+                return next.run(request).await;
+            }
+            Fresh::Ended => ended = true,
+            Fresh::Unavailable(error) => {
+                let target = request.uri().path_and_query().map_or("/", |p| p.as_str()).to_string();
+                return failed(&portal, &error, &target);
+            }
+        }
+    }
+    let client = client_ip(peer.ip(), request.headers(), &portal.config.trusted_proxies);
+    let mut response = if portal.anonymous_limiter.allow(client, now) {
+        request.extensions_mut().insert(None::<Arc<Session>>);
+        next.run(request).await
+    } else {
+        tracing::warn!("an anonymous page refused: {client} is over its limit");
+        let retry = AppendHeaders([(RETRY_AFTER, HeaderValue::from_static("1"))]);
+        let message = "Too many requests from your address. Wait a moment.";
+        (StatusCode::TOO_MANY_REQUESTS, retry, message).into_response()
+    };
+    if ended {
+        response.headers_mut().append(SET_COOKIE, cookie(&portal, SESSION_COOKIE, "", Some(0)));
+    }
+    response
 }
 
 #[derive(Deserialize)]

@@ -1,6 +1,6 @@
-//! The signed-in browse routes: the repositories list, a repository's folders and its files. Each
-//! page reads through [`Repo`] (one exchanged token per repository), builds a model in
-//! [`crate::pages`] and renders it; a Lore failure becomes the D6 page.
+//! The browse routes: the repositories list, a repository's folders and its files. Each page reads
+//! through [`Repo`] (one token per repository, the session's or the anonymous client's), builds a
+//! model in [`crate::pages`] and renders it; a Lore failure becomes the D6 page.
 
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -23,7 +23,7 @@ use crate::session::Session;
 use crate::views::User;
 use crate::Portal;
 
-/// The routes behind the session check.
+/// The browse routes, behind the session layer `main` picks.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
     Router::new()
         .route("/", get(repositories))
@@ -33,8 +33,9 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
         .merge(history_pages::routes())
 }
 
-pub(crate) fn user(session: &Session) -> User {
-    User::new(&session.handle, &session.csrf)
+/// The shell's user: the session's, none for an anonymous visitor.
+pub(crate) fn user(session: Option<&Session>) -> Option<User> {
+    session.map(|session| User::new(&session.handle, &session.csrf))
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -52,7 +53,7 @@ pub(crate) fn page(portal: &Portal, template: &str, model: &impl Serialize) -> R
 }
 
 /// The page D6 names for `error`; nothing of the error but its class reaches the browser.
-pub(crate) fn failed(portal: &Portal, session: &Session, error: &BrowseError) -> Response {
+pub(crate) fn failed(portal: &Portal, session: Option<&Session>, error: &BrowseError) -> Response {
     let (status, kind) = match error {
         BrowseError::NotFound => (StatusCode::NOT_FOUND, StateKind::NotFound),
         BrowseError::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, StateKind::Unavailable),
@@ -68,7 +69,7 @@ pub(crate) fn failed(portal: &Portal, session: &Session, error: &BrowseError) ->
 }
 
 /// The state page of `kind`, answered with `status` once it rendered.
-fn state_page(portal: &Portal, session: &Session, kind: StateKind, status: StatusCode) -> Response {
+fn state_page(portal: &Portal, session: Option<&Session>, kind: StateKind, status: StatusCode) -> Response {
     let mut response = page(portal, "state.html", &pages::state(user(session), kind));
     if response.status() == StatusCode::OK {
         *response.status_mut() = status;
@@ -93,10 +94,13 @@ fn text(bytes: Vec<u8>) -> Result<String, ()> {
     }
 }
 
-async fn repositories(State(portal): State<Arc<Portal>>, Extension(session): Extension<Arc<Session>>) -> Response {
-    match browse::repositories(&portal, &session).await {
-        Ok(listing) => page(&portal, "repositories.html", &pages::repositories(user(&session), &listing)),
-        Err(error) => failed(&portal, &session, &error),
+async fn repositories(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Option<Arc<Session>>>,
+) -> Response {
+    match browse::repositories(&portal, session.as_deref()).await {
+        Ok(listing) => page(&portal, "repositories.html", &pages::repositories(user(session.as_deref()), &listing)),
+        Err(error) => failed(&portal, session.as_deref(), &error),
     }
 }
 
@@ -110,7 +114,11 @@ pub(crate) struct Opened<'a> {
     pub(crate) default_branch: Branch,
 }
 
-pub(crate) async fn open<'a>(portal: &'a Portal, session: &Session, id: &str) -> Result<Opened<'a>, BrowseError> {
+pub(crate) async fn open<'a>(
+    portal: &'a Portal,
+    session: Option<&Session>,
+    id: &str,
+) -> Result<Opened<'a>, BrowseError> {
     let Some(id) = RepositoryId::parse(id) else {
         tracing::warn!("the repository id {id:?} in the URL is not a repository id");
         return Err(BrowseError::NotFound);
@@ -195,24 +203,24 @@ struct Reached(String);
 
 async fn root(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
+    Extension(session): Extension<Option<Arc<Session>>>,
     Path(id): Path<String>,
 ) -> Response {
-    folder_page(&portal, &session, &id, "").await
+    folder_page(&portal, session.as_deref(), &id, "").await
 }
 
 async fn folder(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
+    Extension(session): Extension<Option<Arc<Session>>>,
     Path((id, path)): Path<(String, String)>,
 ) -> Response {
     match clean(&path) {
-        Some(path) => folder_page(&portal, &session, &id, &path).await,
-        None => failed(&portal, &session, &not_found(format_args!("the folder path {path:?} is not clean"))),
+        Some(path) => folder_page(&portal, session.as_deref(), &id, &path).await,
+        None => failed(&portal, session.as_deref(), &not_found(format_args!("the folder path {path:?} is not clean"))),
     }
 }
 
-async fn folder_page(portal: &Portal, session: &Session, id: &str, folder: &str) -> Response {
+async fn folder_page(portal: &Portal, session: Option<&Session>, id: &str, folder: &str) -> Response {
     let built = async {
         let opened = open(portal, session, id).await?;
         let tree = opened.level(&opened.reach(folder).await?).await?;
@@ -252,14 +260,14 @@ async fn folder_page(portal: &Portal, session: &Session, id: &str, folder: &str)
 
 async fn file(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
+    Extension(session): Extension<Option<Arc<Session>>>,
     Path((id, path)): Path<(String, String)>,
 ) -> Response {
     let Some(path) = clean(&path) else {
-        return failed(&portal, &session, &not_found(format_args!("the file path {path:?} is not clean")));
+        return failed(&portal, session.as_deref(), &not_found(format_args!("the file path {path:?} is not clean")));
     };
     let built: Result<Built, BrowseError> = async {
-        let opened = open(&portal, &session, &id).await?;
+        let opened = open(&portal, session.as_deref(), &id).await?;
         let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
         let folder = opened.reach(folder).await?;
         let level = opened.level(&folder).await?;
@@ -291,7 +299,7 @@ async fn file(
         let address = node.address.clone().ok_or_else(|| BrowseError::Failed("a file node has no address".into()))?;
         let content = opened.repo.content(address).await?;
         let input = FileInput {
-            user: user(&session),
+            user: user(session.as_deref()),
             repo: opened.view(&portal),
             path: &path,
             tree,
@@ -314,7 +322,7 @@ async fn file(
                 None
             }
         };
-        let lock = pages::lock_view(held.as_deref(), &path, &session.handle, now_ms());
+        let lock = pages::lock_view(held.as_deref(), &path, session.as_deref().map(|s| s.handle.as_str()), now_ms());
         Ok(Built::Asset(pages::file_asset(input, reason, lock)))
     }
     .await;
@@ -322,7 +330,7 @@ async fn file(
         Ok(Built::Text(model)) => page(&portal, "file-text.html", &model),
         Ok(Built::Asset(model)) => page(&portal, "file-asset.html", &model),
         Ok(Built::Folder(href)) => Redirect::to(&href).into_response(),
-        Err(error) => failed(&portal, &session, &error),
+        Err(error) => failed(&portal, session.as_deref(), &error),
     }
 }
 
@@ -336,3 +344,6 @@ enum Built {
 #[cfg(test)]
 #[path = "browse_pages_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "browse_anonymous_tests.rs"]
+mod anonymous_tests;

@@ -23,8 +23,8 @@ fn render(name: &str, model: &impl serde::Serialize) -> String {
     views().render(name, model).unwrap().replace("&#x2f;", "/")
 }
 
-fn user() -> User {
-    User::new("aiko.tanaka", "csrf-token")
+fn user() -> Option<User> {
+    Some(User::new("aiko.tanaka", "csrf-token"))
 }
 
 fn id(n: u8) -> RepositoryId {
@@ -37,6 +37,7 @@ fn repo(n: u8, name: &str, description: &str) -> ListedRepository {
         name: name.to_string(),
         description: description.to_string(),
         default_branch: "main".to_string(),
+        public: false,
     }
 }
 
@@ -218,14 +219,14 @@ fn the_asset_page_shows_metadata_and_the_lock_state_without_a_lock_button() {
         let model = pages::file_asset(input, "Binary content, not shown as text.", lock);
         render("file-asset.html", &model)
     };
-    let free = render(pages::lock_view(Some(&[]), path, "aiko.tanaka", NOW));
+    let free = render(pages::lock_view(Some(&[]), path, Some("aiko.tanaka"), NOW));
     assert!(free.contains("Not locked") && free.contains("Frost&lt;1&gt;.umap") && free.contains("91.9 MB"), "{free}");
     assert!(free.contains("7e1fa0") && free.contains("rev:42") && free.contains("Binary content"), "{free}");
-    let other = render(pages::lock_view(Some(&[held("marta<k>")]), path, "aiko.tanaka", NOW));
+    let other = render(pages::lock_view(Some(&[held("marta<k>")]), path, Some("aiko.tanaka"), NOW));
     assert!(other.contains("Locked by marta&lt;k&gt;") && other.contains("Since 7 h ago"), "{other}");
-    let mine = render(pages::lock_view(Some(&[held("aiko.tanaka")]), path, "aiko.tanaka", NOW));
+    let mine = render(pages::lock_view(Some(&[held("aiko.tanaka")]), path, Some("aiko.tanaka"), NOW));
     assert!(mine.contains("Locked by you") && mine.contains("lockbox mine"), "{mine}");
-    let unknown = render(pages::lock_view(None, path, "aiko.tanaka", NOW));
+    let unknown = render(pages::lock_view(None, path, Some("aiko.tanaka"), NOW));
     assert!(unknown.contains("Lock state unavailable"), "{unknown}");
     for page in [&free, &other, &mine, &unknown] {
         assert!(!page.contains("<button") || !page.contains("Lock</button>"), "{page}");
@@ -246,9 +247,9 @@ fn a_lock_is_matched_by_its_path_and_never_by_the_files_content_hash() {
     // Another file with the same content: its lock's hash is its own path's, but even one equal
     // to this file's content hash names another file.
     let elsewhere = [held("Content/Copy.umap", content_hash)];
-    assert_eq!(pages::lock_view(Some(&elsewhere), "Content/Frost.umap", "aiko.tanaka", NOW).state, "free");
+    assert_eq!(pages::lock_view(Some(&elsewhere), "Content/Frost.umap", Some("aiko.tanaka"), NOW).state, "free");
     let here = [held("Content/Frost.umap", Bytes::from_static(b"path-hash"))];
-    assert_eq!(pages::lock_view(Some(&here), "Content/Frost.umap", "aiko.tanaka", NOW).state, "other");
+    assert_eq!(pages::lock_view(Some(&here), "Content/Frost.umap", Some("aiko.tanaka"), NOW).state, "other");
 }
 
 #[test]

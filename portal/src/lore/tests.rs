@@ -137,6 +137,7 @@ async fn the_list_carries_the_login_token_and_no_partition() {
         name: "game".to_string(),
         description: "the game".to_string(),
         default_branch: "main".to_string(),
+        public: false,
     };
     assert_eq!(listed.entries, vec![game], "an id that is not 16 bytes is skipped");
     assert!(!listed.cut);
@@ -544,9 +545,9 @@ async fn a_session_lists_with_its_login_token_and_reads_a_repository_with_its_ex
     let (portal, session) = signed_in(&issuer, fake.serve(None).await);
     let login = session.login.lock().await.access_token.clone();
 
-    let listed = repositories(&portal, &session).await.unwrap();
+    let listed = repositories(&portal, Some(&*session)).await.unwrap();
     assert_eq!(listed.entries[0].id, REPO);
-    let repo = Repo::open(&portal, &session, REPO, Instant::now()).await.unwrap();
+    let repo = Repo::open(&portal, Some(&*session), REPO, Instant::now()).await.unwrap();
     repo.branches().await.unwrap();
     repo.branch(BranchQuery::Name("main".to_string())).await.unwrap();
     repo.tree(pinned()).await.unwrap();
@@ -588,7 +589,7 @@ async fn a_repository_the_user_may_not_read_is_not_found_and_loreserver_is_never
     let (portal, session) = signed_in(&issuer, fake.serve(None).await);
     let denied = RepositoryId::parse(REPO_DENIED).unwrap();
 
-    let opened = Repo::open(&portal, &session, denied, Instant::now()).await;
+    let opened = Repo::open(&portal, Some(&*session), denied, Instant::now()).await;
     assert!(matches!(opened, Err(BrowseError::NotFound)));
     assert_eq!(fake.seen(), vec![]);
 }

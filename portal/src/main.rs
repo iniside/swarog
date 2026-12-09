@@ -27,6 +27,7 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{middleware, Router};
 
+use crate::auth::public::PublicTokens;
 use crate::auth::{Issuer, Timeouts};
 use crate::config::Config;
 use crate::limiter::Limiter;
@@ -35,15 +36,19 @@ use crate::session::{Capped, PreLogin, Session, MAX_LOGINS, MAX_SESSIONS};
 use crate::views::Views;
 
 /// What every handler shares: the configuration read once at startup, the templates, the
-/// issuer client, the loreserver client, the sign-in limiter, the sign-ins in flight and the sessions.
+/// issuer client, the loreserver client, the sign-in limiter, the anonymous visitors' limiter, the
+/// sign-ins in flight, the sessions and the anonymous client's tokens.
 pub(crate) struct Portal {
     pub(crate) config: Config,
     pub(crate) views: Views,
     pub(crate) issuer: Issuer,
     pub(crate) lore: Lore,
     pub(crate) login_limiter: Limiter,
+    /// Its own buckets, so browsing without a session never spends the sign-in limit.
+    pub(crate) anonymous_limiter: Limiter,
     pub(crate) logins: Capped<PreLogin>,
     pub(crate) sessions: Capped<Arc<Session>>,
+    pub(crate) public_tokens: PublicTokens,
 }
 
 impl Portal {
@@ -56,8 +61,10 @@ impl Portal {
             issuer: Issuer::new(timeouts)?,
             lore,
             login_limiter: Limiter::login(),
+            anonymous_limiter: Limiter::login(),
             logins: Capped::new(MAX_LOGINS),
             sessions: Capped::new(MAX_SESSIONS),
+            public_tokens: PublicTokens::default(),
         })
     }
 }
@@ -77,7 +84,7 @@ async fn main() -> anyhow::Result<()> {
     let portal = Arc::new(Portal::new(config, Timeouts::DEFAULT)?);
     let listener = tokio::net::TcpListener::bind(listen).await?;
     tracing::info!("portal listening on {listen}");
-    // The peer address is the sign-in limiter's client IP unless a trusted proxy names another.
+    // The peer address is the limiters' client IP unless a trusted proxy names another.
     let app = router(portal).into_make_service_with_connect_info::<SocketAddr>();
     axum::serve(listener, app).with_graceful_shutdown(stop_signal()).await?;
     tracing::info!("portal stopped");
@@ -86,11 +93,16 @@ async fn main() -> anyhow::Result<()> {
 
 /// Every route the portal serves.
 pub(crate) fn router(portal: Arc<Portal>) -> Router {
-    let signed_in = browse_pages::routes()
-        .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session));
+    // With an anonymous client the browse pages also serve visitors without a session.
+    let browse = match portal.config.public_client {
+        Some(_) => browse_pages::routes()
+            .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::optional_session)),
+        None => browse_pages::routes()
+            .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
+    };
     Router::new()
         .route("/healthz", get(healthz))
-        .merge(signed_in)
+        .merge(browse)
         .merge(auth::routes::routes())
         .merge(assets::routes())
         .layer(middleware::from_fn(security_headers))

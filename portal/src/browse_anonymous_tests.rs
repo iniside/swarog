@@ -1,0 +1,261 @@
+//! Anonymous browsing end to end over the fake issuer and the fake loreserver: the merged list, a
+//! public repository read with the anonymous token, a private one not found, the signed-in fallback,
+//! the browse pages behind `/login` when no anonymous client is configured, the anonymous limit
+//! and the 60 s life of a cached anonymous token.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::body::{to_bytes, Body};
+use axum::extract::connect_info::MockConnectInfo;
+use axum::http::{header, Request, StatusCode};
+use axum::response::Response;
+use axum::Router;
+use lore_wire::lore::model::v1::{Branch, Repository};
+use tonic::codegen::Bytes;
+use tower::ServiceExt as _;
+
+use crate::auth::public::{self, PUBLIC_TTL};
+use crate::auth::Timeouts;
+use crate::config;
+use crate::fake_issuer::{
+    FakeIssuer, Faults, HANDLE, LIST_TOKEN_PREFIX, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, REPO_DENIED,
+    REPO_TOKEN_PREFIX,
+};
+use crate::limiter::LOGIN_BURST;
+use crate::lore::browse::merge;
+use crate::lore::fake_lore::FakeLore;
+use crate::lore::{ListedRepository, Listing, RepositoryId};
+use crate::session::{random_token, Login, Session, SESSION_COOKIE};
+use crate::{router, Portal};
+
+/// Public, and in the signed-in user's list.
+const SHARED: &str = "0123456789abcdef0123456789abcdef";
+/// Private: only in the signed-in user's list.
+const PRIVATE: &str = "fedcba9876543210fedcba9876543210";
+/// Public, not in the user's list: the user's exchange for it is `access_denied`.
+const PUBLIC_ONLY: &str = REPO_DENIED;
+/// In no list.
+const UNKNOWN: &str = "abababababababababababababababab";
+
+fn repository(hex: &str, name: &str) -> Repository {
+    let id: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect();
+    let default_branch_name = "main".to_string();
+    Repository { id: Bytes::from(id), name: name.to_string(), default_branch_name, ..Default::default() }
+}
+
+/// The user lists `SHARED` and `PRIVATE`; the list-only token lists `SHARED` and `PUBLIC_ONLY`.
+fn lore() -> FakeLore {
+    let fake = FakeLore::default();
+    let mut state = fake.state.lock().unwrap();
+    state.repositories = vec![repository(SHARED, "shared-game"), repository(PRIVATE, "private-tools")];
+    state.public = vec![repository(SHARED, "shared-game"), repository(PUBLIC_ONLY, "public-demo")];
+    // A branch with no revision: a repository page answers the empty page and reads no tree.
+    let main = Branch { id: Bytes::from_static(b"main-id"), name: "main".to_string(), ..Default::default() };
+    state.branches = vec![main];
+    drop(state);
+    fake
+}
+
+/// The portal over `issuer` and `fake`, with the anonymous client when `anonymous`, and the
+/// cookie of a session signed in there.
+async fn portal(issuer: &FakeIssuer, fake: &FakeLore, anonymous: bool) -> (Router, Arc<Portal>, String) {
+    issuer.set_public(&[SHARED, PUBLIC_ONLY]);
+    let addr = fake.serve(None).await;
+    let mut vars = crate::tests::complete();
+    vars.insert(config::ISSUER, issuer.issuer.to_string());
+    vars.insert(config::LORE_GRPC_URL, format!("http://{addr}"));
+    if anonymous {
+        vars.insert(config::PUBLIC_CLIENT_ID, PUBLIC_CLIENT_ID.to_string());
+        vars.insert(config::PUBLIC_CLIENT_SECRET, PUBLIC_CLIENT_SECRET.to_string());
+    }
+    let portal = Arc::new(Portal::new(crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap());
+    let now = Instant::now();
+    let expires = now + Duration::from_secs(900);
+    let login = Login { access_token: issuer.mint_login(), refresh_token: None, expires };
+    let id = random_token();
+    portal.sessions.insert(id.clone(), Session::new(HANDLE.to_string(), login), expires, now);
+    let app = router(portal.clone()).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
+    (app, portal, id)
+}
+
+async fn get(app: &Router, path: &str, session: Option<&str>) -> Response {
+    let mut request = Request::get(path);
+    if let Some(session) = session {
+        request = request.header(header::COOKIE, format!("{SESSION_COOKIE}={session}"));
+    }
+    app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap()
+}
+
+async fn page(app: &Router, path: &str, session: Option<&str>) -> (StatusCode, String) {
+    let response = get(app, path, session).await;
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 1 << 22).await.unwrap();
+    (status, String::from_utf8(body.to_vec()).unwrap())
+}
+
+/// The bearers of every call of `method` the fake took.
+fn bearers(fake: &FakeLore, method: &str) -> Vec<String> {
+    fake.seen().into_iter().filter(|s| s.method == method).map(|s| s.bearer.unwrap_or_default()).collect()
+}
+
+#[tokio::test]
+async fn an_anonymous_visitor_lists_only_the_public_repositories() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    let (app, _, _) = portal(&issuer, &fake, true).await;
+    let (status, body) = page(&app, "/", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("shared-game") && body.contains("public-demo"), "{body}");
+    assert!(!body.contains("private-tools"), "{body}");
+    let listed = bearers(&fake, "RepositoryList");
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert!(listed[0].starts_with(&format!("Bearer {LIST_TOKEN_PREFIX}")), "{listed:?}");
+}
+
+#[tokio::test]
+async fn a_list_token_refused_access_denied_is_an_empty_public_list() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    let (app, _, _) = portal(&issuer, &fake, true).await;
+    issuer.set_public(&[]);
+    let (status, body) = page(&app, "/", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("shared-game") && !body.contains("private-tools"), "{body}");
+    assert!(fake.seen().is_empty(), "{:?}", fake.seen());
+}
+
+#[tokio::test]
+async fn an_anonymous_visitor_reads_a_public_repository_with_the_anonymous_token() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    let (app, _, _) = portal(&issuer, &fake, true).await;
+    let (status, body) = page(&app, &format!("/r/{SHARED}"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let read = bearers(&fake, "BranchList");
+    assert!(!read.is_empty() && read.iter().all(|b| b.starts_with(&format!("Bearer {REPO_TOKEN_PREFIX}{SHARED}-"))));
+    assert_eq!(issuer.exchanges(), 0);
+}
+
+#[tokio::test]
+async fn an_anonymous_visitor_gets_one_not_found_page_for_a_private_and_an_unknown_repository() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    let (app, _, _) = portal(&issuer, &fake, true).await;
+    let (private_status, private) = page(&app, &format!("/r/{PRIVATE}"), None).await;
+    let (unknown_status, unknown) = page(&app, &format!("/r/{UNKNOWN}"), None).await;
+    assert_eq!((private_status, unknown_status), (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND));
+    assert!(private.contains("Not found"), "{private}");
+    assert_eq!(private, unknown);
+    let methods: Vec<_> = fake.seen().into_iter().map(|s| s.method).collect();
+    assert!(methods.iter().all(|m| *m == "RepositoryList"), "{methods:?}");
+}
+
+#[tokio::test]
+async fn a_signed_in_user_reads_a_public_repository_they_hold_no_grant_on_with_the_anonymous_token() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    let (app, _, session) = portal(&issuer, &fake, true).await;
+    let (status, body) = page(&app, &format!("/r/{PUBLIC_ONLY}"), Some(&session)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(issuer.exchanges(), 1, "the user's exchange is tried first");
+    let read = bearers(&fake, "BranchList");
+    assert!(!read.is_empty() && read.iter().all(|b| b.starts_with(&format!("Bearer {REPO_TOKEN_PREFIX}"))));
+    // A repository the user holds is read with the user's own token.
+    let (status, _) = page(&app, &format!("/r/{PRIVATE}"), Some(&session)).await;
+    assert_eq!(status, StatusCode::OK);
+    let read = bearers(&fake, "BranchList");
+    assert!(!read.last().unwrap().contains("anon-"), "{read:?}");
+}
+
+#[tokio::test]
+async fn a_signed_in_list_merges_the_public_one_with_one_row_per_repository() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    let (app, _, session) = portal(&issuer, &fake, true).await;
+    let (status, body) = page(&app, "/", Some(&session)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body.matches(">shared-game<").count(), 1, "{body}");
+    for name in ["shared-game", "private-tools", "public-demo"] {
+        assert!(body.contains(name), "{name}: {body}");
+    }
+}
+
+fn listed(n: u8, public: bool) -> ListedRepository {
+    let id = RepositoryId([n; 16]);
+    ListedRepository { id, name: format!("r{n}"), description: String::new(), default_branch: "main".into(), public }
+}
+
+#[test]
+fn merge_keeps_one_row_per_id_and_marks_each_public_row() {
+    let mut mine = Listing { entries: vec![listed(1, false), listed(2, false)], cut: false };
+    let public = Listing { entries: vec![listed(2, false), listed(3, false), listed(3, false)], cut: true };
+    merge(&mut mine, public);
+    let rows: Vec<_> = mine.entries.iter().map(|r| (r.id.0[0], r.public)).collect();
+    assert_eq!(rows, [(1, false), (2, true), (3, true)]);
+    assert!(mine.cut);
+}
+
+#[tokio::test]
+async fn with_no_anonymous_client_a_visitor_without_a_session_goes_to_login() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    let (app, _, _) = portal(&issuer, &fake, false).await;
+    for path in ["/".to_string(), format!("/r/{SHARED}")] {
+        let response = get(&app, &path, None).await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER, "{path}");
+        let location = response.headers()[header::LOCATION].to_str().unwrap();
+        assert!(location.starts_with("/login?next="), "{path}: {location}");
+    }
+    assert_eq!(issuer.anonymous(), 0);
+    assert!(fake.seen().is_empty());
+}
+
+#[tokio::test]
+async fn an_anonymous_visitor_over_the_limit_gets_429_and_can_still_sign_in() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    let (app, _, session) = portal(&issuer, &fake, true).await;
+    for _ in 0..LOGIN_BURST {
+        assert_eq!(get(&app, "/", None).await.status(), StatusCode::OK);
+    }
+    let over = get(&app, "/", None).await;
+    assert_eq!(over.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(over.headers()[header::RETRY_AFTER], "1");
+    // A session is not limited, and the sign-in limit is its own.
+    assert_eq!(get(&app, "/", Some(&session)).await.status(), StatusCode::OK);
+    let sign_in = Request::post("/login")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from("next=%2F"))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(sign_in).await.unwrap().status(), StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn an_anonymous_token_lives_at_most_60_seconds_and_never_past_its_expiry() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    let (_, portal, _) = portal(&issuer, &fake, true).await;
+    assert_eq!(PUBLIC_TTL, Duration::from_secs(60));
+    let now = Instant::now();
+    let first = public::repo_token(&portal, SHARED, now).await.unwrap();
+    let cached = public::repo_token(&portal, SHARED, now + Duration::from_secs(59)).await.unwrap();
+    assert_eq!((first.as_str(), issuer.anonymous()), (cached.as_str(), 1));
+    let fresh = public::repo_token(&portal, SHARED, now + PUBLIC_TTL).await.unwrap();
+    assert_ne!(fresh, first);
+    assert_eq!(issuer.anonymous(), 2);
+
+    issuer.set_faults(Faults { exchange_expires_in: Some(10), ..Faults::default() });
+    let later = now + Duration::from_secs(120);
+    let short = public::repo_token(&portal, PUBLIC_ONLY, later).await.unwrap();
+    let again = public::repo_token(&portal, PUBLIC_ONLY, later + Duration::from_secs(9)).await.unwrap();
+    assert_eq!(short, again);
+    public::repo_token(&portal, PUBLIC_ONLY, later + Duration::from_secs(10)).await.unwrap();
+    assert_eq!(issuer.anonymous(), 4);
+    // A refusal is not cached.
+    assert!(public::repo_token(&portal, PRIVATE, later).await.is_err());
+    assert!(public::repo_token(&portal, PRIVATE, later).await.is_err());
+    assert_eq!(issuer.anonymous(), 6);
+    assert_eq!(portal.public_tokens.len(), 2);
+}

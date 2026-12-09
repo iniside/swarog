@@ -51,6 +51,8 @@ pub(crate) struct Seen {
 #[derive(Default)]
 pub(crate) struct State {
     pub(crate) repositories: Vec<Repository>,
+    /// `RepositoryList`'s answer to a list-only token ([`crate::fake_issuer::LIST_TOKEN_PREFIX`]).
+    pub(crate) public: Vec<Repository>,
     pub(crate) branches: Vec<Branch>,
     pub(crate) tree: Vec<thin::RevisionTreeResponse>,
     /// `RevisionTree`'s stream for a request whose path prefix is a key here (the root is `""`), in
@@ -213,7 +215,11 @@ impl RepositoryService for FakeLore {
         request: Request<repo::RepositoryListRequest>,
     ) -> Answer<Self::RepositoryListStream> {
         self.take("RepositoryList", &request).await?;
-        let repositories = self.state.lock().unwrap().repositories.clone();
+        let bearer = request.metadata().get("authorization").and_then(|v| v.to_str().ok()).unwrap_or_default();
+        let listed = bearer.starts_with(&format!("Bearer {}", crate::fake_issuer::LIST_TOKEN_PREFIX));
+        let state = self.state.lock().unwrap();
+        let repositories = if listed { state.public.clone() } else { state.repositories.clone() };
+        drop(state);
         let answers = repositories.into_iter().map(|r| repo::RepositoryListResponse { repository: Some(r) });
         Ok(Response::new(stream(answers.collect())))
     }

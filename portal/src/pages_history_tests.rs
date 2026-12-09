@@ -21,8 +21,8 @@ fn render(name: &str, model: &impl serde::Serialize) -> String {
     Views::new(Some("emberline-prod")).unwrap().render(name, model).unwrap().replace("&#x2f;", "/")
 }
 
-fn user() -> User {
-    User::new("aiko.tanaka", "csrf-token")
+fn user() -> Option<User> {
+    Some(User::new("aiko.tanaka", "csrf-token"))
 }
 
 fn id(n: u8) -> RepositoryId {
@@ -35,6 +35,7 @@ fn repo(n: u8, name: &str) -> ListedRepository {
         name: name.to_string(),
         description: "game".to_string(),
         default_branch: "main".to_string(),
+        public: false,
     }
 }
 

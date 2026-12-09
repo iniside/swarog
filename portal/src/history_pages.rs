@@ -67,7 +67,7 @@ struct HistoryParams {
 
 async fn history(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
+    Extension(session): Extension<Option<Arc<Session>>>,
     Path(id): Path<String>,
     Query(params): Query<HistoryParams>,
 ) -> Response {
@@ -78,7 +78,7 @@ async fn history(
             )),
             None => None,
         };
-        let opened = open(&portal, &session, &id).await?;
+        let opened = open(&portal, session.as_deref(), &id).await?;
         // A page continues from a revision of the default branch only: loreserver would walk any
         // other branch's revision under this branch's name, and answer an unknown one with an error.
         if let Some(signature) = &older {
@@ -98,7 +98,7 @@ async fn history(
             })
             .await?;
         Ok::<_, BrowseError>(pages_history::history(HistoryInput {
-            user: user(&session),
+            user: user(session.as_deref()),
             repo: opened.view(&portal),
             revisions: &listed.revisions,
             more: listed.more,
@@ -110,7 +110,7 @@ async fn history(
     .await;
     match built {
         Ok(model) => page(&portal, "history.html", &model),
-        Err(error) => failed(&portal, &session, &error),
+        Err(error) => failed(&portal, session.as_deref(), &error),
     }
 }
 
@@ -129,7 +129,7 @@ async fn read(repo: &Repo<'_>, address: Option<&Address>) -> Read {
 
 async fn revision(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
+    Extension(session): Extension<Option<Arc<Session>>>,
     Path((id, signature)): Path<(String, String)>,
 ) -> Response {
     let deadline = tokio::time::Instant::now() + READS_TIME;
@@ -137,7 +137,7 @@ async fn revision(
         let signature = Bytes::from(
             pages_history::unhex(&signature).ok_or_else(|| not_found(format_args!("revision {signature:?} is not hex")))?,
         );
-        let opened = open(&portal, &session, &id).await?;
+        let opened = open(&portal, session.as_deref(), &id).await?;
         let revision = opened.repo.revision(RevisionRef::Signature(signature)).await?;
         let diff = match &revision.parent_self {
             Some(parent) => Some(
@@ -164,7 +164,7 @@ async fn revision(
             })
             .collect();
         let (reads, late) = gather(pairs, deadline).await;
-        let (user, repo, known) = (user(&session), opened.view(&portal), opened.known.clone());
+        let (user, repo, known) = (user(session.as_deref()), opened.view(&portal), opened.known.clone());
         // The line diffs are CPU work bounded by DIFF_TIME: off the runtime's worker threads.
         let page = tokio::task::spawn_blocking(move || {
             pages_history::revision(RevisionInput {
@@ -184,17 +184,17 @@ async fn revision(
     .await;
     match built {
         Ok(model) => page(&portal, "revision.html", &model),
-        Err(error) => failed(&portal, &session, &error),
+        Err(error) => failed(&portal, session.as_deref(), &error),
     }
 }
 
 async fn branches(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
+    Extension(session): Extension<Option<Arc<Session>>>,
     Path(id): Path<String>,
 ) -> Response {
     let built = async {
-        let opened = open(&portal, &session, &id).await?;
+        let opened = open(&portal, session.as_deref(), &id).await?;
         // The head and the movement of each branch are three calls; a branch whose read fails is
         // shown without them, and only the first MAX_BRANCH_DETAIL branches are read.
         let details = opened.branches.entries.iter().take(MAX_BRANCH_DETAIL).map(|branch| async {
@@ -234,7 +234,7 @@ async fn branches(
             .map(|(branch, (head, divergence))| BranchInput { branch, head: head.as_ref(), divergence: *divergence })
             .collect::<Vec<_>>();
         Ok::<_, BrowseError>(pages_history::branches(
-            user(&session),
+            user(session.as_deref()),
             opened.view(&portal),
             &opened.default_branch,
             &inputs,
@@ -246,7 +246,7 @@ async fn branches(
     .await;
     match built {
         Ok(model) => page(&portal, "branches.html", &model),
-        Err(error) => failed(&portal, &session, &error),
+        Err(error) => failed(&portal, session.as_deref(), &error),
     }
 }
 

@@ -182,6 +182,20 @@ fn trusted_proxies_take_cidrs_and_ips_and_refuse_anything_else() {
 }
 
 #[test]
+fn the_anonymous_client_takes_both_variables_or_neither() {
+    assert!(load(&complete()).unwrap().public_client.is_none());
+    let mut vars = complete();
+    vars.insert(config::PUBLIC_CLIENT_ID, "lore-anonymous".to_string());
+    assert_eq!(load(&vars).unwrap_err(), ConfigError::Missing(config::PUBLIC_CLIENT_SECRET));
+    vars.insert(config::PUBLIC_CLIENT_SECRET, "anonymous-secret".to_string());
+    let client = load(&vars).unwrap().public_client.unwrap();
+    assert_eq!((client.id.as_str(), client.secret.expose()), ("lore-anonymous", "anonymous-secret"));
+    assert!(!format!("{client:?}").contains("anonymous-secret"));
+    vars.insert(config::PUBLIC_CLIENT_ID, "  ".to_string());
+    assert_eq!(load(&vars).unwrap_err(), ConfigError::Missing(config::PUBLIC_CLIENT_ID));
+}
+
+#[test]
 fn the_deployment_name_is_optional_and_blank_is_unset() {
     assert_eq!(load(&complete()).unwrap().deployment_name, None);
     let mut vars = complete();
@@ -200,7 +214,7 @@ async fn the_sign_in_page_and_the_shell_name_the_deployment_or_show_a_dash() {
     for (portal, shown) in [(named, "emberline-prod"), (unnamed, "—")] {
         let sign_in = portal.views.sign_in(&portal.config, None, "/").unwrap();
         assert!(sign_in.contains(&format!(r#"font-size: 11px">{shown}</div>"#)), "{sign_in}");
-        let state = pages::state(User::new("aiko.tanaka", ""), StateKind::NotFound);
+        let state = pages::state(Some(User::new("aiko.tanaka", "")), StateKind::NotFound);
         let shell = portal.views.render("state.html", &state).unwrap();
         assert!(shell.contains(&format!(r#"<div class="brand-sub">{shown}</div>"#)), "{shell}");
     }

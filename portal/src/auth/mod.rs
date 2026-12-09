@@ -4,6 +4,7 @@
 //! revocation at sign-out. Every issuer call is bounded by [`Timeouts`].
 
 pub(crate) mod exchange;
+pub(crate) mod public;
 pub(crate) mod refresh;
 pub(crate) mod routes;
 #[cfg(test)]
@@ -22,7 +23,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::OnceCell;
 use url::Url;
 
-use crate::config::Config;
+use crate::config::{Config, PublicClient};
 use crate::session::PreLogin;
 
 /// The bounds of one issuer or loreserver call: its dial and the whole call.
@@ -223,6 +224,19 @@ impl Issuer {
         self.token_call(config, &grant).await
     }
 
+    /// A token of the anonymous `client` (`client_credentials`): of `resource` when given, else of
+    /// the client's default audience, which the issuer answers with the list-only token.
+    pub(crate) async fn client_credentials(
+        &self,
+        config: &Config,
+        client: &PublicClient,
+        resource: Option<&str>,
+    ) -> Result<Tokens, AuthError> {
+        let mut grant = vec![("grant_type", "client_credentials")];
+        grant.extend(resource.map(|resource| ("resource", resource)));
+        self.token_call_as(config, (&client.id, client.secret.expose()), &grant).await
+    }
+
     /// Revokes `refresh_token` and with it its token family (RFC 7009).
     pub(crate) async fn revoke(&self, config: &Config, refresh_token: &str) -> Result<(), AuthError> {
         let discovery = self.discovery(config).await?;
@@ -241,12 +255,22 @@ impl Issuer {
         Ok(())
     }
 
-    /// One call to the token endpoint with `grant` and the client's credentials: the tokens, the
-    /// OAuth error code of a refusal, or an outage ([`failure`]).
+    /// One call to the token endpoint with `grant` and the portal's own client credentials.
     async fn token_call(&self, config: &Config, grant: &[(&str, &str)]) -> Result<Tokens, AuthError> {
+        self.token_call_as(config, (&config.client_id, config.client_secret.expose()), grant).await
+    }
+
+    /// One call to the token endpoint with `grant` and `client`'s id and secret: the tokens, the
+    /// OAuth error code of a refusal, or an outage ([`failure`]).
+    async fn token_call_as(
+        &self,
+        config: &Config,
+        client: (&str, &str),
+        grant: &[(&str, &str)],
+    ) -> Result<Tokens, AuthError> {
         let endpoint = &self.discovery(config).await?.token_endpoint;
         let mut form = grant.to_vec();
-        form.extend([("client_id", config.client_id.as_str()), ("client_secret", config.client_secret.expose())]);
+        form.extend([("client_id", client.0), ("client_secret", client.1)]);
         let response = self.http.post(endpoint).form(&form).send().await?;
         if !response.status().is_success() {
             // No OAuth answer (a proxy's page): the issuer is not refusing this grant.

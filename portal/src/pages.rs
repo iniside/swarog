@@ -80,7 +80,7 @@ const _: () = assert!(LISTING_CAP == 1000, "the cut note names 1,000");
 #[derive(Serialize)]
 pub(crate) struct RepositoriesPage {
     title: &'static str,
-    user: User,
+    user: Option<User>,
     count: usize,
     cap: &'static str,
     cut: bool,
@@ -93,10 +93,11 @@ struct RepositoryRow {
     href: String,
     description: String,
     default_branch: String,
+    public: bool,
 }
 
 /// The repositories page over `listing`.
-pub(crate) fn repositories(user: User, listing: &Listing<ListedRepository>) -> RepositoriesPage {
+pub(crate) fn repositories(user: Option<User>, listing: &Listing<ListedRepository>) -> RepositoriesPage {
     let rows = listing
         .entries
         .iter()
@@ -105,6 +106,7 @@ pub(crate) fn repositories(user: User, listing: &Listing<ListedRepository>) -> R
             href: format!("/r/{}", r.id.hex()),
             description: r.description.clone(),
             default_branch: r.default_branch.clone(),
+            public: r.public,
         })
         .collect::<Vec<_>>();
     RepositoriesPage { title: "Repositories", user, count: rows.len(), cap: CAP, cut: listing.cut, rows }
@@ -233,7 +235,7 @@ struct Row {
 #[derive(Serialize)]
 pub(crate) struct FilesPage {
     title: String,
-    user: User,
+    user: Option<User>,
     repo: RepoView,
     crumbs: Vec<Crumb>,
     up: Option<String>,
@@ -255,7 +257,7 @@ pub(crate) struct FilesPage {
 
 /// What a folder page is built from.
 pub(crate) struct FolderInput<'a> {
-    pub(crate) user: User,
+    pub(crate) user: Option<User>,
     pub(crate) repo: RepoView,
     /// The folder's path, empty at the root.
     pub(crate) folder: &'a str,
@@ -365,14 +367,14 @@ pub(crate) struct LockView {
 /// The lock on the file at `path` among `held`, read only; `None` held list means it could not be read.
 /// Lore locks a file by its path: the resource's description is the path and its hash is the
 /// path's hash (lore-revision `lock::util::assemble_resource_for_path`), never the content's.
-pub(crate) fn lock_view(held: Option<&[HeldLock]>, path: &str, handle: &str, now_ms: u64) -> LockView {
+pub(crate) fn lock_view(held: Option<&[HeldLock]>, path: &str, handle: Option<&str>, now_ms: u64) -> LockView {
     let Some(held) = held else {
         return LockView { state: "unknown", owner: String::new(), since: None };
     };
     match held.iter().find(|l| l.description == path) {
         None => LockView { state: "free", owner: String::new(), since: None },
         Some(lock) => LockView {
-            state: if lock.owner == handle { "mine" } else { "other" },
+            state: if Some(lock.owner.as_str()) == handle { "mine" } else { "other" },
             owner: lock.owner.clone(),
             since: lock.locked_at.map(|s| ago(u64::try_from(s).unwrap_or(0).saturating_mul(1000), now_ms)),
         },
@@ -382,7 +384,7 @@ pub(crate) fn lock_view(held: Option<&[HeldLock]>, path: &str, handle: &str, now
 #[derive(Serialize)]
 pub(crate) struct FileTextPage {
     title: String,
-    user: User,
+    user: Option<User>,
     repo: RepoView,
     crumbs: Vec<Crumb>,
     name: String,
@@ -396,7 +398,7 @@ pub(crate) struct FileTextPage {
 #[derive(Serialize)]
 pub(crate) struct FileAssetPage {
     title: String,
-    user: User,
+    user: Option<User>,
     repo: RepoView,
     crumbs: Vec<Crumb>,
     name: String,
@@ -412,7 +414,7 @@ pub(crate) struct FileAssetPage {
 
 /// What a file page is built from.
 pub(crate) struct FileInput<'a> {
-    pub(crate) user: User,
+    pub(crate) user: Option<User>,
     pub(crate) repo: RepoView,
     pub(crate) path: &'a str,
     /// The folder level that holds the file, read with attribution.
@@ -476,7 +478,7 @@ pub(crate) fn file_asset(input: FileInput<'_>, reason: &'static str, lock: LockV
 #[derive(Serialize)]
 pub(crate) struct StatePage {
     title: &'static str,
-    user: User,
+    user: Option<User>,
     /// "denied" (not found, too large to search), "err" (unavailable or failed), "empty".
     kind: &'static str,
     heading: &'static str,
@@ -485,7 +487,7 @@ pub(crate) struct StatePage {
 }
 
 /// The D6 pages: not found, retry, error.
-pub(crate) fn state(user: User, kind: StateKind) -> StatePage {
+pub(crate) fn state(user: Option<User>, kind: StateKind) -> StatePage {
     let (kind, heading, detail, retry) = match kind {
         StateKind::NotFound => {
             ("denied", "Not found", "This page does not exist, or you may not read it.", false)
