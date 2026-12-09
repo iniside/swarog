@@ -92,16 +92,16 @@ impl Store {
 
     /// The registration of `id`, `None` when it is not registered.
     pub(crate) async fn registration(&self, id: &RepositoryId) -> Result<Option<Registration>, sqlx::Error> {
-        let row: Option<(String, String, bool)> =
-            sqlx::query_as("SELECT name, registered_by, granted FROM lore.repositories WHERE id = $1")
-                .bind(&id[..])
-                .fetch_optional(&self.pool)
-                .await?;
-        Ok(row.map(|(name, registered_by, granted)| Registration {
-            name,
-            registered_by,
-            granted,
-        }))
+        registration_on(&self.pool, id).await
+    }
+
+    /// As [`Store::registration`], on `conn`.
+    pub(crate) async fn registration_tx(
+        &self,
+        conn: &mut PgConnection,
+        id: &RepositoryId,
+    ) -> Result<Option<Registration>, sqlx::Error> {
+        registration_on(conn, id).await
     }
 
     /// Marks the row `registered_by` inserted granted, on `conn`. Only a row not granted yet is
@@ -294,4 +294,16 @@ impl Store {
             .await?;
         Ok(rows.into_iter().filter_map(|id| id.try_into().ok()).collect())
     }
+}
+
+async fn registration_on<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    id: &RepositoryId,
+) -> Result<Option<Registration>, sqlx::Error> {
+    let row: Option<(String, String, bool)> =
+        sqlx::query_as("SELECT name, registered_by, granted FROM lore.repositories WHERE id = $1")
+            .bind(&id[..])
+            .fetch_optional(executor)
+            .await?;
+    Ok(row.map(|(name, registered_by, granted)| Registration { name, registered_by, granted }))
 }

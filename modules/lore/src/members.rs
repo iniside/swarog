@@ -1,8 +1,9 @@
 //! The member ops of `loreapi::Player`: a repository's members, adding one, changing a member's
 //! role and removing one. A caller manages members with `admin` or `owner` on the repository and
-//! gives a role, or changes or removes a member's, only under the level rule of [`may_grant`];
-//! every write goes through authz's checked grant or revoke against the role the caller was shown.
-//! A change or remove runs under the repository's members lock, so the last member holding
+//! gives a role, or changes or removes a member's, only when it holds every stored action of each
+//! role involved ([`covers`]); every write goes through authz's checked grant or revoke against
+//! the role the caller was shown.
+//! A change or remove runs under the repository's members lock, so the last player holding
 //! `owner` there is never taken away by two concurrent calls that each saw another.
 
 use std::collections::HashMap;
@@ -13,16 +14,15 @@ use loreapi::{Member, Members, MAX_HANDLE_BYTES, MAX_PLAYER_ID_BYTES, MAX_ROLE_B
 use opsapi::Error;
 
 use crate::admin::{holders_on, is_conflict, offered, UNKNOWN_PLAYER_NAME};
-use crate::catalog::{KIND, PRESET_ROLES};
+use crate::catalog::KIND;
 use crate::player::LorePlayer;
 use crate::service::{from_hex, holds, internal, ADMIN_ACTION, MALFORMED_ID, OWNER_ACTION, READ, UNKNOWN_REPOSITORY};
+use crate::store::Registration;
 
 /// Forbidden: the caller holds neither `admin` nor `owner` on the repository.
 pub(crate) const MAY_NOT_MANAGE: &str = "lore: managing members needs admin or owner on the repository";
-/// Forbidden: the preset role is above the caller's own level on the repository.
-pub(crate) const ABOVE_LEVEL: &str = "lore: the role is above your own on the repository";
-/// Forbidden: the role holds owner, or is not a preset, and the caller does not hold owner.
-pub(crate) const NEEDS_OWNER: &str = "lore: giving this role needs owner on the repository";
+/// Forbidden: the role holds an action the caller does not hold on the repository.
+pub(crate) const ROLE_NOT_HELD: &str = "lore: the role has actions you do not hold on the repository";
 /// Invalid: no role of that name can be given on a repository.
 pub(crate) const NOT_A_ROLE: &str = "lore: not a role a member can be given";
 /// Invalid: the handle is over [`MAX_HANDLE_BYTES`].
@@ -36,15 +36,12 @@ pub(crate) const ALREADY_MEMBER: &str =
     "lore: that player already holds a role on this repository; reload the members to change it";
 /// Invalid: the player id is empty or over [`MAX_PLAYER_ID_BYTES`].
 pub(crate) const MALFORMED_PLAYER: &str = "lore: malformed player id";
-/// Forbidden: the member's current preset role is above the caller's own level.
-pub(crate) const MEMBER_ABOVE_LEVEL: &str = "lore: that member's role is above your own on the repository";
-/// Forbidden: the member's current role holds owner, or is not a preset, and the caller does not
-/// hold owner.
-pub(crate) const MEMBER_NEEDS_OWNER: &str = "lore: changing or removing that member needs owner on the repository";
+/// Forbidden: the member's current role holds an action the caller does not hold on the repository.
+pub(crate) const MEMBER_ROLE_NOT_HELD: &str = "lore: that member's role has actions you do not hold on the repository";
 /// Conflict: the member's role is not the one the caller was shown, or the player holds none.
 pub(crate) const MEMBER_CHANGED: &str =
     "lore: that member's role changed since the members were shown; reload the members and try again";
-/// Conflict: the change or remove would leave the repository with no member holding owner.
+/// Conflict: the change or remove would leave the repository with no player holding owner.
 pub(crate) const LAST_OWNER: &str = "lore: that member is the repository's last owner; give another member a role \
      holding owner first, or delete the repository";
 
@@ -52,20 +49,10 @@ const _: () = assert!(MAX_HANDLE_BYTES == accountsapi::MAX_HANDLE_BYTES);
 const _: () = assert!(MAX_ROLE_BYTES == authzapi::MAX_NAME_BYTES);
 const _: () = assert!(MAX_PLAYER_ID_BYTES == authzapi::MAX_PRINCIPAL_ID_BYTES);
 
-/// The caller's standing on a repository it may manage.
-struct Standing {
-    /// The rank in [`PRESET_ROLES`] of the highest preset whose stored actions the caller all holds.
-    level: Option<usize>,
-    owner: bool,
-}
-
-/// The highest preset of `roles` whose actions `held` all holds, by its rank in [`PRESET_ROLES`];
-/// a preset missing from `roles` is skipped.
-fn level(roles: &[RoleInfo], held: &Actions) -> Option<usize> {
-    PRESET_ROLES.iter().enumerate().rev().find_map(|(rank, (name, _))| {
-        let role = roles.iter().find(|r| r.name == *name)?;
-        role.actions.iter().all(|action| holds(held, action)).then_some(rank)
-    })
+/// Whether `held` holds every stored action of `role`, so its holder may give the role, or change
+/// or remove a member holding it.
+fn covers(held: &Actions, role: &RoleInfo) -> bool {
+    role.actions.iter().all(|action| holds(held, action))
 }
 
 fn holds_owner(role: &RoleInfo) -> bool {
@@ -78,28 +65,24 @@ fn role_named(roles: &[RoleInfo], name: &str) -> RoleInfo {
     found.cloned().unwrap_or_else(|| RoleInfo { name: name.to_string(), actions: Vec::new() })
 }
 
-/// Whether `standing` may give `role`: a preset only at or below the caller's level, and a role
-/// holding owner, or one outside the presets, only by a caller holding owner.
-fn may_grant(role: &RoleInfo, standing: &Standing) -> Result<(), &'static str> {
-    let rank = PRESET_ROLES.iter().position(|(name, _)| *name == role.name);
-    if (holds_owner(role) || rank.is_none()) && !standing.owner {
-        return Err(NEEDS_OWNER);
-    }
-    match (rank, standing.level) {
-        (Some(rank), Some(level)) if rank <= level => Ok(()),
-        (Some(_), _) => Err(ABOVE_LEVEL),
-        (None, _) => Ok(()),
-    }
-}
-
 impl LorePlayer {
-    /// The resource `repository` names, and the caller's standing there with lore's roles.
+    /// The caller's actions on `repository` (global ones included) and lore's offered roles.
     /// NotFound unless the caller reads a granted repository; Forbidden without admin or owner.
-    async fn managed(&self, caller: &Principal, repository: &str) -> Result<(Standing, Vec<RoleInfo>), Error> {
+    async fn managed(&self, caller: &Principal, repository: &str) -> Result<(Actions, Vec<RoleInfo>), Error> {
         let id = from_hex(repository).ok_or_else(|| Error::invalid(MALFORMED_ID))?;
-        match self.store.registration(&id).await.map_err(internal)? {
-            Some(r) if r.granted => {}
-            _ => return Err(Error::not_found(UNKNOWN_REPOSITORY)),
+        let registration = self.store.registration(&id).await.map_err(internal)?;
+        self.standing(caller, repository, registration).await
+    }
+
+    /// As [`Self::managed`], with `registration` the repository's row as the caller read it.
+    async fn standing(
+        &self,
+        caller: &Principal,
+        repository: &str,
+        registration: Option<Registration>,
+    ) -> Result<(Actions, Vec<RoleInfo>), Error> {
+        if !registration.is_some_and(|r| r.granted) {
+            return Err(Error::not_found(UNKNOWN_REPOSITORY));
         }
         let held = self.query.actions(caller.clone(), KIND.to_string(), Some(repository.to_string())).await?;
         if !holds(&held, READ) {
@@ -109,8 +92,7 @@ impl LorePlayer {
             return Err(Error::forbidden(MAY_NOT_MANAGE));
         }
         let roles = offered(self.query.roles(KIND.to_string()).await?);
-        let standing = Standing { level: level(&roles, &held), owner: holds(&held, OWNER_ACTION) };
-        Ok((standing, roles))
+        Ok((held, roles))
     }
 
     /// The handles of `ids`, in batches accounts takes; a player accounts no longer knows is
@@ -125,7 +107,7 @@ impl LorePlayer {
     }
 
     pub(crate) async fn list_members(&self, caller: Principal, repository: String) -> Result<Members, Error> {
-        let (standing, roles) = self.managed(&caller, &repository).await?;
+        let (actions, roles) = self.managed(&caller, &repository).await?;
         let held: Vec<(String, String)> = holders_on(self.query.as_ref(), &repository)
             .await?
             .into_iter()
@@ -141,7 +123,7 @@ impl LorePlayer {
             })
             .collect();
         members.sort_by(|a, b| (a.handle.to_lowercase(), &a.player).cmp(&(b.handle.to_lowercase(), &b.player)));
-        let grantable = roles.into_iter().filter(|r| may_grant(r, &standing).is_ok()).map(|r| r.name).collect();
+        let grantable = roles.into_iter().filter(|r| covers(&actions, r)).map(|r| r.name).collect();
         Ok(Members { members, grantable })
     }
 
@@ -152,11 +134,13 @@ impl LorePlayer {
         if role.len() > MAX_ROLE_BYTES {
             return Err(Error::invalid(MALFORMED_ROLE));
         }
-        let (standing, roles) = self.managed(&caller, &repository).await?;
+        let (held, roles) = self.managed(&caller, &repository).await?;
         let Some(info) = roles.iter().find(|r| r.name == role) else {
             return Err(Error::invalid(NOT_A_ROLE));
         };
-        may_grant(info, &standing).map_err(Error::forbidden)?;
+        if !covers(&held, info) {
+            return Err(Error::forbidden(ROLE_NOT_HELD));
+        }
         let Some(found) = self.players.find_by_handle(handle).await? else {
             return Err(Error::invalid(UNKNOWN_HANDLE));
         };
@@ -165,16 +149,17 @@ impl LorePlayer {
         match granted {
             Ok(()) => {}
             Err(e) if is_conflict(&e, authzapi::ALREADY_GRANTED) => return Err(Error::conflict(ALREADY_MEMBER)),
-            Err(e) => return Err(e),
+            Err(e) => return Err(member_write(e)),
         }
         tracing::info!(repository = %repository, by = %caller.id, player = %found.player_id, role = %role, "lore: member added");
         Ok(Member { player: found.player_id, handle: found.handle, role })
     }
 
-    /// Takes the repository's members lock, then checks the caller may change or remove the role
-    /// `shown_role` of `player` there: it manages the repository ([`Self::managed`]), `player`
-    /// holds `shown_role` there (else Conflict [`MEMBER_CHANGED`]) and that role passes
-    /// [`may_grant`] for the caller (else Forbidden). Every member change and remove holds the
+    /// Checks the caller manages the repository ([`Self::managed`]), then takes the repository's
+    /// members lock and checks again on the lock's connection, so a caller who may not manage never
+    /// waits on the lock and the call holds one pooled connection. Under the lock `player` must
+    /// hold `shown_role` there (else Conflict [`MEMBER_CHANGED`]) and the caller must hold every
+    /// action of that role (else Forbidden [`MEMBER_ROLE_NOT_HELD`]). Every member change and remove holds the
     /// lock from before it reads the holders to after its authz write, so the last owner count
     /// and the write are one step. The admin Access tab's writes are operator actions: they
     /// neither take this lock nor keep a last owner.
@@ -185,16 +170,18 @@ impl LorePlayer {
         if shown_role.len() > MAX_ROLE_BYTES {
             return Err(Error::invalid(MALFORMED_ROLE));
         }
-        from_hex(repository).ok_or_else(|| Error::invalid(MALFORMED_ID))?;
+        let id = from_hex(repository).ok_or_else(|| Error::invalid(MALFORMED_ID))?;
+        self.managed(caller, repository).await?;
         let mut lock = self.store.pool.begin().await.map_err(internal)?;
         self.store.lock_members_tx(&mut lock, repository).await.map_err(internal)?;
-        let (standing, roles) = self.managed(caller, repository).await?;
+        let registration = self.store.registration_tx(&mut lock, &id).await.map_err(internal)?;
+        let (held, roles) = self.standing(caller, repository, registration).await?;
         let mut current = None;
         let mut owners = 0;
         for holder in holders_on(self.query.as_ref(), repository).await?.into_iter().filter(|h| !h.global) {
-            // A global holder never counts: the bridge's global creator role holds owner on every
-            // repository, so counting it would let the last real owner go.
-            if holds_owner(&role_named(&roles, &holder.role)) {
+            // Only players count: a service client (the bridge holding the creator role on a
+            // repository an operator made) or a global holder would let the last player owner go.
+            if holder.principal.kind == PrincipalKind::User && holds_owner(&role_named(&roles, &holder.role)) {
                 owners += 1;
             }
             if holder.principal.kind == PrincipalKind::User && holder.principal.id == player {
@@ -205,12 +192,12 @@ impl LorePlayer {
             return Err(Error::conflict(MEMBER_CHANGED));
         };
         let current = role_named(&roles, &current);
-        may_grant(&current, &standing).map_err(|refusal| {
-            Error::forbidden(if refusal == ABOVE_LEVEL { MEMBER_ABOVE_LEVEL } else { MEMBER_NEEDS_OWNER })
-        })?;
+        if !covers(&held, &current) {
+            return Err(Error::forbidden(MEMBER_ROLE_NOT_HELD));
+        }
         let last_owner = holds_owner(&current) && owners == 1;
         let principal = Principal { kind: PrincipalKind::User, id: player.to_string() };
-        Ok(Target { lock, standing, roles, principal, last_owner })
+        Ok(Target { lock, held, roles, principal, last_owner })
     }
 
     pub(crate) async fn change(
@@ -228,14 +215,16 @@ impl LorePlayer {
         let Some(info) = target.roles.iter().find(|r| r.name == role) else {
             return Err(Error::invalid(NOT_A_ROLE));
         };
-        may_grant(info, &target.standing).map_err(Error::forbidden)?;
+        if !covers(&target.held, info) {
+            return Err(Error::forbidden(ROLE_NOT_HELD));
+        }
         if target.last_owner && !holds_owner(info) {
             return Err(Error::conflict(LAST_OWNER));
         }
         if role != shown_role {
             let principal = target.principal.clone();
             let granted = self.write.grant_checked(KIND.to_string(), repository.clone(), principal, Some(shown_role), role.clone());
-            granted.await.map_err(member_changed)?;
+            granted.await.map_err(member_write)?;
             tracing::info!(repository = %repository, by = %caller.id, player = %player, role = %role, "lore: member role changed");
         }
         target.lock.commit().await.map_err(internal)?;
@@ -249,7 +238,7 @@ impl LorePlayer {
             return Err(Error::conflict(LAST_OWNER));
         }
         let removed = self.write.revoke_checked(KIND.to_string(), repository.clone(), target.principal.clone(), shown_role);
-        removed.await.map_err(member_changed)?;
+        removed.await.map_err(member_write)?;
         target.lock.commit().await.map_err(internal)?;
         tracing::info!(repository = %repository, by = %caller.id, player = %player, "lore: member removed");
         Ok(())
@@ -260,16 +249,21 @@ impl LorePlayer {
 struct Target {
     /// The transaction holding the repository's members lock.
     lock: sqlx::Transaction<'static, sqlx::Postgres>,
-    standing: Standing,
+    /// The caller's actions on the repository, read under the lock.
+    held: Actions,
     roles: Vec<RoleInfo>,
     principal: Principal,
-    /// The member's role holds owner and no other member's role on the repository does.
+    /// The member's role holds owner and no other player's role on the repository does.
     last_owner: bool,
 }
 
-/// authz's "the grant changed" as a Conflict asking the caller to reload the members; any other
+/// authz's refusal of a member write: a dropped resource (the repository deleted meanwhile) as
+/// NotFound, "the grant changed" as a Conflict asking the caller to reload the members; any other
 /// error as it is.
-fn member_changed(e: Error) -> Error {
+fn member_write(e: Error) -> Error {
+    if is_conflict(&e, authzapi::RESOURCE_DROPPED) {
+        return Error::not_found(UNKNOWN_REPOSITORY);
+    }
     if is_conflict(&e, authzapi::GRANT_CHANGED) {
         return Error::conflict(MEMBER_CHANGED);
     }

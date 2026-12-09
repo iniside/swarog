@@ -92,7 +92,8 @@ pub struct Member {
 pub struct Members {
     /// Ordered by handle.
     pub members: Vec<Member>,
-    /// The roles the caller may give a member, presets first in level order, then the others by name.
+    /// The roles the caller may give a member (those whose every action the caller holds there),
+    /// presets first in catalog order, then the others by name.
     pub grantable: Vec<String>,
 }
 
@@ -175,28 +176,28 @@ pub trait Player: Send + Sync {
 
     /// The players holding a role on `repository`, and the roles the caller may give. The caller
     /// needs `admin` or `owner` there (else Forbidden); a repository the caller cannot read is
-    /// NotFound.
+    /// NotFound. A role is given, changed or removed only by a caller holding every action of it
+    /// there, global actions included.
     #[http(verb = "POST", path = "/lore/repositories/{id}/members/list", auth = "player", success = 200,
            path_args(repository = "id"))]
     #[retry_safe]
     async fn members(&self, identity: Identity, repository: String) -> Result<Members, Error>;
 
     /// Gives the player whose handle is `handle` the role `role` on `repository`, under the
-    /// rules of [`Player::members`]. A preset role above the caller's own level, a role holding
-    /// `owner` without the caller holding `owner`, and any role outside the presets without
-    /// `owner` are Forbidden; an unknown handle, or a role that cannot be given on a
-    /// repository, is Invalid; a player who already holds a role there is Conflict.
+    /// rules of [`Player::members`]. A role with an action the caller does not hold there is
+    /// Forbidden; an unknown handle, or a role that cannot be given on a repository, is Invalid; a
+    /// player who already holds a role there is Conflict.
     #[http(verb = "POST", path = "/lore/repositories/{id}/members", auth = "player", success = 201,
            path_args(repository = "id"))]
     async fn add_member(&self, identity: Identity, repository: String, handle: String, role: String) -> Result<Member, Error>;
 
     /// Changes the role of `player` (a player id [`Player::members`] answered) on `repository`
     /// from `shown_role` to `role`, under the rules of [`Player::add_member`] for `role`. The
-    /// caller also needs its own level at or above the member's current role, and `owner` when
-    /// that role holds `owner` or is outside the presets (else Forbidden). A member whose role is
-    /// no longer `shown_role`, or a player holding no role there, is Conflict asking for a reload;
-    /// taking `owner` from the repository's last member holding it is Conflict. `role` equal to
-    /// `shown_role` writes nothing.
+    /// caller also needs every action of the member's current role (else Forbidden). A member
+    /// whose role is no longer `shown_role`, or a player holding no role there, is Conflict asking
+    /// for a reload; taking `owner` from the repository's last player holding it is Conflict
+    /// (service clients holding `owner` do not count). `role` equal to `shown_role` writes
+    /// nothing.
     #[http(verb = "POST", path = "/lore/repositories/{id}/members/change", auth = "player", success = 200,
            path_args(repository = "id"))]
     async fn change_member(
@@ -209,7 +210,7 @@ pub trait Player: Send + Sync {
     ) -> Result<Member, Error>;
 
     /// Takes the role `shown_role` of `player` on `repository` away, under the member rules of
-    /// [`Player::change_member`]; removing the repository's last member holding `owner` is
+    /// [`Player::change_member`]; removing the repository's last player holding `owner` is
     /// Conflict (the repository is deleted instead).
     #[http(verb = "POST", path = "/lore/repositories/{id}/members/remove", auth = "player", success = 204,
            path_args(repository = "id"))]

@@ -37,6 +37,12 @@ on the signed-out not-found page (`docs/todo/lore.md` Known limits, lore-anonymo
    removed or demoted (GitHub behaviour; the repository is deleted instead).
    (Presented to the owner as "viewer < writer < admin < owner"; the preset names in `modules/lore/src/catalog.rs:30-35`
    are viewer/developer/lead/admin and "owner" is an action held by `admin` and the creator role.)
+   **Erratum:** Changed 2026-12-09 by the owner: no levels; the subset rule: managing members still needs `admin` or
+   `owner` on the repository (global included), and a caller gives a role, changes a member from role A to role B, or
+   removes a member of role A only when every stored action of each role involved (the given role; A and B; A) is
+   among the caller's held actions on the repository (global included). Custom roles follow the same rule; no
+   preset-name, position or owner special case. The last holder of `owner` still cannot be removed or demoted.
+   **Erratum:** the last owner is counted among players only; service clients do not count (owner 2026-12-09).
 6. Default global role: lore subscribes to `player.registered` (non-guest) and `player.promoted` and grants the
    operator-configured global role on kind `lore`; typed env config; no backfill of existing accounts, no guests.
 7. The installer creates an apikeys role `portal` limited to the lore player ops and a key, written to
