@@ -641,8 +641,9 @@ impl LoreAdmin {
     /// role) or removes its role (Remove), through authz's checked writes: Add only while the player
     /// holds no role there, Change role and Remove only while the holder's role is the one its row
     /// showed. Those two refusals answer the operator; authz's other refusals pass through. A
-    /// retried write whose first call landed is refused the same way, and a reload shows it. Each
-    /// write is logged with the operator who made it.
+    /// write that finds the state it asks for already there (a retried call whose first one landed,
+    /// or a Remove of a holder already gone) is Ok. Each write is logged with the operator who made
+    /// it.
     async fn write_access(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let (id, repo) = self.detail(req.entity.as_ref()).await?;
         let resource = to_hex(&id);

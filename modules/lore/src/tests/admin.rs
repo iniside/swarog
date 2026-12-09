@@ -1639,8 +1639,10 @@ impl RoleAuthz {
         if let Some(e) = &self.refuse {
             return Err(e.clone());
         }
-        if self.role_of(resource, p).as_deref() != expected {
-            return Err(Error::conflict(code));
+        let held = self.role_of(resource, p);
+        if held.as_deref() != expected {
+            // As authz: a refused write that finds the state it asked for is Ok and writes nothing.
+            return if held == now { Ok(()) } else { Err(Error::conflict(code)) };
         }
         self.held.lock().unwrap().push((resource.to_string(), access_cursor_of(p), now));
         self.write(what)
@@ -2017,18 +2019,26 @@ async fn add_change_and_remove_refuse_a_holder_whose_role_is_not_the_one_shown_a
     let (as_lead, nobody) = (access_item("lead", &player("p1")), access_item("viewer", &player("p7")));
     for item in [&as_lead, &nobody] {
         changed(admin.invoke(act(ACCESS_CHANGE, Some(item), &[(FIELD_ROLE, "Admin")])).await.unwrap_err());
-        changed(admin.invoke(act(ACCESS_REMOVE, Some(item), &[])).await.unwrap_err());
     }
+    changed(admin.invoke(act(ACCESS_REMOVE, Some(&as_lead), &[])).await.unwrap_err());
+    // A row whose holder has no grant any more is already removed: Ok, and nothing written.
+    let gone = admin.invoke(act(ACCESS_REMOVE, Some(&nobody), &[])).await.unwrap();
+    assert!(matches!(gone, InvokeOutcome::Ok { .. }), "{gone:?}");
     assert!(authz.writes().is_empty(), "a refused write writes nothing: {:?}", authz.writes());
 
     // The row drawn while p1 was a viewer, after another operator made p1 a lead.
     let as_viewer = access_item("viewer", &player("p1"));
     let made_lead = admin.invoke(act(ACCESS_CHANGE, Some(&as_viewer), &[(FIELD_ROLE, "Lead")])).await.unwrap();
     assert!(matches!(made_lead, InvokeOutcome::Ok { .. }), "{made_lead:?}");
+    // The same change again (a replay of the landed one) finds p1 a lead: Ok, no second write.
+    let again = admin.invoke(act(ACCESS_CHANGE, Some(&as_viewer), &[(FIELD_ROLE, "Lead")])).await.unwrap();
+    assert!(matches!(again, InvokeOutcome::Ok { .. }), "{again:?}");
     changed(admin.invoke(act(ACCESS_CHANGE, Some(&as_viewer), &[(FIELD_ROLE, "Admin")])).await.unwrap_err());
     changed(admin.invoke(act(ACCESS_REMOVE, Some(&as_viewer), &[])).await.unwrap_err());
     let removed = admin.invoke(act(ACCESS_REMOVE, Some(&as_lead), &[])).await.unwrap();
     assert!(matches!(removed, InvokeOutcome::Ok { .. }), "{removed:?}");
+    let replayed = admin.invoke(act(ACCESS_REMOVE, Some(&as_lead), &[])).await.unwrap();
+    assert!(matches!(replayed, InvokeOutcome::Ok { .. }), "{replayed:?}");
     assert_eq!(authz.writes(), [format!("grant {r} user:p1 lead"), format!("revoke {r} user:p1")]);
 
     let refusing = Arc::new(RoleAuthz {

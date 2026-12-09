@@ -363,9 +363,9 @@ pub trait AuthzCatalog: Send + Sync {
     async fn declare_roles(&self, kind: String, owner: String, roles: Vec<RoleDecl>) -> Result<(), Error>;
 }
 
-/// Grant writes. Each op but the checked ones is an idempotent upsert or delete: a replay gives
-/// the same answer and leaves the same state. A checked op replayed after its write landed
-/// leaves the same state but answers Conflict, since the role it checked has changed. An undeclared kind is NotFound [`UNKNOWN_KIND`]. `grant` and
+/// Grant writes. Each op is idempotent: a replay after the write landed answers Ok and leaves
+/// the same state, the checked ones included. An undeclared kind is NotFound [`UNKNOWN_KIND`].
+/// `grant` and
 /// `grant_creator` ask accounts for the principal first, before the kind is checked: the
 /// Directory for a `User`, the ClientDirectory for a `Client`. A player it does not know is
 /// NotFound [`UNKNOWN_PLAYER`], a client it does not know (or a deleted one) NotFound
@@ -404,10 +404,11 @@ pub trait AuthzWrite: Send + Sync {
 
     /// As [`AuthzWrite::grant`], with its checks and answers in the same order, but the write is
     /// checked against the role `principal` holds on `resource`, in the same transaction: with
-    /// `expected` None it writes only when the principal holds no role there, else Conflict
-    /// [`ALREADY_GRANTED`]; with `Some(r)` it replaces the role only while it is `r`, else (another
-    /// role, or none) Conflict [`GRANT_CHANGED`]. An `expected` failing [`check_name`] is Invalid,
-    /// checked with `role`.
+    /// `expected` None it writes only when the principal holds no role there; with `Some(r)` it
+    /// replaces the role only while it is `r`. A refused write that finds the principal already
+    /// holding `role` is Ok and writes nothing (so a replay of a landed call is Ok); else it is
+    /// Conflict [`ALREADY_GRANTED`] for None and [`GRANT_CHANGED`] for `Some` (another role, or
+    /// none). An `expected` failing [`check_name`] is Invalid, checked with `role`.
     #[retry_safe]
     async fn grant_checked(
         &self,
@@ -419,9 +420,9 @@ pub trait AuthzWrite: Send + Sync {
     ) -> Result<(), Error>;
 
     /// As [`AuthzWrite::revoke`], but only while `principal`'s role on `resource` is `shown`, in
-    /// the one statement: another role, or none, is Conflict [`GRANT_CHANGED`] and keeps it. A
-    /// `shown` failing [`check_name`] is Invalid, checked before the kind. It asks accounts
-    /// nothing.
+    /// the one statement: no grant is Ok (so a replay of a landed call is Ok), another role is
+    /// Conflict [`GRANT_CHANGED`] and keeps it. A `shown` failing [`check_name`] is Invalid,
+    /// checked before the kind. It asks accounts nothing.
     #[retry_safe]
     async fn revoke_checked(
         &self,

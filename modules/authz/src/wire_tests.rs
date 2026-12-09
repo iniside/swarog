@@ -115,6 +115,13 @@ async fn every_op_crosses_the_edge_with_its_answer() {
         .await
         .unwrap();
     assert_eq!(grant_of(&pool, &kind, "r3", &a).await.as_deref(), Some("reader"));
+    let refused = wire
+        .write
+        .grant_checked(kind.clone(), "r3".into(), user(&a), Some("viewer".into()), CREATOR_ROLE.into())
+        .await
+        .unwrap_err();
+    assert_eq!((refused.status, refused.msg.as_str()), (Status::Conflict, authzapi::GRANT_CHANGED));
+    assert_eq!(grant_of(&pool, &kind, "r3", &a).await.as_deref(), Some("reader"));
     let stale = wire.write.revoke_checked(kind.clone(), "r3".into(), user(&a), "viewer".into()).await.unwrap_err();
     assert_eq!((stale.status, stale.msg.as_str()), (Status::Conflict, authzapi::GRANT_CHANGED));
     wire.write.revoke_checked(kind.clone(), "r3".into(), user(&a), "reader".into()).await.unwrap();

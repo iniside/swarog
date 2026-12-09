@@ -648,6 +648,49 @@ impl Store {
         Ok(done.rows_affected() > 0)
     }
 
+    /// The principal's role on the resource, if any, read inside `conn`'s transaction.
+    pub(crate) async fn grant_role_tx(
+        &self,
+        conn: &mut PgConnection,
+        kind: &str,
+        resource: &str,
+        principal_kind: &str,
+        principal_id: &str,
+    ) -> Result<Option<String>, sqlx::Error> {
+        self.grant_role_on(&mut *conn, kind, resource, principal_kind, principal_id).await
+    }
+
+    /// The principal's role on the resource, if any.
+    pub(crate) async fn grant_role(
+        &self,
+        kind: &str,
+        resource: &str,
+        principal_kind: &str,
+        principal_id: &str,
+    ) -> Result<Option<String>, sqlx::Error> {
+        self.grant_role_on(&self.pool, kind, resource, principal_kind, principal_id).await
+    }
+
+    async fn grant_role_on<'e, E: sqlx::PgExecutor<'e>>(
+        &self,
+        executor: E,
+        kind: &str,
+        resource: &str,
+        principal_kind: &str,
+        principal_id: &str,
+    ) -> Result<Option<String>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT role FROM authz.grants \
+             WHERE kind = $1 AND resource = $2 AND principal_kind = $3 AND principal_id = $4",
+        )
+        .bind(kind)
+        .bind(resource)
+        .bind(principal_kind)
+        .bind(principal_id)
+        .fetch_optional(executor)
+        .await
+    }
+
     /// Deletes the grant, or with `shown` only while its role is `shown`, in the one
     /// statement; whether a row went.
     pub(crate) async fn delete_grant(
