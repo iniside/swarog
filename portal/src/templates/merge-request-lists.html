@@ -31,7 +31,7 @@
         <div class="panel-body flush">
           {%- if lists.merged %}
           <table class="tbl">
-            <thead><tr><th>Merge request</th><th>Merged by</th><th>Merge revision</th><th>Merged</th></tr></thead>
+            <thead><tr><th>Merge request</th><th>Merged by</th><th>Source revision</th><th>Merged</th></tr></thead>
             <tbody>
               {%- for row in lists.merged %}
               <tr><td class="mr"><a class="mr-title" href="{{ row.href }}">{{ row.title }}</a><div class="mr-sub">{% if row.repository %}<span class="mono">{{ row.repository }}</span> · {% endif %}<span class="mono">!{{ row.id }}</span> · <span class="ref">{{ row.source }}</span> → <span class="ref">{{ row.target }}</span></div></td><td>{% if row.merged_by %}<span class="user-cell"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ row.merged_by_initials }}</span>{{ row.merged_by }}</span>{% else %}<span class="dim">—</span>{% endif %}</td><td>{% if row.revision %}<a class="mono" href="{{ row.revision_href }}">rev:{{ row.revision }}</a>{% else %}<span class="dim">—</span>{% endif %}</td><td>{{ row.merged }}</td></tr>

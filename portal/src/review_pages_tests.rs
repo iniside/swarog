@@ -314,6 +314,7 @@ async fn recently_merged_reads_the_merged_state_of_the_asked_filter_on_the_open_
     assert_eq!((field(&recent[0], "state"), field(&recent[0], "author_id")), ("merged".to_string(), PLAYER_ID.to_string()));
     assert_eq!((field(&recent[0], "reviewer_id"), field(&recent[0], "repository")), (String::new(), String::new()));
     let merged = panel(&page);
+    assert!(merged.contains("<th>Source revision</th>"), "{page}");
     assert!(merged.contains(">Mine merged</a>"), "{page}");
     assert!(merged.contains("Bob#5678</span>"), "{page}");
     let revision = "a".repeat(64);

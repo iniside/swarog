@@ -89,3 +89,7 @@ unsubscribe and required approvals are deferred.
   as a plain count, e.g. "1 approval"); the remaining "Release lock" buttons on the
   overview's "Your locks" panel and the file page's lock box (lock info stays as
   text). "Ask them to release it" stays.
+- Renamed on 2026-12-10 (owner): the Recently merged panel's "Merge revision"
+  column to "Source revision". Review records the source branch head it saw merge
+  (`source_head`), not the merge revision Lore made, and a merge can be a fast
+  forward with no merge revision at all.
