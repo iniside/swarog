@@ -3,7 +3,7 @@
 //! model in [`crate::pages`] and renders it; a Lore failure becomes the D6 page.
 
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
@@ -182,14 +182,23 @@ pub(crate) async fn open_counting<'a>(
     Ok(Opened { repo, known, listed, visibility_known, branches, default_branch, merge_requests })
 }
 
-/// The open merge requests of repository `hex` the session's user may read (`review.list`); none when the read fails.
+/// How long a repository page waits for its Merge requests tab's count, a decoration the page renders without.
+const COUNT_BUDGET: Duration = Duration::from_secs(1);
+
+/// The open merge requests of repository `hex` the session's user may read (`review.list`); none when the read fails
+/// or outlasts [`COUNT_BUDGET`].
 async fn open_merge_requests(portal: &Portal, session: &Session, hex: &str) -> Option<i64> {
     let token = session.login.lock().await.access_token.clone();
     let filter = ListFilter { repository: hex, state: "open", ..ListFilter::default() };
-    match portal.gateway.review(&token).list(&filter, "", 1).await {
-        Ok(page) => Some(page.counts.open),
-        Err(error) => {
+    let review = portal.gateway.review(&token);
+    match tokio::time::timeout(COUNT_BUDGET, review.list(&filter, "", 1)).await {
+        Ok(Ok(page)) => Some(page.counts.open),
+        Ok(Err(error)) => {
             tracing::warn!("the open merge requests of a repository could not be counted: {error}");
+            None
+        }
+        Err(_) => {
+            tracing::warn!("the open merge requests of a repository were not counted within {COUNT_BUDGET:?}");
             None
         }
     }

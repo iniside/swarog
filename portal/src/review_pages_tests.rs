@@ -1,7 +1,9 @@
 //! The merge request lists end to end over the fake issuer, the fake loreserver and the fake gateway: each state tab
 //! and filter of the cross-repository list with the `review.list` filters it sends, the tab and filter counts,
-//! repository names from the one `lore.list` page, a repository's own list and its tab count, the retry page when
-//! `review.list` is unavailable, a query that names nothing known and the sign-in redirect.
+//! repository names from the one `lore.list` page, a repository's own list and its tab count, the cursor and its Older
+//! and Newer links, the Recently merged panel, side reads that fail or outlast their budget, the sidebar's Merge
+//! requests section, the retry page when `review.list` is unavailable, a query that names nothing known and the
+//! sign-in redirect.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -17,9 +19,11 @@ use tonic::codegen::Bytes;
 use tower::ServiceExt as _;
 
 use crate::auth::Timeouts;
+use crate::browse_pages::failed;
 use crate::config;
 use crate::fake_gateway::{Call, FakeGateway};
 use crate::fake_issuer::{FakeIssuer, HANDLE, PLAYER_ID};
+use crate::lore::browse::BrowseError;
 use crate::lore::fake_lore::FakeLore;
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
 use crate::{router, Portal};
@@ -32,6 +36,7 @@ const BOB: &str = "player-bob";
 struct Fixture {
     _issuer: FakeIssuer,
     app: Router,
+    portal: Arc<Portal>,
     cookie: String,
     session: Arc<Session>,
     gateway: FakeGateway,
@@ -59,7 +64,7 @@ fn lore() -> FakeLore {
 }
 
 /// The portal signed in as `PLAYER_ID`, over a gateway holding five merge requests: in `REPO` "Mine open" and
-/// "Mine merged" by the player, "Other open" by Bob, and by Bob with the player as reviewer "Review open" in `OTHER`
+/// "Mine merged" by the player and merged by Bob, "Other open" by Bob, and by Bob with the player as reviewer "Review open" in `OTHER`
 /// and "Review closed" in `REPO`.
 async fn fixture() -> Fixture {
     let issuer = FakeIssuer::start().await;
@@ -71,7 +76,9 @@ async fn fixture() -> Fixture {
         reviews.caller_id = PLAYER_ID.to_string();
         reviews.players = vec![(PLAYER_ID.to_string(), HANDLE.to_string()), (BOB.to_string(), "Bob#5678".to_string())];
         reviews.add(REPO, "feature/mine", "main", "Mine open", PLAYER_ID, "open");
-        reviews.add(REPO, "feature/done", "main", "Mine merged", PLAYER_ID, "merged");
+        let merged = reviews.add(REPO, "feature/done", "main", "Mine merged", PLAYER_ID, "merged");
+        let merged = reviews.merge_requests.iter_mut().find(|m| m["id"] == merged["id"]).unwrap();
+        merged["merged_by_handle"] = json!("Bob#5678");
         reviews.add(REPO, "feature/other", "main", "Other open", BOB, "open");
         for (repository, title, state) in [(OTHER, "Review open", "open"), (REPO, "Review closed", "closed")] {
             let added = reviews.add(repository, "feature/ask", "main", title, BOB, state);
@@ -93,8 +100,8 @@ async fn fixture() -> Fixture {
     let cookie = random_token();
     let session = Session::new(PLAYER_ID.to_string(), HANDLE.to_string(), login);
     portal.sessions.insert(cookie.clone(), session.clone(), expires, now);
-    let app = router(portal).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
-    Fixture { _issuer: issuer, app, cookie, session, gateway }
+    let app = router(portal.clone()).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
+    Fixture { _issuer: issuer, app, portal, cookie, session, gateway }
 }
 
 impl Fixture {
@@ -117,6 +124,15 @@ impl Fixture {
         let mut rows: Vec<Call> = self.lists().into_iter().filter(|c| c.body["limit"] == 50).collect();
         assert_eq!(rows.len(), 1, "{rows:?}");
         rows.remove(0)
+    }
+
+    /// The `review.list` calls that read the Recently merged panel (limit 5).
+    fn recent(&self) -> Vec<Call> {
+        self.lists().into_iter().filter(|c| c.body["limit"] == 5).collect()
+    }
+
+    fn forget_calls(&self) {
+        self.gateway.state.lock().unwrap().calls.clear();
     }
 
     fn unavailable(&self) {
@@ -249,6 +265,142 @@ async fn the_repository_tab_bar_shows_the_open_count_and_no_number_when_the_coun
     assert_eq!(status, StatusCode::OK, "{page}");
     let uncounted = format!(r#"href="{}/merge-requests">Merge requests</a>"#, escaped(&format!("/r/{REPO}")));
     assert!(page.contains(&uncounted), "{page}");
+}
+
+/// The part of `page` from its Recently merged panel on.
+fn panel(page: &str) -> &str {
+    page.split_once("Recently merged").map_or("", |(_, panel)| panel)
+}
+
+#[tokio::test]
+async fn the_cursor_reaches_review_list_and_the_next_cursor_is_the_older_link() {
+    let f = fixture().await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        for i in 0..50 {
+            state.reviews.add(REPO, "feature/filler", "main", &format!("Filler {i}"), BOB, "open");
+        }
+    }
+    let (status, page) = f.page("/merge-requests?tab=open&who=all").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(field(&f.listed(), "cursor"), "");
+    let older = format!(r#"<a class="btn sm" href="{}">Older</a>"#, escaped("/merge-requests?tab=open&who=all&cursor=50"));
+    assert!(page.contains(&older), "{page}");
+    assert!(page.contains(r#"<button class="btn sm" type="button" disabled>Newer</button>"#), "{page}");
+    f.forget_calls();
+    let (status, page) = f.page("/merge-requests?tab=open&who=all&cursor=50").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(field(&f.listed(), "cursor"), "50");
+    assert!(f.lists().iter().filter(|c| c.body["limit"] != 50).all(|c| field(c, "cursor").is_empty()), "{:?}", f.lists());
+    rows(&page, &["Mine open", "Other open", "Review open"]);
+    let newer = format!(r#"<a class="btn sm" href="{}">Newer</a>"#, escaped("/merge-requests?tab=open&who=all"));
+    assert!(page.contains(&newer), "{page}");
+    assert!(page.contains(r#"<button class="btn sm" type="button" disabled>Older</button>"#), "{page}");
+    f.forget_calls();
+    let (status, page) = f.page(&format!("/r/{REPO}/merge-requests?tab=open&cursor=50")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(field(&f.listed(), "cursor"), "50");
+    rows(&page, &["Mine open", "Other open"]);
+    let newer = format!(r#"<a class="btn sm" href="{}">Newer</a>"#, escaped(&format!("/r/{REPO}/merge-requests?tab=open")));
+    assert!(page.contains(&newer), "{page}");
+}
+
+#[tokio::test]
+async fn recently_merged_reads_the_merged_state_of_the_asked_filter_on_the_open_tab_only() {
+    let f = fixture().await;
+    let (_, page) = f.page("/merge-requests?tab=open&who=mine").await;
+    let recent = f.recent();
+    assert_eq!(recent.len(), 1, "{recent:?}");
+    assert_eq!((field(&recent[0], "state"), field(&recent[0], "author_id")), ("merged".to_string(), PLAYER_ID.to_string()));
+    assert_eq!((field(&recent[0], "reviewer_id"), field(&recent[0], "repository")), (String::new(), String::new()));
+    let merged = panel(&page);
+    assert!(merged.contains(">Mine merged</a>"), "{page}");
+    assert!(merged.contains("Bob#5678</span>"), "{page}");
+    let revision = "a".repeat(64);
+    let link = format!(r#"<a class="mono" href="{}">rev:{revision}</a>"#, escaped(&format!("/r/{REPO}/rev/{revision}")));
+    assert!(merged.contains(&link), "{page}");
+    f.forget_calls();
+    let (_, page) = f.page("/merge-requests?tab=open&who=review").await;
+    let recent = f.recent();
+    assert_eq!(recent.len(), 1, "{recent:?}");
+    assert_eq!((field(&recent[0], "state"), field(&recent[0], "reviewer_id")), ("merged".to_string(), PLAYER_ID.to_string()));
+    assert!(panel(&page).contains("No merged merge requests"), "{page}");
+    f.forget_calls();
+    let (_, page) = f.page(&format!("/r/{REPO}/merge-requests?tab=open")).await;
+    let recent = f.recent();
+    assert_eq!(recent.len(), 1, "{recent:?}");
+    assert_eq!((field(&recent[0], "state"), field(&recent[0], "repository")), ("merged".to_string(), REPO.to_string()));
+    assert!(panel(&page).contains(">Mine merged</a>"), "{page}");
+    for path in ["/merge-requests?tab=merged&who=mine".to_string(), format!("/r/{REPO}/merge-requests?tab=closed")] {
+        f.forget_calls();
+        let (status, page) = f.page(&path).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {page}");
+        assert!(!page.contains("Recently merged"), "{path}: {page}");
+        assert!(f.recent().is_empty(), "{path}: {:?}", f.recent());
+    }
+}
+
+#[tokio::test]
+async fn failed_side_reads_leave_the_filters_uncounted_and_the_panel_out_while_the_list_renders() {
+    let f = fixture().await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "review backend down".to_string()));
+        state.review_status_when = Some(|body| body["limit"] != 50);
+    }
+    let (status, page) = f.page("/merge-requests?tab=open&who=mine").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    rows(&page, &["Mine open"]);
+    assert!(page.contains("Mine 1</a>"), "{page}");
+    assert!(page.contains(">Review requested</a>"), "{page}");
+    assert!(page.contains(">All open</a>"), "{page}");
+    assert!(!page.contains("Recently merged"), "{page}");
+    assert!(!f.recent().is_empty());
+    let (status, page) = f.page(&format!("/r/{REPO}/merge-requests?tab=open")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    rows(&page, &["Mine open", "Other open"]);
+    assert!(!page.contains("Recently merged"), "{page}");
+}
+
+#[tokio::test]
+async fn a_slow_count_leaves_the_repository_tab_uncounted_within_its_budget() {
+    let f = fixture().await;
+    let delay = Duration::from_secs(5);
+    f.gateway.state.lock().unwrap().review_delay = Some(delay);
+    let started = Instant::now();
+    let (status, page) = f.page(&format!("/r/{REPO}")).await;
+    assert!(started.elapsed() < delay, "{:?}", started.elapsed());
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let uncounted = format!(r#"href="{}/merge-requests">Merge requests</a>"#, escaped(&format!("/r/{REPO}")));
+    assert!(page.contains(&uncounted), "{page}");
+}
+
+#[tokio::test]
+async fn the_sidebar_links_review_requested_and_mine_the_asked_one_active_only_when_signed_in() {
+    let f = fixture().await;
+    let review = r#"href="/merge-requests?tab=open&amp;who=review">"#;
+    let mine = r#"href="/merge-requests?tab=open&amp;who=mine">"#;
+    for (path, active) in [
+        ("/merge-requests?tab=open&who=review".to_string(), Some(review)),
+        ("/merge-requests?tab=merged&who=mine".to_string(), Some(mine)),
+        ("/merge-requests?tab=open&who=all".to_string(), None),
+        (format!("/r/{REPO}"), None),
+    ] {
+        let (status, page) = f.page(&path).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {page}");
+        assert!(page.contains(r#"<div class="nav-title">Merge requests</div>"#), "{path}: {page}");
+        for link in [review, mine] {
+            let class = if Some(link) == active { "nav-item active" } else { "nav-item" };
+            assert!(page.contains(&format!(r#"class="{class}" {link}"#)), "{path} {link}: {page}");
+        }
+    }
+    for session in [Some(&f.session), None] {
+        let response = failed(&f.portal, session.map(|s| &**s), &BrowseError::NotFound);
+        let body = to_bytes(response.into_body(), 1 << 22).await.unwrap();
+        let page = String::from_utf8(body.to_vec()).unwrap();
+        assert_eq!(page.contains("Review requested"), session.is_some(), "{page}");
+        assert_eq!(page.contains(mine), session.is_some(), "{page}");
+    }
 }
 
 #[tokio::test]

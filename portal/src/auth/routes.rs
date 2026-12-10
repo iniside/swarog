@@ -169,8 +169,8 @@ async fn callback(State(portal): State<Arc<Portal>>, jar: CookieJar, Query(query
     (cookies, Redirect::to(&login.return_to)).into_response()
 }
 
-/// Passes a request with a live session on, its login refreshed when due ([`keep_fresh`]) and
-/// `Some(Arc<Session>)` in its extensions; any other goes to `/login`, which returns to the
+/// Passes a request with a live session on, its login refreshed when due ([`keep_fresh`]) and both
+/// `Some(Arc<Session>)` and `Arc<Session>` in its extensions; any other goes to `/login`, which returns to the
 /// requested page. An issuer outage with an expired login answers the retry page.
 pub(crate) async fn require_session(
     State(portal): State<Arc<Portal>>,
@@ -189,7 +189,8 @@ pub(crate) async fn require_session(
     };
     match keep_fresh(&portal, &id, &session, Instant::now).await {
         Fresh::Ready => {
-            request.extensions_mut().insert(Some(session));
+            request.extensions_mut().insert(Some(session.clone()));
+            request.extensions_mut().insert(session);
             next.run(request).await
         }
         Fresh::Ended => {

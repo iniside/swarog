@@ -60,6 +60,10 @@ pub(crate) struct State {
     pub(crate) locks_status: Option<(StatusCode, String)>,
     /// `review.list` answers this status, with `body` as its text.
     pub(crate) review_status: Option<(StatusCode, String)>,
+    /// When set, `review_status` answers only the `review.list` calls whose body this keeps.
+    pub(crate) review_status_when: Option<fn(&serde_json::Value) -> bool>,
+    /// Every `review.list` call answers after this long.
+    pub(crate) review_delay: Option<std::time::Duration>,
     /// The merge requests the review ops serve.
     pub(crate) reviews: review::Reviews,
     /// The notifications the inbox ops serve, for the caller of `reviews`.

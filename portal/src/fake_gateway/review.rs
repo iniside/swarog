@@ -399,7 +399,14 @@ pub(super) fn answer(result: Answer) -> Response {
 
 async fn list(Extract(fake): Extract<FakeGateway>, uri: Uri, headers: HeaderMap, Json(body): Json<Value>) -> Response {
     let status = record(&fake, uri.path().to_string(), &headers, &body);
-    let review_status = fake.state.lock().unwrap().review_status.clone();
+    let (review_status, delay) = {
+        let state = fake.state.lock().unwrap();
+        let applies = state.review_status_when.is_none_or(|when| when(&body));
+        (state.review_status.clone().filter(|_| applies), state.review_delay)
+    };
+    if let Some(delay) = delay {
+        tokio::time::sleep(delay).await;
+    }
     if let Some(status) = status.or(review_status) {
         return status.into_response();
     }

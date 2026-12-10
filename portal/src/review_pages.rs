@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::response::Response;
 use axum::routing::get;
 use axum::{Extension, Router};
 use serde::{Deserialize, Serialize};
@@ -294,12 +294,9 @@ async fn recent(review: &Review<'_>, tab: &str, filter: ListFilter<'_>) -> Optio
 
 async fn across(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Option<Arc<Session>>>,
+    Extension(session): Extension<Arc<Session>>,
     params: Result<Query<ListParams>, QueryRejection>,
 ) -> Response {
-    let Some(session) = session else {
-        return Redirect::to("/login").into_response();
-    };
     let asked = asked(params);
     let token = session.login.lock().await.access_token.clone();
     let review = portal.gateway.review(&token);
@@ -346,13 +343,10 @@ async fn across(
 
 async fn in_repository(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Option<Arc<Session>>>,
+    Extension(session): Extension<Arc<Session>>,
     Path(id): Path<String>,
     params: Result<Query<ListParams>, QueryRejection>,
 ) -> Response {
-    let Some(session) = session else {
-        return Redirect::to("/login").into_response();
-    };
     let asked = asked(params);
     let built = async {
         // The page's own list counts the open merge requests the tab shows.
