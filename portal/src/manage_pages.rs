@@ -201,11 +201,11 @@ fn csrf_ok(session: &Session, csrf: Option<&str>) -> bool {
 
 async fn new_page(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Option<Arc<Session>>>,
+    Extension(session): Extension<Arc<Session>>,
 ) -> Response {
     let model = NewPage {
         title: "New repository",
-        user: user(session.as_deref()),
+        user: user(Some(&session)),
         name: String::new(),
         description: String::new(),
         public: false,
@@ -256,12 +256,9 @@ fn create_refused(error: &OpError, name: &str) -> Option<(StatusCode, Banner)> {
 /// whose visibility is unknown, is the form with the warning naming it.
 async fn create(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Option<Arc<Session>>>,
+    Extension(session): Extension<Arc<Session>>,
     Form(form): Form<NewForm>,
 ) -> Response {
-    let Some(session) = session else {
-        return Redirect::to("/login").into_response();
-    };
     if !csrf_ok(&session, form.csrf.as_deref()) {
         tracing::warn!("create refused: the form does not carry the session's CSRF token");
         return StatusCode::FORBIDDEN.into_response();
@@ -400,12 +397,9 @@ async fn settings_page(portal: &Portal, session: &Session, id: &str, forms: Form
 
 async fn settings(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Option<Arc<Session>>>,
+    Extension(session): Extension<Arc<Session>>,
     Path(id): Path<String>,
 ) -> Response {
-    let Some(session) = session else {
-        return Redirect::to("/login").into_response();
-    };
     settings_page(&portal, &session, &id, Forms::default(), StatusCode::OK).await
 }
 
@@ -464,17 +458,14 @@ fn member_refused(error: &OpError, role: Option<&str>) -> Option<(StatusCode, Ba
 }
 
 /// The session of a Settings tab write and the repository its URL names; `Err` is the answer:
-/// sign-in, a CSRF refusal or not found.
+/// a CSRF refusal or not found.
 fn checked_write(
     portal: &Portal,
-    session: Option<Arc<Session>>,
+    session: Arc<Session>,
     csrf: Option<&str>,
     id: &str,
     what: &str,
 ) -> Result<(Arc<Session>, RepositoryId), Box<Response>> {
-    let Some(session) = session else {
-        return Err(Box::new(Redirect::to("/login").into_response()));
-    };
     if !csrf_ok(&session, csrf) {
         tracing::warn!("{what} refused: the form does not carry the session's CSRF token");
         return Err(Box::new(StatusCode::FORBIDDEN.into_response()));
@@ -490,7 +481,7 @@ fn checked_write(
 /// is the Settings tab again with its banner on the add form and the values sent.
 async fn add_member(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Option<Arc<Session>>>,
+    Extension(session): Extension<Arc<Session>>,
     Path(id): Path<String>,
     Form(form): Form<AddMemberForm>,
 ) -> Response {
@@ -515,7 +506,7 @@ async fn add_member(
 /// Settings tab; a refusal is the Settings tab again with its banner on the members.
 async fn change_member(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Option<Arc<Session>>>,
+    Extension(session): Extension<Arc<Session>>,
     Path(id): Path<String>,
     Form(form): Form<MemberForm>,
 ) -> Response {
@@ -532,7 +523,7 @@ async fn change_member(
 /// is the Settings tab again with its banner on the members.
 async fn remove_member(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Option<Arc<Session>>>,
+    Extension(session): Extension<Arc<Session>>,
     Path(id): Path<String>,
     Form(form): Form<MemberForm>,
 ) -> Response {
@@ -589,7 +580,7 @@ fn protect_refused(error: &OpError, branch: &str) -> Option<(StatusCode, Banner)
 /// is the Settings tab again with its banner on the Branch protection panel and the name sent.
 async fn protect(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Option<Arc<Session>>>,
+    Extension(session): Extension<Arc<Session>>,
     Path(id): Path<String>,
     Form(form): Form<ProtectForm>,
 ) -> Response {
@@ -640,7 +631,7 @@ fn visibility_refused(error: &OpError) -> Option<(StatusCode, Banner)> {
 /// refusal is the Settings tab again with its banner on the Visibility panel.
 async fn set_visibility(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Option<Arc<Session>>>,
+    Extension(session): Extension<Arc<Session>>,
     Path(id): Path<String>,
     Form(form): Form<VisibilityForm>,
 ) -> Response {
@@ -676,13 +667,10 @@ async fn set_visibility(
 /// is the Settings tab again with its banner.
 async fn delete(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Option<Arc<Session>>>,
+    Extension(session): Extension<Arc<Session>>,
     Path(id): Path<String>,
     Form(form): Form<DeleteForm>,
 ) -> Response {
-    let Some(session) = session else {
-        return Redirect::to("/login").into_response();
-    };
     if !csrf_ok(&session, form.csrf.as_deref()) {
         tracing::warn!("delete refused: the form does not carry the session's CSRF token");
         return StatusCode::FORBIDDEN.into_response();
