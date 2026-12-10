@@ -46,6 +46,18 @@ _None._
   unpaged. Their number is bounded by the repository's readers. Owner decision (2026-12-02): no Conflict on
   `review`; page the reviewer list in `get` if it ever matters.
 
+### Known limits (lore-portal-review step 9a)
+
+- [ ] **The portal fake's refusal reasons are not pinned to review**
+  `portal/src/fake_gateway/review.rs` copies the review service's reason texts and check order by hand. A pin test in
+  `api/review/api` needs the reasons made public in `reviewapi`; until then a changed reason drifts silently.
+- [ ] **No timeline events on the merge request page**
+  The mockup's pushes, reviewer changes, close and reopen rows are not drawn: review has no read op for its events.
+- [ ] **A write through a mismatched repository URL still runs**
+  The conversation forms post to `/repositories/{repo}/merge-requests/{id}`; a write whose `{repo}` is not the
+  merge request's repository reaches the op, and only the re-read answers 404. Nothing leaks (the op checks
+  `read` itself), but the write lands.
+
 ### Known limits (lore-portal-review step 8a)
 
 - [ ] **No reviewers column in the merge request lists**
