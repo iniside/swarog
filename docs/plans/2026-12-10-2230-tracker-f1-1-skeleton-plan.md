@@ -149,9 +149,8 @@ architecture-review once after step 8 (new module, new seams).
 
 1. Decided 2026-12-11: project creation is gated on a global `create-project` action,
    like lore's `create-repo`.
-2. Hetzner Postgres (open): does `select * from pg_available_extensions where name='pg_trgm'`
-   return a row? If not, the contrib package must be installed there before the tracker
-   deploys.
+2. Hetzner Postgres: checked 2026-12-11, `pg_trgm` 1.6 available and trusted in the
+   Docker PG 17.11, role `swarog` has `CREATE` (F1.0 findings).
 
 ## Not checked
 

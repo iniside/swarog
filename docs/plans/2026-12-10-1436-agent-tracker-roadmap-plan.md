@@ -146,8 +146,8 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
 - Findings: `docs/research/2026-12-10-2215-tracker-f1-0-feasibility.md`. Summary:
   1. `pg_trgm` 1.6 is available and trusted on local PG 19; the app role has `CREATE`
      on the database. Not executed: `CREATE EXTENSION` through `lifecycle::Ddl` and its
-     removal by `DROP SCHEMA tracker CASCADE` (F1.1 step 2 proves both). Hetzner: unknown,
-     owner runs one query (Owner questions).
+     removal by `DROP SCHEMA tracker CASCADE` (F1.1 step 2 proves both). Hetzner (Docker
+     PG 17.11): the same, checked 2026-12-11.
   2. Confirmed: a blank-audience public client yields audience `swarog`.
   3. `opsapi::Status` has no 422: a closed-vocabulary refusal is `Invalid` (400) with the
      allowed set in the message text. No new status variant.

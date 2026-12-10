@@ -1,6 +1,6 @@
 # Tracker F1.0 feasibility findings
 
-Last updated: 2026-12-10
+Last updated: 2026-12-11
 
 Research for phase F1.0 of the [agent tracker roadmap](../plans/2026-12-10-1436-agent-tracker-roadmap-plan.md).
 Two researchers and one code-scout (sonnet), plus a direct check of the Lore reference
@@ -17,9 +17,12 @@ source in `G:\References\lore`. "Confirmed" means read in code or command output
 - An extension exists once per database: if another schema ever creates `pg_trgm`, the
   tracker's `IF NOT EXISTS` finds it there. Today no schema does (no `CREATE EXTENSION`
   in the workspace).
-- Hetzner: the installer installs no Postgres (requires PG 14+,
-  `docs/reference/lore-deploy.md:18`). Version and contrib package unknown; owner check:
-  `select * from pg_available_extensions where name='pg_trgm'`.
+- Hetzner (checked 2026-12-11, read-only, `docker exec swarog-postgres-1 psql`): PostgreSQL
+  17.11 (Alpine image) offers `pg_trgm` 1.6, trusted and relocatable, not installed; role
+  `swarog` is not superuser and holds `CREATE` on database `swarog`; only `plpgsql` is
+  installed. Same position as local, so the same F1.1 step 2 proof covers it. The
+  installer itself installs no Postgres (`docs/reference/lore-deploy.md:18`), so another
+  host's image must ship contrib.
 
 ## 2. Device-grant audience
 - Confirmed: a public client created with a blank audience gets `swarog`
