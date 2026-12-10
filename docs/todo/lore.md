@@ -107,6 +107,12 @@ _None._
 
 ### Known limits (lore-deploy)
 
+- [ ] **A separate upgrade path in the installer**
+  Today a re-run of `scripts/lore-install.sh` is the only way to update a host (`docs/reference/lore-deploy.md`,
+  Re-run): it rebuilds, replaces binaries and units, and since lore-my-repositories step 10b1 overwrites the
+  `lore-portal` API key role policy with `SWAROG_PORTAL_API_POLICY`. Owner 2026-12-10: the installer needs a
+  separate upgrade path (`install` once; `upgrade` asks nothing, rebuilds, restarts and applies what the new
+  version needs, such as new ops in the portal's role policy or a schema reset).
 - [ ] **Installer refuses a re-run on the Hetzner host**
   The host's `/etc/swarog/swarog.env` holds a hand-set `LORE_CLONE_HOST=159.69.137.186` and
   `LORE_ROOT_DOMAINS=swarog.arcx.dev,159.69.137.186`, while `scripts/lore-install.sh` derives both from the gRPC URL's
