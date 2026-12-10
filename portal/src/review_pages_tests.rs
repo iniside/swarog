@@ -25,6 +25,7 @@ use crate::fake_gateway::{Call, FakeGateway};
 use crate::fake_issuer::{FakeIssuer, HANDLE, PLAYER_ID};
 use crate::lore::browse::BrowseError;
 use crate::lore::fake_lore::FakeLore;
+use crate::merge_request_pages::tests::{branch_hex, branch_id};
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
 use crate::{router, Portal};
 
@@ -42,7 +43,8 @@ struct Fixture {
     gateway: FakeGateway,
 }
 
-/// A fake loreserver holding repository `REPO`, named `game`, with branch `main`.
+/// A fake loreserver holding repository `REPO`, named `game`, with branch `main` and the merge requests' source
+/// branches (the fake answers every repository's listing from these).
 fn lore() -> FakeLore {
     let fake = FakeLore::default();
     let mut state = fake.state.lock().unwrap();
@@ -53,12 +55,10 @@ fn lore() -> FakeLore {
         default_branch_name: "main".to_string(),
         ..Default::default()
     }];
-    state.branches = vec![Branch {
-        id: Bytes::from_static(b"main-id"),
-        name: "main".to_string(),
-        latest: Bytes::from_static(&[1; 32]),
-        ..Default::default()
-    }];
+    state.branches = ["main", "feature/mine", "feature/done", "feature/other", "feature/ask"]
+        .into_iter()
+        .map(|name| Branch { id: branch_id(name), name: name.to_string(), latest: Bytes::from_static(&[1; 32]), ..Default::default() })
+        .collect();
     drop(state);
     fake
 }
@@ -79,13 +79,13 @@ async fn fixture_over(fake: FakeLore) -> Fixture {
         let reviews = &mut state.reviews;
         reviews.caller_id = PLAYER_ID.to_string();
         reviews.players = vec![(PLAYER_ID.to_string(), HANDLE.to_string()), (BOB.to_string(), "Bob#5678".to_string())];
-        reviews.add(REPO, "feature/mine", "main", "Mine open", PLAYER_ID, "open");
-        let merged = reviews.add(REPO, "feature/done", "main", "Mine merged", PLAYER_ID, "merged");
+        reviews.add(REPO, &branch_hex("feature/mine"), &branch_hex("main"), "Mine open", PLAYER_ID, "open");
+        let merged = reviews.add(REPO, &branch_hex("feature/done"), &branch_hex("main"), "Mine merged", PLAYER_ID, "merged");
         let merged = reviews.merge_requests.iter_mut().find(|m| m["id"] == merged["id"]).unwrap();
         merged["merged_by_handle"] = json!("Bob#5678");
-        reviews.add(REPO, "feature/other", "main", "Other open", BOB, "open");
+        reviews.add(REPO, &branch_hex("feature/other"), &branch_hex("main"), "Other open", BOB, "open");
         for (repository, title, state) in [(OTHER, "Review open", "open"), (REPO, "Review closed", "closed")] {
-            let added = reviews.add(repository, "feature/ask", "main", title, BOB, state);
+            let added = reviews.add(repository, &branch_hex("feature/ask"), &branch_hex("main"), title, BOB, state);
             let id = added["id"].as_str().unwrap().to_string();
             let reviewer = json!({ "player_id": PLAYER_ID, "handle": HANDLE, "state": "pending" });
             reviews.reviewers.insert(id, vec![reviewer]);
@@ -225,6 +225,48 @@ async fn a_cross_row_names_its_repository_from_the_one_list_page_or_shows_its_id
     assert_eq!(names.len(), 1, "{names:?}");
     assert_eq!(names[0].body["limit"], 100, "{names:?}");
     assert!(page.contains("Across the 1 repository you can read"), "{page}");
+}
+
+/// The fake loreserver's `BranchList` calls, by the repository (hex) each named.
+fn branch_lists(fake: &FakeLore) -> Vec<String> {
+    let seen = fake.seen().into_iter().filter(|seen| seen.method == "BranchList");
+    seen.map(|seen| crate::pages_history::hex(&seen.partition.unwrap_or_default())).collect()
+}
+
+#[tokio::test]
+async fn cross_rows_show_branch_names_with_one_listing_read_per_repository() {
+    let fake = lore();
+    let f = fixture_over(fake.clone()).await;
+    let (status, page) = f.page("/merge-requests?tab=open&who=all").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    for name in ["feature/mine", "feature/other", "feature/ask", "feature/done", "main"] {
+        assert!(page.contains(&escaped(name)), "{name}: {page}");
+    }
+    assert!(!page.contains(&branch_hex("main")) && !page.contains(&branch_hex("feature/mine")), "{page}");
+    let mut lists = branch_lists(&fake);
+    lists.sort();
+    assert_eq!(lists, [REPO, OTHER], "four rows over two repositories, one listing each");
+}
+
+#[tokio::test]
+async fn a_branch_no_listing_holds_shows_a_placeholder_not_its_id() {
+    let fake = lore();
+    fake.state.lock().unwrap().branches.retain(|branch| branch.name != "feature/other");
+    let f = fixture_over(fake).await;
+    let (_, page) = f.page("/merge-requests?tab=open&who=all").await;
+    assert!(page.contains("unknown branch"), "{page}");
+    assert!(!page.contains(&branch_hex("feature/other")), "{page}");
+}
+
+#[tokio::test]
+async fn a_repositorys_rows_take_their_branch_names_from_the_listing_the_page_opened_with() {
+    let fake = lore();
+    let f = fixture_over(fake.clone()).await;
+    let (status, page) = f.page(&format!("/r/{REPO}/merge-requests?tab=open")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(&escaped("feature/mine")) && page.contains(&escaped("feature/other")), "{page}");
+    assert!(!page.contains(&branch_hex("feature/mine")), "{page}");
+    assert_eq!(branch_lists(&fake), [REPO], "the page's own listing only");
 }
 
 #[tokio::test]
@@ -378,7 +420,7 @@ async fn the_cursor_reaches_review_list_and_the_next_cursor_is_the_older_link() 
     {
         let mut state = f.gateway.state.lock().unwrap();
         for i in 0..50 {
-            state.reviews.add(REPO, "feature/filler", "main", &format!("Filler {i}"), BOB, "open");
+            state.reviews.add(REPO, &branch_hex("feature/filler"), &branch_hex("main"), &format!("Filler {i}"), BOB, "open");
         }
     }
     let (status, page) = f.page("/merge-requests?tab=open&who=all").await;

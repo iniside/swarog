@@ -8,12 +8,13 @@ use std::time::Instant;
 use serde::Serialize;
 use tonic::codegen::Bytes;
 
+use crate::branch_names::Ends;
 use crate::gateway::review::{MergeRequest, Reviewer};
 use crate::gateway::{Lock, LockPage, OpError, LOCK_PAGE};
 use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{Diff, RevisionRef, DIFF_CAP};
 use crate::lore::linked::under;
-use crate::lore::{BranchQuery, RepositoryId};
+use crate::lore::RepositoryId;
 use crate::pages::encode_path;
 use crate::pages_history::unhex;
 use crate::session::Session;
@@ -116,12 +117,13 @@ async fn mergeability(
     session: &Session,
     repository: RepositoryId,
     mr: &MergeRequest,
+    ends: &Ends,
 ) -> (Mergeability, Option<HashSet<String>>) {
     let read = async {
         let source = unhex(&mr.source_head).ok_or_else(|| not_found(format_args!("source head {:?} is not hex", mr.source_head)))?;
+        let target = ends.target.as_ref().ok_or_else(|| not_found("the target branch was not read"))?;
         let repo = Repo::open(portal, Some(session), repository, Instant::now()).await?;
-        let target = repo.branch(BranchQuery::Name(mr.target_branch.clone())).await?;
-        merge_diff(&repo, target.latest, Bytes::from(source)).await
+        merge_diff(&repo, target.latest.clone(), Bytes::from(source)).await
     };
     match read.await {
         Ok(diff) => (Mergeability::of(&diff), changed(&diff)),
@@ -138,29 +140,44 @@ pub(crate) async fn merge_diff(repo: &Repo<'_>, target: Bytes, source: Bytes) ->
     repo.diff(RevisionRef::Signature(target), RevisionRef::Signature(source)).await
 }
 
-/// The first page of the locks on the source branch, less those `session`'s user holds.
-async fn locks(portal: &Portal, session: &Session, token: &str, repository: &RepositoryId, mr: &MergeRequest) -> Option<Held> {
-    let page: Result<LockPage, OpError> = portal.gateway.locks(Some(token), repository, &mr.source_branch, "").await;
+/// The first page of the locks on the source branch, less those `session`'s user holds; none when the source branch
+/// was not read, since `lore.locks` names a branch by name.
+async fn locks(portal: &Portal, session: &Session, token: &str, repository: &RepositoryId, source: Option<&str>) -> Option<Held> {
+    let Some(source) = source else {
+        tracing::warn!("the locks on the source branch could not be read: the branch was not read");
+        return None;
+    };
+    let page: Result<LockPage, OpError> = portal.gateway.locks(Some(token), repository, source, "").await;
     match page {
         Ok(page) => {
             let others = page.locks.into_iter().filter(|lock| !lock.owner_id.eq_ignore_ascii_case(&session.player_id)).collect();
             Some(Held { others, more: !page.next.is_empty(), whole_branch: false })
         }
         Err(error) => {
-            tracing::warn!("the locks on {:?} could not be read: {error}", mr.source_branch);
+            tracing::warn!("the locks on {source:?} could not be read: {error}");
             None
         }
     }
 }
 
-/// The box's reads for `mr`, both at once, the locks kept to the paths the merge changes; `None` for a merge request
-/// that is not open, which reads nothing.
-pub(crate) async fn read(portal: &Portal, session: &Session, token: &str, repository: RepositoryId, mr: &MergeRequest) -> Option<Reads> {
+/// The box's reads for `mr` with its branches `ends`, both at once, the locks kept to the paths the merge changes;
+/// `None` for a merge request that is not open, which reads nothing.
+pub(crate) async fn read(
+    portal: &Portal,
+    session: &Session,
+    token: &str,
+    repository: RepositoryId,
+    mr: &MergeRequest,
+    ends: &Ends,
+) -> Option<Reads> {
     if mr.state != "open" {
         return None;
     }
     let ((mergeability, changed), locks) =
-        tokio::join!(mergeability(portal, session, repository, mr), locks(portal, session, token, &repository, mr));
+        tokio::join!(
+        mergeability(portal, session, repository, mr, ends),
+        locks(portal, session, token, &repository, ends.source.as_ref().map(|branch| branch.name.as_str())),
+    );
     Some(Reads { mergeability, locks: locks.map(|held| held.on(changed.as_ref())) })
 }
 
@@ -262,13 +279,16 @@ fn command(text: String) -> Line {
     Line { text, note: false }
 }
 
-/// The Lore client lines that merge `mr`, or with conflicts bring the target into the source first; a note in their
-/// place when a branch name is not [`shell_safe`]. Each branch follows `--`, so a name that looks like an option stays
+/// The Lore client lines that merge `mr` from branch `source` into `target` (by name), or with conflicts bring the
+/// target into the source first; a note in their place when a branch was not read or a name is not [`shell_safe`]. Each branch follows `--`, so a name that looks like an option stays
 /// a branch; a name that is a merge subcommand is refused all the same, since Windows PowerShell 5.1 may drop the
 /// `--`. A message is double-quoted, which reads the same in all three shells when it holds
 /// only safe characters and spaces.
-fn commands(mr: &MergeRequest, conflicts: bool) -> Vec<Line> {
-    let (source, target) = (&mr.source_branch, &mr.target_branch);
+fn commands(mr: &MergeRequest, ends: &Ends, conflicts: bool) -> Vec<Line> {
+    let (Some(source), Some(target)) = (&ends.source, &ends.target) else {
+        return vec![Line { text: "The branches could not be read right now.".to_string(), note: true }];
+    };
+    let (source, target) = (&source.name, &target.name);
     if !shell_safe(source) || !shell_safe(target) {
         let named_like_a_subcommand = [source, target].iter().any(|name| MERGE_SUBCOMMANDS.contains(&name.as_str()));
         let text = if named_like_a_subcommand {
@@ -300,10 +320,11 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
 }
 
-/// What the box draws for `mr`, its `reviewers` and `approvals` text, with `reads` for an open one; `when` writes
+/// What the box draws for `mr` with its branches `ends`, its `reviewers` and `approvals` text, with `reads` for an open one; `when` writes
 /// an RFC3339 time as how long ago it was.
 pub(crate) fn merge_box(
     mr: &MergeRequest,
+    ends: &Ends,
     reviewers: &[Reviewer],
     approvals: &str,
     reads: Option<Reads>,
@@ -318,8 +339,8 @@ pub(crate) fn merge_box(
     let mut shown = MergeBox {
         kind: "ready",
         icon: "ok",
-        source: mr.source_branch.clone(),
-        target: mr.target_branch.clone(),
+        source: ends.source_name(),
+        target: ends.target_name(),
         by: String::new(),
         when: String::new(),
         revision: None,
@@ -405,7 +426,7 @@ pub(crate) fn merge_box(
         ("ready", "ok")
     };
     if !matches!(shown.kind, "draft" | "changes") {
-        shown.commands = commands(mr, conflicts);
+        shown.commands = commands(mr, ends, conflicts);
     }
     shown
 }

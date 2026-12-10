@@ -15,6 +15,7 @@ use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use serde::{Deserialize, Serialize};
 
+use crate::branch_names::Ends;
 use crate::browse_pages::{failed, now_ms, page, user};
 use crate::gateway::review::{MergeRequest, MergeRequestView, NewComment, ReviewComment, Reviewer};
 use crate::gateway::OpError;
@@ -217,7 +218,7 @@ fn when(text: &str, now: u64) -> String {
 }
 
 /// The head of merge request `mr` of the repository at `repo_href`.
-pub(crate) fn head(mr: &MergeRequest, repo_href: &str, now: u64) -> Head {
+pub(crate) fn head(mr: &MergeRequest, ends: &Ends, repo_href: &str, now: u64) -> Head {
     let (badge, state) = badge(mr);
     Head {
         id: mr.id.clone(),
@@ -226,8 +227,8 @@ pub(crate) fn head(mr: &MergeRequest, repo_href: &str, now: u64) -> Head {
         state,
         author: mr.author_handle.clone(),
         initials: initials(&mr.author_handle),
-        source: mr.source_branch.clone(),
-        target: mr.target_branch.clone(),
+        source: ends.source_name(),
+        target: ends.target_name(),
         opened: when(&mr.created_at, now),
         description: markdown::render(&mr.description, repo_href, ""),
         labels: mr.labels.clone(),
@@ -331,6 +332,7 @@ struct Input<'a> {
     repo_href: String,
     cursor: &'a str,
     view: MergeRequestView,
+    ends: Ends,
     reads: Option<Reads>,
     kept: Kept,
     banner: Option<Banner>,
@@ -338,7 +340,7 @@ struct Input<'a> {
 }
 
 fn conversation(input: Input<'_>) -> ConversationPage {
-    let Input { session, repo_name, repo_href, cursor, view, reads, kept, banner, now } = input;
+    let Input { session, repo_name, repo_href, cursor, view, ends, reads, kept, banner, now } = input;
     let mr = &view.merge_request;
     let href = format!("{repo_href}/mr/{}", encode_path(&mr.id));
     let open = mr.state == "open";
@@ -351,7 +353,7 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         reopen: mr.state == "closed",
         comment: open,
     };
-    let head = head(mr, &repo_href, now);
+    let head = head(mr, &ends, &repo_href, now);
     let threads = threads(&view.comments, open, &kept, &repo_href, now);
     let later = (!view.next_cursor.is_empty()).then(|| format!("{href}?cursor={}", query_value(&view.next_cursor)));
     let first = (!cursor.is_empty()).then(|| href.clone());
@@ -361,7 +363,7 @@ fn conversation(input: Input<'_>) -> ConversationPage {
     };
     let current = view.reviewers.iter().map(|r| r.handle.as_str()).collect::<Vec<_>>().join(", ");
     let (edit_title, edit_description) = kept.edit.unwrap_or_else(|| (mr.title.clone(), mr.description.clone()));
-    let merge = merge_box::merge_box(mr, &view.reviewers, &approvals, reads, &repo_href, |text| when(text, now));
+    let merge = merge_box::merge_box(mr, &ends, &view.reviewers, &approvals, reads, &repo_href, |text| when(text, now));
     ConversationPage {
         title: mr.title.clone(),
         user: user(Some(session)),
@@ -396,6 +398,7 @@ pub(crate) struct Read {
     pub(crate) token: String,
     pub(crate) view: MergeRequestView,
     pub(crate) repo_name: String,
+    pub(crate) ends: Ends,
 }
 
 /// Reads what [`Read`] holds; the page to answer instead (boxed: a response is large) when there is none. A repository id that is not one, or a
@@ -435,24 +438,26 @@ pub(crate) async fn read_merge_request(
             hex.clone()
         }
     };
-    Ok(Read { repository, token, view, repo_name })
+    let ends = Ends::read(portal, session, repository, &view.merge_request).await;
+    Ok(Read { repository, token, view, repo_name, ends })
 }
 
 /// The page `at` names, read again, with `status`.
 async fn render(portal: &Portal, session: &Session, at: &Shown<'_>, kept: Kept, banner: Option<Banner>, status: StatusCode) -> Response {
-    let Read { repository, token, view, repo_name } =
+    let Read { repository, token, view, repo_name, ends } =
         match read_merge_request(portal, session, at.id, at.mr, at.cursor).await {
             Ok(read) => read,
             Err(response) => return *response,
         };
     let hex = repository.hex();
-    let reads = merge_box::read(portal, session, &token, repository, &view.merge_request).await;
+    let reads = merge_box::read(portal, session, &token, repository, &view.merge_request, &ends).await;
     let model = conversation(Input {
         session,
         repo_name,
         repo_href: format!("/r/{hex}"),
         cursor: at.cursor,
         view,
+        ends,
         reads,
         kept,
         banner,
@@ -637,8 +642,8 @@ async fn ready(
     answered(&portal, &session, Shown { id: &id, mr: &mr, cursor: &form.cursor }, sent, "Marking ready", Kept::default()).await
 }
 
-/// The handles of a comma-separated list, each trimmed, empty ones dropped.
-fn handles(text: &str) -> Vec<String> {
+/// The entries of a comma-separated list (labels, reviewer handles), each trimmed, empty ones dropped.
+pub(crate) fn comma_list(text: &str) -> Vec<String> {
     text.split(',').map(str::trim).filter(|h| !h.is_empty()).map(str::to_string).collect()
 }
 
@@ -652,7 +657,7 @@ async fn reviewers(
         return refusal;
     }
     let token = token(&session).await;
-    let sent = portal.gateway.review(&token).set_reviewers(&mr, &handles(&form.reviewers)).await.map(drop);
+    let sent = portal.gateway.review(&token).set_reviewers(&mr, &comma_list(&form.reviewers)).await.map(drop);
     let kept = Kept { reviewers: Some(form.reviewers), open: "reviewers", ..Kept::default() };
     answered(&portal, &session, Shown { id: &id, mr: &mr, cursor: &form.cursor }, sent, "Changing reviewers", kept).await
 }

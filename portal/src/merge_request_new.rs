@@ -1,6 +1,6 @@
 //! The new merge request form, `GET /r/{id}/mr/new?base=&head=` (a missing `base` is the repository's default branch),
-//! and its `POST /r/{id}/mr/new`: review.create with the title, the description, draft, the labels and the reviewers by
-//! handle. The form checks the session's CSRF token before any call and sends review.create once, since it is not safe
+//! and its `POST /r/{id}/mr/new`: review.create with the two branches by id (the form names them), the title, the
+//! description, draft, the labels and the reviewers by handle. The form checks the session's CSRF token before any call and sends review.create once, since it is not safe
 //! to send twice: an open it took answers 303 to the new merge request's page, so a reload never sends it again; a
 //! refusal is the form again with the refusal as a banner over the values sent, and a Conflict (an open merge request
 //! of these branches exists) links the repository's open merge requests, since review.list cannot filter by branch.
@@ -15,12 +15,14 @@ use axum::routing::get;
 use axum::{Extension, Form, Router};
 use serde::{Deserialize, Serialize};
 
-use crate::browse_pages::{failed, open_counting, page, user};
+use crate::branch_names::id_of;
+use crate::browse_pages::{failed, open_counting, page, user, Opened};
 use crate::gateway::review::NewMergeRequest;
 use crate::gateway::OpError;
-use crate::lore::RepositoryId;
+use crate::lore::browse::BrowseError;
+use crate::lore::{BranchQuery, RepositoryId};
 use crate::manage_pages::Banner;
-use crate::merge_request_pages::{checked, refusal, token};
+use crate::merge_request_pages::{checked, comma_list, refusal, token};
 use crate::pages::encode_path;
 use crate::session::Session;
 use crate::views::User;
@@ -70,17 +72,33 @@ struct NewPage {
     reviewers: String,
 }
 
-/// The names of a comma- or whitespace-separated list, each trimmed, empty ones dropped.
-fn names(text: &str) -> Vec<String> {
-    text.split(|c: char| c == ',' || c.is_whitespace()).filter(|name| !name.is_empty()).map(str::to_string).collect()
+/// The id review keeps for the branch named `name` of `opened`: from its listing, else, when the listing is cut, one
+/// read by name; none for a name no branch has.
+async fn branch_named(opened: &Opened<'_>, name: &str) -> Result<Option<String>, BrowseError> {
+    let listed = opened.branches.entries.iter().chain([&opened.default_branch]).find(|branch| branch.name == name);
+    if let Some(branch) = listed {
+        return Ok(Some(id_of(branch)));
+    }
+    if !opened.branches.cut || name.is_empty() {
+        return Ok(None);
+    }
+    match opened.repo.branch(BranchQuery::Name(name.to_string())).await {
+        Ok(branch) => Ok(Some(id_of(&branch))),
+        Err(BrowseError::NotFound) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// The form for repository `id` over `model`'s values, with `status`; a repository the user cannot read is its page.
 async fn render(portal: &Portal, session: &Session, id: &str, model: NewPage, status: StatusCode) -> Response {
-    let opened = match open_counting(portal, Some(session), id, false).await {
-        Ok(opened) => opened,
-        Err(error) => return failed(portal, Some(session), &error),
-    };
+    match open_counting(portal, Some(session), id, false).await {
+        Ok(opened) => filled(portal, session, &opened, model, status),
+        Err(error) => failed(portal, Some(session), &error),
+    }
+}
+
+/// The form for `opened` over `model`'s values, with `status`.
+fn filled(portal: &Portal, session: &Session, opened: &Opened<'_>, model: NewPage, status: StatusCode) -> Response {
     let base = if model.base.is_empty() { opened.default_branch.name.clone() } else { model.base.clone() };
     let view = opened.view(portal);
     let model = NewPage {
@@ -120,11 +138,25 @@ async fn create(
     let Some(repository) = RepositoryId::parse(&id).map(|id| id.hex()) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let (labels, reviewers) = (names(&form.labels), names(&form.reviewers));
+    let opened = match open_counting(&portal, Some(&session), &id, false).await {
+        Ok(opened) => opened,
+        Err(error) => return failed(&portal, Some(&session), &error),
+    };
+    let (source, target) = match tokio::join!(branch_named(&opened, &form.head), branch_named(&opened, &form.base)) {
+        (Ok(Some(source)), Ok(Some(target))) => (source, target),
+        (Err(error), _) | (_, Err(error)) => return failed(&portal, Some(&session), &error),
+        (Ok(source), Ok(_)) => {
+            let unknown = if source.is_none() { &form.head } else { &form.base };
+            let banner = Banner::err(format!("There is no branch named \"{unknown}\"."));
+            let model = kept(form, Some(banner), String::new());
+            return filled(&portal, &session, &opened, model, StatusCode::BAD_REQUEST);
+        }
+    };
+    let (labels, reviewers) = (comma_list(&form.labels), comma_list(&form.reviewers));
     let new = NewMergeRequest {
         repository: &repository,
-        source_branch: &form.head,
-        target_branch: &form.base,
+        source_branch: &source,
+        target_branch: &target,
         title: &form.title,
         description: &form.description,
         draft: form.draft.is_some(),
@@ -144,10 +176,15 @@ async fn create(
         Ok(refused) => refused,
         Err(page) => return *page,
     };
-    let model = NewPage {
+    filled(&portal, &session, &opened, kept(form, Some(banner), open_href), status)
+}
+
+/// The form over the values `form` sent, with `banner` and `open_href`.
+fn kept(form: NewForm, banner: Option<Banner>, open_href: String) -> NewPage {
+    NewPage {
         base: form.base,
         head: form.head,
-        banner: Some(banner),
+        banner,
         open_href,
         mr_title: form.title,
         description: form.description,
@@ -155,8 +192,7 @@ async fn create(
         labels: form.labels,
         reviewers: form.reviewers,
         ..NewPage::default()
-    };
-    render(&portal, &session, &id, model, status).await
+    }
 }
 
 #[cfg(test)]

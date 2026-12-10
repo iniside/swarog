@@ -5,7 +5,11 @@ use std::collections::HashSet;
 
 use lore_wire::lore::thin_client::v1::{DiffChange, DiffConflict};
 
+use lore_wire::lore::model::v1::Branch;
+use tonic::codegen::Bytes;
+
 use super::{changed, commands, merge_box, shell_safe, Held, Mergeability, Reads, Unknown, MERGE_SUBCOMMANDS};
+use crate::branch_names::{Ends, UNKNOWN_BRANCH};
 use crate::gateway::review::MergeRequest;
 use crate::gateway::Lock;
 use crate::lore::history::Diff;
@@ -69,7 +73,7 @@ fn a_merge_subcommand_is_no_safe_branch_name_and_its_commands_are_a_note() {
     for word in MERGE_SUBCOMMANDS {
         assert!(!shell_safe(word), "{word}");
     }
-    let lines = commands(&open("feature", "resolve"), false);
+    let lines = commands(&open(), &ends("feature", "resolve"), false);
     assert_eq!(lines.len(), 1);
     assert!(lines[0].note && lines[0].text.contains("subcommand"), "{}", lines[0].text);
 }
@@ -110,13 +114,22 @@ fn a_lock_under_a_changed_directory_or_mount_is_kept() {
     assert_eq!(kept(&locks, None).len(), 4, "with no changed paths every lock is kept");
 }
 
-fn open(source: &str, target: &str) -> MergeRequest {
+const SOURCE_ID: &str = "11111111111111111111111111111111";
+const TARGET_ID: &str = "22222222222222222222222222222222";
+
+/// Branches `source` and `target`, read by the ids of [`open`].
+fn ends(source: &str, target: &str) -> Ends {
+    let branch = |id: u8, name: &str| Some(Branch { id: Bytes::from(vec![id; 16]), name: name.to_string(), ..Default::default() });
+    Ends { source: branch(0x11, source), target: branch(0x22, target) }
+}
+
+fn open() -> MergeRequest {
     let text = |s: &str| s.to_string();
     MergeRequest {
         id: text("mr1"),
         repository: String::new(),
-        source_branch: text(source),
-        target_branch: text(target),
+        source_branch: text(SOURCE_ID),
+        target_branch: text(TARGET_ID),
         source_head: String::new(),
         base_head: String::new(),
         title: String::new(),
@@ -140,7 +153,7 @@ fn conflicts_text(own: usize, linked: usize, cut: bool) -> String {
     let paths = if own == 0 { Vec::new() } else { vec!["a".to_string()] };
     let mergeability = Mergeability::Conflicts { paths, own, linked, cut };
     let reads = Reads { mergeability, locks: None };
-    merge_box(&open("feature", "main"), &[], "", Some(reads), "/r", |at| at.to_string()).mergeable.conflicts_text
+    merge_box(&open(), &ends("feature", "main"), &[], "", Some(reads), "/r", |at| at.to_string()).mergeable.conflicts_text
 }
 
 #[test]
@@ -149,4 +162,24 @@ fn conflicts_only_in_linked_content_are_named_without_a_file_count() {
     assert_eq!(conflicts_text(0, 1, true), "At least 1 conflict in linked content");
     assert_eq!(conflicts_text(1, 2, false), "1 file has conflicts, plus 2 in linked content");
     assert_eq!(conflicts_text(3, 0, true), "At least 3 files have conflicts");
+}
+
+#[test]
+fn the_box_names_the_branches_read_by_id_and_never_shows_an_id() {
+    let reads = Reads { mergeability: Mergeability::Clean, locks: None };
+    let shown = merge_box(&open(), &ends("feature/fog", "main"), &[], "", Some(reads), "/r", |at| at.to_string());
+    assert_eq!((shown.source.as_str(), shown.target.as_str()), ("feature/fog", "main"));
+    let lines: Vec<&str> = shown.commands.iter().map(|line| line.text.as_str()).collect();
+    assert!(lines.contains(&"lore branch switch -- main") && lines.iter().any(|l| l.ends_with("-- feature/fog")), "{lines:?}");
+}
+
+#[test]
+fn a_branch_not_read_is_unknown_and_its_commands_are_a_note() {
+    let unread = Ends { source: None, ..ends("feature", "main") };
+    let reads = Reads { mergeability: Mergeability::Clean, locks: None };
+    let shown = merge_box(&open(), &unread, &[], "", Some(reads), "/r", |at| at.to_string());
+    assert_eq!((shown.source.as_str(), shown.target.as_str()), (UNKNOWN_BRANCH, "main"));
+    assert_eq!(shown.commands.len(), 1);
+    assert!(shown.commands[0].note, "{}", shown.commands[0].text);
+    assert!(!shown.source.contains(SOURCE_ID) && !shown.commands[0].text.contains(SOURCE_ID));
 }

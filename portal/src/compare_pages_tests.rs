@@ -10,7 +10,7 @@ use lore_wire::lore::thin_client::v1::{Action, DiffChange, NodeType, RevisionDif
 use tonic::codegen::Bytes;
 
 use crate::lore::history::DIFF_CAP;
-use crate::merge_request_pages::tests::{change, conflict, fixture, linked_conflict, sig, Fixture, OTHER, REPO};
+use crate::merge_request_pages::tests::{branch_id, change, conflict, fixture, linked_conflict, sig, Fixture, OTHER, REPO};
 
 /// `text` as the templates write it into an attribute: `&` and `/` escaped.
 fn attr(text: &str) -> String {
@@ -26,7 +26,7 @@ async fn setup(name: &str) -> Fixture {
         id: Bytes::from_static(b"topic-id"),
         name: name.to_string(),
         latest: sig(5),
-        stack: vec![BranchPoint { branch_id: Bytes::from_static(b"main-id"), revision_signature: sig(2) }],
+        stack: vec![BranchPoint { branch_id: branch_id("main"), revision_signature: sig(2) }],
         ..Default::default()
     });
     state.diff = vec![file("src/a.txt")];
@@ -137,7 +137,7 @@ async fn a_conflict_hidden_in_linked_content_is_conflicts() {
 #[tokio::test]
 async fn no_fork_point_compares_with_the_base_latest_and_says_so() {
     let f = setup("topic").await;
-    f.lore.state.lock().unwrap().branches[1].stack.clear();
+    f.lore.state.lock().unwrap().branches.last_mut().unwrap().stack.clear();
     let (status, body) = f.compare("base=main&head=topic").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("is unknown: the changes are compared with the latest revision of"), "{body}");
@@ -149,7 +149,7 @@ async fn no_fork_point_compares_with_the_base_latest_and_says_so() {
 #[tokio::test]
 async fn a_history_that_cannot_be_read_is_a_notice_beside_the_files() {
     let f = setup("topic").await;
-    f.lore.state.lock().unwrap().branches[1].latest = sig(9);
+    f.lore.state.lock().unwrap().branches.last_mut().unwrap().latest = sig(9);
     let (status, body) = f.compare("base=main&head=topic").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("The revisions could not be read right now"), "{body}");

@@ -156,8 +156,8 @@ async fn each_review_op_sends_its_path_and_body_as_the_user_and_the_next_read_sh
     let bob = ["Bob#5678".to_string()];
     let new = NewMergeRequest {
         repository: "r1",
-        source_branch: "feature",
-        target_branch: "main",
+        source_branch: FEATURE,
+        target_branch: MAIN,
         title: "Add trees",
         description: "Forest pass",
         draft: true,
@@ -207,7 +207,7 @@ async fn each_review_op_sends_its_path_and_body_as_the_user_and_the_next_read_sh
     let at = |path: &str| format!("/review/merge-requests/{id}/{path}");
     let expected = [
         ("/review/merge-requests".to_string(), json!({
-            "repository": "r1", "source_branch": "feature", "target_branch": "main", "title": "Add trees",
+            "repository": "r1", "source_branch": FEATURE, "target_branch": MAIN, "title": "Add trees",
             "description": "Forest pass", "draft": 1, "labels": ["art"], "reviewers": ["Bob#5678"],
         })),
         (at("ready"), json!({})),
@@ -242,11 +242,11 @@ async fn the_review_list_filters_counts_every_state_and_pages_newest_first() {
     {
         let mut state = fake.state.lock().unwrap();
         let reviews = &mut state.reviews;
-        let one = reviews.add("r1", "a", "main", "one", "player-ann", "open");
-        reviews.add("r1", "b", "main", "two", "player-bob", "merged");
-        reviews.add("r1", "c", "main", "three", "player-ann", "closed");
-        reviews.add("r1", "d", "main", "four", "player-ann", "open");
-        reviews.add("r2", "e", "main", "five", "player-ann", "open");
+        let one = reviews.add("r1", A, MAIN, "one", "player-ann", "open");
+        reviews.add("r1", &"b".repeat(32), MAIN, "two", "player-bob", "merged");
+        reviews.add("r1", &"c".repeat(32), MAIN, "three", "player-ann", "closed");
+        reviews.add("r1", &"d".repeat(32), MAIN, "four", "player-ann", "open");
+        reviews.add("r2", &"e".repeat(32), MAIN, "five", "player-ann", "open");
         let named = json!({ "player_id": "player-bob", "handle": "Bob#5678", "state": "requested" });
         reviews.reviewers.insert(one["id"].as_str().unwrap().to_string(), vec![named]);
     }
@@ -264,13 +264,18 @@ async fn the_review_list_filters_counts_every_state_and_pages_newest_first() {
     assert_eq!(titles(&review.list(&asked, "", 0).await.unwrap()), ["one"]);
 }
 
+/// Branch ids, as review keeps them.
+const FEATURE: &str = "66666666666666666666666666666666";
+const MAIN: &str = "00000000000000000000000000000000";
+const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
 /// Uuid text no merge request of the fake carries.
 const MISSING: &str = "ffffffff-ffff-4fff-8fff-ffffffffffff";
 
 /// Each review op called on merge request `id`, its answer dropped.
 async fn every_review_op(gateway: &Gateway, id: &str) -> Vec<(&'static str, Result<(), OpError>)> {
     let review = gateway.review(BEARER);
-    let new = NewMergeRequest { repository: "r1", source_branch: "a", target_branch: "main", title: "t", ..Default::default() };
+    let new = NewMergeRequest { repository: "r1", source_branch: A, target_branch: MAIN, title: "t", ..Default::default() };
     vec![
         ("list", review.list(&ListFilter::default(), "", 0).await.map(drop)),
         ("get", review.get(id, "", 0).await.map(drop)),
@@ -321,9 +326,9 @@ async fn the_review_ops_answer_the_rules_the_fake_keeps_as_their_errors() {
     let (open, closed, theirs) = {
         let mut state = fake.state.lock().unwrap();
         let reviews = &mut state.reviews;
-        let open = reviews.add("r1", "a", "main", "open", "player-ann", "open");
-        let closed = reviews.add("r1", "b", "main", "closed", "player-ann", "closed");
-        let theirs = reviews.add("r1", "c", "main", "theirs", "player-bob", "open");
+        let open = reviews.add("r1", A, MAIN, "open", "player-ann", "open");
+        let closed = reviews.add("r1", &"b".repeat(32), MAIN, "closed", "player-ann", "closed");
+        let theirs = reviews.add("r1", &"c".repeat(32), MAIN, "theirs", "player-bob", "open");
         (open["id"].as_str().unwrap().to_string(), closed["id"].as_str().unwrap().to_string(), theirs["id"].as_str().unwrap().to_string())
     };
 
@@ -338,8 +343,14 @@ async fn the_review_ops_answer_the_rules_the_fake_keeps_as_their_errors() {
     assert!(matches!(review.comment(&open, &orphan).await, Err(OpError::Invalid(_))));
     assert!(matches!(review.ready(&open).await, Err(OpError::Invalid(_))));
     assert!(matches!(review.review(&open, "approve", "").await, Err(OpError::Invalid(_))));
-    let again = NewMergeRequest { repository: "r1", source_branch: "a", target_branch: "main", title: "t", ..Default::default() };
+    let again = NewMergeRequest { repository: "r1", source_branch: A, target_branch: MAIN, title: "t", ..Default::default() };
     assert!(matches!(review.create(&again).await, Err(OpError::Conflict(_))));
+    let named = NewMergeRequest { source_branch: "feature", ..again };
+    let error = review.create(&named).await.unwrap_err();
+    assert!(matches!(&error, OpError::Invalid(text) if text == "source_branch must be 32 lowercase hex characters"), "{error:?}");
+    let upper = "A".repeat(32);
+    let error = review.create(&NewMergeRequest { target_branch: &upper, ..again }).await.unwrap_err();
+    assert!(matches!(&error, OpError::Invalid(text) if text == "target_branch must be 32 lowercase hex characters"), "{error:?}");
     assert!(matches!(review.reopen(&open).await, Err(OpError::Conflict(_))));
 }
 

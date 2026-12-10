@@ -39,7 +39,7 @@ fn modified(path: &str) -> RevisionDiffResponse {
 /// `mine` with its source at revision 5, forked from main at 2, its base head 1, and `src/a.txt` modified.
 async fn setup() -> Fixture {
     let f = fixture().await;
-    f.source(5, Some((b"main-id", 2)));
+    f.source(5, Some(("main", 2)));
     f.set(&f.mine, "base_head", json!(sig_hex(1)));
     let mut state = f.lore.state.lock().unwrap();
     state.diff = vec![modified("src/a.txt")];

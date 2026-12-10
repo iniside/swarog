@@ -14,11 +14,12 @@ use lore_wire::lore::model::v1::Branch;
 use serde::Serialize;
 use tonic::codegen::Bytes;
 
+use crate::branch_names::Ends;
 use crate::browse_pages::{now_ms, page, user};
 use crate::gateway::review::MergeRequest;
 use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{Count, History, HistoryQuery, HISTORY_PAGE};
-use crate::lore::{BranchQuery, RepositoryId};
+use crate::lore::RepositoryId;
 use crate::merge_request_pages::{head, read_merge_request, Head, Read};
 use crate::pages::{ago, encode_path};
 use crate::pages_history::{first_line, hex, unhex};
@@ -64,33 +65,14 @@ struct Walk {
     forked: bool,
 }
 
-/// The source branch of a merge request, when it was read, and where it forked from the target branch.
-pub(crate) struct ForkPoint {
-    pub(crate) source: Option<Branch>,
-    /// The source's first stack entry when that entry is the target branch; none when it is another branch, there is
-    /// none or a branch could not be read.
-    pub(crate) fork: Option<Bytes>,
-}
-
-/// Where `mr`'s source branch forked from its target branch: one read of each branch.
-pub(crate) async fn fork_point(repo: &Repo<'_>, mr: &MergeRequest) -> ForkPoint {
-    let (source, target) = tokio::join!(
-        repo.branch(BranchQuery::Name(mr.source_branch.clone())),
-        repo.branch(BranchQuery::Name(mr.target_branch.clone())),
-    );
-    let fork = match (&source, &target) {
-        (Ok(source), Ok(target)) => fork_of(source, target),
-        (source, target) => {
-            if let Err(error) = source {
-                tracing::warn!("the source branch of merge request {} could not be read: {error}", mr.id);
-            }
-            if let Err(error) = target {
-                tracing::warn!("the target branch of merge request {} could not be read: {error}", mr.id);
-            }
-            None
-        }
-    };
-    ForkPoint { source: source.ok(), fork }
+/// Where a merge request's source branch forked from its target branch, of its branches `ends`: the source's first
+/// stack entry when that entry is the target branch; none when it is another branch, there is none or a branch was not
+/// read.
+pub(crate) fn fork_point(ends: &Ends) -> Option<Bytes> {
+    match (&ends.source, &ends.target) {
+        (Some(source), Some(target)) => fork_of(source, target),
+        _ => None,
+    }
 }
 
 /// Where `source` forked from `target`: its first stack entry when that entry is `target`.
@@ -126,13 +108,13 @@ pub(crate) fn rows(history: &History, repo_href: &str, now: u64) -> Vec<Row> {
         .collect()
 }
 
-/// The source's history from its head: the fork point, then one history read.
-async fn walk(portal: &Portal, session: &Session, repository: RepositoryId, mr: &MergeRequest) -> Result<Walk, BrowseError> {
+/// The source's history from its head back to the fork point of its branches `ends`: one history read.
+async fn walk(portal: &Portal, session: &Session, repository: RepositoryId, mr: &MergeRequest, ends: &Ends) -> Result<Walk, BrowseError> {
     let head = unhex(&mr.source_head).ok_or_else(|| not_found(format_args!("source head {:?} is not hex", mr.source_head)))?;
     let repo = Repo::open(portal, Some(session), repository, Instant::now()).await?;
-    let ForkPoint { source, fork } = fork_point(&repo, mr).await;
+    let fork = fork_point(ends);
     let forked = fork.is_some();
-    Ok(Walk { history: source_history(&repo, source.as_ref(), Bytes::from(head), fork).await?, forked })
+    Ok(Walk { history: source_history(&repo, ends.source.as_ref(), Bytes::from(head), fork).await?, forked })
 }
 
 async fn view(
@@ -140,7 +122,7 @@ async fn view(
     Extension(session): Extension<Arc<Session>>,
     Path((id, mr)): Path<(String, String)>,
 ) -> Response {
-    let Read { repository, view, repo_name, .. } = match read_merge_request(&portal, &session, &id, &mr, "").await {
+    let Read { repository, view, repo_name, ends, .. } = match read_merge_request(&portal, &session, &id, &mr, "").await {
         Ok(read) => read,
         Err(response) => return *response,
     };
@@ -148,7 +130,7 @@ async fn view(
     let repo_href = format!("/r/{hex_id}");
     let mr = &view.merge_request;
     let now = now_ms();
-    let walked = walk(&portal, &session, repository, mr).await;
+    let walked = walk(&portal, &session, repository, mr, &ends).await;
     let (rows, count, fork_unknown, failed) = match walked {
         Ok(Walk { history, forked }) => {
             let rows = rows(&history, &repo_href, now);
@@ -165,7 +147,7 @@ async fn view(
         user: user(Some(&session)),
         repo_name,
         href: format!("{repo_href}/mr/{}", encode_path(&mr.id)),
-        head: head(mr, &repo_href, now),
+        head: head(mr, &ends, &repo_href, now),
         repo_href,
         tab: "revisions",
         rows,

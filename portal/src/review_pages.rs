@@ -13,6 +13,7 @@ use axum::routing::get;
 use axum::{Extension, Router};
 use serde::{Deserialize, Serialize};
 
+use crate::branch_names::{name_in, names, names_by_repository};
 use crate::browse_pages::{failed, now_ms, open_counting, page, user};
 use crate::gateway::review::{ListFilter, MergeRequest, MergeRequestPage, Review, StateCounts};
 use crate::lore::browse::BrowseError;
@@ -189,7 +190,7 @@ fn when(text: &str, now: u64) -> String {
     rfc3339_ms(text).map_or_else(|| "—".to_string(), |ms| ago(ms, now))
 }
 
-fn row(mr: &MergeRequest, repository: Option<String>, now: u64) -> Row {
+fn row(mr: &MergeRequest, repository: Option<String>, branch: &dyn Fn(&str, &str) -> String, now: u64) -> Row {
     let at = format!("/r/{}", segment(&mr.repository));
     Row {
         title: mr.title.clone(),
@@ -198,8 +199,8 @@ fn row(mr: &MergeRequest, repository: Option<String>, now: u64) -> Row {
         draft: mr.draft,
         labels: mr.labels.clone(),
         repository,
-        source: mr.source_branch.clone(),
-        target: mr.target_branch.clone(),
+        source: branch(&mr.repository, &mr.source_branch),
+        target: branch(&mr.repository, &mr.target_branch),
         author: mr.author_handle.clone(),
         initials: initials(&mr.author_handle),
         comments: mr.comment_count,
@@ -225,11 +226,13 @@ struct Input<'a> {
     place: Option<String>,
     /// A cross row's repository name, none on a repository's own list.
     name: &'a dyn Fn(&str) -> Option<String>,
+    /// A row's branch name by its repository and branch id.
+    branch: &'a dyn Fn(&str, &str) -> String,
     now: u64,
 }
 
 fn lists(input: Input<'_>) -> Lists {
-    let Input { asked, base, who, listed, merged, place, name, now } = input;
+    let Input { asked, base, who, listed, merged, place, name, branch, now } = input;
     let filter = (!who.is_empty()).then_some(asked.who);
     let tabs = TABS
         .into_iter()
@@ -253,7 +256,7 @@ fn lists(input: Input<'_>) -> Lists {
             on: w == asked.who,
         })
         .collect();
-    let rows = listed.items.iter().map(|mr| row(mr, name(&mr.repository), now)).collect();
+    let rows = listed.items.iter().map(|mr| row(mr, name(&mr.repository), branch, now)).collect();
     Lists {
         tabs,
         who,
@@ -263,7 +266,7 @@ fn lists(input: Input<'_>) -> Lists {
         place,
         newer: (!asked.cursor.is_empty()).then(|| list_href(base, asked.tab, filter, "")),
         older: (!listed.next_cursor.is_empty()).then(|| list_href(base, asked.tab, filter, &listed.next_cursor)),
-        merged: merged.map(|items| items.iter().map(|mr| row(mr, name(&mr.repository), now)).collect()),
+        merged: merged.map(|items| items.iter().map(|mr| row(mr, name(&mr.repository), branch, now)).collect()),
     }
 }
 
@@ -329,6 +332,9 @@ async fn across(
         }
     };
     let name = |id: &str| Some(names.get(id).cloned().unwrap_or_else(|| id.to_string()));
+    let shown = listed.items.iter().chain(merged.iter().flatten()).map(|mr| mr.repository.as_str());
+    let branches = names_by_repository(&portal, &session, shown).await;
+    let branch = |repository: &str, id: &str| name_in(branches.get(repository), id);
     let who = Who::EVERY
         .into_iter()
         .map(|w| match others.iter().find(|(other, _)| *other == w) {
@@ -336,7 +342,7 @@ async fn across(
             None => (w, Some(listed.counts)),
         })
         .collect();
-    let lists = lists(Input { asked: &asked, base: "/merge-requests", who, listed, merged, place: None, name: &name, now: now_ms() });
+    let lists = lists(Input { asked: &asked, base: "/merge-requests", who, listed, merged, place: None, name: &name, branch: &branch, now: now_ms() });
     let model = AcrossPage { title: "Merge requests", user: user(Some(&session)), nav: asked.who.key(), readable, lists };
     page(&portal, "merge-requests.html", &model)
 }
@@ -358,6 +364,7 @@ async fn in_repository(
         let merged = ListFilter { repository: &hex, state: "merged", ..ListFilter::default() };
         let (listed, merged) = tokio::join!(review.list(&filter, &asked.cursor, PAGE), recent(&review, asked.tab, merged));
         let listed = listed?;
+        let branches = names(opened.branches.entries.iter().chain([&opened.default_branch]));
         let mut repo = opened.view(&portal);
         repo.merge_requests = Some(listed.counts.open);
         let base = format!("{}/merge-requests", repo.href);
@@ -369,6 +376,7 @@ async fn in_repository(
             merged,
             place: Some(repo.name.clone()),
             name: &|_| None,
+            branch: &|_, id| name_in(Some(&branches), id),
             now: now_ms(),
         });
         Ok::<_, BrowseError>(RepoPage {

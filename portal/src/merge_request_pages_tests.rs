@@ -50,6 +50,21 @@ pub(crate) struct Fixture {
     next_comment: u64,
 }
 
+/// The source branch of the player's merge request `mine`; the fake holds no branch of the others.
+const MINE: &str = "feature/mine";
+
+/// The 16-byte id of the fake's branch `name`: its bytes, zero-padded.
+pub(crate) fn branch_id(name: &str) -> Bytes {
+    let mut id = [0u8; 16];
+    id[..name.len()].copy_from_slice(name.as_bytes());
+    Bytes::copy_from_slice(&id)
+}
+
+/// The id review keeps for the fake's branch `name`.
+pub(crate) fn branch_hex(name: &str) -> String {
+    crate::pages_history::hex(&branch_id(name))
+}
+
 fn lore() -> FakeLore {
     let fake = FakeLore::default();
     let mut state = fake.state.lock().unwrap();
@@ -60,12 +75,10 @@ fn lore() -> FakeLore {
         default_branch_name: "main".to_string(),
         ..Default::default()
     }];
-    state.branches = vec![Branch {
-        id: Bytes::from_static(b"main-id"),
-        name: "main".to_string(),
-        latest: Bytes::from_static(&[1; 32]),
-        ..Default::default()
-    }];
+    state.branches = vec![
+        Branch { id: branch_id("main"), name: "main".to_string(), latest: Bytes::from_static(&[1; 32]), ..Default::default() },
+        Branch { id: branch_id(MINE), name: MINE.to_string(), latest: Bytes::from_static(&[2; 32]), ..Default::default() },
+    ];
     drop(state);
     fake
 }
@@ -80,9 +93,10 @@ pub(crate) async fn fixture() -> Fixture {
         reviews.caller_id = PLAYER_ID.to_string();
         reviews.players = vec![(PLAYER_ID.to_string(), HANDLE.to_string()), (BOB.to_string(), BOB_HANDLE.to_string())];
         let id = |mr: Value| mr["id"].as_str().unwrap().to_string();
-        let mine = id(reviews.add(REPO, "feature/mine", "main", "Mine open", PLAYER_ID, "open"));
-        let theirs = id(reviews.add(REPO, "feature/theirs", "main", "Theirs open", BOB, "open"));
-        let elsewhere = id(reviews.add(OTHER, "feature/else", "main", "Elsewhere open", BOB, "open"));
+        let main = branch_hex("main");
+        let mine = id(reviews.add(REPO, &branch_hex(MINE), &main, "Mine open", PLAYER_ID, "open"));
+        let theirs = id(reviews.add(REPO, &branch_hex("feature/theirs"), &main, "Theirs open", BOB, "open"));
+        let elsewhere = id(reviews.add(OTHER, &branch_hex("feature/else"), &main, "Elsewhere open", BOB, "open"));
         let reviewer = json!({ "player_id": BOB, "handle": BOB_HANDLE, "state": "approved" });
         reviews.reviewers.insert(mine.clone(), vec![reviewer]);
         (mine, theirs, elsewhere)
@@ -596,7 +610,7 @@ async fn unavailable_locks_are_a_notice_in_the_box_and_the_page_still_renders() 
 async fn with_the_diff_unread_every_lock_others_hold_on_the_branch_counts_and_the_box_says_so() {
     let f = fixture().await;
     f.gateway.state.lock().unwrap().locks = vec![lock("Content/Theirs.umap", bob()), lock("Content/Elsewhere.umap", bob())];
-    f.lore.state.lock().unwrap().refuse = Some(Code::Internal);
+    f.set(&f.mine, "source_head", json!("not hex"));
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let shown = merge_box(&body);
@@ -653,14 +667,14 @@ async fn changes_requested_heads_the_box_with_no_merge_commands() {
 #[tokio::test]
 async fn each_branch_follows_the_double_dash_and_one_named_like_a_merge_subcommand_prints_a_note() {
     let f = fixture().await;
-    f.set(&f.mine, "source_branch", json!("Resolve"));
+    f.rename_source("Resolve");
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let shown = merge_box(&body);
     let merge = format!("lore branch merge --message &quot;Merge request {}&quot; -- Resolve\n", f.mine);
     assert!(shown.contains(&merge), "{merge} missing: {shown}");
 
-    f.set(&f.mine, "source_branch", json!("resolve"));
+    f.rename_source("resolve");
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let shown = merge_box(&body);
@@ -673,13 +687,33 @@ async fn each_branch_follows_the_double_dash_and_one_named_like_a_merge_subcomma
 async fn a_branch_name_no_shell_reads_safely_prints_a_note_in_place_of_the_commands() {
     for name in ["--dry-run", "a&calc", "a'b"] {
         let f = fixture().await;
-        f.set(&f.mine, "source_branch", json!(name));
+        f.rename_source(name);
         let (status, body) = f.page(&f.path(&f.mine)).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let shown = merge_box(&body);
         assert!(shown.contains(r#"<pre><span class="note">Quote the branch names for your shell.</span></pre>"#), "{name}: {shown}");
         assert!(!shown.contains("lore branch"), "{name}: {shown}");
     }
+}
+
+#[tokio::test]
+async fn the_head_the_merge_box_and_the_revisions_name_the_branches_read_by_id_never_the_id() {
+    let f = fixture().await;
+    let ids = [branch_hex(MINE), branch_hex("main")];
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&escaped(MINE)), "{body}");
+    assert!(merge_box(&body).contains("lore branch switch -- main"), "{body}");
+    assert!(ids.iter().all(|id| !body.contains(id.as_str())), "{body}");
+    let (status, body) = f.revisions().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&escaped(MINE)), "{body}");
+    assert!(ids.iter().all(|id| !body.contains(id.as_str())), "{body}");
+
+    let (status, body) = f.page(&f.path(&f.theirs)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("unknown branch") && !body.contains(&branch_hex("feature/theirs")), "{body}");
+    assert!(merge_box(&body).contains("The branches could not be read right now."), "{body}");
 }
 
 /// The signature of revision `n` of the test graph.
@@ -709,11 +743,13 @@ impl Fixture {
     }
 
     /// `mine`'s source branch, its head at revision `head`, forked from the branch `parent` at revision `fork`.
-    pub(crate) fn source(&self, head: u8, fork: Option<(&'static [u8], u8)>) {
-        let stack = fork.map(|(parent, at)| BranchPoint { branch_id: Bytes::from_static(parent), revision_signature: sig(at) });
-        self.lore.state.lock().unwrap().branches.push(Branch {
-            id: Bytes::from_static(b"mine-id"),
-            name: "feature/mine".to_string(),
+    pub(crate) fn source(&self, head: u8, fork: Option<(&str, u8)>) {
+        let stack = fork.map(|(parent, at)| BranchPoint { branch_id: branch_id(parent), revision_signature: sig(at) });
+        let mut lore = self.lore.state.lock().unwrap();
+        lore.branches.retain(|branch| branch.id != branch_id(MINE));
+        lore.branches.push(Branch {
+            id: branch_id(MINE),
+            name: MINE.to_string(),
             latest: sig(head),
             stack: stack.into_iter().collect(),
             ..Default::default()
@@ -721,6 +757,12 @@ impl Fixture {
         let mut state = self.gateway.state.lock().unwrap();
         let mr = state.reviews.merge_requests.iter_mut().find(|m| m["id"] == self.mine.as_str()).unwrap();
         mr["source_head"] = json!(sig_hex(head));
+    }
+
+    /// Renames `mine`'s source branch in the fake; review keeps its id.
+    fn rename_source(&self, name: &str) {
+        let mut lore = self.lore.state.lock().unwrap();
+        lore.branches.iter_mut().find(|branch| branch.id == branch_id(MINE)).unwrap().name = name.to_string();
     }
 
     async fn revisions(&self) -> (StatusCode, String) {
@@ -738,7 +780,7 @@ pub(crate) fn tabs(body: &str) -> &str {
 async fn revisions_are_listed_newest_first_back_to_the_fork_point_each_linking_its_revision() {
     let f = fixture().await;
     f.chain(2, 5);
-    f.source(5, Some((b"main-id", 2)));
+    f.source(5, Some(("main", 2)));
     let (status, body) = f.revisions().await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let links: Vec<usize> = (3..=5u8)
@@ -760,7 +802,7 @@ async fn revisions_are_listed_newest_first_back_to_the_fork_point_each_linking_i
 async fn a_walk_with_more_counts_its_page_with_a_plus() {
     let f = fixture().await;
     f.chain(2, 150);
-    f.source(150, Some((b"main-id", 2)));
+    f.source(150, Some(("main", 2)));
     let (status, body) = f.revisions().await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("<b>100+ revisions</b>"), "{body}");
@@ -768,7 +810,7 @@ async fn a_walk_with_more_counts_its_page_with_a_plus() {
 
 #[tokio::test]
 async fn a_source_forked_from_another_branch_or_from_none_is_listed_from_its_head_with_the_fork_point_unknown() {
-    for fork in [Some((&b"other-id"[..], 2)), None] {
+    for fork in [Some(("other", 2)), None] {
         let f = fixture().await;
         f.chain(2, 4);
         f.source(4, fork);
@@ -787,14 +829,14 @@ async fn a_source_forked_from_another_branch_or_from_none_is_listed_from_its_hea
 async fn a_history_that_cannot_be_read_is_a_notice_never_no_revisions() {
     let f = fixture().await;
     // The head is in no graph: the branches read, the walk fails.
-    f.source(9, Some((b"main-id", 2)));
+    f.source(9, Some(("main", 2)));
     let (status, body) = f.revisions().await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("The revisions could not be read right now"), "{body}");
     assert!(!body.contains("No revisions") && !body.contains("revisions</b>"), "a failure shown as a list: {body}");
     let f = fixture().await;
     f.chain(2, 5);
-    f.source(5, Some((b"main-id", 2)));
+    f.source(5, Some(("main", 2)));
     f.lore.state.lock().unwrap().refuse = Some(Code::Internal);
     let (status, body) = f.revisions().await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -817,7 +859,7 @@ async fn the_revisions_of_an_unreadable_or_unnamed_repository_are_not_found() {
 async fn both_pages_show_the_tabs_with_their_own_on() {
     let f = fixture().await;
     f.chain(2, 3);
-    f.source(3, Some((b"main-id", 2)));
+    f.source(3, Some(("main", 2)));
     let href = escaped(&f.path(&f.mine));
     let (_, conversation) = f.page(&f.path(&f.mine)).await;
     let (_, revisions) = f.revisions().await;

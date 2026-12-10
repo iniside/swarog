@@ -27,6 +27,7 @@ use axum::{Extension, Form, Router};
 use serde::{Deserialize, Serialize};
 use tonic::codegen::Bytes;
 
+use crate::branch_names::Ends;
 use crate::browse_pages::{now_ms, page, user};
 use crate::gateway::review::{MergeRequest, NewComment, ReviewComment};
 use crate::gateway::OpError;
@@ -36,7 +37,7 @@ use crate::lore::history::{Diff, RevisionRef};
 use crate::lore::RepositoryId;
 use crate::manage_pages::Banner;
 use crate::merge_request_pages::{checked, head, read_merge_request, read_only_threads, query_value, refusal, token, Head, Read, Thread};
-use crate::merge_request_revisions::{fork_point, ForkPoint};
+use crate::merge_request_revisions::fork_point;
 use crate::pages::encode_path;
 use crate::pages_history::{self, DiffRow, Diffs, FileDiff, FileRow, DIFF_CAP_LABEL, DIFF_TIME, MAX_DIFFS};
 use crate::session::Session;
@@ -178,11 +179,12 @@ async fn compare(
     session: &Session,
     repository: RepositoryId,
     mr: &MergeRequest,
+    ends: &Ends,
 ) -> Result<Compared, BrowseError> {
     let deadline = tokio::time::Instant::now() + READS_TIME;
     let source = unhex(&mr.source_head, "source head")?;
     let repo = Repo::open(portal, Some(session), repository, Instant::now()).await?;
-    let ForkPoint { fork, .. } = fork_point(&repo, mr).await;
+    let fork = fork_point(ends);
     let forked = fork.is_some();
     let base = match fork {
         Some(fork) => fork,
@@ -354,7 +356,7 @@ async fn render(
     banner: Option<Banner>,
     status: StatusCode,
 ) -> Response {
-    let Read { repository, token, view, repo_name } = match read_merge_request(portal, session, id, mr, "").await {
+    let Read { repository, token, view, repo_name, ends } = match read_merge_request(portal, session, id, mr, "").await {
         Ok(read) => read,
         Err(response) => return *response,
     };
@@ -362,7 +364,7 @@ async fn render(
     let mr = &view.merge_request;
     let now = now_ms();
     let review = portal.gateway.review(&token);
-    let (compared, marks) = tokio::join!(compare(portal, session, repository, mr), review.viewed_files(&mr.id, "", VIEWED_PAGE));
+    let (compared, marks) = tokio::join!(compare(portal, session, repository, mr, &ends), review.viewed_files(&mr.id, "", VIEWED_PAGE));
     let (marks, viewed_more) = match marks {
         Ok(page) => {
             let more = !page.next_cursor.is_empty();
@@ -383,7 +385,7 @@ async fn render(
         user: user(Some(session)),
         repo_name,
         href: format!("{repo_href}/mr/{}", encode_path(&mr.id)),
-        head: head(mr, &repo_href, now),
+        head: head(mr, &ends, &repo_href, now),
         repo_href,
         tab: "files",
         revision: mr.source_head.clone(),

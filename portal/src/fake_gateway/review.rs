@@ -65,6 +65,8 @@ const INVALID: StatusCode = StatusCode::BAD_REQUEST;
 const NOT_OPEN: (StatusCode, &str) = (StatusCode::CONFLICT, "merge request is not open");
 const NOT_AUTHOR: (StatusCode, &str) = (StatusCode::FORBIDDEN, "only the author may change this merge request");
 const NO_THREAD: (StatusCode, &str) = (INVALID, "no comment with that id in this merge request");
+const SOURCE_NOT_ID: (StatusCode, &str) = (INVALID, "source_branch must be 32 lowercase hex characters");
+const TARGET_NOT_ID: (StatusCode, &str) = (INVALID, "target_branch must be 32 lowercase hex characters");
 const OPEN_EXISTS: &str = "an open merge request already exists for this source and target";
 /// `reviewapi::MAX_VIEWED_FILES`: the most files one caller marks viewed on one merge request.
 const MAX_VIEWED_FILES: usize = 1_000;
@@ -105,14 +107,21 @@ fn is_revision(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// reviewapi's repository and branch id check: 32 lowercase hex characters.
+pub(crate) fn is_lore_id(text: &str) -> bool {
+    text.len() == 32 && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 /// reviewapi's id check: any id that is not uuid text names no merge request, before any other rule.
 pub(super) fn is_uuid_text(id: &str) -> bool {
     id.len() == 36 && id.bytes().enumerate().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { c == b'-' } else { c.is_ascii_hexdigit() })
 }
 
 impl Reviews {
-    /// Adds a merge request as `review.create` would, by `author_id` and in `state`, and answers it.
+    /// Adds a merge request as `review.create` would, by `author_id` and in `state`, and answers it; `source` and
+    /// `target` are branch ids, as review keeps them.
     pub(crate) fn add(&mut self, repository: &str, source: &str, target: &str, title: &str, author_id: &str, state: &str) -> Value {
+        assert!(is_lore_id(source) && is_lore_id(target), "branch ids, not names: {source:?} {target:?}");
         let id = self.next_uuid();
         let handle = self.handle_of(author_id);
         let merge_request = json!({
@@ -258,6 +267,12 @@ impl Reviews {
 
     fn create(&mut self, body: &Value) -> Answer {
         let (repository, source, target) = (text(body, "repository"), text(body, "source_branch"), text(body, "target_branch"));
+        if !is_lore_id(&source) {
+            return Err(SOURCE_NOT_ID);
+        }
+        if !is_lore_id(&target) {
+            return Err(TARGET_NOT_ID);
+        }
         if source == target || text(body, "title").is_empty() {
             return Err((INVALID, "the same branch twice or an empty title"));
         }

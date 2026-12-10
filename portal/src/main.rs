@@ -6,6 +6,7 @@
 
 mod assets;
 mod auth;
+mod branch_names;
 mod browse_pages;
 mod compare_pages;
 mod config;
