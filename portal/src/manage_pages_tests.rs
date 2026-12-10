@@ -306,6 +306,22 @@ async fn the_settings_tab_is_hidden_and_refused_for_a_caller_without_admin_or_ow
 }
 
 #[tokio::test]
+async fn the_settings_tab_is_on_an_empty_repository_for_a_caller_with_admin_or_owner() {
+    let empty = |lore: &FakeLore, _: &FakeIssuer, _: &mut HashMap<&'static str, String>| {
+        lore.state.lock().unwrap().branches[0].latest = Bytes::from_static(&[0; 32]);
+    };
+    for (actions, settings) in [(&["read", "write"][..], false), (&["read", "admin"][..], true), (&["read", "owner"][..], true)] {
+        let f = fixture_over(actions, None, empty).await;
+        let href = escaped(&format!("/r/{REPO}"));
+        let page = body(f.get(&format!("/r/{REPO}")).await).await;
+        assert!(page.contains("This repository is empty") && page.contains("Quick start"), "{actions:?}: {page}");
+        let tab = format!(r#"<a class="tab" href="{href}/settings">Settings</a>"#);
+        assert_eq!(page.contains(&tab), settings, "{actions:?}: {page}");
+        assert_eq!(f.get(&format!("/r/{REPO}/settings")).await.status() == StatusCode::OK, settings, "{actions:?}");
+    }
+}
+
+#[tokio::test]
 async fn the_settings_tab_shows_the_danger_zone_to_an_owner_only() {
     for (action, danger) in [("admin", false), ("owner", true)] {
         let f = fixture(&["read", action]).await;

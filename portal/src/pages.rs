@@ -12,10 +12,11 @@ use crate::lore::{ListedRepository, Listing, Tree, TreeEntry, LISTING_CAP};
 use crate::views::{initials, User};
 
 /// The page templates, registered next to the shell and the sign-in page.
-pub(crate) const TEMPLATES: [(&str, &str); 12] = [
+pub(crate) const TEMPLATES: [(&str, &str); 13] = [
     ("repositories.html", include_str!("templates/repositories.html")),
     ("repo.html", include_str!("templates/repo.html")),
     ("repo-files.html", include_str!("templates/repo-files.html")),
+    ("repo-empty.html", include_str!("templates/repo-empty.html")),
     ("repo-folder.html", include_str!("templates/repo-folder.html")),
     ("file-text.html", include_str!("templates/file-text.html")),
     ("file-asset.html", include_str!("templates/file-asset.html")),
@@ -222,6 +223,30 @@ impl RepoView {
             clone: format!("lore clone lore://{clone_host}/{}", repo.name),
             settings: repo.manages(),
         }
+    }
+}
+
+/// The Files tab of a repository nothing was pushed to: the Lore CLI commands from login to the
+/// first push, as `lore-client/src/cli` parses them.
+#[derive(Serialize)]
+pub(crate) struct EmptyPage {
+    title: String,
+    user: Option<User>,
+    repo: RepoView,
+    /// `lore login` takes the server URL as its one positional argument; the CLI dials loreserver
+    /// by the clone host and refuses an `https://` URL (docs/reference/lore.md, Install and login).
+    login: String,
+    /// The folder `lore clone` with no path clones into: the URL's last segment.
+    folder: String,
+}
+
+pub(crate) fn empty(user: Option<User>, repo: RepoView, clone_host: &str) -> EmptyPage {
+    EmptyPage {
+        title: repo.name.clone(),
+        user,
+        login: format!("lore login lore://{clone_host}"),
+        folder: repo.name.rsplit('/').next().unwrap_or_default().to_string(),
+        repo,
     }
 }
 

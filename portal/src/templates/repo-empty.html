@@ -1,0 +1,27 @@
+{% extends "repo.html" %}
+{% block body %}
+      <div class="panel">
+        <div class="panel-body flush">
+          <div class="state empty">
+            <div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v5M12 16h.01"></path></svg></div>
+            <div class="state-title">This repository is empty</div>
+            <div class="state-detail">Nothing has been pushed to its default branch yet.</div>
+            <div style="margin-top: 10px"><a class="btn sm" href="/">Repositories</a></div>
+          </div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">Quick start</div></div>
+        <div class="panel-body stack" style="gap: 10px">
+          <div class="dim small">Sign the <span class="mono">lore</span> CLI in on this device:</div>
+          <div class="clone"><span class="mono">{{ login }}</span></div>
+          <div class="dim small">Clone the repository:</div>
+          <div class="clone"><span class="mono">{{ repo.clone }}</span></div>
+          <div class="clone"><span class="mono">cd {{ folder }}</span></div>
+          <div class="dim small">Put your files in that folder, then stage, commit and push them:</div>
+          <div class="clone"><span class="mono">lore stage --scan .</span></div>
+          <div class="clone"><span class="mono">lore commit "First commit"</span></div>
+          <div class="clone"><span class="mono">lore push</span></div>
+        </div>
+      </div>
+{% endblock %}

@@ -191,6 +191,13 @@ impl Opened<'_> {
         RepoView::new(&self.listed, &self.branches, &portal.config.clone_host)
     }
 
+    /// The quick start of a repository nothing was pushed to (its default branch names no
+    /// revision): the page every Files tab path answers there, with the repository's header and tabs.
+    fn empty(&self, portal: &Portal, session: Option<&Session>) -> Option<Built> {
+        unpushed(&self.default_branch.latest)
+            .then(|| Built::Empty(pages::empty(user(session), self.view(portal), &portal.config.clone_host)))
+    }
+
     /// The query of one folder level of the revision pinned when the page opened, with each entry's
     /// last revision. Every tree request of a page names the revision the default branch's `latest`
     /// named when the page opened it, so a push between two requests cannot hand a later one another
@@ -271,6 +278,9 @@ async fn folder(
 async fn folder_page(portal: &Portal, session: Option<&Session>, id: &str, folder: &str) -> Response {
     let built = async {
         let opened = open(portal, session, id).await?;
+        if let Some(empty) = opened.empty(portal, session) {
+            return Ok(empty);
+        }
         let tree = opened.level(&opened.reach(folder).await?).await?;
         if !folder.is_empty() && tree.listing.entries.is_empty() {
             return Err(not_found(format_args!("the folder {folder:?} lists no entries")));
@@ -297,13 +307,10 @@ async fn folder_page(portal: &Portal, session: Option<&Session>, id: &str, folde
             readme: readme.as_deref(),
             now_ms: now_ms(),
         });
-        Ok(page)
+        Ok(Built::Files(if folder.is_empty() { "repo-files.html" } else { "repo-folder.html" }, page))
     }
     .await;
-    match built {
-        Ok(model) => page(portal, if folder.is_empty() { "repo-files.html" } else { "repo-folder.html" }, &model),
-        Err(error) => failed(portal, session, &error),
-    }
+    answer(portal, session, built)
 }
 
 async fn file(
@@ -316,6 +323,9 @@ async fn file(
     };
     let built: Result<Built, BrowseError> = async {
         let opened = open(&portal, session.as_deref(), &id).await?;
+        if let Some(empty) = opened.empty(&portal, session.as_deref()) {
+            return Ok(empty);
+        }
         let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
         let folder = opened.reach(folder).await?;
         let level = opened.level(&folder).await?;
@@ -374,19 +384,29 @@ async fn file(
         Ok(Built::Asset(pages::file_asset(input, reason, lock)))
     }
     .await;
-    match built {
-        Ok(Built::Text(model)) => page(&portal, "file-text.html", &model),
-        Ok(Built::Asset(model)) => page(&portal, "file-asset.html", &model),
-        Ok(Built::Folder(href)) => Redirect::to(&href).into_response(),
-        Err(error) => failed(&portal, session.as_deref(), &error),
-    }
+    answer(&portal, session.as_deref(), built)
 }
 
-/// The page a `/blob/` path became: its file's, or the redirect to the folder it names.
+/// The page a Files tab path became: its folder's (with its template), its file's, the redirect to
+/// the folder a `/blob/` path names, or the quick start of an empty repository.
 enum Built {
+    Files(&'static str, pages::FilesPage),
     Text(pages::FileTextPage),
     Asset(pages::FileAssetPage),
     Folder(String),
+    Empty(pages::EmptyPage),
+}
+
+/// The response of a Files tab path: `built`'s page, or the state page of its error.
+fn answer(portal: &Portal, session: Option<&Session>, built: Result<Built, BrowseError>) -> Response {
+    match built {
+        Ok(Built::Files(template, model)) => page(portal, template, &model),
+        Ok(Built::Text(model)) => page(portal, "file-text.html", &model),
+        Ok(Built::Asset(model)) => page(portal, "file-asset.html", &model),
+        Ok(Built::Folder(href)) => Redirect::to(&href).into_response(),
+        Ok(Built::Empty(model)) => page(portal, "repo-empty.html", &model),
+        Err(error) => failed(portal, session, &error),
+    }
 }
 
 #[cfg(test)]

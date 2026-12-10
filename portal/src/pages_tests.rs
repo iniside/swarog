@@ -377,6 +377,32 @@ fn the_state_pages_say_what_failed_and_the_shell_has_the_account_menu() {
 }
 
 #[test]
+fn the_empty_repository_page_has_the_tabs_and_the_quick_start_from_login_to_push() {
+    for (actions, settings) in [(vec![], false), (vec!["read".to_string(), "admin".to_string()], true)] {
+        let mut listed = repo(1, "ashfall-game", "game");
+        listed.actions = actions;
+        let page = render("repo-empty.html", &pages::empty(user(), view(&listed), "lore.emberline.gg"));
+        assert!(page.contains("This repository is empty") && page.contains(r#"<a class="btn sm" href="/">Repositories</a>"#));
+        assert!(page.contains(r#"<a class="tab on" href="/r/01010101010101010101010101010101">Files</a>"#), "{page}");
+        assert!(page.contains(">History</a>"), "{page}");
+        assert_eq!(page.contains(r#"href="/r/01010101010101010101010101010101/settings">Settings</a>"#), settings, "{page}");
+        let commands = [
+            "lore login lore://lore.emberline.gg",
+            "lore clone lore://lore.emberline.gg/ashfall-game",
+            "cd ashfall-game",
+            "lore stage --scan .",
+            r#"lore commit "First commit""#,
+            "lore push",
+        ];
+        let mut at = 0;
+        for command in commands {
+            let found = page[at..].find(&format!(r#"<span class="mono">{command}</span>"#));
+            at += found.unwrap_or_else(|| panic!("{command} after the one before it: {page}"));
+        }
+    }
+}
+
+#[test]
 fn the_anonymous_repositories_page_has_the_sign_in_button_and_the_visibility_badges() {
     let mut private = repo(2, "ashfall-art", "art");
     private.public = false;
