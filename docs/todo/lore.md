@@ -30,6 +30,15 @@ _None._
   nothing and `lore.repositories.description`/`default_branch` stay NULL; the portal shows "—" although the admin
   form sent both to loreserver. Writing an intent from the admin path would change who is recorded as the creator.
   Owner 2026-12-10: leave it for now.
+- [ ] **Signed-in list: Access filter chip and Access column**
+  `UILayout/portal` draws an "Access: any" filter chip and an Access column (the user's role per repository) on the
+  signed-in repositories list. Not drawn (`41c04c89`): `lore.list` returns no per-row role for the caller.
+- [ ] **Signed-in list: "Has my locks" chip and the "(N mine)" lock note**
+  The mockup counts the user's own locks per repository. Not drawn: lore keeps only the lock count per repository, with
+  no per-user count.
+- [ ] **Repository name in the signed-out not-found head**
+  The mockup's not-found panel head names the repository ("ashfall-art"). The page has only the hex id from the URL,
+  and a missing or private repository's name must not leak, so the head shows "Repository" alone.
 
 ### Known limits (lore-my-repositories step 4)
 
