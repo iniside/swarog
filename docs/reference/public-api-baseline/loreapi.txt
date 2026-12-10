@@ -339,6 +339,7 @@ pub const loreapi::reasons::NOT_A_ROLE: &str
 pub const loreapi::reasons::NO_SUCH_BRANCH: &str
 pub const loreapi::reasons::PUBLIC_NOT_CONFIGURED: &str
 pub const loreapi::reasons::PUBLIC_ROLE_MISSING: &str
+pub const loreapi::reasons::PUBLIC_ROLE_TOO_BROAD: &str
 pub const loreapi::reasons::ROLE_NOT_HELD: &str
 pub const loreapi::reasons::SEVERAL_BRANCHES: &str
 pub const loreapi::reasons::UNKNOWN_HANDLE: &str

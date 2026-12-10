@@ -306,6 +306,21 @@ async fn a_delete_refused_for_the_name_is_its_banner_on_the_settings_tab() {
 }
 
 #[tokio::test]
+async fn a_delete_refused_as_invalid_for_another_reason_is_the_failure_page() {
+    // Only the name reasons are the name banner: another Invalid, or one that only resembles
+    // them, is the failure page.
+    for reason in ["lore: malformed repository id", "lore: confirm_name does not match the repository name!"] {
+        let f = fixture(&["read", "owner"]).await;
+        f.gateway.state.lock().unwrap().write_status = Some((StatusCode::BAD_REQUEST, reason.to_string()));
+        let response = f.post(&format!("/r/{REPO}/delete"), &f.signed("confirm_name=game")).await;
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR, "{reason}");
+        let page = body(response).await;
+        assert!(!page.contains("Type the repository name exactly"), "{reason}: {page}");
+        assert!(!page.contains("Danger zone"), "{reason}: {page}");
+    }
+}
+
+#[tokio::test]
 async fn a_delete_lore_forbids_is_the_failure_page() {
     let f = fixture(&["read", "owner"]).await;
     let reason = "lore: may not unregister the repository";

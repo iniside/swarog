@@ -7,7 +7,8 @@ use super::fake_lore::FakeLore;
 use super::token_cache::{token, Mint};
 use super::*;
 use crate::admin::{
-    protect_error, NO_SUCH_BRANCH, PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING, SEVERAL_BRANCHES, VISIBILITY_CHANGED,
+    protect_error, NO_SUCH_BRANCH, PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING, PUBLIC_ROLE_TOO_BROAD, SEVERAL_BRANCHES,
+    VISIBILITY_CHANGED,
 };
 use crate::bridge::Bridge;
 use crate::catalog::{PUBLIC_ACTIONS, PUBLIC_ROLE};
@@ -660,6 +661,20 @@ async fn a_delete_loreserver_does_not_know_is_not_found() {
     forget(&t.pool, &[id]).await;
 }
 
+/// loreserver's text never reaches the player: its INVALID_ARGUMENT is the contract's reason.
+#[tokio::test]
+async fn a_delete_loreserver_refuses_as_invalid_is_a_malformed_id() {
+    let Some(t) = ops(Loreserver::Silent, None).await else { return };
+    let id = fresh_id(&t.pool).await;
+    insert_named(&t.pool, &id, "games/alpha").await;
+    t.authz.holds_on("p1", &id, &[READ, OWNER_ACTION]);
+    t.fake.state.lock().unwrap().repository_answer = Some(Code::InvalidArgument);
+
+    let answer = t.player.delete(as_player("p1"), to_hex(&id), "games/alpha".into()).await;
+    assert_refused(answer, Status::Invalid, loreapi::reasons::MALFORMED_ID);
+    forget(&t.pool, &[id]).await;
+}
+
 // Protect.
 
 /// The branches of `repo` as `(id byte, name)`: each branch id is 16 bytes of its id byte.
@@ -877,8 +892,8 @@ async fn make_public_is_refused_while_public_viewer_is_missing_or_widened_and_pr
     assert_refused(answer, Status::Invalid, PUBLIC_ROLE_MISSING);
     let actions = [READ, "presign", "write"].map(String::from).to_vec();
     *t.authz.roles.lock().unwrap() = vec![RoleInfo { name: PUBLIC_ROLE.into(), actions }];
-    let e = t.player.set_visibility(as_player("p1"), to_hex(&id), true, false).await.expect_err("widened");
-    assert!(e.status == Status::Invalid && e.msg.contains("also holds write"), "{e:?}");
+    let answer = t.player.set_visibility(as_player("p1"), to_hex(&id), true, false).await;
+    assert_refused(answer, Status::Invalid, PUBLIC_ROLE_TOO_BROAD);
     assert!(t.authz.checked.lock().unwrap().is_empty(), "a refused make public writes nothing");
 
     let grant = (to_hex(&id), format!("client {ANONYMOUS}"), None, PUBLIC_ROLE.to_string());

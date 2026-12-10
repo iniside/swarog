@@ -18,7 +18,8 @@ use opsapi::{Error, Identity, Status};
 use tonic::Code;
 
 use crate::admin::{
-    anonymous_role_on, branch_to_protect, protect_error, public_refusal, write_visibility, PUBLIC_NOT_CONFIGURED,
+    anonymous_role_on, branch_to_protect, protect_error, public_refusal, write_visibility, PublicRefusal,
+    PUBLIC_NOT_CONFIGURED,
 };
 use crate::bridge::Bridge;
 use crate::catalog::{KIND, PUBLIC_ROLE};
@@ -62,9 +63,9 @@ fn player(identity: &Identity) -> Result<Principal, Error> {
 }
 
 /// A loreserver refusal of `RepositoryCreate` or `RepositoryDelete` as the player op answers it:
-/// INVALID_ARGUMENT is Invalid `invalid` when the op names one (loreserver's text is logged), else
-/// Invalid with loreserver's text.
-fn loreserver_error(e: anyhow::Error, forbidden: &str, invalid: Option<&str>) -> Error {
+/// PERMISSION_DENIED is Forbidden `forbidden`, INVALID_ARGUMENT Invalid `invalid` (loreserver's text
+/// is logged).
+fn loreserver_error(e: anyhow::Error, forbidden: &str, invalid: &str) -> Error {
     if is_setup_error(&e) {
         return Error::unavailable(format!("{e:#}"));
     }
@@ -73,13 +74,10 @@ fn loreserver_error(e: anyhow::Error, forbidden: &str, invalid: Option<&str>) ->
         Some(Code::NotFound) => Error::not_found(UNKNOWN_REPOSITORY),
         // Our own check passed, so this is lore's register or unregister callback refusing.
         Some(Code::PermissionDenied) => Error::forbidden(forbidden),
-        Some(Code::InvalidArgument) => match invalid {
-            Some(reason) => {
-                tracing::info!(error = %format!("{e:#}"), "lore: loreserver refused the request as invalid");
-                Error::invalid(reason)
-            }
-            None => Error::invalid(format!("{e:#}")),
-        },
+        Some(Code::InvalidArgument) => {
+            tracing::info!(error = %format!("{e:#}"), "lore: loreserver refused the request as invalid");
+            Error::invalid(invalid)
+        }
         _ => Error::unavailable(format!("{e:#}")),
     }
 }
@@ -109,7 +107,7 @@ impl LorePlayer {
         }
         let roles = self.query.roles(KIND.to_string()).await.map_err(|e| NotPublic::Private(e.msg))?;
         if let Some(refusal) = public_refusal(&roles) {
-            return Err(NotPublic::Private(refusal));
+            return Err(NotPublic::Private(refusal.text()));
         }
         let (resource, anonymous) = (to_hex(id), Principal { kind: PrincipalKind::Client, id: client.to_string() });
         let granted = self
@@ -181,7 +179,7 @@ impl loreapi::Player for LorePlayer {
             .await
             // Our caps are under loreserver's for every field but the name, so its INVALID_ARGUMENT
             // is the name's (loreserver's `repository::is_valid_name`).
-            .map_err(|e| loreserver_error(e, MAY_NOT_REGISTER, Some(MALFORMED_NAME)))?;
+            .map_err(|e| loreserver_error(e, MAY_NOT_REGISTER, MALFORMED_NAME))?;
         let id = to_hex(&new.id);
         let Some(client) = public_client else {
             return Ok(Created { id, name: new.name, visibility: Visibility::Private });
@@ -225,9 +223,10 @@ impl loreapi::Player for LorePlayer {
             .write_intent(&id, DELETE_INTENT, &caller.id, None)
             .await
             .map_err(internal)?;
+        // Past our checks, loreserver's delete refuses as invalid only the zero id.
         lore.delete_repository(&id)
             .await
-            .map_err(|e| loreserver_error(e, MAY_NOT_UNREGISTER, None))
+            .map_err(|e| loreserver_error(e, MAY_NOT_UNREGISTER, MALFORMED_ID))
     }
 
     async fn members(&self, identity: Identity, repository: String) -> Result<Members, Error> {
@@ -307,7 +306,8 @@ impl loreapi::Player for LorePlayer {
             return Err(Error::forbidden(MAY_NOT_SET_VISIBILITY));
         }
         let anonymous = Principal { kind: PrincipalKind::Client, id: client.clone() };
-        write_visibility(self.query.as_ref(), self.write.as_ref(), &repository, anonymous, public).await?;
+        let (query, write) = (self.query.as_ref(), self.write.as_ref());
+        write_visibility(query, write, &repository, anonymous, public, PublicRefusal::player_error).await?;
         tracing::info!(repository = %repository, by = %caller.id, public, "lore: repository visibility set");
         Ok(())
     }

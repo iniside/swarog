@@ -125,7 +125,8 @@ pub(crate) const FIELD_BRANCH: &str = "branch";
 pub(crate) const FIELD_PROTECTED: &str = "protected";
 /// Reasons a player op answers, part of the lore contract.
 pub(crate) use loreapi::reasons::{
-    NO_SUCH_BRANCH, PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING, SEVERAL_BRANCHES, VISIBILITY_CHANGED,
+    NO_SUCH_BRANCH, PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING, PUBLIC_ROLE_TOO_BROAD, SEVERAL_BRANCHES,
+    VISIBILITY_CHANGED,
 };
 pub(crate) const PROTECTION_NOTE: &str = "Calls BranchProtect / BranchUnprotect on loreserver.";
 
@@ -987,7 +988,7 @@ impl LoreAdmin {
         if self.access.clients.find_client(anonymous.id).await?.is_none() {
             return Ok(visibility_note("anonymous client missing", Tone::Warn, PUBLIC_CLIENT_MISSING));
         }
-        let refused = public_refusal(&self.access.query.roles(AUTHZ_KIND.into()).await?);
+        let refused = public_refusal(&self.access.query.roles(AUTHZ_KIND.into()).await?).map(|r| r.text());
         Ok(visibility_body(self.anonymous_role(&to_hex(&id)).await?.as_deref(), refused.as_deref()))
     }
 
@@ -1000,7 +1001,7 @@ impl LoreAdmin {
         }
         visibility_offered(&req.action, self.anonymous_role(&to_hex(&id)).await?.as_deref())?;
         if req.action == VISIBILITY_PUBLIC {
-            public_role_sound(self.access.query.as_ref()).await?;
+            public_role_sound(self.access.query.as_ref(), PublicRefusal::operator_error).await?;
         }
         Ok(Then::Confirm(visibility_confirm(&req.action, &repo.name)))
     }
@@ -1018,7 +1019,8 @@ impl LoreAdmin {
         };
         let resource = to_hex(&id);
         let public = req.action == VISIBILITY_PUBLIC;
-        write_visibility(self.access.query.as_ref(), self.access.write.as_ref(), &resource, anonymous, public).await?;
+        let (query, write) = (self.access.query.as_ref(), self.access.write.as_ref());
+        write_visibility(query, write, &resource, anonymous, public, PublicRefusal::operator_error).await?;
         tracing::info!(
             operator = %req.operator, repository = %resource, public,
             "lore admin: repository visibility set"
@@ -1413,11 +1415,11 @@ fn visibility_changed(e: Error) -> Error {
     e
 }
 
-/// Refuses Make public (Invalid) while lore's [`PUBLIC_ROLE`] is missing or holds an action beyond
-/// [`PUBLIC_ACTIONS`], as authz lists it now.
-pub(crate) async fn public_role_sound(query: &dyn AuthzQuery) -> Result<(), Error> {
+/// Refuses Make public, as `refuse` answers the refusal, while lore's [`PUBLIC_ROLE`] is missing or
+/// holds an action beyond [`PUBLIC_ACTIONS`], as authz lists it now.
+pub(crate) async fn public_role_sound(query: &dyn AuthzQuery, refuse: fn(PublicRefusal) -> Error) -> Result<(), Error> {
     match public_refusal(&query.roles(AUTHZ_KIND.into()).await?) {
-        Some(text) => Err(Error::invalid(text)),
+        Some(refusal) => Err(refuse(refusal)),
         None => Ok(()),
     }
 }
@@ -1425,18 +1427,20 @@ pub(crate) async fn public_role_sound(query: &dyn AuthzQuery) -> Result<(), Erro
 /// Makes `resource` public (grants `anonymous` [`PUBLIC_ROLE`] while it holds no role there) or
 /// private (revokes [`PUBLIC_ROLE`] while it holds it) through authz's checked grant and revoke, so
 /// the state the caller saw is the one written over: another state is Conflict
-/// [`VISIBILITY_CHANGED`]. Make public writes nothing while [`public_role_sound`] refuses it. The
-/// Visibility panel and the player's `set_visibility` both write through it.
+/// [`VISIBILITY_CHANGED`]. Make public writes nothing while [`public_role_sound`] refuses it, answered
+/// as `refuse` answers it. The Visibility panel and the player's `set_visibility` both write through
+/// it.
 pub(crate) async fn write_visibility(
     query: &dyn AuthzQuery,
     write: &dyn AuthzWrite,
     resource: &str,
     anonymous: Principal,
     public: bool,
+    refuse: fn(PublicRefusal) -> Error,
 ) -> Result<(), Error> {
     let kind = AUTHZ_KIND.to_string();
     let written = if public {
-        public_role_sound(query).await?;
+        public_role_sound(query, refuse).await?;
         write.grant_checked(kind, resource.to_string(), anonymous, None, PUBLIC_ROLE.to_string(), None).await
     } else {
         write.revoke_checked(kind, resource.to_string(), anonymous, PUBLIC_ROLE.to_string(), None).await
@@ -2466,22 +2470,57 @@ pub(crate) async fn anonymous_role_on(
     }
 }
 
-/// Why Make public is refused, from lore's `roles` as authz lists them: [`PUBLIC_ROLE_MISSING`]
-/// while [`PUBLIC_ROLE`] is absent, the actions it holds beyond [`PUBLIC_ACTIONS`] by name while it
-/// holds any, `None` while it holds no more than them.
-pub(crate) fn public_refusal(roles: &[RoleInfo]) -> Option<String> {
+/// Why Make public is refused.
+pub(crate) enum PublicRefusal {
+    /// [`PUBLIC_ROLE`] is absent.
+    Missing,
+    /// [`PUBLIC_ROLE`] holds these actions beyond [`PUBLIC_ACTIONS`].
+    TooBroad(Vec<String>),
+}
+
+impl PublicRefusal {
+    /// The operator's text: [`PUBLIC_ROLE_MISSING`], or the actions beyond [`PUBLIC_ACTIONS`] by name.
+    pub(crate) fn text(&self) -> String {
+        match self {
+            Self::Missing => PUBLIC_ROLE_MISSING.to_string(),
+            Self::TooBroad(extra) => format!(
+                "Make public is refused: lore's {PUBLIC_ROLE} role also holds {}, and anonymous visitors may only \
+                 read and presign. Remove those actions from the role on the Access control page.",
+                extra.join(", ")
+            ),
+        }
+    }
+
+    /// Invalid with [`text`](Self::text), for the Visibility panel.
+    pub(crate) fn operator_error(self) -> Error {
+        Error::invalid(self.text())
+    }
+
+    /// Invalid with the contract's reason, for the player op: [`PUBLIC_ROLE_MISSING`] or
+    /// [`PUBLIC_ROLE_TOO_BROAD`]; the actions beyond [`PUBLIC_ACTIONS`] go to the log.
+    pub(crate) fn player_error(self) -> Error {
+        match self {
+            Self::Missing => Error::invalid(PUBLIC_ROLE_MISSING),
+            Self::TooBroad(extra) => {
+                let extra = extra.join(", ");
+                tracing::warn!(extra = %extra, "lore: make public refused, {PUBLIC_ROLE} holds more than read and presign");
+                Error::invalid(PUBLIC_ROLE_TOO_BROAD)
+            }
+        }
+    }
+}
+
+/// Why Make public is refused, from lore's `roles` as authz lists them: `None` while
+/// [`PUBLIC_ROLE`] is present and holds no action beyond [`PUBLIC_ACTIONS`].
+pub(crate) fn public_refusal(roles: &[RoleInfo]) -> Option<PublicRefusal> {
     let Some(role) = roles.iter().find(|r| r.name == PUBLIC_ROLE) else {
-        return Some(PUBLIC_ROLE_MISSING.to_string());
+        return Some(PublicRefusal::Missing);
     };
-    let extra: Vec<&str> = role.actions.iter().map(String::as_str).filter(|a| !PUBLIC_ACTIONS.contains(a)).collect();
+    let extra: Vec<String> = role.actions.iter().filter(|a| !PUBLIC_ACTIONS.contains(&a.as_str())).cloned().collect();
     if extra.is_empty() {
         return None;
     }
-    Some(format!(
-        "Make public is refused: lore's {PUBLIC_ROLE} role also holds {}, and anonymous visitors may only read and \
-         presign. Remove those actions from the role on the Access control page.",
-        extra.join(", ")
-    ))
+    Some(PublicRefusal::TooBroad(extra))
 }
 
 /// Make public or Make private (`action`) of the repository `repo`.

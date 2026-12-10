@@ -186,7 +186,7 @@ pub trait Player: Send + Sync {
 
     /// Deletes `repository` on loreserver; the caller needs `owner` there (else Forbidden) and
     /// `confirm_name` must be its name (else Invalid). A repository the caller cannot read is
-    /// NotFound.
+    /// NotFound; an id loreserver refuses is Invalid [`reasons::MALFORMED_ID`].
     #[http(verb = "POST", path = "/lore/repositories/{id}/delete", auth = "player", success = 204,
            path_args(repository = "id"))]
     async fn delete(&self, identity: Identity, repository: String, confirm_name: String) -> Result<(), Error>;
@@ -247,8 +247,9 @@ pub trait Player: Send + Sync {
     /// `owner` there, global actions included (else Forbidden); a repository the caller cannot
     /// read is NotFound. `shown_public` is the visibility the caller saw: `public` equal to it is
     /// Invalid, and a visibility changed since is Conflict. Making public is Invalid while
-    /// `public-viewer` is missing or holds more than read and presign, and both are Invalid with
-    /// no anonymous client configured. Needs no loreserver.
+    /// `public-viewer` is missing ([`reasons::PUBLIC_ROLE_MISSING`]) or holds more than read and
+    /// presign ([`reasons::PUBLIC_ROLE_TOO_BROAD`]), and both are Invalid with no anonymous client
+    /// configured. Needs no loreserver.
     #[http(verb = "POST", path = "/lore/repositories/{id}/visibility", auth = "player", success = 204,
            path_args(repository = "id"))]
     async fn set_visibility(&self, identity: Identity, repository: String, public: bool, shown_public: bool) -> Result<(), Error>;

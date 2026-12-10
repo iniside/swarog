@@ -4,7 +4,7 @@
 
 /// Invalid: the caller is not a player.
 pub const MISSING_PLAYER: &str = "missing player identity";
-/// Invalid: the repository id is not 32 lowercase hex characters.
+/// Invalid: the repository id is not 32 lowercase hex characters, or is one loreserver refuses.
 pub const MALFORMED_ID: &str = "lore: malformed repository id";
 /// Invalid: the name is empty, over [`crate::MAX_NAME_BYTES`], holds a control character, or is a
 /// name loreserver refuses.
@@ -32,6 +32,9 @@ pub const PUBLIC_NOT_CONFIGURED: &str = "Anonymous browsing is not configured: L
 /// Invalid: Make public while lore's `public-viewer` role is missing from authz.
 pub const PUBLIC_ROLE_MISSING: &str = "Make public is refused: lore's public-viewer role is missing (deleted \
      on the Access control page). Lore declares it again when the lore module next starts.";
+/// Invalid: Make public while lore's `public-viewer` role holds an action beyond read and presign.
+pub const PUBLIC_ROLE_TOO_BROAD: &str = "Make public is refused: lore's public-viewer role holds more than read and \
+     presign. An operator removes the other actions from the role on the Access control page.";
 /// Conflict: the anonymous client's role on the repository is not the one the caller was shown.
 pub const VISIBILITY_CHANGED: &str = "This repository's visibility changed since the tab was shown; \
      reload the tab and try again.";
@@ -92,14 +95,49 @@ mod tests {
         ("NAME_MISMATCH", portal::NAME_MISMATCH, super::NAME_MISMATCH),
     ];
 
+    /// The names of the `&str` constants `source` declares, in order. Any other line declaring a
+    /// const or a static, but [`portal::REASON_TEXT`], is an error naming it, so a copy in another
+    /// spelling cannot go unpinned.
+    fn declared(source: &str) -> Result<Vec<&str>, String> {
+        let mut names = Vec::new();
+        for line in source.lines() {
+            let code = line.trim_start();
+            let mut words = code.split(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+            if code.starts_with("//") || !words.any(|word| word == "const" || word == "static") {
+                continue;
+            }
+            if code == "pub(crate) const REASON_TEXT: usize = 200;" {
+                continue;
+            }
+            match code.strip_prefix("pub(crate) const ").and_then(|rest| rest.split_once(": &str = ")) {
+                Some((name, _)) if name.chars().all(|c| c.is_ascii_uppercase() || c == '_') => names.push(name),
+                _ => return Err(format!("not a reason this test can pin: {line:?}")),
+            }
+        }
+        Ok(names)
+    }
+
+    #[test]
+    fn a_reason_in_another_spelling_is_refused() {
+        let pinned = "/// A reason.\npub(crate) const NAME_TAKEN: &str = \"taken\";\n";
+        assert_eq!(declared(pinned), Ok(vec!["NAME_TAKEN"]));
+        for other in [
+            "pub const GONE: &str = \"gone\";",
+            "pub(crate) const GONE: &'static str = \"gone\";",
+            "pub(crate)const GONE: &str = \"gone\";",
+            "pub(crate) static GONE: &str = \"gone\";",
+            "const GONE: &str = \"gone\";",
+            "pub(crate) const GONE:&str = \"gone\";",
+            "pub(crate) const LIMIT: usize = 3;",
+        ] {
+            assert!(declared(&format!("{pinned}{other}\n")).is_err(), "{other}");
+        }
+    }
+
     #[test]
     fn the_portal_copies_are_the_contract_reasons() {
         let source = include_str!("../../../../portal/src/reasons.rs");
-        let declared: Vec<&str> = source
-            .lines()
-            .filter_map(|line| line.strip_prefix("pub(crate) const "))
-            .filter_map(|line| line.split_once(": &str").map(|(name, _)| name))
-            .collect();
+        let declared = declared(source).unwrap();
         let pinned: Vec<&str> = PINNED.iter().map(|(name, _, _)| *name).collect();
         assert_eq!(declared, pinned, "every reason in portal/src/reasons.rs is pinned here, in file order");
         assert!(!source.lines().any(|line| line.trim_start().starts_with("use ")), "the portal file imports nothing");
