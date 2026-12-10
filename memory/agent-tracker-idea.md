@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 1aa1e622-3856-4c34-bc67-0861ce2e59fc
-  modified: 2026-12-10T13:08:28.789Z
+  modified: 2026-12-10T13:36:47.400Z
 ---
 
 Owner idea, 2026-12-06: a tracker (issues, roadmap/milestones, later plans/research/reference docs) whose main users are agents, not people. Status (2026-12-10, owner: "tracker wchodzic nie musi ale mozemy zaczac robic plan i roadmape"): planning and a roadmap may start now, in parallel with the Lore portal work; no implementation is scheduled yet. Originally (2026-12-06) research only.
@@ -30,3 +30,5 @@ Research docs: docs/research/2026-12-06-1533-agent-tracker-vocabulary-summary.md
 
 **Why:** today's endless todo/roadmap/plan markdown is hard for agents to search and keeps growing ad-hoc structure.
 **How to apply:** when the owner resumes this, start from these constraints; don't re-propose MCP, a workflow engine or hard-coded category enums. Related: [[lore-integration-decisions]], [[report-gaps-dont-auto-todo]].
+
+- Roadmap approved 2026-12-10 (docs/plans/2026-12-10-1436-agent-tracker-roadmap-plan.md, commit 5e4ff2ef). Review decisions: A deleted player's comments/history kept as "deleted player"; B project admin (authz admin) edits per-project areas, operator only global vocab; C tracker in profile-lore. Owner: "jeszcze nie zaczynaj implementacji" — no dispatch of implementation until the owner says so.
