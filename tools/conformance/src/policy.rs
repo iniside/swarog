@@ -336,7 +336,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("review.get", "merge_request_id", External), Validated { cap: reviewapi::MAX_ID_BYTES, basis: "review::service::merge_request_id refuses an id over MAX_ID_BYTES as Invalid and answers any other id that is not uuid text NotFound, before any store read; a uuid is bound as text, never interpolated. The \"review get merge request id\" CapCase drives Player::get itself: at the cap NotFound, over it Invalid" }),
         (key("review.list", "author_id", External), Validated { cap: reviewapi::MAX_ID_BYTES, basis: "review::service::check_text refuses an author id over MAX_ID_BYTES or holding a NUL before authz is asked or any statement runs; the id is bound, never interpolated, and one naming no player answers an empty page. The \"review list author id\" CapCase drives Player::list itself" }),
         (key("review.list", "cursor", External), Validated { cap: reviewapi::MAX_CURSOR_BYTES, basis: "review::service::decode_cursor is the SAME authority review.get's row states: Player::list calls it before authz and before Store::list, so the cap and its verdict discrimination are shared. The \"review list cursor\" CapCase drives Player::list itself" }),
-        (key("review.list", "repository", External), Validated { cap: review::conformance::ID_HEX_BYTES, basis: "review::service::check_lore_id admits only the empty repository (every readable one) and LORE_ID_LEN lowercase hex characters, before authz is asked or the id is bound in a statement. The \"review list repository\" CapCase drives Player::list itself (exact: one admitted length)" }),
+        (key("review.list", "repository", External), Validated { cap: review::conformance::ID_HEX_BYTES, basis: "review::service::check_lore_id admits only the empty repository (every readable one) and LORE_ID_LEN lowercase hex characters, before authz is asked or the id is bound in a statement. The \"review list repository\" CapCase drives Player::list itself (exact: one admitted length); the empty value is proven by the list unit tests in modules/review/src/list_tests.rs, not by the CapCase" }),
         (key("review.list", "reviewer_id", External), Validated { cap: reviewapi::MAX_ID_BYTES, basis: "review::service::check_text refuses a reviewer id over MAX_ID_BYTES or holding a NUL before authz is asked or any statement runs; the id is bound, never interpolated, and one naming no reviewer answers an empty page. The \"review list reviewer id\" CapCase drives Player::list itself" }),
         (key("review.list", "state", External), Opaque { rationale: "a closed vocabulary, not free text: Player::list matches the posted value against \"\", open, closed and merged and answers Status::Invalid for anything else before authz or any statement, so no other value is persisted, interpolated or echoed" }),
         (key("review.ready", "merge_request_id", External), Validated { cap: reviewapi::MAX_ID_BYTES, basis: "review::service::merge_request_id is the SAME authority review.get's row states; Player::ready calls it first. The \"review ready merge request id\" CapCase drives Player::ready itself" }),
@@ -3165,21 +3165,38 @@ fn review() -> Entry {
                 Convention::InfraOutage503,
                 // authz answers every op's read check; an unreachable authz is Unavailable,
                 // never an allow and never a NotFound that hides the outage.
-                Stance::Applies(Fixture::InfraOutage503(vec![OutageCase {
-                    name: "review list over an unreachable authz",
-                    probe: Arc::new(|| {
-                        Box::pin(async {
-                            match review::conformance::conformance_authz_outage().await {
-                                Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
-                                Err(error) => OutageClass::Other(format!(
-                                    "unexpected error status {:?}: {}",
-                                    error.status, error.msg
-                                )),
-                                Ok(()) => OutageClass::Other("list succeeded with authz down".into()),
-                            }
-                        })
-                    }),
-                }])),
+                Stance::Applies(Fixture::InfraOutage503(vec![
+                    OutageCase {
+                        name: "review list over an unreachable authz",
+                        probe: Arc::new(|| {
+                            Box::pin(async {
+                                match review::conformance::conformance_authz_outage().await {
+                                    Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
+                                    Err(error) => OutageClass::Other(format!(
+                                        "unexpected error status {:?}: {}",
+                                        error.status, error.msg
+                                    )),
+                                    Ok(()) => OutageClass::Other("list succeeded with authz down".into()),
+                                }
+                            })
+                        }),
+                    },
+                    OutageCase {
+                        name: "review cross-repository list over an unreachable authz",
+                        probe: Arc::new(|| {
+                            Box::pin(async {
+                                match review::conformance::conformance_authz_outage_cross_list().await {
+                                    Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
+                                    Err(error) => OutageClass::Other(format!(
+                                        "unexpected error status {:?}: {}",
+                                        error.status, error.msg
+                                    )),
+                                    Ok(()) => OutageClass::Other("list succeeded with authz down".into()),
+                                }
+                            })
+                        }),
+                    },
+                ])),
             ),
             (
                 Convention::ArgonParity,

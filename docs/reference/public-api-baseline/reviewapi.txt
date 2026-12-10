@@ -39,6 +39,7 @@ pub reviewapi::player_rpc::CommentRequest::file: alloc::string::String
 pub reviewapi::player_rpc::CommentRequest::line: i64
 pub reviewapi::player_rpc::CommentRequest::merge_request_id: alloc::string::String
 pub reviewapi::player_rpc::CommentRequest::revision: alloc::string::String
+pub reviewapi::player_rpc::CommentRequest::side: alloc::string::String
 pub reviewapi::player_rpc::CommentRequest::thread_root: alloc::string::String
 impl core::default::Default for reviewapi::player_rpc::CommentRequest
 pub fn reviewapi::player_rpc::CommentRequest::default() -> Self
@@ -144,9 +145,11 @@ impl core::marker::UnsafeUnpin for reviewapi::player_rpc::GetResponse
 impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::player_rpc::GetResponse
 impl core::panic::unwind_safe::UnwindSafe for reviewapi::player_rpc::GetResponse
 pub struct reviewapi::player_rpc::ListRequest
+pub reviewapi::player_rpc::ListRequest::author_id: alloc::string::String
 pub reviewapi::player_rpc::ListRequest::cursor: alloc::string::String
 pub reviewapi::player_rpc::ListRequest::limit: i64
 pub reviewapi::player_rpc::ListRequest::repository: alloc::string::String
+pub reviewapi::player_rpc::ListRequest::reviewer_id: alloc::string::String
 pub reviewapi::player_rpc::ListRequest::state: alloc::string::String
 impl core::default::Default for reviewapi::player_rpc::ListRequest
 pub fn reviewapi::player_rpc::ListRequest::default() -> Self
@@ -430,12 +433,16 @@ pub struct reviewapi::MergeRequest
 pub reviewapi::MergeRequest::author_handle: alloc::string::String
 pub reviewapi::MergeRequest::author_id: alloc::string::String
 pub reviewapi::MergeRequest::base_head: alloc::string::String
+pub reviewapi::MergeRequest::closed_at: alloc::string::String
+pub reviewapi::MergeRequest::closed_by_handle: alloc::string::String
+pub reviewapi::MergeRequest::comment_count: i64
 pub reviewapi::MergeRequest::created_at: alloc::string::String
 pub reviewapi::MergeRequest::description: alloc::string::String
 pub reviewapi::MergeRequest::draft: i64
 pub reviewapi::MergeRequest::id: alloc::string::String
 pub reviewapi::MergeRequest::labels: alloc::vec::Vec<alloc::string::String>
 pub reviewapi::MergeRequest::merged_at: alloc::string::String
+pub reviewapi::MergeRequest::merged_by_handle: alloc::string::String
 pub reviewapi::MergeRequest::repository: alloc::string::String
 pub reviewapi::MergeRequest::source_branch: alloc::string::String
 pub reviewapi::MergeRequest::source_head: alloc::string::String
@@ -466,6 +473,7 @@ impl core::marker::UnsafeUnpin for reviewapi::MergeRequest
 impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::MergeRequest
 impl core::panic::unwind_safe::UnwindSafe for reviewapi::MergeRequest
 pub struct reviewapi::MergeRequestPage
+pub reviewapi::MergeRequestPage::counts: reviewapi::StateCounts
 pub reviewapi::MergeRequestPage::items: alloc::vec::Vec<reviewapi::MergeRequest>
 pub reviewapi::MergeRequestPage::next_cursor: alloc::string::String
 impl core::clone::Clone for reviewapi::MergeRequestPage
@@ -528,6 +536,7 @@ pub reviewapi::ReviewComment::id: alloc::string::String
 pub reviewapi::ReviewComment::line: i64
 pub reviewapi::ReviewComment::resolved: i64
 pub reviewapi::ReviewComment::revision: alloc::string::String
+pub reviewapi::ReviewComment::side: alloc::string::String
 pub reviewapi::ReviewComment::thread_root: alloc::string::String
 impl core::clone::Clone for reviewapi::ReviewComment
 pub fn reviewapi::ReviewComment::clone(&self) -> Self
@@ -577,6 +586,32 @@ impl core::marker::Unpin for reviewapi::Reviewer
 impl core::marker::UnsafeUnpin for reviewapi::Reviewer
 impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::Reviewer
 impl core::panic::unwind_safe::UnwindSafe for reviewapi::Reviewer
+pub struct reviewapi::StateCounts
+pub reviewapi::StateCounts::closed: i64
+pub reviewapi::StateCounts::merged: i64
+pub reviewapi::StateCounts::open: i64
+impl core::clone::Clone for reviewapi::StateCounts
+pub fn reviewapi::StateCounts::clone(&self) -> Self
+impl core::cmp::Eq for reviewapi::StateCounts
+impl core::cmp::PartialEq for reviewapi::StateCounts
+pub fn reviewapi::StateCounts::eq(&self, &Self) -> bool
+impl core::default::Default for reviewapi::StateCounts
+pub fn reviewapi::StateCounts::default() -> Self
+impl core::fmt::Debug for reviewapi::StateCounts
+pub fn reviewapi::StateCounts::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for reviewapi::StateCounts
+impl serde_core::ser::Serialize for reviewapi::StateCounts
+pub fn reviewapi::StateCounts::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewapi::StateCounts
+pub fn reviewapi::StateCounts::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewapi::StateCounts
+impl core::marker::Freeze for reviewapi::StateCounts
+impl core::marker::Send for reviewapi::StateCounts
+impl core::marker::Sync for reviewapi::StateCounts
+impl core::marker::Unpin for reviewapi::StateCounts
+impl core::marker::UnsafeUnpin for reviewapi::StateCounts
+impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::StateCounts
+impl core::panic::unwind_safe::UnwindSafe for reviewapi::StateCounts
 pub struct reviewapi::ViewedFile
 pub reviewapi::ViewedFile::file: alloc::string::String
 pub reviewapi::ViewedFile::revision: alloc::string::String
@@ -645,6 +680,8 @@ pub const reviewapi::REVIEWER_APPROVED: &str
 pub const reviewapi::REVIEWER_CHANGES_REQUESTED: &str
 pub const reviewapi::REVIEWER_REQUESTED: &str
 pub const reviewapi::REVISION_LEN: usize
+pub const reviewapi::SIDE_NEW: &str
+pub const reviewapi::SIDE_OLD: &str
 pub const reviewapi::STATE_CLOSED: &str
 pub const reviewapi::STATE_MERGED: &str
 pub const reviewapi::STATE_OPEN: &str
@@ -652,10 +689,10 @@ pub const reviewapi::VERDICT_APPROVE: &str
 pub const reviewapi::VERDICT_REQUEST_CHANGES: &str
 pub trait reviewapi::Player: core::marker::Send + core::marker::Sync
 pub fn reviewapi::Player::close<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::MergeRequest, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn reviewapi::Player::comment<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, i64, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::ReviewComment, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn reviewapi::Player::comment<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, i64, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::ReviewComment, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn reviewapi::Player::create<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, i64, alloc::vec::Vec<alloc::string::String>, alloc::vec::Vec<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::MergeRequest, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn reviewapi::Player::get<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::MergeRequestView, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn reviewapi::Player::list<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::MergeRequestPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn reviewapi::Player::list<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::MergeRequestPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn reviewapi::Player::ready<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::MergeRequest, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn reviewapi::Player::reopen<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::MergeRequest, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn reviewapi::Player::resolve<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait

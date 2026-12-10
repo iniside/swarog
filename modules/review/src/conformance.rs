@@ -407,6 +407,14 @@ pub async fn conformance_authz_outage() -> Result<(), Error> {
     svc.list(player(), id(), String::new(), String::new(), String::new(), String::new(), 0).await.map(|_| ())
 }
 
+/// `list` across every readable repository with authz unreachable, so `resources_for` is asked;
+/// the conformance tool expects Unavailable.
+#[doc(hidden)]
+pub async fn conformance_authz_outage_cross_list() -> Result<(), Error> {
+    let svc = service();
+    svc.list(player(), String::new(), String::new(), String::new(), String::new(), String::new(), 0).await.map(|_| ())
+}
+
 fn cap_verdict(e: &Error, cap_message: String) -> bool {
     e.status == Status::Invalid && e.msg == cap_message
 }

@@ -359,7 +359,7 @@ impl Service {
                     principal.clone(),
                     AUTHZ_KIND.into(),
                     READ_ACTION.into(),
-                    cursor,
+                    cursor.clone(),
                     authzapi::MAX_PAGE_LIMIT,
                 )
                 .await
@@ -369,6 +369,9 @@ impl Service {
                 Resources::Only { resources, next } => {
                     repositories.extend(resources);
                     match next {
+                        Some(next) if cursor.as_ref() == Some(&next) => {
+                            return Err(Error::unavailable("authz: a resources page repeated its cursor"));
+                        }
                         Some(next) => cursor = Some(next),
                         None => return Ok(Some(repositories)),
                     }

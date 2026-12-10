@@ -41,6 +41,7 @@ pub reviewevents::Commented::merge_request_id: alloc::string::String
 pub reviewevents::Commented::repository: alloc::string::String
 pub reviewevents::Commented::reviewer_ids: alloc::vec::Vec<alloc::string::String>
 pub reviewevents::Commented::revision: alloc::string::String
+pub reviewevents::Commented::side: alloc::string::String
 pub reviewevents::Commented::thread_root: alloc::string::String
 pub reviewevents::Commented::title: alloc::string::String
 impl core::clone::Clone for reviewevents::Commented
@@ -66,6 +67,8 @@ impl core::panic::unwind_safe::UnwindSafe for reviewevents::Commented
 pub struct reviewevents::Merged
 pub reviewevents::Merged::author_id: alloc::string::String
 pub reviewevents::Merged::merge_request_id: alloc::string::String
+pub reviewevents::Merged::merged_by_handle: alloc::string::String
+pub reviewevents::Merged::merged_by_id: core::option::Option<alloc::string::String>
 pub reviewevents::Merged::repository: alloc::string::String
 pub reviewevents::Merged::source_head: alloc::string::String
 pub reviewevents::Merged::target_branch: alloc::string::String
