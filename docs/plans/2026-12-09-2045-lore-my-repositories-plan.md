@@ -1,6 +1,6 @@
 # Lore "My repositories": repository management in the portal
 
-Status: approved by the owner 2026-12-09 ("ok zaczynaj")
+Status: done (approved by the owner 2026-12-09, "ok zaczynaj"; Step 13 happy path checked live 2026-12-10)
 
 Parent: `docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md`, Step 12b, without visibility in the admin (done in
 `docs/plans/2026-12-09-1840-lore-anonymous-browsing-plan.md`) and without rename (decision 3).
@@ -318,3 +318,24 @@ review in the portal); the C# client; weles; admincheck; loreserver changes; ano
 - **11b decisions (owner 2026-12-10, "no ok to tak zrob"):** the generation comes from one lore-owned global sequence (a row re-registered under the same id never reuses a value, so a stale snapshot cannot match it); a compare-and-set miss re-reads loreserver at most 3 times, then falls to the stream's existing backoff path; one `tokio::sync::Semaphore` of 4 permits in `streams::Shared` bounds concurrent reconciles (loreserver read plus the short transaction) across the streams and the sweep, never held during a backoff sleep or in `listen`; `write_last_push` stays outside the bound and never bumps the generation; only the reconcile compares and bumps it.
 - **11c additions (owner 2026-12-10):** the proof fleet configures an anonymous client (`LORE_PUBLIC_CLIENT_ID`, `public-viewer` declared) so `[LP4]` asserts 204 plus the client's grant row and `[LP6]` lists R through gateway-svc; the op-error checks read the plain-text body (`modules/gateway/src/reply.rs:51`); split-proof's `reset_config_baseline`, `reset_scoreboard_baseline` and the run-start `forget_declaration` go (the 11a wipe makes them no-ops; the wipe runs only before the split boots, so `monolith_parity`'s `forget_declaration` stays: without it `[LX1m]` would pass on the split's row); break 1 points `LORE_EDGE_ADDR` at a dead port (gateway-svc's default equals the fleet port); break 2 lands at `members.rs:56`; I8 stays a unit-test proof (`modules/lore/src/tests/player.rs:589`).
 - **11c results (2026-12-10):** split proof green with binaries built in the same run (`--stage build --stage split-proof`; the `split-proof` stage alone reuses the last built binaries): `[LP1]`-`[LP6]`, `[LP1m]`-`[LP6m]`, `[LO*]`, `[LX*]`, `[LB*]` pass, new red 0. Break 2 (`members.rs:56` Forbidden) and break 3 (`publicList` reading the decoy client's grants), run together: exactly `[LP2]`, `[LP2m]`, `[LP6]`, `[LP6m]` new red. Break 1 (gateway-svc's `LORE` peer at a dead port): gateway-svc never turns ready, so the split proof fails before any check. All breaks reverted.
+
+## Errata 2026-12-10: Step 13 owner findings (owner-approved)
+
+- **Step 13b (new): the empty repository page tells the user what to do next.** Today the default-branch page of a
+  repository with nothing pushed shows only "This repository is empty / Nothing has been pushed to its default branch
+  yet." and a Repositories button (`portal/src/pages.rs:604`, `BrowseError::Empty` in `portal/src/browse_pages.rs:199`).
+  It gains a quick start, as GitHub shows on a new repository: the clone address `lore://<PORTAL_CLONE_HOST>/<name>` (the
+  one the Clone panel of `repo-files.html` shows) and the Lore CLI commands from login to the first push, each command
+  checked against the Lore CLI in `G:\References\lore\lore-client\src\cli` (`cli.rs`: Login, Clone, Stage, Commit,
+  Push). Other state pages are unchanged. `[core-implementer]` opus.
+- **Initial file at create (README, license):** not in this plan; `docs/todo/lore.md`.
+- **Step 13c (new, owner decision after the 13b round-2 review):** `lore.repositories.name` takes only names Lore
+  itself accepts. `service::check_name` (`modules/lore/src/service.rs:479`, used by `register` and `rename`) applies
+  loreserver's `is_valid_name` rule (`G:\References\lore\lore-revision\src\repository.rs:4223`: ASCII letters, digits,
+  `/`, `-`, `_`, `.`; no empty segment, none starting with `.`), so the portal's clone and `cd` lines (built from
+  Swarog's name) are shell-safe. The portal's empty-page `cd` line becomes `cd ./<folder>` (review round 1: `cd -- -` still goes to the previous directory) and its comment cites the
+  Swarog check. The two Hetzner rows (`ArcGame`, `swarog-test`) pass the rule: no schema drop. `[core-implementer]` opus.
+- **Step 13 result (owner 2026-12-10):** deployed to Hetzner with profile-lore (13b `b4f9b5f2`, `695f4124`; 13c
+  `19d0c798`, `a6f6b66c`); the owner checked the happy path live and closed the step ("happy path dziala"); detailed
+  live tests come later. Findings left for later are in `docs/todo/lore.md` (installer default-role choice, initial file
+  at create, Add member handle hint, account suggestions).

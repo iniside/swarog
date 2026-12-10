@@ -119,6 +119,29 @@ _None._
   host (`127.0.0.1`) and refuses any difference, so a re-run there stops before building. Seen 2026-12-09 at the
   lore-anonymous-browsing deploy, whose steps were run by hand. Wanted: a clone-host answer separate from the gRPC
   URL (loreserver on the same host, reached by clients on the public address).
+- [ ] **Initial file when creating a repository in the portal**
+  Owner 2026-12-10 (lore-my-repositories Step 13 live check): the New repository form should offer to start the
+  repository with a file, such as a README or a license, as GitHub does. The portal reads Lore content only and has no
+  write path; this needs the portal (or lore) to create the first revision on the default branch, and first a check of
+  which Lore RPC can commit a revision without a client workspace.
+- [ ] **Add member field hints a handle format accounts never matches**
+  The portal's Add member field (`portal/src/templates/repo-settings.html`, input `mh`) shows the placeholder
+  "handle, for example elena.p", while lore resolves the exact `"Name#1234"` handle through
+  `accountsapi::Directory::find_by_handle` (`modules/lore/src/members.rs:111`). Seen 2026-12-10 at the
+  lore-my-repositories Step 13 live check: typing "test" for the account testuser finds nothing. Wanted: placeholder
+  and help text naming the `Name#1234` form.
+- [ ] **No account suggestions in Add member**
+  Owner 2026-12-10 (Step 13 live check): typing part of a name in Add member shows no suggestions or drop-down.
+  accounts has no search, only an exact-handle lookup, and the backend avoids handle enumeration on purpose (friends
+  also resolve exact handles only). A suggestion list needs a new accounts lookup by name prefix with a bound on who
+  can be listed, such as players who already share a repository with the caller.
+- [ ] **Installer choice of the default repository-creation policy for existing accounts**
+  `scripts/lore-install.sh` asks for `LORE_DEFAULT_GLOBAL_ROLE` (`--default-global-role`, Enter takes
+  `repo-creator`), but that role reaches only players registered or promoted after the deploy
+  (`modules/lore/src/default_role.rs`, `AfterRegistration`, no backfill). Seen 2026-12-10 at the lore-my-repositories
+  Step 13 deploy: the existing test accounts got 403 "You are not allowed to create repositories." from the portal.
+  Owner 2026-12-10: the installer should offer the default policy as a choice, such as who may create repositories
+  (new accounts only, every existing non-guest account too, or nobody), and apply it.
 
 ### Known limits (lore-portal-login-browse step 5)
 
@@ -378,6 +401,12 @@ _None._
   is one `lore.branch_pushed` A→C, and A→B→A or a lock plus unlock in one window emit nothing. Option (b), to weigh
   later: apply each stream hint's revision in `revision_number` order and fill gaps with `RevisionList`
   (`revision.proto:20-35` in Lore v0.14.0). Changing the event meaning is a DROP-and-boot-fresh contract change.
+
+- [ ] **"Held by others on my files" in My locks**
+  Owner decision 2026-12-10 (lore-portal-review): the tab of `UILayout/portal/my-locks.html` listing locks other
+  players hold on files the caller's open merge requests change is left out of Step 13. Composing it in the portal
+  costs one loreserver diff per open merge request on every page load (a large one cut at 1000 files); it waits for
+  a backend link between locks and merge requests.
 
 - [ ] **Binary asset previews in the portal**
   Owner decision 2026-11-23: previews of maps, textures and meshes (the
