@@ -46,6 +46,11 @@ phase gets its own plan with research, one review and approval before any dispat
   issue shows its state and the linked documents and commits; a plan shows the issues it
   covers and how many are done). Consequence: **one generic link model from F1.1**, so
   F2/F3 add object kinds, never a new link table or a link migration.
+- 2026-12-10, later (owner: "nikt wlacznie z agentami nie bedzie pamietac, zeby trzeba
+  uzupelnic jakies pole. Wiec co sie da zrobic automatycznie to bedzie automatycznie"):
+  **links are made automatically wherever the information already exists**; manual link
+  ops stay only as a fallback and for correction. Every automatic link records its source
+  (which commit, comment or document text produced it) in history, and is idempotent.
 
 **Explicit exclusions:** MCP server; a workflow engine or transition rules; hard-coded
 enums for types/areas/flags/priorities; free labels; a client/service principal on gateway
@@ -109,6 +114,8 @@ placement; portal UI), the two 2026-12-06 research docs.
 Phase plans F1.x run in order; F2-F5 each get a plan after F1 lands.
 
 ### F1.0 Feasibility checks (research, no code)
+- Settle how commit messages reach the tracker (F1.6a gap: grow `BranchPushed` or a lore
+  read), and whether `review` events carry merge request title/description.
 - Confirm `pg_trgm` is available, trusted (PG13+) and creatable by the role (needs
   `CREATE` on the database) locally and on the Hetzner Postgres, and that
   `DROP SCHEMA tracker CASCADE` + fresh boot recreates it; confirm a device-grant token for a blank-audience public client
@@ -176,8 +183,11 @@ Phase plans F1.x run in order; F2-F5 each get a plan after F1 lands.
 - Durable events: none published in F1 (no consumer until F4); the `player.deleted`
   subscription from F1.1 is the only event wiring. Claim atomicity is proven in sequential
   unit tests, not splitproof.
+- Automatic links in F1.2: an item key (`SWG-12`) written in an item body or comment
+  links the two items (`mentions`); an item created while the caller holds a claim gets
+  `discovered-from` that claimed item without being asked.
 - Link ops take any allowed endpoint pair, so `link SWG-12 lore:<repo>@<rev>` works from
-  F1; list ops can filter by "linked to X" so aggregation needs no new op shape later.
+  F1 as a fallback; list ops can filter by "linked to X" so aggregation needs no new op shape later.
 - Why after F1.1: needs the schema; before the CLI and portal, which only call these ops.
 - Lane: core-implementer, top tier; split into steps per op group in its plan.
 
@@ -214,6 +224,20 @@ Phase plans F1.x run in order; F2-F5 each get a plan after F1 lands.
   mapping in `Gateway`, tracker ops added to `SWAROG_PORTAL_API_POLICY`.
 - Lane: core-implementer for handlers, mockup-implementer sonnet for templates.
 
+### F1.6a Automatic commit links
+- The tracker subscribes to `lore.*` (`loreevents`, a contract dependency only; the
+  tracker must still boot and work where lore is not deployed). A pushed revision whose
+  message names item keys gets an `implemented-by` link to that revision; a closing
+  keyword (`fixes SWG-12`; exact words decided in the phase plan) moves the item to
+  `needs-check` or `done` (phase-plan decision). Merge requests naming keys in title or
+  description link the same way through `review` events, if they carry those fields.
+- Gap to settle in F1.0: `BranchPushed` carries the branch and a revision number
+  (`api/lore/events/src/lib.rs:33-40`), not the commit messages. Either the event grows
+  the pushed revisions' messages (an event contract change, DROP + fresh boot) or the
+  tracker reads them through a lore op; the first keeps the tracker free of a sync lore
+  call. Git commits follow the same rule when git support lands.
+- Lane: core-implementer, top tier.
+
 ### F1.6 Split proof
 - Named `tools/splitproof` assertions through gateway-svc: create with duplicate refusal,
   state preconditions, claim through the gateway, private-project refusal, anonymous
@@ -232,8 +256,11 @@ Phase plans F1.x run in order; F2-F5 each get a plan after F1 lands.
   required for an item. One document can address many items. Portal Docs tab; a document
   page aggregates its items (state counts, done/total) and their commits; an item page
   lists its documents. CLI `doc` commands.
-- Open for the F3 plan: automatic commit linking (e.g. a commit trailer naming
-  `SWG-12` read from `lore.*` events) vs only explicit links; F1 has explicit links.
+- Automatic: item keys named in a document's text link the document to those items
+  (`addresses`), refreshed on every save; a commit message naming a document (plan slug)
+  links the commit to the plan, so a plan's page lists its commits without anyone
+  linking them; a plan step reference in a commit subject (`(<plan-slug> step N)`, the
+  format this repo already uses) is the first such key.
 
 ### F4 Discussions and notifications
 - Discussions (threads not tied to an item); `tracker.*` durable events consumed by
