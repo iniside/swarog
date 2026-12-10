@@ -49,6 +49,12 @@ turn*, and only when nothing else has committed since. Never `git reset` past
 commits you did not make this turn. Never `git push --force` or rewrite
 published history without explicit instruction. Push only when the user asks.
 
+Stage by explicit path (`git add <path>`), never `git add -A`, `git add .` or
+`git commit -a`: another agent may be writing to the tree. Check `git status`
+before committing and confirm every staged path belongs to this unit. After a
+`--bless-*` run, `git diff` the baselines and restore every file the change
+did not cause; a blessed contract diff nobody decided is a smuggled change.
+
 ## Commit After Every Task
 
 After completing every task — or each independently reviewable, verified part
@@ -127,6 +133,33 @@ serves.
 Never keep two rails for the same behaviour. When a step introduces the new
 thing, that same step deletes the old one. Two sources of truth are worse than
 a broken intermediate build.
+
+## Evidence
+
+- Prose about code (a comment, plan, status doc, memory note) is a lead, not
+  evidence: open the code before repeating a claim.
+- Scope every "done" claim to the plane or case actually changed and verified;
+  look for the nearest counterexample of the sweeping version before stating it.
+- "Verified" names a command that executed the thing. `cargo check --tests`
+  compiles tests without running them, and a `| tail` pipeline reports the
+  last stage's exit code; redirect to a file or use `set -o pipefail`.
+
+## Tooling And Config
+
+- Never run `cargo fmt`: there is no `rustfmt.toml` and the tree is not
+  rustfmt-clean, so it rewrites untouched files. Hand-format to the
+  surrounding code, and say so in every code-writing dispatch.
+- Use the newest stable version of a dependency and of Postgres; migration
+  cost is not a reason to pin. When a new dependency brings a newer major of
+  something we use, upgrade ours instead of carrying two majors.
+- Prefer config-as-code (typed Rust, like the `cmd/*` mains). A data config
+  file is one file with `serde(deny_unknown_fields)`, no layering, profiles or
+  env overrides, and no templating.
+- Do not cut the gateway, the durable event plane or RPC codegen from a
+  milestone as "minimum viable" or hand-write their glue: descoping them
+  produces per-module hacks.
+- `demoseed` is the one seeder and writes only through the public API; a
+  port adds no per-module seed tool.
 
 ## Agent Memory Backup
 

@@ -62,6 +62,13 @@ stage: see `docs/reference/loadtest.md`.
   to park the writer at its event append. That hold stalls every event append in the
   database, so it is taken only under the crate's `DB_LOCK` and held only until the
   competing transaction is parked behind the racer, then released (precedent: Race 1 in `modules/characters/src/tests/purge.rs`).
+- Never let an assertion race a real clock. To pass a backoff, TTL or interval
+  window, set the persisted state (`next_attempt_at = now()+'1h'`,
+  `expires_at = now()-'1m'`) instead of sleeping toward it. Deplete a rate
+  limiter by concurrent fan-out with wide margin, not call speed (the edge player
+  limiter treats rps 0.0 as disabled). Prove in-process latency with
+  `#[tokio::test(start_paused = true)]` and `tokio::time::Instant`. Delete or
+  convert upper-bound latency asserts to hang-guards.
 - Tests prove correctness, not speed. Wait on an explicit signal (for example
   `Notify`) wrapped in a `tokio::time::timeout` with generous headroom, a hang-guard
   and not a latency bound (`core/asyncevents/src/tests.rs`,

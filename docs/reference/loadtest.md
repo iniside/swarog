@@ -45,6 +45,18 @@ database that every run drops and creates on the host Postgres. The dev
   processor groups has an empty mask, which is an error too.
 - A failure at high player counts is a finding about the setup, not
   necessarily a server limit.
+- Target: server alone on one core, 4000 ops/s success, 8000 very good, 10000
+  win; Postgres is a separate target, optimised only when it slows the server.
+  The Windows per-core ceiling is estimated at 8.5-10k ops/s (about 40% of
+  server CPU is kernel I/O); measured facts are in `docs/todo/performance.md`.
+- On Windows set `loopbackexecutionmode=worker` for both families (`netsh int
+  ipv4 show global`, `netsh int ipv6 show global`; Postgres is reached on
+  `::1`, players on IPv4). Inline mode runs the peer's receive on the server's
+  core. Loadgen only reads it; note the mode next to any throughput number.
+- Profile `server.exe` with xperf sampling (`xperf -on PROC_THREAD+LOADER+PROFILE
+  -stackwalk Profile`, elevated, then `-a stack -butterfly 10 -process
+  server.exe`), not the WPR CPU profile, whose context-switch stack walks cost
+  about 35% of the core. In the butterfly HTML, TblSN lists each function's callers.
 
 ## Run one
 
