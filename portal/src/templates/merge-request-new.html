@@ -1,0 +1,25 @@
+{% extends "shell.html" %}
+{% block crumbs %}<a class="mono" href="{{ repo_href }}">{{ repo_name }}</a><span class="sep">/</span><a href="{{ repo_href }}/merge-requests">Merge requests</a><span class="sep">/</span><span class="cur">New</span>{% endblock %}
+{% block content %}
+      <div class="page-head">
+        <div class="grow">
+          <h1>New merge request</h1>
+        </div>
+      </div>
+      {%- if banner %}
+      <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}{% if open_href %} <a href="{{ open_href }}">See the open merge requests</a>.{% endif %}</div></div>
+      {%- endif %}
+      <form class="stack" style="max-width: 720px" method="post" action="{{ repo_href }}/mr/new">
+        <input type="hidden" name="csrf" value="{{ user.csrf }}">
+        <div class="row">
+          <label class="grow">Merge <input class="input mono" name="head" aria-label="Source branch" value="{{ head }}"></label>
+          <label class="grow">into <input class="input mono" name="base" aria-label="Target branch" value="{{ base }}"></label>
+        </div>
+        <input class="input" name="title" aria-label="Title" placeholder="Title" value="{{ mr_title }}">
+        <textarea class="textarea" name="description" style="min-height: 120px; font-family: var(--font-sans)" aria-label="Description" placeholder="Description">{{ description }}</textarea>
+        <input class="input" name="labels" aria-label="Labels, comma-separated" placeholder="Labels" value="{{ labels }}">
+        <input class="input mono" name="reviewers" aria-label="Reviewer handles, comma-separated" placeholder="Name#1234, Other#5678" value="{{ reviewers }}">
+        <label><input type="checkbox" name="draft" value="1"{% if draft %} checked{% endif %}> Draft</label>
+        <div class="row"><button class="btn primary" type="submit">Create merge request</button></div>
+      </form>
+{% endblock %}

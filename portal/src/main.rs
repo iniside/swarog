@@ -18,6 +18,7 @@ mod markdown;
 mod merge_box;
 mod merge_request_pages;
 mod merge_request_files;
+mod merge_request_new;
 mod merge_request_revisions;
 mod pages;
 mod pages_history;
@@ -138,6 +139,10 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
         )
         .merge(
             compare_pages::routes()
+                .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
+        )
+        .merge(
+            merge_request_new::routes()
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
         )
         .merge(auth::routes::routes())
