@@ -3,8 +3,8 @@
 //! call bounded by [`Timeouts`] (D5b) and answered as a [`LoreError`] that maps to a page (D6).
 //! Every call carries `authorization: Bearer <token>`; a call on one repository also carries
 //! `lore-partition-bin`, the repository's 16-byte id. [`browse`] binds the calls to a session:
-//! `RepositoryList` with the anonymous client's list-only token, every other call with the
-//! repository's exchanged token (the signed-in list comes from the gateway, [`crate::gateway`]). [`content`] reads a file's content through its fragments (D7); [`history`] reads
+//! every call with the repository's token (the lists come from the gateway, [`crate::gateway`]).
+//! [`content`] reads a file's content through its fragments (D7); [`history`] reads
 //! revisions, diffs, a branch's history and its locks; [`linked`] decides what of a linked
 //! repository a stream shows (only its link). Every listing keeps at most [`LISTING_CAP`] entries.
 
@@ -25,7 +25,7 @@ use std::time::Duration;
 use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::repository::v1::repository_service_client::RepositoryServiceClient;
 use lore_wire::lore::repository::v1::repository_get_request::Query as RepositoryQuery;
-use lore_wire::lore::repository::v1::{RepositoryGetRequest, RepositoryListRequest};
+use lore_wire::lore::repository::v1::RepositoryGetRequest;
 use lore_wire::lore::revision::v1::revision_service_client::RevisionServiceClient;
 use lore_wire::lore::revision::v1::{BranchGetRequest, BranchListRequest};
 use lore_wire::lore::thin_client::v1::revision_tree_response::Payload;
@@ -112,8 +112,9 @@ impl RepositoryId {
     }
 }
 
-/// A repository the caller may read, as `RepositoryList` answered it; one `lore.list` answered has
-/// an empty description and default branch until `RepositoryGet` fills them.
+/// A repository the caller may read, as `lore.list` or `lore.publicList` answered it; a row whose
+/// description and default branch lore does not keep (a CLI or admin create) has them empty until
+/// `RepositoryGet` fills them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ListedRepository {
     pub(crate) id: RepositoryId,
@@ -122,9 +123,15 @@ pub(crate) struct ListedRepository {
     pub(crate) default_branch: String,
     /// The anonymous client may read it too (its row says Public).
     pub(crate) public: bool,
-    /// The caller's lore actions there as `lore.list` answered them; empty on a row only
-    /// loreserver listed (the public list, a repository's own record).
+    /// The caller's lore actions there as `lore.list` answered them; empty on a row only the public
+    /// list or a repository's own record named.
     pub(crate) actions: Vec<String>,
+    /// When lore last heard a push there, RFC3339 in UTC.
+    pub(crate) last_push_at: Option<String>,
+    /// The handle of that push's player.
+    pub(crate) last_push_handle: Option<String>,
+    /// The locks held there as lore last saw them.
+    pub(crate) locks: Option<u32>,
 }
 
 impl ListedRepository {
@@ -243,38 +250,6 @@ impl Lore {
         Ok(Lore { channel, request: timeouts.request, scan_bound: SCAN_BOUND, scan_time })
     }
 
-    /// The repositories `token` (the anonymous client's list-only token) may read, with no
-    /// partition: loreserver asks Swarog's registry with that bearer, read up to [`LISTING_CAP`]. An answer whose id is not 16 bytes is
-    /// skipped.
-    pub(crate) async fn repositories(&self, token: &str) -> Result<Listing<ListedRepository>, LoreError> {
-        let request = self.request(RepositoryListRequest { creator: None }, None, token)?;
-        let mut client = RepositoryServiceClient::new(self.channel.clone());
-        self.bounded(async move {
-            let mut stream = client.repository_list(request).await?.into_inner();
-            let mut listed = Listing::default();
-            while let Some(answer) = stream.message().await? {
-                let Some(repository) = answer.repository else { continue };
-                let Ok(id) = <[u8; 16]>::try_from(repository.id.as_ref()) else {
-                    tracing::warn!("loreserver listed a repository whose id is not 16 bytes; skipped");
-                    continue;
-                };
-                let entry = ListedRepository {
-                    id: RepositoryId(id),
-                    name: repository.name,
-                    description: repository.description,
-                    default_branch: repository.default_branch_name,
-                    public: false,
-                    actions: Vec::new(),
-                };
-                if !listed.keep(entry) {
-                    break;
-                }
-            }
-            Ok(listed)
-        })
-        .await
-    }
-
     /// `repository`'s own record (`RepositoryGet` by id) read with `token`, that repository's: its
     /// name, description and default branch. No record answers not found.
     pub(crate) async fn repository(&self, repository: &RepositoryId, token: &str) -> Result<ListedRepository, LoreError> {
@@ -292,6 +267,9 @@ impl Lore {
                 default_branch: found.default_branch_name,
                 public: false,
                 actions: Vec::new(),
+                last_push_at: None,
+                last_push_handle: None,
+                locks: None,
             })
         })
         .await

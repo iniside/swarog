@@ -1,5 +1,5 @@
 //! The anonymous client's tokens (`client_credentials`), shared by every visitor: one per
-//! repository and the list-only token. Each is cached at most [`PUBLIC_TTL`] and never past its own
+//! repository. Each is cached at most [`PUBLIC_TTL`] and never past its own
 //! expiry, so a repository made private stops being served within [`PUBLIC_TTL`].
 
 use std::collections::HashMap;
@@ -15,11 +15,8 @@ pub(crate) const PUBLIC_TTL: Duration = Duration::from_secs(60);
 /// The most anonymous tokens cached at once.
 pub(crate) const MAX_PUBLIC: usize = 256;
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Key {
-    List,
-    Repository(String),
-}
+/// A cached token's repository, its hex id.
+type Key = String;
 
 struct Cached {
     token: String,
@@ -72,7 +69,7 @@ impl PublicTokens {
 /// anonymous client may not read it, or when no anonymous client is configured.
 pub(crate) async fn repo_token(portal: &Portal, repository: &str, now: Instant) -> Result<String, RepoError> {
     let resource = portal.config.repo_resource(repository);
-    match token(portal, Key::Repository(repository.to_string()), Some(&resource), now).await {
+    match token(portal, repository.to_string(), &resource, now).await {
         Some(Ok(token)) => Ok(token),
         Some(Err(error)) => {
             tracing::warn!("the anonymous token for repository {repository} ({resource}) failed: {error}");
@@ -82,24 +79,10 @@ pub(crate) async fn repo_token(portal: &Portal, repository: &str, now: Instant) 
     }
 }
 
-/// The list-only token at `now`; `None` when the issuer refuses it `access_denied` (the anonymous
-/// client holds no repository) or when no anonymous client is configured.
-pub(crate) async fn list_token(portal: &Portal, now: Instant) -> Result<Option<String>, RepoError> {
-    match token(portal, Key::List, None, now).await {
-        Some(Ok(token)) => Ok(Some(token)),
-        Some(Err(AuthError::Refused(code))) if code == "access_denied" => Ok(None),
-        Some(Err(error)) => {
-            tracing::warn!("the anonymous list token failed: {error}");
-            Err(error.into())
-        }
-        None => Ok(None),
-    }
-}
-
 /// The cached token under `key`, else a fresh `client_credentials` call cached until
 /// [`PUBLIC_TTL`] or its expiry, whichever comes first; a refusal is not cached. `None` when no
 /// anonymous client is configured.
-async fn token(portal: &Portal, key: Key, resource: Option<&str>, now: Instant) -> Option<Result<String, AuthError>> {
+async fn token(portal: &Portal, key: Key, resource: &str, now: Instant) -> Option<Result<String, AuthError>> {
     let client = portal.config.public_client.as_ref()?;
     if let Some(hit) = portal.public_tokens.cached(&key, now) {
         return Some(Ok(hit));

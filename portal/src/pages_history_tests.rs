@@ -37,6 +37,9 @@ fn repo(n: u8, name: &str) -> ListedRepository {
         default_branch: "main".to_string(),
         public: false,
         actions: Vec::new(),
+        last_push_at: None,
+        last_push_handle: None,
+        locks: None,
     }
 }
 

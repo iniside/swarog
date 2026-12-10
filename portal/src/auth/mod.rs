@@ -224,16 +224,14 @@ impl Issuer {
         self.token_call(config, &grant).await
     }
 
-    /// A token of the anonymous `client` (`client_credentials`): of `resource` when given, else of
-    /// the client's default audience, which the issuer answers with the list-only token.
+    /// A token of the anonymous `client` (`client_credentials`) of `resource`.
     pub(crate) async fn client_credentials(
         &self,
         config: &Config,
         client: &PublicClient,
-        resource: Option<&str>,
+        resource: &str,
     ) -> Result<Tokens, AuthError> {
-        let mut grant = vec![("grant_type", "client_credentials")];
-        grant.extend(resource.map(|resource| ("resource", resource)));
+        let grant = [("grant_type", "client_credentials"), ("resource", resource)];
         self.token_call_as(config, (&client.id, client.secret.expose()), &grant).await
     }
 

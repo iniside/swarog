@@ -133,9 +133,9 @@ impl Fixture {
         format!("csrf={}&{form}", self.session.csrf)
     }
 
-    /// The calls the gateway took, `lore.list` and `lore.members` left out.
+    /// The calls the gateway took, `lore.list`, `lore.publicList` and `lore.members` left out.
     fn writes(&self) -> Vec<crate::fake_gateway::Call> {
-        let read = |c: &crate::fake_gateway::Call| c.path == "/lore/repositories/list" || c.path.ends_with("/members/list");
+        let read = |c: &crate::fake_gateway::Call| c.path.ends_with("/repositories/list") || c.path.ends_with("/members/list");
         self.gateway.calls().into_iter().filter(|c| !read(c)).collect()
     }
 
@@ -613,10 +613,8 @@ async fn the_visibility_panel_shows_the_visibility_the_anonymous_list_gives_to_a
 #[tokio::test]
 async fn an_owner_sees_no_visibility_panel_when_the_public_list_was_not_read_whole() {
     // `REPO` is public each time, but the page could only read it as private.
-    let failing = |_: &FakeLore, _: &FakeIssuer, vars: &mut HashMap<&'static str, String>| {
-        vars.insert(config::PUBLIC_CLIENT_SECRET, "a-wrong-secret".to_string());
-    };
-    let f = fixture_over(&["read", "owner"], Some(true), failing).await;
+    let f = fixture_with(&["read", "owner"], Some(true)).await;
+    f.gateway.state.lock().unwrap().public_status = Some((StatusCode::INTERNAL_SERVER_ERROR, String::new()));
     assert_no_visibility_panel(&f, "a failing public list").await;
     // `REPO` listed past the cut, behind `LISTING_CAP` other public repositories.
     let past_cut = |fake: &FakeLore, _: &FakeIssuer, _: &mut HashMap<&'static str, String>| {
@@ -659,8 +657,11 @@ async fn an_owner_sees_their_public_repository_public_when_the_merge_cuts_before
 }
 
 #[tokio::test]
-async fn a_list_token_refused_access_denied_shows_an_owner_their_repository_private() {
-    let none_public = |_: &FakeLore, issuer: &FakeIssuer, _: &mut HashMap<&'static str, String>| issuer.set_public(&[]);
+async fn an_empty_public_list_shows_an_owner_their_repository_private() {
+    let none_public = |lore: &FakeLore, issuer: &FakeIssuer, _: &mut HashMap<&'static str, String>| {
+        lore.state.lock().unwrap().public.clear();
+        issuer.set_public(&[]);
+    };
     let f = fixture_over(&["read", "owner"], Some(false), none_public).await;
     let page = body(f.get(&format!("/r/{REPO}/settings")).await).await;
     let head = r#"<div class="panel-title">Visibility</div><div class="panel-meta"><span class="badge plain">Private</span></div>"#;

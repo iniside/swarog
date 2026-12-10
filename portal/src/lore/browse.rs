@@ -1,6 +1,6 @@
 //! The Lore calls of a page: the signed-in user's repositories from `lore.list` through the gateway
-//! with the login access token, the public ones from `RepositoryList` with the anonymous client's
-//! list-only token, every call on one repository with a token of that repository alone (D4): the
+//! with the login access token, the public ones from `lore.publicList` with the API key alone,
+//! every call on one repository with a token of that repository alone (D4): the
 //! session's exchanged one, else the anonymous client's. A repository neither may read
 //! gets no token, so loreserver is never asked about it. Every failure is one of the pages D6 names.
 
@@ -89,7 +89,7 @@ pub(crate) struct Repositories {
 }
 
 /// The repositories the session's user may read (none without a session), listed by `lore.list`
-/// with the login access token, merged with the public ones the list-only token lists. A signed-in
+/// with the login access token, merged with the public ones `lore.publicList` lists. A signed-in
 /// user whose public part fails gets their own list alone, so a broken anonymous client cannot break
 /// signed-in browsing; a visitor without a session gets the failure.
 pub(crate) async fn repositories(portal: &Portal, session: Option<&Session>) -> Result<Repositories, BrowseError> {
@@ -117,20 +117,16 @@ pub(crate) async fn repositories(portal: &Portal, session: Option<&Session>) -> 
     Ok(Repositories { listing, visibility_known })
 }
 
-/// The repositories the list-only token lists, none when the issuer refuses it `access_denied` (the
-/// anonymous client reads no repository); `None` without an anonymous client.
+/// The repositories `lore.publicList` lists; `None` without an anonymous client.
 async fn public_repositories(portal: &Portal) -> Result<Option<Listing<ListedRepository>>, BrowseError> {
     if portal.config.public_client.is_none() {
         return Ok(None);
     }
-    let Some(token) = public::list_token(portal, Instant::now()).await? else {
-        return Ok(Some(Listing::default()));
-    };
-    Ok(Some(portal.lore.repositories(&token).await?))
+    Ok(Some(portal.gateway.public_repositories().await?))
 }
 
 /// `public` merged into `listing`, one row per id: a repository in both keeps its row in `listing`,
-/// its empty description and default branch taken from `public`'s; one only in `public` is
+/// its empty description and default branch and its missing last push and locks taken from `public`'s; one only in `public` is
 /// appended while `listing` holds fewer than [`crate::lore::LISTING_CAP`]; each row of `public` is
 /// marked public. Either listing's cut cuts the merge, but the walk reads `public` to its end, so a
 /// row of `listing` that `public` names past the cut is still marked public.
@@ -147,6 +143,11 @@ pub(crate) fn merge(listing: &mut Listing<ListedRepository>, public: Listing<Lis
             if row.default_branch.is_empty() {
                 row.default_branch = entry.default_branch;
             }
+            if row.last_push_at.is_none() {
+                row.last_push_at = entry.last_push_at;
+                row.last_push_handle = entry.last_push_handle;
+            }
+            row.locks = row.locks.or(entry.locks);
             continue;
         }
         entry.public = true;

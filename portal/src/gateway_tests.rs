@@ -54,6 +54,56 @@ async fn the_list_sends_the_api_key_and_the_bearer_on_every_page_and_reads_to_th
     assert_eq!(calls[1].body["cursor"], "2");
 }
 
+#[tokio::test]
+async fn both_lists_carry_what_lore_keeps_of_each_repository() {
+    let (gateway, fake) = client(vec![repository(1, "one")]).await;
+    let row = serde_json::json!({
+        "description": "the game",
+        "default_branch": "dev",
+        "last_push_at": "2026-12-09T10:00:00Z",
+        "last_push_handle": "Ann#1234",
+        "locks": 3,
+    });
+    fake.state.lock().unwrap().row = row.as_object().unwrap().clone();
+    fake.lore.state.lock().unwrap().public = vec![repository(2, "two")];
+
+    let mine = gateway.repositories(BEARER).await.unwrap();
+    let public = gateway.public_repositories().await.unwrap();
+
+    for (listed, id, is_public) in [(&mine.entries[0], 1, false), (&public.entries[0], 2, true)] {
+        assert_eq!(listed.id, RepositoryId([id; 16]));
+        assert_eq!((listed.description.as_str(), listed.default_branch.as_str()), ("the game", "dev"));
+        assert_eq!(listed.last_push_at.as_deref(), Some("2026-12-09T10:00:00Z"));
+        assert_eq!(listed.last_push_handle.as_deref(), Some("Ann#1234"));
+        assert_eq!((listed.locks, listed.public), (Some(3), is_public));
+    }
+    assert_eq!(mine.entries[0].actions, ["read"]);
+    assert!(public.entries[0].actions.is_empty());
+}
+
+#[tokio::test]
+async fn the_public_list_sends_the_api_key_alone_on_every_page_and_marks_every_row_public() {
+    let (gateway, fake) = client(Vec::new()).await;
+    fake.lore.state.lock().unwrap().public = vec![repository(1, "one"), repository(2, "two"), repository(3, "three")];
+    fake.state.lock().unwrap().page = 2;
+
+    let listed = gateway.public_repositories().await.unwrap();
+
+    let names: Vec<_> = listed.entries.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, ["one", "two", "three"]);
+    assert!(listed.entries.iter().all(|r| r.public && r.last_push_at.is_none() && r.locks.is_none()));
+    assert!(!listed.cut);
+    let calls = fake.calls();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    for call in &calls {
+        assert_eq!(call.path, "/lore/public/repositories/list");
+        assert_eq!(call.api_key.as_deref(), Some(API_KEY));
+        assert_eq!(call.bearer, None);
+        assert_eq!(call.body["limit"], 100);
+    }
+    assert_eq!(calls[1].body["cursor"], "2");
+}
+
 /// A status and whether an error is the one it maps to.
 type Case = (StatusCode, fn(&OpError) -> bool);
 

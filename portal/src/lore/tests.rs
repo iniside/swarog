@@ -25,11 +25,11 @@ use super::content::Content;
 use super::fake_lore::{FakeLore, Seen};
 use super::history::{HistoryQuery, RevisionRef};
 use super::linked::Link;
-use super::{BranchQuery, ListedRepository, Lookup, Lore, LoreError, RepositoryId, TreeEntry, TreeQuery, LISTING_CAP};
+use super::{BranchQuery, Lookup, Lore, LoreError, RepositoryId, TreeEntry, TreeQuery, LISTING_CAP};
 use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_gateway::FakeGateway;
-use crate::fake_issuer::{FakeIssuer, HANDLE, LIST_TOKEN_PREFIX, REPO_DENIED};
+use crate::fake_issuer::{FakeIssuer, HANDLE, REPO_DENIED};
 use crate::session::{random_token, Login, Session};
 use crate::Portal;
 
@@ -115,11 +115,6 @@ fn stocked() -> FakeLore {
     fake
 }
 
-/// A list-only token, the one bearer the fake's `RepositoryList` lists to.
-fn list_token() -> String {
-    format!("{LIST_TOKEN_PREFIX}t")
-}
-
 fn seen(method: &'static str, partition: Option<&RepositoryId>, bearer: &str) -> Seen {
     Seen { method, partition: partition.map(|id| id.0.to_vec()), bearer: Some(format!("Bearer {bearer}")) }
 }
@@ -131,35 +126,6 @@ fn a_repository_id_is_32_lowercase_hex_digits() {
     for bad in ["0123456789ABCDEF0123456789ABCDEF", "0123456789abcdef", "0123456789abcdef0123456789abcdeg", ""] {
         assert_eq!(RepositoryId::parse(bad), None, "{bad}");
     }
-}
-
-#[tokio::test]
-async fn the_list_carries_its_token_and_no_partition() {
-    let fake = stocked();
-    let lore = lore_at(fake.serve(None).await);
-
-    let listed = lore.repositories(&list_token()).await.unwrap();
-    let game = ListedRepository {
-        id: REPO,
-        name: "game".to_string(),
-        description: "the game".to_string(),
-        default_branch: "main".to_string(),
-        public: false,
-        actions: Vec::new(),
-    };
-    assert_eq!(listed.entries, vec![game], "an id that is not 16 bytes is skipped");
-    assert!(!listed.cut);
-    assert_eq!(fake.seen(), vec![seen("RepositoryList", None, &list_token())]);
-}
-
-#[tokio::test]
-async fn the_fake_refuses_to_list_to_a_login_token_as_loreserver_does() {
-    let fake = stocked();
-    let lore = lore_at(fake.serve(None).await);
-
-    let refused = lore.repositories("login-token").await.expect_err("a login token lists nothing");
-    assert!(matches!(BrowseError::from(refused), BrowseError::Failed(_)));
-    assert_eq!(fake.seen(), vec![seen("RepositoryList", None, "login-token")]);
 }
 
 #[tokio::test]
@@ -285,11 +251,6 @@ async fn only_a_mount_of_the_browsed_repository_is_a_link_and_no_linked_node_is_
     assert!(matches!(readme, Ok(Lookup::Missing)), "{readme:?}");
 }
 
-/// A 16-byte repository id numbered `i`.
-fn numbered(i: usize) -> Bytes {
-    Bytes::copy_from_slice(&(i as u128).to_be_bytes())
-}
-
 #[tokio::test]
 async fn every_listing_keeps_the_cap_whole_and_cuts_one_more() {
     let fake = FakeLore::default();
@@ -298,7 +259,6 @@ async fn every_listing_keeps_the_cap_whole_and_cuts_one_more() {
         let cut = count > LISTING_CAP;
         {
             let mut state = fake.state.lock().unwrap();
-            state.public = (0..count).map(|i| Repository { id: numbered(i), ..Default::default() }).collect();
             state.branches = (0..count).map(|i| branch(b"id", &format!("b{i}"))).collect();
             // A linked repository's nodes count for nothing.
             state.tree = vec![tree_answer(Payload::Node(tree_node("lib/x", NodeType::File, 1)))];
@@ -306,8 +266,6 @@ async fn every_listing_keeps_the_cap_whole_and_cuts_one_more() {
             state.tree.extend(own);
         }
 
-        let repositories = lore.repositories(&list_token()).await.unwrap();
-        assert_eq!((repositories.entries.len(), repositories.cut), (LISTING_CAP, cut), "repositories of {count}");
         let branches = lore.branches(&REPO, TOKEN).await.unwrap();
         assert_eq!((branches.entries.len(), branches.cut), (LISTING_CAP, cut), "branches of {count}");
         assert_eq!(branches.entries.last().unwrap().name, format!("b{}", LISTING_CAP - 1));
@@ -330,7 +288,6 @@ async fn permission_denied_and_not_found_are_not_found_and_unavailable_is_the_re
     ] {
         fake.state.lock().unwrap().refuse = Some(code);
         let answers = [
-            lore.repositories("login-token").await.map(drop),
             lore.branches(&REPO, TOKEN).await.map(drop),
             lore.branch(&REPO, TOKEN, BranchQuery::Name("main".to_string())).await.map(drop),
             lore.tree(&REPO, TOKEN, pinned()).await.map(drop),
@@ -453,7 +410,7 @@ async fn a_server_that_is_down_is_the_retry_page() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     drop(listener);
-    let answer = tokio::time::timeout(Duration::from_secs(30), lore_at(addr).repositories("t")).await.expect("bounded");
+    let answer = tokio::time::timeout(Duration::from_secs(30), lore_at(addr).branches(&REPO, TOKEN)).await.expect("bounded");
     let error = answer.expect_err("nobody listens");
     assert!(matches!(BrowseError::from(error), BrowseError::Unavailable(_)));
 }
@@ -476,7 +433,7 @@ async fn a_dial_that_times_out_is_the_retry_page() {
     let timeouts = Timeouts { connect: Duration::from_millis(200), request: Duration::from_secs(10) };
     let lore = Lore::new(&url, Some(&ca_file), timeouts).unwrap();
 
-    let answer = tokio::time::timeout(Duration::from_secs(30), lore.repositories("t")).await.expect("bounded");
+    let answer = tokio::time::timeout(Duration::from_secs(30), lore.branches(&REPO, TOKEN)).await.expect("bounded");
     let _ = std::fs::remove_file(&ca_file);
     held.abort();
     let error = answer.expect_err("the handshake never finishes");
@@ -518,11 +475,11 @@ async fn https_is_verified_against_the_configured_ca() {
     std::fs::write(&trusted, ca).unwrap();
     std::fs::write(&untrusted, other_ca).unwrap();
 
-    let read = Lore::new(&url, Some(&trusted), Timeouts::DEFAULT).unwrap().repositories(&list_token()).await;
-    let refused = Lore::new(&url, Some(&untrusted), Timeouts::DEFAULT).unwrap().repositories(&list_token()).await;
+    let read = Lore::new(&url, Some(&trusted), Timeouts::DEFAULT).unwrap().branches(&REPO, TOKEN).await;
+    let refused = Lore::new(&url, Some(&untrusted), Timeouts::DEFAULT).unwrap().branches(&REPO, TOKEN).await;
     let _ = std::fs::remove_file(&trusted);
     let _ = std::fs::remove_file(&untrusted);
-    assert_eq!(read.unwrap().entries.len(), 1);
+    assert_eq!(read.unwrap().entries.len(), 2);
     assert!(refused.is_err(), "a server the CA did not sign is refused");
     assert_eq!(fake.seen().len(), 1, "the refused handshake made no call");
 }

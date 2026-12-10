@@ -1,7 +1,7 @@
 //! The portal's client of Swarog's lore player ops (`api/lore/api/src/lib.rs`, `lore.Player`): JSON
 //! over HTTP to the gateway's front door, every op a `POST /lore/...` with its arguments in the body.
-//! Each call carries the portal's API key as `X-Api-Key` and the signed-in user's access token as its
-//! bearer; neither ever reaches a log or an error's text. An answer's status maps to an [`OpError`].
+//! Each call carries the portal's API key as `X-Api-Key` and, but for `lore.publicList`, the signed-in
+//! user's access token as its bearer; neither ever reaches a log or an error's text. An answer's status maps to an [`OpError`].
 
 use reqwest::header::{HeaderValue, AUTHORIZATION};
 use reqwest::StatusCode;
@@ -17,7 +17,7 @@ use crate::reasons::REASON_TEXT;
 /// The header the gateway reads the API key from.
 pub(crate) const API_KEY_HEADER: &str = "x-api-key";
 
-/// The `limit` of one `lore.list` page: the op's own clamp.
+/// The `limit` of one `lore.list` or `lore.publicList` page: the ops' own clamp.
 pub(crate) const LIST_PAGE: u32 = 100;
 
 /// Why an op gave no answer.
@@ -76,6 +76,11 @@ struct Repository {
     id: String,
     name: String,
     actions: Vec<String>,
+    description: Option<String>,
+    default_branch: Option<String>,
+    last_push_at: Option<String>,
+    last_push_handle: Option<String>,
+    locks: Option<u32>,
 }
 
 /// The answer of `lore.create`.
@@ -137,26 +142,23 @@ impl Gateway {
     }
 
     /// Calls the op at `path` (relative to the gateway, no leading `/`) with `body`, as the user
-    /// whose access token is `bearer`, and decodes its answer.
-    async fn call<T: DeserializeOwned>(&self, path: &str, bearer: &str, body: &serde_json::Value) -> Result<T, OpError> {
+    /// whose access token is `bearer` (none: the API key alone), and decodes its answer.
+    async fn call<T: DeserializeOwned>(&self, path: &str, bearer: Option<&str>, body: &serde_json::Value) -> Result<T, OpError> {
         let response = self.send(path, bearer, body).await?;
         response.json::<T>().await.map_err(|e| OpError::Failed(format!("{path}: {e}")))
     }
 
     /// Calls the op at `path` as [`Gateway::call`] does; a success answer's body is not read.
-    async fn send(&self, path: &str, bearer: &str, body: &serde_json::Value) -> Result<reqwest::Response, OpError> {
+    async fn send(&self, path: &str, bearer: Option<&str>, body: &serde_json::Value) -> Result<reqwest::Response, OpError> {
         let url = self.base.join(path).map_err(|e| OpError::Failed(format!("the op path {path}: {e}")))?;
-        let mut authorization = HeaderValue::from_str(&format!("Bearer {bearer}"))
-            .map_err(|_| OpError::Failed("the session's access token is not a header value".to_string()))?;
-        authorization.set_sensitive(true);
-        let response = self
-            .http
-            .post(url)
-            .header(API_KEY_HEADER, self.api_key.clone())
-            .header(AUTHORIZATION, authorization)
-            .json(body)
-            .send()
-            .await?;
+        let mut request = self.http.post(url).header(API_KEY_HEADER, self.api_key.clone());
+        if let Some(bearer) = bearer {
+            let mut authorization = HeaderValue::from_str(&format!("Bearer {bearer}"))
+                .map_err(|_| OpError::Failed("the session's access token is not a header value".to_string()))?;
+            authorization.set_sensitive(true);
+            request = request.header(AUTHORIZATION, authorization);
+        }
+        let response = request.json(body).send().await?;
         let status = response.status();
         if status.is_success() {
             return Ok(response);
@@ -182,27 +184,45 @@ impl Gateway {
     }
 
     /// The repositories the user whose access token is `bearer` can read (`lore.list`), paged to
-    /// the end, kept up to [`LISTING_CAP`]. The op names no description nor default branch, so those
-    /// are empty. An id that is not 32 lowercase hex digits is skipped.
+    /// the end, kept up to [`LISTING_CAP`]. An id that is not 32 lowercase hex digits is skipped.
     pub(crate) async fn repositories(&self, bearer: &str) -> Result<Listing<ListedRepository>, OpError> {
+        self.listing("lore/repositories/list", Some(bearer)).await
+    }
+
+    /// The repositories Lore's anonymous client can read (`lore.publicList`, the API key alone),
+    /// paged and kept as [`Gateway::repositories`] does; every row is marked public.
+    pub(crate) async fn public_repositories(&self) -> Result<Listing<ListedRepository>, OpError> {
+        let mut listing = self.listing("lore/public/repositories/list", None).await?;
+        for entry in &mut listing.entries {
+            entry.public = true;
+        }
+        Ok(listing)
+    }
+
+    /// The pages of the list op at `path` read to the end, as the user whose access token is
+    /// `bearer` when given, kept up to [`LISTING_CAP`].
+    async fn listing(&self, path: &str, bearer: Option<&str>) -> Result<Listing<ListedRepository>, OpError> {
         let mut listing = Listing::default();
         let mut cursor = String::new();
         // The pages a full listing needs, plus one; a list still going past them is cut.
         for _ in 0..=LISTING_CAP / LIST_PAGE as usize {
             let body = serde_json::json!({ "cursor": cursor, "limit": LIST_PAGE });
-            let page: RepositoryPage = self.call("lore/repositories/list", bearer, &body).await?;
+            let page: RepositoryPage = self.call(path, bearer, &body).await?;
             for repository in page.repositories {
                 let Some(id) = RepositoryId::parse(&repository.id) else {
-                    tracing::warn!("lore.list answered a repository id that is not 32 hex digits; skipped");
+                    tracing::warn!("{path} answered a repository id that is not 32 hex digits; skipped");
                     continue;
                 };
                 let entry = ListedRepository {
                     id,
                     name: repository.name,
-                    description: String::new(),
-                    default_branch: String::new(),
+                    description: repository.description.unwrap_or_default(),
+                    default_branch: repository.default_branch.unwrap_or_default(),
                     public: false,
                     actions: repository.actions,
+                    last_push_at: repository.last_push_at,
+                    last_push_handle: repository.last_push_handle,
+                    locks: repository.locks,
                 };
                 if !listing.keep(entry) {
                     return Ok(listing);
@@ -227,7 +247,7 @@ impl Gateway {
         public: bool,
     ) -> Result<Created, OpError> {
         let body = serde_json::json!({ "name": name, "description": description, "public": public });
-        self.call("lore/repositories", bearer, &body).await
+        self.call("lore/repositories", Some(bearer), &body).await
     }
 
     /// Deletes the repository `id` (`lore.delete`) as the user whose access token is `bearer`;
@@ -235,14 +255,14 @@ impl Gateway {
     pub(crate) async fn delete(&self, bearer: &str, id: &RepositoryId, confirm_name: &str) -> Result<(), OpError> {
         let path = format!("lore/repositories/{}/delete", id.hex());
         let body = serde_json::json!({ "confirm_name": confirm_name });
-        self.send(&path, bearer, &body).await.map(drop)
+        self.send(&path, Some(bearer), &body).await.map(drop)
     }
 
     /// The members of repository `id` and the roles the caller may give (`lore.members`), as the
     /// user whose access token is `bearer`.
     pub(crate) async fn members(&self, bearer: &str, id: &RepositoryId) -> Result<Members, OpError> {
         let path = format!("lore/repositories/{}/members/list", id.hex());
-        self.call(&path, bearer, &serde_json::json!({})).await
+        self.call(&path, Some(bearer), &serde_json::json!({})).await
     }
 
     /// Gives the player whose handle is `handle` the role `role` on repository `id`
@@ -250,7 +270,7 @@ impl Gateway {
     pub(crate) async fn add_member(&self, bearer: &str, id: &RepositoryId, handle: &str, role: &str) -> Result<(), OpError> {
         let path = format!("lore/repositories/{}/members", id.hex());
         let body = serde_json::json!({ "handle": handle, "role": role });
-        self.send(&path, bearer, &body).await.map(drop)
+        self.send(&path, Some(bearer), &body).await.map(drop)
     }
 
     /// Changes the role of member `player` on repository `id` from `shown_role`, the role the page
@@ -265,7 +285,7 @@ impl Gateway {
     ) -> Result<(), OpError> {
         let path = format!("lore/repositories/{}/members/change", id.hex());
         let body = serde_json::json!({ "player": player, "role": role, "shown_role": shown_role });
-        self.send(&path, bearer, &body).await.map(drop)
+        self.send(&path, Some(bearer), &body).await.map(drop)
     }
 
     /// Takes the role `shown_role`, the one the page showed, of member `player` on repository `id`
@@ -279,7 +299,7 @@ impl Gateway {
     ) -> Result<(), OpError> {
         let path = format!("lore/repositories/{}/members/remove", id.hex());
         let body = serde_json::json!({ "player": player, "shown_role": shown_role });
-        self.send(&path, bearer, &body).await.map(drop)
+        self.send(&path, Some(bearer), &body).await.map(drop)
     }
 
     /// Protects (`protected`) or unprotects the branch named `branch` of repository `id`
@@ -287,7 +307,7 @@ impl Gateway {
     pub(crate) async fn protect(&self, bearer: &str, id: &RepositoryId, branch: &str, protected: bool) -> Result<(), OpError> {
         let path = format!("lore/repositories/{}/protect", id.hex());
         let body = serde_json::json!({ "branch": branch, "protected": protected });
-        self.send(&path, bearer, &body).await.map(drop)
+        self.send(&path, Some(bearer), &body).await.map(drop)
     }
 
     /// Makes repository `id` public (`public`) or private from `shown_public`, the visibility the
@@ -301,7 +321,7 @@ impl Gateway {
     ) -> Result<(), OpError> {
         let path = format!("lore/repositories/{}/visibility", id.hex());
         let body = serde_json::json!({ "public": public, "shown_public": shown_public });
-        self.send(&path, bearer, &body).await.map(drop)
+        self.send(&path, Some(bearer), &body).await.map(drop)
     }
 }
 

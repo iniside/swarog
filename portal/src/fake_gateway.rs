@@ -1,6 +1,7 @@
 //! A fake Swarog gateway in-process over loopback HTTP/1: `POST /lore/repositories/list` answering
 //! the repositories of a fake loreserver's state (`repositories`, the signed-in user's) as `lore.list`
-//! pages, `POST /lore/repositories` (`lore.create`), `POST /lore/repositories/{id}/delete`
+//! pages, `POST /lore/public/repositories/list` its `public` ones as `lore.publicList` pages,
+//! `POST /lore/repositories` (`lore.create`), `POST /lore/repositories/{id}/delete`
 //! (`lore.delete`), `POST /lore/repositories/{id}/members/list` (`lore.members`) and the member
 //! writes `POST /lore/repositories/{id}/members`, `.../members/change` and `.../members/remove`
 //! (`lore.addMember`, `lore.changeMember`, `lore.removeMember`), `.../protect` (`lore.protect`) and
@@ -15,6 +16,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
+use lore_wire::lore::model::v1::Repository;
 use tokio::net::TcpListener;
 
 use crate::gateway::API_KEY_HEADER;
@@ -38,6 +40,10 @@ pub(crate) struct State {
     pub(crate) page: usize,
     /// The caller's actions on every listed repository; none set answers `["read"]`.
     pub(crate) actions: Option<Vec<String>>,
+    /// Fields added to every row of both lists (`last_push_at`, `locks`, ...).
+    pub(crate) row: serde_json::Map<String, serde_json::Value>,
+    /// `lore.publicList` answers this status, with `body` as its text.
+    pub(crate) public_status: Option<(StatusCode, String)>,
     /// Every create, delete, member write, protect and visibility write answers this status, with `body` as its text.
     pub(crate) write_status: Option<(StatusCode, String)>,
     /// A create's `visibility`; none set answers what the create asked for.
@@ -50,11 +56,11 @@ pub(crate) struct State {
 #[derive(Clone)]
 pub(crate) struct FakeGateway {
     pub(crate) state: Arc<Mutex<State>>,
-    lore: FakeLore,
+    pub(crate) lore: FakeLore,
 }
 
 impl FakeGateway {
-    /// A gateway whose `lore.list` answers `lore`'s `repositories`.
+    /// A gateway whose `lore.list` answers `lore`'s `repositories` and `lore.publicList` its `public`.
     pub(crate) fn over(lore: &FakeLore) -> FakeGateway {
         FakeGateway { state: Arc::default(), lore: lore.clone() }
     }
@@ -67,6 +73,7 @@ impl FakeGateway {
     pub(crate) async fn serve(&self) -> SocketAddr {
         let app = Router::new()
             .route("/lore/repositories/list", post(list))
+            .route("/lore/public/repositories/list", post(public_list))
             .route("/lore/repositories", post(create))
             .route("/lore/repositories/{id}/delete", post(delete))
             .route("/lore/repositories/{id}/members/list", post(members))
@@ -170,32 +177,68 @@ async fn write(
 
 async fn list(Extract(fake): Extract<FakeGateway>, headers: HeaderMap, Json(body): Json<serde_json::Value>) -> Response {
     let status = record(&fake, "/lore/repositories/list".to_string(), &headers, &body);
-    let (page, actions) = {
-        let state = fake.state.lock().unwrap();
-        (state.page, state.actions.clone().unwrap_or_else(|| vec!["read".to_string()]))
-    };
     if let Some((status, text)) = status {
         return (status, text).into_response();
     }
-    let ids: Vec<(String, String)> = fake
-        .lore
-        .state
-        .lock()
-        .unwrap()
-        .repositories
+    let actions = fake.state.lock().unwrap().actions.clone().unwrap_or_else(|| vec!["read".to_string()]);
+    let repositories = fake.lore.state.lock().unwrap().repositories.clone();
+    let rows = repositories
         .iter()
-        .filter_map(|r| <[u8; 16]>::try_from(r.id.as_ref()).ok().map(|id| (RepositoryId(id).hex(), r.name.clone())))
+        .filter_map(|r| hex(r).map(|id| serde_json::json!({ "id": id, "name": r.name, "actions": actions })))
         .collect();
+    page(&fake, rows, &body)
+}
+
+/// `lore.publicList`: the fake loreserver's `public` repositories, each with its description and
+/// default branch, no action and no pusher id.
+async fn public_list(
+    Extract(fake): Extract<FakeGateway>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let status = record(&fake, "/lore/public/repositories/list".to_string(), &headers, &body);
+    let public_status = fake.state.lock().unwrap().public_status.clone();
+    if let Some((status, text)) = status.or(public_status) {
+        return (status, text).into_response();
+    }
+    let public = fake.lore.state.lock().unwrap().public.clone();
+    let rows = public
+        .iter()
+        .filter_map(|r| {
+            let id = hex(r)?;
+            Some(serde_json::json!({
+                "id": id,
+                "name": r.name,
+                "actions": [],
+                "description": r.description,
+                "default_branch": r.default_branch_name,
+            }))
+        })
+        .collect();
+    page(&fake, rows, &body)
+}
+
+/// `r`'s id as 32 hex digits; `None` for an id that is not 16 bytes.
+fn hex(r: &Repository) -> Option<String> {
+    <[u8; 16]>::try_from(r.id.as_ref()).ok().map(|id| RepositoryId(id).hex())
+}
+
+/// The page of `rows` the request `body` asks for, each with the fake's added fields.
+fn page(fake: &FakeGateway, mut rows: Vec<serde_json::Value>, body: &serde_json::Value) -> Response {
+    let (bound, extra) = {
+        let state = fake.state.lock().unwrap();
+        (state.page, state.row.clone())
+    };
+    for row in &mut rows {
+        row.as_object_mut().unwrap().extend(extra.clone());
+    }
     let start: usize = body["cursor"].as_str().unwrap_or_default().parse().unwrap_or(0);
     let mut limit = body["limit"].as_u64().unwrap_or(0) as usize;
-    if page > 0 {
-        limit = limit.min(page);
+    if bound > 0 {
+        limit = limit.min(bound);
     }
-    let end = (start + limit).min(ids.len());
-    let repositories: Vec<_> = ids[start.min(end)..end]
-        .iter()
-        .map(|(id, name)| serde_json::json!({ "id": id, "name": name, "actions": actions }))
-        .collect();
-    let next = if end < ids.len() { end.to_string() } else { String::new() };
+    let end = (start + limit).min(rows.len());
+    let next = if end < rows.len() { end.to_string() } else { String::new() };
+    let repositories = rows[start.min(end)..end].to_vec();
     Json(serde_json::json!({ "repositories": repositories, "next": next })).into_response()
 }
