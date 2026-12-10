@@ -93,6 +93,11 @@ mod tests {
         ("MALFORMED_DESCRIPTION", portal::MALFORMED_DESCRIPTION, super::MALFORMED_DESCRIPTION),
         ("PUBLIC_NOT_CONFIGURED", portal::PUBLIC_NOT_CONFIGURED, super::PUBLIC_NOT_CONFIGURED),
         ("NAME_MISMATCH", portal::NAME_MISMATCH, super::NAME_MISMATCH),
+        ("UNKNOWN_HANDLE", portal::UNKNOWN_HANDLE, super::UNKNOWN_HANDLE),
+        ("ALREADY_MEMBER", portal::ALREADY_MEMBER, super::ALREADY_MEMBER),
+        ("ROLE_NOT_HELD", portal::ROLE_NOT_HELD, super::ROLE_NOT_HELD),
+        ("MEMBER_CHANGED", portal::MEMBER_CHANGED, super::MEMBER_CHANGED),
+        ("LAST_OWNER", portal::LAST_OWNER, super::LAST_OWNER),
     ];
 
     /// The names of the `&str` constants `source` declares, in order. Any other line declaring a

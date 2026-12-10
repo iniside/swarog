@@ -61,7 +61,7 @@ type Case = (StatusCode, fn(&OpError) -> bool);
 async fn each_refusing_status_is_its_error_and_no_error_names_a_secret() {
     let cases: [Case; 7] = [
         (StatusCode::UNAUTHORIZED, |e| matches!(e, OpError::Unauthorized)),
-        (StatusCode::FORBIDDEN, |e| matches!(e, OpError::Forbidden)),
+        (StatusCode::FORBIDDEN, |e| matches!(e, OpError::Forbidden(text) if text == "LAST_OWNER")),
         (StatusCode::NOT_FOUND, |e| matches!(e, OpError::NotFound)),
         (StatusCode::BAD_REQUEST, |e| matches!(e, OpError::Invalid(text) if text == "LAST_OWNER")),
         (StatusCode::CONFLICT, |e| matches!(e, OpError::Conflict(text) if text == "LAST_OWNER")),

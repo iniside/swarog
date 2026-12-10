@@ -17,3 +17,18 @@ pub(crate) const PUBLIC_NOT_CONFIGURED: &str = "Anonymous browsing is not config
      on the lore module, so every repository stays private.";
 /// `lore.delete`, Invalid: `confirm_name` is not the repository's name.
 pub(crate) const NAME_MISMATCH: &str = "lore: confirm_name does not match the repository name";
+/// `lore.addMember`, Invalid: no player has the handle.
+pub(crate) const UNKNOWN_HANDLE: &str = "lore: no player has that handle";
+/// `lore.addMember`, Conflict: the player already holds a role on the repository.
+pub(crate) const ALREADY_MEMBER: &str = "lore: that player already holds a role on this repository; reload the \
+     members to change it";
+/// `lore.addMember` and `lore.changeMember`, Forbidden: the role holds an action the caller does
+/// not hold on the repository.
+pub(crate) const ROLE_NOT_HELD: &str = "lore: the role has actions you do not hold on the repository";
+/// `lore.changeMember` and `lore.removeMember`, Conflict: the member's role is not the one the
+/// page showed, or the player holds none.
+pub(crate) const MEMBER_CHANGED: &str = "lore: that member's role changed since the members were shown; reload \
+     the members and try again";
+/// `lore.changeMember` and `lore.removeMember`, Conflict: no player would hold owner afterwards.
+pub(crate) const LAST_OWNER: &str = "lore: that member is the repository's last owner; give another member a role \
+     holding owner first, or delete the repository";

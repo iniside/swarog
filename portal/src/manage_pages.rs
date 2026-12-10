@@ -1,5 +1,6 @@
 //! The repository management routes, every one behind a signed-in session: the New repository page
-//! and its create (`lore.create`), a repository's Settings tab and its delete (`lore.delete`). Each
+//! and its create (`lore.create`), a repository's Settings tab with its members (`lore.members`,
+//! `lore.addMember`, `lore.changeMember`, `lore.removeMember`) and its delete (`lore.delete`). Each
 //! POST carries the session's CSRF token, checked before anything is read or called; every rule is
 //! the op's, the page only renders its answer.
 
@@ -14,24 +15,31 @@ use serde::{Deserialize, Serialize};
 
 use crate::auth::routes::same;
 use crate::browse_pages::{self, failed, page, user};
-use crate::gateway::{OpError, Visibility};
+use crate::gateway::{Members, OpError, Visibility};
 use crate::lore::browse::BrowseError;
 use crate::lore::RepositoryId;
 use crate::pages::RepoView;
-use crate::reasons::{MALFORMED_DESCRIPTION, MALFORMED_NAME, NAME_MISMATCH, NAME_TAKEN, PUBLIC_NOT_CONFIGURED};
+use crate::reasons::{
+    ALREADY_MEMBER, LAST_OWNER, MALFORMED_DESCRIPTION, MALFORMED_NAME, MEMBER_CHANGED, NAME_MISMATCH, NAME_TAKEN,
+    PUBLIC_NOT_CONFIGURED, ROLE_NOT_HELD, UNKNOWN_HANDLE,
+};
 use crate::session::Session;
 use crate::views::User;
 use crate::Portal;
 
-/// `GET`/`POST /new`, `GET /r/{id}/settings` and `POST /r/{id}/delete`.
+/// `GET`/`POST /new`, `GET /r/{id}/settings`, `POST /r/{id}/members`, `POST
+/// /r/{id}/members/change`, `POST /r/{id}/members/remove` and `POST /r/{id}/delete`.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
     Router::new()
         .route("/new", get(new_page).post(create))
         .route("/r/{id}/settings", get(settings))
+        .route("/r/{id}/members", axum::routing::post(add_member))
+        .route("/r/{id}/members/change", axum::routing::post(change_member))
+        .route("/r/{id}/members/remove", axum::routing::post(remove_member))
         .route("/r/{id}/delete", axum::routing::post(delete))
 }
 
-/// One banner of the New repository page: `lead`, then `name` in mono, then `tail`.
+/// One banner of a form: `lead`, then `name` in mono, then `tail`.
 #[derive(Serialize)]
 struct Banner {
     class: &'static str,
@@ -64,9 +72,46 @@ struct SettingsPage {
     tab: &'static str,
     /// The caller holds `owner` there, which `lore.delete` needs: the danger zone is drawn.
     owns: bool,
+    members: Vec<MemberRow>,
+    /// The roles the caller may give, as `lore.members` answered them.
+    grantable: Vec<String>,
+    /// The banner of a refused change or remove.
+    member_banner: Option<Banner>,
+    /// The banner of a refused add.
+    add_banner: Option<Banner>,
+    /// The handle the add form was sent with.
+    add_handle: String,
+    /// The role the add form selects.
+    add_role: String,
     /// The delete form's error banner.
     error: Option<String>,
     /// The name the delete form was sent with.
+    confirm: String,
+}
+
+/// One member row of the Settings tab.
+#[derive(Serialize)]
+struct MemberRow {
+    player: String,
+    handle: String,
+    role: String,
+    /// The badge class of `role`.
+    badge: &'static str,
+    /// The member is the signed-in user.
+    you: bool,
+    /// The Change role choices: the grantable roles, and `role` after them when it is not one.
+    choices: Vec<String>,
+}
+
+/// What the Settings tab's forms show besides the op answers: a refusal's banner and the values
+/// sent.
+#[derive(Default)]
+struct Forms {
+    member_banner: Option<Banner>,
+    add_banner: Option<Banner>,
+    add_handle: String,
+    add_role: String,
+    delete_error: Option<String>,
     confirm: String,
 }
 
@@ -77,6 +122,25 @@ struct NewForm {
     name: String,
     description: String,
     visibility: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AddMemberForm {
+    csrf: Option<String>,
+    handle: String,
+    role: String,
+}
+
+/// The form of a member row: Change role sends `role`, Remove the same form to another action.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct MemberForm {
+    csrf: Option<String>,
+    player: String,
+    role: String,
+    /// The role the row showed.
+    shown_role: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -127,7 +191,7 @@ fn create_refused(error: &OpError, name: &str) -> Option<(StatusCode, Banner)> {
         OpError::Invalid(reason) if reason == PUBLIC_NOT_CONFIGURED => {
             (StatusCode::BAD_REQUEST, Banner::err("Public repositories are not available on this server."))
         }
-        OpError::Forbidden => (StatusCode::FORBIDDEN, Banner::err("You are not allowed to create repositories.")),
+        OpError::Forbidden(_) => (StatusCode::FORBIDDEN, Banner::err("You are not allowed to create repositories.")),
         OpError::Unavailable(_) => (
             StatusCode::SERVICE_UNAVAILABLE,
             Banner::err("Repository creation is unavailable right now. Try again later."),
@@ -195,16 +259,40 @@ async fn create(
     response
 }
 
-/// The Settings tab of `id` with the delete form's `error` and `confirm` name, answered with
-/// `status`; a caller without `admin` or `owner` there finds no such page.
-async fn settings_page(
-    portal: &Portal,
-    session: &Session,
-    id: &str,
-    error: Option<String>,
-    confirm: String,
-    status: StatusCode,
-) -> Response {
+/// The badge class of a member's `role`.
+fn badge(role: &str) -> &'static str {
+    match role {
+        "viewer" | "developer" => "plain",
+        "lead" => "accent",
+        _ => "ok",
+    }
+}
+
+/// The member rows of `members` for the user whose handle is `handle`.
+fn member_rows(members: &Members, handle: &str) -> Vec<MemberRow> {
+    members
+        .members
+        .iter()
+        .map(|member| {
+            let mut choices = members.grantable.clone();
+            if !choices.contains(&member.role) {
+                choices.push(member.role.clone());
+            }
+            MemberRow {
+                player: member.player.clone(),
+                handle: member.handle.clone(),
+                role: member.role.clone(),
+                badge: badge(&member.role),
+                you: member.handle == handle,
+                choices,
+            }
+        })
+        .collect()
+}
+
+/// The Settings tab of `id` with its members and `forms`, answered with `status`; a caller
+/// without `admin` or `owner` there finds no such page.
+async fn settings_page(portal: &Portal, session: &Session, id: &str, forms: Forms, status: StatusCode) -> Response {
     let opened = match browse_pages::open(portal, Some(session), id).await {
         Ok(opened) => opened,
         Err(error) => return failed(portal, Some(session), &error),
@@ -213,6 +301,22 @@ async fn settings_page(
         tracing::warn!("the Settings tab of {id} refused: the caller holds neither admin nor owner there");
         return failed(portal, Some(session), &BrowseError::NotFound);
     }
+    let Some(repository) = RepositoryId::parse(id) else {
+        return failed(portal, Some(session), &BrowseError::NotFound);
+    };
+    let token = session.login.lock().await.access_token.clone();
+    let members = match portal.gateway.members(&token, &repository).await {
+        Ok(members) => members,
+        Err(error) => return failed(portal, Some(session), &BrowseError::from(error)),
+    };
+    // The role the add form selects: the one it was sent with, else developer when grantable.
+    let add_role = if !forms.add_role.is_empty() {
+        forms.add_role
+    } else if members.grantable.iter().any(|role| role == "developer") {
+        "developer".to_string()
+    } else {
+        members.grantable.first().cloned().unwrap_or_default()
+    };
     let repo = opened.view(portal);
     let owns = opened.owns();
     let model = SettingsPage {
@@ -221,8 +325,14 @@ async fn settings_page(
         repo,
         tab: "settings",
         owns,
-        error,
-        confirm,
+        members: member_rows(&members, &session.handle),
+        grantable: members.grantable,
+        member_banner: forms.member_banner,
+        add_banner: forms.add_banner,
+        add_handle: forms.add_handle,
+        add_role,
+        error: forms.delete_error,
+        confirm: forms.confirm,
     };
     let mut response = page(portal, "repo-settings.html", &model);
     if response.status() == StatusCode::OK {
@@ -239,7 +349,163 @@ async fn settings(
     let Some(session) = session else {
         return Redirect::to("/login").into_response();
     };
-    settings_page(&portal, &session, &id, None, String::new(), StatusCode::OK).await
+    settings_page(&portal, &session, &id, Forms::default(), StatusCode::OK).await
+}
+
+/// The banner refusing to give `role`.
+fn may_not_grant(role: &str) -> Banner {
+    Banner {
+        class: "err",
+        lead: "You may not grant ",
+        name: Some(role.to_string()),
+        tail: ": it holds actions you do not hold.".to_string(),
+    }
+}
+
+/// The banner and status of a refused add; `None` for an error that is the error page.
+fn add_refused(error: &OpError, handle: &str, role: &str) -> Option<(StatusCode, Banner)> {
+    Some(match error {
+        OpError::Invalid(reason) if reason == UNKNOWN_HANDLE => {
+            let banner = Banner {
+                class: "err",
+                lead: "No account has the handle ",
+                name: Some(handle.to_string()),
+                tail: ".".to_string(),
+            };
+            (StatusCode::BAD_REQUEST, banner)
+        }
+        OpError::Conflict(reason) if reason == ALREADY_MEMBER => {
+            let banner = Banner {
+                class: "err",
+                lead: "",
+                name: Some(handle.to_string()),
+                tail: " is already a member of this repository.".to_string(),
+            };
+            (StatusCode::CONFLICT, banner)
+        }
+        OpError::Forbidden(reason) if reason == ROLE_NOT_HELD => (StatusCode::FORBIDDEN, may_not_grant(role)),
+        _ => return None,
+    })
+}
+
+/// The banner and status of a refused change (`role` is the role asked for) or remove (`None`);
+/// `None` for an error that is the error page.
+fn member_refused(error: &OpError, role: Option<&str>) -> Option<(StatusCode, Banner)> {
+    Some(match (error, role) {
+        (OpError::Forbidden(reason), Some(role)) if reason == ROLE_NOT_HELD => {
+            (StatusCode::FORBIDDEN, may_not_grant(role))
+        }
+        (OpError::Conflict(reason), _) if reason == LAST_OWNER => {
+            (StatusCode::CONFLICT, Banner::err("The last holder of owner cannot be removed or demoted."))
+        }
+        (OpError::Conflict(reason), _) if reason == MEMBER_CHANGED => (
+            StatusCode::CONFLICT,
+            Banner::err("The member's role changed since you loaded this page. Reload and try again."),
+        ),
+        _ => return None,
+    })
+}
+
+/// The session of a member write and the repository its URL names; `Err` is the answer: sign-in,
+/// a CSRF refusal or not found.
+fn member_write(
+    portal: &Portal,
+    session: Option<Arc<Session>>,
+    csrf: Option<&str>,
+    id: &str,
+    what: &str,
+) -> Result<(Arc<Session>, RepositoryId), Box<Response>> {
+    let Some(session) = session else {
+        return Err(Box::new(Redirect::to("/login").into_response()));
+    };
+    if !csrf_ok(&session, csrf) {
+        tracing::warn!("{what} refused: the form does not carry the session's CSRF token");
+        return Err(Box::new(StatusCode::FORBIDDEN.into_response()));
+    }
+    let Some(repository) = RepositoryId::parse(id) else {
+        tracing::warn!("the repository id {id:?} in the URL is not a repository id");
+        return Err(Box::new(failed(portal, Some(&session), &BrowseError::NotFound)));
+    };
+    Ok((session, repository))
+}
+
+/// Gives the handle the form names the role it chose and goes back to the Settings tab; a refusal
+/// is the Settings tab again with its banner on the add form and the values sent.
+async fn add_member(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Option<Arc<Session>>>,
+    Path(id): Path<String>,
+    Form(form): Form<AddMemberForm>,
+) -> Response {
+    let (session, repository) = match member_write(&portal, session, form.csrf.as_deref(), &id, "add member") {
+        Ok(write) => write,
+        Err(response) => return *response,
+    };
+    let token = session.login.lock().await.access_token.clone();
+    let error = match portal.gateway.add_member(&token, &repository, &form.handle, &form.role).await {
+        Ok(()) => return Redirect::to(&format!("/r/{}/settings", repository.hex())).into_response(),
+        Err(error) => error,
+    };
+    let Some((status, banner)) = add_refused(&error, &form.handle, &form.role) else {
+        return failed(&portal, Some(&session), &BrowseError::from(error));
+    };
+    tracing::warn!("add member on {id} refused: {error}");
+    let forms = Forms { add_banner: Some(banner), add_handle: form.handle, add_role: form.role, ..Forms::default() };
+    settings_page(&portal, &session, &id, forms, status).await
+}
+
+/// Changes the row's member from the role the row showed to the one chosen and goes back to the
+/// Settings tab; a refusal is the Settings tab again with its banner on the members.
+async fn change_member(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Option<Arc<Session>>>,
+    Path(id): Path<String>,
+    Form(form): Form<MemberForm>,
+) -> Response {
+    let (session, repository) = match member_write(&portal, session, form.csrf.as_deref(), &id, "change member") {
+        Ok(write) => write,
+        Err(response) => return *response,
+    };
+    let token = session.login.lock().await.access_token.clone();
+    let changed = portal.gateway.change_member(&token, &repository, &form.player, &form.role, &form.shown_role).await;
+    member_answered(&portal, &session, &id, &repository, changed, Some(&form.role)).await
+}
+
+/// Takes the role the row showed away from its member and goes back to the Settings tab; a refusal
+/// is the Settings tab again with its banner on the members.
+async fn remove_member(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Option<Arc<Session>>>,
+    Path(id): Path<String>,
+    Form(form): Form<MemberForm>,
+) -> Response {
+    let (session, repository) = match member_write(&portal, session, form.csrf.as_deref(), &id, "remove member") {
+        Ok(write) => write,
+        Err(response) => return *response,
+    };
+    let token = session.login.lock().await.access_token.clone();
+    let removed = portal.gateway.remove_member(&token, &repository, &form.player, &form.shown_role).await;
+    member_answered(&portal, &session, &id, &repository, removed, None).await
+}
+
+/// The answer of a change (`role` is the role asked for) or a remove (`None`) that `answered`.
+async fn member_answered(
+    portal: &Portal,
+    session: &Session,
+    id: &str,
+    repository: &RepositoryId,
+    answered: Result<(), OpError>,
+    role: Option<&str>,
+) -> Response {
+    let error = match answered {
+        Ok(()) => return Redirect::to(&format!("/r/{}/settings", repository.hex())).into_response(),
+        Err(error) => error,
+    };
+    let Some((status, banner)) = member_refused(&error, role) else {
+        return failed(portal, Some(session), &BrowseError::from(error));
+    };
+    tracing::warn!("a member write on {id} refused: {error}");
+    settings_page(portal, session, id, Forms { member_banner: Some(banner), ..Forms::default() }, status).await
 }
 
 /// Deletes repository `id` when the typed name is its name and goes back to the list; a refusal
@@ -271,7 +537,8 @@ async fn delete(
         Err(error) => return failed(&portal, Some(&session), &BrowseError::from(error)),
     };
     tracing::warn!("delete of {id} refused: {error}");
-    settings_page(&portal, &session, &id, Some(error), form.confirm_name, status).await
+    let forms = Forms { delete_error: Some(error), confirm: form.confirm_name, ..Forms::default() };
+    settings_page(&portal, &session, &id, forms, status).await
 }
 
 #[cfg(test)]

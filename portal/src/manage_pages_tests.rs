@@ -1,6 +1,6 @@
 //! The management routes end to end over the fake issuer, the fake loreserver and the fake gateway:
 //! the New repository page and its create, the Settings tab drawn only for a holder of `admin` or
-//! `owner`, the delete, each POST refused without the session's CSRF token, and each op refusal
+//! `owner` with its members and their add, change and remove, the delete, each POST refused without the session's CSRF token, and each op refusal
 //! rendered on its form.
 
 use std::net::SocketAddr;
@@ -19,7 +19,10 @@ use tower::ServiceExt as _;
 use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_gateway::{FakeGateway, CREATED_ID};
-use crate::reasons::{MALFORMED_DESCRIPTION, MALFORMED_NAME, NAME_MISMATCH, NAME_TAKEN, PUBLIC_NOT_CONFIGURED};
+use crate::reasons::{
+    ALREADY_MEMBER, LAST_OWNER, MALFORMED_DESCRIPTION, MALFORMED_NAME, MEMBER_CHANGED, NAME_MISMATCH, NAME_TAKEN,
+    PUBLIC_NOT_CONFIGURED, ROLE_NOT_HELD, UNKNOWN_HANDLE,
+};
 use crate::fake_issuer::{FakeIssuer, HANDLE};
 use crate::lore::fake_lore::FakeLore;
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
@@ -102,9 +105,27 @@ impl Fixture {
         format!("csrf={}&{form}", self.session.csrf)
     }
 
-    /// The paths the gateway was called on, `lore.list` left out.
+    /// The calls the gateway took, `lore.list` and `lore.members` left out.
     fn writes(&self) -> Vec<crate::fake_gateway::Call> {
-        self.gateway.calls().into_iter().filter(|c| c.path != "/lore/repositories/list").collect()
+        let read = |c: &crate::fake_gateway::Call| c.path == "/lore/repositories/list" || c.path.ends_with("/members/list");
+        self.gateway.calls().into_iter().filter(|c| !read(c)).collect()
+    }
+
+    /// The `lore.members` calls the gateway took.
+    fn member_lists(&self) -> usize {
+        self.gateway.calls().iter().filter(|c| c.path.ends_with("/members/list")).count()
+    }
+
+    /// Sets `lore.members` to the signed-in user as `admin` and `jonas.l` as `creator`, the
+    /// caller able to give viewer, developer, lead and admin.
+    fn members(&self) {
+        self.gateway.state.lock().unwrap().members = Some(serde_json::json!({
+            "members": [
+                { "player": "p-aiko", "handle": HANDLE, "role": "admin" },
+                { "player": "p-jonas", "handle": "jonas.l", "role": "creator" },
+            ],
+            "grantable": ["viewer", "developer", "lead", "admin"],
+        }));
     }
 }
 
@@ -337,4 +358,161 @@ async fn a_delete_the_op_finds_unavailable_is_the_retry_page() {
     f.gateway.state.lock().unwrap().write_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
     let response = f.post(&format!("/r/{REPO}/delete"), &f.signed("confirm_name=game")).await;
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+
+/// The banner of the Settings tab holding `text`.
+fn banner(text: &str) -> String {
+    format!(r#"<div class="grow">{text}</div></div>"#)
+}
+
+#[tokio::test]
+async fn the_settings_tab_lists_the_members_with_their_role_and_the_roles_the_caller_may_give() {
+    let f = fixture(&["read", "admin"]).await;
+    f.members();
+    let response = f.get(&format!("/r/{REPO}/settings")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = body(response).await;
+    let href = escaped(&format!("/r/{REPO}"));
+    assert!(page.contains(r#"<div class="panel-title">Members</div><div class="panel-meta">2</div>"#), "{page}");
+    assert!(page.contains(&format!(r#"<b class="mono">{HANDLE}</b> <span class="badge plain">you</span>"#)), "{page}");
+    assert!(page.contains(r#"<b class="mono">jonas.l</b></td><td><span class="badge ok">creator</span>"#), "{page}");
+    // A row offers the grantable roles, and its own role after them when it is not one.
+    let jonas = r#"<select class="select" name="role" aria-label="New role for jonas.l"><option value="viewer">viewer</option><option value="developer">developer</option><option value="lead">lead</option><option value="admin">admin</option><option value="creator" selected>creator</option></select>"#;
+    assert!(page.contains(jonas), "{page}");
+    let change = format!(r#"<form class="row" style="gap: 6px; justify-content: flex-end" method="post" action="{href}/members/change">"#);
+    assert_eq!(page.matches(&change).count(), 2, "{page}");
+    assert!(page.contains(r#"name="player" value="p-jonas"><input type="hidden" name="shown_role" value="creator">"#), "{page}");
+    assert!(page.contains(&format!(r#"formaction="{href}/members/remove">Remove</button>"#)), "{page}");
+    // The add form offers the grantable roles only, developer first chosen.
+    assert!(page.contains(&format!(r#"<form class="form" method="post" action="{href}/members">"#)), "{page}");
+    let add = r#"<select id="mr" name="role" class="select"><option value="viewer">viewer</option><option value="developer" selected>developer</option><option value="lead">lead</option><option value="admin">admin</option></select>"#;
+    assert!(page.contains(add), "{page}");
+    assert_eq!(page.matches(&format!(r#"name="csrf" value="{}""#, f.session.csrf)).count(), 3 + 1, "{page}");
+    let lists: Vec<_> = f.gateway.calls().into_iter().filter(|c| c.path.ends_with("/members/list")).collect();
+    assert_eq!(lists.len(), 1, "{lists:?}");
+    assert_eq!(lists[0].path, format!("/lore/repositories/{REPO}/members/list"));
+    let bearer = f.session.login.lock().await.access_token.clone();
+    assert_eq!(lists[0].bearer.as_deref(), Some(format!("Bearer {bearer}").as_str()));
+}
+
+#[tokio::test]
+async fn a_caller_without_admin_or_owner_sees_no_members_and_lore_members_is_not_called() {
+    let f = fixture(&["read", "write"]).await;
+    f.members();
+    assert_eq!(f.get(&format!("/r/{REPO}/settings")).await.status(), StatusCode::NOT_FOUND);
+    let page = body(f.get(&format!("/r/{REPO}/branches")).await).await;
+    assert!(!page.contains("Members") && !page.contains("Add member"), "{page}");
+    assert_eq!(f.member_lists(), 0);
+}
+
+#[tokio::test]
+async fn a_member_write_without_the_csrf_token_is_refused_and_calls_no_op() {
+    let f = fixture(&["read", "admin"]).await;
+    for (path, form) in [
+        ("members", "handle=elena.p&role=developer"),
+        ("members/change", "player=p-jonas&role=lead&shown_role=creator"),
+        ("members/remove", "csrf=wrong&player=p-jonas&shown_role=creator"),
+    ] {
+        let response = f.post(&format!("/r/{REPO}/{path}"), form).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+    assert!(f.writes().is_empty(), "{:?}", f.writes());
+}
+
+#[tokio::test]
+async fn each_member_write_calls_its_op_as_the_user_and_goes_back_to_the_settings_tab() {
+    let cases = [
+        ("members", "handle=elena.p&role=developer", serde_json::json!({ "handle": "elena.p", "role": "developer" })),
+        ("members/change", "player=p-jonas&role=lead&shown_role=creator",
+         serde_json::json!({ "player": "p-jonas", "role": "lead", "shown_role": "creator" })),
+        ("members/remove", "player=p-jonas&role=creator&shown_role=creator",
+         serde_json::json!({ "player": "p-jonas", "shown_role": "creator" })),
+    ];
+    for (path, form, sent) in cases {
+        let f = fixture(&["read", "admin"]).await;
+        let response = f.post(&format!("/r/{REPO}/{path}"), &f.signed(form)).await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER, "{path}");
+        assert_eq!(location(&response), format!("/r/{REPO}/settings"));
+        let writes = f.writes();
+        assert_eq!(writes.len(), 1, "{writes:?}");
+        assert_eq!(writes[0].path, format!("/lore/repositories/{REPO}/{path}"));
+        assert_eq!(writes[0].body, sent, "{path}");
+        let bearer = f.session.login.lock().await.access_token.clone();
+        assert_eq!(writes[0].bearer.as_deref(), Some(format!("Bearer {bearer}").as_str()));
+    }
+}
+
+#[tokio::test]
+async fn each_add_refusal_is_its_banner_on_the_add_form_with_the_values_sent() {
+    let cases = [
+        (StatusCode::BAD_REQUEST, UNKNOWN_HANDLE, r#"No account has the handle <span class="mono">elena.q</span>."#),
+        (StatusCode::CONFLICT, ALREADY_MEMBER, r#"<span class="mono">elena.q</span> is already a member of this repository."#),
+        (StatusCode::FORBIDDEN, ROLE_NOT_HELD, r#"You may not grant <span class="mono">lead</span>: it holds actions you do not hold."#),
+    ];
+    for (status, reason, text) in cases {
+        let f = fixture(&["read", "admin"]).await;
+        f.members();
+        f.gateway.state.lock().unwrap().write_status = Some((status, reason.to_string()));
+        let response = f.post(&format!("/r/{REPO}/members"), &f.signed("handle=elena.q&role=lead")).await;
+        assert_eq!(response.status(), status, "{reason}");
+        let page = body(response).await;
+        let banner = format!(r#"<div class="banner err" style="margin-bottom: 12px">{}"#, banner(text));
+        assert!(page.contains(&banner), "{reason}: {page}");
+        assert!(page.contains(r#"value="elena.q""#), "{page}");
+        let add = r#"<option value="lead" selected>lead</option><option value="admin">admin</option></select><div class="help">"#;
+        assert!(page.contains(add), "{page}");
+    }
+}
+
+#[tokio::test]
+async fn each_change_or_remove_refusal_is_its_banner_on_the_members() {
+    let changed = "The member&#x27;s role changed since you loaded this page. Reload and try again.";
+    let last = "The last holder of owner cannot be removed or demoted.";
+    let cases = [
+        ("members/change", StatusCode::FORBIDDEN, ROLE_NOT_HELD,
+         r#"You may not grant <span class="mono">lead</span>: it holds actions you do not hold."#),
+        ("members/change", StatusCode::CONFLICT, LAST_OWNER, last),
+        ("members/change", StatusCode::CONFLICT, MEMBER_CHANGED, changed),
+        ("members/remove", StatusCode::CONFLICT, LAST_OWNER, last),
+        ("members/remove", StatusCode::CONFLICT, MEMBER_CHANGED, changed),
+    ];
+    for (path, status, reason, text) in cases {
+        let f = fixture(&["read", "admin"]).await;
+        f.members();
+        f.gateway.state.lock().unwrap().write_status = Some((status, reason.to_string()));
+        let form = f.signed("player=p-jonas&role=lead&shown_role=creator");
+        let response = f.post(&format!("/r/{REPO}/{path}"), &form).await;
+        assert_eq!(response.status(), status, "{path} {reason}");
+        let page = body(response).await;
+        let banner = format!(r#"<div class="banner err" style="margin: 12px">{}"#, banner(text));
+        assert!(page.contains(&banner), "{path} {reason}: {page}");
+        assert!(page.contains(r#"<b class="mono">jonas.l</b>"#), "{page}");
+    }
+}
+
+#[tokio::test]
+async fn a_member_write_refused_for_another_reason_is_the_failure_page() {
+    // The reasons are compared exactly, and each with its own op and status: a refusal for
+    // another reason, or one that only resembles a known one, is no banner.
+    let cases = [
+        ("members", StatusCode::BAD_REQUEST, "lore: not a role a member can be given"),
+        ("members", StatusCode::FORBIDDEN, "lore: managing members needs admin or owner on the repository"),
+        ("members", StatusCode::BAD_REQUEST, "lore: no player has that handle!"),
+        ("members", StatusCode::CONFLICT, UNKNOWN_HANDLE),
+        ("members/change", StatusCode::FORBIDDEN, "lore: that member's role has actions you do not hold on the repository"),
+        ("members/change", StatusCode::BAD_REQUEST, LAST_OWNER),
+        ("members/remove", StatusCode::FORBIDDEN, ROLE_NOT_HELD),
+        ("members/remove", StatusCode::CONFLICT, ALREADY_MEMBER),
+    ];
+    for (path, status, reason) in cases {
+        let f = fixture(&["read", "admin"]).await;
+        f.members();
+        f.gateway.state.lock().unwrap().write_status = Some((status, reason.to_string()));
+        let form = f.signed("handle=elena.q&player=p-jonas&role=lead&shown_role=creator");
+        let response = f.post(&format!("/r/{REPO}/{path}"), &form).await;
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR, "{path} {reason}");
+        let page = body(response).await;
+        assert!(!page.contains("Add member") && !page.contains("banner err"), "{path} {reason}: {page}");
+    }
 }

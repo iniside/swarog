@@ -1,7 +1,9 @@
 //! A fake Swarog gateway in-process over loopback HTTP/1: `POST /lore/repositories/list` answering
 //! the repositories of a fake loreserver's state (`repositories`, the signed-in user's) as `lore.list`
-//! pages, `POST /lore/repositories` (`lore.create`) and `POST /lore/repositories/{id}/delete`
-//! (`lore.delete`). It records each call's path, `X-Api-Key`, bearer and body, and can answer every
+//! pages, `POST /lore/repositories` (`lore.create`), `POST /lore/repositories/{id}/delete`
+//! (`lore.delete`), `POST /lore/repositories/{id}/members/list` (`lore.members`) and the member
+//! writes `POST /lore/repositories/{id}/members`, `.../members/change` and `.../members/remove`
+//! (`lore.addMember`, `lore.changeMember`, `lore.removeMember`). It records each call's path, `X-Api-Key`, bearer and body, and can answer every
 //! call, or only the writes, with one status instead.
 
 use std::net::SocketAddr;
@@ -35,10 +37,12 @@ pub(crate) struct State {
     pub(crate) page: usize,
     /// The caller's actions on every listed repository; none set answers `["read"]`.
     pub(crate) actions: Option<Vec<String>>,
-    /// Every create and delete answers this status, with `body` as its text.
+    /// Every create, delete and member write answers this status, with `body` as its text.
     pub(crate) write_status: Option<(StatusCode, String)>,
     /// A create's `visibility`; none set answers what the create asked for.
     pub(crate) visibility: Option<&'static str>,
+    /// The answer of `lore.members`; none set answers no member and no grantable role.
+    pub(crate) members: Option<serde_json::Value>,
     pub(crate) calls: Vec<Call>,
 }
 
@@ -64,6 +68,9 @@ impl FakeGateway {
             .route("/lore/repositories/list", post(list))
             .route("/lore/repositories", post(create))
             .route("/lore/repositories/{id}/delete", post(delete))
+            .route("/lore/repositories/{id}/members/list", post(members))
+            .route("/lore/repositories/{id}/members", post(member_write))
+            .route("/lore/repositories/{id}/members/{write}", post(member_write))
             .with_state(self.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -121,6 +128,36 @@ async fn delete(
     Json(body): Json<serde_json::Value>,
 ) -> Response {
     let status = record(&fake, format!("/lore/repositories/{id}/delete"), &headers, &body);
+    let write_status = fake.state.lock().unwrap().write_status.clone();
+    if let Some((status, text)) = status.or(write_status) {
+        return (status, text).into_response();
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn members(
+    Extract(fake): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let status = record(&fake, format!("/lore/repositories/{id}/members/list"), &headers, &body);
+    if let Some((status, text)) = status {
+        return (status, text).into_response();
+    }
+    let members = fake.state.lock().unwrap().members.clone();
+    Json(members.unwrap_or_else(|| serde_json::json!({ "members": [], "grantable": [] }))).into_response()
+}
+
+/// `lore.addMember`, `lore.changeMember` and `lore.removeMember`, recorded under the path they
+/// were called on.
+async fn member_write(
+    Extract(fake): Extract<FakeGateway>,
+    uri: axum::http::Uri,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let status = record(&fake, uri.path().to_string(), &headers, &body);
     let write_status = fake.state.lock().unwrap().write_status.clone();
     if let Some((status, text)) = status.or(write_status) {
         return (status, text).into_response();

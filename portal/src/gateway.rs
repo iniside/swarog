@@ -26,9 +26,10 @@ pub(crate) enum OpError {
     /// 401: the gateway refused the API key or the session's token.
     #[error("the gateway refused the portal's API key or the session's token (401)")]
     Unauthorized,
-    /// 403: the API key's policy or the user's grants do not allow the op.
-    #[error("the gateway or the op refused the call (403)")]
-    Forbidden,
+    /// 403, with the start of the answer's body: the op's reason, or the gateway's own refusal of
+    /// the API key's policy.
+    #[error("forbidden (403): {0}")]
+    Forbidden(String),
     /// 404: no such repository for this user, or none at all.
     #[error("not found (404)")]
     NotFound,
@@ -84,6 +85,25 @@ pub(crate) struct Created {
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) visibility: Visibility,
+}
+
+/// A player holding a role on a repository (`loreapi::Member`).
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct Member {
+    /// The player's id, which names the member in a change or a remove.
+    pub(crate) player: String,
+    /// The player's `Name#1234` handle.
+    pub(crate) handle: String,
+    pub(crate) role: String,
+}
+
+/// The answer of `lore.members` (`loreapi::Members`).
+#[derive(Debug, Deserialize)]
+pub(crate) struct Members {
+    /// Ordered by handle.
+    pub(crate) members: Vec<Member>,
+    /// The roles the caller may give a member.
+    pub(crate) grantable: Vec<String>,
 }
 
 /// The visibility `lore.create` left the repository with (`loreapi::Visibility`).
@@ -143,7 +163,10 @@ impl Gateway {
         }
         Err(match status {
             StatusCode::UNAUTHORIZED => OpError::Unauthorized,
-            StatusCode::FORBIDDEN => OpError::Forbidden,
+            StatusCode::FORBIDDEN => {
+                let text = response.text().await.unwrap_or_default();
+                OpError::Forbidden(text.chars().take(REASON_TEXT).collect())
+            }
             StatusCode::NOT_FOUND => OpError::NotFound,
             StatusCode::BAD_REQUEST => {
                 let text = response.text().await.unwrap_or_default();
@@ -212,6 +235,50 @@ impl Gateway {
     pub(crate) async fn delete(&self, bearer: &str, id: &RepositoryId, confirm_name: &str) -> Result<(), OpError> {
         let path = format!("lore/repositories/{}/delete", id.hex());
         let body = serde_json::json!({ "confirm_name": confirm_name });
+        self.send(&path, bearer, &body).await.map(drop)
+    }
+
+    /// The members of repository `id` and the roles the caller may give (`lore.members`), as the
+    /// user whose access token is `bearer`.
+    pub(crate) async fn members(&self, bearer: &str, id: &RepositoryId) -> Result<Members, OpError> {
+        let path = format!("lore/repositories/{}/members/list", id.hex());
+        self.call(&path, bearer, &serde_json::json!({})).await
+    }
+
+    /// Gives the player whose handle is `handle` the role `role` on repository `id`
+    /// (`lore.addMember`), as the user whose access token is `bearer`.
+    pub(crate) async fn add_member(&self, bearer: &str, id: &RepositoryId, handle: &str, role: &str) -> Result<(), OpError> {
+        let path = format!("lore/repositories/{}/members", id.hex());
+        let body = serde_json::json!({ "handle": handle, "role": role });
+        self.send(&path, bearer, &body).await.map(drop)
+    }
+
+    /// Changes the role of member `player` on repository `id` from `shown_role`, the role the page
+    /// showed, to `role` (`lore.changeMember`), as the user whose access token is `bearer`.
+    pub(crate) async fn change_member(
+        &self,
+        bearer: &str,
+        id: &RepositoryId,
+        player: &str,
+        role: &str,
+        shown_role: &str,
+    ) -> Result<(), OpError> {
+        let path = format!("lore/repositories/{}/members/change", id.hex());
+        let body = serde_json::json!({ "player": player, "role": role, "shown_role": shown_role });
+        self.send(&path, bearer, &body).await.map(drop)
+    }
+
+    /// Takes the role `shown_role`, the one the page showed, of member `player` on repository `id`
+    /// away (`lore.removeMember`), as the user whose access token is `bearer`.
+    pub(crate) async fn remove_member(
+        &self,
+        bearer: &str,
+        id: &RepositoryId,
+        player: &str,
+        shown_role: &str,
+    ) -> Result<(), OpError> {
+        let path = format!("lore/repositories/{}/members/remove", id.hex());
+        let body = serde_json::json!({ "player": player, "shown_role": shown_role });
         self.send(&path, bearer, &body).await.map(drop)
     }
 }

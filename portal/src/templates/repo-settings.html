@@ -2,7 +2,41 @@
 {% block crumb_tail %}<span class="cur">Settings</span>{% endblock %}
 {% block body %}
       <div class="grid g-21">
-        <div class="stack"></div>
+        <div class="stack">
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Members</div><div class="panel-meta">{{ members|length }}</div></div>
+            <div class="panel-body flush">
+              {%- if member_banner %}
+              <div class="banner {{ member_banner.class }}" style="margin: 12px"><div class="grow">{{ member_banner.lead }}{% if member_banner.name %}<span class="mono">{{ member_banner.name }}</span>{% endif %}{{ member_banner.tail }}</div></div>
+              {%- endif %}
+              <table class="tbl">
+                <thead><tr><th>Handle</th><th>Role</th><th class="act"></th></tr></thead>
+                <tbody>
+                  {%- for member in members %}
+                  <tr><td><b class="mono">{{ member.handle }}</b>{% if member.you %} <span class="badge plain">you</span>{% endif %}</td><td><span class="badge {{ member.badge }}">{{ member.role }}</span></td><td class="act"><form class="row" style="gap: 6px; justify-content: flex-end" method="post" action="{{ repo.href }}/members/change"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="player" value="{{ member.player }}"><input type="hidden" name="shown_role" value="{{ member.role }}"><select class="select" name="role" aria-label="New role for {{ member.handle }}">{% for role in member.choices %}<option value="{{ role }}"{% if role == member.role %} selected{% endif %}>{{ role }}</option>{% endfor %}</select><button class="btn sm" type="submit">Change role</button><button class="btn sm danger-ghost" type="submit" formaction="{{ repo.href }}/members/remove">Remove</button></form></td></tr>
+                  {%- endfor %}
+                </tbody>
+              </table>
+            </div>
+            <div class="panel-foot"><span class="dim small">Only roles you may grant are listed in Change role. You can grant roles up to your own. A role that holds owner needs you to hold owner. The last holder of owner cannot be removed or demoted.</span></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Add member</div></div>
+            <div class="panel-body">
+              {%- if add_banner %}
+              <div class="banner {{ add_banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ add_banner.lead }}{% if add_banner.name %}<span class="mono">{{ add_banner.name }}</span>{% endif %}{{ add_banner.tail }}</div></div>
+              {%- endif %}
+              <form class="form" method="post" action="{{ repo.href }}/members">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <label class="fl" for="mh">Handle</label>
+                <div><input id="mh" name="handle" class="input mono" style="width: 280px" placeholder="handle, for example elena.p" value="{{ add_handle }}"></div>
+                <label class="fl" for="mr">Role</label>
+                <div><select id="mr" name="role" class="select">{% for role in grantable %}<option value="{{ role }}"{% if role == add_role %} selected{% endif %}>{{ role }}</option>{% endfor %}</select><div class="help">Only roles you may grant are listed.</div></div>
+                <div class="form-actions"><button class="btn primary" type="submit">Add member</button></div>
+              </form>
+            </div>
+          </div>
+        </div>
         <div class="stack">
           {%- if owns %}
           <div class="panel">
