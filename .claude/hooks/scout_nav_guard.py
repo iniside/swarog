@@ -453,7 +453,8 @@ def is_wide(paths, cwd, git=False):
     return False
 
 
-LSP_DOWN = r"no response after|timed? ?out|server (?:is )?not (?:running|ready|available)|request (?:failed|cancell?ed)"
+LSP_ERROR = r"\s*(?:error\b|lsp (?:request|server)\b)"
+LSP_DOWN = r"no response after \d+\s*ms|\btimed out\b|\bnot (?:running|ready)\b|\bcancell?ed\b"
 
 
 def has_position_lsp(records):
@@ -474,8 +475,9 @@ def do_record(payload, path):
         else:
             text, count = str(response or ""), None
         ok = count > 0 if isinstance(count, (int, float)) else bool(text.strip()) and not re.match(r"\s*no\b", text, re.I)
-        error = payload.get("error") or payload.get("tool_error") or ""
-        down = failed or bool(re.search(LSP_DOWN, text + " " + str(error), re.I))
+        # Only an error-shaped reply counts: a symbol list or hover body naming "timeout" is a good result.
+        counted = isinstance(count, (int, float)) and count > 0
+        down = failed or (not counted and bool(re.match(LSP_ERROR, text, re.I) and re.search(LSP_DOWN, text, re.I)))
         rec = {
             "kind": "lsp", "op": tool_input.get("operation"), "file": norm(str(tool_input.get("filePath") or "")),
             "line": tool_input.get("line"), "ok": bool(ok and not down), "hits": [] if down else lsp_hits(text),

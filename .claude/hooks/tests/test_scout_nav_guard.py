@@ -306,12 +306,31 @@ class GateOpensAfterLsp(unittest.TestCase):
     def test_timeout_text_in_a_response_opens_the_fallback(self):
         aid = new_agent()
         record(lsp(aid, "workspaceSymbol", "portal/src/main.rs", 1,
-                   "Error performing workspaceSymbol: LSP request timed out (no response after 60000ms)", 1))
+                   "Error performing workspaceSymbol: LSP request timed out (no response after 60000ms)", 0))
         rec = read_state(aid)[0]
         self.assertFalse(rec["ok"])
         self.assertTrue(rec["down"])
         self.assertEqual(rec["hits"], [])
         self.assertIsNone(gate(bash(aid, "rg -trs foo")))
+
+    def test_result_naming_timeout_is_not_down(self):
+        timeout_refs = "Found 2 references across 1 file:\n\nmodules/x/src/timeout.rs:\n  Line 4:5\n  Line 9:1\n"
+        for op, text, count in (("findReferences", timeout_refs, 2),
+                                ("workspaceSymbol", "Found 1 symbol in workspace:\n\nmodules/x/src/timeout.rs:\n"
+                                 "  TimedOut (Variant) - Line 4\n", 1),
+                                ("hover", "fn timeout()\n\nRequest timed out when the server is not ready.", None)):
+            with self.subTest(op=op):
+                aid = new_agent()
+                p = lsp(aid, op, "modules/x/src/timeout.rs", 4, text, count)
+                if count is None:
+                    p["tool_response"] = text
+                record(p)
+                rec = read_state(aid)[0]
+                self.assertNotIn("down", rec)
+                self.assertTrue(rec["ok"])
+        aid = new_agent()
+        record(lsp(aid, "findReferences", "modules/x/src/timeout.rs", 4, timeout_refs, 2))
+        self.assertEqual(read_state(aid)[0]["hits"], [["modules/x/src/timeout.rs", 4], ["modules/x/src/timeout.rs", 9]])
 
     def test_successful_workspace_symbol_alone_keeps_the_gate(self):
         aid = new_agent()
