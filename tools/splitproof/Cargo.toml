@@ -65,6 +65,8 @@ authzapi = { workspace = true }
 # `[RV*]` take review's state and verdict names from the contract crate; `blake3` signs the fake
 # loreserver's revisions as Lore does, which lore's ancestry walk checks before it trusts a parent.
 reviewapi = { workspace = true }
+# `[LP*]` take lore's player-op reasons from the contract crate.
+loreapi = { workspace = true }
 blake3 = { workspace = true }
 # `[LU*]` call Lore's `user_url` services with the vendored `lore-wire` client, the generated code
 # lore serves, over tonic's h2c channel (the workspace's tonic: no TLS stack, `router` off, so no second axum).

@@ -5126,6 +5126,7 @@ dependencies = [
  "futures",
  "jsonwebtoken",
  "lore-wire",
+ "loreapi",
  "notificationsapi",
  "partyapi",
  "processctl",

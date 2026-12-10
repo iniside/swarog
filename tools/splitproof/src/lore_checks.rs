@@ -4,7 +4,7 @@
 //! check `lore-catalog` is red until then. In the split the declaration is lore-svc's only call
 //! through its authz stub, so lore-svc's `/readyz` 200 is the proof that `declare_kind` crossed
 //! lore-svc -> authz-svc. A 200 body names no check, so `[LO1]` also reads what the declaration
-//! wrote: the kind's owner, its nine actions and its creator role. The owner and actions are
+//! wrote: the kind's owner, its ten actions and its creator role. The owner and actions are
 //! restated here, not imported from `modules/lore`, so a declaration that drifts fails.
 //!
 //! Which red catches a wrong declaration depends on the database. A kind already held by the
@@ -31,7 +31,7 @@ use crate::{friends_player, pass_nonce, Ctx, Proof};
 const KIND: &str = "lore";
 const OWNER: &str = "lore";
 /// The catalog `lore` declares (plan decision L2), sorted.
-pub(super) const ACTIONS: [&str; 9] = [
+pub(super) const ACTIONS: [&str; 10] = [
     "admin",
     "create-repo",
     "migrate",
@@ -40,6 +40,7 @@ pub(super) const ACTIONS: [&str; 9] = [
     "presign",
     "push-protected",
     "read",
+    "set-protected",
     "write",
 ];
 
@@ -84,7 +85,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, base: &str, front: &str
             owner == OWNER && sorted(actions.clone()) == catalog() && creator.as_deref() == Some(CREATOR_ROLE)
         });
     p.check(
-        &format!("[LO1{tag}] {base} /readyz 200 (lore-catalog green: declare_kind answered Ok) AND authz.kinds holds kind lore, owner lore, the nine actions, creator role {CREATOR_ROLE} (full_catalog)"),
+        &format!("[LO1{tag}] {base} /readyz 200 (lore-catalog green: declare_kind answered Ok) AND authz.kinds holds kind lore, owner lore, the ten actions, creator role {CREATOR_ROLE} (full_catalog)"),
         status.is_success() && declared && role == Some(true),
         format!("readyz={status} body={body:?} kind={row:?} creator_full_catalog={role:?}"),
     );
@@ -125,7 +126,7 @@ async fn edge_ops(pool: &PgPool, p: &mut Proof, client: &edge::Client, player: &
 
     // ---- [LO2e] authz-svc knows kind lore; a fresh player holds nothing on the resource ---
     // An undeclared kind is NotFound UNKNOWN_KIND; the empty lists are the baseline [LO3e]'s
-    // nine are measured against.
+    // ten are measured against.
     let before = call(client, "authz.actions", json!({"principal": principal, "kind": KIND, "resource": resource})).await?;
     p.check(
         "[LO2e] authz.actions for kind lore over authz-svc's internal edge, before any grant -> Ok + nothing held",
@@ -145,7 +146,7 @@ async fn edge_ops(pool: &PgPool, p: &mut Proof, client: &edge::Client, player: &
     .await?;
     let after = call(client, "authz.actions", json!({"principal": principal, "kind": KIND, "resource": resource})).await?;
     p.check(
-        "[LO3e] authz.grantCreator on kind lore then authz.actions over authz-svc's internal edge -> Ok, a creator grant row, and the resource answer is all nine catalog actions",
+        "[LO3e] authz.grantCreator on kind lore then authz.actions over authz-svc's internal edge -> Ok, a creator grant row, and the resource answer is all ten catalog actions",
         granted.0 == "Ok" && row.as_deref() == Some(CREATOR_ROLE) && after.0 == "Ok" && lists(&after.2) == Some((vec![], catalog())),
         format!("grant={granted:?} row={row:?} actions={after:?} resource={resource}"),
     );
