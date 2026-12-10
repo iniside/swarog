@@ -294,6 +294,17 @@ async fn ops(loreserver: Loreserver, public: Option<&str>) -> Option<Ops> {
     Some(Ops { rows: Inserted::new(&pool), pool, authz, fake, player })
 }
 
+impl Drop for Ops {
+    /// Owns every repository the fake loreserver was asked to create, before `rows` drops, so a
+    /// row the registry wrote outlives no test, one whose create answered an error included.
+    fn drop(&mut self) {
+        let state = self.fake.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let ids: Vec<RepositoryId> = state.created.iter().filter_map(|c| c.id.to_vec().try_into().ok()).collect();
+        drop(state);
+        self.rows.own(&ids);
+    }
+}
+
 pub(super) fn as_player(id: &str) -> Identity {
     Identity::player(id)
 }
@@ -534,7 +545,6 @@ async fn create_registers_the_repository_as_the_player() {
 
     let created = t.player.create(as_player("p1"), "games/alpha".into(), "the game".into(), false).await.unwrap();
     let id = created_id(&created);
-    t.rows.own(&[id]);
     let want = Created { id: to_hex(&id), name: "games/alpha".into(), visibility: Visibility::Private };
     assert_eq!(created, want);
     {
@@ -621,7 +631,6 @@ async fn a_public_create_grants_public_viewer_to_the_anonymous_client() {
 
     let created = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), true).await.unwrap();
     let id = created_id(&created);
-    t.rows.own(&[id]);
     assert_eq!(created.visibility, Visibility::Public, "{created:?}");
     let grants = t.authz.checked.lock().unwrap().clone();
     assert_eq!(grants, [(to_hex(&id), format!("client {ANONYMOUS}"), None, PUBLIC_ROLE.to_string())]);
@@ -636,7 +645,6 @@ async fn a_failed_public_grant_keeps_the_repository_private() {
 
     let created = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), true).await.unwrap();
     let id = created_id(&created);
-    t.rows.own(&[id]);
     assert_eq!(created.visibility, Visibility::Private, "{created:?}");
     assert_eq!(granted(&t.pool, &id).await, Some(true), "the repository itself is created");
 
@@ -644,7 +652,6 @@ async fn a_failed_public_grant_keeps_the_repository_private() {
     t.authz.roles.lock().unwrap().clear();
     *t.authz.checked_fails.lock().unwrap() = None;
     let other = t.player.create(as_player("p1"), "games/beta".into(), String::new(), true).await.unwrap();
-    t.rows.own(&[created_id(&other)]);
     assert_eq!(other.visibility, Visibility::Private, "{other:?}");
     assert!(t.authz.checked.lock().unwrap().is_empty());
 }
@@ -657,13 +664,11 @@ async fn a_public_create_whose_grant_answer_is_lost_reads_the_visibility_back() 
     *t.authz.checked_lost.lock().unwrap() = true;
 
     let created = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), true).await.unwrap();
-    t.rows.own(&[created_id(&created)]);
     assert_eq!(created.visibility, Visibility::Public, "the grant landed: {created:?}");
 
     // The read-back fails too: the answer says the visibility is unknown.
     *t.authz.holders_fail.lock().unwrap() = Some(Error::unavailable("holders unreachable"));
     let other = t.player.create(as_player("p1"), "games/beta".into(), String::new(), true).await.unwrap();
-    t.rows.own(&[created_id(&other)]);
     assert_eq!(other.visibility, Visibility::Unknown, "{other:?}");
 }
 
@@ -675,7 +680,6 @@ async fn a_public_create_answered_before_its_registration_stays_private() {
 
     let created = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), true).await.unwrap();
     let id = created_id(&created);
-    t.rows.own(&[id]);
     assert_eq!(created.visibility, Visibility::Private, "{created:?}");
     assert!(t.authz.checked.lock().unwrap().is_empty(), "nothing is granted to the anonymous client");
     assert_eq!(stored_name(&t.pool, &id).await, None, "loreserver never registered it");
@@ -696,7 +700,6 @@ async fn a_create_the_registry_callback_refuses_is_forbidden() {
     assert_refused(answer, Status::Forbidden, MAY_NOT_REGISTER);
     let sent = t.fake.state.lock().unwrap().created.clone();
     let id: RepositoryId = sent[0].id.to_vec().try_into().unwrap();
-    t.rows.own(&[id]);
     assert_eq!(stored_name(&t.pool, &id).await, None, "no registry row");
     assert!(t.authz.on.lock().unwrap().is_empty(), "nothing granted");
 }
@@ -764,7 +767,6 @@ async fn delete_unregisters_the_repository_as_the_player() {
     t.authz.holds_globally("p1", &[CREATE_REPO]);
     let created = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), false).await.unwrap();
     let id = created_id(&created);
-    t.rows.own(&[id]);
 
     t.player.delete(as_player("p1"), created.id.clone(), "games/alpha".into()).await.unwrap();
     assert_eq!(t.fake.state.lock().unwrap().deleted, [id.to_vec()]);

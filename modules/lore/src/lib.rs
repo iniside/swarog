@@ -73,8 +73,12 @@
 //! a push made while the stream is down leave them as they were (`streams.rs`); they are the one
 //! source of the last push, the admin page's too (`lore.events` is pruned, so it cannot answer it).
 //!
+//! `lore.repositories.generation` is the bridge's reconcile's compare-and-set: drawn from the
+//! one sequence `lore.repository_generation` at insert and at each reconcile's commit, so a row
+//! re-registered under the same id never reuses a value (`reconcile.rs`).
+//!
 //! `migrate` refuses a `lore.repositories` without the `registered_by`, `granted`, `description`,
-//! `default_branch`, `last_push_at` and `last_push_by` columns, a `lore.repository_intents` without
+//! `default_branch`, `last_push_at`, `last_push_by` and `generation` columns, a `lore.repository_intents` without
 //! `description` and `default_branch`, and a `lore.locks` without `locked_at` (`CREATE TABLE IF NOT
 //! EXISTS` keeps an older table): the remedy is `DROP SCHEMA lore CASCADE` and a fresh boot, no data migration.
 
@@ -114,6 +118,8 @@ use tokio::task::JoinHandle;
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS lore;
 
+CREATE SEQUENCE IF NOT EXISTS lore.repository_generation;
+
 CREATE TABLE IF NOT EXISTS lore.repositories (
 	id            bytea       CONSTRAINT repositories_pkey PRIMARY KEY
 	                          CONSTRAINT repositories_id_check CHECK (octet_length(id) = 16),
@@ -124,7 +130,8 @@ CREATE TABLE IF NOT EXISTS lore.repositories (
 	description   text,
 	default_branch text,
 	last_push_at  timestamptz,
-	last_push_by  text
+	last_push_by  text,
+	generation    bigint      NOT NULL DEFAULT nextval('lore.repository_generation')
 );
 
 CREATE TABLE IF NOT EXISTS lore.repository_intents (
@@ -537,13 +544,14 @@ fn login_audience(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow::Result<Opti
 
 /// The columns added to a table after its first release, which `CREATE TABLE IF NOT EXISTS`
 /// never adds to an older table.
-const ADDED_COLUMNS: [(&str, &str); 9] = [
+const ADDED_COLUMNS: [(&str, &str); 10] = [
     ("repositories", "registered_by"),
     ("repositories", "granted"),
     ("repositories", "description"),
     ("repositories", "default_branch"),
     ("repositories", "last_push_at"),
     ("repositories", "last_push_by"),
+    ("repositories", "generation"),
     ("repository_intents", "description"),
     ("repository_intents", "default_branch"),
     ("locks", "locked_at"),

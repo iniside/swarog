@@ -14,13 +14,22 @@ use loreevents::{
     BranchCreated, BranchDeleted, BranchPushed, LockChanged, BRANCH_CREATED, BRANCH_DELETED, BRANCH_PUSHED, LOCK_CHANGED,
 };
 use sqlx::{PgConnection, PgPool};
+use tokio::sync::Semaphore;
 
 use crate::event_log::{record, Row};
 use crate::service::to_hex;
 use crate::store::RepositoryId;
 
-/// The deadline of each read of Lore; the repository's row stays locked while it runs.
+/// The deadline of each read of Lore. No pool connection and no row lock is held while it runs.
 pub(crate) const READ_DEADLINE: Duration = Duration::from_secs(10);
+
+/// The reconciles one process runs at once, the streams' and the sweep's together: each holds a
+/// permit of one shared [`Semaphore`] of this size over its reads of Lore and its transaction.
+pub(crate) const CONCURRENT_RECONCILES: usize = 4;
+
+/// The reads of Lore one reconcile makes before it gives up on a repository whose generation
+/// another reconcile keeps moving under it.
+pub(crate) const TRIES: usize = 3;
 
 /// A live branch as Lore's `BranchList` shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,21 +84,28 @@ type LockKey = (Vec<u8>, Vec<u8>);
 /// A `lore.locks` row: branch, hash, path, owner and `locked_at` in microseconds.
 type LockRow = (Vec<u8>, Vec<u8>, String, String, Option<i64>);
 
-/// Reconciles `repository` in one transaction: locks its granted row, reads Lore while holding
-/// that lock, writes the new state and emits one event per difference. Reconciles and
-/// unregisters of one repository serialize on the row lock, so their snapshots commit in read
-/// order. Any failure, a read past [`READ_DEADLINE`] included, rolls everything back.
+/// Reconciles `repository` under a permit of `bound`: reads the generation of its granted row,
+/// then Lore with no pool connection held, then in one short transaction bumps the generation
+/// from the one it read to a fresh value of `lore.repository_generation`, writes the new state
+/// and emits one event per difference. A generation that moved means another reconcile committed
+/// after this one read the row, possibly from a newer read of Lore, so this one reads Lore again
+/// instead of committing an older snapshot: snapshots commit in read order, across processes too.
+/// After [`TRIES`] moved generations it fails, for the caller's backoff. A row gone or not granted
+/// at a read is [`Reconciled::Absent`], so a reconcile whose row an unregister deleted during its
+/// read writes nothing. Any failure, a read past [`READ_DEADLINE`] included, rolls everything back.
 pub(crate) async fn reconcile(
+    bound: &Semaphore,
     pool: &PgPool,
     bus: &Bus,
     reads: &dyn LoreReads,
     repository: &RepositoryId,
     hints: &[Hint],
 ) -> anyhow::Result<Reconciled> {
-    reconcile_within(pool, bus, reads, repository, hints, READ_DEADLINE).await
+    reconcile_within(bound, pool, bus, reads, repository, hints, READ_DEADLINE).await
 }
 
 pub(crate) async fn reconcile_within(
+    bound: &Semaphore,
     pool: &PgPool,
     bus: &Bus,
     reads: &dyn LoreReads,
@@ -97,25 +113,41 @@ pub(crate) async fn reconcile_within(
     hints: &[Hint],
     deadline: Duration,
 ) -> anyhow::Result<Reconciled> {
-    let mut tx = pool.begin().await?;
-    let row: Option<Vec<u8>> =
-        sqlx::query_scalar("SELECT id FROM lore.repositories WHERE id = $1 AND granted FOR UPDATE")
-            .bind(&repository[..])
-            .fetch_optional(&mut *tx)
-            .await?;
-    if row.is_none() {
-        return Ok(Reconciled::Absent);
+    let _permit = bound.acquire().await.map_err(|_| anyhow::anyhow!("lore: the reconcile bound is closed"))?;
+    for _ in 0..TRIES {
+        let generation: Option<i64> =
+            sqlx::query_scalar("SELECT generation FROM lore.repositories WHERE id = $1 AND granted")
+                .bind(&repository[..])
+                .fetch_optional(pool)
+                .await?;
+        let Some(generation) = generation else {
+            return Ok(Reconciled::Absent);
+        };
+        let branches = tokio::time::timeout(deadline, reads.branches(repository))
+            .await
+            .map_err(|_| anyhow::anyhow!("lore: BranchList past its deadline"))??;
+        let locks = tokio::time::timeout(deadline, reads.locks(repository))
+            .await
+            .map_err(|_| anyhow::anyhow!("lore: lock Query past its deadline"))??;
+        let mut tx = pool.begin().await?;
+        let bumped: Option<i64> = sqlx::query_scalar(
+            "UPDATE lore.repositories SET generation = nextval('lore.repository_generation') \
+              WHERE id = $1 AND granted AND generation = $2 RETURNING generation",
+        )
+        .bind(&repository[..])
+        .bind(generation)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if bumped.is_none() {
+            tx.rollback().await?;
+            continue;
+        }
+        let mut emitted = apply_branches(&mut tx, bus, repository, branches, hints).await?;
+        emitted += apply_locks(&mut tx, bus, repository, locks).await?;
+        tx.commit().await?;
+        return Ok(Reconciled::Applied(emitted));
     }
-    let branches = tokio::time::timeout(deadline, reads.branches(repository))
-        .await
-        .map_err(|_| anyhow::anyhow!("lore: BranchList past its deadline"))??;
-    let locks = tokio::time::timeout(deadline, reads.locks(repository))
-        .await
-        .map_err(|_| anyhow::anyhow!("lore: lock Query past its deadline"))??;
-    let mut emitted = apply_branches(&mut tx, bus, repository, branches, hints).await?;
-    emitted += apply_locks(&mut tx, bus, repository, locks).await?;
-    tx.commit().await?;
-    Ok(Reconciled::Applied(emitted))
+    anyhow::bail!("lore: another reconcile moved the repository's generation under {TRIES} reads of Lore")
 }
 
 async fn apply_branches(

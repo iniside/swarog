@@ -14,11 +14,16 @@
 //! A push event also names the repository's last pusher: the stream keeps the user of the latest
 //! push it heard, and the repository's apply loop, before its next reconcile, writes it to the row's
 //! `last_push_by` with `last_push_at` = now(), on a registered and granted row; a later push
-//! overwrites the kept one, so the last write wins. The listening loop never writes: a reconcile
-//! holds the row's lock while it reads Lore, and a write waiting on it would stall the stream. A
-//! failed write is logged and dropped; the loops go on. Only a push the stream hears is written: one
-//! made while the stream is down reaches `lore.branch_pushed` through the sweep but not the row,
-//! and a first sighting (a new stream, a fresh schema) leaves the row as it was.
+//! overwrites the kept one, so the last write wins. The listening loop never writes, so a slow
+//! database never stalls the stream; the write never moves the row's generation, which only the
+//! reconcile compares and bumps (`reconcile.rs`). A failed write is logged and dropped; the loops
+//! go on. Only a push the stream hears is written: one made while the stream is down reaches
+//! `lore.branch_pushed` through the sweep but not the row, and a first sighting (a new stream, a
+//! fresh schema) leaves the row as it was.
+//!
+//! The sweep and every stream share one bound of [`CONCURRENT_RECONCILES`] reconciles at once; a
+//! reconcile holds its permit over its reads of Lore and its transaction only, never during a
+//! backoff sleep, and the listening loop and the last-push write never take one.
 //!
 //! A failed subscribe, stream or reconcile retries with the catalog's backoff (1 s doubling to
 //! 30 s); a failed sweep is tried again after that backoff, never later than the sweep period. A
@@ -34,23 +39,25 @@ use std::time::Duration;
 use bus::Bus;
 use lore_wire::lore::notification::{event, Event};
 use sqlx::PgPool;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::catalog::{FIRST_BACKOFF, MAX_BACKOFF};
 use crate::client::LoreClient;
 use crate::leader::Health;
-use crate::reconcile::{reconcile, Hint};
+use crate::reconcile::{reconcile, Hint, CONCURRENT_RECONCILES};
 use crate::service::to_hex;
 use crate::store::RepositoryId;
 use crate::token::is_setup_error;
 
-/// What the streams and the sweep share: the state's pool and bus, and the client to loreserver.
+/// What the streams and the sweep share: the state's pool and bus, the client to loreserver and
+/// the bound on concurrent reconciles.
 struct Shared {
     pool: PgPool,
     bus: Arc<Bus>,
     lore: LoreClient,
+    bound: Semaphore,
     /// The first wait before a failed hinted reconcile is asked for again; it doubles up to
     /// [`MAX_BACKOFF`].
     first_retry: Duration,
@@ -197,7 +204,8 @@ pub(crate) struct Streams {
 
 impl Streams {
     pub(crate) fn new(pool: PgPool, bus: Arc<Bus>, lore: LoreClient, board: Arc<StreamBoard>) -> Streams {
-        let shared = Arc::new(Shared { pool, bus, lore, first_retry: FIRST_BACKOFF });
+        let bound = Semaphore::new(CONCURRENT_RECONCILES);
+        let shared = Arc::new(Shared { pool, bus, lore, bound, first_retry: FIRST_BACKOFF });
         Streams { shared, followers: BTreeMap::new(), board, scope: None, swept: 0 }
     }
 
@@ -284,7 +292,7 @@ impl Streams {
         for repository in &listed {
             let pushes = self.followers.get(repository).map(|follower| follower.activity.pushes()).unwrap_or_default();
             self.swept += 1;
-            if let Err(e) = reconcile(&shared.pool, &shared.bus, &shared.lore, repository, &pushes).await {
+            if let Err(e) = reconcile(&shared.bound, &shared.pool, &shared.bus, &shared.lore, repository, &pushes).await {
                 if is_setup_error(&e) {
                     return Err(e);
                 }
@@ -379,8 +387,8 @@ async fn listen(shared: &Shared, repository: &RepositoryId, activity: &Activity)
     }
 }
 
-/// Writes `by`'s push as `repository`'s last push, dated now (after any reconcile that was running
-/// when the stream heard it), on a registered and granted row; the last write wins. A failure is
+/// Writes `by`'s push as `repository`'s last push, dated now (after the stream's reconcile that was
+/// running when the stream heard it), on a registered and granted row; the last write wins. A failure is
 /// logged, never returned: the loops go on.
 async fn write_last_push(pool: &PgPool, repository: &RepositoryId, by: &str) {
     let written = sqlx::query(
@@ -412,7 +420,7 @@ async fn apply(shared: &Shared, repository: &RepositoryId, activity: &Activity) 
         }
         let taken = std::mem::take(&mut *activity.lock_pushes());
         let pushes: Vec<Hint> = taken.values().cloned().collect();
-        match reconcile(&shared.pool, &shared.bus, &shared.lore, repository, &pushes).await {
+        match reconcile(&shared.bound, &shared.pool, &shared.bus, &shared.lore, repository, &pushes).await {
             Ok(_) => {
                 retry = shared.first_retry;
                 activity.reconciles.fetch_add(1, Ordering::SeqCst);

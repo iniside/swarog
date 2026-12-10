@@ -743,6 +743,7 @@ async fn migrate_refuses_tables_without_their_added_columns() {
         ("repositories", "default_branch", "text"),
         ("repositories", "last_push_at", "timestamptz"),
         ("repositories", "last_push_by", "text"),
+        ("repositories", "generation", "bigint"),
     ];
     for (table, column, kind) in added {
         let refused = refuse_stale_tables(&pool, &schema).await.unwrap_err().to_string();
