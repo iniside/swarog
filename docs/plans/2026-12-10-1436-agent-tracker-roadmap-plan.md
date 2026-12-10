@@ -72,8 +72,11 @@ phase gets its own plan with research, one review and approval before any dispat
      claim itself in a claim file keyed by the agent session (no shared global "current
      claim" file), so agents never export anything; `TRACKER_CLAIM` / `--claim` only
      override. When the session key is missing or the session holds several active
-     claims, the CLI never guesses and asks for `--claim`. The F1.4 plan names the
-     session key (it must differ between parallel subagents).
+     claims, the CLI never guesses and asks for `--claim`. Owner 2026-12-11: the session
+     key is the harness session id (in Claude Code `CLAUDE_CODE_SESSION_ID`). Subagents
+     inherit it (checked 2026-12-11: same id and PID as the parent), so accepted limit:
+     parallel agent work on claims needs one open harness session per agent; subagents
+     of one session share its claim file. This is a harness limit, not a tracker one.
   4. **Structured duplicate response on `create`:** when candidates exceed the threshold,
      `create` returns a structured result (`Created` vs `DuplicatesFound { candidates }`)
      rather than a plain-text `400`, so `--json` CLI callers never parse error text.
@@ -271,8 +274,9 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
   reads `on_behalf_of` from CLI config/env (`TRACKER_ON_BEHALF_OF`), `model` from
   env/flag (`TRACKER_MODEL`), and the active claim from its claim file keyed by the
   agent session (`TRACKER_CLAIM` / `--claim` override; several active claims or no
-  session key means it asks instead of guessing), so parallel subagents on one agent
-  account never clobber each other; handles structured `DuplicatesFound` cleanly in
+  session key means it asks instead of guessing), so parallel sessions on one agent
+  account never clobber each other (parallel work = one harness session per agent;
+  subagents share their parent's session key); handles structured `DuplicatesFound` cleanly in
   `--json`; (3) installer/dev seed: apikeys role `tracker` and the public OIDC client,
   created like the `portal` role (`scripts/lore-install.sh:365-373`).
 - Invariants and tests: the CLI crate depends on no workspace crate (archcheck); the
