@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 8214c2ca-dbe5-496f-9b45-71068b5bf051
-  modified: 2026-12-09T20:29:36.192Z
+  modified: 2026-12-10T08:34:02.969Z
 ---
 
 Owner decisions for the Lore extension, 2026-11-23/24. October P1–P5 (docs/research/2026-10-22-1539-…) are RESEARCH, not decisions; the owner corrected this 2026-11-24 ("to nie byla decyzja tylko resreach"), so re-check them, don't cite them as closed:
@@ -23,3 +23,7 @@ Owner decisions for the Lore extension, 2026-11-23/24. October P1–P5 (docs/res
 
 **Why:** owner direction in the Lore design session; research in docs/research/2026-11-23-2308-lore-v0-14-integration-summary.md.
 **How to apply:** don't re-propose Tier 1, Lore patches, a UrcAuthApi adapter, or a portal module inside Swarog. Related: [[never-monolith-only-features]], [[shared-postgres-is-the-model]].
+
+**Repository metadata (owner, 2026-12-10):** metadata the portal needs (description, default branch, ...) goes into Swarog's Postgres (schema `lore`), tied to the repository — like GitHub keeps it beside git. Not fetched per row from loreserver.
+**Why:** a list page can't ask loreserver per repository; Swarog is the GitHub-like layer.
+**How to apply:** when a portal view needs per-repository data, add a column/table in `lore` written by the op or the event bridge.

@@ -84,7 +84,7 @@
 - [demoseed is the one seeder](demoseed-is-the-one-seeder.md) — public-API seeding only, no per-module seeders
 - [Step 13 resume point](step13-resume-point.md) — admin redesign state; Step 22 scheduler done, next 23 config (ask owner)
 - [Demoseed client simulator decisions](demoseed-client-simulator-decisions.md) — replaces Step 24b; parallel, every public op, report errors at end, monolith only
-- [Lore integration decisions](lore-integration-decisions.md) — Tier 2, OIDC IdP, stock loreserver, in-repo portal, review in Swarog tables, RBAC = authz module; one JWT token mechanism, clients made in the portal; portal = GitHub-like repo management via lore ops (2026-12-08); October P1–P5 are research only; 12b decisions 2026-12-09
+- [Lore integration decisions](lore-integration-decisions.md) — Tier 2, OIDC IdP, stock loreserver, in-repo portal, review in Swarog tables, RBAC = authz module; one JWT token mechanism, clients made in the portal; portal = GitHub-like repo management via lore ops (2026-12-08); October P1–P5 are research only; 12b decisions 2026-12-09; repo metadata lives in Swarog PG on the repository row (2026-12-10)
 - [Hetzner installer test host](hetzner-installer-test-host.md) — Swarog monolith = loreserver IdP; live run passed 2026-12-01; old arc services deleted
 - [Lore Hetzner deploy decisions](lore-hetzner-deploy-decisions.md) — 2026-12-08: profile-lore + portal, Caddy by subdomain (lore/swarog.arcx.dev), native, auto OIDC client, fresh DB
 - [Weles out of scope](weles-out-of-scope.md) — don't raise or fix weles gate failures; owner said it twice
