@@ -1,7 +1,12 @@
 # rust-analyzer settings for this workspace (read from the workspace root; workspace-scoped keys only).
 #
-# Check-on-save (flycheck) is off. Agents edit .rs files and run cargo themselves; with flycheck on,
-# every save started a workspace-wide `cargo check` on the shared target/ that competed with those
-# runs for the build lock and CPU, and LSP requests (workspaceSymbol, findReferences) timed out after
-# 60 s while it ran. Diagnostics come from the agent's own cargo build/test/clippy instead.
+# Check-on-save (flycheck) off. Agents edit .rs files and run cargo themselves; flycheck's workspace-wide
+# `cargo check` on the shared target/ competed with those runs for the build lock, and LSP requests
+# (workspaceSymbol, hover) timed out after 60 s while it ran.
+#
+# This file only covers check-on-save after a didSave. rust-analyzer also restarts flycheck after every
+# workspace reload ("project structure change", frequent while agents commit), and that path reads only
+# the client and USER config, not this file. The user config therefore needs the same key:
+#   Windows: %APPDATA%\rust-analyzer\rust-analyzer.toml   Linux: ~/.config/rust-analyzer/rust-analyzer.toml
+#   checkOnSave = false
 checkOnSave = false
