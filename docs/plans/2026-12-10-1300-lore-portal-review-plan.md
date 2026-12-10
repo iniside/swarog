@@ -375,6 +375,11 @@ with the public client token (an anonymous visitor, or a signed-in player with n
   handle) and on success re-renders the new merge request's page; a Conflict (an open one exists) links to it.
 - (d) `[opus]` core-implementer. Tests: compare of two branches, unknown branch, create success, create Conflict,
   Invalid reviewer banner.
+- Errata (2026-12-10): split so one agent holds each sub-step; each its own implementer and review:
+  - **11a** the compare page: `/r/{id}/compare?base=&head=`, both names resolved to `Branch.latest`, mergeability through
+    `merge_box::Mergeability::of`, files and revisions reusing 10a/10b rendering, Swap link; tests: two branches, unknown branch.
+  - **11b** the new merge request form: `/r/{id}/mr/new?base=&head=` posting `create`, 303 to the new page on success,
+    Conflict linking the open one, Invalid reviewer banner; drops the last `#[expect(dead_code)]` reason on `mod review`.
 
 ### Step 12: Locks screens
 
@@ -385,6 +390,10 @@ with the public client token (an anonymous visitor, or a signed-in player with n
   (`list(author_id = Session.player_id, state = open)`) matched by repository and source branch (decision 7). Unavailable renders the
   "locks unknown" state.
 - (d) `[opus]` core-implementer. Tests: filters, MR column match and no match, Unavailable state.
+- Errata (2026-12-10): split so one agent holds each sub-step; each its own implementer and review:
+  - **12a** the repository locks page `/r/{id}/locks` (filters all/mine/stale, cursor, Unavailable state, stale badge).
+  - **12b** `/locks` from `my_locks` with the Merge request column (one `list` of the caller's open merge requests,
+    matched by repository and source branch); tests: match, no match, Unavailable.
 
 ### Step 13: Notifications
 
@@ -396,6 +405,10 @@ with the public client token (an anonymous visitor, or a signed-in player with n
   hides the count, never the page. Review notifications link to `/r/{repository}/mr/{subject}` (plus `#file` when
   `file` is set).
 - (d) `[opus]` core-implementer. Tests: tabs, both forms, bell count, bell failure.
+- Errata (2026-12-10): split so one agent holds each sub-step; each its own implementer and review:
+  - **13a** the notifications page and its two forms (Mark as read, Mark all as read up to the page's newest); tests: tabs, both forms, links.
+  - **13b** the bell in `templates/shell.html` on every signed-in page (one `list(limit 1, unread_only)`), failure hides
+    the count; tests: count, failure.
 
 ### Step 14: Split proof of the new ops
 
@@ -407,6 +420,9 @@ with the public client token (an anonymous visitor, or a signed-in player with n
   for an unreadable repository; `open_counts` (Step 8c) with a readable and an unreadable repository, the unreadable
   one left out.
 - (d) `[test-author]` opus. Each assertion must fail against the pre-plan code (named in the step's report).
+- Errata (2026-12-10): split so one agent holds each sub-step; each its own implementer and review:
+  - **14a** `review_checks.rs`: cross-repository `list` (unreadable excluded), `edit` by author and other reader, `comment` with `side`, `open_counts`.
+  - **14b** `lore_player_checks.rs`: `lore.locks` and `lore.myLocks` over the FakeLore's locks, NotFound for an unreadable repository.
 
 ### Step 15: Docs
 
@@ -418,6 +434,9 @@ with the public client token (an anonymous visitor, or a signed-in player with n
   the finished code, check the diff by hand against Steps 6-14, and run verifyctl once (contract-golden, conformance,
   public-api, topiccheck, archcheck).
 - (d) `[docs]` docs-writer for (a); (b) on the main session or a core-implementer.
+- Errata (2026-12-10): split so one agent holds each sub-step; each its own implementer and review:
+  - **15a** the docs of (a), docs-writer.
+  - **15b** the goldens, baselines and the one verifyctl run of (b).
 
 ### Step 16: Deploy and owner check
 
