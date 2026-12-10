@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Redirect, Response};
@@ -103,11 +104,13 @@ struct RepositoriesParams {
 async fn repositories(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Option<Arc<Session>>>,
-    Query(params): Query<RepositoriesParams>,
+    params: Result<Query<RepositoriesParams>, QueryRejection>,
 ) -> Response {
+    // A query that does not parse (a repeated `q`, say) filters nothing: the list page always renders.
+    let filter = params.ok().and_then(|Query(params)| params.q).unwrap_or_default();
     match browse::repositories(&portal, session.as_deref()).await {
         Ok(listed) => {
-            let filter = params.q.as_deref().unwrap_or("");
+            let filter = filter.as_str();
             let model = pages::repositories(user(session.as_deref()), &listed.listing, listed.visibility_known, filter, now_ms());
             page(&portal, "repositories.html", &model)
         }

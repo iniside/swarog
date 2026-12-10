@@ -2,7 +2,8 @@
 //! clean, a repository the user may not read, a path under a link mount, a file past the cut of its
 //! folder's level and a lookup there that runs out of time, a cut folder's README, a fresh branch's
 //! head, a history page continued from a revision that is not the default branch's, an empty
-//! repository and a folder a `/blob/` URL names, redirected to its folder page.
+//! repository, a folder a `/blob/` URL names, redirected to its folder page, and the list's `?q=`
+//! filter, a query that does not parse filtering nothing.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -544,4 +545,29 @@ async fn a_history_page_continued_from_an_unknown_revision_or_another_branchs_is
     let (status, body) = page(&app, &format!("/r/{REPO}/history?older={}", hex(&sig("m0"))), &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("commit m0") && !body.contains("commit m1"), "{body}");
+}
+
+#[tokio::test]
+async fn the_list_filter_keeps_a_matching_row_and_drops_one_that_does_not_match() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore(Vec::new());
+    let (app, session) = portal(&issuer, &fake).await;
+    let (status, body) = page(&app, "/?q=gam", &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&format!("&#x2f;r&#x2f;{REPO}")), "{body}");
+    let (status, body) = page(&app, "/?q=zzz", &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains(&format!("&#x2f;r&#x2f;{REPO}")), "{body}");
+    assert!(body.contains("No repositories match"), "{body}");
+}
+
+#[tokio::test]
+async fn a_list_query_that_does_not_parse_renders_the_unfiltered_page() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore(Vec::new());
+    let (app, session) = portal(&issuer, &fake).await;
+    let (status, body) = page(&app, "/?q=zzz&q=yyy", &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("<html"), "{body}");
+    assert!(body.contains(&format!("&#x2f;r&#x2f;{REPO}")), "{body}");
 }
