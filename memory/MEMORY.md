@@ -9,6 +9,7 @@
 - [Portal: non-portal findings → todo](portal-scope-non-portal-findings-to-todo.md) — during portal work, non-portal findings: report + write todo; max 2 review rounds per sub-step
 - [Reference checkouts location](reference-checkouts-location.md) — external sources (Lore etc.) in G:\References\<project>, not G:\tmp/scratchpads
 - [Team = solo + agents](team-is-solo-plus-agents-forever.md) — scaling means more agents; speak as we/our
+- [Batch cross-service calls in plans](plan-batch-cross-service-calls.md) — no per-row op calls; one batch op per page
 - [Out of scope by owner](owner-out-of-scope.md) — C# client, Weles gates, admindiff, admincheck: never plan, run or raise
 
 ## Project / architecture / decisions
