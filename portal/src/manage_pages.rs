@@ -20,8 +20,8 @@ use crate::lore::browse::BrowseError;
 use crate::lore::RepositoryId;
 use crate::pages::RepoView;
 use crate::reasons::{
-    ALREADY_MEMBER, LAST_OWNER, MALFORMED_DESCRIPTION, MALFORMED_NAME, MEMBER_CHANGED, NAME_MISMATCH, NAME_TAKEN,
-    PUBLIC_NOT_CONFIGURED, ROLE_NOT_HELD, UNKNOWN_HANDLE,
+    ALREADY_MEMBER, LAST_OWNER, MALFORMED_DESCRIPTION, MALFORMED_NAME, MAY_NOT_REGISTER, MEMBER_CHANGED, NAME_MISMATCH,
+    NAME_TAKEN, PUBLIC_NOT_CONFIGURED, ROLE_NOT_HELD, UNKNOWN_HANDLE,
 };
 use crate::session::Session;
 use crate::views::User;
@@ -191,14 +191,19 @@ fn create_refused(error: &OpError, name: &str) -> Option<(StatusCode, Banner)> {
         OpError::Invalid(reason) if reason == PUBLIC_NOT_CONFIGURED => {
             (StatusCode::BAD_REQUEST, Banner::err("Public repositories are not available on this server."))
         }
-        OpError::Forbidden(_) => (StatusCode::FORBIDDEN, Banner::err("You are not allowed to create repositories.")),
+        OpError::Forbidden(reason) if reason == MAY_NOT_REGISTER => {
+            (StatusCode::FORBIDDEN, Banner::err("You are not allowed to create repositories."))
+        }
         OpError::Unavailable(_) => (
             StatusCode::SERVICE_UNAVAILABLE,
             Banner::err("Repository creation is unavailable right now. Try again later."),
         ),
-        OpError::Conflict(_) | OpError::Invalid(_) | OpError::Unauthorized | OpError::NotFound | OpError::Failed(_) => {
-            return None
-        }
+        OpError::Conflict(_)
+        | OpError::Invalid(_)
+        | OpError::Forbidden(_)
+        | OpError::Unauthorized
+        | OpError::NotFound
+        | OpError::Failed(_) => return None,
     })
 }
 

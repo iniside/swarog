@@ -3,7 +3,7 @@
 //! contract, so it holds plain constants and no imports. An op's error body is compared with these
 //! exactly.
 
-/// The longest part of a 400's or a 409's body an op error keeps; every reason below fits.
+/// The longest part of a 400's, a 403's or a 409's body an op error keeps; every reason below fits.
 pub(crate) const REASON_TEXT: usize = 200;
 
 /// `lore.create`, Conflict: loreserver already holds a repository of that name.
@@ -12,6 +12,8 @@ pub(crate) const NAME_TAKEN: &str = "lore: a repository of that name already exi
 pub(crate) const MALFORMED_NAME: &str = "lore: malformed repository name";
 /// `lore.create`, Invalid: the description is too long or holds a NUL.
 pub(crate) const MALFORMED_DESCRIPTION: &str = "lore: malformed repository description";
+/// `lore.create`, Forbidden: the caller's global role on lore lacks `create-repo`.
+pub(crate) const MAY_NOT_REGISTER: &str = "lore: may not register a repository";
 /// `lore.create`, Invalid: `public` asked while lore has no anonymous client.
 pub(crate) const PUBLIC_NOT_CONFIGURED: &str = "Anonymous browsing is not configured: LORE_PUBLIC_CLIENT_ID is unset \
      on the lore module, so every repository stays private.";

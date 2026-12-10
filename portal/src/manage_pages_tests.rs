@@ -20,8 +20,8 @@ use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_gateway::{FakeGateway, CREATED_ID};
 use crate::reasons::{
-    ALREADY_MEMBER, LAST_OWNER, MALFORMED_DESCRIPTION, MALFORMED_NAME, MEMBER_CHANGED, NAME_MISMATCH, NAME_TAKEN,
-    PUBLIC_NOT_CONFIGURED, ROLE_NOT_HELD, UNKNOWN_HANDLE,
+    ALREADY_MEMBER, LAST_OWNER, MALFORMED_DESCRIPTION, MALFORMED_NAME, MAY_NOT_REGISTER, MEMBER_CHANGED, NAME_MISMATCH,
+    NAME_TAKEN, PUBLIC_NOT_CONFIGURED, ROLE_NOT_HELD, UNKNOWN_HANDLE,
 };
 use crate::fake_issuer::{FakeIssuer, HANDLE};
 use crate::lore::fake_lore::FakeLore;
@@ -200,7 +200,7 @@ async fn each_create_refusal_is_its_banner_on_the_form_with_the_values_sent() {
          "Public repositories are not available on this server."),
         (StatusCode::BAD_REQUEST, MALFORMED_DESCRIPTION, "private",
          MALFORMED_DESCRIPTION),
-        (StatusCode::FORBIDDEN, "lore: may not register a repository", "private",
+        (StatusCode::FORBIDDEN, MAY_NOT_REGISTER, "private",
          "You are not allowed to create repositories."),
         (StatusCode::SERVICE_UNAVAILABLE, "no loreserver", "private",
          "Repository creation is unavailable right now. Try again later."),
@@ -238,11 +238,13 @@ async fn a_public_create_left_private_or_unknown_is_the_warning_naming_the_new_r
 #[tokio::test]
 async fn a_create_refused_for_a_reason_that_only_resembles_a_known_one_is_the_failure_page() {
     // The reasons are compared exactly: a refusal naming the name or the description in other
-    // words is no banner of theirs.
+    // words is no banner of theirs, and a 403 that is not lore's create refusal (the gateway's api
+    // key policy) is not the not-allowed banner.
     for (status, reason) in [
         (StatusCode::BAD_REQUEST, "Invalid repository name"),
         (StatusCode::BAD_REQUEST, "lore: malformed repository description, and more"),
         (StatusCode::CONFLICT, "lore: repository id registered under another name"),
+        (StatusCode::FORBIDDEN, "api key policy forbids this operation"),
     ] {
         let f = fixture(&["read"]).await;
         f.gateway.state.lock().unwrap().write_status = Some((status, reason.to_string()));
