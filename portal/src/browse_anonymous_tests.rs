@@ -118,6 +118,7 @@ async fn an_anonymous_visitor_lists_only_the_public_repositories() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("shared-game") && body.contains("public-demo"), "{body}");
     assert!(!body.contains("private-tools"), "{body}");
+    assert!(body.contains("<th>Visibility</th>"), "{body}");
     let listed = bearers(&fake, "RepositoryList");
     assert_eq!(listed.len(), 1, "{listed:?}");
     assert!(listed[0].starts_with(&format!("Bearer {LIST_TOKEN_PREFIX}")), "{listed:?}");
@@ -200,6 +201,8 @@ async fn a_failing_list_token_leaves_a_signed_in_user_their_own_list_and_reposit
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("shared-game") && body.contains("private-tools"), "{body}");
     assert!(!body.contains("public-demo"), "{body}");
+    // The list cannot tell a public repository from a private one: no Visibility column.
+    assert!(!body.contains("<th>Visibility</th>"), "{body}");
     let listed = bearers(&fake, "RepositoryList");
     assert!(listed.iter().all(|b| !b.starts_with(&format!("Bearer {LIST_TOKEN_PREFIX}"))), "{listed:?}");
     let (status, body) = page(&app, &format!("/r/{PRIVATE}"), Some(&session)).await;

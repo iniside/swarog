@@ -567,7 +567,7 @@ async fn a_session_lists_with_its_login_token_and_reads_a_repository_with_its_ex
     let login = session.login.lock().await.access_token.clone();
 
     let listed = repositories(&portal, Some(&*session)).await.unwrap();
-    assert_eq!(listed.entries[0].id, REPO);
+    assert_eq!(listed.listing.entries[0].id, REPO);
     let repo = Repo::open(&portal, Some(&*session), REPO, Instant::now()).await.unwrap();
     repo.branches().await.unwrap();
     repo.branch(BranchQuery::Name("main".to_string())).await.unwrap();

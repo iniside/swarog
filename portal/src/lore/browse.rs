@@ -79,14 +79,20 @@ impl From<LoreError> for BrowseError {
     }
 }
 
+/// The repositories a page lists, and whether each row's `public` is loreserver's answer.
+pub(crate) struct Repositories {
+    pub(crate) listing: Listing<ListedRepository>,
+    /// The public list was read and holds every public row of `listing`: read whole, or the listing
+    /// is that list alone (no session). Otherwise a row marked private may be public, and a page
+    /// draws no visibility it cannot know.
+    pub(crate) visibility_known: bool,
+}
+
 /// The repositories the session's user may read (none without a session), listed by `lore.list`
 /// with the login access token, merged with the public ones the list-only token lists. A signed-in
 /// user whose public part fails gets their own list alone, so a broken anonymous client cannot break
 /// signed-in browsing; a visitor without a session gets the failure.
-pub(crate) async fn repositories(
-    portal: &Portal,
-    session: Option<&Session>,
-) -> Result<Listing<ListedRepository>, BrowseError> {
+pub(crate) async fn repositories(portal: &Portal, session: Option<&Session>) -> Result<Repositories, BrowseError> {
     let mut listing = match session {
         Some(session) => {
             let token = session.login.lock().await.access_token.clone();
@@ -94,22 +100,31 @@ pub(crate) async fn repositories(
         }
         None => Listing::default(),
     };
-    match public_repositories(portal).await {
-        Ok(Some(public)) => merge(&mut listing, public),
-        Ok(None) => {}
+    let visibility_known = match public_repositories(portal).await {
+        Ok(Some(public)) => {
+            let known = !public.cut || session.is_none();
+            merge(&mut listing, public);
+            known
+        }
+        Ok(None) => false,
         Err(error) if session.is_some() => {
             tracing::warn!("the public repositories are left out of a signed-in user's list: {error}");
+            false
         }
         Err(error) => return Err(error),
-    }
+    };
     tracing::info!("the repository list holds {} repositories", listing.entries.len());
-    Ok(listing)
+    Ok(Repositories { listing, visibility_known })
 }
 
-/// The repositories the list-only token lists; `None` when there is no such token.
+/// The repositories the list-only token lists, none when the issuer refuses it `access_denied` (the
+/// anonymous client reads no repository); `None` without an anonymous client.
 async fn public_repositories(portal: &Portal) -> Result<Option<Listing<ListedRepository>>, BrowseError> {
-    let Some(token) = public::list_token(portal, Instant::now()).await? else {
+    if portal.config.public_client.is_none() {
         return Ok(None);
+    }
+    let Some(token) = public::list_token(portal, Instant::now()).await? else {
+        return Ok(Some(Listing::default()));
     };
     Ok(Some(portal.lore.repositories(&token).await?))
 }

@@ -382,9 +382,9 @@ async fn settings_page(portal: &Portal, session: &Session, id: &str, forms: Form
         protects,
         protect_banner: forms.protect_banner,
         branch: forms.branch,
-        // Without the anonymous client every repository reads as private, so the page would not
-        // know the visibility it shows.
-        visibility: owns && portal.config.public_client.is_some(),
+        // A visibility the page does not know is not drawn: a public repository shown private
+        // would refuse both changes.
+        visibility: owns && opened.visibility_known(),
         public,
         visibility_banner: forms.visibility_banner,
         error: forms.delete_error,

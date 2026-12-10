@@ -99,7 +99,7 @@ async fn repositories(
     Extension(session): Extension<Option<Arc<Session>>>,
 ) -> Response {
     match browse::repositories(&portal, session.as_deref()).await {
-        Ok(listing) => page(&portal, "repositories.html", &pages::repositories(user(session.as_deref()), &listing, portal.config.public_client.is_some())),
+        Ok(listed) => page(&portal, "repositories.html", &pages::repositories(user(session.as_deref()), &listed.listing, listed.visibility_known)),
         Err(error) => failed(&portal, session.as_deref(), &error),
     }
 }
@@ -110,6 +110,7 @@ pub(crate) struct Opened<'a> {
     pub(crate) repo: Repo<'a>,
     pub(crate) known: Vec<ListedRepository>,
     listed: ListedRepository,
+    visibility_known: bool,
     pub(crate) branches: Listing<Branch>,
     pub(crate) default_branch: Branch,
 }
@@ -123,7 +124,8 @@ pub(crate) async fn open<'a>(
         tracing::warn!("the repository id {id:?} in the URL is not a repository id");
         return Err(BrowseError::NotFound);
     };
-    let known = browse::repositories(portal, session).await?.entries;
+    let browse::Repositories { listing, visibility_known } = browse::repositories(portal, session).await?;
+    let known = listing.entries;
     let Some(mut listed) = known.iter().find(|r| r.id == id).cloned() else {
         tracing::warn!(
             "repository {} is not among the {} repositories listed for this user",
@@ -141,7 +143,7 @@ pub(crate) async fn open<'a>(
     }
     let branches = repo.branches().await?;
     let default_branch = repo.branch(BranchQuery::Name(listed.default_branch.clone())).await?;
-    Ok(Opened { repo, known, listed, branches, default_branch })
+    Ok(Opened { repo, known, listed, visibility_known, branches, default_branch })
 }
 
 impl Opened<'_> {
@@ -163,6 +165,12 @@ impl Opened<'_> {
     /// Whether the anonymous client's list names the repository: the visibility the page shows.
     pub(crate) fn public(&self) -> bool {
         self.listed.public
+    }
+
+    /// Whether [`Opened::public`] is loreserver's answer: a row the public list named is public;
+    /// one it did not is private only when that list was read whole.
+    pub(crate) fn visibility_known(&self) -> bool {
+        self.listed.public || self.visibility_known
     }
 
     pub(crate) fn view(&self, portal: &Portal) -> RepoView {

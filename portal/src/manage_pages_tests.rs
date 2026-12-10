@@ -3,6 +3,7 @@
 //! `owner` with its members and their add, change and remove, the delete, each POST refused without the session's CSRF token, and each op refusal
 //! rendered on its form.
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -26,6 +27,7 @@ use crate::reasons::{
 };
 use crate::fake_issuer::{FakeIssuer, HANDLE, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET};
 use crate::lore::fake_lore::FakeLore;
+use crate::lore::LISTING_CAP;
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
 use crate::{router, Portal};
 
@@ -69,6 +71,15 @@ async fn fixture(actions: &[&str]) -> Fixture {
 /// [`fixture`]; with `public` given the anonymous client is configured and its list names `REPO`
 /// when `public` is true.
 async fn fixture_with(actions: &[&str], public: Option<bool>) -> Fixture {
+    fixture_over(actions, public, |_, _, _| {}).await
+}
+
+/// [`fixture_with`], with `prepare` changing the fakes and the portal's variables before it starts.
+async fn fixture_over(
+    actions: &[&str],
+    public: Option<bool>,
+    prepare: impl FnOnce(&FakeLore, &FakeIssuer, &mut HashMap<&'static str, String>),
+) -> Fixture {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
     if public == Some(true) {
@@ -88,6 +99,7 @@ async fn fixture_with(actions: &[&str], public: Option<bool>) -> Fixture {
         vars.insert(config::PUBLIC_CLIENT_ID, PUBLIC_CLIENT_ID.to_string());
         vars.insert(config::PUBLIC_CLIENT_SECRET, PUBLIC_CLIENT_SECRET.to_string());
     }
+    prepare(&fake, &issuer, &mut vars);
     let portal = Arc::new(Portal::new(crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap());
     let now = Instant::now();
     let expires = now + Duration::from_secs(900);
@@ -596,6 +608,49 @@ async fn the_visibility_panel_shows_the_visibility_the_anonymous_list_gives_to_a
         assert!(page.contains(&format!(r#"<input type="hidden" name="shown_public" value="{shown}">"#)), "{page}");
         assert!(page.contains("Anyone can browse it, signed in or not. Only members can push."), "{page}");
     }
+}
+
+#[tokio::test]
+async fn an_owner_sees_no_visibility_panel_when_the_public_list_was_not_read_whole() {
+    // `REPO` is public each time, but the page could only read it as private.
+    let failing = |_: &FakeLore, _: &FakeIssuer, vars: &mut HashMap<&'static str, String>| {
+        vars.insert(config::PUBLIC_CLIENT_SECRET, "a-wrong-secret".to_string());
+    };
+    let f = fixture_over(&["read", "owner"], Some(true), failing).await;
+    assert_no_visibility_panel(&f, "a failing public list").await;
+    // `REPO` listed past the cut, behind `LISTING_CAP` other public repositories.
+    let past_cut = |fake: &FakeLore, _: &FakeIssuer, _: &mut HashMap<&'static str, String>| {
+        let mut state = fake.state.lock().unwrap();
+        let other = |i: usize| {
+            let mut id = vec![0xee; 8];
+            id.extend((i as u64).to_be_bytes());
+            Repository { id: Bytes::from(id), name: format!("other{i}"), ..Default::default() }
+        };
+        let mut public: Vec<_> = (0..LISTING_CAP).map(other).collect();
+        public.extend(state.repositories.clone());
+        state.public = public;
+    };
+    let f = fixture_over(&["read", "owner"], Some(true), past_cut).await;
+    assert_no_visibility_panel(&f, "a cut public list").await;
+}
+
+#[tokio::test]
+async fn a_list_token_refused_access_denied_shows_an_owner_their_repository_private() {
+    let none_public = |_: &FakeLore, issuer: &FakeIssuer, _: &mut HashMap<&'static str, String>| issuer.set_public(&[]);
+    let f = fixture_over(&["read", "owner"], Some(false), none_public).await;
+    let page = body(f.get(&format!("/r/{REPO}/settings")).await).await;
+    let head = r#"<div class="panel-title">Visibility</div><div class="panel-meta"><span class="badge plain">Private</span></div>"#;
+    assert!(page.contains(head), "{page}");
+}
+
+/// The settings tab of `REPO` drawn for `f`'s owner without the Visibility panel.
+async fn assert_no_visibility_panel(f: &Fixture, case: &str) {
+    let response = f.get(&format!("/r/{REPO}/settings")).await;
+    assert_eq!(response.status(), StatusCode::OK, "{case}");
+    let page = body(response).await;
+    assert!(page.contains("Delete repository"), "{case}: {page}");
+    assert!(!page.contains("Save visibility"), "{case}: {page}");
+    assert!(!page.contains(r#"<div class="panel-title">Visibility</div>"#), "{case}: {page}");
 }
 
 #[tokio::test]
