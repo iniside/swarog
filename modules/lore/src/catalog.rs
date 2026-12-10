@@ -9,7 +9,7 @@ use std::time::Duration;
 use authzapi::{AuthzCatalog, ResourceServer, RoleDecl};
 use opsapi::{Error, Status};
 
-use crate::service::{ADMIN_ACTION, CREATE_REPO, OWNER_ACTION, READ};
+use crate::service::{ADMIN_ACTION, CREATE_REPO, OWNER_ACTION, READ, SET_PROTECTED};
 
 pub(crate) const KIND: &str = loreapi::AUTHZ_KIND;
 pub(crate) const OWNER: &str = "lore";
@@ -23,7 +23,7 @@ pub(crate) const ACTIONS: [&str; 10] = [
     "obliterate",
     "presign",
     CREATE_REPO,
-    "set-protected",
+    SET_PROTECTED,
 ];
 
 /// The preset roles lore declares with its kind, each with the actions it holds: `viewer` reads,
@@ -35,7 +35,7 @@ pub(crate) const PRESET_ROLES: [(&str, &[&str]); 4] = [
     ("lead", &[READ, "presign", "write", "push-protected"]),
     (
         "admin",
-        &[READ, "presign", "write", "push-protected", "owner", "admin", "migrate", "obliterate", "set-protected"],
+        &[READ, "presign", "write", "push-protected", "owner", "admin", "migrate", "obliterate", SET_PROTECTED],
     ),
 ];
 /// The global role that only lets its holder register repositories (`create-repo`).

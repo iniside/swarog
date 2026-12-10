@@ -1,5 +1,5 @@
-//! The player-facing repository ops (`loreapi::Player`): list, create and delete, and the member
-//! ops of `members.rs`. Create and
+//! The player-facing repository ops (`loreapi::Player`): list, create, delete and protect, and the
+//! member ops of `members.rs`. Create and
 //! delete call loreserver with the bridge's service token after writing the player's intent in
 //! `lore.repository_intents`; loreserver then registers or unregisters the repository with lore,
 //! and that callback acts as the intent's player (`service.rs`).
@@ -10,17 +10,20 @@ use std::sync::Arc;
 use accountsapi::Directory;
 use async_trait::async_trait;
 use authzapi::{AuthzQuery, AuthzWrite, Principal, PrincipalKind};
-use loreapi::{Created, Member, Members, Repository, RepositoryPage, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES};
+use loreapi::{
+    Created, Member, Members, Repository, RepositoryPage, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES,
+    MAX_NAME_BYTES,
+};
 use opsapi::{Error, Identity, Status};
 use tonic::Code;
 
-use crate::admin::{anonymous_role_on, public_refusal, PUBLIC_NOT_CONFIGURED};
+use crate::admin::{anonymous_role_on, branch_to_protect, protect_error, public_refusal, PUBLIC_NOT_CONFIGURED};
 use crate::bridge::Bridge;
 use crate::catalog::{KIND, PUBLIC_ROLE};
 use crate::client::{Answered, LazyClient, NewRepository};
 use crate::service::{
     check_name, from_hex, holds, internal, to_hex, Service, CREATE_REPO, MALFORMED_CURSOR, MALFORMED_ID, MALFORMED_NAME,
-    MAY_NOT_REGISTER, MAY_NOT_UNREGISTER, OWNER_ACTION, READ, UNKNOWN_REPOSITORY,
+    MAY_NOT_REGISTER, MAY_NOT_UNREGISTER, OWNER_ACTION, READ, SET_PROTECTED, UNKNOWN_REPOSITORY,
 };
 use crate::store::{Store, CREATE_INTENT, DELETE_INTENT};
 use crate::token::is_setup_error;
@@ -36,6 +39,10 @@ pub(crate) const NAME_TAKEN: &str = "lore: a repository of that name already exi
 /// Why a public create stays private: loreserver answered before its registration was granted to
 /// the caller.
 pub(crate) const NOT_SETTLED: &str = "its registration is not settled yet";
+/// Invalid: the branch name is empty, over [`MAX_BRANCH_NAME_BYTES`] or holds a NUL.
+pub(crate) const MALFORMED_BRANCH: &str = "lore: malformed branch name";
+/// Forbidden: the caller does not hold `set-protected` on the repository.
+pub(crate) const MAY_NOT_PROTECT: &str = "lore: protecting a branch needs set-protected on the repository";
 /// Invalid: the caller is not a player.
 pub(crate) const MISSING_PLAYER: &str = "missing player identity";
 
@@ -239,5 +246,35 @@ impl loreapi::Player for LorePlayer {
 
     async fn remove_member(&self, identity: Identity, repository: String, player_id: String, shown_role: String) -> Result<(), Error> {
         self.remove(player(&identity)?, repository, player_id, shown_role).await
+    }
+
+    /// Mirrors the admin Protection form: the branch is looked up by name in
+    /// `lore.branch_heads` and the bridge's client sends the change; lore writes nothing.
+    async fn protect(&self, identity: Identity, repository: String, branch: String, protected: bool) -> Result<(), Error> {
+        let caller = player(&identity)?;
+        let id = from_hex(&repository).ok_or_else(|| Error::invalid(MALFORMED_ID))?;
+        if branch.is_empty() || branch.len() > MAX_BRANCH_NAME_BYTES || branch.contains('\0') {
+            return Err(Error::invalid(MALFORMED_BRANCH));
+        }
+        let lore = self.client.get(self.bridge.as_deref())?;
+        if !self.store.registration(&id).await.map_err(internal)?.is_some_and(|r| r.granted) {
+            return Err(Error::not_found(UNKNOWN_REPOSITORY));
+        }
+        let held = self.query.actions(caller.clone(), KIND.to_string(), Some(repository.clone())).await?;
+        if !holds(&held, READ) {
+            return Err(Error::not_found(UNKNOWN_REPOSITORY));
+        }
+        if !holds(&held, SET_PROTECTED) {
+            return Err(Error::forbidden(MAY_NOT_PROTECT));
+        }
+        let mut conn = self.store.pool.acquire().await.map_err(internal)?;
+        let found = branch_to_protect(&mut conn, &id, &branch).await.map_err(internal)?;
+        drop(conn);
+        let target = found.map_err(Error::invalid)?;
+        lore.protect(&id, &target, protected)
+            .await
+            .map_err(|e| protect_error(e, self.bridge.as_deref()))?;
+        tracing::info!(repository = %repository, by = %caller.id, branch = %branch, protected, "lore: branch protection set");
+        Ok(())
     }
 }

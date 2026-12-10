@@ -551,38 +551,20 @@ impl LoreAdmin {
             Err(errors) => return Ok(InvokeOutcome::FieldErrors(errors)),
         };
         let mut conn = self.conn().await?;
-        let ids = admin_reads::branch_ids(&mut conn, &id, &name).await.map_err(db_error)?;
+        let found = branch_to_protect(&mut conn, &id, &name).await.map_err(db_error)?;
         drop(conn);
-        let branch = match ids.as_slice() {
-            [branch] => branch,
-            [] => return Ok(field_error(FIELD_BRANCH, NO_SUCH_BRANCH)),
-            _ => return Ok(field_error(FIELD_BRANCH, SEVERAL_BRANCHES)),
+        let branch = match found {
+            Ok(branch) => branch,
+            Err(why) => return Ok(field_error(FIELD_BRANCH, why)),
         };
         let what = if on { "BranchProtect" } else { "BranchUnprotect" };
-        match lore.protect(&id, branch, on).await {
+        match lore.protect(&id, &branch, on).await {
             Ok(()) => Ok(InvokeOutcome::Ok {
                 message: format!("Sent {what} for {name}; loreserver does not report the state back."),
                 reveal: None,
                 redirect: None,
             }),
-            Err(e) => Err(self.protect_error(e)),
-        }
-    }
-
-    fn protect_error(&self, e: anyhow::Error) -> Error {
-        if is_setup_error(&e) {
-            return Error::unavailable(format!("{e:#}"));
-        }
-        match e.downcast_ref::<Answered>().map(|a| a.code) {
-            Some(Code::PermissionDenied) => {
-                let client = self.bridge.as_ref().map_or("", |b| b.config.client_id.as_str());
-                Error::unavailable(format!(
-                    "lore: the service client {client} needs lore's global admin role to protect a branch \
-                     (docs/reference/lore.md): {e:#}"
-                ))
-            }
-            Some(Code::InvalidArgument) => Error::invalid(format!("{e:#}")),
-            _ => Error::unavailable(format!("{e:#}")),
+            Err(e) => Err(protect_error(e, self.bridge.as_deref())),
         }
     }
 
@@ -1638,6 +1620,43 @@ pub(crate) fn protection_body(names: Vec<String>, wanted: Option<&str>) -> Panel
 
 /// The Protection form's branch name, as typed since a branch name may hold edge whitespace, and
 /// switch, or the errors of each field. An absent switch is off, as an unchecked box posts nothing.
+/// The id of the one branch of repository `id` named `name` (as given, not trimmed), or why
+/// there is none to protect: [`NO_SUCH_BRANCH`] or [`SEVERAL_BRANCHES`]. The admin Protection form
+/// and the player `protect` op both look the branch up here.
+pub(crate) async fn branch_to_protect(
+    conn: &mut sqlx::PgConnection,
+    id: &RepositoryId,
+    name: &str,
+) -> Result<Result<Vec<u8>, &'static str>, sqlx::Error> {
+    let mut ids = admin_reads::branch_ids(conn, id, name).await?;
+    Ok(match ids.len() {
+        1 => Ok(ids.remove(0)),
+        0 => Err(NO_SUCH_BRANCH),
+        _ => Err(SEVERAL_BRANCHES),
+    })
+}
+
+/// A failed `BranchProtect` or `BranchUnprotect` as the admin Protection form and the player
+/// `protect` op answer it: a bridge setup error, or loreserver's PERMISSION_DENIED (`bridge`'s
+/// service client lacks lore's global admin role, an operator's fix), is Unavailable;
+/// INVALID_ARGUMENT is Invalid; anything else Unavailable.
+pub(crate) fn protect_error(e: anyhow::Error, bridge: Option<&Bridge>) -> Error {
+    if is_setup_error(&e) {
+        return Error::unavailable(format!("{e:#}"));
+    }
+    match e.downcast_ref::<Answered>().map(|a| a.code) {
+        Some(Code::PermissionDenied) => {
+            let client = bridge.map_or("", |b| b.config.client_id.as_str());
+            Error::unavailable(format!(
+                "lore: the service client {client} needs lore's global admin role to protect a branch \
+                 (docs/reference/lore.md): {e:#}"
+            ))
+        }
+        Some(Code::InvalidArgument) => Error::invalid(format!("{e:#}")),
+        _ => Error::unavailable(format!("{e:#}")),
+    }
+}
+
 pub(crate) fn protection_input(input: &BTreeMap<String, String>) -> Result<(String, bool), BTreeMap<String, String>> {
     let mut errors = BTreeMap::new();
     let name = input.get(FIELD_BRANCH).cloned().unwrap_or_default();

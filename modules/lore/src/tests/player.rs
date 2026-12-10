@@ -5,15 +5,18 @@ use super::bridge_config::{bridge_vars, config_of};
 use super::fake_lore::FakeLore;
 use super::token_cache::{token, Mint};
 use super::*;
-use crate::admin::{PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING};
+use crate::admin::{protect_error, NO_SUCH_BRANCH, PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING, SEVERAL_BRANCHES};
 use crate::bridge::Bridge;
 use crate::catalog::{PUBLIC_ACTIONS, PUBLIC_ROLE};
-use crate::client::{LazyClient, NO_LORESERVER};
-use crate::player::{LorePlayer, MISSING_PLAYER, NAME_MISMATCH, NAME_TAKEN, NOT_SETTLED};
-use crate::service::{Service, READ};
+use crate::client::{answered, LazyClient, NO_LORESERVER};
+use crate::player::{
+    LorePlayer, MALFORMED_BRANCH, MAY_NOT_PROTECT, MISSING_PLAYER, NAME_MISMATCH, NAME_TAKEN, NOT_SETTLED,
+};
+use crate::service::{Service, READ, SET_PROTECTED};
 use crate::store::Store;
 use authzapi::{AuthzQuery, AuthzWrite, GrantsPage};
-use loreapi::{Created, Player, Repository, RepositoryPage, MAX_CURSOR_BYTES};
+use crate::token::SetupError;
+use loreapi::{Created, Player, Repository, RepositoryPage, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES};
 use opsapi::Identity;
 use std::sync::Mutex;
 
@@ -618,4 +621,160 @@ async fn a_delete_loreserver_does_not_know_is_not_found() {
     let answer = t.player.delete(as_player("p1"), to_hex(&id), "games/alpha".into()).await;
     assert_refused(answer, Status::NotFound, UNKNOWN_REPOSITORY);
     forget(&t.pool, &[id]).await;
+}
+
+// Protect.
+
+/// The branches of `repo` as `(id byte, name)`: each branch id is 16 bytes of its id byte.
+async fn branches(pool: &PgPool, repo: &RepositoryId, named: &[(u8, &str)]) {
+    for (branch, name) in named {
+        sqlx::query("INSERT INTO lore.branch_heads (repository, branch, name, head) VALUES ($1, $2, $3, $4)")
+            .bind(&repo[..])
+            .bind(vec![*branch; 16])
+            .bind(*name)
+            .bind(vec![*branch; 20])
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+}
+
+/// [`forget`] and the branches of `ids`.
+async fn forget_branches(pool: &PgPool, ids: &[RepositoryId]) {
+    let rows: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
+    sqlx::query("DELETE FROM lore.branch_heads WHERE repository = ANY($1)").bind(&rows).execute(pool).await.unwrap();
+    forget(pool, ids).await;
+}
+
+fn protected(t: &Ops) -> Vec<(Vec<u8>, bool)> {
+    t.fake.state.lock().unwrap().protected.clone()
+}
+
+#[tokio::test]
+async fn protect_sets_and_clears_the_named_branch_through_loreserver() {
+    let Some(t) = ops(Loreserver::Silent, None).await else { return };
+    let id = fresh_id(&t.pool).await;
+    insert_named(&t.pool, &id, "games/alpha").await;
+    branches(&t.pool, &id, &[(1, "main"), (2, "dev")]).await;
+    t.authz.holds_on("p1", &id, &[READ, SET_PROTECTED]);
+
+    t.player.protect(as_player("p1"), to_hex(&id), "main".into(), true).await.unwrap();
+    t.player.protect(as_player("p1"), to_hex(&id), "dev".into(), false).await.unwrap();
+    assert_eq!(protected(&t), [(vec![1; 16], true), (vec![2; 16], false)]);
+    forget_branches(&t.pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn protect_refuses_a_malformed_repository_or_branch_before_anything() {
+    let Some(t) = ops(Loreserver::Silent, None).await else { return };
+    let id = to_hex(&fresh_id(&t.pool).await);
+    let long = "b".repeat(MAX_BRANCH_NAME_BYTES + 1);
+    assert_refused(t.player.protect(as_player("p1"), "zz".into(), "main".into(), true).await, Status::Invalid, MALFORMED_ID);
+    assert_refused(t.player.protect(as_player("p1"), id.clone(), String::new(), true).await, Status::Invalid, MALFORMED_BRANCH);
+    assert_refused(t.player.protect(as_player("p1"), id.clone(), long, true).await, Status::Invalid, MALFORMED_BRANCH);
+    assert_refused(t.player.protect(as_player("p1"), id.clone(), "ma\0in".into(), true).await, Status::Invalid, MALFORMED_BRANCH);
+    assert_refused(t.player.protect(Identity::none(), id, "main".into(), true).await, Status::Invalid, MISSING_PLAYER);
+    assert!(protected(&t).is_empty());
+}
+
+#[tokio::test]
+async fn without_a_bridge_protect_is_unavailable() {
+    let Some(t) = ops(Loreserver::Absent, None).await else { return };
+    let id = fresh_id(&t.pool).await;
+    insert_named(&t.pool, &id, "games/alpha").await;
+    t.authz.holds_on("p1", &id, &[READ, SET_PROTECTED]);
+    let answer = t.player.protect(as_player("p1"), to_hex(&id), "main".into(), true).await;
+    assert_refused(answer, Status::Unavailable, NO_LORESERVER);
+    forget(&t.pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn protect_of_a_repository_the_caller_cannot_read_is_not_found() {
+    let Some(t) = ops(Loreserver::Silent, None).await else { return };
+    let (unknown, pending, theirs) = (fresh_id(&t.pool).await, fresh_id(&t.pool).await, fresh_id(&t.pool).await);
+    sqlx::query("INSERT INTO lore.repositories (id, name, registered_by, granted) VALUES ($1, 'games/pending', 'p0', false)")
+        .bind(&pending[..])
+        .execute(&t.pool)
+        .await
+        .unwrap();
+    insert_named(&t.pool, &theirs, "games/theirs").await;
+    branches(&t.pool, &theirs, &[(1, "main")]).await;
+    branches(&t.pool, &pending, &[(1, "main")]).await;
+    t.authz.holds_on("p1", &pending, &[READ, SET_PROTECTED]);
+    t.authz.holds_on("p2", &theirs, &[READ, SET_PROTECTED]);
+    t.authz.holds_globally("p1", &[SET_PROTECTED]);
+
+    for id in [unknown, pending, theirs] {
+        let answer = t.player.protect(as_player("p1"), to_hex(&id), "main".into(), true).await;
+        assert_refused(answer, Status::NotFound, UNKNOWN_REPOSITORY);
+    }
+    assert!(protected(&t).is_empty(), "global set-protected without read finds nothing");
+    forget_branches(&t.pool, &[pending, theirs]).await;
+}
+
+#[tokio::test]
+async fn protect_without_set_protected_is_forbidden_and_a_global_one_allows_it() {
+    let Some(t) = ops(Loreserver::Silent, None).await else { return };
+    let id = fresh_id(&t.pool).await;
+    insert_named(&t.pool, &id, "games/alpha").await;
+    branches(&t.pool, &id, &[(1, "main")]).await;
+    t.authz.holds_on("lead", &id, &[READ, "presign", "write", "push-protected"]);
+    t.authz.holds_on("owner", &id, &[READ, OWNER_ACTION, "admin"]);
+    t.authz.holds_on("global", &id, &[READ]);
+    t.authz.holds_globally("global", &[SET_PROTECTED]);
+
+    for caller in ["lead", "owner"] {
+        let answer = t.player.protect(as_player(caller), to_hex(&id), "main".into(), true).await;
+        assert_refused(answer, Status::Forbidden, MAY_NOT_PROTECT);
+    }
+    assert!(protected(&t).is_empty(), "a refusal never reaches loreserver");
+    t.player.protect(as_player("global"), to_hex(&id), "main".into(), true).await.unwrap();
+    assert_eq!(protected(&t), [(vec![1; 16], true)]);
+    forget_branches(&t.pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn protect_of_a_name_no_branch_or_several_branches_have_is_invalid() {
+    let Some(t) = ops(Loreserver::Silent, None).await else { return };
+    let id = fresh_id(&t.pool).await;
+    insert_named(&t.pool, &id, "games/alpha").await;
+    branches(&t.pool, &id, &[(1, "main"), (2, "dup"), (3, "dup")]).await;
+    t.authz.holds_on("p1", &id, &[READ, SET_PROTECTED]);
+
+    let none = t.player.protect(as_player("p1"), to_hex(&id), "nope".into(), true).await;
+    assert_refused(none, Status::Invalid, NO_SUCH_BRANCH);
+    let padded = t.player.protect(as_player("p1"), to_hex(&id), " main".into(), true).await;
+    assert_refused(padded, Status::Invalid, NO_SUCH_BRANCH);
+    let several = t.player.protect(as_player("p1"), to_hex(&id), "dup".into(), true).await;
+    assert_refused(several, Status::Invalid, SEVERAL_BRANCHES);
+    assert!(protected(&t).is_empty());
+    forget_branches(&t.pool, &[id]).await;
+}
+
+#[tokio::test]
+async fn a_protect_loreserver_denies_names_the_bridge_client_and_the_role() {
+    let Some(t) = ops(Loreserver::Silent, None).await else { return };
+    let id = fresh_id(&t.pool).await;
+    insert_named(&t.pool, &id, "games/alpha").await;
+    branches(&t.pool, &id, &[(1, "main")]).await;
+    t.authz.holds_on("p1", &id, &[READ, SET_PROTECTED]);
+    t.fake.state.lock().unwrap().deny_protect = true;
+
+    let e = t.player.protect(as_player("p1"), to_hex(&id), "main".into(), true).await.expect_err("PERMISSION_DENIED");
+    assert_eq!(e.status, Status::Unavailable, "{e:?}");
+    assert!(e.msg.contains("global admin role") && e.msg.contains(BRIDGE_CLIENT), "{e:?}");
+    forget_branches(&t.pool, &[id]).await;
+}
+
+#[test]
+fn a_protect_failure_maps_as_the_admin_form_and_the_player_op_share_it() {
+    let status = |code: Code| anyhow::Error::new(answered("BranchProtect", &tonic::Status::new(code, "no")));
+    let setup = protect_error(anyhow::Error::new(SetupError("the mint refused".into())), None);
+    assert_eq!(setup.status, Status::Unavailable, "{setup:?}");
+    let denied = protect_error(status(Code::PermissionDenied), None);
+    assert_eq!(denied.status, Status::Unavailable, "{denied:?}");
+    assert!(denied.msg.contains("global admin role") && denied.msg.contains("docs/reference/lore.md"), "{denied:?}");
+    assert_eq!(protect_error(status(Code::InvalidArgument), None).status, Status::Invalid);
+    assert_eq!(protect_error(status(Code::NotFound), None).status, Status::Unavailable);
+    assert_eq!(protect_error(status(Code::Internal), None).status, Status::Unavailable);
 }

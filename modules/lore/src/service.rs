@@ -38,6 +38,8 @@ pub(crate) const CREATE_REPO: &str = "create-repo";
 pub(crate) const OWNER_ACTION: &str = "owner";
 /// The action that, like [`OWNER_ACTION`], allows managing a repository's members.
 pub(crate) const ADMIN_ACTION: &str = "admin";
+/// The action that allows protecting or unprotecting a repository's branch.
+pub(crate) const SET_PROTECTED: &str = "set-protected";
 /// The action a repository is listed for.
 pub(crate) const READ: &str = loreapi::READ_ACTION;
 /// Bytes of a repository name.

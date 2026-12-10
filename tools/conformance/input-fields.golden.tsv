@@ -186,6 +186,8 @@ lore.mergedHeads	candidates	wire
 lore.mergedHeads	head	wire
 lore.mergedHeads	repository	wire
 lore.mergedHeads	stop_at	wire
+lore.protect	branch	external
+lore.protect	repository	external
 lore.removeMember	player	external
 lore.removeMember	repository	external
 lore.removeMember	shown_role	external

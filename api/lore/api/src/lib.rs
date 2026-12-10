@@ -1,7 +1,7 @@
 //! `loreapi` — the lore module's PURE, transport-free contract under the `lore` prefix: the
 //! wire-only [`Revisions`] capability, which reads a Lore repository's branches and history from
 //! loreserver for a trusted peer, and the player-facing [`Player`] capability, which lists,
-//! creates and deletes the caller's repositories and manages their members. `#[rpc]` generates their transport-free surface
+//! creates and deletes the caller's repositories, manages their members and protects their branches. `#[rpc]` generates their transport-free surface
 //! into the child `revisions_rpc` and `player_rpc` modules; the edge-dependent glue lives in the
 //! sibling `lorerpc`.
 //!
@@ -46,6 +46,10 @@ pub const MAX_ROLE_BYTES: usize = 64;
 
 /// Bytes of a player id, as authz caps a principal id; an empty or longer one is Invalid.
 pub const MAX_PLAYER_ID_BYTES: usize = 64;
+
+/// Bytes of a branch name, as loreserver caps one (`branch::MAX_NAME_LEN` of `lore-revision`); an
+/// empty or longer one is Invalid.
+pub const MAX_BRANCH_NAME_BYTES: usize = 1000;
 
 /// A repository the caller can read, with the lore actions it holds there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,8 +152,8 @@ pub trait Revisions: Send + Sync {
 }
 
 /// The player-facing repository capability. Every op is `POST` with its arguments in the body,
-/// and needs a player identity. Without a configured loreserver, `create` and `delete` are
-/// Unavailable; `list` and the member ops need none.
+/// and needs a player identity. Without a configured loreserver, `create`, `delete` and `protect`
+/// are Unavailable; `list` and the member ops need none.
 #[rpc(prefix = "lore")]
 #[async_trait]
 pub trait Player: Send + Sync {
@@ -215,6 +219,15 @@ pub trait Player: Send + Sync {
     #[http(verb = "POST", path = "/lore/repositories/{id}/members/remove", auth = "player", success = 204,
            path_args(repository = "id"))]
     async fn remove_member(&self, identity: Identity, repository: String, player: String, shown_role: String) -> Result<(), Error>;
+
+    /// Protects (`protected`) or unprotects the branch named `branch` of `repository` on
+    /// loreserver; the caller needs `set-protected` there, global actions included (else
+    /// Forbidden). A repository the caller cannot read is NotFound; a name no branch has, or
+    /// several branches have, is Invalid. loreserver reports no state back, so the answer is bare
+    /// success.
+    #[http(verb = "POST", path = "/lore/repositories/{id}/protect", auth = "player", success = 204,
+           path_args(repository = "id"))]
+    async fn protect(&self, identity: Identity, repository: String, branch: String, protected: bool) -> Result<(), Error>;
 }
 
 #[cfg(test)]
@@ -235,5 +248,6 @@ mod tests {
         assert_eq!(MAX_HANDLE_BYTES, 133);
         assert_eq!(MAX_ROLE_BYTES, 64);
         assert_eq!(MAX_PLAYER_ID_BYTES, 64);
+        assert_eq!(MAX_BRANCH_NAME_BYTES, 1000);
     }
 }

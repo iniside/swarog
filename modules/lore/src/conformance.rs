@@ -8,8 +8,8 @@
 //! on to the loreserver call too, and the case goes red.
 //!
 //! Every `loreapi::Player` probe runs the op on a `LorePlayer` with no bridge and an authz that
-//! answers Unavailable, as a player: within the cap `create` and `delete` reach the missing
-//! loreserver and `list` reaches authz, each answering Unavailable, and the member ops reach the
+//! answers Unavailable, as a player: within the cap `create`, `delete` and `protect` reach the
+//! missing loreserver and `list` reaches authz, each answering Unavailable, and the member ops reach the
 //! unreachable database, answering Internal; past it only the field's own check answers `Invalid`.
 
 use std::collections::BTreeMap;
@@ -57,6 +57,9 @@ pub const MAX_ROLE_BYTES: usize = loreapi::MAX_ROLE_BYTES;
 /// A player id `change_member` and `remove_member` take.
 #[doc(hidden)]
 pub const MAX_PLAYER_ID_BYTES: usize = loreapi::MAX_PLAYER_ID_BYTES;
+/// A branch name `protect` takes.
+#[doc(hidden)]
+pub const MAX_BRANCH_NAME_BYTES: usize = loreapi::MAX_BRANCH_NAME_BYTES;
 
 /// The cap every `cp.invoke` input value meets before `LoreAdmin::invoke` reads anything.
 #[doc(hidden)]
@@ -209,6 +212,19 @@ pub fn conformance_remove_member_player_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_remove_member_shown_role_rejected(len: usize) -> bool {
     player_rejected(|p| async move { p.remove_member(as_player(), id(), "p".to_string(), "a".repeat(len)).await })
+}
+
+/// A `len`-digit repository id with a valid branch name; at [`ID_HEX_BYTES`] `protect` reaches
+/// the missing loreserver.
+#[doc(hidden)]
+pub fn conformance_protect_repository_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.protect(as_player(), hex(len), "main".to_string(), true).await })
+}
+
+/// A `len`-byte branch name with a valid repository id.
+#[doc(hidden)]
+pub fn conformance_protect_branch_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.protect(as_player(), id(), "b".repeat(len), true).await })
 }
 
 fn as_player() -> Identity {

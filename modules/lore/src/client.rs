@@ -391,7 +391,7 @@ impl LoreReads for LoreClient {
 }
 
 /// `status` as the [`Answered`] error of the call `what`.
-fn answered(what: &str, status: &tonic::Status) -> Answered {
+pub(crate) fn answered(what: &str, status: &tonic::Status) -> Answered {
     Answered {
         code: status.code(),
         shown: format!("lore: {what}: {:?}: {}{}", status.code(), status.message(), causes(status)),

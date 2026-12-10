@@ -270,6 +270,7 @@ rpc module=loreapi::player_rpc method=lore.create verb=POST path=/lore/repositor
 rpc module=loreapi::player_rpc method=lore.delete verb=POST path=/lore/repositories/{id}/delete auth=Player success=204 retry=Never
 rpc module=loreapi::player_rpc method=lore.list verb=POST path=/lore/repositories/list auth=Player success=200 retry=OnceAfterReconnect
 rpc module=loreapi::player_rpc method=lore.members verb=POST path=/lore/repositories/{id}/members/list auth=Player success=200 retry=OnceAfterReconnect
+rpc module=loreapi::player_rpc method=lore.protect verb=POST path=/lore/repositories/{id}/protect auth=Player success=204 retry=Never
 rpc module=loreapi::player_rpc method=lore.removeMember verb=POST path=/lore/repositories/{id}/members/remove auth=Player success=204 retry=Never
 rpc module=matchapi::match_rpc method=match.report verb=POST path=/match/report auth=None success=202 retry=OnceAfterReconnect
 rpc module=notificationsapi::player_rpc method=notifications.delete verb=DELETE path=/notifications/{id} auth=Player success=204 retry=Never
@@ -368,6 +369,9 @@ rpc-arg module=loreapi::player_rpc method=lore.delete param=repository wire_key=
 rpc-arg module=loreapi::player_rpc method=lore.list param=cursor wire_key=cursor source=body
 rpc-arg module=loreapi::player_rpc method=lore.list param=limit wire_key=limit source=body
 rpc-arg module=loreapi::player_rpc method=lore.members param=repository wire_key=repository source=path:id
+rpc-arg module=loreapi::player_rpc method=lore.protect param=branch wire_key=branch source=body
+rpc-arg module=loreapi::player_rpc method=lore.protect param=protected wire_key=protected source=body
+rpc-arg module=loreapi::player_rpc method=lore.protect param=repository wire_key=repository source=path:id
 rpc-arg module=loreapi::player_rpc method=lore.removeMember param=player wire_key=player source=body
 rpc-arg module=loreapi::player_rpc method=lore.removeMember param=repository wire_key=repository source=path:id
 rpc-arg module=loreapi::player_rpc method=lore.removeMember param=shown_role wire_key=shown_role source=body
@@ -501,6 +505,8 @@ rpc-body module=loreapi::player_rpc method=lore.delete body.confirm_name:string
 rpc-body module=loreapi::player_rpc method=lore.list body.cursor:string
 rpc-body module=loreapi::player_rpc method=lore.list body.limit:number
 rpc-body module=loreapi::player_rpc method=lore.members body:object{}
+rpc-body module=loreapi::player_rpc method=lore.protect body.branch:string
+rpc-body module=loreapi::player_rpc method=lore.protect body.protected:bool
 rpc-body module=loreapi::player_rpc method=lore.removeMember body.player:string
 rpc-body module=loreapi::player_rpc method=lore.removeMember body.shown_role:string
 rpc-body module=matchapi::match_rpc method=match.report body.Loser:string
@@ -640,6 +646,7 @@ wire module=loreapi::player_rpc method=lore.create retry=Never
 wire module=loreapi::player_rpc method=lore.delete retry=Never
 wire module=loreapi::player_rpc method=lore.list retry=OnceAfterReconnect
 wire module=loreapi::player_rpc method=lore.members retry=OnceAfterReconnect
+wire module=loreapi::player_rpc method=lore.protect retry=Never
 wire module=loreapi::player_rpc method=lore.removeMember retry=Never
 wire module=loreapi::revisions_rpc method=lore.branchHead retry=OnceAfterReconnect
 wire module=loreapi::revisions_rpc method=lore.mergedHeads retry=OnceAfterReconnect
