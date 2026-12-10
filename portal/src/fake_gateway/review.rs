@@ -66,6 +66,8 @@ const NOT_OPEN: (StatusCode, &str) = (StatusCode::CONFLICT, "merge request is no
 const NOT_AUTHOR: (StatusCode, &str) = (StatusCode::FORBIDDEN, "only the author may change this merge request");
 const NO_THREAD: (StatusCode, &str) = (INVALID, "no comment with that id in this merge request");
 const OPEN_EXISTS: &str = "an open merge request already exists for this source and target";
+/// `reviewapi::MAX_VIEWED_FILES`: the most files one caller marks viewed on one merge request.
+const MAX_VIEWED_FILES: usize = 1_000;
 /// reviewapi's reason for a cursor it cannot decode.
 const MALFORMED_CURSOR: (StatusCode, &str) = (INVALID, "cursor is malformed");
 
@@ -92,6 +94,11 @@ fn page(rows: Vec<Value>, body: &Value) -> Result<(Vec<Value>, String), (StatusC
     let end = (start + limit).min(rows.len());
     let next = if end < rows.len() { end.to_string() } else { String::new() };
     Ok((rows[start.min(end)..end].to_vec(), next))
+}
+
+/// reviewapi's revision check: 64 lowercase hex characters.
+fn is_revision(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// reviewapi's id check: any id that is not uuid text names no merge request, before any other rule.
@@ -269,6 +276,23 @@ impl Reviews {
         if text(body, "body").is_empty() {
             return Err((INVALID, "body must not be empty"));
         }
+        let (file, side, revision) = (text(body, "file"), text(body, "side"), text(body, "revision"));
+        let line = body["line"].as_i64().unwrap_or(0);
+        if line < 0 {
+            return Err((INVALID, "line must not be negative"));
+        }
+        if line > 0 && file.is_empty() {
+            return Err((INVALID, "a line needs a file"));
+        }
+        if line > 0 && side != "old" && side != "new" {
+            return Err((INVALID, r#"a line needs side "old" or "new""#));
+        }
+        if line == 0 && !side.is_empty() {
+            return Err((INVALID, "a side needs a line"));
+        }
+        if !revision.is_empty() && !is_revision(&revision) {
+            return Err((INVALID, "revision must be 64 lowercase hex characters"));
+        }
         let root = text(body, "thread_root");
         if !root.is_empty() && !is_uuid_text(&root) {
             return Err(NO_THREAD);
@@ -339,12 +363,14 @@ impl Reviews {
         Ok(Json(reviewer).into_response())
     }
 
+    /// reviewapi's order: the file, the revision, the flag, then the merge request (NotFound, else not open), then
+    /// the cap on a new mark.
     fn viewed(&mut self, id: &str, body: &Value) -> Answer {
         let (file, revision) = (text(body, "file"), text(body, "revision"));
         if file.is_empty() {
             return Err((INVALID, "file must not be empty"));
         }
-        if revision.len() != 64 {
+        if !is_revision(&revision) {
             return Err((INVALID, "revision must be 64 lowercase hex characters"));
         }
         let viewed = match body["viewed"].as_i64() {
@@ -352,6 +378,11 @@ impl Reviews {
             _ => return Err((INVALID, "viewed must be 0 or 1")),
         };
         self.open(id)?;
+        let key = (id.to_string(), file);
+        if viewed && !self.viewed.contains_key(&key) && self.viewed.keys().filter(|(mr, _)| mr == id).count() >= MAX_VIEWED_FILES {
+            return Err((StatusCode::CONFLICT, "too many files marked viewed on this merge request"));
+        }
+        let (id, file) = key;
         if viewed {
             self.viewed.insert((id.to_string(), file), revision);
         } else {
@@ -364,6 +395,8 @@ impl Reviews {
         if !is_uuid_text(id) {
             return Err((StatusCode::NOT_FOUND, ""));
         }
+        // reviewapi checks the cursor and the limit before it reads the merge request.
+        page(Vec::new(), body)?;
         self.find(id)?;
         let rows = self
             .viewed
@@ -525,8 +558,8 @@ async fn viewed_files(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Some(status) = record(&fake, uri.path().to_string(), &headers, &body) {
-        return status.into_response();
+    if let Some(fault) = read_fault(&fake, &uri, &headers, &body).await {
+        return fault;
     }
     answer(fake.state.lock().unwrap().reviews.viewed_files(&id, &body))
 }

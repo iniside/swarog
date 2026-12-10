@@ -37,7 +37,7 @@ const BOB_HANDLE: &str = "Bob#5678";
 pub(crate) struct Fixture {
     _issuer: FakeIssuer,
     app: Router,
-    session: Arc<Session>,
+    pub(crate) session: Arc<Session>,
     cookie: String,
     pub(crate) gateway: FakeGateway,
     pub(crate) lore: FakeLore,
@@ -109,13 +109,13 @@ pub(crate) fn escaped(text: &str) -> String {
     text.replace('/', "&#x2f;")
 }
 
-fn encoded(text: &str) -> String {
+pub(crate) fn encoded(text: &str) -> String {
     url::form_urlencoded::byte_serialize(text.as_bytes()).collect()
 }
 
 impl Fixture {
     /// The status, the Location header if any, and the body of `request`.
-    async fn respond(&self, request: axum::http::request::Builder, body: Body) -> (StatusCode, Option<String>, String) {
+    pub(crate) async fn respond(&self, request: axum::http::request::Builder, body: Body) -> (StatusCode, Option<String>, String) {
         let request = request.header(header::COOKIE, format!("{SESSION_COOKIE}={}", self.cookie));
         let response = self.app.clone().oneshot(request.body(body).unwrap()).await.unwrap();
         let status = response.status();
@@ -140,13 +140,13 @@ impl Fixture {
         self.post_raw(&format!("/r/{REPO}/mr/{mr}/{op}"), &format!("csrf={}&{form}", self.session.csrf)).await
     }
 
-    async fn post_raw(&self, path: &str, form: &str) -> (StatusCode, String) {
+    pub(crate) async fn post_raw(&self, path: &str, form: &str) -> (StatusCode, String) {
         let request = Request::post(path).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
         self.send(request, Body::from(form.to_string())).await
     }
 
     /// Posts `form` as `post` does, which must answer 303 with no body, and answers its Location.
-    async fn redirect(&self, mr: &str, op: &str, form: &str) -> String {
+    pub(crate) async fn redirect(&self, mr: &str, op: &str, form: &str) -> String {
         let path = format!("/r/{REPO}/mr/{mr}/{op}");
         let request = Request::post(path).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
         let form = format!("csrf={}&{form}", self.session.csrf);
@@ -179,7 +179,7 @@ impl Fixture {
     }
 
     /// The paths of the review calls the gateway took.
-    fn review_calls(&self) -> Vec<String> {
+    pub(crate) fn review_calls(&self) -> Vec<String> {
         self.gateway.calls().into_iter().map(|c| c.path).filter(|p| p.starts_with("/review/")).collect()
     }
 

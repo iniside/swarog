@@ -6,25 +6,36 @@
 //! A thread on the rendered source head sits under its row (side `new` by the new line number, `old` by the old). One
 //! on another revision is listed above its file as outdated, one on line 0 above it as file-level, one whose line no
 //! rendered row shows above it too, and one on a file this page shows no diff of above all files: never dropped.
+//!
+//! Its forms, each checking the session's CSRF token before any call and sending its op once: a row's "comment" link
+//! (`?file=F&line=N&side=old|new#c`) renders a comment form under that row, `line=0` one above the file, posting to
+//! `POST /r/{id}/mr/{mr}/files/comment` with the rendered source head as the revision; and per file a viewed toggle,
+//! `POST /r/{id}/mr/{mr}/files/viewed`, marking it viewed at that head or removing the mark. One `review.viewedFiles`
+//! read per page shows each file viewed, changed since viewed (marked at another revision) or not. An op that took a
+//! form answers 303 to the page, so a reload never sends it again; a refusal is the page with its banner and the text.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use axum::extract::{Path, State};
-use axum::response::Response;
-use axum::routing::get;
-use axum::{Extension, Router};
-use serde::Serialize;
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::routing::{get, post};
+use axum::{Extension, Form, Router};
+use serde::{Deserialize, Serialize};
 use tonic::codegen::Bytes;
 
 use crate::browse_pages::{now_ms, page, user};
-use crate::gateway::review::{MergeRequest, ReviewComment};
+use crate::gateway::review::{MergeRequest, NewComment, ReviewComment};
+use crate::gateway::OpError;
 use crate::history_pages::{gather, read, READS_TIME};
 use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{Diff, RevisionRef};
 use crate::lore::RepositoryId;
-use crate::merge_request_pages::{head, read_merge_request, read_only_threads, Head, Read, Thread};
+use crate::manage_pages::Banner;
+use crate::merge_request_pages::{checked, head, read_merge_request, read_only_threads, query_value, refusal, token, Head, Read, Thread};
 use crate::merge_request_revisions::{fork_point, ForkPoint};
 use crate::pages::encode_path;
 use crate::pages_history::{self, DiffRow, Diffs, FileDiff, FileRow, DIFF_CAP_LABEL, DIFF_TIME, MAX_DIFFS};
@@ -33,7 +44,62 @@ use crate::views::User;
 use crate::Portal;
 
 pub(crate) fn routes() -> Router<Arc<Portal>> {
-    Router::new().route("/r/{id}/mr/{mr}/files", get(view))
+    Router::new()
+        .route("/r/{id}/mr/{mr}/files", get(view))
+        .route("/r/{id}/mr/{mr}/files/comment", post(comment))
+        .route("/r/{id}/mr/{mr}/files/viewed", post(viewed))
+}
+
+/// The viewed marks one `review.viewedFiles` page answers at most (`reviewapi::MAX_PAGE_LIMIT`).
+const VIEWED_PAGE: u32 = 100;
+
+/// The comment form a link asks for: the file by its path, the line (0: the whole file) and its side.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct FilesParams {
+    file: String,
+    line: String,
+    side: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CommentForm {
+    csrf: Option<String>,
+    file: String,
+    line: i64,
+    side: String,
+    revision: String,
+    body: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ViewedForm {
+    csrf: Option<String>,
+    file: String,
+    revision: String,
+    viewed: bool,
+}
+
+/// Where the page shows its comment form, with the text it holds.
+struct Target {
+    file: String,
+    line: i64,
+    side: String,
+    body: String,
+}
+
+/// The comment form of a section.
+#[derive(Serialize)]
+struct LineForm {
+    /// 0: the form on the whole file, above it.
+    line: i64,
+    side: String,
+    /// The hunk and the row in it the form follows, for a line above 0.
+    hunk: usize,
+    row: usize,
+    body: String,
 }
 
 /// One diffed file with the threads listed above it.
@@ -47,6 +113,12 @@ struct Section {
     file_level: Vec<Thread>,
     /// Threads on a line no rendered row shows: outside the hunks, or in a diff not shown line by line.
     unplaced: Vec<Thread>,
+    /// The page's query naming this file, to which a comment link adds its line and side.
+    line_href: String,
+    form: Option<LineForm>,
+    /// The caller's mark: "viewed" at the rendered source head, "changed" at another revision, "none", or "unknown"
+    /// when the marks could not be read.
+    viewed: &'static str,
 }
 
 #[derive(Serialize)]
@@ -58,6 +130,13 @@ struct FilesPage {
     href: String,
     head: Head,
     tab: &'static str,
+    /// The source head the diff shows: the revision a comment or a viewed mark from this page names.
+    revision: String,
+    banner: Option<Banner>,
+    /// The viewed marks could not be read: the page shows no viewed state.
+    viewed_failed: bool,
+    /// The viewed marks go on past one page: the files past it show as not viewed.
+    viewed_more: bool,
     /// The diff could not be read: the page says so in place of the files.
     failed: bool,
     /// There is no fork point from the target branch: the diff starts at the merge request's base head.
@@ -129,14 +208,47 @@ struct Built {
     count: usize,
 }
 
+/// The hunk and the row in it of the rendered row of `diff` that shows `line` of `side` ("old" or "new").
+fn position(diff: &FileDiff, side: &str, line: i64) -> Option<(usize, usize)> {
+    let line = usize::try_from(line).ok().filter(|line| *line > 0)?;
+    diff.hunks.iter().enumerate().find_map(|(at, hunk)| {
+        let row = hunk.rows.iter().position(|row| match side {
+            "old" => row.old == Some(line),
+            "new" => row.new == Some(line),
+            _ => false,
+        });
+        row.map(|row| (at, row))
+    })
+}
+
 /// The rendered row of `diff` that shows `line` of `side` ("old" or "new").
 fn row_of<'a>(diff: &'a mut FileDiff, side: &str, line: i64) -> Option<&'a mut DiffRow> {
-    let line = usize::try_from(line).ok().filter(|line| *line > 0)?;
-    diff.hunks.iter_mut().flat_map(|hunk| hunk.rows.iter_mut()).find(|row| match side {
-        "old" => row.old == Some(line),
-        "new" => row.new == Some(line),
-        _ => false,
-    })
+    let (hunk, row) = position(diff, side, line)?;
+    diff.hunks.get_mut(hunk)?.rows.get_mut(row)
+}
+
+/// Puts the comment form `target` on its file among `sections` (whose new paths `paths` hold): above it for line 0,
+/// else under the row showing its line of its side; nowhere when no rendered row shows that line.
+fn aim(sections: &mut [Section], paths: &[(String, String)], target: Target) {
+    let at = paths.iter().position(|(path, _)| *path == target.file);
+    let Some(section) = at.and_then(|at| sections.get_mut(at)) else { return };
+    let (hunk, row, side) = if target.line == 0 {
+        (0, 0, String::new())
+    } else {
+        let Some((hunk, row)) = position(&section.diff, &target.side, target.line) else { return };
+        (hunk, row, target.side)
+    };
+    section.form = Some(LineForm { line: target.line, side, hunk, row, body: target.body });
+}
+
+/// What a section shows of the caller's viewed mark on `file` (see [`Section::viewed`]), the marks read `marks`.
+fn viewed_state(marks: Option<&HashMap<String, String>>, file: &str, source_head: &str) -> &'static str {
+    let Some(marks) = marks else { return "unknown" };
+    match marks.get(file) {
+        Some(revision) if revision.eq_ignore_ascii_case(source_head) => "viewed",
+        Some(_) => "changed",
+        None => "none",
+    }
 }
 
 /// Places each thread with a file in `comments` on `sections` (whose new and old paths are `paths`), on the rendered
@@ -180,15 +292,45 @@ async fn view(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
     Path((id, mr)): Path<(String, String)>,
+    params: Result<Query<FilesParams>, QueryRejection>,
 ) -> Response {
-    let Read { repository, view, repo_name, .. } = match read_merge_request(&portal, &session, &id, &mr, "").await {
+    let target = params.ok().and_then(|Query(params)| {
+        let line = params.line.parse().ok()?;
+        Some(Target { file: params.file, line, side: params.side, body: String::new() })
+    });
+    render(&portal, &session, &id, &mr, target, None, StatusCode::OK).await
+}
+
+/// The page of merge request `mr` of repository `id` (as the URL wrote it) with the comment form `target` and
+/// `banner`, answering `status`.
+async fn render(
+    portal: &Portal,
+    session: &Session,
+    id: &str,
+    mr: &str,
+    target: Option<Target>,
+    banner: Option<Banner>,
+    status: StatusCode,
+) -> Response {
+    let Read { repository, token, view, repo_name } = match read_merge_request(portal, session, id, mr, "").await {
         Ok(read) => read,
         Err(response) => return *response,
     };
     let repo_href = format!("/r/{}", repository.hex());
     let mr = &view.merge_request;
     let now = now_ms();
-    let compared = compare(&portal, &session, repository, mr).await;
+    let review = portal.gateway.review(&token);
+    let (compared, marks) = tokio::join!(compare(portal, session, repository, mr), review.viewed_files(&mr.id, "", VIEWED_PAGE));
+    let (marks, viewed_more) = match marks {
+        Ok(page) => {
+            let more = !page.next_cursor.is_empty();
+            (Some(page.items.into_iter().map(|mark| (mark.file, mark.revision)).collect::<HashMap<_, _>>()), more)
+        }
+        Err(error) => {
+            tracing::warn!("the viewed marks on merge request {} could not be read: {error}", mr.id);
+            (None, false)
+        }
+    };
     let built = match compared {
         Ok(Compared { diff, reads, late, forked }) => {
             let cut = diff.cut;
@@ -210,12 +352,16 @@ async fn view(
     let threads = read_only_threads(&view.comments, &repo_href, now);
     let model = FilesPage {
         title: format!("Files changed · {}", mr.title),
-        user: user(Some(&session)),
+        user: user(Some(session)),
         repo_name,
         href: format!("{repo_href}/mr/{}", encode_path(&mr.id)),
         head: head(mr, &repo_href, now),
         repo_href,
         tab: "files",
+        revision: mr.source_head.clone(),
+        banner,
+        viewed_failed: marks.is_none(),
+        viewed_more,
         failed: false,
         fork_unknown: false,
         count: 0,
@@ -235,9 +381,21 @@ async fn view(
         Ok((Built { diffs: Diffs { diffs, files, added, removed }, paths, count }, late, forked, cut)) => {
             let mut sections: Vec<Section> = diffs
                 .into_iter()
-                .map(|diff| Section { diff, outdated: Vec::new(), file_level: Vec::new(), unplaced: Vec::new() })
+                .zip(&paths)
+                .map(|(diff, (path, _))| Section {
+                    diff,
+                    outdated: Vec::new(),
+                    file_level: Vec::new(),
+                    unplaced: Vec::new(),
+                    line_href: format!("?file={}", query_value(path)),
+                    form: None,
+                    viewed: viewed_state(marks.as_ref(), path, &mr.source_head),
+                })
                 .collect();
             let elsewhere = place(&view.comments, threads, &mut sections, &paths, &mr.source_head);
+            if let Some(target) = target {
+                aim(&mut sections, &paths, target);
+            }
             let undiffed = count.saturating_sub(sections.len());
             FilesPage { fork_unknown: !forked, count, added, removed, files, sections, elsewhere, undiffed, late, cut, ..model }
         }
@@ -246,7 +404,74 @@ async fn view(
             FilesPage { failed: true, ..model }
         }
     };
-    page(&portal, "merge-request-files.html", &model)
+    let mut response = page(portal, "merge-request-files.html", &model);
+    if response.status() == StatusCode::OK {
+        *response.status_mut() = status;
+    }
+    response
+}
+
+/// The answer to a form of the page that answered `sent`: 303 to the page (at its comment form when the form was the
+/// comment `target`) when the op took it, since review.comment and review.viewed are not safe to send twice; else the
+/// page with the refusal's banner and the comment form `target` with its text.
+async fn answered(
+    portal: &Portal,
+    session: &Session,
+    id: &str,
+    mr: &str,
+    sent: Result<(), OpError>,
+    doing: &str,
+    target: Option<Target>,
+) -> Response {
+    let error = match sent {
+        Ok(()) => {
+            let repository = RepositoryId::parse(id).map_or_else(|| id.to_string(), |id| id.hex());
+            let fragment = if target.is_some() { "#c" } else { "" };
+            return Redirect::to(&format!("/r/{repository}/mr/{}/files{fragment}", encode_path(mr))).into_response();
+        }
+        Err(error) => error,
+    };
+    match refusal(portal, session, error, doing, mr) {
+        Ok((status, banner)) => render(portal, session, id, mr, target, Some(banner), status).await,
+        Err(page) => *page,
+    }
+}
+
+async fn comment(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path((id, mr)): Path<(String, String)>,
+    Form(form): Form<CommentForm>,
+) -> Response {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "comment") {
+        return refusal;
+    }
+    let token = token(&session).await;
+    let new = NewComment {
+        body: &form.body,
+        file: &form.file,
+        line: form.line,
+        side: &form.side,
+        revision: &form.revision,
+        ..NewComment::default()
+    };
+    let sent = portal.gateway.review(&token).comment(&mr, &new).await.map(drop);
+    let target = Target { file: form.file, line: form.line, side: form.side, body: form.body };
+    answered(&portal, &session, &id, &mr, sent, "Commenting", Some(target)).await
+}
+
+async fn viewed(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path((id, mr)): Path<(String, String)>,
+    Form(form): Form<ViewedForm>,
+) -> Response {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "viewed") {
+        return refusal;
+    }
+    let token = token(&session).await;
+    let sent = portal.gateway.review(&token).viewed(&mr, &form.file, &form.revision, form.viewed).await;
+    answered(&portal, &session, &id, &mr, sent, "Marking files viewed", None).await
 }
 
 #[cfg(test)]

@@ -8,6 +8,10 @@
     .dv tr.threads td { padding: 8px 14px; background: var(--surface-2); }
     .above { padding: 8px 14px; border-bottom: 1px solid var(--border); }
     .above .lbl { font-size: 12px; color: var(--text-3); margin-bottom: 6px; }
+    .dv td.k { width: 1%; padding: 0 6px; font-size: 11px; }
+    .dv tr.line-form td { padding: 8px 14px; background: var(--surface-2); }
+    .dfile-head form { display: inline; margin-left: 8px; }
+    .dfile-head .lnk { margin-left: 8px; font-size: 12px; }
   </style>
 {% endblock %}
 {% macro show_thread(thread) %}
@@ -20,6 +24,12 @@
             <div class="cmt"><span class="avatar" style="width: 24px; height: 24px; font-size: 11px">{{ reply.initials }}</span><div><div class="h"><b>{{ reply.author }}</b> · {{ reply.when }}</div><div class="md">{{ reply.body | safe }}</div></div></div>
             {%- endfor %}
           </div>
+{%- endmacro %}
+{% macro comment_form(diff, href, revision, csrf) %}
+          <form id="c" method="post" action="{{ href }}/files/comment" aria-label="Comment on {{ diff.path }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="file" value="{{ diff.path }}"><input type="hidden" name="line" value="{{ diff.form.line }}"><input type="hidden" name="side" value="{{ diff.form.side }}"><input type="hidden" name="revision" value="{{ revision }}">
+            <textarea class="textarea" name="body" style="min-height: 70px; font-family: var(--font-sans)" placeholder="{{ "Comment on the whole file" if diff.form.line == 0 else "Comment on this line" }}" aria-label="Comment">{{ diff.form.body }}</textarea>
+            <div class="row" style="margin-top: 6px; gap: 8px"><button class="btn primary" type="submit">Comment</button><a class="btn" href="{{ href }}/files">Cancel</a></div>
+          </form>
 {%- endmacro %}
 {% block crumbs %}<a href="/merge-requests">Merge requests</a><span class="sep">/</span><a class="mono" href="{{ repo_href }}">{{ repo_name }}</a><span class="sep">/</span><a class="mono" href="{{ href }}">{{ head.id }}</a><span class="sep">/</span><span class="cur">Files changed</span>{% endblock %}
 {% block content %}
@@ -34,6 +44,9 @@
         </div>
       </div>
       {% include "merge-request-tabs.html" %}
+      {%- if banner %}
+      <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}</div></div>
+      {%- endif %}
       {%- if failed %}
       <div class="banner err" style="margin-bottom: 12px"><div class="grow">The changes could not be read right now. Try again later.</div></div>
       {%- else %}
@@ -47,6 +60,11 @@
       <div class="banner warn">Loreserver did not answer in time: {{ sections | length }} {{ "changed file is" if sections | length == 1 else "changed files are" }} diffed, the other {{ undiffed }} are only listed.</div>
       {%- elif undiffed %}
       <div class="banner info">Diffs are shown for the first {{ max_diffs }} changed files; the other {{ undiffed }} are only listed.</div>
+      {%- endif %}
+      {%- if viewed_failed %}
+      <div class="banner warn">Which files you viewed could not be read right now.</div>
+      {%- elif viewed_more %}
+      <div class="banner info">You marked more files viewed than one read shows: the files past them show as not viewed.</div>
       {%- endif %}
       {%- if more_comments %}
       <div class="banner info">Only the threads on the first page of comments are shown here.</div>
@@ -71,7 +89,12 @@
         </div>
         <div class="stack" style="gap: 14px">
           {%- for diff in sections %}
-          <div class="dfile"><div class="dfile-head"><span class="st {{ diff.status }}">{{ diff.status }}</span><span class="path grow">{{ diff.path }}</span><span class="chg"><span class="a">{{ diff.add }}</span> <span class="d">{{ diff.del }}</span></span></div>
+          <div class="dfile"><div class="dfile-head"><span class="st {{ diff.status }}">{{ diff.status }}</span><span class="path grow">{{ diff.path }}</span><span class="chg"><span class="a">{{ diff.add }}</span> <span class="d">{{ diff.del }}</span></span><a class="lnk" href="{{ diff.line_href }}&line=0#c">Comment on file</a>
+            {%- if diff.viewed != "unknown" %}<form method="post" action="{{ href }}/files/viewed" aria-label="Viewed {{ diff.path }}"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="file" value="{{ diff.path }}"><input type="hidden" name="revision" value="{{ revision }}">
+              {%- if diff.viewed == "viewed" %}<span class="badge viewed">Viewed</span><input type="hidden" name="viewed" value="false"><button class="btn sm" type="submit">Unmark viewed</button>
+              {%- else %}{% if diff.viewed == "changed" %}<span class="badge changed">Changed since viewed</span>{% endif %}<input type="hidden" name="viewed" value="true"><button class="btn sm" type="submit">Mark viewed</button>
+              {%- endif %}</form>
+            {%- endif %}</div>
             {%- if diff.outdated %}
             <div class="above outdated"><div class="lbl">Outdated: on another revision of this file</div>{% for thread in diff.outdated %}{{ show_thread(thread) }}{% endfor %}</div>
             {%- endif %}
@@ -81,15 +104,22 @@
             {%- if diff.unplaced %}
             <div class="above unplaced"><div class="lbl">On lines this diff does not show</div>{% for thread in diff.unplaced %}{{ show_thread(thread) }}{% endfor %}</div>
             {%- endif %}
+            {%- if diff.form and diff.form.line == 0 %}
+            <div class="above line-form">{{ comment_form(diff, href, revision, user.csrf) }}</div>
+            {%- endif %}
             {%- if diff.kind == "text" %}
             {%- if diff.hunks %}
             <table class="dv">
               {%- for hunk in diff.hunks %}
-              <tr class="hunk"><td colspan="4">{{ hunk.header }}</td></tr>
+              {%- set hunk_at = loop.index0 %}
+              <tr class="hunk"><td colspan="5">{{ hunk.header }}</td></tr>
               {%- for row in hunk.rows %}
-              <tr{% if row.kind != "ctx" %} class="{{ row.kind }}"{% endif %}><td class="o">{% if row.old is not none %}{{ row.old }}{% endif %}</td><td class="n">{% if row.new is not none %}{{ row.new }}{% endif %}</td><td class="s">{{ row.sign }}</td><td class="c">{{ row.text }}</td></tr>
+              <tr{% if row.kind != "ctx" %} class="{{ row.kind }}"{% endif %}><td class="o">{% if row.old is not none %}{{ row.old }}{% endif %}</td><td class="n">{% if row.new is not none %}{{ row.new }}{% endif %}</td><td class="k">{% if row.new is not none %}<a href="{{ diff.line_href }}&line={{ row.new }}&side=new#c">comment</a>{% elif row.old is not none %}<a href="{{ diff.line_href }}&line={{ row.old }}&side=old#c">comment</a>{% endif %}</td><td class="s">{{ row.sign }}</td><td class="c">{{ row.text }}</td></tr>
               {%- if row.threads %}
-              <tr class="threads"><td colspan="4">{% for thread in row.threads %}{{ show_thread(thread) }}{% endfor %}</td></tr>
+              <tr class="threads"><td colspan="5">{% for thread in row.threads %}{{ show_thread(thread) }}{% endfor %}</td></tr>
+              {%- endif %}
+              {%- if diff.form and diff.form.line != 0 and diff.form.hunk == hunk_at and diff.form.row == loop.index0 %}
+              <tr class="line-form"><td colspan="5">{{ comment_form(diff, href, revision, user.csrf) }}</td></tr>
               {%- endif %}
               {%- endfor %}
               {%- endfor %}

@@ -12,7 +12,7 @@ use tonic::Code;
 use crate::fake_gateway::review::NOW;
 use crate::fake_issuer::{HANDLE, PLAYER_ID};
 use crate::lore::history::DIFF_CAP;
-use crate::merge_request_pages::tests::{change, escaped, fixture, sig_hex, tabs, Fixture, OTHER, REPO};
+use crate::merge_request_pages::tests::{change, encoded, escaped, fixture, sig_hex, tabs, Fixture, OTHER, REPO};
 
 const OLD: u8 = 0xa1;
 const NEW: u8 = 0xb2;
@@ -67,6 +67,34 @@ impl Fixture {
     async fn files(&self) -> (StatusCode, String) {
         self.page(&format!("{}/files", self.path(&self.mine))).await
     }
+
+    /// The page with the comment form on `src/a.txt` that `query` (`line=..&side=..`) asks for.
+    async fn files_at(&self, query: &str) -> (StatusCode, String) {
+        self.page(&format!("{}/files?file={}&{query}", self.path(&self.mine), encoded("src/a.txt"))).await
+    }
+
+    /// The bodies of the review calls to `op` ("comments", "viewed") of `mine`.
+    fn sent(&self, op: &str) -> Vec<serde_json::Value> {
+        let path = format!("/review/merge-requests/{}/{op}", self.mine);
+        self.gateway.calls().into_iter().filter(|c| c.path == path).map(|c| c.body).collect()
+    }
+
+    /// The caller's viewed mark on `mine`'s `file`.
+    fn mark(&self, file: &str) -> Option<String> {
+        self.gateway.state.lock().unwrap().reviews.viewed.get(&(self.mine.clone(), file.to_string())).cloned()
+    }
+
+    fn set_mark(&self, file: &str, revision: &str) {
+        let key = (self.mine.clone(), file.to_string());
+        self.gateway.state.lock().unwrap().reviews.viewed.insert(key, revision.to_string());
+    }
+}
+
+/// The viewed form of the file's head: from its `<form` to its `</form>`; empty when none.
+fn viewed_form(body: &str) -> &str {
+    let Some(action) = body.find(r#"/files/viewed""#) else { return "" };
+    let rest = &body[body[..action].rfind("<form").unwrap_or(action)..];
+    &rest[..rest.find("</form>").map_or(rest.len(), |end| end + "</form>".len())]
 }
 
 /// The table row that follows the diff row showing `text`: its threads row when it has threads.
@@ -186,4 +214,163 @@ async fn the_page_shows_the_tabs_with_files_changed_on() {
     let tabs = tabs(&body);
     assert!(tabs.contains(&format!(r#"<a class="tab on" href="{href}/files">Files changed</a>"#)), "{tabs}");
     assert_eq!(tabs.matches(" on\"").count(), 1, "one tab on: {tabs}");
+}
+
+/// The form under a row, the row after the threads row when it has threads.
+fn form_after<'a>(body: &'a str, text: &str) -> &'a str {
+    let next = after_row(body, text);
+    if next.starts_with(r#"<tr class="threads">"#) {
+        let at = body.find(next).unwrap() + next.len();
+        return after_row_at(&body[at..]);
+    }
+    next
+}
+
+/// The first table row of `rest`.
+fn after_row_at(rest: &str) -> &str {
+    let next = rest.find("<tr").map_or("", |start| &rest[start..]);
+    &next[..next.find("</tr>").map_or(next.len(), |end| end + "</tr>".len())]
+}
+
+#[tokio::test]
+async fn a_comment_link_renders_the_form_under_the_row_of_its_side_and_line() {
+    let f = setup().await;
+    let (status, body) = f.files().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let link = format!("?file={}&line=10&side=new#c", encoded("src/a.txt"));
+    assert!(!body.contains(r#"id="c""#), "no form without a query: {body}");
+    assert!(body.contains(&format!(r#"<a href="{link}">comment</a>"#)), "{body}");
+    assert!(body.contains(&format!(r#"<a href="?file={}&line=10&side=old#c">comment</a>"#, encoded("src/a.txt"))), "{body}");
+
+    let (status, body) = f.files_at("line=10&side=new").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let form = form_after(&body, "L10 new");
+    assert!(form.starts_with(r#"<tr class="line-form">"#), "{form}");
+    let revision = format!(r#"name="revision" value="{}""#, sig_hex(5));
+    for field in [r#"name="line" value="10""#, r#"name="side" value="new""#, r#"name="file" value="src&#x2f;a.txt""#, &revision] {
+        assert!(form.contains(field), "{field}: {form}");
+    }
+    assert!(!form_after(&body, "l10").starts_with(r#"<tr class="line-form">"#), "one form, under the new row: {body}");
+
+    let (status, body) = f.files_at("line=10&side=old").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let form = form_after(&body, "l10");
+    assert!(form.starts_with(r#"<tr class="line-form">"#) && form.contains(r#"name="side" value="old""#), "{body}");
+    assert!(!form_after(&body, "L10 new").starts_with(r#"<tr class="line-form">"#), "one form, under the old row: {body}");
+
+    for query in ["line=99&side=new", "line=2&side=new", "line=10&side=both"] {
+        let (status, body) = f.files_at(query).await;
+        assert_eq!(status, StatusCode::OK, "{query}: {body}");
+        assert!(!body.contains(r#"id="c""#), "{query}: a line no row shows has no form: {body}");
+    }
+}
+
+#[tokio::test]
+async fn a_line_comment_posts_its_file_line_side_and_revision_and_redirects() {
+    let f = setup().await;
+    let form = format!("file={}&line=10&side=new&revision={}&body=Looks+off", encoded("src/a.txt"), sig_hex(5));
+    let location = f.redirect(&f.mine, "files/comment", &form).await;
+    assert_eq!(location, format!("{}/files#c", f.path(&f.mine)));
+    let sent = f.sent("comments");
+    assert_eq!(sent.len(), 1, "sent once: {sent:?}");
+    let sent = &sent[0];
+    assert_eq!(
+        (&sent["file"], &sent["line"], &sent["side"], &sent["revision"], &sent["body"], &sent["thread_root"]),
+        (&json!("src/a.txt"), &json!(10), &json!("new"), &json!(sig_hex(5)), &json!("Looks off"), &json!("")),
+    );
+    let (status, body) = f.files().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(after_row(&body, "L10 new").contains("Looks off"), "the new thread under its row: {body}");
+}
+
+#[tokio::test]
+async fn a_comment_on_the_file_posts_line_zero() {
+    let f = setup().await;
+    let (status, body) = f.files().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&format!(r#"<a class="lnk" href="?file={}&line=0#c">Comment on file</a>"#, encoded("src/a.txt"))), "{body}");
+    let (status, body) = f.files_at("line=0").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let form = above(&body, "line-form");
+    assert!(form.contains(r#"id="c""#) && form.contains(r#"name="line" value="0""#) && form.contains(r#"name="side" value="""#), "{body}");
+
+    let form = format!("file={}&line=0&side=&revision={}&body=Whole+file", encoded("src/a.txt"), sig_hex(5));
+    f.redirect(&f.mine, "files/comment", &form).await;
+    let sent = f.sent("comments");
+    assert_eq!((&sent[0]["line"], &sent[0]["side"], &sent[0]["file"]), (&json!(0), &json!(""), &json!("src/a.txt")));
+    let (_, body) = f.files().await;
+    assert!(above(&body, "file-level").contains("Whole file"), "{body}");
+}
+
+#[tokio::test]
+async fn a_form_without_the_sessions_csrf_token_is_refused_with_no_call() {
+    let f = setup().await;
+    let base = format!("/r/{REPO}/mr/{}/files", f.mine);
+    let comment = format!("file=a&line=1&side=new&revision={}&body=x", sig_hex(5));
+    let viewed = format!("file=a&revision={}&viewed=true", sig_hex(5));
+    let calls = f.review_calls().len();
+    for (op, form) in [("comment", &comment), ("viewed", &viewed)] {
+        let (status, _) = f.post_raw(&format!("{base}/{op}"), form).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{op} without a token");
+        let (status, _) = f.post_raw(&format!("{base}/{op}"), &format!("csrf=wrong&{form}")).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{op} with another token");
+    }
+    assert_eq!(f.review_calls().len(), calls, "a refused form calls nothing: {:?}", f.review_calls());
+}
+
+#[tokio::test]
+async fn a_refused_comment_shows_the_page_with_its_banner_and_the_text() {
+    let f = setup().await;
+    f.gateway.state.lock().unwrap().reviews.write_refusal = Some((StatusCode::CONFLICT, "merge request is not open"));
+    let form = format!("csrf={}&file={}&line=10&side=new&revision={}&body=Kept+%3Ctext%3E", f.session.csrf, encoded("src/a.txt"), sig_hex(5));
+    let (status, body) = f.post_raw(&format!("/r/{REPO}/mr/{}/files/comment", f.mine), &form).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("Merge request is not open."), "{body}");
+    let row = form_after(&body, "L10 new");
+    assert!(row.starts_with(r#"<tr class="line-form">"#) && row.contains("Kept &lt;text&gt;</textarea>"), "{body}");
+}
+
+#[tokio::test]
+async fn a_file_shows_viewed_changed_since_viewed_or_not() {
+    let f = setup().await;
+    let (_, body) = f.files().await;
+    let form = viewed_form(&body);
+    assert!(form.contains(r#"name="viewed" value="true""#) && form.contains("Mark viewed"), "{form}");
+    assert!(!form.contains("Viewed</span>") && !form.contains("Changed since viewed"), "{form}");
+
+    f.set_mark("src/a.txt", &sig_hex(5));
+    let (_, body) = f.files().await;
+    let form = viewed_form(&body);
+    assert!(form.contains(r#"<span class="badge viewed">Viewed</span>"#) && form.contains(r#"name="viewed" value="false""#), "{form}");
+
+    f.set_mark("src/a.txt", &sig_hex(4));
+    let (_, body) = f.files().await;
+    let form = viewed_form(&body);
+    assert!(form.contains("Changed since viewed") && form.contains(r#"name="viewed" value="true""#), "{form}");
+    let reads = f.gateway.calls().into_iter().filter(|c| c.path.ends_with("/viewed/list")).count();
+    assert_eq!(reads, 3, "one viewedFiles read per page view");
+}
+
+#[tokio::test]
+async fn the_viewed_form_marks_at_the_rendered_head_and_unmarks() {
+    let f = setup().await;
+    let (_, body) = f.files().await;
+    assert!(viewed_form(&body).contains(&format!(r#"name="revision" value="{}""#, sig_hex(5))), "{body}");
+    let location = f.redirect(&f.mine, "files/viewed", &format!("file={}&revision={}&viewed=true", encoded("src/a.txt"), sig_hex(5))).await;
+    assert_eq!(location, format!("{}/files", f.path(&f.mine)));
+    assert_eq!(f.mark("src/a.txt"), Some(sig_hex(5)));
+    f.redirect(&f.mine, "files/viewed", &format!("file={}&revision={}&viewed=false", encoded("src/a.txt"), sig_hex(5))).await;
+    assert_eq!(f.mark("src/a.txt"), None);
+    assert_eq!(f.sent("viewed").len(), 2, "each form sent once");
+}
+
+#[tokio::test]
+async fn viewed_marks_that_cannot_be_read_are_a_notice() {
+    let f = setup().await;
+    f.gateway.state.lock().unwrap().review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    let (status, body) = f.files().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Which files you viewed could not be read right now."), "{body}");
+    assert!(viewed_form(&body).is_empty(), "no viewed state shown: {body}");
+    assert!(body.contains("L10 new"), "the diff still shows: {body}");
 }

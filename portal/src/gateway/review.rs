@@ -68,7 +68,6 @@ pub(crate) struct Reviewer {
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct ReviewComment {
     pub(crate) id: String,
-    pub(crate) author_id: String,
     pub(crate) author_handle: String,
     pub(crate) body: String,
     pub(crate) file: String,
@@ -129,6 +128,7 @@ pub(crate) struct ListFilter<'a> {
 }
 
 /// What `review.create` opens.
+#[cfg_attr(not(test), expect(dead_code, reason = "Step 11b reads create"))]
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct NewMergeRequest<'a> {
     pub(crate) repository: &'a str,
@@ -208,6 +208,7 @@ impl Review<'_> {
     }
 
     /// Opens `new` (`review.create`).
+    #[cfg_attr(not(test), expect(dead_code, reason = "Step 11b reads create"))]
     pub(crate) async fn create(&self, new: &NewMergeRequest<'_>) -> Result<MergeRequest, OpError> {
         let body = serde_json::json!({
             "repository": new.repository,

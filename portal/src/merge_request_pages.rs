@@ -320,7 +320,7 @@ fn participants(mr: &MergeRequest, comments: &[ReviewComment]) -> Vec<Person> {
     handles.into_iter().filter(|h| !h.is_empty()).map(|h| Person { handle: h.to_string(), initials: initials(h) }).collect()
 }
 
-fn query_value(text: &str) -> String {
+pub(crate) fn query_value(text: &str) -> String {
     url::form_urlencoded::byte_serialize(text.as_bytes()).collect()
 }
 
@@ -500,7 +500,7 @@ fn refused(error: &OpError, doing: &str) -> Option<(StatusCode, Banner)> {
 }
 
 /// A write's refusal before any call: a form without the session's CSRF token, or a URL naming no repository.
-fn checked(portal: &Portal, session: &Session, csrf: Option<&str>, id: &str, what: &str) -> Option<Response> {
+pub(crate) fn checked(portal: &Portal, session: &Session, csrf: Option<&str>, id: &str, what: &str) -> Option<Response> {
     if !csrf_ok(session, csrf) {
         tracing::warn!("{what} refused: the form does not carry the session's CSRF token");
         return Some(StatusCode::FORBIDDEN.into_response());
@@ -526,14 +526,23 @@ async fn answered(portal: &Portal, session: &Session, at: Shown<'_>, sent: Resul
         }
         Err(error) => error,
     };
-    let Some((status, banner)) = refused(&error, doing) else {
-        return failed(portal, Some(session), &BrowseError::from(error));
-    };
-    tracing::warn!("{doing} on merge request {} refused: {error}", at.mr);
-    render(portal, session, &at, kept, Some(banner), status).await
+    match refusal(portal, session, error, doing, at.mr) {
+        Ok((status, banner)) => render(portal, session, &at, kept, Some(banner), status).await,
+        Err(page) => *page,
+    }
 }
 
-async fn token(session: &Session) -> String {
+/// The banner and status of `error`, a write `doing` on merge request `mr` refused; the page of its own an error that
+/// is no refusal answers instead.
+pub(crate) fn refusal(portal: &Portal, session: &Session, error: OpError, doing: &str, mr: &str) -> Result<(StatusCode, Banner), Box<Response>> {
+    let Some(refusal) = refused(&error, doing) else {
+        return Err(Box::new(failed(portal, Some(session), &BrowseError::from(error))));
+    };
+    tracing::warn!("{doing} on merge request {mr} refused: {error}");
+    Ok(refusal)
+}
+
+pub(crate) async fn token(session: &Session) -> String {
     session.login.lock().await.access_token.clone()
 }
 
