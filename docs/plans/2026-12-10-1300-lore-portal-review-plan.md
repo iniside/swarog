@@ -416,6 +416,8 @@ with the public client token (an anonymous visitor, or a signed-in player with n
   - **13a** the notifications page and its two forms (Mark as read, Mark all as read up to the page's newest); tests: tabs, both forms, links.
   - **13b** the bell in `templates/shell.html` on every signed-in page (one `list(limit 1, unread_only)`), failure hides
     the count; tests: count, failure.
+- Errata (2026-12-10): a review notification with a `file` links to `/r/{repository}/mr/{subject}/files?file=<file>`,
+  the address the Files changed tab already has; no page renders a per-file `#file` id.
 
 ### Step 14: Split proof of the new ops
 

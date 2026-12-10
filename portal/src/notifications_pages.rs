@@ -21,8 +21,8 @@ use crate::gateway::inbox::{InboxFilter, Notification};
 use crate::gateway::OpError;
 use crate::lore::browse::BrowseError;
 use crate::manage_pages::{csrf_ok, Banner};
-use crate::merge_request_pages::token;
-use crate::pages::{ago, encode_path, rfc3339_ms};
+use crate::merge_request_pages::{query_value, token};
+use crate::pages::{ago, rfc3339_ms};
 use crate::review_pages::segment;
 use crate::session::Session;
 use crate::views::User;
@@ -158,7 +158,7 @@ fn row(n: Notification, names: &HashMap<String, String>, now: u64) -> Row {
     };
     let mut href = format!("/r/{}/mr/{}", segment(&n.repository), segment(&n.subject));
     if !n.file.is_empty() {
-        href = format!("{href}#{}", encode_path(&n.file));
+        href = format!("{href}/files?file={}", query_value(&n.file));
     }
     Row {
         read_href,

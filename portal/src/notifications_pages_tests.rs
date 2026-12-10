@@ -72,6 +72,7 @@ async fn the_unread_tab_lists_unread_rows_with_the_count_and_the_all_tab_every_r
         assert!(page.contains(&unread_tab), "{asked}: the Unread tab carries the inbox's unread count: {page}");
         let all_tab = format!(r#"href="{}">All</a>"#, escaped("/notifications?tab=all"));
         assert!(page.contains(&all_tab), "{asked}: the All tab carries no count: {page}");
+        assert_eq!(page.contains("2 unread"), on == "unread", "{asked}: the footer count only on Unread: {page}");
         assert!(page.contains(r#"href="/notifications">"#) || page.contains(r#"href="&#x2f;notifications">"#), "{asked}: the nav entry: {page}");
     }
 }
@@ -88,7 +89,7 @@ async fn review_rows_link_their_merge_request_plus_the_file_and_other_kinds_link
     let (status, page) = f.page("/notifications?tab=all").await;
     assert_eq!(status, StatusCode::OK, "{page}");
     let mr = format!("/r/{REPO}/mr/{}", f.mine);
-    let with_file = format!(r#"<a href="{}">Commented MR</a>"#, escaped(&format!("{mr}#Source/Ui/Grid.cpp")));
+    let with_file = format!(r#"<a href="{}">Commented MR</a>"#, escaped(&format!("{mr}/files?file=Source%2FUi%2FGrid.cpp")));
     assert!(page.contains(&with_file), "{with_file} missing: {page}");
     let plain = format!(r#"<a href="{}">Requested MR</a>"#, escaped(&mr));
     assert!(page.contains(&plain), "{plain} missing: {page}");

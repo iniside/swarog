@@ -60,6 +60,6 @@
           <div class="state compact"><div class="state-title">{% if tab == "unread" %}No unread notifications{% else %}No notifications{% endif %}</div></div>
           {%- endif %}
         </div>
-        <div class="tbl-foot">{% if rows is none %}Inbox unknown.{% else %}{{ unread }} unread{% endif %}<div class="pager">{% if first %}<a class="btn sm" href="{{ first }}">Newest</a>{% else %}<button class="btn sm" type="button" disabled>Newest</button>{% endif %}{% if next %}<a class="btn sm" href="{{ next }}">Show older</a>{% else %}<button class="btn sm" type="button" disabled>Show older</button>{% endif %}</div></div>
+        <div class="tbl-foot">{% if rows is none %}Inbox unknown.{% elif tab == "unread" %}{{ unread }} unread{% endif %}<div class="pager">{% if first %}<a class="btn sm" href="{{ first }}">Newest</a>{% else %}<button class="btn sm" type="button" disabled>Newest</button>{% endif %}{% if next %}<a class="btn sm" href="{{ next }}">Show older</a>{% else %}<button class="btn sm" type="button" disabled>Show older</button>{% endif %}</div></div>
       </div>
 {%- endblock %}
