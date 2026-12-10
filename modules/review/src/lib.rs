@@ -249,6 +249,16 @@ impl Module for Review {
                  ON review.merge_requests (repository, state, created_at DESC, id DESC)",
             )
             .index(
+                "review.merge_requests_closed_by_idx",
+                "CREATE INDEX merge_requests_closed_by_idx \
+                 ON review.merge_requests (closed_by_id) WHERE closed_by_id IS NOT NULL",
+            )
+            .index(
+                "review.merge_requests_merged_by_idx",
+                "CREATE INDEX merge_requests_merged_by_idx \
+                 ON review.merge_requests (merged_by_id) WHERE merged_by_id IS NOT NULL",
+            )
+            .index(
                 "review.merge_checks_due_idx",
                 "CREATE INDEX merge_checks_due_idx ON review.merge_checks (not_before, id)",
             )

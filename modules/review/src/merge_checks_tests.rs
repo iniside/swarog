@@ -9,14 +9,14 @@ use tokio::sync::{watch, Notify};
 use super::*;
 use crate::merge_checks::{backoff, on_branch_pushed, run_pass, supervise, Liveness, Outcome, ROWS_PER_PASS};
 
-static PASSES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static PASSES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn push(f: &Fixture, pool: &PgPool, repository: &str, branch: &str, previous_head: &str, head: &str) {
     push_by(f, pool, repository, branch, previous_head, head, None).await;
 }
 
 /// A push `pushed_by` names, as lore's push hint does.
-async fn push_by(
+pub(super) async fn push_by(
     f: &Fixture,
     pool: &PgPool,
     repository: &str,
@@ -42,7 +42,7 @@ async fn push_by(
 
 /// The outcomes for `repository`'s rows of passes run until one ends under `ROWS_PER_PASS`, since
 /// other tests' `create` queue rows too.
-async fn pass(f: &Fixture, repository: &str) -> Vec<Outcome> {
+pub(super) async fn pass(f: &Fixture, repository: &str) -> Vec<Outcome> {
     let (_stop_tx, stop) = watch::channel(false);
     let mut mine = Vec::new();
     loop {
@@ -77,7 +77,7 @@ async fn make_due(pool: &PgPool, repository: &str) {
 }
 
 /// The stored merger id and handle of merge request `id`.
-async fn merged_by(pool: &PgPool, id: &str) -> (Option<String>, String) {
+pub(super) async fn merged_by(pool: &PgPool, id: &str) -> (Option<String>, String) {
     sqlx::query_as("SELECT merged_by_id, merged_by_handle FROM review.merge_requests WHERE id = $1::uuid")
         .bind(id)
         .fetch_one(pool)
@@ -145,7 +145,7 @@ async fn create_request(f: &Fixture, repository: &str, source: &str, target: &st
 
 /// An open merge request from `source` into `target`, the fake lore answering for `repository`; its
 /// source re-check and the target check that queues have run, and the fake's calls are cleared.
-async fn open_request(f: &Fixture, repository: &str, source: &str, target: &str) -> MergeRequest {
+pub(super) async fn open_request(f: &Fixture, repository: &str, source: &str, target: &str) -> MergeRequest {
     let mr = create_request(f, repository, source, target).await;
     let drained = pass(f, repository).await;
     assert_eq!(drained, vec![Outcome::Rechecked { moved: false }, Outcome::Done { merged: 0, truncated: false }]);
@@ -867,7 +867,10 @@ async fn a_target_merged_while_closed_ends_merged_after_reopen() {
         assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 1, truncated: false }]);
         assert_eq!(calls(&f), vec![(rev('b'), mr.base_head.clone(), 1)]);
         assert_eq!(stored(&f, &mr.id).await.state, "merged");
-        assert_eq!(events_of(&p, "review.merged", &mr.id).await.len(), 1);
+        assert_eq!(merged_by(&p, &mr.id).await, (None, String::new()), "a reopen's check credits nobody");
+        let events = events_of(&p, "review.merged", &mr.id).await;
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["merged_by_id"], serde_json::Value::Null);
     })
     .await;
 }

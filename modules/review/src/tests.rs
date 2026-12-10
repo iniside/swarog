@@ -1153,6 +1153,11 @@ async fn comment_refuses_bad_input_a_stranger_and_a_closed_or_merged_request() {
         assert_err(comment_on(&f, &stranger, &mr.id, "x", "").await, Status::NotFound, NO_MERGE_REQUEST, "a stranger");
         f.authz.set_mode(AuthzMode::Down);
         assert_eq!(comment_on(&f, &author, &mr.id, "x", "").await.unwrap_err().status, Status::Unavailable);
+        let bad_side = f
+            .svc
+            .comment(who.clone(), mr.id.clone(), "x".into(), "src/a.rs".into(), 3, "both".into(), String::new(), String::new())
+            .await;
+        assert_eq!(bad_side.unwrap_err().status, Status::Invalid, "the side is checked before the read");
         f.authz.set_mode(AuthzMode::Up);
         for state in ["closed", "merged"] {
             set_state(&p, &mr.id, state).await;
@@ -1954,9 +1959,10 @@ async fn migrate_refuses_an_old_review_schema() {
     let ctx = Context::with_db(stale.clone());
     let module = Review::new();
     module.register(&ctx).unwrap();
-    let refused = module.migrate(&ctx).await.expect_err("an old table refuses to boot").to_string();
+    let migrated = module.migrate(&ctx).await;
     stale.close().await;
     run(pool.clone(), format!("DROP DATABASE {database} WITH (FORCE)")).await;
+    let refused = migrated.expect_err("an old table refuses to boot").to_string();
     assert!(
         refused.contains("review.comments has no side column") && refused.contains("DROP SCHEMA review CASCADE"),
         "{refused}"

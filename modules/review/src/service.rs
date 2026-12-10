@@ -918,7 +918,7 @@ impl Player for Service {
         let merge_request = self.readable(&caller, &id).await?;
         let actor_handle = self.handle_of(&caller).await?;
 
-        let mut tx = self.begin_write(&merge_request, None, &[]).await?;
+        let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
         let closed = self.store.close_tx(&mut tx, &id, &caller, &actor_handle).await.map_err(internal)?;
         let event = reviewevents::Closed {
             merge_request_id: id,

@@ -207,6 +207,7 @@ async fn check_one(svc: &Service, check: &MergeCheck) -> Result<Outcome, Error> 
         .await
         .map_err(internal)?;
     let (mut merged, mut truncated) = (0, false);
+    let mut merged_by_handle: Option<String> = None;
     for chunk in candidates.chunks(MAX_CANDIDATES) {
         let asked = lore.merged_heads(check.repository.clone(), head.clone(), check.previous_head.clone(), chunk.to_vec());
         let answer = match tokio::time::timeout(CALL_TIMEOUT, asked).await {
@@ -230,7 +231,22 @@ async fn check_one(svc: &Service, check: &MergeCheck) -> Result<Outcome, Error> 
                 "review: lore's history walk was truncated; a merge request it did not reach stays open"
             );
         }
-        merged += mark_merged(svc, check, &head, &answer.merged).await?;
+        if answer.merged.is_empty() {
+            continue;
+        }
+        let handle = match (&merged_by_handle, &check.pushed_by) {
+            (Some(handle), _) => handle.clone(),
+            (None, Some(pusher)) => {
+                let handle = pusher_handle(svc, pusher).await;
+                if !renew(svc, check).await? {
+                    return Ok(Outcome::Lost);
+                }
+                merged_by_handle = Some(handle.clone());
+                handle
+            }
+            (None, None) => String::new(),
+        };
+        merged += mark_merged(svc, check, &head, &answer.merged, &handle).await?;
     }
     finish(svc, check, Outcome::Done { merged, truncated }).await
 }
@@ -255,16 +271,24 @@ async fn retry(svc: &Service, check: &MergeCheck, e: Error) -> Result<Outcome, E
 
 /// Marks merged the open merge requests whose source head is in `heads` and emits `review.merged`
 /// for each, in one transaction under the repository's lock, so a purged repository is never marked.
-/// The check's pusher is credited; their handle is read before the transaction opens.
-async fn mark_merged(svc: &Service, check: &MergeCheck, head: &str, heads: &[String]) -> Result<usize, Error> {
+/// The check's pusher is credited with `merged_by_handle` unless purged, checked under their lock.
+async fn mark_merged(
+    svc: &Service,
+    check: &MergeCheck,
+    head: &str,
+    heads: &[String],
+    merged_by_handle: &str,
+) -> Result<usize, Error> {
     if heads.is_empty() {
         return Ok(0);
     }
-    let merged_by_handle = match &check.pushed_by {
-        Some(pusher) => pusher_handle(svc, pusher).await,
-        None => String::new(),
-    };
     let mut tx = svc.store.pool.begin().await.map_err(internal)?;
+    let (merged_by_id, merged_by_handle) = match check.pushed_by.as_deref() {
+        Some(pusher) if svc.store.lock_players_tx(&mut tx, &[pusher]).await.map_err(internal)?.is_empty() => {
+            (Some(pusher.to_string()), merged_by_handle.to_string())
+        }
+        _ => (None, String::new()),
+    };
     svc.store.lock_repository_tx(&mut tx, &check.repository).await.map_err(internal)?;
     if svc.store.repository_purged_tx(&mut tx, &check.repository).await.map_err(internal)? {
         return Ok(0);
@@ -276,7 +300,7 @@ async fn mark_merged(svc: &Service, check: &MergeCheck, head: &str, heads: &[Str
             &check.repository,
             &check.target_branch,
             heads,
-            check.pushed_by.as_deref(),
+            merged_by_id.as_deref(),
             &merged_by_handle,
         )
         .await
@@ -290,7 +314,7 @@ async fn mark_merged(svc: &Service, check: &MergeCheck, head: &str, heads: &[Str
             target_branch: merge_request.target_branch.clone(),
             source_head: merge_request.source_head.clone(),
             target_head: head.to_string(),
-            merged_by_id: check.pushed_by.clone(),
+            merged_by_id: merged_by_id.clone(),
             merged_by_handle: merged_by_handle.clone(),
         };
         svc.bus

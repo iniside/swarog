@@ -4,6 +4,8 @@
 use bus::{AnyTx, Delivery};
 
 use super::*;
+use super::merge_checks::{merged_by, open_request, pass, push_by, PASSES};
+use crate::merge_checks::Outcome;
 use crate::purge::{on_fired, on_player_deleted, on_repository_changed, MRS_PER_FIRE};
 use crate::service::REPOSITORY_PURGING;
 use crate::store::{NewComment, NewMergeRequest};
@@ -285,6 +287,35 @@ async fn a_player_purge_clears_them_as_closer_and_merger() {
         assert_eq!(view.merge_request.closed_by_handle, "");
         assert!(!view.merge_request.closed_at.is_empty(), "the close time stays");
         assert_eq!(handle_repositories(&p, &gone).await, 0);
+    })
+    .await;
+}
+
+/// A check queued by a push before its pusher's deletion runs after the sweep: the merge is marked
+/// and credits nobody, on the row and in the event.
+#[tokio::test]
+async fn a_check_run_after_its_pushers_sweep_credits_nobody() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, source, target) = (lore_id(), lore_id(), lore_id());
+    let p = pool.clone();
+    let gone = player();
+    with_purge_cleanup(&pool, vec![repository.clone()], vec![gone.clone()], async move {
+        let _serial = PASSES.lock().await;
+        let _purges = PURGES.lock().await;
+        f.directory.insert(&gone, "Gus#0003");
+        let mr = open_request(&f, &repository, &source, &target).await;
+        f.lore.merged.lock().unwrap().push(head_of(&source));
+        push_by(&f, &p, &repository, &target, &head_of(&target), &rev('b'), Some(&gone)).await;
+
+        player_deleted(&f, &p, &gone).await;
+        sweep(&f, &p, MRS_PER_FIRE).await;
+        assert!(player_swept(&p, &gone).await);
+        assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 1, truncated: false }]);
+        assert_eq!(merged_by(&p, &mr.id).await, (None, String::new()), "a swept pusher is never written");
+        let events = events_of(&p, "review.merged", &mr.id).await;
+        assert_eq!(events.len(), 1);
+        assert_eq!((events[0]["merged_by_id"].clone(), events[0]["merged_by_handle"].clone()), (serde_json::Value::Null, "".into()));
     })
     .await;
 }
@@ -597,6 +628,10 @@ async fn a_write_by_a_purged_player_is_refused() {
         assert_err(mark(&f, &gone, &open.id, "src/a.rs", &rev('a'), 1).await, Status::NotFound, NO_MERGE_REQUEST, "viewed");
         let created = create_plain(&f, &gone, &repository, &lore_id(), &target).await;
         assert_err(created, Status::NotFound, NO_REPOSITORY, "create");
+        let closed = f.svc.close(Identity::player(&gone), open.id.clone()).await;
+        assert_err(closed, Status::NotFound, NO_MERGE_REQUEST, "close");
+        assert_eq!(closed_by(&p, &open.id).await, (None, String::new(), false), "a refused close writes nothing");
+        assert!(events_of(&p, "review.closed", &open.id).await.is_empty());
         let named = f.svc.set_reviewers(Identity::player(&author), open.id.clone(), vec!["Gus#0003".into()]).await;
         assert_err(named, Status::Invalid, UNKNOWN_REVIEWER, "a purged reviewer");
         let comments = count(&p, "SELECT count(*) FROM review.comments WHERE author_id = $1", &gone).await;
