@@ -78,13 +78,16 @@ page); binary previews (`docs/todo/lore.md` Deferred); the C# client; weles; adm
 
 Every code step: hand-format (no `cargo fmt`), tests in the same step to the bar "revert and the test fails", one
 test rollout at a time (`safe-verification`), commit `(lore-portal-review step N)`. Every step that changes an op
-signature, a wire type or an event payload updates, in that step, so every gate is green at its commit: the op
+signature, a wire type or an event payload updates, in that step, the hand-kept lists a `cargo test` checks: the op
 catalog (`opscatalog/src/generated.rs`), `docs/reference/contract-golden/contracts.txt`,
 `tools/conformance/input-fields.golden.tsv`, the `Validated` entries and caps in `tools/conformance/src/policy.rs`
 and the module's `conformance` cases, the event golden samples (`api/review/events/src/tests.rs`) the apikeys
 dev policy (`modules/apikeys/src/lib.rs:124-126`) for a new op, and the public-api baseline
 (`docs/reference/public-api-baseline/<crate>.txt`, `cargo run -p verifyctl -- --bless-public-api`, the diff checked
-by hand) for a changed contract crate (added 2026-12-10 after the Step 3 review).
+by hand) for a changed contract crate (added 2026-12-10 after the Step 3 review). From Step 6 on (owner, 2026-12-10)
+the generated goldens and baselines (contract golden, input-fields golden, public-api baseline) are not re-blessed per
+step and no verifyctl stage runs per step: while features keep landing a per-step bless only re-records the diff.
+They are regenerated once, with one verifyctl run, in Step 15.
 
 ### Step 1: Mockups
 
@@ -334,7 +337,10 @@ by hand) for a changed contract crate (added 2026-12-10 after the Step 3 review)
   wording if still present, lock ops), `docs/reference/lore.md` (portal review screens, installer policy),
   `docs/roadmap/feature-tracker.md`, `docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md` (Step 13 status),
   `docs/todo/review.md`, `docs/todo/lore.md` (close items this plan finished).
-- (d) `[docs]` docs-writer.
+- (b) Regenerate the contract golden, `tools/conformance/input-fields.golden.tsv` and the public-api baselines once on
+  the finished code, check the diff by hand against Steps 6-14, and run verifyctl once (contract-golden, conformance,
+  public-api, topiccheck, archcheck).
+- (d) `[docs]` docs-writer for (a); (b) on the main session or a core-implementer.
 
 ### Step 16: Deploy and owner check
 
@@ -346,6 +352,6 @@ by hand) for a changed contract crate (added 2026-12-10 after the Step 3 review)
 
 ## Verification
 
-Per step: the module's or portal's tests (`cargo test -p review`, `-p lore`, `-p notifications`, `-p portal`), one
-rollout at a time. After Step 5 and after Step 13: the workspace suite. After Step 14: splitproof. Conformance and
-golden updates run in the step that changes the contract.
+Per step: `cargo test` of every crate the step's commit touches (`git show --stat`), contract crates included, one
+rollout at a time; no verifyctl stage. After Step 13: the workspace suite. After Step 14: splitproof. Step 15: goldens
+and baselines regenerated and verifyctl run once (owner, 2026-12-10; Steps 2-5 re-blessed per step).
