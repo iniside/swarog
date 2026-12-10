@@ -18,6 +18,15 @@ _None._
 
 ## Open
 
+### Known limits (lore-portal-review step 4)
+
+- [ ] **`repository.changed` kinds are free text with catch-all consumers**
+  `loreevents::RepositoryChanged.change` is a `String` compared with `CHANGE_REGISTERED`/`CHANGE_UNREGISTERED`/
+  `CHANGE_RENAMED`, and consumers such as `modules/review/src/purge.rs` end their `match` in `_`, so a new kind is
+  ignored silently with every gate green (today `renamed` is ignored on purpose, but nothing says so). Fix: an enum
+  serialised under the same strings (JSON unchanged), exhaustive matches, as `reviewevents::Updated.change` got in
+  this step. Owner, 2026-12-10: later.
+
 ### Known limits (lore-my-repositories step 10)
 
 - [ ] **A description changed with Lore's CLI never reaches the portal**
