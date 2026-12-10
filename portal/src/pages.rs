@@ -237,8 +237,9 @@ pub(crate) struct EmptyPage {
     /// by the clone host and refuses an `https://` URL (docs/reference/lore.md, Install and login).
     login: String,
     /// The folder `lore clone` with no path clones into: the URL's last segment. Neither it nor the
-    /// clone command is quoted: loreserver's create and rename take only ASCII alphanumerics, `/`,
-    /// `-`, `_` and `.` (lore-revision `repository::is_valid_name`).
+    /// clone command is quoted: Swarog's `check_name` (modules/lore/src/service.rs), which every
+    /// write of a repository name passes, takes only ASCII alphanumerics, `/`, `-`, `_` and `.`,
+    /// no empty or dot-leading segment. A folder may start with `-`, so `cd` gets `--` first.
     folder: String,
 }
 

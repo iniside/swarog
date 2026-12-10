@@ -249,8 +249,8 @@ impl loreapi::Player for LorePlayer {
             .map_err(internal)?;
         lore.create_repository(&new)
             .await
-            // Our caps are under loreserver's for every field but the name, so its INVALID_ARGUMENT
-            // is the name's (loreserver's `repository::is_valid_name`).
+            // Our checks are loreserver's or stricter for every field, the name's included
+            // (`check_name`), so its INVALID_ARGUMENT is read as a name rule we do not know.
             .map_err(|e| loreserver_error(e, MAY_NOT_REGISTER, MALFORMED_NAME))?;
         let id = to_hex(&new.id);
         let Some(client) = public_client else {

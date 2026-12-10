@@ -388,7 +388,7 @@ fn the_empty_repository_page_has_the_tabs_and_the_quick_start_from_login_to_push
         let commands = [
             "lore login lore://lore.emberline.gg",
             "lore clone lore://lore.emberline.gg/ashfall-game",
-            "cd ashfall-game",
+            "cd -- ashfall-game",
             "lore stage --scan .",
             r#"lore commit "First commit""#,
             "lore push",

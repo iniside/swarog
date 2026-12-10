@@ -30,7 +30,8 @@ refused token is `UNAUTHENTICATED`. `UserFind` by display name answers nobody.
 
 `RepositoryRename` (new in v0.15.0; v0.15.0's server does not call it yet) renames a registered repository. The
 caller needs `owner` on it, globally or on the repository, checked first, so a caller without it is
-`PERMISSION_DENIED` whatever the name. A malformed name is `INVALID_ARGUMENT`, an unregistered id `NOT_FOUND`, a
+`PERMISSION_DENIED` whatever the name. A malformed name (over 255 bytes, or one Lore's `is_valid_name` refuses:
+`/`-separated segments, none empty or dot-leading, of ASCII alphanumerics, `-`, `_` and `.`) is `INVALID_ARGUMENT`, an unregistered id `NOT_FOUND`, a
 registration still pending `UNAVAILABLE`. The stored name is Ok and changes nothing. Names are not unique in
 `lore.repositories` (Lore owns name uniqueness), so a rename never answers `ALREADY_EXISTS`. The new name and a
 durable `lore.repository_changed` `renamed` event carrying it commit in one transaction.

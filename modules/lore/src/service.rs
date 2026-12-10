@@ -476,8 +476,14 @@ fn repository_id(id: &[u8]) -> Result<RepositoryId, Error> {
     id.try_into().map_err(|_| Error::invalid(MALFORMED_ID))
 }
 
+/// Refuses a name over [`MAX_NAME_BYTES`] or one Lore's name rule refuses (lore-revision
+/// `repository::is_valid_name`): `/`-separated segments, none empty or starting with `.`, holding
+/// only ASCII alphanumerics, `-`, `_` and `.`. Every write of `lore.repositories.name` passes it, so
+/// the portal can print a name unquoted in a shell command.
 pub(crate) fn check_name(name: &str) -> Result<(), Error> {
-    if name.is_empty() || name.len() > MAX_NAME_BYTES || name.chars().any(char::is_control) {
+    let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.');
+    let segments = name.split('/').all(|segment| !segment.is_empty() && !segment.starts_with('.'));
+    if name.len() > MAX_NAME_BYTES || !name.chars().all(allowed) || !segments {
         return Err(Error::invalid(MALFORMED_NAME));
     }
     Ok(())

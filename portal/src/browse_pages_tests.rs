@@ -410,7 +410,7 @@ async fn an_empty_repository_answers_the_empty_page_and_reads_no_tree() {
             // The Files tab with the quick start of the configured clone host, not the state page.
             let body = body.replace("&#x2f;", "/");
             assert!(body.contains(r#"<a class="tab on" href="/r/0123456789abcdef0123456789abcdef">Files</a>"#), "{body}");
-            for command in ["lore login lore://lore.example", "lore clone lore://lore.example/game", "cd game"] {
+            for command in ["lore login lore://lore.example", "lore clone lore://lore.example/game", "cd -- game"] {
                 assert!(body.contains(command), "{latest:?} {path} {command}: {body}");
             }
         }

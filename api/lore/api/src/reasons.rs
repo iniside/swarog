@@ -6,7 +6,8 @@
 pub const MISSING_PLAYER: &str = "missing player identity";
 /// Invalid: the repository id is not 32 lowercase hex characters, or is one loreserver refuses.
 pub const MALFORMED_ID: &str = "lore: malformed repository id";
-/// Invalid: the name is empty, over [`crate::MAX_NAME_BYTES`], holds a control character, or is a
+/// Invalid: the name is over [`crate::MAX_NAME_BYTES`], breaks Lore's name rule (`/`-separated
+/// segments, none empty or starting with `.`, of ASCII alphanumerics, `-`, `_` and `.`), or is a
 /// name loreserver refuses.
 pub const MALFORMED_NAME: &str = "lore: malformed repository name";
 /// Invalid: a `limit` of 0.

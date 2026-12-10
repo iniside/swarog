@@ -618,9 +618,19 @@ async fn a_name_loreserver_refuses_is_malformed() {
     t.authz.holds_globally("p1", &[CREATE_REPO]);
     t.fake.state.lock().unwrap().repository_answer = Some(Code::InvalidArgument);
 
-    // lore's own check lets a space through; loreserver's name rule does not.
-    let answer = t.player.create(as_player("p1"), "Bad Name".into(), String::new(), false).await;
+    // Every field passes lore's own checks, so loreserver's refusal is read as the name's.
+    let answer = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), false).await;
     assert_refused(answer, Status::Invalid, loreapi::reasons::MALFORMED_NAME);
+}
+
+#[tokio::test]
+async fn a_name_outside_lores_rule_is_malformed_before_loreserver() {
+    let Some(t) = ops(Loreserver::Registering, None).await else { return };
+    t.authz.holds_globally("p1", &[CREATE_REPO]);
+
+    let answer = t.player.create(as_player("p1"), "x; rm".into(), String::new(), false).await;
+    assert_refused(answer, Status::Invalid, loreapi::reasons::MALFORMED_NAME);
+    assert!(t.fake.state.lock().unwrap().created.is_empty(), "loreserver is never asked");
 }
 
 #[tokio::test]
