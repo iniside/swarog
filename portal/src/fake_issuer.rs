@@ -356,8 +356,8 @@ fn exchange_grant(fake: &Fake, form: &HashMap<String, String>) -> Response {
     }
 }
 
-/// The anonymous client's token, as accounts mints it: of a `resource` the client holds `viewer` on,
-/// else `access_denied`, with no `resource` too.
+/// The anonymous client's token for a `resource` the client holds `public-viewer` on; any other
+/// `resource`, or none, is `access_denied`.
 fn anonymous_grant(fake: &Fake, form: &HashMap<String, String>) -> Response {
     fake.anonymous.fetch_add(1, Ordering::SeqCst);
     let public = fake.public.lock().unwrap();

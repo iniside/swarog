@@ -89,10 +89,10 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   role, and set, change or clear global roles and grants. Role and creator-role edits are
   compare-and-set on the revision the form showed, and the Effective tab answers what a
   player may do on a kind or resource.
-- **lore** — the Swarog side of a Lore server (`modules/lore`, `cmd/lore-svc`, schema `lore`); no player op; an
+- **lore** — the Swarog side of a Lore server (`modules/lore`, `cmd/lore-svc`, schema `lore`); the player ops below; an
   admin provider in `PROVIDER_SLOT`; it serves the registry and user lookups as `lore.user.v1` gRPC on its router
   (`modules/lore/src/grpc.rs`), each caller's bearer token checked by accounts' `TokenVerifier`. `start` declares kind
-  `lore` (nine actions, `modules/lore/src/catalog.rs`) plus the four preset roles (viewer/developer/lead/admin),
+  `lore` (ten actions, `set-protected` among them, `modules/lore/src/catalog.rs`) plus the four preset roles (viewer/developer/lead/admin),
   the global `repo-creator` and `public-viewer` (read, presign; never offered in a role choice) via `declare_roles`, each only when absent (a deleted one returns), with authz in the
   background, retrying with a backoff capped at 30 s; the `/readyz` check `lore-catalog` is red until both the
   kind and the roles land and `start` never waits. A
@@ -111,7 +111,13 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   create), the last push the bridge's stream wrote from loreserver's push event (the latest event's user, written
   with now() before the stream's next reconcile, the last write wins; never the reconcile, so a first sighting or a push made while the stream was down leaves it; the
   admin page reads the same columns), with the pusher's handle from one accounts lookup per page (a failed lookup leaves the handles `None`, the
-  list still answers), and the lock count (`None` without the bridge). The admin Access tab shows a repository's holders by name
+  list still answers), and the lock count (`None` without the bridge). The player ops (`loreapi::Player`, through the
+  gateway with a player token; `modules/lore/src/player.rs`, `members.rs`) are `list`, `create`, `delete`, `members`,
+  `addMember`, `changeMember`, `removeMember` (these three need `admin` or `owner`), `protect` (`set-protected`),
+  `setVisibility` (`owner`) and `publicList` (`auth = "none"`: the rows `LORE_PUBLIC_CLIENT_ID` reads, an empty page
+  when unset). `create` (global `create-repo`) and `delete` (`owner`) write a `lore.repository_intents` row, then call
+  loreserver with the bridge's service token; the bridge client's register or unregister then acts as that intent's
+  player. The admin Access tab shows a repository's holders by name
   with their role and its actions, never a global role; Add User… / Change role… / Remove write the grant through
   `AuthzWrite`'s checked grant and revoke and work with no loreserver: Add refuses a player who already holds a role
   there (the role asked for too), and Change role and Remove act only while the holder's role is the one the row showed
@@ -125,6 +131,9 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   `LORE_PUBLIC_CLIENT_ID` (optional, format-only check at `init`) through the same checked writes, refusing Make public
   while that role is missing or holds an action beyond read and presign; that client is
   never shown as a holder, and the Repositories table shows each repository's visibility.
+  `LORE_DEFAULT_GLOBAL_ROLE` (optional) is the global role on `lore` a player gets at a non-guest registration or a
+  guest's promotion unless they hold one there (`default_role.rs`); `/readyz` `lore-default-role` is red while the
+  kind lacks it.
   Every authz error passes through (an unreachable authz is Unavailable, never allow); a caller is a player
   or a service client, each authorized as itself. `LORE_LOGIN_AUDIENCE` (the token audience of the Lore CLI's
   and the Lore portal's login clients) is required: unset fails `migrate`; blank, malformed, web or `swarog` fails `init`
@@ -136,8 +145,10 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   added after its first release (`ADDED_COLUMNS`, `modules/lore/src/lib.rs`): `DROP SCHEMA lore CASCADE` and reboot. `scheduler.fired{lore-events-prune}` (daily) deletes `lore.events` rows older than
   90 days. The event bridge (`bridge.rs`, `leader.rs`, `reconcile.rs`, `streams.rs`) turns loreserver's
   lossy `Subscribe` hints into durable `lore.branch_pushed/branch_created/branch_deleted/lock_changed`: a reconcile
-  reads `BranchList` and lock `Query`, diffs against `lore.branch_heads`/`lore.locks` and `emit_tx`s the differences
-  in one transaction, so A→B→C between reads is one push A→C. It runs only when `LORE_GRPC_URL`,
+  reads `BranchList` and lock `Query` with no pool connection held, diffs against `lore.branch_heads`/`lore.locks` and
+  `emit_tx`s the differences in one transaction, so A→B→C between reads is one push A→C. That transaction bumps the
+  row's generation only from the value read before Lore; a moved generation reads Lore again, at most 3 times, then
+  fails for the backoff. The streams and the sweep share one `Semaphore` of 4 permits (`CONCURRENT_RECONCILES`). It runs only when `LORE_GRPC_URL`,
   `LORE_BRIDGE_CLIENT_ID` and `LORE_BRIDGE_CLIENT_SECRET` are all set (a partial set, or one without
   `LORE_AUDIENCE`, fails `init`); `LORE_GRPC_CA_FILE` (`https` only) and `LORE_BRIDGE_SWEEP_SECS` (1 to 86400,
   default 60) need them too. One replica leads at a time: a session advisory lock `pg_try_advisory_lock(0x6c6f7265,

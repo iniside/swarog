@@ -19,13 +19,15 @@ modules it names). The plan it landed under:
 - Routes: `GET /healthz` (liveness only; it checks neither the issuer nor loreserver), `GET`/`POST /login`,
   `GET /callback`, `POST /logout`, `/assets/*`, and behind a session: `/`, `/r/{id}`, `/r/{id}/tree/{*path}`,
   `/r/{id}/blob/{*path}`, `/r/{id}/history`, `/r/{id}/rev/{signature}`, `/r/{id}/branches`. A request without a
-  live session is redirected to `/login`, unless the anonymous client is configured (below).
+  live session is redirected to `/login`, unless the anonymous client is configured (below). Signed in only:
+  `GET`/`POST /new` (New repository), `GET /r/{id}/settings` and its POSTs (members, protection, visibility, delete),
+  each a lore player op through the gateway (`portal/src/manage_pages.rs`).
 
 **Anonymous browsing.** With `PORTAL_PUBLIC_CLIENT_ID` and `PORTAL_PUBLIC_CLIENT_SECRET` set, the browse routes above
 also serve a visitor without a session, who sees only the public repositories (those the anonymous client holds
 `public-viewer` on in Swarog; the portal never decides visibility). The shell shows a Sign in button instead of the account
-menu; the repositories page lists the public repositories with a Public badge (a signed-in list adds the Private ones
-the user may read); a repository that is private or unknown answers the same "Not found — sign in to see private
+menu; the repositories page lists the public repositories (`lore.publicList`, with the API key alone) with a Public
+badge (a signed-in list adds the Private ones the user may read); a repository that is private or unknown answers the same "Not found — sign in to see private
 repositories" page. A visitor is limited per client address; over the limit the answer is a plain-text 429. A
 visibility change can take up to 60 s to show, because the anonymous tokens are cached for at most 60 s. Without
 the two variables, browsing requires a session as before.
@@ -70,7 +72,8 @@ stored policy), `set-policy --name <r> --from <shown> --policy <p>` (only while 
 
 Sign-in is the authorization code grant with PKCE S256, `state` and `nonce`; the ID token is checked against the
 issuer's JWKS (ES256, issuer, audience = the client id, nonce). The repositories list calls the gateway's `lore.list`
-with the login access token and `PORTAL_API_KEY`; every loreserver call uses a token exchanged per repository with
+with the login access token and `PORTAL_API_KEY`, merged with `lore.publicList` when the anonymous client is set (a
+failing public list leaves a signed-in user their own list); every loreserver call uses a token exchanged per repository with
 `resource` = `PORTAL_LORE_RESOURCE_TEMPLATE` with the repository's hex id in `{id}` (Swarog refuses any
 other resource with `invalid_target`), cached per repository id in the session until it or the login token
 expires.

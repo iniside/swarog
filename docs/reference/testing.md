@@ -7,6 +7,9 @@ database. Everything else has an owner:
   `.agents/shared/gamebackend.md` **Database**.
 - Stage map and how to run the gates: `.agents/shared/gamebackend.md` **Commands**
   (entry commands) and the `tools/verifyctl/src/stages` sources (stage list).
+  verifyctl's `split-proof` stage alone does not build: it runs the debug `splitproof` binary with
+  `SPLITPROOF_SKIP_BUILD=1`, so the fleet is the `*-svc` binaries of the last build. Against fresh
+  code run `cargo run -p verifyctl -- --stage build --stage split-proof`.
 - One rollout at a time: `.agents/shared/gamebackend.md` **One test rollout at a
   time** and the `safe-verification` skill
   (`.agents/skills/safe-verification/SKILL.md`).

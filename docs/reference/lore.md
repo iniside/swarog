@@ -123,7 +123,7 @@ The CLI dials loreserver by a host in `root_domains`: `lore login lore://<host>`
 
 Lore declares these roles with its kind at every start, each only when absent (an edit on the authz page survives
 a restart; a deleted one returns): `viewer` (read, presign), `developer` (viewer + write), `lead` (developer +
-push-protected), `admin` (lead + owner, admin, migrate, obliterate), the global `repo-creator` (create-repo
+push-protected), `admin` (lead + owner, admin, migrate, obliterate, set-protected), the global `repo-creator` (create-repo
 only), and `public-viewer` (read, presign), which only the Visibility panel gives, to the anonymous client. A repository's creator holds authz's `creator` role. `lore-catalog` is green once the kind and the roles
 are both declared.
 
@@ -147,6 +147,9 @@ rename and unregister); each has an audit sink. `Subscribe` is lossy, so its eve
 `BranchList` and lock `Query` and emits the differences from `lore.branch_heads` and `lore.locks`, and a sweep
 reconciles every granted repository each period. Events are state differences, not push history: A→B→C between two
 reads is one push A→C, and A→B→A or a lock plus unlock inside one window emit nothing. A branch rename emits no event.
+A reconcile reads loreserver with no pool connection held and commits only while the repository row's generation is
+the one it read before (else it reads again, at most 3 times, then fails for the backoff); at most 4 reconciles run
+at once per process (`modules/lore/src/reconcile.rs`).
 
 Setup, on the process hosting lore (monolith or lore-svc):
 
@@ -201,6 +204,10 @@ table has a Visibility column (Public, Private, or Public with another role's na
 anonymous client's grants. Deleting the anonymous client in accounts makes every public repository private: its
 `client.deleted` purges its grants on the next `player-purge` fire. No `lore.*` event records a visibility change; the operator's `admin.action` is
 the record.
+
+The other player ops (`loreapi::Player`, `api/lore/api/src/lib.rs`) take a player token: `lore.list`, `lore.create`
+and `lore.delete` (each writes a `lore.repository_intents` row first), the member ops, `lore.protect` (needs
+`set-protected`) and `lore.setVisibility` (needs `owner`); the [Lore portal](lore-portal.md) calls them.
 
 The player op `lore.publicList` (`POST /lore/public/repositories/list`, `auth = "none"`: no player token, but the
 gateway still requires an API key whose policy names it) lists the public repositories for a visitor who is not
@@ -266,3 +273,6 @@ The bridge: split proof `[LB1]`-`[LB3]` (monolith twins `[LB1m]`-`[LB3m]`) again
 
 Split proof `[LU1]`-`[LU8]` (monolith twins `[LU1m]`-`[LU8m]`) call both services with the vendored client over
 h2c through the front, with login, exchanged and service tokens (`tools/splitproof/src/lore_user_checks.rs`).
+
+The player ops: split proof `[LP*]` with monolith twins, through gateway-svc in the split
+(`tools/splitproof/src/lore_player_checks.rs`).

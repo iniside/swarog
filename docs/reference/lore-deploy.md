@@ -69,7 +69,8 @@ printed. Answers go to `/etc/swarog/install.conf` (mode 600) and are reused on a
 7. Writes `/etc/swarog/portal.env` (with `PORTAL_PUBLIC_CLIENT_ID` and `PORTAL_PUBLIC_CLIENT_SECRET`, the anonymous
    client, `PORTAL_GATEWAY_URL=http://127.0.0.1:8080` and `PORTAL_API_KEY`) and starts `swarog-portal.service` on `127.0.0.1:8081`. It sets
    `PORTAL_LORE_RESOURCE_TEMPLATE`, equal to Swarog's `LORE_RESOURCE_TEMPLATE`; the two must match, see
-   [lore-portal](lore-portal.md).
+   [lore-portal](lore-portal.md). `LORE_PUBLIC_CLIENT_ID` (`bridge.env`) and `PORTAL_PUBLIC_CLIENT_ID` must name the
+   same client: lore lists the public repositories by the first, the portal reads them with the second's tokens.
 8. Installs Caddy v2.11.9 into `/usr/local/bin/caddy` from its GitHub release (x86_64 only; SHA-512 checked against
    the release's checksums file), writes `/etc/caddy/Caddyfile` and `swarog-caddy.service`, and waits until the OIDC
    discovery document and the portal's `/healthz` answer through Caddy, certificate issuance included.

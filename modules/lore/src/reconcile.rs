@@ -95,7 +95,8 @@ type LockRow = (Vec<u8>, Vec<u8>, String, String, Option<i64>);
 /// instead of committing an older snapshot: snapshots commit in read order, across processes too.
 /// After [`TRIES`] moved generations it fails, for the caller's backoff. A row gone or not granted
 /// before a read or when the bump misses is [`Reconciled::Absent`], whichever try it is, so a
-/// reconcile whose row an unregister deleted during its read writes nothing and never fails. Any failure, a read past [`READ_DEADLINE`] included, rolls everything back.
+/// reconcile whose row an unregister deleted during its read writes nothing and never fails. Any
+/// failure, a read past [`READ_DEADLINE`] included, rolls everything back.
 pub(crate) async fn reconcile(
     bound: &Semaphore,
     pool: &PgPool,
