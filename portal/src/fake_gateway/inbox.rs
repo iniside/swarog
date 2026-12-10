@@ -150,6 +150,9 @@ async fn list(Extract(fake): Extract<FakeGateway>, uri: Uri, headers: HeaderMap,
         return status.into_response();
     }
     let state = fake.state.lock().unwrap();
+    if let Some(status) = state.inbox_list_status.clone() {
+        return status.into_response();
+    }
     answer(state.inbox.list(&state.reviews.caller_id, &body))
 }
 

@@ -149,6 +149,14 @@ impl Fixture {
         self.send(Request::get(path), Body::empty()).await
     }
 
+    /// The status and body of `path` asked without the session's cookie.
+    pub(crate) async fn signed_out_page(&self, path: &str) -> (StatusCode, String) {
+        let response = self.app.clone().oneshot(Request::get(path).body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let body = to_bytes(response.into_body(), 1 << 22).await.unwrap();
+        (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
     /// Posts `form` with the session's CSRF token to op `op` of merge request `mr` in `REPO`.
     async fn post(&self, mr: &str, op: &str, form: &str) -> (StatusCode, String) {
         self.post_raw(&format!("/r/{REPO}/mr/{mr}/{op}"), &format!("csrf={}&{form}", self.session.csrf)).await

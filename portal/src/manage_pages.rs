@@ -15,7 +15,7 @@ use axum::{Extension, Form, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::routes::same;
-use crate::browse_pages::{self, failed, page, user};
+use crate::browse_pages::{self, failed, page, signed_in};
 use crate::gateway::{Members, OpError, Visibility};
 use crate::lore::browse::BrowseError;
 use crate::lore::RepositoryId;
@@ -205,7 +205,7 @@ async fn new_page(
 ) -> Response {
     let model = NewPage {
         title: "New repository",
-        user: user(Some(&session)),
+        user: signed_in(&portal, Some(&session)).await,
         name: String::new(),
         description: String::new(),
         public: false,
@@ -268,7 +268,7 @@ async fn create(
     let (status, banner) = match portal.gateway.create(&token, &form.name, &form.description, public).await {
         Ok(created) if RepositoryId::parse(&created.id).is_none() => {
             let error = BrowseError::Failed(format!("lore.create answered the id {:?}", created.id));
-            return failed(&portal, Some(&session), &error);
+            return failed(&portal, Some(&session), &error).await;
         }
         Ok(created) if !public || created.visibility == Visibility::Public => {
             return Redirect::to(&format!("/r/{}", created.id)).into_response();
@@ -287,12 +287,12 @@ async fn create(
                 tracing::warn!("create refused: {error}");
                 refused
             }
-            None => return failed(&portal, Some(&session), &BrowseError::from(error)),
+            None => return failed(&portal, Some(&session), &BrowseError::from(error)).await,
         },
     };
     let model = NewPage {
         title: "New repository",
-        user: user(Some(&session)),
+        user: signed_in(&portal, Some(&session)).await,
         name: form.name,
         description: form.description,
         public,
@@ -339,19 +339,19 @@ fn member_rows(members: &Members, player_id: &str) -> Vec<MemberRow> {
 async fn settings_page(portal: &Portal, session: &Session, id: &str, forms: Forms, status: StatusCode) -> Response {
     let opened = match browse_pages::open(portal, Some(session), id).await {
         Ok(opened) => opened,
-        Err(error) => return failed(portal, Some(session), &error),
+        Err(error) => return failed(portal, Some(session), &error).await,
     };
     if !opened.manages() {
         tracing::warn!("the Settings tab of {id} refused: the caller holds neither admin nor owner there");
-        return failed(portal, Some(session), &BrowseError::NotFound);
+        return failed(portal, Some(session), &BrowseError::NotFound).await;
     }
     let Some(repository) = RepositoryId::parse(id) else {
-        return failed(portal, Some(session), &BrowseError::NotFound);
+        return failed(portal, Some(session), &BrowseError::NotFound).await;
     };
     let token = session.login.lock().await.access_token.clone();
     let members = match portal.gateway.members(&token, &repository).await {
         Ok(members) => members,
-        Err(error) => return failed(portal, Some(session), &BrowseError::from(error)),
+        Err(error) => return failed(portal, Some(session), &BrowseError::from(error)).await,
     };
     // The role the add form selects: the one it was sent with, else developer when grantable.
     let add_role = if !forms.add_role.is_empty() {
@@ -367,7 +367,7 @@ async fn settings_page(portal: &Portal, session: &Session, id: &str, forms: Form
     let public = opened.public();
     let model = SettingsPage {
         title: format!("{} settings", repo.name),
-        user: user(Some(session)),
+        user: signed_in(portal, Some(session)).await,
         repo,
         tab: "settings",
         owns,
@@ -459,7 +459,7 @@ fn member_refused(error: &OpError, role: Option<&str>) -> Option<(StatusCode, Ba
 
 /// The session of a Settings tab write and the repository its URL names; `Err` is the answer:
 /// a CSRF refusal or not found.
-fn checked_write(
+async fn checked_write(
     portal: &Portal,
     session: Arc<Session>,
     csrf: Option<&str>,
@@ -472,7 +472,7 @@ fn checked_write(
     }
     let Some(repository) = RepositoryId::parse(id) else {
         tracing::warn!("the repository id {id:?} in the URL is not a repository id");
-        return Err(Box::new(failed(portal, Some(&session), &BrowseError::NotFound)));
+        return Err(Box::new(failed(portal, Some(&session), &BrowseError::NotFound).await));
     };
     Ok((session, repository))
 }
@@ -485,7 +485,7 @@ async fn add_member(
     Path(id): Path<String>,
     Form(form): Form<AddMemberForm>,
 ) -> Response {
-    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "add member") {
+    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "add member").await {
         Ok(write) => write,
         Err(response) => return *response,
     };
@@ -495,7 +495,7 @@ async fn add_member(
         Err(error) => error,
     };
     let Some((status, banner)) = add_refused(&error, &form.handle, &form.role) else {
-        return failed(&portal, Some(&session), &BrowseError::from(error));
+        return failed(&portal, Some(&session), &BrowseError::from(error)).await;
     };
     tracing::warn!("add member on {id} refused: {error}");
     let forms = Forms { add_banner: Some(banner), add_handle: form.handle, add_role: form.role, ..Forms::default() };
@@ -510,7 +510,7 @@ async fn change_member(
     Path(id): Path<String>,
     Form(form): Form<MemberForm>,
 ) -> Response {
-    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "change member") {
+    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "change member").await {
         Ok(write) => write,
         Err(response) => return *response,
     };
@@ -527,7 +527,7 @@ async fn remove_member(
     Path(id): Path<String>,
     Form(form): Form<MemberForm>,
 ) -> Response {
-    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "remove member") {
+    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "remove member").await {
         Ok(write) => write,
         Err(response) => return *response,
     };
@@ -550,7 +550,7 @@ async fn member_answered(
         Err(error) => error,
     };
     let Some((status, banner)) = member_refused(&error, role) else {
-        return failed(portal, Some(session), &BrowseError::from(error));
+        return failed(portal, Some(session), &BrowseError::from(error)).await;
     };
     tracing::warn!("a member write on {id} refused: {error}");
     settings_page(portal, session, id, Forms { member_banner: Some(banner), ..Forms::default() }, status).await
@@ -584,7 +584,7 @@ async fn protect(
     Path(id): Path<String>,
     Form(form): Form<ProtectForm>,
 ) -> Response {
-    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "protect") {
+    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "protect").await {
         Ok(write) => write,
         Err(response) => return *response,
     };
@@ -598,7 +598,7 @@ async fn protect(
         Err(error) => error,
     };
     let Some((status, banner)) = protect_refused(&error, &form.branch) else {
-        return failed(&portal, Some(&session), &BrowseError::from(error));
+        return failed(&portal, Some(&session), &BrowseError::from(error)).await;
     };
     tracing::warn!("protect on {id} refused: {error}");
     let forms = Forms { protect_banner: Some(banner), branch: form.branch, ..Forms::default() };
@@ -635,7 +635,7 @@ async fn set_visibility(
     Path(id): Path<String>,
     Form(form): Form<VisibilityForm>,
 ) -> Response {
-    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "set visibility") {
+    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "set visibility").await {
         Ok(write) => write,
         Err(response) => return *response,
     };
@@ -657,7 +657,7 @@ async fn set_visibility(
         Err(error) => error,
     };
     let Some((status, banner)) = visibility_refused(&error) else {
-        return failed(&portal, Some(&session), &BrowseError::from(error));
+        return failed(&portal, Some(&session), &BrowseError::from(error)).await;
     };
     tracing::warn!("set visibility on {id} refused: {error}");
     settings_page(&portal, &session, &id, Forms { visibility_banner: Some(banner), ..Forms::default() }, status).await
@@ -677,7 +677,7 @@ async fn delete(
     }
     let Some(repository) = RepositoryId::parse(&id) else {
         tracing::warn!("the repository id {id:?} in the URL is not a repository id");
-        return failed(&portal, Some(&session), &BrowseError::NotFound);
+        return failed(&portal, Some(&session), &BrowseError::NotFound).await;
     };
     let token = session.login.lock().await.access_token.clone();
     let (status, error) = match portal.gateway.delete(&token, &repository, &form.confirm_name).await {
@@ -686,7 +686,7 @@ async fn delete(
             (StatusCode::BAD_REQUEST, "Type the repository name exactly to delete it.".to_string())
         }
         Err(OpError::Conflict(reason)) => (StatusCode::CONFLICT, reason),
-        Err(error) => return failed(&portal, Some(&session), &BrowseError::from(error)),
+        Err(error) => return failed(&portal, Some(&session), &BrowseError::from(error)).await,
     };
     tracing::warn!("delete of {id} refused: {error}");
     let forms = Forms { delete_error: Some(error), confirm: form.confirm_name, ..Forms::default() };

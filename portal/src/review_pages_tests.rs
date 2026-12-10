@@ -538,7 +538,7 @@ async fn the_sidebar_links_review_requested_and_mine_the_asked_one_active_only_w
         }
     }
     for session in [Some(&f.session), None] {
-        let response = failed(&f.portal, session.map(|s| &**s), &BrowseError::NotFound);
+        let response = failed(&f.portal, session.map(|s| &**s), &BrowseError::NotFound).await;
         let body = to_bytes(response.into_body(), 1 << 22).await.unwrap();
         let page = String::from_utf8(body.to_vec()).unwrap();
         assert_eq!(page.contains("Review requested"), session.is_some(), "{page}");

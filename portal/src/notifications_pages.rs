@@ -16,7 +16,7 @@ use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use serde::{Deserialize, Serialize};
 
-use crate::browse_pages::{failed, now_ms, page, user};
+use crate::browse_pages::{failed, now_ms, page};
 use crate::gateway::inbox::{InboxFilter, Notification};
 use crate::gateway::OpError;
 use crate::lore::browse::BrowseError;
@@ -207,7 +207,7 @@ async fn render(portal: &Portal, session: &Session, tab: &'static str, cursor: &
         .collect();
     let model = NotificationsPage {
         title: "Notifications",
-        user: user(Some(session)),
+        user: Some(User::new(&session.handle, &session.csrf).with_unread(unread)),
         nav: "notifications",
         tab,
         tabs,
@@ -259,7 +259,7 @@ async fn answered(portal: &Portal, session: &Session, tab: &'static str, sent: R
         OpError::Conflict(reason) => (StatusCode::CONFLICT, Banner::err(format!("{doing} was refused: {reason}"))),
         OpError::Forbidden(reason) => (StatusCode::FORBIDDEN, Banner::err(format!("{doing} was refused: {reason}"))),
         OpError::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, Banner::err(format!("{doing} is unavailable right now. Try again later."))),
-        OpError::Unauthorized | OpError::Failed(_) => return failed(portal, Some(session), &BrowseError::from(error)),
+        OpError::Unauthorized | OpError::Failed(_) => return failed(portal, Some(session), &BrowseError::from(error)).await,
     };
     tracing::warn!("{doing} for {} refused: {error}", session.player_id);
     render(portal, session, tab, "", Some(banner), status).await

@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use tonic::codegen::Bytes;
 
 use crate::branch_names::Ends;
-use crate::browse_pages::{now_ms, page, user};
+use crate::browse_pages::{now_ms, page, signed_in};
 use crate::gateway::review::{MergeRequest, NewComment, ReviewComment};
 use crate::gateway::OpError;
 use crate::history_pages::{gather, read, READS_TIME};
@@ -382,7 +382,7 @@ async fn render(
     let threads = read_only_threads(&view.comments, &repo_href, now);
     let model = FilesPage {
         title: format!("Files changed · {}", mr.title),
-        user: user(Some(session)),
+        user: signed_in(portal, Some(session)).await,
         repo_name,
         href: format!("{repo_href}/mr/{}", encode_path(&mr.id)),
         head: head(mr, &ends, &repo_href, now),
@@ -462,7 +462,7 @@ async fn answered(
         }
         Err(error) => error,
     };
-    match refusal(portal, session, error, doing, mr) {
+    match refusal(portal, session, error, doing, mr).await {
         Ok((status, banner)) => render(portal, session, id, mr, target, Some(banner), status).await,
         Err(page) => *page,
     }
@@ -474,7 +474,7 @@ async fn comment(
     Path((id, mr)): Path<(String, String)>,
     Form(form): Form<CommentForm>,
 ) -> Response {
-    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "comment") {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "comment").await {
         return refusal;
     }
     let token = token(&session).await;
@@ -497,7 +497,7 @@ async fn viewed(
     Path((id, mr)): Path<(String, String)>,
     Form(form): Form<ViewedForm>,
 ) -> Response {
-    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "viewed") {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "viewed").await {
         return refusal;
     }
     let sent = match form.viewed {

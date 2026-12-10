@@ -15,7 +15,7 @@ use lore_wire::lore::model::v1::Address;
 use serde::Deserialize;
 use tonic::codegen::Bytes;
 
-use crate::browse_pages::{failed, now_ms, open, page, user};
+use crate::browse_pages::{failed, now_ms, open, page, signed_in};
 use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{HistoryQuery, RevisionRef};
 use crate::pages_history::{
@@ -98,7 +98,7 @@ async fn history(
             })
             .await?;
         Ok::<_, BrowseError>(pages_history::history(HistoryInput {
-            user: user(session.as_deref()),
+            user: signed_in(&portal, session.as_deref()).await,
             repo: opened.view(&portal),
             revisions: &listed.revisions,
             more: listed.more,
@@ -110,7 +110,7 @@ async fn history(
     .await;
     match built {
         Ok(model) => page(&portal, "history.html", &model),
-        Err(error) => failed(&portal, session.as_deref(), &error),
+        Err(error) => failed(&portal, session.as_deref(), &error).await,
     }
 }
 
@@ -164,7 +164,7 @@ async fn revision(
             })
             .collect();
         let (reads, late) = gather(pairs, deadline).await;
-        let (user, repo, known) = (user(session.as_deref()), opened.view(&portal), opened.known.clone());
+        let (user, repo, known) = (signed_in(&portal, session.as_deref()).await, opened.view(&portal), opened.known.clone());
         // The line diffs are CPU work bounded by DIFF_TIME: off the runtime's worker threads.
         let page = tokio::task::spawn_blocking(move || {
             pages_history::revision(RevisionInput {
@@ -184,7 +184,7 @@ async fn revision(
     .await;
     match built {
         Ok(model) => page(&portal, "revision.html", &model),
-        Err(error) => failed(&portal, session.as_deref(), &error),
+        Err(error) => failed(&portal, session.as_deref(), &error).await,
     }
 }
 
@@ -234,7 +234,7 @@ async fn branches(
             .map(|(branch, (head, divergence))| BranchInput { branch, head: head.as_ref(), divergence: *divergence })
             .collect::<Vec<_>>();
         Ok::<_, BrowseError>(pages_history::branches(
-            user(session.as_deref()),
+            signed_in(&portal, session.as_deref()).await,
             opened.view(&portal),
             &opened.default_branch,
             &inputs,
@@ -246,7 +246,7 @@ async fn branches(
     .await;
     match built {
         Ok(model) => page(&portal, "branches.html", &model),
-        Err(error) => failed(&portal, session.as_deref(), &error),
+        Err(error) => failed(&portal, session.as_deref(), &error).await,
     }
 }
 

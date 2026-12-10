@@ -16,7 +16,7 @@ use axum::{Extension, Router};
 use lore_wire::lore::model::v1::Branch;
 use serde::{Deserialize, Serialize};
 
-use crate::browse_pages::{failed, now_ms, open_counting, page, user};
+use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in};
 use crate::history_pages::READS_TIME;
 use crate::lore::browse::{BrowseError, Repo};
 use crate::lore::history::Count;
@@ -123,7 +123,7 @@ async fn view(
     let CompareParams { base, head } = params.map(|Query(params)| params).unwrap_or_default();
     let opened = match open_counting(&portal, Some(&session), &id, false).await {
         Ok(opened) => opened,
-        Err(error) => return failed(&portal, Some(&session), &error),
+        Err(error) => return failed(&portal, Some(&session), &error).await,
     };
     let base = if base.is_empty() { opened.default_branch.name.clone() } else { base };
     let view = opened.view(&portal);
@@ -131,7 +131,7 @@ async fn view(
     let href = |base: &str, head: &str| format!("{repo_href}/compare?base={}&head={}", query_value(base), query_value(head));
     let mut model = ComparePage {
         title: format!("Compare · {}", view.name),
-        user: user(Some(&session)),
+        user: signed_in(&portal, Some(&session)).await,
         repo_name: view.name,
         swap: if head.is_empty() { String::new() } else { href(&head, &base) },
         max_diffs: MAX_DIFFS,

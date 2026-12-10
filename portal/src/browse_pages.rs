@@ -16,12 +16,14 @@ use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::thin_client::v1::{NodeType, TreeNode};
 use serde::{Deserialize, Serialize};
 
+use crate::gateway::inbox::InboxFilter;
 use crate::gateway::review::{ListFilter, MAX_COUNTED_REPOSITORIES};
 use crate::gateway::Lock;
 use crate::lore::browse::{self, not_found, BrowseError, Repo};
 use crate::lore::content::Content;
 use crate::lore::{unpushed, BranchQuery, ListedRepository, Listing, Lookup, RepositoryId, Tree, TreeQuery, LISTING_CAP};
 use crate::history_pages;
+use crate::merge_request_pages::token;
 use crate::pages::{self, FileInput, FolderInput, RepoView, StateKind};
 use crate::session::Session;
 use crate::views::User;
@@ -37,9 +39,21 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
         .merge(history_pages::routes())
 }
 
-/// The shell's user: the session's, none for an anonymous visitor.
-pub(crate) fn user(session: Option<&Session>) -> Option<User> {
-    session.map(|session| User::new(&session.handle, &session.csrf))
+/// The shell's user: the session's, none for an anonymous visitor, who costs no call. A signed-in user carries the
+/// inbox's unread count from one `notifications.list` read (limit 1, unread rows only), sent once; a failed read hides
+/// the count and never fails the page. A page that lists the inbox itself takes its count from that list instead.
+pub(crate) async fn signed_in(portal: &Portal, session: Option<&Session>) -> Option<User> {
+    let session = session?;
+    let token = token(session).await;
+    let filter = InboxFilter { unread_only: true, ..InboxFilter::default() };
+    let unread = match portal.gateway.inbox(&token).list(&filter, "", 1).await {
+        Ok(listed) => Some(listed.unread),
+        Err(error) => {
+            tracing::warn!("the unread count of {} could not be read: {error}", session.player_id);
+            None
+        }
+    };
+    Some(User::new(&session.handle, &session.csrf).with_unread(unread))
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -57,7 +71,7 @@ pub(crate) fn page(portal: &Portal, template: &str, model: &impl Serialize) -> R
 }
 
 /// The page D6 names for `error`; nothing of the error but its class reaches the browser.
-pub(crate) fn failed(portal: &Portal, session: Option<&Session>, error: &BrowseError) -> Response {
+pub(crate) async fn failed(portal: &Portal, session: Option<&Session>, error: &BrowseError) -> Response {
     let (status, kind) = match error {
         BrowseError::NotFound => (StatusCode::NOT_FOUND, StateKind::NotFound),
         BrowseError::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, StateKind::Unavailable),
@@ -68,12 +82,12 @@ pub(crate) fn failed(portal: &Portal, session: Option<&Session>, error: &BrowseE
         BrowseError::PastCut => tracing::info!("a Lore page answered: {error}"),
         _ => tracing::warn!("a Lore page failed: {error}"),
     }
-    state_page(portal, session, kind, status)
+    state_page(portal, session, kind, status).await
 }
 
 /// The state page of `kind`, answered with `status` once it rendered.
-fn state_page(portal: &Portal, session: Option<&Session>, kind: StateKind, status: StatusCode) -> Response {
-    let mut response = page(portal, "state.html", &pages::state(user(session), kind));
+async fn state_page(portal: &Portal, session: Option<&Session>, kind: StateKind, status: StatusCode) -> Response {
+    let mut response = page(portal, "state.html", &pages::state(signed_in(portal, session).await, kind));
     if response.status() == StatusCode::OK {
         *response.status_mut() = status;
     }
@@ -116,7 +130,7 @@ async fn repositories(
             let ids: Vec<String> = pages::matching(&listed.listing, filter).iter().map(|r| r.id.hex()).collect();
             let open = open_counts(&portal, session.as_deref(), &ids).await;
             let model = pages::repositories(
-                user(session.as_deref()),
+                signed_in(&portal, session.as_deref()).await,
                 &listed.listing,
                 listed.visibility_known,
                 filter,
@@ -125,7 +139,7 @@ async fn repositories(
             );
             page(&portal, "repositories.html", &model)
         }
-        Err(error) => failed(&portal, session.as_deref(), &error),
+        Err(error) => failed(&portal, session.as_deref(), &error).await,
     }
 }
 
@@ -291,9 +305,11 @@ impl Opened<'_> {
 
     /// The quick start of a repository nothing was pushed to ([`Opened::unpushed`]): the page every
     /// Files tab path answers there, with the repository's header and tabs, before any tree request.
-    fn empty(&self, portal: &Portal, session: Option<&Session>) -> Option<Built> {
-        self.unpushed()
-            .then(|| Built::Empty(pages::empty(user(session), self.view(portal), &portal.config.clone_host)))
+    async fn empty(&self, portal: &Portal, session: Option<&Session>) -> Option<Built> {
+        if !self.unpushed() {
+            return None;
+        }
+        Some(Built::Empty(pages::empty(signed_in(portal, session).await, self.view(portal), &portal.config.clone_host)))
     }
 
     /// The query of one folder level of the revision pinned when the page opened, with each entry's
@@ -370,14 +386,17 @@ async fn folder(
 ) -> Response {
     match clean(&path) {
         Some(path) => folder_page(&portal, session.as_deref(), &id, &path).await,
-        None => failed(&portal, session.as_deref(), &not_found(format_args!("the folder path {path:?} is not clean"))),
+        None => {
+            let error = not_found(format_args!("the folder path {path:?} is not clean"));
+            failed(&portal, session.as_deref(), &error).await
+        }
     }
 }
 
 async fn folder_page(portal: &Portal, session: Option<&Session>, id: &str, folder: &str) -> Response {
     let built = async {
         let opened = open(portal, session, id).await?;
-        if let Some(empty) = opened.empty(portal, session) {
+        if let Some(empty) = opened.empty(portal, session).await {
             return Ok(empty);
         }
         let tree = opened.level(&opened.reach(folder).await?).await?;
@@ -397,7 +416,7 @@ async fn folder_page(portal: &Portal, session: Option<&Session>, id: &str, folde
             }
         }
         let page = pages::files(FolderInput {
-            user: user(session),
+            user: signed_in(portal, session).await,
             repo: opened.view(portal),
             folder,
             tree: &tree,
@@ -409,7 +428,7 @@ async fn folder_page(portal: &Portal, session: Option<&Session>, id: &str, folde
         Ok(Built::Files(if folder.is_empty() { "repo-files.html" } else { "repo-folder.html" }, page))
     }
     .await;
-    answer(portal, session, built)
+    answer(portal, session, built).await
 }
 
 async fn file(
@@ -418,11 +437,12 @@ async fn file(
     Path((id, path)): Path<(String, String)>,
 ) -> Response {
     let Some(path) = clean(&path) else {
-        return failed(&portal, session.as_deref(), &not_found(format_args!("the file path {path:?} is not clean")));
+        let error = not_found(format_args!("the file path {path:?} is not clean"));
+        return failed(&portal, session.as_deref(), &error).await;
     };
     let built: Result<Built, BrowseError> = async {
         let opened = open(&portal, session.as_deref(), &id).await?;
-        if let Some(empty) = opened.empty(&portal, session.as_deref()) {
+        if let Some(empty) = opened.empty(&portal, session.as_deref()).await {
             return Ok(empty);
         }
         let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
@@ -456,7 +476,7 @@ async fn file(
         let address = node.address.clone().ok_or_else(|| BrowseError::Failed("a file node has no address".into()))?;
         let content = opened.repo.content(address).await?;
         let input = FileInput {
-            user: user(session.as_deref()),
+            user: signed_in(&portal, session.as_deref()).await,
             repo: opened.view(&portal),
             path: &path,
             tree,
@@ -476,7 +496,7 @@ async fn file(
         Ok(Built::Asset(pages::file_asset(input, reason, lock)))
     }
     .await;
-    answer(&portal, session.as_deref(), built)
+    answer(&portal, session.as_deref(), built).await
 }
 
 /// The most `lore.locks` pages the file page reads looking for its file's lock.
@@ -517,16 +537,18 @@ enum Built {
     Empty(pages::EmptyPage),
 }
 
-/// The response of a Files tab path: `built`'s page, or the state page of its error.
-fn answer(portal: &Portal, session: Option<&Session>, built: Result<Built, BrowseError>) -> Response {
-    match built {
-        Ok(Built::Files(template, model)) => page(portal, template, &model),
-        Ok(Built::Text(model)) => page(portal, "file-text.html", &model),
-        Ok(Built::Asset(model)) => page(portal, "file-asset.html", &model),
-        Ok(Built::Folder(href)) => Redirect::to(&href).into_response(),
-        Ok(Built::Empty(model)) => page(portal, "repo-empty.html", &model),
-        Err(error) => failed(portal, session, &error),
-    }
+/// The response of a Files tab path: `built`'s page, or the state page of its error. The page is rendered before
+/// any await, so no model is held across one.
+async fn answer(portal: &Portal, session: Option<&Session>, built: Result<Built, BrowseError>) -> Response {
+    let error = match built {
+        Ok(Built::Files(template, model)) => return page(portal, template, &model),
+        Ok(Built::Text(model)) => return page(portal, "file-text.html", &model),
+        Ok(Built::Asset(model)) => return page(portal, "file-asset.html", &model),
+        Ok(Built::Folder(href)) => return Redirect::to(&href).into_response(),
+        Ok(Built::Empty(model)) => return page(portal, "repo-empty.html", &model),
+        Err(error) => error,
+    };
+    failed(portal, session, &error).await
 }
 
 #[cfg(test)]

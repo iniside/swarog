@@ -16,7 +16,7 @@ use axum::{Extension, Form, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::branch_names::id_of;
-use crate::browse_pages::{failed, open_counting, page, user, Opened};
+use crate::browse_pages::{failed, open_counting, page, signed_in, Opened};
 use crate::gateway::review::NewMergeRequest;
 use crate::gateway::OpError;
 use crate::lore::browse::BrowseError;
@@ -92,18 +92,18 @@ async fn branch_named(opened: &Opened<'_>, name: &str) -> Result<Option<String>,
 /// The form for repository `id` over `model`'s values, with `status`; a repository the user cannot read is its page.
 async fn render(portal: &Portal, session: &Session, id: &str, model: NewPage, status: StatusCode) -> Response {
     match open_counting(portal, Some(session), id, false).await {
-        Ok(opened) => filled(portal, session, &opened, model, status),
-        Err(error) => failed(portal, Some(session), &error),
+        Ok(opened) => filled(portal, session, &opened, model, status).await,
+        Err(error) => failed(portal, Some(session), &error).await,
     }
 }
 
 /// The form for `opened` over `model`'s values, with `status`.
-fn filled(portal: &Portal, session: &Session, opened: &Opened<'_>, model: NewPage, status: StatusCode) -> Response {
+async fn filled(portal: &Portal, session: &Session, opened: &Opened<'_>, model: NewPage, status: StatusCode) -> Response {
     let base = if model.base.is_empty() { opened.default_branch.name.clone() } else { model.base.clone() };
     let view = opened.view(portal);
     let model = NewPage {
         title: format!("New merge request · {}", view.name),
-        user: user(Some(session)),
+        user: signed_in(portal, Some(session)).await,
         repo_name: view.name,
         repo_href: view.href,
         base,
@@ -132,7 +132,7 @@ async fn create(
     Path(id): Path<String>,
     Form(form): Form<NewForm>,
 ) -> Response {
-    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "create a merge request") {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "create a merge request").await {
         return refusal;
     }
     let Some(repository) = RepositoryId::parse(&id).map(|id| id.hex()) else {
@@ -140,16 +140,16 @@ async fn create(
     };
     let opened = match open_counting(&portal, Some(&session), &id, false).await {
         Ok(opened) => opened,
-        Err(error) => return failed(&portal, Some(&session), &error),
+        Err(error) => return failed(&portal, Some(&session), &error).await,
     };
     let (source, target) = match tokio::join!(branch_named(&opened, &form.head), branch_named(&opened, &form.base)) {
         (Ok(Some(source)), Ok(Some(target))) => (source, target),
-        (Err(error), _) | (_, Err(error)) => return failed(&portal, Some(&session), &error),
+        (Err(error), _) | (_, Err(error)) => return failed(&portal, Some(&session), &error).await,
         (Ok(source), Ok(_)) => {
             let unknown = if source.is_none() { &form.head } else { &form.base };
             let banner = Banner::err(format!("There is no branch named \"{unknown}\"."));
             let model = kept(form, Some(banner), String::new());
-            return filled(&portal, &session, &opened, model, StatusCode::BAD_REQUEST);
+            return filled(&portal, &session, &opened, model, StatusCode::BAD_REQUEST).await;
         }
     };
     let (labels, reviewers) = (comma_list(&form.labels), comma_list(&form.reviewers));
@@ -172,11 +172,11 @@ async fn create(
         OpError::Conflict(_) => format!("/r/{repository}/merge-requests"),
         _ => String::new(),
     };
-    let (status, banner) = match refusal(&portal, &session, error, "Creating a merge request", "new") {
+    let (status, banner) = match refusal(&portal, &session, error, "Creating a merge request", "new").await {
         Ok(refused) => refused,
         Err(page) => return *page,
     };
-    filled(&portal, &session, &opened, kept(form, Some(banner), open_href), status)
+    filled(&portal, &session, &opened, kept(form, Some(banner), open_href), status).await
 }
 
 /// The form over the values `form` sent, with `banner` and `open_href`.

@@ -15,7 +15,7 @@ use serde::Serialize;
 use tonic::codegen::Bytes;
 
 use crate::branch_names::Ends;
-use crate::browse_pages::{now_ms, page, user};
+use crate::browse_pages::{now_ms, page, signed_in};
 use crate::gateway::review::MergeRequest;
 use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{Count, History, HistoryQuery, HISTORY_PAGE};
@@ -144,7 +144,7 @@ async fn view(
     };
     let model = RevisionsPage {
         title: format!("Revisions · {}", mr.title),
-        user: user(Some(&session)),
+        user: signed_in(&portal, Some(&session)).await,
         repo_name,
         href: format!("{repo_href}/mr/{}", encode_path(&mr.id)),
         head: head(mr, &ends, &repo_href, now),

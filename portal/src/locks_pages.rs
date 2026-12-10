@@ -16,7 +16,7 @@ use axum::{Extension, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::branch_names::names_by_repository;
-use crate::browse_pages::{failed, now_ms, open_counting, page, user};
+use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in};
 use crate::gateway::review::{ListFilter, MergeRequest, MergeRequestPage};
 use crate::gateway::{is_mine, Lock, OpError, LOCK_PAGE};
 use crate::lore::browse::BrowseError;
@@ -162,7 +162,7 @@ async fn locks(
         };
         Ok::<_, BrowseError>(LocksPage {
             title: format!("{} locks", repo.name),
-            user: user(Some(&session)),
+            user: signed_in(&portal, Some(&session)).await,
             repo,
             tab: "locks",
             filter,
@@ -176,7 +176,7 @@ async fn locks(
     .await;
     match built {
         Ok(model) => page(&portal, "repo-locks.html", &model),
-        Err(error) => failed(&portal, Some(&session), &error),
+        Err(error) => failed(&portal, Some(&session), &error).await,
     }
 }
 
@@ -289,7 +289,7 @@ async fn my_locks(
         Ok(locks) => locks,
         Err(error) => {
             tracing::warn!("the locks of {} could not be read: {error}", session.player_id);
-            let model = MyLocksPage { title: "My locks", user: user(Some(&session)), nav: "locks", rows: None, stale: 0, first, next: None };
+            let model = MyLocksPage { title: "My locks", user: signed_in(&portal, Some(&session)).await, nav: "locks", rows: None, stale: 0, first, next: None };
             return page(&portal, "my-locks.html", &model);
         }
     };
@@ -319,7 +319,7 @@ async fn my_locks(
         .collect();
     let stale = rows.iter().filter(|row| row.lock.stale).count();
     let next = (!locks.next.is_empty()).then(|| my_href(&locks.next));
-    let model = MyLocksPage { title: "My locks", user: user(Some(&session)), nav: "locks", rows: Some(rows), stale, first, next };
+    let model = MyLocksPage { title: "My locks", user: signed_in(&portal, Some(&session)).await, nav: "locks", rows: Some(rows), stale, first, next };
     page(&portal, "my-locks.html", &model)
 }
 

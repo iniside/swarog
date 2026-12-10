@@ -14,7 +14,7 @@ use axum::{Extension, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::branch_names::{name_in, names, names_by_repository};
-use crate::browse_pages::{failed, now_ms, open_counting, page, user};
+use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in};
 use crate::gateway::review::{ListFilter, MergeRequest, MergeRequestPage, Review, StateCounts};
 use crate::lore::browse::BrowseError;
 use crate::lore::RepositoryId;
@@ -317,7 +317,7 @@ async fn across(
     let (listed, others, merged, names) = tokio::join!(listed, others, merged, portal.gateway.repository_names(&token));
     let listed = match listed {
         Ok(listed) => listed,
-        Err(error) => return failed(&portal, Some(&session), &BrowseError::from(error)),
+        Err(error) => return failed(&portal, Some(&session), &BrowseError::from(error)).await,
     };
     let (names, readable) = match names {
         Ok((names, more)) => {
@@ -343,7 +343,7 @@ async fn across(
         })
         .collect();
     let lists = lists(Input { asked: &asked, base: "/merge-requests", who, listed, merged, place: None, name: &name, branch: &branch, now: now_ms() });
-    let model = AcrossPage { title: "Merge requests", user: user(Some(&session)), nav: asked.who.key(), readable, lists };
+    let model = AcrossPage { title: "Merge requests", user: signed_in(&portal, Some(&session)).await, nav: asked.who.key(), readable, lists };
     page(&portal, "merge-requests.html", &model)
 }
 
@@ -381,7 +381,7 @@ async fn in_repository(
         });
         Ok::<_, BrowseError>(RepoPage {
             title: format!("{} merge requests", repo.name),
-            user: user(Some(&session)),
+            user: signed_in(&portal, Some(&session)).await,
             repo,
             tab: "merge-requests",
             lists,
@@ -390,7 +390,7 @@ async fn in_repository(
     .await;
     match built {
         Ok(model) => page(&portal, "repo-merge-requests.html", &model),
-        Err(error) => failed(&portal, Some(&session), &error),
+        Err(error) => failed(&portal, Some(&session), &error).await,
     }
 }
 

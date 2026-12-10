@@ -12,12 +12,20 @@ pub(crate) struct User {
     pub(crate) handle: String,
     pub(crate) initials: String,
     pub(crate) csrf: String,
+    /// The inbox's unread count for the shell's bell; none when it could not be read. 0 and none draw no badge.
+    pub(crate) unread: Option<i64>,
 }
 
 impl User {
     /// The user `handle` is, with the CSRF token their sign-out form posts.
     pub(crate) fn new(handle: &str, csrf: &str) -> Self {
-        User { handle: handle.to_string(), initials: initials(handle), csrf: csrf.to_string() }
+        User { handle: handle.to_string(), initials: initials(handle), csrf: csrf.to_string(), unread: None }
+    }
+
+    /// The user with the inbox's unread count `unread` (none: unknown).
+    pub(crate) fn with_unread(mut self, unread: Option<i64>) -> Self {
+        self.unread = unread;
+        self
     }
 }
 

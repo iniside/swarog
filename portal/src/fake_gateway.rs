@@ -59,6 +59,8 @@ pub(crate) struct State {
     pub(crate) locks: Vec<serde_json::Value>,
     /// `lore.locks` answers this status, with `body` as its text.
     pub(crate) locks_status: Option<(StatusCode, String)>,
+    /// `notifications.list` answers this status, with `body` as its text.
+    pub(crate) inbox_list_status: Option<(StatusCode, String)>,
     /// `review.list` and `review.openCounts` answer this status, with `body` as its text.
     pub(crate) review_status: Option<(StatusCode, String)>,
     /// When set, `review_status` answers only the `review.list` and `review.openCounts` calls whose body this keeps.

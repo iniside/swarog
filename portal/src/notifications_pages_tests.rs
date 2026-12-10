@@ -1,7 +1,9 @@
 //! The notifications page end to end over the fake gateway: the Unread and All tabs (one `notifications.list` call each,
 //! the unread count on the Unread tab only), the review links (plus the file's anchor), the cursor, the inbox-unknown
 //! state of a failed read, and the Mark as read and Mark all as read forms: CSRF first, one op call, 303 back to the
-//! tab, a refusal's banner.
+//! tab, a refusal's banner. The shell's bell: its unread count from one list read on an ordinary signed-in page (none
+//! for a count of 0 or a failed read, which never fails the page), the notifications page's own read reused, and no
+//! call for a signed-out page.
 
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
@@ -72,7 +74,8 @@ async fn the_unread_tab_lists_unread_rows_with_the_count_and_the_all_tab_every_r
         assert!(page.contains(&unread_tab), "{asked}: the Unread tab carries the inbox's unread count: {page}");
         let all_tab = format!(r#"href="{}">All</a>"#, escaped("/notifications?tab=all"));
         assert!(page.contains(&all_tab), "{asked}: the All tab carries no count: {page}");
-        assert_eq!(page.contains("2 unread"), on == "unread", "{asked}: the footer count only on Unread: {page}");
+        let footer = page.replace(r#"aria-label="Notifications, 2 unread""#, "");
+        assert_eq!(footer.contains("2 unread"), on == "unread", "{asked}: the footer count only on Unread: {page}");
         assert!(page.contains(r#"href="/notifications">"#) || page.contains(r#"href="&#x2f;notifications">"#), "{asked}: the nav entry: {page}");
     }
 }
@@ -196,4 +199,73 @@ async fn the_cursor_pages_on_within_the_tab() {
     assert!(second.contains(&format!(r#"href="{}">Newest</a>"#, escaped("/notifications?tab=all"))), "{second}");
     let cursors: Vec<Value> = f.inbox_calls("/notifications/list").iter().map(|c| c.body["cursor"].clone()).collect();
     assert_eq!(cursors, vec![json!(""), json!("n2")]);
+}
+
+/// The shell's bell for `n` unread notifications: the nav entry's count.
+fn bell(n: i64) -> String {
+    format!(r#"Notifications<span class="count alert">{n}</span></a>"#)
+}
+
+#[tokio::test]
+async fn the_bell_shows_the_unread_count_from_one_list_read_on_an_ordinary_signed_in_page() {
+    let f = fixture().await;
+    f.inbox_notify("operator.mail", "First unread", false);
+    f.inbox_notify("operator.mail", "Old read", true);
+    f.inbox_notify("operator.mail", "Second unread", false);
+    for path in ["/locks".to_string(), format!("/r/{REPO}")] {
+        let before = f.inbox_calls("/notifications/list").len();
+        let (status, page) = f.page(&path).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {page}");
+        assert!(page.contains(&bell(2)), "{path}: the bell carries the unread count: {page}");
+        assert!(page.contains(r#"aria-label="Notifications, 2 unread""#) && page.contains(r#"<span class="pip">"#), "{path}: {page}");
+        let calls = f.inbox_calls("/notifications/list");
+        assert_eq!(calls.len(), before + 1, "{path}: one list call per page");
+        let body = &calls.last().unwrap().body;
+        assert_eq!((&body["limit"], &body["unread_only"], &body["cursor"]), (&json!(1), &json!(1), &json!("")), "{path}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn no_unread_notification_draws_no_badge() {
+    let f = fixture().await;
+    f.inbox_notify("operator.mail", "Old read", true);
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(!page.contains(r#"class="count alert""#) && !page.contains(r#"class="pip""#), "a count of 0 draws no badge: {page}");
+    assert!(page.contains(r#"aria-label="Notifications""#), "the bell itself stays: {page}");
+}
+
+#[tokio::test]
+async fn a_failed_count_read_hides_the_badge_and_never_fails_the_page() {
+    let f = fixture().await;
+    f.inbox_notify("operator.mail", "Hidden", false);
+    f.gateway.state.lock().unwrap().inbox_list_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("My locks"), "{page}");
+    assert!(!page.contains(r#"class="count alert""#) && !page.contains(r#"class="pip""#), "no badge from a failed read: {page}");
+    assert_eq!(f.inbox_calls("/notifications/list").len(), 1, "never retried");
+}
+
+#[tokio::test]
+async fn the_notifications_page_takes_the_bell_from_its_own_list_read() {
+    let f = fixture().await;
+    f.inbox_notify("operator.mail", "First unread", false);
+    f.inbox_notify("operator.mail", "Second unread", false);
+    f.inbox_notify("operator.mail", "Old read", true);
+    let (status, page) = f.page("/notifications?tab=all").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(f.inbox_calls("/notifications/list").len(), 1, "one list call, the page's own");
+    assert!(page.contains(&bell(2)), "the bell carries the inbox's unread count: {page}");
+}
+
+#[tokio::test]
+async fn a_signed_out_page_makes_no_inbox_call() {
+    let f = fixture().await;
+    f.inbox_notify("operator.mail", "Unread", false);
+    for path in ["/", "/login"] {
+        let (status, page) = f.signed_out_page(path).await;
+        assert!(!page.contains(r#"aria-label="Notifications"#), "{path} {status}: no bell: {page}");
+    }
+    assert!(f.inbox_calls("/notifications/list").is_empty(), "no inbox call");
 }

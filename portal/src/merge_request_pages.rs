@@ -16,7 +16,7 @@ use axum::{Extension, Form, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::branch_names::Ends;
-use crate::browse_pages::{failed, now_ms, page, user};
+use crate::browse_pages::{failed, now_ms, page, signed_in};
 use crate::gateway::review::{MergeRequest, MergeRequestView, NewComment, ReviewComment, Reviewer};
 use crate::gateway::OpError;
 use crate::lore::browse::BrowseError;
@@ -328,6 +328,7 @@ pub(crate) fn query_value(text: &str) -> String {
 /// What one read of the page holds.
 struct Input<'a> {
     session: &'a Session,
+    user: Option<User>,
     repo_name: String,
     repo_href: String,
     cursor: &'a str,
@@ -340,7 +341,7 @@ struct Input<'a> {
 }
 
 fn conversation(input: Input<'_>) -> ConversationPage {
-    let Input { session, repo_name, repo_href, cursor, view, ends, reads, kept, banner, now } = input;
+    let Input { session, user, repo_name, repo_href, cursor, view, ends, reads, kept, banner, now } = input;
     let mr = &view.merge_request;
     let href = format!("{repo_href}/mr/{}", encode_path(&mr.id));
     let open = mr.state == "open";
@@ -366,7 +367,7 @@ fn conversation(input: Input<'_>) -> ConversationPage {
     let merge = merge_box::merge_box(mr, &ends, &view.reviewers, &approvals, reads, &repo_href, |text| when(text, now));
     ConversationPage {
         title: mr.title.clone(),
-        user: user(Some(session)),
+        user,
         repo_name,
         cursor: cursor.to_string(),
         head,
@@ -412,7 +413,7 @@ pub(crate) async fn read_merge_request(
 ) -> Result<Read, Box<Response>> {
     let Some(repository) = RepositoryId::parse(id) else {
         tracing::warn!("the repository id {id:?} in the URL is not a repository id");
-        return Err(Box::new(failed(portal, Some(session), &BrowseError::NotFound)));
+        return Err(Box::new(failed(portal, Some(session), &BrowseError::NotFound).await));
     };
     let hex = repository.hex();
     let token = session.login.lock().await.access_token.clone();
@@ -422,14 +423,14 @@ pub(crate) async fn read_merge_request(
         Ok(view) if view.merge_request.repository.eq_ignore_ascii_case(&hex) => view,
         Ok(view) => {
             tracing::warn!("merge request {mr} is in repository {}, not {hex}", view.merge_request.repository);
-            return Err(Box::new(failed(portal, Some(session), &BrowseError::NotFound)));
+            return Err(Box::new(failed(portal, Some(session), &BrowseError::NotFound).await));
         }
         // A cursor the URL carries that review.get refuses names no page.
         Err(OpError::Invalid(reason)) => {
             tracing::warn!("review.get of {mr} refused: {reason}");
-            return Err(Box::new(failed(portal, Some(session), &BrowseError::NotFound)));
+            return Err(Box::new(failed(portal, Some(session), &BrowseError::NotFound).await));
         }
-        Err(error) => return Err(Box::new(failed(portal, Some(session), &BrowseError::from(error)))),
+        Err(error) => return Err(Box::new(failed(portal, Some(session), &BrowseError::from(error)).await)),
     };
     let repo_name = match names {
         Ok((names, _)) => names.get(&hex).cloned().unwrap_or_else(|| hex.clone()),
@@ -453,6 +454,7 @@ async fn render(portal: &Portal, session: &Session, at: &Shown<'_>, kept: Kept, 
     let reads = merge_box::read(portal, session, &token, repository, &view.merge_request, &ends).await;
     let model = conversation(Input {
         session,
+        user: signed_in(portal, Some(session)).await,
         repo_name,
         repo_href: format!("/r/{hex}"),
         cursor: at.cursor,
@@ -505,14 +507,14 @@ fn refused(error: &OpError, doing: &str) -> Option<(StatusCode, Banner)> {
 }
 
 /// A write's refusal before any call: a form without the session's CSRF token, or a URL naming no repository.
-pub(crate) fn checked(portal: &Portal, session: &Session, csrf: Option<&str>, id: &str, what: &str) -> Option<Response> {
+pub(crate) async fn checked(portal: &Portal, session: &Session, csrf: Option<&str>, id: &str, what: &str) -> Option<Response> {
     if !csrf_ok(session, csrf) {
         tracing::warn!("{what} refused: the form does not carry the session's CSRF token");
         return Some(StatusCode::FORBIDDEN.into_response());
     }
     if RepositoryId::parse(id).is_none() {
         tracing::warn!("the repository id {id:?} in the URL is not a repository id");
-        return Some(failed(portal, Some(session), &BrowseError::NotFound));
+        return Some(failed(portal, Some(session), &BrowseError::NotFound).await);
     }
     None
 }
@@ -531,7 +533,7 @@ async fn answered(portal: &Portal, session: &Session, at: Shown<'_>, sent: Resul
         }
         Err(error) => error,
     };
-    match refusal(portal, session, error, doing, at.mr) {
+    match refusal(portal, session, error, doing, at.mr).await {
         Ok((status, banner)) => render(portal, session, &at, kept, Some(banner), status).await,
         Err(page) => *page,
     }
@@ -539,9 +541,9 @@ async fn answered(portal: &Portal, session: &Session, at: Shown<'_>, sent: Resul
 
 /// The banner and status of `error`, a write `doing` on merge request `mr` refused; the page of its own an error that
 /// is no refusal answers instead.
-pub(crate) fn refusal(portal: &Portal, session: &Session, error: OpError, doing: &str, mr: &str) -> Result<(StatusCode, Banner), Box<Response>> {
+pub(crate) async fn refusal(portal: &Portal, session: &Session, error: OpError, doing: &str, mr: &str) -> Result<(StatusCode, Banner), Box<Response>> {
     let Some(refusal) = refused(&error, doing) else {
-        return Err(Box::new(failed(portal, Some(session), &BrowseError::from(error))));
+        return Err(Box::new(failed(portal, Some(session), &BrowseError::from(error)).await));
     };
     tracing::warn!("{doing} on merge request {mr} refused: {error}");
     Ok(refusal)
@@ -557,7 +559,7 @@ async fn comment(
     Path((id, mr)): Path<(String, String)>,
     Form(form): Form<CommentForm>,
 ) -> Response {
-    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "comment") {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "comment").await {
         return refusal;
     }
     let token = token(&session).await;
@@ -577,7 +579,7 @@ async fn resolve(
     Path((id, mr)): Path<(String, String)>,
     Form(form): Form<ResolveForm>,
 ) -> Response {
-    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "resolve") {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "resolve").await {
         return refusal;
     }
     let token = token(&session).await;
@@ -591,7 +593,7 @@ async fn review(
     Path((id, mr)): Path<(String, String)>,
     Form(form): Form<ReviewForm>,
 ) -> Response {
-    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "review") {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "review").await {
         return refusal;
     }
     let token = token(&session).await;
@@ -606,7 +608,7 @@ async fn close(
     Path((id, mr)): Path<(String, String)>,
     Form(form): Form<PlainForm>,
 ) -> Response {
-    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "close") {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "close").await {
         return refusal;
     }
     let token = token(&session).await;
@@ -620,7 +622,7 @@ async fn reopen(
     Path((id, mr)): Path<(String, String)>,
     Form(form): Form<PlainForm>,
 ) -> Response {
-    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "reopen") {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "reopen").await {
         return refusal;
     }
     let token = token(&session).await;
@@ -634,7 +636,7 @@ async fn ready(
     Path((id, mr)): Path<(String, String)>,
     Form(form): Form<PlainForm>,
 ) -> Response {
-    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "ready") {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "ready").await {
         return refusal;
     }
     let token = token(&session).await;
@@ -653,7 +655,7 @@ async fn reviewers(
     Path((id, mr)): Path<(String, String)>,
     Form(form): Form<ReviewersForm>,
 ) -> Response {
-    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "set reviewers") {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "set reviewers").await {
         return refusal;
     }
     let token = token(&session).await;
@@ -668,7 +670,7 @@ async fn edit(
     Path((id, mr)): Path<(String, String)>,
     Form(form): Form<EditForm>,
 ) -> Response {
-    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "edit") {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "edit").await {
         return refusal;
     }
     let token = token(&session).await;
