@@ -295,3 +295,14 @@ review in the portal); the C# client; weles; admincheck; loreserver changes; ano
 - **Step 10 data source (owner: a):** Last push and Locks come from Swarog's own tables, not per-repository gRPC: `lore.list` gains per-repository last push (newest `lore.events` push, as `modules/lore/src/admin_reads.rs` reads it) and lock count (`lore.locks`), one query; without a bridge they are empty and the portal shows "—". So Step 10 is 10a (`lore.list` fields, gates; `[core-implementer]` opus) and 10b (columns, filter, sort, not-found icon; `[mockup-implementer]` sonnet).
 - **4b3b (`1d207b95`):** lore no longer counts owners nor takes `MEMBERS_LOCK_NS` (the 4b2 errata above is historical); change and remove pass `keep = owner` and map `LAST_HOLDER` to `LAST_OWNER`.
 - **4b3a (`682a4751`): a holder "holds" `keep` by the actions authz answers for its role** (the stored actions still in the catalog, or the whole catalog for a full-catalog role such as the creator role), not by the raw stored list; otherwise a repository's creator would not count as an owner. Clients, global roles and deleted players never count.
+
+## Errata 2026-12-10: repository metadata in Swarog's tables (owner-approved)
+
+- **Rule (owner):** repository metadata the portal shows lives in Swarog's Postgres (schema `lore`), on the repository's row, written by the transaction that writes the fact.
+- **Step 10a grows** (replaces the 2026-12-09 Step 10 data source for last push):
+  - `lore.repositories` gains `description` and `default_branch`, carried by `lore.repository_intents` and copied in `register`'s transaction. A repository registered with no intent (a CLI create) has them NULL; the portal shows "—".
+  - `lore.repositories` gains `last_push_at` and `last_push_by`, written by the bridge's reconcile in the same transaction that emits `lore.branch_pushed` (`lore.events` is pruned after 90 days, so it cannot be the source).
+  - `lore.list` returns description, default branch, last push and lock count (`lore.locks`) per row; `loreapi::Repository` gains the fields.
+  - Rollout: `DROP SCHEMA lore CASCADE` and a fresh boot; `migrate` refuses a `lore.repositories` without the new columns.
+- **Description source of truth (owner: A):** Swarog. A description changed with Lore's CLI (`RepositoryMetadataSet`, no notification) does not reach the portal; that is a known limit in `docs/todo/lore.md`. Editing the description in the portal is not in this plan.
+- **Default branch:** loreserver fixes it at create and never changes it, so the value written at create stays right.

@@ -18,6 +18,14 @@ _None._
 
 ## Open
 
+### Known limits (lore-my-repositories step 10)
+
+- [ ] **A description changed with Lore's CLI never reaches the portal**
+  Swarog keeps the description written at create in `lore.repositories` and is its source of truth (owner,
+  2026-12-10). `lore repository metadata set description` (`RepositoryMetadataSet`) changes loreserver's copy and
+  sends no notification, so the portal keeps showing the old text. Fix: a description edit in the portal, or a
+  refresh from loreserver.
+
 ### Known limits (lore-my-repositories step 4)
 
 - [ ] **Page the player members list**
