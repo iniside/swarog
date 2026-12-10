@@ -55,6 +55,12 @@ _None._
   The portal's `Lock` carries no stale flag, so a stale lock counts like a live one. Step 12 builds the locks screens.
 - [ ] **The merge box's conflict list is not capped**
   Every conflicting path is listed, up to the diff's 1,000 entries; a long list has no "show more".
+- [ ] **The paths hidden in linked content are not capped**
+  `Diff::other_paths` (portal/src/lore/history.rs) and `hidden_conflicts` do not count against the diff's 1,000
+  entry cap, so a large diff touching only linked content makes the list long.
+- [ ] **A lock on a folder does not count when a file inside it changes**
+  The merge box keeps a lock only at or under a changed path (`portal/src/merge_box.rs` `Held::on`); a lock held on a
+  parent folder of a changed file is not warned about.
 
 ### Known limits (lore-portal-review step 9a)
 
