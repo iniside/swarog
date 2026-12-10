@@ -183,13 +183,15 @@ async fn each_review_op_sends_its_path_and_body_as_the_user_and_the_next_read_sh
     let viewed = review.viewed_files(id, "", 10).await.unwrap();
     assert_eq!(viewed.items, [ViewedFile { file: "a.txt".to_string(), revision: revision.clone() }]);
     fake.state.lock().unwrap().reviews.caller_id = "player-bob".to_string();
-    assert_eq!(review.review(id, "approve", "Ship it").await.unwrap().state, "approved");
+    let approval = review.review(id, "approve", "Ship it").await.unwrap();
+    assert_eq!((approval.handle.as_str(), approval.state.as_str()), ("Bob#5678", "approved"));
 
     let view = review.get(id, "", 50).await.unwrap();
     assert!(!view.merge_request.draft && view.merge_request.description == "Second pass", "{view:?}");
     assert_eq!((view.approvals, view.merge_request.comment_count, view.comments.len()), (1, 3, 3));
     assert!(view.comments[0].resolved && view.comments[0].line == 3 && view.comments[0].side == "new");
-    assert_eq!(view.comments[2].body, "Ship it");
+    assert_eq!((view.comments[2].body.as_str(), view.comments[2].author_handle.as_str()), ("Ship it", "Bob#5678"));
+    assert_eq!(view.comments[0].author_handle, "Ann#1234");
     assert_eq!(review.close(id).await.unwrap().state, "closed");
     let filter = ListFilter { repository: "r1", state: "closed", ..ListFilter::default() };
     let page = review.list(&filter, "", 20).await.unwrap();
@@ -239,13 +241,13 @@ async fn the_review_list_filters_counts_every_state_and_pages_newest_first() {
     {
         let mut state = fake.state.lock().unwrap();
         let reviews = &mut state.reviews;
-        reviews.add("r1", "a", "main", "one", "player-ann", "open");
+        let one = reviews.add("r1", "a", "main", "one", "player-ann", "open");
         reviews.add("r1", "b", "main", "two", "player-bob", "merged");
         reviews.add("r1", "c", "main", "three", "player-ann", "closed");
         reviews.add("r1", "d", "main", "four", "player-ann", "open");
         reviews.add("r2", "e", "main", "five", "player-ann", "open");
         let named = json!({ "player_id": "player-bob", "handle": "Bob#5678", "state": "requested" });
-        reviews.reviewers.insert("mr-1".to_string(), vec![named]);
+        reviews.reviewers.insert(one["id"].as_str().unwrap().to_string(), vec![named]);
     }
     let review = gateway.review(BEARER);
     let titles = |page: &MergeRequestPage| page.items.iter().map(|m| m.title.clone()).collect::<Vec<_>>();
@@ -260,6 +262,9 @@ async fn the_review_list_filters_counts_every_state_and_pages_newest_first() {
     let asked = ListFilter { reviewer_id: "player-bob", ..ListFilter::default() };
     assert_eq!(titles(&review.list(&asked, "", 0).await.unwrap()), ["one"]);
 }
+
+/// Uuid text no merge request of the fake carries.
+const MISSING: &str = "ffffffff-ffff-4fff-8fff-ffffffffffff";
 
 /// Each review op called on merge request `id`, its answer dropped.
 async fn every_review_op(gateway: &Gateway, id: &str) -> Vec<(&'static str, Result<(), OpError>)> {
@@ -296,7 +301,7 @@ async fn each_refusing_status_of_every_review_op_is_its_error_and_no_error_names
     let (gateway, fake) = client(Vec::new()).await;
     for (status, expected) in cases {
         fake.state.lock().unwrap().status = Some((status, "REASON".to_string()));
-        let answers = every_review_op(&gateway, "mr-1").await;
+        let answers = every_review_op(&gateway, MISSING).await;
         assert_eq!(answers.len(), 13);
         for (op, answer) in answers {
             let error = answer.unwrap_err();
@@ -322,7 +327,11 @@ async fn the_review_ops_answer_the_rules_the_fake_keeps_as_their_errors() {
     };
 
     assert!(matches!(review.get("mr-none", "", 0).await, Err(OpError::NotFound)));
+    assert!(matches!(review.get(MISSING, "", 0).await, Err(OpError::NotFound)));
     assert!(matches!(review.edit(&theirs, "t", "").await, Err(OpError::Forbidden(_))));
+    assert!(matches!(review.edit(&theirs, "", "").await, Err(OpError::Invalid(_))));
+    assert!(matches!(review.review("mr-none", "maybe", "").await, Err(OpError::NotFound)));
+    assert!(matches!(review.review(MISSING, "maybe", "").await, Err(OpError::Invalid(_))));
     assert!(matches!(review.comment(&closed, &NewComment { body: "b", ..Default::default() }).await, Err(OpError::Conflict(_))));
     let orphan = NewComment { body: "b", thread_root: "c-none", ..Default::default() };
     assert!(matches!(review.comment(&open, &orphan).await, Err(OpError::Invalid(_))));

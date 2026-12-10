@@ -7,13 +7,13 @@
 //! (`lore.addMember`, `lore.changeMember`, `lore.removeMember`), `.../protect` (`lore.protect`),
 //! `.../visibility` (`lore.setVisibility`), `.../locks/list` (`lore.locks`) and
 //! `POST /lore/public/repositories/{id}/locks/list` (`lore.publicLocks`), and the thirteen review ops (`review`). It records each call's path, `X-Api-Key`, bearer and body, and can answer every
-//! call, or only the writes, with one status instead.
+//! call, or only the writes, with one status instead. A call no route takes is recorded too and answered 404.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use axum::extract::{Path, State as Extract};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
@@ -93,6 +93,7 @@ impl FakeGateway {
             .route("/lore/repositories/{id}/locks/list", post(locks))
             .route("/lore/public/repositories/{id}/locks/list", post(public_locks))
             .merge(review::routes())
+            .fallback(unrouted)
             .with_state(self.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -120,6 +121,11 @@ fn record(
     let mut state = fake.state.lock().unwrap();
     state.calls.push(call);
     state.status.clone()
+}
+
+async fn unrouted(Extract(fake): Extract<FakeGateway>, uri: Uri, headers: HeaderMap) -> Response {
+    record(&fake, uri.path().to_string(), &headers, &serde_json::Value::Null);
+    StatusCode::NOT_FOUND.into_response()
 }
 
 /// The repository id every create answers.

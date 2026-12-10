@@ -1,6 +1,6 @@
 //! The review player ops on the fake gateway, served from in-memory merge requests (`Reviews`): `POST
 //! /review/merge-requests/list` (`review.list`), `POST /review/merge-requests` (`review.create`) and `POST
-//! /review/merge-requests/{id}/...` for the eleven ops on one merge request. Every caller is `Reviews::caller_id`.
+//! /review/merge-requests/{id}/...` for the eleven ops on one merge request. Every caller is `Reviews::caller_id`, named by its handle in `players`.
 //! It keeps the rules a page shows (author only, open only, one open merge request per branch pair, a reply's root)
 //! but not reviewapi's bounds; cursors are plain offsets.
 
@@ -22,8 +22,7 @@ pub(crate) const NOW: &str = "2026-12-10T12:00:00Z";
 pub(crate) struct Reviews {
     /// The player id of every caller.
     pub(crate) caller_id: String,
-    pub(crate) caller_handle: String,
-    /// The players a reviewer handle names: (player id, handle).
+    /// Every player the fake knows: (player id, handle).
     pub(crate) players: Vec<(String, String)>,
     pub(crate) merge_requests: Vec<Value>,
     /// Each merge request's `reviewapi::Reviewer` objects, by merge request id.
@@ -39,8 +38,10 @@ impl Default for Reviews {
     fn default() -> Reviews {
         Reviews {
             caller_id: "player-ann".to_string(),
-            caller_handle: "Ann#1234".to_string(),
-            players: vec![("player-bob".to_string(), "Bob#5678".to_string())],
+            players: vec![
+                ("player-ann".to_string(), "Ann#1234".to_string()),
+                ("player-bob".to_string(), "Bob#5678".to_string()),
+            ],
             merge_requests: Vec::new(),
             reviewers: BTreeMap::new(),
             comments: BTreeMap::new(),
@@ -76,11 +77,15 @@ fn page(rows: Vec<Value>, body: &Value) -> (Vec<Value>, String) {
     (rows[start.min(end)..end].to_vec(), next)
 }
 
+/// reviewapi's id check: any id that is not uuid text names no merge request, before any other rule.
+fn is_uuid_text(id: &str) -> bool {
+    id.len() == 36 && id.bytes().enumerate().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { c == b'-' } else { c.is_ascii_hexdigit() })
+}
+
 impl Reviews {
     /// Adds a merge request as `review.create` would, by `author_id` and in `state`, and answers it.
     pub(crate) fn add(&mut self, repository: &str, source: &str, target: &str, title: &str, author_id: &str, state: &str) -> Value {
-        self.next_id += 1;
-        let id = format!("mr-{}", self.next_id);
+        let id = self.next_uuid();
         let handle = self.handle_of(author_id);
         let merge_request = json!({
             "id": id,
@@ -108,10 +113,13 @@ impl Reviews {
         merge_request
     }
 
+    /// The next id, uuid text as reviewapi issues.
+    fn next_uuid(&mut self) -> String {
+        self.next_id += 1;
+        format!("00000000-0000-4000-8000-{:012x}", self.next_id)
+    }
+
     fn handle_of(&self, player_id: &str) -> String {
-        if player_id == self.caller_id {
-            return self.caller_handle.clone();
-        }
         self.players.iter().find(|(id, _)| id == player_id).map(|(_, handle)| handle.clone()).unwrap_or_default()
     }
 
@@ -227,11 +235,10 @@ impl Reviews {
     }
 
     fn push_comment(&mut self, id: &str, body: &Value, root: &str) -> Value {
-        self.next_id += 1;
         let comment = json!({
-            "id": format!("c-{}", self.next_id),
+            "id": self.next_uuid(),
             "author_id": self.caller_id,
-            "author_handle": self.caller_handle,
+            "author_handle": self.handle_of(&self.caller_id),
             "body": body["body"],
             "file": text(body, "file"),
             "line": body["line"].as_i64().unwrap_or(0),
@@ -271,7 +278,7 @@ impl Reviews {
         if self.open(id)?["author_id"] == caller.as_str() {
             return Err((INVALID, "the author reviews their own merge request"));
         }
-        let reviewer = json!({ "player_id": caller, "handle": self.caller_handle, "state": state });
+        let reviewer = json!({ "player_id": caller, "handle": self.handle_of(&caller), "state": state });
         let reviewers = self.reviewers.entry(id.to_string()).or_default();
         match reviewers.iter_mut().find(|r| r["player_id"] == caller.as_str()) {
             Some(held) => *held = reviewer.clone(),
@@ -298,6 +305,9 @@ impl Reviews {
     }
 
     fn viewed_files(&mut self, id: &str, body: &Value) -> Answer {
+        if !is_uuid_text(id) {
+            return Err((StatusCode::NOT_FOUND, ""));
+        }
         self.find(id)?;
         let rows = self
             .viewed
@@ -311,6 +321,9 @@ impl Reviews {
 
     /// One of the ops on merge request `id`, by the last segment of its path.
     fn on(&mut self, id: &str, op: &str, body: &Value) -> Answer {
+        if !is_uuid_text(id) {
+            return Err((StatusCode::NOT_FOUND, ""));
+        }
         let merge_request = match op {
             "get" => return self.get(id, body),
             "comments" => return self.comment(id, body),
@@ -333,13 +346,16 @@ impl Reviews {
                 merge_request
             }
             "edit" => {
+                if text(body, "title").is_empty() {
+                    return Err((INVALID, "an empty title"));
+                }
                 let merge_request = self.authored(id)?;
                 merge_request["title"] = body["title"].clone();
                 merge_request["description"] = body["description"].clone();
                 merge_request
             }
             "close" => {
-                let handle = self.caller_handle.clone();
+                let handle = self.handle_of(&self.caller_id);
                 let merge_request = self.open(id)?;
                 merge_request["state"] = json!("closed");
                 merge_request["closed_by_handle"] = json!(handle);
