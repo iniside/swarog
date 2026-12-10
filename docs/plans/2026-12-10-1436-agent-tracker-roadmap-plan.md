@@ -1,6 +1,6 @@
 # Agent tracker: roadmap
 
-Status: approved 2026-12-10 (owner: "C. ok, B. ok, A. Tak. jeszcze nie zaczynaj implementacji"); no implementation scheduled
+Status: waiting for approval (revision 3; revision 1 approved 2026-12-10, owner: "C. ok, B. ok, A. Tak. jeszcze nie zaczynaj implementacji"); no implementation scheduled
 
 ## Context
 
@@ -111,164 +111,188 @@ placement; portal UI), the two 2026-12-06 research docs.
 
 ## Roadmap
 
-Phase plans F1.x run in order; F2-F5 each get a plan after F1 lands.
+Revision 3 (2026-12-10, owner: "roadmape popraw"; core-reviewer punch list and the F1.0
+findings applied): each phase lists its expected steps (one mechanism per step, about 60
+implementer tool calls or 8 files), the invariants its tests must pin, and its order. Each
+phase still gets its own plan (research, one review, approval); that plan may split or
+merge the listed steps with a reason. Implementers write the tests in their own step to
+the bar "revert the change and the test fails"; `[test-author]` appears only for
+splitproof. Order: F1.0 (done) → F1.1 → F1.2 → F1.3/F1.4 (independent) → F1.5 → F1.6;
+F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
 
-### F1.0 Feasibility checks (research, no code)
-- Find where lore can read the pushed revisions' messages when it emits `BranchPushed`
-  (decided: the event carries them), and whether `review` events carry merge request title/description.
-- Confirm `pg_trgm` is available, trusted (PG13+) and creatable by the role (needs
-  `CREATE` on the database) locally and on the Hetzner Postgres, and that
-  `DROP SCHEMA tracker CASCADE` + fresh boot recreates it; confirm a device-grant token for a blank-audience public client
-  carries audience `swarog` (`accounts/src/web/token.rs` `mint_code_tx` from :705);
-  confirm whether `opsapi` can answer 422 with a body listing allowed values, or what
-  status the closed-vocabulary refusal maps to.
-- Why first: each answer changes F1.1/F1.2 contracts. If `pg_trgm` is unavailable on
-  Hetzner, the decision goes back to the owner; it is not silently dropped.
-- Lane: researcher, sonnet.
+### F1.0 Feasibility research (done 2026-12-10)
+- Findings: `docs/research/2026-12-10-2215-tracker-f1-0-feasibility.md`. Summary:
+  1. `pg_trgm` 1.6 is available and trusted on local PG 19; the app role has `CREATE`
+     on the database. Not executed: `CREATE EXTENSION` through `lifecycle::Ddl` and its
+     removal by `DROP SCHEMA tracker CASCADE` (F1.1 step 2 proves both). Hetzner: unknown,
+     owner runs one query (Owner questions).
+  2. Confirmed: a blank-audience public client yields audience `swarog`.
+  3. `opsapi::Status` has no 422: a closed-vocabulary refusal is `Invalid` (400) with the
+     allowed set in the message text. No new status variant.
+  4. Commit messages exist in Lore as revision metadata key `message`, reached through
+     the `RevisionItem.metadata` hash and `lore.storage.v1` `GetMetadata`; swarog's lore
+     drops that hash today and has never decoded a metadata blob. No loreserver change is
+     needed if the decode works; the F1.5 plan proves the decode first.
+  5. `review` events carry the merge request title only, no description.
+  6. Nothing checks that a subscribed topic has a running producer; `profile-game`
+     already hosts consumers without lore. Tracker subscribing to `lore.*` boots without
+     lore.
+  7. The routing and registration list for a new module is in the findings doc (F1.1
+     step 6 works through it).
 
-### F1.1 Module skeleton and schema
-- Touches: `api/tracker/{api,events,rpc}`, `modules/tracker` (pgpipe, function per op),
-  `cmd/tracker-svc`, `cmd/server` registration, gateway-svc stub, every list in the
-  add-game-module self-check (checkmodules Split profile, processctl fleet + its snapshot
-  test, conformance policy + input golden, opscatalog-gen rpc list, topiccheck golden,
-  contract golden, public-api baselines, weles fleet/env golden as lists only).
-- Schema `tracker`: projects (key, name, visibility, optional repository_id), per-project
-  areas, global vocabulary tables (types, flags, priorities) with archive instead of
-  delete, items (project, number, type, state, priority, area, flags, owner, delegate,
-  title, body, `tsvector` + trigram indexes), comments, history (who, when, field, from,
-  to), and **one generic links table**: directed edge (from object, link kind, to object),
-  many-to-many, inverse served by query. An object is `(kind, id)` where kind is a fixed
-  code list that grows by phase: `item` in F1, `milestone` in F2, `document` in F3;
-  plus **external references** `lore-revision` (repository id + revision, F1) and
-  `git-commit` (remote + sha, when git support lands), stored as plain values, never
-  resolved or FK'd on write. Link kinds are a fixed list in code with per-kind allowed
-  endpoint pairs (e.g. `blocks`/`duplicates` item→item, `implemented-by` item→commit,
-  `addresses` document→item, `discovered-from`, `originates-from`); a new kind or
-  endpoint pair is an additive code change. Default vocabulary
-  seeded in `migrate` from the 2026-12-06 research.
-- authz: declare kind `tracker` (resource = project) with actions read, write, decide,
-  admin and default roles at `start` like lore. `requires()` = authz and accounts
-  (owner/delegate are named by handle, never typed ids, resolved through
-  `accountsapi::Directory` before the transaction, as `modules/review/src/lib.rs:171-173`).
-- Project create spans two modules (tracker row + authz grant), so it copies lore's
-  register pattern (`modules/lore/src/store.rs:2-32`): insert the row pending, call
-  `grant_creator`, mark it granted; a pending repeat by another caller is Unavailable, a
-  repeat by the inserting caller finishes the grant. Delete mirrors lore's `unregister`
-  (delete the row, then `drop_resource`).
-- Visibility: the `visibility` column on the project row is the only record of it; authz
-  holds permissions only (no anonymous/public-viewer grant).
-- Player deletion: subscribe to `player.deleted` with a `player-purge` drain like the
-  existing subscribers: owner/delegate/claim are cleared, comments and history keep the
-  row with the author anonymised (owner decision A below). The per-project tombstone race
-  is designed and unit-tested, never accepted.
-- `api/tracker/events` holds no topic until F4 (decision 5 names the crate; it stays
-  empty on purpose); `rpc` likewise until a sync consumer exists.
-- Tracker joins `profile-lore` (`cmd/server/Cargo.toml:38`) so the Hetzner install that
-  runs the portal runs it (owner decision C below).
-- Why now: every later phase builds on the schema and kind.
-- Lane: core-implementer, top tier.
+### F1.1 Module skeleton, schema, project registry
+- Plan: `docs/plans/2026-12-10-2230-tracker-f1-1-skeleton-plan.md` (waiting for approval).
+- Expected steps:
+  1. Contracts `api/tracker/{api,events,rpc}`: project, member and area types and op
+     signatures; `rpc` holds the player op glue; `events` empty on purpose until F4
+     (decision 5 names the crates). State and link code lists come with F1.2.
+  2. Module `modules/tracker` on pgpipe (function per op): schema `tracker`, `migrate`
+     seeding the default vocabulary, `pg_trgm` in a `*_DDL` item; `requires()` = authz,
+     accounts.
+  3. authz kind `tracker` (resource = project; actions read, write, decide, admin;
+     default roles) declared at `start`; project create/delete with lore's register
+     pattern (pending row + grant + retry, `modules/lore/src/service.rs`); project
+     list/get/visibility ops.
+  4. Project members: grant/revoke/list roles with lore's keep/`LAST_HOLDER` rule (the
+     last admin cannot be removed); per-project areas add/rename/archive by the project
+     admin (decision B).
+  5. `player.deleted` subscription and `player-purge` drain (decision A).
+  6. `cmd/tracker-svc` (stubs for authz, accounts) and `cmd/server` registration with
+     `profile-lore` (decision C).
+  7. Gateway routing.
+  8. The self-check lists (processctl fleet, checkmodules, `weles/fleet.split.toml`,
+     conformance, topiccheck, opscatalog-gen, contract golden).
+- Invariants and tests (the links table and code lists land in F1.2 steps 1 and 3):
+  - Data model: one generic links table, edge = (from object, link kind, to object),
+    many-to-many; object = (kind, id) with kind from a fixed code list (`item` now,
+    `milestone` F2, `document` F3) or an external reference (`lore-revision`,
+    `lore-review`, `git-commit` later) stored as plain values, never resolved or FK'd on
+    write. Link kinds are a code list with allowed endpoint pairs; an unlisted pair is
+    refused. Later phases add kinds and pairs, never a table.
+  - Vocabulary (types, flags, priorities global; areas per project) is rows checked in
+    the writing transaction; archived values stay readable on old items.
+  - The project row is the only record of visibility; authz holds permissions only.
+  - Register: a crash between insert and grant leaves a pending row that the same
+    caller's retry completes and another caller sees as Unavailable (unit tests on both
+    branches); delete removes the row, then `drop_resource`.
+  - Members: revoking or demoting the last admin is refused; a grant needs `admin`.
+  - Purge: owner/delegate/claim cleared, comments/history anonymised, the tombstone race
+    closed per project and unit-tested.
+- Lane: core-implementer, top tier, one per step.
 
 ### F1.2 Item operations
-- `auth = "none"` public read ops (list public projects, list and get items in a public
-  project), like `lore.publicList` (`api/lore/api/src/lib.rs:205`); the op itself
-  checks the visibility column.
-- `#[http]` player ops: project create/list/get/visibility, project areas (authz
-  `admin` on the project, owner decision B below); item create (with duplicate
-  check: above a threshold it fails with candidates unless the call carries a written
-  "distinct because" reason), get by `KEY-n`, list/search (`POST …/list` with
-  `field:value`, `no:`/`has:` and text), set state (preconditions; `needs-decision` close
-  needs `decide`), set fields, comment, link/unlink, `ready` (open, unblocked, no
-  delegate) and atomic `claim`. Unknown or archived vocabulary values are refused with
-  the allowed set. Compact JSON with field selection for lists.
-- Durable events: none published in F1 (no consumer until F4); the `player.deleted`
-  subscription from F1.1 is the only event wiring. Claim atomicity is proven in sequential
-  unit tests, not splitproof.
-- Automatic links in F1.2: an item key (`SWG-12`) written in an item body or comment
-  links the two items (`mentions`); an item created while the caller holds a claim gets
-  `discovered-from` that claimed item without being asked.
-- Link ops take any allowed endpoint pair, so `link SWG-12 lore:<repo>@<rev>` works from
-  F1 as a fallback; list ops can filter by "linked to X" so aggregation needs no new op shape later.
-- Why after F1.1: needs the schema; before the CLI and portal, which only call these ops.
-- Lane: core-implementer, top tier; split into steps per op group in its plan.
+- Expected steps:
+  1. Item create/get by `KEY-n`/set fields/set state, with history and vocabulary
+     refusal (`Invalid` with the allowed set); handles resolved through
+     `accountsapi::Directory` before the transaction.
+  2. Duplicate check at create (`tsvector` + trigram; candidates above a threshold,
+     override with a written "distinct because" reason).
+  3. Comments and links (link/unlink any allowed pair, external refs included);
+     automatic `mentions` links from item keys in bodies and comments.
+  4. List/search `POST …/list` (`field:value`, `no:`/`has:`, text, "linked to X"),
+     compact JSON with field selection.
+  5. `ready` and atomic `claim`; automatic `discovered-from` on create while holding a
+     claim.
+  6. `auth = "none"` public reads (projects, items in public projects), checking the
+     visibility column in tracker's own query. Lore's public list works differently (a
+     public-viewer grant, `api/lore/api/src/lib.rs:205`); the phase plan picks one rule.
+- Invariants and tests: state preconditions (`duplicate` needs a `duplicates` link,
+  `blocked` a `blocks` link, closing `needs-decision` needs `decide`); every change in
+  history in the same transaction; automatic links idempotent and recorded with their
+  source; claim atomicity in sequential unit tests; a private project never visible
+  through a public op. **Link visibility:** a link, a link count, an automatic
+  `mentions` link or a "linked to X" search never reveals an item the caller cannot
+  read; the far end is filtered out (test with a private project linked from a public
+  one). No durable events published in F1.
+- Lane: core-implementer, top tier, one per step.
 
 ### F1.3 Vocabulary admin page
-- A `controlplane::Provider` in `modules/tracker` (pattern: `modules/config/src/admin.rs`,
-  `wallet` currencies) to add, rename, archive and remap the global types, flags and
-  priorities, with hard caps (per-project areas are edited by the project admin through
-  F1.2 ops and the portal settings page); history of vocabulary edits. Built from existing
-  primitives (look pass later, as in the Lore roadmap).
-- Lane: core-implementer for backend, mockup-implementer sonnet for the view.
+- Expected steps: (1) Provider backend in `modules/tracker` (pattern
+  `modules/config/src/admin.rs`, wallet currencies): add, rename, archive, remap global
+  types/flags/priorities with hard caps; (2) the view from existing primitives.
+- Invariants and tests: remap rewrites the items in one transaction and appends one
+  history entry per item, never editing past history rows; caps refused; an archived
+  value is refused on write and still shown on old items.
+- Lane: core-implementer; mockup-implementer sonnet for the view.
 
 ### F1.4 CLI and access
-- A zero-sharing CLI crate (like `portal/`: plain JSON over HTTP, reqwest client modelled
-  on `tools/demoseed/src/client.rs`), gh/bd style: login (device grant, refresh token
-  stored locally), `ready`, `claim`, `create`, `show`, `list`, `comment`, `state`, `link`,
-  `--json` everywhere. Its plan settles the crate location and the archcheck rule that
-  keeps it zero-sharing.
-- Installer/dev seed: apikeys role `tracker` (tracker ops only) and a public OIDC client
-  with the device grant, created like the `portal` role (`lore-install.sh:365-373`); a test
-  that the role policy lists exactly `trackerapi` player ops (as `apikeysctl` does for
-  the portal).
+- Expected steps: (1) zero-sharing CLI crate (plain JSON over HTTP, reqwest as in
+  `tools/demoseed/src/client.rs`) with device-grant login and local refresh token, plus
+  the archcheck rule keeping it zero-sharing; (2) commands `ready`, `claim`, `create`,
+  `show`, `list`, `comment`, `state`, `link`, `--json` everywhere; the CLI fills the
+  current claim and repository automatically so agents never type them; (3) installer/dev
+  seed: apikeys role `tracker` and the public OIDC client, created like the `portal` role
+  (`scripts/lore-install.sh:365-373`).
+- Invariants and tests: the CLI crate depends on no workspace crate (archcheck); the
+  role lists exactly the `trackerapi` player ops (test); a refused op prints the
+  server's message and exits non-zero; `--json` output parses for every command
+  (integration test against a local server, under safe-verification).
 - Lane: core-implementer, opus.
 
-### F1.5 Portal views
-- After the Lore review plan (`2026-12-10-1300-lore-portal-review-plan.md`) lands, since
-  both touch `portal/src/session.rs`, `shell.html` and the portal policy.
-- Mockups first in `UILayout/portal/`. Then `portal/src/tracker_pages.rs`: top-level
-  "Tracker" nav (project list), item list with filters, item detail (fields, history,
-  links grouped by kind, including linked Lore commits shown as links to the portal's
-  revision page, comments), create and comment forms (CSRF), state change, project settings
-  (areas, visibility); Issues tab on a repo whose project links it; anonymous browsing of
-  public projects through the F1.2 `auth = "none"` ops with the portal API key alone
-  (not `PORTAL_PUBLIC_CLIENT_ID`, which would be a client principal). Portal-side serde types, `fake_gateway` routes, 422
-  mapping in `Gateway`, tracker ops added to `SWAROG_PORTAL_API_POLICY`.
-- Lane: core-implementer for handlers, mockup-implementer sonnet for templates.
-
-### F1.6a Automatic commit links
-- The tracker subscribes to `lore.*` (`loreevents`, a contract dependency only; the
-  tracker must still boot and work where lore is not deployed). A pushed revision whose
-  message names item keys gets an `implemented-by` link to that revision; a closing
-  keyword (`fixes SWG-12`; exact words decided in the phase plan) moves the item to
-  `needs-check` or `done` (phase-plan decision). Merge requests naming keys in title or
-  description link the same way through `review` events, if they carry those fields.
-- Decided (owner 2026-12-10, "mozesz odrazu zapisac opcje 1"): `BranchPushed`
-  (`api/lore/events/src/lib.rs:33-40`, today branch + revision number only) grows the
-  pushed revisions' messages. This is an event contract change (DROP + fresh boot); the
-  tracker never calls lore synchronously for commit text. F1.0 checks where lore gets the
-  messages when it emits the event. Git commits follow the same rule when git support lands.
-- Lane: core-implementer, top tier.
-
-### F1.7 Agent workflow through review (Lore repositories)
-- Owner 2026-12-10: an agent pushes its work to a branch and opens a merge request instead
-  of committing straight to the main branch; a reviewer agent reviews as usual and leaves
-  the review on the merge request (visible in the portal); the authoring agent merges
-  after approval or when the round limit runs out ("to jest raczej detal workflow dla
-  kazdego uzytkownika").
-- The backend imposes no workflow: whether a change goes through review, the round limit
-  and the merge rule are per-user settings of the CLI/agent setup, not server rules.
-- Needs: CLI `mr` commands (open, review, comment, verdict, merge) over the existing
-  `review` player ops; the apikeys role for agents also lists those ops; author and
-  reviewer are separate player accounts (the phase plan checks that review refuses a
-  self-approval); merge from the client exists (the Lore roadmap's separate merge plan
-  lands first).
-- Automatic: the merge request links to items named in its title/description (F1.6a);
-  findings still open when the round limit runs out become tracker items linked to the
-  merge request (`discovered-from`), so nothing is lost on a forced merge.
-- Applies to Lore repositories; this repo (git, work on master) joins when git support
-  lands.
-- Lane: core-implementer, top tier.
+### F1.5 Automatic commit links
+- Expected steps:
+  1. lore: keep the `RevisionItem.metadata` hash and decode the `message` key through
+     `GetMetadata` (F1.0 answer 4); the phase plan proves the decode against the
+     reference Lore before anything else.
+  2. lore: `BranchPushed` and `BranchCreated` (the first push to a new branch emits only
+     `BranchCreated`, `modules/lore/src/reconcile.rs:187`) gain an additive
+     `#[serde(default)]` field with the new revisions' signatures and messages, from a
+     walk of previous head..new head (new branch: from the fork point) done before the
+     reconcile transaction. Bounded: at most 50 revisions and 1 KiB per message, with a
+     `truncated` flag; samples, goldens and the public-api snapshot updated. Additive,
+     so no DROP and no v2.
+  3. tracker: subscribe to `lore.*`; item keys in a message link the item to the
+     revision (`implemented-by`); a closing keyword changes the state (words and target
+     state settled in the phase plan); merge request titles link the same way through
+     `review` events (description only if the owner adds that field, Owner questions).
+  4. tracker: project → Lore repository link (one repository per project, one project
+     per repository), set only by a caller holding admin/owner on the repository, checked
+     through `AuthzQuery` on kind `lore` (no `requires(lore)`); cleared when
+     `lore.repository_changed` reports the repository unregistered.
+- Invariants and tests:
+  - Links idempotent under redelivery; an unknown key is ignored, not an error; the
+    tracker never calls lore synchronously; boots without lore.
+  - **Commit permissions:** a state change from a commit needs a known `pushed_by` who
+    holds `write` on the item's project (`decide` for `needs-decision`); with
+    `pushed_by` unknown or lacking the right, only the link is made. A key naming an
+    item in a project not linked to the pushing repository makes no link (no probing of
+    private projects).
+  - A truncated message list never fails the push.
+- Lane: core-implementer, top tier, one per step.
 
 ### F1.6 Split proof
-- Named `tools/splitproof` assertions through gateway-svc: create with duplicate refusal,
-  state preconditions, claim through the gateway, private-project refusal, anonymous
-  public read, player-deletion purge, DB-verified. Depends on F1.4 (code final), not on
-  F1.5, so it does not wait for the Lore review plan.
+- Named `tools/splitproof` assertions through gateway-svc with the seeded `tracker`
+  apikeys role key, DB-verified: create with duplicate refusal, state preconditions,
+  claim, member grant and last-admin refusal, private-project refusal, anonymous public
+  read, player-deletion purge, and a push on lore-svc that becomes a link in tracker-svc
+  (the at-risk cross-process path). The `FakeLoreServer` harness
+  (`tools/splitproof/src/lore_bridge_checks.rs:105-143`) learns to serve revision
+  metadata with a message. After F1.5, once F1 code is final; does not wait for F1.7.
 - Lane: test-author, top tier.
 
+### F1.7 Portal views
+- After the Lore review plan (`2026-12-10-1300-lore-portal-review-plan.md`) lands; both
+  touch `portal/src/session.rs`, `shell.html` and the portal policy.
+- Expected steps: (1) mockups in `UILayout/portal/` (owner sees them first); (2) portal
+  typed client and serde types; (3) `fake_gateway` routes and tracker ops in
+  `SWAROG_PORTAL_API_POLICY` with the policy test; (4) Tracker nav, project list, item
+  list with filters; (5) item detail (fields, history, links grouped by kind, Lore commits
+  linking to the revision page, comments), create/comment/state forms (CSRF);
+  (6) project settings (areas, members, visibility, repository) and the repo Issues tab;
+  anonymous browsing through the F1.2 public ops with the portal API key alone (not
+  `PORTAL_PUBLIC_CLIENT_ID`).
+- Invariants and tests: the policy test compares the portal op list to `trackerapi`;
+  anonymous pages never show a private project; a refusal shows the server's message
+  (400 text), not a generic error.
+- Lane: core-implementer for client and handlers, mockup-implementer sonnet for templates.
+
 ### F2 Milestones, Roadmap view, dedupe job
-- Milestones per project (now/next/later stays the priority axis), item→milestone link,
+- Milestones per project (object kind `milestone`, linked through the F1 table),
   portal Roadmap tab. Weekly likely-duplicate pair list driven by `scheduler`, shown to
   the owner; merge = state `duplicate` + link, moving links and comments.
+- Invariants and tests: a milestone's done/total counts only items the caller can read;
+  the dedupe job is idempotent per week and never merges on its own; a merge moves every
+  link and comment in one transaction.
 
 ### F3 Documents
 - Plans, research and reference as first-class objects (object kind `document` in the F1
@@ -277,32 +301,58 @@ Phase plans F1.x run in order; F2-F5 each get a plan after F1 lands.
   page aggregates its items (state counts, done/total) and their commits; an item page
   lists its documents. CLI `doc` commands.
 - Automatic: item keys named in a document's text link the document to those items
-  (`addresses`), refreshed on every save; a commit message naming a document (plan slug)
-  links the commit to the plan, so a plan's page lists its commits without anyone
-  linking them; a plan step reference in a commit subject (`(<plan-slug> step N)`, the
-  format this repo already uses) is the first such key.
+  (`addresses`), refreshed on every save; a commit naming a plan (`(<plan-slug> step N)`,
+  the subject format this repo already uses) links the commit to that plan.
+- Invariants and tests: a re-save removes `addresses` links whose key left the text and
+  keeps manual links; the link-visibility rule of F1.2 holds for documents.
 
 ### F4 Discussions and notifications
 - Discussions (threads not tied to an item); `tracker.*` durable events consumed by
   `notifications` (and optionally `audit`).
+- Invariants and tests: events published in the writing transaction (outbox); a
+  notification never names an item the recipient cannot read; the split proof covers one
+  event crossing tracker-svc → notifications-svc.
 
 ### F5 Import Swarog's own tracking
-- A one-shot import of `docs/todo` (and later plans) into a tracker project, so this repo
-  uses the tracker. The F5 plan names which source is authoritative from the day of
-  import; the markdown TODO rule changes only by owner decision.
+- A one-shot import of `docs/todo` (and later plans) into a tracker project. The F5 plan
+  names which source is authoritative from the day of import; the markdown TODO rule
+  changes only by owner decision.
+- Invariants and tests: re-running the import creates nothing new (keyed by source path
+  and title); every imported item links back to its source file.
+
+### F6 Agent workflow through review (Lore repositories)
+- Owner 2026-12-10: an agent pushes to a branch and opens a merge request; a reviewer
+  agent reviews and leaves the review on the merge request (visible in the portal); the
+  authoring agent merges after approval or when the round limit runs out ("to jest raczej
+  detal workflow dla kazdego uzytkownika").
+- The backend imposes no workflow: review on/off, round limit and merge rule are per-user
+  settings of the CLI/agent setup.
+- Needs: CLI `mr` commands over the existing `review` player ops; the agents' apikeys
+  role lists them; author and reviewer are separate accounts (the phase plan checks that
+  review refuses self-approval); merge from a client.
+- **Blocker:** Lore has no merge from a client yet: `docs/todo/lore.md` "Merge button in
+  the portal on Lore v0.15.0" (research done 2026-12-06, plan not written). F6 starts only
+  after that item lands.
+- Automatic: the merge request links to items it names (F1.5); findings still open when
+  the round limit runs out become tracker items linked to the merge request.
+- Invariants and tests: the CLI never merges without approval or an exhausted round
+  limit; findings turned into items are idempotent per merge request.
+- Applies to Lore repositories; this repo joins when git support lands.
 
 ## Risks
 - Two writers for delegation: owner/delegate stay item fields only; authz holds only
   permissions.
-- Portal type drift: portal cannot import `api/tracker`; F1.5 adds a test comparing the
+- Portal type drift: portal cannot import `api/tracker`; F1.7 adds a test comparing the
   portal policy to `trackerapi` ops, as for lore.
 - A vocabulary or schema change after release follows wipe (DROP + fresh boot).
-- `pg_trgm` lives in schema `tracker`; another module wanting it later would need its own
-  answer (cross-schema calls are banned).
+- `pg_trgm` lives in schema `tracker`; an extension exists once per database, so another
+  module wanting it later would need its own answer (cross-schema calls are banned), and
+  `DROP SCHEMA tracker CASCADE` must not break anyone else.
+- The commit-message decode (F1.5 step 1) reads a Lore metadata format swarog has never
+  parsed; if it fails, option 1 needs a loreserver read and goes back to the owner.
 
 ## Not checked
-- The `mint_code_tx` audience path, `pg_trgm` on Hetzner, 422 support in `opsapi` (F1.0).
-- The gateway's handling of a new module's ops and the split stub (F1.1 plan research).
+- The items the F1.0 findings doc lists as not executed.
 - Whether the demoseed client simulator must cover tracker ops ("every public op") and
   whether a gate enforces it: F1.2 plan.
 - `ready` across projects (needs the caller's projects from authz) and its cost: F1.2
