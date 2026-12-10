@@ -6,7 +6,9 @@ Modes (argv[1]):
   gate    PreToolUse Grep|Bash          code-scout: deny a wide Rust search before a position-based LSP call;
                                         core-implementer, test-author, docs-writer, researcher: deny it before such an
                                         LSP call or a code-scout dispatch (a Bash search carrying '# nav-ok'
-                                        passes), and deny a third sed/head/tail slice of one file (all capped)
+                                        passes), and deny a third sed/head/tail slice of one file (all capped);
+                                        core-implementer, test-author, docs-writer: deny a search past
+                                        SEARCH_BUDGET since the last code-scout dispatch (capped per window)
   report  PreToolUse SubagentHandback   code-scout: deny a report whose anchors lack the LSP evidence their
                                         label claims; the other agents: drop their state
 Every other agent and the main session are no-ops.
@@ -43,6 +45,8 @@ GATE_REASON = (
 NAV_AGENTS = {"core-implementer", "test-author", "docs-writer", "researcher"}
 RAW_MARKERS = ('"code-scout"',) + tuple('"{0}"'.format(name) for name in sorted(NAV_AGENTS))
 SLICE_LIMIT = 2
+BUDGET_AGENTS = {"core-implementer", "test-author", "docs-writer"}
+SEARCH_BUDGET = 4
 
 NAV_REASON = (
     "{agent}: this Rust search spans the repo root or a bare core, modules, api, cmd, tools or demos. Ask LSP "
@@ -56,6 +60,14 @@ NAV_REASON = (
 SLICE_REASON = (
     "{agent}: {file} was already sliced {count} times with sed -n/head/tail; Read the range you need "
     "with offset/limit (about 100 lines around the anchor) instead of slicing it again. .claude/agents/{agent}.md."
+)
+
+BUDGET_REASON = (
+    "{agent}: {count} searches since your last code-scout dispatch. Hand the open question to code-scout "
+    "(subagent_type \"code-scout\", model \"haiku\", effort \"low\"; model \"sonnet\" for a multi-hop question): "
+    "it searches in its own cheap context and returns only anchors, while every search here is re-read on each "
+    "later turn of yours. Read only the anchors it returns. A deleted symbol or a plain-text check: a Bash rg "
+    "with '# nav-ok'. .agents/skills/code-navigation/SKILL.md Search budget."
 )
 
 SEPARATORS = ("&&", ";", "||", "|", "&")
@@ -481,6 +493,21 @@ def wide_search(payload):
     return False
 
 
+def is_search(payload):
+    tool = payload.get("tool_name")
+    if tool == "Grep":
+        return True
+    if tool != "Bash":
+        return False
+    invocations = grep_invocations(str((payload.get("tool_input") or {}).get("command") or ""), payload.get("cwd") or DEFAULT_CWD)
+    return any(not (kind == "rg" and "--files" in args) for kind, args, _, _ in invocations)
+
+
+def since_scout(records):
+    last = max((i for i, r in enumerate(records) if r.get("kind") == "scout"), default=-1)
+    return records[last + 1:]
+
+
 def gate_denials(records):
     return sum(1 for r in records if r.get("kind") == "gate-deny")
 
@@ -506,6 +533,14 @@ def do_nav_gate(payload, path, agent):
             append_state(path, {"kind": "gate-deny"})
             emit({"permissionDecision": "deny", "permissionDecisionReason": NAV_REASON.format(agent=agent)})
             return
+    if agent in BUDGET_AGENTS and not (command and NAV_ESCAPE.search(command)) and is_search(payload):
+        window = since_scout(records)
+        count = sum(1 for r in window if r.get("kind") == "search")
+        if count >= SEARCH_BUDGET and sum(1 for r in window if r.get("kind") == "budget-deny") < DENY_CAP:
+            append_state(path, {"kind": "budget-deny"})
+            emit({"permissionDecision": "deny", "permissionDecisionReason": BUDGET_REASON.format(agent=agent, count=count)})
+            return
+        append_state(path, {"kind": "search"})
     if not command:
         return
     targets = slice_targets(command, payload.get("cwd") or DEFAULT_CWD)

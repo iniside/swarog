@@ -525,6 +525,7 @@ class Report(unittest.TestCase):
 
 NAV_AGENTS = ("core-implementer", "test-author", "docs-writer", "researcher")
 SRC = "modules/inventory/src/lib.rs"
+BUDGET_AGENTS = {"core-implementer", "test-author", "docs-writer"}
 
 
 def as_agent(payload, agent):
@@ -577,7 +578,8 @@ class NavSearchGate(unittest.TestCase):
                     self.assert_nav_deny(gate(make(aid, agent)), agent)
                     self.assert_nav_deny(gate(make(aid, agent)), agent)
                     self.assertIsNone(gate(make(aid, agent)))
-                    self.assertEqual([r["kind"] for r in read_state(aid)], ["gate-deny", "gate-deny"])
+                    budget = ["search"] if agent in BUDGET_AGENTS else []
+                    self.assertEqual([r["kind"] for r in read_state(aid)], ["gate-deny", "gate-deny"] + budget)
 
     def test_scoped_search_allowed_without_state(self):
         for agent in NAV_AGENTS:
@@ -585,7 +587,8 @@ class NavSearchGate(unittest.TestCase):
                 with self.subTest(agent=agent, case=name):
                     aid = new_agent()
                     self.assertIsNone(gate(make(aid, agent)))
-                    self.assertFalse(os.path.exists(state_file(aid)))
+                    kinds = [r["kind"] for r in read_state(aid)] if os.path.exists(state_file(aid)) else []
+                    self.assertEqual(kinds, ["search"] if agent in BUDGET_AGENTS else [])
 
     def test_workspace_symbol_alone_keeps_the_gate_closed(self):
         for agent in NAV_AGENTS:
@@ -705,6 +708,56 @@ class CodeScoutKeepsItsOwnGate(unittest.TestCase):
         aid = new_agent()
         for _ in range(5):
             self.assertIsNone(gate(bash(aid, "sed -n '1,5p' %s" % SRC)))
+        self.assertFalse(os.path.exists(state_file(aid)))
+
+
+class SearchBudget(unittest.TestCase):
+    SCOPED = "rg foo modules/inventory"
+
+    def assert_budget_deny(self, got, agent):
+        self.assertIsNotNone(got)
+        self.assertEqual(got["permissionDecision"], "deny")
+        reason = got["permissionDecisionReason"]
+        self.assertTrue(reason.startswith(agent + ": 4 searches since your last code-scout dispatch"), reason)
+        self.assertIn('model "haiku"', reason)
+
+    def spend(self, aid, agent):
+        for _ in range(4):
+            self.assertIsNone(gate(nav_bash(aid, agent, self.SCOPED)))
+
+    def test_fifth_search_denied_twice_then_allowed(self):
+        makes = (("rg", lambda aid, a: nav_bash(aid, a, self.SCOPED)),
+                 ("Grep", lambda aid, a: nav_grep(aid, a, path="core/app")))
+        for agent in sorted(BUDGET_AGENTS):
+            for name, make in makes:
+                with self.subTest(agent=agent, case=name):
+                    aid = new_agent()
+                    self.spend(aid, agent)
+                    self.assert_budget_deny(gate(make(aid, agent)), agent)
+                    self.assert_budget_deny(gate(make(aid, agent)), agent)
+                    self.assertIsNone(gate(make(aid, agent)))
+
+    def test_code_scout_dispatch_resets_the_budget(self):
+        aid = new_agent()
+        self.spend(aid, "core-implementer")
+        self.assert_budget_deny(gate(nav_bash(aid, "core-implementer", self.SCOPED)), "core-implementer")
+        record(as_agent(scout(aid, "Agent", {"subagent_type": "code-scout", "prompt": "q"},
+                              event="PostToolUse", tool_response={"result": "ok"}), "core-implementer"))
+        self.spend(aid, "core-implementer")
+        self.assert_budget_deny(gate(nav_bash(aid, "core-implementer", self.SCOPED)), "core-implementer")
+
+    def test_researcher_has_no_budget(self):
+        aid = new_agent()
+        for _ in range(8):
+            self.assertIsNone(gate(nav_bash(aid, "researcher", self.SCOPED)))
+        self.assertFalse(os.path.exists(state_file(aid)))
+
+    def test_nav_ok_and_non_searches_do_not_count(self):
+        aid = new_agent()
+        for command in ("rg foo modules/inventory # nav-ok", "rg --files modules/inventory", "git log --oneline -3",
+                        "cargo check -p inventory"):
+            for _ in range(5):
+                self.assertIsNone(gate(nav_bash(aid, "core-implementer", command)))
         self.assertFalse(os.path.exists(state_file(aid)))
 
 

@@ -47,9 +47,11 @@ In order — never skip to grep because it feels faster:
    publishers+subscribers / config+env wiring). Synthesize in the main agent;
    never write a conclusion off a single subagent. For ONE open search
    question, the main session, an implementation lane or the `researcher`
-   lane may instead dispatch `code-scout`. Its answers are leads: the caller verifies every anchor it
-   relies on with a targeted read, and a completeness or absence claim counts
-   only when labelled LSP-derived, otherwise it is a lower bound. Review and
+   lane may instead dispatch `code-scout` (model `haiku`, effort `low`;
+   `sonnet` for a multi-hop question). An anchor it marks confirmed was
+   checked by LSP or a read: open only the range you edit or rely on, do not
+   re-search to verify it. A completeness or absence claim counts only when
+   labelled LSP-derived, otherwise it is a lower bound. Review and
    proof lanes read evidence themselves and do not delegate it.
 4. **Grep/Glob** — only when nothing else fits, and a labelled lower bound.
    Once grep locates a symbol, re-escalate with the now-known file+symbol.
@@ -73,10 +75,20 @@ on every later turn, so its cost grows with the length of the task.
   file was edited since; no repeated `sed -n` / `head` / `tail` slices of one
   file.
 - A search that takes more than one or two lookups goes to `code-scout`.
+  `core-implementer`, `test-author` and `docs-writer` get 4 searches (Grep,
+  or a shell `rg`/`grep`/`git grep`) since their last `code-scout`
+  dispatch; the 5th is denied twice with a pointer to `code-scout`. A
+  `code-scout` on `haiku` costs a fraction of the searches it replaces, whose
+  output would stay in your context for the rest of the step.
+- One REPL round per question, not per file: a recon script runs the search,
+  loops over the hits, cuts the functions it needs and returns a short answer
+  (`path:line` plus the lines that matter), not the raw output.
 
 On Claude, `.claude/hooks/scout_nav_guard.py` enforces this for
-`core-implementer`, `test-author`, `docs-writer` and `researcher`, and
+`core-implementer`, `test-author`, `docs-writer` and `researcher` (the
+search budget for the first three), and
 `.claude/hooks/grep_sweep_guard.py` blocks recursive shell greps;
 `.claude/hooks/view_guard.py` denies a whole view of a source or text file over
 300 lines (Read without `limit`, `cat`/`Get-Content`, wide `sed -n`/`head`/`tail`,
-or a REPL script returning the text) and answers with the file's outline.
+or a REPL script returning the text) and answers with the file's outline; one
+REPL script returns at most 600 lines of file text in total.

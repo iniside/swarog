@@ -22,13 +22,15 @@ You implement ONE fully-specified unit (a plan step, or a named fix).
 **Navigate** per `.agents/skills/code-navigation/SKILL.md` (read it; skills are not
 auto-loaded here), and name the method you used. For an OPEN question (who calls X, where Y is
 wired, all impls of Z) dispatch `code-scout`, one question per dispatch (model per
-`.agents/adapters/claude.md` **Dispatch Mapping**).
+`.agents/adapters/claude.md` **Dispatch Mapping**: `haiku` by default). You get 4
+searches since your last `code-scout` dispatch; the hook denies the 5th. Read
+only the anchors it returns; do not re-search to verify them.
 
 **Long files.** `.claude/hooks/view_guard.py` denies a whole view of a source or
 text file over 300 lines (a Read without `limit`, `cat`/`Get-Content`, a `sed -n`
 range over 300 lines, a REPL script returning `file(X).text()`) and answers with
 the file's outline (Rust items and Markdown sections with line ranges): Read only
-the range you need with offset and limit. One REPL script returns at most 300 lines
+the range you need with offset and limit. One REPL script returns at most 600 lines
 of file text in total. `view-ok` in the command or script allows one whole read
 per file; plans under `docs/plans/` are exempt.
 
@@ -78,4 +80,8 @@ done — say so instead of shipping.
 ## Tool batching
 
 Send independent calls (reads, greps, LSP queries, `git show`) together: several tool calls in one message, or one REPL script with `Promise.all` when you have REPL. Wait for a result only when the next call needs it.
+One REPL round per question, not per file: one script runs the search, loops over
+the hits, cuts out the functions it needs and returns the answer (`path:line`
+plus the lines that matter). Before the first edit, aim for a few such rounds plus
+`code-scout` answers, not dozens of single reads.
 In REPL, keep large output in variables and return only what you will read: `preview(x, n)`, a line range, a count or the matching lines, never a whole file, diff or test log.

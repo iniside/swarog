@@ -20,14 +20,14 @@ writing — a test that doesn't run the once-wrong branch is worthless.
 
 **Navigate** per `.agents/skills/code-navigation/SKILL.md` (read it; skills are not
 auto-loaded here). For an OPEN question (who calls X, where Y is wired, all impls of Z) dispatch
-`code-scout` (model per `.agents/adapters/claude.md` **Dispatch Mapping**); read a known
+`code-scout` (model per `.agents/adapters/claude.md` **Dispatch Mapping**, `haiku` by default; the hook allows 4 searches between dispatches); read a known
 file directly.
 
 **Long files.** `.claude/hooks/view_guard.py` denies a whole view of a source or
 text file over 300 lines (a Read without `limit`, `cat`/`Get-Content`, a `sed -n`
 range over 300 lines, a REPL script returning `file(X).text()`) and answers with
 the file's outline (Rust items and Markdown sections with line ranges): Read only
-the range you need with offset and limit. One REPL script returns at most 300 lines
+the range you need with offset and limit. One REPL script returns at most 600 lines
 of file text in total. `view-ok` in the command or script allows one whole read
 per file; plans under `docs/plans/` are exempt.
 

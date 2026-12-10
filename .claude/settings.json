@@ -61,7 +61,7 @@
           {
             "type": "command",
             "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/view_guard.py\"",
-            "statusMessage": "View guard: no whole views of long files, 300-line REPL budget"
+            "statusMessage": "View guard: no whole views of long files, 600-line REPL budget"
           }
         ]
       },

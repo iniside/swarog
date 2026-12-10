@@ -90,7 +90,7 @@ def write(rel, text):
 
 
 FENCE = "~" * 3
-LONG_RS = write("core/big/src/lib.rs", RUST + "\n".join(f"// filler {k}" for k in range(400)) + "\n")
+LONG_RS = write("core/big/src/lib.rs", RUST + "\n".join(f"// filler {k}" for k in range(800)) + "\n")
 OTHER_RS = write("core/big/src/other.rs", "\n".join(f"fn f{k}() {{}}" for k in range(400)) + "\n")
 SHORT_RS = write("core/big/src/short.rs", "fn small() {}\n" * 50)
 LONG_MD = write("docs/reference/guide.md", "# Guide\n\n## One\n" + "text\n" * 200 + f"## Two\n{FENCE}\n# not a heading\n{FENCE}\n"
@@ -194,7 +194,7 @@ class Read(unittest.TestCase):
 
     def test_limit_tail_short_file_and_plan_pass(self):
         self.assertIsNone(run("Read", {"file_path": LONG_RS, "offset": 1, "limit": 100}))
-        self.assertIsNone(run("Read", {"file_path": LONG_RS, "offset": 300}))
+        self.assertIsNone(run("Read", {"file_path": LONG_RS, "offset": 600}))
         self.assertIsNone(run("Read", {"file_path": SHORT_RS}))
         self.assertIsNone(run("Read", {"file_path": LONG_PLAN}))
 
@@ -300,25 +300,26 @@ class Repl(unittest.TestCase):
         self.assertIsNone(repl("await file(P).text()"))
 
     def test_script_budget(self):
-        two = f"({{a: file('{LONG_RS}').slice(1, 200), b: file('{OTHER_RS}').slice(1, 200)}})"
-        self.assertIn("about 400 lines", repl(two))
+        two = f"({{a: file('{LONG_RS}').slice(1, 200), b: file('{OTHER_RS}').slice(1, 200), c: file('{OTHER_RS}').slice(51, 300)}})"
+        self.assertIn("about 700 lines", repl(two))
+        self.assertIsNone(repl(f"({{a: file('{LONG_RS}').slice(1, 200), b: file('{OTHER_RS}').slice(1, 200)}})"))
         self.assertIsNone(repl(f"({{a: file('{LONG_RS}').slice(1, 100), b: file('{OTHER_RS}').slice(1, 100)}})"))
         self.assertIsNone(repl(two + " // view-ok"))
 
     def test_budget_counts_tools_read_and_own_range_helpers(self):
         code = (f"const show = (p, a, b) => ${BT}sed -n ${{a}},${{b}}p ${{p}}{BT}.text();\n"
-                f"({{x: show('{LONG_RS}', 1, 250), y: tools.Read({{file_path: '{OTHER_RS}', limit: 100}})}})")
-        self.assertIn("about 350 lines", repl(code))
+                f"({{x: show('{LONG_RS}', 1, 250), y: tools.Read({{file_path: '{OTHER_RS}', limit: 100}}), c: file('{OTHER_RS}').slice(51, 300)}})")
+        self.assertIn("about 650 lines", repl(code))
 
     def test_tail_from_an_offset_follows_the_read_tail_rule(self):
         total = view_guard.line_count(LONG_RS)
-        self.assertIsNone(repl(f"await file('{LONG_RS}').slice(300)"))
+        self.assertIsNone(repl(f"await file('{LONG_RS}').slice(600)"))
         self.assertIsNotNone(repl(f"await file('{LONG_RS}').slice(10)"))
-        self.assertIsNone(repl(f"tools.Read({{file_path: '{LONG_RS}', offset: 300}})"))
-        self.assertIn(f"about {total - 300 + 1 + 200} lines",
-                      repl(f"({{a: file('{LONG_RS}').slice(300), b: file('{OTHER_RS}').slice(1, 200)}})"))
-        self.assertIn(f"about {total - 300 + 1 + 200} lines",
-                      repl(f"({{a: tools.Read({{file_path: '{LONG_RS}', offset: 300}}), b: file('{OTHER_RS}').slice(1, 200)}})"))
+        self.assertIsNone(repl(f"tools.Read({{file_path: '{LONG_RS}', offset: 600}})"))
+        self.assertIn(f"about {total - 600 + 1 + 200 + 300} lines",
+                      repl(f"({{a: file('{LONG_RS}').slice(600), b: file('{OTHER_RS}').slice(1, 200), c: file('{OTHER_RS}').slice(51, 300)}})"))
+        self.assertIn(f"about {total - 600 + 1 + 200 + 300} lines",
+                      repl(f"({{a: tools.Read({{file_path: '{LONG_RS}', offset: 600}}), b: file('{OTHER_RS}').slice(1, 200), c: file('{OTHER_RS}').slice(51, 300)}})"))
 
     def test_slices_of_whole_file_text_are_counted(self):
         kept = len(view_guard.read_lines(LONG_RS)[100:1900])
@@ -327,14 +328,14 @@ class Repl(unittest.TestCase):
         self.assertIsNone(repl(f"(await file('{LONG_RS}').text()).slice(0, 2000)"))
 
     def test_budget_counts_head_of_a_file(self):
-        code = "({a: $" + BT + f"head -n 250 {LONG_RS}" + BT + f".text(), b: file('{OTHER_RS}').slice(1, 100)}})"
-        self.assertIn("about 350 lines", repl(code))
+        code = "({a: $" + BT + f"head -n 250 {LONG_RS}" + BT + f".text(), b: file('{OTHER_RS}').slice(1, 100), c: file('{OTHER_RS}').slice(51, 300)}})"
+        self.assertIn("about 650 lines", repl(code))
 
     def test_budget_counts_a_piped_tail_from_an_offset_and_long_head_flags(self):
         total = view_guard.line_count(LONG_RS)
         self.assertIn(f"about {total - 1} lines", repl("$" + BT + f"cat {LONG_RS} | tail -n +2" + BT + ".text()"))
-        code = "({a: $" + BT + f"cat {LONG_RS} | head --lines=250" + BT + f".text(), b: file('{OTHER_RS}').slice(1, 100)}})"
-        self.assertIn("about 350 lines", repl(code))
+        code = "({a: $" + BT + f"cat {LONG_RS} | head --lines=250" + BT + f".text(), b: file('{OTHER_RS}').slice(1, 100), c: file('{OTHER_RS}').slice(51, 300)}})"
+        self.assertIn("about 650 lines", repl(code))
 
     def test_every_read_and_shell_call_form_is_judged(self):
         """Each form a script can read a file through: returned whole it is denied, cut it passes."""
@@ -362,8 +363,8 @@ class Repl(unittest.TestCase):
             with self.subTest(form=name, case="processed"):
                 self.assertIsNone(repl(whole + ".length"))
                 self.assertIsNone(repl(whole + ".slice(0, 200)"))
-        self.assertIn("about 400 lines", repl(f"({{a: tools['Read']({{file_path: '{LONG_RS}', limit: 200}}), "
-                                              f"b: $('sed -n 1,200p {OTHER_RS}').text()}})"))
+        self.assertIn("about 700 lines", repl(f"({{a: tools['Read']({{file_path: '{LONG_RS}', limit: 200}}), "
+                                              f"b: $('sed -n 1,200p {OTHER_RS}').text(), c: file('{OTHER_RS}').slice(51, 300)}})"))
 
     def test_lookalike_calls_are_not_sites(self):
         for code in (f"const s = \"Read({{file_path: '{LONG_RS}'}})\";\ns",
