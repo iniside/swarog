@@ -65,13 +65,15 @@ async fn count(pool: &PgPool, sql: &'static str, key: &str) -> i64 {
     sqlx::query_scalar(sql).bind(key).fetch_one(pool).await.unwrap()
 }
 
-/// How many repositories hold a comment or reviewer row of `player_id` that still carries a handle.
+/// How many repositories hold a comment or reviewer row of `player_id` that still carries a handle,
+/// or a merge request `player_id` closed or merged.
 async fn handle_repositories(pool: &PgPool, player_id: &str) -> i64 {
     count(
         pool,
         "SELECT count(DISTINCT repository) FROM review.merge_requests WHERE id IN \
            (SELECT merge_request_id FROM review.comments WHERE author_id = $1 AND author_handle <> '' \
-            UNION SELECT merge_request_id FROM review.reviewers WHERE player_id = $1 AND handle <> '')",
+            UNION SELECT merge_request_id FROM review.reviewers WHERE player_id = $1 AND handle <> '') \
+            OR closed_by_id = $1 OR merged_by_id = $1",
         player_id,
     )
     .await
@@ -222,6 +224,65 @@ async fn a_player_purge_deletes_their_requests_and_marks_and_clears_their_handle
         assert_eq!(files(&viewed_page(&f, &author, &other.id, "", 0).await.unwrap()), vec!["src/a.rs"]);
         assert!(player_swept(&p, &gone).await);
         assert_eq!(sweep(&f, &p, MRS_PER_FIRE).await, 0, "a swept player is not swept again");
+    })
+    .await;
+}
+
+/// The closer and merger columns name a player who wrote no comment or reviewer row: the sweep
+/// still reaches their repository and clears both ids and handles, and leaves another player's.
+#[tokio::test]
+async fn a_player_purge_clears_them_as_closer_and_merger() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let p = pool.clone();
+    let (gone, kept) = (player(), player());
+    with_purge_cleanup(&pool, vec![repository.clone()], vec![gone.clone()], async move {
+        let _purges = PURGES.lock().await;
+        f.authz.grant_read(&gone, &repository);
+        f.directory.insert(&gone, "Gus#0003");
+        f.authz.grant_read(&kept, &repository);
+        f.directory.insert(&kept, "Kim#0005");
+        let author = reader(&f, &repository, "Ann#0001");
+        let closed = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        let merged = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        let bystander = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        f.svc.close(Identity::player(&gone), closed.id.clone()).await.unwrap();
+        f.svc.close(Identity::player(&kept), bystander.id.clone()).await.unwrap();
+        sqlx::query(
+            "UPDATE review.merge_requests SET state = 'merged', merged_at = now(), merged_by_id = $2, \
+             merged_by_handle = 'Gus#0003' WHERE id = $1::uuid",
+        )
+        .bind(&merged.id)
+        .bind(&gone)
+        .execute(&p)
+        .await
+        .unwrap();
+        assert_eq!(handle_repositories(&p, &gone).await, 1);
+
+        player_deleted(&f, &p, &gone).await;
+        assert!(sweep(&f, &p, MRS_PER_FIRE).await >= 1);
+        assert!(player_swept(&p, &gone).await);
+        let who: Vec<(String, Option<String>, String, Option<String>, String)> = sqlx::query_as(
+            "SELECT id::text, closed_by_id, closed_by_handle, merged_by_id, merged_by_handle \
+             FROM review.merge_requests WHERE repository = $1 ORDER BY id",
+        )
+        .bind(&repository)
+        .fetch_all(&p)
+        .await
+        .unwrap();
+        for (id, closed_by_id, closed_by_handle, merged_by_id, merged_by_handle) in who {
+            if id == bystander.id {
+                assert_eq!((closed_by_id, closed_by_handle), (Some(kept.clone()), "Kim#0005".to_string()), "another closer stays");
+            } else {
+                assert_eq!((closed_by_id, closed_by_handle.as_str()), (None, ""), "{id}");
+            }
+            assert_eq!((merged_by_id, merged_by_handle.as_str()), (None, ""), "{id}");
+        }
+        let view = f.svc.get(Identity::player(&author), closed.id.clone(), String::new(), 0).await.unwrap();
+        assert_eq!(view.merge_request.closed_by_handle, "");
+        assert!(!view.merge_request.closed_at.is_empty(), "the close time stays");
+        assert_eq!(handle_repositories(&p, &gone).await, 0);
     })
     .await;
 }
@@ -507,6 +568,7 @@ async fn a_write_by_a_purged_player_is_refused() {
             body: "in flight",
             file: "",
             line: 0,
+            side: "",
             revision: "",
             thread_root: None,
         };

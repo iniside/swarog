@@ -211,7 +211,7 @@ async fn commented_reads_the_reviewers_and_draft_under_the_row_lock() {
             let svc = f.svc.clone();
             let (id, who) = (mr.id.clone(), Identity::player(&author));
             tokio::spawn(async move {
-                svc.comment(who, id, "x".into(), String::new(), 0, String::new(), String::new()).await
+                svc.comment(who, id, "x".into(), String::new(), 0, String::new(), String::new(), String::new()).await
             })
         };
         wait_blocked_by(&p, changer, &commenting, "the comment").await;

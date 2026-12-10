@@ -95,6 +95,12 @@ pub const REVIEWER_APPROVED: &str = "approved";
 /// [`Reviewer::state`] after a [`VERDICT_REQUEST_CHANGES`] review.
 pub const REVIEWER_CHANGES_REQUESTED: &str = "changes_requested";
 
+/// [`ReviewComment::side`] of a line comment on the old (target) side of the diff.
+pub const SIDE_OLD: &str = "old";
+
+/// [`ReviewComment::side`] of a line comment on the new (source) side of the diff.
+pub const SIDE_NEW: &str = "new";
+
 /// [`Player::review`] verdict that approves.
 pub const VERDICT_APPROVE: &str = "approve";
 
@@ -107,7 +113,11 @@ pub const VERDICT_REQUEST_CHANGES: &str = "request_changes";
 /// follows pushes to the source branch until the merge request is merged. `draft` is `1`
 /// for a draft, else `0`. `author_handle` is a snapshot taken at create and is empty once
 /// the author's account is deleted. Timestamps are RFC3339; `merged_at` is empty unless
-/// [`STATE_MERGED`].
+/// [`STATE_MERGED`]. `closed_by_handle` and `closed_at` name who closed it and when, empty unless
+/// [`STATE_CLOSED`] (a reopen clears them). `merged_by_handle` is the handle of the player whose push
+/// of the target branch merged it, empty when the merge was found otherwise or the pusher is unknown.
+/// The handles are snapshots, empty once the account is deleted. `comment_count` counts every
+/// comment of the merge request, replies included.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergeRequest {
     pub id: String,
@@ -127,6 +137,10 @@ pub struct MergeRequest {
     pub created_at: String,
     pub updated_at: String,
     pub merged_at: String,
+    pub closed_by_handle: String,
+    pub closed_at: String,
+    pub merged_by_handle: String,
+    pub comment_count: i64,
 }
 
 /// One page of [`Player::list`], newest first. `next_cursor` is opaque and EMPTY when the
@@ -149,8 +163,8 @@ pub struct Reviewer {
 
 /// A comment. A top-level comment has an empty `thread_root`; a reply names its thread's
 /// top-level comment. `file` is empty for a comment on the whole merge request; `line` is
-/// `0` for none, else 1-based; `revision` is the signature the comment was written
-/// against, empty for none. `resolved` is `1` on a resolved top-level comment, else `0`.
+/// `0` for none, else 1-based; `side` is [`SIDE_OLD`] or [`SIDE_NEW`] on a line comment, empty
+/// otherwise; `revision` is the signature the comment was written against, empty for none. `resolved` is `1` on a resolved top-level comment, else `0`.
 /// `author_handle` is a snapshot, empty once the account is deleted (the comment stays).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewComment {
@@ -160,6 +174,7 @@ pub struct ReviewComment {
     pub body: String,
     pub file: String,
     pub line: i64,
+    pub side: String,
     pub revision: String,
     pub thread_root: String,
     pub resolved: i64,
@@ -278,7 +293,8 @@ pub trait Player: Send + Sync {
         -> Result<Vec<Reviewer>, Error>;
 
     /// Adds a comment. `file`, `line` and `revision` are optional (empty, `0`, empty); a
-    /// `line` needs a `file` and a negative `line` is Invalid. `thread_root` names a
+    /// `line` needs a `file` and a negative `line` is Invalid. A `line` above `0` needs `side`
+    /// [`SIDE_OLD`] or [`SIDE_NEW`]; `line` `0` needs an empty `side`; anything else is Invalid. `thread_root` names a
     /// top-level comment of THIS merge request to reply to (another merge request's, or a
     /// reply, is Invalid); empty starts a thread. Only an open merge request takes comments;
     /// a closed or merged one is [`opsapi::Status::Conflict`]. `@Name#1234` handles in
@@ -293,6 +309,7 @@ pub trait Player: Send + Sync {
         body: String,
         file: String,
         line: i64,
+        side: String,
         revision: String,
         thread_root: String,
     ) -> Result<ReviewComment, Error>;

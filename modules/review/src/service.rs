@@ -13,7 +13,7 @@ use reviewapi::{
     DEFAULT_PAGE_LIMIT, LORE_ID_LEN, MAX_BODY_BYTES, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_FILE_BYTES,
     MAX_ID_BYTES, MAX_LABELS, MAX_LABEL_BYTES, MAX_PAGE_LIMIT, MAX_REVIEWERS, MAX_TITLE_BYTES,
     MAX_VIEWED_CURSOR_BYTES, MAX_VIEWED_FILES, REVIEWER_APPROVED, REVIEWER_CHANGES_REQUESTED, REVISION_LEN,
-    STATE_CLOSED, STATE_MERGED, STATE_OPEN, VERDICT_APPROVE, VERDICT_REQUEST_CHANGES,
+    SIDE_NEW, SIDE_OLD, STATE_CLOSED, STATE_MERGED, STATE_OPEN, VERDICT_APPROVE, VERDICT_REQUEST_CHANGES,
 };
 use sqlx::{PgPool, Postgres, Transaction};
 
@@ -324,7 +324,7 @@ impl Service {
         self.revisions.get().expect("review.init must resolve lore before any op")
     }
 
-    fn directory(&self) -> &Arc<dyn Directory> {
+    pub(crate) fn directory(&self) -> &Arc<dyn Directory> {
         self.directory.get().expect("review.init must resolve the accounts directory before any op")
     }
 
@@ -719,6 +719,7 @@ impl Player for Service {
         body: String,
         file: String,
         line: i64,
+        side: String,
         revision: String,
         thread_root: String,
     ) -> Result<ReviewComment, Error> {
@@ -731,6 +732,12 @@ impl Player for Service {
         }
         if line > 0 && file.is_empty() {
             return Err(Error::invalid("a line needs a file"));
+        }
+        if line > 0 && side != SIDE_OLD && side != SIDE_NEW {
+            return Err(Error::invalid(format!("a line needs side {SIDE_OLD:?} or {SIDE_NEW:?}")));
+        }
+        if line == 0 && !side.is_empty() {
+            return Err(Error::invalid("a side needs a line"));
         }
         if !revision.is_empty() {
             check_revision(&revision)?;
@@ -752,6 +759,7 @@ impl Player for Service {
             body: &body,
             file: &file,
             line,
+            side: &side,
             revision: &revision,
             thread_root: thread_root.as_deref(),
         };
@@ -772,6 +780,7 @@ impl Player for Service {
             draft,
             reviewer_ids,
             mentioned_ids,
+            side: comment.side.clone(),
         };
         self.bus
             .emit_tx(AnyTx::new(&mut *tx), &reviewevents::COMMENTED, &event)
@@ -821,6 +830,7 @@ impl Player for Service {
                 body: &body,
                 file: "",
                 line: 0,
+                side: "",
                 revision: "",
                 thread_root: None,
             };
@@ -909,7 +919,7 @@ impl Player for Service {
         let actor_handle = self.handle_of(&caller).await?;
 
         let mut tx = self.begin_write(&merge_request, None, &[]).await?;
-        let closed = self.store.set_state_tx(&mut tx, &id, STATE_CLOSED).await.map_err(internal)?;
+        let closed = self.store.close_tx(&mut tx, &id, &caller, &actor_handle).await.map_err(internal)?;
         let event = reviewevents::Closed {
             merge_request_id: id,
             repository: closed.repository.clone(),
@@ -940,7 +950,7 @@ impl Player for Service {
         };
         // Target pushes while the request was closed were not checked.
         self.store
-            .queue_merge_check_tx(&mut tx, &reopened.repository, &reopened.target_branch, &reopened.base_head, "")
+            .queue_merge_check_tx(&mut tx, &reopened.repository, &reopened.target_branch, &reopened.base_head, "", None)
             .await
             .map_err(internal)?;
         let event = reviewevents::Reopened {

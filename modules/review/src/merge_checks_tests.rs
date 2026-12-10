@@ -12,6 +12,19 @@ use crate::merge_checks::{backoff, on_branch_pushed, run_pass, supervise, Livene
 static PASSES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn push(f: &Fixture, pool: &PgPool, repository: &str, branch: &str, previous_head: &str, head: &str) {
+    push_by(f, pool, repository, branch, previous_head, head, None).await;
+}
+
+/// A push `pushed_by` names, as lore's push hint does.
+async fn push_by(
+    f: &Fixture,
+    pool: &PgPool,
+    repository: &str,
+    branch: &str,
+    previous_head: &str,
+    head: &str,
+    pushed_by: Option<&str>,
+) {
     let mut tx = pool.begin().await.unwrap();
     let event = loreevents::BranchPushed {
         repository: repository.to_string(),
@@ -19,7 +32,7 @@ async fn push(f: &Fixture, pool: &PgPool, repository: &str, branch: &str, previo
         branch_name: format!("branch-{branch}"),
         previous_head: previous_head.to_string(),
         head: head.to_string(),
-        pushed_by: None,
+        pushed_by: pushed_by.map(str::to_string),
         revision_number: None,
     };
     let delivery = Delivery { event_id: "review-test", tx: AnyTx::new(&mut *tx) };
@@ -61,6 +74,27 @@ async fn make_due(pool: &PgPool, repository: &str) {
         .execute(pool)
         .await
         .unwrap();
+}
+
+/// The stored merger id and handle of merge request `id`.
+async fn merged_by(pool: &PgPool, id: &str) -> (Option<String>, String) {
+    sqlx::query_as("SELECT merged_by_id, merged_by_handle FROM review.merge_requests WHERE id = $1::uuid")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// The `pushed_by` of `repository`'s queued checks into `target`, oldest first.
+async fn pushers(pool: &PgPool, repository: &str, target: &str) -> Vec<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT pushed_by FROM review.merge_checks WHERE repository = $1 AND target_branch = $2 ORDER BY created_at",
+    )
+    .bind(repository)
+    .bind(target)
+    .fetch_all(pool)
+    .await
+    .unwrap()
 }
 
 async fn stored(f: &Fixture, id: &str) -> MergeRequest {
@@ -130,20 +164,28 @@ async fn a_target_push_marks_the_matching_request_merged_and_emits_once() {
         let mr = open_request(&f, &repository, &source, &target).await;
         let unmerged = open_request(&f, &repository, &other, &target).await;
         f.lore.merged.lock().unwrap().push(head_of(&source));
+        let pusher = player();
+        f.directory.insert(&pusher, "Pia#0007");
 
-        push(&f, &p, &repository, &target, &rev('a'), &rev('b')).await;
+        push_by(&f, &p, &repository, &target, &rev('a'), &rev('b'), Some(&pusher)).await;
         assert_eq!(checks(&p, &repository, &target).await, vec![(rev('a'), rev('b'), 0, true)]);
+        assert_eq!(pushers(&p, &repository, &target).await, vec![Some(pusher.clone())], "the target push row names its pusher");
         assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 1, truncated: false }]);
         assert_eq!(calls(&f), vec![(rev('b'), rev('a'), 2)], "walks the pushed range with every open source head");
 
         let merged = stored(&f, &mr.id).await;
         assert_eq!(merged.state, "merged");
         assert!(!merged.merged_at.is_empty());
+        assert_eq!(merged.merged_by_handle, "Pia#0007", "merged-by is the pusher of the push that merged");
+        assert_eq!(merged_by(&p, &mr.id).await, (Some(pusher.clone()), "Pia#0007".to_string()));
         assert_eq!(stored(&f, &unmerged.id).await.state, STATE_OPEN, "a source the target does not hold stays open");
+        assert_eq!(merged_by(&p, &unmerged.id).await, (None, String::new()));
         let events = events_of(&p, "review.merged", &mr.id).await;
         assert_eq!(events.len(), 1);
         assert_eq!(events[0]["source_head"].as_str(), Some(head_of(&source).as_str()));
         assert_eq!(events[0]["target_head"].as_str(), Some(rev('b').as_str()));
+        assert_eq!(events[0]["merged_by_id"].as_str(), Some(pusher.as_str()));
+        assert_eq!(events[0]["merged_by_handle"].as_str(), Some("Pia#0007"));
         assert!(checks(&p, &repository, &target).await.is_empty(), "a finished check is gone");
 
         push(&f, &p, &repository, &target, &rev('b'), &rev('c')).await;
@@ -293,14 +335,18 @@ async fn a_source_push_after_the_target_push_still_ends_merged() {
         let _serial = PASSES.lock().await;
         let mr = open_request(&f, &repository, &source, &target).await;
         f.lore.merged.lock().unwrap().push(rev('e'));
+        let (target_pusher, source_pusher) = (player(), player());
+        f.directory.insert(&target_pusher, "Tia#0008");
+        f.directory.insert(&source_pusher, "Sol#0009");
 
-        push(&f, &p, &repository, &target, &rev('a'), &rev('b')).await;
+        push_by(&f, &p, &repository, &target, &rev('a'), &rev('b'), Some(&target_pusher)).await;
         assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 0, truncated: false }]);
         assert_eq!(stored(&f, &mr.id).await.state, STATE_OPEN, "the target holds a newer source head than the stored one");
 
-        push(&f, &p, &repository, &source, &head_of(&source), &rev('e')).await;
+        push_by(&f, &p, &repository, &source, &head_of(&source), &rev('e'), Some(&source_pusher)).await;
         assert_eq!(stored(&f, &mr.id).await.source_head, rev('e'));
         assert_eq!(checks(&p, &repository, &target).await, vec![(mr.base_head.clone(), String::new(), 0, true)]);
+        assert_eq!(pushers(&p, &repository, &target).await, vec![None], "a source push row credits nobody");
         f.lore.heads.lock().unwrap().insert(target.clone(), rev('c'));
         assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 1, truncated: false }]);
         assert_eq!(calls(&f).last().cloned(), Some((rev('c'), mr.base_head.clone(), 1)), "the target's head at check time");
@@ -308,6 +354,45 @@ async fn a_source_push_after_the_target_push_still_ends_merged() {
         let events = events_of(&p, "review.merged", &mr.id).await;
         assert_eq!(events.len(), 1);
         assert_eq!(events[0]["target_head"].as_str(), Some(rev('c').as_str()));
+        assert_eq!(events[0]["merged_by_id"], serde_json::Value::Null, "the source author is not the merger");
+        assert_eq!(events[0]["merged_by_handle"].as_str(), Some(""));
+        assert_eq!(merged_by(&p, &mr.id).await, (None, String::new()));
+        assert_eq!(stored(&f, &mr.id).await.merged_by_handle, "");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_unnamed_push_merges_with_no_merger_and_a_failed_lookup_keeps_only_the_id() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, first, second, target) = (lore_id(), lore_id(), lore_id(), lore_id());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        let _serial = PASSES.lock().await;
+        let unnamed = open_request(&f, &repository, &first, &target).await;
+        let unresolved = open_request(&f, &repository, &second, &target).await;
+
+        f.lore.merged.lock().unwrap().push(head_of(&first));
+        push(&f, &p, &repository, &target, &rev('a'), &rev('b')).await;
+        assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 1, truncated: false }]);
+        assert_eq!(stored(&f, &unnamed.id).await.state, "merged");
+        assert_eq!(merged_by(&p, &unnamed.id).await, (None, String::new()), "a push naming no pusher credits nobody");
+        let events = events_of(&p, "review.merged", &unnamed.id).await;
+        assert_eq!((events[0]["merged_by_id"].clone(), events[0]["merged_by_handle"].clone()), (serde_json::Value::Null, "".into()));
+
+        let pusher = player();
+        f.directory.insert(&pusher, "Pia#0007");
+        *f.directory.down.lock().unwrap() = true;
+        f.lore.merged.lock().unwrap().push(head_of(&second));
+        push_by(&f, &p, &repository, &target, &rev('b'), &rev('c'), Some(&pusher)).await;
+        let outcome = pass(&f, &repository).await;
+        *f.directory.down.lock().unwrap() = false;
+        assert_eq!(outcome, vec![Outcome::Done { merged: 1, truncated: false }], "a directory outage never holds a merge back");
+        assert_eq!(merged_by(&p, &unresolved.id).await, (Some(pusher.clone()), String::new()), "the id stays without its handle");
+        let events = events_of(&p, "review.merged", &unresolved.id).await;
+        assert_eq!(events[0]["merged_by_id"].as_str(), Some(pusher.as_str()));
+        assert_eq!(events[0]["merged_by_handle"].as_str(), Some(""));
     })
     .await;
 }

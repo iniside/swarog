@@ -90,11 +90,19 @@ fn a_retained_payload_without_the_additive_fields_parses_with_defaults() {
         let object = value.as_object_mut().expect("payload is an object");
         match topic {
             "review.commented" => {
-                for key in ["draft", "reviewer_ids", "mentioned_ids"] {
+                for key in ["draft", "reviewer_ids", "mentioned_ids", "side"] {
                     object.remove(key).expect("sampled");
                 }
                 let parsed: crate::Commented = serde_json::from_value(value).expect("old commented parses");
                 assert_eq!((parsed.draft, parsed.reviewer_ids.len(), parsed.mentioned_ids.len()), (0, 0, 0));
+                assert_eq!(parsed.side, "");
+            }
+            "review.merged" => {
+                for key in ["merged_by_id", "merged_by_handle"] {
+                    object.remove(key).expect("sampled");
+                }
+                let parsed: crate::Merged = serde_json::from_value(value).expect("old merged parses");
+                assert_eq!((parsed.merged_by_id, parsed.merged_by_handle.as_str()), (None, ""));
             }
             "review.reviewed" => {
                 object.remove("mentioned_ids").expect("sampled");

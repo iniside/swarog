@@ -46,6 +46,9 @@ use tokio::task::JoinHandle;
 /// A repository tombstone whose rows are gone is stamped `swept_at` and kept, or deleted when
 /// `clear_after_sweep` (the repository was registered again). A `repository_generations` row is never
 /// deleted: `create` compares it to refuse an insert under a registration it did not check access in.
+/// `closed_by_*` and `closed_at` are written by `close` and cleared by `reopen`; `merged_by_*` name the
+/// pusher of the target push a merge was found in (a `merge_checks` row's `pushed_by`, set only on a
+/// target push row), NULL and empty otherwise. `comments.side` is `old` or `new` on a line comment.
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS review;
 CREATE TABLE IF NOT EXISTS review.merge_requests (
@@ -66,6 +69,11 @@ CREATE TABLE IF NOT EXISTS review.merge_requests (
     created_at    timestamptz NOT NULL DEFAULT clock_timestamp(),
     updated_at    timestamptz NOT NULL DEFAULT clock_timestamp(),
     merged_at     timestamptz,
+    closed_by_id  text,
+    closed_by_handle text NOT NULL DEFAULT '',
+    closed_at     timestamptz,
+    merged_by_id  text,
+    merged_by_handle text NOT NULL DEFAULT '',
     CONSTRAINT merge_requests_state_check CHECK (state IN ('open','closed','merged')),
     CONSTRAINT merge_requests_branches_differ CHECK (source_branch <> target_branch)
 );
@@ -86,6 +94,7 @@ CREATE TABLE IF NOT EXISTS review.comments (
     body             text NOT NULL,
     file             text NOT NULL,
     line             bigint NOT NULL,
+    side             text NOT NULL DEFAULT '',
     revision         text NOT NULL,
     thread_root      uuid REFERENCES review.comments (id) ON DELETE CASCADE,
     resolved         boolean NOT NULL DEFAULT false,
@@ -107,6 +116,7 @@ CREATE TABLE IF NOT EXISTS review.merge_checks (
     merge_request_id uuid,
     expected_pushes bigint,
     claim         uuid,
+    pushed_by     text,
     attempts      int NOT NULL DEFAULT 0,
     not_before    timestamptz NOT NULL DEFAULT now(),
     created_at    timestamptz NOT NULL DEFAULT now(),
@@ -130,6 +140,44 @@ CREATE TABLE IF NOT EXISTS review.repository_generations (
 
 pub(crate) fn internal<E: std::fmt::Display>(e: E) -> opsapi::Error {
     opsapi::Error::internal(e.to_string())
+}
+
+/// The columns added to a table after its first release, which `CREATE TABLE IF NOT EXISTS`
+/// never adds to an older table.
+const ADDED_COLUMNS: [(&str, &str); 7] = [
+    ("merge_requests", "closed_by_id"),
+    ("merge_requests", "closed_by_handle"),
+    ("merge_requests", "closed_at"),
+    ("merge_requests", "merged_by_id"),
+    ("merge_requests", "merged_by_handle"),
+    ("merge_checks", "pushed_by"),
+    ("comments", "side"),
+];
+
+/// Refuses an existing `{schema}` table without one of [`ADDED_COLUMNS`]. An absent table
+/// passes; the DDL creates it.
+async fn refuse_stale_tables(pool: &sqlx::PgPool, schema: &str) -> anyhow::Result<()> {
+    for (table, column) in ADDED_COLUMNS {
+        let stale: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM information_schema.tables \
+                             WHERE table_schema = $1 AND table_name = $2) \
+                AND NOT EXISTS (SELECT 1 FROM information_schema.columns \
+                                 WHERE table_schema = $1 AND table_name = $2 \
+                                   AND column_name = $3)",
+        )
+        .bind(schema)
+        .bind(table)
+        .bind(column)
+        .fetch_one(pool)
+        .await?;
+        if stale {
+            anyhow::bail!(
+                "review: {schema}.{table} has no {column} column. \
+                 Remedy: DROP SCHEMA {schema} CASCADE; and reboot."
+            );
+        }
+    }
+    Ok(())
 }
 
 pub struct Review {
@@ -182,6 +230,7 @@ impl Module for Review {
 
     async fn migrate(&self, ctx: &Context) -> anyhow::Result<()> {
         let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("review requires a DB pool"))?;
+        refuse_stale_tables(pool, "review").await?;
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
             .index(

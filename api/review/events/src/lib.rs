@@ -62,8 +62,9 @@ pub struct Updated {
 }
 
 /// A comment was added. `thread_root` is empty for a top-level comment; `file` is empty and
-/// `line` is `0` when the comment names none; `revision` is the signature the comment was
-/// written against, empty for none. A review's body is not a comment event: it rides
+/// `line` is `0` when the comment names none; `side` is `reviewapi`'s `SIDE_OLD` or `SIDE_NEW` on
+/// a line comment, empty otherwise (and on an event written before it existed); `revision` is the
+/// signature the comment was written against, empty for none. A review's body is not a comment event: it rides
 /// [`Reviewed`]. `draft` and `reviewer_ids` are the merge request's at the comment's commit;
 /// `mentioned_ids` are the players the body mentions by handle who may read the repository,
 /// never the actor.
@@ -87,6 +88,8 @@ pub struct Commented {
     pub reviewer_ids: Vec<String>,
     #[serde(default)]
     pub mentioned_ids: Vec<String>,
+    #[serde(default)]
+    pub side: String,
 }
 
 /// A reviewer gave a verdict, `reviewapi::VERDICT_APPROVE` or
@@ -132,7 +135,10 @@ pub struct Reopened {
 }
 
 /// The target branch's head `target_head` contains the merge request's `source_head`. No
-/// player acted, so there is no actor.
+/// player acted, so there is no actor; `merged_by_id` is the player whose push of the target
+/// branch the merge was found in and `merged_by_handle` their handle snapshot, `None` and empty
+/// when the merge was found otherwise, the push named no pusher or the event predates them (the
+/// handle is also empty when the directory lookup failed).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Merged {
     pub merge_request_id: String,
@@ -142,6 +148,10 @@ pub struct Merged {
     pub target_branch: String,
     pub source_head: String,
     pub target_head: String,
+    #[serde(default)]
+    pub merged_by_id: Option<String>,
+    #[serde(default)]
+    pub merged_by_handle: String,
 }
 
 /// `MinRetention { days: 30 }` matches `AUDIT_RETENTION_DAYS`'s default: the log is the
@@ -238,6 +248,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 draft: 0,
                 reviewer_ids: vec!["player-2".to_string(), "player-3".to_string()],
                 mentioned_ids: vec!["player-4".to_string()],
+                side: "new".to_string(),
             })
             .expect("Commented serializes to json"),
         ),
@@ -295,6 +306,8 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 target_branch: "22222222222222222222222222222222".to_string(),
                 source_head: "a".repeat(64),
                 target_head: "b".repeat(64),
+                merged_by_id: Some("player-2".to_string()),
+                merged_by_handle: "Bob#5678".to_string(),
             })
             .expect("Merged serializes to json"),
         ),

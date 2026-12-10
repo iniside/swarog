@@ -282,7 +282,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
 
     // ---- [RV2] a comment by the reviewer ---------------------------------------------------
     let (comment_code, comment_body) = friends_call(ctx, front, &b.token, Method::POST, &format!("/review/merge-requests/{mr1}/comments"),
-        Some(json!({ "body": "Check the lighting here", "file": "Content/Maps/Splitproof.umap", "line": 7, "revision": hex(&s1.0), "thread_root": "" }))).await?;
+        Some(json!({ "body": "Check the lighting here", "file": "Content/Maps/Splitproof.umap", "line": 7, "side": "new", "revision": hex(&s1.0), "thread_root": "" }))).await?;
     let comment = text(&comment_body, "/id").to_string();
     let comment_row: Option<(String, String, String, i64, String)> = sqlx::query_as(
         "SELECT author_id, author_handle, file, line, revision FROM review.comments WHERE id::text = $1 AND merge_request_id::text = $2",
@@ -435,7 +435,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     // A's inbox free of it. B is no reviewer of MR2, so B's one row comes from the mention alone.
     let mention = format!("@{} can you check the lighting?", b.handle);
     let (mention_code, mention_body) = friends_call(ctx, front, &a.token, Method::POST, &format!("/review/merge-requests/{mr2}/comments"),
-        Some(json!({ "body": &mention, "file": "", "line": 0, "revision": "", "thread_root": "" }))).await?;
+        Some(json!({ "body": &mention, "file": "", "line": 0, "side": "", "revision": "", "thread_root": "" }))).await?;
     let mention_comment = text(&mention_body, "/id").to_string();
     let commented_all = poll_events(pool, "review.commented", &repo, 2).await?;
     let mention_event = commented_all.iter().find(|(_, e)| !mention_comment.is_empty() && text(e, "/comment_id") == mention_comment);

@@ -53,7 +53,7 @@ pub(crate) fn on_branch_pushed<'a>(
     Box::pin(async move {
         let conn = delivery.tx.downcast::<PgConnection>()?;
         svc.store
-            .track_push_tx(conn, &e.repository, &e.branch, &e.previous_head, &e.head)
+            .track_push_tx(conn, &e.repository, &e.branch, &e.previous_head, &e.head, e.pushed_by.as_deref())
             .await
             .map_err(BusError::transport)
     })
@@ -166,7 +166,7 @@ async fn recheck_source(svc: &Service, check: &MergeCheck, id: &str, expected: i
         if state.as_deref() == Some(STATE_OPEN) {
             let (target, base) = (&merge_request.target_branch, &merge_request.base_head);
             svc.store
-                .queue_merge_check_tx(&mut tx, &check.repository, target, base, "")
+                .queue_merge_check_tx(&mut tx, &check.repository, target, base, "", None)
                 .await
                 .map_err(internal)?;
         }
@@ -255,10 +255,15 @@ async fn retry(svc: &Service, check: &MergeCheck, e: Error) -> Result<Outcome, E
 
 /// Marks merged the open merge requests whose source head is in `heads` and emits `review.merged`
 /// for each, in one transaction under the repository's lock, so a purged repository is never marked.
+/// The check's pusher is credited; their handle is read before the transaction opens.
 async fn mark_merged(svc: &Service, check: &MergeCheck, head: &str, heads: &[String]) -> Result<usize, Error> {
     if heads.is_empty() {
         return Ok(0);
     }
+    let merged_by_handle = match &check.pushed_by {
+        Some(pusher) => pusher_handle(svc, pusher).await,
+        None => String::new(),
+    };
     let mut tx = svc.store.pool.begin().await.map_err(internal)?;
     svc.store.lock_repository_tx(&mut tx, &check.repository).await.map_err(internal)?;
     if svc.store.repository_purged_tx(&mut tx, &check.repository).await.map_err(internal)? {
@@ -266,7 +271,14 @@ async fn mark_merged(svc: &Service, check: &MergeCheck, head: &str, heads: &[Str
     }
     let marked = svc
         .store
-        .mark_merged_tx(&mut tx, &check.repository, &check.target_branch, heads)
+        .mark_merged_tx(
+            &mut tx,
+            &check.repository,
+            &check.target_branch,
+            heads,
+            check.pushed_by.as_deref(),
+            &merged_by_handle,
+        )
         .await
         .map_err(internal)?;
     for merge_request in &marked {
@@ -278,6 +290,8 @@ async fn mark_merged(svc: &Service, check: &MergeCheck, head: &str, heads: &[Str
             target_branch: merge_request.target_branch.clone(),
             source_head: merge_request.source_head.clone(),
             target_head: head.to_string(),
+            merged_by_id: check.pushed_by.clone(),
+            merged_by_handle: merged_by_handle.clone(),
         };
         svc.bus
             .emit_tx(AnyTx::new(&mut *tx), &reviewevents::MERGED, &event)
@@ -286,6 +300,27 @@ async fn mark_merged(svc: &Service, check: &MergeCheck, head: &str, heads: &[Str
     }
     tx.commit().await.map_err(internal)?;
     Ok(marked.len())
+}
+
+/// The handle of `pusher`, empty when the directory does not know them or cannot answer: a merge
+/// is marked without the handle rather than waiting on accounts.
+async fn pusher_handle(svc: &Service, pusher: &str) -> String {
+    let asked = svc.directory().players_by_id(vec![pusher.to_string()]);
+    match tokio::time::timeout(CALL_TIMEOUT, asked).await {
+        Ok(Ok(summaries)) => summaries
+            .into_iter()
+            .find(|s| s.player_id.eq_ignore_ascii_case(pusher))
+            .map(|s| s.handle)
+            .unwrap_or_default(),
+        Ok(Err(e)) => {
+            tracing::warn!(%pusher, error = %e.msg, "review: the pusher's handle lookup failed; merged-by keeps only the id");
+            String::new()
+        }
+        Err(_) => {
+            tracing::warn!(%pusher, "review: the pusher's handle lookup timed out; merged-by keeps only the id");
+            String::new()
+        }
+    }
 }
 
 /// The worker's `/readyz` state: red only once the loop died while the module was running.

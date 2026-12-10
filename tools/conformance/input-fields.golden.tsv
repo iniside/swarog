@@ -216,6 +216,7 @@ review.comment	body	external
 review.comment	file	external
 review.comment	merge_request_id	external
 review.comment	revision	external
+review.comment	side	external
 review.comment	thread_root	external
 review.create	description	external
 review.create	labels	external

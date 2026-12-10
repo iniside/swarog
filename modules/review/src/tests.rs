@@ -897,7 +897,7 @@ async fn get_pages_comments_oldest_first() {
         let mr = create_plain(&f, &author, &repository, &source, &target).await.unwrap();
         for body in ["one", "two", "three"] {
             f.svc
-                .comment(Identity::player(&author), mr.id.clone(), body.into(), String::new(), 0, String::new(), String::new())
+                .comment(Identity::player(&author), mr.id.clone(), body.into(), String::new(), 0, String::new(), String::new(), String::new())
                 .await
                 .unwrap();
         }
@@ -941,6 +941,17 @@ async fn set_state(pool: &PgPool, merge_request_id: &str, state: &str) {
         .unwrap();
 }
 
+/// The stored closer id, closer handle and whether `closed_at` is set.
+async fn closed_by(pool: &PgPool, merge_request_id: &str) -> (Option<String>, String, bool) {
+    sqlx::query_as(
+        "SELECT closed_by_id, closed_by_handle, closed_at IS NOT NULL FROM review.merge_requests WHERE id = $1::uuid",
+    )
+    .bind(merge_request_id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
 async fn comment_count(pool: &PgPool, merge_request_id: &str) -> i64 {
     sqlx::query_scalar("SELECT count(*) FROM review.comments WHERE merge_request_id = $1::uuid")
         .bind(merge_request_id)
@@ -958,6 +969,7 @@ async fn comment_on(f: &Fixture, caller: &str, merge_request_id: &str, body: &st
             body.to_string(),
             String::new(),
             0,
+            String::new(),
             String::new(),
             thread_root.to_string(),
         )
@@ -1014,7 +1026,7 @@ async fn comment_stores_a_thread_and_emits_commented() {
 
         let root = f
             .svc
-            .comment(Identity::player(&reader), mr.id.clone(), "Why?".into(), "src/a.rs".into(), 7, rev('c'), String::new())
+            .comment(Identity::player(&reader), mr.id.clone(), "Why?".into(), "src/a.rs".into(), 7, "new".into(), rev('c'), String::new())
             .await
             .unwrap();
         assert_eq!((root.author_id.as_str(), root.author_handle.as_str()), (reader.as_str(), "Rex#0002"));
@@ -1025,6 +1037,9 @@ async fn comment_stores_a_thread_and_emits_commented() {
         assert_eq!(reply.thread_root, root.id);
         let view = f.svc.get(Identity::player(&reader), mr.id.clone(), String::new(), 0).await.unwrap();
         assert_eq!(view.comments, vec![root.clone(), reply.clone()]);
+        assert_eq!(view.merge_request.comment_count, 2, "the count holds the reply");
+        assert_eq!(root.side, "new");
+        assert_eq!(reply.side, "");
 
         let events = events_of(&p, "review.commented", &mr.id).await;
         assert_eq!(events.len(), 2);
@@ -1039,11 +1054,15 @@ async fn comment_stores_a_thread_and_emits_commented() {
         assert_eq!(first["line"], 7);
         assert_eq!(first["revision"], rev('c').as_str());
         assert_eq!(first["thread_root"], "");
+        assert_eq!(first["side"], "new");
         let second = events.iter().find(|e| e["comment_id"] == reply.id.as_str()).expect("the reply's event");
         assert_eq!(second["thread_root"], root.id.as_str());
         assert_eq!(second["actor_handle"], "Ann#0001");
 
         let foreign = comment_on(&f, &reader, &other.id, "Elsewhere", "").await.unwrap();
+        let listed = f.svc.list(Identity::player(&reader), repository.clone(), String::new(), String::new(), 0).await.unwrap();
+        let counts: Vec<(String, i64)> = listed.items.iter().map(|m| (m.id.clone(), m.comment_count)).collect();
+        assert_eq!(counts, vec![(other.id.clone(), 1), (mr.id.clone(), 2)], "each row counts only its own comments");
         let refused = [
             (foreign.id.clone(), NO_THREAD, "another merge request's comment"),
             (reply.id.clone(), REPLY_IS_NOT_A_THREAD, "a reply"),
@@ -1074,26 +1093,62 @@ async fn comment_refuses_bad_input_a_stranger_and_a_closed_or_merged_request() {
         f.directory.insert(&stranger, "Sam#0003");
         let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
         let who = Identity::player(&author);
-        let cases: Vec<(String, String, i64, String, &str)> = vec![
-            (String::new(), String::new(), 0, String::new(), "an empty body"),
-            ("b".repeat(MAX_BODY_BYTES + 1), String::new(), 0, String::new(), "a body over the cap"),
-            ("a\0b".into(), String::new(), 0, String::new(), "a NUL in the body"),
-            ("x".into(), "f".repeat(MAX_FILE_BYTES + 1), 0, String::new(), "a file over the cap"),
-            ("x".into(), "a\0b".into(), 0, String::new(), "a NUL in the file"),
-            ("x".into(), "src/a.rs".into(), -1, String::new(), "a negative line"),
-            ("x".into(), String::new(), 3, String::new(), "a line without a file"),
-            ("x".into(), String::new(), 0, "c".repeat(REVISION_LEN - 1), "a short revision"),
-            ("x".into(), String::new(), 0, "C".repeat(REVISION_LEN), "an uppercase revision"),
+        let cases: Vec<(String, String, i64, &str, String, &str)> = vec![
+            (String::new(), String::new(), 0, "", String::new(), "an empty body"),
+            ("b".repeat(MAX_BODY_BYTES + 1), String::new(), 0, "", String::new(), "a body over the cap"),
+            ("a\0b".into(), String::new(), 0, "", String::new(), "a NUL in the body"),
+            ("x".into(), "f".repeat(MAX_FILE_BYTES + 1), 0, "", String::new(), "a file over the cap"),
+            ("x".into(), "a\0b".into(), 0, "", String::new(), "a NUL in the file"),
+            ("x".into(), "src/a.rs".into(), -1, "", String::new(), "a negative line"),
+            ("x".into(), String::new(), 3, "new", String::new(), "a line without a file"),
+            ("x".into(), "src/a.rs".into(), 3, "", String::new(), "a line without a side"),
+            ("x".into(), "src/a.rs".into(), 3, "both", String::new(), "a line with an unknown side"),
+            ("x".into(), "src/a.rs".into(), 3, "New", String::new(), "a side in another case"),
+            ("x".into(), "src/a.rs".into(), 0, "old", String::new(), "a side without a line"),
+            ("x".into(), String::new(), 0, "new", String::new(), "a side on a whole-request comment"),
+            ("x".into(), String::new(), 0, "", "c".repeat(REVISION_LEN - 1), "a short revision"),
+            ("x".into(), String::new(), 0, "", "C".repeat(REVISION_LEN), "an uppercase revision"),
         ];
-        for (body, file, line, revision, what) in cases {
-            let result = f.svc.comment(who.clone(), mr.id.clone(), body, file, line, revision, String::new()).await;
+        for (body, file, line, side, revision, what) in cases {
+            let result = f.svc.comment(who.clone(), mr.id.clone(), body, file, line, side.into(), revision, String::new()).await;
             assert_eq!(result.unwrap_err().status, Status::Invalid, "{what}");
         }
-        f.svc
-            .comment(who.clone(), mr.id.clone(), "b".repeat(MAX_BODY_BYTES), "f".repeat(MAX_FILE_BYTES), 1, rev('d'), String::new())
+        let at_cap = f
+            .svc
+            .comment(
+                who.clone(),
+                mr.id.clone(),
+                "b".repeat(MAX_BODY_BYTES),
+                "f".repeat(MAX_FILE_BYTES),
+                1,
+                "old".into(),
+                rev('d'),
+                String::new(),
+            )
             .await
             .expect("every field at its cap");
-        assert_eq!(comment_count(&p, &mr.id).await, 1);
+        assert_eq!(at_cap.side, "old");
+        let on_new = f
+            .svc
+            .comment(who.clone(), mr.id.clone(), "x".into(), "src/a.rs".into(), 2, "new".into(), String::new(), String::new())
+            .await
+            .expect("a line on the new side");
+        assert_eq!(on_new.side, "new");
+        let stored: Vec<String> =
+            sqlx::query_scalar("SELECT side FROM review.comments WHERE merge_request_id = $1::uuid ORDER BY line")
+                .bind(&mr.id)
+                .fetch_all(&p)
+                .await
+                .unwrap();
+        assert_eq!(stored, ["old", "new"]);
+        let mut sides: Vec<String> = events_of(&p, "review.commented", &mr.id)
+            .await
+            .iter()
+            .map(|e| e["side"].as_str().unwrap_or_default().to_string())
+            .collect();
+        sides.sort();
+        assert_eq!(sides, ["new", "old"]);
+        assert_eq!(comment_count(&p, &mr.id).await, 2);
 
         assert_err(comment_on(&f, &stranger, &mr.id, "x", "").await, Status::NotFound, NO_MERGE_REQUEST, "a stranger");
         f.authz.set_mode(AuthzMode::Down);
@@ -1103,8 +1158,8 @@ async fn comment_refuses_bad_input_a_stranger_and_a_closed_or_merged_request() {
             set_state(&p, &mr.id, state).await;
             assert_err(comment_on(&f, &author, &mr.id, "x", "").await, Status::Conflict, NOT_OPEN, state);
         }
-        assert_eq!(comment_count(&p, &mr.id).await, 1);
-        assert_eq!(events_of(&p, "review.commented", &mr.id).await.len(), 1);
+        assert_eq!(comment_count(&p, &mr.id).await, 2);
+        assert_eq!(events_of(&p, "review.commented", &mr.id).await.len(), 2);
     })
     .await;
 }
@@ -1207,7 +1262,7 @@ async fn a_close_committed_while_a_comment_waits_on_the_row_lock_refuses_it() {
             let svc = f.svc.clone();
             let (id, who) = (mr.id.clone(), Identity::player(&author));
             tokio::spawn(async move {
-                svc.comment(who, id, "x".into(), String::new(), 0, String::new(), String::new()).await
+                svc.comment(who, id, "x".into(), String::new(), 0, String::new(), String::new(), String::new()).await
             })
         };
         wait_blocked_by(&p, closer, &commenting, "the comment").await;
@@ -1738,6 +1793,11 @@ async fn close_and_reopen_move_the_state_and_refuse_a_merged_or_duplicate_reques
 
         let closed = f.svc.close(Identity::player(&reader), mr.id.clone()).await.unwrap();
         assert_eq!(closed.state, "closed", "anyone with read closes");
+        assert_eq!(closed.closed_by_handle, "Rex#0002");
+        assert!(!closed.closed_at.is_empty());
+        assert_eq!(closed_by(&p, &mr.id).await, (Some(reader.clone()), "Rex#0002".to_string(), true));
+        let read = f.svc.get(Identity::player(&author), mr.id.clone(), String::new(), 0).await.unwrap();
+        assert_eq!((read.merge_request.closed_by_handle, read.merge_request.closed_at), ("Rex#0002".to_string(), closed.closed_at.clone()));
         let events = events_of(&p, "review.closed", &mr.id).await;
         assert_eq!(events.len(), 1);
         assert_eq!((events[0]["actor_id"].as_str(), events[0]["actor_handle"].as_str()), (Some(reader.as_str()), Some("Rex#0002")));
@@ -1752,6 +1812,8 @@ async fn close_and_reopen_move_the_state_and_refuse_a_merged_or_duplicate_reques
 
         let reopened = f.svc.reopen(Identity::player(&reader), mr.id.clone()).await.unwrap();
         assert_eq!(reopened.state, STATE_OPEN);
+        assert_eq!((reopened.closed_by_handle.as_str(), reopened.closed_at.as_str()), ("", ""), "a reopen clears closed-by");
+        assert_eq!(closed_by(&p, &mr.id).await, (None, String::new(), false));
         assert_eq!(events_of(&p, "review.reopened", &mr.id).await.len(), 1);
 
         set_state(&p, &mr.id, "merged").await;
@@ -1835,4 +1897,39 @@ async fn a_failing_append_leaves_the_state_the_draft_and_the_reviewers() {
         assert_eq!(view.merge_request.state, "closed", "the reopen rolls back with its event");
     })
     .await;
+}
+
+#[tokio::test]
+async fn migrate_refuses_tables_without_their_added_columns() {
+    let Some(pool) = test_pool().await else { return };
+    let schema: String = sqlx::query_scalar("SELECT 'review_stale_' || replace(gen_random_uuid()::text, '-', '')")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let run = |sql: String| {
+        let pool = pool.clone();
+        async move { sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap() }
+    };
+    crate::refuse_stale_tables(&pool, &schema).await.expect("absent tables pass");
+    run(format!("CREATE SCHEMA {schema}")).await;
+    let remedy = format!("DROP SCHEMA {schema} CASCADE");
+    let tables = [
+        ("merge_requests", "merge_requests (id uuid PRIMARY KEY, state text NOT NULL)"),
+        ("merge_checks", "merge_checks (id uuid PRIMARY KEY, head text NOT NULL)"),
+        ("comments", "comments (id uuid PRIMARY KEY, line bigint NOT NULL)"),
+    ];
+    let mut checked = 0;
+    for (table, ddl) in tables {
+        run(format!("CREATE TABLE {schema}.{ddl}")).await;
+        for (owner, column) in crate::ADDED_COLUMNS.iter().filter(|(owner, _)| *owner == table) {
+            let refused = crate::refuse_stale_tables(&pool, &schema).await.unwrap_err().to_string();
+            let missing = format!("{owner} has no {column} column");
+            assert!(refused.contains(&missing) && refused.contains(&remedy), "{refused}");
+            run(format!("ALTER TABLE {schema}.{owner} ADD COLUMN {column} text")).await;
+            checked += 1;
+        }
+        crate::refuse_stale_tables(&pool, &schema).await.expect("current tables pass");
+    }
+    assert_eq!(checked, crate::ADDED_COLUMNS.len(), "every added column belongs to one of the three tables");
+    run(format!("DROP SCHEMA {schema} CASCADE")).await;
 }

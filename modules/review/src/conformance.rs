@@ -249,7 +249,7 @@ impl Default for Comment {
 
 fn comment_refused(input: Comment, refused: impl Fn(&Error) -> bool) -> bool {
     outcome(|svc| async move {
-        svc.comment(player(), input.merge_request_id, input.body, input.file, 0, input.revision, input.thread_root)
+        svc.comment(player(), input.merge_request_id, input.body, input.file, 0, String::new(), input.revision, input.thread_root)
             .await
     }, refused)
 }

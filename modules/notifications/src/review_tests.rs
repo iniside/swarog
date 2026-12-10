@@ -67,6 +67,7 @@ fn commented(actor: &str, draft: i64, reviewers: &[&str], mentioned: &[&str]) ->
         draft,
         reviewer_ids: ids(reviewers),
         mentioned_ids: ids(mentioned),
+        side: "new".into(),
     }
 }
 
@@ -183,6 +184,8 @@ fn merged_closed_and_reopened_tell_the_author() {
         target_branch: "main".into(),
         source_head: "s".into(),
         target_head: "t".into(),
+        merged_by_id: None,
+        merged_by_handle: String::new(),
     });
     assert_eq!(rows(&merged), vec![row(AUTHOR, KIND_REVIEW_MERGED)]);
     assert_eq!(merged.actor_handle, "", "review.merged has no actor");
@@ -493,6 +496,8 @@ async fn every_emitted_review_event_reaches_the_inbox_through_its_subscription()
         target_branch: "main".into(),
         source_head: "s".into(),
         target_head: "t".into(),
+        merged_by_id: None,
+        merged_by_handle: String::new(),
     };
     emit(&ctx, &pool, &reviewevents::MERGED, &merged).await;
 

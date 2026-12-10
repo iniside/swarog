@@ -1,7 +1,9 @@
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use reviewapi::{MergeRequest, ReviewComment, Reviewer, ViewedFile, REVIEWER_REQUESTED, STATE_MERGED, STATE_OPEN};
+use reviewapi::{
+    MergeRequest, ReviewComment, Reviewer, ViewedFile, REVIEWER_REQUESTED, STATE_CLOSED, STATE_MERGED, STATE_OPEN,
+};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 
@@ -32,16 +34,20 @@ static MR_COLUMNS: LazyLock<String> = LazyLock::new(|| {
     format!(
         "id::text AS id, repository, source_branch, target_branch, source_head, base_head, title, \
          description, author_id, author_handle, state, draft::int4::int8 AS draft, labels, \
-         {} AS created_at, {} AS updated_at, coalesce({}, '') AS merged_at, {MICROS}",
+         {} AS created_at, {} AS updated_at, coalesce({}, '') AS merged_at, closed_by_handle, \
+         coalesce({}, '') AS closed_at, merged_by_handle, \
+         (SELECT count(*) FROM review.comments c WHERE c.merge_request_id = merge_requests.id) AS comment_count, \
+         {MICROS}",
         rfc3339("created_at"),
         rfc3339("updated_at"),
         rfc3339("merged_at"),
+        rfc3339("closed_at"),
     )
 });
 
 static COMMENT_COLUMNS: LazyLock<String> = LazyLock::new(|| {
     format!(
-        "id::text AS id, author_id, author_handle, body, file, line, revision, \
+        "id::text AS id, author_id, author_handle, body, file, line, side, revision, \
          coalesce(thread_root::text, '') AS thread_root, resolved::int4::int8 AS resolved, \
          {} AS created_at, {MICROS}",
         rfc3339("created_at"),
@@ -66,6 +72,10 @@ fn merge_request(row: &PgRow) -> Result<MergeRequest, sqlx::Error> {
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
         merged_at: row.try_get("merged_at")?,
+        closed_by_handle: row.try_get("closed_by_handle")?,
+        closed_at: row.try_get("closed_at")?,
+        merged_by_handle: row.try_get("merged_by_handle")?,
+        comment_count: row.try_get("comment_count")?,
     })
 }
 
@@ -77,6 +87,7 @@ fn comment(row: &PgRow) -> Result<ReviewComment, sqlx::Error> {
         body: row.try_get("body")?,
         file: row.try_get("file")?,
         line: row.try_get("line")?,
+        side: row.try_get("side")?,
         revision: row.try_get("revision")?,
         thread_root: row.try_get("thread_root")?,
         resolved: row.try_get("resolved")?,
@@ -110,6 +121,7 @@ pub(crate) struct NewComment<'a> {
     pub(crate) body: &'a str,
     pub(crate) file: &'a str,
     pub(crate) line: i64,
+    pub(crate) side: &'a str,
     pub(crate) revision: &'a str,
     pub(crate) thread_root: Option<&'a str>,
 }
@@ -134,6 +146,8 @@ pub(crate) struct MergeCheck {
     pub(crate) expected_pushes: Option<i64>,
     pub(crate) claim: String,
     pub(crate) attempts: i32,
+    /// The pusher of a target push row; `None` on a source push or source re-check row.
+    pub(crate) pushed_by: Option<String>,
 }
 
 pub(crate) struct Store {
@@ -235,8 +249,8 @@ impl Store {
 
     pub(crate) async fn insert_comment_tx(&self, conn: &mut PgConnection, new: &NewComment<'_>) -> Result<ReviewComment, sqlx::Error> {
         let sql = format!(
-            "INSERT INTO review.comments (id, merge_request_id, author_id, author_handle, body, file, line, revision, \
-             thread_root) VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4, $5, $6, $7, $8::uuid) RETURNING {}",
+            "INSERT INTO review.comments (id, merge_request_id, author_id, author_handle, body, file, line, side, \
+             revision, thread_root) VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4, $5, $6, $9, $7, $8::uuid) RETURNING {}",
             *COMMENT_COLUMNS
         );
         let row = sqlx::query(sqlx::AssertSqlSafe(sql))
@@ -248,6 +262,7 @@ impl Store {
             .bind(new.line)
             .bind(new.revision)
             .bind(new.thread_root)
+            .bind(new.side)
             .fetch_one(conn)
             .await?;
         comment(&row)
@@ -396,14 +411,27 @@ impl Store {
         merge_request(&row)
     }
 
-    /// Sets the state of a merge request whose row the transaction holds locked.
-    pub(crate) async fn set_state_tx(&self, conn: &mut PgConnection, id: &str, state: &str) -> Result<MergeRequest, sqlx::Error> {
+    /// Closes a merge request whose row the transaction holds locked, recording who closed it and when.
+    pub(crate) async fn close_tx(
+        &self,
+        conn: &mut PgConnection,
+        id: &str,
+        closed_by_id: &str,
+        closed_by_handle: &str,
+    ) -> Result<MergeRequest, sqlx::Error> {
         let sql = format!(
-            "UPDATE review.merge_requests SET state = $2, updated_at = clock_timestamp() \
+            "UPDATE review.merge_requests SET state = $2, closed_by_id = $3, closed_by_handle = $4, \
+             closed_at = clock_timestamp(), updated_at = clock_timestamp() \
              WHERE id = $1::uuid RETURNING {}",
             *MR_COLUMNS
         );
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id).bind(state).fetch_one(conn).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(id)
+            .bind(STATE_CLOSED)
+            .bind(closed_by_id)
+            .bind(closed_by_handle)
+            .fetch_one(conn)
+            .await?;
         merge_request(&row)
     }
 
@@ -589,10 +617,12 @@ impl Store {
             .collect()
     }
 
-    /// Sets a closed merge request open again; its row is locked by the transaction.
+    /// Sets a closed merge request open again and clears who closed it; its row is locked by the
+    /// transaction.
     pub(crate) async fn reopen_tx(&self, conn: &mut PgConnection, id: &str) -> Result<MergeRequest, sqlx::Error> {
         let sql = format!(
-            "UPDATE review.merge_requests SET state = $2, updated_at = clock_timestamp() \
+            "UPDATE review.merge_requests SET state = $2, closed_by_id = NULL, closed_by_handle = '', \
+             closed_at = NULL, updated_at = clock_timestamp() \
              WHERE id = $1::uuid RETURNING {}",
             *MR_COLUMNS
         );
@@ -601,7 +631,8 @@ impl Store {
     }
 
     /// Queues a check of which open merge requests into `target_branch` its history holds, walked from
-    /// `head` back to `stop_at`; an empty `head` is the head lore reports at check time.
+    /// `head` back to `stop_at`; an empty `head` is the head lore reports at check time. `pushed_by` is
+    /// the pusher of a target push, credited with the merges the check finds; `None` otherwise.
     pub(crate) async fn queue_merge_check_tx(
         &self,
         conn: &mut PgConnection,
@@ -609,15 +640,17 @@ impl Store {
         target_branch: &str,
         stop_at: &str,
         head: &str,
+        pushed_by: Option<&str>,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
-            "INSERT INTO review.merge_checks (id, repository, target_branch, previous_head, head) \
-             VALUES (gen_random_uuid(), $1, $2, $3, $4)",
+            "INSERT INTO review.merge_checks (id, repository, target_branch, previous_head, head, pushed_by) \
+             VALUES (gen_random_uuid(), $1, $2, $3, $4, $5)",
         )
         .bind(repository)
         .bind(target_branch)
         .bind(stop_at)
         .bind(head)
+        .bind(pushed_by)
         .execute(conn)
         .await?;
         Ok(())
@@ -668,8 +701,8 @@ impl Store {
 
     /// A push of `branch`: every open or closed merge request from it takes `head` as its source head
     /// and counts the push (a merged one never moves) and each open one queues a check of its target
-    /// from its base head; a branch some open merge request targets queues a check of this push.
-    /// Nothing in a purged repository.
+    /// from its base head; a branch some open merge request targets queues a check of this push, the
+    /// only row that carries `pushed_by`. Nothing in a purged repository.
     pub(crate) async fn track_push_tx(
         &self,
         conn: &mut PgConnection,
@@ -677,6 +710,7 @@ impl Store {
         branch: &str,
         previous_head: &str,
         head: &str,
+        pushed_by: Option<&str>,
     ) -> Result<(), sqlx::Error> {
         self.lock_repository_tx(conn, repository).await?;
         if self.repository_purged_tx(conn, repository).await? {
@@ -694,7 +728,7 @@ impl Store {
         .fetch_all(&mut *conn)
         .await?;
         for (_, target_branch, base_head) in moved.iter().filter(|(state, _, _)| state == STATE_OPEN) {
-            self.queue_merge_check_tx(conn, repository, target_branch, base_head, "").await?;
+            self.queue_merge_check_tx(conn, repository, target_branch, base_head, "", None).await?;
         }
         let targeted: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM review.merge_requests \
@@ -706,7 +740,7 @@ impl Store {
         .fetch_one(&mut *conn)
         .await?;
         if targeted {
-            self.queue_merge_check_tx(conn, repository, branch, previous_head, head).await?;
+            self.queue_merge_check_tx(conn, repository, branch, previous_head, head, pushed_by).await?;
         }
         Ok(())
     }
@@ -720,7 +754,7 @@ impl Store {
              WHERE id = (SELECT id FROM review.merge_checks WHERE not_before <= now() \
                          ORDER BY not_before, id LIMIT 1 FOR UPDATE SKIP LOCKED) \
              RETURNING id::text, repository, target_branch, previous_head, head, merge_request_id::text, \
-             expected_pushes, claim::text, attempts",
+             expected_pushes, claim::text, attempts, pushed_by",
         )
         .bind(lease.as_secs_f64())
         .fetch_optional(&self.pool)
@@ -783,16 +817,20 @@ impl Store {
         .await
     }
 
-    /// Marks merged the open merge requests into `target_branch` whose source head is in `heads`.
+    /// Marks merged the open merge requests into `target_branch` whose source head is in `heads`,
+    /// crediting `merged_by_id` and `merged_by_handle` (`None` and empty for no pusher).
     pub(crate) async fn mark_merged_tx(
         &self,
         conn: &mut PgConnection,
         repository: &str,
         target_branch: &str,
         heads: &[String],
+        merged_by_id: Option<&str>,
+        merged_by_handle: &str,
     ) -> Result<Vec<MergeRequest>, sqlx::Error> {
         let sql = format!(
-            "UPDATE review.merge_requests SET state = $4, merged_at = clock_timestamp(), updated_at = clock_timestamp() \
+            "UPDATE review.merge_requests SET state = $4, merged_at = clock_timestamp(), updated_at = clock_timestamp(), \
+             merged_by_id = $6, merged_by_handle = $7 \
              WHERE repository = $1 AND target_branch = $2 AND state = $5 AND source_head = ANY($3) RETURNING {}",
             *MR_COLUMNS
         );
@@ -802,6 +840,8 @@ impl Store {
             .bind(heads)
             .bind(STATE_MERGED)
             .bind(STATE_OPEN)
+            .bind(merged_by_id)
+            .bind(merged_by_handle)
             .fetch_all(conn)
             .await?;
         rows.iter().map(merge_request).collect()
@@ -910,7 +950,7 @@ impl Store {
     }
 
     /// Up to `limit` repositories, in order, holding a comment or reviewer row of `player_id` that
-    /// still carries a handle.
+    /// still carries a handle, or a merge request `player_id` closed or merged.
     pub(crate) async fn handle_repositories_tx(
         &self,
         conn: &mut PgConnection,
@@ -921,6 +961,7 @@ impl Store {
             "SELECT DISTINCT repository FROM review.merge_requests WHERE id IN \
                (SELECT merge_request_id FROM review.comments WHERE author_id = $1 AND author_handle <> '' \
                 UNION SELECT merge_request_id FROM review.reviewers WHERE player_id = $1 AND handle <> '') \
+                OR closed_by_id = $1 OR merged_by_id = $1 \
              ORDER BY repository LIMIT $2",
         )
         .bind(player_id)
@@ -930,7 +971,8 @@ impl Store {
     }
 
     /// Clears `player_id`'s handle on their comments and reviewer rows in `repositories` (the ids
-    /// stay). The caller holds those repositories' locks.
+    /// stay), and their id and handle as the closer or merger of a merge request there. The caller
+    /// holds those repositories' locks.
     pub(crate) async fn clear_handles_tx(
         &self,
         conn: &mut PgConnection,
@@ -948,6 +990,22 @@ impl Store {
         sqlx::query(
             "UPDATE review.reviewers r SET handle = '' FROM review.merge_requests m \
              WHERE r.merge_request_id = m.id AND m.repository = ANY($2) AND r.player_id = $1 AND r.handle <> ''",
+        )
+        .bind(player_id)
+        .bind(repositories)
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query(
+            "UPDATE review.merge_requests SET closed_by_id = NULL, closed_by_handle = '' \
+             WHERE repository = ANY($2) AND closed_by_id = $1",
+        )
+        .bind(player_id)
+        .bind(repositories)
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query(
+            "UPDATE review.merge_requests SET merged_by_id = NULL, merged_by_handle = '' \
+             WHERE repository = ANY($2) AND merged_by_id = $1",
         )
         .bind(player_id)
         .bind(repositories)
