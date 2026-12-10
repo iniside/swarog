@@ -213,8 +213,8 @@ pub trait Revisions: Send + Sync {
 }
 
 /// The player-facing repository capability. Every op is `POST` with its arguments in the body,
-/// and every op but `public_list` needs a player identity. Without a configured loreserver,
-/// `create`, `delete`, `protect`, `locks` and `my_locks` are Unavailable; `list`, `public_list`,
+/// and every op but `public_list` and `public_locks` needs a player identity. Without a configured
+/// loreserver, `create`, `delete`, `protect`, `locks`, `public_locks` and `my_locks` are Unavailable; `list`, `public_list`,
 /// the member ops and `set_visibility` need none.
 #[rpc(prefix = "lore")]
 #[async_trait]
@@ -343,6 +343,14 @@ pub trait Player: Send + Sync {
     #[http(verb = "POST", path = "/lore/my-locks/list", auth = "player", success = 200)]
     #[retry_safe]
     async fn my_locks(&self, identity: Identity, cursor: String, limit: u32) -> Result<LockPage, Error>;
+
+    /// [`Player::locks`] for anyone who may read `repository` without signing in: lore's anonymous
+    /// client (`LORE_PUBLIC_CLIENT_ID`) must hold `read` there, else NotFound, as it is with no
+    /// anonymous client configured. Needs no identity, only the gateway's API key.
+    #[http(verb = "POST", path = "/lore/public/repositories/{id}/locks/list", auth = "none", success = 200,
+           path_args(repository = "id"))]
+    #[retry_safe]
+    async fn public_locks(&self, repository: String, branch: String, cursor: String, limit: u32) -> Result<LockPage, Error>;
 }
 
 #[cfg(test)]

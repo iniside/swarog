@@ -193,6 +193,9 @@ lore.myLocks	cursor	external
 lore.protect	branch	external
 lore.protect	repository	external
 lore.publicList	cursor	external
+lore.publicLocks	branch	external
+lore.publicLocks	cursor	external
+lore.publicLocks	repository	external
 lore.removeMember	player	external
 lore.removeMember	repository	external
 lore.removeMember	shown_role	external

@@ -393,11 +393,16 @@ impl loreapi::Player for LorePlayer {
         limit: u32,
     ) -> Result<LockPage, Error> {
         let caller = player(&identity)?;
-        self.repository_locks(caller, repository, branch, cursor, limit).await
+        self.repository_locks(Some(caller), repository, branch, cursor, limit).await
     }
 
     async fn my_locks(&self, identity: Identity, cursor: String, limit: u32) -> Result<LockPage, Error> {
         let caller = player(&identity)?;
         self.caller_locks(caller, cursor, limit).await
+    }
+
+    async fn public_locks(&self, repository: String, branch: String, cursor: String, limit: u32) -> Result<LockPage, Error> {
+        let anonymous = self.public_client.as_ref().map(|id| Principal { kind: PrincipalKind::Client, id: id.clone() });
+        self.repository_locks(anonymous, repository, branch, cursor, limit).await
     }
 }

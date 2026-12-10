@@ -28,7 +28,7 @@ use std::sync::Mutex;
 /// The bridge client of [`bridge_vars`].
 const BRIDGE_CLIENT: &str = "lore-bridge";
 /// The anonymous client of a public repository.
-const ANONYMOUS: &str = "c_anonymous";
+pub(super) const ANONYMOUS: &str = "c_anonymous";
 
 /// A `grant_checked` as `(resource, principal, expected, role)`, the principal keyed by [`who`].
 type CheckedGrant = (String, String, Option<String>, String);

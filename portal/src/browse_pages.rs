@@ -378,10 +378,7 @@ async fn file(
             Content::TooLarge { .. } => "Larger than 1 MiB, not shown as text.",
             Content::CannotPreview { .. } => "Stored with a codec the portal cannot preview.",
         };
-        let held = match session.as_deref() {
-            Some(session) => file_locks(&portal, session, &opened.listed.id, &opened.default_branch.name, &path).await,
-            None => None,
-        };
+        let held = file_locks(&portal, &opened, session.as_deref(), &path).await;
         let lock = pages::lock_view(held.as_deref(), &path, session.as_deref().map(|s| s.player_id.as_str()), now_ms());
         Ok(Built::Asset(pages::file_asset(input, reason, lock)))
     }
@@ -392,14 +389,19 @@ async fn file(
 /// The most `lore.locks` pages the file page reads looking for its file's lock.
 const LOCK_PAGES: usize = 10;
 
-/// The locks on `path` on `branch` of repository `id`, read with `lore.locks` as `session`'s user;
-/// `None`, shown as "unknown", when the read failed or did not reach the last page.
-async fn file_locks(portal: &Portal, session: &Session, id: &RepositoryId, branch: &str, path: &str) -> Option<Vec<Lock>> {
-    let token = session.login.lock().await.access_token.clone();
+/// The locks on `path` on the default branch of `opened`, read as the page opened it: with
+/// `lore.publicLocks` when it holds the anonymous client's token, else with `lore.locks` as
+/// `session`'s user; `None`, shown as "unknown", when the read failed or did not reach the last page.
+async fn file_locks(portal: &Portal, opened: &Opened<'_>, session: Option<&Session>, path: &str) -> Option<Vec<Lock>> {
+    let token = match session {
+        Some(session) if !opened.repo.opened_publicly() => Some(session.login.lock().await.access_token.clone()),
+        _ => None,
+    };
+    let (id, branch) = (&opened.listed.id, &opened.default_branch.name);
     let mut held = Vec::new();
     let mut cursor = String::new();
     for _ in 0..LOCK_PAGES {
-        let page = match portal.gateway.locks(&token, id, branch, &cursor).await {
+        let page = match portal.gateway.locks(token.as_deref(), id, branch, &cursor).await {
             Ok(page) => page,
             Err(error) => {
                 tracing::warn!("the locks could not be read: {error}");

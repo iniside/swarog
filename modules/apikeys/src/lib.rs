@@ -125,7 +125,7 @@ review.create,review.list,review.get,review.close,review.reopen,review.ready,\
 review.setReviewers,review.comment,review.resolve,review.review,review.viewed,\
 review.viewedFiles,review.edit,\
 lore.list,lore.publicList,lore.create,lore.delete,lore.members,lore.addMember,lore.changeMember,\
-lore.removeMember,lore.protect,lore.setVisibility,lore.locks,lore.myLocks";
+lore.removeMember,lore.protect,lore.setVisibility,lore.locks,lore.myLocks,lore.publicLocks";
 
 /// The well-known dev ROLES: `(name, policy)`. Seeded (FK order) BEFORE the keys.
 const DEV_SEED_ROLES: &[(&str, &str)] = &[

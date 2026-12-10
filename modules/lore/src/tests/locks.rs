@@ -1,8 +1,9 @@
 //! The player lock reads over the local Postgres, the player ops' authz double and the fake
 //! loreserver: locks of one repository and the caller's own locks across the repositories it reads.
 
-use super::player::{as_player, assert_refused, insert_named, ops, Handles, Loreserver, NoAccounts, Ops};
+use super::player::{as_player, assert_refused, insert_named, ops, Handles, Loreserver, NoAccounts, Ops, ANONYMOUS};
 use super::*;
+use crate::catalog::PUBLIC_ACTIONS;
 use crate::player::MALFORMED_BRANCH;
 use crate::service::READ;
 use std::sync::Arc;
@@ -180,15 +181,57 @@ async fn my_locks_with_a_global_read_spans_every_repository_and_with_none_is_emp
     assert!(paths(&page).contains(&"Content/1.umap"), "{page:?}");
 }
 
-/// Without the bridge `lore.locks` is empty, so both reads answer Unavailable, never an empty page.
+/// Without the bridge `lore.locks` is empty, so every lock read answers Unavailable, never an empty
+/// page.
 #[tokio::test]
-async fn without_a_bridge_both_lock_reads_are_unavailable() {
-    let Some(t) = ops(Loreserver::Absent, None).await else { return };
+async fn without_a_bridge_every_lock_read_is_unavailable() {
+    let Some(t) = ops(Loreserver::Absent, Some(ANONYMOUS)).await else { return };
     let id = readable(&t, "games/unbridged").await;
+    t.authz.holds_on(&format!("client {ANONYMOUS}"), &id, &PUBLIC_ACTIONS);
     let locks = t.player.locks(as_player("p1"), to_hex(&id), String::new(), String::new(), 10).await;
     assert_refused(locks, Status::Unavailable, crate::client::NO_LORESERVER);
     let mine = t.player.my_locks(as_player("p1"), String::new(), 10).await;
     assert_refused(mine, Status::Unavailable, crate::client::NO_LORESERVER);
+    let public = t.player.public_locks(to_hex(&id), String::new(), String::new(), 10).await;
+    assert_refused(public, Status::Unavailable, crate::client::NO_LORESERVER);
+}
+
+/// `public_locks` reads as the anonymous client: a repository it reads answers its locks with
+/// `locks`' fields and branch filter; one only a player reads is NotFound.
+#[tokio::test]
+async fn public_locks_answers_the_locks_of_a_repository_the_anonymous_client_reads() {
+    let Some(mut t) = ops(Loreserver::Silent, Some(ANONYMOUS)).await else { return };
+    t.player.players = Arc::new(Handles(Vec::new()));
+    let public = readable(&t, "games/public").await;
+    t.authz.holds_on(&format!("client {ANONYMOUS}"), &public, &PUBLIC_ACTIONS);
+    let private = readable(&t, "games/private").await;
+    for id in [&public, &private] {
+        branches(&t.pool, id, &[(1, "main"), (2, "dev")]).await;
+        lock(&t.pool, id, 1, 1, "p1", "now()").await;
+        lock(&t.pool, id, 2, 2, "p1", "now()").await;
+    }
+    let on = |id: &RepositoryId, branch: &str| {
+        t.player.public_locks(to_hex(id), branch.to_string(), String::new(), 10)
+    };
+
+    let page = on(&public, "main").await.unwrap();
+    assert_eq!(paths(&page), ["Content/1.umap"]);
+    assert_eq!((page.locks[0].repository_name.as_str(), page.locks[0].owner_id.as_str()), ("games/public", "p1"));
+    assert_eq!(paths(&on(&public, "").await.unwrap()).len(), 2);
+    assert_refused(on(&private, "").await, Status::NotFound, UNKNOWN_REPOSITORY);
+    let bad_id = t.player.public_locks("xyz".into(), String::new(), String::new(), 10).await;
+    assert_refused(bad_id, Status::Invalid, MALFORMED_ID);
+}
+
+/// With no anonymous client configured nothing is public: every repository is NotFound.
+#[tokio::test]
+async fn public_locks_without_an_anonymous_client_is_not_found() {
+    let Some(t) = ops(Loreserver::Silent, None).await else { return };
+    let id = readable(&t, "games/unset").await;
+    t.authz.holds_on(&format!("client {ANONYMOUS}"), &id, &PUBLIC_ACTIONS);
+    lock(&t.pool, &id, 1, 1, "p1", "now()").await;
+    let page = t.player.public_locks(to_hex(&id), String::new(), String::new(), 10).await;
+    assert_refused(page, Status::NotFound, UNKNOWN_REPOSITORY);
 }
 
 /// A failed accounts lookup costs only the handles: the page still answers, the owner id kept.

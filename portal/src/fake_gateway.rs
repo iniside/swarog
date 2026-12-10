@@ -5,7 +5,8 @@
 //! (`lore.delete`), `POST /lore/repositories/{id}/members/list` (`lore.members`) and the member
 //! writes `POST /lore/repositories/{id}/members`, `.../members/change` and `.../members/remove`
 //! (`lore.addMember`, `lore.changeMember`, `lore.removeMember`), `.../protect` (`lore.protect`),
-//! `.../visibility` (`lore.setVisibility`) and `.../locks/list` (`lore.locks`). It records each call's path, `X-Api-Key`, bearer and body, and can answer every
+//! `.../visibility` (`lore.setVisibility`), `.../locks/list` (`lore.locks`) and
+//! `POST /lore/public/repositories/{id}/locks/list` (`lore.publicLocks`). It records each call's path, `X-Api-Key`, bearer and body, and can answer every
 //! call, or only the writes, with one status instead.
 
 use std::net::SocketAddr;
@@ -86,6 +87,7 @@ impl FakeGateway {
             .route("/lore/repositories/{id}/protect", post(write))
             .route("/lore/repositories/{id}/visibility", post(write))
             .route("/lore/repositories/{id}/locks/list", post(locks))
+            .route("/lore/public/repositories/{id}/locks/list", post(public_locks))
             .with_state(self.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -201,6 +203,22 @@ async fn locks(
     Json(body): Json<serde_json::Value>,
 ) -> Response {
     let status = record(&fake, format!("/lore/repositories/{id}/locks/list"), &headers, &body);
+    let locks_status = fake.state.lock().unwrap().locks_status.clone();
+    if let Some((status, text)) = status.or(locks_status) {
+        return (status, text).into_response();
+    }
+    let rows = fake.state.lock().unwrap().locks.clone();
+    page(&fake, rows, &body, "locks")
+}
+
+/// `lore.publicLocks`: the same `locks` and `locks_status` as `lore.locks`.
+async fn public_locks(
+    Extract(fake): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let status = record(&fake, format!("/lore/public/repositories/{id}/locks/list"), &headers, &body);
     let locks_status = fake.state.lock().unwrap().locks_status.clone();
     if let Some((status, text)) = status.or(locks_status) {
         return (status, text).into_response();

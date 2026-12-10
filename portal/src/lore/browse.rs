@@ -158,6 +158,8 @@ pub(crate) struct Repo<'a> {
     lore: &'a Lore,
     id: RepositoryId,
     token: String,
+    /// `token` is the anonymous client's.
+    public_token: bool,
 }
 
 impl<'a> Repo<'a> {
@@ -170,14 +172,20 @@ impl<'a> Repo<'a> {
         now: Instant,
     ) -> Result<Repo<'a>, BrowseError> {
         let hex = id.hex();
-        let token = match session {
+        let (token, public_token) = match session {
             Some(session) => match repo_token(portal, session, &hex, now).await {
-                Err(RepoError::NotFound) => public::repo_token(portal, &hex, now).await?,
-                exchanged => exchanged?,
+                Err(RepoError::NotFound) => (public::repo_token(portal, &hex, now).await?, true),
+                exchanged => (exchanged?, false),
             },
-            None => public::repo_token(portal, &hex, now).await?,
+            None => (public::repo_token(portal, &hex, now).await?, true),
         };
-        Ok(Repo { lore: &portal.lore, id, token })
+        Ok(Repo { lore: &portal.lore, id, token, public_token })
+    }
+
+    /// Whether the repository was opened with the anonymous client's token: no session, or one
+    /// with no grant there.
+    pub(crate) fn opened_publicly(&self) -> bool {
+        self.public_token
     }
 
     /// The repository's own record: its description and default branch.

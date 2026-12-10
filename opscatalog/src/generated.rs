@@ -43,6 +43,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "lore.myLocks", verb: "POST", path: "/lore/my-locks/list", auth: "player", success: 200, path_args: &[] },
     OpInfo { method: "lore.protect", verb: "POST", path: "/lore/repositories/{id}/protect", auth: "player", success: 204, path_args: &[("repository", "id")] },
     OpInfo { method: "lore.publicList", verb: "POST", path: "/lore/public/repositories/list", auth: "none", success: 200, path_args: &[] },
+    OpInfo { method: "lore.publicLocks", verb: "POST", path: "/lore/public/repositories/{id}/locks/list", auth: "none", success: 200, path_args: &[("repository", "id")] },
     OpInfo { method: "lore.removeMember", verb: "POST", path: "/lore/repositories/{id}/members/remove", auth: "player", success: 204, path_args: &[("repository", "id")] },
     OpInfo { method: "lore.setVisibility", verb: "POST", path: "/lore/repositories/{id}/visibility", auth: "player", success: 204, path_args: &[("repository", "id")] },
     OpInfo { method: "match.report", verb: "POST", path: "/match/report", auth: "none", success: 202, path_args: &[] },

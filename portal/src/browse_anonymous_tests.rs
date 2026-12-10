@@ -2,7 +2,8 @@
 //! public repository read with the anonymous token, a private one not found, the signed-in fallback,
 //! the browse pages behind `/login` when no anonymous client is configured, a failing anonymous
 //! client under a signed-in user and under a visitor, the anonymous limit and the 60 s life of a
-//! cached anonymous token; a visitor's file page, which reads no lock.
+//! cached anonymous token; the file page's lock read with `lore.publicLocks` when the page holds the
+//! anonymous token.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -149,12 +150,8 @@ async fn an_anonymous_visitor_reads_a_public_repository_with_the_anonymous_token
     assert_eq!(issuer.exchanges(), 0);
 }
 
-// Today's behaviour, pinned: Step 7a2 of the lore-portal-review plan reads a visitor's lock
-// through lore.publicLocks and changes this test.
-#[tokio::test]
-async fn an_anonymous_file_page_reads_no_lock_and_shows_it_unknown() {
-    let issuer = FakeIssuer::start().await;
-    let fake = lore();
+/// The fake loreserver's default branch holding the binary `hero.psd`.
+fn with_binary_file(fake: &FakeLore) {
     {
         let mut state = fake.state.lock().unwrap();
         state.branches[0].latest = Bytes::from_static(&[1; 32]);
@@ -169,11 +166,59 @@ async fn an_anonymous_file_page_reads_no_lock_and_shows_it_unknown() {
         let blob = Fragment { flags: 0, size_payload: 3, size_content: 3 };
         state.blobs.insert(vec![7; 32], (blob, vec![0xff, 0xfe, 0x00]));
     }
+}
+
+/// `hero.psd` locked in `repository` by `player-9`.
+fn hero_lock(repository: &str) -> serde_json::Value {
+    serde_json::json!({
+        "repository": repository,
+        "repository_name": "shared",
+        "branch": "main",
+        "path": "hero.psd",
+        "owner_id": "player-9",
+        "owner_handle": "marta.k",
+        "locked_at": null,
+        "stale": false,
+    })
+}
+
+/// The lock reads the gateway took, each as (path, bearer).
+fn lock_reads(gateway: &FakeGateway) -> Vec<(String, Option<String>)> {
+    let calls = gateway.calls().into_iter().filter(|c| c.path.ends_with("/locks/list"));
+    calls.map(|c| (c.path, c.bearer)).collect()
+}
+
+#[tokio::test]
+async fn an_anonymous_file_page_reads_its_lock_through_lore_public_locks() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    with_binary_file(&fake);
     let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
+    gateway.state.lock().unwrap().locks = vec![hero_lock(SHARED)];
     let (status, body) = page(&app, &format!("/r/{SHARED}/blob/hero.psd"), None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains("Lock state unavailable"), "{body}");
-    assert!(gateway.calls().iter().all(|c| !c.path.ends_with("/locks/list")), "{:?}", gateway.calls());
+    assert!(body.contains("Locked by marta.k"), "{body}");
+    assert_eq!(lock_reads(&gateway), [(format!("/lore/public/repositories/{SHARED}/locks/list"), None)]);
+}
+
+#[tokio::test]
+async fn a_signed_in_file_page_opened_with_the_anonymous_token_reads_its_lock_through_lore_public_locks() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    with_binary_file(&fake);
+    let (app, _, session, gateway) = portal(&issuer, &fake, true).await;
+    gateway.state.lock().unwrap().locks = vec![hero_lock(PUBLIC_ONLY)];
+    let (status, body) = page(&app, &format!("/r/{PUBLIC_ONLY}/blob/hero.psd"), Some(&session)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Locked by marta.k"), "{body}");
+    assert_eq!(lock_reads(&gateway), [(format!("/lore/public/repositories/{PUBLIC_ONLY}/locks/list"), None)]);
+
+    // A repository the user holds is opened with the user's own token, so its lock is lore.locks'.
+    let (status, _) = page(&app, &format!("/r/{PRIVATE}/blob/hero.psd"), Some(&session)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (path, bearer) = lock_reads(&gateway).pop().unwrap();
+    assert_eq!(path, format!("/lore/repositories/{PRIVATE}/locks/list"));
+    assert!(bearer.is_some_and(|b| b.starts_with("Bearer ")));
 }
 
 #[tokio::test]

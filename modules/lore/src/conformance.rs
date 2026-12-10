@@ -9,7 +9,8 @@
 //!
 //! Every `loreapi::Player` probe runs the op on a `LorePlayer` with no bridge and an authz that
 //! answers Unavailable and an anonymous client configured, as a player: within the cap `create`,
-//! `delete`, `protect`, `locks` and `my_locks` reach the missing loreserver and `list` and `public_list` (as the
+//! `delete`, `protect`, `locks`, `my_locks` and `public_locks` (as the anonymous client) reach the
+//! missing loreserver and `list` and `public_list` (as the
 //! anonymous client, with no identity) reach authz, each answering
 //! Unavailable, and the member ops and `set_visibility` reach the unreachable database, answering
 //! Internal; past it only the field's own check answers `Invalid`.
@@ -260,6 +261,25 @@ pub fn conformance_locks_branch_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_locks_cursor_rejected(len: usize) -> bool {
     player_rejected(|p| async move { p.locks(as_player(), id(), String::new(), lock_cursor(len), 10).await })
+}
+
+/// A `len`-digit repository id with a valid branch name; at [`ID_HEX_BYTES`] `public_locks` reaches
+/// the missing bridge.
+#[doc(hidden)]
+pub fn conformance_public_locks_repository_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.public_locks(hex(len), "main".to_string(), String::new(), 10).await })
+}
+
+/// A `len`-byte branch name with a valid repository id.
+#[doc(hidden)]
+pub fn conformance_public_locks_branch_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.public_locks(id(), "b".repeat(len), String::new(), 10).await })
+}
+
+/// The `locks` probe's cursor for `public_locks`.
+#[doc(hidden)]
+pub fn conformance_public_locks_cursor_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.public_locks(id(), String::new(), lock_cursor(len), 10).await })
 }
 
 /// The `locks` probe's cursor for `my_locks`.

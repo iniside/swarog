@@ -1,6 +1,6 @@
 //! The portal's client of Swarog's lore player ops (`api/lore/api/src/lib.rs`, `lore.Player`): JSON
 //! over HTTP to the gateway's front door, every op a `POST /lore/...` with its arguments in the body.
-//! Each call carries the portal's API key as `X-Api-Key` and, but for `lore.publicList`, the signed-in
+//! Each call carries the portal's API key as `X-Api-Key` and, but for `lore.publicList` and `lore.publicLocks`, the signed-in
 //! user's access token as its bearer; neither ever reaches a log or an error's text. An answer's status maps to an [`OpError`].
 
 use reqwest::header::{HeaderValue, AUTHORIZATION};
@@ -288,11 +288,21 @@ impl Gateway {
     }
 
     /// The page after `cursor` (empty: the first) of the locks held on the branch named `branch` of
-    /// repository `id` (`lore.locks`), as the user whose access token is `bearer`.
-    pub(crate) async fn locks(&self, bearer: &str, id: &RepositoryId, branch: &str, cursor: &str) -> Result<LockPage, OpError> {
-        let path = format!("lore/repositories/{}/locks/list", id.hex());
+    /// repository `id`: `lore.locks` as the user whose access token is `bearer`, or with no bearer
+    /// `lore.publicLocks`, the API key alone.
+    pub(crate) async fn locks(
+        &self,
+        bearer: Option<&str>,
+        id: &RepositoryId,
+        branch: &str,
+        cursor: &str,
+    ) -> Result<LockPage, OpError> {
+        let path = match bearer {
+            Some(_) => format!("lore/repositories/{}/locks/list", id.hex()),
+            None => format!("lore/public/repositories/{}/locks/list", id.hex()),
+        };
         let body = serde_json::json!({ "branch": branch, "cursor": cursor, "limit": LOCK_PAGE });
-        self.call(&path, Some(bearer), &body).await
+        self.call(&path, bearer, &body).await
     }
 
     /// Gives the player whose handle is `handle` the role `role` on repository `id`

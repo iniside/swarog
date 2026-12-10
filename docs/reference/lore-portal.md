@@ -54,7 +54,7 @@ fails startup. A blank value counts as unset.
 | `PORTAL_PUBLIC_CLIENT_ID`, `PORTAL_PUBLIC_CLIENT_SECRET` | Optional, both or neither (one alone fails startup). The anonymous client's id and secret at the issuer (`client_credentials`); set, they open browsing to visitors without a session. The secret comes from the environment only; never logged. |
 | `PORTAL_DEPLOYMENT_NAME` | Optional. The deployment's name on the sign-in page and in the shell; unset shows "—". |
 | `PORTAL_GATEWAY_URL` | **Required.** The base URL of Swarog's gateway, whose lore player ops (`POST /lore/...`, `api/lore/api/src/lib.rs`) the portal calls with the signed-in user's access token. |
-| `PORTAL_API_KEY` | **Required.** The API key the portal sends as `X-Api-Key` on every gateway call; its role's policy names the lore player ops (`lore.list`, `lore.publicList`, `lore.create`, `lore.delete`, `lore.members`, `lore.addMember`, `lore.changeMember`, `lore.removeMember`, `lore.protect`, `lore.setVisibility`, `lore.locks`, `lore.myLocks`), every review player op (`review.list` through `review.reopen`, thirteen) and `notifications.list`, `notifications.markRead`, `notifications.markAllRead` (not `delete`). From the environment only; never logged. |
+| `PORTAL_API_KEY` | **Required.** The API key the portal sends as `X-Api-Key` on every gateway call; its role's policy names the lore player ops (`lore.list`, `lore.publicList`, `lore.create`, `lore.delete`, `lore.members`, `lore.addMember`, `lore.changeMember`, `lore.removeMember`, `lore.protect`, `lore.setVisibility`, `lore.locks`, `lore.myLocks`, `lore.publicLocks`), every review player op (`review.list` through `review.reopen`, thirteen) and `notifications.list`, `notifications.markRead`, `notifications.markAllRead` (not `delete`). From the environment only; never logged. |
 
 ## Client registration
 
@@ -133,7 +133,8 @@ expires.
   cut folder shows no README past its cut, and a file past the cut answers "This folder is too large to search".
 - A revision page diffs at most 20 files; the branches page reads ahead/behind for at most 50 branches, counted from
   the fork point and labelled "since fork".
-- Lock state is shown read-only, from `lore.locks`; an anonymous visitor sees it as unavailable (the op needs a
-  player). Lock and release and per-line attribution are not built.
+- Lock state is shown read-only: from `lore.publicLocks` (the API key alone) when the page was opened with the
+  anonymous token (a visitor, or a signed-in player with no grant on a public repository), else from `lore.locks`.
+  Lock and release and per-line attribution are not built.
 
 Open work: [docs/todo/lore.md](../todo/lore.md).

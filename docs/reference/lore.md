@@ -216,6 +216,9 @@ signed in: the granted rows on which the anonymous client holds `read`, paged an
 default branch, last push with the pusher's handle, lock count), each with no actions and no pusher id
 (`last_push_by` is `None`, the handle stays). Without
 `LORE_PUBLIC_CLIENT_ID` it answers an empty page.
+`lore.publicLocks` (`POST /lore/public/repositories/{id}/locks/list`, `auth = "none"` too) answers `lore.locks`' page
+for a repository the anonymous client reads; any other repository, and every one without `LORE_PUBLIC_CLIENT_ID`, is
+NotFound.
 
 The admin provider shares this token cache: a refusal either one meets holds for both until the sweep period has
 passed (`modules/lore/src/token.rs`).

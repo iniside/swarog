@@ -1,7 +1,7 @@
-//! The player lock reads (`loreapi::Player::locks` and `my_locks`): pages of `lore.locks` as the
+//! The player lock reads (`loreapi::Player::locks`, `public_locks` and `my_locks`): pages of `lore.locks` as the
 //! event bridge last saw them, read by the admin Locks table's query (`admin_reads::locks`), so the
 //! player pages and the admin pages share one order, one cursor and one stale rule. Without the
-//! bridge `lore.locks` stays empty, so both answer Unavailable rather than an empty page.
+//! bridge `lore.locks` stays empty, so each answers Unavailable rather than an empty page.
 
 use authzapi::{Principal, Resources};
 use loreapi::{Lock, LockPage, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES};
@@ -39,11 +39,12 @@ fn page_limit(limit: u32) -> Result<i64, Error> {
 }
 
 impl LorePlayer {
-    /// `lore.locks`: checks every field, then the bridge, then that the caller reads the granted
-    /// repository (else NotFound, as the other player ops).
+    /// `lore.locks` and `lore.publicLocks`: checks every field, then the bridge, then that the caller
+    /// reads the granted repository (else NotFound, as the other player ops); no caller (no anonymous
+    /// client configured) reads none.
     pub(crate) async fn repository_locks(
         &self,
-        caller: Principal,
+        caller: Option<Principal>,
         repository: String,
         branch: String,
         cursor: String,
@@ -61,6 +62,9 @@ impl LorePlayer {
         if !self.store.registration(&id).await.map_err(internal)?.is_some_and(|r| r.granted) {
             return Err(Error::not_found(UNKNOWN_REPOSITORY));
         }
+        let Some(caller) = caller else {
+            return Err(Error::not_found(UNKNOWN_REPOSITORY));
+        };
         let held = self.query.actions(caller, KIND.to_string(), Some(repository)).await?;
         if !holds(&held, READ) {
             return Err(Error::not_found(UNKNOWN_REPOSITORY));
