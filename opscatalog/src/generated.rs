@@ -41,6 +41,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "lore.members", verb: "POST", path: "/lore/repositories/{id}/members/list", auth: "player", success: 200, path_args: &[("repository", "id")] },
     OpInfo { method: "lore.protect", verb: "POST", path: "/lore/repositories/{id}/protect", auth: "player", success: 204, path_args: &[("repository", "id")] },
     OpInfo { method: "lore.removeMember", verb: "POST", path: "/lore/repositories/{id}/members/remove", auth: "player", success: 204, path_args: &[("repository", "id")] },
+    OpInfo { method: "lore.setVisibility", verb: "POST", path: "/lore/repositories/{id}/visibility", auth: "player", success: 204, path_args: &[("repository", "id")] },
     OpInfo { method: "match.report", verb: "POST", path: "/match/report", auth: "none", success: 202, path_args: &[] },
     OpInfo { method: "notifications.delete", verb: "DELETE", path: "/notifications/{id}", auth: "player", success: 204, path_args: &[("notification_id", "id")] },
     OpInfo { method: "notifications.list", verb: "POST", path: "/notifications/list", auth: "player", success: 200, path_args: &[] },

@@ -191,6 +191,7 @@ lore.protect	repository	external
 lore.removeMember	player	external
 lore.removeMember	repository	external
 lore.removeMember	shown_role	external
+lore.setVisibility	repository	external
 match.report	Loser	external
 match.report	ReportId	external
 match.report	Winner	external

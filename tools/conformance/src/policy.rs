@@ -298,6 +298,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("lore.removeMember", "player", External), Validated { cap: lore::conformance::MAX_PLAYER_ID_BYTES, basis: "lore's Player::remove_member refuses an empty player id or one over loreapi::MAX_PLAYER_ID_BYTES (pinned at compile time to authzapi::MAX_PRINCIPAL_ID_BYTES) with Invalid as its first check after the player identity, before the shown-role cap, the id check, any statement or authz; the id is only compared with the repository's holders and passed to authz's checked revoke as the principal. The \"lore remove member player\" CapCase drives the op itself as a player with no reachable database, every other field valid: at the cap it answers Internal from the registration read, over it Invalid" }),
         (key("lore.removeMember", "repository", External), Validated { cap: lore::conformance::ID_HEX_BYTES, basis: "lore's Player::remove_member refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, after the player and shown-role caps and before any statement or authz call. The \"lore remove member repository\" CapCase drives the op itself as a player with no reachable database, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
         (key("lore.removeMember", "shown_role", External), Validated { cap: lore::conformance::MAX_ROLE_BYTES, basis: "lore's Player::remove_member refuses a shown role over loreapi::MAX_ROLE_BYTES with Invalid after the player cap and before the id check, any statement or authz; it is only compared with the member's role and passed to authz's checked revoke as the expected role. The \"lore remove member shown role\" CapCase drives the op itself as a player with no reachable database, every other field valid: at the cap it answers Internal from the registration read, over it Invalid" }),
+        (key("lore.setVisibility", "repository", External), Validated { cap: lore::conformance::ID_HEX_BYTES, basis: "lore's Player::set_visibility refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as its first check after the player identity, before any statement or authz call; the repository is then only read from lore.repositories, bound, and passed to authz as the resource. The \"lore set visibility repository\" CapCase drives the op itself as a player with no reachable database and an anonymous client configured, every other field valid, so at the cap it answers Internal from the registration read and over it, and one byte under it, Invalid" }),
         (key("match.report", "Loser", External), Validated { cap: 128, basis: "match_module::validate_participant is called by Match::report for every new loser before rating or the insert, but AFTER the replay lookup reads the store, so a zero-I/O probe of the op cannot reach it: the \"match loser\" CapCase calls validate_participant directly and does not prove report calls it" }),
         (key("match.report", "ReportId", External), Validated { cap: 128, basis: "match_module::validate_report_id is the first statement of Match::report, before the replay lookup. The \"match report id\" CapCase drives Match::report ITSELF against a pool that cannot connect, so at the cap the id reaches the lookup and answers Internal and over it the guard answers Invalid first" }),
         (key("match.report", "Winner", External), Validated { cap: 128, basis: "match_module::validate_participant is called by Match::report for every new winner before rating or the insert, but AFTER the replay lookup reads the store, so a zero-I/O probe of the op cannot reach it: the \"match winner\" CapCase calls validate_participant directly and does not prove report calls it" }),
@@ -2408,6 +2409,15 @@ fn lore() -> Entry {
                         probe: Arc::new(lore::conformance::conformance_protect_branch_rejected),
                     },
                     CapCase {
+                        name: "lore set visibility repository",
+                        cap: lore::conformance::ID_HEX_BYTES,
+                        exact: true,
+                        writer: None,
+                        credential: None,
+                        proves: &[("lore.setVisibility", "repository")],
+                        probe: Arc::new(lore::conformance::conformance_set_visibility_repository_rejected),
+                    },
+                    CapCase {
                         name: "cp.invoke lore input value",
                         cap: lore::conformance::CP_INVOKE_INPUT_VALUE_BYTES,
                         exact: false,
@@ -3511,3 +3521,4 @@ fn all_na(
         ],
     }
 }
+

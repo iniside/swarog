@@ -1,5 +1,5 @@
-//! The player-facing repository ops (`loreapi::Player`): list, create, delete and protect, and the
-//! member ops of `members.rs`. Create and
+//! The player-facing repository ops (`loreapi::Player`): list, create, delete, protect and
+//! set_visibility, and the member ops of `members.rs`. Create and
 //! delete call loreserver with the bridge's service token after writing the player's intent in
 //! `lore.repository_intents`; loreserver then registers or unregisters the repository with lore,
 //! and that callback acts as the intent's player (`service.rs`).
@@ -17,7 +17,9 @@ use loreapi::{
 use opsapi::{Error, Identity, Status};
 use tonic::Code;
 
-use crate::admin::{anonymous_role_on, branch_to_protect, protect_error, public_refusal, PUBLIC_NOT_CONFIGURED};
+use crate::admin::{
+    anonymous_role_on, branch_to_protect, protect_error, public_refusal, write_visibility, PUBLIC_NOT_CONFIGURED,
+};
 use crate::bridge::Bridge;
 use crate::catalog::{KIND, PUBLIC_ROLE};
 use crate::client::{Answered, LazyClient, NewRepository};
@@ -43,6 +45,10 @@ pub(crate) const NOT_SETTLED: &str = "its registration is not settled yet";
 pub(crate) const MALFORMED_BRANCH: &str = "lore: malformed branch name";
 /// Forbidden: the caller does not hold `set-protected` on the repository.
 pub(crate) const MAY_NOT_PROTECT: &str = "lore: protecting a branch needs set-protected on the repository";
+/// Forbidden: the caller does not hold `owner` on the repository.
+pub(crate) const MAY_NOT_SET_VISIBILITY: &str = "lore: setting a repository's visibility needs owner on the repository";
+/// Invalid: the visibility asked for is the one the caller saw, so nothing would change.
+pub(crate) const VISIBILITY_UNCHANGED: &str = "lore: the visibility asked for is the one shown";
 /// Invalid: the caller is not a player.
 pub(crate) const MISSING_PLAYER: &str = "missing player identity";
 
@@ -275,6 +281,35 @@ impl loreapi::Player for LorePlayer {
             .await
             .map_err(|e| protect_error(e, self.bridge.as_deref()))?;
         tracing::info!(repository = %repository, by = %caller.id, branch = %branch, protected, "lore: branch protection set");
+        Ok(())
+    }
+
+    /// Mirrors the admin Visibility panel: the anonymous client's `public-viewer` grant is written
+    /// through authz's checked grant or revoke against `shown_public` (admin::write_visibility).
+    /// The read and owner check run in lore and the write in authz, so an operator's role edit
+    /// between them is not seen, as for the panel.
+    async fn set_visibility(&self, identity: Identity, repository: String, public: bool, shown_public: bool) -> Result<(), Error> {
+        let caller = player(&identity)?;
+        let id = from_hex(&repository).ok_or_else(|| Error::invalid(MALFORMED_ID))?;
+        if public == shown_public {
+            return Err(Error::invalid(VISIBILITY_UNCHANGED));
+        }
+        let Some(client) = &self.public_client else {
+            return Err(Error::invalid(PUBLIC_NOT_CONFIGURED));
+        };
+        if !self.store.registration(&id).await.map_err(internal)?.is_some_and(|r| r.granted) {
+            return Err(Error::not_found(UNKNOWN_REPOSITORY));
+        }
+        let held = self.query.actions(caller.clone(), KIND.to_string(), Some(repository.clone())).await?;
+        if !holds(&held, READ) {
+            return Err(Error::not_found(UNKNOWN_REPOSITORY));
+        }
+        if !holds(&held, OWNER_ACTION) {
+            return Err(Error::forbidden(MAY_NOT_SET_VISIBILITY));
+        }
+        let anonymous = Principal { kind: PrincipalKind::Client, id: client.clone() };
+        write_visibility(self.query.as_ref(), self.write.as_ref(), &repository, anonymous, public).await?;
+        tracing::info!(repository = %repository, by = %caller.id, public, "lore: repository visibility set");
         Ok(())
     }
 }

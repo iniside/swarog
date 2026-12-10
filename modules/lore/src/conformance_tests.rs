@@ -23,6 +23,7 @@ fn every_id_probe_refuses_around_its_one_admitted_length() {
     exact(conformance_change_member_repository_rejected, ID_HEX_BYTES);
     exact(conformance_remove_member_repository_rejected, ID_HEX_BYTES);
     exact(conformance_protect_repository_rejected, ID_HEX_BYTES);
+    exact(conformance_set_visibility_repository_rejected, ID_HEX_BYTES);
 }
 
 /// A capped field passes at its cap and is refused one byte over it.

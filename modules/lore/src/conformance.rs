@@ -8,9 +8,10 @@
 //! on to the loreserver call too, and the case goes red.
 //!
 //! Every `loreapi::Player` probe runs the op on a `LorePlayer` with no bridge and an authz that
-//! answers Unavailable, as a player: within the cap `create`, `delete` and `protect` reach the
-//! missing loreserver and `list` reaches authz, each answering Unavailable, and the member ops reach the
-//! unreachable database, answering Internal; past it only the field's own check answers `Invalid`.
+//! answers Unavailable and an anonymous client configured, as a player: within the cap `create`,
+//! `delete` and `protect` reach the missing loreserver and `list` reaches authz, each answering
+//! Unavailable, and the member ops and `set_visibility` reach the unreachable database, answering
+//! Internal; past it only the field's own check answers `Invalid`.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -227,6 +228,13 @@ pub fn conformance_protect_branch_rejected(len: usize) -> bool {
     player_rejected(|p| async move { p.protect(as_player(), id(), "b".repeat(len), true).await })
 }
 
+/// A `len`-digit repository id making the repository public; at [`ID_HEX_BYTES`]
+/// `set_visibility` reaches the unreachable database.
+#[doc(hidden)]
+pub fn conformance_set_visibility_repository_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.set_visibility(as_player(), hex(len), true, false).await })
+}
+
 fn as_player() -> Identity {
     Identity::player("conformance")
 }
@@ -256,7 +264,7 @@ where
             write: authz,
             bridge: None,
             client: LazyClient::default(),
-            public_client: None,
+            public_client: Some("conformance-anonymous".to_string()),
             players: Arc::new(NoAuthz),
         }
     };

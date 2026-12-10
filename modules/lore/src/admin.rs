@@ -998,15 +998,6 @@ impl LoreAdmin {
         Ok(visibility_body(self.anonymous_role(&to_hex(&id)).await?.as_deref(), refused.as_deref()))
     }
 
-    /// Refuses Make public while lore's [`PUBLIC_ROLE`] is missing or holds an action beyond
-    /// [`PUBLIC_ACTIONS`], as authz lists it now.
-    async fn public_role_sound(&self) -> Result<(), Error> {
-        match public_refusal(&self.access.query.roles(AUTHZ_KIND.into()).await?) {
-            Some(text) => Err(Error::invalid(text)),
-            None => Ok(()),
-        }
-    }
-
     /// The confirmation of Make public or Make private, once the anonymous client's role on the
     /// repository is still the one the panel offered that action for.
     async fn prepare_visibility(&self, req: &PrepareCall) -> Result<Then, Error> {
@@ -1016,7 +1007,7 @@ impl LoreAdmin {
         }
         visibility_offered(&req.action, self.anonymous_role(&to_hex(&id)).await?.as_deref())?;
         if req.action == VISIBILITY_PUBLIC {
-            self.public_role_sound().await?;
+            public_role_sound(self.access.query.as_ref()).await?;
         }
         Ok(Then::Confirm(visibility_confirm(&req.action, &repo.name)))
     }
@@ -1032,17 +1023,9 @@ impl LoreAdmin {
         let Some(anonymous) = self.anonymous() else {
             return Err(Error::invalid(PUBLIC_NOT_CONFIGURED));
         };
-        let (write, kind, resource) = (&self.access.write, AUTHZ_KIND.to_string(), to_hex(&id));
+        let resource = to_hex(&id);
         let public = req.action == VISIBILITY_PUBLIC;
-        if public {
-            self.public_role_sound().await?;
-        }
-        let written = if public {
-            write.grant_checked(kind, resource.clone(), anonymous, None, PUBLIC_ROLE.to_string(), None).await
-        } else {
-            write.revoke_checked(kind, resource.clone(), anonymous, PUBLIC_ROLE.to_string(), None).await
-        };
-        written.map_err(visibility_changed)?;
+        write_visibility(self.access.query.as_ref(), self.access.write.as_ref(), &resource, anonymous, public).await?;
         tracing::info!(
             operator = %req.operator, repository = %resource, public,
             "lore admin: repository visibility set"
@@ -1435,6 +1418,37 @@ fn visibility_changed(e: Error) -> Error {
         return Error::conflict(VISIBILITY_CHANGED);
     }
     e
+}
+
+/// Refuses Make public (Invalid) while lore's [`PUBLIC_ROLE`] is missing or holds an action beyond
+/// [`PUBLIC_ACTIONS`], as authz lists it now.
+pub(crate) async fn public_role_sound(query: &dyn AuthzQuery) -> Result<(), Error> {
+    match public_refusal(&query.roles(AUTHZ_KIND.into()).await?) {
+        Some(text) => Err(Error::invalid(text)),
+        None => Ok(()),
+    }
+}
+
+/// Makes `resource` public (grants `anonymous` [`PUBLIC_ROLE`] while it holds no role there) or
+/// private (revokes [`PUBLIC_ROLE`] while it holds it) through authz's checked grant and revoke, so
+/// the state the caller saw is the one written over: another state is Conflict
+/// [`VISIBILITY_CHANGED`]. Make public writes nothing while [`public_role_sound`] refuses it. The
+/// Visibility panel and the player's `set_visibility` both write through it.
+pub(crate) async fn write_visibility(
+    query: &dyn AuthzQuery,
+    write: &dyn AuthzWrite,
+    resource: &str,
+    anonymous: Principal,
+    public: bool,
+) -> Result<(), Error> {
+    let kind = AUTHZ_KIND.to_string();
+    let written = if public {
+        public_role_sound(query).await?;
+        write.grant_checked(kind, resource.to_string(), anonymous, None, PUBLIC_ROLE.to_string(), None).await
+    } else {
+        write.revoke_checked(kind, resource.to_string(), anonymous, PUBLIC_ROLE.to_string(), None).await
+    };
+    written.map_err(visibility_changed)
 }
 
 /// Whether the panel offers `action` while the anonymous client holds `held` on the repository:

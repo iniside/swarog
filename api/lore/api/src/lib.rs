@@ -1,7 +1,7 @@
 //! `loreapi` — the lore module's PURE, transport-free contract under the `lore` prefix: the
 //! wire-only [`Revisions`] capability, which reads a Lore repository's branches and history from
 //! loreserver for a trusted peer, and the player-facing [`Player`] capability, which lists,
-//! creates and deletes the caller's repositories, manages their members and protects their branches. `#[rpc]` generates their transport-free surface
+//! creates and deletes the caller's repositories, manages their members, protects their branches and sets their visibility. `#[rpc]` generates their transport-free surface
 //! into the child `revisions_rpc` and `player_rpc` modules; the edge-dependent glue lives in the
 //! sibling `lorerpc`.
 //!
@@ -153,7 +153,7 @@ pub trait Revisions: Send + Sync {
 
 /// The player-facing repository capability. Every op is `POST` with its arguments in the body,
 /// and needs a player identity. Without a configured loreserver, `create`, `delete` and `protect`
-/// are Unavailable; `list` and the member ops need none.
+/// are Unavailable; `list`, the member ops and `set_visibility` need none.
 #[rpc(prefix = "lore")]
 #[async_trait]
 pub trait Player: Send + Sync {
@@ -228,6 +228,17 @@ pub trait Player: Send + Sync {
     #[http(verb = "POST", path = "/lore/repositories/{id}/protect", auth = "player", success = 204,
            path_args(repository = "id"))]
     async fn protect(&self, identity: Identity, repository: String, branch: String, protected: bool) -> Result<(), Error>;
+
+    /// Makes `repository` public (`public`) or private: the anonymous client of
+    /// `LORE_PUBLIC_CLIENT_ID` gains or loses the `public-viewer` role there. The caller needs
+    /// `owner` there, global actions included (else Forbidden); a repository the caller cannot
+    /// read is NotFound. `shown_public` is the visibility the caller saw: `public` equal to it is
+    /// Invalid, and a visibility changed since is Conflict. Making public is Invalid while
+    /// `public-viewer` is missing or holds more than read and presign, and both are Invalid with
+    /// no anonymous client configured. Needs no loreserver.
+    #[http(verb = "POST", path = "/lore/repositories/{id}/visibility", auth = "player", success = 204,
+           path_args(repository = "id"))]
+    async fn set_visibility(&self, identity: Identity, repository: String, public: bool, shown_public: bool) -> Result<(), Error>;
 }
 
 #[cfg(test)]
