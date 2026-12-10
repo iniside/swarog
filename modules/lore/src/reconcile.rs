@@ -79,6 +79,9 @@ pub(crate) enum Reconciled {
     Applied(usize),
 }
 
+/// The generation of a repository's granted row; no row is a repository gone or not granted.
+const GENERATION: &str = "SELECT generation FROM lore.repositories WHERE id = $1 AND granted";
+
 type BranchKey = Vec<u8>;
 type LockKey = (Vec<u8>, Vec<u8>);
 /// A `lore.locks` row: branch, hash, path, owner and `locked_at` in microseconds.
@@ -91,8 +94,8 @@ type LockRow = (Vec<u8>, Vec<u8>, String, String, Option<i64>);
 /// after this one read the row, possibly from a newer read of Lore, so this one reads Lore again
 /// instead of committing an older snapshot: snapshots commit in read order, across processes too.
 /// After [`TRIES`] moved generations it fails, for the caller's backoff. A row gone or not granted
-/// at a read is [`Reconciled::Absent`], so a reconcile whose row an unregister deleted during its
-/// read writes nothing. Any failure, a read past [`READ_DEADLINE`] included, rolls everything back.
+/// before a read or when the bump misses is [`Reconciled::Absent`], whichever try it is, so a
+/// reconcile whose row an unregister deleted during its read writes nothing and never fails. Any failure, a read past [`READ_DEADLINE`] included, rolls everything back.
 pub(crate) async fn reconcile(
     bound: &Semaphore,
     pool: &PgPool,
@@ -114,15 +117,11 @@ pub(crate) async fn reconcile_within(
     deadline: Duration,
 ) -> anyhow::Result<Reconciled> {
     let _permit = bound.acquire().await.map_err(|_| anyhow::anyhow!("lore: the reconcile bound is closed"))?;
+    let read: Option<i64> = sqlx::query_scalar(GENERATION).bind(&repository[..]).fetch_optional(pool).await?;
+    let Some(mut generation) = read else {
+        return Ok(Reconciled::Absent);
+    };
     for _ in 0..TRIES {
-        let generation: Option<i64> =
-            sqlx::query_scalar("SELECT generation FROM lore.repositories WHERE id = $1 AND granted")
-                .bind(&repository[..])
-                .fetch_optional(pool)
-                .await?;
-        let Some(generation) = generation else {
-            return Ok(Reconciled::Absent);
-        };
         let branches = tokio::time::timeout(deadline, reads.branches(repository))
             .await
             .map_err(|_| anyhow::anyhow!("lore: BranchList past its deadline"))??;
@@ -139,7 +138,14 @@ pub(crate) async fn reconcile_within(
         .fetch_optional(&mut *tx)
         .await?;
         if bumped.is_none() {
+            // A miss is a row gone or no longer granted, or a generation another reconcile moved.
+            let moved: Option<i64> =
+                sqlx::query_scalar(GENERATION).bind(&repository[..]).fetch_optional(&mut *tx).await?;
             tx.rollback().await?;
+            match moved {
+                None => return Ok(Reconciled::Absent),
+                Some(moved) => generation = moved,
+            }
             continue;
         }
         let mut emitted = apply_branches(&mut tx, bus, repository, branches, hints).await?;

@@ -549,6 +549,49 @@ async fn a_generation_moved_under_every_try_fails_and_writes_nothing() {
 }
 
 #[tokio::test]
+async fn an_unregister_during_the_last_try_is_absent_not_a_moved_generation() {
+    let _serial = SERIAL.lock().await;
+    let Some((pool, bus, _, _)) = bridge().await else { return };
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
+    let reads = Arc::new(FakeReads::default());
+    reads.set_branches(vec![branch(MAIN, "main", 0xaa)]);
+
+    let (mut entered, mut release) = reads.park();
+    let mut running = tokio::spawn({
+        let (pool, bus, reads) = (pool.clone(), bus.clone(), reads.clone());
+        async move { reconcile(&BOUND, &pool, &bus, &*reads, &id, &[]).await }
+    });
+    for _ in 0..TRIES - 1 {
+        tokio::select! {
+            _ = entered.notified() => {}
+            ended = &mut running => panic!("it ended before it read Lore again: {ended:?}"),
+        }
+        sqlx::query("UPDATE lore.repositories SET generation = nextval('lore.repository_generation') WHERE id = $1")
+            .bind(&id[..])
+            .execute(&pool)
+            .await
+            .unwrap();
+        let next = reads.park();
+        release.notify_one();
+        (entered, release) = next;
+    }
+    tokio::select! {
+        _ = entered.notified() => {}
+        ended = &mut running => panic!("it ended before its last read of Lore: {ended:?}"),
+    }
+    sqlx::query("DELETE FROM lore.repositories WHERE id = $1").bind(&id[..]).execute(&pool).await.unwrap();
+    release.notify_one();
+
+    let reconciled = running.await.unwrap().expect("a row gone on the last try is no failure");
+    assert_eq!(reconciled, Reconciled::Absent);
+    assert_eq!(reads.reads.load(Ordering::SeqCst), TRIES);
+    assert!(events(&pool, &id).await.is_empty());
+    assert!(heads(&pool, &id).await.is_empty());
+}
+
+#[tokio::test]
 async fn an_unregister_during_a_read_does_not_wait_and_the_reconcile_writes_nothing() {
     let _serial = SERIAL.lock().await;
     let Some((pool, bus, fake, svc)) = bridge().await else { return };
