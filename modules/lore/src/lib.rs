@@ -65,7 +65,9 @@
 //! `lore.repositories.description` and `default_branch` are copied from the create intent by the
 //! insert that registers the repository, `NULL` without one (a create through Lore's CLI);
 //! `last_push_at` and `last_push_by` are written by the bridge's reconcile in the transaction that
-//! emits `lore.branch_pushed` (`lore.events` is pruned, so it cannot answer the last push).
+//! emits `lore.branch_pushed` or `lore.branch_created` (a new branch counts as a push), the pusher
+//! being the one the latest matching hint names; they are the one source of the last push, the
+//! admin page's too (`lore.events` is pruned, so it cannot answer it).
 //!
 //! `migrate` refuses a `lore.repositories` without the `registered_by`, `granted`, `description`,
 //! `default_branch`, `last_push_at` and `last_push_by` columns, a `lore.repository_intents` without

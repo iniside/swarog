@@ -67,13 +67,13 @@ pub struct Repository {
     pub description: Option<String>,
     /// The default branch's name as [`Player::create`] made it; `None` as for `description`.
     pub default_branch: Option<String>,
-    /// When lore's event bridge last saw a branch head move, RFC3339 in UTC; `None` before
-    /// the first push it saw, and always without the bridge.
+    /// When lore's event bridge last saw a branch head move or a new branch, RFC3339 in UTC;
+    /// `None` before the first push it saw, and always without the bridge.
     pub last_push_at: Option<String>,
     /// The player id Lore's hint named for that push; `None` when the hint named no pusher.
     pub last_push_by: Option<String>,
     /// That player's handle as accounts knows it, or the deleted-player name; `None` with
-    /// `last_push_by`.
+    /// `last_push_by`, and when the accounts lookup failed.
     pub last_push_handle: Option<String>,
     /// The locks held in the repository as the bridge last saw them; `None` without the bridge.
     pub locks: Option<u32>,
@@ -186,7 +186,8 @@ pub trait Revisions: Send + Sync {
 pub trait Player: Send + Sync {
     /// One page of the granted repositories the caller can read, each with the caller's actions
     /// there and the fields of [`Repository`] lore keeps in its own tables, read in one query; the
-    /// last pusher's handle comes from one accounts lookup per page, whose error passes through.
+    /// last pusher's handle comes from one accounts lookup per page; when that lookup fails the
+    /// page still answers, every `last_push_handle` `None`.
     /// An empty `cursor` starts at the first page; `limit` 0 is Invalid, a larger one is clamped
     /// to 100.
     #[http(verb = "POST", path = "/lore/repositories/list", auth = "player", success = 200)]

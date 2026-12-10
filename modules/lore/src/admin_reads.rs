@@ -107,8 +107,6 @@ pub(crate) struct RepoRow {
 /// What the table asks for.
 #[derive(Clone, Debug)]
 pub(crate) struct RepoQuery<'a> {
-    /// The push topic whose events date a push.
-    pub(crate) topic: &'a str,
     /// Text the name contains, case-insensitively.
     pub(crate) search: Option<&'a str>,
     pub(crate) locks: LockFilter,
@@ -116,33 +114,29 @@ pub(crate) struct RepoQuery<'a> {
     pub(crate) limit: i64,
 }
 
-/// Up to `limit` granted repositories ordered by last push (newest first, never-pushed last),
-/// then name, then id, after `after` in that order. The name search scans: no index serves
+/// Up to `limit` granted repositories ordered by the row's last push (newest first, never-pushed
+/// last), then name, then id, after `after` in that order. The name search scans: no index serves
 /// `ILIKE '%...%'` on `lore.repositories.name`.
 pub(crate) async fn repositories(conn: &mut PgConnection, q: &RepoQuery<'_>) -> Result<Vec<RepoRow>, sqlx::Error> {
     let sql = format!(
         "SELECT q.id, q.name, q.last_us, q.ago_s, q.actor, q.branches, q.locks, q.stale FROM ( \
-           SELECT r.id, r.name, p.last_us, p.ago_s, p.actor, \
+           SELECT r.id, r.name, \
+             (EXTRACT(EPOCH FROM r.last_push_at) * 1000000)::bigint AS last_us, \
+             EXTRACT(EPOCH FROM now() - r.last_push_at)::bigint AS ago_s, r.last_push_by AS actor, \
              (SELECT count(*) FROM lore.branch_heads b WHERE b.repository = r.id) AS branches, \
              (SELECT count(*) FROM lore.locks l WHERE l.repository = r.id) AS locks, \
              (SELECT count(*) FROM lore.locks l \
                 WHERE l.repository = r.id AND l.locked_at < now() - {STALE}) AS stale \
            FROM lore.repositories r \
-           LEFT JOIN LATERAL ( \
-             SELECT (EXTRACT(EPOCH FROM e.at) * 1000000)::bigint AS last_us, \
-                    EXTRACT(EPOCH FROM now() - e.at)::bigint AS ago_s, e.actor \
-             FROM lore.events e WHERE e.repository = r.id AND e.topic = $1 \
-             ORDER BY e.at DESC, e.id DESC LIMIT 1 \
-           ) p ON true \
-           WHERE r.granted AND ($2::text IS NULL OR r.name ILIKE $2) \
+           WHERE r.granted AND ($1::text IS NULL OR r.name ILIKE $1) \
          ) q \
-         WHERE ($3::text IS NULL OR ($3 = 'with' AND q.locks > 0) OR ($3 = 'without' AND q.locks = 0)) \
-           AND (NOT $4::boolean \
-             OR ($5::bigint IS NULL AND q.last_us IS NULL AND (q.name, q.id) > ($6::text, $7::bytea)) \
-             OR ($5::bigint IS NOT NULL AND (q.last_us < $5 OR q.last_us IS NULL \
-                   OR (q.last_us = $5 AND (q.name, q.id) > ($6::text, $7::bytea))))) \
+         WHERE ($2::text IS NULL OR ($2 = 'with' AND q.locks > 0) OR ($2 = 'without' AND q.locks = 0)) \
+           AND (NOT $3::boolean \
+             OR ($4::bigint IS NULL AND q.last_us IS NULL AND (q.name, q.id) > ($5::text, $6::bytea)) \
+             OR ($4::bigint IS NOT NULL AND (q.last_us < $4 OR q.last_us IS NULL \
+                   OR (q.last_us = $4 AND (q.name, q.id) > ($5::text, $6::bytea))))) \
          ORDER BY q.last_us DESC NULLS LAST, q.name, q.id \
-         LIMIT $8"
+         LIMIT $7"
     );
     let locks = match q.locks {
         LockFilter::Any => None,
@@ -150,7 +144,6 @@ pub(crate) async fn repositories(conn: &mut PgConnection, q: &RepoQuery<'_>) -> 
         LockFilter::Without => Some("without"),
     };
     let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
-        .bind(q.topic)
         .bind(q.search.map(contains_pattern))
         .bind(locks)
         .bind(q.after.is_some())
@@ -190,27 +183,17 @@ pub(crate) struct RepoDetail {
     pub(crate) pusher: Option<String>,
 }
 
-/// The granted repository `id`, its last push being its newest `pushed` event; `None` for an
-/// unknown or pending one.
-pub(crate) async fn repository(
-    conn: &mut PgConnection,
-    id: &RepositoryId,
-    pushed: &str,
-) -> Result<Option<RepoDetail>, sqlx::Error> {
+/// The granted repository `id` with the last push its row keeps; `None` for an unknown or
+/// pending one.
+pub(crate) async fn repository(conn: &mut PgConnection, id: &RepositoryId) -> Result<Option<RepoDetail>, sqlx::Error> {
     let row = sqlx::query(
         "SELECT r.name, r.registered_by, \
            to_char(r.registered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI \"UTC\"') AS registered_at, \
-           p.ago_s, p.actor \
+           EXTRACT(EPOCH FROM now() - r.last_push_at)::bigint AS ago_s, r.last_push_by AS actor \
          FROM lore.repositories r \
-         LEFT JOIN LATERAL ( \
-           SELECT EXTRACT(EPOCH FROM now() - e.at)::bigint AS ago_s, e.actor \
-           FROM lore.events e WHERE e.repository = r.id AND e.topic = $2 \
-           ORDER BY e.at DESC, e.id DESC LIMIT 1 \
-         ) p ON true \
          WHERE r.id = $1 AND r.granted",
     )
     .bind(&id[..])
-    .bind(pushed)
     .fetch_optional(&mut *conn)
     .await?;
     row.map(|row| {

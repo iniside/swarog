@@ -484,6 +484,17 @@ async fn branch_event(
     .unwrap();
 }
 
+/// The last push `repo`'s row keeps: `ago` before now, by `actor`.
+async fn set_last_push(conn: &mut sqlx::PgConnection, repo: &RepositoryId, ago: &str, actor: Option<&str>) {
+    sqlx::query("UPDATE lore.repositories SET last_push_at = now() - $2::text::interval, last_push_by = $3 WHERE id = $1")
+        .bind(&repo[..])
+        .bind(ago)
+        .bind(actor)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+}
+
 async fn repo(conn: &mut sqlx::PgConnection, id: &RepositoryId, name: &str, granted: bool, registered: &str) {
     let sql = format!(
         "INSERT INTO lore.repositories (id, name, registered_by, granted, registered_at) VALUES ($1, $2, 'p0', $3, {registered})"
@@ -564,7 +575,7 @@ async fn page(
     limit: i64,
 ) -> Vec<RepoRow> {
     let after = after.map(|row| parse_cursor(&cursor_of(row)).unwrap());
-    let q = RepoQuery { topic: PUSHED, search: Some(search), locks, after: after.as_ref(), limit };
+    let q = RepoQuery { search: Some(search), locks, after: after.as_ref(), limit };
     admin_reads::repositories(conn, &q).await.unwrap()
 }
 
@@ -581,9 +592,11 @@ async fn the_table_orders_by_last_push_filters_by_locks_and_pages() {
     repo(&mut tx, c, &name("c"), true, "now()").await;
     repo(&mut tx, d, &name("d"), true, "now()").await;
     repo(&mut tx, e, &name("e"), false, "now()").await;
-    event(&mut tx, a, PUSHED, "2 hours", Some("player-1")).await;
-    event(&mut tx, a, PUSHED, "5 hours", Some("player-2")).await;
-    event(&mut tx, b, PUSHED, "1 hour", None).await;
+    set_last_push(&mut tx, a, "2 hours", Some("player-1")).await;
+    set_last_push(&mut tx, b, "1 hour", None).await;
+    // Push events the row does not carry date nothing: the row is the one source.
+    event(&mut tx, a, PUSHED, "5 minutes", Some("player-2")).await;
+    event(&mut tx, d, PUSHED, "1 hour", Some("player-4")).await;
     event(&mut tx, c, "lore.branch_created", "1 hour", Some("player-3")).await;
     for (branch, head) in [([1u8; 16], "h1"), ([2u8; 16], "h2")] {
         exec(&mut tx, "INSERT INTO lore.branch_heads (repository, branch, name, head) VALUES ($1, $2, 'b', $3)", &[&a[..], &branch, head.as_bytes()]).await;
@@ -596,7 +609,7 @@ async fn the_table_orders_by_last_push_filters_by_locks_and_pages() {
     let p = prefix.as_str();
 
     let all = page(&mut tx, p, LockFilter::Any, None, 10).await;
-    assert_eq!(names(&all), ["b", "a", "c", "d"], "newest push first, never pushed last by name, pending absent");
+    assert_eq!(names(&all), ["b", "a", "c", "d"], "newest row push first, never pushed last by name, pending absent");
     let (rb, ra, rc) = (&all[0], &all[1], &all[2]);
     assert_eq!((ra.pusher.as_deref(), ra.last_push_ago_s, ra.branches, ra.locks, ra.stale_locks), (Some("player-1"), Some(7_200), 2, 3, 1));
     assert_eq!((rb.pusher.as_deref(), rb.last_push_ago_s, rb.locks), (None, Some(3_600), 0));
@@ -794,6 +807,7 @@ async fn the_branches_read_the_newest_push_or_creation_and_count_locks_per_branc
     branch_event(&mut tx, &id, Some(1), created, "5 hours", None).await;
     branch_event(&mut tx, &id, Some(1), "lore.lock_changed", "10 minutes", Some("player-9")).await;
     event(&mut tx, &id, PUSHED, "1 minute", Some("player-8")).await;
+    set_last_push(&mut tx, &id, "1 minute", Some("player-8")).await;
     branch_event(&mut tx, &id, Some(2), PUSHED, "3 hours", Some("player-2")).await;
     branch_event(&mut tx, &id, Some(2), created, "1 hour", Some("svc")).await;
     branch_event(&mut tx, &id, Some(3), "lore.lock_changed", "1 minute", Some("player-3")).await;
@@ -844,13 +858,13 @@ async fn the_branches_read_the_newest_push_or_creation_and_count_locks_per_branc
     assert_eq!(admin_reads::selected_branch(&mut tx, &other, None).await.unwrap(), None, "no branch");
     assert_eq!(admin_reads::branch_ids(&mut tx, &id, "quiet").await.unwrap(), [vec![4; 16], vec![6; 16]]);
 
-    let head = admin_reads::repository(&mut tx, &id, PUSHED).await.unwrap().unwrap();
+    let head = admin_reads::repository(&mut tx, &id).await.unwrap().unwrap();
     assert_eq!((head.registered_by.as_str(), head.last_push_ago_s, head.pusher.as_deref()), ("p0", Some(60), Some("player-8")));
     tx.rollback().await.unwrap();
 }
 
 #[tokio::test]
-async fn the_last_push_and_registered_facts_read_the_newest_push_and_the_registration() {
+async fn the_last_push_and_registered_facts_read_the_rows_last_push_and_the_registration() {
     let Some(pool) = migrated().await else { return };
     let id = fresh_id(&pool).await;
     let mut conn = pool.acquire().await.unwrap();
@@ -861,9 +875,8 @@ async fn the_last_push_and_registered_facts_read_the_newest_push_and_the_registr
     let registered = fact(REPO_FACT_REGISTERED).await.unwrap();
     assert_eq!(the_cell(&registered).value, "registered 2026-11-30 08:05 UTC");
 
-    event(&mut conn, &id, PUSHED, "3 hours", Some("player-3")).await;
-    event(&mut conn, &id, PUSHED, "2 hours", Some("player-2")).await;
-    event(&mut conn, &id, "lore.lock_changed", "1 hour", Some("player-9")).await;
+    set_last_push(&mut conn, &id, "2 hours", Some("player-2")).await;
+    event(&mut conn, &id, PUSHED, "1 minute", Some("player-3")).await;
     let pushed = the_cell(&fact(REPO_FACT_LAST_PUSH).await.unwrap()).clone();
     assert_eq!((pushed.row, pushed.value.as_str()), (true, "last push 2 h ago"));
     let more: Vec<_> = pushed
@@ -871,9 +884,9 @@ async fn the_last_push_and_registered_facts_read_the_newest_push_and_the_registr
         .iter()
         .map(|c| (c.value.as_str(), c.label.as_ref().map(|l| (l.kind.as_str(), l.id.as_str()))))
         .collect();
-    assert_eq!(more, [("by", None), ("player-2", Some(("player", "player-2")))], "the newest push's pusher, as a player");
+    assert_eq!(more, [("by", None), ("player-2", Some(("player", "player-2")))], "the row's pusher, as a player, never an event's");
 
-    event(&mut conn, &id, PUSHED, "1 minute", None).await;
+    set_last_push(&mut conn, &id, "1 minute", None).await;
     let anonymous = the_cell(&fact(REPO_FACT_LAST_PUSH).await.unwrap()).clone();
     let anonymous = (anonymous.value.as_str(), anonymous.more.len());
     assert_eq!(anonymous, ("last push 1 min ago", 0), "a push naming no principal");

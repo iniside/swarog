@@ -150,14 +150,22 @@ impl loreapi::Player for LorePlayer {
         let mut pushers: Vec<String> = rows.values().filter_map(|row| row.last_push_by.clone()).collect();
         pushers.sort();
         pushers.dedup();
-        let handles = if pushers.is_empty() { HashMap::new() } else { self.handles(pushers).await? };
+        // The list stands without accounts: a failed lookup leaves every handle `None`.
+        let handles = if pushers.is_empty() {
+            Some(HashMap::new())
+        } else {
+            self.handles(pushers)
+                .await
+                .inspect_err(|e| tracing::warn!(error = ?e, "lore: list without the pushers' handles"))
+                .ok()
+        };
         let bridged = self.bridge.is_some();
         let repositories = page
             .repositories
             .into_iter()
             .filter_map(|listed| {
                 let row = rows.remove(&listed.id)?;
-                let last_push_handle = row.last_push_by.as_ref().map(|by| {
+                let last_push_handle = row.last_push_by.as_ref().zip(handles.as_ref()).map(|(by, handles)| {
                     handles.get(by).cloned().unwrap_or_else(|| UNKNOWN_PLAYER_NAME.to_string())
                 });
                 Some(Repository {

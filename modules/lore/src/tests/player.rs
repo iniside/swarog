@@ -346,6 +346,20 @@ impl Directory for Handles {
     }
 }
 
+/// accounts' player lookups, unreachable.
+struct NoAccounts;
+
+#[async_trait]
+impl Directory for NoAccounts {
+    async fn players_by_id(&self, _: Vec<String>) -> Result<Vec<PlayerSummary>, Error> {
+        Err(Error::unavailable("accounts unreachable"))
+    }
+
+    async fn find_by_handle(&self, _: String) -> Result<Option<PlayerSummary>, Error> {
+        unreachable!("lore.list resolves players by id")
+    }
+}
+
 /// Whether `id` holds a live intent for `action`.
 async fn live_intent(pool: &PgPool, id: &RepositoryId, action: &str) -> bool {
     sqlx::query_scalar(
@@ -442,6 +456,26 @@ async fn list_shows_each_rows_metadata_last_push_and_lock_count() {
     assert_eq!(pushed_by, (None, None));
     assert_eq!(empty.locks, Some(0));
     forget(&t.pool, &[pushed, gone, bare]).await;
+}
+
+/// A failed accounts lookup costs only the handles: the page still answers, the pusher's id kept.
+#[tokio::test]
+async fn list_without_accounts_answers_with_no_pusher_handle() {
+    let Some(mut t) = ops(Loreserver::Silent, None).await else { return };
+    t.player.players = Arc::new(NoAccounts);
+    let id = fresh_id(&t.pool).await;
+    insert_named(&t.pool, &id, "games/pushed").await;
+    t.authz.holds_on("p1", &id, &[READ]);
+    sqlx::query("UPDATE lore.repositories SET last_push_at = now(), last_push_by = 'p9' WHERE id = $1")
+        .bind(&id[..])
+        .execute(&t.pool)
+        .await
+        .unwrap();
+
+    let page = t.player.list(as_player("p1"), String::new(), 10).await.expect("the list answers without accounts");
+    let rows: Vec<_> = page.repositories.iter().map(|r| (r.name.as_str(), r.last_push_by.as_deref(), r.last_push_handle.as_deref())).collect();
+    assert_eq!(rows, [("games/pushed", Some("p9"), None)]);
+    forget(&t.pool, &[id]).await;
 }
 
 // Create.

@@ -406,13 +406,7 @@ impl LoreAdmin {
             other => return Err(Error::invalid(format!("{MODULE}: no lock filter {other:?}"))),
         };
         let after = req.cursor.as_deref().map(parse_cursor).transpose()?;
-        let query = RepoQuery {
-            topic: loreevents::BRANCH_PUSHED.topic(),
-            search,
-            locks,
-            after: after.as_ref(),
-            limit: PAGE_SIZE as i64 + 1,
-        };
+        let query = RepoQuery { search, locks, after: after.as_ref(), limit: PAGE_SIZE as i64 + 1 };
         let mut conn = self.conn().await?;
         let rows = admin_reads::repositories(&mut conn, &query).await.map_err(db_error)?;
         let narrowed = search.is_some() || locks != LockFilter::Any;
@@ -471,7 +465,7 @@ impl LoreAdmin {
     async fn detail(&self, entity: Option<&EntityRef>) -> Result<(RepositoryId, RepoDetail), Error> {
         let id = repository_of(entity)?;
         let mut conn = self.conn().await?;
-        let repo = admin_reads::repository(&mut conn, &id, loreevents::BRANCH_PUSHED.topic()).await.map_err(db_error)?;
+        let repo = admin_reads::repository(&mut conn, &id).await.map_err(db_error)?;
         Ok((id, repo.ok_or_else(|| no_repository(&id))?))
     }
 
