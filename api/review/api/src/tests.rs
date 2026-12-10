@@ -1,6 +1,6 @@
 //! `describe()` for `review`: the routed op set, each op's path wildcard and its retry mode.
 
-use crate::{player_rpc, MAX_FILE_BYTES, MAX_VIEWED_CURSOR_BYTES};
+use crate::{player_rpc, RepositoryCount, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_VIEWED_CURSOR_BYTES};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use opsapi::{ArgSource, AuthReq, RetryMode};
@@ -98,4 +98,37 @@ fn viewed_cursor_cap_holds_the_cursor_of_a_longest_path() {
     let path = "a".repeat(MAX_FILE_BYTES);
     let cursor = URL_SAFE_NO_PAD.encode(path.as_bytes());
     assert!(cursor.len() <= MAX_VIEWED_CURSOR_BYTES, "{} > {MAX_VIEWED_CURSOR_BYTES}", cursor.len());
+}
+
+/// The portal may depend on no workspace crate (archcheck rule 24), so its client keeps its own copy of the
+/// `review.openCounts` route, request key, answer fields and cap; this test pins each copy to the contract.
+#[test]
+fn the_portal_open_counts_client_is_the_contract() {
+    let source = include_str!("../../../../portal/src/gateway/review.rs");
+    let op = player_rpc::describe().ops.into_iter().find(|o| o.method == "review.openCounts").unwrap();
+    let path = op.path.trim_start_matches('/');
+    assert!(source.contains(&format!("self.call(\"{path}\", ")), "the portal calls {path}");
+    let params: Vec<&str> = op.args.iter().map(|a| a.param.as_str()).collect();
+    assert_eq!(params, ["repositories"]);
+    assert!(source.contains("serde_json::json!({ \"repositories\": ids })"), "the portal names the ids repositories");
+
+    let cap = source
+        .lines()
+        .find_map(|line| line.trim_start().strip_prefix("pub(crate) const MAX_COUNTED_REPOSITORIES: usize = "))
+        .expect("the portal keeps a MAX_COUNTED_REPOSITORIES copy");
+    let cap: usize = cap.trim_end_matches(';').replace('_', "").parse().unwrap();
+    assert_eq!(cap, MAX_COUNTED_REPOSITORIES);
+
+    let fields = serde_json::to_value(RepositoryCount::default()).unwrap();
+    let mut contract: Vec<String> = fields.as_object().unwrap().keys().cloned().collect();
+    contract.sort();
+    let body = source.split_once("pub(crate) struct RepositoryCount {").expect("the portal copies RepositoryCount").1;
+    let body = body.split_once('}').unwrap().0;
+    let mut copied: Vec<String> = body
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("pub(crate) "))
+        .map(|field| field.split_once(':').unwrap().0.to_string())
+        .collect();
+    copied.sort();
+    assert_eq!(copied, contract, "the portal's RepositoryCount fields are the contract's");
 }
