@@ -46,6 +46,20 @@ _None._
   unpaged. Their number is bounded by the repository's readers. Owner decision (2026-12-02): no Conflict on
   `review`; page the reviewer list in `get` if it ever matters.
 
+### Known limits (lore-portal-review step 2)
+
+- [ ] **The added-column list is kept by hand**
+  `ADDED_COLUMNS` (`modules/review/src/lib.rs`) names every column added after a table's first release, and its
+  test reads the same list, so a new column left out of it boots on an old table unnoticed. lore's `ADDED_COLUMNS`
+  has the same shape. Fix: freeze each table's first-release column set and compare it with `information_schema`
+  after `migrate`.
+- [ ] **The event-sample exception is value-based**
+  The `review.merged` golden sample with no merger is skipped for the merger fields by value, so a future field that
+  no sample populates passes unseen. Fix: a per-topic check that every key is populated in at least one sample.
+- [ ] **The purge test helper copies production SQL**
+  `handle_repositories` in `modules/review/src/purge_tests.rs` repeats the store's query instead of calling
+  `store.handle_repositories_tx`, so a change to the store query is not tested there.
+
 ### Deferred
 
 - [ ] **Unsubscribe from a merge request**
