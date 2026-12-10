@@ -2,10 +2,12 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use reviewapi::{
-    MergeRequest, ReviewComment, Reviewer, ViewedFile, REVIEWER_REQUESTED, STATE_CLOSED, STATE_MERGED, STATE_OPEN,
+    MergeRequest, ReviewComment, Reviewer, StateCounts, ViewedFile, REVIEWER_REQUESTED, STATE_CLOSED, STATE_MERGED,
+    STATE_OPEN,
 };
-use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, PgPool, Row};
+use sqlx::postgres::{PgArguments, PgRow};
+use sqlx::query::Query;
+use sqlx::{PgConnection, PgPool, Postgres, Row};
 
 /// The advisory-lock namespace of a repository's lock (`pg_advisory_xact_lock(ns, key)`); the
 /// key is `hashtext(repository)`.
@@ -28,6 +30,56 @@ const MICROS: &str = "(extract(epoch FROM created_at) * 1000000)::int8 AS micros
 /// `float8`, exact below 2^53 microseconds (about the year 2255), a few microseconds off above.
 fn at_micros(param: usize) -> String {
     format!("('epoch'::timestamptz + ${param}::int8 * interval '1 microsecond')")
+}
+
+/// The filters [`Store::list`] and [`Store::counts`] share; `None` adds no term, so a set filter
+/// alone can use its index.
+pub(crate) struct ListFilter<'a> {
+    pub repositories: Option<&'a [String]>,
+    pub author_id: Option<&'a str>,
+    pub reviewer_id: Option<&'a str>,
+}
+
+impl ListFilter<'_> {
+    /// One term per set filter, its parameters numbered from `$1` in the order [`ListFilter::bind`] binds.
+    fn terms(&self) -> Vec<String> {
+        let mut terms = Vec::new();
+        if self.repositories.is_some() {
+            terms.push(format!("repository = ANY(${})", terms.len() + 1));
+        }
+        if self.author_id.is_some() {
+            terms.push(format!("author_id = ${}", terms.len() + 1));
+        }
+        if self.reviewer_id.is_some() {
+            terms.push(format!(
+                "EXISTS (SELECT 1 FROM review.reviewers r \
+                 WHERE r.merge_request_id = merge_requests.id AND r.player_id = ${})",
+                terms.len() + 1,
+            ));
+        }
+        terms
+    }
+
+    fn bind<'q>(&self, mut query: Query<'q, Postgres, PgArguments>) -> Query<'q, Postgres, PgArguments> {
+        if let Some(repositories) = self.repositories {
+            query = query.bind(repositories);
+        }
+        if let Some(author_id) = self.author_id {
+            query = query.bind(author_id);
+        }
+        if let Some(reviewer_id) = self.reviewer_id {
+            query = query.bind(reviewer_id);
+        }
+        query
+    }
+}
+
+fn where_clause(terms: &[String]) -> String {
+    if terms.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", terms.join(" AND "))
+    }
 }
 
 static MR_COLUMNS: LazyLock<String> = LazyLock::new(|| {
@@ -519,27 +571,35 @@ impl Store {
     /// one's position.
     pub(crate) async fn list(
         &self,
-        repository: &str,
+        filter: &ListFilter<'_>,
         state: Option<&str>,
         before: Option<&Position>,
         limit: i64,
     ) -> Result<Vec<(MergeRequest, Position)>, sqlx::Error> {
+        let mut terms = filter.terms();
+        let mut param = terms.len();
+        if state.is_some() {
+            param += 1;
+            terms.push(format!("state = ${param}"));
+        }
+        if before.is_some() {
+            terms.push(format!("(created_at, id) < ({}, ${}::uuid)", at_micros(param + 1), param + 2));
+            param += 2;
+        }
         let sql = format!(
-            "SELECT {} FROM review.merge_requests \
-             WHERE repository = $1 AND ($2::text IS NULL OR state = $2) \
-               AND ($3::int8 IS NULL OR (created_at, id) < ({}, $4::uuid)) \
-             ORDER BY created_at DESC, id DESC LIMIT $5",
+            "SELECT {} FROM review.merge_requests{} ORDER BY created_at DESC, id DESC LIMIT ${}",
             *MR_COLUMNS,
-            at_micros(3),
+            where_clause(&terms),
+            param + 1,
         );
-        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(repository)
-            .bind(state)
-            .bind(before.map(|p| p.0))
-            .bind(before.map(|p| p.1.as_str()))
-            .bind(limit)
-            .fetch_all(&self.pool)
-            .await?;
+        let mut query = filter.bind(sqlx::query(sqlx::AssertSqlSafe(sql)));
+        if let Some(state) = state {
+            query = query.bind(state);
+        }
+        if let Some((micros, id)) = before {
+            query = query.bind(*micros).bind(id.as_str());
+        }
+        let rows = query.bind(limit).fetch_all(&self.pool).await?;
         rows.iter()
             .map(|row| {
                 let mr = merge_request(row)?;
@@ -548,6 +608,26 @@ impl Store {
                 Ok((mr, (micros, id)))
             })
             .collect()
+    }
+
+    /// The merge requests [`Store::list`] finds under `filter` in each state.
+    pub(crate) async fn counts(&self, filter: &ListFilter<'_>) -> Result<StateCounts, sqlx::Error> {
+        let sql = format!(
+            "SELECT state, count(*) AS n FROM review.merge_requests{} GROUP BY state",
+            where_clause(&filter.terms()),
+        );
+        let rows = filter.bind(sqlx::query(sqlx::AssertSqlSafe(sql))).fetch_all(&self.pool).await?;
+        let mut counts = StateCounts::default();
+        for row in &rows {
+            let n: i64 = row.try_get("n")?;
+            match row.try_get::<String, _>("state")?.as_str() {
+                STATE_OPEN => counts.open = n,
+                STATE_MERGED => counts.merged = n,
+                STATE_CLOSED => counts.closed = n,
+                _ => {}
+            }
+        }
+        Ok(counts)
     }
 
     /// In the order the reviewers were added.

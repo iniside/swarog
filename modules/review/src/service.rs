@@ -3,7 +3,7 @@ use std::sync::{Arc, OnceLock};
 
 use accountsapi::{Directory, MAX_HANDLE_BYTES};
 use async_trait::async_trait;
-use authzapi::{AuthzQuery, Principal, PrincipalKind};
+use authzapi::{AuthzQuery, Principal, PrincipalKind, Resources};
 use base64::Engine;
 use bus::{AnyTx, Bus};
 use loreapi::{Revisions, AUTHZ_KIND, READ_ACTION};
@@ -18,7 +18,7 @@ use reviewapi::{
 use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::internal;
-use crate::store::{is_unique_violation, NewComment, NewMergeRequest, Position, Store};
+use crate::store::{is_unique_violation, ListFilter, NewComment, NewMergeRequest, Position, Store};
 
 /// The one answer for a merge request that does not exist and one the caller cannot read.
 pub(crate) const NO_MERGE_REQUEST: &str = "merge request not found";
@@ -346,6 +346,37 @@ impl Service {
         Ok(held.global.iter().chain(&held.resource).any(|action| action == READ_ACTION))
     }
 
+    /// The repositories `caller` may read: `None` when its global role holds `read`, else every one
+    /// it holds `read` on, paged to the end.
+    async fn readable_repositories(&self, caller: &str) -> Result<Option<Vec<String>>, Error> {
+        let principal = Principal { kind: PrincipalKind::User, id: caller.to_string() };
+        let mut repositories = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = self
+                .query()
+                .resources_for(
+                    principal.clone(),
+                    AUTHZ_KIND.into(),
+                    READ_ACTION.into(),
+                    cursor,
+                    authzapi::MAX_PAGE_LIMIT,
+                )
+                .await
+                .map_err(authz_error)?;
+            match page {
+                Resources::All => return Ok(None),
+                Resources::Only { resources, next } => {
+                    repositories.extend(resources);
+                    match next {
+                        Some(next) => cursor = Some(next),
+                        None => return Ok(Some(repositories)),
+                    }
+                }
+            }
+        }
+    }
+
     /// The reviewers' `(player_id, handle)` in the order named. An unknown handle, a player who
     /// may not read `repository`, the author's own, or one player named twice is Invalid.
     async fn resolve_reviewers(&self, author: &str, repository: &str, handles: &[String])
@@ -500,28 +531,46 @@ impl Player for Service {
         identity: Identity,
         repository: String,
         state: String,
+        author_id: String,
+        reviewer_id: String,
         cursor: String,
         limit: i64,
     ) -> Result<MergeRequestPage, Error> {
         let caller = Self::caller(&identity)?;
-        check_lore_id("repository", &repository)?;
+        if !repository.is_empty() {
+            check_lore_id("repository", &repository)?;
+        }
         let state = match state.as_str() {
             "" => None,
             STATE_OPEN | STATE_CLOSED | STATE_MERGED => Some(state.as_str()),
             _ => return Err(Error::invalid("state must be open, closed, merged or empty")),
         };
+        check_text("author_id", &author_id, MAX_ID_BYTES, false)?;
+        check_text("reviewer_id", &reviewer_id, MAX_ID_BYTES, false)?;
         let before = decode_cursor(&cursor)?;
         let limit = resolve_limit(limit)?;
-        if !self.may_read(&caller, &repository).await? {
+        let repositories = if repository.is_empty() {
+            match self.readable_repositories(&caller).await? {
+                Some(readable) if readable.is_empty() => return Ok(MergeRequestPage::default()),
+                readable => readable,
+            }
+        } else if self.may_read(&caller, &repository).await? {
+            Some(vec![repository])
+        } else {
             return Err(Error::not_found(NO_REPOSITORY));
-        }
-        let rows = self
-            .store
-            .list(&repository, state, before.as_ref(), limit + 1)
-            .await
-            .map_err(internal)?;
+        };
+        let filter = ListFilter {
+            repositories: repositories.as_deref(),
+            author_id: Some(author_id.as_str()).filter(|id| !id.is_empty()),
+            reviewer_id: Some(reviewer_id.as_str()).filter(|id| !id.is_empty()),
+        };
+        let (rows, counts) = futures::try_join!(
+            self.store.list(&filter, state, before.as_ref(), limit + 1),
+            self.store.counts(&filter),
+        )
+        .map_err(internal)?;
         let (items, next_cursor) = page(rows, limit);
-        Ok(MergeRequestPage { items, next_cursor })
+        Ok(MergeRequestPage { items, next_cursor, counts })
     }
 
     async fn get(

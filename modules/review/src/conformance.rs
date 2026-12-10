@@ -197,7 +197,21 @@ pub fn conformance_create_reviewer_count_rejected(count: usize) -> bool {
 
 #[doc(hidden)]
 pub fn conformance_list_repository_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.list(player(), hex(len), String::new(), String::new(), 0).await }, |e| {
+    outcome(|svc| async move { svc.list(player(), hex(len), String::new(), String::new(), String::new(), String::new(), 0).await }, |e| {
+        e.status == Status::Invalid
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_list_author_id_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.list(player(), id(), String::new(), "a".repeat(len), String::new(), String::new(), 0).await }, |e| {
+        e.status == Status::Invalid
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_list_reviewer_id_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.list(player(), id(), String::new(), String::new(), "a".repeat(len), String::new(), 0).await }, |e| {
         e.status == Status::Invalid
     })
 }
@@ -205,7 +219,7 @@ pub fn conformance_list_repository_rejected(len: usize) -> bool {
 /// The cap's own Invalid only: an at-cap filler is the malformed-cursor Invalid.
 #[doc(hidden)]
 pub fn conformance_list_cursor_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.list(player(), id(), String::new(), hex(len), 0).await }, |e| {
+    outcome(|svc| async move { svc.list(player(), id(), String::new(), String::new(), String::new(), hex(len), 0).await }, |e| {
         cap_verdict(e, cursor_over_cap(MAX_CURSOR_BYTES))
     })
 }
@@ -390,7 +404,7 @@ fn revision() -> String {
 #[doc(hidden)]
 pub async fn conformance_authz_outage() -> Result<(), Error> {
     let svc = service();
-    svc.list(player(), id(), String::new(), String::new(), 0).await.map(|_| ())
+    svc.list(player(), id(), String::new(), String::new(), String::new(), String::new(), 0).await.map(|_| ())
 }
 
 fn cap_verdict(e: &Error, cap_message: String) -> bool {

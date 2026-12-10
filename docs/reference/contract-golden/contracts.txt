@@ -424,9 +424,11 @@ rpc-arg module=reviewapi::player_rpc method=review.create param=title wire_key=t
 rpc-arg module=reviewapi::player_rpc method=review.get param=cursor wire_key=cursor source=body
 rpc-arg module=reviewapi::player_rpc method=review.get param=limit wire_key=limit source=body
 rpc-arg module=reviewapi::player_rpc method=review.get param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::player_rpc method=review.list param=author_id wire_key=author_id source=body
 rpc-arg module=reviewapi::player_rpc method=review.list param=cursor wire_key=cursor source=body
 rpc-arg module=reviewapi::player_rpc method=review.list param=limit wire_key=limit source=body
 rpc-arg module=reviewapi::player_rpc method=review.list param=repository wire_key=repository source=body
+rpc-arg module=reviewapi::player_rpc method=review.list param=reviewer_id wire_key=reviewer_id source=body
 rpc-arg module=reviewapi::player_rpc method=review.list param=state wire_key=state source=body
 rpc-arg module=reviewapi::player_rpc method=review.ready param=merge_request_id wire_key=merge_request_id source=path:id
 rpc-arg module=reviewapi::player_rpc method=review.reopen param=merge_request_id wire_key=merge_request_id source=path:id
@@ -566,9 +568,11 @@ rpc-body module=reviewapi::player_rpc method=review.create body.target_branch:st
 rpc-body module=reviewapi::player_rpc method=review.create body.title:string
 rpc-body module=reviewapi::player_rpc method=review.get body.cursor:string
 rpc-body module=reviewapi::player_rpc method=review.get body.limit:number
+rpc-body module=reviewapi::player_rpc method=review.list body.author_id:string
 rpc-body module=reviewapi::player_rpc method=review.list body.cursor:string
 rpc-body module=reviewapi::player_rpc method=review.list body.limit:number
 rpc-body module=reviewapi::player_rpc method=review.list body.repository:string
+rpc-body module=reviewapi::player_rpc method=review.list body.reviewer_id:string
 rpc-body module=reviewapi::player_rpc method=review.list body.state:string
 rpc-body module=reviewapi::player_rpc method=review.ready body:object{}
 rpc-body module=reviewapi::player_rpc method=review.reopen body:object{}

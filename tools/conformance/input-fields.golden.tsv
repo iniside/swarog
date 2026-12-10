@@ -227,8 +227,10 @@ review.create	target_branch	external
 review.create	title	external
 review.get	cursor	external
 review.get	merge_request_id	external
+review.list	author_id	external
 review.list	cursor	external
 review.list	repository	external
+review.list	reviewer_id	external
 review.list	state	external
 review.ready	merge_request_id	external
 review.reopen	merge_request_id	external

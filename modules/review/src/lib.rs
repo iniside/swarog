@@ -1,7 +1,8 @@
 //! `review` — merge requests between two branches of a Lore repository: their reviewers,
 //! comments and viewed files. Every op asks `authzapi::AuthzQuery` for `read` on the
-//! repository (authz kind `lore`); a merge request in a repository the caller cannot read is
-//! NotFound. `create` reads both branch heads over `loreapi::Revisions` and resolves reviewer
+//! repository (authz kind `lore`), and `list` without one for every repository the caller reads; a
+//! merge request in a repository the caller cannot read is NotFound and absent from every list.
+//! `create` reads both branch heads over `loreapi::Revisions` and resolves reviewer
 //! handles through `accountsapi::Directory`, all before its transaction opens, and queues a source
 //! re-check in it; `reopen` makes no remote call. `lore.branch_pushed` keeps the source heads of
 //! open and closed merge requests and queues the merge checks the worker in `merge_checks` runs.
@@ -247,6 +248,15 @@ impl Module for Review {
                 "review.merge_requests_state_idx",
                 "CREATE INDEX merge_requests_state_idx \
                  ON review.merge_requests (repository, state, created_at DESC, id DESC)",
+            )
+            .index(
+                "review.merge_requests_author_idx",
+                "CREATE INDEX merge_requests_author_idx \
+                 ON review.merge_requests (author_id, state, created_at DESC, id DESC)",
+            )
+            .index(
+                "review.reviewers_player_idx",
+                "CREATE INDEX reviewers_player_idx ON review.reviewers (player_id, merge_request_id)",
             )
             .index(
                 "review.merge_requests_closed_by_idx",

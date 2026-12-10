@@ -144,11 +144,20 @@ pub struct MergeRequest {
 }
 
 /// One page of [`Player::list`], newest first. `next_cursor` is opaque and EMPTY when the
-/// page is the last one.
+/// page is the last one. `counts` apply every filter of the list but `state`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergeRequestPage {
     pub items: Vec<MergeRequest>,
     pub next_cursor: String,
+    pub counts: StateCounts,
+}
+
+/// How many merge requests [`Player::list`] finds in each state.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StateCounts {
+    pub open: i64,
+    pub merged: i64,
+    pub closed: i64,
 }
 
 /// A reviewer of a merge request. `handle` is a snapshot, empty once the account is
@@ -220,7 +229,10 @@ pub struct ViewedFilePage {
 pub trait Player: Send + Sync {
     /// The merge requests of `repository` in `state` ([`STATE_OPEN`], [`STATE_CLOSED`] or
     /// [`STATE_MERGED`]; empty for every state, anything else Invalid), newest first,
-    /// keyset-paged by `cursor`.
+    /// keyset-paged by `cursor`. An empty `repository` lists every repository the caller may
+    /// read; a set one the caller cannot read is NotFound. `author_id` keeps the merge requests
+    /// that player opened, `reviewer_id` those naming that player as a reviewer in any state;
+    /// each is a player id, empty for any, at most [`MAX_ID_BYTES`].
     #[http(verb = "POST", path = "/review/merge-requests/list", auth = "player", success = 200)]
     #[retry_safe]
     async fn list(
@@ -228,6 +240,8 @@ pub trait Player: Send + Sync {
         identity: Identity,
         repository: String,
         state: String,
+        author_id: String,
+        reviewer_id: String,
         cursor: String,
         limit: i64,
     ) -> Result<MergeRequestPage, Error>;
