@@ -114,6 +114,9 @@ _None._
 
 ### Deferred
 
+- [ ] **Merge from the portal**
+  The merge request page has no Merge button; the merge is done in the Lore client and review detects it. Owner,
+  2026-12-10: wanted later, not in the lore-portal-review plan. Research findings: Notes, Merging from the portal.
 - [ ] **Unsubscribe from a merge request**
   The portal mockup (`UILayout/portal/merge-request.html`, sidebar) has an Unsubscribe control; review has no op for
   it, so a reviewer, author or mentioned player keeps getting `review.*` inbox rows until the request closes. Owner,
@@ -122,3 +125,26 @@ _None._
   The mockups show "Main needs 2 approvals" (`new-merge-request.html`, `merge-box-states.html`); review stores no
   required count, so `approvals` in `get` is a number with no threshold. Owner, 2026-12-10: left out of Step 13,
   to be added later.
+
+## Notes
+
+### Merging from the portal
+
+Research 2026-12-10, Lore v0.15.0 (`G:\References\lore`):
+
+- `BranchPush` with `fast_forward_merge` is not a branch merge. It re-bases a merge revision the client already
+  built: the diff3 base is the pushed revision's `parent[0]` (`lore-server/src/grpc/handlers/branch_push.rs`,
+  `decide_head_move` and `try_fast_forward_merge`). Pushing a raw source head of a branch with more than one commit
+  applies only its last commit's delta, silently.
+- The server's merge revision has `parent[0]` = old target head and `parent[1]` = pushed revision, copies the pushed
+  revision's metadata and sets `merged-by="server"` when absent.
+- A plain store happens only when the target head is the pushed revision's `parent[0]`, or with `force`.
+  `BranchPush` has no expected-head check, so a `force` fast-forward after our own ancestry check can drop commits
+  pushed in between.
+- No dry-run RPC predicts conflicts; a conflicting push answers `FailedPrecondition` and leaves the branch.
+- Push access: `write` on an unprotected branch, `push-protected` on a protected one; the `BranchPush` pre-hook
+  can reject a push and does not treat service accounts differently.
+- So a real portal merge means Swarog builds the merge revision itself (merge base, 3-way merge with
+  `lore-revision`, state written to Lore's store) and then pushes it with the user's token, which keeps `pushed_by`,
+  and so `merged_by`, right. Merged detection (`lore.branch_pushed`, `merge_checks`) needs no change. A conflict
+  disables the button. Lore's roadmap lists a web client with code review for 2027.
