@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 1aa1e622-3856-4c34-bc67-0861ce2e59fc
-  modified: 2026-12-10T13:04:36.191Z
+  modified: 2026-12-10T13:08:28.789Z
 ---
 
 Owner idea, 2026-12-06: a tracker (issues, roadmap/milestones, later plans/research/reference docs) whose main users are agents, not people. Status (2026-12-10, owner: "tracker wchodzic nie musi ale mozemy zaczac robic plan i roadmape"): planning and a roadmap may start now, in parallel with the Lore portal work; no implementation is scheduled yet. Originally (2026-12-06) research only.
@@ -22,6 +22,7 @@ Owner constraints:
 - Duplicates cause chaos: prefer preventing them at create (similarity check), with a periodic dedupe job as the fallback; an ollama/embedding classifier was floated, not decided (owner, 2026-12-06).
 - States are a FIXED list in code (owner, 2026-12-06): open, in-progress, needs-decision, needs-check, blocked, done, obsolete, duplicate. The one exception to "no hard-coded enums"; types/areas/flags/priorities stay operator data. No state categories (pointless with a fixed list). No enforced transitions, only preconditions (duplicate needs a link, blocked needs a blocker, needs-decision names its subject) plus state history (owner, 2026-12-06). Decisions recorded in the prior-art doc.
 - Human UI = the existing Lore portal frontend (owner, 2026-12-10: "aktualny portal frontend dla lore bedzie konsumentem issues, tak jak github ma swoje dyskusje, issues, roadmapy"). The portal consumes the tracker like GitHub's Issues/Discussions/Roadmap tabs; the tracker itself stays repo-independent.
+- Plan decisions (owner 2026-12-10, "ok z rekomendacjami"): (1) an agent is a player account; the CLI logs in by device grant and sends an apikeys key with role `tracker`; no client principal on gateway ops. (2) owner/delegate are item fields with history; permissions are authz roles on a new kind `tracker`; action `decide` (only the owner closes needs-decision). (3) items live in tracker projects with a key (SWG-123) and per-project areas; a project optionally links a Lore repo (repo Issues tab) and otherwise shows in a top-level portal "Tracker" section. (4) projects are public/private like repos; public browsable in the portal without login. (5) module name `tracker` (modules/tracker, cmd/tracker-svc, schema tracker). (6) duplicate check in F1 = tsvector + pg_trgm in schema tracker; a step checks pg_trgm on Hetzner; embeddings later. (7) roadmap phases: F1 core items+CLI+portal views+vocabulary admin page; F2 milestones/Roadmap view + weekly dedupe via scheduler; F3 documents; F4 discussions + notifications; F5 import swarog docs/todo.
 - Ships a small CLI (gh/bd style) on top of the HTTP API (owner, 2026-12-06).
 - Owner vs delegate is in phase 1. Owner = the operator (a human) or an agent the operator delegated, with absolute veto and the last word on decisions; delegate = the agent doing the work (owner, 2026-12-06).
 
