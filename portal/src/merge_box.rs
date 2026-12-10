@@ -275,6 +275,20 @@ fn shell_safe(word: &str) -> bool {
         && word.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'))
 }
 
+/// The merge commit message for merging `source` (already [`shell_safe`]): "Merge <source>: <title>", the title
+/// cut to what reads the same inside double quotes in bash, PowerShell and cmd (letters, digits, spaces and
+/// `-_./:,()#+=`; any other character becomes a space), runs of spaces folded and at most 72 characters kept.
+/// A title with nothing left gives "Merge <source>".
+fn merge_message(source: &str, title: &str) -> String {
+    let kept: String = title
+        .chars()
+        .map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | ',' | '(' | ')' | '#' | '+' | '=') { c } else { ' ' })
+        .collect();
+    let title: String = kept.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(72).collect();
+    let title = title.trim_end();
+    if title.is_empty() { format!("Merge {source}") } else { format!("Merge {source}: {title}") }
+}
+
 fn command(text: String) -> Line {
     Line { text, note: false }
 }
@@ -307,7 +321,7 @@ fn commands(mr: &MergeRequest, ends: &Ends, conflicts: bool) -> Vec<Line> {
             command("lore push".to_string()),
         ];
     }
-    let message = if shell_safe(&mr.id) { format!(" --message \"Merge request {}\"", mr.id) } else { String::new() };
+    let message = format!(" --message \"{}\"", merge_message(source, &mr.title));
     vec![
         command(format!("lore branch switch -- {target}")),
         command("lore sync".to_string()),

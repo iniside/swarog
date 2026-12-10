@@ -8,7 +8,7 @@ use lore_wire::lore::thin_client::v1::{DiffChange, DiffConflict};
 use lore_wire::lore::model::v1::Branch;
 use tonic::codegen::Bytes;
 
-use super::{changed, commands, merge_box, shell_safe, Held, Mergeability, Reads, Unknown, MERGE_SUBCOMMANDS};
+use super::{changed, commands, merge_box, merge_message, shell_safe, Held, Mergeability, Reads, Unknown, MERGE_SUBCOMMANDS};
 use crate::branch_names::{Ends, UNKNOWN_BRANCH};
 use crate::gateway::review::MergeRequest;
 use crate::gateway::Lock;
@@ -182,4 +182,14 @@ fn a_branch_not_read_is_unknown_and_its_commands_are_a_note() {
     assert_eq!(shown.commands.len(), 1);
     assert!(shown.commands[0].note, "{}", shown.commands[0].text);
     assert!(!shown.source.contains(SOURCE_ID) && !shown.commands[0].text.contains(SOURCE_ID));
+}
+
+#[test]
+fn the_merge_message_names_the_branch_and_keeps_only_quote_safe_title_characters() {
+    assert_eq!(merge_message("feature/mr-test", "Test merge request: DefaultEngine.ini"), "Merge feature/mr-test: Test merge request: DefaultEngine.ini");
+    assert_eq!(merge_message("fog", "Say \"hi\" $HOME `id` 100% & more!"), "Merge fog: Say hi HOME id 100 more");
+    assert_eq!(merge_message("fog", "Żółw (#12) + mgła"), "Merge fog: Żółw (#12) + mgła");
+    assert_eq!(merge_message("fog", "\"$`!\""), "Merge fog");
+    let long = merge_message("fog", &"a".repeat(200));
+    assert_eq!(long, format!("Merge fog: {}", "a".repeat(72)));
 }

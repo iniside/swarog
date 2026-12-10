@@ -468,7 +468,7 @@ async fn an_open_merge_request_with_a_whole_diff_and_no_conflicts_is_ready_with_
         "No changes requested",
         "No changed files locked by others",
         "Run with the Lore client",
-        &format!("<pre>lore branch switch -- main\nlore sync\nlore branch merge --message &quot;Merge request {}&quot; -- feature&#x2f;mine\nlore push</pre>", f.mine),
+        "<pre>lore branch switch -- main\nlore sync\nlore branch merge --message &quot;Merge feature&#x2f;mine: Mine open&quot; -- feature&#x2f;mine\nlore push</pre>",
     ] {
         assert!(shown.contains(text), "{text} missing: {shown}");
     }
@@ -679,8 +679,8 @@ async fn each_branch_follows_the_double_dash_and_one_named_like_a_merge_subcomma
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let shown = merge_box(&body);
-    let merge = format!("lore branch merge --message &quot;Merge request {}&quot; -- Resolve\n", f.mine);
-    assert!(shown.contains(&merge), "{merge} missing: {shown}");
+    let merge = "lore branch merge --message &quot;Merge Resolve: Mine open&quot; -- Resolve\n";
+    assert!(shown.contains(merge), "{merge} missing: {shown}");
 
     f.rename_source("resolve");
     let (status, body) = f.page(&f.path(&f.mine)).await;
