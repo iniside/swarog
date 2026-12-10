@@ -182,6 +182,30 @@ async fn locked_at(pool: &PgPool, id: &RepositoryId) -> Vec<Option<i64>> {
     .unwrap()
 }
 
+/// The row's `last_push_at` in microseconds and `last_push_by`.
+async fn last_push(pool: &PgPool, id: &RepositoryId) -> (Option<i64>, Option<String>) {
+    sqlx::query_as(
+        "SELECT (extract(epoch FROM last_push_at) * 1000000)::bigint, last_push_by \
+           FROM lore.repositories WHERE id = $1",
+    )
+    .bind(&id[..])
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// The `at` of each `lore.branch_pushed` row of `lore.events`, oldest first, in microseconds.
+async fn push_ats(pool: &PgPool, id: &RepositoryId) -> Vec<i64> {
+    sqlx::query_scalar(
+        "SELECT (extract(epoch FROM at) * 1000000)::bigint FROM lore.events \
+         WHERE repository = $1 AND topic = 'lore.branch_pushed' ORDER BY id",
+    )
+    .bind(&id[..])
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
 async fn heads(pool: &PgPool, id: &RepositoryId) -> Vec<(Vec<u8>, String, Vec<u8>)> {
     sqlx::query_as("SELECT branch, name, head FROM lore.branch_heads WHERE repository = $1 ORDER BY branch")
         .bind(&id[..])
@@ -260,6 +284,7 @@ async fn a_first_sighting_emits_branch_created_only_and_a_repeat_nothing() {
 
     assert_eq!(reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap(), Reconciled::Applied(0));
     assert_eq!(events(&pool, &id).await.len(), 2, "an unchanged state emits nothing");
+    assert_eq!(last_push(&pool, &id).await, (None, None), "a created branch is no push");
     forget_all(&pool, &[id]).await;
 }
 
@@ -321,11 +346,16 @@ async fn a_hint_fills_pushed_by_only_when_its_revision_is_the_new_head() {
     };
     reads.set_branches(vec![b.clone()]);
     reconcile(&pool, &bus, &reads, &id, std::slice::from_ref(&matching)).await.unwrap();
+    let first = push_ats(&pool, &id).await;
+    assert_eq!(last_push(&pool, &id).await, (first.last().copied(), Some("p1".into())), "its time and pusher");
     reads.set_branches(vec![c.clone()]);
     reconcile(&pool, &bus, &reads, &id, std::slice::from_ref(&matching)).await.unwrap();
 
     let want = vec![created(&id, &a), pushed(&id, &a, &b, Some(&matching)), pushed(&id, &b, &c, None)];
     assert_eq!(events(&pool, &id).await, want, "a hint for an older revision fills nothing");
+    let pushes = push_ats(&pool, &id).await;
+    assert_eq!(pushes.len(), 2);
+    assert_eq!(last_push(&pool, &id).await, (pushes.last().copied(), None), "a push no hint names clears the pusher");
     forget_all(&pool, &[id]).await;
 }
 
@@ -353,6 +383,39 @@ async fn a_lock_emits_locked_its_release_unlocked_and_an_owner_change_both() {
     ];
     assert_eq!(events(&pool, &id).await, want, "an owner change releases the old owner's lock first");
     assert!(held(&pool, &id).await.is_empty());
+    forget_all(&pool, &[id]).await;
+}
+
+/// The row's last push is written on the transaction that emits the push: a failure later in
+/// that transaction leaves it as it was, and the retry writes it with the event's own `at`.
+#[tokio::test]
+async fn a_failed_reconcile_leaves_the_last_push_with_its_rolled_back_push() {
+    let _serial = SERIAL.lock().await;
+    let Some((pool, bus, _, _)) = bridge().await else { return };
+    let id = fresh_id(&pool).await;
+    insert_row(&pool, &id).await;
+    let reads = FakeReads::default();
+    let (a, b) = (branch(MAIN, "main", 0xaa), branch(MAIN, "main", 0xbb));
+    reads.set_branches(vec![a.clone()]);
+    reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap();
+    let hint = Hint {
+        branch: MAIN.to_vec(),
+        revision: b.head.clone(),
+        pushed_by: "p1".into(),
+        revision_number: 3,
+    };
+    reads.set_branches(vec![b.clone()]);
+    reads.set_locks(vec![Lock { branch: vec![1; 3], ..lock("p1") }]);
+    let hints = std::slice::from_ref(&hint);
+    reconcile(&pool, &bus, &reads, &id, hints).await.expect_err("a lock on a 3-byte branch id breaks its CHECK");
+    assert!(push_ats(&pool, &id).await.is_empty(), "the push rolled back");
+    assert_eq!(last_push(&pool, &id).await, (None, None), "and the last push with it");
+
+    reads.set_locks(vec![]);
+    reconcile(&pool, &bus, &reads, &id, hints).await.unwrap();
+    let pushes = push_ats(&pool, &id).await;
+    assert_eq!(pushes.len(), 1);
+    assert_eq!(last_push(&pool, &id).await, (pushes.first().copied(), Some("p1".into())));
     forget_all(&pool, &[id]).await;
 }
 

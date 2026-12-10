@@ -312,6 +312,40 @@ pub(super) async fn insert_named(pool: &PgPool, id: &RepositoryId, name: &str) {
         .unwrap();
 }
 
+/// `count` locks held in `id` on distinct paths.
+async fn lock_rows(pool: &PgPool, id: &RepositoryId, count: u8) {
+    for n in 0..count {
+        sqlx::query("INSERT INTO lore.locks (repository, branch, hash, path, owner) VALUES ($1, $2, $3, $4, 'p1')")
+            .bind(&id[..])
+            .bind(vec![1u8; 16])
+            .bind(vec![n; 32])
+            .bind(format!("Content/{n}.umap"))
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+}
+
+/// accounts' player lookups over a fixed id-to-handle list.
+struct Handles(Vec<(String, String)>);
+
+#[async_trait]
+impl Directory for Handles {
+    async fn players_by_id(&self, ids: Vec<String>) -> Result<Vec<PlayerSummary>, Error> {
+        let known = self.0.iter().filter(|(id, _)| ids.contains(id));
+        let summary = |(id, handle): &(String, String)| PlayerSummary {
+            player_id: id.clone(),
+            handle: handle.clone(),
+            ..PlayerSummary::default()
+        };
+        Ok(known.map(summary).collect())
+    }
+
+    async fn find_by_handle(&self, _: String) -> Result<Option<PlayerSummary>, Error> {
+        unreachable!("lore.list resolves players by id")
+    }
+}
+
 /// Whether `id` holds a live intent for `action`.
 async fn live_intent(pool: &PgPool, id: &RepositoryId, action: &str) -> bool {
     sqlx::query_scalar(
@@ -340,9 +374,22 @@ async fn list_names_each_readable_repository_with_its_actions_and_nobody_elses()
     t.authz.holds_on("p1", &mine, &["write", READ]);
     t.authz.holds_on("p2", &theirs, &[READ]);
 
+    lock_rows(&t.pool, &mine, 2).await;
+
     let page = t.player.list(as_player("p1"), String::new(), 10).await.unwrap();
-    let want = Repository { id: to_hex(&mine), name: "games/mine".into(), actions: vec![READ.into(), "write".into()] };
-    assert_eq!(page, RepositoryPage { repositories: vec![want], next: String::new() }, "actions in catalog order");
+    let want = Repository {
+        id: to_hex(&mine),
+        name: "games/mine".into(),
+        actions: vec![READ.into(), "write".into()],
+        description: None,
+        default_branch: None,
+        last_push_at: None,
+        last_push_by: None,
+        last_push_handle: None,
+        locks: None,
+    };
+    let page_want = RepositoryPage { repositories: vec![want], next: String::new() };
+    assert_eq!(page, page_want, "actions in catalog order; no bridge, no lock count");
     let page = t.player.list(as_player("p2"), String::new(), 10).await.unwrap();
     let names: Vec<_> = page.repositories.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(names, ["games/theirs"]);
@@ -351,6 +398,50 @@ async fn list_names_each_readable_repository_with_its_actions_and_nobody_elses()
     assert_refused(t.player.list(as_player("p1"), cursor, 10).await, Status::Invalid, MALFORMED_CURSOR);
     assert_refused(t.player.list(Identity::none(), String::new(), 10).await, Status::Invalid, MISSING_PLAYER);
     forget(&t.pool, &[mine, theirs]).await;
+}
+
+/// With the bridge each row carries its description, default branch, last push with the pusher's
+/// handle (a player accounts no longer knows is named as deleted) and its lock count, a repository
+/// with none of them its NULLs and zero locks.
+#[tokio::test]
+async fn list_shows_each_rows_metadata_last_push_and_lock_count() {
+    let Some(mut t) = ops(Loreserver::Silent, None).await else { return };
+    t.player.players = Arc::new(Handles(vec![("p9".into(), "Pusher#0009".into())]));
+    let (pushed, gone, bare) = (fresh_id(&t.pool).await, fresh_id(&t.pool).await, fresh_id(&t.pool).await);
+    for (id, name) in [(&pushed, "games/pushed"), (&gone, "games/gone"), (&bare, "games/bare")] {
+        insert_named(&t.pool, id, name).await;
+        t.authz.holds_on("p1", id, &[READ]);
+    }
+    let described = "UPDATE lore.repositories SET description = $2, default_branch = 'main', \
+                     last_push_at = '2026-12-10 08:00:00.123456+00', last_push_by = $3 WHERE id = $1";
+    for (id, by) in [(&pushed, "p9"), (&gone, "p-gone")] {
+        sqlx::query(described).bind(&id[..]).bind(format!("about {by}")).bind(by).execute(&t.pool).await.unwrap();
+    }
+    lock_rows(&t.pool, &pushed, 3).await;
+
+    let page = t.player.list(as_player("p1"), String::new(), 10).await.unwrap();
+    let row = |id: &RepositoryId| page.repositories.iter().find(|r| r.id == to_hex(id)).expect("listed").clone();
+    let want = Repository {
+        id: to_hex(&pushed),
+        name: "games/pushed".into(),
+        actions: vec![READ.into()],
+        description: Some("about p9".into()),
+        default_branch: Some("main".into()),
+        last_push_at: Some("2026-12-10T08:00:00.123456Z".into()),
+        last_push_by: Some("p9".into()),
+        last_push_handle: Some("Pusher#0009".into()),
+        locks: Some(3),
+    };
+    assert_eq!(row(&pushed), want);
+    let deleted = row(&gone);
+    assert_eq!(deleted.last_push_handle.as_deref(), Some(crate::admin::UNKNOWN_PLAYER_NAME));
+    assert_eq!(deleted.locks, Some(0));
+    let empty = row(&bare);
+    let pushed_by = (empty.last_push_by, empty.last_push_handle);
+    assert_eq!((empty.description, empty.default_branch, empty.last_push_at), (None, None, None));
+    assert_eq!(pushed_by, (None, None));
+    assert_eq!(empty.locks, Some(0));
+    forget(&t.pool, &[pushed, gone, bare]).await;
 }
 
 // Create.
@@ -372,6 +463,8 @@ async fn create_registers_the_repository_as_the_player() {
     }
     assert_eq!(registered_by(&t.pool, &id).await.as_deref(), Some("p1"), "the player registered it");
     assert_eq!(granted(&t.pool, &id).await, Some(true));
+    let carried = Some((Some("the game".to_string()), Some(crate::player::DEFAULT_BRANCH.to_string())));
+    assert_eq!(metadata(&t.pool, &id).await, carried, "the intent carried what loreserver was sent");
     assert_eq!(t.authz.held_on("p1", &id), Some(lore_actions()), "the creator role goes to the player");
     assert_eq!(t.authz.held_on(&format!("client {BRIDGE_CLIENT}"), &id), None, "never to the bridge");
     assert!(!intent_left(&t.pool, &id, CREATE_INTENT).await, "the registration takes the intent");

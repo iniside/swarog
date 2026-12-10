@@ -1,7 +1,8 @@
 //! The bridge's state and its reconcile: what Lore last showed of a repository's branches and
 //! locks, in `lore.branch_heads` and `lore.locks`, and the transaction that diffs a fresh read
 //! of Lore against it and emits one durable `loreevents` event per difference, each with its
-//! `lore.events` row (`event_log.rs`). The state is the authority; the events are its diffs.
+//! `lore.events` row (`event_log.rs`). The state is the authority; the events are its diffs. A
+//! snapshot with a push also writes the repository row's `last_push_at` and `last_push_by`.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -133,6 +134,8 @@ async fn apply_branches(
     let seen: BTreeMap<BranchKey, Branch> = branches.into_iter().map(|branch| (branch.id.clone(), branch)).collect();
     let repo = to_hex(repository);
     let mut emitted = 0;
+    // The pusher of this snapshot's pushes, a named one first; `None` while there was no push.
+    let mut pushed_by: Option<Option<String>> = None;
     for (id, branch) in &seen {
         match known.remove(id) {
             None => {
@@ -179,6 +182,9 @@ async fn apply_branches(
                 };
                 let row = Row { repository, branch: Some(&id[..]), actor: pushed.pushed_by.as_deref() };
                 record(conn, bus, &BRANCH_PUSHED, &pushed, row).await?;
+                if pushed_by.as_ref().is_none_or(Option::is_none) {
+                    pushed_by = Some(pushed.pushed_by.clone());
+                }
                 emitted += 1;
             }
         }
@@ -198,6 +204,15 @@ async fn apply_branches(
         let row = Row { repository, branch: Some(&id[..]), actor: None };
         record(conn, bus, &BRANCH_DELETED, &deleted, row).await?;
         emitted += 1;
+    }
+    // On the transaction that emitted the pushes, so the row's last push commits or rolls back
+    // with them; `now()` is the `at` of their `lore.events` rows.
+    if let Some(by) = pushed_by {
+        sqlx::query("UPDATE lore.repositories SET last_push_at = now(), last_push_by = $2 WHERE id = $1")
+            .bind(&repository[..])
+            .bind(by)
+            .execute(&mut *conn)
+            .await?;
     }
     Ok(emitted)
 }

@@ -62,9 +62,15 @@
 //! `lore.locks.locked_at` is the time Lore took the lock, `NULL` when Lore sent none.
 //! `lore.billing_snapshots` holds the seat counts the billing page reads.
 //!
-//! `migrate` refuses a `lore.repositories` without the `registered_by` and `granted` columns and
-//! a `lore.locks` without `locked_at` (`CREATE TABLE IF NOT EXISTS` keeps an older table): the
-//! remedy is `DROP SCHEMA lore CASCADE` and a fresh boot, no data migration.
+//! `lore.repositories.description` and `default_branch` are copied from the create intent by the
+//! insert that registers the repository, `NULL` without one (a create through Lore's CLI);
+//! `last_push_at` and `last_push_by` are written by the bridge's reconcile in the transaction that
+//! emits `lore.branch_pushed` (`lore.events` is pruned, so it cannot answer the last push).
+//!
+//! `migrate` refuses a `lore.repositories` without the `registered_by`, `granted`, `description`,
+//! `default_branch`, `last_push_at` and `last_push_by` columns, a `lore.repository_intents` without
+//! `description` and `default_branch`, and a `lore.locks` without `locked_at` (`CREATE TABLE IF NOT
+//! EXISTS` keeps an older table): the remedy is `DROP SCHEMA lore CASCADE` and a fresh boot, no data migration.
 
 pub mod conformance;
 
@@ -108,7 +114,11 @@ CREATE TABLE IF NOT EXISTS lore.repositories (
 	name          text        NOT NULL,
 	registered_by text        NOT NULL,
 	granted       boolean     NOT NULL DEFAULT false,
-	registered_at timestamptz NOT NULL DEFAULT now()
+	registered_at timestamptz NOT NULL DEFAULT now(),
+	description   text,
+	default_branch text,
+	last_push_at  timestamptz,
+	last_push_by  text
 );
 
 CREATE TABLE IF NOT EXISTS lore.repository_intents (
@@ -117,6 +127,8 @@ CREATE TABLE IF NOT EXISTS lore.repository_intents (
 	action        text        NOT NULL CONSTRAINT repository_intents_action_check CHECK (action IN ('create', 'delete')),
 	player_id     text        NOT NULL,
 	name          text,
+	description   text,
+	default_branch text,
 	expires_at    timestamptz NOT NULL,
 	CONSTRAINT repository_intents_pkey PRIMARY KEY (repository_id, action),
 	CONSTRAINT repository_intents_name_check CHECK (action = 'delete' OR name IS NOT NULL)
@@ -519,8 +531,17 @@ fn login_audience(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow::Result<Opti
 
 /// The columns added to a table after its first release, which `CREATE TABLE IF NOT EXISTS`
 /// never adds to an older table.
-const ADDED_COLUMNS: [(&str, &str); 3] =
-    [("repositories", "registered_by"), ("repositories", "granted"), ("locks", "locked_at")];
+const ADDED_COLUMNS: [(&str, &str); 9] = [
+    ("repositories", "registered_by"),
+    ("repositories", "granted"),
+    ("repositories", "description"),
+    ("repositories", "default_branch"),
+    ("repositories", "last_push_at"),
+    ("repositories", "last_push_by"),
+    ("repository_intents", "description"),
+    ("repository_intents", "default_branch"),
+    ("locks", "locked_at"),
+];
 
 /// Refuses an existing `{schema}` table without one of [`ADDED_COLUMNS`]. An absent table
 /// passes; the DDL creates it.

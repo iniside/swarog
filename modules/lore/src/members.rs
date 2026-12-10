@@ -64,7 +64,7 @@ impl LorePlayer {
 
     /// The handles of `ids`, in batches accounts takes; a player accounts no longer knows is
     /// named as deleted.
-    async fn handles(&self, ids: Vec<String>) -> Result<HashMap<String, String>, Error> {
+    pub(crate) async fn handles(&self, ids: Vec<String>) -> Result<HashMap<String, String>, Error> {
         let mut handles = HashMap::new();
         for batch in ids.chunks(MAX_LOOKUP_IDS) {
             let found = self.players.players_by_id(batch.to_vec()).await?;

@@ -37,6 +37,29 @@ pub(crate) enum Renamed {
     Gone,
 }
 
+/// What a create intent carries to the row its registration inserts.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Creating<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) description: &'a str,
+    pub(crate) default_branch: &'a str,
+}
+
+/// A granted repository as `lore.list` shows it: `last_push_at` is RFC3339 in UTC and `locks` the
+/// number of its `lore.locks` rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Listing {
+    pub(crate) id: RepositoryId,
+    pub(crate) name: String,
+    pub(crate) description: Option<String>,
+    pub(crate) default_branch: Option<String>,
+    pub(crate) last_push_at: Option<String>,
+    pub(crate) last_push_by: Option<String>,
+    pub(crate) locks: i64,
+}
+
+type ListingRow = (Vec<u8>, String, Option<String>, Option<String>, Option<String>, Option<String>, i64);
+
 /// One registered repository. `granted` is set once `registered_by` holds the creator grant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Registration {
@@ -56,10 +79,16 @@ impl Store {
     }
 
     /// Inserts the repository, not yet granted, unless its id is registered; true when this call
-    /// inserted it.
+    /// inserted it. The description and default branch come from `registered_by`'s create intent
+    /// for `id` under `name`, read by the same statement; without one (a create through Lore's
+    /// CLI) they are `NULL`.
     pub(crate) async fn insert(&self, id: &RepositoryId, name: &str, registered_by: &str) -> Result<bool, sqlx::Error> {
         let inserted: Option<Vec<u8>> = sqlx::query_scalar(
-            "INSERT INTO lore.repositories (id, name, registered_by) VALUES ($1, $2, $3)
+            "INSERT INTO lore.repositories (id, name, registered_by, description, default_branch)
+             SELECT $1::bytea, $2::text, $3::text, i.description, i.default_branch
+               FROM (VALUES (1)) AS one (x)
+               LEFT JOIN lore.repository_intents i
+                      ON i.repository_id = $1 AND i.action = 'create' AND i.name = $2 AND i.player_id = $3
              ON CONFLICT (id) DO NOTHING RETURNING id",
         )
         .bind(&id[..])
@@ -221,36 +250,60 @@ impl Store {
         Ok(rows.into_iter().filter_map(|id| id.try_into().ok()).collect())
     }
 
-    /// The names of the granted rows among `ids`.
-    pub(crate) async fn names(&self, ids: &[RepositoryId]) -> Result<Vec<(RepositoryId, String)>, sqlx::Error> {
+    /// What `lore.list` shows of the granted rows among `ids`, with the count of their
+    /// `lore.locks` rows, in one statement.
+    pub(crate) async fn listing(&self, ids: &[RepositoryId]) -> Result<Vec<Listing>, sqlx::Error> {
         let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
-        let rows: Vec<(Vec<u8>, String)> =
-            sqlx::query_as("SELECT id, name FROM lore.repositories WHERE granted AND id = ANY($1)")
-                .bind(ids)
-                .fetch_all(&self.pool)
-                .await?;
-        Ok(rows.into_iter().filter_map(|(id, name)| Some((id.try_into().ok()?, name))).collect())
+        let rows: Vec<ListingRow> = sqlx::query_as(
+            "SELECT r.id, r.name, r.description, r.default_branch,
+                    to_char(r.last_push_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
+                    r.last_push_by,
+                    (SELECT count(*) FROM lore.locks l WHERE l.repository = r.id)
+               FROM lore.repositories r WHERE r.granted AND r.id = ANY($1)",
+        )
+        .bind(ids)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, name, description, default_branch, last_push_at, last_push_by, locks)| {
+                Some(Listing {
+                    id: id.try_into().ok()?,
+                    name,
+                    description,
+                    default_branch,
+                    last_push_at,
+                    last_push_by,
+                    locks,
+                })
+            })
+            .collect())
     }
 
     /// Writes `player`'s `action` intent for `id`, live for ten minutes. A repeat replaces the
     /// earlier one, so a retry after a lost loreserver answer renews it under the player just checked.
+    /// `created` is what a create intent carries; a delete intent has none.
     pub(crate) async fn write_intent(
         &self,
         id: &RepositoryId,
         action: &str,
         player: &str,
-        name: Option<&str>,
+        created: Option<Creating<'_>>,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
-            "INSERT INTO lore.repository_intents (repository_id, action, player_id, name, expires_at)
-             VALUES ($1, $2, $3, $4, now() + interval '10 minutes')
+            "INSERT INTO lore.repository_intents
+                    (repository_id, action, player_id, name, description, default_branch, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, now() + interval '10 minutes')
              ON CONFLICT (repository_id, action) DO UPDATE
-             SET player_id = EXCLUDED.player_id, name = EXCLUDED.name, expires_at = EXCLUDED.expires_at",
+             SET player_id = EXCLUDED.player_id, name = EXCLUDED.name, description = EXCLUDED.description,
+                 default_branch = EXCLUDED.default_branch, expires_at = EXCLUDED.expires_at",
         )
         .bind(&id[..])
         .bind(action)
         .bind(player)
-        .bind(name)
+        .bind(created.map(|c| c.name))
+        .bind(created.map(|c| c.description))
+        .bind(created.map(|c| c.default_branch))
         .execute(&self.pool)
         .await?;
         Ok(())

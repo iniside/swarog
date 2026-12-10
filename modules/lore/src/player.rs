@@ -19,7 +19,7 @@ use tonic::Code;
 
 use crate::admin::{
     anonymous_role_on, branch_to_protect, protect_error, public_refusal, write_visibility, PublicRefusal,
-    PUBLIC_NOT_CONFIGURED,
+    PUBLIC_NOT_CONFIGURED, UNKNOWN_PLAYER_NAME,
 };
 use crate::bridge::Bridge;
 use crate::catalog::{KIND, PUBLIC_ROLE};
@@ -28,7 +28,7 @@ use crate::service::{
     check_name, from_hex, holds, internal, to_hex, Service, CREATE_REPO, MALFORMED_CURSOR, MALFORMED_ID, MALFORMED_NAME,
     MAY_NOT_REGISTER, MAY_NOT_UNREGISTER, OWNER_ACTION, READ, SET_PROTECTED, UNKNOWN_REPOSITORY,
 };
-use crate::store::{Store, CREATE_INTENT, DELETE_INTENT};
+use crate::store::{Creating, Store, CREATE_INTENT, DELETE_INTENT};
 use crate::token::is_setup_error;
 
 /// The default branch every created repository starts with.
@@ -145,13 +145,32 @@ impl loreapi::Player for LorePlayer {
         let cursor = (!cursor.is_empty()).then_some(cursor);
         let page = self.svc.list(caller, cursor, limit).await?;
         let ids: Vec<_> = page.repositories.iter().map(|r| r.id).collect();
-        let names: HashMap<_, _> = self.store.names(&ids).await.map_err(internal)?.into_iter().collect();
+        let mut rows: HashMap<_, _> =
+            self.store.listing(&ids).await.map_err(internal)?.into_iter().map(|row| (row.id, row)).collect();
+        let mut pushers: Vec<String> = rows.values().filter_map(|row| row.last_push_by.clone()).collect();
+        pushers.sort();
+        pushers.dedup();
+        let handles = if pushers.is_empty() { HashMap::new() } else { self.handles(pushers).await? };
+        let bridged = self.bridge.is_some();
         let repositories = page
             .repositories
             .into_iter()
             .filter_map(|listed| {
-                let name = names.get(&listed.id)?.clone();
-                Some(Repository { id: to_hex(&listed.id), name, actions: listed.permissions })
+                let row = rows.remove(&listed.id)?;
+                let last_push_handle = row.last_push_by.as_ref().map(|by| {
+                    handles.get(by).cloned().unwrap_or_else(|| UNKNOWN_PLAYER_NAME.to_string())
+                });
+                Some(Repository {
+                    id: to_hex(&listed.id),
+                    name: row.name,
+                    actions: listed.permissions,
+                    description: row.description,
+                    default_branch: row.default_branch,
+                    last_push_at: row.last_push_at,
+                    last_push_by: row.last_push_by,
+                    last_push_handle,
+                    locks: bridged.then(|| u32::try_from(row.locks).unwrap_or(u32::MAX)),
+                })
             })
             .collect();
         Ok(RepositoryPage { repositories, next: page.next.unwrap_or_default() })
@@ -179,8 +198,13 @@ impl loreapi::Player for LorePlayer {
             default_branch_id: rand::random(),
             default_branch_name: DEFAULT_BRANCH.to_string(),
         };
+        let creating = Creating {
+            name: &new.name,
+            description: &new.description,
+            default_branch: &new.default_branch_name,
+        };
         self.store
-            .write_intent(&new.id, CREATE_INTENT, &caller.id, Some(&new.name))
+            .write_intent(&new.id, CREATE_INTENT, &caller.id, Some(creating))
             .await
             .map_err(internal)?;
         lore.create_repository(&new)

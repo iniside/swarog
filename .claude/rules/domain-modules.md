@@ -106,7 +106,10 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   before the name, and never conflicts (names are not unique; Lore owns that): unknown id NotFound, pending row
   Unavailable, the stored name a no-op. Marking a row granted, renaming a granted one and deleting a granted one each
   emit durable `lore.repository_changed` (`registered`/`renamed`/`unregistered`) in the same transaction. `list`
-  pages the granted rows on which the caller holds `read`. The admin Access tab shows a repository's holders by name
+  pages the granted rows on which the caller holds `read`, each with what lore's own tables keep of it (one query): the
+  description and default branch the create intent carried (copied by the registering insert; NULL for a CLI or admin
+  create), the last push the bridge's reconcile wrote in the transaction that emitted its `lore.branch_pushed`, with
+  the pusher's handle from one accounts lookup per page, and the lock count (`None` without the bridge). The admin Access tab shows a repository's holders by name
   with their role and its actions, never a global role; Add User… / Change role… / Remove write the grant through
   `AuthzWrite`'s checked grant and revoke and work with no loreserver: Add refuses a player who already holds a role
   there (the role asked for too), and Change role and Remove act only while the holder's role is the one the row showed
@@ -127,8 +130,8 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   requires `accounts` and resolves its `TokenVerifier`, `Directory`, `ClientDirectory` and (with the bridge) the
   `ServiceTokens` mint at `init` (lore-svc dials accounts-svc). A configured resource server declares the wildcard `urc-*`
   (`modules/lore/src/catalog.rs`), the `resource_id` of a service token for the whole server; `LORE_ROOT_DOMAINS` gives that server's tokens
-  their `root_domains`. `migrate` refuses a `lore.repositories` without `registered_by`/`granted`: `DROP SCHEMA lore
-  CASCADE` and reboot. `scheduler.fired{lore-events-prune}` (daily) deletes `lore.events` rows older than
+  their `root_domains`. `migrate` refuses a `lore.repositories`, `lore.repository_intents` or `lore.locks` without a column
+  added after its first release (`ADDED_COLUMNS`, `modules/lore/src/lib.rs`): `DROP SCHEMA lore CASCADE` and reboot. `scheduler.fired{lore-events-prune}` (daily) deletes `lore.events` rows older than
   90 days. The event bridge (`bridge.rs`, `leader.rs`, `reconcile.rs`, `streams.rs`) turns loreserver's
   lossy `Subscribe` hints into durable `lore.branch_pushed/branch_created/branch_deleted/lock_changed`: a reconcile
   reads `BranchList` and lock `Query`, diffs against `lore.branch_heads`/`lore.locks` and `emit_tx`s the differences

@@ -738,7 +738,28 @@ async fn migrate_refuses_tables_without_their_added_columns() {
     let refused = refuse_stale_tables(&pool, &schema).await.unwrap_err().to_string();
     assert!(refused.contains("repositories has no granted column") && refused.contains(&remedy), "{refused}");
     run(format!("ALTER TABLE {schema}.repositories ADD COLUMN granted boolean NOT NULL DEFAULT false")).await;
-    refuse_stale_tables(&pool, &schema).await.expect("current repositories and an absent locks pass");
+    let added = [
+        ("repositories", "description", "text"),
+        ("repositories", "default_branch", "text"),
+        ("repositories", "last_push_at", "timestamptz"),
+        ("repositories", "last_push_by", "text"),
+    ];
+    for (table, column, kind) in added {
+        let refused = refuse_stale_tables(&pool, &schema).await.unwrap_err().to_string();
+        let missing = format!("{table} has no {column} column");
+        assert!(refused.contains(&missing) && refused.contains(&remedy), "{refused}");
+        run(format!("ALTER TABLE {schema}.{table} ADD COLUMN {column} {kind}")).await;
+    }
+    refuse_stale_tables(&pool, &schema).await.expect("current repositories and absent intents and locks pass");
+    let intents = "repository_intents (repository_id bytea, action text, player_id text, name text)";
+    run(format!("CREATE TABLE {schema}.{intents}")).await;
+    for column in ["description", "default_branch"] {
+        let refused = refuse_stale_tables(&pool, &schema).await.unwrap_err().to_string();
+        let missing = format!("repository_intents has no {column} column");
+        assert!(refused.contains(&missing) && refused.contains(&remedy), "{refused}");
+        run(format!("ALTER TABLE {schema}.repository_intents ADD COLUMN {column} text")).await;
+    }
+    refuse_stale_tables(&pool, &schema).await.expect("current repositories and intents and an absent locks pass");
     run(format!("CREATE TABLE {schema}.locks (repository bytea, branch bytea, hash bytea, path text, owner text)")).await;
     let refused = refuse_stale_tables(&pool, &schema).await.unwrap_err().to_string();
     assert!(refused.contains("locks has no locked_at column") && refused.contains(&remedy), "{refused}");
@@ -1999,6 +2020,15 @@ async fn intent_left(pool: &PgPool, id: &RepositoryId, action: &str) -> bool {
         .unwrap()
 }
 
+/// The row's description and default branch; `None` without a row.
+async fn metadata(pool: &PgPool, id: &RepositoryId) -> Option<(Option<String>, Option<String>)> {
+    sqlx::query_as("SELECT description, default_branch FROM lore.repositories WHERE id = $1")
+        .bind(&id[..])
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+}
+
 async fn registered_by(pool: &PgPool, id: &RepositoryId) -> Option<String> {
     sqlx::query_scalar("SELECT registered_by FROM lore.repositories WHERE id = $1")
         .bind(&id[..])
@@ -2034,6 +2064,31 @@ async fn the_bridge_with_a_create_intent_registers_as_the_player() {
     let want = vec![change(loreevents::CHANGE_REGISTERED, "alpha", "p1")];
     assert_eq!(changes(&pool, &id).await, want, "the player is the actor, once");
     forget(&pool, &[id]).await;
+}
+
+/// The insert copies the create intent's description and default branch; a register with no
+/// intent (a create through Lore's CLI) leaves them NULL.
+#[tokio::test]
+async fn register_copies_the_create_intents_description_and_default_branch() {
+    let Some((pool, _, svc)) = bridged().await else { return };
+    let (intended, cli) = (fresh_id(&pool).await, fresh_id(&pool).await);
+    intend(&pool, &intended, CREATE_INTENT, "p1", Some("alpha"), 10).await;
+    sqlx::query(
+        "UPDATE lore.repository_intents SET description = 'the game', default_branch = 'trunk' \
+         WHERE repository_id = $1",
+    )
+    .bind(&intended[..])
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    svc.register(client(BRIDGE), intended.to_vec(), "alpha".into()).await.unwrap();
+    let want = Some((Some("the game".to_string()), Some("trunk".to_string())));
+    assert_eq!(metadata(&pool, &intended).await, want, "copied from the intent");
+    assert!(!intent_left(&pool, &intended, CREATE_INTENT).await);
+    svc.register(player("p1"), cli.to_vec(), "beta".into()).await.unwrap();
+    assert_eq!(metadata(&pool, &cli).await, Some((None, None)), "no intent, no description or default branch");
+    forget(&pool, &[intended, cli]).await;
 }
 
 #[tokio::test]

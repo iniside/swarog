@@ -565,7 +565,13 @@ impl core::panic::unwind_safe::RefUnwindSafe for loreapi::MergedHeads
 impl core::panic::unwind_safe::UnwindSafe for loreapi::MergedHeads
 pub struct loreapi::Repository
 pub loreapi::Repository::actions: alloc::vec::Vec<alloc::string::String>
+pub loreapi::Repository::default_branch: core::option::Option<alloc::string::String>
+pub loreapi::Repository::description: core::option::Option<alloc::string::String>
 pub loreapi::Repository::id: alloc::string::String
+pub loreapi::Repository::last_push_at: core::option::Option<alloc::string::String>
+pub loreapi::Repository::last_push_by: core::option::Option<alloc::string::String>
+pub loreapi::Repository::last_push_handle: core::option::Option<alloc::string::String>
+pub loreapi::Repository::locks: core::option::Option<u32>
 pub loreapi::Repository::name: alloc::string::String
 impl core::clone::Clone for loreapi::Repository
 pub fn loreapi::Repository::clone(&self) -> Self

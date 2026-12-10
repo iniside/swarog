@@ -53,7 +53,8 @@ pub const MAX_PLAYER_ID_BYTES: usize = 64;
 /// empty or longer one is Invalid.
 pub const MAX_BRANCH_NAME_BYTES: usize = 1000;
 
-/// A repository the caller can read, with the lore actions it holds there.
+/// A repository the caller can read, with the lore actions it holds there and what lore keeps
+/// about it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Repository {
     /// 32 lowercase hex characters.
@@ -61,6 +62,21 @@ pub struct Repository {
     pub name: String,
     /// The caller's lore actions on the repository, global and on it, in catalog order.
     pub actions: Vec<String>,
+    /// The description given to [`Player::create`]; `None` for a repository created another way
+    /// (Lore's CLI, the admin page).
+    pub description: Option<String>,
+    /// The default branch's name as [`Player::create`] made it; `None` as for `description`.
+    pub default_branch: Option<String>,
+    /// When lore's event bridge last saw a branch head move, RFC3339 in UTC; `None` before
+    /// the first push it saw, and always without the bridge.
+    pub last_push_at: Option<String>,
+    /// The player id Lore's hint named for that push; `None` when the hint named no pusher.
+    pub last_push_by: Option<String>,
+    /// That player's handle as accounts knows it, or the deleted-player name; `None` with
+    /// `last_push_by`.
+    pub last_push_handle: Option<String>,
+    /// The locks held in the repository as the bridge last saw them; `None` without the bridge.
+    pub locks: Option<u32>,
 }
 
 /// One page of [`Player::list`]. `next` is opaque and EMPTY when the page is the last one.
@@ -169,8 +185,10 @@ pub trait Revisions: Send + Sync {
 #[async_trait]
 pub trait Player: Send + Sync {
     /// One page of the granted repositories the caller can read, each with the caller's actions
-    /// there. An empty `cursor` starts at the first page; `limit` 0 is Invalid, a larger one is
-    /// clamped to 100.
+    /// there and the fields of [`Repository`] lore keeps in its own tables, read in one query; the
+    /// last pusher's handle comes from one accounts lookup per page, whose error passes through.
+    /// An empty `cursor` starts at the first page; `limit` 0 is Invalid, a larger one is clamped
+    /// to 100.
     #[http(verb = "POST", path = "/lore/repositories/list", auth = "player", success = 200)]
     #[retry_safe]
     async fn list(&self, identity: Identity, cursor: String, limit: u32) -> Result<RepositoryPage, Error>;
