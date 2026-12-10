@@ -1,14 +1,14 @@
 ---
 name: agent-tracker-idea
-description: "Owner idea (2026-12-06) for an agent-facing issues/roadmap/docs tracker; research only, after the Lore portal implementation plan"
+description: "Owner idea (2026-12-06) for an agent-facing issues/roadmap/docs tracker; plan + roadmap allowed from 2026-12-10, no build scheduled"
 metadata:
   node_type: memory
   type: project
   originSessionId: 1aa1e622-3856-4c34-bc67-0861ce2e59fc
-  modified: 2026-12-06T14:54:00.894Z
+  modified: 2026-12-10T13:03:38.020Z
 ---
 
-Owner idea, 2026-12-06: a tracker (issues, roadmap/milestones, later plans/research/reference docs) whose main users are agents, not people. Status: RESEARCH ONLY; it comes after the Lore + portal implementation plan is finished. Don't plan, todo or build it before that.
+Owner idea, 2026-12-06: a tracker (issues, roadmap/milestones, later plans/research/reference docs) whose main users are agents, not people. Status (2026-12-10, owner: "tracker wchodzic nie musi ale mozemy zaczac robic plan i roadmape"): planning and a roadmap may start now, in parallel with the Lore portal work; no implementation is scheduled yet. Originally (2026-12-06) research only.
 
 Owner constraints:
 - Independent of any repo (not tied to Lore; a repo/revision is an optional link).

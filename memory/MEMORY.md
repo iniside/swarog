@@ -90,4 +90,4 @@
 - [Weles out of scope](weles-out-of-scope.md) — don't raise or fix weles gate failures; owner said it twice
 - [Redeploy with the host's profile](redeploy-with-the-hosts-profile.md) — read SWAROG_FEATURES on the host; Hetzner = profile-lore, never default features
 - [Lore admin access UX decisions](lore-admin-access-ux-decisions.md) — 2026-12-08: per-repo grants only, no global role, never type IDs; Add User / Add Repository flows
-- [Agent tracker idea](agent-tracker-idea.md) — research only, after the Lore portal plan; repo-independent, simple API, closed vocabulary
+- [Agent tracker idea](agent-tracker-idea.md) — plan + roadmap allowed from 2026-12-10, no build yet; repo-independent, simple API, closed vocabulary
