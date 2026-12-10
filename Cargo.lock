@@ -272,6 +272,8 @@ dependencies = [
  "base64 0.22.1",
  "lifecycle",
  "loreapi",
+ "notificationsapi",
+ "reviewapi",
  "sha2 0.10.9",
  "sqlx",
  "testdb",
