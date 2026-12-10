@@ -3,8 +3,8 @@
 //! caller reading the repositories of `lore.list`), `POST /review/merge-requests` (`review.create`) and `POST
 //! /review/merge-requests/{id}/...` for the eleven ops on one merge request. Every caller is `Reviews::caller_id`, named by its handle in `players`.
 //! It keeps the rules a page shows (author only, open only, one open merge request per branch pair, a reply's root)
-//! in reviewapi's order and with its reason texts, a merge request of an `unreadable` repository not found, but not
-//! reviewapi's other bounds; cursors are plain offsets, any other cursor text Invalid with reviewapi's malformed-cursor reason.
+//! in reviewapi's order and with its reason texts, a merge request of an `unreadable` repository not found, and the
+//! cap on a comment's or a viewed mark's file path, but not reviewapi's other bounds; cursors are plain offsets, any other cursor text Invalid with reviewapi's malformed-cursor reason.
 
 use std::collections::BTreeMap;
 
@@ -68,6 +68,10 @@ const NO_THREAD: (StatusCode, &str) = (INVALID, "no comment with that id in this
 const OPEN_EXISTS: &str = "an open merge request already exists for this source and target";
 /// `reviewapi::MAX_VIEWED_FILES`: the most files one caller marks viewed on one merge request.
 const MAX_VIEWED_FILES: usize = 1_000;
+/// reviewapi's refusal of a file path over `reviewapi::MAX_FILE_BYTES` (1024).
+const FILE_OVER_CAP: (StatusCode, &str) = (INVALID, "file exceeds 1024 bytes");
+/// `reviewapi::MAX_FILE_BYTES`.
+const MAX_FILE_BYTES: usize = 1_024;
 /// reviewapi's reason for a cursor it cannot decode.
 const MALFORMED_CURSOR: (StatusCode, &str) = (INVALID, "cursor is malformed");
 
@@ -277,6 +281,9 @@ impl Reviews {
             return Err((INVALID, "body must not be empty"));
         }
         let (file, side, revision) = (text(body, "file"), text(body, "side"), text(body, "revision"));
+        if file.len() > MAX_FILE_BYTES {
+            return Err(FILE_OVER_CAP);
+        }
         let line = body["line"].as_i64().unwrap_or(0);
         if line < 0 {
             return Err((INVALID, "line must not be negative"));
@@ -369,6 +376,9 @@ impl Reviews {
         let (file, revision) = (text(body, "file"), text(body, "revision"));
         if file.is_empty() {
             return Err((INVALID, "file must not be empty"));
+        }
+        if file.len() > MAX_FILE_BYTES {
+            return Err(FILE_OVER_CAP);
         }
         if !is_revision(&revision) {
             return Err((INVALID, "revision must be 64 lowercase hex characters"));

@@ -237,10 +237,11 @@ async fn a_comment_link_renders_the_form_under_the_row_of_its_side_and_line() {
     let f = setup().await;
     let (status, body) = f.files().await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let link = format!("?file={}&line=10&side=new#c", encoded("src/a.txt"));
+    let files = escaped(&format!("{}/files", f.path(&f.mine)));
+    let link = format!("{files}?file={}&line=10&side=new#c", encoded("src/a.txt"));
     assert!(!body.contains(r#"id="c""#), "no form without a query: {body}");
     assert!(body.contains(&format!(r#"<a href="{link}">comment</a>"#)), "{body}");
-    assert!(body.contains(&format!(r#"<a href="?file={}&line=10&side=old#c">comment</a>"#, encoded("src/a.txt"))), "{body}");
+    assert!(body.contains(&format!(r#"<a href="{files}?file={}&line=10&side=old#c">comment</a>"#, encoded("src/a.txt"))), "{body}");
 
     let (status, body) = f.files_at("line=10&side=new").await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -288,7 +289,9 @@ async fn a_comment_on_the_file_posts_line_zero() {
     let f = setup().await;
     let (status, body) = f.files().await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains(&format!(r#"<a class="lnk" href="?file={}&line=0#c">Comment on file</a>"#, encoded("src/a.txt"))), "{body}");
+    let files = escaped(&format!("{}/files", f.path(&f.mine)));
+    let link = format!(r#"<a class="lnk" href="{files}?file={}&line=0#c">Comment on file</a>"#, encoded("src/a.txt"));
+    assert!(body.contains(&link), "{body}");
     let (status, body) = f.files_at("line=0").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let form = above(&body, "line-form");
@@ -328,6 +331,9 @@ async fn a_refused_comment_shows_the_page_with_its_banner_and_the_text() {
     assert!(body.contains("Merge request is not open."), "{body}");
     let row = form_after(&body, "L10 new");
     assert!(row.starts_with(r#"<tr class="line-form">"#) && row.contains("Kept &lt;text&gt;</textarea>"), "{body}");
+    let files = escaped(&format!("{}/files?", f.path(&f.mine)));
+    assert!(body.contains(&format!(r#"<a href="{files}file="#)), "the comment links name the page, not the POST URL: {body}");
+    assert!(!body.contains(r#"href="?"#), "no link relative to /files/comment: {body}");
 }
 
 #[tokio::test]
@@ -373,4 +379,61 @@ async fn viewed_marks_that_cannot_be_read_are_a_notice() {
     assert!(body.contains("Which files you viewed could not be read right now."), "{body}");
     assert!(viewed_form(&body).is_empty(), "no viewed state shown: {body}");
     assert!(body.contains("L10 new"), "the diff still shows: {body}");
+}
+
+/// A rename of `a.txt` to `b.txt` in place of `src/a.txt`'s change.
+fn rename(f: &Fixture) {
+    let RevisionDiffResponse { payload: Some(Payload::Change(mut change)) } = modified("b.txt") else { unreachable!() };
+    change.path_from = "a.txt".to_string();
+    change.action = Action::Move as i32;
+    f.lore.state.lock().unwrap().diff = vec![RevisionDiffResponse { payload: Some(Payload::Change(change)) }];
+}
+
+#[tokio::test]
+async fn a_renamed_file_comments_and_marks_viewed_on_its_new_path() {
+    let f = setup().await;
+    rename(&f);
+    let (status, body) = f.page(&format!("{}/files?file=b.txt&line=10&side=new", f.path(&f.mine))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("a.txt → b.txt"), "the head shows the rename: {body}");
+    let form = form_after(&body, "L10 new");
+    assert!(form.contains(r#"name="file" value="b.txt""#), "{form}");
+    assert!(viewed_form(&body).contains(r#"name="file" value="b.txt""#), "{body}");
+
+    let form = format!("file=b.txt&line=10&side=new&revision={}&body=On+b", sig_hex(5));
+    f.redirect(&f.mine, "files/comment", &form).await;
+    assert_eq!(f.sent("comments")[0]["file"], json!("b.txt"));
+    let (_, body) = f.files().await;
+    assert!(after_row(&body, "L10 new").contains("On b"), "{body}");
+
+    f.set_mark("b.txt", &sig_hex(5));
+    let (_, body) = f.files().await;
+    let form = viewed_form(&body);
+    assert!(form.contains(r#"<span class="badge viewed">Viewed</span>"#) && form.contains(r#"name="file" value="b.txt""#), "{form}");
+}
+
+#[tokio::test]
+async fn a_viewed_form_without_its_flag_is_refused_with_no_call() {
+    let f = setup().await;
+    let form = format!("csrf={}&file={}&revision={}", f.session.csrf, encoded("src/a.txt"), sig_hex(5));
+    let (status, body) = f.post_raw(&format!("/r/{REPO}/mr/{}/files/viewed", f.mine), &form).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("Viewed must be true or false."), "{body}");
+    assert!(f.sent("viewed").is_empty(), "no call: {:?}", f.sent("viewed"));
+    assert_eq!(f.mark("src/a.txt"), None);
+}
+
+#[tokio::test]
+async fn the_fake_refuses_a_file_path_over_reviews_cap_as_review_does() {
+    let f = setup().await;
+    let long = "f".repeat(1_025);
+    let comment = format!("csrf={}&file={long}&line=0&side=&revision={}&body=x", f.session.csrf, sig_hex(5));
+    let viewed = format!("csrf={}&file={long}&revision={}&viewed=true", f.session.csrf, sig_hex(5));
+    for (op, form) in [("comment", &comment), ("viewed", &viewed)] {
+        let (status, body) = f.post_raw(&format!("/r/{REPO}/mr/{}/files/{op}", f.mine), form).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{op}: {body}");
+        assert!(body.contains("File exceeds 1024 bytes."), "{op}: {body}");
+    }
+    assert!(f.gateway.state.lock().unwrap().reviews.comments.get(&f.mine).is_none_or(Vec::is_empty));
+    assert_eq!(f.mark(&long), None);
 }

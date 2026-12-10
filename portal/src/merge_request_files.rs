@@ -79,7 +79,8 @@ struct ViewedForm {
     csrf: Option<String>,
     file: String,
     revision: String,
-    viewed: bool,
+    /// None: the form sent no flag; refused with no call.
+    viewed: Option<bool>,
 }
 
 /// Where the page shows its comment form, with the text it holds.
@@ -113,7 +114,10 @@ struct Section {
     file_level: Vec<Thread>,
     /// Threads on a line no rendered row shows: outside the hunks, or in a diff not shown line by line.
     unplaced: Vec<Thread>,
-    /// The page's query naming this file, to which a comment link adds its line and side.
+    /// The file's new path as review names it; [`FileDiff`]'s path is its label ("from → to" on a rename).
+    file: String,
+    /// The page's URL naming this file, absolute so the links hold on a page a refused form renders; a comment link
+    /// adds its line and side.
     line_href: String,
     form: Option<LineForm>,
     /// The caller's mark: "viewed" at the rendered source head, "changed" at another revision, "none", or "unknown"
@@ -387,7 +391,8 @@ async fn render(
                     outdated: Vec::new(),
                     file_level: Vec::new(),
                     unplaced: Vec::new(),
-                    line_href: format!("?file={}", query_value(path)),
+                    file: path.clone(),
+                    line_href: format!("{}/files?file={}", model.href, query_value(path)),
                     form: None,
                     viewed: viewed_state(marks.as_ref(), path, &mr.source_head),
                 })
@@ -469,8 +474,10 @@ async fn viewed(
     if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "viewed") {
         return refusal;
     }
-    let token = token(&session).await;
-    let sent = portal.gateway.review(&token).viewed(&mr, &form.file, &form.revision, form.viewed).await;
+    let sent = match form.viewed {
+        Some(viewed) => portal.gateway.review(&token(&session).await).viewed(&mr, &form.file, &form.revision, viewed).await,
+        None => Err(OpError::Invalid("viewed must be true or false".to_string())),
+    };
     answered(&portal, &session, &id, &mr, sent, "Marking files viewed", None).await
 }
 

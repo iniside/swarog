@@ -26,7 +26,7 @@
           </div>
 {%- endmacro %}
 {% macro comment_form(diff, href, revision, csrf) %}
-          <form id="c" method="post" action="{{ href }}/files/comment" aria-label="Comment on {{ diff.path }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="file" value="{{ diff.path }}"><input type="hidden" name="line" value="{{ diff.form.line }}"><input type="hidden" name="side" value="{{ diff.form.side }}"><input type="hidden" name="revision" value="{{ revision }}">
+          <form id="c" method="post" action="{{ href }}/files/comment" aria-label="Comment on {{ diff.path }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="file" value="{{ diff.file }}"><input type="hidden" name="line" value="{{ diff.form.line }}"><input type="hidden" name="side" value="{{ diff.form.side }}"><input type="hidden" name="revision" value="{{ revision }}">
             <textarea class="textarea" name="body" style="min-height: 70px; font-family: var(--font-sans)" placeholder="{{ "Comment on the whole file" if diff.form.line == 0 else "Comment on this line" }}" aria-label="Comment">{{ diff.form.body }}</textarea>
             <div class="row" style="margin-top: 6px; gap: 8px"><button class="btn primary" type="submit">Comment</button><a class="btn" href="{{ href }}/files">Cancel</a></div>
           </form>
@@ -90,7 +90,7 @@
         <div class="stack" style="gap: 14px">
           {%- for diff in sections %}
           <div class="dfile"><div class="dfile-head"><span class="st {{ diff.status }}">{{ diff.status }}</span><span class="path grow">{{ diff.path }}</span><span class="chg"><span class="a">{{ diff.add }}</span> <span class="d">{{ diff.del }}</span></span><a class="lnk" href="{{ diff.line_href }}&line=0#c">Comment on file</a>
-            {%- if diff.viewed != "unknown" %}<form method="post" action="{{ href }}/files/viewed" aria-label="Viewed {{ diff.path }}"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="file" value="{{ diff.path }}"><input type="hidden" name="revision" value="{{ revision }}">
+            {%- if diff.viewed != "unknown" %}<form method="post" action="{{ href }}/files/viewed" aria-label="Viewed {{ diff.path }}"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="file" value="{{ diff.file }}"><input type="hidden" name="revision" value="{{ revision }}">
               {%- if diff.viewed == "viewed" %}<span class="badge viewed">Viewed</span><input type="hidden" name="viewed" value="false"><button class="btn sm" type="submit">Unmark viewed</button>
               {%- else %}{% if diff.viewed == "changed" %}<span class="badge changed">Changed since viewed</span>{% endif %}<input type="hidden" name="viewed" value="true"><button class="btn sm" type="submit">Mark viewed</button>
               {%- endif %}</form>
