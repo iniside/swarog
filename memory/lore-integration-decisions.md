@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 8214c2ca-dbe5-496f-9b45-71068b5bf051
-  modified: 2026-12-10T08:34:02.969Z
+  modified: 2026-12-10T12:49:07.575Z
 ---
 
 Owner decisions for the Lore extension, 2026-11-23/24. October P1–P5 (docs/research/2026-10-22-1539-…) are RESEARCH, not decisions; the owner corrected this 2026-11-24 ("to nie byla decyzja tylko resreach"), so re-check them, don't cite them as closed:
@@ -27,3 +27,5 @@ Owner decisions for the Lore extension, 2026-11-23/24. October P1–P5 (docs/res
 **Repository metadata (owner, 2026-12-10):** metadata the portal needs (description, default branch, ...) goes into Swarog's Postgres (schema `lore`), tied to the repository — like GitHub keeps it beside git. Not fetched per row from loreserver.
 **Why:** a list page can't ask loreserver per repository; Swarog is the GitHub-like layer.
 **How to apply:** when a portal view needs per-repository data, add a column/table in `lore` written by the op or the event bridge.
+
+**Step 13 portal review screens (owner, 2026-12-10):** (1) cross-repo lists are server-side: a new `review` op for "my / review-requested" merge requests, and "my locks" as a `lore` op reading Swarog's `lore.locks` table, not a per-repo fan-out in the portal. (2) review gains the GitHub-like pieces the mockups need: state tab counts, merged/closed by, edit title/description, author/reviewer filters; draft-review batching dropped from the mockups; Unsubscribe, notification preferences and required approvals are deferred to todo (review.md, notifications.md), "sooner or later needed". (3) Locks stay read-only in the portal; lock writes from the portal are a todo that may change later. (4) No live notification push in the portal: refresh on page load.

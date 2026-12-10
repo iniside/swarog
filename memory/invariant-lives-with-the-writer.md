@@ -2,7 +2,10 @@
 name: invariant-lives-with-the-writer
 description: A rule guarding a write lives in the module that does the write; plan review checks no invariant is split across two modules
 metadata:
+  node_type: memory
   type: feedback
+  originSessionId: 9570e57a-08e4-4e5a-b854-e693d5fd8c3d
+  modified: 2026-12-09T22:53:18.199Z
 ---
 
 A rule that must hold across a write (e.g. "the last owner cannot be removed") is enforced inside the transaction of the module that performs the write, not by a lock in a calling module around a remote call. When the rule is the caller's domain, the writer exposes a generic guard parameter (authz `keep: Option<action>` on its checked grant/revoke, 2026-12-09) and the caller passes its policy.
