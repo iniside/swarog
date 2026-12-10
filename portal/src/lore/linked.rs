@@ -29,8 +29,8 @@ pub(crate) fn is_linked(index: u32) -> bool {
 pub(crate) struct Link {
     /// The mount's path in this repository.
     pub(crate) path: String,
-    /// The repository the link names; the view links to its page and names it from the user's
-    /// `RepositoryList` when it is there. `None` when the stream announced no 16-byte id for the
+    /// The repository the link names; the view links to its page and names it from the portal's
+    /// repository listing when it is there. `None` when the stream announced no 16-byte id for the
     /// index: the view shows the folder name with a "linked from another repository" note.
     pub(crate) repository: Option<RepositoryId>,
     /// The link follows its parent's branch rather than a pinned revision.

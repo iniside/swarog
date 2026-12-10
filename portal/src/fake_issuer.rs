@@ -32,8 +32,6 @@ pub(crate) const HANDLE: &str = "aiko.tanaka";
 /// The anonymous client: its only grant is `client_credentials`.
 pub(crate) const PUBLIC_CLIENT_ID: &str = "lore-anonymous";
 pub(crate) const PUBLIC_CLIENT_SECRET: &str = "anonymous-secret-value";
-/// How every list-only token the fake mints starts.
-pub(crate) const LIST_TOKEN_PREFIX: &str = "anon-list-";
 /// How every anonymous repository token the fake mints starts.
 pub(crate) const REPO_TOKEN_PREFIX: &str = "anon-repo-";
 /// The resource template the fake admits, as Swarog's authz does: the one test configurations set.
@@ -359,19 +357,15 @@ fn exchange_grant(fake: &Fake, form: &HashMap<String, String>) -> Response {
 }
 
 /// The anonymous client's token, as accounts mints it: of a `resource` the client holds `viewer` on,
-/// else `access_denied`; with no `resource`, the list-only token while it holds any repository,
-/// else `access_denied`.
+/// else `access_denied`, with no `resource` too.
 fn anonymous_grant(fake: &Fake, form: &HashMap<String, String>) -> Response {
     fake.anonymous.fetch_add(1, Ordering::SeqCst);
     let public = fake.public.lock().unwrap();
-    let token = match form.get("resource") {
-        Some(resource) => match resource_id(resource).filter(|id| public.contains(*id)) {
-            Some(id) => format!("{REPO_TOKEN_PREFIX}{id}-{}", random_token()),
-            None => return refusal(StatusCode::BAD_REQUEST, "access_denied"),
-        },
-        None if public.is_empty() => return refusal(StatusCode::BAD_REQUEST, "access_denied"),
-        None => format!("{LIST_TOKEN_PREFIX}{}", random_token()),
+    let granted = form.get("resource").and_then(|resource| resource_id(resource)).filter(|id| public.contains(*id));
+    let Some(id) = granted else {
+        return refusal(StatusCode::BAD_REQUEST, "access_denied");
     };
+    let token = format!("{REPO_TOKEN_PREFIX}{id}-{}", random_token());
     Json(json!({
         "access_token": token,
         "token_type": "Bearer",

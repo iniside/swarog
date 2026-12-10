@@ -177,7 +177,7 @@ async fn a_repository_not_in_the_users_list_is_not_found_and_never_opened() {
         assert!(body.contains("Not found"), "{path}: {body}");
     }
     assert_eq!(issuer.exchanges(), 0, "no token is exchanged for a repository the user may not read");
-    assert!(methods(&fake).iter().all(|m| *m == "RepositoryList"), "{:?}", fake.seen());
+    assert!(fake.seen().is_empty(), "{:?}", fake.seen());
 }
 
 #[tokio::test]
