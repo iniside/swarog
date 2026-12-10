@@ -996,6 +996,7 @@ pub fn game_backend_fleet_with_environment(
         ("STORAGE", 9016),
         ("PARTY", 9017),
         ("REVIEW", 9020),
+        ("LORE", 9019),
     ] {
         peer(&mut gateway_env, name, port);
     }
@@ -1012,7 +1013,7 @@ pub fn game_backend_fleet_with_environment(
         dependencies: vec![
             "characters-svc", "inventory-svc", "accounts-svc", "match-svc",
             "leaderboard-svc", "apikeys-svc", "wallet-svc", "notifications-svc",
-            "friends-svc", "groups-svc", "storage-svc", "party-svc", "review-svc",
+            "friends-svc", "groups-svc", "storage-svc", "party-svc", "review-svc", "lore-svc",
         ],
         env: gateway_env,
         overrideable_env: &[],

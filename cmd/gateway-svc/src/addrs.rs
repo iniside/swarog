@@ -241,6 +241,15 @@ const ADDR_SPECS: &[AddrSpec] = &[
         class: AddrClass::Edge,
         env_default: "127.0.0.1:9020",
     },
+    // lore's player ops front here Remote over the mTLS edge; like the other pure-HTTP
+    // providers its routes arrive through `__describe`, so this table supplies only the
+    // address. lore-svc's HTTP origin is a separate spec below (`LORE_HTTP_ADDR`).
+    AddrSpec {
+        env_key: "LORE_EDGE_ADDR",
+        provider: "lore",
+        class: AddrClass::Edge,
+        env_default: "127.0.0.1:9019",
+    },
     // The two passthrough ORIGINS: `/admin` → admin-svc; `/accounts/epic` (the Epic
     // web OAuth flow) and `/accounts/oidc` (the hosted login pages) → accounts-svc's
     // one HTTP origin. A blank default drops every prefix of that origin (the proxy

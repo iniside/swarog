@@ -179,5 +179,14 @@ pub fn modules(
             "review",
             edge_peer(wiring, edge_list_resolver, "review", "127.0.0.1:9020"),
         )),
+        // lore is pure-HTTP from this front door's point of view (its player-facing
+        // repository ops, routes arriving via `__describe`); the gateway consumes no lore
+        // capability of its own. `describe_peer`, never `Stub::new`: the gateway needs no
+        // `lorerpc` factory, and `Stub::new` with an empty factory list `anyhow::bail!`s in
+        // `register`.
+        Box::new(remote::Stub::describe_peer(
+            "lore",
+            edge_peer(wiring, edge_list_resolver, "lore", "127.0.0.1:9019"),
+        )),
     ]
 }

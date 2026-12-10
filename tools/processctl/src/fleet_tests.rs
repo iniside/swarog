@@ -218,7 +218,7 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
         ("groups-svc", "groups-svc", 8096, Some(9015), None, vec!["accounts-svc"]),
         ("storage-svc", "storage-svc", 8097, Some(9016), None, vec![]),
         ("party-svc", "party-svc", 8098, Some(9017), None, vec!["accounts-svc"]),
-        ("gateway-svc", "gateway-svc", 8082, Some(9013), Some(9100), vec!["characters-svc", "inventory-svc", "accounts-svc", "match-svc", "leaderboard-svc", "apikeys-svc", "wallet-svc", "notifications-svc", "friends-svc", "groups-svc", "storage-svc", "party-svc", "review-svc"]),
+        ("gateway-svc", "gateway-svc", 8082, Some(9013), Some(9100), vec!["characters-svc", "inventory-svc", "accounts-svc", "match-svc", "leaderboard-svc", "apikeys-svc", "wallet-svc", "notifications-svc", "friends-svc", "groups-svc", "storage-svc", "party-svc", "review-svc", "lore-svc"]),
         ("admin-svc", "admin-svc", 8085, None, None, vec!["characters-svc", "inventory-svc", "config-svc", "accounts-svc", "audit-svc", "scheduler-svc", "apikeys-svc", "wallet-svc", "notifications-svc", "mail-svc", "friends-svc", "groups-svc", "storage-svc", "authz-svc", "lore-svc"]),
     ];
 
@@ -297,6 +297,24 @@ fn split_gateway_grpc_origin_is_lore_svc_http_port() {
             gateway.env.get("LORE_HTTP_ADDR").map(String::as_str),
             Some(format!("127.0.0.1:{}", lore.http_port).as_str()),
             "{flavor:?}: gateway-svc's LORE_HTTP_ADDR"
+        );
+    }
+}
+
+/// gateway-svc reaches lore's player ops at lore-svc's own edge port in every flavor, so a
+/// dropped or moved `LORE_EDGE_ADDR` goes red here rather than as a gateway-svc that dials
+/// nothing (or another svc) in a split proof.
+#[test]
+fn split_gateway_lore_edge_is_lore_svc_edge_port() {
+    for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
+        let fleet = game_backend_fleet(&inputs(), flavor);
+        let lore = fleet.service("lore-svc").unwrap();
+        let gateway = fleet.service("gateway-svc").unwrap();
+        let edge_port = lore.edge_port.expect("lore-svc serves an internal edge");
+        assert_eq!(
+            gateway.env.get("LORE_EDGE_ADDR").map(String::as_str),
+            Some(format!("127.0.0.1:{edge_port}").as_str()),
+            "{flavor:?}: gateway-svc's LORE_EDGE_ADDR"
         );
     }
 }
