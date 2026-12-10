@@ -95,8 +95,8 @@ struct SettingsPage {
     protect_banner: Option<Banner>,
     /// The branch the protection form was sent with.
     branch: String,
-    /// The caller holds `owner` there, which `lore.setVisibility` needs, and the anonymous client
-    /// is configured, so the page knows the visibility: the Visibility panel is drawn.
+    /// The caller holds `owner` there, which `lore.setVisibility` needs, and the page knows the
+    /// visibility (`Opened::visibility_known`): the Visibility panel is drawn.
     visibility: bool,
     /// The anonymous client's list names the repository: the visibility the panel shows and its
     /// form sends as `shown_public`.

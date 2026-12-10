@@ -635,6 +635,30 @@ async fn an_owner_sees_no_visibility_panel_when_the_public_list_was_not_read_who
 }
 
 #[tokio::test]
+async fn an_owner_sees_their_public_repository_public_when_the_merge_cuts_before_it() {
+    // The public list is whole (`LISTING_CAP` rows), but the user's second repository leaves room
+    // for only `LISTING_CAP - 2` of the `LISTING_CAP - 1` public-only rows ahead of `REPO`.
+    let merge_cuts = |fake: &FakeLore, _: &FakeIssuer, _: &mut HashMap<&'static str, String>| {
+        let mut state = fake.state.lock().unwrap();
+        let other = |i: usize| {
+            let mut id = vec![0xee; 8];
+            id.extend((i as u64).to_be_bytes());
+            Repository { id: Bytes::from(id), name: format!("other{i}"), ..Default::default() }
+        };
+        let tools = Repository { id: Bytes::from(vec![0xdd; 16]), name: "tools".to_string(), ..Default::default() };
+        let mut public: Vec<_> = (0..LISTING_CAP - 1).map(other).collect();
+        public.extend(state.repositories.clone());
+        state.public = public;
+        state.repositories.push(tools);
+    };
+    let f = fixture_over(&["read", "owner"], Some(true), merge_cuts).await;
+    let page = body(f.get(&format!("/r/{REPO}/settings")).await).await;
+    let head = r#"<div class="panel-title">Visibility</div><div class="panel-meta"><span class="badge info">Public</span></div>"#;
+    assert!(page.contains(head), "{page}");
+    assert!(page.contains(r#"<input type="hidden" name="shown_public" value="true">"#), "{page}");
+}
+
+#[tokio::test]
 async fn a_list_token_refused_access_denied_shows_an_owner_their_repository_private() {
     let none_public = |_: &FakeLore, issuer: &FakeIssuer, _: &mut HashMap<&'static str, String>| issuer.set_public(&[]);
     let f = fixture_over(&["read", "owner"], Some(false), none_public).await;
