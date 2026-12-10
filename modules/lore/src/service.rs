@@ -266,6 +266,26 @@ impl Service {
     /// never listed. A resource authz lists that is not 32 lowercase hex characters, not
     /// registered or not granted is skipped, so a page can be short.
     pub(crate) async fn list(&self, caller: Principal, cursor: Option<String>, limit: u32) -> Result<Page, Error> {
+        let (ids, next) = self.readable(&caller, cursor, limit).await?;
+        let mut repositories = Vec::with_capacity(ids.len());
+        for id in ids {
+            let held = self.query.actions(caller.clone(), KIND.into(), Some(to_hex(&id))).await?;
+            repositories.push(Listed {
+                id,
+                permissions: permissions(&held),
+            });
+        }
+        Ok(Page { repositories, next })
+    }
+
+    /// The ids of one page of [`Service::list`] and the next cursor, without asking authz for
+    /// the actions held on each.
+    pub(crate) async fn readable(
+        &self,
+        caller: &Principal,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> Result<(Vec<RepositoryId>, Option<String>), Error> {
         if limit == 0 {
             return Err(Error::invalid(ZERO_LIMIT));
         }
@@ -290,15 +310,7 @@ impl Service {
             }
             _ => return Err(Error::invalid(MALFORMED_CURSOR)),
         };
-        let mut repositories = Vec::with_capacity(ids.len());
-        for id in ids {
-            let held = self.query.actions(caller.clone(), KIND.into(), Some(to_hex(&id))).await?;
-            repositories.push(Listed {
-                id,
-                permissions: permissions(&held),
-            });
-        }
-        Ok(Page { repositories, next })
+        Ok((ids, next))
     }
 
     async fn all_page(&self, after: Option<&RepositoryId>, limit: u32) -> Result<(Vec<RepositoryId>, Option<String>), Error> {

@@ -180,8 +180,9 @@ pub trait Revisions: Send + Sync {
 }
 
 /// The player-facing repository capability. Every op is `POST` with its arguments in the body,
-/// and needs a player identity. Without a configured loreserver, `create`, `delete` and `protect`
-/// are Unavailable; `list`, the member ops and `set_visibility` need none.
+/// and every op but `public_list` needs a player identity. Without a configured loreserver,
+/// `create`, `delete` and `protect` are Unavailable; `list`, `public_list`, the member ops and
+/// `set_visibility` need none.
 #[rpc(prefix = "lore")]
 #[async_trait]
 pub trait Player: Send + Sync {
@@ -194,6 +195,14 @@ pub trait Player: Send + Sync {
     #[http(verb = "POST", path = "/lore/repositories/list", auth = "player", success = 200)]
     #[retry_safe]
     async fn list(&self, identity: Identity, cursor: String, limit: u32) -> Result<RepositoryPage, Error>;
+
+    /// One page of the granted repositories anyone may read without signing in: those on which
+    /// lore's anonymous client (`LORE_PUBLIC_CLIENT_ID`) holds `read`, with the fields and the
+    /// paging of [`Player::list`]; `actions` is empty in every row. Needs no identity, only the
+    /// gateway's API key. With no anonymous client configured the page is empty.
+    #[http(verb = "POST", path = "/lore/public/repositories/list", auth = "none", success = 200)]
+    #[retry_safe]
+    async fn public_list(&self, cursor: String, limit: u32) -> Result<RepositoryPage, Error>;
 
     /// Creates a repository on loreserver with a default branch `main`; the caller needs lore's
     /// global `create-repo` (else Forbidden) and becomes its creator. `public` also makes it

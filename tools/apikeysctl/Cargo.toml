@@ -5,7 +5,8 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-# The apikeys operator CLI. `create-role` calls apikeys' own `Service::ensure_role` and
+# The apikeys operator CLI. `create-role` calls apikeys' own `Service::ensure_role`,
+# `set-policy` its `Service::replace_policy` and
 # `create-key` its `Service::create_key`, so the name and policy checks, the secret
 # generation and the digest at rest stay in the module; no module depends on this tool.
 [[bin]]

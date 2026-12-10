@@ -9,7 +9,8 @@
 //!
 //! Every `loreapi::Player` probe runs the op on a `LorePlayer` with no bridge and an authz that
 //! answers Unavailable and an anonymous client configured, as a player: within the cap `create`,
-//! `delete` and `protect` reach the missing loreserver and `list` reaches authz, each answering
+//! `delete` and `protect` reach the missing loreserver and `list` and `public_list` (as the
+//! anonymous client, with no identity) reach authz, each answering
 //! Unavailable, and the member ops and `set_visibility` reach the unreachable database, answering
 //! Internal; past it only the field's own check answers `Invalid`.
 
@@ -46,7 +47,7 @@ pub const MAX_NAME_BYTES: usize = loreapi::MAX_NAME_BYTES;
 /// A repository description `create` takes.
 #[doc(hidden)]
 pub const MAX_DESCRIPTION_BYTES: usize = loreapi::MAX_DESCRIPTION_BYTES;
-/// A `list` cursor.
+/// A `list` and `public_list` cursor.
 #[doc(hidden)]
 pub const MAX_CURSOR_BYTES: usize = loreapi::MAX_CURSOR_BYTES;
 /// A handle `add_member` takes.
@@ -145,6 +146,12 @@ pub fn conformance_delete_confirm_name_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_list_cursor_rejected(len: usize) -> bool {
     player_rejected(|p| async move { p.list(as_player(), format!("o:{}", "a".repeat(len - 2)), 10).await })
+}
+
+/// The `list` probe's cursor for `public_list`, which runs as the anonymous client.
+#[doc(hidden)]
+pub fn conformance_public_list_cursor_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.public_list(format!("o:{}", "a".repeat(len - 2)), 10).await })
 }
 
 /// A `len`-digit repository id; at [`ID_HEX_BYTES`] `members` reaches the unreachable database.

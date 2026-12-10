@@ -1,4 +1,5 @@
-//! The player-facing repository ops (`loreapi::Player`): list, create, delete, protect and
+//! The player-facing repository ops (`loreapi::Player`): list, public_list (the rows lore's
+//! anonymous client reads, for a visitor who is not signed in), create, delete, protect and
 //! set_visibility, and the member ops of `members.rs`. Create and
 //! delete call loreserver with the bridge's service token after writing the player's intent in
 //! `lore.repository_intents`; loreserver then registers or unregisters the repository with lore,
@@ -25,8 +26,9 @@ use crate::bridge::Bridge;
 use crate::catalog::{KIND, PUBLIC_ROLE};
 use crate::client::{Answered, LazyClient, NewRepository};
 use crate::service::{
-    check_name, from_hex, holds, internal, to_hex, Service, CREATE_REPO, MALFORMED_CURSOR, MALFORMED_ID, MALFORMED_NAME,
-    MAY_NOT_REGISTER, MAY_NOT_UNREGISTER, OWNER_ACTION, READ, SET_PROTECTED, UNKNOWN_REPOSITORY,
+    check_name, from_hex, holds, internal, to_hex, Listed, Page, Service, CREATE_REPO, MALFORMED_CURSOR, MALFORMED_ID,
+    MALFORMED_NAME, MAY_NOT_REGISTER, MAY_NOT_UNREGISTER, OWNER_ACTION, READ, SET_PROTECTED, UNKNOWN_REPOSITORY,
+    ZERO_LIMIT,
 };
 use crate::store::{Creating, Store, CREATE_INTENT, DELETE_INTENT};
 use crate::token::is_setup_error;
@@ -133,17 +135,10 @@ impl LorePlayer {
             Err(e) => Err(NotPublic::Unknown(format!("{}; reading it back: {}", lost.msg, e.msg))),
         }
     }
-}
 
-#[async_trait]
-impl loreapi::Player for LorePlayer {
-    async fn list(&self, identity: Identity, cursor: String, limit: u32) -> Result<RepositoryPage, Error> {
-        let caller = player(&identity)?;
-        if cursor.len() > MAX_CURSOR_BYTES {
-            return Err(Error::invalid(MALFORMED_CURSOR));
-        }
-        let cursor = (!cursor.is_empty()).then_some(cursor);
-        let page = self.svc.list(caller, cursor, limit).await?;
+    /// `page` as the list ops answer it: each row with what lore's own tables keep of it, read in
+    /// one query, and the last pusher's handle from one accounts lookup per page.
+    async fn rows(&self, page: Page) -> Result<RepositoryPage, Error> {
         let ids: Vec<_> = page.repositories.iter().map(|r| r.id).collect();
         let mut rows: HashMap<_, _> =
             self.store.listing(&ids).await.map_err(internal)?.into_iter().map(|row| (row.id, row)).collect();
@@ -182,6 +177,38 @@ impl loreapi::Player for LorePlayer {
             })
             .collect();
         Ok(RepositoryPage { repositories, next: page.next.unwrap_or_default() })
+    }
+}
+
+/// A list op's cursor: over [`MAX_CURSOR_BYTES`] is Invalid, an empty one starts at the first page.
+fn list_cursor(cursor: String) -> Result<Option<String>, Error> {
+    if cursor.len() > MAX_CURSOR_BYTES {
+        return Err(Error::invalid(MALFORMED_CURSOR));
+    }
+    Ok((!cursor.is_empty()).then_some(cursor))
+}
+
+#[async_trait]
+impl loreapi::Player for LorePlayer {
+    async fn list(&self, identity: Identity, cursor: String, limit: u32) -> Result<RepositoryPage, Error> {
+        let caller = player(&identity)?;
+        let page = self.svc.list(caller, list_cursor(cursor)?, limit).await?;
+        self.rows(page).await
+    }
+
+    async fn public_list(&self, cursor: String, limit: u32) -> Result<RepositoryPage, Error> {
+        let cursor = list_cursor(cursor)?;
+        let Some(client) = &self.public_client else {
+            if limit == 0 {
+                return Err(Error::invalid(ZERO_LIMIT));
+            }
+            return Ok(RepositoryPage { repositories: Vec::new(), next: String::new() });
+        };
+        let anonymous = Principal { kind: PrincipalKind::Client, id: client.clone() };
+        let (ids, next) = self.svc.readable(&anonymous, cursor, limit).await?;
+        // An anonymous visitor holds nothing: no row names an action.
+        let repositories = ids.into_iter().map(|id| Listed { id, permissions: Vec::new() }).collect();
+        self.rows(Page { repositories, next }).await
     }
 
     async fn create(&self, identity: Identity, name: String, description: String, public: bool) -> Result<Created, Error> {

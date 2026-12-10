@@ -478,6 +478,59 @@ async fn list_without_accounts_answers_with_no_pusher_handle() {
     forget(&t.pool, &[id]).await;
 }
 
+/// `public_list` asks authz as the anonymous client, a client principal: it lists the rows that
+/// client reads with `list`'s fields and no actions, never a row only players read, nor one a
+/// player whose id is the client's reads.
+#[tokio::test]
+async fn public_list_names_the_rows_the_anonymous_client_reads_with_their_fields() {
+    let Some(mut t) = ops(Loreserver::Silent, Some(ANONYMOUS)).await else { return };
+    t.player.players = Arc::new(Handles(vec![("p9".into(), "Pusher#0009".into())]));
+    let (public, private, namesake) = (fresh_id(&t.pool).await, fresh_id(&t.pool).await, fresh_id(&t.pool).await);
+    for (id, name) in [(&public, "games/public"), (&private, "games/private"), (&namesake, "games/namesake")] {
+        insert_named(&t.pool, id, name).await;
+    }
+    t.authz.holds_on(&format!("client {ANONYMOUS}"), &public, &PUBLIC_ACTIONS);
+    t.authz.holds_on("p1", &private, &[READ, "write"]);
+    t.authz.holds_on(ANONYMOUS, &namesake, &[READ]);
+    let described = "UPDATE lore.repositories SET description = 'open', default_branch = 'main', \
+                     last_push_at = '2026-12-10 08:00:00+00', last_push_by = 'p9' WHERE id = $1";
+    sqlx::query(described).bind(&public[..]).execute(&t.pool).await.unwrap();
+    lock_rows(&t.pool, &public, 2).await;
+
+    let page = t.player.public_list(String::new(), 10).await.unwrap();
+    let want = Repository {
+        id: to_hex(&public),
+        name: "games/public".into(),
+        actions: Vec::new(),
+        description: Some("open".into()),
+        default_branch: Some("main".into()),
+        last_push_at: Some("2026-12-10T08:00:00.000000Z".into()),
+        last_push_by: Some("p9".into()),
+        last_push_handle: Some("Pusher#0009".into()),
+        locks: Some(2),
+    };
+    assert_eq!(page, RepositoryPage { repositories: vec![want], next: String::new() });
+
+    let cursor = "a".repeat(MAX_CURSOR_BYTES + 1);
+    assert_refused(t.player.public_list(cursor, 10).await, Status::Invalid, MALFORMED_CURSOR);
+    assert_refused(t.player.public_list(String::new(), 0).await, Status::Invalid, ZERO_LIMIT);
+    forget(&t.pool, &[public, private, namesake]).await;
+}
+
+/// With no anonymous client configured nothing is public: an empty page, not an error.
+#[tokio::test]
+async fn public_list_without_an_anonymous_client_answers_an_empty_page() {
+    let Some(t) = ops(Loreserver::Absent, None).await else { return };
+    let id = fresh_id(&t.pool).await;
+    insert_named(&t.pool, &id, "games/public").await;
+    t.authz.holds_on(&format!("client {ANONYMOUS}"), &id, &PUBLIC_ACTIONS);
+
+    let page = t.player.public_list(String::new(), 10).await.unwrap();
+    assert_eq!(page, RepositoryPage { repositories: Vec::new(), next: String::new() });
+    assert_refused(t.player.public_list(String::new(), 0).await, Status::Invalid, ZERO_LIMIT);
+    forget(&t.pool, &[id]).await;
+}
+
 // Create.
 
 #[tokio::test]

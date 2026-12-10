@@ -61,8 +61,9 @@ printed. Answers go to `/etc/swarog/install.conf` (mode 600) and are reused on a
    kept here because `swarog.env` is never rewritten) and restarts Swarog.
 6. Creates the API key role `lore-portal` with `apikeysctl create-role`, its policy every lore player op
    (`SWAROG_PORTAL_API_POLICY` in `scripts/lib/portal.sh`, checked against `loreapi::Player` by `apikeysctl`'s tests).
-   A role that exists keeps its stored policy; one that differs from the portal's is printed as a WARNING (again at
-   the end) and left for the operator to set on the admin's API keys page. Then, only when `portal.env` holds no
+   A role that exists with another policy (an install from before an op was added) is set to the portal's with
+   `apikeysctl set-policy --from <the stored policy>`, the old one printed; a role edited between the two calls is
+   refused and the run stops. Then, only when `portal.env` holds no
    `PORTAL_API_KEY`, creates one key `lore-portal-<UTC timestamp>` under it with `apikeysctl create-key --out` into a
    0700 temp directory (the secret never reaches argv or the terminal).
 7. Writes `/etc/swarog/portal.env` (with `PORTAL_PUBLIC_CLIENT_ID` and `PORTAL_PUBLIC_CLIENT_SECRET`, the anonymous

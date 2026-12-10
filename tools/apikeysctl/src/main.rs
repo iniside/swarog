@@ -1,6 +1,7 @@
 //! `apikeysctl` — the apikeys operator CLI.
 //!
 //!   apikeysctl create-role --name <r> --policy <p>
+//!   apikeysctl set-policy --name <r> --from <shown> --policy <p>
 //!   apikeysctl create-key --name <k> --role <r> [--out <file>]
 
 use std::fs::{File, OpenOptions};
@@ -21,6 +22,10 @@ USAGE:
       create the role <r> with the policy <p> (`full` or a comma-separated list of wire
       methods); a role <r> that exists keeps its stored policy, printed as the line
       stored_policy=<p>
+  apikeysctl set-policy --name <r> --from <shown> --policy <p>
+      set the policy of the role <r> to <p> while its stored policy is still <shown> (the
+      stored_policy=<p> create-role printed); a role holding another policy, or gone, is
+      refused and keeps what it holds
   apikeysctl create-key --name <k> --role <r> [--out <file>]
       create the key <k> under the role <r>; its secret is printed to stdout, or written to
       <file> when --out is given (a new file: an existing one is refused before the key is
@@ -29,7 +34,7 @@ USAGE:
 With DATABASE_URL, after the server's first boot.
 
 Exit codes: 0 done, 2 a usage, connection or --out file error, 1 any other refusal (an
-invalid name or policy, a key name taken, a missing role).";
+invalid name or policy, a key name taken, a missing role, a stored policy other than --from).";
 
 /// Exit code: a usage, connection or `--out` file error.
 const USAGE_ERROR: u8 = 2;
@@ -45,6 +50,13 @@ async fn main() -> ExitCode {
         ["create-role", flags @ ..] => match role_args(flags) {
             Ok(role) => match connect().await {
                 Ok(pool) => create_role(&pool, &role).await,
+                Err(e) => usage_error(&e),
+            },
+            Err(e) => usage_error(&format!("{e}\n\n{USAGE}")),
+        },
+        ["set-policy", flags @ ..] => match policy_args(flags) {
+            Ok(set) => match connect().await {
+                Ok(pool) => set_policy(&pool, &set).await,
                 Err(e) => usage_error(&e),
             },
             Err(e) => usage_error(&format!("{e}\n\n{USAGE}")),
@@ -74,6 +86,14 @@ fn usage_error(msg: &str) -> u8 {
 #[derive(Debug, PartialEq)]
 struct Role {
     name: String,
+    policy: String,
+}
+
+/// The arguments of `set-policy`.
+#[derive(Debug, PartialEq)]
+struct PolicySet {
+    name: String,
+    from: String,
     policy: String,
 }
 
@@ -108,6 +128,8 @@ fn required(value: Option<String>, flag: &str) -> Result<String, String> {
 
 /// The flags `create-role` accepts.
 const ROLE_FLAGS: [&str; 2] = ["--name", "--policy"];
+/// The flags `set-policy` accepts.
+const POLICY_FLAGS: [&str; 3] = ["--name", "--from", "--policy"];
 /// The flags `create-key` accepts; none takes a secret.
 const KEY_FLAGS: [&str; 3] = ["--name", "--role", "--out"];
 
@@ -116,6 +138,17 @@ fn role_args(flags: &[&str]) -> Result<Role, String> {
     let mut v = parse_flags(flags, &ROLE_FLAGS)?.into_iter();
     let (name, policy) = (v.next().flatten(), v.next().flatten());
     Ok(Role { name: required(name, "--name")?, policy: required(policy, "--policy")? })
+}
+
+/// Parses `--name <r> --from <shown> --policy <p>` in any order.
+fn policy_args(flags: &[&str]) -> Result<PolicySet, String> {
+    let mut v = parse_flags(flags, &POLICY_FLAGS)?.into_iter();
+    let (name, from, policy) = (v.next().flatten(), v.next().flatten(), v.next().flatten());
+    Ok(PolicySet {
+        name: required(name, "--name")?,
+        from: required(from, "--from")?,
+        policy: required(policy, "--policy")?,
+    })
 }
 
 /// Parses `--name <k> --role <r> [--out <file>]` in any order.
@@ -155,6 +188,18 @@ fn role_report(role: &Role, ensured: &RoleEnsured) -> String {
         RoleEnsured::Present { policy } => {
             format!("role {} exists; its stored policy {policy} is kept\nstored_policy={policy}\n", role.name)
         }
+    }
+}
+
+/// Sets the role's policy while it still holds `--from`, through apikeys' own checks; the exit
+/// code, with the refusal on stderr.
+async fn set_policy(pool: &PgPool, set: &PolicySet) -> u8 {
+    match Service::new(pool.clone()).replace_policy(&set.name, &set.from, &set.policy).await {
+        Ok(()) => {
+            println!("role {} now holds the policy {} (was {})", set.name, set.policy, set.from);
+            0
+        }
+        Err(e) => refused(&e),
     }
 }
 

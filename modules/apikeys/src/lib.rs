@@ -124,7 +124,7 @@ party.kick,party.promote,party.setReady,party.heartbeat,\
 review.create,review.list,review.get,review.close,review.reopen,review.ready,\
 review.setReviewers,review.comment,review.resolve,review.review,review.viewed,\
 review.viewedFiles,\
-lore.list,lore.create,lore.delete,lore.members,lore.addMember,lore.changeMember,\
+lore.list,lore.publicList,lore.create,lore.delete,lore.members,lore.addMember,lore.changeMember,\
 lore.removeMember,lore.protect,lore.setVisibility";
 
 /// The well-known dev ROLES: `(name, policy)`. Seeded (FK order) BEFORE the keys.
@@ -194,6 +194,19 @@ impl Service {
             },
             Err(e) => Err(e),
         }
+    }
+
+    /// Sets role `name`'s policy to `policy` while its stored policy is still `shown` (what the
+    /// caller read, compared as stored); otherwise, a role that is gone included, nothing is
+    /// written and the answer is [`WriteError::Conflict`]. The policy and name are checked as
+    /// for any role write.
+    pub async fn replace_policy(&self, name: &str, shown: &str, policy: &str) -> Result<(), WriteError> {
+        let changed = || WriteError::Conflict(format!("apikeys: role {name:?} no longer holds the policy {shown:?}"));
+        let row = self.store.role(name).await?.ok_or_else(changed)?;
+        if row.policy != shown {
+            return Err(changed());
+        }
+        self.store.set_role_policy(name, row.revision, policy).await
     }
 
     pub(crate) async fn create_role(&self, name: &str, policy: &str) -> Result<(), WriteError> {

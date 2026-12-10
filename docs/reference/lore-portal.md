@@ -51,7 +51,7 @@ fails startup. A blank value counts as unset.
 | `PORTAL_PUBLIC_CLIENT_ID`, `PORTAL_PUBLIC_CLIENT_SECRET` | Optional, both or neither (one alone fails startup). The anonymous client's id and secret at the issuer (`client_credentials`); set, they open browsing to visitors without a session. The secret comes from the environment only; never logged. |
 | `PORTAL_DEPLOYMENT_NAME` | Optional. The deployment's name on the sign-in page and in the shell; unset shows "—". |
 | `PORTAL_GATEWAY_URL` | **Required.** The base URL of Swarog's gateway, whose lore player ops (`POST /lore/...`, `api/lore/api/src/lib.rs`) the portal calls with the signed-in user's access token. |
-| `PORTAL_API_KEY` | **Required.** The API key the portal sends as `X-Api-Key` on every gateway call; its role's policy names the lore player ops (`lore.list`, `lore.create`, `lore.delete`, `lore.members`, `lore.addMember`, `lore.changeMember`, `lore.removeMember`, `lore.protect`, `lore.setVisibility`). From the environment only; never logged. |
+| `PORTAL_API_KEY` | **Required.** The API key the portal sends as `X-Api-Key` on every gateway call; its role's policy names the lore player ops (`lore.list`, `lore.publicList`, `lore.create`, `lore.delete`, `lore.members`, `lore.addMember`, `lore.changeMember`, `lore.removeMember`, `lore.protect`, `lore.setVisibility`). From the environment only; never logged. |
 
 ## Client registration
 
@@ -66,7 +66,7 @@ Create the portal's client in the admin's Clients page ([accounts-oidc](accounts
 
 `scripts/lore-install.sh` creates this client with `accountsctl create-client`, and the API key with `apikeysctl`
 (role `lore-portal`), the operator CLI of apikeys: `create-role --name <r> --policy <p>` (an existing role keeps its
-stored policy) and `create-key --name <k> --role <r> --out <file>` ([lore-deploy](lore-deploy.md)).
+stored policy), `set-policy --name <r> --from <shown> --policy <p>` (only while the role still holds `<shown>`) and `create-key --name <k> --role <r> --out <file>` ([lore-deploy](lore-deploy.md)).
 
 Sign-in is the authorization code grant with PKCE S256, `state` and `nonce`; the ID token is checked against the
 issuer's JWKS (ES256, issuer, audience = the client id, nonce). The repositories list calls the gateway's `lore.list`

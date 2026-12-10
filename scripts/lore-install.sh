@@ -29,7 +29,8 @@
 # rewrites the units and the Caddyfile, keeps swarog.env, regenerates portal.env
 # (keeping its API key) and bridge.env, and creates an OIDC client only when its
 # stored id is gone and an API key only when portal.env holds none. It never edits
-# a client or the portal's API key role: one that differs is reported.
+# a client: one that differs is reported. The portal's API key role is set to the
+# portal's policy when it holds another one.
 # The domains and the gRPC URL cannot change without a wipe. Needs systemd,
 # rustup + cargo, a C linker, curl, tar, sha512sum and ss; installs Caddy
 # v2.11.9 (x86_64). Secrets are never put on argv or printed.
@@ -359,9 +360,9 @@ swarog_wait_http "swarog after the restart" "http://127.0.0.1:8080/readyz" "jour
 # The portal's API key for the gateway's lore player ops: the role lore-portal with
 # every player op, and one key under it, created only when portal.env holds none
 # (its secret is shown once, so portal.env carries it over). A role that exists
-# keeps its stored policy: one that differs is reported, never edited.
+# with another policy (an older install's, before an op was added) is set to the
+# portal's policy, the old one reported; a role edited meanwhile is refused.
 portal_role=lore-portal
-policy_warning=""
 out="$(umask 077 && mktemp "$etc/.apikeys.XXXXXX")"
 rc=0
 with_swarog_env "$bin/apikeysctl" create-role --name "$portal_role" --policy "$SWAROG_PORTAL_API_POLICY" >"$out" || rc=$?
@@ -376,8 +377,14 @@ if ! swarog_env_get stored_policy "$out" stored_policy; then
 elif swarog_policy_same "$stored_policy" "$SWAROG_PORTAL_API_POLICY"; then
   echo "lore-install: API key role $portal_role exists with the portal's policy, kept"
 else
-  policy_warning="API key role $portal_role holds the policy '$stored_policy', not the portal's '$SWAROG_PORTAL_API_POLICY'; the installer never edits it: set it on the API keys page of https://$swarog_domain/admin"
-  echo "lore-install: WARNING: $policy_warning" >&2
+  rc=0
+  with_swarog_env "$bin/apikeysctl" set-policy --name "$portal_role" --from "$stored_policy" \
+    --policy "$SWAROG_PORTAL_API_POLICY" >/dev/null || rc=$?
+  if [ "$rc" != 0 ]; then
+    rm -f "$out"
+    die "apikeysctl set-policy $portal_role failed (exit $rc)"
+  fi
+  echo "lore-install: API key role $portal_role held the policy '$stored_policy'; set to the portal's '$SWAROG_PORTAL_API_POLICY'"
 fi
 rm -f "$out"
 api_key=""
@@ -450,9 +457,6 @@ echo "lore-install: Swarog:  https://$swarog_domain (admin: https://$swarog_doma
 echo "lore-install: portal:  https://$lore_domain"
 echo "lore-install: Swarog's /readyz check lore-bridge goes green only once loreserver runs with the settings below"
 echo "lore-install: the OIDC client ids and secrets are in $clients (mode 600)"
-if [ -n "$policy_warning" ]; then
-  echo "lore-install: WARNING: $policy_warning" >&2
-fi
 echo
 echo "Apply to loreserver's config (and restart it), then log in with 'lore login lore://$lore_host':"
 echo

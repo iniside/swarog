@@ -125,7 +125,7 @@ swarog_role_name_ok() {
 
 # The apikeys policy of the portal's role: every lore player op the portal calls
 # through the gateway. tools/apikeysctl's tests check it against loreapi::Player.
-SWAROG_PORTAL_API_POLICY="lore.list,lore.create,lore.delete,lore.members,lore.addMember,lore.changeMember,lore.removeMember,lore.protect,lore.setVisibility"
+SWAROG_PORTAL_API_POLICY="lore.list,lore.publicList,lore.create,lore.delete,lore.members,lore.addMember,lore.changeMember,lore.removeMember,lore.protect,lore.setVisibility"
 
 # swarog_policy_same a b: whether two comma-separated apikeys policies name the
 # same entries, in any order.

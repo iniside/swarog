@@ -187,6 +187,12 @@ anonymous client's grants. Deleting the anonymous client in accounts makes every
 `client.deleted` purges its grants on the next `player-purge` fire. No `lore.*` event records a visibility change; the operator's `admin.action` is
 the record.
 
+The player op `lore.publicList` (`POST /lore/public/repositories/list`, `auth = "none"`: no player token, but the
+gateway still requires an API key whose policy names it) lists the public repositories for a visitor who is not
+signed in: the granted rows on which the anonymous client holds `read`, paged and filled as `lore.list` (description,
+default branch, last push with the pusher's handle, lock count), each with no actions. Without
+`LORE_PUBLIC_CLIENT_ID` it answers an empty page.
+
 The admin provider shares this token cache: a refusal either one meets holds for both until the sweep period has
 passed (`modules/lore/src/token.rs`).
 
