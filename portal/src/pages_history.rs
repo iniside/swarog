@@ -446,6 +446,17 @@ fn line_diff(old: &str, new: &str, deadline: Instant, max_rows: usize) -> LineDi
     LineDiff::Shown { hunks, added, removed, rows }
 }
 
+/// The line ending `text` uses, "CRLF" when any line ends in CR LF, else "LF"; none for text without a line break.
+fn line_ending(text: &str) -> Option<&'static str> {
+    if text.contains("\r\n") {
+        Some("CRLF")
+    } else if text.contains('\n') {
+        Some("LF")
+    } else {
+        None
+    }
+}
+
 /// What one shown file diff came to: the diff, its added and removed lines and the rows it shows.
 struct Shown {
     diff: FileDiff,
@@ -475,9 +486,16 @@ fn file_diff(change: &DiffChange, from: &Read, to: &Read, deadline: Instant, max
         return only(base("unread", "The content of this file could not be read.".to_string()));
     }
     if let (Some(old), Some(new)) = (read_text(from), read_text(to)) {
-        return match line_diff(old, new, deadline, max_rows) {
+        // Lines are compared without their CR, so a file whose line endings changed shows only its real edits, and
+        // a note says the endings changed.
+        let endings = match (line_ending(old), line_ending(new)) {
+            (Some(before), Some(after)) if before != after => format!("Line endings changed from {before} to {after}."),
+            _ => String::new(),
+        };
+        let (old, new) = (old.replace("\r\n", "\n"), new.replace("\r\n", "\n"));
+        return match line_diff(&old, &new, deadline, max_rows) {
             LineDiff::Shown { hunks, added, removed, rows } => {
-                let mut shown = base("text", String::new());
+                let mut shown = base("text", endings);
                 shown.add = if added > 0 { format!("+{added}") } else { String::new() };
                 shown.del = if removed > 0 { format!("−{removed}") } else { String::new() };
                 shown.hunks = hunks;

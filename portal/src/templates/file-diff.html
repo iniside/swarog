@@ -22,6 +22,9 @@
             <div class="above line-form">{{ comment_form(diff, href, revision, user.csrf) }}</div>
             {%- endif %}
             {%- if diff.kind == "text" %}
+            {%- if diff.note %}
+            <div style="padding: 8px 14px" class="dim small">{{ diff.note }}</div>
+            {%- endif %}
             {%- if diff.hunks %}
             <table class="dv">
               {%- for hunk in diff.hunks %}

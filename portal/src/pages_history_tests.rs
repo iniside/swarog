@@ -375,3 +375,18 @@ fn an_empty_branch_listing_spans_every_column() {
     assert!(page.contains(r#"<td colspan="6" class="dim">No branches."#), "{page}");
     assert_eq!(page.matches("<th>").count(), 6, "{page}");
 }
+
+#[test]
+fn a_file_whose_line_endings_changed_shows_only_its_real_edit_and_says_the_endings_changed() {
+    let diff = Diff { changes: vec![change("Config/DefaultEngine.ini", Action::Keep, true, true)], ..Default::default() };
+    let reads = vec![(text("[A]\r\nx=1\r\ny=2\r\n"), text("[A]\nx=1\ny=2\nz=3\n"))];
+    let revision = the_revision();
+    let page = render("revision.html", &pages_history::revision(revision_input(&revision, Some(&diff), reads, &[])));
+    assert!(page.contains("Line endings changed from CRLF to LF."), "{page}");
+    assert!(page.contains(r#"<tr class="add">"#) && !page.contains(r#"<tr class="del">"#), "only the added line: {page}");
+    assert!(page.contains("+1") && !page.contains("−1"), "{page}");
+
+    let reads = vec![(text("a\r\nb\r\n"), text("a\r\nB\r\n"))];
+    let page = render("revision.html", &pages_history::revision(revision_input(&revision, Some(&diff), reads, &[])));
+    assert!(!page.contains("Line endings changed"), "same endings, no note: {page}");
+}
