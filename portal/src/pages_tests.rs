@@ -304,6 +304,8 @@ fn the_asset_page_shows_metadata_and_the_lock_state_without_a_lock_button() {
     let node = first_node(&tree);
     let path = "Content/Frost<1>.umap";
     let held = |owner_id: &str, owner_handle: &str| Lock {
+        branch: "main".to_string(),
+        stale: false,
         path: path.to_string(),
         owner_id: owner_id.to_string(),
         owner_handle: owner_handle.to_string(),
@@ -334,6 +336,8 @@ fn the_asset_page_shows_metadata_and_the_lock_state_without_a_lock_button() {
 #[test]
 fn a_lock_is_matched_by_its_path_and_mine_by_the_player_id_never_the_handle() {
     let held = |path: &str, owner_id: &str| Lock {
+        branch: "main".to_string(),
+        stale: false,
         path: path.to_string(),
         owner_id: owner_id.to_string(),
         owner_handle: "aiko.tanaka".to_string(),

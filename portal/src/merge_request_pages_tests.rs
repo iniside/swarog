@@ -429,7 +429,7 @@ pub(crate) fn change(path: &str) -> RevisionDiffResponse {
 }
 
 fn lock(path: &str, owner: (&str, &str)) -> Value {
-    json!({ "path": path, "owner_id": owner.0, "owner_handle": owner.1, "locked_at": NOW })
+    json!({ "branch": MINE, "path": path, "owner_id": owner.0, "owner_handle": owner.1, "locked_at": NOW })
 }
 
 impl Fixture {

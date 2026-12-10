@@ -54,7 +54,8 @@ pub(crate) struct State {
     pub(crate) visibility: Option<&'static str>,
     /// The answer of `lore.members`; none set answers no member and no grantable role.
     pub(crate) members: Option<serde_json::Value>,
-    /// The rows `lore.locks` pages, whatever the branch asked for.
+    /// The rows `lore.locks` and `lore.publicLocks` page: those whose `branch` the request names, or every row
+    /// when it names none.
     pub(crate) locks: Vec<serde_json::Value>,
     /// `lore.locks` answers this status, with `body` as its text.
     pub(crate) locks_status: Option<(StatusCode, String)>,
@@ -229,8 +230,15 @@ async fn locks(
     if let Some((status, text)) = status.or(locks_status) {
         return (status, text).into_response();
     }
-    let rows = fake.state.lock().unwrap().locks.clone();
+    let rows = on_branch(&fake, &body);
     page(&fake, rows, &body, "locks")
+}
+
+/// The rows of `locks` on the branch the request `body` names; every row for an empty or missing branch.
+fn on_branch(fake: &FakeGateway, body: &serde_json::Value) -> Vec<serde_json::Value> {
+    let branch = body["branch"].as_str().unwrap_or_default();
+    let state = fake.state.lock().unwrap();
+    state.locks.iter().filter(|row| branch.is_empty() || row["branch"] == branch).cloned().collect()
 }
 
 /// `lore.myLocks`: the rows of `locks` the review fake's caller holds, with `locks_status` as for `lore.locks`.
@@ -259,7 +267,7 @@ async fn public_locks(
     if let Some((status, text)) = status.or(locks_status) {
         return (status, text).into_response();
     }
-    let rows = fake.state.lock().unwrap().locks.clone();
+    let rows = on_branch(&fake, &body);
     page(&fake, rows, &body, "locks")
 }
 

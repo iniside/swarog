@@ -13,6 +13,7 @@ mod config;
 mod gateway;
 mod history_pages;
 mod limiter;
+mod locks_pages;
 mod lore;
 mod manage_pages;
 mod markdown;
@@ -144,6 +145,10 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
         )
         .merge(
             merge_request_new::routes()
+                .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
+        )
+        .merge(
+            locks_pages::routes()
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
         )
         .merge(auth::routes::routes())

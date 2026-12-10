@@ -121,6 +121,9 @@ pub(crate) struct Members {
 /// A file lock lore holds (`loreapi::Lock`).
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Lock {
+    /// The branch the lock holds on; empty in an answer that names none.
+    #[serde(default)]
+    pub(crate) branch: String,
     pub(crate) path: String,
     /// The holder's player id; any string for a lock an operator took.
     pub(crate) owner_id: String,
@@ -128,6 +131,9 @@ pub(crate) struct Lock {
     pub(crate) owner_handle: String,
     /// RFC3339 in UTC; none when Lore sent no time.
     pub(crate) locked_at: Option<String>,
+    /// Lore holds the lock past its stale age; false in an answer that says nothing.
+    #[serde(default)]
+    pub(crate) stale: bool,
 }
 
 /// One page of `lore.locks` (`loreapi::LockPage`); `next` is empty on the last page.
