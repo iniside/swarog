@@ -136,6 +136,11 @@ pub(crate) struct Lock {
     pub(crate) stale: bool,
 }
 
+/// Whether the player `player_id` holds `lock`: its owner id against theirs, ASCII case ignored, never a handle.
+pub(crate) fn is_mine(lock: &Lock, player_id: &str) -> bool {
+    lock.owner_id.eq_ignore_ascii_case(player_id)
+}
+
 /// One page of `lore.locks` (`loreapi::LockPage`); `next` is empty on the last page.
 #[derive(Debug, Deserialize)]
 pub(crate) struct LockPage {

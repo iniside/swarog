@@ -12,7 +12,7 @@ use axum::{Extension, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::browse_pages::{failed, now_ms, open_counting, page, user};
-use crate::gateway::{Lock, OpError};
+use crate::gateway::{is_mine, Lock, OpError};
 use crate::lore::browse::BrowseError;
 use crate::lore::RepositoryId;
 use crate::pages::{ago, rfc3339_ms, RepoView};
@@ -93,11 +93,12 @@ fn href(base: &str, filter: &str, cursor: &str) -> String {
 
 /// The row of `lock` for the player `player_id` at `now` (Unix milliseconds).
 fn row(lock: Lock, player_id: &str, now: u64) -> Row {
+    let mine = is_mine(&lock, player_id);
     let owner = if lock.owner_handle.is_empty() { lock.owner_id.clone() } else { lock.owner_handle };
     let since = lock.locked_at.as_deref().and_then(rfc3339_ms).map(|at| ago(at, now)).unwrap_or_default();
     Row {
         initials: initials(&owner),
-        mine: lock.owner_id.eq_ignore_ascii_case(player_id),
+        mine,
         owner,
         path: lock.path,
         branch: lock.branch,
@@ -116,9 +117,9 @@ async fn locks(
     let built = async {
         let opened = open_counting(&portal, Some(&session), &id, true).await?;
         let repository = RepositoryId::parse(&id).ok_or(BrowseError::NotFound)?;
-        let token = session.login.lock().await.access_token.clone();
+        let token = opened.bearer(Some(session.as_ref())).await;
         // An empty branch reads the locks of every branch.
-        let listed = match portal.gateway.locks(Some(&token), &repository, "", &cursor).await {
+        let listed = match portal.gateway.locks(token.as_deref(), &repository, "", &cursor).await {
             Ok(page) => Some(page),
             Err(OpError::NotFound) => return Err(BrowseError::NotFound),
             Err(error) => {

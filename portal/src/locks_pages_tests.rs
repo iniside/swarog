@@ -18,7 +18,7 @@ use tower::ServiceExt as _;
 use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_gateway::{Call, FakeGateway};
-use crate::fake_issuer::{FakeIssuer, HANDLE, PLAYER_ID};
+use crate::fake_issuer::{FakeIssuer, HANDLE, PLAYER_ID, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, REPO_DENIED};
 use crate::lore::fake_lore::FakeLore;
 use crate::merge_request_pages::tests::branch_id;
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
@@ -63,17 +63,28 @@ fn bob() -> (&'static str, &'static str) {
 /// The portal signed in as `PLAYER_ID` over a fake loreserver holding repository `REPO`, named `game`, with branch
 /// `main`, and a gateway whose `lore.locks` pages `locks`.
 async fn fixture(locks: Vec<Value>) -> Fixture {
+    serve(locks, false).await
+}
+
+/// The repository `hex`, named `game`, its default branch `main`.
+fn repository(hex: &str) -> Repository {
+    let id: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect();
+    Repository { id: Bytes::from(id), name: "game".to_string(), default_branch_name: "main".to_string(), ..Default::default() }
+}
+
+/// [`fixture`]; when `public`, with the anonymous client configured and, in place of `REPO`, the public repository
+/// `REPO_DENIED` the user holds no grant on, which the portal opens with the anonymous token.
+async fn serve(locks: Vec<Value>, public: bool) -> Fixture {
     let issuer = FakeIssuer::start().await;
     let fake = FakeLore::default();
     {
         let mut state = fake.state.lock().unwrap();
-        let id: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&REPO[i * 2..i * 2 + 2], 16).unwrap()).collect();
-        state.repositories = vec![Repository {
-            id: Bytes::from(id),
-            name: "game".to_string(),
-            default_branch_name: "main".to_string(),
-            ..Default::default()
-        }];
+        if public {
+            issuer.set_public(&[REPO_DENIED]);
+            state.public = vec![repository(REPO_DENIED)];
+        } else {
+            state.repositories = vec![repository(REPO)];
+        }
         state.branches =
             vec![Branch { id: branch_id("main"), name: "main".to_string(), latest: Bytes::from_static(&[1; 32]), ..Default::default() }];
     }
@@ -85,6 +96,10 @@ async fn fixture(locks: Vec<Value>) -> Fixture {
     vars.insert(config::ISSUER, issuer.issuer.to_string());
     vars.insert(config::LORE_GRPC_URL, format!("http://{addr}"));
     vars.insert(config::GATEWAY_URL, format!("http://{served}"));
+    if public {
+        vars.insert(config::PUBLIC_CLIENT_ID, PUBLIC_CLIENT_ID.to_string());
+        vars.insert(config::PUBLIC_CLIENT_SECRET, PUBLIC_CLIENT_SECRET.to_string());
+    }
     let portal = Arc::new(Portal::new(crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap());
     let now = Instant::now();
     let expires = now + Duration::from_secs(900);
@@ -226,6 +241,17 @@ async fn a_repository_the_user_cannot_read_is_not_found() {
     let (status, page) = f.page(&format!("/r/{REPO}/locks")).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "lore.locks answered NotFound: {page}");
     assert!(!page.contains("Locks unknown"), "{page}");
+}
+
+#[tokio::test]
+async fn a_signed_in_user_with_no_grant_on_a_public_repository_reads_its_locks_through_lore_public_locks() {
+    let f = serve(three(), true).await;
+    let (status, page) = f.page(&format!("/r/{REPO_DENIED}/locks")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    rows(&page, &PATHS, &PATHS);
+    let reads: Vec<_> =
+        f.gateway.calls().into_iter().filter(|c| c.path.ends_with("/locks/list")).map(|c| (c.path, c.bearer)).collect();
+    assert_eq!(reads, [(format!("/lore/public/repositories/{REPO_DENIED}/locks/list"), None)]);
 }
 
 #[tokio::test]

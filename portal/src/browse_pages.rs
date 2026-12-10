@@ -257,6 +257,16 @@ impl Opened<'_> {
         self.listed.protects()
     }
 
+    /// The bearer a gateway read for the page sends: `session`'s user's token, or none when the repository was
+    /// opened with the anonymous client's token (no session, or one with no grant there), which makes the read the
+    /// public op (`lore.publicLocks`), since the user's own op answers NotFound there.
+    pub(crate) async fn bearer(&self, session: Option<&Session>) -> Option<String> {
+        match session {
+            Some(session) if !self.repo.opened_publicly() => Some(session.login.lock().await.access_token.clone()),
+            _ => None,
+        }
+    }
+
     /// Whether the anonymous client's list names the repository: the visibility the page shows.
     pub(crate) fn public(&self) -> bool {
         self.listed.public
@@ -472,14 +482,10 @@ async fn file(
 /// The most `lore.locks` pages the file page reads looking for its file's lock.
 const LOCK_PAGES: usize = 10;
 
-/// The locks on `path` on the default branch of `opened`, read as the page opened it: with
-/// `lore.publicLocks` when it holds the anonymous client's token, else with `lore.locks` as
-/// `session`'s user; `None`, shown as "unknown", when the read failed or did not reach the last page.
+/// The locks on `path` on the default branch of `opened`, read with [`Opened::bearer`]; `None`, shown as
+/// "unknown", when the read failed or did not reach the last page.
 async fn file_locks(portal: &Portal, opened: &Opened<'_>, session: Option<&Session>, path: &str) -> Option<Vec<Lock>> {
-    let token = match session {
-        Some(session) if !opened.repo.opened_publicly() => Some(session.login.lock().await.access_token.clone()),
-        _ => None,
-    };
+    let token = opened.bearer(session).await;
     let (id, branch) = (&opened.listed.id, &opened.default_branch.name);
     let mut held = Vec::new();
     let mut cursor = String::new();

@@ -9,7 +9,7 @@ use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::thin_client::v1::{NodeType, Revision, TreeNode};
 use serde::Serialize;
 
-use crate::gateway::Lock;
+use crate::gateway::{is_mine, Lock};
 use crate::lore::{ListedRepository, Listing, Tree, TreeEntry, LISTING_CAP};
 use crate::views::{initials, User};
 
@@ -524,7 +524,7 @@ pub(crate) fn lock_view(held: Option<&[Lock]>, path: &str, player_id: Option<&st
     match held.iter().find(|l| l.path == path) {
         None => LockView { state: "free", owner: String::new(), since: None },
         Some(lock) => LockView {
-            state: if Some(lock.owner_id.as_str()) == player_id { "mine" } else { "other" },
+            state: if player_id.is_some_and(|id| is_mine(lock, id)) { "mine" } else { "other" },
             owner: lock.owner_handle.clone(),
             since: lock.locked_at.as_deref().and_then(rfc3339_ms).map(|at| ago(at, now_ms)),
         },

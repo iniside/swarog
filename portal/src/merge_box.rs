@@ -10,7 +10,7 @@ use tonic::codegen::Bytes;
 
 use crate::branch_names::Ends;
 use crate::gateway::review::{MergeRequest, Reviewer};
-use crate::gateway::{Lock, LockPage, OpError, LOCK_PAGE};
+use crate::gateway::{is_mine, Lock, LockPage, OpError, LOCK_PAGE};
 use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{Diff, RevisionRef, DIFF_CAP};
 use crate::lore::linked::under;
@@ -150,7 +150,7 @@ async fn locks(portal: &Portal, session: &Session, token: &str, repository: &Rep
     let page: Result<LockPage, OpError> = portal.gateway.locks(Some(token), repository, source, "").await;
     match page {
         Ok(page) => {
-            let others = page.locks.into_iter().filter(|lock| !lock.owner_id.eq_ignore_ascii_case(&session.player_id)).collect();
+            let others = page.locks.into_iter().filter(|lock| !is_mine(lock, &session.player_id)).collect();
             Some(Held { others, more: !page.next.is_empty(), whole_branch: false })
         }
         Err(error) => {
