@@ -97,7 +97,7 @@ pub(crate) struct RepoRow {
     pub(crate) last_push_us: Option<i64>,
     /// Seconds since the last push, by the database clock.
     pub(crate) last_push_ago_s: Option<i64>,
-    /// Who made the last push, when its hint named a principal.
+    /// The user id the stream's push event named; `None` exactly when `last_push_ago_s` is.
     pub(crate) pusher: Option<String>,
     pub(crate) branches: i64,
     pub(crate) locks: i64,
@@ -179,7 +179,7 @@ pub(crate) struct RepoDetail {
     pub(crate) registered_at: String,
     /// Seconds since the last push, by the database clock.
     pub(crate) last_push_ago_s: Option<i64>,
-    /// Who made the last push, when its hint named a principal.
+    /// The user id the stream's push event named; `None` exactly when `last_push_ago_s` is.
     pub(crate) pusher: Option<String>,
 }
 

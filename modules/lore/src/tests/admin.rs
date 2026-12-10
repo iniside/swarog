@@ -889,7 +889,7 @@ async fn the_last_push_and_registered_facts_read_the_rows_last_push_and_the_regi
     set_last_push(&mut conn, &id, "1 minute", None).await;
     let anonymous = the_cell(&fact(REPO_FACT_LAST_PUSH).await.unwrap()).clone();
     let anonymous = (anonymous.value.as_str(), anonymous.more.len());
-    assert_eq!(anonymous, ("last push 1 min ago", 0), "a push naming no principal");
+    assert_eq!(anonymous, ("last push 1 min ago", 0), "a row with a last push but no pusher");
 
     sqlx::query("DELETE FROM lore.events WHERE repository = $1").bind(&id[..]).execute(&pool).await.unwrap();
     forget(&pool, &[id]).await;

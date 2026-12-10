@@ -1462,7 +1462,7 @@ fn global_role_changed(e: Error) -> Error {
     e
 }
 
-/// "last push 2 h ago by <pusher>", the pusher when the push named one; a dash with no push.
+/// "last push 2 h ago by <pusher>", the pusher when the row has one; a dash with no push.
 pub(crate) fn last_push_fact(repo: &RepoDetail) -> Cell {
     let Some(secs) = repo.last_push_ago_s else {
         return cell(CellKind::Muted, NONE);

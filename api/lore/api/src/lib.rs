@@ -71,7 +71,7 @@ pub struct Repository {
     /// `None` before the first push it heard, and always without the bridge. A push made while
     /// the bridge's stream was down is not counted.
     pub last_push_at: Option<String>,
-    /// The user id that push event named.
+    /// The user id that push event named; `None` exactly when `last_push_at` is.
     pub last_push_by: Option<String>,
     /// That player's handle as accounts knows it, or the deleted-player name; `None` with
     /// `last_push_by`, and when the accounts lookup failed.
