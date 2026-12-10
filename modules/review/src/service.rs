@@ -6,11 +6,12 @@ use async_trait::async_trait;
 use authzapi::{AuthzQuery, Principal, PrincipalKind, Resources};
 use bus::{AnyTx, Bus};
 use loreapi::{Revisions, AUTHZ_KIND, READ_ACTION};
-use opsapi::{Error, Identity, Status};
+use opsapi::{Error, Identity};
 use reviewapi::{
     MergeRequest, MergeRequestPage, MergeRequestView, Player, RepositoryCount, ReviewComment, Reviewer, ViewedFilePage,
-    MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_ID_BYTES, MAX_PAGE_LIMIT, MAX_VIEWED_FILES, REVIEWER_APPROVED, REVIEWER_CHANGES_REQUESTED, SIDE_NEW,
-    SIDE_OLD, STATE_CLOSED, STATE_MERGED, STATE_OPEN, VERDICT_APPROVE, VERDICT_REQUEST_CHANGES,
+    MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_ID_BYTES, MAX_VIEWED_FILES, REVIEWER_APPROVED,
+    REVIEWER_CHANGES_REQUESTED, SIDE_NEW, SIDE_OLD, STATE_CLOSED, STATE_MERGED, STATE_OPEN, VERDICT_APPROVE,
+    VERDICT_REQUEST_CHANGES,
 };
 use sqlx::{PgPool, Postgres, Transaction};
 
@@ -22,7 +23,7 @@ use crate::checks::{
     UNKNOWN_REVIEWER, VIEWED_FULL,
 };
 use crate::internal;
-use crate::store::{is_unique_violation, ListFilter, NewComment, NewMergeRequest, Position, Store};
+use crate::store::{is_unique_violation, ListFilter, NewComment, NewMergeRequest, Store};
 
 pub struct Service {
     pub(crate) store: Store,
