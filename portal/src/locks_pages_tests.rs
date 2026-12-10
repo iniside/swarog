@@ -453,3 +453,52 @@ async fn the_next_link_carries_the_cursor_and_the_next_page_reads_from_it() {
     assert_eq!(f.calls_to("/lore/my-locks/list")[1].body["cursor"], "2");
     assert!(second.contains(&format!(r#"href="{}">First"#, escaped("/locks"))), "{second}");
 }
+
+impl Fixture {
+    /// Cuts the loreserver's branch listing just before `feature/x`: fillers fill it to its cap, so `feature/x` streams
+    /// past it and only a read by id names it.
+    fn cut_before_x(&self) {
+        let mut lore = self.gateway.lore.state.lock().unwrap();
+        let x = lore.branches.iter().position(|branch| branch.name == "feature/x").unwrap();
+        let x = lore.branches.remove(x);
+        let fillers = crate::lore::LISTING_CAP - lore.branches.len();
+        let filler = |i: usize| {
+            let name = format!("filler{i:04}");
+            Branch { id: branch_id(&name), name, latest: Bytes::from_static(&[1; 32]), ..Default::default() }
+        };
+        lore.branches.extend((0..fillers).map(filler));
+        lore.branches.push(x);
+    }
+
+    /// The fake loreserver's `BranchGet` calls.
+    fn branch_reads(&self) -> usize {
+        self.gateway.lore.seen().into_iter().filter(|seen| seen.method == "BranchGet").count()
+    }
+}
+
+#[tokio::test]
+async fn a_lock_on_a_branch_past_a_cut_listing_links_its_merge_request_with_one_read_by_id() {
+    let f = mine(vec![held(REPO, "game", "Mine.umap", "feature/x", false)]).await;
+    let here = f.merge_request(REPO, "feature/x", "Game work", PLAYER_ID, "open");
+    f.cut_before_x();
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    rows(&page, &["Mine.umap"], &["Mine.umap"]);
+    assert_eq!(page.matches(&mr_link(REPO, &here, "Game work")).count(), 1, "{page}");
+    assert!(!page.contains(r#"<span class="dim">Unknown</span>"#), "{page}");
+    assert_eq!(f.branch_reads(), 1, "one read by id, for feature/x only");
+}
+
+#[tokio::test]
+async fn a_refused_read_past_a_cut_listing_shows_the_merge_request_unknown_never_none_and_is_not_retried() {
+    let f = mine(vec![held(REPO, "game", "Mine.umap", "feature/x", false)]).await;
+    f.merge_request(REPO, "feature/x", "Game work", PLAYER_ID, "open");
+    f.cut_before_x();
+    f.gateway.lore.state.lock().unwrap().refuse_method = Some(("BranchGet", tonic::Code::Unavailable));
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    rows(&page, &["Mine.umap"], &["Mine.umap"]);
+    assert!(page.contains(r#"<span class="dim">Unknown</span>"#), "{page}");
+    assert!(!page.contains("Game work") && !page.contains(r#"<span class="dim">None</span>"#), "{page}");
+    assert_eq!(f.branch_reads(), 1, "one read, never retried");
+}
