@@ -25,8 +25,19 @@ _None._
   2026-12-10). `lore repository metadata set description` (`RepositoryMetadataSet`) changes loreserver's copy and
   sends no notification, so the portal keeps showing the old text. Fix: a description edit in the portal, or a
   refresh from loreserver.
+- [ ] **A repository created from the admin page has no description or default branch**
+  The admin create (`modules/lore/src/admin.rs`) writes no `lore.repository_intents` row, so `register` copies
+  nothing and `lore.repositories.description`/`default_branch` stay NULL; the portal shows "—" although the admin
+  form sent both to loreserver. Writing an intent from the admin path would change who is recorded as the creator.
+  Owner 2026-12-10: leave it for now.
 
 ### Known limits (lore-my-repositories step 4)
+
+- [ ] **A branch that vanishes during protect answers Unavailable**
+  The player op `lore.protect` (`modules/lore/src/player.rs`) looks the branch up, then calls loreserver; when
+  loreserver answers NOT_FOUND because the branch was removed in between, lore answers Unavailable instead of Invalid
+  `NO_SUCH_BRANCH`, so the portal shows "Protection is unavailable right now" for a missing branch. Owner 2026-12-10:
+  leave it for now.
 
 - [ ] **Page the player members list**
   The `lore.members` player op returns every player holder of a repository in one answer. Owner deferred paging
