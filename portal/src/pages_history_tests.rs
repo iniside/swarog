@@ -187,6 +187,7 @@ fn the_revision_page_shows_a_line_diff_sizes_links_and_a_cut_note() {
         conflicts: Vec::new(),
         links: vec![link("Engine", Some(id(9)), Action::Keep), link("Vendor/third<party>", None, Action::Add)],
         cut: true,
+        hidden_conflicts: 0,
     };
     let reads = vec![
         (text("a\nb\nc\nd\ne\nf\ng\nh\n"), text("a\nb\nc\nd\nE <x>\nf\ng\nh\n")),

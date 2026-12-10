@@ -46,6 +46,16 @@ _None._
   unpaged. Their number is bounded by the repository's readers. Owner decision (2026-12-02): no Conflict on
   `review`; page the reviewer list in `get` if it ever matters.
 
+### Known limits (lore-portal-review step 9b)
+
+- [ ] **The merge box reads the diff on every page view**
+  Each view of an open merge request's Conversation page streams the whole `RevisionDiff` (up to 1,000 entries) to
+  decide mergeability. A cache keyed by the two heads, or a conflicts-only read, would spare loreserver.
+- [ ] **No stale badge on the merge box's locks**
+  The portal's `Lock` carries no stale flag, so a stale lock counts like a live one. Step 12 builds the locks screens.
+- [ ] **The merge box's conflict list is not capped**
+  Every conflicting path is listed, up to the diff's 1,000 entries; a long list has no "show more".
+
 ### Known limits (lore-portal-review step 9a)
 
 - [ ] **The portal fake's refusal reasons are not pinned to review**

@@ -403,6 +403,12 @@ fn conflict(path: &str) -> RevisionDiffResponse {
     RevisionDiffResponse { payload: Some(Payload::Conflict(DiffConflict { change_from: Some(change()), change_to: Some(change()) })) }
 }
 
+/// A conflict whose `from` half lies in the linked repository at stream index 1: the diff hides it.
+fn linked_conflict(path: &str) -> RevisionDiffResponse {
+    let change = |index| DiffChange { path: path.to_string(), link_repository_index: index, ..Default::default() };
+    RevisionDiffResponse { payload: Some(Payload::Conflict(DiffConflict { change_from: Some(change(1)), change_to: Some(change(0)) })) }
+}
+
 fn change(path: &str) -> RevisionDiffResponse {
     RevisionDiffResponse { payload: Some(Payload::Change(DiffChange { path: path.to_string(), ..Default::default() })) }
 }
@@ -437,9 +443,9 @@ async fn an_open_merge_request_with_a_whole_diff_and_no_conflicts_is_ready_with_
         r#"No conflicts with <span class="ref">main</span>"#,
         "1 approval",
         "No changes requested",
-        "No files locked by others",
+        "No changed files locked by others",
         "Run with the Lore client",
-        &format!("<pre>lore branch switch main\nlore sync\nlore branch merge feature&#x2f;mine --message &#x27;Merge request {}&#x27;\nlore push</pre>", f.mine),
+        &format!("<pre>lore branch switch -- main\nlore sync\nlore branch merge --message &quot;Merge request {}&quot; -- feature&#x2f;mine\nlore push</pre>", f.mine),
     ] {
         assert!(shown.contains(text), "{text} missing: {shown}");
     }
@@ -461,7 +467,7 @@ async fn conflicts_are_listed_by_path_with_the_commands_that_bring_the_target_in
         r#"Conflicts with <span class="ref">main</span>"#,
         "2 files have conflicts",
         r#"<li><span class="mono">Content&#x2f;Maps&#x2f;A.umap</span></li><li><span class="mono">Source&#x2f;&lt;b&gt;.cpp</span></li></ul>"#,
-        "<pre>lore branch switch feature&#x2f;mine\nlore branch merge main\n<span class=\"note\">resolve the conflicts</span>\nlore commit &#x27;Merge main&#x27;\nlore push</pre>",
+        "<pre>lore branch switch -- feature&#x2f;mine\nlore branch merge -- main\n<span class=\"note\">resolve the conflicts</span>\nlore commit &quot;Merge main&quot;\nlore push</pre>",
     ] {
         assert!(shown.contains(text), "{text} missing: {shown}");
     }
@@ -559,14 +565,17 @@ async fn a_closed_merge_request_names_its_closer_and_offers_reopen_in_the_box() 
 #[tokio::test]
 async fn the_locks_other_players_hold_on_the_source_branch_are_listed_by_handle_and_the_viewers_own_left_out() {
     let f = fixture().await;
-    f.gateway.state.lock().unwrap().locks = vec![lock("Content/Mine.umap", ann()), lock("Content/Theirs.umap", bob())];
+    f.gateway.state.lock().unwrap().locks =
+        vec![lock("Content/Mine.umap", ann()), lock("/Content/Theirs.umap", bob()), lock("Content/Elsewhere.umap", bob())];
+    f.lore.state.lock().unwrap().diff = vec![change("Content/Mine.umap"), change("Content/Theirs.umap")];
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let shown = merge_box(&body);
-    for text in ["Files are locked by others", "1 file locked by others", "Content&#x2f;Theirs.umap", "Bob#5678"] {
+    for text in ["Files are locked by others", "1 changed file locked by others<", "Content&#x2f;Theirs.umap", "Bob#5678"] {
         assert!(shown.contains(text), "{text} missing: {shown}");
     }
     assert!(!shown.contains("Mine.umap"), "the viewer's own lock is not another player's: {shown}");
+    assert!(!shown.contains("Elsewhere.umap"), "a lock on a path the merge does not change does not hold it: {shown}");
     assert!(!body.contains(BOB), "a player id is never shown: {body}");
 }
 
@@ -578,6 +587,88 @@ async fn unavailable_locks_are_a_notice_in_the_box_and_the_page_still_renders() 
     assert_eq!(status, StatusCode::OK, "{body}");
     let shown = merge_box(&body);
     assert!(shown.contains("The locks on the source branch could not be read right now."), "{shown}");
-    assert!(!shown.contains("No files locked by others"), "unread locks shown as none: {shown}");
+    assert!(!shown.contains("locked by others"), "unread locks shown as none: {shown}");
     assert!(shown.contains("No conflicts with"), "the rest of the box still shows: {shown}");
+}
+
+#[tokio::test]
+async fn with_the_diff_unread_every_lock_others_hold_on_the_branch_counts_and_the_box_says_so() {
+    let f = fixture().await;
+    f.gateway.state.lock().unwrap().locks = vec![lock("Content/Theirs.umap", bob()), lock("Content/Elsewhere.umap", bob())];
+    f.lore.state.lock().unwrap().refuse = Some(Code::Internal);
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = merge_box(&body);
+    for text in ["2 files locked by others on the branch; the changed files could not be read", "Theirs.umap", "Elsewhere.umap"] {
+        assert!(shown.contains(text), "{text} missing: {shown}");
+    }
+}
+
+#[tokio::test]
+async fn a_page_of_only_the_viewers_own_locks_with_more_behind_it_still_warns() {
+    let f = fixture().await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.page = 2;
+        state.locks = (0..3).map(|i| lock(&format!("Content/Mine{i}.umap"), ann())).collect();
+    }
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = merge_box(&body);
+    for text in ["Files are locked by others", "0 changed files locked by others; the branch holds more than the 100 locks read"] {
+        assert!(shown.contains(text), "{text} missing: {shown}");
+    }
+    assert!(!shown.contains("Mine0.umap") && !shown.contains("Ready to merge"), "{shown}");
+}
+
+#[tokio::test]
+async fn a_conflict_hidden_in_linked_content_is_never_clean() {
+    let f = fixture().await;
+    f.lore.state.lock().unwrap().diff = vec![change("Docs/readme.md"), linked_conflict("Linked/Maps/B.umap")];
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = merge_box(&body);
+    for text in [r#"Conflicts with <span class="ref">main</span>"#, "0 files have conflicts, plus 1 in linked content"] {
+        assert!(shown.contains(text), "{text} missing: {shown}");
+    }
+    assert!(!shown.contains("No conflicts") && !shown.contains("Ready to merge"), "a hidden conflict shown as clean: {shown}");
+    assert!(!shown.contains("Linked&#x2f;Maps"), "linked content is never shown: {shown}");
+}
+
+#[tokio::test]
+async fn changes_requested_heads_the_box_with_no_merge_commands() {
+    let f = fixture().await;
+    let reviewer = json!({ "player_id": BOB, "handle": BOB_HANDLE, "state": "changes_requested" });
+    f.gateway.state.lock().unwrap().reviews.reviewers.insert(f.mine.clone(), vec![reviewer]);
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = merge_box(&body);
+    for text in [r#"<div class="mbox-title">Changes requested</div>"#, "Bob#5678 requested changes."] {
+        assert!(shown.contains(text), "{text} missing: {shown}");
+    }
+    assert!(!shown.contains("Run with the Lore client") && !shown.contains("Ready to merge"), "{shown}");
+}
+
+#[tokio::test]
+async fn a_branch_named_like_a_subcommand_follows_the_double_dash() {
+    let f = fixture().await;
+    f.set(&f.mine, "source_branch", json!("resolve"));
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = merge_box(&body);
+    let merge = format!("lore branch merge --message &quot;Merge request {}&quot; -- resolve\n", f.mine);
+    assert!(shown.contains(&merge), "{merge} missing: {shown}");
+}
+
+#[tokio::test]
+async fn a_branch_name_no_shell_reads_safely_prints_a_note_in_place_of_the_commands() {
+    for name in ["--dry-run", "a&calc", "a'b"] {
+        let f = fixture().await;
+        f.set(&f.mine, "source_branch", json!(name));
+        let (status, body) = f.page(&f.path(&f.mine)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let shown = merge_box(&body);
+        assert!(shown.contains(r#"<pre><span class="note">Quote the branch names for your shell.</span></pre>"#), "{name}: {shown}");
+        assert!(!shown.contains("lore branch"), "{name}: {shown}");
+    }
 }

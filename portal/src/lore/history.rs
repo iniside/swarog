@@ -31,13 +31,16 @@ pub(crate) enum RevisionRef {
 }
 
 /// What `RevisionDiff` answered: at most [`DIFF_CAP`] changes, conflicts (3-way only) and link
-/// changes together, `cut` when the server had more.
+/// changes together, `cut` when the server had more, and how many conflicts it hid.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Diff {
     pub(crate) changes: Vec<DiffChange>,
     pub(crate) conflicts: Vec<DiffConflict>,
     pub(crate) links: Vec<LinkChange>,
     pub(crate) cut: bool,
+    /// The conflicts dropped because a half lies in linked content ([`Partitions::hides`]): never
+    /// shown, never counted against the cap, but a merge with one does not merge cleanly.
+    pub(crate) hidden_conflicts: usize,
 }
 
 impl Diff {
@@ -124,7 +127,8 @@ impl Lore {
     /// repository and counts against the cap, once per path; any other change of a linked repository,
     /// a link under a mount already seen (a nested link) and a conflict with either half hidden are
     /// dropped before they count ([`Partitions::admit`]): the portal shows no content of a linked
-    /// repository, and half a conflict is not one.
+    /// repository, and half a conflict is not one. A dropped conflict is still counted in
+    /// [`Diff::hidden_conflicts`].
     pub(crate) async fn diff(
         &self,
         repository: &RepositoryId,
@@ -165,7 +169,8 @@ impl Lore {
                 match answer.payload {
                     Some(Payload::Header(_)) | None => {}
                     Some(Payload::Partition(announcement)) => partitions.announce(&announcement),
-                    Some(Payload::Change(_) | Payload::Conflict(_)) if kind == Kind::Hidden => {}
+                    Some(Payload::Conflict(_)) if kind == Kind::Hidden => diff.hidden_conflicts += 1,
+                    Some(Payload::Change(_)) if kind == Kind::Hidden => {}
                     Some(Payload::Change(_) | Payload::Conflict(_)) if full => {
                         // Dropping the stream cancels the call: the rest is never read.
                         diff.cut = true;

@@ -140,7 +140,7 @@
               {%- if merge.mergeable == "clean" %}
               <div class="mbox-check ok"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"></path></svg><span class="grow">No conflicts with <span class="ref">{{ merge.target }}</span></span></div>
               {%- elif merge.mergeable == "conflicts" %}
-              <div class="mbox-check err"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"></path></svg><span class="grow">{% if merge.conflicts_cut %}At least {% endif %}{{ merge.conflicts | length }} {% if merge.conflicts | length == 1 %}file has{% else %}files have{% endif %} conflicts</span></div>
+              <div class="mbox-check err"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"></path></svg><span class="grow">{{ merge.conflicts_text }}</span></div>
               <ul class="mbox-files">{% for path in merge.conflicts %}<li><span class="mono">{{ path }}</span></li>{% endfor %}</ul>
               {%- elif merge.unknown == "cut" %}
               <div class="mbox-check muted"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle></svg><span class="grow">Conflicts unknown: the comparison has more than 1,000 changes</span></div>
