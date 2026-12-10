@@ -38,6 +38,42 @@
           </div>
         </div>
         <div class="stack">
+          {%- if protects %}
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Branch protection</div></div>
+            <div class="panel-body">
+              {%- if protect_banner %}
+              <div class="banner {{ protect_banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ protect_banner.lead }}{% if protect_banner.name %}<span class="mono">{{ protect_banner.name }}</span>{% endif %}{{ protect_banner.tail }}</div></div>
+              {%- endif %}
+              <form class="form" method="post" action="{{ repo.href }}/protect">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <label class="fl" for="bp">Branch</label>
+                <div><input id="bp" name="branch" class="input mono" style="width: 100%" value="{{ branch }}"></div>
+                <div class="form-actions"><button class="btn primary" type="submit" name="protected" value="true">Protect</button><button class="btn" type="submit" name="protected" value="false">Unprotect</button></div>
+              </form>
+            </div>
+            <div class="panel-foot"><span class="dim small">The current protection state is not shown here. Protect and Unprotect set it for the named branch.</span></div>
+          </div>
+          {%- endif %}
+          {%- if visibility %}
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Visibility</div><div class="panel-meta">{% if public %}<span class="badge info">Public</span>{% else %}<span class="badge plain">Private</span>{% endif %}</div></div>
+            <div class="panel-body">
+              {%- if visibility_banner %}
+              <div class="banner {{ visibility_banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ visibility_banner.tail }}</div></div>
+              {%- endif %}
+              <form class="form" method="post" action="{{ repo.href }}/visibility">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <input type="hidden" name="shown_public" value="{{ "true" if public else "false" }}">
+                <div class="stack" style="gap: 8px">
+                  <label class="row" style="gap: 8px"><input type="radio" name="visibility" value="private"{% if not public %} checked{% endif %}><span class="badge plain">Private</span><span class="dim small">Only people you add can see it.</span></label>
+                  <label class="row" style="gap: 8px"><input type="radio" name="visibility" value="public"{% if public %} checked{% endif %}><span class="badge info">Public</span><span class="dim small">Anyone can browse it, signed in or not. Only members can push.</span></label>
+                </div>
+                <div class="form-actions"><button class="btn primary" type="submit">Save visibility</button></div>
+              </form>
+            </div>
+          </div>
+          {%- endif %}
           {%- if owns %}
           <div class="panel">
             <div class="panel-head"><div class="panel-title" style="color: var(--err)">Danger zone</div></div>

@@ -99,6 +99,13 @@ mod tests {
         ("ROLE_NOT_HELD", portal::ROLE_NOT_HELD, super::ROLE_NOT_HELD),
         ("MEMBER_CHANGED", portal::MEMBER_CHANGED, super::MEMBER_CHANGED),
         ("LAST_OWNER", portal::LAST_OWNER, super::LAST_OWNER),
+        ("NO_SUCH_BRANCH", portal::NO_SUCH_BRANCH, super::NO_SUCH_BRANCH),
+        ("SEVERAL_BRANCHES", portal::SEVERAL_BRANCHES, super::SEVERAL_BRANCHES),
+        ("MALFORMED_BRANCH", portal::MALFORMED_BRANCH, super::MALFORMED_BRANCH),
+        ("VISIBILITY_CHANGED", portal::VISIBILITY_CHANGED, super::VISIBILITY_CHANGED),
+        ("VISIBILITY_UNCHANGED", portal::VISIBILITY_UNCHANGED, super::VISIBILITY_UNCHANGED),
+        ("PUBLIC_ROLE_MISSING", portal::PUBLIC_ROLE_MISSING, super::PUBLIC_ROLE_MISSING),
+        ("PUBLIC_ROLE_TOO_BROAD", portal::PUBLIC_ROLE_TOO_BROAD, super::PUBLIC_ROLE_TOO_BROAD),
     ];
 
     /// The names of the `&str` constants `source` declares, in order. Any other line declaring a

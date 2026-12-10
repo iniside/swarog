@@ -20,10 +20,11 @@ use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_gateway::{FakeGateway, CREATED_ID};
 use crate::reasons::{
-    ALREADY_MEMBER, LAST_OWNER, MALFORMED_DESCRIPTION, MALFORMED_NAME, MAY_NOT_REGISTER, MEMBER_CHANGED, NAME_MISMATCH,
-    NAME_TAKEN, PUBLIC_NOT_CONFIGURED, ROLE_NOT_HELD, UNKNOWN_HANDLE,
+    ALREADY_MEMBER, LAST_OWNER, MALFORMED_BRANCH, MALFORMED_DESCRIPTION, MALFORMED_NAME, MAY_NOT_REGISTER, MEMBER_CHANGED,
+    NAME_MISMATCH, NAME_TAKEN, NO_SUCH_BRANCH, PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING, PUBLIC_ROLE_TOO_BROAD,
+    ROLE_NOT_HELD, SEVERAL_BRANCHES, UNKNOWN_HANDLE, VISIBILITY_CHANGED, VISIBILITY_UNCHANGED,
 };
-use crate::fake_issuer::{FakeIssuer, HANDLE};
+use crate::fake_issuer::{FakeIssuer, HANDLE, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET};
 use crate::lore::fake_lore::FakeLore;
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
 use crate::{router, Portal};
@@ -62,8 +63,19 @@ struct Fixture {
 /// The portal over the fakes, a session signed in there, and the gateway, whose `lore.list`
 /// answers `actions` on every repository.
 async fn fixture(actions: &[&str]) -> Fixture {
+    fixture_with(actions, None).await
+}
+
+/// [`fixture`]; with `public` given the anonymous client is configured and its list names `REPO`
+/// when `public` is true.
+async fn fixture_with(actions: &[&str], public: Option<bool>) -> Fixture {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
+    if public == Some(true) {
+        let mut state = fake.state.lock().unwrap();
+        state.public = state.repositories.clone();
+    }
+    issuer.set_public(&[REPO]);
     let addr = fake.serve(None).await;
     let gateway = FakeGateway::over(&fake);
     gateway.state.lock().unwrap().actions = Some(actions.iter().map(|a| a.to_string()).collect());
@@ -72,6 +84,10 @@ async fn fixture(actions: &[&str]) -> Fixture {
     vars.insert(config::ISSUER, issuer.issuer.to_string());
     vars.insert(config::LORE_GRPC_URL, format!("http://{addr}"));
     vars.insert(config::GATEWAY_URL, format!("http://{gateway_addr}"));
+    if public.is_some() {
+        vars.insert(config::PUBLIC_CLIENT_ID, PUBLIC_CLIENT_ID.to_string());
+        vars.insert(config::PUBLIC_CLIENT_SECRET, PUBLIC_CLIENT_SECRET.to_string());
+    }
     let portal = Arc::new(Portal::new(crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap());
     let now = Instant::now();
     let expires = now + Duration::from_secs(900);
@@ -524,5 +540,189 @@ async fn a_member_write_refused_for_another_reason_is_the_failure_page() {
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR, "{path} {reason}");
         let page = body(response).await;
         assert!(!page.contains("Add member") && !page.contains("banner err"), "{path} {reason}: {page}");
+    }
+}
+
+
+#[tokio::test]
+async fn the_branch_protection_panel_is_drawn_for_a_holder_of_set_protected_only() {
+    for (actions, drawn) in [(&["read", "admin", "set-protected"][..], true), (&["read", "admin", "owner"][..], false)] {
+        let f = fixture(actions).await;
+        let response = f.get(&format!("/r/{REPO}/settings")).await;
+        assert_eq!(response.status(), StatusCode::OK, "{actions:?}");
+        let page = body(response).await;
+        let href = escaped(&format!("/r/{REPO}"));
+        assert_eq!(page.contains("Branch protection"), drawn, "{actions:?}: {page}");
+        let form = format!(r#"<form class="form" method="post" action="{href}/protect">"#);
+        assert_eq!(page.contains(&form), drawn, "{actions:?}: {page}");
+        if drawn {
+            let input = r#"<input id="bp" name="branch" class="input mono" style="width: 100%" value="">"#;
+            assert!(page.contains(input), "{page}");
+            let buttons = r#"<button class="btn primary" type="submit" name="protected" value="true">Protect</button><button class="btn" type="submit" name="protected" value="false">Unprotect</button>"#;
+            assert!(page.contains(buttons), "{page}");
+            let foot = "The current protection state is not shown here. Protect and Unprotect set it for the named branch.";
+            assert!(page.contains(foot), "{page}");
+            // The members' add form, the protect form and the sign-out form each carry the token.
+            assert_eq!(page.matches(&format!(r#"name="csrf" value="{}""#, f.session.csrf)).count(), 2 + 1, "{page}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_visibility_panel_shows_the_visibility_the_anonymous_list_gives_to_an_owner_only() {
+    let private = r#"<input type="radio" name="visibility" value="private" checked>"#;
+    let public = r#"<input type="radio" name="visibility" value="public" checked>"#;
+    let cases = [
+        (&["read", "owner"][..], Some(false), Some((r#"<span class="badge plain">Private</span></div>"#, private, "false"))),
+        (&["read", "owner"][..], Some(true), Some((r#"<span class="badge info">Public</span></div>"#, public, "true"))),
+        // Without the anonymous client the page cannot know the visibility.
+        (&["read", "owner"][..], None, None),
+        (&["read", "admin"][..], Some(true), None),
+    ];
+    for (actions, anonymous, drawn) in cases {
+        let f = fixture_with(actions, anonymous).await;
+        let response = f.get(&format!("/r/{REPO}/settings")).await;
+        assert_eq!(response.status(), StatusCode::OK, "{actions:?} {anonymous:?}");
+        let page = body(response).await;
+        let href = escaped(&format!("/r/{REPO}"));
+        let form = format!(r#"<form class="form" method="post" action="{href}/visibility">"#);
+        assert_eq!(page.contains(&form), drawn.is_some(), "{actions:?} {anonymous:?}: {page}");
+        assert_eq!(page.contains("Save visibility"), drawn.is_some(), "{actions:?} {anonymous:?}: {page}");
+        let Some((meta, checked, shown)) = drawn else { continue };
+        let head = format!(r#"<div class="panel-title">Visibility</div><div class="panel-meta">{meta}"#);
+        assert!(page.contains(&head), "{page}");
+        assert!(page.contains(checked), "{page}");
+        assert_eq!(page.matches(" checked>").count(), 1, "{page}");
+        assert!(page.contains(&format!(r#"<input type="hidden" name="shown_public" value="{shown}">"#)), "{page}");
+        assert!(page.contains("Anyone can browse it, signed in or not. Only members can push."), "{page}");
+    }
+}
+
+#[tokio::test]
+async fn a_protect_or_visibility_write_without_the_csrf_token_is_refused_and_calls_no_op() {
+    let f = fixture_with(&["read", "owner", "set-protected"], Some(false)).await;
+    for (path, form) in [
+        ("protect", "branch=main&protected=true"),
+        ("protect", "csrf=wrong&branch=main&protected=false"),
+        ("visibility", "visibility=public&shown_public=false"),
+        ("visibility", "csrf=wrong&visibility=public&shown_public=false"),
+    ] {
+        let response = f.post(&format!("/r/{REPO}/{path}"), form).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path} {form}");
+    }
+    assert!(f.writes().is_empty(), "{:?}", f.writes());
+}
+
+#[tokio::test]
+async fn protect_unprotect_and_set_visibility_call_their_op_as_the_user_and_go_back_to_the_settings_tab() {
+    let cases = [
+        ("protect", "branch=release%2F1&protected=true", serde_json::json!({ "branch": "release/1", "protected": true })),
+        ("protect", "branch=main&protected=false", serde_json::json!({ "branch": "main", "protected": false })),
+        ("visibility", "visibility=public&shown_public=false", serde_json::json!({ "public": true, "shown_public": false })),
+        ("visibility", "visibility=private&shown_public=true", serde_json::json!({ "public": false, "shown_public": true })),
+    ];
+    for (path, form, sent) in cases {
+        let f = fixture_with(&["read", "owner", "set-protected"], Some(false)).await;
+        let response = f.post(&format!("/r/{REPO}/{path}"), &f.signed(form)).await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER, "{path} {form}");
+        assert_eq!(location(&response), format!("/r/{REPO}/settings"));
+        let writes = f.writes();
+        assert_eq!(writes.len(), 1, "{writes:?}");
+        assert_eq!(writes[0].path, format!("/lore/repositories/{REPO}/{path}"));
+        assert_eq!(writes[0].body, sent, "{path} {form}");
+        let bearer = f.session.login.lock().await.access_token.clone();
+        assert_eq!(writes[0].bearer.as_deref(), Some(format!("Bearer {bearer}").as_str()));
+    }
+}
+
+#[tokio::test]
+async fn a_protect_or_visibility_form_missing_its_choice_is_refused_and_calls_no_op() {
+    let f = fixture_with(&["read", "owner", "set-protected"], Some(false)).await;
+    for (path, form) in [
+        ("protect", "branch=main"),
+        ("protect", "branch=main&protected=yes"),
+        ("visibility", "shown_public=false"),
+        ("visibility", "visibility=internal&shown_public=false"),
+        ("visibility", "visibility=public"),
+    ] {
+        let response = f.post(&format!("/r/{REPO}/{path}"), &f.signed(form)).await;
+        assert!(response.status().is_client_error(), "{path} {form}: {}", response.status());
+    }
+    assert!(f.writes().is_empty(), "{:?}", f.writes());
+}
+
+#[tokio::test]
+async fn each_protect_refusal_is_its_banner_on_the_branch_protection_panel_with_the_name_sent() {
+    let cases = [
+        (StatusCode::BAD_REQUEST, NO_SUCH_BRANCH, r#"No branch of this repository is named <span class="mono">release-1</span>."#),
+        (StatusCode::BAD_REQUEST, SEVERAL_BRANCHES, r#"Several branches of this repository are named <span class="mono">release-1</span>."#),
+        (StatusCode::BAD_REQUEST, MALFORMED_BRANCH, "Type a branch name."),
+        // Without a loreserver lore answers Unavailable (I8): the mockup's banner.
+        (StatusCode::SERVICE_UNAVAILABLE, "lore: no loreserver is configured", "Protection is unavailable right now. Try again later."),
+    ];
+    for (status, reason, text) in cases {
+        let f = fixture(&["read", "admin", "set-protected"]).await;
+        f.gateway.state.lock().unwrap().write_status = Some((status, reason.to_string()));
+        let response = f.post(&format!("/r/{REPO}/protect"), &f.signed("branch=release-1&protected=true")).await;
+        assert_eq!(response.status(), status, "{reason}");
+        let page = body(response).await;
+        let banner = format!(r#"<div class="banner err" style="margin-bottom: 12px">{}"#, banner(text));
+        assert!(page.contains(&banner), "{reason}: {page}");
+        assert!(page.contains(r#"name="branch" class="input mono" style="width: 100%" value="release-1">"#), "{page}");
+    }
+}
+
+#[tokio::test]
+async fn each_visibility_refusal_is_its_banner_on_the_visibility_panel() {
+    let changed = "The visibility changed since you loaded this page. Reload and try again.";
+    let role = "Making a repository public is refused right now: an operator must fix lore&#x27;s public-viewer role.";
+    let cases = [
+        (StatusCode::CONFLICT, VISIBILITY_CHANGED, changed),
+        (StatusCode::BAD_REQUEST, VISIBILITY_UNCHANGED, "Choose the other visibility to change it."),
+        (StatusCode::BAD_REQUEST, PUBLIC_ROLE_MISSING, role),
+        (StatusCode::BAD_REQUEST, PUBLIC_ROLE_TOO_BROAD, role),
+        (StatusCode::BAD_REQUEST, PUBLIC_NOT_CONFIGURED, "Public repositories are not available on this server."),
+    ];
+    for (status, reason, text) in cases {
+        let f = fixture_with(&["read", "owner"], Some(false)).await;
+        f.gateway.state.lock().unwrap().write_status = Some((status, reason.to_string()));
+        let response = f.post(&format!("/r/{REPO}/visibility"), &f.signed("visibility=public&shown_public=false")).await;
+        assert_eq!(response.status(), status, "{reason}");
+        let page = body(response).await;
+        let banner = format!(r#"<div class="banner err" style="margin-bottom: 12px">{}"#, banner(text));
+        assert!(page.contains(&banner), "{reason}: {page}");
+        assert!(page.contains("Save visibility"), "{page}");
+    }
+}
+
+#[tokio::test]
+async fn a_protect_or_visibility_write_refused_for_another_reason_is_the_failure_page() {
+    // The reasons are compared exactly, and each with its own op and status: a refusal for
+    // another reason, or one that only resembles a known one, is no banner.
+    let cases = [
+        ("protect", StatusCode::BAD_REQUEST, "lore: malformed repository id", StatusCode::INTERNAL_SERVER_ERROR),
+        ("protect", StatusCode::BAD_REQUEST, "No branch of this repository has this name", StatusCode::INTERNAL_SERVER_ERROR),
+        ("protect", StatusCode::CONFLICT, NO_SUCH_BRANCH, StatusCode::INTERNAL_SERVER_ERROR),
+        ("protect", StatusCode::BAD_REQUEST, VISIBILITY_UNCHANGED, StatusCode::INTERNAL_SERVER_ERROR),
+        ("protect", StatusCode::FORBIDDEN, "lore: protecting a branch needs set-protected on the repository",
+         StatusCode::INTERNAL_SERVER_ERROR),
+        ("visibility", StatusCode::BAD_REQUEST, VISIBILITY_CHANGED, StatusCode::INTERNAL_SERVER_ERROR),
+        ("visibility", StatusCode::CONFLICT, VISIBILITY_UNCHANGED, StatusCode::INTERNAL_SERVER_ERROR),
+        ("visibility", StatusCode::BAD_REQUEST, "Make public is refused: lore's public-viewer role is missing.",
+         StatusCode::INTERNAL_SERVER_ERROR),
+        ("visibility", StatusCode::BAD_REQUEST, NO_SUCH_BRANCH, StatusCode::INTERNAL_SERVER_ERROR),
+        ("visibility", StatusCode::FORBIDDEN, "lore: setting a repository's visibility needs owner on the repository",
+         StatusCode::INTERNAL_SERVER_ERROR),
+        // Only a protect has a banner for Unavailable; a visibility change is the retry page.
+        ("visibility", StatusCode::SERVICE_UNAVAILABLE, "down", StatusCode::SERVICE_UNAVAILABLE),
+    ];
+    for (path, status, reason, answered) in cases {
+        let f = fixture_with(&["read", "owner", "set-protected"], Some(false)).await;
+        f.gateway.state.lock().unwrap().write_status = Some((status, reason.to_string()));
+        let form = f.signed("branch=main&protected=true&visibility=public&shown_public=false");
+        let response = f.post(&format!("/r/{REPO}/{path}"), &form).await;
+        assert_eq!(response.status(), answered, "{path} {reason}");
+        let page = body(response).await;
+        assert!(!page.contains("Branch protection") && !page.contains("banner err"), "{path} {reason}: {page}");
     }
 }

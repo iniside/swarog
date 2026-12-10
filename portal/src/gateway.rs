@@ -281,6 +281,28 @@ impl Gateway {
         let body = serde_json::json!({ "player": player, "shown_role": shown_role });
         self.send(&path, bearer, &body).await.map(drop)
     }
+
+    /// Protects (`protected`) or unprotects the branch named `branch` of repository `id`
+    /// (`lore.protect`), as the user whose access token is `bearer`.
+    pub(crate) async fn protect(&self, bearer: &str, id: &RepositoryId, branch: &str, protected: bool) -> Result<(), OpError> {
+        let path = format!("lore/repositories/{}/protect", id.hex());
+        let body = serde_json::json!({ "branch": branch, "protected": protected });
+        self.send(&path, bearer, &body).await.map(drop)
+    }
+
+    /// Makes repository `id` public (`public`) or private from `shown_public`, the visibility the
+    /// page showed (`lore.setVisibility`), as the user whose access token is `bearer`.
+    pub(crate) async fn set_visibility(
+        &self,
+        bearer: &str,
+        id: &RepositoryId,
+        public: bool,
+        shown_public: bool,
+    ) -> Result<(), OpError> {
+        let path = format!("lore/repositories/{}/visibility", id.hex());
+        let body = serde_json::json!({ "public": public, "shown_public": shown_public });
+        self.send(&path, bearer, &body).await.map(drop)
+    }
 }
 
 #[cfg(test)]

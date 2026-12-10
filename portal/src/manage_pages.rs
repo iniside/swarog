@@ -1,6 +1,7 @@
 //! The repository management routes, every one behind a signed-in session: the New repository page
 //! and its create (`lore.create`), a repository's Settings tab with its members (`lore.members`,
-//! `lore.addMember`, `lore.changeMember`, `lore.removeMember`) and its delete (`lore.delete`). Each
+//! `lore.addMember`, `lore.changeMember`, `lore.removeMember`), its branch protection (`lore.protect`),
+//! its visibility (`lore.setVisibility`) and its delete (`lore.delete`). Each
 //! POST carries the session's CSRF token, checked before anything is read or called; every rule is
 //! the op's, the page only renders its answer.
 
@@ -20,15 +21,17 @@ use crate::lore::browse::BrowseError;
 use crate::lore::RepositoryId;
 use crate::pages::RepoView;
 use crate::reasons::{
-    ALREADY_MEMBER, LAST_OWNER, MALFORMED_DESCRIPTION, MALFORMED_NAME, MAY_NOT_REGISTER, MEMBER_CHANGED, NAME_MISMATCH,
-    NAME_TAKEN, PUBLIC_NOT_CONFIGURED, ROLE_NOT_HELD, UNKNOWN_HANDLE,
+    ALREADY_MEMBER, LAST_OWNER, MALFORMED_BRANCH, MALFORMED_DESCRIPTION, MALFORMED_NAME, MAY_NOT_REGISTER, MEMBER_CHANGED,
+    NAME_MISMATCH, NAME_TAKEN, NO_SUCH_BRANCH, PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING, PUBLIC_ROLE_TOO_BROAD,
+    ROLE_NOT_HELD, SEVERAL_BRANCHES, UNKNOWN_HANDLE, VISIBILITY_CHANGED, VISIBILITY_UNCHANGED,
 };
 use crate::session::Session;
 use crate::views::User;
 use crate::Portal;
 
 /// `GET`/`POST /new`, `GET /r/{id}/settings`, `POST /r/{id}/members`, `POST
-/// /r/{id}/members/change`, `POST /r/{id}/members/remove` and `POST /r/{id}/delete`.
+/// /r/{id}/members/change`, `POST /r/{id}/members/remove`, `POST /r/{id}/protect`, `POST
+/// /r/{id}/visibility` and `POST /r/{id}/delete`.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
     Router::new()
         .route("/new", get(new_page).post(create))
@@ -36,6 +39,8 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
         .route("/r/{id}/members", axum::routing::post(add_member))
         .route("/r/{id}/members/change", axum::routing::post(change_member))
         .route("/r/{id}/members/remove", axum::routing::post(remove_member))
+        .route("/r/{id}/protect", axum::routing::post(protect))
+        .route("/r/{id}/visibility", axum::routing::post(set_visibility))
         .route("/r/{id}/delete", axum::routing::post(delete))
 }
 
@@ -83,6 +88,21 @@ struct SettingsPage {
     add_handle: String,
     /// The role the add form selects.
     add_role: String,
+    /// The caller holds `set-protected` there, which `lore.protect` needs: the Branch protection
+    /// panel is drawn.
+    protects: bool,
+    /// The banner of a refused protect or unprotect.
+    protect_banner: Option<Banner>,
+    /// The branch the protection form was sent with.
+    branch: String,
+    /// The caller holds `owner` there, which `lore.setVisibility` needs, and the anonymous client
+    /// is configured, so the page knows the visibility: the Visibility panel is drawn.
+    visibility: bool,
+    /// The anonymous client's list names the repository: the visibility the panel shows and its
+    /// form sends as `shown_public`.
+    public: bool,
+    /// The banner of a refused visibility change.
+    visibility_banner: Option<Banner>,
     /// The delete form's error banner.
     error: Option<String>,
     /// The name the delete form was sent with.
@@ -113,6 +133,9 @@ struct Forms {
     add_banner: Option<Banner>,
     add_handle: String,
     add_role: String,
+    protect_banner: Option<Banner>,
+    branch: String,
+    visibility_banner: Option<Banner>,
     delete_error: Option<String>,
     confirm: String,
 }
@@ -143,6 +166,25 @@ struct MemberForm {
     role: String,
     /// The role the row showed.
     shown_role: String,
+}
+
+/// The Branch protection form: Protect sends `protected=true`, Unprotect `protected=false`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ProtectForm {
+    csrf: Option<String>,
+    branch: String,
+    protected: Option<bool>,
+}
+
+/// The Visibility form: the visibility chosen and the one the page showed.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct VisibilityForm {
+    csrf: Option<String>,
+    /// `public` or `private`.
+    visibility: String,
+    shown_public: Option<bool>,
 }
 
 #[derive(Default, Deserialize)]
@@ -323,6 +365,8 @@ async fn settings_page(portal: &Portal, session: &Session, id: &str, forms: Form
     };
     let repo = opened.view(portal);
     let owns = opened.owns();
+    let protects = opened.protects();
+    let public = opened.public();
     let model = SettingsPage {
         title: format!("{} settings", repo.name),
         user: user(Some(session)),
@@ -335,6 +379,14 @@ async fn settings_page(portal: &Portal, session: &Session, id: &str, forms: Form
         add_banner: forms.add_banner,
         add_handle: forms.add_handle,
         add_role,
+        protects,
+        protect_banner: forms.protect_banner,
+        branch: forms.branch,
+        // Without the anonymous client every repository reads as private, so the page would not
+        // know the visibility it shows.
+        visibility: owns && portal.config.public_client.is_some(),
+        public,
+        visibility_banner: forms.visibility_banner,
         error: forms.delete_error,
         confirm: forms.confirm,
     };
@@ -410,9 +462,9 @@ fn member_refused(error: &OpError, role: Option<&str>) -> Option<(StatusCode, Ba
     })
 }
 
-/// The session of a member write and the repository its URL names; `Err` is the answer: sign-in,
-/// a CSRF refusal or not found.
-fn member_write(
+/// The session of a Settings tab write and the repository its URL names; `Err` is the answer:
+/// sign-in, a CSRF refusal or not found.
+fn checked_write(
     portal: &Portal,
     session: Option<Arc<Session>>,
     csrf: Option<&str>,
@@ -441,7 +493,7 @@ async fn add_member(
     Path(id): Path<String>,
     Form(form): Form<AddMemberForm>,
 ) -> Response {
-    let (session, repository) = match member_write(&portal, session, form.csrf.as_deref(), &id, "add member") {
+    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "add member") {
         Ok(write) => write,
         Err(response) => return *response,
     };
@@ -466,7 +518,7 @@ async fn change_member(
     Path(id): Path<String>,
     Form(form): Form<MemberForm>,
 ) -> Response {
-    let (session, repository) = match member_write(&portal, session, form.csrf.as_deref(), &id, "change member") {
+    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "change member") {
         Ok(write) => write,
         Err(response) => return *response,
     };
@@ -483,7 +535,7 @@ async fn remove_member(
     Path(id): Path<String>,
     Form(form): Form<MemberForm>,
 ) -> Response {
-    let (session, repository) = match member_write(&portal, session, form.csrf.as_deref(), &id, "remove member") {
+    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "remove member") {
         Ok(write) => write,
         Err(response) => return *response,
     };
@@ -510,6 +562,113 @@ async fn member_answered(
     };
     tracing::warn!("a member write on {id} refused: {error}");
     settings_page(portal, session, id, Forms { member_banner: Some(banner), ..Forms::default() }, status).await
+}
+
+/// The banner and status of a refused protect or unprotect of `branch`; `None` for an error that
+/// is the error page.
+fn protect_refused(error: &OpError, branch: &str) -> Option<(StatusCode, Banner)> {
+    let named = |lead: &'static str| Banner { class: "err", lead, name: Some(branch.to_string()), tail: ".".to_string() };
+    Some(match error {
+        OpError::Invalid(reason) if reason == NO_SUCH_BRANCH => {
+            (StatusCode::BAD_REQUEST, named("No branch of this repository is named "))
+        }
+        OpError::Invalid(reason) if reason == SEVERAL_BRANCHES => {
+            (StatusCode::BAD_REQUEST, named("Several branches of this repository are named "))
+        }
+        OpError::Invalid(reason) if reason == MALFORMED_BRANCH => (StatusCode::BAD_REQUEST, Banner::err("Type a branch name.")),
+        // Without a loreserver lore answers every protect Unavailable.
+        OpError::Unavailable(_) => {
+            (StatusCode::SERVICE_UNAVAILABLE, Banner::err("Protection is unavailable right now. Try again later."))
+        }
+        _ => return None,
+    })
+}
+
+/// Protects or unprotects the branch the form names and goes back to the Settings tab; a refusal
+/// is the Settings tab again with its banner on the Branch protection panel and the name sent.
+async fn protect(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Option<Arc<Session>>>,
+    Path(id): Path<String>,
+    Form(form): Form<ProtectForm>,
+) -> Response {
+    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "protect") {
+        Ok(write) => write,
+        Err(response) => return *response,
+    };
+    let Some(protected) = form.protected else {
+        tracing::warn!("protect on {id} refused: the form names neither Protect nor Unprotect");
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let token = session.login.lock().await.access_token.clone();
+    let error = match portal.gateway.protect(&token, &repository, &form.branch, protected).await {
+        Ok(()) => return Redirect::to(&format!("/r/{}/settings", repository.hex())).into_response(),
+        Err(error) => error,
+    };
+    let Some((status, banner)) = protect_refused(&error, &form.branch) else {
+        return failed(&portal, Some(&session), &BrowseError::from(error));
+    };
+    tracing::warn!("protect on {id} refused: {error}");
+    let forms = Forms { protect_banner: Some(banner), branch: form.branch, ..Forms::default() };
+    settings_page(&portal, &session, &id, forms, status).await
+}
+
+/// The banner and status of a refused visibility change; `None` for an error that is the error
+/// page.
+fn visibility_refused(error: &OpError) -> Option<(StatusCode, Banner)> {
+    Some(match error {
+        OpError::Conflict(reason) if reason == VISIBILITY_CHANGED => (
+            StatusCode::CONFLICT,
+            Banner::err("The visibility changed since you loaded this page. Reload and try again."),
+        ),
+        OpError::Invalid(reason) if reason == VISIBILITY_UNCHANGED => {
+            (StatusCode::BAD_REQUEST, Banner::err("Choose the other visibility to change it."))
+        }
+        OpError::Invalid(reason) if reason == PUBLIC_ROLE_MISSING || reason == PUBLIC_ROLE_TOO_BROAD => (
+            StatusCode::BAD_REQUEST,
+            Banner::err("Making a repository public is refused right now: an operator must fix lore's public-viewer role."),
+        ),
+        OpError::Invalid(reason) if reason == PUBLIC_NOT_CONFIGURED => {
+            (StatusCode::BAD_REQUEST, Banner::err("Public repositories are not available on this server."))
+        }
+        _ => return None,
+    })
+}
+
+/// Sets the visibility chosen against the one the page showed and goes back to the Settings tab; a
+/// refusal is the Settings tab again with its banner on the Visibility panel.
+async fn set_visibility(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Option<Arc<Session>>>,
+    Path(id): Path<String>,
+    Form(form): Form<VisibilityForm>,
+) -> Response {
+    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "set visibility") {
+        Ok(write) => write,
+        Err(response) => return *response,
+    };
+    let public = match form.visibility.as_str() {
+        "public" => true,
+        "private" => false,
+        _ => {
+            tracing::warn!("set visibility on {id} refused: the form chose no visibility");
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+    };
+    let Some(shown_public) = form.shown_public else {
+        tracing::warn!("set visibility on {id} refused: the form names no shown visibility");
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let token = session.login.lock().await.access_token.clone();
+    let error = match portal.gateway.set_visibility(&token, &repository, public, shown_public).await {
+        Ok(()) => return Redirect::to(&format!("/r/{}/settings", repository.hex())).into_response(),
+        Err(error) => error,
+    };
+    let Some((status, banner)) = visibility_refused(&error) else {
+        return failed(&portal, Some(&session), &BrowseError::from(error));
+    };
+    tracing::warn!("set visibility on {id} refused: {error}");
+    settings_page(&portal, &session, &id, Forms { visibility_banner: Some(banner), ..Forms::default() }, status).await
 }
 
 /// Deletes repository `id` when the typed name is its name and goes back to the list; a refusal

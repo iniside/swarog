@@ -137,6 +137,12 @@ impl ListedRepository {
     pub(crate) fn owns(&self) -> bool {
         self.actions.iter().any(|action| action == "owner")
     }
+
+    /// Whether the caller holds `set-protected` there: `lore.protect` needs it, so the Branch
+    /// protection panel is theirs.
+    pub(crate) fn protects(&self) -> bool {
+        self.actions.iter().any(|action| action == "set-protected")
+    }
 }
 
 /// Which folder `RevisionTree` reads: the direct children of `path_prefix` (the root when unset)

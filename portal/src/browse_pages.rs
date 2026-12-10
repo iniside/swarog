@@ -155,6 +155,16 @@ impl Opened<'_> {
         self.listed.owns()
     }
 
+    /// Whether the caller holds `set-protected` on the repository.
+    pub(crate) fn protects(&self) -> bool {
+        self.listed.protects()
+    }
+
+    /// Whether the anonymous client's list names the repository: the visibility the page shows.
+    pub(crate) fn public(&self) -> bool {
+        self.listed.public
+    }
+
     pub(crate) fn view(&self, portal: &Portal) -> RepoView {
         RepoView::new(&self.listed, &self.branches, &portal.config.clone_host)
     }

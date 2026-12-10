@@ -3,7 +3,8 @@
 //! pages, `POST /lore/repositories` (`lore.create`), `POST /lore/repositories/{id}/delete`
 //! (`lore.delete`), `POST /lore/repositories/{id}/members/list` (`lore.members`) and the member
 //! writes `POST /lore/repositories/{id}/members`, `.../members/change` and `.../members/remove`
-//! (`lore.addMember`, `lore.changeMember`, `lore.removeMember`). It records each call's path, `X-Api-Key`, bearer and body, and can answer every
+//! (`lore.addMember`, `lore.changeMember`, `lore.removeMember`), `.../protect` (`lore.protect`) and
+//! `.../visibility` (`lore.setVisibility`). It records each call's path, `X-Api-Key`, bearer and body, and can answer every
 //! call, or only the writes, with one status instead.
 
 use std::net::SocketAddr;
@@ -37,7 +38,7 @@ pub(crate) struct State {
     pub(crate) page: usize,
     /// The caller's actions on every listed repository; none set answers `["read"]`.
     pub(crate) actions: Option<Vec<String>>,
-    /// Every create, delete and member write answers this status, with `body` as its text.
+    /// Every create, delete, member write, protect and visibility write answers this status, with `body` as its text.
     pub(crate) write_status: Option<(StatusCode, String)>,
     /// A create's `visibility`; none set answers what the create asked for.
     pub(crate) visibility: Option<&'static str>,
@@ -69,8 +70,10 @@ impl FakeGateway {
             .route("/lore/repositories", post(create))
             .route("/lore/repositories/{id}/delete", post(delete))
             .route("/lore/repositories/{id}/members/list", post(members))
-            .route("/lore/repositories/{id}/members", post(member_write))
-            .route("/lore/repositories/{id}/members/{write}", post(member_write))
+            .route("/lore/repositories/{id}/members", post(write))
+            .route("/lore/repositories/{id}/members/{write}", post(write))
+            .route("/lore/repositories/{id}/protect", post(write))
+            .route("/lore/repositories/{id}/visibility", post(write))
             .with_state(self.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -149,9 +152,9 @@ async fn members(
     Json(members.unwrap_or_else(|| serde_json::json!({ "members": [], "grantable": [] }))).into_response()
 }
 
-/// `lore.addMember`, `lore.changeMember` and `lore.removeMember`, recorded under the path they
-/// were called on.
-async fn member_write(
+/// `lore.addMember`, `lore.changeMember`, `lore.removeMember`, `lore.protect` and
+/// `lore.setVisibility`, recorded under the path they were called on.
+async fn write(
     Extract(fake): Extract<FakeGateway>,
     uri: axum::http::Uri,
     headers: HeaderMap,
