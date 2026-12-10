@@ -12,5 +12,19 @@
         ]
       }
     ]
+  },
+  "swarog-rust-analyzer-mcp": {
+    "PreToolUse": [
+      {
+        "matcher": "call_mcp_tool|mcp_tool|rust_analyzer_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python hooks/pre_mcp_tool.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
   }
 }
