@@ -1,6 +1,6 @@
 # Lore admin access: Add User / Add Repository with names, no typed IDs
 
-Status: approved 2026-12-09 (Q1–Q5 as recommended)
+Status: done (approved 2026-12-09, Q1–Q5 as recommended; Step 8 checked live by the owner, fixes landed, closed 2026-12-10)
 
 Parent: `docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md` (admin side of repository access; the
 anonymous-browsing stage, roadmap Step 12b, is a later plan).
