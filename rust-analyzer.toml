@@ -1,0 +1,7 @@
+# rust-analyzer settings for this workspace (read from the workspace root; workspace-scoped keys only).
+#
+# Check-on-save (flycheck) is off. Agents edit .rs files and run cargo themselves; with flycheck on,
+# every save started a workspace-wide `cargo check` on the shared target/ that competed with those
+# runs for the build lock and CPU, and LSP requests (workspaceSymbol, findReferences) timed out after
+# 60 s while it ran. Diagnostics come from the agent's own cargo build/test/clippy instead.
+checkOnSave = false

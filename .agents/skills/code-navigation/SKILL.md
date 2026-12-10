@@ -40,7 +40,11 @@ In order — never skip to grep because it feels faster:
    establish a file+line+column anchor (the NAME position from
    `workspaceSymbol` or the read line, not `documentSymbol`'s range start),
    then query rust-analyzer. Empty results while rust-analyzer is still
-   indexing, or at a range-start line, are not absence.
+   indexing, or at a range-start line, are not absence. An LSP call that
+   fails or times out ("no response after 60000ms") is not retried: the
+   server is busy or still indexing and each retry costs another minute.
+   Go to a grep scoped to the crate you expect the symbol in; the search
+   hook opens its LSP-first gate after that failure.
 2. **Targeted read** — small surface, one file end-to-end.
 3. **Research subagent** — for broad research, fan out on distinct
    non-overlapping angles (API surface / callers+consumers / event

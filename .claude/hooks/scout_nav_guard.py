@@ -38,7 +38,8 @@ DEFAULT_CWD = "G:/Projects/swarog"
 
 GATE_REASON = (
     "code-scout: make a position-based LSP call (findReferences, goToImplementation, incomingCalls or hover "
-    "at the symbol, position from workspaceSymbol) before a wider search; a grep in the file or crate folder "
+    "at the symbol, position from workspaceSymbol) before a wider search. If an LSP call failed or timed out, do not retry it: "
+    "this gate is now open, search with rg instead; a grep in the file or crate folder "
     "you expect it in (modules/<name>, api/<name>, core/<crate>, weles, opscatalog) is allowed, not one over the "
     "repo root or a bare core, modules, api, cmd, tools or demos. .claude/agents/code-scout.md; "
     ".agents/skills/code-navigation/SKILL.md Fallback chain."
@@ -56,7 +57,9 @@ NAV_REASON = (
     "or dispatch code-scout with the one question (subagent_type \"code-scout\", model \"haiku\", effort \"low\"; "
     "model \"sonnet\" for a multi-hop question), it returns only anchors. A grep in the file or crate folder you "
     "work in is allowed. A deleted symbol or a plain-text search: run it as a Bash rg or grep with the comment "
-    "'# nav-ok'. .claude/agents/{agent}.md; .agents/skills/code-navigation/SKILL.md Fallback chain."
+    "'# nav-ok'. An LSP call that failed or timed out (\"no response after 60000ms\") is not retried: it opens "
+    "this gate, so run the rg scoped to the crate. .claude/agents/{agent}.md; "
+    ".agents/skills/code-navigation/SKILL.md Fallback chain."
 )
 
 SLICE_REASON = (
@@ -450,8 +453,13 @@ def is_wide(paths, cwd, git=False):
     return False
 
 
+LSP_DOWN = r"no response after|timed? ?out|server (?:is )?not (?:running|ready|available)|request (?:failed|cancell?ed)"
+
+
 def has_position_lsp(records):
-    return any(r.get("kind") == "lsp" and r.get("op") in POSITION_OPS for r in records)
+    """A position call opens the fallback; so does any LSP call that failed or timed out (the server is down
+    or still indexing, and a retry costs another 60 s), whatever its operation."""
+    return any(r.get("kind") == "lsp" and (r.get("op") in POSITION_OPS or r.get("down")) for r in records)
 
 
 def do_record(payload, path):
@@ -466,10 +474,15 @@ def do_record(payload, path):
         else:
             text, count = str(response or ""), None
         ok = count > 0 if isinstance(count, (int, float)) else bool(text.strip()) and not re.match(r"\s*no\b", text, re.I)
-        append_state(path, {
+        error = payload.get("error") or payload.get("tool_error") or ""
+        down = failed or bool(re.search(LSP_DOWN, text + " " + str(error), re.I))
+        rec = {
             "kind": "lsp", "op": tool_input.get("operation"), "file": norm(str(tool_input.get("filePath") or "")),
-            "line": tool_input.get("line"), "ok": bool(ok and not failed), "hits": lsp_hits(text),
-        })
+            "line": tool_input.get("line"), "ok": bool(ok and not down), "hits": [] if down else lsp_hits(text),
+        }
+        if down:
+            rec["down"] = True
+        append_state(path, rec)
     elif tool == "Agent" and str(tool_input.get("subagent_type") or "") == "code-scout" and not failed:
         append_state(path, {"kind": "scout"})
 

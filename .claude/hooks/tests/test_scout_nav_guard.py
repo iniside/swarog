@@ -295,6 +295,30 @@ class GateOpensAfterLsp(unittest.TestCase):
         self.assertFalse(read_state(aid)[0]["ok"])
         self.assertIsNone(gate(grep_tool(aid)))
 
+    def test_failed_workspace_symbol_opens_the_fallback(self):
+        aid = new_agent()
+        record(lsp(aid, "workspaceSymbol", "portal/src/main.rs", 1, "", event="PostToolUseFailure"))
+        rec = read_state(aid)[0]
+        self.assertFalse(rec["ok"])
+        self.assertTrue(rec["down"])
+        self.assertIsNone(gate(grep_tool(aid)))
+
+    def test_timeout_text_in_a_response_opens_the_fallback(self):
+        aid = new_agent()
+        record(lsp(aid, "workspaceSymbol", "portal/src/main.rs", 1,
+                   "Error performing workspaceSymbol: LSP request timed out (no response after 60000ms)", 1))
+        rec = read_state(aid)[0]
+        self.assertFalse(rec["ok"])
+        self.assertTrue(rec["down"])
+        self.assertEqual(rec["hits"], [])
+        self.assertIsNone(gate(bash(aid, "rg -trs foo")))
+
+    def test_successful_workspace_symbol_alone_keeps_the_gate(self):
+        aid = new_agent()
+        record(lsp(aid, "workspaceSymbol", "core/app/src/lib.rs", 1, WS_SYMBOL, 1))
+        self.assertNotIn("down", read_state(aid)[0])
+        self.assertEqual(gate(grep_tool(aid))["permissionDecision"], "deny")
+
     def test_lsp_of_another_agent_does_not_open_this_gate(self):
         record(lsp(new_agent(), "findReferences", "core/app/src/lib.rs", 1, FIND_REFS, 3))
         self.assertEqual(gate(grep_tool(new_agent()))["permissionDecision"], "deny")
@@ -605,6 +629,16 @@ class NavSearchGate(unittest.TestCase):
                 record(nav_lsp(aid, agent, "findReferences", "core/app/src/lib.rs", 67, FIND_REFS, 3))
                 self.assertEqual(read_state(aid)[-1]["kind"], "lsp")
                 self.assertIsNone(gate(nav_grep(aid, agent)))
+                self.assertIsNone(gate(nav_bash(aid, agent, "rg foo modules")))
+
+    def test_failed_lsp_opens_the_gate(self):
+        for agent in NAV_AGENTS:
+            with self.subTest(agent=agent):
+                aid = new_agent()
+                self.assert_nav_deny(gate(nav_grep(aid, agent)), agent)
+                p = as_agent(lsp(aid, "workspaceSymbol", "portal/src/main.rs", 1, "", event="PostToolUseFailure"), agent)
+                record(p)
+                self.assertTrue(read_state(aid)[-1]["down"])
                 self.assertIsNone(gate(nav_bash(aid, agent, "rg foo modules")))
 
     def test_code_scout_dispatch_opens_the_gate(self):
