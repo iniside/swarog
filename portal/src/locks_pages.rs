@@ -24,7 +24,7 @@ use crate::lore::RepositoryId;
 use crate::pages::{ago, rfc3339_ms, RepoView};
 use crate::review_pages::segment;
 use crate::session::Session;
-use crate::views::{initials, User};
+use crate::views::{initials, Names, User};
 use crate::Portal;
 
 /// The filters, in the order drawn.
@@ -101,10 +101,11 @@ fn href(base: &str, filter: &str, cursor: &str) -> String {
     format!("{base}?{}", query.finish())
 }
 
-/// The row of `lock` for the player `player_id` at `now` (Unix milliseconds).
-fn row(lock: Lock, player_id: &str, now: u64) -> Row {
+/// The row of `lock` for the player `player_id` at `now` (Unix milliseconds); an owner lore sent no handle for is
+/// named by `names`.
+fn row(lock: Lock, player_id: &str, names: &Names, now: u64) -> Row {
     let mine = is_mine(&lock, player_id);
-    let owner = if lock.owner_handle.is_empty() { lock.owner_id.clone() } else { lock.owner_handle };
+    let owner = if lock.owner_handle.is_empty() { names.of(&lock.owner_id) } else { lock.owner_handle };
     let since = lock.locked_at.as_deref().and_then(rfc3339_ms).map(|at| ago(at, now)).unwrap_or_default();
     Row {
         initials: initials(&owner),
@@ -137,6 +138,10 @@ async fn locks(
                 None
             }
         };
+        // The owners lore sent no handle for: their names are read once for the page.
+        let unnamed = listed.iter().flat_map(|page| &page.locks).filter(|lock| lock.owner_handle.is_empty());
+        let unnamed = unnamed.map(|lock| lock.owner_id.as_str());
+        let names = opened.accounts(&portal, Some(session.as_ref())).await.names(unnamed).await;
         let repo = opened.view(&portal);
         let base = format!("{}/locks", repo.href);
         let filters = FILTERS.iter().map(|(key, label)| FilterTab { label, href: href(&base, key, ""), on: *key == filter }).collect();
@@ -149,7 +154,7 @@ async fn locks(
                 let rows = listed
                     .locks
                     .into_iter()
-                    .map(|lock| row(lock, &session.player_id, now))
+                    .map(|lock| row(lock, &session.player_id, &names, now))
                     .filter(|row| match filter {
                         "mine" => row.mine,
                         "stale" => row.stale,
@@ -314,7 +319,8 @@ async fn my_locks(
                 merge_request: found.ok().flatten(),
                 repository,
                 repository_href,
-                lock: row(lock, &session.player_id, now),
+                // Every lock here is the viewer's own: one lore sent no handle for shows its id prefix, with no names read.
+                lock: row(lock, &session.player_id, &Names::default(), now),
             }
         })
         .collect();

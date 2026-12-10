@@ -1,10 +1,14 @@
 //! The page templates: one minijinja environment, HTML autoescape on every template, and
 //! the shell (sidebar, top bar, main area) taken from the portal mockups' common frame.
 
+use std::collections::{BTreeSet, HashMap};
+
 use minijinja::{context, AutoEscape, Environment, UndefinedBehavior, Value};
 use serde::Serialize;
 
 use crate::config::Config;
+use crate::gateway::Gateway;
+use crate::lore::RepositoryId;
 
 /// The signed-in user as the shell shows them, with the CSRF token its sign-out form posts.
 #[derive(Serialize)]
@@ -36,6 +40,54 @@ pub(crate) fn initials(name: &str) -> String {
         .take(2)
         .flat_map(char::to_uppercase)
         .collect()
+}
+
+/// The most ids one `lore.users` call names, the op's own bound: an id past it shows as its prefix.
+pub(crate) const USERS_CAP: usize = 256;
+
+/// How many leading characters of a player id stand for an account `lore.users` did not name.
+const ID_PREFIX: usize = 8;
+
+/// Where one page reads the account names of the player ids it shows: `lore.users` on `repository`, as the user
+/// whose access token is `bearer`. None when the page was opened with the anonymous client's token: the op takes a
+/// player's token, so no call is made.
+pub(crate) struct Accounts<'a> {
+    pub(crate) gateway: &'a Gateway,
+    pub(crate) bearer: Option<String>,
+    pub(crate) repository: RepositoryId,
+}
+
+impl Accounts<'_> {
+    /// The names of `ids`: one `lore.users` call for their distinct non-empty ones, the first [`USERS_CAP`]. With no
+    /// bearer or no id there is no call; a failed call is logged and names no one, never failing the page.
+    pub(crate) async fn names<'i>(&self, ids: impl IntoIterator<Item = &'i str>) -> Names {
+        let ids: BTreeSet<&str> = ids.into_iter().filter(|id| !id.is_empty()).collect();
+        let Some(bearer) = self.bearer.as_deref().filter(|_| !ids.is_empty()) else {
+            return Names::default();
+        };
+        let ids: Vec<&str> = ids.into_iter().take(USERS_CAP).collect();
+        match self.gateway.users(bearer, &self.repository, &ids).await {
+            Ok(accounts) => Names(accounts.into_iter().map(|account| (account.id, account.handle)).collect()),
+            Err(error) => {
+                tracing::warn!("the account names of repository {} could not be read: {error}", self.repository.hex());
+                Names::default()
+            }
+        }
+    }
+}
+
+/// Account handles by player id, as one `lore.users` call answered.
+#[derive(Default)]
+pub(crate) struct Names(HashMap<String, String>);
+
+impl Names {
+    /// The handle of the player `id`, else the first [`ID_PREFIX`] characters of `id`.
+    pub(crate) fn of(&self, id: &str) -> String {
+        match self.0.get(id) {
+            Some(handle) if !handle.is_empty() => handle.clone(),
+            _ => id.chars().take(ID_PREFIX).collect(),
+        }
+    }
 }
 
 /// The compiled templates.

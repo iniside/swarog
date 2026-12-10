@@ -15,6 +15,9 @@ use crate::lore::history::{Count, LinkChange};
 use crate::lore::{Listing, RepositoryId};
 use crate::views::Views;
 
+/// No account names: every author shows its id prefix.
+static NO_NAMES: std::sync::LazyLock<Names> = std::sync::LazyLock::new(Names::default);
+
 const NOW: u64 = 1_795_000_000_000;
 
 fn render(name: &str, model: &impl serde::Serialize) -> String {
@@ -100,6 +103,7 @@ fn the_history_page_groups_by_day_marks_head_and_merge_and_escapes() {
         more: true,
         first: true,
         path: Some("Content/<Maps>"),
+        names: &Names::default(),
         now_ms: NOW,
     });
     let page = render("history.html", &page);
@@ -121,6 +125,7 @@ fn the_history_page_groups_by_day_marks_head_and_merge_and_escapes() {
         more: false,
         first: false,
         path: None,
+        names: &Names::default(),
         now_ms: NOW,
     });
     let page = render("history.html", &empty);
@@ -150,7 +155,7 @@ fn revision_input<'a>(
     known: &'a [ListedRepository],
 ) -> RevisionInput<'a> {
     let deadline = Instant::now() + Duration::from_secs(3600);
-    RevisionInput { user: user(), repo: view(), revision, diff, reads, late: false, deadline, known, now_ms: NOW }
+    RevisionInput { user: user(), repo: view(), revision, diff, reads, late: false, deadline, known, names: &NO_NAMES, now_ms: NOW }
 }
 
 fn the_revision() -> Revision {
@@ -272,6 +277,12 @@ fn a_diff_past_a_row_cap_is_too_large_and_one_past_the_deadline_took_too_long() 
     assert!(!page.contains("too large to show"), "{page}");
 }
 
+/// The branches page of `inputs` against `main`, every author shown by id prefix, at `NOW`.
+fn branches_of(user: Option<User>, main: &Branch, inputs: &[BranchInput<'_>], cut: bool, late: bool) -> BranchesPage {
+    let names = Names::default();
+    pages_history::branches(BranchesInput { user, repo: view(), default: main, inputs, cut, late, names: &names, now_ms: NOW })
+}
+
 #[test]
 fn a_page_whose_reads_ran_late_says_loreserver_did_not_answer_in_time() {
     let revision = the_revision();
@@ -286,10 +297,10 @@ fn a_page_whose_reads_ran_late_says_loreserver_did_not_answer_in_time() {
 
     let main = branch(1, "main");
     let inputs = [BranchInput { branch: &main, head: None, divergence: None }];
-    let page = render("branches.html", &pages_history::branches(user(), view(), &main, &inputs, false, true, NOW));
+    let page = render("branches.html", &branches_of(user(), &main, &inputs, false, true));
     let banner = "Loreserver did not answer in time: some branches are shown without their head and movement.";
     assert!(page.contains(banner), "{page}");
-    let page = render("branches.html", &pages_history::branches(user(), view(), &main, &inputs, false, false, NOW));
+    let page = render("branches.html", &branches_of(user(), &main, &inputs, false, false));
     assert!(!page.contains("did not answer in time"), "{page}");
 }
 
@@ -319,7 +330,7 @@ fn the_branches_page_labels_since_fork_and_shows_none_for_an_unforked_branch() {
         BranchInput { branch: &feature, head: Some(&head), divergence: Some(moved) },
         BranchInput { branch: &other, head: None, divergence: None },
     ];
-    let model = pages_history::branches(user(), view(), &main, &inputs, true, false, NOW);
+    let model = branches_of(user(), &main, &inputs, true, false);
     let page = render("branches.html", &model);
     assert!(page.contains("Behind / ahead of") && page.contains("since fork"), "{page}");
     assert!(page.contains("feature/&lt;fog&gt;") && page.contains("Night &lt;fog&gt; density"), "{page}");
@@ -340,7 +351,7 @@ fn a_non_default_branch_links_its_compare_page_and_a_new_merge_request_and_the_d
         BranchInput { branch: &main, head: None, divergence: None },
         BranchInput { branch: &feature, head: None, divergence: None },
     ];
-    let model = pages_history::branches(user(), view(), &main, &inputs, false, false, NOW);
+    let model = branches_of(user(), &main, &inputs, false, false);
     let encoded = crate::merge_request_pages::query_value("feature/fog & rain");
     assert!(!encoded.contains(' ') && !encoded.contains('&'), "{encoded}");
     let compare = format!("{}/compare?base=main&amp;head={encoded}", href());
@@ -361,9 +372,9 @@ fn the_repository_header_offers_a_new_merge_request_to_a_signed_in_user_only() {
         BranchInput { branch: &feature, head: None, divergence: None },
     ];
     let button = format!(r#"<a class="btn primary" href="{}/compare">New merge request</a>"#, href());
-    let page = render("branches.html", &pages_history::branches(user(), view(), &main, &inputs, false, false, NOW));
+    let page = render("branches.html", &branches_of(user(), &main, &inputs, false, false));
     assert!(page.contains(&button), "{page}");
-    let page = render("branches.html", &pages_history::branches(None, view(), &main, &inputs, false, false, NOW));
+    let page = render("branches.html", &branches_of(None, &main, &inputs, false, false));
     assert!(!page.contains("New merge request"), "{page}");
     assert!(page.contains(">Compare</a>"), "{page}");
 }
@@ -371,7 +382,7 @@ fn the_repository_header_offers_a_new_merge_request_to_a_signed_in_user_only() {
 #[test]
 fn an_empty_branch_listing_spans_every_column() {
     let main = branch(1, "main");
-    let page = render("branches.html", &pages_history::branches(user(), view(), &main, &[], false, false, NOW));
+    let page = render("branches.html", &branches_of(user(), &main, &[], false, false));
     assert!(page.contains(r#"<td colspan="6" class="dim">No branches."#), "{page}");
     assert_eq!(page.matches("<th>").count(), 6, "{page}");
 }

@@ -18,7 +18,7 @@ use axum::Router;
 use lore_wire::lore::model::v1::{Address, Branch, BranchPoint, Fragment, Repository, RevisionIdentifier};
 use lore_wire::lore::thin_client::v1::revision_tree_request::Query as TreeAt;
 use lore_wire::lore::thin_client::v1::revision_tree_response::Payload;
-use lore_wire::lore::thin_client::v1::{NodeType, Revision, RevisionTreeResponse, TreeNode};
+use lore_wire::lore::thin_client::v1::{NodeType, Revision, RevisionTreeResponse, TreeNode, TreeRevision};
 use lore_wire::urc::model::Revision as ListedRevision;
 use tonic::codegen::Bytes;
 use tower::ServiceExt as _;
@@ -26,7 +26,7 @@ use tower::ServiceExt as _;
 use super::clean;
 use crate::auth::Timeouts;
 use crate::config;
-use crate::fake_gateway::FakeGateway;
+use crate::fake_gateway::{Call, FakeGateway};
 use crate::fake_issuer::{FakeIssuer, HANDLE, PLAYER_ID};
 use crate::lore::fake_lore::{FakeLore, Seen};
 use crate::lore::{LISTING_CAP, SCAN_BOUND};
@@ -681,4 +681,101 @@ async fn a_file_lock_lore_locks_does_not_find_is_unknown_on_a_page_that_still_an
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("Lock state unavailable"), "{body}");
     assert_eq!(lock_reads(&gateway), 1);
+}
+
+/// A player id lore attributes revisions to; its first 8 characters are what a page shows without a name.
+const MARTA: &str = "4f1c2a9e-0000-4000-8000-00000000marta";
+const MARTA_HANDLE: &str = "Marta#4242";
+
+/// [`forked`] with every revision authored by `MARTA` and a root level of `guide.md`, last changed by m1.
+fn authored() -> FakeLore {
+    let fake = forked();
+    let mut state = fake.state.lock().unwrap();
+    for revision in state.graph.values_mut() {
+        revision.created_by = MARTA.to_string();
+    }
+    for revision in state.revisions.values_mut() {
+        revision.created_by = MARTA.to_string();
+    }
+    let m1 = state.revisions[&sig("m1").to_vec()].clone();
+    let attribution = TreeRevision { index: 1, link_repository_index: 0, revision: Some(Box::new(m1)) };
+    let guide = TreeNode {
+        path: "guide.md".to_string(),
+        node_type: NodeType::File as i32,
+        address: Some(Address { hash: Bytes::from_static(&[7; 32]), context: Bytes::new() }),
+        last_revision_index: 1,
+        ..Default::default()
+    };
+    state.blobs.insert(vec![7; 32], (Fragment { flags: 0, size_payload: 6, size_content: 6 }, b"guide\n".to_vec()));
+    state.tree = vec![
+        RevisionTreeResponse { payload: Some(Payload::Revision(attribution)) },
+        RevisionTreeResponse { payload: Some(Payload::Node(guide)) },
+    ];
+    drop(state);
+    fake
+}
+
+/// The pages that name a revision's author: history, revision, branches, folder and file.
+fn authored_pages() -> [String; 5] {
+    [
+        format!("/r/{REPO}/history"),
+        format!("/r/{REPO}/rev/{}", hex(&sig("m1"))),
+        format!("/r/{REPO}/branches"),
+        format!("/r/{REPO}"),
+        format!("/r/{REPO}/blob/guide.md"),
+    ]
+}
+
+/// The `lore.users` calls `gateway` took.
+fn users_calls(gateway: &FakeGateway) -> Vec<Call> {
+    gateway.calls().into_iter().filter(|c| c.path == format!("/lore/repositories/{REPO}/users")).collect()
+}
+
+/// Opens each of [`authored_pages`] over [`authored`], through a gateway `lore_users` sets up: each answers 200 and
+/// costs exactly one `lore.users` call for the one author, with the session's token; the body of each page.
+async fn open_authored(lore_users: impl Fn(&mut crate::fake_gateway::State)) -> Vec<(String, String)> {
+    let issuer = FakeIssuer::start().await;
+    let fake = authored();
+    let gateway = &FakeGateway::over(&fake);
+    lore_users(&mut gateway.state.lock().unwrap());
+    let (app, session, _) = signed_in_over(&issuer, &fake, gateway, SCAN_BOUND).await;
+    let mut pages = Vec::new();
+    for path in authored_pages() {
+        let before = users_calls(gateway).len();
+        let (status, body) = page(&app, &path, &session).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        let calls = users_calls(gateway);
+        assert_eq!(calls.len(), before + 1, "{path}: one lore.users call per page");
+        let call = calls.last().unwrap();
+        assert_eq!(call.body, serde_json::json!({ "ids": [MARTA] }), "{path}: the distinct ids of the page");
+        assert!(call.bearer.as_deref().is_some_and(|b| b.starts_with("Bearer ")), "{path}: the session's token");
+        pages.push((path, body));
+    }
+    pages
+}
+
+#[tokio::test]
+async fn every_page_naming_a_revisions_author_shows_the_handle_lore_users_answers() {
+    let named = |state: &mut crate::fake_gateway::State| {
+        state.users = vec![serde_json::json!({ "id": MARTA, "handle": MARTA_HANDLE, "display_name": "Marta" })];
+    };
+    for (path, body) in open_authored(named).await {
+        assert!(body.contains(MARTA_HANDLE), "{path}: {body}");
+        assert!(!body.contains(&MARTA[..8]), "{path}: no id once named: {body}");
+    }
+}
+
+#[tokio::test]
+async fn an_author_lore_users_leaves_out_or_a_failed_call_shows_the_ids_first_eight_characters() {
+    let left_out = |_: &mut crate::fake_gateway::State| {};
+    let failing = |state: &mut crate::fake_gateway::State| {
+        state.users_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    };
+    let setups: [&dyn Fn(&mut crate::fake_gateway::State); 2] = [&left_out, &failing];
+    for setup in setups {
+        for (path, body) in open_authored(setup).await {
+            assert!(body.contains(&MARTA[..8]), "{path}: {body}");
+            assert!(!body.contains(MARTA) && !body.contains(MARTA_HANDLE), "{path}: {body}");
+        }
+    }
 }

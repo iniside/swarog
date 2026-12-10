@@ -31,8 +31,8 @@ use crate::{router, Portal};
 
 pub(crate) const REPO: &str = "0123456789abcdef0123456789abcdef";
 pub(crate) const OTHER: &str = "fedcba9876543210fedcba9876543210";
-const BOB: &str = "player-bob";
-const BOB_HANDLE: &str = "Bob#5678";
+pub(crate) const BOB: &str = "player-bob";
+pub(crate) const BOB_HANDLE: &str = "Bob#5678";
 
 pub(crate) struct Fixture {
     _issuer: FakeIssuer,
@@ -778,6 +778,31 @@ impl Fixture {
     }
 }
 
+impl Fixture {
+    /// Every revision of the fake's graph authored by the player `BOB`; `lore.users` names him `BOB_HANDLE` when
+    /// `named`, else leaves him out.
+    pub(crate) fn authored_by_bob(&self, named: bool) {
+        for revision in self.lore.state.lock().unwrap().graph.values_mut() {
+            revision.created_by = BOB.to_string();
+        }
+        if named {
+            self.gateway.state.lock().unwrap().users =
+                vec![json!({ "id": BOB, "handle": BOB_HANDLE, "display_name": "Bob" })];
+        }
+    }
+
+    /// The `lore.users` calls the gateway took: each has to ask for `BOB` alone, with the session's token.
+    pub(crate) fn users_calls(&self) -> usize {
+        let calls: Vec<_> =
+            self.gateway.calls().into_iter().filter(|c| c.path == format!("/lore/repositories/{REPO}/users")).collect();
+        for call in &calls {
+            assert_eq!(call.body, json!({ "ids": [BOB] }), "the page's distinct ids");
+            assert!(call.bearer.as_deref().is_some_and(|b| b.starts_with("Bearer ")), "the session's token");
+        }
+        calls.len()
+    }
+}
+
 /// The tab bar of a merge request page.
 pub(crate) fn tabs(body: &str) -> &str {
     let start = body.find(r#"<div class="tabs""#).expect("the page has its tabs");
@@ -804,6 +829,25 @@ async fn revisions_are_listed_newest_first_back_to_the_fork_point_each_linking_i
     let walked = f.lore.state.lock().unwrap().histories.clone();
     assert_eq!(walked.len(), 1, "one history read");
     assert_eq!((walked[0].source.clone(), walked[0].target.clone()), (Some(sig(5)), Some(sig(2))));
+}
+
+#[tokio::test]
+async fn each_revisions_author_is_named_by_one_lore_users_call_else_shown_by_id_prefix() {
+    for (named, failing) in [(true, false), (false, false), (false, true)] {
+        let f = fixture().await;
+        f.chain(2, 5);
+        f.source(5, Some(("main", 2)));
+        f.authored_by_bob(named);
+        if failing {
+            f.gateway.state.lock().unwrap().users_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+        }
+        let (status, body) = f.revisions().await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let shown = if named { BOB_HANDLE } else { &BOB[..8] };
+        let rows = &body[body.find(">Change 5</a>").expect("the revision rows")..];
+        assert!(rows.contains(shown) && !rows.contains(BOB), "{named} {failing}: {rows}");
+        assert_eq!(f.users_calls(), 1, "one lore.users call for the page");
+    }
 }
 
 #[tokio::test]
@@ -879,3 +923,4 @@ async fn both_pages_show_the_tabs_with_their_own_on() {
         assert_eq!((conversation_on, revisions_on), (on == "Conversation", on == "Revisions"), "{on}: {tabs}");
     }
 }
+

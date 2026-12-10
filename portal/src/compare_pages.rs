@@ -24,10 +24,10 @@ use crate::lore::BranchQuery;
 use crate::merge_box::{merge_diff, Mergeability, Mergeable, Unknown};
 use crate::merge_request_files::{build, compare_from, Built, Shown};
 use crate::merge_request_pages::query_value;
-use crate::merge_request_revisions::{fork_of, rows, source_history, Row};
+use crate::merge_request_revisions::{authors, fork_of, rows, source_history, Row};
 use crate::pages_history::{Diffs, FileDiff, FileRow, DIFF_CAP_LABEL, MAX_DIFFS};
 use crate::session::Session;
-use crate::views::User;
+use crate::views::{Accounts, User};
 use crate::Portal;
 
 pub(crate) fn routes() -> Router<Arc<Portal>> {
@@ -166,7 +166,8 @@ async fn view(
         match (resolved(base_read, &base), resolved(head_read, &head)) {
             (Ok(target), Ok(source)) => {
                 model.create = format!("{repo_href}/mr/new?base={}&head={}", query_value(&base), query_value(&head));
-                model = compared(repo, &target, &source, &repo_href, model).await;
+                let accounts = opened.accounts(&portal, Some(&session)).await;
+                model = compared(repo, &accounts, &target, &source, &repo_href, model).await;
             }
             (target, source) => {
                 model.base_notice = target.err().unwrap_or("");
@@ -180,7 +181,14 @@ async fn view(
 
 /// `model` with the comparison of `source` into `target`: the mergeability diff, the files diff with its content reads
 /// and one history read, all at once, each failing alone.
-async fn compared(repo: &Repo<'_>, target: &Branch, source: &Branch, repo_href: &str, model: ComparePage) -> ComparePage {
+async fn compared(
+    repo: &Repo<'_>,
+    accounts: &Accounts<'_>,
+    target: &Branch,
+    source: &Branch,
+    repo_href: &str,
+    model: ComparePage,
+) -> ComparePage {
     let deadline = tokio::time::Instant::now() + READS_TIME;
     let fork = fork_of(source, target);
     let forked = fork.is_some();
@@ -207,7 +215,8 @@ async fn compared(repo: &Repo<'_>, target: &Branch, source: &Branch, repo_href: 
     let model = match history {
         Ok(history) => {
             let revisions = Count { revisions: history.revisions.len(), more: history.more }.label();
-            ComparePage { rows: rows(&history, repo_href, now_ms()), revisions, ..model }
+            let names = authors(accounts, &history).await;
+            ComparePage { rows: rows(&history, repo_href, &names, now_ms()), revisions, ..model }
         }
         Err(error) => {
             tracing::warn!("the revisions of {:?} could not be read: {error}", source.name);

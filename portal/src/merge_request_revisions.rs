@@ -20,11 +20,11 @@ use crate::gateway::review::MergeRequest;
 use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{Count, History, HistoryQuery, HISTORY_PAGE};
 use crate::lore::RepositoryId;
-use crate::merge_request_pages::{head, read_merge_request, Head, Read};
+use crate::merge_request_pages::{head, read_merge_request, token, Head, Read};
 use crate::pages::{ago, encode_path};
 use crate::pages_history::{first_line, hex, unhex};
 use crate::session::Session;
-use crate::views::{initials, User};
+use crate::views::{initials, Accounts, Names, User};
 use crate::Portal;
 
 pub(crate) fn routes() -> Router<Arc<Portal>> {
@@ -92,20 +92,29 @@ pub(crate) async fn source_history(repo: &Repo<'_>, source: Option<&Branch>, hea
     repo.history(query).await
 }
 
-/// The rows of `history`, each linking its revision under `repo_href`; `now` dates them.
-pub(crate) fn rows(history: &History, repo_href: &str, now: u64) -> Vec<Row> {
+/// The rows of `history`, each linking its revision under `repo_href` and naming its author by `names`; `now` dates
+/// them.
+pub(crate) fn rows(history: &History, repo_href: &str, names: &Names, now: u64) -> Vec<Row> {
     history
         .revisions
         .iter()
-        .map(|revision| Row {
-            number: revision.number,
-            message: first_line(&revision.commit_message).to_string(),
-            href: format!("{repo_href}/rev/{}", hex(&revision.id)),
-            author: revision.created_by.clone(),
-            initials: initials(&revision.created_by),
-            when: ago(revision.timestamp, now),
+        .map(|revision| {
+            let author = names.of(&revision.created_by);
+            Row {
+                number: revision.number,
+                message: first_line(&revision.commit_message).to_string(),
+                href: format!("{repo_href}/rev/{}", hex(&revision.id)),
+                initials: initials(&author),
+                author,
+                when: ago(revision.timestamp, now),
+            }
         })
         .collect()
+}
+
+/// The names of the authors of `history`'s revisions, read once through `accounts`.
+pub(crate) async fn authors(accounts: &Accounts<'_>, history: &History) -> Names {
+    accounts.names(history.revisions.iter().map(|revision| revision.created_by.as_str())).await
 }
 
 /// The source's history from its head back to the fork point of its branches `ends`: one history read.
@@ -133,7 +142,8 @@ async fn view(
     let walked = walk(&portal, &session, repository, mr, &ends).await;
     let (rows, count, fork_unknown, failed) = match walked {
         Ok(Walk { history, forked }) => {
-            let rows = rows(&history, &repo_href, now);
+            let accounts = Accounts { gateway: &portal.gateway, bearer: Some(token(&session).await), repository };
+            let rows = rows(&history, &repo_href, &authors(&accounts, &history).await, now);
             let count = Count { revisions: history.revisions.len(), more: history.more }.label();
             (rows, count, !forked, false)
         }

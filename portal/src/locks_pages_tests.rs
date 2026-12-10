@@ -258,13 +258,52 @@ async fn a_signed_in_user_with_no_grant_on_a_public_repository_reads_its_locks_t
 }
 
 #[tokio::test]
-async fn an_owner_without_a_handle_shows_the_owner_id_and_the_viewers_own_lock_says_so() {
+async fn an_owner_without_a_handle_lore_users_leaves_out_shows_the_ids_prefix_and_the_viewers_own_lock_says_so() {
     let f = fixture(three()).await;
     let (_, page) = f.page(&format!("/r/{REPO}/locks")).await;
-    assert!(page.contains(&format!("{OPERATOR}</span>")), "{page}");
+    assert!(page.contains(&format!("{}</span>", &OPERATOR[..8])) && !page.contains(OPERATOR), "{page}");
     assert!(page.contains("Bob#5678</span>"), "{page}");
     assert!(page.contains(&format!("{HANDLE} (you)</span>")), "{page}");
     assert!(!page.contains("Bob#5678 (you)"), "{page}");
+}
+
+/// The `lore.users` calls the gateway took.
+fn users_calls(f: &Fixture) -> Vec<Call> {
+    f.gateway.calls().into_iter().filter(|c| c.path == format!("/lore/repositories/{REPO}/users")).collect()
+}
+
+#[tokio::test]
+async fn an_owner_without_a_handle_is_named_by_one_lore_users_call_for_the_unnamed_owners_alone() {
+    let mut locks = three();
+    locks.push(lock("Second.umap", "main", (OPERATOR, ""), false));
+    let f = fixture(locks).await;
+    f.gateway.state.lock().unwrap().users =
+        vec![json!({ "id": OPERATOR, "handle": "Operator#0007", "display_name": "Operator" })];
+    let (status, page) = f.page(&format!("/r/{REPO}/locks")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page.matches("Operator#0007</span>").count(), 2, "{page}");
+    assert!(!page.contains(&OPERATOR[..8]), "{page}");
+    let calls = users_calls(&f);
+    assert_eq!(calls.len(), 1, "one lore.users call for the page");
+    assert_eq!(calls[0].body, json!({ "ids": [OPERATOR] }), "only the owners lore sent no handle for, once each");
+}
+
+#[tokio::test]
+async fn a_failed_lore_users_call_shows_the_ids_prefix_and_the_page_still_answers() {
+    let f = fixture(three()).await;
+    f.gateway.state.lock().unwrap().users_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    let (status, page) = f.page(&format!("/r/{REPO}/locks")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(&format!("{}</span>", &OPERATOR[..8])), "{page}");
+    assert_eq!(users_calls(&f).len(), 1);
+}
+
+#[tokio::test]
+async fn a_page_whose_owners_all_have_handles_reads_no_names() {
+    let f = fixture(vec![lock("Bobs.umap", "main", bob(), false)]).await;
+    let (status, page) = f.page(&format!("/r/{REPO}/locks")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(users_calls(&f).is_empty());
 }
 
 #[tokio::test]

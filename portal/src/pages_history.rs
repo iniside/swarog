@@ -17,7 +17,7 @@ use crate::lore::linked::Link;
 use crate::lore::{ListedRepository, LISTING_CAP};
 use crate::merge_request_pages::{query_value, Thread};
 use crate::pages::{ago, size, RepoView};
-use crate::views::{initials, User};
+use crate::views::{initials, Names, User};
 
 /// The number a "cut at" note names for a diff.
 pub(crate) const DIFF_CAP_LABEL: &str = "1,000";
@@ -136,12 +136,14 @@ pub(crate) struct HistoryInput<'a> {
     /// The first page: its first revision is the branch's head.
     pub(crate) first: bool,
     pub(crate) path: Option<&'a str>,
+    /// The account names of the revisions' authors.
+    pub(crate) names: &'a Names,
     pub(crate) now_ms: u64,
 }
 
 /// The history page over one page of a branch's revisions, newest first, grouped by day.
 pub(crate) fn history(input: HistoryInput<'_>) -> HistoryPage {
-    let HistoryInput { user, repo, revisions, more, first, path, now_ms } = input;
+    let HistoryInput { user, repo, revisions, more, first, path, names, now_ms } = input;
     let mut days: Vec<Day> = Vec::new();
     for (index, revision) in revisions.iter().enumerate() {
         let label = day_label(revision.timestamp, now_ms);
@@ -154,8 +156,8 @@ pub(crate) fn history(input: HistoryInput<'_>) -> HistoryPage {
             message: first_line(&revision.commit_message).to_string(),
             href: format!("{}/rev/{}", repo.href, hex(&revision.id)),
             head: first && index == 0,
-            initials: initials(&revision.created_by),
-            author: revision.created_by.clone(),
+            initials: initials(&names.of(&revision.created_by)),
+            author: names.of(&revision.created_by),
             number: revision.number,
         };
         if let Some(day) = days.last_mut() {
@@ -327,6 +329,8 @@ pub(crate) struct RevisionInput<'a> {
     /// When the line diffs give up: a file not diffed by then says its diff took too long.
     pub(crate) deadline: Instant,
     pub(crate) known: &'a [ListedRepository],
+    /// The account name of the revision's author.
+    pub(crate) names: &'a Names,
     pub(crate) now_ms: u64,
 }
 
@@ -599,7 +603,7 @@ pub(crate) fn diffs(changes: &[&DiffChange], reads: &[(Read, Read)], deadline: I
 
 /// The revision page: its header, the changed files and a diff of each of the first [`MAX_DIFFS`].
 pub(crate) fn revision(input: RevisionInput<'_>) -> RevisionPage {
-    let RevisionInput { user, repo, revision, diff, reads, late, deadline, known, now_ms } = input;
+    let RevisionInput { user, repo, revision, diff, reads, late, deadline, known, names, now_ms } = input;
     let changes = diff.map(file_changes).unwrap_or_default();
     let Diffs { diffs, files, added, removed } = diffs(&changes, &reads, deadline);
     let links = diff
@@ -613,8 +617,8 @@ pub(crate) fn revision(input: RevisionInput<'_>) -> RevisionPage {
         title: format!("rev:{}", revision.number),
         number: revision.number,
         body: body.map(str::to_string),
-        initials: initials(&revision.created_by),
-        author: revision.created_by.clone(),
+        initials: initials(&names.of(&revision.created_by)),
+        author: names.of(&revision.created_by),
         committed: ago(revision.timestamp, now_ms),
         stamp: format!("{} {} UTC", date(revision.timestamp), clock(revision.timestamp)),
         merge: revision.parent_other.is_some(),
@@ -645,6 +649,21 @@ pub(crate) struct BranchInput<'a> {
     pub(crate) branch: &'a Branch,
     pub(crate) head: Option<&'a Revision>,
     pub(crate) divergence: Option<Divergence>,
+}
+
+/// What the branches page is built from.
+pub(crate) struct BranchesInput<'a> {
+    pub(crate) user: Option<User>,
+    pub(crate) repo: RepoView,
+    pub(crate) default: &'a Branch,
+    pub(crate) inputs: &'a [BranchInput<'a>],
+    /// The branch listing was cut.
+    pub(crate) cut: bool,
+    /// The reads stopped at the page's deadline.
+    pub(crate) late: bool,
+    /// The account names of the heads' authors.
+    pub(crate) names: &'a Names,
+    pub(crate) now_ms: u64,
 }
 
 #[derive(Serialize)]
@@ -701,15 +720,8 @@ fn bar(count: usize) -> u32 {
 
 /// The branches page; ahead/behind are "since fork" (D11 Q15) and absent for a branch not forked
 /// from the default branch. `late` when the reads stopped at the page's deadline.
-pub(crate) fn branches(
-    user: Option<User>,
-    repo: RepoView,
-    default: &Branch,
-    inputs: &[BranchInput<'_>],
-    cut: bool,
-    late: bool,
-    now_ms: u64,
-) -> BranchesPage {
+pub(crate) fn branches(input: BranchesInput<'_>) -> BranchesPage {
+    let BranchesInput { user, repo, default, inputs, cut, late, names, now_ms } = input;
     let rows = inputs
         .iter()
         .map(|input| {
@@ -732,8 +744,8 @@ pub(crate) fn branches(
                     number: r.number,
                     href: format!("{}/rev/{}", repo.href, hex(&r.signature)),
                     message: first_line(&r.commit_message).to_string(),
-                    initials: initials(&r.created_by),
-                    author: r.created_by.clone(),
+                    initials: initials(&names.of(&r.created_by)),
+                    author: names.of(&r.created_by),
                     when: ago(r.timestamp, now_ms),
                 }),
                 ab: input.divergence.map(|d| Ab {

@@ -153,6 +153,20 @@ pub(crate) struct LockPage {
     pub(crate) next: String,
 }
 
+/// One account `lore.users` named (`loreapi::User`); its display name is not shown.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Account {
+    pub(crate) id: String,
+    #[serde(default)]
+    pub(crate) handle: String,
+}
+
+/// The answer of `lore.users`.
+#[derive(Deserialize)]
+struct Accounts {
+    users: Vec<Account>,
+}
+
 /// The `limit` of one `lore.locks` page: the op's own clamp.
 pub(crate) const LOCK_PAGE: u32 = 100;
 
@@ -352,6 +366,14 @@ impl Gateway {
         };
         let body = serde_json::json!({ "branch": branch, "cursor": cursor, "limit": LOCK_PAGE });
         self.call(&path, bearer, &body).await
+    }
+
+    /// The accounts of the players `ids` (at most 256) on repository `id` (`lore.users`), as the user whose access
+    /// token is `bearer`; an id no account has is left out. NotFound when the user cannot read the repository.
+    pub(crate) async fn users(&self, bearer: &str, id: &RepositoryId, ids: &[&str]) -> Result<Vec<Account>, OpError> {
+        let path = format!("lore/repositories/{}/users", id.hex());
+        let accounts: Accounts = self.call(&path, Some(bearer), &serde_json::json!({ "ids": ids })).await?;
+        Ok(accounts.users)
     }
 
     /// The page after `cursor` (empty: the first) of the locks the user whose access token is `bearer` holds, in

@@ -54,7 +54,7 @@ fails startup. A blank value counts as unset.
 | `PORTAL_PUBLIC_CLIENT_ID`, `PORTAL_PUBLIC_CLIENT_SECRET` | Optional, both or neither (one alone fails startup). The anonymous client's id and secret at the issuer (`client_credentials`); set, they open browsing to visitors without a session. The secret comes from the environment only; never logged. |
 | `PORTAL_DEPLOYMENT_NAME` | Optional. The deployment's name on the sign-in page and in the shell; unset shows "—". |
 | `PORTAL_GATEWAY_URL` | **Required.** The base URL of Swarog's gateway, whose lore and review player ops (`POST /lore/...`, `api/lore/api/src/lib.rs`; `POST /review/...`, `api/review/api/src/lib.rs`) the portal calls with the signed-in user's access token. |
-| `PORTAL_API_KEY` | **Required.** The API key the portal sends as `X-Api-Key` on every gateway call; its role's policy names the lore player ops (`lore.list`, `lore.publicList`, `lore.create`, `lore.delete`, `lore.members`, `lore.addMember`, `lore.changeMember`, `lore.removeMember`, `lore.protect`, `lore.setVisibility`, `lore.locks`, `lore.myLocks`, `lore.publicLocks`), every review player op (`review.list` through `review.reopen`, thirteen) and `notifications.list`, `notifications.markRead`, `notifications.markAllRead` (not `delete`). From the environment only; never logged. |
+| `PORTAL_API_KEY` | **Required.** The API key the portal sends as `X-Api-Key` on every gateway call; its role's policy names the lore player ops (`lore.list`, `lore.publicList`, `lore.create`, `lore.delete`, `lore.members`, `lore.addMember`, `lore.changeMember`, `lore.removeMember`, `lore.protect`, `lore.setVisibility`, `lore.locks`, `lore.myLocks`, `lore.publicLocks`, `lore.users`), every review player op (`review.list` through `review.reopen`, thirteen) and `notifications.list`, `notifications.markRead`, `notifications.markAllRead` (not `delete`). From the environment only; never logged. |
 
 ## Client registration
 
@@ -138,5 +138,10 @@ expires.
   The owner is shown by handle only (a signed-out read gets the handle, never the player id); a lock whose owner has no
   handle shows a bare "Locked".
   Lock and release and per-line attribution are not built.
+- Revision authors (history, revision, branches, folder and file pages, a merge request's Revisions tab, the compare
+  page) and, on the locks page, a lock owner lore sent no handle for are shown by handle: one `lore.users` call per
+  page for its distinct player ids, with the signed-in user's token. An id it does not name, a failed call, or a
+  page opened with the anonymous token (no call: the op takes a player's token) shows the id's first 8 characters;
+  the page never fails on it.
 
 Open work: [docs/todo/lore.md](../todo/lore.md).

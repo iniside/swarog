@@ -10,7 +10,9 @@ use lore_wire::lore::thin_client::v1::{Action, DiffChange, NodeType, RevisionDif
 use tonic::codegen::Bytes;
 
 use crate::lore::history::DIFF_CAP;
-use crate::merge_request_pages::tests::{branch_id, change, conflict, fixture, linked_conflict, sig, Fixture, OTHER, REPO};
+use crate::merge_request_pages::tests::{
+    branch_id, change, conflict, fixture, linked_conflict, sig, Fixture, BOB, BOB_HANDLE, OTHER, REPO,
+};
 
 /// `text` as the templates write it into an attribute: `&` and `/` escaped.
 fn attr(text: &str) -> String {
@@ -58,6 +60,22 @@ async fn two_branches_show_a_clean_merge_their_files_and_the_revisions_since_the
     assert!(!body.contains("fork point unknown"), "{body}");
     let histories = f.lore.state.lock().unwrap().histories.clone();
     assert_eq!(histories.len(), 1, "one history read");
+}
+
+#[tokio::test]
+async fn each_revisions_author_is_named_by_one_lore_users_call_else_shown_by_id_prefix() {
+    for (named, failing) in [(true, false), (false, false), (false, true)] {
+        let f = setup("topic").await;
+        f.authored_by_bob(named);
+        if failing {
+            f.gateway.state.lock().unwrap().users_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+        }
+        let (status, body) = f.compare("base=main&head=topic").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let shown = if named { BOB_HANDLE } else { &BOB[..8] };
+        assert!(body.contains(shown) && !body.contains(BOB), "{named} {failing}: {body}");
+        assert_eq!(f.users_calls(), 1, "one lore.users call for the page");
+    }
 }
 
 #[tokio::test]

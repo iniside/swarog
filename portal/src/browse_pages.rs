@@ -26,7 +26,7 @@ use crate::history_pages;
 use crate::merge_request_pages::token;
 use crate::pages::{self, FileInput, FolderInput, RepoView, StateKind};
 use crate::session::Session;
-use crate::views::User;
+use crate::views::{Accounts, User};
 use crate::Portal;
 
 /// The browse routes, behind the session layer `main` picks.
@@ -281,6 +281,12 @@ impl Opened<'_> {
         }
     }
 
+    /// Where the page reads the account names it shows, as [`Opened::bearer`]: a page opened with the anonymous
+    /// client's token reads none.
+    pub(crate) async fn accounts<'p>(&self, portal: &'p Portal, session: Option<&Session>) -> Accounts<'p> {
+        Accounts { gateway: &portal.gateway, bearer: self.bearer(session).await, repository: self.listed.id }
+    }
+
     /// Whether the anonymous client's list names the repository: the visibility the page shows.
     pub(crate) fn public(&self) -> bool {
         self.listed.public
@@ -415,6 +421,7 @@ async fn folder_page(portal: &Portal, session: Option<&Session>, id: &str, folde
                 Err(error) => tracing::warn!("the README could not be read: {error}"),
             }
         }
+        let names = opened.accounts(portal, session).await.names(pages::authors(&tree)).await;
         let page = pages::files(FolderInput {
             user: signed_in(portal, session).await,
             repo: opened.view(portal),
@@ -423,6 +430,7 @@ async fn folder_page(portal: &Portal, session: Option<&Session>, id: &str, folde
             known: &opened.known,
             readme_node,
             readme: readme.as_deref(),
+            names: &names,
             now_ms: now_ms(),
         });
         Ok(Built::Files(if folder.is_empty() { "repo-files.html" } else { "repo-folder.html" }, page))
@@ -475,12 +483,14 @@ async fn file(
         }
         let address = node.address.clone().ok_or_else(|| BrowseError::Failed("a file node has no address".into()))?;
         let content = opened.repo.content(address).await?;
+        let names = opened.accounts(&portal, session.as_deref()).await.names(pages::author_of(tree, node)).await;
         let input = FileInput {
             user: signed_in(&portal, session.as_deref()).await,
             repo: opened.view(&portal),
             path: &path,
             tree,
             node,
+            names: &names,
             now_ms: now_ms(),
         };
         let reason = match content {

@@ -19,7 +19,7 @@ use crate::browse_pages::{failed, now_ms, open, page, signed_in};
 use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{HistoryQuery, RevisionRef};
 use crate::pages_history::{
-    self, BranchInput, HistoryInput, Read, RevisionInput, DIFF_TIME, MAX_BRANCH_DETAIL, MAX_DIFFS,
+    self, BranchInput, BranchesInput, HistoryInput, Read, RevisionInput, DIFF_TIME, MAX_BRANCH_DETAIL, MAX_DIFFS,
 };
 use crate::session::Session;
 use crate::Portal;
@@ -97,6 +97,8 @@ async fn history(
                 limit: PAGE,
             })
             .await?;
+        let authors = listed.revisions.iter().map(|r| r.created_by.as_str());
+        let names = opened.accounts(&portal, session.as_deref()).await.names(authors).await;
         Ok::<_, BrowseError>(pages_history::history(HistoryInput {
             user: signed_in(&portal, session.as_deref()).await,
             repo: opened.view(&portal),
@@ -104,6 +106,7 @@ async fn history(
             more: listed.more,
             first,
             path: params.path.as_deref().filter(|p| !p.is_empty()),
+            names: &names,
             now_ms: now_ms(),
         }))
     }
@@ -163,7 +166,8 @@ async fn revision(
                 )
             })
             .collect();
-        let (reads, late) = gather(pairs, deadline).await;
+        let accounts = opened.accounts(&portal, session.as_deref()).await;
+        let ((reads, late), names) = tokio::join!(gather(pairs, deadline), accounts.names([revision.created_by.as_str()]));
         let (user, repo, known) = (signed_in(&portal, session.as_deref()).await, opened.view(&portal), opened.known.clone());
         // The line diffs are CPU work bounded by DIFF_TIME: off the runtime's worker threads.
         let page = tokio::task::spawn_blocking(move || {
@@ -176,6 +180,7 @@ async fn revision(
                 late,
                 deadline: std::time::Instant::now() + DIFF_TIME,
                 known: &known,
+                names: &names,
                 now_ms: now_ms(),
             })
         });
@@ -233,15 +238,18 @@ async fn branches(
             .zip(&details)
             .map(|(branch, (head, divergence))| BranchInput { branch, head: head.as_ref(), divergence: *divergence })
             .collect::<Vec<_>>();
-        Ok::<_, BrowseError>(pages_history::branches(
-            signed_in(&portal, session.as_deref()).await,
-            opened.view(&portal),
-            &opened.default_branch,
-            &inputs,
-            opened.branches.cut,
+        let authors = details.iter().filter_map(|(head, _)| head.as_ref()).map(|r| r.created_by.as_str());
+        let names = opened.accounts(&portal, session.as_deref()).await.names(authors).await;
+        Ok::<_, BrowseError>(pages_history::branches(BranchesInput {
+            user: signed_in(&portal, session.as_deref()).await,
+            repo: opened.view(&portal),
+            default: &opened.default_branch,
+            inputs: &inputs,
+            cut: opened.branches.cut,
             late,
-            now_ms(),
-        ))
+            names: &names,
+            now_ms: now_ms(),
+        }))
     }
     .await;
     match built {

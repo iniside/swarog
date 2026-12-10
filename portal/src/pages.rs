@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use crate::gateway::{is_mine, Lock};
 use crate::lore::{ListedRepository, Listing, Tree, TreeEntry, LISTING_CAP};
-use crate::views::{initials, User};
+use crate::views::{initials, Names, User};
 
 /// The page templates, registered next to the shell and the sign-in page.
 pub(crate) const TEMPLATES: [(&str, &str); 29] = [
@@ -299,12 +299,13 @@ pub(crate) struct LastChange {
     href: Option<String>,
 }
 
-fn last_change(revision: &Revision, now_ms: u64, repo_href: &str) -> LastChange {
+fn last_change(revision: &Revision, now_ms: u64, repo_href: &str, names: &Names) -> LastChange {
+    let author = names.of(&revision.created_by);
     LastChange {
         href: (!revision.signature.is_empty())
             .then(|| format!("{repo_href}/rev/{}", crate::pages_history::hex(&revision.signature))),
-        initials: initials(&revision.created_by),
-        author: revision.created_by.clone(),
+        initials: initials(&author),
+        author,
         message: revision.commit_message.clone(),
         number: revision.number,
         when: ago(revision.timestamp, now_ms),
@@ -320,6 +321,20 @@ fn revision_of<'a>(tree: &'a Tree, node: &TreeNode) -> Option<&'a Revision> {
         .iter()
         .find(|r| r.index == node.last_revision_index && r.link_repository_index == 0)
         .and_then(|r| r.revision.as_deref())
+}
+
+/// The authors (player ids) of the revisions `tree` attributes its nodes to: whose names a folder page shows.
+pub(crate) fn authors(tree: &Tree) -> impl Iterator<Item = &str> {
+    tree.revisions
+        .iter()
+        .filter(|r| r.link_repository_index == 0)
+        .filter_map(|r| r.revision.as_deref())
+        .map(|r| r.created_by.as_str())
+}
+
+/// The author (player id) of the revision that last changed `node` of `tree`: whose name a file page shows.
+pub(crate) fn author_of<'a>(tree: &'a Tree, node: &TreeNode) -> Option<&'a str> {
+    revision_of(tree, node).map(|r| r.created_by.as_str())
 }
 
 /// Whether `node` is the file or the folder at `path`.
@@ -418,12 +433,14 @@ pub(crate) struct FolderInput<'a> {
     pub(crate) readme_node: Option<&'a TreeNode>,
     /// The README's markdown source, when the folder has one and it read as text.
     pub(crate) readme: Option<&'a str>,
+    /// The account names of the [`authors`] of `tree`.
+    pub(crate) names: &'a Names,
     pub(crate) now_ms: u64,
 }
 
 /// The folder page (`repo-files.html` at the root, `repo-folder.html` below it).
 pub(crate) fn files(input: FolderInput<'_>) -> FilesPage {
-    let FolderInput { user, repo, folder, tree, known, readme_node, readme, now_ms } = input;
+    let FolderInput { user, repo, folder, tree, known, readme_node, readme, names, now_ms } = input;
     let mut rows = Vec::new();
     for entry in &tree.listing.entries {
         rows.push(match entry {
@@ -436,7 +453,7 @@ pub(crate) fn files(input: FolderInput<'_>) -> FilesPage {
                     href: Some(format!("{}/{route}/{}", repo.href, encode_path(&node.path))),
                     unnamed_link: false,
                     target: None,
-                    revision: revision_of(tree, node).map(|r| last_change(r, now_ms, &repo.href)),
+                    revision: revision_of(tree, node).map(|r| last_change(r, now_ms, &repo.href, names)),
                     size: Some(size(node.size)),
                 }
             }
@@ -466,7 +483,7 @@ pub(crate) fn files(input: FolderInput<'_>) -> FilesPage {
         .filter(|r| r.link_repository_index == 0)
         .filter_map(|r| r.revision.as_deref())
         .max_by_key(|r| (r.timestamp, r.number))
-        .map(|r| last_change(r, now_ms, &repo.href));
+        .map(|r| last_change(r, now_ms, &repo.href, names));
     let up = (!folder.is_empty()).then(|| match folder.rsplit_once('/') {
         Some((parent, _)) => format!("{}/tree/{}", repo.href, encode_path(parent)),
         None => repo.href.clone(),
@@ -572,6 +589,8 @@ pub(crate) struct FileInput<'a> {
     /// The folder level that holds the file, read with attribution.
     pub(crate) tree: &'a Tree,
     pub(crate) node: &'a TreeNode,
+    /// The account name of the file's [`author_of`].
+    pub(crate) names: &'a Names,
     pub(crate) now_ms: u64,
 }
 
@@ -579,7 +598,7 @@ impl FileInput<'_> {
     fn parts(&self) -> (Vec<Crumb>, String, String, Option<LastChange>) {
         let folder = self.path.rsplit_once('/').map_or("", |(folder, _)| folder);
         let history = format!("{}/history?path={}", self.repo.href, encode_path(self.path));
-        let last = revision_of(self.tree, self.node).map(|r| last_change(r, self.now_ms, &self.repo.href));
+        let last = revision_of(self.tree, self.node).map(|r| last_change(r, self.now_ms, &self.repo.href, self.names));
         (crumbs(&self.repo, folder), base_name(self.path).to_string(), history, last)
     }
 }

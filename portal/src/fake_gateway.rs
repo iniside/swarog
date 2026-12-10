@@ -6,7 +6,7 @@
 //! writes `POST /lore/repositories/{id}/members`, `.../members/change` and `.../members/remove`
 //! (`lore.addMember`, `lore.changeMember`, `lore.removeMember`), `.../protect` (`lore.protect`),
 //! `.../visibility` (`lore.setVisibility`), `.../locks/list` (`lore.locks`) and
-//! `POST /lore/public/repositories/{id}/locks/list` (`lore.publicLocks`), `POST /lore/my-locks/list` (`lore.myLocks`), the fourteen review ops (`review`) and the inbox ops (`inbox`). It records each call's path, `X-Api-Key`, bearer and body, and can answer every
+//! `POST /lore/public/repositories/{id}/locks/list` (`lore.publicLocks`), `POST /lore/my-locks/list` (`lore.myLocks`), `.../users` (`lore.users`), the fourteen review ops (`review`) and the inbox ops (`inbox`). It records each call's path, `X-Api-Key`, bearer and body, and can answer every
 //! call, or only the writes, with one status instead. A call no route takes is recorded too and answered 404.
 
 use std::net::SocketAddr;
@@ -59,6 +59,10 @@ pub(crate) struct State {
     pub(crate) locks: Vec<serde_json::Value>,
     /// `lore.locks` answers this status, with `body` as its text.
     pub(crate) locks_status: Option<(StatusCode, String)>,
+    /// The accounts `lore.users` knows (`id`, `handle`, `display_name`); it answers those whose `id` the request names.
+    pub(crate) users: Vec<serde_json::Value>,
+    /// `lore.users` answers this status, with `body` as its text.
+    pub(crate) users_status: Option<(StatusCode, String)>,
     /// `notifications.list` answers this status, with `body` as its text.
     pub(crate) inbox_list_status: Option<(StatusCode, String)>,
     /// `review.list` and `review.openCounts` answer this status, with `body` as its text.
@@ -103,6 +107,7 @@ impl FakeGateway {
             .route("/lore/repositories/{id}/protect", post(write))
             .route("/lore/repositories/{id}/visibility", post(write))
             .route("/lore/repositories/{id}/locks/list", post(locks))
+            .route("/lore/repositories/{id}/users", post(users))
             .route("/lore/public/repositories/{id}/locks/list", post(public_locks))
             .route("/lore/my-locks/list", post(my_locks))
             .merge(review::routes())
@@ -234,6 +239,23 @@ async fn locks(
     }
     let rows = on_branch(&fake, &body);
     page(&fake, rows, &body, "locks")
+}
+
+/// `lore.users`: the `users` whose `id` the request's `ids` names, or `users_status`.
+async fn users(
+    Extract(fake): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let status = record(&fake, format!("/lore/repositories/{id}/users"), &headers, &body);
+    let state = fake.state.lock().unwrap();
+    if let Some((status, text)) = status.or(state.users_status.clone()) {
+        return (status, text).into_response();
+    }
+    let asked = body["ids"].as_array().cloned().unwrap_or_default();
+    let users: Vec<_> = state.users.iter().filter(|user| asked.contains(&user["id"])).cloned().collect();
+    Json(serde_json::json!({ "users": users })).into_response()
 }
 
 /// The rows of `locks` on the branch the request `body` names; every row for an empty or missing branch.
