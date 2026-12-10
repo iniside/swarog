@@ -1,0 +1,22 @@
+---
+name: hetzner-test-host
+description: "Lore test host (ssh hetzner): native Swarog profile-lore + portal behind Caddy; how to update and redeploy; what not to touch"
+metadata:
+  node_type: memory
+  type: project
+  originSessionId: 06be09ba-8f1e-4914-b67f-956ac1ccf67e
+  modified: 2026-12-10T13:42:35.365Z
+---
+
+Host: `ssh hetzner` (159.69.137.186), CentOS Stream 10. Live test host for Lore; set up 2026-12-08 by the lore-deploy-installer plan.
+
+- systemd units: swarog, swarog-portal, swarog-caddy, loreserver (v0.15.0; old binary kept as /usr/local/bin/loreserver-0.14.0).
+- Caddy 443: lore.arcx.dev -> portal 127.0.0.1:8081, swarog.arcx.dev -> Swarog 127.0.0.1:8080. Cloudflare DNS only, IPv4 only.
+- Config /etc/swarog/{swarog.env,install.conf,portal.env,bridge.env}; binaries /opt/swarog/bin.
+- Source /opt/swarog-src is not git: update with `git archive HEAD <files> | ssh hetzner "tar -x -C /opt/swarog-src"`, build there with `~/.cargo/bin/cargo build --release -p <crate>`.
+- **Redeploy builds the host's profile:** read SWAROG_FEATURES in /etc/swarog/swarog.env; here `--no-default-features --features profile-lore`, never the default full monolith.
+- Postgres = Docker container swarog-postgres-1, db swarog. loreserver gRPC plaintext http://127.0.0.1:41337 (41339 = HTTP health; v0.15 logs 14 harmless opentelemetry errors at start).
+- Debug the portal with `journalctl -u swarog-portal`.
+- Admin password in /root/swarog-admin.pw. Test players iniside@test.local / reader@test.local, password qwerty (owner allowed sharing).
+
+**How to apply:** ask before stopping or deleting anything on the host. Leave alone: p4d (1666), forgejo (3000), the old /opt/swarog compose tree and old DB (owner: no cleanup), the loadgen nft table `inet swarog_loadgen` and /opt/swarog-loadgen. Open ports stay open by owner choice. Related: [[lore-integration-decisions]].
