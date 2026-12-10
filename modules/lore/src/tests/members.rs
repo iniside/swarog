@@ -12,7 +12,7 @@ use crate::members::{
 };
 use crate::player::LorePlayer;
 use crate::service::{Service, READ};
-use crate::store::{Store, MEMBERS_LOCK_NS};
+use crate::store::Store;
 use accountsapi::Directory;
 use authzapi::{AuthzQuery, AuthzWrite, GrantsPage, CREATOR_ROLE};
 use loreapi::{Member, Members, Player, MAX_HANDLE_BYTES, MAX_PLAYER_ID_BYTES, MAX_ROLE_BYTES};
@@ -30,7 +30,9 @@ type CheckedRevoke = (String, String, String);
 /// Authz over stored roles: `actions` answers the actions of the principal's global role and of its
 /// role on the resource, `holders` the grants on the resource and the global roles (flagged
 /// `global`), `grant_checked` and `revoke_checked` write as authz does, after applying an
-/// [`MemberAuthz::interfere`] grant or a [`MemberAuthz::drop_before_write`] drop first. Each principal is keyed by [`who`]. Also accounts'
+/// [`MemberAuthz::interfere`] grant or a [`MemberAuthz::drop_before_write`] drop first, and refuse
+/// with [`authzapi::LAST_HOLDER`] as authz does a write given `keep` that leaves no player holding
+/// that action on the resource where one did. Each principal is keyed by [`who`]. Also accounts'
 /// player directory over `players` (id, handle).
 #[derive(Default)]
 struct MemberAuthz {
@@ -39,6 +41,8 @@ struct MemberAuthz {
     on: Mutex<HashMap<(String, String), String>>,
     checked: Mutex<Vec<CheckedGrant>>,
     revoked: Mutex<Vec<CheckedRevoke>>,
+    /// The `keep` of every checked grant and revoke, in order, refused ones included.
+    keeps: Mutex<Vec<Option<String>>>,
     /// A grant another writer (the admin Access tab) lands just before the next checked write.
     interfering: Mutex<Option<(String, String, String)>>,
     /// A resource another writer (the repository's delete) drops just before the next checked write.
@@ -83,6 +87,28 @@ impl MemberAuthz {
 
     fn revoked(&self) -> Vec<CheckedRevoke> {
         self.revoked.lock().unwrap().clone()
+    }
+
+    fn keeps(&self) -> Vec<Option<String>> {
+        self.keeps.lock().unwrap().clone()
+    }
+
+    /// Whether a player (never a client) holds on `resource`, in `on`, a role holding `action`.
+    fn player_holds(&self, on: &HashMap<(String, String), String>, resource: &str, action: &str) -> bool {
+        on.iter().any(|((key, held), role)| {
+            held == resource && !key.starts_with("client ") && self.actions_of(Some(role)).iter().any(|a| a == action)
+        })
+    }
+
+    /// authz's `keep`: Conflict [`authzapi::LAST_HOLDER`] when `next` leaves no player holding
+    /// `keep` on `resource` where the stored grants have one.
+    fn kept(&self, keep: Option<&str>, resource: &str, next: &HashMap<(String, String), String>) -> Result<(), Error> {
+        let Some(action) = keep else { return Ok(()) };
+        let before = self.player_holds(&self.on.lock().unwrap(), resource, action);
+        if before && !self.player_holds(next, resource, action) {
+            return Err(Error::conflict(authzapi::LAST_HOLDER));
+        }
+        Ok(())
     }
 
     fn role_on(&self, principal: &str, id: &RepositoryId) -> Option<String> {
@@ -196,9 +222,10 @@ impl AuthzWrite for MemberAuthz {
         principal: Principal,
         expected: Option<String>,
         role: String,
-        _: Option<String>,
+        keep: Option<String>,
     ) -> Result<(), Error> {
         assert_eq!(kind, KIND);
+        self.keeps.lock().unwrap().push(keep.clone());
         self.land_interfering();
         if self.dropped.lock().unwrap().contains(&resource) {
             return Err(Error::conflict(authzapi::RESOURCE_DROPPED));
@@ -210,6 +237,9 @@ impl AuthzWrite for MemberAuthz {
             (Some(expected), held) if held.as_ref() != Some(expected) => return Err(Error::conflict(authzapi::GRANT_CHANGED)),
             _ => {}
         }
+        let mut next = self.on.lock().unwrap().clone();
+        next.insert(key.clone(), role.clone());
+        self.kept(keep.as_deref(), &resource, &next)?;
         self.checked.lock().unwrap().push((resource, key.0.clone(), expected, role.clone()));
         self.on.lock().unwrap().insert(key, role);
         Ok(())
@@ -221,14 +251,18 @@ impl AuthzWrite for MemberAuthz {
         resource: String,
         principal: Principal,
         shown: String,
-        _: Option<String>,
+        keep: Option<String>,
     ) -> Result<(), Error> {
         assert_eq!(kind, KIND);
+        self.keeps.lock().unwrap().push(keep.clone());
         self.land_interfering();
         let key = (who(&principal), resource.clone());
         if self.on.lock().unwrap().get(&key) != Some(&shown) {
             return Err(Error::conflict(authzapi::GRANT_CHANGED));
         }
+        let mut next = self.on.lock().unwrap().clone();
+        next.remove(&key);
+        self.kept(keep.as_deref(), &resource, &next)?;
         self.revoked.lock().unwrap().push((resource, key.0.clone(), shown));
         self.on.lock().unwrap().remove(&key);
         Ok(())
@@ -630,6 +664,9 @@ async fn the_last_owner_is_neither_demoted_nor_removed_and_a_global_owner_does_n
     change(&t, "p-admin", &id, "p-admin", "keeper", CREATOR_ROLE).await.unwrap();
     assert_refused(remove(&t, "p-admin", &id, "p-admin", "keeper").await, Status::Conflict, LAST_OWNER);
     assert_eq!(t.authz.role_on("p-admin", &id).as_deref(), Some("keeper"));
+    // authz keeps the last owner: every change and remove asks it to keep `owner`.
+    let owner = Some("owner".to_string());
+    assert_eq!(t.authz.keeps(), vec![owner.clone(), owner.clone(), owner.clone(), owner]);
 }
 
 #[tokio::test]
@@ -642,6 +679,7 @@ async fn of_two_owners_one_is_removed_and_then_the_other_is_the_last() {
     assert_refused(change(&t, "p-dev", &id, "p-dev", "lead", "admin").await, Status::Conflict, LAST_OWNER);
     assert_refused(remove(&t, "p-dev", &id, "p-dev", "admin").await, Status::Conflict, LAST_OWNER);
     assert_eq!(t.authz.revoked().len(), 1);
+    assert_eq!(t.authz.keeps(), vec![Some("owner".to_string()); 3]);
 }
 
 #[tokio::test]
@@ -652,48 +690,6 @@ async fn an_owner_demotes_itself_while_another_owner_remains() {
 
     change(&t, "p-admin", &id, "p-admin", "developer", "admin").await.unwrap();
     assert_eq!(t.authz.role_on("p-admin", &id).as_deref(), Some("developer"));
-}
-
-/// Whether a session waits on the members lock of `id`.
-async fn waits_on_members_lock(pool: &PgPool, id: &RepositoryId) -> bool {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objsubid = 2 \
-           AND classid = $1::bigint::oid AND objid = (hashtext($2)::bigint & 4294967295)::oid)",
-    )
-    .bind(i64::from(MEMBERS_LOCK_NS))
-    .bind(to_hex(id))
-    .fetch_one(pool)
-    .await
-    .unwrap()
-}
-
-#[tokio::test]
-async fn a_remove_counts_the_owners_under_the_members_lock() {
-    let Some(t) = ops(&PLAYERS).await else { return };
-    let id = managed_by(&t, "p-admin", CREATOR_ROLE).await;
-    t.authz.grant_on("p-dev", &id, "admin");
-    t.authz.grant_globally("p-lead", "admin");
-    let mut held = t.pool.begin().await.unwrap();
-    t.player.store.lock_members_tx(&mut held, &to_hex(&id)).await.unwrap();
-
-    let other = async {
-        let mut parked = false;
-        for _ in 0..500 {
-            if waits_on_members_lock(&t.pool, &id).await {
-                parked = true;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        // The call holding the lock demotes the other owner, having counted two.
-        t.authz.grant_on("p-admin", &id, "lead");
-        held.commit().await.unwrap();
-        parked
-    };
-    let (removed, parked) = tokio::join!(remove(&t, "p-lead", &id, "p-dev", "admin"), other);
-    assert!(parked, "the remove must wait on the repository's members lock");
-    assert_refused(removed, Status::Conflict, LAST_OWNER);
-    untouched(&t);
 }
 
 #[tokio::test]
@@ -724,33 +720,30 @@ async fn change_and_remove_answer_not_found_forbidden_and_invalid_as_the_other_m
     untouched(&t);
 }
 
+/// A member holding a role lore never offers is judged by that role's stored actions, not as a
+/// role holding nothing: `repo-creator` holds `create-repo`, which `admin` lacks.
 #[tokio::test]
-async fn a_caller_who_may_not_manage_is_answered_without_waiting_on_the_members_lock() {
+async fn a_member_holding_a_role_never_offered_is_changed_only_by_a_caller_holding_its_actions() {
     let Some(t) = ops(&PLAYERS).await else { return };
-    let id = managed_by(&t, "p-dev", "admin").await;
-    t.authz.grant_on("p-new", &id, "viewer");
-    t.authz.grant_on("p-lead", &id, "lead");
-    let unknown = fresh_id(&t.pool).await;
-    let mut held = t.pool.begin().await.unwrap();
-    t.player.store.lock_members_tx(&mut held, &to_hex(&id)).await.unwrap();
-    t.player.store.lock_members_tx(&mut held, &to_hex(&unknown)).await.unwrap();
+    let id = managed_by(&t, "p-admin", "admin").await;
+    t.authz.grant_on("p-lead", &id, CREATOR_ROLE);
+    t.authz.grant_on("p-dev", &id, REPO_CREATOR_ROLE);
+    t.authz.grant_on("p-new", &id, REPO_CREATOR_ROLE);
 
-    let answered = tokio::time::timeout(Duration::from_secs(5), async {
-        for (caller, id, refusal) in [
-            ("p-admin", &id, (Status::NotFound, UNKNOWN_REPOSITORY)),
-            ("p-admin", &unknown, (Status::NotFound, UNKNOWN_REPOSITORY)),
-            ("p-lead", &id, (Status::Forbidden, MAY_NOT_MANAGE)),
-        ] {
-            assert_refused(change(&t, caller, id, "p-new", "developer", "viewer").await, refusal.0, refusal.1);
-            assert_refused(remove(&t, caller, id, "p-new", "viewer").await, refusal.0, refusal.1);
-        }
-    })
-    .await;
-    assert!(answered.is_ok(), "a caller who may not manage must not queue on the members lock");
-    held.rollback().await.unwrap();
+    let refused = change(&t, "p-admin", &id, "p-dev", "viewer", REPO_CREATOR_ROLE).await;
+    assert_refused(refused, Status::Forbidden, MEMBER_ROLE_NOT_HELD);
+    assert_refused(remove(&t, "p-admin", &id, "p-dev", REPO_CREATOR_ROLE).await, Status::Forbidden, MEMBER_ROLE_NOT_HELD);
     untouched(&t);
+
+    // The creator role holds the whole catalog, `create-repo` included.
+    assert_eq!(change(&t, "p-lead", &id, "p-dev", "viewer", REPO_CREATOR_ROLE).await.unwrap().role, "viewer");
+    remove(&t, "p-lead", &id, "p-new", REPO_CREATOR_ROLE).await.unwrap();
+    assert_eq!(t.authz.role_on("p-dev", &id).as_deref(), Some("viewer"));
+    assert_eq!(t.authz.role_on("p-new", &id), None);
 }
 
+/// No call holds a pooled connection while it takes another: a change and a remove each finish
+/// over a pool of one.
 #[tokio::test]
 async fn a_change_and_a_remove_each_hold_one_pooled_connection() {
     let Some(t) = ops(&PLAYERS).await else { return };

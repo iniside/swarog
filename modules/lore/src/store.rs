@@ -3,8 +3,7 @@
 //! writes that announce a registration change, [`Store::mark_granted`], [`Store::rename_granted`]
 //! and [`Store::delete_granted`], run on the caller's transaction, which emits
 //! `lore.repository_changed` beside them. It also reads and deletes the `lore.repository_intents`
-//! rows a player op writes before it calls loreserver with the bridge's token, and takes a
-//! repository's members lock ([`Store::lock_members_tx`]).
+//! rows a player op writes before it calls loreserver with the bridge's token.
 
 use sqlx::{PgConnection, PgExecutor, PgPool};
 
@@ -15,12 +14,6 @@ pub(crate) type RepositoryId = [u8; 16];
 pub(crate) const CREATE_INTENT: &str = "create";
 /// The `action` of a delete intent.
 pub(crate) const DELETE_INTENT: &str = "delete";
-
-/// The advisory-lock namespace of a repository's members lock (`pg_advisory_xact_lock(ns, key)`);
-/// the key is `hashtext(repository)`. Apart from the bridge leader's class, so no repository's
-/// key meets the leader's session lock.
-pub(crate) const MEMBERS_LOCK_NS: i32 = 0x6c6f_726d;
-const _: () = assert!(MEMBERS_LOCK_NS != crate::leader::LOCK_CLASS);
 
 /// What [`Store::mark_granted`] found.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,19 +55,6 @@ impl Store {
         Store { pool }
     }
 
-    /// The repository's members lock, held to the end of the transaction, as review's
-    /// `lock_repository_tx` holds its repository lock. A transaction lock rather than a session
-    /// one: a call cancelled while holding it drops the transaction, which releases it, where a
-    /// session lock would ride the connection back into the pool.
-    pub(crate) async fn lock_members_tx(&self, conn: &mut PgConnection, repository: &str) -> Result<(), sqlx::Error> {
-        sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
-            .bind(MEMBERS_LOCK_NS)
-            .bind(repository)
-            .execute(conn)
-            .await?;
-        Ok(())
-    }
-
     /// Inserts the repository, not yet granted, unless its id is registered; true when this call
     /// inserted it.
     pub(crate) async fn insert(&self, id: &RepositoryId, name: &str, registered_by: &str) -> Result<bool, sqlx::Error> {
@@ -93,15 +73,6 @@ impl Store {
     /// The registration of `id`, `None` when it is not registered.
     pub(crate) async fn registration(&self, id: &RepositoryId) -> Result<Option<Registration>, sqlx::Error> {
         registration_on(&self.pool, id).await
-    }
-
-    /// As [`Store::registration`], on `conn`.
-    pub(crate) async fn registration_tx(
-        &self,
-        conn: &mut PgConnection,
-        id: &RepositoryId,
-    ) -> Result<Option<Registration>, sqlx::Error> {
-        registration_on(conn, id).await
     }
 
     /// Marks the row `registered_by` inserted granted, on `conn`. Only a row not granted yet is
