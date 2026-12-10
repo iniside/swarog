@@ -18,7 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -54,8 +54,10 @@ pub(crate) struct Activity {
     /// A reconcile is asked for and has not started yet.
     pending: AtomicBool,
     /// The latest push the stream reported on each branch, by branch id, until a stream reconcile
-    /// commits it.
+    /// commits it; each carries its `arrival`, which orders the pushes across branches.
     pushes: Mutex<BTreeMap<Vec<u8>, Hint>>,
+    /// The next hint's `arrival`.
+    arrivals: AtomicU64,
     /// Stream events received.
     hints: AtomicUsize,
     /// Reconciles the stream asked for that ended without an error.
@@ -76,7 +78,8 @@ impl Activity {
     }
 
     fn heard(&self, event: &Event) {
-        if let Some(hint) = hint_of(event) {
+        if let Some(mut hint) = hint_of(event) {
+            hint.arrival = self.arrivals.fetch_add(1, Ordering::SeqCst);
             self.lock_pushes().insert(hint.branch.clone(), hint);
         }
         self.hints.fetch_add(1, Ordering::SeqCst);
@@ -142,6 +145,7 @@ fn hint_of(event: &Event) -> Option<Hint> {
             revision: pushed.revision.to_vec(),
             pushed_by: pushed.user_id.clone(),
             revision_number: pushed.revision_number,
+            arrival: 0,
         }),
         _ => None,
     }

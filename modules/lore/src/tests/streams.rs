@@ -1,7 +1,7 @@
 //! The bridge's streams and sweep against the fake loreserver on loopback, over live Postgres:
 //! a stream reconciles once its headers arrived, hints coalesce and carry the pusher, pushes on two
-//! branches each keep their pusher, a stream reconcile that succeeds drops the pushes it committed,
-//! the sweep catches a dropped event, names the pusher of a push whose hinted reconcile is backed
+//! branches each keep their pusher and the one heard last names the repository's last pusher,
+//! a stream reconcile that succeeds drops the pushes it committed, the sweep catches a dropped event, names the pusher of a push whose hinted reconcile is backed
 //! off, opens a new repository's stream and closes an unregistered one's, a complete sweep is
 //! recorded in the readiness, and a refused setup costs one mint and ends the sweep at its first
 //! repository; the board shows each stream's opens and last error, drops a closed stream and
@@ -10,7 +10,7 @@
 
 use super::bridge_config::{bridge_vars, config_of};
 use super::fake_lore::{wire_branch, FakeLore};
-use super::reconcile::{bridge, created, events, forget_all, pushed};
+use super::reconcile::{bridge, created, events, forget_all, last_push, pushed};
 use super::token_cache::{token, Mint};
 use super::*;
 use crate::bridge::BridgeConfig;
@@ -98,7 +98,13 @@ fn push_event(id: &RepositoryId, branch: &[u8; 16], head: u8, by: &str, number: 
 }
 
 fn push_hint(branch: &[u8; 16], head: u8, by: &str, number: u64) -> Hint {
-    Hint { branch: branch.to_vec(), revision: vec![head; 32], pushed_by: by.into(), revision_number: number }
+    Hint {
+        branch: branch.to_vec(),
+        revision: vec![head; 32],
+        pushed_by: by.into(),
+        revision_number: number,
+        arrival: 0,
+    }
 }
 
 fn lock_event(id: &RepositoryId) -> Event {
@@ -186,7 +192,7 @@ async fn hints_coalesce_into_one_reconcile_and_a_push_names_its_pusher() {
     rig.fake.publish(push);
     until("the push hint's reconcile", || activity.reconciles() == 4).await;
     assert_eq!(activity.held_pushes(), 0, "the push's reconcile dropped it");
-    let hint = Hint { branch: MAIN.to_vec(), revision: vec![0xbb; 32], pushed_by: "ana".into(), revision_number: 7 };
+    let hint = push_hint(&MAIN, 0xbb, "ana", 7);
     let want = vec![created(&id, &main_at(0xaa)), pushed(&id, &main_at(0xaa), &main_at(0xbb), Some(&hint))];
     assert_eq!(events(&rig.pool, &id).await, want);
     assert_eq!(rig.branch_lists(&id), 4, "the open, the parked hint, the three coalesced, the push");
@@ -194,6 +200,8 @@ async fn hints_coalesce_into_one_reconcile_and_a_push_names_its_pusher() {
     forget_all(&rig.pool, &[id]).await;
 }
 
+/// The later push is on the branch whose id sorts first, so the row names its pusher only when
+/// the reconcile follows the stream's order, not the branches'.
 #[tokio::test]
 async fn pushes_on_two_branches_before_one_reconcile_each_name_their_pusher() {
     let Some(rig) = rig().await else { return };
@@ -209,8 +217,8 @@ async fn pushes_on_two_branches_before_one_reconcile_each_name_their_pusher() {
     let (entered, release) = rig.hold_branch_list();
     rig.fake.publish(lock_event(&id));
     entered.notified().await;
-    rig.fake.publish(push_event(&id, &MAIN, 0xbb, "ana", 7));
     rig.fake.publish(push_event(&id, &SIDE, 0xcc, "bob", 9));
+    rig.fake.publish(push_event(&id, &MAIN, 0xbb, "ana", 7));
     until("three hints heard", || activity.hints() == 3).await;
     // The parked one reads the old heads; the next one, which holds both pushes, parks until the
     // heads moved, so it alone commits both.
@@ -228,6 +236,7 @@ async fn pushes_on_two_branches_before_one_reconcile_each_name_their_pusher() {
         pushed(&id, &side_at(0xaa), &side_at(0xcc), Some(&push_hint(&SIDE, 0xcc, "bob", 9))),
     ];
     assert_eq!(events(&rig.pool, &id).await, want);
+    assert_eq!(last_push(&rig.pool, &id).await.1.as_deref(), Some("ana"), "the push heard last names the last pusher");
     drop(streams);
     forget_all(&rig.pool, &[id]).await;
 }

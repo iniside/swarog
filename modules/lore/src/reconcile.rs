@@ -44,12 +44,15 @@ pub(crate) struct Lock {
 }
 
 /// What Lore's stream said of a push: who pushed `revision` to `branch`, and its number.
+/// `arrival` is the hint's place in its repository's stream, stamped by the stream's activity
+/// as it hears the event: a later hint has a greater one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Hint {
     pub(crate) branch: Vec<u8>,
     pub(crate) revision: Vec<u8>,
     pub(crate) pushed_by: String,
     pub(crate) revision_number: u64,
+    pub(crate) arrival: u64,
 }
 
 /// The two reads of one repository's current state in Lore.
@@ -172,7 +175,10 @@ async fn apply_branches(
                 if head == branch.head {
                     continue;
                 }
-                let hint = hints.iter().find(|hint| hint.branch == *id && hint.revision == branch.head);
+                let hint = hints
+                    .iter()
+                    .filter(|hint| hint.branch == *id && hint.revision == branch.head)
+                    .max_by_key(|hint| hint.arrival);
                 let pushed = BranchPushed {
                     repository: repo.clone(),
                     branch: to_hex(id),
@@ -207,12 +213,13 @@ async fn apply_branches(
     }
     // On the transaction that emitted the pushes and creations, so the row's last push commits or
     // rolls back with them; `now()` is the `at` of their `lore.events` rows. The pusher is the
-    // one the latest hint in stream order names for any of them; `None` when no hint matches.
+    // one named by the matching hint (any of them) that arrived last on the stream, the greatest
+    // `arrival`, whatever the order of `hints`; `None` when no hint matches.
     if !moved.is_empty() {
         let by = hints
             .iter()
-            .rev()
-            .find(|hint| moved.iter().any(|(id, head)| hint.branch == **id && hint.revision == *head))
+            .filter(|hint| moved.iter().any(|(id, head)| hint.branch == **id && hint.revision == *head))
+            .max_by_key(|hint| hint.arrival)
             .map(|hint| hint.pushed_by.clone());
         sqlx::query("UPDATE lore.repositories SET last_push_at = now(), last_push_by = $2 WHERE id = $1")
             .bind(&repository[..])

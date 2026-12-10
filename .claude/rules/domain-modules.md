@@ -109,7 +109,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   pages the granted rows on which the caller holds `read`, each with what lore's own tables keep of it (one query): the
   description and default branch the create intent carried (copied by the registering insert; NULL for a CLI or admin
   create), the last push the bridge's reconcile wrote in the transaction that emitted its `lore.branch_pushed` or
-  `lore.branch_created` (a new branch counts; the pusher is the latest matching hint's; the admin page reads the same
+  `lore.branch_created` (a new branch counts; the pusher is the one of the matching hint the stream delivered last; the admin page reads the same
   columns), with the pusher's handle from one accounts lookup per page (a failed lookup leaves the handles `None`, the
   list still answers), and the lock count (`None` without the bridge). The admin Access tab shows a repository's holders by name
   with their role and its actions, never a global role; Add User… / Change role… / Remove write the grant through

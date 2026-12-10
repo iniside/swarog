@@ -183,7 +183,7 @@ async fn locked_at(pool: &PgPool, id: &RepositoryId) -> Vec<Option<i64>> {
 }
 
 /// The row's `last_push_at` in microseconds and `last_push_by`.
-async fn last_push(pool: &PgPool, id: &RepositoryId) -> (Option<i64>, Option<String>) {
+pub(super) async fn last_push(pool: &PgPool, id: &RepositoryId) -> (Option<i64>, Option<String>) {
     sqlx::query_as(
         "SELECT (extract(epoch FROM last_push_at) * 1000000)::bigint, last_push_by \
            FROM lore.repositories WHERE id = $1",
@@ -303,6 +303,7 @@ async fn a_first_sighting_emits_branch_created_only_and_a_repeat_nothing() {
         revision: feature.head.clone(),
         pushed_by: "p2".into(),
         revision_number: 1,
+        arrival: 0,
     };
     reads.set_branches(vec![main.clone(), dev.clone(), feature.clone()]);
     assert_eq!(reconcile(&pool, &bus, &reads, &id, std::slice::from_ref(&hint)).await.unwrap(), Reconciled::Applied(1));
@@ -370,6 +371,7 @@ async fn a_hint_fills_pushed_by_only_when_its_revision_is_the_new_head() {
         revision: b.head.clone(),
         pushed_by: "p1".into(),
         revision_number: 7,
+        arrival: 0,
     };
     reads.set_branches(vec![b.clone()]);
     reconcile(&pool, &bus, &reads, &id, std::slice::from_ref(&matching)).await.unwrap();
@@ -414,7 +416,8 @@ async fn a_lock_emits_locked_its_release_unlocked_and_an_owner_change_both() {
 }
 
 /// Two branches pushed in one snapshot: each event names its own hint's pusher, and the row
-/// names the pusher of the latest hint in stream order, whatever the branches' id order.
+/// names the pusher of the matching hint with the greatest `arrival`, whatever the order of the
+/// slice or of the branches' ids. The stream's own order is proven in `tests/streams.rs`.
 #[tokio::test]
 async fn the_latest_hint_names_the_last_pusher_of_a_snapshot() {
     let _serial = SERIAL.lock().await;
@@ -427,23 +430,24 @@ async fn the_latest_hint_names_the_last_pusher_of_a_snapshot() {
     reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap();
 
     let (main2, dev2) = (branch(MAIN, "main", 0xcc), branch(DEV, "dev", 0xdd));
-    let hint = |b: &Branch, by: &str, revision_number| Hint {
+    let hint = |b: &Branch, by: &str, revision_number, arrival| Hint {
         branch: b.id.clone(),
         revision: b.head.clone(),
         pushed_by: by.into(),
         revision_number,
+        arrival,
     };
-    // MAIN sorts before DEV: the later hint is on the branch the diff visits last, then first.
-    let hints = [hint(&main2, "p-main", 4), hint(&dev2, "p-dev", 5)];
+    // MAIN sorts before DEV; each time the slice puts the later arrival first.
+    let hints = [hint(&dev2, "p-dev", 5, 1), hint(&main2, "p-main", 4, 0)];
     reads.set_branches(vec![main2.clone(), dev2.clone()]);
     assert_eq!(reconcile(&pool, &bus, &reads, &id, &hints).await.unwrap(), Reconciled::Applied(2));
-    let pushes = [pushed(&id, &main, &main2, Some(&hints[0])), pushed(&id, &dev, &dev2, Some(&hints[1]))];
+    let pushes = [pushed(&id, &main, &main2, Some(&hints[1])), pushed(&id, &dev, &dev2, Some(&hints[0]))];
     assert_eq!(events(&pool, &id).await[2..], pushes[..], "each push names its own hint's pusher");
     let at = push_ats(&pool, &id).await;
     assert_eq!(last_push(&pool, &id).await, (at.last().copied(), Some("p-dev".into())), "the later hint wins");
 
     let (main3, dev3) = (branch(MAIN, "main", 0xee), branch(DEV, "dev", 0xff));
-    let hints = [hint(&dev3, "p-dev", 7), hint(&main3, "p-main", 6)];
+    let hints = [hint(&main3, "p-main", 6, 3), hint(&dev3, "p-dev", 7, 2)];
     reads.set_branches(vec![main3.clone(), dev3.clone()]);
     assert_eq!(reconcile(&pool, &bus, &reads, &id, &hints).await.unwrap(), Reconciled::Applied(2));
     let at = push_ats(&pool, &id).await;
@@ -471,6 +475,7 @@ async fn a_failed_reconcile_leaves_the_last_push_with_its_rolled_back_push() {
         revision: b.head.clone(),
         pushed_by: "p1".into(),
         revision_number: 3,
+        arrival: 0,
     };
     reads.set_branches(vec![b.clone()]);
     reads.set_locks(vec![Lock { branch: vec![1; 3], ..lock("p1") }]);
@@ -649,7 +654,8 @@ async fn each_event_row_names_its_branch_and_actor() {
     let (a, b) = (branch(MAIN, "main", 0xaa), branch(MAIN, "main", 0xbb));
     reads.set_branches(vec![a.clone(), branch(DEV, "dev", 0xcc)]);
     reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap();
-    let hint = Hint { branch: MAIN.to_vec(), revision: b.head.clone(), pushed_by: "p1".into(), revision_number: 2 };
+    let hint =
+        Hint { branch: MAIN.to_vec(), revision: b.head.clone(), pushed_by: "p1".into(), revision_number: 2, arrival: 0 };
     reads.set_branches(vec![b.clone()]);
     reads.set_locks(vec![lock("p2")]);
     reconcile(&pool, &bus, &reads, &id, std::slice::from_ref(&hint)).await.unwrap();
