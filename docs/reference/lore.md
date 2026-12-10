@@ -5,6 +5,21 @@ Setup notes for a stock loreserver (v0.15.0) using Swarog as its identity provid
 `cmd/gateway-svc/src/addrs.rs`, `modules/lore/src/bridge.rs` and `leader.rs` (the event bridge). Open limits: [docs/todo/lore.md](../todo/lore.md). Token rules:
 [accounts-oidc.md](accounts-oidc.md).
 
+## Decisions
+
+- The Lore server is never patched: a stock loreserver is the resource server, and Swarog is its OIDC provider and
+  the server behind its `user_url`. Access is per repository: an exchanged token carries `urc-{id}` resources
+  that authz decides.
+- Permissions live in authz, never in lore: lore declares the `lore` kind, its actions and preset roles, and keeps
+  no permission table. Review state lives in the `review` schema and repository metadata (description, default
+  branch, last push) in `lore.repositories`, since a list page cannot ask loreserver per repository.
+- A player's create or delete writes an intent row in `lore.repository_intents` before loreserver is called with
+  the bridge token. The bridge client acts only as that intent's player, so the creator is always the player.
+- Roles carry no ranking. A caller grants, changes or removes a role only when it holds every action of each role
+  involved, and the last player holding `owner` cannot be removed or demoted; service clients do not count.
+- The admin UI grants access per repository (Add User, Add Repository) and shows names, so no operator types an
+  id. The one global switch is "Can create repositories", the global `repo-creator`.
+
 ## What Swarog serves
 
 `lore` serves `lore.user.v1.UserService` and `lore.user.v1.RepositoryRegistryService` (gRPC; wire types in
