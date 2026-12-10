@@ -26,7 +26,7 @@ use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_gateway::FakeGateway;
 use crate::fake_issuer::{FakeIssuer, HANDLE};
-use crate::lore::fake_lore::FakeLore;
+use crate::lore::fake_lore::{FakeLore, Seen};
 use crate::lore::{LISTING_CAP, SCAN_BOUND};
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
 use crate::{router, Portal};
@@ -88,6 +88,12 @@ async fn portal(issuer: &FakeIssuer, fake: &FakeLore) -> (Router, String) {
 
 /// [`portal`] whose lookups past a cut read at most `scan_bound` messages of a level.
 async fn portal_scanning(issuer: &FakeIssuer, fake: &FakeLore, scan_bound: usize) -> (Router, String) {
+    let (app, id, _) = signed_in(issuer, fake, scan_bound).await;
+    (app, id)
+}
+
+/// [`portal_scanning`], and the signed-in session.
+async fn signed_in(issuer: &FakeIssuer, fake: &FakeLore, scan_bound: usize) -> (Router, String, Arc<Session>) {
     let addr = fake.serve(None).await;
     let gateway = FakeGateway::over(fake).serve().await;
     let mut vars = crate::tests::complete();
@@ -101,9 +107,10 @@ async fn portal_scanning(issuer: &FakeIssuer, fake: &FakeLore, scan_bound: usize
     let expires = now + Duration::from_secs(900);
     let login = Login { access_token: issuer.mint_login(), refresh_token: None, expires };
     let id = random_token();
-    portal.sessions.insert(id.clone(), Session::new(HANDLE.to_string(), login), expires, now);
+    let session = Session::new(HANDLE.to_string(), login);
+    portal.sessions.insert(id.clone(), session.clone(), expires, now);
     let app = router(portal).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
-    (app, id)
+    (app, id, session)
 }
 
 async fn get(app: &Router, path: &str, session: &str) -> Response {
@@ -149,11 +156,13 @@ async fn an_encoded_dot_segment_is_not_found_before_any_lore_call() {
 async fn a_repository_lore_list_names_opens_on_the_default_branch_loreservers_record_names() {
     let issuer = FakeIssuer::start().await;
     let fake = lore(vec![node("a.txt", 0)]);
-    let (app, session) = portal(&issuer, &fake).await;
-    let (status, body) = page(&app, &format!("/r/{REPO}"), &session).await;
+    let (app, cookie, session) = signed_in(&issuer, &fake, SCAN_BOUND).await;
+    let (status, body) = page(&app, &format!("/r/{REPO}"), &cookie).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let asked = methods(&fake);
-    assert_eq!(asked.first(), Some(&"RepositoryGet"), "{asked:?}");
+    let exchanged = session.exchanged.lock().unwrap()[REPO].token.clone();
+    let record = Seen { method: "RepositoryGet", partition: None, bearer: Some(format!("Bearer {exchanged}")) };
+    assert_eq!(fake.seen().first(), Some(&record), "{asked:?}");
     assert!(asked.contains(&"BranchGet"), "{asked:?}");
 }
 

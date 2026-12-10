@@ -1,8 +1,8 @@
 //! The Lore client against the in-process fake loreserver: the list, branch and tree reads with
 //! their metadata on every call, the D6 mapping of loreserver's refusals, the request bound on a
 //! stalled server, the lookup's scan time under a short request bound, TLS through the configured
-//! CA, and the session binding (the login token for the list, the exchanged token for a repository,
-//! no call for a repository the user may not read).
+//! CA, and the session binding (the login token for the gateway's list, which loreserver's own list
+//! refuses, the exchanged token for a repository, no call for a repository the user may not read).
 //! The history calls' own behaviour is in `history::tests`.
 
 use std::future::Future;
@@ -29,7 +29,7 @@ use super::{BranchQuery, ListedRepository, Lookup, Lore, LoreError, RepositoryId
 use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_gateway::FakeGateway;
-use crate::fake_issuer::{FakeIssuer, HANDLE, REPO_DENIED};
+use crate::fake_issuer::{FakeIssuer, HANDLE, LIST_TOKEN_PREFIX, REPO_DENIED};
 use crate::session::{random_token, Login, Session};
 use crate::Portal;
 
@@ -76,6 +76,7 @@ fn stocked() -> FakeLore {
         },
         Repository { id: Bytes::from_static(b"short"), name: "broken".to_string(), ..Default::default() },
     ];
+    state.public = state.repositories.clone();
     state.branches = vec![branch(b"main-id", "main"), branch(b"feature-id", "feature")];
     let identifier = RevisionIdentifier { branch_id: Bytes::from_static(b"main-id"), number: 7 };
     let node = |path: &str, node_type: NodeType, size: u64| TreeNode {
@@ -114,6 +115,11 @@ fn stocked() -> FakeLore {
     fake
 }
 
+/// A list-only token, the one bearer the fake's `RepositoryList` lists to.
+fn list_token() -> String {
+    format!("{LIST_TOKEN_PREFIX}t")
+}
+
 fn seen(method: &'static str, partition: Option<&RepositoryId>, bearer: &str) -> Seen {
     Seen { method, partition: partition.map(|id| id.0.to_vec()), bearer: Some(format!("Bearer {bearer}")) }
 }
@@ -128,11 +134,11 @@ fn a_repository_id_is_32_lowercase_hex_digits() {
 }
 
 #[tokio::test]
-async fn the_list_carries_the_login_token_and_no_partition() {
+async fn the_list_carries_its_token_and_no_partition() {
     let fake = stocked();
     let lore = lore_at(fake.serve(None).await);
 
-    let listed = lore.repositories("login-token").await.unwrap();
+    let listed = lore.repositories(&list_token()).await.unwrap();
     let game = ListedRepository {
         id: REPO,
         name: "game".to_string(),
@@ -142,6 +148,16 @@ async fn the_list_carries_the_login_token_and_no_partition() {
     };
     assert_eq!(listed.entries, vec![game], "an id that is not 16 bytes is skipped");
     assert!(!listed.cut);
+    assert_eq!(fake.seen(), vec![seen("RepositoryList", None, &list_token())]);
+}
+
+#[tokio::test]
+async fn the_fake_refuses_to_list_to_a_login_token_as_loreserver_does() {
+    let fake = stocked();
+    let lore = lore_at(fake.serve(None).await);
+
+    let refused = lore.repositories("login-token").await.expect_err("a login token lists nothing");
+    assert!(matches!(BrowseError::from(refused), BrowseError::Failed(_)));
     assert_eq!(fake.seen(), vec![seen("RepositoryList", None, "login-token")]);
 }
 
@@ -281,7 +297,7 @@ async fn every_listing_keeps_the_cap_whole_and_cuts_one_more() {
         let cut = count > LISTING_CAP;
         {
             let mut state = fake.state.lock().unwrap();
-            state.repositories = (0..count).map(|i| Repository { id: numbered(i), ..Default::default() }).collect();
+            state.public = (0..count).map(|i| Repository { id: numbered(i), ..Default::default() }).collect();
             state.branches = (0..count).map(|i| branch(b"id", &format!("b{i}"))).collect();
             // A linked repository's nodes count for nothing.
             state.tree = vec![tree_answer(Payload::Node(tree_node("lib/x", NodeType::File, 1)))];
@@ -289,7 +305,7 @@ async fn every_listing_keeps_the_cap_whole_and_cuts_one_more() {
             state.tree.extend(own);
         }
 
-        let repositories = lore.repositories("t").await.unwrap();
+        let repositories = lore.repositories(&list_token()).await.unwrap();
         assert_eq!((repositories.entries.len(), repositories.cut), (LISTING_CAP, cut), "repositories of {count}");
         let branches = lore.branches(&REPO, TOKEN).await.unwrap();
         assert_eq!((branches.entries.len(), branches.cut), (LISTING_CAP, cut), "branches of {count}");
@@ -501,8 +517,8 @@ async fn https_is_verified_against_the_configured_ca() {
     std::fs::write(&trusted, ca).unwrap();
     std::fs::write(&untrusted, other_ca).unwrap();
 
-    let read = Lore::new(&url, Some(&trusted), Timeouts::DEFAULT).unwrap().repositories("t").await;
-    let refused = Lore::new(&url, Some(&untrusted), Timeouts::DEFAULT).unwrap().repositories("t").await;
+    let read = Lore::new(&url, Some(&trusted), Timeouts::DEFAULT).unwrap().repositories(&list_token()).await;
+    let refused = Lore::new(&url, Some(&untrusted), Timeouts::DEFAULT).unwrap().repositories(&list_token()).await;
     let _ = std::fs::remove_file(&trusted);
     let _ = std::fs::remove_file(&untrusted);
     assert_eq!(read.unwrap().entries.len(), 1);

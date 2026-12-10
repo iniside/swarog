@@ -50,8 +50,11 @@ pub(crate) struct Seen {
 /// What the fake answers.
 #[derive(Default)]
 pub(crate) struct State {
+    /// The signed-in user's repositories: `RepositoryGet` answers them, `RepositoryList` never lists
+    /// them.
     pub(crate) repositories: Vec<Repository>,
-    /// `RepositoryList`'s answer to a list-only token ([`crate::fake_issuer::LIST_TOKEN_PREFIX`]).
+    /// `RepositoryList`'s answer to a list-only token ([`crate::fake_issuer::LIST_TOKEN_PREFIX`]), the
+    /// one bearer it lists to; any other is `UNAUTHENTICATED`, as loreserver refuses a login token.
     pub(crate) public: Vec<Repository>,
     pub(crate) branches: Vec<Branch>,
     pub(crate) tree: Vec<thin::RevisionTreeResponse>,
@@ -216,10 +219,10 @@ impl RepositoryService for FakeLore {
     ) -> Answer<Self::RepositoryListStream> {
         self.take("RepositoryList", &request).await?;
         let bearer = request.metadata().get("authorization").and_then(|v| v.to_str().ok()).unwrap_or_default();
-        let listed = bearer.starts_with(&format!("Bearer {}", crate::fake_issuer::LIST_TOKEN_PREFIX));
-        let state = self.state.lock().unwrap();
-        let repositories = if listed { state.public.clone() } else { state.repositories.clone() };
-        drop(state);
+        if !bearer.starts_with(&format!("Bearer {}", crate::fake_issuer::LIST_TOKEN_PREFIX)) {
+            return Err(Status::unauthenticated("RepositoryList takes only a list-only token"));
+        }
+        let repositories = self.state.lock().unwrap().public.clone();
         let answers = repositories.into_iter().map(|r| repo::RepositoryListResponse { repository: Some(r) });
         Ok(Response::new(stream(answers.collect())))
     }
