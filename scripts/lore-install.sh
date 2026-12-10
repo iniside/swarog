@@ -222,6 +222,9 @@ swarog_env_write_proxied --file "$env_file" --swarog-domain "$swarog_domain" --l
   --database-url "$database_url"
 if [ "$default_role_written" = 0 ]; then
   # Appended once: the keys swarog.env holds are never rewritten.
+  if [ -s "$env_file" ] && [ -n "$(tail -c 1 "$env_file")" ]; then
+    echo >>"$env_file" || die "writing $env_file failed"
+  fi
   printf 'LORE_DEFAULT_GLOBAL_ROLE=%s\n' "$default_role" >>"$env_file" || die "writing $env_file failed"
   echo "lore-install: $env_file: LORE_DEFAULT_GLOBAL_ROLE=$default_role"
 fi
@@ -367,7 +370,8 @@ if [ "$rc" != 0 ]; then
   die "apikeysctl create-role $portal_role failed (exit $rc)"
 fi
 stored_policy=""
-if ! swarog_kept_policy stored_policy "$portal_role" "$out"; then
+# apikeysctl prints stored_policy=<p> only for a role that exists.
+if ! swarog_env_get stored_policy "$out" stored_policy; then
   echo "lore-install: created API key role $portal_role"
 elif swarog_policy_same "$stored_policy" "$SWAROG_PORTAL_API_POLICY"; then
   echo "lore-install: API key role $portal_role exists with the portal's policy, kept"

@@ -89,7 +89,8 @@ first. The Caddyfile is rewritten on every run.
 A re-run rebuilds, replaces the binaries, rewrites the units and the Caddyfile, keeps `swarog.env`, regenerates
 `portal.env` (carrying its `PORTAL_API_KEY` over, so no second key is created) and `bridge.env`, and creates a client
 only when its stored id is gone. A lost `portal.env` makes a new key; revoke the old `lore-portal-*` one on the API
-keys page. The domains and the gRPC URL cannot change: a run that gives other ones than `install.conf` or
+keys page. To replace the portal's key (after revoking it on the API keys page, say), revoke it, delete `portal.env`
+and re-run: a kept `PORTAL_API_KEY` is not checked against the database. The domains and the gRPC URL cannot change: a run that gives other ones than `install.conf` or
 `swarog.env` records is refused. To change them, stop swarog, delete `swarog.env`, `install.conf`, `clients.conf` and
 `portal.env`, drop and recreate the database, and re-run. A
 `--database-url` that differs from the one in `swarog.env` is refused.

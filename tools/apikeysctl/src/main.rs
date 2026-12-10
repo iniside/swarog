@@ -19,7 +19,8 @@ apikeysctl — apikeys operator CLI
 USAGE:
   apikeysctl create-role --name <r> --policy <p>
       create the role <r> with the policy <p> (`full` or a comma-separated list of wire
-      methods); a role <r> that exists keeps its stored policy
+      methods); a role <r> that exists keeps its stored policy, printed as the line
+      stored_policy=<p>
   apikeysctl create-key --name <k> --role <r> [--out <file>]
       create the key <k> under the role <r>; its secret is printed to stdout, or written to
       <file> when --out is given (a new file: an existing one is refused before the key is
@@ -138,15 +139,22 @@ async fn connect() -> Result<PgPool, String> {
 /// refusal on stderr.
 async fn create_role(pool: &PgPool, role: &Role) -> u8 {
     match Service::new(pool.clone()).ensure_role(&role.name, &role.policy).await {
-        Ok(RoleEnsured::Created) => {
-            println!("role {} created with policy {}", role.name, role.policy);
-            0
-        }
-        Ok(RoleEnsured::Present { policy }) => {
-            println!("role {} exists; its stored policy {policy} is kept", role.name);
+        Ok(ensured) => {
+            print!("{}", role_report(role, &ensured));
             0
         }
         Err(e) => refused(&e),
+    }
+}
+
+/// What create-role prints: a sentence for the operator and, for a role that exists, the
+/// line `stored_policy=<p>` that scripts read (lore-install.sh compares it with its own).
+fn role_report(role: &Role, ensured: &RoleEnsured) -> String {
+    match ensured {
+        RoleEnsured::Created => format!("role {} created with policy {}\n", role.name, role.policy),
+        RoleEnsured::Present { policy } => {
+            format!("role {} exists; its stored policy {policy} is kept\nstored_policy={policy}\n", role.name)
+        }
     }
 }
 

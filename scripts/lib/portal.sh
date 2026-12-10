@@ -133,22 +133,6 @@ swarog_policy_same() {
   [ "$(tr ',' '\n' <<<"$1" | sort -u)" = "$(tr ',' '\n' <<<"$2" | sort -u)" ]
 }
 
-# swarog_kept_policy OUTVAR role output: the stored policy an apikeysctl
-# create-role output file reports for an existing role ("role <r> exists; its
-# stored policy <p> is kept"); returns 1 when it reports none (a created role).
-swarog_kept_policy() {
-  local _swarog_kp_line _swarog_kp_head="role $2 exists; its stored policy "
-  while IFS= read -r _swarog_kp_line || [ -n "$_swarog_kp_line" ]; do
-    case "$_swarog_kp_line" in
-      "$_swarog_kp_head"*" is kept")
-        _swarog_kp_line="${_swarog_kp_line#"$_swarog_kp_head"}"
-        printf -v "$1" '%s' "${_swarog_kp_line% is kept}"
-        return 0 ;;
-    esac
-  done <"$3"
-  return 1
-}
-
 # swarog_portal_env swarog_domain lore_domain grpc_url lore_host ca_file client_id
 #   client_secret public_id public_secret api_key: portal.env, the portal behind
 #   the proxy at https://<lore_domain>; public_* is the anonymous browsing client,

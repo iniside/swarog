@@ -230,15 +230,14 @@ else
 fi
 
 # The portal's API key role: an existing role's stored policy is read from
-# apikeysctl's output and compared as a set.
+# apikeysctl's stored_policy= line (tools/apikeysctl's tests pin it) and
+# compared as a set.
 printf 'role lore-portal created with policy a.b\n' >"$tmp/out"
-if swarog_kept_policy p lore-portal "$tmp/out"; then fail "a created role reports a kept policy"; else pass "a created role reports no kept policy"; fi
-printf 'role lore-portal exists; its stored policy full is kept\n' >"$tmp/out"
+if swarog_env_get p "$tmp/out" stored_policy; then fail "a created role reports a kept policy"; else pass "a created role reports no kept policy"; fi
+printf 'role lore-portal exists; its stored policy full is kept\nstored_policy=full\n' >"$tmp/out"
 p=""
-swarog_kept_policy p lore-portal "$tmp/out" && expect "an existing role's kept policy" "$p" full \
+swarog_env_get p "$tmp/out" stored_policy && expect "an existing role's kept policy" "$p" full \
   || fail "an existing role's kept policy was not read"
-printf 'role other exists; its stored policy full is kept\n' >"$tmp/out"
-if swarog_kept_policy p lore-portal "$tmp/out"; then fail "another role's line was read"; else pass "only the named role's line is read"; fi
 swarog_policy_same "lore.list,lore.create" "lore.create,lore.list" && pass "policies in another order are the same" \
   || fail "policies in another order differ"
 if swarog_policy_same "full" "$SWAROG_PORTAL_API_POLICY"; then fail "full equals the portal policy"; else pass "full is not the portal policy"; fi

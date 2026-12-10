@@ -34,6 +34,18 @@ fn no_flag_takes_a_secret() {
     }
 }
 
+/// Scripts read an existing role's policy from the fixed line `stored_policy=<p>`, never
+/// from the sentence; a created role prints no such line.
+#[test]
+fn create_role_prints_the_stored_policy_as_a_key_line() {
+    let role = Role { name: "r".into(), policy: "a.b".into() };
+    let present = role_report(&role, &RoleEnsured::Present { policy: "full".into() });
+    let keyed: Vec<&str> = present.lines().filter(|l| l.starts_with("stored_policy=")).collect();
+    assert_eq!(keyed, ["stored_policy=full"]);
+    let created = role_report(&role, &RoleEnsured::Created);
+    assert!(!created.contains("stored_policy="), "{created}");
+}
+
 /// A pool over a migrated apikeys schema and a fresh name suffix; `None` with no test DB.
 async fn migrated() -> Option<(PgPool, String)> {
     let pool = test_pool().await?;
