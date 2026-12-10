@@ -1,0 +1,422 @@
+//! The review player ops on the fake gateway, served from in-memory merge requests (`Reviews`): `POST
+//! /review/merge-requests/list` (`review.list`), `POST /review/merge-requests` (`review.create`) and `POST
+//! /review/merge-requests/{id}/...` for the eleven ops on one merge request. Every caller is `Reviews::caller_id`.
+//! It keeps the rules a page shows (author only, open only, one open merge request per branch pair, a reply's root)
+//! but not reviewapi's bounds; cursors are plain offsets.
+
+use std::collections::BTreeMap;
+
+use axum::extract::{Path, State as Extract};
+use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use axum::{Json, Router};
+use serde_json::{json, Value};
+
+use super::{record, FakeGateway};
+
+/// Every timestamp the fake writes.
+pub(crate) const NOW: &str = "2026-12-10T12:00:00Z";
+
+/// The fake's merge requests, oldest first, each a `reviewapi::MergeRequest` object.
+pub(crate) struct Reviews {
+    /// The player id of every caller.
+    pub(crate) caller_id: String,
+    pub(crate) caller_handle: String,
+    /// The players a reviewer handle names: (player id, handle).
+    pub(crate) players: Vec<(String, String)>,
+    pub(crate) merge_requests: Vec<Value>,
+    /// Each merge request's `reviewapi::Reviewer` objects, by merge request id.
+    pub(crate) reviewers: BTreeMap<String, Vec<Value>>,
+    /// Each merge request's `reviewapi::ReviewComment` objects, oldest first, by merge request id.
+    pub(crate) comments: BTreeMap<String, Vec<Value>>,
+    /// The caller's viewed marks: (merge request id, file) to revision.
+    pub(crate) viewed: BTreeMap<(String, String), String>,
+    next_id: u64,
+}
+
+impl Default for Reviews {
+    fn default() -> Reviews {
+        Reviews {
+            caller_id: "player-ann".to_string(),
+            caller_handle: "Ann#1234".to_string(),
+            players: vec![("player-bob".to_string(), "Bob#5678".to_string())],
+            merge_requests: Vec::new(),
+            reviewers: BTreeMap::new(),
+            comments: BTreeMap::new(),
+            viewed: BTreeMap::new(),
+            next_id: 0,
+        }
+    }
+}
+
+type Answer = Result<Response, (StatusCode, &'static str)>;
+
+const INVALID: StatusCode = StatusCode::BAD_REQUEST;
+const NOT_OPEN: (StatusCode, &str) = (StatusCode::CONFLICT, "the merge request is not open");
+const NOT_AUTHOR: (StatusCode, &str) = (StatusCode::FORBIDDEN, "only the author may do that");
+
+fn text(body: &Value, key: &str) -> String {
+    body[key].as_str().unwrap_or_default().to_string()
+}
+
+fn texts(body: &Value, key: &str) -> Vec<String> {
+    body[key].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect()
+}
+
+/// The page of `rows` after the offset `cursor` names, `limit` 0 taking 50 and clamped to 100.
+fn page(rows: Vec<Value>, body: &Value) -> (Vec<Value>, String) {
+    let start: usize = text(body, "cursor").parse().unwrap_or(0);
+    let limit = match body["limit"].as_u64().unwrap_or(0) {
+        0 => 50,
+        limit => limit.min(100) as usize,
+    };
+    let end = (start + limit).min(rows.len());
+    let next = if end < rows.len() { end.to_string() } else { String::new() };
+    (rows[start.min(end)..end].to_vec(), next)
+}
+
+impl Reviews {
+    /// Adds a merge request as `review.create` would, by `author_id` and in `state`, and answers it.
+    pub(crate) fn add(&mut self, repository: &str, source: &str, target: &str, title: &str, author_id: &str, state: &str) -> Value {
+        self.next_id += 1;
+        let id = format!("mr-{}", self.next_id);
+        let handle = self.handle_of(author_id);
+        let merge_request = json!({
+            "id": id,
+            "repository": repository,
+            "source_branch": source,
+            "target_branch": target,
+            "source_head": "a".repeat(64),
+            "base_head": "b".repeat(64),
+            "title": title,
+            "description": "",
+            "author_id": author_id,
+            "author_handle": handle,
+            "state": state,
+            "draft": 0,
+            "labels": [],
+            "created_at": NOW,
+            "updated_at": NOW,
+            "merged_at": if state == "merged" { NOW } else { "" },
+            "closed_by_handle": if state == "closed" { handle.as_str() } else { "" },
+            "closed_at": if state == "closed" { NOW } else { "" },
+            "merged_by_handle": "",
+            "comment_count": 0,
+        });
+        self.merge_requests.push(merge_request.clone());
+        merge_request
+    }
+
+    fn handle_of(&self, player_id: &str) -> String {
+        if player_id == self.caller_id {
+            return self.caller_handle.clone();
+        }
+        self.players.iter().find(|(id, _)| id == player_id).map(|(_, handle)| handle.clone()).unwrap_or_default()
+    }
+
+    fn find(&mut self, id: &str) -> Result<&mut Value, (StatusCode, &'static str)> {
+        self.merge_requests.iter_mut().find(|m| m["id"] == id).ok_or((StatusCode::NOT_FOUND, ""))
+    }
+
+    fn open(&mut self, id: &str) -> Result<&mut Value, (StatusCode, &'static str)> {
+        let merge_request = self.find(id)?;
+        if merge_request["state"] != "open" {
+            return Err(NOT_OPEN);
+        }
+        Ok(merge_request)
+    }
+
+    fn authored(&mut self, id: &str) -> Result<&mut Value, (StatusCode, &'static str)> {
+        let caller = self.caller_id.clone();
+        let merge_request = self.find(id)?;
+        if merge_request["author_id"] != caller.as_str() {
+            return Err(NOT_AUTHOR);
+        }
+        if merge_request["state"] != "open" {
+            return Err(NOT_OPEN);
+        }
+        Ok(merge_request)
+    }
+
+    /// The reviewers `handles` name, each keeping its state in `before`.
+    fn named(&self, handles: &[String], author_id: &str, before: &[Value]) -> Result<Vec<Value>, (StatusCode, &'static str)> {
+        let mut reviewers: Vec<Value> = Vec::new();
+        for handle in handles {
+            let Some((player_id, handle)) = self.players.iter().find(|(_, h)| h == handle) else {
+                return Err((INVALID, "unknown reviewer"));
+            };
+            if player_id == author_id || reviewers.iter().any(|r| r["player_id"] == player_id.as_str()) {
+                return Err((INVALID, "the author or a repeated reviewer"));
+            }
+            let state = before.iter().find(|r| r["player_id"] == player_id.as_str()).map_or("requested".into(), |r| r["state"].clone());
+            reviewers.push(json!({ "player_id": player_id, "handle": handle, "state": state }));
+        }
+        Ok(reviewers)
+    }
+
+    fn list(&self, body: &Value) -> Answer {
+        let (repository, state) = (text(body, "repository"), text(body, "state"));
+        let (author, reviewer) = (text(body, "author_id"), text(body, "reviewer_id"));
+        let kept: Vec<Value> = self
+            .merge_requests
+            .iter()
+            .rev()
+            .filter(|m| repository.is_empty() || m["repository"] == repository.as_str())
+            .filter(|m| author.is_empty() || m["author_id"] == author.as_str())
+            .filter(|m| {
+                reviewer.is_empty()
+                    || self.reviewers.get(text(m, "id").as_str()).is_some_and(|r| r.iter().any(|r| r["player_id"] == reviewer.as_str()))
+            })
+            .cloned()
+            .collect();
+        let count = |s: &str| kept.iter().filter(|m| m["state"] == s).count();
+        let counts = json!({ "open": count("open"), "merged": count("merged"), "closed": count("closed") });
+        let kept = kept.into_iter().filter(|m| state.is_empty() || m["state"] == state.as_str()).collect();
+        let (items, next_cursor) = page(kept, body);
+        Ok(Json(json!({ "items": items, "next_cursor": next_cursor, "counts": counts })).into_response())
+    }
+
+    fn get(&mut self, id: &str, body: &Value) -> Answer {
+        let merge_request = self.find(id)?.clone();
+        let reviewers = self.reviewers.get(id).cloned().unwrap_or_default();
+        let approvals = reviewers.iter().filter(|r| r["state"] == "approved").count();
+        let (comments, next_cursor) = page(self.comments.get(id).cloned().unwrap_or_default(), body);
+        let view = json!({
+            "merge_request": merge_request,
+            "reviewers": reviewers,
+            "approvals": approvals,
+            "comments": comments,
+            "next_cursor": next_cursor,
+        });
+        Ok(Json(view).into_response())
+    }
+
+    fn create(&mut self, body: &Value) -> Answer {
+        let (repository, source, target) = (text(body, "repository"), text(body, "source_branch"), text(body, "target_branch"));
+        if source == target || text(body, "title").is_empty() {
+            return Err((INVALID, "the same branch twice or an empty title"));
+        }
+        let pair = |m: &&Value| m["repository"] == repository.as_str() && m["source_branch"] == source.as_str() && m["target_branch"] == target.as_str();
+        if self.merge_requests.iter().filter(pair).any(|m| m["state"] == "open") {
+            return Err((StatusCode::CONFLICT, "an open merge request for these branches exists"));
+        }
+        let caller = self.caller_id.clone();
+        let reviewers = self.named(&texts(body, "reviewers"), &caller, &[])?;
+        let mut merge_request = self.add(&repository, &source, &target, &text(body, "title"), &caller, "open");
+        merge_request["description"] = body["description"].clone();
+        merge_request["draft"] = body["draft"].clone();
+        merge_request["labels"] = body["labels"].clone();
+        *self.merge_requests.last_mut().unwrap() = merge_request.clone();
+        self.reviewers.insert(text(&merge_request, "id"), reviewers);
+        Ok((StatusCode::CREATED, Json(merge_request)).into_response())
+    }
+
+    fn comment(&mut self, id: &str, body: &Value) -> Answer {
+        self.open(id)?;
+        let root = text(body, "thread_root");
+        let comments = self.comments.entry(id.to_string()).or_default();
+        if !root.is_empty() && !comments.iter().any(|c| c["id"] == root.as_str() && c["thread_root"] == "") {
+            return Err((INVALID, "thread_root names no top-level comment of this merge request"));
+        }
+        if text(body, "body").is_empty() {
+            return Err((INVALID, "an empty comment"));
+        }
+        let comment = self.push_comment(id, body, &root);
+        Ok((StatusCode::CREATED, Json(comment)).into_response())
+    }
+
+    fn push_comment(&mut self, id: &str, body: &Value, root: &str) -> Value {
+        self.next_id += 1;
+        let comment = json!({
+            "id": format!("c-{}", self.next_id),
+            "author_id": self.caller_id,
+            "author_handle": self.caller_handle,
+            "body": body["body"],
+            "file": text(body, "file"),
+            "line": body["line"].as_i64().unwrap_or(0),
+            "side": text(body, "side"),
+            "revision": text(body, "revision"),
+            "thread_root": root,
+            "resolved": 0,
+            "created_at": NOW,
+        });
+        let comments = self.comments.entry(id.to_string()).or_default();
+        comments.push(comment.clone());
+        let count = comments.len();
+        if let Ok(merge_request) = self.find(id) {
+            merge_request["comment_count"] = json!(count);
+        }
+        comment
+    }
+
+    fn resolve(&mut self, id: &str, body: &Value) -> Answer {
+        self.open(id)?;
+        let comment_id = text(body, "comment_id");
+        let comments = self.comments.entry(id.to_string()).or_default();
+        let Some(comment) = comments.iter_mut().find(|c| c["id"] == comment_id.as_str() && c["thread_root"] == "") else {
+            return Err((INVALID, "comment_id names no top-level comment of this merge request"));
+        };
+        comment["resolved"] = json!(1);
+        Ok(StatusCode::NO_CONTENT.into_response())
+    }
+
+    fn review(&mut self, id: &str, body: &Value) -> Answer {
+        let state = match body["verdict"].as_str() {
+            Some("approve") => "approved",
+            Some("request_changes") => "changes_requested",
+            _ => return Err((INVALID, "unknown verdict")),
+        };
+        let caller = self.caller_id.clone();
+        if self.open(id)?["author_id"] == caller.as_str() {
+            return Err((INVALID, "the author reviews their own merge request"));
+        }
+        let reviewer = json!({ "player_id": caller, "handle": self.caller_handle, "state": state });
+        let reviewers = self.reviewers.entry(id.to_string()).or_default();
+        match reviewers.iter_mut().find(|r| r["player_id"] == caller.as_str()) {
+            Some(held) => *held = reviewer.clone(),
+            None => reviewers.push(reviewer.clone()),
+        }
+        if !text(body, "body").is_empty() {
+            self.push_comment(id, &json!({ "body": body["body"] }), "");
+        }
+        Ok(Json(reviewer).into_response())
+    }
+
+    fn viewed(&mut self, id: &str, body: &Value) -> Answer {
+        self.open(id)?;
+        let (file, revision) = (text(body, "file"), text(body, "revision"));
+        if file.is_empty() || revision.len() != 64 {
+            return Err((INVALID, "an empty file or a revision that is not 64 characters"));
+        }
+        match body["viewed"].as_i64() {
+            Some(1) => self.viewed.insert((id.to_string(), file), revision),
+            Some(0) => self.viewed.remove(&(id.to_string(), file)),
+            _ => return Err((INVALID, "viewed is 0 or 1")),
+        };
+        Ok(StatusCode::NO_CONTENT.into_response())
+    }
+
+    fn viewed_files(&mut self, id: &str, body: &Value) -> Answer {
+        self.find(id)?;
+        let rows = self
+            .viewed
+            .iter()
+            .filter(|((mr, _), _)| mr == id)
+            .map(|((_, file), revision)| json!({ "file": file, "revision": revision }))
+            .collect();
+        let (items, next_cursor) = page(rows, body);
+        Ok(Json(json!({ "items": items, "next_cursor": next_cursor })).into_response())
+    }
+
+    /// One of the ops on merge request `id`, by the last segment of its path.
+    fn on(&mut self, id: &str, op: &str, body: &Value) -> Answer {
+        let merge_request = match op {
+            "get" => return self.get(id, body),
+            "comments" => return self.comment(id, body),
+            "resolve" => return self.resolve(id, body),
+            "review" => return self.review(id, body),
+            "viewed" => return self.viewed(id, body),
+            "reviewers" => {
+                let author = text(self.authored(id)?, "author_id");
+                let before = self.reviewers.get(id).cloned().unwrap_or_default();
+                let reviewers = self.named(&texts(body, "reviewers"), &author, &before)?;
+                self.reviewers.insert(id.to_string(), reviewers.clone());
+                return Ok(Json(reviewers).into_response());
+            }
+            "ready" => {
+                let merge_request = self.authored(id)?;
+                if merge_request["draft"] != 1 {
+                    return Err((INVALID, "not a draft"));
+                }
+                merge_request["draft"] = json!(0);
+                merge_request
+            }
+            "edit" => {
+                let merge_request = self.authored(id)?;
+                merge_request["title"] = body["title"].clone();
+                merge_request["description"] = body["description"].clone();
+                merge_request
+            }
+            "close" => {
+                let handle = self.caller_handle.clone();
+                let merge_request = self.open(id)?;
+                merge_request["state"] = json!("closed");
+                merge_request["closed_by_handle"] = json!(handle);
+                merge_request["closed_at"] = json!(NOW);
+                merge_request
+            }
+            "reopen" => {
+                let merge_request = self.find(id)?.clone();
+                if merge_request["state"] != "closed" {
+                    return Err((StatusCode::CONFLICT, "the merge request is not closed"));
+                }
+                let pair = ["repository", "source_branch", "target_branch"];
+                if self.merge_requests.iter().any(|m| m["state"] == "open" && pair.iter().all(|k| m[k] == merge_request[k])) {
+                    return Err((StatusCode::CONFLICT, "an open merge request for these branches exists"));
+                }
+                let merge_request = self.find(id)?;
+                merge_request["state"] = json!("open");
+                merge_request["closed_by_handle"] = json!("");
+                merge_request["closed_at"] = json!("");
+                merge_request
+            }
+            _ => return Err((StatusCode::NOT_FOUND, "")),
+        };
+        merge_request["updated_at"] = json!(NOW);
+        Ok(Json(merge_request.clone()).into_response())
+    }
+}
+
+/// The review routes on `fake`'s state.
+pub(super) fn routes() -> Router<FakeGateway> {
+    Router::new()
+        .route("/review/merge-requests", post(create))
+        .route("/review/merge-requests/list", post(list))
+        .route("/review/merge-requests/{id}/{op}", post(on))
+        .route("/review/merge-requests/{id}/viewed/list", post(viewed_files))
+}
+
+fn answer(result: Answer) -> Response {
+    result.unwrap_or_else(|(status, text)| (status, text).into_response())
+}
+
+async fn list(Extract(fake): Extract<FakeGateway>, uri: Uri, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if let Some(status) = record(&fake, uri.path().to_string(), &headers, &body) {
+        return status.into_response();
+    }
+    answer(fake.state.lock().unwrap().reviews.list(&body))
+}
+
+async fn create(Extract(fake): Extract<FakeGateway>, uri: Uri, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if let Some(status) = record(&fake, uri.path().to_string(), &headers, &body) {
+        return status.into_response();
+    }
+    answer(fake.state.lock().unwrap().reviews.create(&body))
+}
+
+async fn on(
+    Extract(fake): Extract<FakeGateway>,
+    Path((id, op)): Path<(String, String)>,
+    uri: Uri,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Some(status) = record(&fake, uri.path().to_string(), &headers, &body) {
+        return status.into_response();
+    }
+    answer(fake.state.lock().unwrap().reviews.on(&id, &op, &body))
+}
+
+async fn viewed_files(
+    Extract(fake): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Some(status) = record(&fake, uri.path().to_string(), &headers, &body) {
+        return status.into_response();
+    }
+    answer(fake.state.lock().unwrap().reviews.viewed_files(&id, &body))
+}

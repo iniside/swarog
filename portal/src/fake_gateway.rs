@@ -6,7 +6,7 @@
 //! writes `POST /lore/repositories/{id}/members`, `.../members/change` and `.../members/remove`
 //! (`lore.addMember`, `lore.changeMember`, `lore.removeMember`), `.../protect` (`lore.protect`),
 //! `.../visibility` (`lore.setVisibility`), `.../locks/list` (`lore.locks`) and
-//! `POST /lore/public/repositories/{id}/locks/list` (`lore.publicLocks`). It records each call's path, `X-Api-Key`, bearer and body, and can answer every
+//! `POST /lore/public/repositories/{id}/locks/list` (`lore.publicLocks`), and the thirteen review ops (`review`). It records each call's path, `X-Api-Key`, bearer and body, and can answer every
 //! call, or only the writes, with one status instead.
 
 use std::net::SocketAddr;
@@ -23,6 +23,8 @@ use tokio::net::TcpListener;
 use crate::gateway::API_KEY_HEADER;
 use crate::lore::fake_lore::FakeLore;
 use crate::lore::RepositoryId;
+
+pub(crate) mod review;
 
 /// One call as the fake took it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +57,8 @@ pub(crate) struct State {
     pub(crate) locks: Vec<serde_json::Value>,
     /// `lore.locks` answers this status, with `body` as its text.
     pub(crate) locks_status: Option<(StatusCode, String)>,
+    /// The merge requests the review ops serve.
+    pub(crate) reviews: review::Reviews,
     pub(crate) calls: Vec<Call>,
 }
 
@@ -88,6 +92,7 @@ impl FakeGateway {
             .route("/lore/repositories/{id}/visibility", post(write))
             .route("/lore/repositories/{id}/locks/list", post(locks))
             .route("/lore/public/repositories/{id}/locks/list", post(public_locks))
+            .merge(review::routes())
             .with_state(self.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();

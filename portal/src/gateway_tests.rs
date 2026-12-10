@@ -1,10 +1,13 @@
 //! The gateway op client against a fake gateway: the headers every call sends, `lore.list` paged to
-//! the end, each refusing status as its error, and no secret in an error's text.
+//! the end, each review op's request and the state it leaves, each refusing status as its error, and no secret in an
+//! error's text.
 
 use axum::http::StatusCode;
 use lore_wire::lore::model::v1::Repository;
+use serde_json::json;
 use tonic::codegen::Bytes;
 
+use super::review::{ListFilter, MergeRequestPage, NewComment, NewMergeRequest, StateCounts, ViewedFile};
 use super::{Gateway, OpError};
 use crate::auth::Timeouts;
 use crate::config;
@@ -140,4 +143,205 @@ async fn a_gateway_that_takes_no_connection_is_unavailable() {
     assert!(matches!(error, OpError::Unavailable(_)), "{error:?}");
     let text = format!("{error} {error:?}");
     assert!(!text.contains(API_KEY) && !text.contains(BEARER), "{text}");
+}
+
+/// The review ops through a fake gateway, the caller `Ann`, `Bob` a reviewer: each op's path, body, bearer and
+/// API key, and the state the next read shows.
+#[tokio::test]
+async fn each_review_op_sends_its_path_and_body_as_the_user_and_the_next_read_shows_it() {
+    let (gateway, fake) = client(Vec::new()).await;
+    let review = gateway.review(BEARER);
+    let labels = ["art".to_string()];
+    let bob = ["Bob#5678".to_string()];
+    let new = NewMergeRequest {
+        repository: "r1",
+        source_branch: "feature",
+        target_branch: "main",
+        title: "Add trees",
+        description: "Forest pass",
+        draft: true,
+        labels: &labels,
+        reviewers: &bob,
+    };
+
+    let created = review.create(&new).await.unwrap();
+    assert!(created.draft && created.state == "open" && created.author_id == "player-ann", "{created:?}");
+    let id = created.id.as_str();
+    assert!(review.ready(id).await.unwrap().state == "open");
+    assert_eq!(review.edit(id, "Add pines", "Second pass").await.unwrap().title, "Add pines");
+    let reviewers = review.set_reviewers(id, &bob).await.unwrap();
+    assert_eq!((reviewers[0].handle.as_str(), reviewers[0].state.as_str()), ("Bob#5678", "requested"));
+    let comment = NewComment { body: "Nice", file: "a.txt", line: 3, side: "new", revision: "", thread_root: "" };
+    let root = review.comment(id, &comment).await.unwrap();
+    let reply = NewComment { body: "Thanks", thread_root: &root.id, ..NewComment::default() };
+    assert_eq!(review.comment(id, &reply).await.unwrap().thread_root, root.id);
+    review.resolve(id, &root.id).await.unwrap();
+    let revision = "c".repeat(64);
+    review.viewed(id, "a.txt", &revision, true).await.unwrap();
+    review.viewed(id, "b.txt", &revision, true).await.unwrap();
+    review.viewed(id, "b.txt", &revision, false).await.unwrap();
+    let viewed = review.viewed_files(id, "", 10).await.unwrap();
+    assert_eq!(viewed.items, [ViewedFile { file: "a.txt".to_string(), revision: revision.clone() }]);
+    fake.state.lock().unwrap().reviews.caller_id = "player-bob".to_string();
+    assert_eq!(review.review(id, "approve", "Ship it").await.unwrap().state, "approved");
+
+    let view = review.get(id, "", 50).await.unwrap();
+    assert!(!view.merge_request.draft && view.merge_request.description == "Second pass", "{view:?}");
+    assert_eq!((view.approvals, view.merge_request.comment_count, view.comments.len()), (1, 3, 3));
+    assert!(view.comments[0].resolved && view.comments[0].line == 3 && view.comments[0].side == "new");
+    assert_eq!(view.comments[2].body, "Ship it");
+    assert_eq!(review.close(id).await.unwrap().state, "closed");
+    let filter = ListFilter { repository: "r1", state: "closed", ..ListFilter::default() };
+    let page = review.list(&filter, "", 20).await.unwrap();
+    assert_eq!((page.items.len(), page.counts), (1, StateCounts { open: 0, merged: 0, closed: 1 }));
+    assert_eq!(review.reopen(id).await.unwrap().state, "open");
+
+    let calls = fake.calls();
+    for call in &calls {
+        assert_eq!(call.api_key.as_deref(), Some(API_KEY), "{call:?}");
+        assert_eq!(call.bearer.as_deref(), Some(format!("Bearer {BEARER}").as_str()), "{call:?}");
+    }
+    let at = |path: &str| format!("/review/merge-requests/{id}/{path}");
+    let expected = [
+        ("/review/merge-requests".to_string(), json!({
+            "repository": "r1", "source_branch": "feature", "target_branch": "main", "title": "Add trees",
+            "description": "Forest pass", "draft": 1, "labels": ["art"], "reviewers": ["Bob#5678"],
+        })),
+        (at("ready"), json!({})),
+        (at("edit"), json!({ "title": "Add pines", "description": "Second pass" })),
+        (at("reviewers"), json!({ "reviewers": ["Bob#5678"] })),
+        (at("comments"), json!({
+            "body": "Nice", "file": "a.txt", "line": 3, "side": "new", "revision": "", "thread_root": "",
+        })),
+        (at("comments"), json!({
+            "body": "Thanks", "file": "", "line": 0, "side": "", "revision": "", "thread_root": root.id,
+        })),
+        (at("resolve"), json!({ "comment_id": root.id })),
+        (at("viewed"), json!({ "file": "a.txt", "revision": revision, "viewed": 1 })),
+        (at("viewed"), json!({ "file": "b.txt", "revision": revision, "viewed": 1 })),
+        (at("viewed"), json!({ "file": "b.txt", "revision": revision, "viewed": 0 })),
+        (at("viewed/list"), json!({ "cursor": "", "limit": 10 })),
+        (at("review"), json!({ "verdict": "approve", "body": "Ship it" })),
+        (at("get"), json!({ "cursor": "", "limit": 50 })),
+        (at("close"), json!({})),
+        ("/review/merge-requests/list".to_string(), json!({
+            "repository": "r1", "state": "closed", "author_id": "", "reviewer_id": "", "cursor": "", "limit": 20,
+        })),
+        (at("reopen"), json!({})),
+    ];
+    let taken: Vec<_> = calls.iter().map(|c| (c.path.clone(), c.body.clone())).collect();
+    assert_eq!(taken, expected);
+}
+
+#[tokio::test]
+async fn the_review_list_filters_counts_every_state_and_pages_newest_first() {
+    let (gateway, fake) = client(Vec::new()).await;
+    {
+        let mut state = fake.state.lock().unwrap();
+        let reviews = &mut state.reviews;
+        reviews.add("r1", "a", "main", "one", "player-ann", "open");
+        reviews.add("r1", "b", "main", "two", "player-bob", "merged");
+        reviews.add("r1", "c", "main", "three", "player-ann", "closed");
+        reviews.add("r1", "d", "main", "four", "player-ann", "open");
+        reviews.add("r2", "e", "main", "five", "player-ann", "open");
+        let named = json!({ "player_id": "player-bob", "handle": "Bob#5678", "state": "requested" });
+        reviews.reviewers.insert("mr-1".to_string(), vec![named]);
+    }
+    let review = gateway.review(BEARER);
+    let titles = |page: &MergeRequestPage| page.items.iter().map(|m| m.title.clone()).collect::<Vec<_>>();
+
+    let mine = ListFilter { repository: "r1", state: "open", author_id: "player-ann", ..ListFilter::default() };
+    let first = review.list(&mine, "", 1).await.unwrap();
+    assert_eq!((titles(&first), first.counts), (vec!["four".to_string()], StateCounts { open: 2, merged: 0, closed: 1 }));
+    let second = review.list(&mine, &first.next_cursor, 1).await.unwrap();
+    assert_eq!((titles(&second), second.next_cursor.as_str()), (vec!["one".to_string()], ""));
+    let every = review.list(&ListFilter::default(), "", 0).await.unwrap();
+    assert_eq!((every.items.len(), every.counts), (5, StateCounts { open: 3, merged: 1, closed: 1 }));
+    let asked = ListFilter { reviewer_id: "player-bob", ..ListFilter::default() };
+    assert_eq!(titles(&review.list(&asked, "", 0).await.unwrap()), ["one"]);
+}
+
+/// Each review op called on merge request `id`, its answer dropped.
+async fn every_review_op(gateway: &Gateway, id: &str) -> Vec<(&'static str, Result<(), OpError>)> {
+    let review = gateway.review(BEARER);
+    let new = NewMergeRequest { repository: "r1", source_branch: "a", target_branch: "main", title: "t", ..Default::default() };
+    vec![
+        ("list", review.list(&ListFilter::default(), "", 0).await.map(drop)),
+        ("get", review.get(id, "", 0).await.map(drop)),
+        ("create", review.create(&new).await.map(drop)),
+        ("ready", review.ready(id).await.map(drop)),
+        ("edit", review.edit(id, "t", "").await.map(drop)),
+        ("set_reviewers", review.set_reviewers(id, &[]).await.map(drop)),
+        ("comment", review.comment(id, &NewComment { body: "b", ..Default::default() }).await.map(drop)),
+        ("resolve", review.resolve(id, "c").await),
+        ("review", review.review(id, "approve", "").await.map(drop)),
+        ("viewed", review.viewed(id, "f", &"c".repeat(64), true).await),
+        ("viewed_files", review.viewed_files(id, "", 0).await.map(drop)),
+        ("close", review.close(id).await.map(drop)),
+        ("reopen", review.reopen(id).await.map(drop)),
+    ]
+}
+
+#[tokio::test]
+async fn each_refusing_status_of_every_review_op_is_its_error_and_no_error_names_a_secret() {
+    let cases: [Case; 7] = [
+        (StatusCode::UNAUTHORIZED, |e| matches!(e, OpError::Unauthorized)),
+        (StatusCode::FORBIDDEN, |e| matches!(e, OpError::Forbidden(text) if text == "REASON")),
+        (StatusCode::NOT_FOUND, |e| matches!(e, OpError::NotFound)),
+        (StatusCode::BAD_REQUEST, |e| matches!(e, OpError::Invalid(text) if text == "REASON")),
+        (StatusCode::CONFLICT, |e| matches!(e, OpError::Conflict(text) if text == "REASON")),
+        (StatusCode::SERVICE_UNAVAILABLE, |e| matches!(e, OpError::Unavailable(_))),
+        (StatusCode::INTERNAL_SERVER_ERROR, |e| matches!(e, OpError::Failed(_))),
+    ];
+    let (gateway, fake) = client(Vec::new()).await;
+    for (status, expected) in cases {
+        fake.state.lock().unwrap().status = Some((status, "REASON".to_string()));
+        let answers = every_review_op(&gateway, "mr-1").await;
+        assert_eq!(answers.len(), 13);
+        for (op, answer) in answers {
+            let error = answer.unwrap_err();
+            assert!(expected(&error), "{op} {status}: {error:?}");
+            let text = format!("{error} {error:?}");
+            assert!(!text.contains(API_KEY) && !text.contains(BEARER), "{text}");
+        }
+    }
+    assert_eq!(fake.calls().len(), 7 * 13, "a refused op is called once, never retried");
+}
+
+#[tokio::test]
+async fn the_review_ops_answer_the_rules_the_fake_keeps_as_their_errors() {
+    let (gateway, fake) = client(Vec::new()).await;
+    let review = gateway.review(BEARER);
+    let (open, closed, theirs) = {
+        let mut state = fake.state.lock().unwrap();
+        let reviews = &mut state.reviews;
+        let open = reviews.add("r1", "a", "main", "open", "player-ann", "open");
+        let closed = reviews.add("r1", "b", "main", "closed", "player-ann", "closed");
+        let theirs = reviews.add("r1", "c", "main", "theirs", "player-bob", "open");
+        (open["id"].as_str().unwrap().to_string(), closed["id"].as_str().unwrap().to_string(), theirs["id"].as_str().unwrap().to_string())
+    };
+
+    assert!(matches!(review.get("mr-none", "", 0).await, Err(OpError::NotFound)));
+    assert!(matches!(review.edit(&theirs, "t", "").await, Err(OpError::Forbidden(_))));
+    assert!(matches!(review.comment(&closed, &NewComment { body: "b", ..Default::default() }).await, Err(OpError::Conflict(_))));
+    let orphan = NewComment { body: "b", thread_root: "c-none", ..Default::default() };
+    assert!(matches!(review.comment(&open, &orphan).await, Err(OpError::Invalid(_))));
+    assert!(matches!(review.ready(&open).await, Err(OpError::Invalid(_))));
+    assert!(matches!(review.review(&open, "approve", "").await, Err(OpError::Invalid(_))));
+    let again = NewMergeRequest { repository: "r1", source_branch: "a", target_branch: "main", title: "t", ..Default::default() };
+    assert!(matches!(review.create(&again).await, Err(OpError::Conflict(_))));
+    assert!(matches!(review.reopen(&open).await, Err(OpError::Conflict(_))));
+}
+
+#[tokio::test]
+async fn a_merge_request_id_stays_one_path_segment() {
+    let (gateway, fake) = client(Vec::new()).await;
+    let error = gateway.review(BEARER).get("a/../../lore b?", "", 0).await.unwrap_err();
+    assert!(matches!(error, OpError::NotFound), "{error:?}");
+    assert_eq!(fake.calls()[0].path, "/review/merge-requests/a%2F..%2F..%2Flore%20b%3F/get");
+    for id in ["", ".", ".."] {
+        let error = gateway.review(BEARER).close(id).await.unwrap_err();
+        assert!(matches!(error, OpError::NotFound), "{id:?}: {error:?}");
+    }
+    assert_eq!(fake.calls().len(), 1, "an id no segment carries is never sent");
 }

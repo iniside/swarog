@@ -1,0 +1,287 @@
+//! The review player ops (`api/review/api/src/lib.rs`, `review.Player`): every op a `POST /review/merge-requests...`
+//! as the signed-in user, on [`Gateway`]'s call path. None is retried: a replayed write could undo a newer one.
+
+use serde::{Deserialize, Deserializer};
+
+use super::{Gateway, OpError};
+
+/// A `0`/`1` flag of the review wire (`draft`, `resolved`) as a bool.
+fn flag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    Ok(i64::deserialize(deserializer)? != 0)
+}
+
+/// A merge request (`reviewapi::MergeRequest`). Handles are empty once the account is deleted;
+/// `merged_at`, `closed_by_handle` and `closed_at` are empty unless the state says so.
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct MergeRequest {
+    pub(crate) id: String,
+    pub(crate) repository: String,
+    pub(crate) source_branch: String,
+    pub(crate) target_branch: String,
+    pub(crate) source_head: String,
+    pub(crate) base_head: String,
+    pub(crate) title: String,
+    pub(crate) description: String,
+    pub(crate) author_id: String,
+    pub(crate) author_handle: String,
+    /// `open`, `closed` or `merged`.
+    pub(crate) state: String,
+    #[serde(deserialize_with = "flag")]
+    pub(crate) draft: bool,
+    pub(crate) labels: Vec<String>,
+    pub(crate) created_at: String,
+    pub(crate) updated_at: String,
+    pub(crate) merged_at: String,
+    pub(crate) closed_by_handle: String,
+    pub(crate) closed_at: String,
+    pub(crate) merged_by_handle: String,
+    pub(crate) comment_count: i64,
+}
+
+/// One page of `review.list` (`reviewapi::MergeRequestPage`), newest first; `next_cursor` is empty on the
+/// last page. `counts` apply every filter but the state.
+#[derive(Debug, Deserialize)]
+pub(crate) struct MergeRequestPage {
+    pub(crate) items: Vec<MergeRequest>,
+    pub(crate) next_cursor: String,
+    pub(crate) counts: StateCounts,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub(crate) struct StateCounts {
+    pub(crate) open: i64,
+    pub(crate) merged: i64,
+    pub(crate) closed: i64,
+}
+
+/// A reviewer (`reviewapi::Reviewer`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct Reviewer {
+    pub(crate) player_id: String,
+    pub(crate) handle: String,
+    /// `requested`, `approved` or `changes_requested`.
+    pub(crate) state: String,
+}
+
+/// A comment (`reviewapi::ReviewComment`): `thread_root` empty on a top-level comment, `file` empty on one
+/// about the whole merge request, `line` `0` for none.
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct ReviewComment {
+    pub(crate) id: String,
+    pub(crate) author_id: String,
+    pub(crate) author_handle: String,
+    pub(crate) body: String,
+    pub(crate) file: String,
+    pub(crate) line: i64,
+    /// `old` or `new` on a line comment, else empty.
+    pub(crate) side: String,
+    pub(crate) revision: String,
+    pub(crate) thread_root: String,
+    #[serde(deserialize_with = "flag")]
+    pub(crate) resolved: bool,
+    pub(crate) created_at: String,
+}
+
+/// The answer of `review.get` (`reviewapi::MergeRequestView`): comments oldest first, `next_cursor` empty on
+/// their last page.
+#[derive(Debug, Deserialize)]
+pub(crate) struct MergeRequestView {
+    pub(crate) merge_request: MergeRequest,
+    pub(crate) reviewers: Vec<Reviewer>,
+    pub(crate) approvals: i64,
+    pub(crate) comments: Vec<ReviewComment>,
+    pub(crate) next_cursor: String,
+}
+
+/// A file the caller marked viewed, at the revision of its latest mark (`reviewapi::ViewedFile`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct ViewedFile {
+    pub(crate) file: String,
+    pub(crate) revision: String,
+}
+
+/// One page of `review.viewedFiles` (`reviewapi::ViewedFilePage`), ordered by file.
+#[derive(Debug, Deserialize)]
+pub(crate) struct ViewedFilePage {
+    pub(crate) items: Vec<ViewedFile>,
+    pub(crate) next_cursor: String,
+}
+
+/// The filters of `review.list`; each empty one keeps every merge request.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ListFilter<'a> {
+    /// A repository id; empty lists every repository the caller reads.
+    pub(crate) repository: &'a str,
+    /// `open`, `closed` or `merged`.
+    pub(crate) state: &'a str,
+    pub(crate) author_id: &'a str,
+    pub(crate) reviewer_id: &'a str,
+}
+
+/// What `review.create` opens.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct NewMergeRequest<'a> {
+    pub(crate) repository: &'a str,
+    pub(crate) source_branch: &'a str,
+    pub(crate) target_branch: &'a str,
+    pub(crate) title: &'a str,
+    pub(crate) description: &'a str,
+    pub(crate) draft: bool,
+    pub(crate) labels: &'a [String],
+    /// Handles.
+    pub(crate) reviewers: &'a [String],
+}
+
+/// What `review.comment` adds: a line comment names `file`, `line` above 0 and `side`; a reply names its
+/// thread's top-level comment in `thread_root`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct NewComment<'a> {
+    pub(crate) body: &'a str,
+    pub(crate) file: &'a str,
+    pub(crate) line: i64,
+    pub(crate) side: &'a str,
+    pub(crate) revision: &'a str,
+    pub(crate) thread_root: &'a str,
+}
+
+/// The review ops as the user whose access token is `bearer`.
+pub(crate) struct Review<'a> {
+    gateway: &'a Gateway,
+    bearer: &'a str,
+}
+
+impl Gateway {
+    /// The review ops as the user whose access token is `bearer`.
+    pub(crate) fn review<'a>(&'a self, bearer: &'a str) -> Review<'a> {
+        Review { gateway: self, bearer }
+    }
+}
+
+/// The path of op `op` of merge request `id`, the opaque id percent-encoded so it stays one path segment. An id
+/// no segment can carry (empty, `.` or `..`, which URL parsing collapses) names no merge request: NotFound.
+fn merge_request_path(id: &str, op: &str) -> Result<String, OpError> {
+    if matches!(id, "" | "." | "..") {
+        return Err(OpError::NotFound);
+    }
+    let mut path = String::from("review/merge-requests/");
+    for byte in id.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            path.push(byte as char);
+        } else {
+            path.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    path.push('/');
+    path.push_str(op);
+    Ok(path)
+}
+
+impl Review<'_> {
+    async fn call<T: serde::de::DeserializeOwned>(&self, path: &str, body: &serde_json::Value) -> Result<T, OpError> {
+        self.gateway.call(path, Some(self.bearer), body).await
+    }
+
+    async fn send(&self, path: &str, body: &serde_json::Value) -> Result<(), OpError> {
+        self.gateway.send(path, Some(self.bearer), body).await.map(drop)
+    }
+
+    /// The page after `cursor` (empty: the first) of the merge requests `filter` keeps (`review.list`).
+    pub(crate) async fn list(&self, filter: &ListFilter<'_>, cursor: &str, limit: u32) -> Result<MergeRequestPage, OpError> {
+        let body = serde_json::json!({
+            "repository": filter.repository,
+            "state": filter.state,
+            "author_id": filter.author_id,
+            "reviewer_id": filter.reviewer_id,
+            "cursor": cursor,
+            "limit": limit,
+        });
+        self.call("review/merge-requests/list", &body).await
+    }
+
+    /// Merge request `id` with its reviewers and the page of its comments after `cursor` (`review.get`).
+    pub(crate) async fn get(&self, id: &str, cursor: &str, limit: u32) -> Result<MergeRequestView, OpError> {
+        let body = serde_json::json!({ "cursor": cursor, "limit": limit });
+        self.call(&merge_request_path(id, "get")?, &body).await
+    }
+
+    /// Opens `new` (`review.create`).
+    pub(crate) async fn create(&self, new: &NewMergeRequest<'_>) -> Result<MergeRequest, OpError> {
+        let body = serde_json::json!({
+            "repository": new.repository,
+            "source_branch": new.source_branch,
+            "target_branch": new.target_branch,
+            "title": new.title,
+            "description": new.description,
+            "draft": i64::from(new.draft),
+            "labels": new.labels,
+            "reviewers": new.reviewers,
+        });
+        self.call("review/merge-requests", &body).await
+    }
+
+    /// Marks draft `id` ready for review (`review.ready`, author only).
+    pub(crate) async fn ready(&self, id: &str) -> Result<MergeRequest, OpError> {
+        self.call(&merge_request_path(id, "ready")?, &serde_json::json!({})).await
+    }
+
+    /// Replaces the title and description of `id` (`review.edit`, author only).
+    pub(crate) async fn edit(&self, id: &str, title: &str, description: &str) -> Result<MergeRequest, OpError> {
+        let body = serde_json::json!({ "title": title, "description": description });
+        self.call(&merge_request_path(id, "edit")?, &body).await
+    }
+
+    /// Replaces the reviewers of `id` by their `handles` and answers the new list (`review.setReviewers`,
+    /// author only).
+    pub(crate) async fn set_reviewers(&self, id: &str, handles: &[String]) -> Result<Vec<Reviewer>, OpError> {
+        let body = serde_json::json!({ "reviewers": handles });
+        self.call(&merge_request_path(id, "reviewers")?, &body).await
+    }
+
+    /// Adds `comment` to `id` (`review.comment`).
+    pub(crate) async fn comment(&self, id: &str, comment: &NewComment<'_>) -> Result<ReviewComment, OpError> {
+        let body = serde_json::json!({
+            "body": comment.body,
+            "file": comment.file,
+            "line": comment.line,
+            "side": comment.side,
+            "revision": comment.revision,
+            "thread_root": comment.thread_root,
+        });
+        self.call(&merge_request_path(id, "comments")?, &body).await
+    }
+
+    /// Resolves the thread that comment `comment_id` of `id` starts (`review.resolve`).
+    pub(crate) async fn resolve(&self, id: &str, comment_id: &str) -> Result<(), OpError> {
+        let body = serde_json::json!({ "comment_id": comment_id });
+        self.send(&merge_request_path(id, "resolve")?, &body).await
+    }
+
+    /// Records the caller's `verdict` (`approve` or `request_changes`) on `id`, `body` non-empty stored as a
+    /// comment (`review.review`).
+    pub(crate) async fn review(&self, id: &str, verdict: &str, body: &str) -> Result<Reviewer, OpError> {
+        let body = serde_json::json!({ "verdict": verdict, "body": body });
+        self.call(&merge_request_path(id, "review")?, &body).await
+    }
+
+    /// Marks `file` of `id` viewed at `revision` (`viewed`) or removes the mark (`review.viewed`).
+    pub(crate) async fn viewed(&self, id: &str, file: &str, revision: &str, viewed: bool) -> Result<(), OpError> {
+        let body = serde_json::json!({ "file": file, "revision": revision, "viewed": i64::from(viewed) });
+        self.send(&merge_request_path(id, "viewed")?, &body).await
+    }
+
+    /// The page after `cursor` of the caller's viewed marks on `id` (`review.viewedFiles`).
+    pub(crate) async fn viewed_files(&self, id: &str, cursor: &str, limit: u32) -> Result<ViewedFilePage, OpError> {
+        let body = serde_json::json!({ "cursor": cursor, "limit": limit });
+        self.call(&merge_request_path(id, "viewed/list")?, &body).await
+    }
+
+    /// Closes `id` (`review.close`).
+    pub(crate) async fn close(&self, id: &str) -> Result<MergeRequest, OpError> {
+        self.call(&merge_request_path(id, "close")?, &serde_json::json!({})).await
+    }
+
+    /// Reopens `id` (`review.reopen`).
+    pub(crate) async fn reopen(&self, id: &str) -> Result<MergeRequest, OpError> {
+        self.call(&merge_request_path(id, "reopen")?, &serde_json::json!({})).await
+    }
+}

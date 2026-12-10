@@ -42,8 +42,8 @@ pub(crate) const DEPLOYMENT_NAME: &str = "PORTAL_DEPLOYMENT_NAME";
 pub(crate) const PUBLIC_CLIENT_ID: &str = "PORTAL_PUBLIC_CLIENT_ID";
 /// The anonymous client's secret.
 pub(crate) const PUBLIC_CLIENT_SECRET: &str = "PORTAL_PUBLIC_CLIENT_SECRET";
-/// The base URL of Swarog's gateway, whose lore player ops (`POST /lore/...`) the portal calls with
-/// the signed-in user's access token. Required: login is always configured, and the login token's
+/// The base URL of Swarog's gateway, whose lore and review player ops (`POST /lore/...`, `POST /review/...`)
+/// the portal calls with the signed-in user's access token. Required: login is always configured, and the login token's
 /// audience `swarog` is one lore's gRPC refuses.
 pub(crate) const GATEWAY_URL: &str = "PORTAL_GATEWAY_URL";
 /// The API key the portal sends as `X-Api-Key` on every gateway call; required with [`GATEWAY_URL`].

@@ -1,5 +1,6 @@
-//! The portal's client of Swarog's lore player ops (`api/lore/api/src/lib.rs`, `lore.Player`): JSON
-//! over HTTP to the gateway's front door, every op a `POST /lore/...` with its arguments in the body.
+//! The portal's client of Swarog's lore and review player ops (`api/lore/api/src/lib.rs` `lore.Player`,
+//! `api/review/api/src/lib.rs` `review.Player` in [`review`]): JSON over HTTP to the gateway's front door, every op
+//! a `POST /lore/...` or `POST /review/...` with its arguments in the body, sent once and never retried.
 //! Each call carries the portal's API key as `X-Api-Key` and, but for `lore.publicList` and `lore.publicLocks`, the signed-in
 //! user's access token as its bearer; neither ever reaches a log or an error's text. An answer's status maps to an [`OpError`].
 
@@ -13,6 +14,9 @@ use crate::auth::Timeouts;
 use crate::config::Config;
 use crate::lore::{ListedRepository, Listing, RepositoryId, LISTING_CAP};
 use crate::reasons::REASON_TEXT;
+
+#[expect(dead_code, reason = "no page reads the review ops yet")]
+pub(crate) mod review;
 
 /// The header the gateway reads the API key from.
 pub(crate) const API_KEY_HEADER: &str = "x-api-key";
