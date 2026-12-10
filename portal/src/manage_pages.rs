@@ -99,7 +99,9 @@ struct MemberRow {
     badge: &'static str,
     /// The member is the signed-in user.
     you: bool,
-    /// The Change role choices: the grantable roles, and `role` after them when it is not one.
+    /// The caller may grant `role`: only then does the row offer Change role and Remove.
+    changeable: bool,
+    /// The Change role choices: the grantable roles.
     choices: Vec<String>,
 }
 
@@ -279,17 +281,14 @@ fn member_rows(members: &Members, handle: &str) -> Vec<MemberRow> {
         .members
         .iter()
         .map(|member| {
-            let mut choices = members.grantable.clone();
-            if !choices.contains(&member.role) {
-                choices.push(member.role.clone());
-            }
             MemberRow {
                 player: member.player.clone(),
                 handle: member.handle.clone(),
                 role: member.role.clone(),
                 badge: badge(&member.role),
                 you: member.handle == handle,
-                choices,
+                changeable: members.grantable.contains(&member.role),
+                choices: members.grantable.clone(),
             }
         })
         .collect()

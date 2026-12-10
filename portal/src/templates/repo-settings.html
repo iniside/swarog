@@ -13,12 +13,12 @@
                 <thead><tr><th>Handle</th><th>Role</th><th class="act"></th></tr></thead>
                 <tbody>
                   {%- for member in members %}
-                  <tr><td><b class="mono">{{ member.handle }}</b>{% if member.you %} <span class="badge plain">you</span>{% endif %}</td><td><span class="badge {{ member.badge }}">{{ member.role }}</span></td><td class="act"><form class="row" style="gap: 6px; justify-content: flex-end" method="post" action="{{ repo.href }}/members/change"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="player" value="{{ member.player }}"><input type="hidden" name="shown_role" value="{{ member.role }}"><select class="select" name="role" aria-label="New role for {{ member.handle }}">{% for role in member.choices %}<option value="{{ role }}"{% if role == member.role %} selected{% endif %}>{{ role }}</option>{% endfor %}</select><button class="btn sm" type="submit">Change role</button><button class="btn sm danger-ghost" type="submit" formaction="{{ repo.href }}/members/remove">Remove</button></form></td></tr>
+                  <tr><td><b class="mono">{{ member.handle }}</b>{% if member.you %} <span class="badge plain">you</span>{% endif %}</td><td><span class="badge {{ member.badge }}">{{ member.role }}</span></td><td class="act">{% if member.changeable %}<form class="row" style="gap: 6px; justify-content: flex-end" method="post" action="{{ repo.href }}/members/change"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="player" value="{{ member.player }}"><input type="hidden" name="shown_role" value="{{ member.role }}"><select class="select" name="role" aria-label="New role for {{ member.handle }}">{% for role in member.choices %}<option value="{{ role }}"{% if role == member.role %} selected{% endif %}>{{ role }}</option>{% endfor %}</select><button class="btn sm" type="submit">Change role</button><button class="btn sm danger-ghost" type="submit" formaction="{{ repo.href }}/members/remove">Remove</button></form>{% endif %}</td></tr>
                   {%- endfor %}
                 </tbody>
               </table>
             </div>
-            <div class="panel-foot"><span class="dim small">Only roles you may grant are listed in Change role. You can grant roles up to your own. A role that holds owner needs you to hold owner. The last holder of owner cannot be removed or demoted.</span></div>
+            <div class="panel-foot"><span class="dim small">Only roles you may grant are listed in Change role. You can grant a role only if you hold every action it holds. The last holder of owner cannot be removed or demoted.</span></div>
           </div>
           <div class="panel">
             <div class="panel-head"><div class="panel-title">Add member</div></div>

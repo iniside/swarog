@@ -116,13 +116,14 @@ impl Fixture {
         self.gateway.calls().iter().filter(|c| c.path.ends_with("/members/list")).count()
     }
 
-    /// Sets `lore.members` to the signed-in user as `admin` and `jonas.l` as `creator`, the
-    /// caller able to give viewer, developer, lead and admin.
+    /// Sets `lore.members` to the signed-in user as `admin`, `jonas.l` as `creator` and `elena.p`
+    /// as `lead`, the caller able to give viewer, developer, lead and admin.
     fn members(&self) {
         self.gateway.state.lock().unwrap().members = Some(serde_json::json!({
             "members": [
                 { "player": "p-aiko", "handle": HANDLE, "role": "admin" },
                 { "player": "p-jonas", "handle": "jonas.l", "role": "creator" },
+                { "player": "p-elena", "handle": "elena.p", "role": "lead" },
             ],
             "grantable": ["viewer", "developer", "lead", "admin"],
         }));
@@ -376,20 +377,27 @@ async fn the_settings_tab_lists_the_members_with_their_role_and_the_roles_the_ca
     assert_eq!(response.status(), StatusCode::OK);
     let page = body(response).await;
     let href = escaped(&format!("/r/{REPO}"));
-    assert!(page.contains(r#"<div class="panel-title">Members</div><div class="panel-meta">2</div>"#), "{page}");
+    assert!(page.contains(r#"<div class="panel-title">Members</div><div class="panel-meta">3</div>"#), "{page}");
     assert!(page.contains(&format!(r#"<b class="mono">{HANDLE}</b> <span class="badge plain">you</span>"#)), "{page}");
     assert!(page.contains(r#"<b class="mono">jonas.l</b></td><td><span class="badge ok">creator</span>"#), "{page}");
-    // A row offers the grantable roles, and its own role after them when it is not one.
-    let jonas = r#"<select class="select" name="role" aria-label="New role for jonas.l"><option value="viewer">viewer</option><option value="developer">developer</option><option value="lead">lead</option><option value="admin">admin</option><option value="creator" selected>creator</option></select>"#;
-    assert!(page.contains(jonas), "{page}");
+    // A row whose role the caller may not grant shows only its badge: no form, select or buttons.
+    assert!(page.contains(r#"<span class="badge ok">creator</span></td><td class="act"></td></tr>"#), "{page}");
+    assert!(!page.contains("New role for jonas.l"), "{page}");
+    assert!(!page.contains(r#"value="p-jonas""#), "{page}");
+    assert!(!page.contains(r#"value="creator""#), "{page}");
+    // A row whose role the caller may grant offers the grantable roles, its own chosen.
+    let elena = r#"<select class="select" name="role" aria-label="New role for elena.p"><option value="viewer">viewer</option><option value="developer">developer</option><option value="lead" selected>lead</option><option value="admin">admin</option></select>"#;
+    assert!(page.contains(elena), "{page}");
     let change = format!(r#"<form class="row" style="gap: 6px; justify-content: flex-end" method="post" action="{href}/members/change">"#);
     assert_eq!(page.matches(&change).count(), 2, "{page}");
-    assert!(page.contains(r#"name="player" value="p-jonas"><input type="hidden" name="shown_role" value="creator">"#), "{page}");
+    assert!(page.contains(r#"name="player" value="p-elena"><input type="hidden" name="shown_role" value="lead">"#), "{page}");
     assert!(page.contains(&format!(r#"formaction="{href}/members/remove">Remove</button>"#)), "{page}");
     // The add form offers the grantable roles only, developer first chosen.
     assert!(page.contains(&format!(r#"<form class="form" method="post" action="{href}/members">"#)), "{page}");
     let add = r#"<select id="mr" name="role" class="select"><option value="viewer">viewer</option><option value="developer" selected>developer</option><option value="lead">lead</option><option value="admin">admin</option></select>"#;
     assert!(page.contains(add), "{page}");
+    let foot = "Only roles you may grant are listed in Change role. You can grant a role only if you hold every action it holds. The last holder of owner cannot be removed or demoted.";
+    assert!(page.contains(foot), "{page}");
     assert_eq!(page.matches(&format!(r#"name="csrf" value="{}""#, f.session.csrf)).count(), 3 + 1, "{page}");
     let lists: Vec<_> = f.gateway.calls().into_iter().filter(|c| c.path.ends_with("/members/list")).collect();
     assert_eq!(lists.len(), 1, "{lists:?}");
