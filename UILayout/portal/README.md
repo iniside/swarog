@@ -80,3 +80,12 @@ unsubscribe and required approvals are deferred.
   `<pre>` alone, with no clipboard script; the per-file "Viewed" checkbox by a
   small POST form button ("Mark viewed", or "Viewed" with a check once viewed)
   that reloads the page.
+- Removed on 2026-12-10 (owner): the "Comment" verdict in the review popover (the
+  review op takes only Approve or Request changes; a plain comment goes in the
+  conversation's comment box) and "counts toward the 2 expected"; every approval
+  threshold ("2 approvals expected", "Approvals: N of 2 expected", "Waiting for 1
+  more approval", "1 of 2 approvals", "Main needs 2 approvals") and the "Missing
+  approvals" merge box state, since review stores no required count (approvals show
+  as a plain count, e.g. "1 approval"); the remaining "Release lock" buttons on the
+  overview's "Your locks" panel and the file page's lock box (lock info stays as
+  text). "Ask them to release it" stays.
