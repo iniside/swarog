@@ -52,20 +52,28 @@ phase gets its own plan with research, one review and approval before any dispat
   ops stay only as a fallback and for correction. Every automatic link records its source
   (which commit, comment or document text produced it) in history, and is idempotent.
 - 2026-12-11 (owner review of revision 3):
-  1. **First-class `decision` records:** owner decisions (who, when, what, optional
-     verbatim quote, target item/document) are structured records, not plain comments, so
-     agents can query decisions directly.
+  1. **First-class `decision` records:** owner decisions (when, what, optional verbatim
+     quote, target item/document) are structured records, not plain comments, so agents
+     can query decisions directly. Owner 2026-12-11: a record keeps "recorded by" (the
+     JWT `actor`) apart from "decided by" (asserted, a project member), and the portal
+     shows both.
   2. **Write provenance (`on_behalf_of`, `model`):** items, comments, history entries,
      decisions and claims record optional `on_behalf_of` (resolved player handle of the
      human the agent acts for) and optional `model` (short free-text string, never a
      closed vocabulary). `on_behalf_of` is attribution, filtering and default `owner`
-     only — authz always checks the JWT `actor`, never `on_behalf_of`.
+     only — authz always checks the JWT `actor`, never `on_behalf_of`. Owner 2026-12-11:
+     `on_behalf_of` is a client assertion, so it must name a member of the project
+     (refused otherwise), and the portal shows it as "on behalf of", next to the actor.
   3. **Claims as TTL leases (parallel-agent safe):** a claim stores `claimed_by`,
      `claimed_for` (`on_behalf_of`, default `actor`), `claim_model`, `claim_token` and
      `claim_expires_at` (renewed on activity/heartbeat). Expired claims re-enter `ready`
-     and can be taken over; `claimed_for` can release their agent's claim. The CLI keeps
-     no shared mutable "current claim" file on disk — parallel subagents sharing one
-     agent account pass their own claim via per-session env (`TRACKER_CLAIM`).
+     and can be taken over; `claimed_for` can release their agent's claim (it only gives
+     the human power over the agent). Owner 2026-12-11: the CLI remembers the current
+     claim itself in a claim file keyed by the agent session (no shared global "current
+     claim" file), so agents never export anything; `TRACKER_CLAIM` / `--claim` only
+     override. When the session key is missing or the session holds several active
+     claims, the CLI never guesses and asks for `--claim`. The F1.4 plan names the
+     session key (it must differ between parallel subagents).
   4. **Structured duplicate response on `create`:** when candidates exceed the threshold,
      `create` returns a structured result (`Created` vs `DuplicatesFound { candidates }`)
      rather than a plain-text `400`, so `--json` CLI callers never parse error text.
@@ -229,13 +237,14 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
   6. `auth = "none"` public reads (projects, items in public projects), checking the
      visibility column in tracker's own query. Lore's public list works differently (a
      public-viewer grant, `api/lore/api/src/lib.rs:205`); the phase plan picks one rule.
-  7. First-class `decision` records (who, when, what, optional verbatim quote, target
-     item; written when closing `needs-decision` or recording an owner decision), listed
+  7. First-class `decision` records (recorded by = actor, decided by = asserted project
+     member, when, what, optional verbatim quote, target item; written when closing `needs-decision` or recording an owner decision), listed
      through step 4's list op. Split out of step 1 to keep each step one mechanism.
 - Invariants and tests: state preconditions (`duplicate` needs a `duplicates` link,
   `blocked` a `blocks` link, closing `needs-decision` needs `decide` on the JWT `actor`,
   never `on_behalf_of`); stale `expected_version` returns `Conflict`; `model` is
-  length-capped free text; every change in history in the same transaction; automatic
+  length-capped free text; `on_behalf_of` and "decided by" naming a non-member are
+  refused; every change in history in the same transaction; automatic
   links idempotent and recorded with their source; claim atomicity, lease expiry takeover
   and `claimed_for` release in sequential unit tests; structured `DuplicatesFound` on
   create and override path; bounded cursor pagination; a private project never visible
@@ -260,8 +269,9 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
   the archcheck rule keeping it zero-sharing; (2) commands `ready`, `claim`, `unclaim`,
   `create`, `show`, `list`, `comment`, `decide`, `state`, `link`, `--json` everywhere;
   reads `on_behalf_of` from CLI config/env (`TRACKER_ON_BEHALF_OF`), `model` from
-  env/flag (`TRACKER_MODEL`), and active claim from per-session env (`TRACKER_CLAIM`) —
-  no shared mutable "current claim" file on disk so parallel subagents on one agent
+  env/flag (`TRACKER_MODEL`), and the active claim from its claim file keyed by the
+  agent session (`TRACKER_CLAIM` / `--claim` override; several active claims or no
+  session key means it asks instead of guessing), so parallel subagents on one agent
   account never clobber each other; handles structured `DuplicatesFound` cleanly in
   `--json`; (3) installer/dev seed: apikeys role `tracker` and the public OIDC client,
   created like the `portal` role (`scripts/lore-install.sh:365-373`).
