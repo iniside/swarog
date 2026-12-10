@@ -1,0 +1,68 @@
+//! The review schema guards: the added-column list and the old-schema refusal.
+
+use super::*;
+
+#[tokio::test]
+async fn stale_table_guard_names_every_added_column() {
+    let Some(pool) = test_pool().await else { return };
+    let schema: String = sqlx::query_scalar("SELECT 'review_stale_' || replace(gen_random_uuid()::text, '-', '')")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let run = |sql: String| {
+        let pool = pool.clone();
+        async move { sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap() }
+    };
+    crate::refuse_stale_tables(&pool, &schema).await.expect("absent tables pass");
+    run(format!("CREATE SCHEMA {schema}")).await;
+    let remedy = format!("DROP SCHEMA {schema} CASCADE");
+    let tables = [
+        ("merge_requests", "merge_requests (id uuid PRIMARY KEY, state text NOT NULL)"),
+        ("merge_checks", "merge_checks (id uuid PRIMARY KEY, head text NOT NULL)"),
+        ("comments", "comments (id uuid PRIMARY KEY, line bigint NOT NULL)"),
+    ];
+    let mut checked = 0;
+    for (table, ddl) in tables {
+        run(format!("CREATE TABLE {schema}.{ddl}")).await;
+        for (owner, column) in crate::ADDED_COLUMNS.iter().filter(|(owner, _)| *owner == table) {
+            let refused = crate::refuse_stale_tables(&pool, &schema).await.unwrap_err().to_string();
+            let missing = format!("{owner} has no {column} column");
+            assert!(refused.contains(&missing) && refused.contains(&remedy), "{refused}");
+            run(format!("ALTER TABLE {schema}.{owner} ADD COLUMN {column} text")).await;
+            checked += 1;
+        }
+        crate::refuse_stale_tables(&pool, &schema).await.expect("current tables pass");
+    }
+    assert_eq!(checked, crate::ADDED_COLUMNS.len(), "every added column belongs to one of the three tables");
+    run(format!("DROP SCHEMA {schema} CASCADE")).await;
+}
+
+/// `migrate` itself refuses an old table: a throwaway database holds a `review.comments` without
+/// `side`, so a `migrate` that skipped the guard would reach the DDL and fail some other way.
+#[tokio::test]
+async fn migrate_refuses_an_old_review_schema() {
+    let Some(pool) = test_pool().await else { return };
+    let database: String = sqlx::query_scalar("SELECT 'review_stale_' || replace(gen_random_uuid()::text, '-', '')")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let run = |pool: PgPool, sql: String| async move {
+        sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap();
+    };
+    run(pool.clone(), format!("CREATE DATABASE {database}")).await;
+    let options = testdb::dsn().parse::<sqlx::postgres::PgConnectOptions>().unwrap().database(&database);
+    let stale = sqlx::postgres::PgPoolOptions::new().max_connections(2).connect_with(options).await.unwrap();
+    run(stale.clone(), "CREATE SCHEMA review".into()).await;
+    run(stale.clone(), "CREATE TABLE review.comments (id uuid PRIMARY KEY, line bigint NOT NULL)".into()).await;
+    let ctx = Context::with_db(stale.clone());
+    let module = Review::new();
+    module.register(&ctx).unwrap();
+    let migrated = module.migrate(&ctx).await;
+    stale.close().await;
+    run(pool.clone(), format!("DROP DATABASE {database} WITH (FORCE)")).await;
+    let refused = migrated.expect_err("an old table refuses to boot").to_string();
+    assert!(
+        refused.contains("review.comments has no side column") && refused.contains("DROP SCHEMA review CASCADE"),
+        "{refused}"
+    );
+}
