@@ -239,7 +239,8 @@ pub(crate) struct EmptyPage {
     /// The folder `lore clone` with no path clones into: the URL's last segment. Neither it nor the
     /// clone command is quoted: Swarog's `check_name` (modules/lore/src/service.rs), which every
     /// write of a repository name passes, takes only ASCII alphanumerics, `/`, `-`, `_` and `.`,
-    /// no empty or dot-leading segment. A folder may start with `-`, so `cd` gets `--` first.
+    /// no empty or dot-leading segment. A folder may start with `-` or be a lone `-`, so `cd` gets
+    /// `./` first: `cd -- -` would still go to the previous directory.
     folder: String,
 }
 
