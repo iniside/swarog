@@ -21,6 +21,7 @@ mod layout;
 mod lock;
 mod process;
 mod state;
+mod wipe;
 
 #[cfg(unix)]
 mod guardian;
@@ -57,6 +58,9 @@ mod lock_tests;
 
 #[cfg(test)]
 mod state_tests;
+
+#[cfg(test)]
+mod wipe_tests;
 
 #[cfg(unix)]
 /// Dispatches the private guardian mode embedded in the current executable.
@@ -113,3 +117,4 @@ pub use fleet::{
     SPLITPROOF_REPLICA_SESSIONS,
 };
 pub use layout::WorkspaceLayout;
+pub use wipe::{wipe_database, wipe_database_blocking, wipe_schemas, WipeError};

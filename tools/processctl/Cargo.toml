@@ -53,6 +53,8 @@ app = { workspace = true }
 # Anti-drift ONLY, same reasoning: fleet_tests checks the fleets' `LORE_*` pair against
 # `authzapi::ResourceServer::validate`, the rule lore's `init` applies to it.
 authzapi = { workspace = true }
+# The database wipe's test (wipe_tests.rs) runs against the shared local Postgres.
+testdb = { workspace = true }
 
 [[test]]
 name = "processctl-downstream"

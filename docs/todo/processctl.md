@@ -1,6 +1,6 @@
 # Processctl
 
-Last updated: 2026-12-02
+Last updated: 2026-12-10
 
 ## In progress
 
@@ -108,10 +108,10 @@ _None._
 ### Known limits (admin-control-plane-redesign step 15)
 
 - [ ] **The dev database wipe waits on an idle-in-transaction connection**
-  `wipe_dev_database` (`tools/devctl/src/supervisor.rs:430-447`) drops every module schema
-  in one transaction. A leftover connection idle in a transaction holding a lock on one of
-  those schemas makes the DROP wait until the statement times out (60s), and `devctl up`
-  then fails with a `db-wipe` error that does not name the blocking connection.
+  `wipe_database` (`tools/processctl/src/wipe.rs`, run by `devctl up` and the split proof)
+  drops every module schema. A leftover connection idle in a transaction holding a lock on one
+  of those schemas makes the DROP wait until the wipe times out (60s), and the rollout then
+  fails with a wipe error that does not name the blocking connection.
 
 ### Known limits (lore-token-exchange step 6)
 

@@ -399,7 +399,8 @@ An audit installation, invocation, or network failure is a FAIL, not a green
 SKIP. A stage is skipped only for an explicit `--no-install` with a missing tool or
 a declared platform non-applicability.
 
-**`split-proof`** is the central promise of the repository. It boots every domain
+**`split-proof`** is the central promise of the repository. Like `devctl up`, it first
+**wipes the database at `DATABASE_URL`**, then boots every domain
 service and the gateway as separate processes, drives real traffic through the
 gateway (registration and login, authorisation negatives, cross-process event
 flows, live config reload, scheduler exactly-once, API-key policy, the social and

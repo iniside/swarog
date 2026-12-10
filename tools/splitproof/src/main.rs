@@ -769,6 +769,12 @@ async fn run(root: PathBuf, run_dir: PathBuf) -> Result<u32> {
         .write_pem(ca_cert_str, ca_key_str)
         .context("write CA")?;
 
+    // The fleet boots on an empty database: the rows the cargo tests leave in the shared
+    // local Postgres (granted lore repositories the bridge would follow, say) never reach it.
+    // Everything below seeds after this, and every svc creates its own schema at boot.
+    let database = processctl::wipe_database(&ctx.db_url).await?;
+    println!("[splitproof] wiped database {database}");
+
     // Seed the admin logins PRE-BOOT (session auth): adminctl ensures schema `admin`
     // itself and upserts the login (password over stdin, never argv).
     seed_admin(&ctx, "proofadmin", "proofpass")?;

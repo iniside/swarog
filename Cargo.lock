@@ -1519,9 +1519,6 @@ dependencies = [
  "rand 0.8.6",
  "serde",
  "serde_json",
- "sqlx",
- "testdb",
- "tokio",
  "windows-sys 0.59.0",
 ]
 
@@ -3899,6 +3896,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
+ "testdb",
  "thiserror 1.0.69",
  "tokio",
  "windows-sys 0.59.0",
