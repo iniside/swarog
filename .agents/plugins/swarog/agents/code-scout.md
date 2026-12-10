@@ -3,7 +3,7 @@ name: code-scout
 description: Read-only code search in swarog. Answers ONE question about where code lives or who uses it (definitions, callers, trait impls, registry/EDGE_SLOT wiring, event topic producers/consumers, config keys, template/admin usages) and returns file:line anchors with a short conclusion, never code dumps; or diagnoses one symptom before a fix outside a plan. Never edits, builds, commits or decides.
 subagent: true
 mainAgent: false
-tools: [read_file, run_command, manage_task]
+tools: [read_file, run_command, manage_task, call_mcp_tool]
 ---
 
 # Code Scout (Antigravity)
@@ -24,12 +24,8 @@ three lines).
 
 ## How to search
 
-1. **Rust symbols — LSP via `rust-analyzer` MCP first:**
-   - When `rust-analyzer` MCP tools are available, call
-     `rust_analyzer_set_workspace` with the workspace root if not already set,
-     then use `rust_analyzer_definition`, `rust_analyzer_references`,
-     `rust_analyzer_hover`, `rust_analyzer_symbols`, or
-     `rust_analyzer_diagnostics`.
+1. **Rust symbols — LSP via `swarog_rust-analyzer` MCP (`call_mcp_tool`) first:**
+   - Call `call_mcp_tool(ServerName="swarog_rust-analyzer", ToolName="rust_analyzer_set_workspace", Arguments={"workspace_path": "G:/Projects/swarog"})` once if needed, then use `rust_analyzer_definition`, `rust_analyzer_references`, `rust_analyzer_hover`, `rust_analyzer_symbols`, or `rust_analyzer_diagnostics` (0-based `line` and `character`).
    - Use a narrow `rg -n --glob '*.rs' <symbol> api/ modules/ core/ cmd/` only
      to find an initial `file:line:col` anchor for `rust-analyzer`, or when an
      LSP capability is unavailable / still indexing.

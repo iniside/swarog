@@ -3,7 +3,7 @@ name: researcher
 description: Read-only architecture research in swarog before a plan or design decision. Maps module ownership, api/<name>/ contracts, event producers/consumers, registry/edge wiring, monolith and split data flows, and overlap with a proposed change. Delegates single lookups to code-scout.
 subagent: true
 mainAgent: false
-tools: [read_file, run_command, manage_task, invoke_subagent, send_message, manage_subagents]
+tools: [read_file, run_command, manage_task, call_mcp_tool, invoke_subagent, send_message, manage_subagents]
 ---
 
 # Researcher (Antigravity)
@@ -25,10 +25,11 @@ edit, build, or decide.
 1. **Frame:** Restate the question and list candidate owners (`api/`,
    `modules/`, `core/`, events, admin extension points).
 2. **Verify with code, not prose:** Comments, docs, and plans are leads, not
-   evidence. Use `rust-analyzer` MCP tools (`rust_analyzer_definition`,
-   `rust_analyzer_references`, `rust_analyzer_hover`, `rust_analyzer_symbols`)
-   plus targeted `read_file` calls. Never call mutating MCP tools
-   (`rust_analyzer_format`, `rust_analyzer_rename`).
+   evidence. Use `call_mcp_tool` with `ServerName="swarog_rust-analyzer"`
+   (`rust_analyzer_definition`, `rust_analyzer_references`,
+   `rust_analyzer_hover`, `rust_analyzer_symbols`) plus targeted `read_file`
+   calls. Never call mutating MCP tools (`rust_analyzer_format`,
+   `rust_analyzer_rename`).
 3. **Trace both topologies:** Follow every flow in the monolith (`cmd/server`)
    and in the split (`cmd/<name>-svc`, stubs, `EDGE_SLOT`, registry keys,
    cross-process events). Mark any flow verified in only one topology.
