@@ -10,8 +10,8 @@
 //! - [LX1] lore's `/readyz` is 200 (its `lore-resource-server` check is green) and
 //!   `authz.resource_servers` holds lore's row: the fleet's audience and template, `urc-{id}`,
 //!   wildcard `urc-*`, required action `read` and the eight Lore actions (the catalog without `create-repo`).
-//!   [`forget_declaration`] deletes that row before each topology boots, so the row exists only if
-//!   that boot's lore declared it: a reused database cannot keep [LX1] green.
+//!   The split boots on a wiped database and [`forget_declaration`] deletes that row before the
+//!   monolith boots, so the row exists only if that boot's lore declared it.
 //! - [LX2] a public client created through the portal with `authorization_code` and the exchange
 //!   grant gets a login access token by the code flow; the player is granted lore's creator role on a
 //!   fresh 32-hex repository (split: `authz.grantCreator` over authz-svc's internal edge, as [LO3e]
@@ -92,9 +92,9 @@ fn sorted(mut actions: Vec<String>) -> Vec<String> {
     actions
 }
 
-/// Deletes lore's `authz.resource_servers` row ahead of a topology's boot, so [LX1] sees only a
-/// row that boot's lore declared. A database authz never migrated has no table and nothing to
-/// forget.
+/// Deletes lore's `authz.resource_servers` row the split's lore-svc wrote ahead of the monolith's
+/// boot, so [LX1m] sees only a row the monolith's lore declared. A database authz never migrated
+/// has no table and nothing to forget.
 pub(super) async fn forget_declaration(pool: &PgPool) -> Result<()> {
     let table: Option<String> = sqlx::query_scalar("SELECT to_regclass('authz.resource_servers')::text")
         .fetch_one(pool)

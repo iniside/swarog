@@ -208,6 +208,10 @@ pub const PROOF_LORE_BRIDGE_CLIENT_SECRET: &str = "cs_splitproof-lore-bridge-sec
 /// The `Proof` bridge's sweep period (`LORE_BRIDGE_SWEEP_SECS`), so a new repository and a
 /// change the fake makes are reconciled within seconds instead of the 60 s default.
 pub const PROOF_LORE_BRIDGE_SWEEP_SECS: &str = "5";
+/// lore's anonymous client (`LORE_PUBLIC_CLIENT_ID`) in the `Proof` flavor, in both topologies:
+/// a repository is public while this client holds `public-viewer` on it. `tools/splitproof`
+/// seeds the client row by SQL, since authz checks a client principal against accounts.
+pub const PROOF_LORE_PUBLIC_CLIENT_ID: &str = "splitproof-lore-public";
 
 /// The port [`PROOF_LORE_GRPC_URL`] names, for the harness to bind.
 pub fn proof_lore_grpc_port() -> u16 {
@@ -1167,6 +1171,7 @@ pub fn game_backend_fleet_with_environment(
             for (key, value) in proof_lore_bridge_env() {
                 lore.env.insert(key.into(), value.into());
             }
+            lore.env.insert("LORE_PUBLIC_CLIENT_ID".into(), PROOF_LORE_PUBLIC_CLIENT_ID.into());
     }
 
     FleetSpec::new(vec![
@@ -1242,6 +1247,7 @@ pub fn game_backend_monolith(
         for (key, value) in proof_lore_bridge_env() {
             env.insert(key.into(), value.into());
         }
+        env.insert("LORE_PUBLIC_CLIENT_ID".into(), PROOF_LORE_PUBLIC_CLIENT_ID.into());
     }
     ServiceSpec {
         name: "monolith", executable_package: "server", http_port,

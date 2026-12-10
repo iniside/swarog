@@ -47,8 +47,8 @@ mod idp;
 mod inventory_admin_checks;
 mod lore_bridge_checks;
 mod lore_checks;
-mod lore_player_checks;
 mod lore_exchange_checks;
+mod lore_player_checks;
 mod lore_user_checks;
 mod notifications_admin_checks;
 mod oidc_code_checks;
@@ -787,11 +787,6 @@ async fn run(root: PathBuf, run_dir: PathBuf) -> Result<u32> {
         .connect(&ctx.db_url)
         .await
         .context("connect DB")?;
-    reset_config_baseline(&pool).await?;
-    reset_scoreboard_baseline(&pool).await?;
-    // [LX1]: lore's resource-server row goes before the fleet boots, so only lore-svc's
-    // declaration in this boot can write it back.
-    lore_exchange_checks::forget_declaration(&pool).await?;
     // [WL7]'s starter-grant knobs, written BEFORE wallet-svc spawns: its `CachedConfig` is
     // boot-fill-or-fail-startup, so a post-boot write would race an invalidation refresh
     // against the registration under test. On a DB that has never booted the fleet the
@@ -814,9 +809,8 @@ async fn run(root: PathBuf, run_dir: PathBuf) -> Result<u32> {
     let mut fleet: Vec<Running> = Vec::new();
     for svc in ctx.fleet.services() {
         println!("[splitproof] starting {} on :{} ...", svc.name, svc.http_port);
-        // config-svc must boot AFTER the baseline reset (done above) so its first
-        // snapshot is the default; the centralized processctl fleet already
-        // places it late.
+        // config-svc boots on the wiped database, so its first snapshot is the default;
+        // the centralized processctl fleet places it late.
         ensure_no_stale_listener(svc.name, svc.http_port)?;
         let mut running = ctx.spawn(svc)?;
         ctx.wait_healthy(svc, &mut running.child).await?;
@@ -1051,51 +1045,13 @@ fn seed_admin(ctx: &Ctx, user: &str, pass: &str) -> Result<()> {
     Ok(())
 }
 
-/// A run-start baseline `DELETE` whose success is a PRECONDITION of a later assertion, so
-/// only `42P01` is tolerated — the schema a first-ever run has not migrated yet. Every other
-/// failure aborts the run rather than leaving a prior run's row to satisfy an assertion that
-/// reads an absolute value.
-async fn clear_baseline(pool: &PgPool, sql: impl sqlx::SqlSafeStr, what: &str) -> Result<()> {
-    match sqlx::query(sql).execute(pool).await {
-        Ok(_) => Ok(()),
-        Err(e) if is_undefined_table(&e) => Ok(()),
-        Err(e) => Err(e).with_context(|| format!("clear {what}")),
-    }
-}
-
-fn is_undefined_table(error: &sqlx::Error) -> bool {
-    matches!(error, sqlx::Error::Database(db) if db.code().as_deref() == Some("42P01"))
-}
-
-async fn reset_config_baseline(pool: &PgPool) -> Result<()> {
-    // Inventory's starter must default to starter_sword so a later live change proves a
-    // reload; proof.* rows from a prior run must not leak into assertions.
-    // Two statements → two query() calls (sqlx's extended protocol runs only one each).
-    clear_baseline(
-        pool,
-        "DELETE FROM config.settings WHERE namespace='inventory' AND key='starter_item'",
-        "the inventory starter_item override",
-    )
-    .await?;
-    clear_baseline(
-        pool,
-        "DELETE FROM config.settings WHERE namespace='proof'",
-        "the proof.* config rows",
-    )
-    .await
-}
-
-/// Every prefix this harness may name a `/match/report` contestant with. ONE authority for
-/// two directions: `harness_player` refuses to mint a name outside it, and
-/// `reset_scoreboard_baseline` sweeps exactly it — so the delete predicate cannot drift
-/// behind a new scenario's names the way it already had ([K4]'s `k4-w`, unswept since the
-/// day it was written).
+/// Every prefix this harness may name a `/match/report` contestant with; `harness_player`
+/// refuses to mint a name outside it.
 const HARNESS_PLAYER_PREFIXES: [&str; 6] =
     ["champ-", "chump-", "replicas-", "k3-", "k4-", "ad6-"];
 
-/// A contestant name for a `/match/report`. Panics on anything the reset cannot sweep:
-/// `leaderboard.scores`/`rating.ratings` retain a row forever, so an unsweepable name is a
-/// permanent addition to a table two assertions read absolute values out of.
+/// A contestant name for a `/match/report`. Panics on a name outside
+/// [`HARNESS_PLAYER_PREFIXES`].
 #[track_caller]
 fn harness_player(name: &str) -> String {
     assert_harness_player(name);
@@ -1106,33 +1062,8 @@ fn harness_player(name: &str) -> String {
 fn assert_harness_player(name: &str) {
     assert!(
         HARNESS_PLAYER_PREFIXES.iter().any(|prefix| name.starts_with(prefix)),
-        "match-report contestant {name:?} is outside HARNESS_PLAYER_PREFIXES: its \
-         `leaderboard.scores`/`rating.ratings` rows are retained forever and \
-         `reset_scoreboard_baseline` would never sweep them",
+        "match-report contestant {name:?} is outside HARNESS_PLAYER_PREFIXES",
     );
-}
-
-/// The `leaderboard.scores` / `rating.ratings` rows this harness's own match reports leave
-/// behind. Prefix-scoped over the WHOLE history, not this run's names: both projections are
-/// permanently retained and the harness's player names are keyed by pid, which the OS
-/// reuses — so a prior run's `replicas-{pid}` row makes `[REPLICAS-3]`'s `wins == N` start
-/// from a non-zero tally, and a prior `champ-{pid}` makes `[MT2]`/`[MT5]` unreachable. Run
-/// START, not end of scenario: every scenario returns `?`, so a trailing delete skips
-/// exactly the failing run whose rows then break the next one.
-///
-/// A swallowed delete here would let a prior run's 1030/970 satisfy [MT5] before this run has
-/// delivered anything, so it goes through `clear_baseline` rather than `.ok()`.
-async fn reset_scoreboard_baseline(pool: &PgPool) -> Result<()> {
-    let predicate = HARNESS_PLAYER_PREFIXES
-        .iter()
-        .map(|prefix| format!("player LIKE '{prefix}%'"))
-        .collect::<Vec<_>>()
-        .join(" OR ");
-    for table in ["leaderboard.scores", "rating.ratings"] {
-        let sql = format!("DELETE FROM {table} WHERE {predicate}");
-        clear_baseline(pool, sqlx::AssertSqlSafe(sql), &format!("the harness-owned {table} rows")).await?;
-    }
-    Ok(())
 }
 
 /// The two `wallet` starter-grant knobs [WL7] depends on. Data, not env: the feature is
@@ -1863,7 +1794,7 @@ async fn edge_state(pool: &PgPool, edge_id: &str) -> Option<String> {
 /// every name and every email so the two passes neither collide nor report
 /// indistinguishable verdicts.
 ///
-/// No baseline reset, unlike `reset_scoreboard_baseline`: every predicate below is keyed by
+/// No baseline reset: every predicate below is keyed by
 /// an `edge_id` or by a player minted from this pass's random nonce, so none of them reads
 /// an absolute `friends.edges` count the way `[MT5]`/`[REPLICAS-3]` read `leaderboard.scores`
 /// — and `friends.edges` carries no harness-ownership marker to scope a sweep by, only
@@ -3531,9 +3462,9 @@ async fn deletion_checks(
 }
 
 /// Undoes [`seed_wallet_starter_config`], restoring wallet's COMPILED default (the grant is
-/// off unless configured) — the `reset_config_baseline` precedent: a proof run must leave the
-/// shared local Postgres as it found it, or every later `devctl up` registration silently
-/// receives 100 gold and the next "the grant is off by default" check reads as broken.
+/// off unless configured): a proof run must leave the shared local Postgres as it found it, or
+/// every later `devctl up` registration silently receives 100 gold and the next "the grant is
+/// off by default" check reads as broken.
 /// Best-effort and never fatal: this runs on the failure path too, where a missing `config`
 /// schema is a possible reason the run failed in the first place.
 async fn clear_wallet_starter_config(pool: &PgPool) {

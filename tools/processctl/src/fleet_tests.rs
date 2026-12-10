@@ -8,7 +8,7 @@ use crate::{
     PROOF_GATEWAY_RATE_LIMIT_RPS, PROOF_GOOGLE_CLIENT_ID, PROOF_LORE_AUDIENCE, PROOF_LORE_LOGIN_AUDIENCE,
     PROOF_LORE_RESOURCE_TEMPLATE, PROOF_LORE_ROOT_DOMAINS, PROOF_OIDC_CLIENT_ID, PROOF_OIDC_ISSUER,
     PROOF_OIDC_JWKS_URL, REQUIRED_MAX_CONNECTIONS, PROOF_LORE_BRIDGE_CLIENT_ID, PROOF_LORE_BRIDGE_CLIENT_SECRET,
-    PROOF_LORE_BRIDGE_SWEEP_SECS, PROOF_LORE_GRPC_URL,
+    PROOF_LORE_BRIDGE_SWEEP_SECS, PROOF_LORE_GRPC_URL, PROOF_LORE_PUBLIC_CLIENT_ID,
 };
 use crate::fleet::{
     ACCOUNTS_OVERRIDEABLE_ENV, DEV_ACCOUNTS_ISSUER_SPLIT, DEV_ACCOUNTS_SIGNING_KEK,
@@ -499,6 +499,24 @@ fn lore_bridge_env_only_in_the_proof_flavor() {
     let port = crate::proof_lore_grpc_port();
     for svc in fleet.services() {
         assert!(svc.http_port != port && svc.edge_port != Some(port), "{} holds the fake loreserver's :{port}", svc.name);
+    }
+}
+
+/// lore's anonymous client is configured only in the `Proof` flavor, in both topologies, so
+/// `tools/splitproof`'s [LP4]/[LP6] reach lore's public branch; an ambient value reaches no flavor.
+#[test]
+fn lore_public_client_only_in_the_proof_flavor() {
+    let key = "LORE_PUBLIC_CLIENT_ID";
+    let environment = ambient(&[key]);
+    for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
+        let fleet = game_backend_fleet_with_environment(&inputs(), flavor, &environment);
+        let monolith = game_backend_monolith(&inputs(), flavor, &environment).env;
+        let want = (flavor == FleetFlavor::Proof).then_some(PROOF_LORE_PUBLIC_CLIENT_ID);
+        assert_eq!(monolith.get(key).map(String::as_str), want, "{flavor:?} monolith {key}");
+        for svc in fleet.services() {
+            let want = want.filter(|_| svc.name == "lore-svc");
+            assert_eq!(svc.env.get(key).map(String::as_str), want, "{flavor:?} {} {key}", svc.name);
+        }
     }
 }
 
