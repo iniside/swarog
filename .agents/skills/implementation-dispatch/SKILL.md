@@ -72,7 +72,12 @@ only the owner raises that ceiling, by starting Claude Code with
 ## Prompts and hand-offs
 
 A subagent starts from a fresh context: give it the task facts and source
-anchors, not the conversation. A prompt states the goal, authority, owned
+anchors, not the conversation. Before dispatching a step, verify each
+assumption it relies on in code and cite it `path:line`; an unconfirmed
+assumption stops the dispatch. The brief names the at-risk test boundaries
+(page-size edge, both filter halves, DB state after a contract change, the
+split topology). Keep the brief short and the task small: a step that will not
+fit one implementer's context is cut into parts, each its own commit. A prompt states the goal, authority, owned
 files, verification and commit boundary, plus, for code-touching work, the
 path `.agents/skills/code-navigation/SKILL.md` (subagents do not inherit it).
 An implementation prompt carries the step text and the plan sections it

@@ -8,6 +8,13 @@ Research, plan, present, then edit, per the `research-plan-present` skill
 approves. Keep the owner's requested shape and exclusions; an unrequested
 mechanism needs a stated requirement or a blocking question.
 
+A plan step states decisions, invariants and the tests that pin them; field
+names, SQL and wiring are left to the implementer and the diff review, since
+prose cannot be compiled. An invariant guarding a write is enforced in the
+transaction of the module that performs the write, never by a lock in a calling
+module around a remote call; plan review asks, for each invariant, which module
+writes the state it protects.
+
 ## Implementation Mode
 
 Lanes, models, prompts and hand-offs: the `implementation-dispatch` skill
@@ -70,7 +77,8 @@ outcome while the flawed authority survives is banned.
 
 1. **Locate the authority first.** Before writing a fix, name the single
    place that *decides* the behaviour (the config parser, the contract type,
-   the one enum, the one SQL statement). The fix goes THERE.
+   the one enum, the one SQL statement). The fix goes THERE; a test-side
+   workaround is not offered as an alternative.
 2. **No hack-on-hack.** If a fix would add a second special case beside an
    earlier fix (another env fallback, another `if`, another wrapper around a
    wrapper), STOP: the authority itself is wrong — replace it. Preserve the
@@ -96,6 +104,22 @@ outcome while the flawed authority survives is banned.
 These six rules are encoded in the `core-implementer` agent. Dispatch it for
 authority-first work rather than restating them per prompt. It refuses to
 finish without naming the authority and the failing-branch proof.
+
+## Verification Scope
+
+- Size verification to what the step must prove: state it in one line and run
+  the smallest check that proves it. A step that only adapts callers is
+  verified by a build; crate-level tests per step while a feature is
+  half-built; full suites and gates wait until the functionality exists. A plan
+  whose test step already ran splitproof gets no second splitproof or
+  workspace suite at plan end unless the owner asks.
+- A change to a contract (`api/*`), a control-plane provider/admin writer or
+  the conformance policy also runs `conformancecheck` and `archcheck`.
+- Reviewers report behaviour-breaking defects; test-hardening and edge notes go
+  to the owner as leftovers, not into another fix round.
+- A failed live acceptance run stops the work: capture logs, isolate the cause
+  if needed, report symptom, root cause and options, and wait for the owner. No
+  fix-and-retry loop; the fix goes through the normal lane afterwards.
 
 ## Refactor Safety
 
