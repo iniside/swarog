@@ -3,7 +3,7 @@
 ## Process / discipline / behavior
 - [Splitproof only after code is final](splitproof-only-after-code-is-final.md) — finish and review code steps before any splitproof run
 - [Verify repo state before resuming](verify-repo-state-before-resuming.md) — git log before acting after a gap
-- [LinkedIn posts: edit facts, not style](linkedin-posts-edit-facts-not-style.md) — fact-check his draft, minimal swaps
+- [LinkedIn posts: edit facts, not style](linkedin-posts-edit-facts-not-style.md) — fact-check the owner's draft, minimal swaps
 - [Portal: non-portal findings → todo](portal-scope-non-portal-findings-to-todo.md) — during portal work, non-portal findings: report + write todo; max 2 review rounds per sub-step
 - [Reference checkouts location](reference-checkouts-location.md) — external sources (Lore etc.) in G:\References\<project>, not G:\tmp/scratchpads
 - [Team = solo + agents](team-is-solo-plus-agents-forever.md) — scaling means more agents; speak as we/our
