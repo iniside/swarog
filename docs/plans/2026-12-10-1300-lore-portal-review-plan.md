@@ -217,6 +217,24 @@ They are regenerated once, with one verifyctl run, in Step 15.
 - (d) `[opus]` core-implementer. Tests: `lock_view` "mine" by id (an owner equal to the session id is mine, one
   equal to the handle is not); Unavailable → unknown; the session carries `sub`.
 
+### Step 7a2: Public lock read
+
+Added 2026-12-10 after the Step 7a review: `lore.locks` needs `read` for the caller, so a page the portal opened
+with the public client token (an anonymous visitor, or a signed-in player with no grant on a public repository) shows
+"Lock state unavailable" where it used to show the real lock.
+
+- (a) `api/lore/api/src/lib.rs` (`Player`), `modules/lore/src/locks.rs`, `player.rs` (`public_list`), conformance
+  policy for the new op, `scripts/lib/portal.sh` policy, `portal/src/gateway.rs`, `fake_gateway.rs`,
+  `browse_pages.rs` (`file_locks`), `lore/browse.rs` (the public-token fallback), docs `lore-portal.md`.
+- (b) The file page shows lock state on public repositories to everyone who can open the page.
+- (c) `lore.publicLocks` (`auth = "none"`, `#[retry_safe]`, same request and `LockPage` as `lore.locks`): reads as
+  `LORE_PUBLIC_CLIENT_ID` the way `publicList` does — the repository must be one that client reads, else NotFound;
+  unset client NotFound; Unavailable without the bridge. Same query as `lore.locks`. The portal calls
+  `publicLocks` when the page was opened with the public token, `locks` otherwise.
+- (d) `[opus]` core-implementer. Tests: public repository answers its locks; private repository and unset client are
+  NotFound; no bridge Unavailable; the portal file page for an anonymous visitor and for a signed-in player with no
+  grant shows the lock through `publicLocks`; the policy test (lore wire ops) passes with the new op.
+
 ### Step 7b: Portal client for the review ops
 
 - (a) `portal/src/gateway.rs`, `fake_gateway.rs`, `gateway_tests.rs`.

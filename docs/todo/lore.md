@@ -18,6 +18,21 @@ _None._
 
 ## Open
 
+### Known limits (lore-portal-review step 7a)
+
+- [ ] **File page lock state past 1000 locks**
+  The portal's file page finds its file's lock by walking `lore.locks` for the default branch, at most 10 pages of
+  100 (`portal/src/browse_pages.rs` `file_locks`); past that it shows "unknown". The fix is a `path` filter on
+  `lore.locks` (contract change), not a bigger cap.
+
+### Known limits (lore-portal-review step 5)
+
+- [ ] **Player lock reads live in admin-named files**
+  `modules/lore/src/locks.rs` (player `locks`/`myLocks`) imports the shared lock query from `admin_reads.rs` and
+  the cursor codec from `admin.rs`. Move `LockScope`, `locks`, `lock_count` and the cursor codec into a neutral
+  lock-reads file both import; while there, build the SQL `STALE` interval from `loreapi::STALE_LOCK_DAYS` instead of
+  pinning the two by a test.
+
 ### Known limits (lore-portal-review step 4)
 
 - [ ] **`repository.changed` kinds are free text with catch-all consumers**
