@@ -219,7 +219,7 @@ default branch, last push with the pusher's handle, lock count), each with no ac
 `lore.publicLocks` (`POST /lore/public/repositories/{id}/locks/list`, `auth = "none"` too) answers `lore.locks`' page
 for a repository the anonymous client reads, each lock with the owner's handle and no owner id (`owner_id` is empty:
 a signed-out reader gets the handle, never the player id); any other repository, and every one without
-`LORE_PUBLIC_CLIENT_ID`, is NotFound.
+`LORE_PUBLIC_CLIENT_ID`, is NotFound (without a configured loreserver every repository is Unavailable first).
 
 The admin provider shares this token cache: a refusal either one meets holds for both until the sweep period has
 passed (`modules/lore/src/token.rs`).

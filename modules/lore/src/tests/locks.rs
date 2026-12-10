@@ -227,6 +227,8 @@ async fn public_locks_answers_the_locks_of_a_repository_the_anonymous_client_rea
 }
 
 /// With no anonymous client configured nothing is public: every repository is NotFound.
+/// Pins only that authz is never asked; that the no-caller check also comes before the
+/// registration row read is not observable here (both orders answer NotFound).
 #[tokio::test]
 async fn public_locks_without_an_anonymous_client_is_not_found() {
     let Some(t) = ops(Loreserver::Silent, None).await else { return };
