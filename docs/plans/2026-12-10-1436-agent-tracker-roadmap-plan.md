@@ -1,6 +1,6 @@
 # Agent tracker: roadmap
 
-Status: waiting for approval (revision 3; revision 1 approved 2026-12-10, owner: "C. ok, B. ok, A. Tak. jeszcze nie zaczynaj implementacji"); no implementation scheduled
+Status: waiting for approval (revision 4; revision 1 approved 2026-12-10, owner: "C. ok, B. ok, A. Tak. jeszcze nie zaczynaj implementacji"; revision 4 additions agreed 2026-12-11); no implementation scheduled
 
 ## Context
 
@@ -51,6 +51,27 @@ phase gets its own plan with research, one review and approval before any dispat
   **links are made automatically wherever the information already exists**; manual link
   ops stay only as a fallback and for correction. Every automatic link records its source
   (which commit, comment or document text produced it) in history, and is idempotent.
+- 2026-12-11 (owner review of revision 3):
+  1. **First-class `decision` records:** owner decisions (who, when, what, optional
+     verbatim quote, target item/document) are structured records, not plain comments, so
+     agents can query decisions directly.
+  2. **Write provenance (`on_behalf_of`, `model`):** items, comments, history entries,
+     decisions and claims record optional `on_behalf_of` (resolved player handle of the
+     human the agent acts for) and optional `model` (short free-text string, never a
+     closed vocabulary). `on_behalf_of` is attribution, filtering and default `owner`
+     only — authz always checks the JWT `actor`, never `on_behalf_of`.
+  3. **Claims as TTL leases (parallel-agent safe):** a claim stores `claimed_by`,
+     `claimed_for` (`on_behalf_of`, default `actor`), `claim_model`, `claim_token` and
+     `claim_expires_at` (renewed on activity/heartbeat). Expired claims re-enter `ready`
+     and can be taken over; `claimed_for` can release their agent's claim. The CLI keeps
+     no shared mutable "current claim" file on disk — parallel subagents sharing one
+     agent account pass their own claim via per-session env (`TRACKER_CLAIM`).
+  4. **Structured duplicate response on `create`:** when candidates exceed the threshold,
+     `create` returns a structured result (`Created` vs `DuplicatesFound { candidates }`)
+     rather than a plain-text `400`, so `--json` CLI callers never parse error text.
+  5. **OCC + pagination:** items and documents carry a `version` (`expected_version` on
+     edits, `Conflict` on stale writes); `POST …/list` enforces a bounded default page
+     size with cursor pagination.
 
 **Explicit exclusions:** MCP server; a workflow engine or transition rules; hard-coded
 enums for types/areas/flags/priorities; free labels; a client/service principal on gateway
@@ -111,12 +132,13 @@ placement; portal UI), the two 2026-12-06 research docs.
 
 ## Roadmap
 
-Revision 3 (2026-12-10, owner: "roadmape popraw"; core-reviewer punch list and the F1.0
-findings applied): each phase lists its expected steps (one mechanism per step, about 60
-implementer tool calls or 8 files), the invariants its tests must pin, and its order. Each
-phase still gets its own plan (research, one review, approval); that plan may split or
-merge the listed steps with a reason. Implementers write the tests in their own step to
-the bar "revert the change and the test fails"; `[test-author]` appears only for
+Revision 4 (2026-12-11; builds on revision 3 with owner-agreed additions: decision records,
+write provenance `on_behalf_of`/`model`, lease-based claims, structured duplicate results,
+OCC `version`, and list pagination): each phase lists its expected steps (one mechanism per
+step, about 60 implementer tool calls or 8 files), the invariants its tests must pin, and
+its order. Each phase still gets its own plan (research, one review, approval); that plan
+may split or merge the listed steps with a reason. Implementers write the tests in their
+own step to the bar "revert the change and the test fails"; `[test-author]` appears only for
 splitproof. Order: F1.0 (done) → F1.1 → F1.2 → F1.3/F1.4 (independent) → F1.5 → F1.6;
 F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
 
@@ -176,34 +198,50 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
     caller's retry completes and another caller sees as Unavailable (unit tests on both
     branches); delete removes the row, then `drop_resource`.
   - Members: revoking or demoting the last admin is refused; a grant needs `admin`.
-  - Purge: owner/delegate/claim cleared, comments/history anonymised, the tombstone race
-    closed per project and unit-tested.
+  - Purge: owner/delegate/claim/`claimed_for` cleared, comments/history/decisions
+    anonymised (including `on_behalf_of`), the tombstone race closed per project and
+    unit-tested.
 - Lane: core-implementer, top tier, one per step.
 
 ### F1.2 Item operations
 - Expected steps:
-  1. Item create/get by `KEY-n`/set fields/set state, with history and vocabulary
-     refusal (`Invalid` with the allowed set); handles resolved through
-     `accountsapi::Directory` before the transaction.
-  2. Duplicate check at create (`tsvector` + trigram; candidates above a threshold,
-     override with a written "distinct because" reason).
+  1. Item create/get by `KEY-n`/set fields/set state with optimistic concurrency
+     (`version` / `expected_version`), write provenance (`on_behalf_of`, `model`),
+     history, vocabulary refusal (`Invalid` with the allowed set), and first-class
+     `decision` records (who, when, what, optional verbatim quote, target item; written
+     when closing `needs-decision` or recording an owner decision); handles resolved
+     through `accountsapi::Directory` before the transaction. When `on_behalf_of` is set
+     and `owner` is omitted (e.g. on create or `needs-decision`), `owner` defaults to
+     `on_behalf_of`.
+  2. Duplicate check at create (`tsvector` + trigram): returns a structured response
+     (`Created` vs `DuplicatesFound { candidates }`) instead of plain-text `400`;
+     override with a written "distinct because" reason.
   3. Comments and links (link/unlink any allowed pair, external refs included);
-     automatic `mentions` links from item keys in bodies and comments.
-  4. List/search `POST …/list` (`field:value`, `no:`/`has:`, text, "linked to X"),
-     compact JSON with field selection.
-  5. `ready` and atomic `claim`; automatic `discovered-from` on create while holding a
-     claim.
+     automatic `mentions` links from item keys in bodies and comments; comments record
+     provenance (`on_behalf_of`, `model`).
+  4. List/search `POST …/list` (`field:value`, `no:`/`has:`, text, "linked to X",
+     `claimed_for`, `on_behalf_of`, `model`, plus listing `decision` records), compact
+     JSON with field selection and bounded default page size + cursor pagination.
+  5. `ready` and atomic `claim` as a TTL lease (`claimed_by`, `claimed_for`,
+     `claim_model`, `claim_token`, `claim_expires_at`; renewed on activity/heartbeat;
+     explicit `unclaim`/release allowed for the claim holder, `claimed_for` or project
+     `admin`); expired claims re-enter `ready` and can be taken over atomically;
+     automatic `discovered-from` on `create` when the caller passes an active claim key
+     (never guessed across multiple active claims).
   6. `auth = "none"` public reads (projects, items in public projects), checking the
      visibility column in tracker's own query. Lore's public list works differently (a
      public-viewer grant, `api/lore/api/src/lib.rs:205`); the phase plan picks one rule.
 - Invariants and tests: state preconditions (`duplicate` needs a `duplicates` link,
-  `blocked` a `blocks` link, closing `needs-decision` needs `decide`); every change in
-  history in the same transaction; automatic links idempotent and recorded with their
-  source; claim atomicity in sequential unit tests; a private project never visible
-  through a public op. **Link visibility:** a link, a link count, an automatic
-  `mentions` link or a "linked to X" search never reveals an item the caller cannot
-  read; the far end is filtered out (test with a private project linked from a public
-  one). No durable events published in F1.
+  `blocked` a `blocks` link, closing `needs-decision` needs `decide` on the JWT `actor`,
+  never `on_behalf_of`); stale `expected_version` returns `Conflict`; `model` is
+  length-capped free text; every change in history in the same transaction; automatic
+  links idempotent and recorded with their source; claim atomicity, lease expiry takeover
+  and `claimed_for` release in sequential unit tests; structured `DuplicatesFound` on
+  create and override path; bounded cursor pagination; a private project never visible
+  through a public op. **Link visibility:** a link, a link count, an automatic `mentions`
+  link or a "linked to X" search never reveals an item the caller cannot read; the far
+  end is filtered out (test with a private project linked from a public one). No durable
+  events published in F1.
 - Lane: core-implementer, top tier, one per step.
 
 ### F1.3 Vocabulary admin page
@@ -218,15 +256,19 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
 ### F1.4 CLI and access
 - Expected steps: (1) zero-sharing CLI crate (plain JSON over HTTP, reqwest as in
   `tools/demoseed/src/client.rs`) with device-grant login and local refresh token, plus
-  the archcheck rule keeping it zero-sharing; (2) commands `ready`, `claim`, `create`,
-  `show`, `list`, `comment`, `state`, `link`, `--json` everywhere; the CLI fills the
-  current claim and repository automatically so agents never type them; (3) installer/dev
-  seed: apikeys role `tracker` and the public OIDC client, created like the `portal` role
-  (`scripts/lore-install.sh:365-373`).
+  the archcheck rule keeping it zero-sharing; (2) commands `ready`, `claim`, `unclaim`,
+  `create`, `show`, `list`, `comment`, `decide`, `state`, `link`, `--json` everywhere;
+  reads `on_behalf_of` from CLI config/env (`TRACKER_ON_BEHALF_OF`), `model` from
+  env/flag (`TRACKER_MODEL`), and active claim from per-session env (`TRACKER_CLAIM`) —
+  no shared mutable "current claim" file on disk so parallel subagents on one agent
+  account never clobber each other; handles structured `DuplicatesFound` cleanly in
+  `--json`; (3) installer/dev seed: apikeys role `tracker` and the public OIDC client,
+  created like the `portal` role (`scripts/lore-install.sh:365-373`).
 - Invariants and tests: the CLI crate depends on no workspace crate (archcheck); the
   role lists exactly the `trackerapi` player ops (test); a refused op prints the
   server's message and exits non-zero; `--json` output parses for every command
-  (integration test against a local server, under safe-verification).
+  including `DuplicatesFound` (integration test against a local server, under
+  safe-verification).
 - Lane: core-implementer, opus.
 
 ### F1.5 Automatic commit links
@@ -262,10 +304,12 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
 
 ### F1.6 Split proof
 - Named `tools/splitproof` assertions through gateway-svc with the seeded `tracker`
-  apikeys role key, DB-verified: create with duplicate refusal, state preconditions,
-  claim, member grant and last-admin refusal, private-project refusal, anonymous public
-  read, player-deletion purge, and a push on lore-svc that becomes a link in tracker-svc
-  (the at-risk cross-process path). The `FakeLoreServer` harness
+  apikeys role key, DB-verified: create with structured duplicate candidates and
+  override, OCC stale-version conflict, state preconditions (incl. `on_behalf_of` never
+  granting `decide`), decision record write, claim lease + `claimed_for` release, member
+  grant and last-admin refusal, private-project refusal, anonymous public read,
+  player-deletion purge, and a push on lore-svc that becomes a link in tracker-svc (the
+  at-risk cross-process path). The `FakeLoreServer` harness
   (`tools/splitproof/src/lore_bridge_checks.rs:105-143`) learns to serve revision
   metadata with a message. After F1.5, once F1 code is final; does not wait for F1.7.
 - Lane: test-author, top tier.
@@ -276,14 +320,16 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
 - Expected steps: (1) mockups in `UILayout/portal/` (owner sees them first); (2) portal
   typed client and serde types; (3) `fake_gateway` routes and tracker ops in
   `SWAROG_PORTAL_API_POLICY` with the policy test; (4) Tracker nav, project list, item
-  list with filters; (5) item detail (fields, history, links grouped by kind, Lore commits
-  linking to the revision page, comments), create/comment/state forms (CSRF);
-  (6) project settings (areas, members, visibility, repository) and the repo Issues tab;
-  anonymous browsing through the F1.2 public ops with the portal API key alone (not
-  `PORTAL_PUBLIC_CLIENT_ID`).
+  list with filters and pagination, plus "My active agents" (`claimed_for = me`) view
+  with model, lease expiry and one-click claim release; (5) item detail (fields,
+  provenance `model`/`on_behalf_of`, decision records, history, links grouped by kind,
+  Lore commits linking to the revision page, comments), create/comment/state/decide forms
+  (CSRF + `expected_version`); (6) project settings (areas, members, visibility,
+  repository) and the repo Issues tab; anonymous browsing through the F1.2 public ops
+  with the portal API key alone (not `PORTAL_PUBLIC_CLIENT_ID`).
 - Invariants and tests: the policy test compares the portal op list to `trackerapi`;
   anonymous pages never show a private project; a refusal shows the server's message
-  (400 text), not a generic error.
+  (400/409 text), not a generic error.
 - Lane: core-implementer for client and handlers, mockup-implementer sonnet for templates.
 
 ### F2 Milestones, Roadmap view, dedupe job
@@ -296,10 +342,12 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
 
 ### F3 Documents
 - Plans, research and reference as first-class objects (object kind `document` in the F1
-  link table, no new link mechanism) with types from the vocabulary; optional, never
-  required for an item. One document can address many items. Portal Docs tab; a document
-  page aggregates its items (state counts, done/total) and their commits; an item page
-  lists its documents. CLI `doc` commands.
+  link table, no new link mechanism) with types from the vocabulary, `version` OCC on
+  edits, provenance (`on_behalf_of`, `model`), and `decision` records linkable to
+  documents as well as items; optional, never required for an item. One document can
+  address many items. Portal Docs tab; a document page aggregates its items (state
+  counts, done/total) and their commits; an item page lists its documents. CLI `doc`
+  commands.
 - Automatic: item keys named in a document's text link the document to those items
   (`addresses`), refreshed on every save; a commit naming a plan (`(<plan-slug> step N)`,
   the subject format this repo already uses) links the commit to that plan.
