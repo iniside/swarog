@@ -46,6 +46,17 @@ _None._
   unpaged. Their number is bounded by the repository's readers. Owner decision (2026-12-02): no Conflict on
   `review`; page the reviewer list in `get` if it ever matters.
 
+### Known limits (lore-portal-review step 8a)
+
+- [ ] **No reviewers column in the merge request lists**
+  The mockup's Reviewers column (who reviews and their state) is not drawn: `review.list` rows carry no reviewers.
+  Needs reviewers on the list row (contract change) or one extra read per row.
+- [ ] **No repository, label or target-branch filters, no title search in the lists**
+  The mockup's filter chips (Repository, Author, Reviewer, Label, Target branch) and the title/!id search box are
+  not drawn; only who=review/mine/all exists. Needs these filters in `review.list`.
+- [ ] **No Review requested / Mine counts in the portal sidebar**
+  Drawing them costs two extra `review.list` reads on every signed-in page.
+
 ### Known limits (lore-portal-review step 3)
 
 - [ ] **The unfiltered cross list sorts the whole table**
