@@ -361,7 +361,7 @@ swarog_wait_http "swarog after the restart" "http://127.0.0.1:8080/readyz" "jour
 # every player op, and one key under it, created only when portal.env holds none
 # (its secret is shown once, so portal.env carries it over). A role that exists
 # with another policy (an older install's, before an op was added) is set to the
-# portal's policy, the old one reported; a role edited meanwhile is refused.
+# portal's policy (swarog_portal_role_policy).
 portal_role=lore-portal
 out="$(umask 077 && mktemp "$etc/.apikeys.XXXXXX")"
 rc=0
@@ -370,23 +370,9 @@ if [ "$rc" != 0 ]; then
   rm -f "$out"
   die "apikeysctl create-role $portal_role failed (exit $rc)"
 fi
-stored_policy=""
-# apikeysctl prints stored_policy=<p> only for a role that exists.
-if ! swarog_env_get stored_policy "$out" stored_policy; then
-  echo "lore-install: created API key role $portal_role"
-elif swarog_policy_same "$stored_policy" "$SWAROG_PORTAL_API_POLICY"; then
-  echo "lore-install: API key role $portal_role exists with the portal's policy, kept"
-else
-  rc=0
-  with_swarog_env "$bin/apikeysctl" set-policy --name "$portal_role" --from "$stored_policy" \
-    --policy "$SWAROG_PORTAL_API_POLICY" >/dev/null || rc=$?
-  if [ "$rc" != 0 ]; then
-    rm -f "$out"
-    die "apikeysctl set-policy $portal_role failed (exit $rc)"
-  fi
-  echo "lore-install: API key role $portal_role held the policy '$stored_policy'; set to the portal's '$SWAROG_PORTAL_API_POLICY'"
-fi
+swarog_portal_role_policy "$out" "$portal_role" "$SWAROG_PORTAL_API_POLICY" with_swarog_env "$bin/apikeysctl" || rc=$?
 rm -f "$out"
+[ "$rc" = 0 ] || exit 1
 api_key=""
 swarog_env_get api_key "$portal_env" PORTAL_API_KEY || api_key=""
 if [ -n "$api_key" ]; then

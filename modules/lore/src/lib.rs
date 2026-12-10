@@ -51,7 +51,8 @@
 //! repository's Access tab sets and the Repositories table shows. `init` checks only its format, since it cannot reach accounts in the split; a client
 //! accounts no longer knows shows as missing in the panel. Unset, the panel offers no toggle.
 //! The player op `lore.publicList` (`auth = "none"`, the gateway's API key only) pages the granted
-//! rows that client reads, with `lore.list`'s fields and no actions; unset, it answers an empty page.
+//! rows that client reads, with `lore.list`'s fields but no actions and no pusher id (the handle
+//! stays); unset, it answers an empty page.
 //! `LORE_DEFAULT_GLOBAL_ROLE` (optional, blank = unset, format checked at `init`) is the global role
 //! on kind `lore` a non-guest player receives at registration or at a guest's promotion
 //! (`default_role.rs`); a player who holds a global role there keeps it. Set, `start` checks the kind

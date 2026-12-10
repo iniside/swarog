@@ -190,7 +190,8 @@ the record.
 The player op `lore.publicList` (`POST /lore/public/repositories/list`, `auth = "none"`: no player token, but the
 gateway still requires an API key whose policy names it) lists the public repositories for a visitor who is not
 signed in: the granted rows on which the anonymous client holds `read`, paged and filled as `lore.list` (description,
-default branch, last push with the pusher's handle, lock count), each with no actions. Without
+default branch, last push with the pusher's handle, lock count), each with no actions and no pusher id
+(`last_push_by` is `None`, the handle stays). Without
 `LORE_PUBLIC_CLIENT_ID` it answers an empty page.
 
 The admin provider shares this token cache: a refusal either one meets holds for both until the sweep period has

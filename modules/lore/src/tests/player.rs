@@ -479,8 +479,8 @@ async fn list_without_accounts_answers_with_no_pusher_handle() {
 }
 
 /// `public_list` asks authz as the anonymous client, a client principal: it lists the rows that
-/// client reads with `list`'s fields and no actions, never a row only players read, nor one a
-/// player whose id is the client's reads.
+/// client reads with `list`'s fields but no actions and no pusher id, never a row only players
+/// read, nor one a player whose id is the client's reads.
 #[tokio::test]
 async fn public_list_names_the_rows_the_anonymous_client_reads_with_their_fields() {
     let Some(mut t) = ops(Loreserver::Silent, Some(ANONYMOUS)).await else { return };
@@ -505,19 +505,20 @@ async fn public_list_names_the_rows_the_anonymous_client_reads_with_their_fields
         description: Some("open".into()),
         default_branch: Some("main".into()),
         last_push_at: Some("2026-12-10T08:00:00.000000Z".into()),
-        last_push_by: Some("p9".into()),
+        last_push_by: None,
         last_push_handle: Some("Pusher#0009".into()),
         locks: Some(2),
     };
     assert_eq!(page, RepositoryPage { repositories: vec![want], next: String::new() });
 
-    let cursor = "a".repeat(MAX_CURSOR_BYTES + 1);
+    let cursor = format!("o:{}", "a".repeat(MAX_CURSOR_BYTES - 1));
     assert_refused(t.player.public_list(cursor, 10).await, Status::Invalid, MALFORMED_CURSOR);
     assert_refused(t.player.public_list(String::new(), 0).await, Status::Invalid, ZERO_LIMIT);
     forget(&t.pool, &[public, private, namesake]).await;
 }
 
-/// With no anonymous client configured nothing is public: an empty page, not an error.
+/// With no anonymous client configured nothing is public: an empty page, not an error. No authz
+/// cursor parse runs there, so the over-cap cursor is refused by `list_cursor` alone.
 #[tokio::test]
 async fn public_list_without_an_anonymous_client_answers_an_empty_page() {
     let Some(t) = ops(Loreserver::Absent, None).await else { return };
@@ -528,6 +529,8 @@ async fn public_list_without_an_anonymous_client_answers_an_empty_page() {
     let page = t.player.public_list(String::new(), 10).await.unwrap();
     assert_eq!(page, RepositoryPage { repositories: Vec::new(), next: String::new() });
     assert_refused(t.player.public_list(String::new(), 0).await, Status::Invalid, ZERO_LIMIT);
+    let cursor = format!("o:{}", "a".repeat(MAX_CURSOR_BYTES - 1));
+    assert_refused(t.player.public_list(cursor, 10).await, Status::Invalid, MALFORMED_CURSOR);
     forget(&t.pool, &[id]).await;
 }
 

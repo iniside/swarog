@@ -243,6 +243,33 @@ swarog_policy_same "lore.list,lore.create" "lore.create,lore.list" && pass "poli
 if swarog_policy_same "full" "$SWAROG_PORTAL_API_POLICY"; then fail "full equals the portal policy"; else pass "full is not the portal policy"; fi
 if swarog_policy_same "lore.list" "lore.list,lore.create"; then fail "a narrower policy equals a wider one"; else pass "a narrower policy differs"; fi
 
+# swarog_portal_role_policy against an apikeysctl stub that records its argv:
+# set-policy runs only for a role holding another policy, and its failure fails
+# the step.
+stub_rc=0
+apikeysctl_stub() { printf '%s\n' "$@" >"$tmp/argv"; return "$stub_rc"; }
+role_policy() { # output-text; sets log, rc
+  rm -f "$tmp/argv"
+  printf '%s' "$1" >"$tmp/out"
+  log="$(swarog_portal_role_policy "$tmp/out" lore-portal "$SWAROG_PORTAL_API_POLICY" apikeysctl_stub 2>&1)"
+  rc=$?
+}
+role_policy $'role lore-portal created with policy p\n'
+if [ "$rc" = 0 ] && [ ! -e "$tmp/argv" ]; then pass "a created role is not set"; else fail "a created role: rc $rc, $log"; fi
+role_policy "stored_policy=$SWAROG_PORTAL_API_POLICY"$'\n'
+if [ "$rc" = 0 ] && [ ! -e "$tmp/argv" ]; then pass "a role with the portal's policy is kept"; else fail "a kept role: rc $rc, $log"; fi
+role_policy $'stored_policy=full\n'
+want="$(printf '%s\n' set-policy --name lore-portal --from full --policy "$SWAROG_PORTAL_API_POLICY")"
+expect "a role with another policy is set to the portal's" "$rc $(cat "$tmp/argv" 2>/dev/null)" "0 $want"
+stub_rc=3
+role_policy $'stored_policy=full\n'
+if [ "$rc" = 1 ] && [[ "$log" == *"apikeysctl set-policy lore-portal failed (exit 3)"* ]]; then
+  pass "a failed set-policy fails the step"
+else
+  fail "a failed set-policy: rc $rc, $log"
+fi
+stub_rc=0
+
 # The default global role's name check mirrors authzapi::check_name.
 for r in repo-creator a 0.b_c-d "$(printf 'a%.0s' {1..64})"; do
   swarog_role_name_ok "$r" && pass "role name '$r' accepted" || fail "role name '$r' refused"

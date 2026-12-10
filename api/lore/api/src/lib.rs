@@ -71,10 +71,11 @@ pub struct Repository {
     /// `None` before the first push it heard, and always without the bridge. A push made while
     /// the bridge's stream was down is not counted.
     pub last_push_at: Option<String>,
-    /// The user id that push event named; `None` exactly when `last_push_at` is.
+    /// The user id that push event named; `None` when `last_push_at` is, and always in a
+    /// [`Player::public_list`] row.
     pub last_push_by: Option<String>,
-    /// That player's handle as accounts knows it, or the deleted-player name; `None` with
-    /// `last_push_by`, and when the accounts lookup failed.
+    /// That player's handle as accounts knows it, or the deleted-player name; `None` when
+    /// `last_push_at` is, and when the accounts lookup failed.
     pub last_push_handle: Option<String>,
     /// The locks held in the repository as the bridge last saw them; `None` without the bridge.
     pub locks: Option<u32>,
@@ -198,8 +199,9 @@ pub trait Player: Send + Sync {
 
     /// One page of the granted repositories anyone may read without signing in: those on which
     /// lore's anonymous client (`LORE_PUBLIC_CLIENT_ID`) holds `read`, with the fields and the
-    /// paging of [`Player::list`]; `actions` is empty in every row. Needs no identity, only the
-    /// gateway's API key. With no anonymous client configured the page is empty.
+    /// paging of [`Player::list`]; `actions` is empty and `last_push_by` `None` in every row, so a
+    /// visitor sees the pusher's handle, never the player id. Needs no identity, only the gateway's
+    /// API key. With no anonymous client configured the page is empty.
     #[http(verb = "POST", path = "/lore/public/repositories/list", auth = "none", success = 200)]
     #[retry_safe]
     async fn public_list(&self, cursor: String, limit: u32) -> Result<RepositoryPage, Error>;

@@ -208,7 +208,12 @@ impl loreapi::Player for LorePlayer {
         let (ids, next) = self.svc.readable(&anonymous, cursor, limit).await?;
         // An anonymous visitor holds nothing: no row names an action.
         let repositories = ids.into_iter().map(|id| Listed { id, permissions: Vec::new() }).collect();
-        self.rows(Page { repositories, next }).await
+        let mut page = self.rows(Page { repositories, next }).await?;
+        // A signed-out visitor sees the pusher's handle, never the player id behind it.
+        for row in &mut page.repositories {
+            row.last_push_by = None;
+        }
+        Ok(page)
     }
 
     async fn create(&self, identity: Identity, name: String, description: String, public: bool) -> Result<Created, Error> {

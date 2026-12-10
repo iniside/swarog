@@ -133,6 +133,29 @@ swarog_policy_same() {
   [ "$(tr ',' '\n' <<<"$1" | sort -u)" = "$(tr ',' '\n' <<<"$2" | sort -u)" ]
 }
 
+# swarog_portal_role_policy output role policy apikeysctl...: settles role after
+# the apikeysctl create-role that wrote output. A role created there, or one that
+# holds policy, is left; one holding another policy is set to policy by
+# `apikeysctl... set-policy`, compare-and-set on the stored policy output names (a
+# role edited meanwhile is refused). Returns 1 when set-policy fails.
+swarog_portal_role_policy() {
+  local output="$1" role="$2" policy="$3" stored="" rc=0
+  shift 3
+  # apikeysctl prints stored_policy=<p> only for a role that exists.
+  if ! swarog_env_get stored "$output" stored_policy; then
+    echo "${SWAROG_INSTALLER:-portal}: created API key role $role"
+  elif swarog_policy_same "$stored" "$policy"; then
+    echo "${SWAROG_INSTALLER:-portal}: API key role $role exists with the portal's policy, kept"
+  else
+    "$@" set-policy --name "$role" --from "$stored" --policy "$policy" >/dev/null || rc=$?
+    if [ "$rc" != 0 ]; then
+      _swarog_err "apikeysctl set-policy $role failed (exit $rc)"
+      return 1
+    fi
+    echo "${SWAROG_INSTALLER:-portal}: API key role $role held the policy '$stored'; set to the portal's '$policy'"
+  fi
+}
+
 # swarog_portal_env swarog_domain lore_domain grpc_url lore_host ca_file client_id
 #   client_secret public_id public_secret api_key: portal.env, the portal behind
 #   the proxy at https://<lore_domain>; public_* is the anonymous browsing client,
