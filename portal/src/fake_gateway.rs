@@ -58,6 +58,8 @@ pub(crate) struct State {
     pub(crate) locks: Vec<serde_json::Value>,
     /// `lore.locks` answers this status, with `body` as its text.
     pub(crate) locks_status: Option<(StatusCode, String)>,
+    /// `review.list` answers this status, with `body` as its text.
+    pub(crate) review_status: Option<(StatusCode, String)>,
     /// The merge requests the review ops serve.
     pub(crate) reviews: review::Reviews,
     /// The notifications the inbox ops serve, for the caller of `reviews`.

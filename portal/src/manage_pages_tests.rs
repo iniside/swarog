@@ -133,9 +133,11 @@ impl Fixture {
         format!("csrf={}&{form}", self.session.csrf)
     }
 
-    /// The calls the gateway took, `lore.list`, `lore.publicList` and `lore.members` left out.
+    /// The calls the gateway took, `lore.list`, `lore.publicList`, `lore.members` and `review.list` left out.
     fn writes(&self) -> Vec<crate::fake_gateway::Call> {
-        let read = |c: &crate::fake_gateway::Call| c.path.ends_with("/repositories/list") || c.path.ends_with("/members/list");
+        let read = |c: &crate::fake_gateway::Call| {
+            c.path.ends_with("/repositories/list") || c.path.ends_with("/members/list") || c.path.ends_with("/merge-requests/list")
+        };
         self.gateway.calls().into_iter().filter(|c| !read(c)).collect()
     }
 

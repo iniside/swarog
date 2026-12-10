@@ -391,3 +391,7 @@ async fn in_repository(
         Err(error) => failed(&portal, Some(&session), &error),
     }
 }
+
+#[cfg(test)]
+#[path = "review_pages_tests.rs"]
+mod tests;

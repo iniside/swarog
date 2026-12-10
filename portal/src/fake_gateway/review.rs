@@ -398,7 +398,9 @@ pub(super) fn answer(result: Answer) -> Response {
 }
 
 async fn list(Extract(fake): Extract<FakeGateway>, uri: Uri, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    if let Some(status) = record(&fake, uri.path().to_string(), &headers, &body) {
+    let status = record(&fake, uri.path().to_string(), &headers, &body);
+    let review_status = fake.state.lock().unwrap().review_status.clone();
+    if let Some(status) = status.or(review_status) {
         return status.into_response();
     }
     answer(fake.state.lock().unwrap().reviews.list(&body))
