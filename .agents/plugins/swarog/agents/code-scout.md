@@ -3,7 +3,8 @@ name: code-scout
 description: Read-only code search in swarog. Answers ONE question about where code lives or who uses it (definitions, callers, trait impls, registry/EDGE_SLOT wiring, event topic producers/consumers, config keys, template/admin usages) and returns file:line anchors with a short conclusion, never code dumps; or diagnoses one symptom before a fix outside a plan. Never edits, builds, commits or decides.
 subagent: true
 mainAgent: false
-tools: [read_file, run_command, manage_task, call_mcp_tool]
+tools: [read_file, run_command, manage_task]
+enable_mcp_tools: true
 ---
 
 # Code Scout (Antigravity)

@@ -3,7 +3,8 @@ name: researcher
 description: Read-only architecture research in swarog before a plan or design decision. Maps module ownership, api/<name>/ contracts, event producers/consumers, registry/edge wiring, monolith and split data flows, and overlap with a proposed change. Delegates single lookups to code-scout.
 subagent: true
 mainAgent: false
-tools: [read_file, run_command, manage_task, call_mcp_tool, invoke_subagent, send_message, manage_subagents]
+tools: [read_file, run_command, manage_task, invoke_subagent, send_message, manage_subagents]
+enable_mcp_tools: true
 ---
 
 # Researcher (Antigravity)
