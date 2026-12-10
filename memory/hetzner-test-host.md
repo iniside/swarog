@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 06be09ba-8f1e-4914-b67f-956ac1ccf67e
-  modified: 2026-12-10T13:42:35.365Z
+  modified: 2026-12-10T13:46:08.305Z
 ---
 
 Host: `ssh hetzner` (159.69.137.186), CentOS Stream 10. Live test host for Lore; set up 2026-12-08 by the lore-deploy-installer plan.
@@ -19,4 +19,4 @@ Host: `ssh hetzner` (159.69.137.186), CentOS Stream 10. Live test host for Lore;
 - Debug the portal with `journalctl -u swarog-portal`.
 - Admin password in /root/swarog-admin.pw. Test players iniside@test.local / reader@test.local, password qwerty (owner allowed sharing).
 
-**How to apply:** ask before stopping or deleting anything on the host. Leave alone: p4d (1666), forgejo (3000), the old /opt/swarog compose tree and old DB (owner: no cleanup), the loadgen nft table `inet swarog_loadgen` and /opt/swarog-loadgen. Open ports stay open by owner choice. Related: [[lore-integration-decisions]].
+**How to apply:** ask before stopping or deleting anything on the host. Leave alone: p4d (1666), forgejo (3000), the old /opt/swarog compose tree and old DB (owner: no cleanup), the loadgen nft table `inet swarog_loadgen` and /opt/swarog-loadgen. Open ports stay open by owner choice. Lore decisions: docs/reference/lore.md "Decisions".
