@@ -3,6 +3,8 @@
 //! out. Linked entries are never read (D11 Q16): a link mount is a row that links to the
 //! repository it names, or says it is linked from another repository.
 
+use std::collections::HashMap;
+
 use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::thin_client::v1::{NodeType, Revision, TreeNode};
 use serde::Serialize;
@@ -108,21 +110,14 @@ struct RepositoryRow {
     pushed: Option<String>,
     pushed_by: Option<String>,
     locks: Option<u32>,
+    /// The open merge requests; none when they could not be counted or the visitor has no session.
+    open: Option<i64>,
 }
 
-/// The repositories page over `listing`; `visibility` draws the Public/Private column. Only the
-/// rows whose name or description holds `filter` (ignoring case) are drawn, the latest push first,
-/// the rows with no push last, then by name; the head's count is the whole listing's.
-pub(crate) fn repositories(
-    user: Option<User>,
-    listing: &Listing<ListedRepository>,
-    visibility: bool,
-    filter: &str,
-    now_ms: u64,
-) -> RepositoriesPage {
-    let filter = filter.trim();
-    let needle = filter.to_lowercase();
-    let mut kept = listing
+/// The listed repositories whose name or description holds `filter` (ignoring case, surrounding blanks trimmed).
+pub(crate) fn matching<'a>(listing: &'a Listing<ListedRepository>, filter: &str) -> Vec<&'a ListedRepository> {
+    let needle = filter.trim().to_lowercase();
+    listing
         .entries
         .iter()
         .filter(|r| {
@@ -130,6 +125,24 @@ pub(crate) fn repositories(
                 || r.name.to_lowercase().contains(&needle)
                 || r.description.to_lowercase().contains(&needle)
         })
+        .collect()
+}
+
+/// The repositories page over `listing`; `visibility` draws the Public/Private column. Only the
+/// rows whose name or description holds `filter` (ignoring case) are drawn, the latest push first,
+/// the rows with no push last, then by name; the head's count is the whole listing's. `open` holds the open merge
+/// requests counted per repository id (hex); a row with no entry shows "—".
+pub(crate) fn repositories(
+    user: Option<User>,
+    listing: &Listing<ListedRepository>,
+    visibility: bool,
+    filter: &str,
+    open: &HashMap<String, i64>,
+    now_ms: u64,
+) -> RepositoriesPage {
+    let filter = filter.trim();
+    let mut kept = matching(listing, filter)
+        .into_iter()
         .map(|r| (r.last_push_at.as_deref().and_then(rfc3339_ms), r))
         .collect::<Vec<_>>();
     kept.sort_by(|(a_at, a), (b_at, b)| b_at.cmp(a_at).then_with(|| a.name.cmp(&b.name)));
@@ -144,6 +157,7 @@ pub(crate) fn repositories(
             pushed: at.map(|at| ago(at, now_ms)),
             pushed_by: at.and(r.last_push_handle.clone()),
             locks: r.locks,
+            open: open.get(&r.id.hex()).copied(),
         })
         .collect::<Vec<_>>();
     RepositoriesPage {

@@ -28,10 +28,10 @@
         <div class="panel-body flush">
           {%- if rows %}
           <table class="tbl">
-            <thead><tr><th>Name</th><th>Description</th><th>Default branch</th><th>Last push</th>{% if visibility %}<th>Visibility</th>{% endif %}<th style="text-align: right">Locks</th></tr></thead>
+            <thead><tr><th>Name</th><th>Description</th><th>Default branch</th><th>Last push</th>{% if visibility %}<th>Visibility</th>{% endif %}<th style="text-align: right">Open merge requests</th><th style="text-align: right">Locks</th></tr></thead>
             <tbody>
               {%- for row in rows %}
-              <tr><td><a class="repo-name" href="{{ row.href }}">{{ row.name }}</a></td><td class="wrap muted">{{ row.description or "—" }}</td><td>{% if row.default_branch %}<span class="ref">{{ row.default_branch }}</span>{% else %}<span class="dim">—</span>{% endif %}</td><td>{% if row.pushed %}{{ row.pushed }}{% if row.pushed_by %} <span class="dim">· {{ row.pushed_by }}</span>{% endif %}{% else %}<span class="dim">—</span>{% endif %}</td>{% if visibility %}<td>{% if row.public %}<span class="badge info">Public</span>{% else %}<span class="badge plain">Private</span>{% endif %}</td>{% endif %}<td style="text-align: right">{% if row.locks is none %}<span class="dim">—</span>{% else %}{{ row.locks }}{% endif %}</td></tr>
+              <tr><td><a class="repo-name" href="{{ row.href }}">{{ row.name }}</a></td><td class="wrap muted">{{ row.description or "—" }}</td><td>{% if row.default_branch %}<span class="ref">{{ row.default_branch }}</span>{% else %}<span class="dim">—</span>{% endif %}</td><td>{% if row.pushed %}{{ row.pushed }}{% if row.pushed_by %} <span class="dim">· {{ row.pushed_by }}</span>{% endif %}{% else %}<span class="dim">—</span>{% endif %}</td>{% if visibility %}<td>{% if row.public %}<span class="badge info">Public</span>{% else %}<span class="badge plain">Private</span>{% endif %}</td>{% endif %}<td style="text-align: right">{% if row.open is none %}<span class="dim">—</span>{% else %}{{ row.open }}{% endif %}</td><td style="text-align: right">{% if row.locks is none %}<span class="dim">—</span>{% else %}{{ row.locks }}{% endif %}</td></tr>
               {%- endfor %}
             </tbody>
           </table>

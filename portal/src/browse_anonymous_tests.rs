@@ -118,6 +118,9 @@ async fn an_anonymous_visitor_lists_only_the_public_repositories() {
     assert!(body.contains("shared-game") && body.contains("public-demo"), "{body}");
     assert!(!body.contains("private-tools"), "{body}");
     assert!(body.contains("<th>Visibility</th>"), "{body}");
+    // No player token, no review call: the Open merge requests cell of every row is a dash.
+    assert!(body.contains(r#"<th style="text-align: right">Open merge requests</th>"#), "{body}");
+    assert_eq!(body.matches(r#"<td style="text-align: right"><span class="dim">—</span></td><td style="text-align: right">"#).count(), 2, "{body}");
     let calls = gateway.calls();
     assert_eq!(calls.len(), 1, "{calls:?}");
     assert_eq!(calls[0].path, "/lore/public/repositories/list");

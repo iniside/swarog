@@ -106,13 +106,13 @@ fn the_repositories_page_lists_names_escapes_text_and_says_when_cut() {
         entries: vec![repo(1, "ashfall-game", "maps <script>alert(1)"), repo(2, "ashfall-art", "art")],
         cut: true,
     };
-    let page = render("repositories.html", &pages::repositories(user(), &listing, false, "", NOW));
+    let page = render("repositories.html", &pages::repositories(user(), &listing, false, "", &Default::default(), NOW));
     assert!(page.contains(&format!(r#"<a class="repo-name" href="/r/{}">ashfall-game</a>"#, id(1).hex())), "{page}");
     assert!(page.contains("ashfall-art") && page.contains("2 repositories you can access in emberline-prod"), "{page}");
     assert!(page.contains("maps &lt;script&gt;alert(1)") && !page.contains("<script>alert"), "{page}");
     assert!(page.contains("cut at 1,000"), "{page}");
     let empty = Listing::<ListedRepository>::default();
-    let page = render("repositories.html", &pages::repositories(user(), &empty, false, "", NOW));
+    let page = render("repositories.html", &pages::repositories(user(), &empty, false, "", &Default::default(), NOW));
     assert!(page.contains("No repositories") && !page.contains("cut at"), "{page}");
 }
 
@@ -171,9 +171,9 @@ fn the_repositories_list_shows_last_push_and_locks_and_sorts_by_last_push() {
         cut: false,
     };
     for visibility in [false, true] {
-        let page = render("repositories.html", &pages::repositories(user(), &listing, visibility, "", NOW));
+        let page = render("repositories.html", &pages::repositories(user(), &listing, visibility, "", &Default::default(), NOW));
         assert!(page.contains(r#"<th>Last push</th>"#) && page.contains(r#"<th style="text-align: right">Locks</th>"#), "{page}");
-        assert!(!page.contains("Open merge requests"), "{page}");
+        assert!(page.contains(r#"<th style="text-align: right">Open merge requests</th><th style="text-align: right">Locks</th>"#), "{page}");
         assert!(page.contains(r#"<td>6 min ago <span class="dim">· diego.r</span></td>"#), "{page}");
         assert!(page.contains(r#"<td>2 d ago <span class="dim">· priya.n</span></td>"#), "{page}");
         // No push: a dash and no handle; no lock count: a dash; zero locks: 0.
@@ -195,12 +195,12 @@ fn the_repositories_filter_keeps_name_or_description_matches_and_the_toolbar() {
     let mut art = repo(2, "ashfall-art", "Source ART scenes");
     art.last_push_at = Some(iso(NOW - 1000));
     let listing = Listing { entries: vec![repo(1, "ashfall-game", "maps"), art, repo(3, "tools", "pipeline")], cut: false };
-    let page = render("repositories.html", &pages::repositories(user(), &listing, false, "  Art ", NOW));
+    let page = render("repositories.html", &pages::repositories(user(), &listing, false, "  Art ", &Default::default(), NOW));
     assert!(page.contains(">ashfall-art</a>") && !page.contains(">ashfall-game</a>") && !page.contains(">tools</a>"), "{page}");
     assert!(page.contains(r#"value="Art""#) && page.contains("3 repositories you can access"), "{page}");
-    let page = render("repositories.html", &pages::repositories(user(), &listing, false, "PIPE", NOW));
+    let page = render("repositories.html", &pages::repositories(user(), &listing, false, "PIPE", &Default::default(), NOW));
     assert!(page.contains(">tools</a>") && !page.contains(">ashfall-art</a>"), "description match: {page}");
-    let page = render("repositories.html", &pages::repositories(None, &listing, true, "<b>nothing", NOW));
+    let page = render("repositories.html", &pages::repositories(None, &listing, true, "<b>nothing", &Default::default(), NOW));
     assert!(page.contains("No repositories match") && page.contains("Filter by name or description"), "{page}");
     assert!(page.contains("&lt;b&gt;nothing") && !page.contains("<b>nothing"), "{page}");
     assert!(!page.contains("<table"), "{page}");
@@ -409,7 +409,7 @@ fn the_anonymous_repositories_page_has_the_sign_in_button_and_the_visibility_bad
     let mut public = repo(1, "ashfall-game", "game");
     public.public = true;
     let listing = Listing { entries: vec![public, private], cut: false };
-    let page = render("repositories.html", &pages::repositories(None, &listing, true, "", NOW));
+    let page = render("repositories.html", &pages::repositories(None, &listing, true, "", &Default::default(), NOW));
     assert!(page.contains(r#"<a class="btn primary" href="/login">Sign in</a>"#), "{page}");
     assert!(page.contains("2 public repositories in emberline-prod"), "{page}");
     assert!(page.contains("<th>Visibility</th>") && page.contains(r#"<span class="badge info">Public</span>"#), "{page}");
@@ -417,10 +417,10 @@ fn the_anonymous_repositories_page_has_the_sign_in_button_and_the_visibility_bad
     assert!(page.contains("Private repositories are not listed. Sign in to see the ones you have access to."), "{page}");
     assert!(!page.contains("Signed in as") && !page.contains("/logout"), "{page}");
     // Signed in, the footer is the mockup's; with no anonymous client there is no column.
-    let page = render("repositories.html", &pages::repositories(user(), &listing, true, "", NOW));
+    let page = render("repositories.html", &pages::repositories(user(), &listing, true, "", &Default::default(), NOW));
     assert!(page.contains("Private repositories you have no access to are not listed."), "{page}");
     assert!(!page.contains(r#"href="/login">Sign in"#), "{page}");
-    let page = render("repositories.html", &pages::repositories(user(), &listing, false, "", NOW));
+    let page = render("repositories.html", &pages::repositories(user(), &listing, false, "", &Default::default(), NOW));
     assert!(!page.contains("Visibility") && !page.contains("badge"), "{page}");
 }
 

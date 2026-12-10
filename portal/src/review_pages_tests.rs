@@ -67,8 +67,12 @@ fn lore() -> FakeLore {
 /// "Mine merged" by the player and merged by Bob, "Other open" by Bob, and by Bob with the player as reviewer "Review open" in `OTHER`
 /// and "Review closed" in `REPO`.
 async fn fixture() -> Fixture {
+    fixture_over(lore()).await
+}
+
+/// [`fixture`] over the fake loreserver `fake`.
+async fn fixture_over(fake: FakeLore) -> Fixture {
     let issuer = FakeIssuer::start().await;
-    let fake = lore();
     let gateway = FakeGateway::over(&fake);
     {
         let mut state = gateway.state.lock().unwrap();
@@ -265,6 +269,78 @@ async fn the_repository_tab_bar_shows_the_open_count_and_no_number_when_the_coun
     assert_eq!(status, StatusCode::OK, "{page}");
     let uncounted = format!(r#"href="{}/merge-requests">Merge requests</a>"#, escaped(&format!("/r/{REPO}")));
     assert!(page.contains(&uncounted), "{page}");
+}
+
+/// A third repository, `third`, beside `REPO` in the fake loreserver.
+const THIRD: &str = "00112233445566778899aabbccddeeff";
+
+/// The repositories page's "Open merge requests" cells, one per row in the page's order (the cell before Locks).
+fn open_cells(page: &str) -> Vec<String> {
+    let rows = page.split("<tbody>").nth(1).unwrap().split("</tbody>").next().unwrap();
+    rows.split("<tr>")
+        .skip(1)
+        .map(|row| {
+            let cells: Vec<&str> = row.split("<td").collect();
+            let cell = cells[cells.len() - 2];
+            cell.split_once('>').unwrap().1.split("</td>").next().unwrap().replace(r#"<span class="dim">—</span>"#, "—")
+        })
+        .collect()
+}
+
+/// Two repositories, `game` (`REPO`, two open merge requests) and `third` (`THIRD`, none), the latter listed last.
+fn two_repositories() -> FakeLore {
+    let fake = lore();
+    {
+        let mut state = fake.state.lock().unwrap();
+        let id: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&THIRD[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        state.repositories.push(Repository {
+            id: Bytes::from(id),
+            name: "third".to_string(),
+            default_branch_name: "main".to_string(),
+            ..Default::default()
+        });
+    }
+    fake
+}
+
+#[tokio::test]
+async fn the_repositories_list_counts_the_open_merge_requests_one_call_per_row() {
+    let f = fixture_over(two_repositories()).await;
+    let (status, page) = f.page("/").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(r#"<th style="text-align: right">Open merge requests</th>"#), "{page}");
+    // No push anywhere: the rows are by name, game then third.
+    assert_eq!(open_cells(&page), ["2", "0"], "{page}");
+    let mut asked: Vec<(String, String, i64)> = f
+        .lists()
+        .iter()
+        .map(|c| (field(c, "repository"), field(c, "state"), c.body["limit"].as_i64().unwrap_or_default()))
+        .collect();
+    asked.sort();
+    assert_eq!(asked, [(THIRD.to_string(), "open".to_string(), 1), (REPO.to_string(), "open".to_string(), 1)]);
+}
+
+#[tokio::test]
+async fn a_failed_count_shows_a_dash_for_its_repository_only() {
+    let f = fixture_over(two_repositories()).await;
+    f.gateway.state.lock().unwrap().review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    f.gateway.state.lock().unwrap().review_status_when = Some(|body| body["repository"] == THIRD);
+    let (status, page) = f.page("/").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(open_cells(&page), ["2", "—"], "{page}");
+}
+
+#[tokio::test]
+async fn a_slow_review_service_leaves_every_count_a_dash_within_the_budget() {
+    let f = fixture_over(two_repositories()).await;
+    let delay = Duration::from_secs(5);
+    f.gateway.state.lock().unwrap().review_delay = Some(delay);
+    let started = Instant::now();
+    let (status, page) = f.page("/").await;
+    // The calls run together: the page waits one budget, not one per row.
+    assert!(started.elapsed() < Duration::from_millis(1800), "{:?}", started.elapsed());
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(open_cells(&page), ["—", "—"], "{page}");
 }
 
 /// The part of `page` from its Recently merged panel on.

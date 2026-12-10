@@ -2,6 +2,7 @@
 //! through [`Repo`] (one token per repository, the session's or the anonymous client's), builds a
 //! model in [`crate::pages`] and renders it; a Lore failure becomes the D6 page.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -112,7 +113,16 @@ async fn repositories(
     match browse::repositories(&portal, session.as_deref()).await {
         Ok(listed) => {
             let filter = filter.as_str();
-            let model = pages::repositories(user(session.as_deref()), &listed.listing, listed.visibility_known, filter, now_ms());
+            let ids: Vec<String> = pages::matching(&listed.listing, filter).iter().map(|r| r.id.hex()).collect();
+            let open = open_counts(&portal, session.as_deref(), &ids).await;
+            let model = pages::repositories(
+                user(session.as_deref()),
+                &listed.listing,
+                listed.visibility_known,
+                filter,
+                &open,
+                now_ms(),
+            );
             page(&portal, "repositories.html", &model)
         }
         Err(error) => failed(&portal, session.as_deref(), &error),
@@ -172,7 +182,7 @@ pub(crate) async fn open_counting<'a>(
     }
     let counted = async {
         match session {
-            Some(session) if count => open_merge_requests(portal, session, &hex).await,
+            Some(session) if count => open_merge_requests(portal, &session_token(session).await, &hex).await,
             _ => None,
         }
     };
@@ -185,12 +195,27 @@ pub(crate) async fn open_counting<'a>(
 /// How long a repository page waits for its Merge requests tab's count, a decoration the page renders without.
 const COUNT_BUDGET: Duration = Duration::from_secs(1);
 
-/// The open merge requests of repository `hex` the session's user may read (`review.list`); none when the read fails
+async fn session_token(session: &Session) -> String {
+    session.login.lock().await.access_token.clone()
+}
+
+/// The open merge requests of each repository in `ids` (hex) the session's user may read, read concurrently, so the
+/// whole fan-out lasts [`COUNT_BUDGET`] at most; a repository whose count failed or was late has no entry. A visitor
+/// with no session has no player token for the review ops: no entries.
+async fn open_counts(portal: &Portal, session: Option<&Session>, ids: &[String]) -> HashMap<String, i64> {
+    let Some(session) = session else {
+        return HashMap::new();
+    };
+    let token = session_token(session).await;
+    let counted = futures::future::join_all(ids.iter().map(|hex| open_merge_requests(portal, &token, hex))).await;
+    ids.iter().zip(counted).filter_map(|(hex, open)| Some((hex.clone(), open?))).collect()
+}
+
+/// The open merge requests of repository `hex` the bearer's user may read (`review.list`); none when the read fails
 /// or outlasts [`COUNT_BUDGET`].
-async fn open_merge_requests(portal: &Portal, session: &Session, hex: &str) -> Option<i64> {
-    let token = session.login.lock().await.access_token.clone();
+async fn open_merge_requests(portal: &Portal, token: &str, hex: &str) -> Option<i64> {
     let filter = ListFilter { repository: hex, state: "open", ..ListFilter::default() };
-    let review = portal.gateway.review(&token);
+    let review = portal.gateway.review(token);
     match tokio::time::timeout(COUNT_BUDGET, review.list(&filter, "", 1)).await {
         Ok(Ok(page)) => Some(page.counts.open),
         Ok(Err(error)) => {
