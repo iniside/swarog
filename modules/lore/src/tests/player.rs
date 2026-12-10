@@ -120,6 +120,8 @@ impl AuthzWrite for PlayerAuthz {
     ) -> Result<(), Error> {
         assert_eq!((kind.as_str(), keep), (KIND, None));
         let key = who(&principal);
+        // Only set_visibility revokes: create, delete and protect never do.
+        assert_eq!((key.as_str(), shown.as_str()), (format!("client {ANONYMOUS}").as_str(), PUBLIC_ROLE));
         let mut checked = self.checked.lock().unwrap();
         let before = checked.len();
         checked.retain(|(on, held_by, _, role)| !(*on == resource && *held_by == key && *role == shown));
