@@ -114,8 +114,8 @@ placement; portal UI), the two 2026-12-06 research docs.
 Phase plans F1.x run in order; F2-F5 each get a plan after F1 lands.
 
 ### F1.0 Feasibility checks (research, no code)
-- Settle how commit messages reach the tracker (F1.6a gap: grow `BranchPushed` or a lore
-  read), and whether `review` events carry merge request title/description.
+- Find where lore can read the pushed revisions' messages when it emits `BranchPushed`
+  (decided: the event carries them), and whether `review` events carry merge request title/description.
 - Confirm `pg_trgm` is available, trusted (PG13+) and creatable by the role (needs
   `CREATE` on the database) locally and on the Hetzner Postgres, and that
   `DROP SCHEMA tracker CASCADE` + fresh boot recreates it; confirm a device-grant token for a blank-audience public client
@@ -231,11 +231,11 @@ Phase plans F1.x run in order; F2-F5 each get a plan after F1 lands.
   keyword (`fixes SWG-12`; exact words decided in the phase plan) moves the item to
   `needs-check` or `done` (phase-plan decision). Merge requests naming keys in title or
   description link the same way through `review` events, if they carry those fields.
-- Gap to settle in F1.0: `BranchPushed` carries the branch and a revision number
-  (`api/lore/events/src/lib.rs:33-40`), not the commit messages. Either the event grows
-  the pushed revisions' messages (an event contract change, DROP + fresh boot) or the
-  tracker reads them through a lore op; the first keeps the tracker free of a sync lore
-  call. Git commits follow the same rule when git support lands.
+- Decided (owner 2026-12-10, "mozesz odrazu zapisac opcje 1"): `BranchPushed`
+  (`api/lore/events/src/lib.rs:33-40`, today branch + revision number only) grows the
+  pushed revisions' messages. This is an event contract change (DROP + fresh boot); the
+  tracker never calls lore synchronously for commit text. F1.0 checks where lore gets the
+  messages when it emits the event. Git commits follow the same rule when git support lands.
 - Lane: core-implementer, top tier.
 
 ### F1.6 Split proof
