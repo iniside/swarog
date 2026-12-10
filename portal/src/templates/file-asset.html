@@ -31,7 +31,7 @@
               {%- elif lock.state == "unknown" %}
               <div class="lockbox"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg><div class="grow"><div><b>Lock state unavailable</b></div><div class="dim small">The locks could not be read.</div></div></div>
               {%- else %}
-              <div class="lockbox {{ lock.state }}"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg><div class="grow"><div><b>Locked by {{ "you" if lock.state == "mine" else lock.owner }}</b></div>{% if lock.since %}<div class="dim small">Since {{ lock.since }}</div>{% endif %}</div></div>
+              <div class="lockbox {{ lock.state }}"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg><div class="grow"><div><b>Locked{% if lock.state == "mine" %} by you{% elif lock.owner %} by {{ lock.owner }}{% endif %}</b></div>{% if lock.since %}<div class="dim small">Since {{ lock.since }}</div>{% endif %}</div></div>
               {%- endif %}
             </div>
           </div>

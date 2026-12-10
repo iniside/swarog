@@ -346,7 +346,8 @@ pub trait Player: Send + Sync {
 
     /// [`Player::locks`] for anyone who may read `repository` without signing in: lore's anonymous
     /// client (`LORE_PUBLIC_CLIENT_ID`) must hold `read` there, else NotFound, as it is with no
-    /// anonymous client configured. Needs no identity, only the gateway's API key.
+    /// anonymous client configured. Needs no identity, only the gateway's API key. Each lock's
+    /// `owner_id` is empty: a signed-out reader gets the owner's handle, never the player id.
     #[http(verb = "POST", path = "/lore/public/repositories/{id}/locks/list", auth = "none", success = 200,
            path_args(repository = "id"))]
     #[retry_safe]

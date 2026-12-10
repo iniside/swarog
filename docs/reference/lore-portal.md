@@ -135,6 +135,8 @@ expires.
   the fork point and labelled "since fork".
 - Lock state is shown read-only: from `lore.publicLocks` (the API key alone) when the page was opened with the
   anonymous token (a visitor, or a signed-in player with no grant on a public repository), else from `lore.locks`.
+  The owner is shown by handle only (a signed-out read gets the handle, never the player id); a lock whose owner has no
+  handle shows a bare "Locked".
   Lock and release and per-line attribution are not built.
 
 Open work: [docs/todo/lore.md](../todo/lore.md).

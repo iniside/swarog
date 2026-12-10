@@ -197,11 +197,12 @@ async fn without_a_bridge_every_lock_read_is_unavailable() {
 }
 
 /// `public_locks` reads as the anonymous client: a repository it reads answers its locks with
-/// `locks`' fields and branch filter; one only a player reads is NotFound.
+/// `locks`' fields and branch filter, the owner's handle kept and its id cleared; one only a player
+/// reads is NotFound.
 #[tokio::test]
 async fn public_locks_answers_the_locks_of_a_repository_the_anonymous_client_reads() {
     let Some(mut t) = ops(Loreserver::Silent, Some(ANONYMOUS)).await else { return };
-    t.player.players = Arc::new(Handles(Vec::new()));
+    t.player.players = Arc::new(Handles(vec![("p1".into(), "Alice#0001".into())]));
     let public = readable(&t, "games/public").await;
     t.authz.holds_on(&format!("client {ANONYMOUS}"), &public, &PUBLIC_ACTIONS);
     let private = readable(&t, "games/private").await;
@@ -216,7 +217,9 @@ async fn public_locks_answers_the_locks_of_a_repository_the_anonymous_client_rea
 
     let page = on(&public, "main").await.unwrap();
     assert_eq!(paths(&page), ["Content/1.umap"]);
-    assert_eq!((page.locks[0].repository_name.as_str(), page.locks[0].owner_id.as_str()), ("games/public", "p1"));
+    let first = &page.locks[0];
+    let fields = (first.repository_name.as_str(), first.owner_id.as_str(), first.owner_handle.as_str());
+    assert_eq!(fields, ("games/public", "", "Alice#0001"));
     assert_eq!(paths(&on(&public, "").await.unwrap()).len(), 2);
     assert_refused(on(&private, "").await, Status::NotFound, UNKNOWN_REPOSITORY);
     let bad_id = t.player.public_locks("xyz".into(), String::new(), String::new(), 10).await;
@@ -230,8 +233,10 @@ async fn public_locks_without_an_anonymous_client_is_not_found() {
     let id = readable(&t, "games/unset").await;
     t.authz.holds_on(&format!("client {ANONYMOUS}"), &id, &PUBLIC_ACTIONS);
     lock(&t.pool, &id, 1, 1, "p1", "now()").await;
+    let asked = t.authz.actions_asked();
     let page = t.player.public_locks(to_hex(&id), String::new(), String::new(), 10).await;
     assert_refused(page, Status::NotFound, UNKNOWN_REPOSITORY);
+    assert_eq!(t.authz.actions_asked(), asked, "no caller: authz is never asked");
 }
 
 /// A failed accounts lookup costs only the handles: the page still answers, the owner id kept.

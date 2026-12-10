@@ -41,7 +41,7 @@ fn page_limit(limit: u32) -> Result<i64, Error> {
 impl LorePlayer {
     /// `lore.locks` and `lore.publicLocks`: checks every field, then the bridge, then that the caller
     /// reads the granted repository (else NotFound, as the other player ops); no caller (no anonymous
-    /// client configured) reads none.
+    /// client configured) reads none, answered before any read.
     pub(crate) async fn repository_locks(
         &self,
         caller: Option<Principal>,
@@ -59,12 +59,12 @@ impl LorePlayer {
         if self.bridge.is_none() {
             return Err(Error::unavailable(NO_LORESERVER));
         }
-        if !self.store.registration(&id).await.map_err(internal)?.is_some_and(|r| r.granted) {
-            return Err(Error::not_found(UNKNOWN_REPOSITORY));
-        }
         let Some(caller) = caller else {
             return Err(Error::not_found(UNKNOWN_REPOSITORY));
         };
+        if !self.store.registration(&id).await.map_err(internal)?.is_some_and(|r| r.granted) {
+            return Err(Error::not_found(UNKNOWN_REPOSITORY));
+        }
         let held = self.query.actions(caller, KIND.to_string(), Some(repository)).await?;
         if !holds(&held, READ) {
             return Err(Error::not_found(UNKNOWN_REPOSITORY));

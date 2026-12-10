@@ -216,9 +216,13 @@ async fn a_signed_in_file_page_opened_with_the_anonymous_token_reads_its_lock_th
     // A repository the user holds is opened with the user's own token, so its lock is lore.locks'.
     let (status, _) = page(&app, &format!("/r/{PRIVATE}/blob/hero.psd"), Some(&session)).await;
     assert_eq!(status, StatusCode::OK);
-    let (path, bearer) = lock_reads(&gateway).pop().unwrap();
-    assert_eq!(path, format!("/lore/repositories/{PRIVATE}/locks/list"));
-    assert!(bearer.is_some_and(|b| b.starts_with("Bearer ")));
+    let reads = lock_reads(&gateway);
+    let bearer = reads.get(1).and_then(|(_, bearer)| bearer.clone()).filter(|b| b.starts_with("Bearer "));
+    assert!(bearer.is_some(), "{reads:?}");
+    assert_eq!(reads, [
+        (format!("/lore/public/repositories/{PUBLIC_ONLY}/locks/list"), None),
+        (format!("/lore/repositories/{PRIVATE}/locks/list"), bearer),
+    ]);
 }
 
 #[tokio::test]

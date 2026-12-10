@@ -229,7 +229,9 @@ with the public client token (an anonymous visitor, or a signed-in player with n
 - (b) The file page shows lock state on public repositories to everyone who can open the page.
 - (c) `lore.publicLocks` (`auth = "none"`, `#[retry_safe]`, same request and `LockPage` as `lore.locks`): reads as
   `LORE_PUBLIC_CLIENT_ID` the way `publicList` does — the repository must be one that client reads, else NotFound;
-  unset client NotFound; Unavailable without the bridge. Same query as `lore.locks`. The portal calls
+  unset client NotFound; Unavailable without the bridge. Same query as `lore.locks`, but each lock's `owner_id` is
+  cleared, as `publicList` clears the pusher id: a signed-out reader gets the handle, never the player id (portal shows
+  no owner rather than an id when the handle is empty). The portal calls
   `publicLocks` when the page was opened with the public token, `locks` otherwise.
 - (d) `[opus]` core-implementer. Tests: public repository answers its locks; private repository and unset client are
   NotFound; no bridge Unavailable; the portal file page for an anonymous visitor and for a signed-in player with no

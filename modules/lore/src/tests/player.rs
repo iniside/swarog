@@ -55,6 +55,8 @@ pub(super) struct PlayerAuthz {
     holders_fail: Mutex<Option<Error>>,
     /// Set: `resources_for` answers this many resources a page, its cursor the index of the next.
     pub(super) resources_page: Mutex<Option<usize>>,
+    /// `actions` calls answered.
+    actions_asked: Mutex<usize>,
 }
 
 impl PlayerAuthz {
@@ -66,6 +68,10 @@ impl PlayerAuthz {
     pub(super) fn holds_on(&self, principal: &str, id: &RepositoryId, actions: &[&str]) {
         let actions = actions.iter().map(|action| action.to_string()).collect();
         self.on.lock().unwrap().insert((principal.into(), to_hex(id)), actions);
+    }
+
+    pub(super) fn actions_asked(&self) -> usize {
+        *self.actions_asked.lock().unwrap()
     }
 
     fn held_on(&self, principal: &str, id: &RepositoryId) -> Option<Vec<String>> {
@@ -160,6 +166,7 @@ impl AuthzWrite for PlayerAuthz {
 impl AuthzQuery for PlayerAuthz {
     async fn actions(&self, principal: Principal, kind: String, resource: Option<String>) -> Result<Actions, Error> {
         assert_eq!(kind, KIND);
+        *self.actions_asked.lock().unwrap() += 1;
         let global = self.global.lock().unwrap().get(&who(&principal)).cloned().unwrap_or_default();
         let on = match resource {
             Some(resource) => self.on.lock().unwrap().get(&(who(&principal), resource)).cloned().unwrap_or_default(),

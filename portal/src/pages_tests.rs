@@ -320,7 +320,7 @@ fn the_asset_page_shows_metadata_and_the_lock_state_without_a_lock_button() {
     let other = render(pages::lock_view(Some(&[held("player-9", "marta<k>")]), path, Some(PLAYER), NOW));
     assert!(other.contains("Locked by marta&lt;k&gt;") && other.contains("Since 7 h ago"), "{other}");
     let no_handle = render(pages::lock_view(Some(&[held("operator-x", "")]), path, Some(PLAYER), NOW));
-    assert!(no_handle.contains("Locked by operator-x"), "{no_handle}");
+    assert!(no_handle.contains("<b>Locked</b>") && !no_handle.contains("operator-x"), "{no_handle}");
     let mine = render(pages::lock_view(Some(&[held(PLAYER, "aiko.tanaka")]), path, Some(PLAYER), NOW));
     assert!(mine.contains("Locked by you") && mine.contains("lockbox mine"), "{mine}");
     let unknown = render(pages::lock_view(None, path, Some(PLAYER), NOW));

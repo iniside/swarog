@@ -403,6 +403,11 @@ impl loreapi::Player for LorePlayer {
 
     async fn public_locks(&self, repository: String, branch: String, cursor: String, limit: u32) -> Result<LockPage, Error> {
         let anonymous = self.public_client.as_ref().map(|id| Principal { kind: PrincipalKind::Client, id: id.clone() });
-        self.repository_locks(anonymous, repository, branch, cursor, limit).await
+        let mut page = self.repository_locks(anonymous, repository, branch, cursor, limit).await?;
+        // A signed-out visitor sees the owner's handle, never the player id behind it.
+        for lock in &mut page.locks {
+            lock.owner_id.clear();
+        }
+        Ok(page)
     }
 }

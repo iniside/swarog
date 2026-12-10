@@ -477,13 +477,15 @@ fn plural(count: usize, word: &str) -> String {
 pub(crate) struct LockView {
     /// "free", "mine", "other" or "unknown" (the locks could not be read).
     state: &'static str,
+    /// The owner's handle; empty when it has none, shown as a bare "Locked".
     owner: String,
     since: Option<String>,
 }
 
 /// The lock on the file at `path` among `held`, read only; `None` held list means it could not be read.
 /// Lore locks a file by its path (lore-revision `lock::util::assemble_resource_for_path`), never by
-/// its content. "mine" compares the owner with `player_id`, the session's, never with a handle.
+/// its content. "mine" compares the owner with `player_id`, the session's, never with a handle; the
+/// owner shown is the handle alone, never the id (`lore.publicLocks` answers none).
 pub(crate) fn lock_view(held: Option<&[Lock]>, path: &str, player_id: Option<&str>, now_ms: u64) -> LockView {
     let Some(held) = held else {
         return LockView { state: "unknown", owner: String::new(), since: None };
@@ -492,7 +494,7 @@ pub(crate) fn lock_view(held: Option<&[Lock]>, path: &str, player_id: Option<&st
         None => LockView { state: "free", owner: String::new(), since: None },
         Some(lock) => LockView {
             state: if Some(lock.owner_id.as_str()) == player_id { "mine" } else { "other" },
-            owner: if lock.owner_handle.is_empty() { lock.owner_id.clone() } else { lock.owner_handle.clone() },
+            owner: lock.owner_handle.clone(),
             since: lock.locked_at.as_deref().and_then(rfc3339_ms).map(|at| ago(at, now_ms)),
         },
     }
