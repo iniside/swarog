@@ -160,7 +160,7 @@ struct RepoPage {
 }
 
 /// `text` as one URL path segment.
-fn segment(text: &str) -> String {
+pub(crate) fn segment(text: &str) -> String {
     encode_path(text).replace('/', "%2F")
 }
 

@@ -304,6 +304,8 @@ fn the_asset_page_shows_metadata_and_the_lock_state_without_a_lock_button() {
     let node = first_node(&tree);
     let path = "Content/Frost<1>.umap";
     let held = |owner_id: &str, owner_handle: &str| Lock {
+        repository: String::new(),
+        repository_name: String::new(),
         branch: "main".to_string(),
         stale: false,
         path: path.to_string(),
@@ -336,6 +338,8 @@ fn the_asset_page_shows_metadata_and_the_lock_state_without_a_lock_button() {
 #[test]
 fn a_lock_is_matched_by_its_path_and_mine_by_the_player_id_never_the_handle() {
     let held = |path: &str, owner_id: &str| Lock {
+        repository: String::new(),
+        repository_name: String::new(),
         branch: "main".to_string(),
         stale: false,
         path: path.to_string(),
@@ -448,7 +452,8 @@ fn an_anonymous_repository_page_says_public_and_no_access_and_not_found_offers_s
     assert!(page.contains(r#"<div class="panel-head"><div class="panel-title">Repository</div></div>"#), "{page}");
     assert!(page.contains(r#"<rect x="5" y="11" width="14" height="10" rx="2"></rect>"#), "{page}");
     let page = render("state.html", &pages::state(user(), StateKind::NotFound));
-    assert!(!page.contains("panel-head") && !page.contains("<rect"), "signed in, no lock head: {page}");
+    // The one rect is the My locks nav icon.
+    assert!(!page.contains("panel-head") && page.matches("<rect").count() == 1, "signed in, no lock head: {page}");
 }
 
 #[test]

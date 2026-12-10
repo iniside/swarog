@@ -1,0 +1,46 @@
+{% extends "shell.html" %}
+{% block head %}
+  <style>
+    .mr-id { font-family: var(--font-mono); color: var(--text-3); font-size: 12px; }
+    .ref { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
+    .small { font-size: 12px; }
+    .stale-row td { background: color-mix(in srgb, var(--warn) 6%, transparent); }
+  </style>
+{% endblock %}
+{% block nav %}
+        <a class="nav-item" href="/"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h12a2 2 0 0 1 2 2v16H7a2 2 0 0 1-2-2z"></path><path d="M5 19a2 2 0 0 1 2-2h12"></path></svg>Repositories</a>
+{%- endblock %}
+{% block content %}
+      <div class="page-head">
+        <div class="grow">
+          <h1>My locks</h1>
+          <div class="sub">Locks you hold across the repositories you can read.</div>
+        </div>
+        <a class="btn" href="/">Browse files</a>
+      </div>
+      {%- if stale %}
+      <div class="banner warn"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v5M12 17h.01"></path><path d="M10.3 3.9L2 18a2 2 0 0 0 1.7 3h16.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path></svg><div class="grow"><b>{{ stale }} of your locks {% if stale == 1 %}is{% else %}are{% endif %} stale.</b> Release {% if stale == 1 %}it{% else %}them{% endif %} if you are no longer editing {% if stale == 1 %}it{% else %}them{% endif %}.</div></div>
+      {%- endif %}
+      <div class="panel" style="margin-top: 12px">
+        <div class="tabs">
+          <a class="tab on" href="/locks">Held by me{% if rows is not none and not first and not next %} <span class="count">{{ rows | length }}</span>{% endif %}</a>
+        </div>
+        <div class="panel-body flush">
+          {%- if rows is none %}
+          <div class="state compact"><div class="state-title">Locks unknown</div><div class="state-detail">Your locks could not be read right now. Try again later.</div></div>
+          {%- elif rows %}
+          <table class="tbl">
+            <thead><tr><th>File</th><th>Branch</th><th>Merge request</th><th class="sorted">Locked</th></tr></thead>
+            <tbody>
+              {%- for row in rows %}
+              <tr{% if row.stale %} class="stale-row"{% endif %}><td><span class="mono">{{ row.path }}</span>{% if row.stale %} <span class="badge warn">stale</span>{% endif %}<div class="dim small mono"><a href="{{ row.repository_href }}">{{ row.repository }}</a></div></td><td>{% if row.branch %}<span class="ref">{{ row.branch }}</span>{% else %}<span class="dim">—</span>{% endif %}</td><td>{% if row.merge_request %}<span class="mr-id">!{{ row.merge_request.id }}</span> <a href="{{ row.merge_request.href }}">{{ row.merge_request.title }}</a>{% elif row.merge_request_known %}<span class="dim">None</span>{% else %}<span class="dim">Unknown</span>{% endif %}</td><td>{% if row.since %}{{ row.since }}{% else %}<span class="dim">—</span>{% endif %}</td></tr>
+              {%- endfor %}
+            </tbody>
+          </table>
+          {%- else %}
+          <div class="state compact"><div class="state-title">No locks</div></div>
+          {%- endif %}
+        </div>
+        <div class="tbl-foot">{% if rows is none %}Locks unknown.{% elif first or next %}Showing {{ rows | length }} locks on this page.{% else %}{{ rows | length }} locks.{% endif %}<div class="pager">{% if first %}<a class="btn sm" href="{{ first }}">First</a>{% else %}<button class="btn sm" type="button" disabled>First</button>{% endif %}{% if next %}<a class="btn sm" href="{{ next }}">Next</a>{% else %}<button class="btn sm" type="button" disabled>Next</button>{% endif %}</div></div>
+      </div>
+{%- endblock %}

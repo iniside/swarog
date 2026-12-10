@@ -1,7 +1,11 @@
 //! The repository locks page `/r/{id}/locks`, behind a signed-in session: one `lore.locks` page over every branch,
 //! oldest first, filtered to all, the user's own or the stale locks of that page. A read that fails, other than a
 //! repository the user may not read, leaves the page saying the locks are unknown, never that there are none.
+//!
+//! The my locks page `/locks`: one `lore.myLocks` page of the user's locks across the repositories they read, each
+//! with the user's open merge request from its branch, matched by repository and branch name.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::extract::rejection::QueryRejection;
@@ -11,11 +15,14 @@ use axum::routing::get;
 use axum::{Extension, Router};
 use serde::{Deserialize, Serialize};
 
+use crate::branch_names::names_by_repository;
 use crate::browse_pages::{failed, now_ms, open_counting, page, user};
-use crate::gateway::{is_mine, Lock, OpError};
+use crate::gateway::review::{ListFilter, MergeRequest, MergeRequestPage};
+use crate::gateway::{is_mine, Lock, OpError, LOCK_PAGE};
 use crate::lore::browse::BrowseError;
 use crate::lore::RepositoryId;
 use crate::pages::{ago, rfc3339_ms, RepoView};
+use crate::review_pages::segment;
 use crate::session::Session;
 use crate::views::{initials, User};
 use crate::Portal;
@@ -23,9 +30,12 @@ use crate::Portal;
 /// The filters, in the order drawn.
 const FILTERS: [(&str, &str); 3] = [("all", "All"), ("mine", "Mine"), ("stale", "Stale only")];
 
-/// `GET /r/{id}/locks`.
+/// The most merge requests one `review.list` call answers.
+const MERGE_REQUEST_PAGE: u32 = 100;
+
+/// `GET /r/{id}/locks` and `GET /locks`.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
-    Router::new().route("/r/{id}/locks", get(locks))
+    Router::new().route("/r/{id}/locks", get(locks)).route("/locks", get(my_locks))
 }
 
 #[derive(Deserialize)]
@@ -168,6 +178,147 @@ async fn locks(
         Ok(model) => page(&portal, "repo-locks.html", &model),
         Err(error) => failed(&portal, Some(&session), &error),
     }
+}
+
+#[derive(Deserialize)]
+struct MineParams {
+    cursor: Option<String>,
+}
+
+#[derive(Serialize)]
+struct MergeRequestLink {
+    id: String,
+    title: String,
+    href: String,
+}
+
+#[derive(Serialize)]
+struct MyRow {
+    #[serde(flatten)]
+    lock: Row,
+    /// The repository's name, else its id.
+    repository: String,
+    repository_href: String,
+    /// The user's open merge request from the lock's branch.
+    merge_request: Option<MergeRequestLink>,
+    /// False when the merge requests or the branch names this row needs could not be read.
+    merge_request_known: bool,
+}
+
+#[derive(Serialize)]
+struct MyLocksPage {
+    title: &'static str,
+    user: Option<User>,
+    nav: &'static str,
+    /// None when the locks could not be read.
+    rows: Option<Vec<MyRow>>,
+    stale: usize,
+    first: Option<String>,
+    next: Option<String>,
+}
+
+/// The user's open merge requests by repository and source branch name, read for the repositories of `locks`.
+struct OpenMergeRequests {
+    by_branch: HashMap<(String, String), MergeRequest>,
+    /// Repositories with a merge request whose branch names could not be read.
+    unnamed: HashSet<String>,
+    /// `review.list` held more than one page.
+    cut: bool,
+}
+
+impl OpenMergeRequests {
+    async fn read(portal: &Portal, session: &Session, listed: MergeRequestPage, locks: &[Lock]) -> OpenMergeRequests {
+        let held: HashSet<&str> = locks.iter().map(|lock| lock.repository.as_str()).collect();
+        let wanted: Vec<MergeRequest> = listed.items.into_iter().filter(|mr| held.contains(mr.repository.as_str())).collect();
+        let names = names_by_repository(portal, session, wanted.iter().map(|mr| mr.repository.as_str())).await;
+        let mut open = OpenMergeRequests { by_branch: HashMap::new(), unnamed: HashSet::new(), cut: !listed.next_cursor.is_empty() };
+        for mr in wanted {
+            let Some(branches) = names.get(&mr.repository) else {
+                open.unnamed.insert(mr.repository);
+                continue;
+            };
+            match branches.get(&mr.source_branch) {
+                Some(name) => {
+                    open.by_branch.entry((mr.repository.clone(), name.clone())).or_insert(mr);
+                }
+                None => {
+                    open.unnamed.insert(mr.repository);
+                }
+            }
+        }
+        open
+    }
+
+    /// The merge request from `lock`'s branch; `Err` when it cannot be told.
+    fn of(&self, lock: &Lock) -> Result<Option<MergeRequestLink>, ()> {
+        if let Some(mr) = self.by_branch.get(&(lock.repository.clone(), lock.branch.clone())) {
+            let href = format!("/r/{}/mr/{}", segment(&mr.repository), segment(&mr.id));
+            return Ok(Some(MergeRequestLink { id: mr.id.clone(), title: mr.title.clone(), href }));
+        }
+        if self.cut || self.unnamed.contains(&lock.repository) {
+            return Err(());
+        }
+        Ok(None)
+    }
+}
+
+/// The my locks page from `cursor` (empty: the first page).
+fn my_href(cursor: &str) -> String {
+    if cursor.is_empty() {
+        return "/locks".to_string();
+    }
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    query.append_pair("cursor", cursor);
+    format!("/locks?{}", query.finish())
+}
+
+async fn my_locks(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    params: Result<Query<MineParams>, QueryRejection>,
+) -> Response {
+    let cursor = params.ok().and_then(|Query(params)| params.cursor).unwrap_or_default();
+    let token = session.login.lock().await.access_token.clone();
+    let review = portal.gateway.review(&token);
+    let filter = ListFilter { state: "open", author_id: &session.player_id, ..ListFilter::default() };
+    let (locks, listed) = tokio::join!(portal.gateway.my_locks(&token, &cursor, LOCK_PAGE), review.list(&filter, "", MERGE_REQUEST_PAGE));
+    let first = (!cursor.is_empty()).then(|| my_href(""));
+    let locks = match locks {
+        Ok(locks) => locks,
+        Err(error) => {
+            tracing::warn!("the locks of {} could not be read: {error}", session.player_id);
+            let model = MyLocksPage { title: "My locks", user: user(Some(&session)), nav: "locks", rows: None, stale: 0, first, next: None };
+            return page(&portal, "my-locks.html", &model);
+        }
+    };
+    let open = match listed {
+        Ok(listed) => Some(OpenMergeRequests::read(&portal, &session, listed, &locks.locks).await),
+        Err(error) => {
+            tracing::warn!("the open merge requests of {} could not be read: {error}", session.player_id);
+            None
+        }
+    };
+    let now = now_ms();
+    let rows: Vec<MyRow> = locks
+        .locks
+        .into_iter()
+        .map(|lock| {
+            let found = open.as_ref().map_or(Err(()), |open| open.of(&lock));
+            let repository = if lock.repository_name.is_empty() { lock.repository.clone() } else { lock.repository_name.clone() };
+            let repository_href = format!("/r/{}", segment(&lock.repository));
+            MyRow {
+                merge_request_known: found.is_ok(),
+                merge_request: found.ok().flatten(),
+                repository,
+                repository_href,
+                lock: row(lock, &session.player_id, now),
+            }
+        })
+        .collect();
+    let stale = rows.iter().filter(|row| row.lock.stale).count();
+    let next = (!locks.next.is_empty()).then(|| my_href(&locks.next));
+    let model = MyLocksPage { title: "My locks", user: user(Some(&session)), nav: "locks", rows: Some(rows), stale, first, next };
+    page(&portal, "my-locks.html", &model)
 }
 
 #[cfg(test)]

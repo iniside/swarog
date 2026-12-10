@@ -121,6 +121,12 @@ pub(crate) struct Members {
 /// A file lock lore holds (`loreapi::Lock`).
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Lock {
+    /// The repository (hex) the lock is in; empty in an answer of one repository's locks.
+    #[serde(default)]
+    pub(crate) repository: String,
+    /// The name of `repository`; empty where `repository` is.
+    #[serde(default)]
+    pub(crate) repository_name: String,
     /// The branch the lock holds on; empty in an answer that names none.
     #[serde(default)]
     pub(crate) branch: String,
@@ -351,7 +357,6 @@ impl Gateway {
 
     /// The page after `cursor` (empty: the first) of the locks the user whose access token is `bearer` holds, in
     /// the repositories the user reads (`lore.myLocks`), `limit` rows at most. Sent once, never retried.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no page reads the caller's locks yet"))]
     pub(crate) async fn my_locks(&self, bearer: &str, cursor: &str, limit: u32) -> Result<LockPage, OpError> {
         let body = serde_json::json!({ "cursor": cursor, "limit": limit });
         self.call("lore/my-locks/list", Some(bearer), &body).await

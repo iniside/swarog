@@ -1,6 +1,8 @@
 //! The repository locks page end to end over the fake issuer, the fake loreserver and the fake gateway: each filter and
 //! the `lore.locks` call it sends, the mine and stale filters applied to the page read only, the cursor and its links,
 //! the locks-unknown state of a failed read, an unreadable repository, an owner without a handle and the stale badge.
+//! The my locks page: the merge request matched by repository and branch name with one `review.list` and one branch
+//! listing per repository, the locks-unknown state, a failed `review.list` and the cursor.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -20,7 +22,7 @@ use crate::config;
 use crate::fake_gateway::{Call, FakeGateway};
 use crate::fake_issuer::{FakeIssuer, HANDLE, PLAYER_ID, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, REPO_DENIED};
 use crate::lore::fake_lore::FakeLore;
-use crate::merge_request_pages::tests::branch_id;
+use crate::merge_request_pages::tests::{branch_hex, branch_id};
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
 use crate::{router, Portal};
 
@@ -273,4 +275,141 @@ async fn only_a_stale_lock_carries_the_stale_badge() {
     assert!(page.contains(&format!(r#"<span class="mono">Bobs.umap</span> {badge}"#)), "{page}");
     assert_eq!(page.matches(r#"<tr class="stale-row">"#).count(), 1, "{page}");
     assert!(page.contains(&format!(r#"<span class="ref">{}</span>"#, escaped("feature/x"))), "the row's branch: {page}");
+}
+
+/// A lock in repository `repository` (named `name`) on `path` of branch `branch`, held by the signed-in player.
+fn held(repository: &str, name: &str, path: &str, branch: &str, stale: bool) -> Value {
+    json!({
+        "repository": repository,
+        "repository_name": name,
+        "branch": branch,
+        "path": path,
+        "owner_id": PLAYER_ID,
+        "owner_handle": HANDLE,
+        "locked_at": "2026-12-01T10:00:00Z",
+        "stale": stale,
+    })
+}
+
+/// [`fixture`] whose loreserver also holds repository `OTHER` and branch `feature/x`, and whose review fake's caller
+/// is the signed-in player.
+async fn mine(locks: Vec<Value>) -> Fixture {
+    let f = fixture(locks).await;
+    {
+        let mut lore = f.gateway.lore.state.lock().unwrap();
+        lore.repositories.push(repository(OTHER));
+        let x = Branch { id: branch_id("feature/x"), name: "feature/x".to_string(), latest: Bytes::from_static(&[2; 32]), ..Default::default() };
+        lore.branches.push(x);
+    }
+    f.gateway.state.lock().unwrap().reviews.caller_id = PLAYER_ID.to_string();
+    f
+}
+
+impl Fixture {
+    /// Adds a merge request on `repository` from branch `source` into `main`; answers its id.
+    fn merge_request(&self, repository: &str, source: &str, title: &str, author_id: &str, state: &str) -> String {
+        let mut gateway = self.gateway.state.lock().unwrap();
+        let added = gateway.reviews.add(repository, &branch_hex(source), &branch_hex("main"), title, author_id, state);
+        added["id"].as_str().unwrap().to_string()
+    }
+
+    fn calls_to(&self, path: &str) -> Vec<Call> {
+        self.gateway.calls().into_iter().filter(|c| c.path == path).collect()
+    }
+
+    /// The fake loreserver's `BranchList` calls, by the repository (hex) each named, sorted.
+    fn branch_lists(&self) -> Vec<String> {
+        let seen = self.gateway.lore.seen().into_iter().filter(|seen| seen.method == "BranchList");
+        let mut lists: Vec<String> = seen.map(|seen| crate::pages_history::hex(&seen.partition.unwrap_or_default())).collect();
+        lists.sort();
+        lists
+    }
+}
+
+fn mr_link(repository: &str, id: &str, title: &str) -> String {
+    format!(r#"<a href="{}">{title}</a>"#, escaped(&format!("/r/{repository}/mr/{id}")))
+}
+
+#[tokio::test]
+async fn each_lock_shows_the_open_merge_request_from_its_branch_with_one_review_list_and_one_listing_per_repository() {
+    let f = mine(vec![
+        held(REPO, "game", "Mine.umap", "feature/x", false),
+        held(REPO, "game", "Also.umap", "feature/x", false),
+        held(OTHER, "art", "Other.blend", "feature/x", true),
+    ])
+    .await;
+    let here = f.merge_request(REPO, "feature/x", "Game work", PLAYER_ID, "open");
+    let there = f.merge_request(OTHER, "feature/x", "Art work", PLAYER_ID, "open");
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page.matches(&mr_link(REPO, &here, "Game work")).count(), 2, "{page}");
+    assert_eq!(page.matches(&mr_link(OTHER, &there, "Art work")).count(), 1, "{page}");
+    assert!(page.contains("1 of your locks is stale."), "{page}");
+    assert!(page.contains(&format!(r#"href="{}">art</a>"#, escaped(&format!("/r/{OTHER}")))), "{page}");
+    let locks = f.calls_to("/lore/my-locks/list");
+    assert_eq!(locks.len(), 1, "{locks:?}");
+    assert_eq!(locks[0].body, json!({ "cursor": "", "limit": 100 }));
+    let lists = f.calls_to("/review/merge-requests/list");
+    assert_eq!(lists.len(), 1, "{lists:?}");
+    assert_eq!(lists[0].body["author_id"], PLAYER_ID);
+    assert_eq!(lists[0].body["state"], "open");
+    assert_eq!(lists[0].body["repository"], "");
+    assert_eq!(f.branch_lists(), [REPO, OTHER], "one listing per distinct repository");
+    assert!(page.contains(r#"class="nav-item active" href="/locks""#), "{page}");
+}
+
+#[tokio::test]
+async fn a_lock_on_another_branch_or_repository_than_the_merge_request_shows_none() {
+    let f = mine(vec![held(REPO, "game", "Main.umap", "main", false), held(OTHER, "art", "Other.blend", "feature/x", false)]).await;
+    f.merge_request(REPO, "feature/x", "Game work", PLAYER_ID, "open");
+    f.merge_request(REPO, "main", "Not mine", BOB, "open");
+    f.merge_request(OTHER, "feature/x", "Closed", PLAYER_ID, "closed");
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    rows(&page, &["Main.umap", "Other.blend"], &["Main.umap", "Other.blend"]);
+    assert!(!page.contains("&#x2f;mr&#x2f;"), "{page}");
+    assert_eq!(page.matches(r#"<span class="dim">None</span>"#).count(), 2, "{page}");
+    assert_eq!(f.branch_lists(), [REPO], "OTHER holds no open merge request of the player");
+}
+
+#[tokio::test]
+async fn an_unavailable_locks_read_shows_locks_unknown_never_no_locks() {
+    let f = mine(Vec::new()).await;
+    f.gateway.state.lock().unwrap().locks_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Locks unknown"), "{page}");
+    assert!(!page.contains("No locks"), "{page}");
+}
+
+#[tokio::test]
+async fn a_failed_review_list_still_lists_the_locks_with_the_merge_request_unknown() {
+    let f = mine(vec![held(REPO, "game", "Mine.umap", "feature/x", false)]).await;
+    f.merge_request(REPO, "feature/x", "Game work", PLAYER_ID, "open");
+    f.gateway.state.lock().unwrap().review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    rows(&page, &["Mine.umap"], &["Mine.umap"]);
+    assert!(page.contains(r#"<span class="dim">Unknown</span>"#), "{page}");
+    assert!(!page.contains("Game work") && !page.contains(r#"<span class="dim">None</span>"#), "{page}");
+    assert!(f.branch_lists().is_empty());
+}
+
+#[tokio::test]
+async fn the_next_link_carries_the_cursor_and_the_next_page_reads_from_it() {
+    let f = mine(vec![
+        held(REPO, "game", "One.umap", "main", false),
+        held(REPO, "game", "Two.umap", "main", false),
+        held(REPO, "game", "Three.umap", "main", false),
+    ])
+    .await;
+    f.gateway.state.lock().unwrap().page = 2;
+    let (_, first) = f.page("/locks").await;
+    rows(&first, &["One.umap", "Two.umap", "Three.umap"], &["One.umap", "Two.umap"]);
+    assert!(first.contains(&format!(r#"href="{}">Next"#, escaped("/locks?cursor=2"))), "{first}");
+    let (status, second) = f.page("/locks?cursor=2").await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    rows(&second, &["One.umap", "Two.umap", "Three.umap"], &["Three.umap"]);
+    assert_eq!(f.calls_to("/lore/my-locks/list")[1].body["cursor"], "2");
+    assert!(second.contains(&format!(r#"href="{}">First"#, escaped("/locks"))), "{second}");
 }

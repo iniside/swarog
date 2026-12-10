@@ -79,7 +79,7 @@ fn a_merge_subcommand_is_no_safe_branch_name_and_its_commands_are_a_note() {
 }
 
 fn lock(path: &str) -> Lock {
-    Lock { branch: "main".to_string(), path: path.to_string(), stale: false, owner_id: "p2".to_string(), owner_handle: "bob".to_string(), locked_at: None }
+    Lock { repository: String::new(), repository_name: String::new(), branch: "main".to_string(), path: path.to_string(), stale: false, owner_id: "p2".to_string(), owner_handle: "bob".to_string(), locked_at: None }
 }
 
 fn kept(locks: &[&str], changed: Option<&HashSet<String>>) -> Vec<String> {
