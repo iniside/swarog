@@ -23,7 +23,8 @@ You implement ONE fully-specified unit (a plan step, or a named fix).
 auto-loaded here), and name the method you used. For an OPEN question (who calls X, where Y is
 wired, all impls of Z) dispatch `code-scout`, one question per dispatch (model per
 `.agents/adapters/claude.md` **Dispatch Mapping**: `haiku` by default). You get 4
-searches since your last `code-scout` dispatch; the hook denies the 5th. Read
+searches since your last `code-scout` dispatch (a REPL script counts once); the hook
+denies the next two. Read
 only the anchors it returns; do not re-search to verify them.
 
 **Long files.** `.claude/hooks/view_guard.py` denies a whole view of a source or

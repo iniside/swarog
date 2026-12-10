@@ -74,10 +74,12 @@ on every later turn, so its cost grows with the length of the task.
   step changes most of it. Never view a range already in context unless the
   file was edited since; no repeated `sed -n` / `head` / `tail` slices of one
   file.
-- A search that takes more than one or two lookups goes to `code-scout`.
-  `core-implementer`, `test-author` and `docs-writer` get 4 searches (Grep,
-  or a shell `rg`/`grep`/`git grep`) since their last `code-scout`
-  dispatch; the 5th is denied twice with a pointer to `code-scout`. A
+- An open search question goes to `code-scout`. `core-implementer`,
+  `test-author` and `docs-writer` get 4 searches (a Grep, a shell
+  `rg`/`grep`/`git grep` that is not a filter after a pipe, or a REPL
+  script that searches, counted once per script) since their last
+  `code-scout` dispatch; the next two searches are denied with a pointer to
+  `code-scout`, later ones pass. A
   `code-scout` on `haiku` costs a fraction of the searches it replaces, whose
   output would stay in your context for the rest of the step.
 - One REPL round per question, not per file: a recon script runs the search,

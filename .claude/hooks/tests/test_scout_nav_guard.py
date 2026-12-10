@@ -718,7 +718,7 @@ class SearchBudget(unittest.TestCase):
         self.assertIsNotNone(got)
         self.assertEqual(got["permissionDecision"], "deny")
         reason = got["permissionDecisionReason"]
-        self.assertTrue(reason.startswith(agent + ": 4 searches since your last code-scout dispatch"), reason)
+        self.assertTrue(reason.startswith(agent + ": 4 searches without a code-scout dispatch"), reason)
         self.assertIn('model "haiku"', reason)
 
     def spend(self, aid, agent):
@@ -746,6 +746,30 @@ class SearchBudget(unittest.TestCase):
         self.spend(aid, "core-implementer")
         self.assert_budget_deny(gate(nav_bash(aid, "core-implementer", self.SCOPED)), "core-implementer")
 
+    def repl(self, aid, agent, code, tool_use_id="toolu_1"):
+        payload = as_agent(scout(aid, "REPL", {"code": code}), agent)
+        payload["tool_use_id"] = tool_use_id
+        return gate(payload)
+
+    def test_repl_script_counts_once_and_its_calls_not_again(self):
+        aid = new_agent()
+        recon = "const [a, b] = await Promise.all([$`rg -n foo modules/inventory`.text(), tools.Grep({pattern: 'x'})]);"
+        for _ in range(4):
+            self.assertIsNone(self.repl(aid, "core-implementer", recon))
+            inner = nav_bash(aid, "core-implementer", self.SCOPED)
+            inner["tool_use_id"] = "repl_abc"
+            self.assertIsNone(gate(inner))
+        self.assertEqual([r["kind"] for r in read_state(aid)], ["search"] * 4)
+        self.assert_budget_deny(self.repl(aid, "core-implementer", recon), "core-implementer")
+
+    def test_repl_script_without_a_search_does_not_count(self):
+        aid = new_agent()
+        for code in ("await file('a.rs').slice(1, 50)", "$`cargo test -p inventory | grep FAILED`",
+                     "$`rg --files modules/inventory`", "$`rg foo modules/inventory # nav-ok`"):
+            for _ in range(5):
+                self.assertIsNone(self.repl(aid, "core-implementer", code))
+        self.assertFalse(os.path.exists(state_file(aid)))
+
     def test_researcher_has_no_budget(self):
         aid = new_agent()
         for _ in range(8):
@@ -755,7 +779,8 @@ class SearchBudget(unittest.TestCase):
     def test_nav_ok_and_non_searches_do_not_count(self):
         aid = new_agent()
         for command in ("rg foo modules/inventory # nav-ok", "rg --files modules/inventory", "git log --oneline -3",
-                        "cargo check -p inventory"):
+                        "cargo check -p inventory", "cargo test -p inventory 2>&1 | grep -E \"FAILED|test result\"",
+                        "git log --oneline | grep budget"):
             for _ in range(5):
                 self.assertIsNone(gate(nav_bash(aid, "core-implementer", command)))
         self.assertFalse(os.path.exists(state_file(aid)))

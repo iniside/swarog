@@ -896,7 +896,7 @@ class Wiring(unittest.TestCase):
             ("PreToolUse", "Agent|EnterWorktree"): ["no_worktree_hook.py"],
             ("PreToolUse", "Agent"): ["explicit_model_guard.py", "fix_brief_guard.py"],
             ("PreToolUse", "Read|Bash|PowerShell|REPL"): ["view_guard.py"],
-            ("PreToolUse", "Grep|Bash"): ["scout_nav_guard.py"],
+            ("PreToolUse", "Grep|Bash|REPL"): ["scout_nav_guard.py"],
             ("PreToolUse", "SubagentHandback"): ["scout_nav_guard.py"],
             ("PostToolUse", "Bash|PowerShell"): ["post_commit_review_reminder.py"],
             ("PostToolUse", "LSP|Agent"): ["scout_nav_guard.py"],

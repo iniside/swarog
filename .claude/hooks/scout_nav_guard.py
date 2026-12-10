@@ -3,12 +3,14 @@
 Modes (argv[1]):
   record  PostToolUse LSP|Agent, PostToolUseFailure LSP   append the LSP call and its file:line hits, or a
                                         code-scout dispatch, to state
-  gate    PreToolUse Grep|Bash          code-scout: deny a wide Rust search before a position-based LSP call;
+  gate    PreToolUse Grep|Bash|REPL     code-scout: deny a wide Rust search before a position-based LSP call;
                                         core-implementer, test-author, docs-writer, researcher: deny it before such an
                                         LSP call or a code-scout dispatch (a Bash search carrying '# nav-ok'
                                         passes), and deny a third sed/head/tail slice of one file (all capped);
                                         core-implementer, test-author, docs-writer: deny a search past
-                                        SEARCH_BUDGET since the last code-scout dispatch (capped per window)
+                                        SEARCH_BUDGET since the last code-scout dispatch (capped per window); a
+                                        Grep, a Bash grep that is not a filter after a pipe, or a REPL script
+                                        that searches counts once, the calls a script makes not again
   report  PreToolUse SubagentHandback   code-scout: deny a report whose anchors lack the LSP evidence their
                                         label claims; the other agents: drop their state
 Every other agent and the main session are no-ops.
@@ -63,7 +65,7 @@ SLICE_REASON = (
 )
 
 BUDGET_REASON = (
-    "{agent}: {count} searches since your last code-scout dispatch. Hand the open question to code-scout "
+    "{agent}: {count} searches without a code-scout dispatch. Hand the open question to code-scout "
     "(subagent_type \"code-scout\", model \"haiku\", effort \"low\"; model \"sonnet\" for a multi-hop question): "
     "it searches in its own cheap context and returns only anchors, while every search here is re-read on each "
     "later turn of yours. Read only the anchors it returns. A deleted symbol or a plain-text check: a Bash rg "
@@ -493,14 +495,44 @@ def wide_search(payload):
     return False
 
 
+SCRIPT_SEARCH = (
+    r"(?<![\w.-])(?:rg|grep|egrep|fgrep|git\s+grep)\s|tools\s*(?:\.\s*Grep|\[\s*['\"]Grep['\"]\s*\])|(?<![\w.])Grep\s*\("
+)
+
+
+def script_searches(code):
+    """A REPL script searches when it runs rg/grep/git grep (not as a filter after a pipe) or calls Grep."""
+    for found in re.finditer(SCRIPT_SEARCH, code):
+        before = code[:found.start()].rstrip()
+        if before.endswith("|"):
+            continue
+        if code[found.start():].startswith("rg") and re.match(r"rg\s+--files\b", code[found.start():]):
+            continue
+        return True
+    return False
+
+
 def is_search(payload):
+    """One search per Grep call, Bash command with a non-filter grep, or REPL script that searches.
+    A call a REPL script made (a repl_ tool_use_id) is not counted again: its script counted once at dispatch."""
     tool = payload.get("tool_name")
+    if str(payload.get("tool_use_id") or "").startswith("repl_"):
+        return False
+    tool_input = payload.get("tool_input") or {}
     if tool == "Grep":
         return True
+    if tool == "REPL":
+        return script_searches(str(tool_input.get("code") or ""))
     if tool != "Bash":
         return False
-    invocations = grep_invocations(str((payload.get("tool_input") or {}).get("command") or ""), payload.get("cwd") or DEFAULT_CWD)
-    return any(not (kind == "rg" and "--files" in args) for kind, args, _, _ in invocations)
+    for kind, args, _, piped in grep_invocations(str(tool_input.get("command") or ""), payload.get("cwd") or DEFAULT_CWD):
+        if kind == "rg" and "--files" in args:
+            continue
+        paths, _ = parse_args(kind, args)
+        if piped and not paths:
+            continue
+        return True
+    return False
 
 
 def since_scout(records):
@@ -526,6 +558,7 @@ def do_gate(payload, path):
 
 def do_nav_gate(payload, path, agent):
     command = str((payload.get("tool_input") or {}).get("command") or "") if payload.get("tool_name") == "Bash" else ""
+    script = str((payload.get("tool_input") or {}).get("code") or "") if payload.get("tool_name") == "REPL" else ""
     records = load_state(path)
     if not (command and NAV_ESCAPE.search(command)) and wide_search(payload):
         opened = has_position_lsp(records) or any(r.get("kind") == "scout" for r in records)
@@ -533,7 +566,8 @@ def do_nav_gate(payload, path, agent):
             append_state(path, {"kind": "gate-deny"})
             emit({"permissionDecision": "deny", "permissionDecisionReason": NAV_REASON.format(agent=agent)})
             return
-    if agent in BUDGET_AGENTS and not (command and NAV_ESCAPE.search(command)) and is_search(payload):
+    escaped = NAV_ESCAPE.search(command or script)
+    if agent in BUDGET_AGENTS and not escaped and is_search(payload):
         window = since_scout(records)
         count = sum(1 for r in window if r.get("kind") == "search")
         if count >= SEARCH_BUDGET and sum(1 for r in window if r.get("kind") == "budget-deny") < DENY_CAP:
