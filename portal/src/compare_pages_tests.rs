@@ -1,6 +1,7 @@
 //! The compare page end to end over the fake loreserver: two branches with their mergeability, files and revisions,
-//! I8 on a conflicted and on a cut diff, a branch that is not there, the same branch twice, the picker, the encoded
-//! Swap and Create merge request links, and a repository the user cannot read.
+//! I8 on a conflicted, a hidden-conflict and a cut diff, a head with no fork point, a history that could not be read,
+//! a head or base branch that is not there, the same branch twice, the picker, the encoded Swap and Create merge
+//! request links, and a repository the user cannot read.
 
 use axum::http::StatusCode;
 use lore_wire::lore::model::v1::{Branch, BranchPoint};
@@ -9,7 +10,7 @@ use lore_wire::lore::thin_client::v1::{Action, DiffChange, NodeType, RevisionDif
 use tonic::codegen::Bytes;
 
 use crate::lore::history::DIFF_CAP;
-use crate::merge_request_pages::tests::{change, conflict, fixture, sig, Fixture, OTHER, REPO};
+use crate::merge_request_pages::tests::{change, conflict, fixture, linked_conflict, sig, Fixture, OTHER, REPO};
 
 /// `text` as the templates write it into an attribute: `&` and `/` escaped.
 fn attr(text: &str) -> String {
@@ -121,6 +122,57 @@ async fn no_head_is_a_branch_picker() {
     let pick = attr(&format!("/r/{REPO}/compare?base=main&head=topic"));
     assert!(body.contains(&format!(r#"href="{pick}">topic</a>"#)), "{body}");
     assert!(!body.contains("Merge status") && !body.contains("Swap</a>"), "{body}");
+}
+
+#[tokio::test]
+async fn a_conflict_hidden_in_linked_content_is_conflicts() {
+    let f = setup("topic").await;
+    f.lore.state.lock().unwrap().diff = vec![file("src/a.txt"), linked_conflict("Linked/Maps/B.umap")];
+    let (status, body) = f.compare("base=main&head=topic").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("1 conflict in linked content"), "{body}");
+    assert!(!body.contains("No conflicts with") && !body.contains("Linked&#x2f;Maps"), "{body}");
+}
+
+#[tokio::test]
+async fn no_fork_point_compares_with_the_base_latest_and_says_so() {
+    let f = setup("topic").await;
+    f.lore.state.lock().unwrap().branches[1].stack.clear();
+    let (status, body) = f.compare("base=main&head=topic").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("is unknown: the changes are compared with the latest revision of"), "{body}");
+    assert!(body.contains(r#"<span class="path grow">src&#x2f;a.txt</span>"#), "{body}");
+    assert!(body.contains("fork point unknown, listed from"), "{body}");
+    assert!(body.contains("Change 5") && body.contains("Change 2"), "the walk is not cut at a fork point: {body}");
+}
+
+#[tokio::test]
+async fn a_history_that_cannot_be_read_is_a_notice_beside_the_files() {
+    let f = setup("topic").await;
+    f.lore.state.lock().unwrap().branches[1].latest = sig(9);
+    let (status, body) = f.compare("base=main&head=topic").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("The revisions could not be read right now"), "{body}");
+    assert!(body.contains(r#"<span class="path grow">src&#x2f;a.txt</span>"#), "{body}");
+    assert!(body.contains("No conflicts with"), "{body}");
+}
+
+#[tokio::test]
+async fn an_unknown_base_with_no_head_is_a_notice_with_no_picker() {
+    let f = setup("topic").await;
+    let (status, body) = f.compare("base=nope").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#"There is no branch named <span class="mono">nope</span>"#), "{body}");
+    assert!(!body.contains("Pick a branch"), "{body}");
+}
+
+#[tokio::test]
+async fn an_unknown_base_twice_is_a_notice_not_nothing_to_compare() {
+    let f = setup("topic").await;
+    let (status, body) = f.compare("base=nope&head=nope").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#"There is no branch named <span class="mono">nope</span>"#), "{body}");
+    assert!(!body.contains("there is nothing to compare"), "{body}");
 }
 
 #[tokio::test]

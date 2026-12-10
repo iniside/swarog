@@ -138,12 +138,27 @@ async fn view(
         cap: DIFF_CAP_LABEL,
         ..ComparePage::default()
     };
-    if head.is_empty() {
-        let branches = opened.branches.entries.iter().filter(|branch| branch.name != base);
-        model.picker = Some(branches.map(|branch| Pick { name: branch.name.clone(), href: href(&base, &branch.name) }).collect());
-        model.picker_cut = opened.branches.cut;
-    } else if head == base {
-        model.same = true;
+    if head.is_empty() || head == base {
+        let listed =
+            base == opened.default_branch.name || opened.branches.entries.iter().any(|branch| branch.name == base);
+        model.base_notice = match (listed, opened.branches.cut) {
+            (true, _) => "",
+            (false, false) => "missing",
+            (false, true) => {
+                resolved(opened.repo.branch(BranchQuery::Name(base.clone())).await, &base).err().unwrap_or("")
+            }
+        };
+        // A base that is not there or could not be read has nothing to pick against or to be the same as: the page
+        // shows only its notice.
+        let found = model.base_notice.is_empty();
+        if found && head.is_empty() {
+            let branches = opened.branches.entries.iter().filter(|branch| branch.name != base);
+            let picks = branches.map(|branch| Pick { name: branch.name.clone(), href: href(&base, &branch.name) });
+            model.picker = Some(picks.collect());
+            model.picker_cut = opened.branches.cut;
+        } else if found {
+            model.same = true;
+        }
     } else {
         let repo = &opened.repo;
         let (base_read, head_read) =

@@ -405,7 +405,7 @@ pub(crate) fn conflict(path: &str) -> RevisionDiffResponse {
 }
 
 /// A conflict whose `from` half lies in the linked repository at stream index 1: the diff hides it.
-fn linked_conflict(path: &str) -> RevisionDiffResponse {
+pub(crate) fn linked_conflict(path: &str) -> RevisionDiffResponse {
     let change = |index| DiffChange { path: path.to_string(), link_repository_index: index, ..Default::default() };
     RevisionDiffResponse { payload: Some(Payload::Conflict(DiffConflict { change_from: Some(change(1)), change_to: Some(change(0)) })) }
 }

@@ -113,7 +113,7 @@
         {%- for row in rows %}
         {%- include "revision-row.html" %}
         {%- else %}
-        <div class="rev-row dim">No revisions since the fork point.</div>
+        <div class="rev-row dim">{% if fork_unknown %}No revisions on <span class="ref">{{ head }}</span>.{% else %}No revisions since the fork point.{% endif %}</div>
         {%- endfor %}
       </div>
       {%- endif %}
