@@ -216,10 +216,11 @@ fn bearer(metadata: &MetadataMap) -> Option<&str> {
     (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then_some(token)
 }
 
+/// The Lore CLI shows `display_name`, so it carries the unique handle, never the free-form name.
 fn user(summary: PlayerSummary) -> User {
     User {
         id: summary.player_id,
-        display_name: summary.display_name,
+        display_name: summary.handle.clone(),
         username: summary.handle,
     }
 }

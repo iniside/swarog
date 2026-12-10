@@ -1,7 +1,7 @@
 //! `loreapi` — the lore module's PURE, transport-free contract under the `lore` prefix: the
 //! wire-only [`Revisions`] capability, which reads a Lore repository's branches and history from
 //! loreserver for a trusted peer, and the player-facing [`Player`] capability, which lists,
-//! creates and deletes the caller's repositories, manages their members, protects their branches, sets their visibility and reads their locks. `#[rpc]` generates their transport-free surface
+//! creates and deletes the caller's repositories, manages their members, protects their branches, sets their visibility, reads their locks and names the players in their history. `#[rpc]` generates their transport-free surface
 //! into the child `revisions_rpc` and `player_rpc` modules; the edge-dependent glue lives in the
 //! sibling `lorerpc`.
 //!
@@ -51,6 +51,9 @@ pub const MAX_PLAYER_ID_BYTES: usize = 64;
 
 /// Days after which a held [`Lock`] is stale, as the admin Locks pages count it.
 pub const STALE_LOCK_DAYS: u32 = 14;
+
+/// The most ids one [`Player::users`] call takes; more is Invalid [`reasons::TOO_MANY_IDS`].
+pub const MAX_USER_IDS: usize = 256;
 
 /// Bytes of a branch name, as loreserver caps one (`branch::MAX_NAME_LEN` of `lore-revision`); an
 /// empty or longer one is Invalid.
@@ -131,6 +134,24 @@ pub struct Members {
     /// The roles the caller may give a member (those whose every action the caller holds there),
     /// presets first in catalog order, then the others by name.
     pub grantable: Vec<String>,
+}
+
+/// A player [`Player::users`] found.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct User {
+    /// The player id asked for.
+    pub id: String,
+    /// The player's `Name#1234` handle.
+    pub handle: String,
+    /// The player's display name, which is not unique.
+    pub display_name: String,
+}
+
+/// The answer of [`Player::users`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Users {
+    /// The players found, in no particular order; an id naming no player is left out.
+    pub users: Vec<User>,
 }
 
 /// A file lock Lore holds, as lore's event bridge last saw it.
@@ -215,7 +236,7 @@ pub trait Revisions: Send + Sync {
 /// The player-facing repository capability. Every op is `POST` with its arguments in the body,
 /// and every op but `public_list` and `public_locks` needs a player identity. Without a configured
 /// loreserver, `create`, `delete`, `protect`, `locks`, `public_locks` and `my_locks` are Unavailable; `list`, `public_list`,
-/// the member ops and `set_visibility` need none.
+/// the member ops, `set_visibility` and `users` need none.
 #[rpc(prefix = "lore")]
 #[async_trait]
 pub trait Player: Send + Sync {
@@ -352,6 +373,16 @@ pub trait Player: Send + Sync {
            path_args(repository = "id"))]
     #[retry_safe]
     async fn public_locks(&self, repository: String, branch: String, cursor: String, limit: u32) -> Result<LockPage, Error>;
+
+    /// The players `ids` names, from one accounts lookup: a reader of `repository` names the
+    /// people in its history. An id naming no player is left out. A repository the caller cannot
+    /// read is NotFound; more than [`MAX_USER_IDS`] ids is Invalid [`reasons::TOO_MANY_IDS`], an
+    /// empty id or one over [`MAX_PLAYER_ID_BYTES`] Invalid [`reasons::MALFORMED_PLAYER`]. A failed
+    /// accounts lookup is its error (Unavailable for an unreachable accounts). Needs no loreserver.
+    #[http(verb = "POST", path = "/lore/repositories/{id}/users", auth = "player", success = 200,
+           path_args(repository = "id"))]
+    #[retry_safe]
+    async fn users(&self, identity: Identity, repository: String, ids: Vec<String>) -> Result<Users, Error>;
 }
 
 #[cfg(test)]
@@ -374,6 +405,7 @@ mod tests {
         assert_eq!(MAX_PLAYER_ID_BYTES, 64);
         assert_eq!(MAX_BRANCH_NAME_BYTES, 1000);
         assert_eq!(STALE_LOCK_DAYS, 14);
+        assert_eq!(MAX_USER_IDS, 256);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! The player-facing repository ops (`loreapi::Player`): list, public_list (the rows lore's
 //! anonymous client reads, for a visitor who is not signed in), create, delete, protect and
-//! set_visibility, the member ops of `members.rs` and the lock reads of `locks.rs`. Create and
+//! set_visibility, the member ops of `members.rs`, the lock reads of `locks.rs` and the player names
+//! of `users.rs`. Create and
 //! delete call loreserver with the bridge's service token after writing the player's intent in
 //! `lore.repository_intents`; loreserver then registers or unregisters the repository with lore,
 //! and that callback acts as the intent's player (`service.rs`).
@@ -12,7 +13,7 @@ use accountsapi::Directory;
 use async_trait::async_trait;
 use authzapi::{AuthzQuery, AuthzWrite, Principal, PrincipalKind};
 use loreapi::{
-    Created, LockPage, Member, Members, Repository, RepositoryPage, Visibility, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES,
+    Created, LockPage, Member, Members, Repository, RepositoryPage, Users, Visibility, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES,
     MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES,
 };
 use opsapi::{Error, Identity, Status};
@@ -409,5 +410,10 @@ impl loreapi::Player for LorePlayer {
             lock.owner_id.clear();
         }
         Ok(page)
+    }
+
+    async fn users(&self, identity: Identity, repository: String, ids: Vec<String>) -> Result<Users, Error> {
+        let caller = player(&identity)?;
+        self.repository_users(caller, repository, ids).await
     }
 }

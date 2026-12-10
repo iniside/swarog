@@ -200,6 +200,8 @@ lore.removeMember	player	external
 lore.removeMember	repository	external
 lore.removeMember	shown_role	external
 lore.setVisibility	repository	external
+lore.users	ids	external
+lore.users	repository	external
 match.report	Loser	external
 match.report	ReportId	external
 match.report	Winner	external

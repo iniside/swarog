@@ -1,0 +1,122 @@
+//! `lore.users` over the local Postgres, the player ops' authz double and a counting accounts
+//! double: who may ask, which ids are refused, and that every answer comes from one lookup.
+
+use super::player::{as_player, assert_refused, insert_named, ops, Loreserver, NoAccounts, Ops};
+use super::*;
+use crate::service::READ;
+use loreapi::reasons::{MALFORMED_PLAYER, TOO_MANY_IDS};
+use loreapi::{Player, User, Users, MAX_PLAYER_ID_BYTES, MAX_USER_IDS};
+use std::sync::Mutex;
+
+/// accounts' player lookups over a fixed list, recording the ids of every `players_by_id` call.
+struct Counted {
+    known: Vec<PlayerSummary>,
+    calls: Mutex<Vec<Vec<String>>>,
+}
+
+impl Counted {
+    fn calls(&self) -> Vec<Vec<String>> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl Directory for Counted {
+    async fn players_by_id(&self, ids: Vec<String>) -> Result<Vec<PlayerSummary>, Error> {
+        let found = self.known.iter().filter(|p| ids.contains(&p.player_id)).cloned().collect();
+        self.calls.lock().unwrap().push(ids);
+        Ok(found)
+    }
+
+    async fn find_by_handle(&self, _: String) -> Result<Option<PlayerSummary>, Error> {
+        unreachable!("lore.users resolves players by id")
+    }
+}
+
+fn summary(id: &str, name: &str) -> PlayerSummary {
+    PlayerSummary {
+        player_id: id.into(),
+        display_name: name.into(),
+        handle: format!("{name}#1234"),
+        ..PlayerSummary::default()
+    }
+}
+
+/// The player ops with no loreserver, accounts knowing `p1` (Ada) and `p2` (Bob), and a granted
+/// repository `p1` reads.
+async fn users_ops() -> Option<(Ops, Arc<Counted>, RepositoryId)> {
+    let mut t = ops(Loreserver::Absent, None).await?;
+    let accounts = Arc::new(Counted { known: vec![summary("p1", "Ada"), summary("p2", "Bob")], calls: Mutex::new(Vec::new()) });
+    t.player.players = accounts.clone();
+    let id = fresh_id(&t.pool).await;
+    insert_named(&t.rows, &id, "games/named").await;
+    t.authz.holds_on("p1", &id, &[READ]);
+    Some((t, accounts, id))
+}
+
+fn sorted(mut users: Users) -> Vec<User> {
+    users.users.sort_by(|a, b| a.id.cmp(&b.id));
+    users.users
+}
+
+fn ids(n: usize) -> Vec<String> {
+    (0..n).map(|i| format!("id{i}")).collect()
+}
+
+#[tokio::test]
+async fn users_names_the_known_ids_from_one_lookup_of_the_distinct_ids() {
+    let Some((t, accounts, id)) = users_ops().await else { return };
+    let asked = vec!["p2".into(), "p1".into(), "gone".into(), "p2".into()];
+    let found = t.player.users(as_player("p1"), to_hex(&id), asked).await.unwrap();
+    assert_eq!(sorted(found), vec![
+        User { id: "p1".into(), handle: "Ada#1234".into(), display_name: "Ada".into() },
+        User { id: "p2".into(), handle: "Bob#1234".into(), display_name: "Bob".into() },
+    ], "an unknown id is left out");
+    assert_eq!(accounts.calls(), vec![vec!["gone".to_string(), "p1".into(), "p2".into()]], "one lookup, each id once");
+
+    let none = t.player.users(as_player("p1"), to_hex(&id), Vec::new()).await.unwrap();
+    assert_eq!(none, Users::default());
+    assert_eq!(accounts.calls().len(), 1, "no ids asks accounts nothing");
+
+    t.player.users(as_player("p1"), to_hex(&id), ids(MAX_USER_IDS)).await.unwrap();
+    assert_eq!(accounts.calls().len(), 2, "the cap is one lookup");
+}
+
+#[tokio::test]
+async fn users_refuses_too_many_or_malformed_ids_before_any_lookup() {
+    let Some((t, accounts, id)) = users_ops().await else { return };
+    let ask = |ids: Vec<String>| t.player.users(as_player("p1"), to_hex(&id), ids);
+    assert_refused(ask(ids(MAX_USER_IDS + 1)).await, Status::Invalid, TOO_MANY_IDS);
+    assert_refused(ask(vec!["p1".into(), String::new()]).await, Status::Invalid, MALFORMED_PLAYER);
+    assert_refused(ask(vec!["p".repeat(MAX_PLAYER_ID_BYTES + 1)]).await, Status::Invalid, MALFORMED_PLAYER);
+    let malformed = t.player.users(as_player("p1"), "not-hex".into(), vec!["p1".into()]).await;
+    assert_refused(malformed, Status::Invalid, MALFORMED_ID);
+    assert!(accounts.calls().is_empty());
+}
+
+#[tokio::test]
+async fn users_is_not_found_for_a_repository_the_caller_cannot_read() {
+    let Some((t, accounts, id)) = users_ops().await else { return };
+    let unread = t.player.users(as_player("p2"), to_hex(&id), vec!["p1".into()]).await;
+    assert_refused(unread, Status::NotFound, UNKNOWN_REPOSITORY);
+
+    let pending = fresh_id(&t.pool).await;
+    insert_pending(&t.rows, &pending, "p1").await;
+    t.authz.holds_on("p1", &pending, &[READ]);
+    let refused = t.player.users(as_player("p1"), to_hex(&pending), vec!["p1".into()]).await;
+    assert_refused(refused, Status::NotFound, UNKNOWN_REPOSITORY);
+
+    let unknown = fresh_id(&t.pool).await;
+    t.authz.holds_on("p1", &unknown, &[READ]);
+    let refused = t.player.users(as_player("p1"), to_hex(&unknown), vec!["p1".into()]).await;
+    assert_refused(refused, Status::NotFound, UNKNOWN_REPOSITORY);
+    assert!(accounts.calls().is_empty(), "refused before accounts is asked");
+}
+
+#[tokio::test]
+async fn users_answers_a_failed_lookup_as_its_error() {
+    let Some((mut t, _, id)) = users_ops().await else { return };
+    t.player.players = Arc::new(NoAccounts);
+    let failed = t.player.users(as_player("p1"), to_hex(&id), vec!["p1".into()]).await;
+    assert_refused(failed, Status::Unavailable, "accounts unreachable");
+}

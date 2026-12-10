@@ -208,7 +208,7 @@ the record.
 
 The other player ops (`loreapi::Player`, `api/lore/api/src/lib.rs`) take a player token: `lore.list`, `lore.create`
 and `lore.delete` (the last two each write a `lore.repository_intents` row first), the member ops, `lore.protect` (needs
-`set-protected`) and `lore.setVisibility` (needs `owner`), `lore.locks` and `lore.myLocks`; the [Lore portal](lore-portal.md) calls them, and the installer's portal key policy adds the review player ops and `notifications.list`, `markRead`, `markAllRead` ([lore-deploy](lore-deploy.md)).
+`set-protected`) and `lore.setVisibility` (needs `owner`), `lore.locks`, `lore.myLocks` and `lore.users` (`POST /lore/repositories/{id}/users`, a reader of the repository gets the players behind at most 256 ids from one accounts lookup, an id naming no player left out); the [Lore portal](lore-portal.md) calls them, and the installer's portal key policy adds the review player ops and `notifications.list`, `markRead`, `markAllRead` ([lore-deploy](lore-deploy.md)).
 
 The player op `lore.publicList` (`POST /lore/public/repositories/list`, `auth = "none"`: no player token, but the
 gateway still requires an API key whose policy names it) lists the public repositories for a visitor who is not

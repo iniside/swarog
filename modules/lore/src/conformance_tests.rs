@@ -26,6 +26,7 @@ fn every_id_probe_refuses_around_its_one_admitted_length() {
     exact(conformance_set_visibility_repository_rejected, ID_HEX_BYTES);
     exact(conformance_locks_repository_rejected, ID_HEX_BYTES);
     exact(conformance_public_locks_repository_rejected, ID_HEX_BYTES);
+    exact(conformance_users_repository_rejected, ID_HEX_BYTES);
 }
 
 /// A capped field passes at its cap and is refused one byte over it.
@@ -53,6 +54,9 @@ fn every_player_probe_refuses_one_byte_over_its_cap() {
     capped(conformance_my_locks_cursor_rejected, MAX_CURSOR_BYTES);
     capped(conformance_public_locks_branch_rejected, MAX_BRANCH_NAME_BYTES);
     capped(conformance_public_locks_cursor_rejected, MAX_CURSOR_BYTES);
+    capped(conformance_users_id_rejected, MAX_PLAYER_ID_BYTES);
+    capped(conformance_users_id_count_rejected, MAX_USER_IDS);
+    assert!(conformance_users_id_rejected(0), "an empty player id must be refused");
 }
 
 #[test]

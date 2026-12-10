@@ -68,6 +68,8 @@ pub const ALREADY_MEMBER: &str =
     "lore: that player already holds a role on this repository; reload the members to change it";
 /// Invalid: the player id is empty or over [`crate::MAX_PLAYER_ID_BYTES`].
 pub const MALFORMED_PLAYER: &str = "lore: malformed player id";
+/// Invalid: more than [`crate::MAX_USER_IDS`] player ids.
+pub const TOO_MANY_IDS: &str = "lore: too many player ids";
 /// Forbidden: the member's current role holds an action the caller does not hold on the repository.
 pub const MEMBER_ROLE_NOT_HELD: &str = "lore: that member's role has actions you do not hold on the repository";
 /// Conflict: the member's role is not the one the caller was shown, or the player holds none.

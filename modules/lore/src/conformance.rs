@@ -12,7 +12,7 @@
 //! `delete`, `protect`, `locks`, `my_locks` and `public_locks` (as the anonymous client) reach the
 //! missing loreserver and `list` and `public_list` (as the
 //! anonymous client, with no identity) reach authz, each answering
-//! Unavailable, and the member ops and `set_visibility` reach the unreachable database, answering
+//! Unavailable, and the member ops, `set_visibility` and `users` reach the unreachable database, answering
 //! Internal; past it only the field's own check answers `Invalid`.
 
 use std::collections::BTreeMap;
@@ -57,9 +57,12 @@ pub const MAX_HANDLE_BYTES: usize = loreapi::MAX_HANDLE_BYTES;
 /// A role `add_member` and `change_member` take, and a shown role.
 #[doc(hidden)]
 pub const MAX_ROLE_BYTES: usize = loreapi::MAX_ROLE_BYTES;
-/// A player id `change_member` and `remove_member` take.
+/// A player id `change_member`, `remove_member` and `users` take.
 #[doc(hidden)]
 pub const MAX_PLAYER_ID_BYTES: usize = loreapi::MAX_PLAYER_ID_BYTES;
+/// The most player ids one `users` call takes.
+#[doc(hidden)]
+pub const MAX_USER_IDS: usize = loreapi::MAX_USER_IDS;
 /// A branch name `protect` takes.
 #[doc(hidden)]
 pub const MAX_BRANCH_NAME_BYTES: usize = loreapi::MAX_BRANCH_NAME_BYTES;
@@ -280,6 +283,25 @@ pub fn conformance_public_locks_branch_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_public_locks_cursor_rejected(len: usize) -> bool {
     player_rejected(|p| async move { p.public_locks(id(), String::new(), lock_cursor(len), 10).await })
+}
+
+/// A `len`-digit repository id with one valid player id; at [`ID_HEX_BYTES`] `users` reaches the
+/// unreachable database.
+#[doc(hidden)]
+pub fn conformance_users_repository_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.users(as_player(), hex(len), vec!["p".to_string()]).await })
+}
+
+/// One `len`-byte player id with a valid repository id.
+#[doc(hidden)]
+pub fn conformance_users_id_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.users(as_player(), id(), vec!["p".repeat(len)]).await })
+}
+
+/// `count` valid player ids.
+#[doc(hidden)]
+pub fn conformance_users_id_count_rejected(count: usize) -> bool {
+    player_rejected(|p| async move { p.users(as_player(), id(), vec!["p".to_string(); count]).await })
 }
 
 /// The `locks` probe's cursor for `my_locks`.

@@ -114,7 +114,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   list still answers), and the lock count (`None` without the bridge). The player ops (`loreapi::Player`, through the
   gateway with a player token; `modules/lore/src/player.rs`, `members.rs`) are `list`, `create`, `delete`, `members`,
   `addMember`, `changeMember`, `removeMember` (these four need `admin` or `owner`; without `read` NotFound), `protect` (`set-protected`),
-  `setVisibility` (`owner`) and `publicList` (`auth = "none"`: the rows `LORE_PUBLIC_CLIENT_ID` reads, an empty page
+  `setVisibility` (`owner`), `users` (`read`; at most 256 player ids to `{id, handle, display_name}` from one accounts lookup, unknown ids left out) and `publicList` (`auth = "none"`: the rows `LORE_PUBLIC_CLIENT_ID` reads, an empty page
   when unset), with `publicLocks` beside it (a repository that client reads, else NotFound). `create` (global `create-repo`) and `delete` (`owner`) write a `lore.repository_intents` row, then call
   loreserver with the bridge's service token; the bridge client's register or unregister then acts as that intent's
   player. The admin Access tab shows a repository's holders by name

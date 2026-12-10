@@ -126,7 +126,7 @@ swarog_role_name_ok() {
 # The apikeys policy of the portal's role: every lore and review player op and the
 # notifications list, markRead and markAllRead (not delete) the portal calls through
 # the gateway. tools/apikeysctl's tests check it against the contract crates.
-SWAROG_PORTAL_API_POLICY="lore.list,lore.publicList,lore.create,lore.delete,lore.members,lore.addMember,lore.changeMember,lore.removeMember,lore.protect,lore.setVisibility,lore.locks,lore.myLocks,lore.publicLocks,review.list,review.openCounts,review.get,review.create,review.edit,review.ready,review.setReviewers,review.comment,review.resolve,review.review,review.viewed,review.viewedFiles,review.close,review.reopen,notifications.list,notifications.markRead,notifications.markAllRead"
+SWAROG_PORTAL_API_POLICY="lore.list,lore.publicList,lore.create,lore.delete,lore.members,lore.addMember,lore.changeMember,lore.removeMember,lore.protect,lore.setVisibility,lore.locks,lore.myLocks,lore.publicLocks,lore.users,review.list,review.openCounts,review.get,review.create,review.edit,review.ready,review.setReviewers,review.comment,review.resolve,review.review,review.viewed,review.viewedFiles,review.close,review.reopen,notifications.list,notifications.markRead,notifications.markAllRead"
 
 # swarog_policy_same a b: whether two comma-separated apikeys policies name the
 # same entries, in any order.
