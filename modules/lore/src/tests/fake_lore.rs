@@ -98,6 +98,9 @@ pub(super) struct FakeState {
     /// `BranchProtect` and `BranchUnprotect` answer `PERMISSION_DENIED`, as for a client without lore's
     /// global admin role.
     pub(super) deny_protect: bool,
+    /// `BranchProtect` and `BranchUnprotect` answer `INVALID_ARGUMENT`, as for a repository id
+    /// loreserver cannot read.
+    pub(super) invalid_protect: bool,
     /// `Unlock` answers `NOT_FOUND`, as for a lock no longer held.
     pub(super) unlock_missing: bool,
     /// `Unlock` answers `PERMISSION_DENIED`, as for a client without lore's global admin role.
@@ -201,11 +204,14 @@ impl FakeLore {
     }
 
     /// Records a `BranchProtect` (`on`) or `BranchUnprotect` of `branch`, or refuses it under
-    /// `deny_protect`.
+    /// `deny_protect` or `invalid_protect`.
     fn protect(&self, branch: Vec<u8>, on: bool) -> Result<(), GrpcStatus> {
         let mut state = self.state.lock().unwrap();
         if state.deny_protect {
             return Err(GrpcStatus::permission_denied("the fake denies the admin role"));
+        }
+        if state.invalid_protect {
+            return Err(GrpcStatus::invalid_argument("the fake cannot read the repository id"));
         }
         state.protected.push((branch, on));
         Ok(())

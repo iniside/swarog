@@ -558,7 +558,7 @@ impl LoreAdmin {
                 reveal: None,
                 redirect: None,
             }),
-            Err(e) => Err(protect_error(e, self.bridge.as_deref())),
+            Err(e) => Err(protect_error(e, self.bridge.as_deref(), protect_invalid_for_operator)),
         }
     }
 
@@ -1648,8 +1648,8 @@ pub(crate) async fn branch_to_protect(
 /// A failed `BranchProtect` or `BranchUnprotect` as the admin Protection form and the player
 /// `protect` op answer it: a bridge setup error, or loreserver's PERMISSION_DENIED (`bridge`'s
 /// service client lacks lore's global admin role, an operator's fix), is Unavailable;
-/// INVALID_ARGUMENT is Invalid; anything else Unavailable.
-pub(crate) fn protect_error(e: anyhow::Error, bridge: Option<&Bridge>) -> Error {
+/// INVALID_ARGUMENT is answered as `invalid` answers it; anything else Unavailable.
+pub(crate) fn protect_error(e: anyhow::Error, bridge: Option<&Bridge>, invalid: fn(anyhow::Error) -> Error) -> Error {
     if is_setup_error(&e) {
         return Error::unavailable(format!("{e:#}"));
     }
@@ -1661,9 +1661,14 @@ pub(crate) fn protect_error(e: anyhow::Error, bridge: Option<&Bridge>) -> Error 
                  (docs/reference/lore.md): {e:#}"
             ))
         }
-        Some(Code::InvalidArgument) => Error::invalid(format!("{e:#}")),
+        Some(Code::InvalidArgument) => invalid(e),
         _ => Error::unavailable(format!("{e:#}")),
     }
+}
+
+/// loreserver's INVALID_ARGUMENT to a protect, for the admin Protection form: Invalid with its text.
+pub(crate) fn protect_invalid_for_operator(e: anyhow::Error) -> Error {
+    Error::invalid(format!("{e:#}"))
 }
 
 /// The Protection form's branch name, as typed since a branch name may hold edge whitespace, and

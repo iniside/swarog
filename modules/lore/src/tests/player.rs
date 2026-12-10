@@ -7,15 +7,15 @@ use super::fake_lore::FakeLore;
 use super::token_cache::{token, Mint};
 use super::*;
 use crate::admin::{
-    protect_error, NO_SUCH_BRANCH, PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING, PUBLIC_ROLE_TOO_BROAD, SEVERAL_BRANCHES,
-    VISIBILITY_CHANGED,
+    protect_error, protect_invalid_for_operator, NO_SUCH_BRANCH, PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING,
+    PUBLIC_ROLE_TOO_BROAD, SEVERAL_BRANCHES, VISIBILITY_CHANGED,
 };
 use crate::bridge::Bridge;
 use crate::catalog::{PUBLIC_ACTIONS, PUBLIC_ROLE};
 use crate::client::{answered, LazyClient, NO_LORESERVER};
 use crate::player::{
-    LorePlayer, MALFORMED_BRANCH, MAY_NOT_PROTECT, MAY_NOT_SET_VISIBILITY, MISSING_PLAYER, NAME_MISMATCH, NAME_TAKEN,
-    VISIBILITY_UNCHANGED,
+    protect_invalid_for_player, LorePlayer, MALFORMED_BRANCH, MAY_NOT_PROTECT, MAY_NOT_SET_VISIBILITY, MISSING_PLAYER,
+    NAME_MISMATCH, NAME_TAKEN, VISIBILITY_UNCHANGED,
 };
 use crate::service::{Service, READ, SET_PROTECTED};
 use crate::store::Store;
@@ -823,17 +823,36 @@ async fn a_protect_loreserver_denies_names_the_bridge_client_and_the_role() {
     forget_branches(&t.pool, &[id]).await;
 }
 
+/// loreserver's text never reaches the player: its INVALID_ARGUMENT is the contract's reason.
+#[tokio::test]
+async fn a_protect_loreserver_refuses_as_invalid_is_a_malformed_id() {
+    let Some(t) = ops(Loreserver::Silent, None).await else { return };
+    let id = fresh_id(&t.pool).await;
+    insert_named(&t.pool, &id, "games/alpha").await;
+    branches(&t.pool, &id, &[(1, "main")]).await;
+    t.authz.holds_on("p1", &id, &[READ, SET_PROTECTED]);
+    t.fake.state.lock().unwrap().invalid_protect = true;
+
+    let answer = t.player.protect(as_player("p1"), to_hex(&id), "main".into(), true).await;
+    assert_refused(answer, Status::Invalid, MALFORMED_ID);
+    forget_branches(&t.pool, &[id]).await;
+}
+
 #[test]
 fn a_protect_failure_maps_as_the_admin_form_and_the_player_op_share_it() {
     let status = |code: Code| anyhow::Error::new(answered("BranchProtect", &tonic::Status::new(code, "no")));
-    let setup = protect_error(anyhow::Error::new(SetupError("the mint refused".into())), None);
+    let operator = protect_invalid_for_operator;
+    let setup = protect_error(anyhow::Error::new(SetupError("the mint refused".into())), None, operator);
     assert_eq!(setup.status, Status::Unavailable, "{setup:?}");
-    let denied = protect_error(status(Code::PermissionDenied), None);
+    let denied = protect_error(status(Code::PermissionDenied), None, operator);
     assert_eq!(denied.status, Status::Unavailable, "{denied:?}");
     assert!(denied.msg.contains("global admin role") && denied.msg.contains("docs/reference/lore.md"), "{denied:?}");
-    assert_eq!(protect_error(status(Code::InvalidArgument), None).status, Status::Invalid);
-    assert_eq!(protect_error(status(Code::NotFound), None).status, Status::Unavailable);
-    assert_eq!(protect_error(status(Code::Internal), None).status, Status::Unavailable);
+    let detailed = protect_error(status(Code::InvalidArgument), None, operator);
+    assert!(detailed.status == Status::Invalid && detailed.msg.contains("BranchProtect"), "{detailed:?}");
+    let player = protect_error(status(Code::InvalidArgument), None, protect_invalid_for_player);
+    assert_refused(Err::<(), _>(player), Status::Invalid, MALFORMED_ID);
+    assert_eq!(protect_error(status(Code::NotFound), None, operator).status, Status::Unavailable);
+    assert_eq!(protect_error(status(Code::Internal), None, operator).status, Status::Unavailable);
 }
 
 /// The roles the anonymous client holds on `id`, as the double records them.

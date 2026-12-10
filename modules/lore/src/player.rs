@@ -62,6 +62,14 @@ fn player(identity: &Identity) -> Result<Principal, Error> {
         .ok_or_else(|| Error::invalid(MISSING_PLAYER))
 }
 
+/// loreserver's INVALID_ARGUMENT to a protect, for the player op: loreserver's `BranchProtect` and
+/// `BranchUnprotect` refuse as invalid only a repository id they cannot read, so it is Invalid
+/// [`MALFORMED_ID`] and loreserver's text is logged.
+pub(crate) fn protect_invalid_for_player(e: anyhow::Error) -> Error {
+    tracing::info!(error = %format!("{e:#}"), "lore: loreserver refused the protect as invalid");
+    Error::invalid(MALFORMED_ID)
+}
+
 /// A loreserver refusal of `RepositoryCreate` or `RepositoryDelete` as the player op answers it:
 /// PERMISSION_DENIED is Forbidden `forbidden`, INVALID_ARGUMENT Invalid `invalid` (loreserver's text
 /// is logged).
@@ -277,7 +285,7 @@ impl loreapi::Player for LorePlayer {
         let target = found.map_err(Error::invalid)?;
         lore.protect(&id, &target, protected)
             .await
-            .map_err(|e| protect_error(e, self.bridge.as_deref()))?;
+            .map_err(|e| protect_error(e, self.bridge.as_deref(), protect_invalid_for_player))?;
         tracing::info!(repository = %repository, by = %caller.id, branch = %branch, protected, "lore: branch protection set");
         Ok(())
     }

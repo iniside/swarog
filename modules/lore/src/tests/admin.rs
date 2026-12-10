@@ -1045,6 +1045,13 @@ async fn save_protects_or_unprotects_the_named_branch_and_names_the_missing_role
     assert_eq!(e.status, Status::Unavailable, "{e:?}");
     assert!(e.msg.contains("global admin role") && e.msg.contains("lore-bridge"), "names the role and the client: {e:?}");
     assert_eq!(fake.state.lock().unwrap().protected.len(), 3);
+    fake.state.lock().unwrap().deny_protect = false;
+    fake.state.lock().unwrap().invalid_protect = true;
+    let invalid = admin.invoke(save(&g, &[(FIELD_BRANCH, "main"), (FIELD_PROTECTED, "true")])).await;
+    let e = invalid.expect_err("INVALID_ARGUMENT");
+    let detailed = e.msg.contains("cannot read the repository id");
+    assert!(e.status == Status::Invalid && detailed, "the operator sees loreserver's text: {e:?}");
+    assert_eq!(fake.state.lock().unwrap().protected.len(), 3);
     forget(&pool, &[g, p]).await;
 }
 

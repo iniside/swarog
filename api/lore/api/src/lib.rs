@@ -236,8 +236,9 @@ pub trait Player: Send + Sync {
     /// Protects (`protected`) or unprotects the branch named `branch` of `repository` on
     /// loreserver; the caller needs `set-protected` there, global actions included (else
     /// Forbidden). A repository the caller cannot read is NotFound; a name no branch has, or
-    /// several branches have, is Invalid. loreserver reports no state back, so the answer is bare
-    /// success.
+    /// several branches have, is Invalid ([`reasons::NO_SUCH_BRANCH`], [`reasons::SEVERAL_BRANCHES`]),
+    /// and an id loreserver refuses is Invalid [`reasons::MALFORMED_ID`]. loreserver reports no
+    /// state back, so the answer is bare success.
     #[http(verb = "POST", path = "/lore/repositories/{id}/protect", auth = "player", success = 204,
            path_args(repository = "id"))]
     async fn protect(&self, identity: Identity, repository: String, branch: String, protected: bool) -> Result<(), Error>;
