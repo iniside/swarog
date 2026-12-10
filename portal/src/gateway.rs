@@ -17,7 +17,6 @@ use crate::config::Config;
 use crate::lore::{ListedRepository, Listing, RepositoryId, LISTING_CAP};
 use crate::reasons::REASON_TEXT;
 
-#[expect(dead_code, reason = "no page reads the inbox ops yet")]
 pub(crate) mod inbox;
 pub(crate) mod review;
 

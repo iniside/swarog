@@ -22,6 +22,7 @@ mod merge_request_pages;
 mod merge_request_files;
 mod merge_request_new;
 mod merge_request_revisions;
+mod notifications_pages;
 mod pages;
 mod pages_history;
 mod reasons;
@@ -149,6 +150,10 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
         )
         .merge(
             locks_pages::routes()
+                .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
+        )
+        .merge(
+            notifications_pages::routes()
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
         )
         .merge(auth::routes::routes())

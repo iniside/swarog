@@ -1,0 +1,198 @@
+//! The notifications page end to end over the fake gateway: the Unread and All tabs (one `notifications.list` call each,
+//! the unread count on the Unread tab only), the review links (plus the file's anchor), the cursor, the inbox-unknown
+//! state of a failed read, and the Mark as read and Mark all as read forms: CSRF first, one op call, 303 back to the
+//! tab, a refusal's banner.
+
+use axum::body::Body;
+use axum::http::{header, Request, StatusCode};
+use serde_json::{json, Value};
+
+use crate::fake_gateway::Call;
+use crate::fake_issuer::PLAYER_ID;
+use crate::merge_request_pages::tests::{fixture, Fixture, REPO};
+
+/// `text` as minijinja escapes it in an attribute.
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;").replace('/', "&#x2f;")
+}
+
+impl Fixture {
+    /// Adds a notification of `kind` in `REPO` for the user; answers its id.
+    fn inbox_notify(&self, kind: &str, title: &str, read: bool) -> String {
+        let added = self.gateway.state.lock().unwrap().inbox.add(PLAYER_ID, kind, REPO, title, read);
+        added["id"].as_str().unwrap().to_string()
+    }
+
+    fn inbox_amend(&self, id: &str, fields: Value) {
+        self.gateway.state.lock().unwrap().inbox.amend(id, fields);
+    }
+
+    /// The calls the gateway took to `path`.
+    fn inbox_calls(&self, path: &str) -> Vec<Call> {
+        self.gateway.calls().into_iter().filter(|c| c.path == path).collect()
+    }
+
+    /// Posts `form` to `path`: the status, the Location header and the body.
+    async fn inbox_post(&self, path: &str, form: &str) -> (StatusCode, Option<String>, String) {
+        let request = Request::post(path).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        self.respond(request, Body::from(form.to_string())).await
+    }
+
+    fn csrf_token(&self) -> String {
+        self.session.csrf.clone()
+    }
+}
+
+fn read_class(page: &str, title: &str) -> bool {
+    let at = page.find(title).unwrap_or_else(|| panic!("{title} not shown: {page}"));
+    let start = page[..at].rfind("<div class=\"n-row").unwrap();
+    page[start..at].starts_with("<div class=\"n-row read\"")
+}
+
+#[tokio::test]
+async fn the_unread_tab_lists_unread_rows_with_the_count_and_the_all_tab_every_row_without_one() {
+    let f = fixture().await;
+    f.inbox_notify("operator.mail", "First unread", false);
+    f.inbox_notify("operator.mail", "Old read", true);
+    f.inbox_notify("operator.mail", "Second unread", false);
+    for (asked, on, shown) in [("", "unread", false), ("?tab=unread", "unread", false), ("?tab=nonsense", "unread", false), ("?tab=all", "all", true)] {
+        let before = f.inbox_calls("/notifications/list").len();
+        let (status, page) = f.page(&format!("/notifications{asked}")).await;
+        assert_eq!(status, StatusCode::OK, "{asked}: {page}");
+        let calls = f.inbox_calls("/notifications/list");
+        assert_eq!(calls.len(), before + 1, "{asked}: one list call per page");
+        let body = &calls.last().unwrap().body;
+        assert_eq!(body["unread_only"], json!(i64::from(on == "unread")), "{asked}: {body}");
+        assert_eq!(body["cursor"], json!(""), "{asked}");
+        assert!(page.contains("First unread") && page.contains("Second unread"), "{asked}: {page}");
+        assert_eq!(page.contains("Old read"), shown, "{asked}: the read row only on All: {page}");
+        let tab = format!(r#"class="tab on" href="{}""#, escaped(&format!("/notifications?tab={on}")));
+        assert!(page.contains(&tab), "{asked}: {tab} missing: {page}");
+        let unread_tab = format!(r#"href="{}">Unread <span class="count">2</span></a>"#, escaped("/notifications?tab=unread"));
+        assert!(page.contains(&unread_tab), "{asked}: the Unread tab carries the inbox's unread count: {page}");
+        let all_tab = format!(r#"href="{}">All</a>"#, escaped("/notifications?tab=all"));
+        assert!(page.contains(&all_tab), "{asked}: the All tab carries no count: {page}");
+        assert!(page.contains(r#"href="/notifications">"#) || page.contains(r#"href="&#x2f;notifications">"#), "{asked}: the nav entry: {page}");
+    }
+}
+
+#[tokio::test]
+async fn review_rows_link_their_merge_request_plus_the_file_and_other_kinds_link_nothing() {
+    let f = fixture().await;
+    let commented = f.inbox_notify("review.commented", "Commented MR", false);
+    f.inbox_amend(&commented, json!({ "subject": f.mine, "file": "Source/Ui/Grid.cpp", "line": 88, "actor_handle": "Bob#5678", "body": "Why here?" }));
+    let requested = f.inbox_notify("review.requested", "Requested MR", false);
+    f.inbox_amend(&requested, json!({ "subject": f.mine, "actor_handle": "Bob#5678" }));
+    let mail = f.inbox_notify("operator.mail", "Maintenance tonight", false);
+    f.inbox_amend(&mail, json!({ "repository": "" }));
+    let (status, page) = f.page("/notifications?tab=all").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let mr = format!("/r/{REPO}/mr/{}", f.mine);
+    let with_file = format!(r#"<a href="{}">Commented MR</a>"#, escaped(&format!("{mr}#Source/Ui/Grid.cpp")));
+    assert!(page.contains(&with_file), "{with_file} missing: {page}");
+    let plain = format!(r#"<a href="{}">Requested MR</a>"#, escaped(&mr));
+    assert!(page.contains(&plain), "{plain} missing: {page}");
+    assert!(page.contains("<b>Bob#5678</b> commented on"), "{page}");
+    assert!(page.contains("line 88"), "{page}");
+    assert!(page.contains(r#"<div class="n-quote">Why here?</div>"#), "{page}");
+    assert!(page.contains("Maintenance tonight"), "{page}");
+    assert!(!page.contains(r#">Maintenance tonight</a>"#), "a kind that is no review links nothing: {page}");
+}
+
+#[tokio::test]
+async fn mark_as_read_checks_csrf_first_sends_once_and_answers_303_to_the_tab() {
+    let f = fixture().await;
+    let id = f.inbox_notify("operator.mail", "Read me", false);
+    f.inbox_notify("operator.mail", "Leave me", false);
+    let path = format!("/notifications/{id}/read");
+    let (_, page) = f.page("/notifications?tab=all").await;
+    assert!(page.contains(&format!(r#"action="{}""#, escaped(&path))), "the form: {page}");
+    assert!(page.contains(&format!(r#"value="{}""#, f.csrf_token())), "the form carries the CSRF token: {page}");
+
+    let (status, location, _) = f.inbox_post(&path, "tab=all").await;
+    assert_eq!((status, location), (StatusCode::FORBIDDEN, None), "no CSRF token");
+    assert!(f.inbox_calls(&path).is_empty(), "no call without the token");
+
+    let (status, location, _) = f.inbox_post(&path, &format!("csrf={}&tab=all", f.csrf_token())).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(location.as_deref(), Some("/notifications?tab=all"), "back to the tab");
+    assert_eq!(f.inbox_calls(&path).len(), 1, "sent once");
+    let (_, page) = f.page("/notifications?tab=all").await;
+    assert!(read_class(&page, "Read me"), "{page}");
+    assert!(!read_class(&page, "Leave me"), "{page}");
+}
+
+#[tokio::test]
+async fn mark_as_read_of_a_row_not_in_the_inbox_is_the_page_with_a_banner() {
+    let f = fixture().await;
+    let path = "/notifications/00000000-0000-4000-9000-0000000000ff/read";
+    let (status, location, page) = f.inbox_post(path, &format!("csrf={}&tab=unread", f.csrf_token())).await;
+    assert_eq!((status, location), (StatusCode::NOT_FOUND, None), "{page}");
+    assert!(page.contains("That notification is not in your inbox."), "{page}");
+    assert_eq!(f.inbox_calls(path).len(), 1, "never retried");
+}
+
+#[tokio::test]
+async fn mark_all_as_read_sends_the_pages_newest_once_and_answers_303_to_the_tab() {
+    let f = fixture().await;
+    f.inbox_notify("operator.mail", "Alpha note", false);
+    f.inbox_notify("operator.mail", "Beta note", false);
+    let (_, page) = f.page("/notifications").await;
+    assert!(page.contains(r#"name="up_to" value="n2""#), "up_to is the page's newest: {page}");
+    // A notification that arrives after the page was read stays unread.
+    f.inbox_notify("operator.mail", "Gamma note", false);
+
+    let (status, _, _) = f.inbox_post("/notifications/read", "tab=unread&up_to=n2").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "no CSRF token");
+    assert!(f.inbox_calls("/notifications/read").is_empty(), "no call without the token");
+
+    let (status, location, _) = f.inbox_post("/notifications/read", &format!("csrf={}&tab=unread&up_to=n2", f.csrf_token())).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(location.as_deref(), Some("/notifications?tab=unread"));
+    let calls = f.inbox_calls("/notifications/read");
+    assert_eq!(calls.len(), 1, "sent once");
+    assert_eq!(calls[0].body, json!({ "up_to": "n2", "repository": "", "kind": "" }));
+    let (_, page) = f.page("/notifications").await;
+    assert!(page.contains("Gamma note") && !page.contains("Alpha note") && !page.contains("Beta note"), "{page}");
+    assert!(page.contains(r#"Unread <span class="count">1</span>"#), "{page}");
+}
+
+#[tokio::test]
+async fn an_empty_inbox_draws_no_mark_all_form() {
+    let f = fixture().await;
+    let (status, page) = f.page("/notifications").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("No unread notifications"), "{page}");
+    assert!(!page.contains("Mark all as read"), "{page}");
+}
+
+#[tokio::test]
+async fn a_failed_list_read_is_the_inbox_unknown_state_never_an_empty_inbox() {
+    let f = fixture().await;
+    f.inbox_notify("operator.mail", "Hidden", false);
+    f.gateway.state.lock().unwrap().status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    let (status, page) = f.page("/notifications").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Inbox could not be read"), "{page}");
+    assert!(!page.contains("No unread notifications"), "{page}");
+    assert!(!page.contains("Mark all as read"), "{page}");
+    assert!(!page.contains(r#"<span class="count">"#), "no count from a failed read: {page}");
+    assert_eq!(f.inbox_calls("/notifications/list").len(), 1, "never retried");
+}
+
+#[tokio::test]
+async fn the_cursor_pages_on_within_the_tab() {
+    let f = fixture().await;
+    for i in 0..26 {
+        f.inbox_notify("operator.mail", &format!("Note {i:02}"), false);
+    }
+    let (_, first) = f.page("/notifications?tab=all").await;
+    assert!(first.contains("Note 25") && !first.contains("Note 00"), "{first}");
+    let next = format!(r#"href="{}">Show older</a>"#, escaped("/notifications?tab=all&cursor=n2"));
+    assert!(first.contains(&next), "{next} missing: {first}");
+    let (_, second) = f.page("/notifications?tab=all&cursor=n2").await;
+    assert!(second.contains("Note 00") && !second.contains("Note 25"), "{second}");
+    assert!(second.contains(&format!(r#"href="{}">Newest</a>"#, escaped("/notifications?tab=all"))), "{second}");
+    let cursors: Vec<Value> = f.inbox_calls("/notifications/list").iter().map(|c| c.body["cursor"].clone()).collect();
+    assert_eq!(cursors, vec![json!(""), json!("n2")]);
+}

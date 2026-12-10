@@ -64,6 +64,14 @@ impl Inbox {
         value
     }
 
+    /// Sets `fields` (an object) on the row whose id is `id`: a subject, a file, an actor, say.
+    pub(crate) fn amend(&mut self, id: &str, fields: Value) {
+        let row = self.rows.iter_mut().find(|r| r.value["id"] == id).expect("no such notification");
+        for (key, value) in fields.as_object().expect("an object") {
+            row.value[key] = value.clone();
+        }
+    }
+
     /// `caller`'s rows `body`'s `repository` and `kind` keep, newest first.
     fn matching(&self, caller: &str, body: &Value) -> Vec<&Row> {
         let (repository, kind) = (text(body, "repository"), text(body, "kind"));
