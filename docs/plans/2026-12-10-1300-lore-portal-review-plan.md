@@ -270,9 +270,53 @@ with the public client token (an anonymous visitor, or a signed-in player with n
 - (a) `portal/src/templates/repositories.html`, its handler, tests.
 - (b) Deferred to this plan by the 12b plan's Exclusions.
 - (c) Per listed repository one `list(repository, state open, limit 1)` and its `counts.open` (at most one call per
-  row on a page of at most 100, run concurrently); a failed call shows "—". If it is too slow on the host the column
-  drops (owner check in Step 16).
+  row on a page of at most 100, run concurrently); a failed call shows "—". Superseded by Step 8c: the listing holds
+  up to 1000 rows and the per-row calls break the round-trip rule.
 - (d) `[sonnet]` core-implementer. Tests: count shown, failure shows "—".
+
+### Step 8c: Open merge request counts in one call per page
+
+- (a) `api/review/api/src/lib.rs` (op `open_counts` on `Player`, DTO `RepositoryCount`, contract constant
+  `MAX_COUNTED_REPOSITORIES: usize = 1_000`), `api/review/api/src/tests.rs` (`review.openCounts` in `READS`, in the
+  success table with 200, and in the no-path-argument exemption), `modules/review/src/service.rs`, `store.rs`, its
+  tests, `modules/review/src/conformance.rs` (CapCases: one id at the probed length, the count cap),
+  `tools/conformance/src/policy.rs` (`review.openCounts`/`repositories`, modelled on `review.setReviewers`/`reviewers`:
+  per-item `Validated` cap `ID_HEX_BYTES` plus the count cap), `opscatalog/src/generated.rs` (`cargo run -p
+  opscatalog-gen`), `modules/apikeys/src/lib.rs` dev policy, `scripts/lib/portal.sh` `SWAROG_PORTAL_API_POLICY`;
+  `portal/src/gateway/review.rs` (local DTO copy and client), `portal/src/fake_gateway/review.rs`,
+  `portal/src/browse_pages.rs`, `portal/src/review_pages_tests.rs`. `contracts.txt`, `input-fields.golden.tsv` and
+  the public-api baselines are NOT blessed here: they regenerate once in Step 15.
+- (b) Replaces Step 8b's per-row fan-out, which broke the "Fewest round trips per request" rule
+  (`.agents/shared/gamebackend.md`) and, in the split, spent gateway-svc's shared per-IP rate limit (20 rps, burst
+  40) on one page of up to 1000 rows (`LISTING_CAP`, not the 100 the Step 8b text assumed). Plan defect, owner
+  decision 2026-12-10: a batch op.
+- (c) `open_counts(identity, repositories: Vec<String>) -> Vec<RepositoryCount { repository, open }>`,
+  `#[http(verb = "POST", path = "/review/merge-requests/open-counts", auth = "player", success = 200)]`,
+  `#[retry_safe]` (a read). Order of checks: the count (more than `MAX_COUNTED_REPOSITORIES` is Invalid), then each
+  id's shape (`check_lore_id`, as `list`'s `repository`; malformed is Invalid), both before authz. An empty list
+  answers empty with no authz call and no query. Duplicate ids are answered once; the answer is sorted by
+  `repository`. Authz once through `readable_repositories`: under `All` the statement binds the asked ids, under a
+  readable set it binds the asked ids intersected with that set; ids the caller cannot read are left out, never an
+  error (the same signal as `list`'s NotFound). One statement: `SELECT repository, count(*) FROM
+  review.merge_requests WHERE state = 'open' AND repository = ANY($1) GROUP BY repository`
+  (`merge_requests_state_idx` serves it); a bound id with no open merge request answers `open: 0`.
+  Portal: `open_counts` in `browse_pages.rs` becomes ONE `review.open_counts` call with the ids of the rows
+  `pages::matching` kept, under `COUNT_BUDGET` (fix its doc, which names only the tab count); the portal keeps its
+  own copy of the cap with a `const` assert `LISTING_CAP <=` it. An id missing from the answer, a failure or a
+  timeout shows "—", with at most one warn per page. Public-only rows a signed-in player's listing appends
+  (`portal/src/lore/browse.rs`) are usually unreadable to the player, so they show "—". Signed out: no call, "—".
+  Delete the per-row path: the `join_all` fan-out over `open_merge_requests` in `browse_pages.rs` and the tests
+  `the_repositories_list_counts_the_open_merge_requests_one_call_per_row` and
+  `a_failed_count_shows_a_dash_for_its_repository_only`, plus the fake's `review_status_when` if nothing else uses it.
+  The repo page's tab count keeps its `list(limit 1)` read. If the single call is too slow on the host the column
+  drops (owner check in Step 16).
+- (d) `[opus]` core-implementer. Tests: module — counts per id, an unreadable id left out, a readable id with none
+  at 0, `Resources::All`, an empty list with no authz call, duplicates answered once, authz unreachable is
+  Unavailable (`conformance.rs`'s `DownAuthz` or the tests' double), over the cap and a malformed id Invalid;
+  portal — exactly one `review.openCounts` call per page carrying exactly the filtered ids (`?q=`), an id left out
+  shows "—", a public-only row shows "—", failure shows "—", a slow service renders within about `COUNT_BUDGET` plus a
+  margin, no call signed out. Crates to test: `review`, `reviewapi`, `reviewrpc` (`api/review/*`), `portal`,
+  `opscatalog`, `conformance`, `apikeys`, `apikeysctl`. Step 14's splitproof covers `open_counts` through gateway-svc.
 
 ### Step 9a: Merge request conversation
 
@@ -348,13 +392,14 @@ with the public client token (an anonymous visitor, or a signed-in player with n
 - (c) Through gateway-svc in the split: cross-repository `list` with an unreadable repository excluded from items
   and counts; `edit` by author and by another reader (403); `comment` with `side`; `lore.locks` and
   `lore.myLocks` over the FakeLore's locks (`lore_bridge_checks.rs` already serves `LockService`), including NotFound
-  for an unreadable repository.
+  for an unreadable repository; `open_counts` (Step 8c) with a readable and an unreadable repository, the unreadable
+  one left out.
 - (d) `[test-author]` opus. Each assertion must fail against the pre-plan code (named in the step's report).
 
 ### Step 15: Docs
 
-- (a) `.claude/rules/domain-modules.md` (review: thirteen ops, cross list, edit, side; lore: no longer "no player op"
-  wording if still present, lock ops), `docs/reference/lore.md` (portal review screens, installer policy),
+- (a) `.claude/rules/domain-modules.md` (review: fourteen ops, `open_counts` added, cross list, edit, side; lore: no longer "no player op"
+  wording if still present, lock ops), `docs/reference/lore.md` (portal review screens, installer policy with `review.openCounts`),
   `docs/roadmap/feature-tracker.md`, `docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md` (Step 13 status),
   `docs/todo/review.md`, `docs/todo/lore.md` (close items this plan finished).
 - (b) Regenerate the contract golden, `tools/conformance/input-fields.golden.tsv` and the public-api baselines once on
