@@ -691,7 +691,7 @@ impl Player for Service {
         }
         let actor_handle = self.handle_of(&caller).await?;
 
-        let mut tx = self.begin_write(&merge_request, None, &[]).await?;
+        let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
         let Some(ready) = self.store.clear_draft_tx(&mut tx, &id).await.map_err(internal)? else {
             return Err(Error::invalid(NOT_A_DRAFT));
         };
@@ -729,7 +729,7 @@ impl Player for Service {
         let actor_handle = self.handle_of(&caller).await?;
 
         let reviewer_ids: Vec<&str> = named.iter().map(|(player_id, _)| player_id.as_str()).collect();
-        let mut tx = self.begin_write(&merge_request, None, &reviewer_ids).await?;
+        let mut tx = self.begin_write(&merge_request, Some(&caller), &reviewer_ids).await?;
         let before = self.store.reviewers_tx(&mut tx, &id).await.map_err(internal)?;
         let before_ids: HashSet<&str> = before.iter().map(|r| r.player_id.as_str()).collect();
         let named_ids: HashSet<&str> = named.iter().map(|(player_id, _)| player_id.as_str()).collect();
@@ -847,7 +847,7 @@ impl Player for Service {
         let id = self::merge_request_id(&merge_request_id)?;
         let comment_id = self::comment_id("comment_id", &comment_id)?;
         let merge_request = self.readable(&caller, &id).await?;
-        let mut tx = self.begin_write(&merge_request, None, &[]).await?;
+        let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
         self.check_thread_root(&mut tx, &id, &comment_id).await?;
         self.store.resolve_tx(&mut tx, &comment_id).await.map_err(internal)?;
         tx.commit().await.map_err(internal)?;
@@ -994,7 +994,7 @@ impl Player for Service {
         let merge_request = self.readable(&caller, &id).await?;
         let actor_handle = self.handle_of(&caller).await?;
 
-        let mut tx = self.begin_in(&merge_request, STATE_CLOSED, None, &[]).await?;
+        let mut tx = self.begin_in(&merge_request, STATE_CLOSED, Some(&caller), &[]).await?;
         let reopened = match self.store.reopen_tx(&mut tx, &id).await {
             Ok(mr) => mr,
             Err(e) if is_unique_violation(&e) => return Err(Error::conflict(OPEN_EXISTS)),

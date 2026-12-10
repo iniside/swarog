@@ -643,6 +643,65 @@ async fn a_write_by_a_purged_player_is_refused() {
     .await;
 }
 
+/// A purged caller's ready and set_reviewers before the sweep, and reopen and resolve before and
+/// after it, are NotFound and write and emit nothing.
+#[tokio::test]
+async fn ready_set_reviewers_reopen_and_resolve_by_a_purged_player_are_refused() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let p = pool.clone();
+    let gone = player();
+    with_purge_cleanup(&pool, vec![repository.clone()], vec![gone.clone()], async move {
+        let _purges = PURGES.lock().await;
+        let author = reader(&f, &repository, "Ann#0001");
+        reader(&f, &repository, "Rex#0002");
+        f.authz.grant_read(&gone, &repository);
+        f.directory.insert(&gone, "Gus#0003");
+        let draft = create_with(&f, &gone, &repository, &target, 1, &[]).await;
+        let open = create_with(&f, &author, &repository, &target, 0, &[]).await;
+        let thread = comment_on(&f, &author, &open.id, "a thread", "").await.unwrap();
+        let closed = create_with(&f, &author, &repository, &target, 0, &[]).await;
+        f.svc.close(Identity::player(&author), closed.id.clone()).await.unwrap();
+        let resolved = |id: String| {
+            let p = p.clone();
+            async move {
+                sqlx::query_scalar::<_, bool>("SELECT resolved FROM review.comments WHERE id = $1::uuid")
+                    .bind(id)
+                    .fetch_one(&p)
+                    .await
+                    .unwrap()
+            }
+        };
+
+        player_deleted(&f, &p, &gone).await;
+        let before = (f.svc.store.merge_request(&draft.id).await.unwrap(), f.svc.store.merge_request(&closed.id).await.unwrap());
+        let ready = f.svc.ready(Identity::player(&gone), draft.id.clone()).await;
+        assert_err(ready, Status::NotFound, NO_MERGE_REQUEST, "ready");
+        assert_eq!(f.svc.store.merge_request(&draft.id).await.unwrap(), before.0, "a refused ready writes nothing");
+        let named = f.svc.set_reviewers(Identity::player(&gone), draft.id.clone(), vec!["Rex#0002".into()]).await;
+        assert_err(named, Status::NotFound, NO_MERGE_REQUEST, "set_reviewers");
+        let reviewers = count(&p, "SELECT count(*) FROM review.reviewers WHERE merge_request_id = $1::uuid", &draft.id).await;
+        assert_eq!(reviewers, 0, "a refused set_reviewers writes nothing");
+        for swept in [false, true] {
+            if swept {
+                sweep(&f, &p, MRS_PER_FIRE).await;
+                assert!(player_swept(&p, &gone).await);
+            }
+            let reopened = f.svc.reopen(Identity::player(&gone), closed.id.clone()).await;
+            assert_err(reopened, Status::NotFound, NO_MERGE_REQUEST, "reopen");
+            let resolving = f.svc.resolve(Identity::player(&gone), open.id.clone(), thread.id.clone()).await;
+            assert_err(resolving, Status::NotFound, NO_MERGE_REQUEST, "resolve");
+            assert!(!resolved(thread.id.clone()).await, "a refused resolve writes nothing");
+        }
+        assert!(before.0.is_some_and(|mr| mr.draft != 0), "the draft existed when ready was refused");
+        assert_eq!(f.svc.store.merge_request(&closed.id).await.unwrap(), before.1, "a refused reopen writes nothing");
+        assert!(events_of(&p, "review.updated", &draft.id).await.is_empty());
+        assert!(events_of(&p, "review.reopened", &closed.id).await.is_empty());
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn a_re_registered_repository_works_after_its_sweep() {
     let Some(pool) = test_pool().await else { return };
