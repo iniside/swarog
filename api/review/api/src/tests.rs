@@ -6,7 +6,7 @@ use base64::Engine;
 use opsapi::{ArgSource, AuthReq, RetryMode};
 use std::collections::{BTreeMap, BTreeSet};
 
-const READS: [&str; 3] = ["review.get", "review.list", "review.viewedFiles"];
+const READS: [&str; 4] = ["review.get", "review.list", "review.openCounts", "review.viewedFiles"];
 
 const MUTATIONS: [&str; 10] = [
     "review.close",
@@ -56,7 +56,7 @@ fn every_op_is_a_player_post_and_ids_ride_the_path() {
             .iter()
             .filter(|a| matches!(a.source, ArgSource::Path { .. }))
             .collect();
-        if op.method == "review.create" || op.method == "review.list" {
+        if ["review.create", "review.list", "review.openCounts"].contains(&op.method.as_str()) {
             assert!(path_args.is_empty(), "{}", op.method);
             continue;
         }
@@ -78,6 +78,7 @@ fn every_op_answers_its_success_code() {
         ("review.edit", 200),
         ("review.get", 200),
         ("review.list", 200),
+        ("review.openCounts", 200),
         ("review.ready", 200),
         ("review.reopen", 200),
         ("review.resolve", 204),

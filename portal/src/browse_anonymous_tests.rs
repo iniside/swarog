@@ -272,6 +272,37 @@ async fn a_signed_in_list_merges_the_public_one_with_one_row_per_repository() {
 }
 
 #[tokio::test]
+async fn a_public_only_row_a_signed_in_user_cannot_read_shows_no_open_count() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    let (app, _, session, gateway) = portal(&issuer, &fake, true).await;
+    let (status, body) = page(&app, "/", Some(&session)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // The Open merge requests cell of each row, the cell before Locks, by repository name.
+    let rows = body.split("<tbody>").nth(1).unwrap().split("</tbody>").next().unwrap();
+    let cells: Vec<(bool, String)> = rows
+        .split("<tr>")
+        .skip(1)
+        .map(|row| {
+            let cells: Vec<&str> = row.split("<td").collect();
+            let cell = cells[cells.len() - 2].split_once('>').unwrap().1.split("</td>").next().unwrap();
+            (row.contains(">public-demo<"), cell.replace(r#"<span class="dim">—</span>"#, "—"))
+        })
+        .collect();
+    assert_eq!(cells.len(), 3, "{body}");
+    for (public_only, cell) in cells {
+        assert_eq!(cell, if public_only { "—" } else { "0" }, "{body}");
+    }
+    let asked: Vec<_> = gateway.calls().into_iter().filter(|c| c.path.ends_with("/review/merge-requests/open-counts")).collect();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    let mut ids: Vec<&str> = asked[0].body["repositories"].as_array().unwrap().iter().map(|id| id.as_str().unwrap()).collect();
+    ids.sort();
+    let mut expected = [SHARED, PUBLIC_ONLY, PRIVATE];
+    expected.sort();
+    assert_eq!(ids, expected);
+}
+
+#[tokio::test]
 async fn a_failing_public_list_leaves_a_signed_in_user_their_own_list_and_repositories() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();

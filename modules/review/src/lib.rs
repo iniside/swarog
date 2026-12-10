@@ -14,11 +14,13 @@
 //! NotFound, a pending one or one marked to clear Unavailable. `purge` plants the tombstones and
 //! drains them on the `player-purge` fire.
 
+mod checks;
 pub mod conformance;
 mod merge_checks;
 mod purge;
 mod service;
 mod store;
+mod store_purge;
 #[cfg(test)]
 mod tests;
 

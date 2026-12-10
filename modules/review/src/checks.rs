@@ -1,0 +1,294 @@
+//! The input checks, paging cursors and error texts the review ops share.
+
+use std::collections::HashSet;
+
+use accountsapi::MAX_HANDLE_BYTES;
+use base64::Engine;
+use opsapi::{Error, Status};
+use reviewapi::{
+    DEFAULT_PAGE_LIMIT, LORE_ID_LEN, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_FILE_BYTES, MAX_ID_BYTES, MAX_LABELS,
+    MAX_LABEL_BYTES, MAX_PAGE_LIMIT, MAX_REVIEWERS, MAX_TITLE_BYTES, MAX_VIEWED_CURSOR_BYTES, REVISION_LEN,
+};
+
+use crate::store::Position;
+
+/// The one answer for a merge request that does not exist and one the caller cannot read.
+pub(crate) const NO_MERGE_REQUEST: &str = "merge request not found";
+
+/// What `list` and `create` answer for a repository the caller cannot read.
+pub(crate) const NO_REPOSITORY: &str = "repository not found";
+
+/// What `create` answers past the read check while the repository's purge is pending or its
+/// tombstone is marked to clear, or once the repository was unregistered after its read check.
+pub(crate) const REPOSITORY_PURGING: &str = "the repository is being removed; retry later";
+
+/// What `create` and `set_reviewers` answer for a reviewer handle that names no player or one
+/// who may not read the repository (Invalid).
+pub(crate) const UNKNOWN_REVIEWER: &str = "no player with that reviewer handle";
+
+/// At most this many distinct handles of one body are resolved as mentions; the rest are ignored.
+pub(crate) const MAX_MENTIONS: usize = 10;
+
+pub(crate) const OPEN_EXISTS: &str = "an open merge request already exists for this source and target";
+
+pub(crate) const MALFORMED_CURSOR: &str = "cursor is malformed";
+
+/// What a write on a closed or merged merge request answers (Conflict).
+pub(crate) const NOT_OPEN: &str = "merge request is not open";
+
+/// What `comment` and `resolve` answer for a comment id that names no comment of this merge
+/// request, whether it names another merge request's or none.
+pub(crate) const NO_THREAD: &str = "no comment with that id in this merge request";
+
+pub(crate) const REPLY_IS_NOT_A_THREAD: &str = "a reply does not start a thread";
+
+pub(crate) const VIEWED_FULL: &str = "too many files marked viewed on this merge request";
+
+/// The largest cursor position: 9999-12-31T23:59:59.999999Z in microseconds since the epoch.
+/// A position outside `0..=MAX_CURSOR_MICROS` is malformed, so a forged cursor can never reach
+/// Postgres as an out-of-range timestamp.
+pub(crate) const MAX_CURSOR_MICROS: i64 = 253_402_300_799_999_999;
+
+/// What `ready` and `set_reviewers` answer a caller who may read the merge request but is not
+/// its author (Forbidden).
+pub(crate) const NOT_AUTHOR: &str = "only the author may change this merge request";
+
+/// What `ready` answers for a merge request that is not a draft (Invalid).
+pub(crate) const NOT_A_DRAFT: &str = "merge request is not a draft";
+
+/// What `reopen` answers for an open merge request (Conflict).
+pub(crate) const NOT_CLOSED: &str = "merge request is not closed";
+
+/// What `reopen` answers for a merged merge request (Conflict).
+pub(crate) const MERGED_IS_FINAL: &str = "a merged merge request cannot be reopened";
+
+pub(crate) const B64: base64::engine::general_purpose::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+pub(crate) fn is_hex(s: &str, len: usize) -> bool {
+    s.len() == len && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+pub(crate) fn check_lore_id(field: &str, value: &str) -> Result<(), Error> {
+    if is_hex(value, LORE_ID_LEN) {
+        Ok(())
+    } else {
+        Err(Error::invalid(format!("{field} must be {LORE_ID_LEN} lowercase hex characters")))
+    }
+}
+
+pub(crate) fn is_uuid_text(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 36
+        && b.iter().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => *c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
+pub(crate) fn check_revision(value: &str) -> Result<(), Error> {
+    if is_hex(value, REVISION_LEN) {
+        Ok(())
+    } else {
+        Err(Error::invalid(format!("revision must be {REVISION_LEN} lowercase hex characters")))
+    }
+}
+
+/// PostgreSQL text cannot hold a NUL, so one would come back Internal from the write.
+pub(crate) fn refuse_nul(field: &str, value: &str) -> Result<(), Error> {
+    if value.contains('\0') {
+        Err(Error::invalid(format!("{field} must not contain a NUL byte")))
+    } else {
+        Ok(())
+    }
+}
+
+pub(crate) fn check_text(field: &str, value: &str, max: usize, required: bool) -> Result<(), Error> {
+    if required && value.is_empty() {
+        return Err(Error::invalid(format!("{field} must not be empty")));
+    }
+    if value.len() > max {
+        return Err(Error::invalid(format!("{field} exceeds {max} bytes")));
+    }
+    refuse_nul(field, value)
+}
+
+/// The message of the Invalid an id over [`MAX_ID_BYTES`] gets.
+pub(crate) fn id_over_cap(field: &str) -> String {
+    format!("{field} exceeds {MAX_ID_BYTES} bytes")
+}
+
+/// Over [`MAX_ID_BYTES`] is Invalid; any other id that is not one of ours is NotFound.
+pub(crate) fn merge_request_id(id: &str) -> Result<String, Error> {
+    if id.len() > MAX_ID_BYTES {
+        return Err(Error::invalid(id_over_cap("merge request id")));
+    }
+    if !is_uuid_text(id) {
+        return Err(Error::not_found(NO_MERGE_REQUEST));
+    }
+    Ok(id.to_ascii_lowercase())
+}
+
+/// Over [`MAX_ID_BYTES`] is Invalid with [`id_over_cap`]; any other id that is not uuid text is
+/// [`NO_THREAD`].
+pub(crate) fn comment_id(field: &str, id: &str) -> Result<String, Error> {
+    if id.len() > MAX_ID_BYTES {
+        return Err(Error::invalid(id_over_cap(field)));
+    }
+    if !is_uuid_text(id) {
+        return Err(Error::invalid(NO_THREAD));
+    }
+    Ok(id.to_ascii_lowercase())
+}
+
+/// `0` is the default and an over-ask is clamped; a negative limit is Invalid.
+pub(crate) fn resolve_limit(limit: i64) -> Result<i64, Error> {
+    if limit < 0 {
+        return Err(Error::invalid("limit must not be negative"));
+    }
+    if limit == 0 {
+        return Ok(DEFAULT_PAGE_LIMIT);
+    }
+    Ok(limit.min(MAX_PAGE_LIMIT))
+}
+
+/// base64url-no-pad over `"{micros}|{id}"`.
+pub(crate) fn encode_cursor(position: &Position) -> String {
+    B64.encode(format!("{}|{}", position.0, position.1))
+}
+
+/// The message of the Invalid a cursor over its `cap` gets.
+pub(crate) fn cursor_over_cap(cap: usize) -> String {
+    format!("cursor exceeds {cap} bytes")
+}
+
+/// Empty is the first page; anything malformed is Invalid, never a silent restart. The cap is
+/// checked before decoding.
+pub(crate) fn decode_cursor(cursor: &str) -> Result<Option<Position>, Error> {
+    if cursor.is_empty() {
+        return Ok(None);
+    }
+    if cursor.len() > MAX_CURSOR_BYTES {
+        return Err(Error::invalid(cursor_over_cap(MAX_CURSOR_BYTES)));
+    }
+    let raw = B64.decode(cursor).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
+    let text = String::from_utf8(raw).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
+    let (micros, id) = text.split_once('|').ok_or_else(|| Error::invalid(MALFORMED_CURSOR))?;
+    let micros: i64 = micros.parse().map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
+    if !(0..=MAX_CURSOR_MICROS).contains(&micros) || !is_uuid_text(id) {
+        return Err(Error::invalid(MALFORMED_CURSOR));
+    }
+    Ok(Some((micros, id.to_string())))
+}
+
+/// base64url-no-pad over the file.
+pub(crate) fn encode_file_cursor(file: &str) -> String {
+    B64.encode(file)
+}
+
+/// Empty is the first page; the cap is checked before decoding, and a file no mark can hold is
+/// malformed.
+pub(crate) fn decode_file_cursor(cursor: &str) -> Result<Option<String>, Error> {
+    if cursor.is_empty() {
+        return Ok(None);
+    }
+    if cursor.len() > MAX_VIEWED_CURSOR_BYTES {
+        return Err(Error::invalid(cursor_over_cap(MAX_VIEWED_CURSOR_BYTES)));
+    }
+    let raw = B64.decode(cursor).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
+    let file = String::from_utf8(raw).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
+    if file.is_empty() || file.len() > MAX_FILE_BYTES || file.contains('\0') {
+        return Err(Error::invalid(MALFORMED_CURSOR));
+    }
+    Ok(Some(file))
+}
+
+/// `limit + 1` rows were asked for: a full extra row means another page follows.
+pub(crate) fn page<T>(mut rows: Vec<(T, Position)>, limit: i64) -> (Vec<T>, String) {
+    let more = rows.len() as i64 > limit;
+    rows.truncate(limit as usize);
+    let next = match rows.last() {
+        Some((_, position)) if more => encode_cursor(position),
+        _ => String::new(),
+    };
+    (rows.into_iter().map(|(item, _)| item).collect(), next)
+}
+
+pub(crate) fn check_create_bounds(title: &str, description: &str, draft: i64, labels: &[String], reviewers: &[String]) -> Result<(), Error> {
+    check_title_description(title, description)?;
+    if draft != 0 && draft != 1 {
+        return Err(Error::invalid("draft must be 0 or 1"));
+    }
+    if labels.len() > MAX_LABELS {
+        return Err(Error::invalid(format!("at most {MAX_LABELS} labels")));
+    }
+    let mut seen = HashSet::new();
+    for label in labels {
+        if label.is_empty() || label.len() > MAX_LABEL_BYTES {
+            return Err(Error::invalid(format!("a label must be 1 to {MAX_LABEL_BYTES} bytes")));
+        }
+        refuse_nul("a label", label)?;
+        if !seen.insert(label.as_str()) {
+            return Err(Error::invalid("a label is repeated"));
+        }
+    }
+    check_reviewer_handles(reviewers)
+}
+
+/// The title and description `create` and `edit` admit.
+pub(crate) fn check_title_description(title: &str, description: &str) -> Result<(), Error> {
+    if title.is_empty() || title.len() > MAX_TITLE_BYTES {
+        return Err(Error::invalid(format!("title must be 1 to {MAX_TITLE_BYTES} bytes")));
+    }
+    refuse_nul("title", title)?;
+    check_text("description", description, MAX_DESCRIPTION_BYTES, false)
+}
+
+/// The list the author names in `create` and `set_reviewers`: at most [`MAX_REVIEWERS`]
+/// handles, none longer than [`MAX_HANDLE_BYTES`] or holding a NUL. A reviewer who adds
+/// themselves by `review` is not named, so it does not count against the cap.
+pub(crate) fn check_reviewer_handles(reviewers: &[String]) -> Result<(), Error> {
+    if reviewers.len() > MAX_REVIEWERS {
+        return Err(Error::invalid(format!("at most {MAX_REVIEWERS} reviewers")));
+    }
+    if reviewers.iter().any(|h| h.len() > MAX_HANDLE_BYTES) {
+        return Err(Error::invalid(format!("a reviewer handle exceeds {MAX_HANDLE_BYTES} bytes")));
+    }
+    reviewers.iter().try_for_each(|h| refuse_nul("a reviewer handle", h))
+}
+
+/// The distinct handles `body` mentions, first appearance first, at most [`MAX_MENTIONS`]. A mention
+/// is `@` at the start, after whitespace or after one opening `(` `[` `{` `"` `'`, then a
+/// whitespace-free run ending in `#` and four digits, at most [`MAX_HANDLE_BYTES`]; ASCII sentence
+/// punctuation after the digits is not part of the handle. Handles differing only in case count once.
+pub(crate) fn mentioned_handles(body: &str) -> Vec<&str> {
+    const OPENERS: [char; 5] = ['(', '[', '{', '"', '\''];
+    const CLOSERS: [char; 11] = ['.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\''];
+    let mut seen = HashSet::new();
+    body.split(char::is_whitespace)
+        .filter_map(|run| run.strip_prefix(OPENERS).unwrap_or(run).strip_prefix('@'))
+        .map(|handle| handle.trim_end_matches(CLOSERS))
+        .filter(|handle| {
+            let b = handle.as_bytes();
+            b.len() > 5
+                && b.len() <= MAX_HANDLE_BYTES
+                && b[b.len() - 5] == b'#'
+                && b[b.len() - 4..].iter().all(u8::is_ascii_digit)
+        })
+        .filter(|handle| seen.insert(handle.to_lowercase()))
+        .take(MAX_MENTIONS)
+        .collect()
+}
+
+/// An undeclared kind (lore has not declared `lore` with authz yet) is Unavailable like an
+/// unreachable authz; every other error passes through.
+pub(crate) fn authz_error(e: Error) -> Error {
+    if e.status == Status::NotFound {
+        Error::unavailable(format!("authz: {}", e.msg))
+    } else {
+        e
+    }
+}
+
+pub(crate) fn directory_unavailable(e: Error) -> Error {
+    Error::unavailable(format!("player directory unavailable: {}", e.msg))
+}

@@ -107,6 +107,16 @@ pub(crate) struct ViewedFilePage {
     pub(crate) next_cursor: String,
 }
 
+/// How many open merge requests `review.openCounts` finds in `repository`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct RepositoryCount {
+    pub(crate) repository: String,
+    pub(crate) open: i64,
+}
+
+/// `reviewapi::MAX_COUNTED_REPOSITORIES`: the most repository ids one `review.openCounts` call names.
+pub(crate) const MAX_COUNTED_REPOSITORIES: usize = 1_000;
+
 /// The filters of `review.list`; each empty one keeps every merge request.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ListFilter<'a> {
@@ -183,6 +193,12 @@ impl Review<'_> {
             "limit": limit,
         });
         self.call("review/merge-requests/list", &body).await
+    }
+
+    /// The open merge requests of each repository of `ids` the bearer's user may read; the answer leaves out the
+    /// others (`review.openCounts`).
+    pub(crate) async fn open_counts(&self, ids: &[String]) -> Result<Vec<RepositoryCount>, OpError> {
+        self.call("review/merge-requests/open-counts", &serde_json::json!({ "repositories": ids })).await
     }
 
     /// Merge request `id` with its reviewers and the page of its comments after `cursor` (`review.get`).

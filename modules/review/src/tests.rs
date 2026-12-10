@@ -15,7 +15,7 @@ use lifecycle::{Context, Module};
 use loreapi::{BranchHead, MergedHeads, Revisions, NO_HEAD, UNKNOWN_BRANCH};
 use opsapi::{Error, Identity, Status};
 use reviewapi::{
-    MergeRequest, MergeRequestPage, Player as _, ReviewComment, Reviewer, StateCounts, ViewedFile, ViewedFilePage, DEFAULT_PAGE_LIMIT, MAX_BODY_BYTES, MAX_CURSOR_BYTES,
+    MergeRequest, MergeRequestPage, Player as _, RepositoryCount, ReviewComment, Reviewer, StateCounts, ViewedFile, ViewedFilePage, DEFAULT_PAGE_LIMIT, MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES, MAX_CURSOR_BYTES,
     MAX_DESCRIPTION_BYTES, MAX_FILE_BYTES, MAX_ID_BYTES, MAX_LABELS, MAX_LABEL_BYTES, MAX_PAGE_LIMIT, MAX_REVIEWERS,
     MAX_TITLE_BYTES, MAX_VIEWED_CURSOR_BYTES, MAX_VIEWED_FILES, REVIEWER_APPROVED, REVIEWER_CHANGES_REQUESTED,
     REVIEWER_REQUESTED, REVISION_LEN, STATE_OPEN,
@@ -23,7 +23,7 @@ use reviewapi::{
 use sqlx::PgPool;
 use testdb::test_pool;
 
-use crate::service::{
+use crate::checks::{
     cursor_over_cap, decode_cursor, decode_file_cursor, encode_cursor, encode_file_cursor, id_over_cap, resolve_limit,
     MALFORMED_CURSOR, MAX_CURSOR_MICROS, MERGED_IS_FINAL, NOT_AUTHOR, NOT_A_DRAFT, NOT_CLOSED, NOT_OPEN, NO_MERGE_REQUEST, NO_REPOSITORY, NO_THREAD, OPEN_EXISTS,
     REPLY_IS_NOT_A_THREAD, REPOSITORY_PURGING, UNKNOWN_REVIEWER, VIEWED_FULL,
@@ -34,6 +34,8 @@ use crate::{Review, Service};
 mod merge_checks;
 #[path = "list_tests.rs"]
 mod list;
+#[path = "open_counts_tests.rs"]
+mod open_counts;
 #[path = "edit_tests.rs"]
 mod edit;
 #[path = "mentions_tests.rs"]

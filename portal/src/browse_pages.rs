@@ -16,11 +16,11 @@ use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::thin_client::v1::{NodeType, TreeNode};
 use serde::{Deserialize, Serialize};
 
-use crate::gateway::review::ListFilter;
+use crate::gateway::review::{ListFilter, MAX_COUNTED_REPOSITORIES};
 use crate::gateway::Lock;
 use crate::lore::browse::{self, not_found, BrowseError, Repo};
 use crate::lore::content::Content;
-use crate::lore::{unpushed, BranchQuery, ListedRepository, Listing, Lookup, RepositoryId, Tree, TreeQuery};
+use crate::lore::{unpushed, BranchQuery, ListedRepository, Listing, Lookup, RepositoryId, Tree, TreeQuery, LISTING_CAP};
 use crate::history_pages;
 use crate::pages::{self, FileInput, FolderInput, RepoView, StateKind};
 use crate::session::Session;
@@ -192,23 +192,35 @@ pub(crate) async fn open_counting<'a>(
     Ok(Opened { repo, known, listed, visibility_known, branches, default_branch, merge_requests })
 }
 
-/// How long a repository page waits for its Merge requests tab's count, a decoration the page renders without.
+/// How long a page waits for its open merge request counts (a repository's Merge requests tab, the repositories
+/// list's column), a decoration the page renders without.
 const COUNT_BUDGET: Duration = Duration::from_secs(1);
+
+const _: () = assert!(LISTING_CAP <= MAX_COUNTED_REPOSITORIES, "one review.openCounts call names every listed row");
 
 async fn session_token(session: &Session) -> String {
     session.login.lock().await.access_token.clone()
 }
 
-/// The open merge requests of each repository in `ids` (hex) the session's user may read, read concurrently, so the
-/// whole fan-out lasts [`COUNT_BUDGET`] at most; a repository whose count failed or was late has no entry. A visitor
-/// with no session has no player token for the review ops: no entries.
+/// The open merge requests of each repository in `ids` (hex) the session's user may read, in one `review.openCounts`
+/// call that lasts [`COUNT_BUDGET`] at most; a repository the answer leaves out has no entry, and a failed or late call
+/// leaves none. A visitor with no session has no player token for the review ops: no call, no entries.
 async fn open_counts(portal: &Portal, session: Option<&Session>, ids: &[String]) -> HashMap<String, i64> {
-    let Some(session) = session else {
+    let Some(session) = session.filter(|_| !ids.is_empty()) else {
         return HashMap::new();
     };
     let token = session_token(session).await;
-    let counted = futures::future::join_all(ids.iter().map(|hex| open_merge_requests(portal, &token, hex))).await;
-    ids.iter().zip(counted).filter_map(|(hex, open)| Some((hex.clone(), open?))).collect()
+    match tokio::time::timeout(COUNT_BUDGET, portal.gateway.review(&token).open_counts(ids)).await {
+        Ok(Ok(counts)) => counts.into_iter().map(|c| (c.repository, c.open)).collect(),
+        Ok(Err(error)) => {
+            tracing::warn!("the open merge requests of the listed repositories could not be counted: {error}");
+            HashMap::new()
+        }
+        Err(_) => {
+            tracing::warn!("the open merge requests of the listed repositories were not counted within {COUNT_BUDGET:?}");
+            HashMap::new()
+        }
+    }
 }
 
 /// The open merge requests of repository `hex` the bearer's user may read (`review.list`); none when the read fails

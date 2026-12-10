@@ -2,7 +2,7 @@
 //! bodies, and the reviewers and draft flag `review.commented` reads under the row lock.
 
 use super::*;
-use crate::service::{mentioned_handles, MAX_MENTIONS};
+use crate::checks::{mentioned_handles, MAX_MENTIONS};
 
 #[test]
 fn a_mention_is_at_sign_after_whitespace_then_a_handle_ending_in_four_digits() {

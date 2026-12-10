@@ -1,5 +1,6 @@
 //! The review player ops on the fake gateway, served from in-memory merge requests (`Reviews`): `POST
-//! /review/merge-requests/list` (`review.list`), `POST /review/merge-requests` (`review.create`) and `POST
+//! /review/merge-requests/list` (`review.list`), `POST /review/merge-requests/open-counts` (`review.openCounts`, the
+//! caller reading the repositories of `lore.list`), `POST /review/merge-requests` (`review.create`) and `POST
 //! /review/merge-requests/{id}/...` for the eleven ops on one merge request. Every caller is `Reviews::caller_id`, named by its handle in `players`.
 //! It keeps the rules a page shows (author only, open only, one open merge request per branch pair, a reply's root)
 //! but not reviewapi's bounds; cursors are plain offsets.
@@ -31,6 +32,8 @@ pub(crate) struct Reviews {
     pub(crate) comments: BTreeMap<String, Vec<Value>>,
     /// The caller's viewed marks: (merge request id, file) to revision.
     pub(crate) viewed: BTreeMap<(String, String), String>,
+    /// Repositories of `lore.list` the caller cannot read: `review.openCounts` leaves them out.
+    pub(crate) unreadable: Vec<String>,
     next_id: u64,
 }
 
@@ -46,6 +49,7 @@ impl Default for Reviews {
             reviewers: BTreeMap::new(),
             comments: BTreeMap::new(),
             viewed: BTreeMap::new(),
+            unreadable: Vec::new(),
             next_id: 0,
         }
     }
@@ -183,6 +187,17 @@ impl Reviews {
         let kept = kept.into_iter().filter(|m| state.is_empty() || m["state"] == state.as_str()).collect();
         let (items, next_cursor) = page(kept, body);
         Ok(Json(json!({ "items": items, "next_cursor": next_cursor, "counts": counts })).into_response())
+    }
+
+    /// The open merge requests of each repository of `body`'s `repositories` in `readable`, sorted, each once.
+    fn open_counts(&self, body: &Value, readable: &[String]) -> Answer {
+        let mut asked = texts(body, "repositories");
+        asked.retain(|id| readable.contains(id) && !self.unreadable.contains(id));
+        asked.sort();
+        asked.dedup();
+        let open = |id: &str| self.merge_requests.iter().filter(|m| m["repository"] == id && m["state"] == "open").count();
+        let counts: Vec<Value> = asked.iter().map(|id| json!({ "repository": id, "open": open(id) })).collect();
+        Ok(Json(json!(counts)).into_response())
     }
 
     fn get(&mut self, id: &str, body: &Value) -> Answer {
@@ -389,6 +404,7 @@ pub(super) fn routes() -> Router<FakeGateway> {
     Router::new()
         .route("/review/merge-requests", post(create))
         .route("/review/merge-requests/list", post(list))
+        .route("/review/merge-requests/open-counts", post(open_counts))
         .route("/review/merge-requests/{id}/{op}", post(on))
         .route("/review/merge-requests/{id}/viewed/list", post(viewed_files))
 }
@@ -397,20 +413,33 @@ pub(super) fn answer(result: Answer) -> Response {
     result.unwrap_or_else(|(status, text)| (status, text).into_response())
 }
 
-async fn list(Extract(fake): Extract<FakeGateway>, uri: Uri, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    let status = record(&fake, uri.path().to_string(), &headers, &body);
+/// Records the call, waits `review_delay` and answers the status a read of the review ops is set to fail with.
+async fn read_fault(fake: &FakeGateway, uri: &Uri, headers: &HeaderMap, body: &Value) -> Option<Response> {
+    let status = record(fake, uri.path().to_string(), headers, body);
     let (review_status, delay) = {
         let state = fake.state.lock().unwrap();
-        let applies = state.review_status_when.is_none_or(|when| when(&body));
+        let applies = state.review_status_when.is_none_or(|when| when(body));
         (state.review_status.clone().filter(|_| applies), state.review_delay)
     };
     if let Some(delay) = delay {
         tokio::time::sleep(delay).await;
     }
-    if let Some(status) = status.or(review_status) {
-        return status.into_response();
+    status.or(review_status).map(IntoResponse::into_response)
+}
+
+async fn list(Extract(fake): Extract<FakeGateway>, uri: Uri, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if let Some(fault) = read_fault(&fake, &uri, &headers, &body).await {
+        return fault;
     }
     answer(fake.state.lock().unwrap().reviews.list(&body))
+}
+
+async fn open_counts(Extract(fake): Extract<FakeGateway>, uri: Uri, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if let Some(fault) = read_fault(&fake, &uri, &headers, &body).await {
+        return fault;
+    }
+    let readable: Vec<String> = fake.lore.state.lock().unwrap().repositories.iter().filter_map(super::hex).collect();
+    answer(fake.state.lock().unwrap().reviews.open_counts(&body, &readable))
 }
 
 async fn create(Extract(fake): Extract<FakeGateway>, uri: Uri, headers: HeaderMap, Json(body): Json<Value>) -> Response {

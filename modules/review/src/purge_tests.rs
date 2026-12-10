@@ -7,7 +7,7 @@ use super::*;
 use super::merge_checks::{merged_by, open_request, pass, push_by, PASSES};
 use crate::merge_checks::Outcome;
 use crate::purge::{on_fired, on_player_deleted, on_repository_changed, MRS_PER_FIRE};
-use crate::service::REPOSITORY_PURGING;
+use crate::checks::REPOSITORY_PURGING;
 use crate::store::{NewComment, NewMergeRequest};
 
 pub(super) async fn repository_changed(f: &Fixture, pool: &PgPool, repository: &str, change: &str) {

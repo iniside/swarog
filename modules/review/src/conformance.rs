@@ -3,7 +3,7 @@
 //!
 //! Every probe runs a `reviewapi::Player` op on a `Service` whose pool cannot connect and
 //! whose authz answers every call Unavailable. Only the field under test varies and every other
-//! input is valid, so within the cap `create` and `list` pass their checks and answer
+//! input is valid, so within the cap `create`, `list` and `open_counts` pass their checks and answer
 //! Unavailable from authz, a merge request id that is not one of ours answers NotFound, and the
 //! ops on a merge request fail Internal on their first store read; past the cap `Invalid` can
 //! come only from that field's own check. A cursor or a comment id at its cap is still not one of
@@ -20,7 +20,7 @@ use opsapi::{Error, Identity, Status};
 use reviewapi::{Player as _, LORE_ID_LEN, MAX_CURSOR_BYTES, MAX_VIEWED_CURSOR_BYTES};
 use sqlx::PgPool;
 
-use crate::service::{cursor_over_cap, id_over_cap};
+use crate::checks::{cursor_over_cap, id_over_cap};
 use crate::Service;
 
 /// A repository or branch id has exactly this many bytes.
@@ -200,6 +200,19 @@ pub fn conformance_list_repository_rejected(len: usize) -> bool {
     outcome(|svc| async move { svc.list(player(), hex(len), String::new(), String::new(), String::new(), String::new(), 0).await }, |e| {
         e.status == Status::Invalid
     })
+}
+
+/// One repository id of `len` bytes.
+#[doc(hidden)]
+pub fn conformance_open_counts_repository_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.open_counts(player(), vec![hex(len)]).await }, invalid)
+}
+
+/// `count` distinct well-formed repository ids.
+#[doc(hidden)]
+pub fn conformance_open_counts_repository_count_rejected(count: usize) -> bool {
+    let repositories: Vec<String> = (0..count).map(|i| format!("{i:0width$x}", width = ID_HEX_BYTES)).collect();
+    outcome(|svc| async move { svc.open_counts(player(), repositories).await }, invalid)
 }
 
 #[doc(hidden)]

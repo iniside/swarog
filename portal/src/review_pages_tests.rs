@@ -303,31 +303,55 @@ fn two_repositories() -> FakeLore {
     fake
 }
 
+/// The repository ids of every `review.openCounts` call the gateway took.
+fn counted(f: &Fixture) -> Vec<Vec<String>> {
+    f.gateway
+        .calls()
+        .into_iter()
+        .filter(|c| c.path.ends_with("/review/merge-requests/open-counts"))
+        .map(|c| c.body["repositories"].as_array().unwrap().iter().map(|id| id.as_str().unwrap().to_string()).collect())
+        .collect()
+}
+
 #[tokio::test]
-async fn the_repositories_list_counts_the_open_merge_requests_one_call_per_row() {
+async fn the_repositories_list_counts_the_open_merge_requests_in_one_call() {
     let f = fixture_over(two_repositories()).await;
     let (status, page) = f.page("/").await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains(r#"<th style="text-align: right">Open merge requests</th>"#), "{page}");
     // No push anywhere: the rows are by name, game then third.
     assert_eq!(open_cells(&page), ["2", "0"], "{page}");
-    let mut asked: Vec<(String, String, i64)> = f
-        .lists()
-        .iter()
-        .map(|c| (field(c, "repository"), field(c, "state"), c.body["limit"].as_i64().unwrap_or_default()))
-        .collect();
-    asked.sort();
-    assert_eq!(asked, [(THIRD.to_string(), "open".to_string(), 1), (REPO.to_string(), "open".to_string(), 1)]);
+    assert_eq!(counted(&f), [vec![REPO.to_string(), THIRD.to_string()]]);
+    assert!(f.lists().is_empty(), "{:?}", f.lists());
 }
 
 #[tokio::test]
-async fn a_failed_count_shows_a_dash_for_its_repository_only() {
+async fn the_count_call_names_only_the_rows_the_filter_keeps() {
     let f = fixture_over(two_repositories()).await;
-    f.gateway.state.lock().unwrap().review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
-    f.gateway.state.lock().unwrap().review_status_when = Some(|body| body["repository"] == THIRD);
+    let (status, page) = f.page("/?q=thi").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(open_cells(&page), ["0"], "{page}");
+    assert_eq!(counted(&f), [vec![THIRD.to_string()]]);
+}
+
+#[tokio::test]
+async fn a_repository_the_answer_leaves_out_shows_a_dash() {
+    let f = fixture_over(two_repositories()).await;
+    f.gateway.state.lock().unwrap().reviews.unreadable = vec![THIRD.to_string()];
     let (status, page) = f.page("/").await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(open_cells(&page), ["2", "—"], "{page}");
+    assert_eq!(counted(&f), [vec![REPO.to_string(), THIRD.to_string()]]);
+}
+
+#[tokio::test]
+async fn a_failed_count_call_shows_a_dash_for_every_repository() {
+    let f = fixture_over(two_repositories()).await;
+    f.gateway.state.lock().unwrap().review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    let (status, page) = f.page("/").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(open_cells(&page), ["—", "—"], "{page}");
+    assert_eq!(counted(&f).len(), 1);
 }
 
 #[tokio::test]
@@ -337,10 +361,10 @@ async fn a_slow_review_service_leaves_every_count_a_dash_within_the_budget() {
     f.gateway.state.lock().unwrap().review_delay = Some(delay);
     let started = Instant::now();
     let (status, page) = f.page("/").await;
-    // The calls run together: the page waits one budget, not one per row.
     assert!(started.elapsed() < Duration::from_millis(1800), "{:?}", started.elapsed());
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(open_cells(&page), ["—", "—"], "{page}");
+    assert_eq!(counted(&f).len(), 1);
 }
 
 /// The part of `page` from its Recently merged panel on.

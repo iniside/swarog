@@ -6,7 +6,7 @@
 //! writes `POST /lore/repositories/{id}/members`, `.../members/change` and `.../members/remove`
 //! (`lore.addMember`, `lore.changeMember`, `lore.removeMember`), `.../protect` (`lore.protect`),
 //! `.../visibility` (`lore.setVisibility`), `.../locks/list` (`lore.locks`) and
-//! `POST /lore/public/repositories/{id}/locks/list` (`lore.publicLocks`), `POST /lore/my-locks/list` (`lore.myLocks`), the thirteen review ops (`review`) and the inbox ops (`inbox`). It records each call's path, `X-Api-Key`, bearer and body, and can answer every
+//! `POST /lore/public/repositories/{id}/locks/list` (`lore.publicLocks`), `POST /lore/my-locks/list` (`lore.myLocks`), the fourteen review ops (`review`) and the inbox ops (`inbox`). It records each call's path, `X-Api-Key`, bearer and body, and can answer every
 //! call, or only the writes, with one status instead. A call no route takes is recorded too and answered 404.
 
 use std::net::SocketAddr;
@@ -58,11 +58,11 @@ pub(crate) struct State {
     pub(crate) locks: Vec<serde_json::Value>,
     /// `lore.locks` answers this status, with `body` as its text.
     pub(crate) locks_status: Option<(StatusCode, String)>,
-    /// `review.list` answers this status, with `body` as its text.
+    /// `review.list` and `review.openCounts` answer this status, with `body` as its text.
     pub(crate) review_status: Option<(StatusCode, String)>,
-    /// When set, `review_status` answers only the `review.list` calls whose body this keeps.
+    /// When set, `review_status` answers only the `review.list` and `review.openCounts` calls whose body this keeps.
     pub(crate) review_status_when: Option<fn(&serde_json::Value) -> bool>,
-    /// Every `review.list` call answers after this long.
+    /// Every `review.list` and `review.openCounts` call answers after this long.
     pub(crate) review_delay: Option<std::time::Duration>,
     /// The merge requests the review ops serve.
     pub(crate) reviews: review::Reviews,
@@ -293,7 +293,7 @@ async fn public_list(
 }
 
 /// `r`'s id as 32 hex digits; `None` for an id that is not 16 bytes.
-fn hex(r: &Repository) -> Option<String> {
+pub(super) fn hex(r: &Repository) -> Option<String> {
     <[u8; 16]>::try_from(r.id.as_ref()).ok().map(|id| RepositoryId(id).hex())
 }
 

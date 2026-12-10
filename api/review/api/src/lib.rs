@@ -77,6 +77,9 @@ pub const MAX_PAGE_LIMIT: i64 = 100;
 /// The page size when `limit == 0`; a negative `limit` is Invalid.
 pub const DEFAULT_PAGE_LIMIT: i64 = 50;
 
+/// Most repository ids one [`Player::open_counts`] asks about; more is Invalid.
+pub const MAX_COUNTED_REPOSITORIES: usize = 1_000;
+
 /// [`MergeRequest::state`] of a merge request open for review.
 pub const STATE_OPEN: &str = "open";
 
@@ -158,6 +161,13 @@ pub struct StateCounts {
     pub open: i64,
     pub merged: i64,
     pub closed: i64,
+}
+
+/// How many open merge requests [`Player::open_counts`] finds in `repository`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepositoryCount {
+    pub repository: String,
+    pub open: i64,
 }
 
 /// A reviewer of a merge request. `handle` is a snapshot, empty once the account is
@@ -245,6 +255,15 @@ pub trait Player: Send + Sync {
         cursor: String,
         limit: i64,
     ) -> Result<MergeRequestPage, Error>;
+
+    /// The number of [`STATE_OPEN`] merge requests in each of `repositories`, sorted by
+    /// `repository`, each id once however often it is asked. More than
+    /// [`MAX_COUNTED_REPOSITORIES`] ids, or an id that is not [`LORE_ID_LEN`] lowercase hex, is
+    /// Invalid. A repository the caller cannot read is left out of the answer, never an error; a
+    /// readable one with no open merge request answers `open: 0`.
+    #[http(verb = "POST", path = "/review/merge-requests/open-counts", auth = "player", success = 200)]
+    #[retry_safe]
+    async fn open_counts(&self, identity: Identity, repositories: Vec<String>) -> Result<Vec<RepositoryCount>, Error>;
 
     /// One merge request with its reviewers, approvals and a page of comments from
     /// `cursor`. The only read of comments and reviewer states.
