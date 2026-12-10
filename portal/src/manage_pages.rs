@@ -317,8 +317,9 @@ fn badge(role: &str) -> &'static str {
     }
 }
 
-/// The member rows of `members` for the user whose handle is `handle`.
-fn member_rows(members: &Members, handle: &str) -> Vec<MemberRow> {
+/// The member rows of `members` for the user whose player id is `player_id`; "you" compares the
+/// member's player id with it, never the handle.
+fn member_rows(members: &Members, player_id: &str) -> Vec<MemberRow> {
     members
         .members
         .iter()
@@ -328,7 +329,7 @@ fn member_rows(members: &Members, handle: &str) -> Vec<MemberRow> {
                 handle: member.handle.clone(),
                 role: member.role.clone(),
                 badge: badge(&member.role),
-                you: member.handle == handle,
+                you: member.player == player_id,
                 changeable: members.grantable.contains(&member.role),
                 choices: members.grantable.clone(),
             }
@@ -373,7 +374,7 @@ async fn settings_page(portal: &Portal, session: &Session, id: &str, forms: Form
         repo,
         tab: "settings",
         owns,
-        members: member_rows(&members, &session.handle),
+        members: member_rows(&members, &session.player_id),
         grantable: members.grantable,
         member_banner: forms.member_banner,
         add_banner: forms.add_banner,

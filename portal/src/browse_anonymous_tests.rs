@@ -2,7 +2,7 @@
 //! public repository read with the anonymous token, a private one not found, the signed-in fallback,
 //! the browse pages behind `/login` when no anonymous client is configured, a failing anonymous
 //! client under a signed-in user and under a visitor, the anonymous limit and the 60 s life of a
-//! cached anonymous token.
+//! cached anonymous token; a visitor's file page, which reads no lock.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -13,7 +13,9 @@ use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{header, Request, StatusCode};
 use axum::response::Response;
 use axum::Router;
-use lore_wire::lore::model::v1::{Branch, Repository};
+use lore_wire::lore::model::v1::{Address, Branch, Fragment, Repository};
+use lore_wire::lore::thin_client::v1::revision_tree_response::Payload;
+use lore_wire::lore::thin_client::v1::{NodeType, RevisionTreeResponse, TreeNode};
 use tonic::codegen::Bytes;
 use tower::ServiceExt as _;
 
@@ -145,6 +147,33 @@ async fn an_anonymous_visitor_reads_a_public_repository_with_the_anonymous_token
     let read = bearers(&fake, "BranchList");
     assert!(!read.is_empty() && read.iter().all(|b| b.starts_with(&format!("Bearer {REPO_TOKEN_PREFIX}{SHARED}-"))));
     assert_eq!(issuer.exchanges(), 0);
+}
+
+// Today's behaviour, pinned: Step 7a2 of the lore-portal-review plan reads a visitor's lock
+// through lore.publicLocks and changes this test.
+#[tokio::test]
+async fn an_anonymous_file_page_reads_no_lock_and_shows_it_unknown() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    {
+        let mut state = fake.state.lock().unwrap();
+        state.branches[0].latest = Bytes::from_static(&[1; 32]);
+        let address = Some(Address { hash: Bytes::from_static(&[7; 32]), context: Bytes::new() });
+        let node = TreeNode {
+            path: "hero.psd".to_string(),
+            node_type: NodeType::File as i32,
+            address,
+            ..Default::default()
+        };
+        state.tree = vec![RevisionTreeResponse { payload: Some(Payload::Node(node)) }];
+        let blob = Fragment { flags: 0, size_payload: 3, size_content: 3 };
+        state.blobs.insert(vec![7; 32], (blob, vec![0xff, 0xfe, 0x00]));
+    }
+    let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
+    let (status, body) = page(&app, &format!("/r/{SHARED}/blob/hero.psd"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Lock state unavailable"), "{body}");
+    assert!(gateway.calls().iter().all(|c| !c.path.ends_with("/locks/list")), "{:?}", gateway.calls());
 }
 
 #[tokio::test]

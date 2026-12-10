@@ -149,7 +149,7 @@ impl Fixture {
     fn members(&self) {
         self.gateway.state.lock().unwrap().members = Some(serde_json::json!({
             "members": [
-                { "player": "p-aiko", "handle": HANDLE, "role": "admin" },
+                { "player": PLAYER_ID, "handle": HANDLE, "role": "admin" },
                 { "player": "p-jonas", "handle": "jonas.l", "role": "creator" },
                 { "player": "p-elena", "handle": "elena.p", "role": "lead" },
             ],
@@ -448,6 +448,25 @@ async fn the_settings_tab_lists_the_members_with_their_role_and_the_roles_the_ca
     assert_eq!(lists[0].path, format!("/lore/repositories/{REPO}/members/list"));
     let bearer = f.session.login.lock().await.access_token.clone();
     assert_eq!(lists[0].bearer.as_deref(), Some(format!("Bearer {bearer}").as_str()));
+}
+
+#[tokio::test]
+async fn the_settings_tab_knows_the_callers_own_row_by_player_id_never_the_handle() {
+    let f = fixture(&["read", "admin"]).await;
+    f.gateway.state.lock().unwrap().members = Some(serde_json::json!({
+        "members": [
+            { "player": "p-other", "handle": HANDLE, "role": "lead" },
+            { "player": PLAYER_ID, "handle": "aiko.renamed", "role": "admin" },
+        ],
+        "grantable": ["viewer"],
+    }));
+    let response = f.get(&format!("/r/{REPO}/settings")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = body(response).await;
+    let you = r#"</b> <span class="badge plain">you</span>"#;
+    assert!(!page.contains(&format!(r#"<b class="mono">{HANDLE}{you}"#)), "{page}");
+    assert!(page.contains(&format!(r#"<b class="mono">aiko.renamed{you}"#)), "{page}");
+    assert_eq!(page.matches(you).count(), 1, "{page}");
 }
 
 #[tokio::test]

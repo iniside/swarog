@@ -4,7 +4,7 @@
 //! head, a history page continued from a revision that is not the default branch's, an empty
 //! repository, a folder a `/blob/` URL names, redirected to its folder page, and the list's `?q=`
 //! filter, a query that does not parse filtering nothing; the file page's lock read through
-//! `lore.locks`, "mine" by the player id.
+//! `lore.locks`, "mine" by the player id, unknown past the page cap and when `lore.locks` fails.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -640,4 +640,45 @@ async fn the_file_page_reads_its_lock_through_lore_locks_and_knows_its_own_by_pl
     let (status, body) = page(&app, &path, &cookie).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("Lock state unavailable"), "{body}");
+}
+
+/// The fakes of a signed-in file page on the binary `hero.psd`, one lock row per `lore.locks` page.
+async fn lock_page_fixture() -> (Router, String, FakeGateway, FakeIssuer) {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore(vec![node("hero.psd", 0)]);
+    let blob = Fragment { flags: 0, size_payload: 3, size_content: 3 };
+    fake.state.lock().unwrap().blobs.insert(vec![7; 32], (blob, vec![0xff, 0xfe, 0x00]));
+    let gateway = FakeGateway::over(&fake);
+    gateway.state.lock().unwrap().page = 1;
+    let (app, cookie, _) = signed_in_over(&issuer, &fake, &gateway, SCAN_BOUND).await;
+    (app, cookie, gateway, issuer)
+}
+
+/// The `lore.locks` calls `gateway` took.
+fn lock_reads(gateway: &FakeGateway) -> usize {
+    gateway.calls().iter().filter(|c| c.path.ends_with("/locks/list")).count()
+}
+
+#[tokio::test]
+async fn a_file_lock_past_the_page_cap_is_unknown_and_the_read_stops_at_the_cap() {
+    let (app, cookie, gateway, _issuer) = lock_page_fixture().await;
+    // More pages than the cap, none of them on hero.psd.
+    let rows = (0..=super::LOCK_PAGES).map(|i| lock_row(&format!("f{i}.psd"), "player-9")).collect();
+    gateway.state.lock().unwrap().locks = rows;
+
+    let (status, body) = page(&app, &format!("/r/{REPO}/blob/hero.psd"), &cookie).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Lock state unavailable"), "{body}");
+    assert_eq!(lock_reads(&gateway), super::LOCK_PAGES);
+}
+
+#[tokio::test]
+async fn a_file_lock_lore_locks_does_not_find_is_unknown_on_a_page_that_still_answers() {
+    let (app, cookie, gateway, _issuer) = lock_page_fixture().await;
+    gateway.state.lock().unwrap().locks_status = Some((StatusCode::NOT_FOUND, String::new()));
+
+    let (status, body) = page(&app, &format!("/r/{REPO}/blob/hero.psd"), &cookie).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Lock state unavailable"), "{body}");
+    assert_eq!(lock_reads(&gateway), 1);
 }
