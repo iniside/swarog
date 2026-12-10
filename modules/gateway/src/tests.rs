@@ -657,6 +657,20 @@ async fn jwt_verifier_refuses_a_wrong_aud_iss_kid_or_signature() {
     }
 }
 
+/// The Lore portal calls the lore player ops with its signed-in user's login token, minted for the
+/// portal's confidential client: the verifier knows no client kind (signature, `iss`, `aud`
+/// `swarog` and revocations only), so such a token is a player's like any other.
+#[tokio::test]
+async fn jwt_verifier_accepts_a_player_token_minted_for_a_confidential_client() {
+    let key = test_key("k1");
+    let token = mint(&key, &access_claims("p1", "lore-portal", "fam-portal", NOW));
+    let (verifier, _clocks, _source) = loaded_verifier(token_snapshot(&[&key])).await;
+
+    assert_eq!(sub_of(&verifier, &token).await.as_deref(), Some("p1"));
+    let admitted = verify_bearer(&verifier, Some(&token), AuthReq::Player).await;
+    assert!(admitted.is_ok(), "a player op admits the portal's login token");
+}
+
 #[tokio::test]
 async fn jwt_verifier_refuses_a_token_whose_typ_is_not_at_jwt() {
     let key = test_key("k1");

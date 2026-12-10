@@ -1,6 +1,6 @@
 //! The portal's configuration: typed, read once from the environment in `main`. A missing
-//! or unusable required value fails startup. The client secret comes from the environment
-//! only (never argv) and never reaches a log: [`ClientSecret`] prints redacted.
+//! or unusable required value fails startup. The client secrets and the gateway API key come from
+//! the environment only (never argv) and never reach a log: [`ClientSecret`] prints redacted.
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -42,6 +42,12 @@ pub(crate) const DEPLOYMENT_NAME: &str = "PORTAL_DEPLOYMENT_NAME";
 pub(crate) const PUBLIC_CLIENT_ID: &str = "PORTAL_PUBLIC_CLIENT_ID";
 /// The anonymous client's secret.
 pub(crate) const PUBLIC_CLIENT_SECRET: &str = "PORTAL_PUBLIC_CLIENT_SECRET";
+/// The base URL of Swarog's gateway, whose lore player ops (`POST /lore/...`) the portal calls with
+/// the signed-in user's access token. Required: login is always configured, and the login token's
+/// audience `swarog` is one lore's gRPC refuses.
+pub(crate) const GATEWAY_URL: &str = "PORTAL_GATEWAY_URL";
+/// The API key the portal sends as `X-Api-Key` on every gateway call; required with [`GATEWAY_URL`].
+pub(crate) const API_KEY: &str = "PORTAL_API_KEY";
 
 /// The portal's configuration.
 #[derive(Debug)]
@@ -60,6 +66,8 @@ pub(crate) struct Config {
     pub(crate) deployment_name: Option<String>,
     /// The anonymous client; `None` keeps every browse page behind a session.
     pub(crate) public_client: Option<PublicClient>,
+    pub(crate) gateway_url: Url,
+    pub(crate) api_key: ClientSecret,
 }
 
 /// The confidential client whose `client_credentials` tokens read the public repositories.
@@ -69,11 +77,12 @@ pub(crate) struct PublicClient {
     pub(crate) secret: ClientSecret,
 }
 
-/// The client secret; its `Debug` never prints the value.
+/// A secret (a client secret or the gateway API key); its `Debug` never prints the value.
 pub(crate) struct ClientSecret(String);
 
 impl ClientSecret {
-    /// The secret itself, for the token endpoint's client authentication only.
+    /// The secret itself, for the token endpoint's client authentication or the gateway's
+    /// `X-Api-Key` header only.
     pub(crate) fn expose(&self) -> &str {
         &self.0
     }
@@ -154,6 +163,12 @@ impl Config {
             (Some(_), None) => return Err(ConfigError::Missing(PUBLIC_CLIENT_SECRET)),
             (None, Some(_)) => return Err(ConfigError::Missing(PUBLIC_CLIENT_ID)),
         };
+        let gateway_url = web_url(GATEWAY_URL)?;
+        let api_key = ClientSecret(required(API_KEY)?);
+        // A header value: visible ASCII only; the reason never quotes the key.
+        if !api_key.0.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(invalid(API_KEY, "it holds a character other than visible ASCII".to_string()));
+        }
         Ok(Config {
             issuer,
             client_id,
@@ -168,6 +183,8 @@ impl Config {
             trusted_proxies,
             deployment_name,
             public_client,
+            gateway_url,
+            api_key,
         })
     }
 

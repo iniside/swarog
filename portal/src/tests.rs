@@ -25,6 +25,8 @@ pub(crate) fn complete() -> HashMap<&'static str, String> {
         (config::LORE_RESOURCE_TEMPLATE, crate::fake_issuer::RESOURCE_TEMPLATE.to_string()),
         (config::CLONE_HOST, "lore.example".to_string()),
         (config::LISTEN_ADDR, "127.0.0.1:0".to_string()),
+        (config::GATEWAY_URL, "https://swarog.example".to_string()),
+        (config::API_KEY, "portal-api-key-value".to_string()),
     ])
 }
 
@@ -39,6 +41,7 @@ fn a_complete_config_loads_with_secure_cookies_and_a_redacted_secret() {
     assert_eq!(config.listen, "127.0.0.1:0".parse().unwrap());
     let debug = format!("{config:?}");
     assert!(!debug.contains("portal-secret-value"), "{debug}");
+    assert!(!debug.contains("portal-api-key-value"), "{debug}");
     assert!(debug.contains("ClientSecret(<redacted>)"), "{debug}");
 }
 
@@ -67,6 +70,8 @@ fn unusable_values_fail_naming_the_variable() {
         (config::LORE_RESOURCE_TEMPLATE, "swarog.example/lore/repo/{id}"),
         (config::LISTEN_ADDR, "localhost"),
         (config::COOKIE_SECURE, "maybe"),
+        (config::GATEWAY_URL, "swarog.example"),
+        (config::API_KEY, "two words"),
     ];
     for (name, value) in cases {
         let mut vars = complete();

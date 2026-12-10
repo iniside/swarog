@@ -245,8 +245,17 @@ impl RepositoryService for FakeLore {
         unimplemented()
     }
 
-    async fn repository_get(&self, _: Request<repo::RepositoryGetRequest>) -> Answer<repo::RepositoryGetResponse> {
-        unimplemented()
+    async fn repository_get(&self, request: Request<repo::RepositoryGetRequest>) -> Answer<repo::RepositoryGetResponse> {
+        self.take("RepositoryGet", &request).await?;
+        let Some(repo::repository_get_request::Query::Id(id)) = request.into_inner().query else {
+            return unimplemented();
+        };
+        let state = self.state.lock().unwrap();
+        let found = state.repositories.iter().chain(&state.public).find(|r| r.id == id).cloned();
+        match found {
+            Some(repository) => Ok(Response::new(repo::RepositoryGetResponse { repository: Some(repository) })),
+            None => Err(Status::not_found("no such repository")),
+        }
     }
 
     async fn repository_metadata_get(

@@ -20,6 +20,7 @@ use tower::ServiceExt as _;
 use crate::auth::public::{self, PUBLIC_TTL};
 use crate::auth::Timeouts;
 use crate::config;
+use crate::fake_gateway::FakeGateway;
 use crate::fake_issuer::{
     FakeIssuer, Faults, HANDLE, LIST_TOKEN_PREFIX, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, REPO_DENIED,
     REPO_TOKEN_PREFIX,
@@ -69,9 +70,11 @@ async fn portal(issuer: &FakeIssuer, fake: &FakeLore, anonymous: bool) -> (Route
 async fn portal_with(issuer: &FakeIssuer, fake: &FakeLore, secret: Option<&str>) -> (Router, Arc<Portal>, String) {
     issuer.set_public(&[SHARED, PUBLIC_ONLY]);
     let addr = fake.serve(None).await;
+    let gateway = FakeGateway::over(fake).serve().await;
     let mut vars = crate::tests::complete();
     vars.insert(config::ISSUER, issuer.issuer.to_string());
     vars.insert(config::LORE_GRPC_URL, format!("http://{addr}"));
+    vars.insert(config::GATEWAY_URL, format!("http://{gateway}"));
     if let Some(secret) = secret {
         vars.insert(config::PUBLIC_CLIENT_ID, PUBLIC_CLIENT_ID.to_string());
         vars.insert(config::PUBLIC_CLIENT_SECRET, secret.to_string());
@@ -232,6 +235,18 @@ fn merge_keeps_one_row_per_id_and_marks_each_public_row() {
     let rows: Vec<_> = mine.entries.iter().map(|r| (r.id.0[0], r.public)).collect();
     assert_eq!(rows, [(1, false), (2, true), (3, true)]);
     assert!(mine.cut);
+}
+
+#[test]
+fn merge_fills_a_lore_list_rows_description_and_default_branch_from_the_public_row() {
+    let bare = |n: u8| ListedRepository { description: String::new(), default_branch: String::new(), ..listed(n, false) };
+    let mut mine = Listing { entries: vec![bare(1), bare(2)], cut: false };
+    let mut described = listed(2, false);
+    described.description = "the shared game".into();
+    merge(&mut mine, Listing { entries: vec![described], cut: false });
+    assert_eq!((mine.entries[0].default_branch.as_str(), mine.entries[0].public), ("", false));
+    let shared = &mine.entries[1];
+    assert_eq!((shared.description.as_str(), shared.default_branch.as_str(), shared.public), ("the shared game", "main", true));
 }
 
 #[tokio::test]

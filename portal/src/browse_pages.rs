@@ -124,15 +124,21 @@ pub(crate) async fn open<'a>(
         return Err(BrowseError::NotFound);
     };
     let known = browse::repositories(portal, session).await?.entries;
-    let Some(listed) = known.iter().find(|r| r.id == id).cloned() else {
+    let Some(mut listed) = known.iter().find(|r| r.id == id).cloned() else {
         tracing::warn!(
-            "repository {} is not among the {} repositories RepositoryList answered for this user",
+            "repository {} is not among the {} repositories listed for this user",
             id.hex(),
             known.len()
         );
         return Err(BrowseError::NotFound);
     };
     let repo = Repo::open(portal, session, id, Instant::now()).await?;
+    // A row only `lore.list` answered names no default branch: loreserver's record does.
+    if listed.default_branch.is_empty() {
+        let record = repo.record().await?;
+        listed.description = record.description;
+        listed.default_branch = record.default_branch;
+    }
     let branches = repo.branches().await?;
     let default_branch = repo.branch(BranchQuery::Name(listed.default_branch.clone())).await?;
     Ok(Opened { repo, known, listed, branches, default_branch })

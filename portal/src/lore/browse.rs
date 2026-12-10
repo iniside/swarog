@@ -1,6 +1,7 @@
-//! The Lore calls of a page: `RepositoryList` with the login access token and with the anonymous
-//! client's list-only token, every call on one repository with a token of that repository alone
-//! (D4): the session's exchanged one, else the anonymous client's. A repository neither may read
+//! The Lore calls of a page: the signed-in user's repositories from `lore.list` through the gateway
+//! with the login access token, the public ones from `RepositoryList` with the anonymous client's
+//! list-only token, every call on one repository with a token of that repository alone (D4): the
+//! session's exchanged one, else the anonymous client's. A repository neither may read
 //! gets no token, so loreserver is never asked about it. Every failure is one of the pages D6 names.
 
 use std::collections::HashMap;
@@ -15,6 +16,7 @@ use super::history::{Diff, Divergence, HeldLock, History, HistoryQuery, Revision
 use super::{BranchQuery, ListedRepository, Listing, Lookup, Lore, LoreError, RepositoryId, Tree, TreeQuery};
 use crate::auth::exchange::{repo_token, RepoError};
 use crate::auth::public;
+use crate::gateway::OpError;
 use crate::session::Session;
 use crate::Portal;
 
@@ -57,6 +59,16 @@ impl From<RepoError> for BrowseError {
     }
 }
 
+impl From<OpError> for BrowseError {
+    fn from(error: OpError) -> Self {
+        match error {
+            OpError::NotFound => BrowseError::NotFound,
+            OpError::Unavailable(_) => BrowseError::Unavailable(error.to_string()),
+            _ => BrowseError::Failed(error.to_string()),
+        }
+    }
+}
+
 impl From<LoreError> for BrowseError {
     fn from(error: LoreError) -> Self {
         match error {
@@ -67,10 +79,10 @@ impl From<LoreError> for BrowseError {
     }
 }
 
-/// The repositories the session's user may read (none without a session), listed with the login
-/// access token, merged with the public ones the list-only token lists. A signed-in user whose
-/// public part fails gets their own list alone, so a broken anonymous client cannot break signed-in
-/// browsing; a visitor without a session gets the failure.
+/// The repositories the session's user may read (none without a session), listed by `lore.list`
+/// with the login access token, merged with the public ones the list-only token lists. A signed-in
+/// user whose public part fails gets their own list alone, so a broken anonymous client cannot break
+/// signed-in browsing; a visitor without a session gets the failure.
 pub(crate) async fn repositories(
     portal: &Portal,
     session: Option<&Session>,
@@ -78,7 +90,7 @@ pub(crate) async fn repositories(
     let mut listing = match session {
         Some(session) => {
             let token = session.login.lock().await.access_token.clone();
-            portal.lore.repositories(&token).await?
+            portal.gateway.repositories(&token).await?
         }
         None => Listing::default(),
     };
@@ -90,7 +102,7 @@ pub(crate) async fn repositories(
         }
         Err(error) => return Err(error),
     }
-    tracing::info!("RepositoryList answered {} repositories", listing.entries.len());
+    tracing::info!("the repository list holds {} repositories", listing.entries.len());
     Ok(listing)
 }
 
@@ -103,14 +115,21 @@ async fn public_repositories(portal: &Portal) -> Result<Option<Listing<ListedRep
 }
 
 /// `public` merged into `listing`, one row per id: a repository in both keeps its row in `listing`,
-/// one only in `public` is appended; each row of `public` is marked public. Either listing's cut
-/// cuts the merge.
+/// its empty description and default branch taken from `public`'s; one only in `public` is
+/// appended; each row of `public` is marked public. Either listing's cut cuts the merge.
 pub(crate) fn merge(listing: &mut Listing<ListedRepository>, public: Listing<ListedRepository>) {
     listing.cut |= public.cut;
     let mut at: HashMap<RepositoryId, usize> = listing.entries.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
     for mut entry in public.entries {
         if let Some(&i) = at.get(&entry.id) {
-            listing.entries[i].public = true;
+            let row = &mut listing.entries[i];
+            row.public = true;
+            if row.description.is_empty() {
+                row.description = entry.description;
+            }
+            if row.default_branch.is_empty() {
+                row.default_branch = entry.default_branch;
+            }
             continue;
         }
         entry.public = true;
@@ -146,6 +165,11 @@ impl<'a> Repo<'a> {
             None => public::repo_token(portal, &hex, now).await?,
         };
         Ok(Repo { lore: &portal.lore, id, token })
+    }
+
+    /// The repository's own record: its description and default branch.
+    pub(crate) async fn record(&self) -> Result<ListedRepository, BrowseError> {
+        Ok(self.lore.repository(&self.id, &self.token).await?)
     }
 
     pub(crate) async fn branches(&self) -> Result<Listing<Branch>, BrowseError> {

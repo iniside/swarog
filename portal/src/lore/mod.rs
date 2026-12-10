@@ -3,8 +3,8 @@
 //! call bounded by [`Timeouts`] (D5b) and answered as a [`LoreError`] that maps to a page (D6).
 //! Every call carries `authorization: Bearer <token>`; a call on one repository also carries
 //! `lore-partition-bin`, the repository's 16-byte id. [`browse`] binds the calls to a session:
-//! `RepositoryList` with the login access token, every other call with that repository's exchanged
-//! token. [`content`] reads a file's content through its fragments (D7); [`history`] reads
+//! `RepositoryList` with the anonymous client's list-only token, every other call with the
+//! repository's exchanged token (the signed-in list comes from the gateway, [`crate::gateway`]). [`content`] reads a file's content through its fragments (D7); [`history`] reads
 //! revisions, diffs, a branch's history and its locks; [`linked`] decides what of a linked
 //! repository a stream shows (only its link). Every listing keeps at most [`LISTING_CAP`] entries.
 
@@ -24,7 +24,8 @@ use std::time::Duration;
 
 use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::repository::v1::repository_service_client::RepositoryServiceClient;
-use lore_wire::lore::repository::v1::RepositoryListRequest;
+use lore_wire::lore::repository::v1::repository_get_request::Query as RepositoryQuery;
+use lore_wire::lore::repository::v1::{RepositoryGetRequest, RepositoryListRequest};
 use lore_wire::lore::revision::v1::revision_service_client::RevisionServiceClient;
 use lore_wire::lore::revision::v1::{BranchGetRequest, BranchListRequest};
 use lore_wire::lore::thin_client::v1::revision_tree_response::Payload;
@@ -78,7 +79,7 @@ impl<T> Default for Listing<T> {
 impl<T> Listing<T> {
     /// Keeps `entry`, or, when the listing already holds [`LISTING_CAP`], marks it cut and answers
     /// false: the caller stops reading, and dropping the stream cancels the call.
-    fn keep(&mut self, entry: T) -> bool {
+    pub(crate) fn keep(&mut self, entry: T) -> bool {
         if self.entries.len() >= LISTING_CAP {
             self.cut = true;
             return false;
@@ -111,7 +112,8 @@ impl RepositoryId {
     }
 }
 
-/// A repository the caller may read, as `RepositoryList` answered it.
+/// A repository the caller may read, as `RepositoryList` answered it; one `lore.list` answered has
+/// an empty description and default branch until `RepositoryGet` fills them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ListedRepository {
     pub(crate) id: RepositoryId,
@@ -220,11 +222,11 @@ impl Lore {
         Ok(Lore { channel, request: timeouts.request, scan_bound: SCAN_BOUND, scan_time })
     }
 
-    /// The repositories `login_token` may read, with no partition: loreserver asks Swarog's
-    /// registry with that bearer, read up to [`LISTING_CAP`]. An answer whose id is not 16 bytes is
+    /// The repositories `token` (the anonymous client's list-only token) may read, with no
+    /// partition: loreserver asks Swarog's registry with that bearer, read up to [`LISTING_CAP`]. An answer whose id is not 16 bytes is
     /// skipped.
-    pub(crate) async fn repositories(&self, login_token: &str) -> Result<Listing<ListedRepository>, LoreError> {
-        let request = self.request(RepositoryListRequest { creator: None }, None, login_token)?;
+    pub(crate) async fn repositories(&self, token: &str) -> Result<Listing<ListedRepository>, LoreError> {
+        let request = self.request(RepositoryListRequest { creator: None }, None, token)?;
         let mut client = RepositoryServiceClient::new(self.channel.clone());
         self.bounded(async move {
             let mut stream = client.repository_list(request).await?.into_inner();
@@ -247,6 +249,27 @@ impl Lore {
                 }
             }
             Ok(listed)
+        })
+        .await
+    }
+
+    /// `repository`'s own record (`RepositoryGet` by id) read with `token`, that repository's: its
+    /// name, description and default branch. No record answers not found.
+    pub(crate) async fn repository(&self, repository: &RepositoryId, token: &str) -> Result<ListedRepository, LoreError> {
+        let query = RepositoryQuery::Id(Bytes::copy_from_slice(&repository.0));
+        let request = self.request(RepositoryGetRequest { query: Some(query) }, None, token)?;
+        let mut client = RepositoryServiceClient::new(self.channel.clone());
+        let id = *repository;
+        self.bounded(async move {
+            let answer = client.repository_get(request).await?.into_inner();
+            let found = answer.repository.ok_or_else(|| Status::not_found("RepositoryGet answered no repository"))?;
+            Ok(ListedRepository {
+                id,
+                name: found.name,
+                description: found.description,
+                default_branch: found.default_branch_name,
+                public: false,
+            })
         })
         .await
     }

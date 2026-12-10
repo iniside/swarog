@@ -24,6 +24,7 @@ use tower::ServiceExt as _;
 use super::clean;
 use crate::auth::Timeouts;
 use crate::config;
+use crate::fake_gateway::FakeGateway;
 use crate::fake_issuer::{FakeIssuer, HANDLE};
 use crate::lore::fake_lore::FakeLore;
 use crate::lore::{LISTING_CAP, SCAN_BOUND};
@@ -88,9 +89,11 @@ async fn portal(issuer: &FakeIssuer, fake: &FakeLore) -> (Router, String) {
 /// [`portal`] whose lookups past a cut read at most `scan_bound` messages of a level.
 async fn portal_scanning(issuer: &FakeIssuer, fake: &FakeLore, scan_bound: usize) -> (Router, String) {
     let addr = fake.serve(None).await;
+    let gateway = FakeGateway::over(fake).serve().await;
     let mut vars = crate::tests::complete();
     vars.insert(config::ISSUER, issuer.issuer.to_string());
     vars.insert(config::LORE_GRPC_URL, format!("http://{addr}"));
+    vars.insert(config::GATEWAY_URL, format!("http://{gateway}"));
     let mut portal = Portal::new(crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap();
     portal.lore.scan_bound = scan_bound;
     let portal = Arc::new(portal);
@@ -140,6 +143,18 @@ async fn an_encoded_dot_segment_is_not_found_before_any_lore_call() {
         assert!(body.contains("Not found"), "{path}: {body}");
     }
     assert!(fake.seen().is_empty(), "{:?}", fake.seen());
+}
+
+#[tokio::test]
+async fn a_repository_lore_list_names_opens_on_the_default_branch_loreservers_record_names() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore(vec![node("a.txt", 0)]);
+    let (app, session) = portal(&issuer, &fake).await;
+    let (status, body) = page(&app, &format!("/r/{REPO}"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let asked = methods(&fake);
+    assert_eq!(asked.first(), Some(&"RepositoryGet"), "{asked:?}");
+    assert!(asked.contains(&"BranchGet"), "{asked:?}");
 }
 
 #[tokio::test]

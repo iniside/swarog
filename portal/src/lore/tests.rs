@@ -28,6 +28,7 @@ use super::linked::Link;
 use super::{BranchQuery, ListedRepository, Lookup, Lore, LoreError, RepositoryId, TreeEntry, TreeQuery, LISTING_CAP};
 use crate::auth::Timeouts;
 use crate::config;
+use crate::fake_gateway::FakeGateway;
 use crate::fake_issuer::{FakeIssuer, HANDLE, REPO_DENIED};
 use crate::session::{random_token, Login, Session};
 use crate::Portal;
@@ -519,18 +520,21 @@ async fn a_ca_file_with_no_certificate_fails_startup() {
     assert!(built.is_err());
 }
 
-/// A portal whose issuer is `issuer` and whose loreserver is `addr`, and a session signed in there.
-fn signed_in(issuer: &FakeIssuer, addr: SocketAddr) -> (Portal, Arc<Session>) {
+/// A portal whose issuer is `issuer` and whose loreserver is `fake`, served with a fake gateway over
+/// it, a session signed in there and that gateway.
+async fn signed_in(issuer: &FakeIssuer, fake: &FakeLore) -> (Portal, Arc<Session>, FakeGateway) {
+    let gateway = FakeGateway::over(fake);
     let mut vars = crate::tests::complete();
     vars.insert(config::ISSUER, issuer.issuer.to_string());
-    vars.insert(config::LORE_GRPC_URL, http(addr).to_string());
+    vars.insert(config::LORE_GRPC_URL, http(fake.serve(None).await).to_string());
+    vars.insert(config::GATEWAY_URL, format!("http://{}", gateway.serve().await));
     let portal = Portal::new(crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap();
     let login = Login {
         access_token: issuer.mint_login(),
         refresh_token: None,
         expires: Instant::now() + Duration::from_secs(900),
     };
-    (portal, Session::new(HANDLE.to_string(), login))
+    (portal, Session::new(HANDLE.to_string(), login), gateway)
 }
 
 #[tokio::test]
@@ -542,7 +546,7 @@ async fn a_session_lists_with_its_login_token_and_reads_a_repository_with_its_ex
     let tip = lore_wire::urc::model::Revision { id: Bytes::from_static(b"tip-signature"), ..Default::default() };
     fake.state.lock().unwrap().graph.insert(b"tip-signature".to_vec(), tip);
     fake.state.lock().unwrap().revision = Some(Revision::default());
-    let (portal, session) = signed_in(&issuer, fake.serve(None).await);
+    let (portal, session, gateway) = signed_in(&issuer, &fake).await;
     let login = session.login.lock().await.access_token.clone();
 
     let listed = repositories(&portal, Some(&*session)).await.unwrap();
@@ -565,8 +569,10 @@ async fn a_session_lists_with_its_login_token_and_reads_a_repository_with_its_ex
 
     let exchanged = session.exchanged.lock().unwrap()[REPO_HEX].token.clone();
     assert_ne!(exchanged, login);
+    let listed = gateway.calls();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0].bearer.as_deref(), Some(format!("Bearer {login}").as_str()));
     let expected = vec![
-        seen("RepositoryList", None, &login),
         seen("BranchList", Some(&REPO), &exchanged),
         seen("BranchGet", Some(&REPO), &exchanged),
         seen("RevisionTree", Some(&REPO), &exchanged),
@@ -586,7 +592,7 @@ async fn a_session_lists_with_its_login_token_and_reads_a_repository_with_its_ex
 async fn a_repository_the_user_may_not_read_is_not_found_and_loreserver_is_never_asked() {
     let issuer = FakeIssuer::start().await;
     let fake = stocked();
-    let (portal, session) = signed_in(&issuer, fake.serve(None).await);
+    let (portal, session, _gateway) = signed_in(&issuer, &fake).await;
     let denied = RepositoryId::parse(REPO_DENIED).unwrap();
 
     let opened = Repo::open(&portal, Some(&*session), denied, Instant::now()).await;
