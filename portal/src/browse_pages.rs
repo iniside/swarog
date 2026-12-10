@@ -60,10 +60,9 @@ pub(crate) fn failed(portal: &Portal, session: Option<&Session>, error: &BrowseE
         BrowseError::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, StateKind::Unavailable),
         BrowseError::Failed(_) => (StatusCode::INTERNAL_SERVER_ERROR, StateKind::Failed),
         BrowseError::PastCut => (StatusCode::NOT_FOUND, StateKind::PastCut),
-        BrowseError::Empty => (StatusCode::OK, StateKind::Empty),
     };
     match error {
-        BrowseError::PastCut | BrowseError::Empty => tracing::info!("a Lore page answered: {error}"),
+        BrowseError::PastCut => tracing::info!("a Lore page answered: {error}"),
         _ => tracing::warn!("a Lore page failed: {error}"),
     }
     state_page(portal, session, kind, status)
@@ -191,10 +190,15 @@ impl Opened<'_> {
         RepoView::new(&self.listed, &self.branches, &portal.config.clone_host)
     }
 
-    /// The quick start of a repository nothing was pushed to (its default branch names no
-    /// revision): the page every Files tab path answers there, with the repository's header and tabs.
-    fn empty(&self, portal: &Portal, session: Option<&Session>) -> Option<Built> {
+    /// Whether nothing was pushed to the repository: its default branch names no revision.
+    fn unpushed(&self) -> bool {
         unpushed(&self.default_branch.latest)
+    }
+
+    /// The quick start of a repository nothing was pushed to ([`Opened::unpushed`]): the page every
+    /// Files tab path answers there, with the repository's header and tabs, before any tree request.
+    fn empty(&self, portal: &Portal, session: Option<&Session>) -> Option<Built> {
+        self.unpushed()
             .then(|| Built::Empty(pages::empty(user(session), self.view(portal), &portal.config.clone_host)))
     }
 
@@ -202,11 +206,12 @@ impl Opened<'_> {
     /// last revision. Every tree request of a page names the revision the default branch's `latest`
     /// named when the page opened it, so a push between two requests cannot hand a later one another
     /// tree: one whose own directory became a mount would stream the linked repository's links as
-    /// this one's. A branch nothing was pushed to names no revision, and loreserver refuses the tree
-    /// of a zeroed one: the repository is empty, [`BrowseError::Empty`], and no request is made.
+    /// this one's. loreserver refuses the tree of a zeroed revision, and every Files tab path answers
+    /// [`Opened::empty`] before it asks for one: a query of an unpushed branch is a bug, refused as
+    /// [`BrowseError::Failed`] with no request made.
     fn query(&self, folder: &Reached) -> Result<TreeQuery, BrowseError> {
-        if unpushed(&self.default_branch.latest) {
-            return Err(BrowseError::Empty);
+        if self.unpushed() {
+            return Err(BrowseError::Failed("a tree query of a default branch nothing was pushed to".into()));
         }
         Ok(TreeQuery {
             revision: self.default_branch.latest.clone(),

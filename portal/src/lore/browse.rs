@@ -37,10 +37,6 @@ pub(crate) enum BrowseError {
     /// [`crate::lore::SCAN_TIME`]: the folder is too large to search (D12 Q24).
     #[error("past the cut")]
     PastCut,
-    /// The default branch names no revision, nothing having been pushed to it: the empty-repository
-    /// page, answered with no tree request.
-    #[error("the repository is empty")]
-    Empty,
 }
 
 /// [`BrowseError::NotFound`], with `why` in the journal: the page names no cause, the log must.

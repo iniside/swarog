@@ -236,7 +236,9 @@ pub(crate) struct EmptyPage {
     /// `lore login` takes the server URL as its one positional argument; the CLI dials loreserver
     /// by the clone host and refuses an `https://` URL (docs/reference/lore.md, Install and login).
     login: String,
-    /// The folder `lore clone` with no path clones into: the URL's last segment.
+    /// The folder `lore clone` with no path clones into: the URL's last segment. Neither it nor the
+    /// clone command is quoted: loreserver's create and rename take only ASCII alphanumerics, `/`,
+    /// `-`, `_` and `.` (lore-revision `repository::is_valid_name`).
     folder: String,
 }
 
@@ -592,7 +594,7 @@ pub(crate) fn file_asset(input: FileInput<'_>, reason: &'static str, lock: LockV
 pub(crate) struct StatePage {
     title: &'static str,
     user: Option<User>,
-    /// "denied" (not found, too large to search), "err" (unavailable or failed), "empty".
+    /// "denied" (not found, too large to search) or "err" (unavailable or failed).
     kind: &'static str,
     heading: &'static str,
     detail: &'static str,
@@ -625,9 +627,6 @@ pub(crate) fn state(user: Option<User>, kind: StateKind) -> StatePage {
         StateKind::Failed => {
             ("err", "Could not load this page", "The request failed. Try again, or ask a lead if it persists.", true)
         }
-        StateKind::Empty => {
-            ("empty", "This repository is empty", "Nothing has been pushed to its default branch yet.", false)
-        }
         StateKind::PastCut => (
             "denied",
             "This folder is too large to search",
@@ -648,8 +647,6 @@ pub(crate) enum StateKind {
     /// [`crate::lore::SCAN_BOUND`] messages or within [`crate::lore::SCAN_TIME`] either: the
     /// folder is too large to search.
     PastCut,
-    /// The default branch names no revision: nothing was pushed to the repository.
-    Empty,
 }
 
 #[cfg(test)]

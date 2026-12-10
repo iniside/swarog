@@ -304,7 +304,6 @@ async fn permission_denied_and_not_found_are_not_found_and_unavailable_is_the_re
                 BrowseError::Unavailable(_) => "retry",
                 BrowseError::Failed(_) => "failed",
                 BrowseError::PastCut => "past the cut",
-                BrowseError::Empty => "empty",
             };
             assert_eq!(shown, page, "{code:?}");
         }

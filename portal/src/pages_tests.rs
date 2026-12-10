@@ -364,7 +364,6 @@ fn the_state_pages_say_what_failed_and_the_shell_has_the_account_menu() {
         (StateKind::Unavailable, "Lore is not answering", true),
         (StateKind::Failed, "Could not load this page", true),
         (StateKind::PastCut, "This folder is too large to search", false),
-        (StateKind::Empty, "This repository is empty", false),
     ] {
         let page = render("state.html", &pages::state(user(), kind));
         assert!(page.contains(heading), "{page}");
