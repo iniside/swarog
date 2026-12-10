@@ -39,6 +39,13 @@ phase gets its own plan with research, one review and approval before any dispat
      contracts `api/tracker/{api,events,rpc}`.
   6. Duplicate check in F1 = `tsvector` + `pg_trgm` in schema `tracker`; embeddings later.
   7. Phases F1-F5 below.
+- 2026-12-10, later (owner: "zebysmy sie tu nie zakopali w jakis pozniej totalny refactor"):
+  documents (research, plans) link to issues and roadmap items where it makes sense; work
+  that needs no plan gets none; one plan can fix several issues; commits (Lore now, git
+  later) link to plans and issues the same way; the portal aggregates these links (an
+  issue shows its state and the linked documents and commits; a plan shows the issues it
+  covers and how many are done). Consequence: **one generic link model from F1.1**, so
+  F2/F3 add object kinds, never a new link table or a link migration.
 
 **Explicit exclusions:** MCP server; a workflow engine or transition rules; hard-coded
 enums for types/areas/flags/priorities; free labels; a client/service principal on gateway
@@ -121,8 +128,16 @@ Phase plans F1.x run in order; F2-F5 each get a plan after F1 lands.
 - Schema `tracker`: projects (key, name, visibility, optional repository_id), per-project
   areas, global vocabulary tables (types, flags, priorities) with archive instead of
   delete, items (project, number, type, state, priority, area, flags, owner, delegate,
-  title, body, `tsvector` + trigram indexes), comments, links (directed edges only,
-  inverse served as a view), history (who, when, field, from, to). Default vocabulary
+  title, body, `tsvector` + trigram indexes), comments, history (who, when, field, from,
+  to), and **one generic links table**: directed edge (from object, link kind, to object),
+  many-to-many, inverse served by query. An object is `(kind, id)` where kind is a fixed
+  code list that grows by phase: `item` in F1, `milestone` in F2, `document` in F3;
+  plus **external references** `lore-revision` (repository id + revision, F1) and
+  `git-commit` (remote + sha, when git support lands), stored as plain values, never
+  resolved or FK'd on write. Link kinds are a fixed list in code with per-kind allowed
+  endpoint pairs (e.g. `blocks`/`duplicates` item→item, `implemented-by` item→commit,
+  `addresses` document→item, `discovered-from`, `originates-from`); a new kind or
+  endpoint pair is an additive code change. Default vocabulary
   seeded in `migrate` from the 2026-12-06 research.
 - authz: declare kind `tracker` (resource = project) with actions read, write, decide,
   admin and default roles at `start` like lore. `requires()` = authz and accounts
@@ -161,6 +176,8 @@ Phase plans F1.x run in order; F2-F5 each get a plan after F1 lands.
 - Durable events: none published in F1 (no consumer until F4); the `player.deleted`
   subscription from F1.1 is the only event wiring. Claim atomicity is proven in sequential
   unit tests, not splitproof.
+- Link ops take any allowed endpoint pair, so `link SWG-12 lore:<repo>@<rev>` works from
+  F1; list ops can filter by "linked to X" so aggregation needs no new op shape later.
 - Why after F1.1: needs the schema; before the CLI and portal, which only call these ops.
 - Lane: core-implementer, top tier; split into steps per op group in its plan.
 
@@ -189,7 +206,8 @@ Phase plans F1.x run in order; F2-F5 each get a plan after F1 lands.
   both touch `portal/src/session.rs`, `shell.html` and the portal policy.
 - Mockups first in `UILayout/portal/`. Then `portal/src/tracker_pages.rs`: top-level
   "Tracker" nav (project list), item list with filters, item detail (fields, history,
-  links, comments), create and comment forms (CSRF), state change, project settings
+  links grouped by kind, including linked Lore commits shown as links to the portal's
+  revision page, comments), create and comment forms (CSRF), state change, project settings
   (areas, visibility); Issues tab on a repo whose project links it; anonymous browsing of
   public projects through the F1.2 `auth = "none"` ops with the portal API key alone
   (not `PORTAL_PUBLIC_CLIENT_ID`, which would be a client principal). Portal-side serde types, `fake_gateway` routes, 422
@@ -209,8 +227,13 @@ Phase plans F1.x run in order; F2-F5 each get a plan after F1 lands.
   the owner; merge = state `duplicate` + link, moving links and comments.
 
 ### F3 Documents
-- Plans, research and reference as first-class objects with types from the vocabulary,
-  typed links to items and to Lore revisions; portal Docs tab; CLI `doc` commands.
+- Plans, research and reference as first-class objects (object kind `document` in the F1
+  link table, no new link mechanism) with types from the vocabulary; optional, never
+  required for an item. One document can address many items. Portal Docs tab; a document
+  page aggregates its items (state counts, done/total) and their commits; an item page
+  lists its documents. CLI `doc` commands.
+- Open for the F3 plan: automatic commit linking (e.g. a commit trailer naming
+  `SWG-12` read from `lore.*` events) vs only explicit links; F1 has explicit links.
 
 ### F4 Discussions and notifications
 - Discussions (threads not tied to an item); `tracker.*` durable events consumed by
