@@ -1,6 +1,6 @@
 # Conformance
 
-Last updated: 2026-12-02
+Last updated: 2026-12-10
 
 ## In progress
 
@@ -40,6 +40,16 @@ _None._
   without a domain cap passes. Fix: derive the
   expected set from the module manifests' form fields.
   Source: docs/plans/2026-11-24-2128-accounts-browser-login-plan.md, owner decision 11 (2026-11-26).
+
+### Known limits (lore-portal-review step 3)
+
+- [ ] **The contract golden does not record response shapes**
+  `docs/reference/contract-golden/contracts.txt` (written by `topiccheck contract-golden`) has `rpc-arg`, `rpc-body`,
+  `rpc` and `wire` lines only, so renaming or removing a field of an op's `Ok` type (for example
+  `reviewapi::MergeRequestPage.counts` or `StateCounts`, which the portal reads) passes every golden; only the
+  advisory public-api baseline shows it. Fix: emit `rpc-ret` lines (field paths and types of each `#[http]`
+  method's `Ok` type) from the same trait data the `rpc-body` lines use, for every module. Owner, 2026-12-10:
+  deferred to later tooling work.
 
 ### Known limits (authz-admin-page step 4b)
 

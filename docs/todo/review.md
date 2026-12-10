@@ -46,6 +46,19 @@ _None._
   unpaged. Their number is bounded by the repository's readers. Owner decision (2026-12-02): no Conflict on
   `review`; page the reviewer list in `get` if it ever matters.
 
+### Known limits (lore-portal-review step 3)
+
+- [ ] **The unfiltered cross list sorts the whole table**
+  A caller with global `read` and no other filter lists with no WHERE and `ORDER BY created_at DESC, id DESC`; no
+  index starts with `created_at`, so every page scans and sorts `review.merge_requests` (the state counts scan the
+  filtered set on every call anyway). Fix if it matters: an index on `(created_at DESC, id DESC)`. Owner,
+  2026-12-10: leave it.
+- [ ] **The readable-repository set is not capped**
+  An empty `repository` in `list` pages `resources_for` to the end and binds the whole set as one
+  `repository = ANY($1)` array (`modules/review/src/service.rs`, `readable_repositories`), so a player with grants
+  on very many repositories (no global `read`) gets a slower list. A cap needs a decision on what to answer past
+  it. Owner, 2026-12-10: leave it.
+
 ### Known limits (lore-portal-review step 2)
 
 - [ ] **The added-column list is kept by hand**
