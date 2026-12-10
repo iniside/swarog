@@ -25,6 +25,7 @@
         <a class="tab{% if tab is not defined %} on{% endif %}" href="{{ repo.href }}">Files</a>
         <a class="tab{% if tab is defined and tab == "history" %} on{% endif %}" href="{{ repo.href }}/history">History</a>
         <a class="tab{% if tab is defined and tab == "branches" %} on{% endif %}" href="{{ repo.href }}/branches">Branches <span class="count">{{ repo.branches }}</span></a>
+        <a class="tab{% if tab is defined and tab == "merge-requests" %} on{% endif %}" href="{{ repo.href }}/merge-requests">Merge requests{% if repo.merge_requests is not none %} <span class="count">{{ repo.merge_requests }}</span>{% endif %}</a>
         {%- if repo.settings %}
         <a class="tab{% if tab is defined and tab == "settings" %} on{% endif %}" href="{{ repo.href }}/settings">Settings</a>
         {%- endif %}

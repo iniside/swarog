@@ -15,6 +15,7 @@ use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::thin_client::v1::{NodeType, TreeNode};
 use serde::{Deserialize, Serialize};
 
+use crate::gateway::review::ListFilter;
 use crate::gateway::Lock;
 use crate::lore::browse::{self, not_found, BrowseError, Repo};
 use crate::lore::content::Content;
@@ -127,12 +128,25 @@ pub(crate) struct Opened<'a> {
     visibility_known: bool,
     pub(crate) branches: Listing<Branch>,
     pub(crate) default_branch: Branch,
+    /// What the Merge requests tab counts.
+    pub(crate) merge_requests: Option<i64>,
 }
 
+/// [`open_counting`] with the Merge requests tab's count read.
 pub(crate) async fn open<'a>(
     portal: &'a Portal,
     session: Option<&Session>,
     id: &str,
+) -> Result<Opened<'a>, BrowseError> {
+    open_counting(portal, session, id, true).await
+}
+
+/// Opens repository `id` for one page; `count` reads the open merge requests its Merge requests tab counts.
+pub(crate) async fn open_counting<'a>(
+    portal: &'a Portal,
+    session: Option<&Session>,
+    id: &str,
+    count: bool,
 ) -> Result<Opened<'a>, BrowseError> {
     let Some(id) = RepositoryId::parse(id) else {
         tracing::warn!("the repository id {id:?} in the URL is not a repository id");
@@ -148,6 +162,7 @@ pub(crate) async fn open<'a>(
         );
         return Err(BrowseError::NotFound);
     };
+    let hex = id.hex();
     let repo = Repo::open(portal, session, id, Instant::now()).await?;
     // A row of a repository lore keeps no default branch for (a CLI or admin create): loreserver's record names it.
     if listed.default_branch.is_empty() {
@@ -155,9 +170,29 @@ pub(crate) async fn open<'a>(
         listed.description = record.description;
         listed.default_branch = record.default_branch;
     }
-    let branches = repo.branches().await?;
+    let counted = async {
+        match session {
+            Some(session) if count => open_merge_requests(portal, session, &hex).await,
+            _ => None,
+        }
+    };
+    let (branches, merge_requests) = tokio::join!(repo.branches(), counted);
+    let branches = branches?;
     let default_branch = repo.branch(BranchQuery::Name(listed.default_branch.clone())).await?;
-    Ok(Opened { repo, known, listed, visibility_known, branches, default_branch })
+    Ok(Opened { repo, known, listed, visibility_known, branches, default_branch, merge_requests })
+}
+
+/// The open merge requests of repository `hex` the session's user may read (`review.list`); none when the read fails.
+async fn open_merge_requests(portal: &Portal, session: &Session, hex: &str) -> Option<i64> {
+    let token = session.login.lock().await.access_token.clone();
+    let filter = ListFilter { repository: hex, state: "open", ..ListFilter::default() };
+    match portal.gateway.review(&token).list(&filter, "", 1).await {
+        Ok(page) => Some(page.counts.open),
+        Err(error) => {
+            tracing::warn!("the open merge requests of a repository could not be counted: {error}");
+            None
+        }
+    }
 }
 
 impl Opened<'_> {
@@ -188,7 +223,9 @@ impl Opened<'_> {
     }
 
     pub(crate) fn view(&self, portal: &Portal) -> RepoView {
-        RepoView::new(&self.listed, &self.branches, &portal.config.clone_host)
+        let mut view = RepoView::new(&self.listed, &self.branches, &portal.config.clone_host);
+        view.merge_requests = self.merge_requests;
+        view
     }
 
     /// Whether nothing was pushed to the repository: its default branch names no revision.

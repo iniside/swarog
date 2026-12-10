@@ -12,7 +12,7 @@ use crate::lore::{ListedRepository, Listing, Tree, TreeEntry, LISTING_CAP};
 use crate::views::{initials, User};
 
 /// The page templates, registered next to the shell and the sign-in page.
-pub(crate) const TEMPLATES: [(&str, &str); 13] = [
+pub(crate) const TEMPLATES: [(&str, &str); 16] = [
     ("repositories.html", include_str!("templates/repositories.html")),
     ("repo.html", include_str!("templates/repo.html")),
     ("repo-files.html", include_str!("templates/repo-files.html")),
@@ -26,6 +26,9 @@ pub(crate) const TEMPLATES: [(&str, &str); 13] = [
     ("state.html", include_str!("templates/state.html")),
     ("repo-new.html", include_str!("templates/repo-new.html")),
     ("repo-settings.html", include_str!("templates/repo-settings.html")),
+    ("merge-request-lists.html", include_str!("templates/merge-request-lists.html")),
+    ("merge-requests.html", include_str!("templates/merge-requests.html")),
+    ("repo-merge-requests.html", include_str!("templates/repo-merge-requests.html")),
 ];
 
 /// `bytes` as "412 B", "0.4 KB", "96.4 MB", "412 MB".
@@ -208,6 +211,8 @@ pub(crate) struct RepoView {
     clone: String,
     /// The caller holds `admin` or `owner` there: the Settings tab is drawn.
     settings: bool,
+    /// The open merge requests the Merge requests tab counts; none when unknown (no session, or the read failed).
+    pub(crate) merge_requests: Option<i64>,
 }
 
 impl RepoView {
@@ -222,6 +227,7 @@ impl RepoView {
             branches: if branches.cut { format!("{count}+") } else { count.to_string() },
             clone: format!("lore clone lore://{clone_host}/{}", repo.name),
             settings: repo.manages(),
+            merge_requests: None,
         }
     }
 }

@@ -4,6 +4,8 @@
 //! Each call carries the portal's API key as `X-Api-Key` and, but for `lore.publicList` and `lore.publicLocks`, the signed-in
 //! user's access token as its bearer; neither ever reaches a log or an error's text. An answer's status maps to an [`OpError`].
 
+use std::collections::HashMap;
+
 use reqwest::header::{HeaderValue, AUTHORIZATION};
 use reqwest::StatusCode;
 use serde::de::DeserializeOwned;
@@ -17,7 +19,7 @@ use crate::reasons::REASON_TEXT;
 
 #[expect(dead_code, reason = "no page reads the inbox ops yet")]
 pub(crate) mod inbox;
-#[expect(dead_code, reason = "no page reads the review ops yet")]
+#[expect(dead_code, reason = "only the merge request lists read the review ops yet; Steps 9-11 read the rest")]
 pub(crate) mod review;
 
 /// The header the gateway reads the API key from.
@@ -242,6 +244,15 @@ impl Gateway {
             entry.public = true;
         }
         Ok(listing)
+    }
+
+    /// The names of the repositories on the first `lore.list` page ([`LIST_PAGE`] rows) of the user whose access
+    /// token is `bearer`, by id, and whether the list goes on past it.
+    pub(crate) async fn repository_names(&self, bearer: &str) -> Result<(HashMap<String, String>, bool), OpError> {
+        let body = serde_json::json!({ "cursor": "", "limit": LIST_PAGE });
+        let page: RepositoryPage = self.call("lore/repositories/list", Some(bearer), &body).await?;
+        let names = page.repositories.into_iter().map(|r| (r.id, r.name)).collect();
+        Ok((names, !page.next.is_empty()))
     }
 
     /// The pages of the list op at `path` read to the end, as the user whose access token is

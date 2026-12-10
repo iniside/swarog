@@ -1,0 +1,17 @@
+{% extends "repo.html" %}
+{% block head %}
+  {{- super() }}
+  <style>
+    .mr-title { font-weight: 500; color: var(--text); }
+    .mr-sub { font-size: 11.5px; color: var(--text-3); margin-top: 1px; }
+    .tbl td.mr { padding-top: 6px; padding-bottom: 6px; height: auto; white-space: normal; }
+    .lbl-chip { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 9px; font-size: 11px; font-weight: 500; border: 1px solid var(--border); color: var(--text-2); background: var(--panel-2); }
+    .seg a { display: inline-flex; align-items: center; background: var(--panel); padding: 0 10px; height: 26px; color: var(--text-2); border-right: 1px solid var(--border); text-decoration: none; }
+    .seg a:last-child { border-right: 0; }
+    .seg a.on { background: var(--selected); color: var(--accent-fg); font-weight: 500; }
+  </style>
+{% endblock %}
+{% block crumb_tail %}<span class="cur">Merge requests</span>{% endblock %}
+{% block body %}
+{% include "merge-request-lists.html" %}
+{%- endblock %}

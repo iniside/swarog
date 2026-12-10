@@ -1,0 +1,46 @@
+      <div class="panel">
+        <div class="tabs">
+          {%- for t in lists.tabs %}
+          <a class="tab{% if t.on %} on{% endif %}" href="{{ t.href }}">{{ t.label }} <span class="count">{{ t.count }}</span></a>
+          {%- endfor %}
+        </div>
+        {%- if lists.who %}
+        <div class="tbl-toolbar">
+          <div class="seg">{% for w in lists.who %}<a{% if w.on %} class="on"{% endif %} href="{{ w.href }}">{{ w.label }}{% if w.count is not none %} {{ w.count }}{% endif %}</a>{% endfor %}</div>
+        </div>
+        {%- endif %}
+        <div class="panel-body flush">
+          {%- if lists.rows %}
+          <table class="tbl">
+            <thead><tr><th>Merge request</th><th>Author</th><th style="text-align: right">Comments</th><th>Updated</th></tr></thead>
+            <tbody>
+              {%- for row in lists.rows %}
+              <tr><td class="mr"><div class="row" style="gap: 8px"><a class="mr-title" href="{{ row.href }}">{{ row.title }}</a>{% if row.draft %}<span class="badge plain">draft</span>{% endif %}{% for label in row.labels %}<span class="lbl-chip">{{ label }}</span>{% endfor %}</div><div class="mr-sub">{% if row.repository %}<span class="mono">{{ row.repository }}</span> · {% endif %}<span class="mono">!{{ row.id }}</span> · <span class="ref">{{ row.source }}</span> → <span class="ref">{{ row.target }}</span></div></td><td>{% if row.author %}<span class="user-cell"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ row.initials }}</span>{{ row.author }}</span>{% else %}<span class="dim">—</span>{% endif %}</td><td style="text-align: right">{{ row.comments }}</td><td>{{ row.updated }}</td></tr>
+              {%- endfor %}
+            </tbody>
+          </table>
+          {%- else %}
+          <div class="state compact"><div class="state-title">No {{ lists.state }} merge requests</div></div>
+          {%- endif %}
+        </div>
+        <div class="tbl-foot">Showing {{ lists.rows | length }} of {{ lists.total }} {{ lists.state }}{% if lists.place %} in <span class="mono">{{ lists.place }}</span>{% endif %}.<div class="pager">{% if lists.newer %}<a class="btn sm" href="{{ lists.newer }}">Newer</a>{% else %}<button class="btn sm" type="button" disabled>Newer</button>{% endif %}{% if lists.older %}<a class="btn sm" href="{{ lists.older }}">Older</a>{% else %}<button class="btn sm" type="button" disabled>Older</button>{% endif %}</div></div>
+      </div>
+      {%- if lists.merged is not none %}
+      <div class="panel" style="margin-top: 12px">
+        <div class="panel-head"><div class="panel-title">Recently merged</div><div class="panel-meta">Merged tab, first rows</div></div>
+        <div class="panel-body flush">
+          {%- if lists.merged %}
+          <table class="tbl">
+            <thead><tr><th>Merge request</th><th>Merged by</th><th>Merge revision</th><th>Merged</th></tr></thead>
+            <tbody>
+              {%- for row in lists.merged %}
+              <tr><td class="mr"><a class="mr-title" href="{{ row.href }}">{{ row.title }}</a><div class="mr-sub">{% if row.repository %}<span class="mono">{{ row.repository }}</span> · {% endif %}<span class="mono">!{{ row.id }}</span> · <span class="ref">{{ row.source }}</span> → <span class="ref">{{ row.target }}</span></div></td><td>{% if row.merged_by %}<span class="user-cell"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ row.merged_by_initials }}</span>{{ row.merged_by }}</span>{% else %}<span class="dim">—</span>{% endif %}</td><td>{% if row.revision %}<a class="mono" href="{{ row.revision_href }}">rev:{{ row.revision }}</a>{% else %}<span class="dim">—</span>{% endif %}</td><td>{{ row.merged }}</td></tr>
+              {%- endfor %}
+            </tbody>
+          </table>
+          {%- else %}
+          <div class="state compact"><div class="state-title">No merged merge requests</div></div>
+          {%- endif %}
+        </div>
+      </div>
+      {%- endif %}

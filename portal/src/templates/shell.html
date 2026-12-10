@@ -29,6 +29,13 @@
         <a class="nav-item active" href="/"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h12a2 2 0 0 1 2 2v16H7a2 2 0 0 1-2-2z"></path><path d="M5 19a2 2 0 0 1 2-2h12"></path></svg>Repositories</a>
         {%- endblock %}
       </div>
+      {%- if user %}
+      <div class="nav-section">
+        <div class="nav-title">Merge requests</div>
+        <a class="nav-item{% if nav is defined and nav == "review" %} active{% endif %}" href="/merge-requests?tab=open&amp;who=review"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2"></circle><circle cx="6" cy="18" r="2"></circle><circle cx="18" cy="18" r="2"></circle><path d="M6 8v8"></path><path d="M18 16V9a3 3 0 0 0-3-3h-4"></path></svg>Review requested</a>
+        <a class="nav-item{% if nav is defined and nav == "mine" %} active{% endif %}" href="/merge-requests?tab=open&amp;who=mine"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0 1 16 0"></path></svg>Mine</a>
+      </div>
+      {%- endif %}
     </nav>
     {%- if user %}
     <div class="sidebar-foot">
