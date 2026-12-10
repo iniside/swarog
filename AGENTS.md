@@ -26,7 +26,8 @@ Read this file and `.agents/adapters/claude.md` first. Before each concrete
 action, load every authority named by its matching row. Classify only that
 next action; if it is unclear, keep it read-only and use the research row
 until it is classified. Reuse authorities already read this session when
-their files have not changed. `.agents/README.md` maps the files.
+their files have not changed. Area rules in `.claude/rules/` load by path;
+`.agents/adapters/antigravity.md` maps the same rules for Antigravity.
 
 | Action | Required authority |
 | --- | --- |
