@@ -420,6 +420,9 @@ with the public client token (an anonymous visitor, or a signed-in player with n
   Files changed tab); no page renders a per-file id and that tab targets a file only with a line, so the file is shown in
   the row text, not scrolled to.
 
+- Errata (2026-12-10, owner): order after Step 13 is Step 16 (Hetzner deploy, owner looks at the portal) first, then the
+  workspace suite, Step 14 (splitproof), Step 15.
+
 ### Step 14: Split proof of the new ops
 
 - (a) `tools/splitproof/src/review_checks.rs`, `tools/splitproof/src/lore_player_checks.rs`.
