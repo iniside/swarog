@@ -29,20 +29,20 @@ use crate::lore::history::DIFF_CAP;
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
 use crate::{router, Portal};
 
-const REPO: &str = "0123456789abcdef0123456789abcdef";
-const OTHER: &str = "fedcba9876543210fedcba9876543210";
+pub(crate) const REPO: &str = "0123456789abcdef0123456789abcdef";
+pub(crate) const OTHER: &str = "fedcba9876543210fedcba9876543210";
 const BOB: &str = "player-bob";
 const BOB_HANDLE: &str = "Bob#5678";
 
-struct Fixture {
+pub(crate) struct Fixture {
     _issuer: FakeIssuer,
     app: Router,
     session: Arc<Session>,
     cookie: String,
-    gateway: FakeGateway,
-    lore: FakeLore,
+    pub(crate) gateway: FakeGateway,
+    pub(crate) lore: FakeLore,
     /// The player's open merge request in `REPO`, Bob its approving reviewer.
-    mine: String,
+    pub(crate) mine: String,
     /// Bob's open merge request in `REPO`.
     theirs: String,
     /// Bob's open merge request in `OTHER`.
@@ -70,7 +70,7 @@ fn lore() -> FakeLore {
     fake
 }
 
-async fn fixture() -> Fixture {
+pub(crate) async fn fixture() -> Fixture {
     let fake = lore();
     let issuer = FakeIssuer::start().await;
     let gateway = FakeGateway::over(&fake);
@@ -105,7 +105,7 @@ async fn fixture() -> Fixture {
 }
 
 /// `text` as the templates' HTML escaping writes it into an attribute.
-fn escaped(text: &str) -> String {
+pub(crate) fn escaped(text: &str) -> String {
     text.replace('/', "&#x2f;")
 }
 
@@ -131,7 +131,7 @@ impl Fixture {
         (status, body)
     }
 
-    async fn page(&self, path: &str) -> (StatusCode, String) {
+    pub(crate) async fn page(&self, path: &str) -> (StatusCode, String) {
         self.send(Request::get(path), Body::empty()).await
     }
 
@@ -162,7 +162,7 @@ impl Fixture {
         self.page(&location).await
     }
 
-    fn path(&self, mr: &str) -> String {
+    pub(crate) fn path(&self, mr: &str) -> String {
         format!("/r/{REPO}/mr/{mr}")
     }
 
@@ -410,7 +410,7 @@ fn linked_conflict(path: &str) -> RevisionDiffResponse {
     RevisionDiffResponse { payload: Some(Payload::Conflict(DiffConflict { change_from: Some(change(1)), change_to: Some(change(0)) })) }
 }
 
-fn change(path: &str) -> RevisionDiffResponse {
+pub(crate) fn change(path: &str) -> RevisionDiffResponse {
     RevisionDiffResponse { payload: Some(Payload::Change(DiffChange { path: path.to_string(), ..Default::default() })) }
 }
 
@@ -419,7 +419,7 @@ fn lock(path: &str, owner: (&str, &str)) -> Value {
 }
 
 impl Fixture {
-    fn set(&self, mr: &str, field: &str, value: Value) {
+    pub(crate) fn set(&self, mr: &str, field: &str, value: Value) {
         let mut state = self.gateway.state.lock().unwrap();
         state.reviews.merge_requests.iter_mut().find(|m| m["id"] == mr).unwrap()[field] = value;
     }
@@ -683,11 +683,11 @@ async fn a_branch_name_no_shell_reads_safely_prints_a_note_in_place_of_the_comma
 }
 
 /// The signature of revision `n` of the test graph.
-fn sig(n: u8) -> Bytes {
+pub(crate) fn sig(n: u8) -> Bytes {
     Bytes::from(vec![n; 32])
 }
 
-fn sig_hex(n: u8) -> String {
+pub(crate) fn sig_hex(n: u8) -> String {
     crate::pages_history::hex(&sig(n))
 }
 
@@ -709,7 +709,7 @@ impl Fixture {
     }
 
     /// `mine`'s source branch, its head at revision `head`, forked from the branch `parent` at revision `fork`.
-    fn source(&self, head: u8, fork: Option<(&'static [u8], u8)>) {
+    pub(crate) fn source(&self, head: u8, fork: Option<(&'static [u8], u8)>) {
         let stack = fork.map(|(parent, at)| BranchPoint { branch_id: Bytes::from_static(parent), revision_signature: sig(at) });
         self.lore.state.lock().unwrap().branches.push(Branch {
             id: Bytes::from_static(b"mine-id"),
@@ -729,7 +729,7 @@ impl Fixture {
 }
 
 /// The tab bar of a merge request page.
-fn tabs(body: &str) -> &str {
+pub(crate) fn tabs(body: &str) -> &str {
     let start = body.find(r#"<div class="tabs""#).expect("the page has its tabs");
     &body[start..start + body[start..].find("</div>").unwrap()]
 }

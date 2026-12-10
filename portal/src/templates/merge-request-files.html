@@ -1,0 +1,114 @@
+{% extends "shell.html" %}
+{% block head %}
+  <style>
+    .mr-id { font-family: var(--font-mono); color: var(--text-3); font-size: 12px; }
+    .ref { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
+    .mr-head h1 { font-size: 18px; letter-spacing: -.01em; }
+    .small { font-size: 12px; }
+    .dv tr.threads td { padding: 8px 14px; background: var(--surface-2); }
+    .above { padding: 8px 14px; border-bottom: 1px solid var(--border); }
+    .above .lbl { font-size: 12px; color: var(--text-3); margin-bottom: 6px; }
+  </style>
+{% endblock %}
+{% macro show_thread(thread) %}
+          <div class="thread{% if thread.resolved %} resolved{% endif %}" style="max-width: none">
+            {%- if thread.resolved %}<div class="thread-foot dim small" style="border-bottom: 1px solid var(--border)">Resolved</div>{% endif %}
+            {%- if thread.root %}
+            <div class="cmt"><span class="avatar" style="width: 24px; height: 24px; font-size: 11px">{{ thread.root.initials }}</span><div><div class="h"><b>{{ thread.root.author }}</b> · {{ thread.root.when }}{% if thread.root.file %} · on <span class="mono">{{ thread.root.file }}</span>{% if thread.root.line %} line {{ thread.root.line }}{% endif %}{% endif %}</div><div class="md">{{ thread.root.body | safe }}</div></div></div>
+            {%- endif %}
+            {%- for reply in thread.replies %}
+            <div class="cmt"><span class="avatar" style="width: 24px; height: 24px; font-size: 11px">{{ reply.initials }}</span><div><div class="h"><b>{{ reply.author }}</b> · {{ reply.when }}</div><div class="md">{{ reply.body | safe }}</div></div></div>
+            {%- endfor %}
+          </div>
+{%- endmacro %}
+{% block crumbs %}<a href="/merge-requests">Merge requests</a><span class="sep">/</span><a class="mono" href="{{ repo_href }}">{{ repo_name }}</a><span class="sep">/</span><a class="mono" href="{{ href }}">{{ head.id }}</a><span class="sep">/</span><span class="cur">Files changed</span>{% endblock %}
+{% block content %}
+      <div class="page-head mr-head">
+        <div class="grow">
+          <h1>{{ head.title }} <span class="mr-id" style="font-size: 16px">{{ head.id }}</span></h1>
+          <div class="row" style="margin-top: 6px; gap: 10px; font-size: 12.5px; color: var(--text-2)">
+            <span class="badge {{ head.badge }}">{{ head.state }}</span>
+            <span class="user-cell"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ head.initials }}</span>{{ head.author }}</span> wants to merge <span class="ref">{{ head.source }}</span> into <span class="ref">{{ head.target }}</span>
+            <span class="dim">· opened {{ head.opened }}</span>
+          </div>
+        </div>
+      </div>
+      {% include "merge-request-tabs.html" %}
+      {%- if failed %}
+      <div class="banner err" style="margin-bottom: 12px"><div class="grow">The changes could not be read right now. Try again later.</div></div>
+      {%- else %}
+      {%- if fork_unknown %}
+      <div class="banner info">The fork point of <span class="ref">{{ head.source }}</span> from <span class="ref">{{ head.target }}</span> is unknown: the changes are compared with the revision the merge request was opened on.</div>
+      {%- endif %}
+      {%- if cut %}
+      <div class="banner warn">Only the first {{ cap }} changes are shown: the diff was cut at {{ cap }}.</div>
+      {%- endif %}
+      {%- if late %}
+      <div class="banner warn">Loreserver did not answer in time: {{ sections | length }} {{ "changed file is" if sections | length == 1 else "changed files are" }} diffed, the other {{ undiffed }} are only listed.</div>
+      {%- elif undiffed %}
+      <div class="banner info">Diffs are shown for the first {{ max_diffs }} changed files; the other {{ undiffed }} are only listed.</div>
+      {%- endif %}
+      {%- if more_comments %}
+      <div class="banner info">Only the threads on the first page of comments are shown here.</div>
+      {%- endif %}
+      {%- if elsewhere %}
+      <div class="panel" aria-label="Threads on files not shown">
+        <div class="panel-head"><div class="panel-title">Threads on files with no diff shown</div></div>
+        <div class="panel-body">
+          {%- for thread in elsewhere %}{{ show_thread(thread) }}{% endfor %}
+        </div>
+      </div>
+      {%- endif %}
+      <div class="grid" style="grid-template-columns: 340px 1fr; gap: 16px; align-items: start">
+        <div class="panel">
+          <div class="panel-head"><div class="panel-title">Changed files</div><div class="panel-meta">{{ count }} {{ "file" if count == 1 else "files" }}{% if sections %} · <span class="chg"><span class="a">+{{ added }}</span> <span class="d">−{{ removed }}</span> lines</span>{% endif %}</div></div>
+          <div class="panel-body flush" style="padding: 4px 0">
+            {%- for file in files %}<div class="fl-row"><span class="st {{ file.status }}">{{ file.status }}</span><span class="p">{{ file.path }}</span><span class="chg"><span class="a">{{ file.add }}</span> <span class="d">{{ file.del }}</span></span><span></span></div>
+            {%- else %}
+            <div class="dim small" style="padding: 6px 12px">No files changed.</div>
+            {%- endfor %}
+          </div>
+        </div>
+        <div class="stack" style="gap: 14px">
+          {%- for diff in sections %}
+          <div class="dfile"><div class="dfile-head"><span class="st {{ diff.status }}">{{ diff.status }}</span><span class="path grow">{{ diff.path }}</span><span class="chg"><span class="a">{{ diff.add }}</span> <span class="d">{{ diff.del }}</span></span></div>
+            {%- if diff.outdated %}
+            <div class="above outdated"><div class="lbl">Outdated: on another revision of this file</div>{% for thread in diff.outdated %}{{ show_thread(thread) }}{% endfor %}</div>
+            {%- endif %}
+            {%- if diff.file_level %}
+            <div class="above file-level"><div class="lbl">On the whole file</div>{% for thread in diff.file_level %}{{ show_thread(thread) }}{% endfor %}</div>
+            {%- endif %}
+            {%- if diff.unplaced %}
+            <div class="above unplaced"><div class="lbl">On lines this diff does not show</div>{% for thread in diff.unplaced %}{{ show_thread(thread) }}{% endfor %}</div>
+            {%- endif %}
+            {%- if diff.kind == "text" %}
+            {%- if diff.hunks %}
+            <table class="dv">
+              {%- for hunk in diff.hunks %}
+              <tr class="hunk"><td colspan="4">{{ hunk.header }}</td></tr>
+              {%- for row in hunk.rows %}
+              <tr{% if row.kind != "ctx" %} class="{{ row.kind }}"{% endif %}><td class="o">{% if row.old is not none %}{{ row.old }}{% endif %}</td><td class="n">{% if row.new is not none %}{{ row.new }}{% endif %}</td><td class="s">{{ row.sign }}</td><td class="c">{{ row.text }}</td></tr>
+              {%- if row.threads %}
+              <tr class="threads"><td colspan="4">{% for thread in row.threads %}{{ show_thread(thread) }}{% endfor %}</td></tr>
+              {%- endif %}
+              {%- endfor %}
+              {%- endfor %}
+            </table>
+            {%- else %}
+            <div style="padding: 8px 14px" class="dim small">No line changes.</div>
+            {%- endif %}
+            {%- elif diff.kind == "asset" %}
+            <div class="adiff">
+              <div><div class="lbl">Before</div>{% if diff.before %}<dl class="props"><dt>Size</dt><dd>{{ diff.before.size or "unknown" }}</dd><dt>Content hash</dt><dd><span class="mono">{{ diff.before.hash }}</span></dd></dl>{% else %}<div class="dim small">Not present.</div>{% endif %}</div>
+              <div><div class="lbl">After</div>{% if diff.after %}<dl class="props"><dt>Size</dt><dd>{{ diff.after.size or "unknown" }}</dd><dt>Content hash</dt><dd><span class="mono">{{ diff.after.hash }}</span></dd></dl>{% else %}<div class="dim small">Not present.</div>{% endif %}</div>
+            </div>
+            <div style="padding: 8px 14px; border-top: 1px solid var(--border)" class="dim small">{{ diff.note }}</div>
+            {%- else %}
+            <div style="padding: 8px 14px" class="dim small">{{ diff.note }}</div>
+            {%- endif %}
+          </div>
+          {%- endfor %}
+        </div>
+      </div>
+      {%- endif %}
+{% endblock %}

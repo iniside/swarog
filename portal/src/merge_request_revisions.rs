@@ -10,6 +10,7 @@ use axum::extract::{Path, State};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Extension, Router};
+use lore_wire::lore::model::v1::Branch;
 use serde::Serialize;
 use tonic::codegen::Bytes;
 
@@ -62,10 +63,16 @@ struct Walk {
     forked: bool,
 }
 
-/// The source's history from its head: one read of each branch, for the fork point, and one history read.
-async fn walk(portal: &Portal, session: &Session, repository: RepositoryId, mr: &MergeRequest) -> Result<Walk, BrowseError> {
-    let head = unhex(&mr.source_head).ok_or_else(|| not_found(format_args!("source head {:?} is not hex", mr.source_head)))?;
-    let repo = Repo::open(portal, Some(session), repository, Instant::now()).await?;
+/// The source branch of a merge request, when it was read, and where it forked from the target branch.
+pub(crate) struct ForkPoint {
+    pub(crate) source: Option<Branch>,
+    /// The source's first stack entry when that entry is the target branch; none when it is another branch, there is
+    /// none or a branch could not be read.
+    pub(crate) fork: Option<Bytes>,
+}
+
+/// Where `mr`'s source branch forked from its target branch: one read of each branch.
+pub(crate) async fn fork_point(repo: &Repo<'_>, mr: &MergeRequest) -> ForkPoint {
     let (source, target) = tokio::join!(
         repo.branch(BranchQuery::Name(mr.source_branch.clone())),
         repo.branch(BranchQuery::Name(mr.target_branch.clone())),
@@ -84,10 +91,18 @@ async fn walk(portal: &Portal, session: &Session, repository: RepositoryId, mr: 
             None
         }
     };
+    ForkPoint { source: source.ok(), fork }
+}
+
+/// The source's history from its head: the fork point, then one history read.
+async fn walk(portal: &Portal, session: &Session, repository: RepositoryId, mr: &MergeRequest) -> Result<Walk, BrowseError> {
+    let head = unhex(&mr.source_head).ok_or_else(|| not_found(format_args!("source head {:?} is not hex", mr.source_head)))?;
+    let repo = Repo::open(portal, Some(session), repository, Instant::now()).await?;
+    let ForkPoint { source, fork } = fork_point(&repo, mr).await;
     let forked = fork.is_some();
     let query = HistoryQuery {
         // Without a fork point the walk goes from the source head along the source branch, as far as it reaches.
-        branch: if forked { None } else { source.ok().map(|branch| branch.id) },
+        branch: if forked { None } else { source.map(|branch| branch.id) },
         source: Some(Bytes::from(head)),
         target: fork,
         limit: HISTORY_PAGE,

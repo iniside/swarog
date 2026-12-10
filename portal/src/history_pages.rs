@@ -30,11 +30,11 @@ const PAGE: u32 = 30;
 const READS_AT_ONCE: usize = 4;
 /// How long one page waits for its diff pairs or branch details together; past it the page shows
 /// what was read and says so.
-const READS_TIME: Duration = Duration::from_secs(15);
+pub(crate) const READS_TIME: Duration = Duration::from_secs(15);
 
 /// The outputs of `reads`, at most [`READS_AT_ONCE`] in flight, in order, until all are done or
 /// `deadline` passes; `true` with them when it passed first.
-async fn gather<T>(
+pub(crate) async fn gather<T>(
     reads: Vec<impl Future<Output = T>>,
     deadline: tokio::time::Instant,
 ) -> (Vec<T>, bool) {
@@ -116,7 +116,7 @@ async fn history(
 
 /// What the repository answers for one side of a changed file; a failed read is logged and shown
 /// as unread, never failing the page.
-async fn read(repo: &Repo<'_>, address: Option<&Address>) -> Read {
+pub(crate) async fn read(repo: &Repo<'_>, address: Option<&Address>) -> Read {
     let Some(address) = address else { return Read::None };
     match repo.content(address.clone()).await {
         Ok(content) => Read::Content(content),

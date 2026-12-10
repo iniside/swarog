@@ -15,11 +15,12 @@ use crate::lore::content::Content;
 use crate::lore::history::{Diff, Divergence, DIFF_CAP};
 use crate::lore::linked::Link;
 use crate::lore::{ListedRepository, LISTING_CAP};
+use crate::merge_request_pages::Thread;
 use crate::pages::{ago, size, RepoView};
 use crate::views::{initials, User};
 
 /// The number a "cut at" note names for a diff.
-const DIFF_CAP_LABEL: &str = "1,000";
+pub(crate) const DIFF_CAP_LABEL: &str = "1,000";
 const _: () = assert!(DIFF_CAP == 1000, "the diff cut note names 1,000");
 const _: () = assert!(LISTING_CAP == 1000, "the branch cut note names 1,000");
 
@@ -218,19 +219,22 @@ fn content_size(content: &Content) -> u64 {
 }
 
 #[derive(Serialize)]
-struct DiffRow {
+pub(crate) struct DiffRow {
     /// "ctx", "add" or "del".
     kind: &'static str,
-    old: Option<usize>,
-    new: Option<usize>,
+    pub(crate) old: Option<usize>,
+    pub(crate) new: Option<usize>,
     sign: &'static str,
     text: String,
+    /// The review threads on this line: only the merge request Files changed page fills it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) threads: Vec<Thread>,
 }
 
 #[derive(Serialize)]
-struct Hunk {
+pub(crate) struct Hunk {
     header: String,
-    rows: Vec<DiffRow>,
+    pub(crate) rows: Vec<DiffRow>,
 }
 
 /// One side of a file the diff does not show line by line.
@@ -241,21 +245,21 @@ struct SideView {
 }
 
 #[derive(Serialize)]
-struct FileDiff {
+pub(crate) struct FileDiff {
     status: &'static str,
     path: String,
     add: String,
     del: String,
     /// "text", "asset", "unread", "large" (past a row cap) or "slow" (past the diff deadline).
     kind: &'static str,
-    hunks: Vec<Hunk>,
+    pub(crate) hunks: Vec<Hunk>,
     before: Option<SideView>,
     after: Option<SideView>,
     note: String,
 }
 
 #[derive(Serialize)]
-struct FileRow {
+pub(crate) struct FileRow {
     status: &'static str,
     path: String,
     add: String,
@@ -433,6 +437,7 @@ fn line_diff(old: &str, new: &str, deadline: Instant, max_rows: usize) -> LineDi
                     new: change.new_index().map(|i| i + 1),
                     sign,
                     text,
+                    threads: Vec::new(),
                 });
             }
         }
@@ -534,10 +539,18 @@ fn link_row(link: &Link, action: Action, known: &[ListedRepository]) -> LinkRow 
     }
 }
 
-/// The revision page: its header, the changed files and a diff of each of the first [`MAX_DIFFS`].
-pub(crate) fn revision(input: RevisionInput<'_>) -> RevisionPage {
-    let RevisionInput { user, repo, revision, diff, reads, late, deadline, known, now_ms } = input;
-    let changes = diff.map(file_changes).unwrap_or_default();
+/// What the diffs of a page come to: a diff of each change that was read, a row for every change and the lines added and
+/// removed in total.
+pub(crate) struct Diffs {
+    pub(crate) diffs: Vec<FileDiff>,
+    pub(crate) files: Vec<FileRow>,
+    pub(crate) added: usize,
+    pub(crate) removed: usize,
+}
+
+/// A diff of each of `changes` that has its two sides in `reads` (in order) and a row for each, the line diffs under
+/// [`MAX_FILE_ROWS`] each and [`MAX_PAGE_ROWS`] together and given up at `deadline`.
+pub(crate) fn diffs(changes: &[&DiffChange], reads: &[(Read, Read)], deadline: Instant) -> Diffs {
     let (mut diffs, mut added, mut removed, mut rows) = (Vec::new(), 0, 0, 0);
     let mut files = Vec::new();
     for (index, change) in changes.iter().enumerate() {
@@ -563,6 +576,14 @@ pub(crate) fn revision(input: RevisionInput<'_>) -> RevisionPage {
             }
         }
     }
+    Diffs { diffs, files, added, removed }
+}
+
+/// The revision page: its header, the changed files and a diff of each of the first [`MAX_DIFFS`].
+pub(crate) fn revision(input: RevisionInput<'_>) -> RevisionPage {
+    let RevisionInput { user, repo, revision, diff, reads, late, deadline, known, now_ms } = input;
+    let changes = diff.map(file_changes).unwrap_or_default();
+    let Diffs { diffs, files, added, removed } = diffs(&changes, &reads, deadline);
     let links = diff
         .map(|d| d.links.iter().map(|l| link_row(&l.link, l.action, known)).collect())
         .unwrap_or_default();

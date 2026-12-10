@@ -142,9 +142,9 @@ struct Comment {
 /// A thread: its root comment and the replies on this page. A reply whose root is on an earlier page is a thread
 /// without a root, never answerable from here.
 #[derive(Serialize)]
-struct Thread {
+pub(crate) struct Thread {
     root: Option<Comment>,
-    root_id: String,
+    pub(crate) root_id: String,
     replies: Vec<Comment>,
     resolved: bool,
     answerable: bool,
@@ -254,6 +254,11 @@ fn shown_comment(comment: &ReviewComment, repo_href: &str, now: u64) -> Comment 
         line: comment.line,
         body: markdown::render(&comment.body, repo_href, ""),
     }
+}
+
+/// The threads of `comments` (oldest first) as a page that takes no reply or resolve shows them.
+pub(crate) fn read_only_threads(comments: &[ReviewComment], repo_href: &str, now: u64) -> Vec<Thread> {
+    threads(comments, false, &Kept::default(), repo_href, now)
 }
 
 /// `comments` (oldest first) grouped by their thread root; only an unresolved thread with its root on this page of an open
@@ -660,4 +665,4 @@ async fn edit(
 
 #[cfg(test)]
 #[path = "merge_request_pages_tests.rs"]
-mod tests;
+pub(crate) mod tests;
