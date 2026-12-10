@@ -41,6 +41,20 @@ _None._
   expected set from the module manifests' form fields.
   Source: docs/plans/2026-11-24-2128-accounts-browser-login-plan.md, owner decision 11 (2026-11-26).
 
+### Known limits (lore-portal-review step 4)
+
+- [ ] **The payload golden does not list an enum field's values**
+  `reviewevents::Updated.change` is now `enum Change`, and its doc says a new variant is a new event version, but the
+  contract golden records only `payload.change:string` from one sample (`golden_samples` uses `Change::Reviewers`).
+  Adding a variant under the same version leaves `contracts.txt` unchanged; in the split an older consumer then fails to
+  decode the event. Fix: write enum fields as `payload.change:enum[edited,ready,reviewers]`, taken from the type, so a
+  new variant changes the golden. Owner, 2026-12-10: later.
+- [ ] **The conformance tool probes lengths only, so NUL refusals rest on prose**
+  Every policy basis that says "or holding a NUL" (`tools/conformance/src/policy.rs`, e.g. review.edit title, review.list
+  author/reviewer id) is backed by a unit test or by text, not by a `CapCase`; `conformance_edit_title_nul_rejected` is
+  named only in the basis, so renaming or deleting it leaves the gate green. Fix: a NUL probe kind in the `CapCase`
+  machinery that the tool runs. Owner, 2026-12-10: later.
+
 ### Known limits (lore-portal-review step 3)
 
 - [ ] **The contract golden does not record response shapes**
