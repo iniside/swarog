@@ -357,6 +357,13 @@ with the public client token (an anonymous visitor, or a signed-in player with n
   `/r/{id}/rev/{sig}`; the walk's `more` renders "N+".
 - (d) `[opus]` core-implementer. Tests: a thread on an added line, on a deleted line (`side old`), an outdated thread,
   the line form, viewed toggling, cut diff note.
+- Errata (2026-12-10): one agent cannot hold this step, so it runs as three sub-steps, each its own implementer and
+  review:
+  - **10a** the Revisions page and the page tabs.
+  - **10b** the Files changed page read-only (diff from the fork point, `line_diff`, threads attached by
+    `(file, side, line, revision)`, outdated threads, cut note).
+  - **10c** the forms (line comment via `?line=N&side=`, comment on file with line 0, Viewed per file and changed
+    since).
 
 ### Step 11: Compare and new merge request
 
