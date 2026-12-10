@@ -102,46 +102,18 @@
       <div class="panel" style="margin-top: 12px">
         <div class="tabs">
           <a class="tab on" href="#">Held by me <span class="count">3</span></a>
-          <a class="tab" href="#others">Held by others on my files <span class="count">2</span></a>
         </div>
-        <div class="bulkbar"><b>2 selected</b><span class="grow"></span><button class="btn sm" type="button">Clear selection</button><button class="btn sm primary" type="button">Release 2 locks</button></div>
         <div class="panel-body flush">
           <table class="tbl">
-            <thead><tr><th class="cb"><input type="checkbox" aria-label="Select all"></th><th>File</th><th>Branch</th><th>Merge request</th><th class="sorted">Locked</th><th class="act"></th></tr></thead>
+            <thead><tr><th>File</th><th>Branch</th><th>Merge request</th><th class="sorted">Locked</th></tr></thead>
             <tbody>
-              <tr class="stale-row"><td class="cb"><input type="checkbox" checked aria-label="Select Content/Audio/Frostreach_Audio.umap"></td><td><span class="mono">Content/Audio/Frostreach_Audio.umap</span> <span class="badge warn">stale</span><div class="dim small mono">ashfall-game · lock:L-2252</div></td><td><span class="ref">feature/frostreach-audio</span></td><td><span class=dim>None</span></td><td>16 d ago · WS-AIKO-01</td><td class="act"><button class="btn sm" type="button">Release lock</button></td></tr>
-              <tr><td class="cb"><input type="checkbox" checked aria-label="Select Characters/Warden/SK_Warden_Body.blend"></td><td><span class="mono">Characters/Warden/SK_Warden_Body.blend</span><div class="dim small mono">ashfall-art · lock:L-2284</div></td><td><span class="ref">main</span></td><td><span class="mr-id">!12</span> <a href="#">Warden body retopo</a></td><td>22 h ago · WS-AIKO-01</td><td class="act"><button class="btn sm" type="button">Release lock</button></td></tr>
-              <tr><td class="cb"><input type="checkbox" aria-label="Select Content/Maps/Frostreach/Frostreach_Lighting.umap"></td><td><span class="mono">Content/Maps/Frostreach/Frostreach_Lighting.umap</span><div class="dim small mono">ashfall-game · lock:L-2290</div></td><td><span class="ref">feature/frostreach-lighting</span></td><td><span class="mr-id">!42</span> <a href="merge-request.html">Frostreach lighting pass v3</a></td><td>7 h ago · WS-AIKO-01</td><td class="act"><button class="btn sm" type="button">Release lock</button></td></tr>
+              <tr class="stale-row"><td><span class="mono">Content/Audio/Frostreach_Audio.umap</span> <span class="badge warn">stale</span><div class="dim small mono">ashfall-game · lock:L-2252</div></td><td><span class="ref">feature/frostreach-audio</span></td><td><span class=dim>None</span></td><td>16 d ago · WS-AIKO-01</td></tr>
+              <tr><td><span class="mono">Characters/Warden/SK_Warden_Body.blend</span><div class="dim small mono">ashfall-art · lock:L-2284</div></td><td><span class="ref">main</span></td><td><span class="mr-id">!12</span> <a href="#">Warden body retopo</a></td><td>22 h ago · WS-AIKO-01</td></tr>
+              <tr><td><span class="mono">Content/Maps/Frostreach/Frostreach_Lighting.umap</span><div class="dim small mono">ashfall-game · lock:L-2290</div></td><td><span class="ref">feature/frostreach-lighting</span></td><td><span class="mr-id">!42</span> <a href="merge-request.html">Frostreach lighting pass v3</a></td><td>7 h ago · WS-AIKO-01</td></tr>
             </tbody>
           </table>
         </div>
-        <div class="tbl-foot">3 locks · 2 selected. Releasing a lock does not discard your local changes. Merging a merge request releases its author's locks.</div>
-      </div>
-
-      <div class="modal" role="dialog" aria-label="Release 2 locks" style="position: static; margin: 16px 0 0; max-width: 520px">
-        <div class="modal-head"><div class="modal-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg></div><div class="grow"><b>Release 2 locks?</b><div class="dim small">Others can lock and push these files as soon as you release them.</div></div></div>
-        <div class="modal-body">
-          <div class="impact">
-            <div class="mono small">Content/Audio/Frostreach_Audio.umap · lock:L-2252</div>
-            <div class="mono small">Characters/Warden/SK_Warden_Body.blend · lock:L-2284</div>
-          </div>
-          <div class="dim small" style="margin-top: 8px"><span class="mono">SK_Warden_Body.blend</span> is part of open merge request <span class="mono">!12</span>. Push your last changes before you release it.</div>
-        </div>
-        <div class="modal-foot"><span class="grow"></span><button class="btn" type="button">Keep locks</button><button class="btn primary" type="button">Release 2 locks</button></div>
-      </div>
-
-      <div class="panel" id="others" style="margin-top: 16px">
-        <div class="panel-head"><div class="panel-title">Held by others on my files</div><div class="panel-meta">Second tab: locks on files in your open merge requests</div></div>
-        <div class="panel-body flush">
-          <table class="tbl">
-            <thead><tr><th>File</th><th>Held by</th><th>Your merge request</th><th>Locked</th><th class="act"></th></tr></thead>
-            <tbody>
-              <tr><td><span class="mono">Content/Maps/Frostreach/Frostreach_P.umap</span><div class="dim small mono">ashfall-game · lock:L-2291</div></td><td><span class="user-cell"><span class="avatar" style="background: #c2630f; width: 20px; height: 20px; font-size: 9px">DR</span>diego.r</span></td><td><span class="mr-id">!42</span> <a href="merge-request.html">Frostreach lighting pass v3</a><div class="dim small">Needed for the merge</div></td><td>6 h ago</td><td class="act"><button class="btn sm" type="button">Ask to release</button></td></tr>
-              <tr class="stale-row"><td><span class="mono">Content/Maps/Hub/Hub_Ashgate.umap</span> <span class="badge warn">stale</span><div class="dim small mono">ashfall-game · lock:L-2238</div></td><td><span class="user-cell"><span class="avatar" style="background: #65a30d; width: 20px; height: 20px; font-size: 9px">SO</span>sam.o</span></td><td><span class="mr-id">!42</span> <a href="merge-request.html">Frostreach lighting pass v3</a><div class="dim small">Touched</div></td><td>22 d ago</td><td class="act"><span class="dim small">Release request sent 1 d ago</span></td></tr>
-            </tbody>
-          </table>
-        </div>
-        <div class="tbl-foot">Only a lead can force-unlock a stale lock, in Swarog Admin.</div>
+        <div class="tbl-foot">3 locks. Releasing a lock does not discard your local changes.</div>
       </div>
     </div>
   </main>

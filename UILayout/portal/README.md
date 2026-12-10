@@ -59,3 +59,24 @@ switches it and the choice is saved; the first visit follows the OS setting.
 Tenant `emberline-prod`, studio Emberline, game Ashfall. The signed-in user is
 Aiko Tanaka (`aiko.tanaka`). Public repositories (Public badge, browsable without signing in): `ashfall-game`, `tools-pipeline`, `marketing-capture`; the others are Private. Ids are shown as `kind:id`, for example
 `rev:3fe88a1` and `lock:L-2290`.
+
+## Review screens scope (2026-12-10)
+
+Edited for `docs/plans/2026-12-10-1300-lore-portal-review-plan.md` Step 1, so the
+review, lock and notification mockups show only what that plan builds. Locks are
+read-only in the portal; there is no live push; notification preferences,
+unsubscribe and required approvals are deferred.
+
+- Removed: the pending-review batch ("3 pending comments" in the review popover,
+  the pending comment in the files diff); Unsubscribe; Release lock, bulk release,
+  the selection checkboxes, the release dialog, Ask to release, Lock it now and the
+  "Your lock" button; the "Held by others on my files" tab and panel; the footer
+  "Merging a merge request releases its author's locks"; the "Notify me about"
+  panel; the Sort buttons (merge request lists are newest first, the repository
+  locks list is oldest first, with no control); the Unified/Split toggle (unified
+  only); the count on the notifications "All" tab and the total in its footer
+  (only Unread keeps a count).
+- Replaced: "Copy merge commands" and "Copy commands" by the commands in the
+  `<pre>` alone, with no clipboard script; the per-file "Viewed" checkbox by a
+  small POST form button ("Mark viewed", or "Viewed" with a check once viewed)
+  that reloads the page.
