@@ -213,6 +213,7 @@ impl core::marker::Unpin for reviewevents::Updated
 impl core::marker::UnsafeUnpin for reviewevents::Updated
 impl core::panic::unwind_safe::RefUnwindSafe for reviewevents::Updated
 impl core::panic::unwind_safe::UnwindSafe for reviewevents::Updated
+pub const reviewevents::CHANGE_EDITED: &str
 pub const reviewevents::CHANGE_READY: &str
 pub const reviewevents::CHANGE_REVIEWERS: &str
 pub static reviewevents::CLOSED: std::sync::lazy_lock::LazyLock<bus::EventType<reviewevents::Closed>>

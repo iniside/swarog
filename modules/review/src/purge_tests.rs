@@ -643,10 +643,10 @@ async fn a_write_by_a_purged_player_is_refused() {
     .await;
 }
 
-/// A purged caller's ready and set_reviewers before the sweep, and reopen and resolve before and
-/// after it, are NotFound and write and emit nothing.
+/// A purged caller's ready, set_reviewers and edit before the sweep, and reopen and resolve before
+/// and after it, are NotFound and write and emit nothing.
 #[tokio::test]
-async fn ready_set_reviewers_reopen_and_resolve_by_a_purged_player_are_refused() {
+async fn writes_by_a_purged_player_are_refused() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
@@ -683,6 +683,9 @@ async fn ready_set_reviewers_reopen_and_resolve_by_a_purged_player_are_refused()
         assert_err(named, Status::NotFound, NO_MERGE_REQUEST, "set_reviewers");
         let reviewers = count(&p, "SELECT count(*) FROM review.reviewers WHERE merge_request_id = $1::uuid", &draft.id).await;
         assert_eq!(reviewers, 0, "a refused set_reviewers writes nothing");
+        let edited = f.svc.edit(Identity::player(&gone), draft.id.clone(), "Renamed".into(), String::new()).await;
+        assert_err(edited, Status::NotFound, NO_MERGE_REQUEST, "edit");
+        assert_eq!(f.svc.store.merge_request(&draft.id).await.unwrap(), before.0, "a refused edit writes nothing");
         for swept in [false, true] {
             if swept {
                 sweep(&f, &p, MRS_PER_FIRE).await;

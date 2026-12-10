@@ -62,6 +62,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "review.close", verb: "POST", path: "/review/merge-requests/{id}/close", auth: "player", success: 200, path_args: &[("merge_request_id", "id")] },
     OpInfo { method: "review.comment", verb: "POST", path: "/review/merge-requests/{id}/comments", auth: "player", success: 201, path_args: &[("merge_request_id", "id")] },
     OpInfo { method: "review.create", verb: "POST", path: "/review/merge-requests", auth: "player", success: 201, path_args: &[] },
+    OpInfo { method: "review.edit", verb: "POST", path: "/review/merge-requests/{id}/edit", auth: "player", success: 200, path_args: &[("merge_request_id", "id")] },
     OpInfo { method: "review.get", verb: "POST", path: "/review/merge-requests/{id}/get", auth: "player", success: 200, path_args: &[("merge_request_id", "id")] },
     OpInfo { method: "review.list", verb: "POST", path: "/review/merge-requests/list", auth: "player", success: 200, path_args: &[] },
     OpInfo { method: "review.ready", verb: "POST", path: "/review/merge-requests/{id}/ready", auth: "player", success: 200, path_args: &[("merge_request_id", "id")] },

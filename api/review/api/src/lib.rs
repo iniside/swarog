@@ -221,8 +221,8 @@ pub struct ViewedFilePage {
 }
 
 /// The player-facing review capability. Reads carry their cursor in the REQUEST BODY, so
-/// they are `POST`: the `#[http]` grammar has no query-parameter source. Only reads are
-/// `#[retry_safe]`.
+/// they are `POST`: the `#[http]` grammar has no query-parameter source. Reads are
+/// `#[retry_safe]`, and so is `edit`, whose repeat with the same text changes nothing.
 #[rpc(prefix = "review")]
 #[async_trait]
 #[allow(clippy::too_many_arguments)]
@@ -268,8 +268,8 @@ pub trait Player: Send + Sync {
     /// for the same repository, source and target is [`opsapi::Status::Conflict`].
     /// `reviewers` are handles; an unknown handle, a player without `read` on the
     /// repository, or the caller's own, is Invalid. `draft`
-    /// is `0` or `1`, anything else Invalid. Title, description and labels are set here
-    /// and not editable later.
+    /// is `0` or `1`, anything else Invalid. Labels are set here and not editable later;
+    /// [`Player::edit`] changes the title and description.
     #[http(verb = "POST", path = "/review/merge-requests", auth = "player", success = 201)]
     async fn create(
         &self,
@@ -291,6 +291,16 @@ pub trait Player: Send + Sync {
     #[http(verb = "POST", path = "/review/merge-requests/{id}/ready", auth = "player", success = 200,
            path_args(merge_request_id = "id"))]
     async fn ready(&self, identity: Identity, merge_request_id: String) -> Result<MergeRequest, Error>;
+
+    /// AUTHOR ONLY (anyone else gets [`opsapi::Status::Forbidden`] when they can read the
+    /// repository): replaces the title and description, both checked as in [`Player::create`].
+    /// Only an open merge request is edited; a closed or merged one is
+    /// [`opsapi::Status::Conflict`]. The same title and description as stored change nothing.
+    #[http(verb = "POST", path = "/review/merge-requests/{id}/edit", auth = "player", success = 200,
+           path_args(merge_request_id = "id"))]
+    #[retry_safe]
+    async fn edit(&self, identity: Identity, merge_request_id: String, title: String, description: String)
+        -> Result<MergeRequest, Error>;
 
     /// AUTHOR ONLY (anyone else gets [`opsapi::Status::Forbidden`] when they can read the
     /// repository; the wire method is `review.setReviewers`): replaces the whole reviewer

@@ -131,6 +131,12 @@ fn set_reviewers_asks_only_the_added_ones_and_not_on_a_draft() {
 }
 
 #[test]
+fn an_edit_asks_nobody() {
+    let fan = updated_fan(updated(reviewevents::CHANGE_EDITED, 0, AUTHOR, &[REVIEWER], &[REVIEWER]));
+    assert!(rows(&fan).is_empty(), "an edited title or description notifies nobody");
+}
+
+#[test]
 fn a_comment_reaches_the_mentioned_the_author_and_the_reviewers() {
     let fan = commented_fan(commented(REVIEWER, 0, &[REVIEWER, OTHER_REVIEWER], &[MENTIONED]));
     assert_eq!(
@@ -451,12 +457,17 @@ async fn every_emitted_review_event_reaches_the_inbox_through_its_subscription()
     let opened_reviewer = unique_player(&pool).await;
     let ready_reviewer = unique_player(&pool).await;
     let commenter = unique_player(&pool).await;
+    let edited_reviewer = unique_player(&pool).await;
 
     let mut e = opened(0, &[opened_reviewer.as_str()]);
     e.author_id = authors[0].clone();
     emit(&ctx, &pool, &reviewevents::OPENED, &e).await;
 
     let mut e = updated(reviewevents::CHANGE_READY, 0, &authors[1], &[ready_reviewer.as_str()], &[]);
+    e.author_id = authors[1].clone();
+    emit(&ctx, &pool, &reviewevents::UPDATED, &e).await;
+
+    let mut e = updated(reviewevents::CHANGE_EDITED, 0, &authors[1], &[edited_reviewer.as_str()], &[]);
     e.author_id = authors[1].clone();
     emit(&ctx, &pool, &reviewevents::UPDATED, &e).await;
 
@@ -520,9 +531,10 @@ async fn every_emitted_review_event_reaches_the_inbox_through_its_subscription()
         assert!(review_rows(&pool, author).await.is_empty(), "author {i} acted and gets nothing");
     }
     assert!(review_rows(&pool, &commenter).await.is_empty(), "the commenter gets nothing");
+    assert!(review_rows(&pool, &edited_reviewer).await.is_empty(), "an edit writes no row");
 
     let mut players: Vec<&str> = authors.iter().map(String::as_str).collect();
-    players.extend([opened_reviewer.as_str(), ready_reviewer.as_str(), commenter.as_str()]);
+    players.extend([opened_reviewer.as_str(), ready_reviewer.as_str(), commenter.as_str(), edited_reviewer.as_str()]);
     cleanup(&pool, &players).await;
     for author in &authors {
         let _ = asyncevents::testing::cleanup_events(&pool, "author_id", author).await;

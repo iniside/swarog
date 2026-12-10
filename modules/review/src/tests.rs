@@ -34,6 +34,8 @@ use crate::{Review, Service};
 mod merge_checks;
 #[path = "list_tests.rs"]
 mod list;
+#[path = "edit_tests.rs"]
+mod edit;
 #[path = "mentions_tests.rs"]
 mod mentions;
 #[path = "purge_tests.rs"]

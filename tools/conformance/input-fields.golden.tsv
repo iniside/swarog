@@ -225,6 +225,9 @@ review.create	reviewers	external
 review.create	source_branch	external
 review.create	target_branch	external
 review.create	title	external
+review.edit	description	external
+review.edit	merge_request_id	external
+review.edit	title	external
 review.get	cursor	external
 review.get	merge_request_id	external
 review.list	author_id	external

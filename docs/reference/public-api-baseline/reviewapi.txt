@@ -110,6 +110,40 @@ impl core::marker::Unpin for reviewapi::player_rpc::CreateResponse
 impl core::marker::UnsafeUnpin for reviewapi::player_rpc::CreateResponse
 impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::player_rpc::CreateResponse
 impl core::panic::unwind_safe::UnwindSafe for reviewapi::player_rpc::CreateResponse
+pub struct reviewapi::player_rpc::EditRequest
+pub reviewapi::player_rpc::EditRequest::description: alloc::string::String
+pub reviewapi::player_rpc::EditRequest::merge_request_id: alloc::string::String
+pub reviewapi::player_rpc::EditRequest::title: alloc::string::String
+impl core::default::Default for reviewapi::player_rpc::EditRequest
+pub fn reviewapi::player_rpc::EditRequest::default() -> Self
+impl serde_core::ser::Serialize for reviewapi::player_rpc::EditRequest
+pub fn reviewapi::player_rpc::EditRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewapi::player_rpc::EditRequest where reviewapi::player_rpc::EditRequest: core::default::Default
+pub fn reviewapi::player_rpc::EditRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewapi::player_rpc::EditRequest
+impl core::marker::Freeze for reviewapi::player_rpc::EditRequest
+impl core::marker::Send for reviewapi::player_rpc::EditRequest
+impl core::marker::Sync for reviewapi::player_rpc::EditRequest
+impl core::marker::Unpin for reviewapi::player_rpc::EditRequest
+impl core::marker::UnsafeUnpin for reviewapi::player_rpc::EditRequest
+impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::player_rpc::EditRequest
+impl core::panic::unwind_safe::UnwindSafe for reviewapi::player_rpc::EditRequest
+pub struct reviewapi::player_rpc::EditResponse
+pub reviewapi::player_rpc::EditResponse::err: alloc::string::String
+pub reviewapi::player_rpc::EditResponse::status: opsapi::Status
+pub reviewapi::player_rpc::EditResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for reviewapi::player_rpc::EditResponse
+pub fn reviewapi::player_rpc::EditResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewapi::player_rpc::EditResponse
+pub fn reviewapi::player_rpc::EditResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewapi::player_rpc::EditResponse
+impl core::marker::Freeze for reviewapi::player_rpc::EditResponse
+impl core::marker::Send for reviewapi::player_rpc::EditResponse
+impl core::marker::Sync for reviewapi::player_rpc::EditResponse
+impl core::marker::Unpin for reviewapi::player_rpc::EditResponse
+impl core::marker::UnsafeUnpin for reviewapi::player_rpc::EditResponse
+impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::player_rpc::EditResponse
+impl core::panic::unwind_safe::UnwindSafe for reviewapi::player_rpc::EditResponse
 pub struct reviewapi::player_rpc::GetRequest
 pub reviewapi::player_rpc::GetRequest::cursor: alloc::string::String
 pub reviewapi::player_rpc::GetRequest::limit: i64
@@ -415,6 +449,7 @@ impl core::panic::unwind_safe::UnwindSafe for reviewapi::player_rpc::ViewedRespo
 pub const reviewapi::player_rpc::METHOD_CLOSE: &str
 pub const reviewapi::player_rpc::METHOD_COMMENT: &str
 pub const reviewapi::player_rpc::METHOD_CREATE: &str
+pub const reviewapi::player_rpc::METHOD_EDIT: &str
 pub const reviewapi::player_rpc::METHOD_GET: &str
 pub const reviewapi::player_rpc::METHOD_LIST: &str
 pub const reviewapi::player_rpc::METHOD_READY: &str
@@ -691,6 +726,7 @@ pub trait reviewapi::Player: core::marker::Send + core::marker::Sync
 pub fn reviewapi::Player::close<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::MergeRequest, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn reviewapi::Player::comment<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, i64, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::ReviewComment, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn reviewapi::Player::create<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, i64, alloc::vec::Vec<alloc::string::String>, alloc::vec::Vec<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::MergeRequest, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn reviewapi::Player::edit<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::MergeRequest, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn reviewapi::Player::get<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::MergeRequestView, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn reviewapi::Player::list<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::MergeRequestPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn reviewapi::Player::ready<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::MergeRequest, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait

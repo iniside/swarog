@@ -42,11 +42,16 @@ pub const CHANGE_READY: &str = "ready";
 /// [`Updated::change`] when the author set the reviewers (`reviewapi::Player::set_reviewers`).
 pub const CHANGE_REVIEWERS: &str = "reviewers";
 
-/// The author marked a draft ready or set the reviewers; `change` says which,
-/// [`CHANGE_READY`] or [`CHANGE_REVIEWERS`]. `reviewer_ids` is the whole current set,
+/// [`Updated::change`] when the author edited the title or description (`reviewapi::Player::edit`).
+pub const CHANGE_EDITED: &str = "edited";
+
+/// The author marked a draft ready, set the reviewers or edited the title or description;
+/// `change` says which, [`CHANGE_READY`], [`CHANGE_REVIEWERS`] or [`CHANGE_EDITED`].
+/// `title` is the one after the change. `reviewer_ids` is the whole current set,
 /// `added_reviewer_ids` the players in it who were not reviewers before (always empty on
-/// [`CHANGE_READY`]). A `set_reviewers` naming the same reviewers as before changes
-/// nothing and emits no `Updated`.
+/// [`CHANGE_READY`] and [`CHANGE_EDITED`]). A `set_reviewers` naming the same reviewers as
+/// before, or an `edit` with the stored title and description, changes nothing and emits no
+/// `Updated`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Updated {
     pub merge_request_id: String,

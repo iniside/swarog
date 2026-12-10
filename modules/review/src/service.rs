@@ -222,11 +222,7 @@ fn page<T>(mut rows: Vec<(T, Position)>, limit: i64) -> (Vec<T>, String) {
 }
 
 fn check_create_bounds(title: &str, description: &str, draft: i64, labels: &[String], reviewers: &[String]) -> Result<(), Error> {
-    if title.is_empty() || title.len() > MAX_TITLE_BYTES {
-        return Err(Error::invalid(format!("title must be 1 to {MAX_TITLE_BYTES} bytes")));
-    }
-    refuse_nul("title", title)?;
-    check_text("description", description, MAX_DESCRIPTION_BYTES, false)?;
+    check_title_description(title, description)?;
     if draft != 0 && draft != 1 {
         return Err(Error::invalid("draft must be 0 or 1"));
     }
@@ -244,6 +240,15 @@ fn check_create_bounds(title: &str, description: &str, draft: i64, labels: &[Str
         }
     }
     check_reviewer_handles(reviewers)
+}
+
+/// The title and description `create` and `edit` admit.
+fn check_title_description(title: &str, description: &str) -> Result<(), Error> {
+    if title.is_empty() || title.len() > MAX_TITLE_BYTES {
+        return Err(Error::invalid(format!("title must be 1 to {MAX_TITLE_BYTES} bytes")));
+    }
+    refuse_nul("title", title)?;
+    check_text("description", description, MAX_DESCRIPTION_BYTES, false)
 }
 
 /// The list the author names in `create` and `set_reviewers`: at most [`MAX_REVIEWERS`]
@@ -714,6 +719,43 @@ impl Player for Service {
             .map_err(internal)?;
         tx.commit().await.map_err(internal)?;
         Ok(ready)
+    }
+
+    async fn edit(&self, identity: Identity, merge_request_id: String, title: String, description: String)
+        -> Result<MergeRequest, Error> {
+        let caller = Self::caller(&identity)?;
+        let id = self::merge_request_id(&merge_request_id)?;
+        check_title_description(&title, &description)?;
+        let merge_request = self.readable(&caller, &id).await?;
+        if !merge_request.author_id.eq_ignore_ascii_case(&caller) {
+            return Err(Error::forbidden(NOT_AUTHOR));
+        }
+        let actor_handle = self.handle_of(&caller).await?;
+
+        let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
+        let (edited, changed) = self.store.edit_tx(&mut tx, &id, &title, &description).await.map_err(internal)?;
+        if !changed {
+            return Ok(edited);
+        }
+        let reviewers = self.store.reviewers_tx(&mut tx, &id).await.map_err(internal)?;
+        let event = reviewevents::Updated {
+            merge_request_id: id,
+            change: reviewevents::CHANGE_EDITED.to_string(),
+            repository: edited.repository.clone(),
+            title: edited.title.clone(),
+            author_id: edited.author_id.clone(),
+            actor_id: caller,
+            actor_handle,
+            draft: edited.draft,
+            reviewer_ids: reviewers.into_iter().map(|r| r.player_id).collect(),
+            added_reviewer_ids: Vec::new(),
+        };
+        self.bus
+            .emit_tx(AnyTx::new(&mut *tx), &reviewevents::UPDATED, &event)
+            .await
+            .map_err(internal)?;
+        tx.commit().await.map_err(internal)?;
+        Ok(edited)
     }
 
     async fn set_reviewers(&self, identity: Identity, merge_request_id: String, reviewers: Vec<String>)

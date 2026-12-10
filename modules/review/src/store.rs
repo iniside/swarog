@@ -487,6 +487,33 @@ impl Store {
         merge_request(&row)
     }
 
+    /// Sets the title and description of a merge request whose row the transaction holds locked,
+    /// answering the row and whether it changed; the same values write nothing.
+    pub(crate) async fn edit_tx(
+        &self,
+        conn: &mut PgConnection,
+        id: &str,
+        title: &str,
+        description: &str,
+    ) -> Result<(MergeRequest, bool), sqlx::Error> {
+        let sql = format!(
+            "WITH edited AS (UPDATE review.merge_requests SET title = $2, description = $3, \
+             updated_at = clock_timestamp() \
+             WHERE id = $1::uuid AND (title, description) IS DISTINCT FROM ($2, $3) RETURNING {cols}, true AS changed) \
+             SELECT * FROM edited \
+             UNION ALL SELECT {cols}, false AS changed FROM review.merge_requests \
+             WHERE id = $1::uuid AND NOT EXISTS (SELECT 1 FROM edited)",
+            cols = *MR_COLUMNS
+        );
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(id)
+            .bind(title)
+            .bind(description)
+            .fetch_one(conn)
+            .await?;
+        Ok((merge_request(&row)?, row.try_get("changed")?))
+    }
+
     /// Clears the draft flag; `None` when the merge request is not a draft.
     pub(crate) async fn clear_draft_tx(&self, conn: &mut PgConnection, id: &str) -> Result<Option<MergeRequest>, sqlx::Error> {
         let sql = format!(

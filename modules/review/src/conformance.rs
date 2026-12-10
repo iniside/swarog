@@ -395,6 +395,24 @@ pub fn conformance_reopen_merge_request_id_rejected(len: usize) -> bool {
     outcome(|svc| async move { svc.reopen(player(), hex(len)).await }, invalid)
 }
 
+#[doc(hidden)]
+pub fn conformance_edit_merge_request_id_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.edit(player(), hex(len), "conformance".into(), String::new()).await }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_edit_title_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.edit(player(), MERGE_REQUEST_ID.into(), "t".repeat(len), String::new()).await }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_edit_description_rejected(len: usize) -> bool {
+    outcome(
+        |svc| async move { svc.edit(player(), MERGE_REQUEST_ID.into(), "conformance".into(), "d".repeat(len)).await },
+        invalid,
+    )
+}
+
 fn revision() -> String {
     hex(reviewapi::REVISION_LEN)
 }
