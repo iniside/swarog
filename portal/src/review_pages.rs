@@ -334,7 +334,7 @@ async fn across(
     let name = |id: &str| Some(names.get(id).cloned().unwrap_or_else(|| id.to_string()));
     let shown = listed.items.iter().chain(merged.iter().flatten()).map(|mr| mr.repository.as_str());
     let branches = names_by_repository(&portal, &session, shown).await;
-    let branch = |repository: &str, id: &str| name_in(branches.get(repository), id);
+    let branch = |repository: &str, id: &str| name_in(branches.get(repository).map(|named| &named.names), id);
     let who = Who::EVERY
         .into_iter()
         .map(|w| match others.iter().find(|(other, _)| *other == w) {

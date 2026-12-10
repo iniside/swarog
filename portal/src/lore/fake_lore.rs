@@ -86,6 +86,8 @@ pub(crate) struct State {
     pub(crate) histories: Vec<urc::BranchRevisionListRequest>,
     /// Every call answers this code instead.
     pub(crate) refuse: Option<Code>,
+    /// Every call of this one method answers this code instead.
+    pub(crate) refuse_method: Option<(&'static str, Code)>,
     /// Every call is taken and never answered.
     pub(crate) stall: bool,
     /// Every `RevisionTree` stream sends `tree` and then never ends, silent.
@@ -119,7 +121,8 @@ impl FakeLore {
         let (stall, refuse) = {
             let mut state = self.state.lock().unwrap();
             state.seen.push(seen);
-            (state.stall, state.refuse)
+            let method_refused = state.refuse_method.and_then(|(refused, code)| (refused == method).then_some(code));
+            (state.stall, state.refuse.or(method_refused))
         };
         if stall {
             std::future::pending::<()>().await;

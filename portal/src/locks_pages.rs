@@ -220,7 +220,7 @@ struct MyLocksPage {
 /// The user's open merge requests by repository and source branch name, read for the repositories of `locks`.
 struct OpenMergeRequests {
     by_branch: HashMap<(String, String), MergeRequest>,
-    /// Repositories with a merge request whose branch names could not be read.
+    /// Repositories with a merge request whose source branch name could not be read: its listing failed or was cut.
     unnamed: HashSet<String>,
     /// `review.list` held more than one page.
     cut: bool,
@@ -237,10 +237,12 @@ impl OpenMergeRequests {
                 open.unnamed.insert(mr.repository);
                 continue;
             };
-            match branches.get(&mr.source_branch) {
+            match branches.names.get(&mr.source_branch) {
                 Some(name) => {
                     open.by_branch.entry((mr.repository.clone(), name.clone())).or_insert(mr);
                 }
+                // A full listing without the source branch (deleted, say): this merge request matches no lock.
+                None if !branches.cut => {}
                 None => {
                     open.unnamed.insert(mr.repository);
                 }

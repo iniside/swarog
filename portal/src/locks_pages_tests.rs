@@ -2,7 +2,8 @@
 //! the `lore.locks` call it sends, the mine and stale filters applied to the page read only, the cursor and its links,
 //! the locks-unknown state of a failed read, an unreadable repository, an owner without a handle and the stale badge.
 //! The my locks page: the merge request matched by repository and branch name with one `review.list` and one branch
-//! listing per repository, the locks-unknown state, a failed `review.list` and the cursor.
+//! listing per repository, the locks-unknown state, a failed `review.list`, a failed branch listing, a cut
+//! `review.list`, a deleted source branch and the cursor.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -393,6 +394,45 @@ async fn a_failed_review_list_still_lists_the_locks_with_the_merge_request_unkno
     assert!(page.contains(r#"<span class="dim">Unknown</span>"#), "{page}");
     assert!(!page.contains("Game work") && !page.contains(r#"<span class="dim">None</span>"#), "{page}");
     assert!(f.branch_lists().is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_branch_listing_shows_the_merge_request_unknown_never_none() {
+    let f = mine(vec![held(REPO, "game", "Mine.umap", "feature/x", false)]).await;
+    f.merge_request(REPO, "feature/x", "Game work", PLAYER_ID, "open");
+    f.gateway.lore.state.lock().unwrap().refuse_method = Some(("BranchList", tonic::Code::Unavailable));
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    rows(&page, &["Mine.umap"], &["Mine.umap"]);
+    assert!(page.contains(r#"<span class="dim">Unknown</span>"#), "{page}");
+    assert!(!page.contains("Game work") && !page.contains(r#"<span class="dim">None</span>"#), "{page}");
+    assert_eq!(f.branch_lists(), [REPO], "the listing was asked for and refused");
+}
+
+#[tokio::test]
+async fn a_review_list_with_more_behind_it_shows_an_unmatched_lock_unknown_never_none() {
+    let f = mine(vec![held(REPO, "game", "Main.umap", "main", false)]).await;
+    for i in 0..=super::MERGE_REQUEST_PAGE {
+        f.merge_request(OTHER, "feature/x", &format!("Art {i}"), PLAYER_ID, "open");
+    }
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    rows(&page, &["Main.umap"], &["Main.umap"]);
+    assert!(page.contains(r#"<span class="dim">Unknown</span>"#), "{page}");
+    assert!(!page.contains(r#"<span class="dim">None</span>"#), "{page}");
+}
+
+#[tokio::test]
+async fn a_deleted_source_branch_in_a_full_listing_leaves_the_other_locks_of_the_repository_known() {
+    let f = mine(vec![held(REPO, "game", "Mine.umap", "feature/x", false), held(REPO, "game", "Main.umap", "main", false)]).await;
+    let here = f.merge_request(REPO, "feature/x", "Game work", PLAYER_ID, "open");
+    f.merge_request(REPO, "gone", "Deleted branch", PLAYER_ID, "open");
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    rows(&page, &["Mine.umap", "Main.umap"], &["Mine.umap", "Main.umap"]);
+    assert_eq!(page.matches(&mr_link(REPO, &here, "Game work")).count(), 1, "{page}");
+    assert_eq!(page.matches(r#"<span class="dim">None</span>"#).count(), 1, "{page}");
+    assert!(!page.contains(r#"<span class="dim">Unknown</span>"#) && !page.contains("Deleted branch"), "{page}");
 }
 
 #[tokio::test]

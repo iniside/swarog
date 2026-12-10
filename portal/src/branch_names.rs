@@ -90,21 +90,28 @@ pub(crate) fn name_in(names: Option<&HashMap<String, String>>, id: &str) -> Stri
     names.and_then(|names| names.get(id)).cloned().unwrap_or_else(|| UNKNOWN_BRANCH.to_string())
 }
 
+/// One repository's branch names by id, as one branch listing read them.
+pub(crate) struct Named {
+    pub(crate) names: HashMap<String, String>,
+    /// The listing held more branches than it returned: a branch missing from `names` may still exist.
+    pub(crate) cut: bool,
+}
+
 /// The branch names of each repository (hex) in `repositories` as `session`'s user reads it: one branch listing per
 /// distinct repository, all at once. A repository whose listing could not be read has no entry; a cut listing names
-/// only the branches it holds.
+/// only the branches it holds and says so.
 pub(crate) async fn names_by_repository<'r>(
     portal: &Portal,
     session: &Session,
     repositories: impl IntoIterator<Item = &'r str>,
-) -> HashMap<String, HashMap<String, String>> {
+) -> HashMap<String, Named> {
     let mut distinct: Vec<&str> = repositories.into_iter().collect();
     distinct.sort_unstable();
     distinct.dedup();
     let reads = distinct.into_iter().filter_map(|hex| Some((hex, RepositoryId::parse(hex)?))).map(|(hex, id)| async move {
         let listed = async { Repo::open(portal, Some(session), id, Instant::now()).await?.branches().await };
         match listed.await {
-            Ok(listing) => Some((hex.to_string(), names(&listing.entries))),
+            Ok(listing) => Some((hex.to_string(), Named { names: names(&listing.entries), cut: listing.cut })),
             Err(error) => {
                 tracing::warn!("the branches of repository {hex} could not be listed: {error}");
                 None
