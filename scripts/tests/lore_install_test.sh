@@ -38,6 +38,8 @@ else
 fi
 run --swarog-domain
 [ "$rc" = 2 ] && pass "a flag without a value exits 2" || fail "flag without value: rc=$rc out=$out"
+run --default-global-role
+[ "$rc" = 2 ] && pass "--default-global-role without a value exits 2" || fail "--default-global-role: rc=$rc out=$out"
 run --admin ops
 if [ "$rc" = 1 ] && grep -q -- '--admin prompts for the password and stdin is not a terminal' <<<"$out"; then
   pass "--admin without a terminal is refused up-front"
@@ -227,6 +229,29 @@ else
   fail "missing answer without a tty: $log"
 fi
 
+# The portal's API key role: an existing role's stored policy is read from
+# apikeysctl's output and compared as a set.
+printf 'role lore-portal created with policy a.b\n' >"$tmp/out"
+if swarog_kept_policy p lore-portal "$tmp/out"; then fail "a created role reports a kept policy"; else pass "a created role reports no kept policy"; fi
+printf 'role lore-portal exists; its stored policy full is kept\n' >"$tmp/out"
+p=""
+swarog_kept_policy p lore-portal "$tmp/out" && expect "an existing role's kept policy" "$p" full \
+  || fail "an existing role's kept policy was not read"
+printf 'role other exists; its stored policy full is kept\n' >"$tmp/out"
+if swarog_kept_policy p lore-portal "$tmp/out"; then fail "another role's line was read"; else pass "only the named role's line is read"; fi
+swarog_policy_same "lore.list,lore.create" "lore.create,lore.list" && pass "policies in another order are the same" \
+  || fail "policies in another order differ"
+if swarog_policy_same "full" "$SWAROG_PORTAL_API_POLICY"; then fail "full equals the portal policy"; else pass "full is not the portal policy"; fi
+if swarog_policy_same "lore.list" "lore.list,lore.create"; then fail "a narrower policy equals a wider one"; else pass "a narrower policy differs"; fi
+
+# The default global role's name check mirrors authzapi::check_name.
+for r in repo-creator a 0.b_c-d "$(printf 'a%.0s' {1..64})"; do
+  swarog_role_name_ok "$r" && pass "role name '$r' accepted" || fail "role name '$r' refused"
+done
+for r in "" -a Repo "a b" "a/b" "$(printf 'a%.0s' {1..65})"; do
+  if swarog_role_name_ok "$r"; then fail "role name '$r' accepted"; else pass "role name '$r' refused"; fi
+done
+
 # clients.conf and portal.env: a recreated client reaches portal.env.
 cl="$tmp/etc/clients.conf"
 printf 'client_id=c_cli1\n' >"$tmp/out"
@@ -238,7 +263,7 @@ portal_text() {
   swarog_env_get id "$cl" PORTAL_CLIENT_ID
   swarog_env_get secret "$cl" PORTAL_CLIENT_SECRET
   swarog_portal_env swarog.example lore.example https://159.69.137.186:41339 159.69.137.186 /etc/swarog/lore-ca.pem \
-    "$id" "$secret" c_public cs_public | swarog_write_private "$tmp/etc/portal.env"
+    "$id" "$secret" c_public cs_public ak_portal | swarog_write_private "$tmp/etc/portal.env"
 }
 portal_text
 want_portal="PORTAL_OIDC_ISSUER=https://swarog.example/accounts/oidc
@@ -253,7 +278,9 @@ PORTAL_LISTEN_ADDR=127.0.0.1:8081
 PORTAL_TRUSTED_PROXIES=127.0.0.1,::1
 PORTAL_DEPLOYMENT_NAME=lore.example
 PORTAL_PUBLIC_CLIENT_ID=c_public
-PORTAL_PUBLIC_CLIENT_SECRET=cs_public"
+PORTAL_PUBLIC_CLIENT_SECRET=cs_public
+PORTAL_GATEWAY_URL=http://127.0.0.1:8080
+PORTAL_API_KEY=ak_portal"
 expect "portal.env text" "$(cat "$tmp/etc/portal.env")" "$want_portal"
 printf 'client_id=c_portal2\nclient_secret=cs_two\n' >"$tmp/out"
 swarog_record_client "$cl" PORTAL "$tmp/out" 1 || fail "recording the recreated portal client"

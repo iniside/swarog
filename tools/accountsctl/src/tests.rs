@@ -49,8 +49,8 @@ fn each_refused_field_names_its_flag() {
 
 #[test]
 fn client_exists_exit_code_separates_absent_from_error() {
-    assert_eq!(exists_code(&Ok(true)), 0);
-    assert_eq!(exists_code(&Ok(false)), 1);
+    assert_eq!(exists_code(&Ok(Some("swarog".to_string()))), 0);
+    assert_eq!(exists_code(&Ok(None)), 1);
     assert_eq!(exists_code(&Err(anyhow::anyhow!("db down"))), 2);
 }
 

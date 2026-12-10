@@ -18,6 +18,8 @@ sqlx = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 
 [dev-dependencies]
+# The lore player ops, against which a test checks the policy scripts/lore-install.sh gives the portal.
+loreapi = { workspace = true }
 lifecycle = { workspace = true }
 testdb = { workspace = true }
 sha2 = { workspace = true }

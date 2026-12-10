@@ -28,6 +28,7 @@ and closes them, or when another process holds either port.
 | `--database-url` | The existing database's DSN. |
 | `--acme-email` | The account email Caddy gives Let's Encrypt. Optional. |
 | `--admin <name>` | Creates one admin login; the password is prompted before the build (needs a terminal) and never echoed. |
+| `--default-global-role <r>` | `LORE_DEFAULT_GLOBAL_ROLE`, the global role on kind `lore` every new non-guest player gets ([lore](lore.md)); `''` gives none. Without it, asked on a terminal (Enter takes `repo-creator`, `none` gives none), else `repo-creator`. Only while `swarog.env` holds no `LORE_DEFAULT_GLOBAL_ROLE`: once written it is kept, and a flag that differs is refused. |
 
 The two domains, the gRPC URL and, on a first install, the database URL are required: a missing one is asked on a
 terminal (the database URL silently, so its password stays off argv), else refused. Secrets are never put on argv or
@@ -36,31 +37,42 @@ printed. Answers go to `/etc/swarog/install.conf` (mode 600) and are reused on a
 ## What it does
 
 1. Builds `server` (`--no-default-features --features profile-lore`; no module selection) and `portal`, `adminctl`,
-   `accountsctl`, `authzctl`, before touching the system, and installs them into `/opt/swarog/bin`.
+   `accountsctl`, `authzctl`, `apikeysctl`, before touching the system, and installs them into `/opt/swarog/bin`.
 2. Checks the database is PostgreSQL 14 or newer (the lore bridge's leader lock needs it).
 3. Writes `/etc/swarog/swarog.env` once (mode 600; never rewritten). Beside the database URL and a generated
    `ACCOUNTS_SIGNING_KEK` it holds the behind-a-proxy layout: `PORT=127.0.0.1:8080`, `PLAYER_EDGE_ADDR=127.0.0.1:9100`,
    `TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128`, no `TLS_*`, and the Lore keys `ACCOUNTS_OIDC_ISSUER`,
    `LORE_LOGIN_AUDIENCE=lore-cli`, `LORE_AUDIENCE`, `LORE_RESOURCE_TEMPLATE`, `LORE_ROOT_DOMAINS` (the Swarog domain and
-   the gRPC host), `LORE_CLONE_HOST`, `ADMIN_DEPLOYMENT_NAME`, `SWAROG_FEATURES=profile-lore`.
+   the gRPC host), `LORE_CLONE_HOST`, `ADMIN_DEPLOYMENT_NAME`, `SWAROG_FEATURES=profile-lore`. The answer for
+   `LORE_DEFAULT_GLOBAL_ROLE` is appended when the file holds none (a file from an older run gets it on a re-run);
+   no key it holds is rewritten.
 4. Starts `swarog.service`, then creates four OIDC clients with `accountsctl create-client` and records them in
-   `/etc/swarog/clients.conf` (mode 600): the Lore CLI (public, device code), the portal (confidential, redirect
-   `https://<lore-domain>/callback`) the bridge (confidential, `client_credentials`) and the anonymous browsing client (confidential,
+   `/etc/swarog/clients.conf` (mode 600): the Lore CLI (public, device code, audience `lore-cli`), the portal
+   (confidential, redirect `https://<lore-domain>/callback`, audience `swarog`: it calls the gateway's lore player
+   ops with its login token), the bridge (confidential, `client_credentials`) and the anonymous browsing client (confidential,
    `client_credentials`, default audience `LORE_AUDIENCE`, no global role: lore's admin visibility toggle grants it
    per repository). A client is created only when
-   the id stored in `clients.conf` no longer exists (`accountsctl client-exists`).
+   the id stored in `clients.conf` no longer exists (`accountsctl client-exists`). An existing client whose
+   audience is not the one above (a portal client from an older run has `lore-cli`) stops the run with its id: the
+   installer never edits a client, so delete it on the admin's OIDC clients page and re-run, which creates a new one.
 5. Gives the bridge client the built-in `creator` role on kind `lore` with `authzctl grant-global`, retried for 2
    minutes while lore has not declared the kind yet, writes `/etc/swarog/bridge.env` (`LORE_GRPC_URL`, the bridge
    client's id and secret, `LORE_GRPC_CA_FILE` when a CA was given, and `LORE_PUBLIC_CLIENT_ID`, the anonymous client's id,
    kept here because `swarog.env` is never rewritten) and restarts Swarog.
-6. Writes `/etc/swarog/portal.env` (with `PORTAL_PUBLIC_CLIENT_ID` and `PORTAL_PUBLIC_CLIENT_SECRET`, the anonymous
-   client) and starts `swarog-portal.service` on `127.0.0.1:8081`. It sets
+6. Creates the API key role `lore-portal` with `apikeysctl create-role`, its policy every lore player op
+   (`SWAROG_PORTAL_API_POLICY` in `scripts/lib/portal.sh`, checked against `loreapi::Player` by `apikeysctl`'s tests).
+   A role that exists keeps its stored policy; one that differs from the portal's is printed as a WARNING (again at
+   the end) and left for the operator to set on the admin's API keys page. Then, only when `portal.env` holds no
+   `PORTAL_API_KEY`, creates one key `lore-portal-<UTC timestamp>` under it with `apikeysctl create-key --out` into a
+   0700 temp directory (the secret never reaches argv or the terminal).
+7. Writes `/etc/swarog/portal.env` (with `PORTAL_PUBLIC_CLIENT_ID` and `PORTAL_PUBLIC_CLIENT_SECRET`, the anonymous
+   client, `PORTAL_GATEWAY_URL=http://127.0.0.1:8080` and `PORTAL_API_KEY`) and starts `swarog-portal.service` on `127.0.0.1:8081`. It sets
    `PORTAL_LORE_RESOURCE_TEMPLATE`, equal to Swarog's `LORE_RESOURCE_TEMPLATE`; the two must match, see
    [lore-portal](lore-portal.md).
-7. Installs Caddy v2.11.9 into `/usr/local/bin/caddy` from its GitHub release (x86_64 only; SHA-512 checked against
+8. Installs Caddy v2.11.9 into `/usr/local/bin/caddy` from its GitHub release (x86_64 only; SHA-512 checked against
    the release's checksums file), writes `/etc/caddy/Caddyfile` and `swarog-caddy.service`, and waits until the OIDC
    discovery document and the portal's `/healthz` answer through Caddy, certificate issuance included.
-8. With `--admin`, `adminctl create-user`.
+9. With `--admin`, `adminctl create-user`.
 
 Layout: `/etc/swarog/` holds `swarog.env`, `install.conf`, `clients.conf`, `portal.env`, `bridge.env` and, with a CA,
 `lore-ca.pem`; the units are `swarog.service`, `swarog-portal.service` and `swarog-caddy.service`. Swarog and the portal
@@ -75,9 +87,11 @@ first. The Caddyfile is rewritten on every run.
 ## Re-run
 
 A re-run rebuilds, replaces the binaries, rewrites the units and the Caddyfile, keeps `swarog.env`, regenerates
-`portal.env` and `bridge.env`, and creates a client only when its stored id is gone. The domains and the gRPC URL
-cannot change: a run that gives other ones than `install.conf` or `swarog.env` records is refused. To change them,
-stop swarog, delete `swarog.env`, `install.conf` and `clients.conf`, drop and recreate the database, and re-run. A
+`portal.env` (carrying its `PORTAL_API_KEY` over, so no second key is created) and `bridge.env`, and creates a client
+only when its stored id is gone. A lost `portal.env` makes a new key; revoke the old `lore-portal-*` one on the API
+keys page. The domains and the gRPC URL cannot change: a run that gives other ones than `install.conf` or
+`swarog.env` records is refused. To change them, stop swarog, delete `swarog.env`, `install.conf`, `clients.conf` and
+`portal.env`, drop and recreate the database, and re-run. A
 `--database-url` that differs from the one in `swarog.env` is refused.
 
 ## The loreserver block

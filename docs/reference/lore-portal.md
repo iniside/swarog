@@ -50,6 +50,8 @@ fails startup. A blank value counts as unset.
 | `PORTAL_TRUSTED_PROXIES` | Optional. Comma-separated CIDRs or IPs of the proxies whose `X-Forwarded-For` names the client. Unset: none. |
 | `PORTAL_PUBLIC_CLIENT_ID`, `PORTAL_PUBLIC_CLIENT_SECRET` | Optional, both or neither (one alone fails startup). The anonymous client's id and secret at the issuer (`client_credentials`); set, they open browsing to visitors without a session. The secret comes from the environment only; never logged. |
 | `PORTAL_DEPLOYMENT_NAME` | Optional. The deployment's name on the sign-in page and in the shell; unset shows "—". |
+| `PORTAL_GATEWAY_URL` | **Required.** The base URL of Swarog's gateway, whose lore player ops (`POST /lore/...`, `api/lore/api/src/lib.rs`) the portal calls with the signed-in user's access token. |
+| `PORTAL_API_KEY` | **Required.** The API key the portal sends as `X-Api-Key` on every gateway call; its role's policy names the lore player ops (`lore.list`, `lore.create`, `lore.delete`, `lore.members`, `lore.addMember`, `lore.changeMember`, `lore.removeMember`, `lore.protect`, `lore.setVisibility`). From the environment only; never logged. |
 
 ## Client registration
 
@@ -57,23 +59,26 @@ Create the portal's client in the admin's Clients page ([accounts-oidc](accounts
 
 - confidential (it gets a secret);
 - grants `authorization_code`, `refresh_token` and `token-exchange`;
-- audience = the value of `LORE_LOGIN_AUDIENCE` (the same audience as the Lore CLI's login client;
-  [lore](lore.md)), so `lore.user.v1` accepts the login token;
+- audience `swarog` (the default), so the gateway accepts the login token on the lore player ops; not
+  `LORE_LOGIN_AUDIENCE`, which the gateway refuses;
 - redirect URI = `PORTAL_OIDC_REDIRECT_URI`;
 - scope `openid` (the only scope the portal asks for).
 
-`scripts/lore-install.sh` creates this client with `accountsctl create-client` ([lore-deploy](lore-deploy.md)).
+`scripts/lore-install.sh` creates this client with `accountsctl create-client`, and the API key with `apikeysctl`
+(role `lore-portal`), the operator CLI of apikeys: `create-role --name <r> --policy <p>` (an existing role keeps its
+stored policy) and `create-key --name <k> --role <r> --out <file>` ([lore-deploy](lore-deploy.md)).
 
 Sign-in is the authorization code grant with PKCE S256, `state` and `nonce`; the ID token is checked against the
-issuer's JWKS (ES256, issuer, audience = the client id, nonce). The repositories list calls loreserver's
-`RepositoryList` with the login access token; every other call uses a token exchanged per repository with
+issuer's JWKS (ES256, issuer, audience = the client id, nonce). The repositories list calls the gateway's `lore.list`
+with the login access token and `PORTAL_API_KEY`; every loreserver call uses a token exchanged per repository with
 `resource` = `PORTAL_LORE_RESOURCE_TEMPLATE` with the repository's hex id in `{id}` (Swarog refuses any
 other resource with `invalid_target`), cached per repository id in the session until it or the login token
 expires.
 
 ## Deploy requirements on loreserver
 
-- `jwt_audience` contains `LORE_LOGIN_AUDIENCE` as well as `LORE_AUDIENCE` ([lore](lore.md), loreserver settings).
+- `jwt_audience` contains `LORE_AUDIENCE`, the audience of the exchanged tokens ([lore](lore.md), loreserver
+  settings; the Lore CLI also needs `LORE_LOGIN_AUDIENCE` there).
 - `[environment.endpoint] user_url` is set, so loreserver answers `RepositoryList` through Swarog's
   `lore.user.v1`.
 

@@ -271,6 +271,7 @@ dependencies = [
  "apikeys",
  "base64 0.22.1",
  "lifecycle",
+ "loreapi",
  "sha2 0.10.9",
  "sqlx",
  "testdb",

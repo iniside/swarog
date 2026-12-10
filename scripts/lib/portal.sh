@@ -78,7 +78,7 @@ swarog_check_answers() {
   done
   [ "$differs" = 0 ] && return 0
   _swarog_err "the domains and the loreserver URL are fixed at the first install: to change them, stop swarog,"
-  _swarog_err "delete swarog.env, install.conf and clients.conf in $(dirname "$conf"), drop and recreate the database, and re-run"
+  _swarog_err "delete swarog.env, install.conf, clients.conf and portal.env in $(dirname "$conf"), drop and recreate the database, and re-run"
   return 1
 }
 
@@ -116,9 +116,43 @@ swarog_record_client() {
   } | swarog_write_private "$conf"
 }
 
+# swarog_role_name_ok name: whether name is a role name authz accepts
+# (authzapi::check_name: [a-z0-9][a-z0-9._-]*, 1 to 64 bytes).
+swarog_role_name_ok() {
+  [ "${#1}" -le 64 ] || return 1
+  [[ "$1" =~ ^[a-z0-9][a-z0-9._-]*$ ]]
+}
+
+# The apikeys policy of the portal's role: every lore player op the portal calls
+# through the gateway. tools/apikeysctl's tests check it against loreapi::Player.
+SWAROG_PORTAL_API_POLICY="lore.list,lore.create,lore.delete,lore.members,lore.addMember,lore.changeMember,lore.removeMember,lore.protect,lore.setVisibility"
+
+# swarog_policy_same a b: whether two comma-separated apikeys policies name the
+# same entries, in any order.
+swarog_policy_same() {
+  [ "$(tr ',' '\n' <<<"$1" | sort -u)" = "$(tr ',' '\n' <<<"$2" | sort -u)" ]
+}
+
+# swarog_kept_policy OUTVAR role output: the stored policy an apikeysctl
+# create-role output file reports for an existing role ("role <r> exists; its
+# stored policy <p> is kept"); returns 1 when it reports none (a created role).
+swarog_kept_policy() {
+  local _swarog_kp_line _swarog_kp_head="role $2 exists; its stored policy "
+  while IFS= read -r _swarog_kp_line || [ -n "$_swarog_kp_line" ]; do
+    case "$_swarog_kp_line" in
+      "$_swarog_kp_head"*" is kept")
+        _swarog_kp_line="${_swarog_kp_line#"$_swarog_kp_head"}"
+        printf -v "$1" '%s' "${_swarog_kp_line% is kept}"
+        return 0 ;;
+    esac
+  done <"$3"
+  return 1
+}
+
 # swarog_portal_env swarog_domain lore_domain grpc_url lore_host ca_file client_id
-#   client_secret public_id public_secret: portal.env, the portal behind the proxy
-#   at https://<lore_domain>; public_* is the anonymous browsing client.
+#   client_secret public_id public_secret api_key: portal.env, the portal behind
+#   the proxy at https://<lore_domain>; public_* is the anonymous browsing client,
+#   api_key the portal's key for the gateway's lore player ops on 127.0.0.1:8080.
 swarog_portal_env() {
   echo "PORTAL_OIDC_ISSUER=https://$1/accounts/oidc"
   echo "PORTAL_OIDC_CLIENT_ID=$6"
@@ -135,6 +169,8 @@ swarog_portal_env() {
   echo "PORTAL_DEPLOYMENT_NAME=$2"
   echo "PORTAL_PUBLIC_CLIENT_ID=$8"
   echo "PORTAL_PUBLIC_CLIENT_SECRET=$9"
+  echo "PORTAL_GATEWAY_URL=http://127.0.0.1:8080"
+  echo "PORTAL_API_KEY=${10}"
 }
 
 # swarog_bridge_env grpc_url ca_file client_id client_secret public_id: bridge.env,

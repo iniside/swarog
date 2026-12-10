@@ -136,3 +136,22 @@ async fn create_key_stores_only_the_digest_once() {
     let _ = std::fs::remove_file(&out);
     cleanup(&pool, &[&name, &other], &[&role]).await;
 }
+
+/// The policy `scripts/lore-install.sh` gives the portal's role (`SWAROG_PORTAL_API_POLICY` in
+/// `scripts/lib/portal.sh`) names every lore player op and nothing else, so an op added to
+/// `loreapi::Player` fails here instead of on a deployed portal.
+#[test]
+fn the_installer_portal_policy_is_every_lore_player_op() {
+    let lib = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/lib/portal.sh"))
+        .expect("scripts/lib/portal.sh is readable");
+    let policy = lib
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("SWAROG_PORTAL_API_POLICY="))
+        .expect("portal.sh sets SWAROG_PORTAL_API_POLICY");
+    let mut wanted: Vec<&str> = policy.trim_matches('"').split(',').collect();
+    let mut ops: Vec<&str> = loreapi::player_rpc::wire_ops().iter().map(|op| op.method).collect();
+    wanted.sort_unstable();
+    ops.sort_unstable();
+
+    assert_eq!(wanted, ops);
+}

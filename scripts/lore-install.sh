@@ -5,6 +5,7 @@
 #   sudo scripts/lore-install.sh [--swarog-domain d] [--lore-domain d]
 #                                [--lore-grpc-url u] [--lore-grpc-ca f]
 #                                [--database-url u] [--acme-email e] [--admin <name>]
+#                                [--default-global-role r]
 #
 #   --swarog-domain d   Swarog's public name (API, /admin, the OIDC issuer, gRPC)
 #   --lore-domain d     the portal's public name
@@ -16,12 +17,19 @@
 #   --acme-email e      the account email Caddy gives Let's Encrypt
 #   --admin <name>      create one admin login; the password is prompted (needs a
 #                       terminal) before the build, never echoed
+#   --default-global-role r
+#                       the global lore role every new non-guest player gets
+#                       (LORE_DEFAULT_GLOBAL_ROLE); '' gives none. Asked on a
+#                       terminal when swarog.env holds none yet, else repo-creator;
+#                       swarog.env keeps it
 #
 # Both domains, the gRPC URL and (on a first install) the database URL are
 # required: a missing one is asked on a terminal, else refused. The answers are
 # kept in /etc/swarog/install.conf and reused on a re-run, which rebuilds,
 # rewrites the units and the Caddyfile, keeps swarog.env, regenerates portal.env
-# and bridge.env, and creates an OIDC client only when its stored id is gone.
+# (keeping its API key) and bridge.env, and creates an OIDC client only when its
+# stored id is gone and an API key only when portal.env holds none. It never edits
+# a client or the portal's API key role: one that differs is reported.
 # The domains and the gRPC URL cannot change without a wipe. Needs systemd,
 # rustup + cargo, a C linker, curl, tar, sha512sum and ss; installs Caddy
 # v2.11.9 (x86_64). Secrets are never put on argv or printed.
@@ -34,8 +42,14 @@ usage() {
 die() { echo "lore-install: $*" >&2; exit 1; }
 
 swarog_domain="" lore_domain="" grpc_url="" grpc_ca="" database_url="" acme_email="" admin=""
+default_role="" default_role_given=0
 while [ $# -gt 0 ]; do
   case "$1" in
+    --default-global-role)
+      [ $# -ge 2 ] || usage
+      default_role="$2"
+      default_role_given=1
+      shift ;;
     --swarog-domain|--lore-domain|--lore-grpc-url|--lore-grpc-ca|--database-url|--acme-email|--admin)
       [ $# -ge 2 ] || usage
       case "$1" in
@@ -144,6 +158,34 @@ case "$database_url" in
   *[[:space:]\"\'\\]*) die "the database URL holds whitespace, a quote or a backslash, which a systemd env file does not keep" ;;
 esac
 
+# LORE_DEFAULT_GLOBAL_ROLE, the global lore role every new non-guest player gets:
+# asked once, before the build. swarog.env keeps the answer (blank = none).
+default_role_written=0
+written_role=""
+if swarog_env_get written_role "$env_file" LORE_DEFAULT_GLOBAL_ROLE; then
+  default_role_written=1
+  if [ "$default_role_given" = 1 ] && [ "$default_role" != "$written_role" ]; then
+    die "--default-global-role differs from the LORE_DEFAULT_GLOBAL_ROLE in $env_file, which keeps it; edit that file and restart swarog instead"
+  fi
+  default_role="$written_role"
+elif [ "$default_role_given" = 0 ]; then
+  if [ -t 0 ]; then
+    printf 'Global lore role every new player gets (LORE_DEFAULT_GLOBAL_ROLE) [repo-creator; none for none]: ' >&2
+    read -r default_role || die "no default global role read"
+    case "$default_role" in
+      "") default_role=repo-creator ;;
+      none) default_role="" ;;
+    esac
+  else
+    default_role=repo-creator
+    echo "lore-install: LORE_DEFAULT_GLOBAL_ROLE=repo-creator, the default (--default-global-role '' gives none)"
+  fi
+fi
+if [ -n "$default_role" ]; then
+  swarog_role_name_ok "$default_role" \
+    || die "the default global role '$default_role' is not [a-z0-9][a-z0-9._-]* of at most 64 bytes"
+fi
+
 # Before the password prompt and the build: Caddy's certificate needs 80 and 443.
 swarog_firewall_open_for_caddy || exit 1
 
@@ -166,18 +208,23 @@ swarog_ports_free_for_caddy 80 443 || exit 1
 # is its own invocation so its fixed profile does not unify with the tools.
 swarog_pin_toolchain || exit 1
 cargo build --release --locked -p server --no-default-features --features profile-lore
-cargo build --release --locked -p portal -p adminctl -p accountsctl -p authzctl
+cargo build --release --locked -p portal -p adminctl -p accountsctl -p authzctl -p apikeysctl
 
 # PostgreSQL 14+ (the lore bridge's leader lock needs it), through the built tool.
 pg_major="$(DATABASE_URL="$database_url" target/release/accountsctl check-db | sed -n 's/^postgres_major=//p')" \
   || die "cannot reach the database; check the database URL and that PostgreSQL accepts it"
 [ "${pg_major:-0}" -ge 14 ] 2>/dev/null || die "PostgreSQL $pg_major is older than 14"
 
-swarog_install_bins "$bin" server portal adminctl accountsctl authzctl || exit 1
+swarog_install_bins "$bin" server portal adminctl accountsctl authzctl apikeysctl || exit 1
 swarog_ensure_system_user swarog /var/lib/swarog || exit 1
 install -d -m 750 -o root -g swarog "$etc"
 swarog_env_write_proxied --file "$env_file" --swarog-domain "$swarog_domain" --lore-host "$lore_host" \
   --database-url "$database_url"
+if [ "$default_role_written" = 0 ]; then
+  # Appended once: the keys swarog.env holds are never rewritten.
+  printf 'LORE_DEFAULT_GLOBAL_ROLE=%s\n' "$default_role" >>"$env_file" || die "writing $env_file failed"
+  echo "lore-install: $env_file: LORE_DEFAULT_GLOBAL_ROLE=$default_role"
+fi
 chown root:swarog "$env_file"
 chmod 600 "$env_file"
 unset database_url
@@ -212,24 +259,33 @@ systemctl enable swarog.service >/dev/null
 systemctl restart swarog.service
 swarog_wait_http "swarog" "http://127.0.0.1:8080/readyz" "journalctl -u swarog" || exit 1
 
-# ensure_client prefix confidential accountsctl-create-client-args...: keeps the
-# client clients.conf names when it still exists, else creates one and records
-# it. The output goes to a 0600 temp file and into clients.conf only on exit 0.
+# ensure_client prefix confidential audience accountsctl-create-client-args...:
+# keeps the client clients.conf names when it still exists, else creates one with
+# that audience and records it. An existing client whose tokens carry another
+# audience is refused: the installer never edits a client, the operator deletes it.
+# The output goes to a 0600 temp file and into clients.conf only on exit 0.
 ensure_client() {
-  local prefix="$1" confidential="$2" id="" rc=0 out
-  shift 2
+  local prefix="$1" confidential="$2" audience="$3" id="" rc=0 out have=""
+  shift 3
   swarog_env_get id "$clients" "${prefix}_CLIENT_ID" || id=""
   if [ -n "$id" ]; then
-    with_swarog_env "$bin/accountsctl" client-exists "$id" || rc=$?
+    out="$(mktemp "$etc/.exists.XXXXXX")"
+    with_swarog_env "$bin/accountsctl" client-exists "$id" >"$out" || rc=$?
+    swarog_env_get have "$out" audience || have=""
+    rm -f "$out"
     case "$rc" in
-      0) echo "lore-install: client $id ($prefix) exists, kept"; return 0 ;;
+      0)
+        [ "$have" = "$audience" ] \
+          || die "client $id ($prefix) issues tokens for audience '$have'; it needs '$audience'. The installer never edits a client: delete $id on the OIDC clients page of https://$swarog_domain/admin and re-run, which creates a new one"
+        echo "lore-install: client $id ($prefix) exists, kept"
+        return 0 ;;
       1) echo "lore-install: client $id ($prefix) is gone; creating a new one" ;;
       *) die "accountsctl client-exists $id failed (exit $rc)" ;;
     esac
   fi
   out="$(umask 077 && mktemp "$etc/.client.XXXXXX")"
   rc=0
-  with_swarog_env "$bin/accountsctl" create-client "$@" >"$out" || rc=$?
+  with_swarog_env "$bin/accountsctl" create-client --audience "$audience" "$@" >"$out" || rc=$?
   if [ "$rc" != 0 ]; then
     rm -f "$out"
     die "accountsctl create-client for $prefix failed (exit $rc)"
@@ -254,16 +310,18 @@ IFS=, read -r -a root_list <<<"$root_domains"
 for d in "${root_list[@]}"; do
   root_args+=(--root-domain "$d")
 done
-ensure_client LORE_CLI 0 --name "Lore CLI" --public --grant "$device_code" --grant refresh_token \
-  --grant "$token_exchange" --audience lore-cli --scope offline_access "${root_args[@]}"
-ensure_client PORTAL 1 --name "Lore portal" --confidential --grant authorization_code --grant refresh_token \
-  --grant "$token_exchange" --audience lore-cli --redirect-uri "https://$lore_domain/callback" --scope openid
-ensure_client BRIDGE 1 --name "Lore bridge" --confidential --grant client_credentials \
+# The CLI's login tokens carry LORE_LOGIN_AUDIENCE (lore-cli), which loreserver
+# accepts. The portal's carry swarog: it calls the gateway's lore player ops with them.
+ensure_client LORE_CLI 0 lore-cli --name "Lore CLI" --public --grant "$device_code" --grant refresh_token \
+  --grant "$token_exchange" --scope offline_access "${root_args[@]}"
+ensure_client PORTAL 1 swarog --name "Lore portal" --confidential --grant authorization_code --grant refresh_token \
+  --grant "$token_exchange" --redirect-uri "https://$lore_domain/callback" --scope openid
+ensure_client BRIDGE 1 swarog --name "Lore bridge" --confidential --grant client_credentials \
   --default-audience "$lore_audience"
 # The anonymous browsing client: no global role; the lore admin's visibility
 # toggle grants it public-viewer per repository. The portal asks for its list token
 # with no audience, so the default audience is Lore's.
-ensure_client PUBLIC 1 --name "Lore portal (anonymous)" --confidential --grant client_credentials \
+ensure_client PUBLIC 1 swarog --name "Lore portal (anonymous)" --confidential --grant client_credentials \
   --default-audience "$lore_audience"
 
 cli_id="" portal_id="" portal_secret="" bridge_id="" bridge_secret="" public_id="" public_secret=""
@@ -295,10 +353,54 @@ systemctl restart swarog.service
 # the settings printed at the end.
 swarog_wait_http "swarog after the restart" "http://127.0.0.1:8080/readyz" "journalctl -u swarog" || exit 1
 
+# The portal's API key for the gateway's lore player ops: the role lore-portal with
+# every player op, and one key under it, created only when portal.env holds none
+# (its secret is shown once, so portal.env carries it over). A role that exists
+# keeps its stored policy: one that differs is reported, never edited.
+portal_role=lore-portal
+policy_warning=""
+out="$(umask 077 && mktemp "$etc/.apikeys.XXXXXX")"
+rc=0
+with_swarog_env "$bin/apikeysctl" create-role --name "$portal_role" --policy "$SWAROG_PORTAL_API_POLICY" >"$out" || rc=$?
+if [ "$rc" != 0 ]; then
+  rm -f "$out"
+  die "apikeysctl create-role $portal_role failed (exit $rc)"
+fi
+stored_policy=""
+if ! swarog_kept_policy stored_policy "$portal_role" "$out"; then
+  echo "lore-install: created API key role $portal_role"
+elif swarog_policy_same "$stored_policy" "$SWAROG_PORTAL_API_POLICY"; then
+  echo "lore-install: API key role $portal_role exists with the portal's policy, kept"
+else
+  policy_warning="API key role $portal_role holds the policy '$stored_policy', not the portal's '$SWAROG_PORTAL_API_POLICY'; the installer never edits it: set it on the API keys page of https://$swarog_domain/admin"
+  echo "lore-install: WARNING: $policy_warning" >&2
+fi
+rm -f "$out"
+api_key=""
+swarog_env_get api_key "$portal_env" PORTAL_API_KEY || api_key=""
+if [ -n "$api_key" ]; then
+  echo "lore-install: the portal's API key in $portal_env is kept"
+else
+  # A revoked key keeps its name, so each new key gets its own.
+  key_name="lore-portal-$(date -u +%Y%m%d%H%M%S)"
+  key_dir="$(umask 077 && mktemp -d "$etc/.apikey.XXXXXX")"
+  rc=0
+  with_swarog_env "$bin/apikeysctl" create-key --name "$key_name" --role "$portal_role" --out "$key_dir/key" \
+    >/dev/null || rc=$?
+  if [ "$rc" != 0 ]; then
+    rm -rf "$key_dir"
+    die "apikeysctl create-key $key_name failed (exit $rc)"
+  fi
+  IFS= read -r api_key <"$key_dir/key" || true
+  rm -rf "$key_dir"
+  [ -n "$api_key" ] || die "apikeysctl create-key $key_name wrote no secret"
+  echo "lore-install: created API key $key_name under role $portal_role for the portal"
+fi
+
 # The portal.
 swarog_portal_env "$swarog_domain" "$lore_domain" "$grpc_url" "$lore_host" "$ca_env" "$portal_id" "$portal_secret" \
-  "$public_id" "$public_secret" | swarog_write_private "$portal_env" || die "writing $portal_env failed"
-unset portal_secret public_secret
+  "$public_id" "$public_secret" "$api_key" | swarog_write_private "$portal_env" || die "writing $portal_env failed"
+unset portal_secret public_secret api_key
 swarog_service_unit "Lore portal" "$portal_env" "" "$bin/portal" "swarog.service" >"$unit_dir/swarog-portal.service.new"
 chmod 644 "$unit_dir/swarog-portal.service.new"
 mv -f "$unit_dir/swarog-portal.service.new" "$unit_dir/swarog-portal.service"
@@ -344,6 +446,9 @@ echo "lore-install: Swarog:  https://$swarog_domain (admin: https://$swarog_doma
 echo "lore-install: portal:  https://$lore_domain"
 echo "lore-install: Swarog's /readyz check lore-bridge goes green only once loreserver runs with the settings below"
 echo "lore-install: the OIDC client ids and secrets are in $clients (mode 600)"
+if [ -n "$policy_warning" ]; then
+  echo "lore-install: WARNING: $policy_warning" >&2
+fi
 echo
 echo "Apply to loreserver's config (and restart it), then log in with 'lore login lore://$lore_host':"
 echo

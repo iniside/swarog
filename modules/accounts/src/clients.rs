@@ -399,8 +399,10 @@ pub async fn create_client(
     create(&Store { pool: pool.clone() }, &signer.0, spec).await
 }
 
-pub async fn client_exists(pool: &PgPool, client_id: &str) -> sqlx::Result<bool> {
-    Ok(Store { pool: pool.clone() }.client(client_id).await?.is_some())
+/// The audience of the tokens of the client `client_id`, `None` when no such client exists; for an
+/// operator tool, which reports a client created with another audience instead of editing it.
+pub async fn client_audience(pool: &PgPool, client_id: &str) -> sqlx::Result<Option<String>> {
+    Ok(Store { pool: pool.clone() }.client(client_id).await?.map(|row| row.audience))
 }
 
 /// Inserts the dev client when absent; an existing row, operator edits included, is kept.

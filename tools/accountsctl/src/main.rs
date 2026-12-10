@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use accounts::{
-    client_exists, create_client, reseal_signing_keys, ClientField, ClientRefusal, NewClientSpec, TokenSigner,
+    client_audience, create_client, reseal_signing_keys, ClientField, ClientRefusal, NewClientSpec, TokenSigner,
     ISSUER_ENV, KEK_ENV, NEW_KEK_ENV,
 };
 use anyhow::{anyhow, Context, Result};
@@ -23,7 +23,8 @@ USAGE:
   accountsctl rotate-kek       re-seal every OIDC signing key from ACCOUNTS_SIGNING_KEK to
                                ACCOUNTS_SIGNING_KEK_NEW in one transaction
   accountsctl create-client    create an OIDC client, as the portal's Create client does
-  accountsctl client-exists ID exit 0 when the client exists, 1 when it does not, 2 on an error
+  accountsctl client-exists ID exit 0 printing audience=<its tokens' audience> when the client
+                               exists, 1 when it does not, 2 on an error
   accountsctl check-db         connect to DATABASE_URL and print postgres_major=<major version>
 
 rotate-kek, with accounts stopped:
@@ -61,9 +62,11 @@ async fn main() -> ExitCode {
             }
         },
         ["client-exists", id] => {
-            let found = exists(id).await;
-            if let Err(e) = &found {
-                eprintln!("accountsctl: {e:#}");
+            let found = audience(id).await;
+            match &found {
+                Ok(Some(audience)) => println!("audience={audience}"),
+                Ok(None) => {}
+                Err(e) => eprintln!("accountsctl: {e:#}"),
             }
             ExitCode::from(exists_code(&found))
         }
@@ -212,10 +215,10 @@ async fn create(spec: NewClientSpec) -> ExitCode {
 }
 
 /// The `client-exists` exit code: 0 present, 1 absent, 2 an error.
-fn exists_code(found: &Result<bool>) -> u8 {
+fn exists_code(found: &Result<Option<String>>) -> u8 {
     match found {
-        Ok(true) => 0,
-        Ok(false) => 1,
+        Ok(Some(_)) => 0,
+        Ok(None) => 1,
         Err(_) => 2,
     }
 }
@@ -227,8 +230,8 @@ fn created_lines(client_id: &str, secret: Option<&str>) -> Vec<String> {
     lines
 }
 
-async fn exists(id: &str) -> Result<bool> {
-    Ok(client_exists(&pool()?, id).await?)
+async fn audience(id: &str) -> Result<Option<String>> {
+    Ok(client_audience(&pool()?, id).await?)
 }
 
 async fn check_db() -> Result<()> {

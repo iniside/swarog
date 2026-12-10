@@ -6,7 +6,7 @@ use accountsapi::grant_types::{AUTHORIZATION_CODE, REFRESH_TOKEN, TOKEN_EXCHANGE
 use super::hosted_login::{registered, serve_default};
 use super::token::{assert_error, exchange, issue, post, set, CALLBACK};
 use super::*;
-use crate::{client_exists, create_client, ClientField, ClientRefusal, CreatedClient, NewClientSpec};
+use crate::{client_audience, create_client, ClientField, ClientRefusal, CreatedClient, NewClientSpec};
 
 /// A code client returning to [`CALLBACK`] with scope `openid`, of the Lore CLI's audience.
 fn code_spec(confidential: bool) -> NewClientSpec {
@@ -121,18 +121,22 @@ async fn an_unknown_grant_or_scope_is_refused() {
     }
 }
 
-/// `client_exists` answers true for a stored client and false once it is gone.
+/// `client_audience` answers a stored client's audience and `None` once it is gone.
 #[tokio::test]
-async fn client_exists_answers_both_ways() {
+async fn client_audience_answers_both_ways() {
     let Some(pool) = test_pool().await else { return };
     ensure_schema(&pool).await;
-    let id = created(&pool, &client_spec(&format!("exists-{}", suffix()), false, &["password"])).await.client_id;
-    let before = client_exists(&pool, &id).await.unwrap();
+    let spec = NewClientSpec {
+        audience: "lore-cli".to_string(),
+        ..client_spec(&format!("exists-{}", suffix()), false, &["password"])
+    };
+    let id = created(&pool, &spec).await.client_id;
+    let before = client_audience(&pool, &id).await.unwrap();
     delete_client(&pool, &id).await;
-    let after = client_exists(&pool, &id).await.unwrap();
+    let after = client_audience(&pool, &id).await.unwrap();
 
-    assert!(before, "a stored client exists");
-    assert!(!after, "a deleted client does not");
+    assert_eq!(before.as_deref(), Some("lore-cli"), "a stored client answers its audience");
+    assert_eq!(after, None, "a deleted client answers none");
 }
 
 /// The signer refuses to build without the issuer or the KEK.

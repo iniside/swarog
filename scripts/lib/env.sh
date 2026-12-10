@@ -287,6 +287,6 @@ swarog_env_check_proxied() {
   done < <(swarog_proxied_lore_env "$2" "$3")
   [ "$differs" = 0 ] && return 0
   _swarog_err "$file is never rewritten: to change the domains or the loreserver URL, stop swarog, delete $file"
-  _swarog_err "and the files next to it (install.conf, clients.conf), drop and recreate the database, and re-run"
+  _swarog_err "and the files next to it (install.conf, clients.conf, portal.env), drop and recreate the database, and re-run"
   return 1
 }

@@ -39,10 +39,11 @@ from the agent). The route is a gRPC passthrough:
 
 | Variable | Meaning |
 |---|---|
-| `LORE_LOGIN_AUDIENCE` | **Required**: unset fails `migrate`. The `aud` of the login tokens of the Lore CLI's client and the [Lore portal](lore-portal.md)'s client. Refused: blank, surrounding whitespace or control character, an `http(s)` URL, `swarog`. |
+| `LORE_LOGIN_AUDIENCE` | **Required**: unset fails `migrate`. The `aud` of the login tokens of the Lore CLI's client (the [Lore portal](lore-portal.md)'s login client uses `swarog` instead: it calls the gateway's lore player ops). Refused: blank, surrounding whitespace or control character, an `http(s)` URL, `swarog`. |
 | `LORE_AUDIENCE`, `LORE_RESOURCE_TEMPLATE` | Both or neither. The resource server's token audience (an `http` or `https` URL) and a repository's URL with `{id}`. Declared with authz. |
 | `LORE_CLONE_HOST` | Optional. The host of a repository's clone URL `lore://<host>/<name>` on its admin page; unset, the Clone fact shows "—". Refused at `init`: blank, non-UTF-8, whitespace, a control character, `/`, `@`, `?` or `#`. |
 | `LORE_PUBLIC_CLIENT_ID` | Optional, blank = unset. The anonymous client: a repository is public while that client holds `public-viewer` on it. `init` checks only the format (refused: non-UTF-8, surrounding whitespace, a control character, over the client id cap), since it cannot reach accounts in the split; a client accounts no longer knows shows as "anonymous client missing" on the Visibility panel and lore still boots. Unset, the panel says anonymous browsing is not configured and offers no toggle. |
+| `LORE_DEFAULT_GLOBAL_ROLE` | Optional, blank = unset. The global role on kind `lore` every player who registers with a non-guest identity, or a guest who gains one, receives (`modules/lore/src/default_role.rs`); a player already holding a global role there keeps it, and no existing account is backfilled. `init` checks the format (an authz role name); a role the kind lacks turns the `/readyz` check `lore-default-role` red. `scripts/lore-install.sh` asks for it (default `repo-creator`). |
 | `LORE_ROOT_DOMAINS` | Comma list, needs the pair above. Copied into every token for the server, so the Lore client sends it to hosts under them: they must cover the host `user_url` and the server are dialed at. |
 
 The accepted audiences are `LORE_LOGIN_AUDIENCE` plus `LORE_AUDIENCE` when set. The gateway-side variable is
@@ -96,8 +97,8 @@ Create in the portal a public client with grants `device_code`, `refresh_token` 
 
 ## Install and login
 
-`scripts/lore-install.sh` installs Swarog (`profile-lore`) and the portal behind Caddy and creates the OIDC clients:
-[lore-deploy](lore-deploy.md). `scripts/docker-install.sh` and `scripts/native-install.sh` with `--profile profile-lore`
+`scripts/lore-install.sh` installs Swarog (`profile-lore`) and the portal behind Caddy, creates the OIDC clients and
+the portal's API key (`apikeysctl`), and writes `LORE_DEFAULT_GLOBAL_ROLE`: [lore-deploy](lore-deploy.md). `scripts/docker-install.sh` and `scripts/native-install.sh` with `--profile profile-lore`
 write only `LORE_LOGIN_AUDIENCE=lore-cli`.
 
 The CLI dials loreserver by a host in `root_domains`: `lore login lore://<host>`, then
