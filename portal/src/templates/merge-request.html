@@ -73,7 +73,7 @@
         </details>
         {%- endif %}
       </div>
-      <div class="tabs" style="margin-bottom: 14px"><a class="tab on" href="{{ href }}">Conversation <span class="count">{{ head.comments }}</span></a></div>
+      {% include "merge-request-tabs.html" %}
       {%- if banner %}
       <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}</div></div>
       {%- endif %}

@@ -1,0 +1,37 @@
+{% extends "shell.html" %}
+{% block head %}
+  <style>
+    .mr-id { font-family: var(--font-mono); color: var(--text-3); font-size: 12px; }
+    .ref { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
+    .mr-head h1 { font-size: 18px; letter-spacing: -.01em; }
+    .rev-row { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
+    .rev-row:last-child { border-bottom: 0; }
+    .rev-row .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  </style>
+{% endblock %}
+{% block crumbs %}<a href="/merge-requests">Merge requests</a><span class="sep">/</span><a class="mono" href="{{ repo_href }}">{{ repo_name }}</a><span class="sep">/</span><a class="mono" href="{{ href }}">{{ head.id }}</a><span class="sep">/</span><span class="cur">Revisions</span>{% endblock %}
+{% block content %}
+      <div class="page-head mr-head">
+        <div class="grow">
+          <h1>{{ head.title }} <span class="mr-id" style="font-size: 16px">{{ head.id }}</span></h1>
+          <div class="row" style="margin-top: 6px; gap: 10px; font-size: 12.5px; color: var(--text-2)">
+            <span class="badge {{ head.badge }}">{{ head.state }}</span>
+            <span class="user-cell"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ head.initials }}</span>{{ head.author }}</span> wants to merge <span class="ref">{{ head.source }}</span> into <span class="ref">{{ head.target }}</span>
+            <span class="dim">· opened {{ head.opened }}</span>
+          </div>
+        </div>
+      </div>
+      {% include "merge-request-tabs.html" %}
+      {%- if failed %}
+      <div class="banner err" style="margin-bottom: 12px"><div class="grow">The revisions could not be read right now. Try again later.</div></div>
+      {%- else %}
+      <div class="panel" aria-label="Revisions">
+        <div class="panel-head"><b>{{ count }} revisions</b>{% if fork_unknown %}<span class="dim"> · fork point unknown, listed from the source head</span>{% else %}<span class="dim"> · since <span class="ref">{{ head.source }}</span> forked from <span class="ref">{{ head.target }}</span></span>{% endif %}</div>
+        {%- for row in rows %}
+        <div class="rev-row"><span class="mono dim">#{{ row.number }}</span><a class="grow" href="{{ row.href }}">{{ row.message }}</a><span class="user-cell"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ row.initials }}</span>{{ row.author }}</span><span class="dim">{{ row.when }}</span></div>
+        {%- else %}
+        <div class="rev-row dim">No revisions since the fork point.</div>
+        {%- endfor %}
+      </div>
+      {%- endif %}
+{% endblock %}

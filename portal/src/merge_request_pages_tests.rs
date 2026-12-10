@@ -10,9 +10,10 @@ use axum::body::{to_bytes, Body};
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{header, Request, StatusCode};
 use axum::Router;
-use lore_wire::lore::model::v1::{Branch, Repository};
+use lore_wire::lore::model::v1::{Branch, BranchPoint, Repository};
 use lore_wire::lore::thin_client::v1::revision_diff_response::Payload;
 use lore_wire::lore::thin_client::v1::{DiffChange, DiffConflict, RevisionDiffResponse};
+use lore_wire::urc::model::Revision as ListedRevision;
 use serde_json::{json, Value};
 use tonic::codegen::Bytes;
 use tonic::Code;
@@ -678,5 +679,153 @@ async fn a_branch_name_no_shell_reads_safely_prints_a_note_in_place_of_the_comma
         let shown = merge_box(&body);
         assert!(shown.contains(r#"<pre><span class="note">Quote the branch names for your shell.</span></pre>"#), "{name}: {shown}");
         assert!(!shown.contains("lore branch"), "{name}: {shown}");
+    }
+}
+
+/// The signature of revision `n` of the test graph.
+fn sig(n: u8) -> Bytes {
+    Bytes::from(vec![n; 32])
+}
+
+fn sig_hex(n: u8) -> String {
+    crate::pages_history::hex(&sig(n))
+}
+
+impl Fixture {
+    /// Revisions `from..=to` in the fake's graph, each the first parent of the next, `from` with no parent.
+    fn chain(&self, from: u8, to: u8) {
+        let mut state = self.lore.state.lock().unwrap();
+        for n in from..=to {
+            let revision = ListedRevision {
+                id: sig(n),
+                commit_message: format!("Change {n}\nmore text"),
+                created_by: BOB_HANDLE.to_string(),
+                number: u64::from(n),
+                parent_self: (n > from).then(|| sig(n - 1)),
+                ..Default::default()
+            };
+            state.graph.insert(sig(n).to_vec(), revision);
+        }
+    }
+
+    /// `mine`'s source branch, its head at revision `head`, forked from the branch `parent` at revision `fork`.
+    fn source(&self, head: u8, fork: Option<(&'static [u8], u8)>) {
+        let stack = fork.map(|(parent, at)| BranchPoint { branch_id: Bytes::from_static(parent), revision_signature: sig(at) });
+        self.lore.state.lock().unwrap().branches.push(Branch {
+            id: Bytes::from_static(b"mine-id"),
+            name: "feature/mine".to_string(),
+            latest: sig(head),
+            stack: stack.into_iter().collect(),
+            ..Default::default()
+        });
+        let mut state = self.gateway.state.lock().unwrap();
+        let mr = state.reviews.merge_requests.iter_mut().find(|m| m["id"] == self.mine.as_str()).unwrap();
+        mr["source_head"] = json!(sig_hex(head));
+    }
+
+    async fn revisions(&self) -> (StatusCode, String) {
+        self.page(&format!("{}/revisions", self.path(&self.mine))).await
+    }
+}
+
+/// The tab bar of a merge request page.
+fn tabs(body: &str) -> &str {
+    let start = body.find(r#"<div class="tabs""#).expect("the page has its tabs");
+    &body[start..start + body[start..].find("</div>").unwrap()]
+}
+
+#[tokio::test]
+async fn revisions_are_listed_newest_first_back_to_the_fork_point_each_linking_its_revision() {
+    let f = fixture().await;
+    f.chain(2, 5);
+    f.source(5, Some((b"main-id", 2)));
+    let (status, body) = f.revisions().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let links: Vec<usize> = (3..=5u8)
+        .rev()
+        .map(|n| {
+            let link = format!(r#"href="{}&#x2f;rev&#x2f;{}">Change {n}</a>"#, escaped(&format!("/r/{REPO}")), sig_hex(n));
+            body.find(&link).unwrap_or_else(|| panic!("revision {n} links its page: {body}"))
+        })
+        .collect();
+    assert!(links.windows(2).all(|w| w[0] < w[1]), "newest first: {links:?}");
+    assert!(!body.contains(">Change 2</a>"), "the fork point is the target's revision, not listed: {body}");
+    assert!(body.contains("<b>3 revisions</b>") && !body.contains("fork point unknown"), "{body}");
+    let walked = f.lore.state.lock().unwrap().histories.clone();
+    assert_eq!(walked.len(), 1, "one history read");
+    assert_eq!((walked[0].source.clone(), walked[0].target.clone()), (Some(sig(5)), Some(sig(2))));
+}
+
+#[tokio::test]
+async fn a_walk_with_more_counts_its_page_with_a_plus() {
+    let f = fixture().await;
+    f.chain(2, 150);
+    f.source(150, Some((b"main-id", 2)));
+    let (status, body) = f.revisions().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("<b>100+ revisions</b>"), "{body}");
+}
+
+#[tokio::test]
+async fn a_source_forked_from_another_branch_or_from_none_is_listed_from_its_head_with_the_fork_point_unknown() {
+    for fork in [Some((&b"other-id"[..], 2)), None] {
+        let f = fixture().await;
+        f.chain(2, 4);
+        f.source(4, fork);
+        let (status, body) = f.revisions().await;
+        assert_eq!(status, StatusCode::OK, "{fork:?}: {body}");
+        assert!(body.contains("fork point unknown"), "{fork:?}: {body}");
+        assert!(body.contains(">Change 4</a>") && body.contains(">Change 3</a>"), "{fork:?}: {body}");
+        let walked = f.lore.state.lock().unwrap().histories.clone();
+        assert_eq!(walked.len(), 1, "{fork:?}: one history read");
+        assert_eq!(walked[0].source, Some(sig(4)), "{fork:?}: from the source head");
+        assert_eq!(walked[0].target, None, "{fork:?}: no target");
+    }
+}
+
+#[tokio::test]
+async fn a_history_that_cannot_be_read_is_a_notice_never_no_revisions() {
+    let f = fixture().await;
+    // The head is in no graph: the branches read, the walk fails.
+    f.source(9, Some((b"main-id", 2)));
+    let (status, body) = f.revisions().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("The revisions could not be read right now"), "{body}");
+    assert!(!body.contains("No revisions") && !body.contains("revisions</b>"), "a failure shown as a list: {body}");
+    let f = fixture().await;
+    f.chain(2, 5);
+    f.source(5, Some((b"main-id", 2)));
+    f.lore.state.lock().unwrap().refuse = Some(Code::Internal);
+    let (status, body) = f.revisions().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("The revisions could not be read right now"), "{body}");
+}
+
+#[tokio::test]
+async fn the_revisions_of_an_unreadable_or_unnamed_repository_are_not_found() {
+    let f = fixture().await;
+    f.gateway.state.lock().unwrap().reviews.unreadable = vec![REPO.to_string()];
+    let (status, _) = f.revisions().await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "an unreadable repository");
+    let (status, _) = f.page(&format!("/r/not-an-id/mr/{}/revisions", f.mine)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a URL naming no repository");
+    let (status, _) = f.page(&format!("/r/{OTHER}/mr/{}/revisions", f.mine)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a merge request of REPO under OTHER's URL");
+}
+
+#[tokio::test]
+async fn both_pages_show_the_tabs_with_their_own_on() {
+    let f = fixture().await;
+    f.chain(2, 3);
+    f.source(3, Some((b"main-id", 2)));
+    let href = escaped(&f.path(&f.mine));
+    let (_, conversation) = f.page(&f.path(&f.mine)).await;
+    let (_, revisions) = f.revisions().await;
+    for (page, on) in [(&conversation, "Conversation"), (&revisions, "Revisions")] {
+        let tabs = tabs(page);
+        assert!(tabs.contains(&format!(r#"href="{href}/files">Files changed</a>"#)), "{tabs}");
+        let conversation_on = tabs.contains(&format!(r#"<a class="tab on" href="{href}">Conversation"#));
+        let revisions_on = tabs.contains(&format!(r#"<a class="tab on" href="{href}/revisions">Revisions</a>"#));
+        assert_eq!((conversation_on, revisions_on), (on == "Conversation", on == "Revisions"), "{on}: {tabs}");
     }
 }

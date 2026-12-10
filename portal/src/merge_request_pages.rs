@@ -112,8 +112,9 @@ struct Kept {
     open: &'static str,
 }
 
+/// What every page of a merge request shows over its tabs.
 #[derive(Serialize)]
-struct Head {
+pub(crate) struct Head {
     id: String,
     title: String,
     badge: &'static str,
@@ -184,6 +185,7 @@ struct ConversationPage {
     href: String,
     cursor: String,
     head: Head,
+    tab: &'static str,
     threads: Vec<Thread>,
     later: Option<String>,
     first: Option<String>,
@@ -212,6 +214,25 @@ struct Shown<'a> {
 /// How long ago the RFC3339 `text` was; "—" for none.
 fn when(text: &str, now: u64) -> String {
     rfc3339_ms(text).map_or_else(|| "—".to_string(), |ms| ago(ms, now))
+}
+
+/// The head of merge request `mr` of the repository at `repo_href`.
+pub(crate) fn head(mr: &MergeRequest, repo_href: &str, now: u64) -> Head {
+    let (badge, state) = badge(mr);
+    Head {
+        id: mr.id.clone(),
+        title: mr.title.clone(),
+        badge,
+        state,
+        author: mr.author_handle.clone(),
+        initials: initials(&mr.author_handle),
+        source: mr.source_branch.clone(),
+        target: mr.target_branch.clone(),
+        opened: when(&mr.created_at, now),
+        description: markdown::render(&mr.description, repo_href, ""),
+        labels: mr.labels.clone(),
+        comments: mr.comment_count,
+    }
 }
 
 fn badge(mr: &MergeRequest) -> (&'static str, String) {
@@ -325,21 +346,7 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         reopen: mr.state == "closed",
         comment: open,
     };
-    let (badge, state) = badge(mr);
-    let head = Head {
-        id: mr.id.clone(),
-        title: mr.title.clone(),
-        badge,
-        state,
-        author: mr.author_handle.clone(),
-        initials: initials(&mr.author_handle),
-        source: mr.source_branch.clone(),
-        target: mr.target_branch.clone(),
-        opened: when(&mr.created_at, now),
-        description: markdown::render(&mr.description, &repo_href, ""),
-        labels: mr.labels.clone(),
-        comments: mr.comment_count,
-    };
+    let head = head(mr, &repo_href, now);
     let threads = threads(&view.comments, open, &kept, &repo_href, now);
     let later = (!view.next_cursor.is_empty()).then(|| format!("{href}?cursor={}", query_value(&view.next_cursor)));
     let first = (!cursor.is_empty()).then(|| href.clone());
@@ -356,6 +363,7 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         repo_name,
         cursor: cursor.to_string(),
         head,
+        tab: "conversation",
         threads,
         later,
         first,
@@ -377,29 +385,43 @@ fn conversation(input: Input<'_>) -> ConversationPage {
     }
 }
 
-/// The page `at` names, read again, with `status`. A repository id that is not one, or a merge request of another
-/// repository, is the not-found page.
-async fn render(portal: &Portal, session: &Session, at: &Shown<'_>, kept: Kept, banner: Option<Banner>, status: StatusCode) -> Response {
-    let Some(repository) = RepositoryId::parse(at.id) else {
-        tracing::warn!("the repository id {:?} in the URL is not a repository id", at.id);
-        return failed(portal, Some(session), &BrowseError::NotFound);
+/// Merge request `mr` with comment page `cursor` as a page of repository `id` (as the URL wrote it) reads it.
+pub(crate) struct Read {
+    pub(crate) repository: RepositoryId,
+    pub(crate) token: String,
+    pub(crate) view: MergeRequestView,
+    pub(crate) repo_name: String,
+}
+
+/// Reads what [`Read`] holds; the page to answer instead (boxed: a response is large) when there is none. A repository id that is not one, or a
+/// merge request of another repository, is the not-found page.
+pub(crate) async fn read_merge_request(
+    portal: &Portal,
+    session: &Session,
+    id: &str,
+    mr: &str,
+    cursor: &str,
+) -> Result<Read, Box<Response>> {
+    let Some(repository) = RepositoryId::parse(id) else {
+        tracing::warn!("the repository id {id:?} in the URL is not a repository id");
+        return Err(Box::new(failed(portal, Some(session), &BrowseError::NotFound)));
     };
     let hex = repository.hex();
     let token = session.login.lock().await.access_token.clone();
     let review = portal.gateway.review(&token);
-    let (view, names) = tokio::join!(review.get(at.mr, at.cursor, PAGE), portal.gateway.repository_names(&token));
+    let (view, names) = tokio::join!(review.get(mr, cursor, PAGE), portal.gateway.repository_names(&token));
     let view = match view {
         Ok(view) if view.merge_request.repository.eq_ignore_ascii_case(&hex) => view,
         Ok(view) => {
-            tracing::warn!("merge request {} is in repository {}, not {hex}", at.mr, view.merge_request.repository);
-            return failed(portal, Some(session), &BrowseError::NotFound);
+            tracing::warn!("merge request {mr} is in repository {}, not {hex}", view.merge_request.repository);
+            return Err(Box::new(failed(portal, Some(session), &BrowseError::NotFound)));
         }
         // A cursor the URL carries that review.get refuses names no page.
         Err(OpError::Invalid(reason)) => {
-            tracing::warn!("review.get of {} refused: {reason}", at.mr);
-            return failed(portal, Some(session), &BrowseError::NotFound);
+            tracing::warn!("review.get of {mr} refused: {reason}");
+            return Err(Box::new(failed(portal, Some(session), &BrowseError::NotFound)));
         }
-        Err(error) => return failed(portal, Some(session), &BrowseError::from(error)),
+        Err(error) => return Err(Box::new(failed(portal, Some(session), &BrowseError::from(error)))),
     };
     let repo_name = match names {
         Ok((names, _)) => names.get(&hex).cloned().unwrap_or_else(|| hex.clone()),
@@ -408,6 +430,17 @@ async fn render(portal: &Portal, session: &Session, at: &Shown<'_>, kept: Kept, 
             hex.clone()
         }
     };
+    Ok(Read { repository, token, view, repo_name })
+}
+
+/// The page `at` names, read again, with `status`.
+async fn render(portal: &Portal, session: &Session, at: &Shown<'_>, kept: Kept, banner: Option<Banner>, status: StatusCode) -> Response {
+    let Read { repository, token, view, repo_name } =
+        match read_merge_request(portal, session, at.id, at.mr, at.cursor).await {
+            Ok(read) => read,
+            Err(response) => return *response,
+        };
+    let hex = repository.hex();
     let reads = merge_box::read(portal, session, &token, repository, &view.merge_request).await;
     let model = conversation(Input {
         session,

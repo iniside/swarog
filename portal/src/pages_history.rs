@@ -178,7 +178,7 @@ pub(crate) fn history(input: HistoryInput<'_>) -> HistoryPage {
     }
 }
 
-fn first_line(message: &str) -> &str {
+pub(crate) fn first_line(message: &str) -> &str {
     message.lines().next().unwrap_or_default()
 }
 
