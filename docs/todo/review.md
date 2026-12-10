@@ -46,6 +46,12 @@ _None._
   unpaged. Their number is bounded by the repository's readers. Owner decision (2026-12-02): no Conflict on
   `review`; page the reviewer list in `get` if it ever matters.
 
+### Known limits (lore-portal-review step 10b)
+
+- [ ] **The Files changed page places only the first 50 comments' threads**
+  The page makes one `review.get` (one comment page); threads in later pages are not placed and a banner says more
+  exist (`portal/src/merge_request_files.rs`). Placing all of them needs one more `review.get` per 50 comments.
+
 ### Known limits (lore-portal-review step 9b)
 
 - [ ] **The merge box reads the diff on every page view**
