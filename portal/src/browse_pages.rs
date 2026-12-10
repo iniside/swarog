@@ -5,14 +5,14 @@
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Extension, Router};
 use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::thin_client::v1::{NodeType, TreeNode};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::lore::browse::{self, not_found, BrowseError, Repo};
 use crate::lore::content::Content;
@@ -94,12 +94,23 @@ fn text(bytes: Vec<u8>) -> Result<String, ()> {
     }
 }
 
+#[derive(Deserialize)]
+struct RepositoriesParams {
+    /// The toolbar's filter on name and description.
+    q: Option<String>,
+}
+
 async fn repositories(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Option<Arc<Session>>>,
+    Query(params): Query<RepositoriesParams>,
 ) -> Response {
     match browse::repositories(&portal, session.as_deref()).await {
-        Ok(listed) => page(&portal, "repositories.html", &pages::repositories(user(session.as_deref()), &listed.listing, listed.visibility_known)),
+        Ok(listed) => {
+            let filter = params.q.as_deref().unwrap_or("");
+            let model = pages::repositories(user(session.as_deref()), &listed.listing, listed.visibility_known, filter, now_ms());
+            page(&portal, "repositories.html", &model)
+        }
         Err(error) => failed(&portal, session.as_deref(), &error),
     }
 }

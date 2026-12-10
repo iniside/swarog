@@ -105,16 +105,6 @@ _None._
   lore-anonymous-browsing deploy, whose steps were run by hand. Wanted: a clone-host answer separate from the gRPC
   URL (loreserver on the same host, reached by clients on the public address).
 
-### Known limits (lore-anonymous-browsing step 5b)
-
-- [ ] **Repositories list misses mockup columns**
-  `UILayout/portal/repositories.html:85` and `repositories-anon.html:58` show Last push, Open merge requests, Locks,
-  a name filter, filter chips and "Sorted by last push"; the portal list has none of them, signed in or not. Owner
-  2026-12-09: a later portal plan implements them.
-- [ ] **Signed-out not-found state lacks the mockup's lock icon and panel head**
-  The "not found, signed out" cell of `UILayout/portal/states.html` has a lock icon and a "Repository" panel head;
-  `portal/src/templates/state.html` keeps its generic icon. Owner 2026-12-09: with the plan above.
-
 ### Known limits (lore-portal-login-browse step 5)
 
 - [ ] **No preview of Oodle-compressed content in the portal**

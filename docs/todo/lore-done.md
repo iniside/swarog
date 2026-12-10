@@ -1,6 +1,14 @@
 # Lore (done)
 
-Last updated: 2026-12-08
+Last updated: 2026-12-10
+
+- [x] **Repositories list misses mockup columns** (2026-12-10, lore-my-repositories step 10)
+  The portal list, signed in and out, shows Last push ("6 min ago · handle", "—" with no push) and Locks ("—" with
+  no count), a server-side name and description filter (`?q=`, no JS) and "Sorted by last push" (newest first, no
+  push last, then name). Open merge requests stays out (the plan's exclusions); the signed-in filter chips are not
+  drawn.
+- [x] **Signed-out not-found state lacks the mockup's lock icon and panel head** (2026-12-10, lore-my-repositories step 10)
+  `portal/src/templates/state.html` draws the lock icon and the "Repository" panel head for a signed-out not found.
 
 - [x] **Upgrade axum 0.7 to 0.8 for Lore v0.15.0** (2026-12-08, lore-v015-axum-08-bump step 3)
   axum 0.8.9, axum-extra 0.12 and tungstenite 0.29 across the workspace; one axum and one tungstenite in Cargo.lock,

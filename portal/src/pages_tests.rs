@@ -104,14 +104,104 @@ fn the_repositories_page_lists_names_escapes_text_and_says_when_cut() {
         entries: vec![repo(1, "ashfall-game", "maps <script>alert(1)"), repo(2, "ashfall-art", "art")],
         cut: true,
     };
-    let page = render("repositories.html", &pages::repositories(user(), &listing, false));
+    let page = render("repositories.html", &pages::repositories(user(), &listing, false, "", NOW));
     assert!(page.contains(&format!(r#"<a class="repo-name" href="/r/{}">ashfall-game</a>"#, id(1).hex())), "{page}");
     assert!(page.contains("ashfall-art") && page.contains("2 repositories you can access in emberline-prod"), "{page}");
     assert!(page.contains("maps &lt;script&gt;alert(1)") && !page.contains("<script>alert"), "{page}");
     assert!(page.contains("cut at 1,000"), "{page}");
     let empty = Listing::<ListedRepository>::default();
-    let page = render("repositories.html", &pages::repositories(user(), &empty, false));
+    let page = render("repositories.html", &pages::repositories(user(), &empty, false, "", NOW));
     assert!(page.contains("No repositories") && !page.contains("cut at"), "{page}");
+}
+
+/// A listed repository last pushed `age_ms` before [`NOW`] by `handle`, with `locks`.
+fn pushed(n: u8, name: &str, age_ms: Option<u64>, handle: &str, locks: Option<u32>) -> ListedRepository {
+    let mut r = repo(n, name, &format!("{name} description"));
+    r.last_push_at = age_ms.map(|age| iso(NOW - age));
+    r.last_push_handle = Some(handle.to_string());
+    r.locks = locks;
+    r
+}
+
+/// `ms` as lore writes it: RFC3339 in UTC with microseconds.
+fn iso(ms: u64) -> String {
+    let secs = ms / 1000;
+    let (days, rest) = (secs / 86_400, secs % 86_400);
+    // Civil date from days (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + u64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}000Z",
+        rest / 3600,
+        rest / 60 % 60,
+        rest % 60,
+        ms % 1000
+    )
+}
+
+#[test]
+fn rfc3339_times_parse_to_unix_milliseconds() {
+    assert_eq!(pages::rfc3339_ms("1970-01-01T00:00:00Z"), Some(0));
+    assert_eq!(pages::rfc3339_ms("2026-12-10T08:00:00.123456Z"), Some(1_796_889_600_123));
+    assert_eq!(pages::rfc3339_ms("2000-02-29T12:30:05.5Z"), Some(951_827_405_500));
+    assert_eq!(pages::rfc3339_ms(&iso(NOW + 789)), Some(NOW + 789));
+    for bad in ["", "2026-12-10", "2026-12-10T08:00:00+00:00", "2026-13-10T08:00:00Z", "2026-12-10T08:00:00.Z", "x026-12-10T08:00:00Z"] {
+        assert_eq!(pages::rfc3339_ms(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn the_repositories_list_shows_last_push_and_locks_and_sorts_by_last_push() {
+    let listing = Listing {
+        entries: vec![
+            pushed(1, "zeta-never", None, "nobody", None),
+            pushed(2, "beta-old", Some(2 * 86_400_000), "priya.n", Some(1)),
+            pushed(3, "alpha-never", None, "nobody", Some(0)),
+            pushed(4, "gamma-new", Some(6 * 60_000), "diego.r", Some(14)),
+        ],
+        cut: false,
+    };
+    for visibility in [false, true] {
+        let page = render("repositories.html", &pages::repositories(user(), &listing, visibility, "", NOW));
+        assert!(page.contains(r#"<th>Last push</th>"#) && page.contains(r#"<th style="text-align: right">Locks</th>"#), "{page}");
+        assert!(!page.contains("Open merge requests"), "{page}");
+        assert!(page.contains(r#"<td>6 min ago <span class="dim">· diego.r</span></td>"#), "{page}");
+        assert!(page.contains(r#"<td>2 d ago <span class="dim">· priya.n</span></td>"#), "{page}");
+        // No push: a dash and no handle; no lock count: a dash; zero locks: 0.
+        assert!(page.contains(r#"<td><span class="dim">—</span></td>"#) && !page.contains("nobody"), "{page}");
+        assert!(page.contains(r#"<td style="text-align: right">14</td>"#), "{page}");
+        assert!(page.contains(r#"<td style="text-align: right">0</td>"#), "{page}");
+        assert!(page.contains(r#"<td style="text-align: right"><span class="dim">—</span></td>"#), "{page}");
+        assert!(page.contains("Sorted by last push") && page.contains(r#"name="q""#), "{page}");
+        let at = |name: &str| page.find(&format!(">{name}</a>")).unwrap();
+        // Newest push first, no push last, then by name.
+        assert!(at("gamma-new") < at("beta-old"), "{page}");
+        assert!(at("beta-old") < at("alpha-never"), "{page}");
+        assert!(at("alpha-never") < at("zeta-never"), "{page}");
+    }
+}
+
+#[test]
+fn the_repositories_filter_keeps_name_or_description_matches_and_the_toolbar() {
+    let mut art = repo(2, "ashfall-art", "Source ART scenes");
+    art.last_push_at = Some(iso(NOW - 1000));
+    let listing = Listing { entries: vec![repo(1, "ashfall-game", "maps"), art, repo(3, "tools", "pipeline")], cut: false };
+    let page = render("repositories.html", &pages::repositories(user(), &listing, false, "  Art ", NOW));
+    assert!(page.contains(">ashfall-art</a>") && !page.contains(">ashfall-game</a>") && !page.contains(">tools</a>"), "{page}");
+    assert!(page.contains(r#"value="Art""#) && page.contains("3 repositories you can access"), "{page}");
+    let page = render("repositories.html", &pages::repositories(user(), &listing, false, "PIPE", NOW));
+    assert!(page.contains(">tools</a>") && !page.contains(">ashfall-art</a>"), "description match: {page}");
+    let page = render("repositories.html", &pages::repositories(None, &listing, true, "<b>nothing", NOW));
+    assert!(page.contains("No repositories match") && page.contains("Filter by name or description"), "{page}");
+    assert!(page.contains("&lt;b&gt;nothing") && !page.contains("<b>nothing"), "{page}");
+    assert!(!page.contains("<table"), "{page}");
 }
 
 #[test]
@@ -293,7 +383,7 @@ fn the_anonymous_repositories_page_has_the_sign_in_button_and_the_visibility_bad
     let mut public = repo(1, "ashfall-game", "game");
     public.public = true;
     let listing = Listing { entries: vec![public, private], cut: false };
-    let page = render("repositories.html", &pages::repositories(None, &listing, true));
+    let page = render("repositories.html", &pages::repositories(None, &listing, true, "", NOW));
     assert!(page.contains(r#"<a class="btn primary" href="/login">Sign in</a>"#), "{page}");
     assert!(page.contains("2 public repositories in emberline-prod"), "{page}");
     assert!(page.contains("<th>Visibility</th>") && page.contains(r#"<span class="badge info">Public</span>"#), "{page}");
@@ -301,10 +391,10 @@ fn the_anonymous_repositories_page_has_the_sign_in_button_and_the_visibility_bad
     assert!(page.contains("Private repositories are not listed. Sign in to see the ones you have access to."), "{page}");
     assert!(!page.contains("Signed in as") && !page.contains("/logout"), "{page}");
     // Signed in, the footer is the mockup's; with no anonymous client there is no column.
-    let page = render("repositories.html", &pages::repositories(user(), &listing, true));
+    let page = render("repositories.html", &pages::repositories(user(), &listing, true, "", NOW));
     assert!(page.contains("Private repositories you have no access to are not listed."), "{page}");
     assert!(!page.contains(r#"href="/login">Sign in"#), "{page}");
-    let page = render("repositories.html", &pages::repositories(user(), &listing, false));
+    let page = render("repositories.html", &pages::repositories(user(), &listing, false, "", NOW));
     assert!(!page.contains("Visibility") && !page.contains("badge"), "{page}");
 }
 
@@ -324,6 +414,11 @@ fn an_anonymous_repository_page_says_public_and_no_access_and_not_found_offers_s
     assert!(page.contains("Not found — sign in to see private repositories"), "{page}");
     assert!(page.contains("There is no public repository with this name."), "{page}");
     assert!(page.contains(r#"<a class="btn sm primary" href="/login">Sign in</a>"#) && !page.contains(">Retry<"), "{page}");
+    // The mockup's "not found, signed out" cell: a "Repository" panel head and a lock icon.
+    assert!(page.contains(r#"<div class="panel-head"><div class="panel-title">Repository</div></div>"#), "{page}");
+    assert!(page.contains(r#"<rect x="5" y="11" width="14" height="10" rx="2"></rect>"#), "{page}");
+    let page = render("state.html", &pages::state(user(), StateKind::NotFound));
+    assert!(!page.contains("panel-head") && !page.contains("<rect"), "signed in, no lock head: {page}");
 }
 
 #[test]

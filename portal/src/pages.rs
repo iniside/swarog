@@ -88,6 +88,8 @@ pub(crate) struct RepositoriesPage {
     cut: bool,
     /// Whether the Visibility column is drawn: only when the anonymous client is configured.
     visibility: bool,
+    /// The toolbar's filter as typed; empty when none.
+    filter: String,
     rows: Vec<RepositoryRow>,
 }
 
@@ -98,26 +100,98 @@ struct RepositoryRow {
     description: String,
     default_branch: String,
     public: bool,
+    /// "6 min ago"; none when lore heard no push there.
+    pushed: Option<String>,
+    pushed_by: Option<String>,
+    locks: Option<u32>,
 }
 
-/// The repositories page over `listing`; `visibility` draws the Public/Private column.
+/// The repositories page over `listing`; `visibility` draws the Public/Private column. Only the
+/// rows whose name or description holds `filter` (ignoring case) are drawn, the latest push first,
+/// the rows with no push last, then by name; the head's count is the whole listing's.
 pub(crate) fn repositories(
     user: Option<User>,
     listing: &Listing<ListedRepository>,
     visibility: bool,
+    filter: &str,
+    now_ms: u64,
 ) -> RepositoriesPage {
-    let rows = listing
+    let filter = filter.trim();
+    let needle = filter.to_lowercase();
+    let mut kept = listing
         .entries
         .iter()
-        .map(|r| RepositoryRow {
+        .filter(|r| {
+            needle.is_empty()
+                || r.name.to_lowercase().contains(&needle)
+                || r.description.to_lowercase().contains(&needle)
+        })
+        .map(|r| (r.last_push_at.as_deref().and_then(rfc3339_ms), r))
+        .collect::<Vec<_>>();
+    kept.sort_by(|(a_at, a), (b_at, b)| b_at.cmp(a_at).then_with(|| a.name.cmp(&b.name)));
+    let rows = kept
+        .into_iter()
+        .map(|(at, r)| RepositoryRow {
             name: r.name.clone(),
             href: format!("/r/{}", r.id.hex()),
             description: r.description.clone(),
             default_branch: r.default_branch.clone(),
             public: r.public,
+            pushed: at.map(|at| ago(at, now_ms)),
+            pushed_by: at.and(r.last_push_handle.clone()),
+            locks: r.locks,
         })
         .collect::<Vec<_>>();
-    RepositoriesPage { title: "Repositories", user, count: rows.len(), cap: CAP, cut: listing.cut, visibility, rows }
+    RepositoriesPage {
+        title: "Repositories",
+        user,
+        count: listing.entries.len(),
+        cap: CAP,
+        cut: listing.cut,
+        visibility,
+        filter: filter.to_string(),
+        rows,
+    }
+}
+
+/// Unix milliseconds of an RFC3339 UTC time as lore writes it (`2026-12-10T08:00:00.123456Z`);
+/// none for any other shape.
+pub(crate) fn rfc3339_ms(text: &str) -> Option<u64> {
+    let b = text.as_bytes();
+    let shaped = b.len() >= 20
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b[10] == b'T'
+        && b[13] == b':'
+        && b[16] == b':'
+        && b[b.len() - 1] == b'Z';
+    if !shaped {
+        return None;
+    }
+    let num = |range: std::ops::Range<usize>| -> Option<u64> {
+        let part = text.get(range)?;
+        part.bytes().all(|c| c.is_ascii_digit()).then(|| part.parse().ok())?
+    };
+    let (year, month, day) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (hour, minute, second) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    let millis = match &text[19..text.len() - 1] {
+        "" => 0,
+        frac if frac.len() > 1 && frac.starts_with('.') && frac[1..].bytes().all(|c| c.is_ascii_digit()) => {
+            format!("{:0<3}", &frac[1..])[..3].parse().ok()?
+        }
+        _ => return None,
+    };
+    if year < 1970 || !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    // Days from the civil date (Howard Hinnant's algorithm), March-based years.
+    let (y, m) = if month <= 2 { (year - 1, month + 9) } else { (year, month - 3) };
+    let era = y / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * m + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = (era * 146_097 + doe).checked_sub(719_468)?;
+    Some(((days * 24 + hour) * 60 + minute) * 60_000 + second * 1000 + millis)
 }
 
 /// What every repository page shows above its body.
@@ -500,12 +574,16 @@ pub(crate) struct StatePage {
     retry: bool,
     /// A signed-out visitor at a page not found: the Sign in button replaces the links.
     sign_in: bool,
+    /// The lock icon and the "Repository" panel head of that state.
+    lock: bool,
 }
 
 /// The D6 pages: not found, retry, error.
 pub(crate) fn state(user: Option<User>, kind: StateKind) -> StatePage {
     let signed_out = user.is_none();
     let sign_in = signed_out && matches!(kind, StateKind::NotFound);
+    // The mockup's "not found, signed out" cell: a lock icon under a "Repository" panel head.
+    let lock = sign_in;
     let (kind, heading, detail, retry) = match kind {
         StateKind::NotFound if signed_out => (
             "denied",
@@ -533,7 +611,7 @@ pub(crate) fn state(user: Option<User>, kind: StateKind) -> StatePage {
             false,
         ),
     };
-    StatePage { title: heading, user, kind, heading, detail, retry, sign_in }
+    StatePage { title: heading, user, kind, heading, detail, retry, sign_in, lock }
 }
 
 #[derive(Clone, Copy)]

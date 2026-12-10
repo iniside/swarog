@@ -20,16 +20,23 @@
       <div class="banner warn">Only the first {{ cap }} repositories are shown: the list was cut at {{ cap }}.</div>
       {%- endif %}
       <div class="panel">
+        <form class="tbl-toolbar" method="get" action="/" role="search">
+          <input class="input" style="width: 280px" type="search" name="q" value="{{ filter }}" placeholder="Filter by name or description" aria-label="Filter repositories">
+          <span class="grow"></span>
+          <span class="dim small">Sorted by last push</span>
+        </form>
         <div class="panel-body flush">
           {%- if rows %}
           <table class="tbl">
-            <thead><tr><th>Name</th><th>Description</th><th>Default branch</th>{% if visibility %}<th>Visibility</th>{% endif %}</tr></thead>
+            <thead><tr><th>Name</th><th>Description</th><th>Default branch</th><th>Last push</th>{% if visibility %}<th>Visibility</th>{% endif %}<th style="text-align: right">Locks</th></tr></thead>
             <tbody>
               {%- for row in rows %}
-              <tr><td><a class="repo-name" href="{{ row.href }}">{{ row.name }}</a></td><td class="wrap muted">{{ row.description }}</td><td><span class="ref">{{ row.default_branch }}</span></td>{% if visibility %}<td>{% if row.public %}<span class="badge info">Public</span>{% else %}<span class="badge plain">Private</span>{% endif %}</td>{% endif %}</tr>
+              <tr><td><a class="repo-name" href="{{ row.href }}">{{ row.name }}</a></td><td class="wrap muted">{{ row.description or "—" }}</td><td>{% if row.default_branch %}<span class="ref">{{ row.default_branch }}</span>{% else %}<span class="dim">—</span>{% endif %}</td><td>{% if row.pushed %}{{ row.pushed }}{% if row.pushed_by %} <span class="dim">· {{ row.pushed_by }}</span>{% endif %}{% else %}<span class="dim">—</span>{% endif %}</td>{% if visibility %}<td>{% if row.public %}<span class="badge info">Public</span>{% else %}<span class="badge plain">Private</span>{% endif %}</td>{% endif %}<td style="text-align: right">{% if row.locks is none %}<span class="dim">—</span>{% else %}{{ row.locks }}{% endif %}</td></tr>
               {%- endfor %}
             </tbody>
           </table>
+          {%- elif filter %}
+          <div class="state compact"><div class="state-title">No repositories match</div><div class="state-detail">No name or description holds <span class="mono">{{ filter }}</span>.</div></div>
           {%- else %}
           <div class="state compact"><div class="state-title">No repositories</div><div class="state-detail">{% if user %}You cannot read any repository yet. Ask a lead to add you.{% else %}There is no public repository yet. Sign in to see the ones you have access to.{% endif %}</div></div>
           {%- endif %}
