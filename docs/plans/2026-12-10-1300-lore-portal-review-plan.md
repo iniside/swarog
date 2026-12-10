@@ -385,6 +385,8 @@ with the public client token (an anonymous visitor, or a signed-in player with n
     listing), reads branches by `BranchQuery::Id`, and every page shows the branch name, never the id; the fake review
     `create` refuses a non-id branch. Also one shared comma-only list parser for labels and reviewers, and a test for a
     POST to an unreadable repository.
+    Errata (2026-12-10, implementation): the merge box reads the source branch's name from Lore for the `lore.locks`
+    read, so with Lore unreachable the box says the locks could not be read instead of listing them.
 
 ### Step 12: Locks screens
 
