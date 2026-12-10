@@ -263,7 +263,9 @@ async fn a_player_purge_clears_them_as_closer_and_merger() {
         player_deleted(&f, &p, &gone).await;
         assert!(sweep(&f, &p, MRS_PER_FIRE).await >= 1);
         assert!(player_swept(&p, &gone).await);
-        let who: Vec<(String, Option<String>, String, Option<String>, String)> = sqlx::query_as(
+        // id, closed_by_id, closed_by_handle, merged_by_id, merged_by_handle.
+        type Credits = (String, Option<String>, String, Option<String>, String);
+        let who: Vec<Credits> = sqlx::query_as(
             "SELECT id::text, closed_by_id, closed_by_handle, merged_by_id, merged_by_handle \
              FROM review.merge_requests WHERE repository = $1 ORDER BY id",
         )

@@ -908,7 +908,7 @@ async fn get_pages_comments_oldest_first() {
         let second = f.svc.get(who.clone(), mr.id.clone(), first.next_cursor, 2).await.unwrap();
         assert_eq!(second.comments.iter().map(|c| c.body.as_str()).collect::<Vec<_>>(), vec!["three"]);
         assert!(second.next_cursor.is_empty());
-        assert_eq!(second.merge_request, mr);
+        assert_eq!(second.merge_request, MergeRequest { comment_count: 3, ..mr.clone() }, "the count is the comments since");
         // An uppercase spelling of the id is the same request.
         f.svc.get(who.clone(), mr.id.to_uppercase(), String::new(), 0).await.unwrap();
         let long = "a".repeat(reviewapi::MAX_ID_BYTES + 1);
@@ -1900,7 +1900,7 @@ async fn a_failing_append_leaves_the_state_the_draft_and_the_reviewers() {
 }
 
 #[tokio::test]
-async fn migrate_refuses_tables_without_their_added_columns() {
+async fn stale_table_guard_names_every_added_column() {
     let Some(pool) = test_pool().await else { return };
     let schema: String = sqlx::query_scalar("SELECT 'review_stale_' || replace(gen_random_uuid()::text, '-', '')")
         .fetch_one(&pool)
@@ -1932,4 +1932,33 @@ async fn migrate_refuses_tables_without_their_added_columns() {
     }
     assert_eq!(checked, crate::ADDED_COLUMNS.len(), "every added column belongs to one of the three tables");
     run(format!("DROP SCHEMA {schema} CASCADE")).await;
+}
+
+/// `migrate` itself refuses an old table: a throwaway database holds a `review.comments` without
+/// `side`, so a `migrate` that skipped the guard would reach the DDL and fail some other way.
+#[tokio::test]
+async fn migrate_refuses_an_old_review_schema() {
+    let Some(pool) = test_pool().await else { return };
+    let database: String = sqlx::query_scalar("SELECT 'review_stale_' || replace(gen_random_uuid()::text, '-', '')")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let run = |pool: PgPool, sql: String| async move {
+        sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap();
+    };
+    run(pool.clone(), format!("CREATE DATABASE {database}")).await;
+    let options = testdb::dsn().parse::<sqlx::postgres::PgConnectOptions>().unwrap().database(&database);
+    let stale = sqlx::postgres::PgPoolOptions::new().max_connections(2).connect_with(options).await.unwrap();
+    run(stale.clone(), "CREATE SCHEMA review".into()).await;
+    run(stale.clone(), "CREATE TABLE review.comments (id uuid PRIMARY KEY, line bigint NOT NULL)".into()).await;
+    let ctx = Context::with_db(stale.clone());
+    let module = Review::new();
+    module.register(&ctx).unwrap();
+    let refused = module.migrate(&ctx).await.expect_err("an old table refuses to boot").to_string();
+    stale.close().await;
+    run(pool.clone(), format!("DROP DATABASE {database} WITH (FORCE)")).await;
+    assert!(
+        refused.contains("review.comments has no side column") && refused.contains("DROP SCHEMA review CASCADE"),
+        "{refused}"
+    );
 }

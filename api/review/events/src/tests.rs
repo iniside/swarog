@@ -131,7 +131,12 @@ fn golden_samples_cover_every_topic_with_every_field_set() {
     let sampled: BTreeSet<(&str, u32)> = crate::golden_samples().iter().map(|(t, v, _)| (*t, *v)).collect();
     assert_eq!(sampled, defined);
     for (topic, _, value) in crate::golden_samples() {
+        // The Option-None sample of `review.merged` leaves its merger unset on purpose.
+        let no_merger = topic == "review.merged" && value["merged_by_id"].is_null();
         for (key, field) in value.as_object().expect("payload is an object") {
+            if no_merger && (key == "merged_by_id" || key == "merged_by_handle") {
+                continue;
+            }
             let empty = match field {
                 serde_json::Value::String(s) => s.is_empty(),
                 serde_json::Value::Array(a) => a.is_empty(),

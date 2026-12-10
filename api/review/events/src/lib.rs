@@ -190,7 +190,8 @@ const TITLE: &str = "Add the forest level";
 const AUTHOR: &str = "player-1";
 
 /// Fully-POPULATED wire sample per defined `(topic, version)`: every field set, so serde's
-/// actual JSON keys land in the golden. topiccheck's contract-golden stage reads these
+/// actual JSON keys land in the golden. [`Merged`] has a second sample with no merger
+/// (`merged_by_id` `None`), pinning its `null` shape (the Option-None convention). topiccheck's contract-golden stage reads these
 /// samples, so a silent `#[serde(rename)]` or a reshaped field fails it instead of
 /// poisoning retained durable JSON.
 #[doc(hidden)]
@@ -308,6 +309,22 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 target_head: "b".repeat(64),
                 merged_by_id: Some("player-2".to_string()),
                 merged_by_handle: "Bob#5678".to_string(),
+            })
+            .expect("Merged serializes to json"),
+        ),
+        (
+            "review.merged",
+            1,
+            serde_json::to_value(Merged {
+                merge_request_id: MR.to_string(),
+                repository: REPO.to_string(),
+                title: TITLE.to_string(),
+                author_id: AUTHOR.to_string(),
+                target_branch: "22222222222222222222222222222222".to_string(),
+                source_head: "c".repeat(64),
+                target_head: "d".repeat(64),
+                merged_by_id: None,
+                merged_by_handle: String::new(),
             })
             .expect("Merged serializes to json"),
         ),

@@ -182,10 +182,14 @@ payload topic=review.commented version=1 payload.merge_request_id:string
 payload topic=review.commented version=1 payload.repository:string
 payload topic=review.commented version=1 payload.reviewer_ids[]:string
 payload topic=review.commented version=1 payload.revision:string
+payload topic=review.commented version=1 payload.side:string
 payload topic=review.commented version=1 payload.thread_root:string
 payload topic=review.commented version=1 payload.title:string
 payload topic=review.merged version=1 payload.author_id:string
 payload topic=review.merged version=1 payload.merge_request_id:string
+payload topic=review.merged version=1 payload.merged_by_handle:string
+payload topic=review.merged version=1 payload.merged_by_id:null
+payload topic=review.merged version=1 payload.merged_by_id:string
 payload topic=review.merged version=1 payload.repository:string
 payload topic=review.merged version=1 payload.source_head:string
 payload topic=review.merged version=1 payload.target_branch:string
@@ -407,6 +411,7 @@ rpc-arg module=reviewapi::player_rpc method=review.comment param=file wire_key=f
 rpc-arg module=reviewapi::player_rpc method=review.comment param=line wire_key=line source=body
 rpc-arg module=reviewapi::player_rpc method=review.comment param=merge_request_id wire_key=merge_request_id source=path:id
 rpc-arg module=reviewapi::player_rpc method=review.comment param=revision wire_key=revision source=body
+rpc-arg module=reviewapi::player_rpc method=review.comment param=side wire_key=side source=body
 rpc-arg module=reviewapi::player_rpc method=review.comment param=thread_root wire_key=thread_root source=body
 rpc-arg module=reviewapi::player_rpc method=review.create param=description wire_key=description source=body
 rpc-arg module=reviewapi::player_rpc method=review.create param=draft wire_key=draft source=body
@@ -549,6 +554,7 @@ rpc-body module=reviewapi::player_rpc method=review.comment body.body:string
 rpc-body module=reviewapi::player_rpc method=review.comment body.file:string
 rpc-body module=reviewapi::player_rpc method=review.comment body.line:number
 rpc-body module=reviewapi::player_rpc method=review.comment body.revision:string
+rpc-body module=reviewapi::player_rpc method=review.comment body.side:string
 rpc-body module=reviewapi::player_rpc method=review.comment body.thread_root:string
 rpc-body module=reviewapi::player_rpc method=review.create body.description:string
 rpc-body module=reviewapi::player_rpc method=review.create body.draft:number
