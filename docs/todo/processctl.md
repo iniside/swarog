@@ -113,6 +113,15 @@ _None._
   of those schemas makes the DROP wait until the wipe times out (60s), and the rollout then
   fails with a wipe error that does not name the blocking connection.
 
+### Known limits (lore-my-repositories step 11)
+
+- [ ] **A missing peer address in the fleet goes unnoticed**
+  Every Edge address default in `cmd/gateway-svc/src/addrs.rs` (e.g. lore's `127.0.0.1:9019`, :247-252, and the
+  stub default in `cmd/gateway-svc/src/lib.rs:187-190`) equals the port the proof fleet gives that service
+  (`tools/processctl/src/fleet.rs:917`), so a `*_EDGE_ADDR` the fleet forgets to set still dials the right process and
+  no check goes red. Found by the proof-auditor of 8c6c8536 (2026-12-10). Owner 2026-12-10: record it, fix later
+  (move the proof fleet's ports off the defaults, or check every gateway Edge env key is set).
+
 ### Known limits (lore-token-exchange step 6)
 
 - [ ] **The fleet test builds its own Lore resource server**
