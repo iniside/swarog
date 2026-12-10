@@ -14,13 +14,13 @@ use crate::catalog::{PUBLIC_ACTIONS, PUBLIC_ROLE};
 use crate::client::{answered, LazyClient, NO_LORESERVER};
 use crate::player::{
     LorePlayer, MALFORMED_BRANCH, MAY_NOT_PROTECT, MAY_NOT_SET_VISIBILITY, MISSING_PLAYER, NAME_MISMATCH, NAME_TAKEN,
-    NOT_SETTLED, VISIBILITY_UNCHANGED,
+    VISIBILITY_UNCHANGED,
 };
 use crate::service::{Service, READ, SET_PROTECTED};
 use crate::store::Store;
 use authzapi::{AuthzQuery, AuthzWrite, GrantsPage};
 use crate::token::SetupError;
-use loreapi::{Created, Player, Repository, RepositoryPage, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES};
+use loreapi::{Created, Player, Repository, RepositoryPage, Visibility, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES};
 use opsapi::Identity;
 use std::sync::Mutex;
 
@@ -361,7 +361,7 @@ async fn create_registers_the_repository_as_the_player() {
 
     let created = t.player.create(as_player("p1"), "games/alpha".into(), "the game".into(), false).await.unwrap();
     let id = created_id(&created);
-    let want = Created { id: to_hex(&id), name: "games/alpha".into(), public: false, note: String::new() };
+    let want = Created { id: to_hex(&id), name: "games/alpha".into(), visibility: Visibility::Private };
     assert_eq!(created, want);
     {
         let state = t.fake.state.lock().unwrap();
@@ -429,6 +429,17 @@ async fn a_taken_name_is_conflict() {
 }
 
 #[tokio::test]
+async fn a_name_loreserver_refuses_is_malformed() {
+    let Some(t) = ops(Loreserver::Registering, None).await else { return };
+    t.authz.holds_globally("p1", &[CREATE_REPO]);
+    t.fake.state.lock().unwrap().repository_answer = Some(Code::InvalidArgument);
+
+    // lore's own check lets a space through; loreserver's name rule does not.
+    let answer = t.player.create(as_player("p1"), "Bad Name".into(), String::new(), false).await;
+    assert_refused(answer, Status::Invalid, loreapi::reasons::MALFORMED_NAME);
+}
+
+#[tokio::test]
 async fn a_public_create_grants_public_viewer_to_the_anonymous_client() {
     let Some(t) = ops(Loreserver::Registering, Some(ANONYMOUS)).await else { return };
     t.authz.holds_globally("p1", &[CREATE_REPO]);
@@ -436,14 +447,14 @@ async fn a_public_create_grants_public_viewer_to_the_anonymous_client() {
 
     let created = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), true).await.unwrap();
     let id = created_id(&created);
-    assert_eq!((created.public, created.note.as_str()), (true, ""), "{created:?}");
+    assert_eq!(created.visibility, Visibility::Public, "{created:?}");
     let grants = t.authz.checked.lock().unwrap().clone();
     assert_eq!(grants, [(to_hex(&id), format!("client {ANONYMOUS}"), None, PUBLIC_ROLE.to_string())]);
     forget(&t.pool, &[id]).await;
 }
 
 #[tokio::test]
-async fn a_failed_public_grant_keeps_the_repository_private_with_a_note() {
+async fn a_failed_public_grant_keeps_the_repository_private() {
     let Some(t) = ops(Loreserver::Registering, Some(ANONYMOUS)).await else { return };
     t.authz.holds_globally("p1", &[CREATE_REPO]);
     t.authz.declares_public_viewer();
@@ -451,15 +462,14 @@ async fn a_failed_public_grant_keeps_the_repository_private_with_a_note() {
 
     let created = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), true).await.unwrap();
     let id = created_id(&created);
-    assert!(!created.public, "{created:?}");
-    assert!(created.note.contains("stays private") && created.note.contains("authz unreachable"), "{}", created.note);
+    assert_eq!(created.visibility, Visibility::Private, "{created:?}");
     assert_eq!(granted(&t.pool, &id).await, Some(true), "the repository itself is created");
 
     // A missing public-viewer role refuses the grant before it is written.
     t.authz.roles.lock().unwrap().clear();
     *t.authz.checked_fails.lock().unwrap() = None;
     let other = t.player.create(as_player("p1"), "games/beta".into(), String::new(), true).await.unwrap();
-    assert!(!other.public && other.note.contains(PUBLIC_ROLE_MISSING), "{other:?}");
+    assert_eq!(other.visibility, Visibility::Private, "{other:?}");
     assert!(t.authz.checked.lock().unwrap().is_empty());
     forget(&t.pool, &[id, created_id(&other)]).await;
 }
@@ -472,14 +482,12 @@ async fn a_public_create_whose_grant_answer_is_lost_reads_the_visibility_back() 
     *t.authz.checked_lost.lock().unwrap() = true;
 
     let created = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), true).await.unwrap();
-    assert_eq!((created.public, created.note.as_str()), (true, ""), "the grant landed: {created:?}");
+    assert_eq!(created.visibility, Visibility::Public, "the grant landed: {created:?}");
 
-    // The read-back fails too: the answer says private and that the visibility is unknown.
+    // The read-back fails too: the answer says the visibility is unknown.
     *t.authz.holders_fail.lock().unwrap() = Some(Error::unavailable("holders unreachable"));
     let other = t.player.create(as_player("p1"), "games/beta".into(), String::new(), true).await.unwrap();
-    assert!(!other.public, "{other:?}");
-    let note = other.note.as_str();
-    assert!(note.contains("visibility is unknown") && note.contains("holders unreachable"), "{note}");
+    assert_eq!(other.visibility, Visibility::Unknown, "{other:?}");
     forget(&t.pool, &[created_id(&created), created_id(&other)]).await;
 }
 
@@ -491,7 +499,7 @@ async fn a_public_create_answered_before_its_registration_stays_private() {
 
     let created = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), true).await.unwrap();
     let id = created_id(&created);
-    assert!(!created.public && created.note.contains(NOT_SETTLED), "{created:?}");
+    assert_eq!(created.visibility, Visibility::Private, "{created:?}");
     assert!(t.authz.checked.lock().unwrap().is_empty(), "nothing is granted to the anonymous client");
     assert_eq!(stored_name(&t.pool, &id).await, None, "loreserver never registered it");
     forget(&t.pool, &[id]).await;

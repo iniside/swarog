@@ -123,8 +123,10 @@ pub(crate) const PARAM_BRANCH: &str = "branch";
 pub(crate) const REPO_PROTECTION_SAVE: &str = "repo.protection.save";
 pub(crate) const FIELD_BRANCH: &str = "branch";
 pub(crate) const FIELD_PROTECTED: &str = "protected";
-pub(crate) const NO_SUCH_BRANCH: &str = "No branch of this repository has this name.";
-pub(crate) const SEVERAL_BRANCHES: &str = "Several branches of this repository have this name.";
+/// Reasons a player op answers, part of the lore contract.
+pub(crate) use loreapi::reasons::{
+    NO_SUCH_BRANCH, PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING, SEVERAL_BRANCHES, VISIBILITY_CHANGED,
+};
 pub(crate) const PROTECTION_NOTE: &str = "Calls BranchProtect / BranchUnprotect on loreserver.";
 
 /// The Locks page's table and the repository page's Locks tab with its count.
@@ -194,9 +196,6 @@ pub(crate) const PUBLIC: &str = "Public";
 pub(crate) const PRIVATE: &str = "Private";
 pub(crate) const VISIBILITY_HELP: &str =
     "Anyone can browse this repository in the portal without signing in. Cloning still needs access.";
-/// The panel, and a visibility write, with `LORE_PUBLIC_CLIENT_ID` unset.
-pub(crate) const PUBLIC_NOT_CONFIGURED: &str = "Anonymous browsing is not configured: LORE_PUBLIC_CLIENT_ID is unset \
-     on the lore module, so every repository stays private.";
 /// The panel when accounts no longer knows the configured anonymous client.
 pub(crate) const PUBLIC_CLIENT_MISSING: &str = "Anonymous client missing: the configured client no longer exists in \
      accounts. Deleting the anonymous client makes every public repository private. Recreate the client, set \
@@ -204,12 +203,6 @@ pub(crate) const PUBLIC_CLIENT_MISSING: &str = "Anonymous client missing: the co
 /// A visibility write while the anonymous client holds another role than [`PUBLIC_ROLE`] there.
 pub(crate) const VISIBILITY_MANAGED: &str = "The anonymous client's role on this repository is managed on the \
      Access control page; change it there.";
-/// The panel, and Make public, while lore's [`PUBLIC_ROLE`] is missing from authz.
-pub(crate) const PUBLIC_ROLE_MISSING: &str = "Make public is refused: lore's public-viewer role is missing (deleted \
-     on the Access control page). Lore declares it again when the lore module next starts.";
-/// A visibility write after the anonymous client's role there changed since the tab was shown.
-pub(crate) const VISIBILITY_CHANGED: &str = "This repository's visibility changed since the tab was shown; \
-     reload the tab and try again.";
 pub(crate) const FIELD_REPOSITORY: &str = "repository";
 /// A grant on a resource no granted repository row names: the `urc-*` wildcard, a pending or
 /// unregistered id.

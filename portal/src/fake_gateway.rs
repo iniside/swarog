@@ -37,8 +37,8 @@ pub(crate) struct State {
     pub(crate) actions: Option<Vec<String>>,
     /// Every create and delete answers this status, with `body` as its text.
     pub(crate) write_status: Option<(StatusCode, String)>,
-    /// A create's `note`.
-    pub(crate) note: String,
+    /// A create's `visibility`; none set answers what the create asked for.
+    pub(crate) visibility: Option<&'static str>,
     pub(crate) calls: Vec<Call>,
 }
 
@@ -109,8 +109,7 @@ async fn create(
     let created = serde_json::json!({
         "id": CREATED_ID,
         "name": body["name"],
-        "public": body["public"].as_bool().unwrap_or(false) && state.note.is_empty(),
-        "note": state.note,
+        "visibility": state.visibility.unwrap_or(if body["public"].as_bool().unwrap_or(false) { "public" } else { "private" }),
     });
     (StatusCode::CREATED, Json(created)).into_response()
 }

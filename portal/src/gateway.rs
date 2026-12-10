@@ -12,16 +12,13 @@ use url::Url;
 use crate::auth::Timeouts;
 use crate::config::Config;
 use crate::lore::{ListedRepository, Listing, RepositoryId, LISTING_CAP};
+use crate::reasons::REASON_TEXT;
 
 /// The header the gateway reads the API key from.
 pub(crate) const API_KEY_HEADER: &str = "x-api-key";
 
 /// The `limit` of one `lore.list` page: the op's own clamp.
 pub(crate) const LIST_PAGE: u32 = 100;
-
-/// The longest part of a 400's or a 409's body an [`OpError::Invalid`] or [`OpError::Conflict`]
-/// keeps.
-const REASON_TEXT: usize = 200;
 
 /// Why an op gave no answer.
 #[derive(Debug, thiserror::Error)]
@@ -86,8 +83,18 @@ pub(crate) struct Created {
     /// 32 lowercase hex digits.
     pub(crate) id: String,
     pub(crate) name: String,
-    /// Empty unless the repository stayed private against the request.
-    pub(crate) note: String,
+    pub(crate) visibility: Visibility,
+}
+
+/// The visibility `lore.create` left the repository with (`loreapi::Visibility`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Visibility {
+    Public,
+    /// Private: not asked public, or making it public failed.
+    Private,
+    /// Making it public lost its answer: it may be either.
+    Unknown,
 }
 
 impl Gateway {

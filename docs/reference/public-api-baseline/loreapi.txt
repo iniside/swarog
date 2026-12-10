@@ -314,6 +314,38 @@ pub fn loreapi::player_rpc::describe() -> opsapi::DescribeManifest
 pub fn loreapi::player_rpc::operations(alloc::rcs::arc::Arc<(dyn loreapi::Player + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn loreapi::player_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
 pub fn loreapi::player_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
+pub mod loreapi::reasons
+pub const loreapi::reasons::ALREADY_MEMBER: &str
+pub const loreapi::reasons::LAST_OWNER: &str
+pub const loreapi::reasons::MALFORMED_BRANCH: &str
+pub const loreapi::reasons::MALFORMED_CURSOR: &str
+pub const loreapi::reasons::MALFORMED_DESCRIPTION: &str
+pub const loreapi::reasons::MALFORMED_HANDLE: &str
+pub const loreapi::reasons::MALFORMED_ID: &str
+pub const loreapi::reasons::MALFORMED_NAME: &str
+pub const loreapi::reasons::MALFORMED_PLAYER: &str
+pub const loreapi::reasons::MALFORMED_ROLE: &str
+pub const loreapi::reasons::MAY_NOT_MANAGE: &str
+pub const loreapi::reasons::MAY_NOT_PROTECT: &str
+pub const loreapi::reasons::MAY_NOT_REGISTER: &str
+pub const loreapi::reasons::MAY_NOT_SET_VISIBILITY: &str
+pub const loreapi::reasons::MAY_NOT_UNREGISTER: &str
+pub const loreapi::reasons::MEMBER_CHANGED: &str
+pub const loreapi::reasons::MEMBER_ROLE_NOT_HELD: &str
+pub const loreapi::reasons::MISSING_PLAYER: &str
+pub const loreapi::reasons::NAME_MISMATCH: &str
+pub const loreapi::reasons::NAME_TAKEN: &str
+pub const loreapi::reasons::NOT_A_ROLE: &str
+pub const loreapi::reasons::NO_SUCH_BRANCH: &str
+pub const loreapi::reasons::PUBLIC_NOT_CONFIGURED: &str
+pub const loreapi::reasons::PUBLIC_ROLE_MISSING: &str
+pub const loreapi::reasons::ROLE_NOT_HELD: &str
+pub const loreapi::reasons::SEVERAL_BRANCHES: &str
+pub const loreapi::reasons::UNKNOWN_HANDLE: &str
+pub const loreapi::reasons::UNKNOWN_REPOSITORY: &str
+pub const loreapi::reasons::VISIBILITY_CHANGED: &str
+pub const loreapi::reasons::VISIBILITY_UNCHANGED: &str
+pub const loreapi::reasons::ZERO_LIMIT: &str
 pub mod loreapi::revisions_rpc
 pub struct loreapi::revisions_rpc::BranchHeadRequest
 pub loreapi::revisions_rpc::BranchHeadRequest::branch: alloc::string::String
@@ -386,6 +418,31 @@ pub fn loreapi::revisions_rpc::describe() -> opsapi::DescribeManifest
 pub fn loreapi::revisions_rpc::operations(alloc::rcs::arc::Arc<(dyn loreapi::Revisions + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn loreapi::revisions_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
 pub fn loreapi::revisions_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
+pub enum loreapi::Visibility
+pub loreapi::Visibility::Private
+pub loreapi::Visibility::Public
+pub loreapi::Visibility::Unknown
+impl core::clone::Clone for loreapi::Visibility
+pub fn loreapi::Visibility::clone(&self) -> Self
+impl core::cmp::Eq for loreapi::Visibility
+impl core::cmp::PartialEq for loreapi::Visibility
+pub fn loreapi::Visibility::eq(&self, &Self) -> bool
+impl core::fmt::Debug for loreapi::Visibility
+pub fn loreapi::Visibility::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for loreapi::Visibility
+impl core::marker::StructuralPartialEq for loreapi::Visibility
+impl serde_core::ser::Serialize for loreapi::Visibility
+pub fn loreapi::Visibility::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for loreapi::Visibility
+pub fn loreapi::Visibility::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for loreapi::Visibility
+impl core::marker::Freeze for loreapi::Visibility
+impl core::marker::Send for loreapi::Visibility
+impl core::marker::Sync for loreapi::Visibility
+impl core::marker::Unpin for loreapi::Visibility
+impl core::marker::UnsafeUnpin for loreapi::Visibility
+impl core::panic::unwind_safe::RefUnwindSafe for loreapi::Visibility
+impl core::panic::unwind_safe::UnwindSafe for loreapi::Visibility
 pub struct loreapi::BranchHead
 pub loreapi::BranchHead::head: alloc::string::String
 pub loreapi::BranchHead::name: alloc::string::String
@@ -412,8 +469,7 @@ impl core::panic::unwind_safe::UnwindSafe for loreapi::BranchHead
 pub struct loreapi::Created
 pub loreapi::Created::id: alloc::string::String
 pub loreapi::Created::name: alloc::string::String
-pub loreapi::Created::note: alloc::string::String
-pub loreapi::Created::public: bool
+pub loreapi::Created::visibility: loreapi::Visibility
 impl core::clone::Clone for loreapi::Created
 pub fn loreapi::Created::clone(&self) -> Self
 impl core::cmp::Eq for loreapi::Created

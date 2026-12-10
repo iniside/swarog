@@ -16,6 +16,7 @@ mod manage_pages;
 mod markdown;
 mod pages;
 mod pages_history;
+mod reasons;
 mod session;
 mod views;
 

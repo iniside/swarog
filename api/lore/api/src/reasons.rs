@@ -1,0 +1,111 @@
+//! The reasons a [`crate::Player`] op answers in its error's `msg`, part of the contract: a
+//! caller tells one refusal from another by comparing `msg` with these, exactly. Each op's doc in
+//! [`crate::Player`] names the status a reason comes with.
+
+/// Invalid: the caller is not a player.
+pub const MISSING_PLAYER: &str = "missing player identity";
+/// Invalid: the repository id is not 32 lowercase hex characters.
+pub const MALFORMED_ID: &str = "lore: malformed repository id";
+/// Invalid: the name is empty, over [`crate::MAX_NAME_BYTES`], holds a control character, or is a
+/// name loreserver refuses.
+pub const MALFORMED_NAME: &str = "lore: malformed repository name";
+/// Invalid: a `limit` of 0.
+pub const ZERO_LIMIT: &str = "lore: zero limit";
+/// Invalid: a cursor that is malformed or does not match the current answer.
+pub const MALFORMED_CURSOR: &str = "lore: malformed cursor";
+/// Invalid: the description is over [`crate::MAX_DESCRIPTION_BYTES`] or holds a NUL.
+pub const MALFORMED_DESCRIPTION: &str = "lore: malformed repository description";
+/// Forbidden: the caller's global role on lore lacks `create-repo`.
+pub const MAY_NOT_REGISTER: &str = "lore: may not register a repository";
+/// Forbidden: the caller lacks `owner` on the repository.
+pub const MAY_NOT_UNREGISTER: &str = "lore: may not unregister the repository";
+/// NotFound: no repository the caller can read has the id.
+pub const UNKNOWN_REPOSITORY: &str = "lore: unknown repository";
+/// Invalid: `confirm_name` is not the repository's name.
+pub const NAME_MISMATCH: &str = "lore: confirm_name does not match the repository name";
+/// Conflict: loreserver already holds a repository of that name.
+pub const NAME_TAKEN: &str = "lore: a repository of that name already exists";
+/// Invalid: making a repository public, while lore has no anonymous client
+/// (`LORE_PUBLIC_CLIENT_ID` unset).
+pub const PUBLIC_NOT_CONFIGURED: &str = "Anonymous browsing is not configured: LORE_PUBLIC_CLIENT_ID is unset \
+     on the lore module, so every repository stays private.";
+/// Invalid: Make public while lore's `public-viewer` role is missing from authz.
+pub const PUBLIC_ROLE_MISSING: &str = "Make public is refused: lore's public-viewer role is missing (deleted \
+     on the Access control page). Lore declares it again when the lore module next starts.";
+/// Conflict: the anonymous client's role on the repository is not the one the caller was shown.
+pub const VISIBILITY_CHANGED: &str = "This repository's visibility changed since the tab was shown; \
+     reload the tab and try again.";
+/// Invalid: the visibility asked for is the one the caller saw, so nothing would change.
+pub const VISIBILITY_UNCHANGED: &str = "lore: the visibility asked for is the one shown";
+/// Forbidden: the caller does not hold `owner` on the repository.
+pub const MAY_NOT_SET_VISIBILITY: &str = "lore: setting a repository's visibility needs owner on the repository";
+/// Invalid: the branch name is empty, over [`crate::MAX_BRANCH_NAME_BYTES`] or holds a NUL.
+pub const MALFORMED_BRANCH: &str = "lore: malformed branch name";
+/// Forbidden: the caller does not hold `set-protected` on the repository.
+pub const MAY_NOT_PROTECT: &str = "lore: protecting a branch needs set-protected on the repository";
+/// Invalid: no branch of the repository has the name.
+pub const NO_SUCH_BRANCH: &str = "No branch of this repository has this name.";
+/// Invalid: several branches of the repository have the name.
+pub const SEVERAL_BRANCHES: &str = "Several branches of this repository have this name.";
+/// Forbidden: the caller holds neither `admin` nor `owner` on the repository.
+pub const MAY_NOT_MANAGE: &str = "lore: managing members needs admin or owner on the repository";
+/// Forbidden: the role holds an action the caller does not hold on the repository.
+pub const ROLE_NOT_HELD: &str = "lore: the role has actions you do not hold on the repository";
+/// Invalid: no role of that name can be given on a repository.
+pub const NOT_A_ROLE: &str = "lore: not a role a member can be given";
+/// Invalid: the handle is over [`crate::MAX_HANDLE_BYTES`].
+pub const MALFORMED_HANDLE: &str = "lore: malformed handle";
+/// Invalid: the role is over [`crate::MAX_ROLE_BYTES`].
+pub const MALFORMED_ROLE: &str = "lore: malformed role";
+/// Invalid: no player has the handle.
+pub const UNKNOWN_HANDLE: &str = "lore: no player has that handle";
+/// Conflict: the player already holds a role on the repository.
+pub const ALREADY_MEMBER: &str =
+    "lore: that player already holds a role on this repository; reload the members to change it";
+/// Invalid: the player id is empty or over [`crate::MAX_PLAYER_ID_BYTES`].
+pub const MALFORMED_PLAYER: &str = "lore: malformed player id";
+/// Forbidden: the member's current role holds an action the caller does not hold on the repository.
+pub const MEMBER_ROLE_NOT_HELD: &str = "lore: that member's role has actions you do not hold on the repository";
+/// Conflict: the member's role is not the one the caller was shown, or the player holds none.
+pub const MEMBER_CHANGED: &str =
+    "lore: that member's role changed since the members were shown; reload the members and try again";
+/// Conflict: the change or remove would leave the repository with no player holding owner.
+pub const LAST_OWNER: &str = "lore: that member is the repository's last owner; give another member a role \
+     holding owner first, or delete the repository";
+
+// The portal may depend on no workspace crate (archcheck rule 24), so it keeps copies of the
+// reasons it renders in a plain constants file; this test pins each copy to the contract.
+#[cfg(test)]
+#[path = "../../../../portal/src/reasons.rs"]
+mod portal;
+
+#[cfg(test)]
+mod tests {
+    use super::portal;
+
+    /// Every reason `portal/src/reasons.rs` copies, in its file order: (name, copy, contract).
+    const PINNED: &[(&str, &str, &str)] = &[
+        ("NAME_TAKEN", portal::NAME_TAKEN, super::NAME_TAKEN),
+        ("MALFORMED_NAME", portal::MALFORMED_NAME, super::MALFORMED_NAME),
+        ("MALFORMED_DESCRIPTION", portal::MALFORMED_DESCRIPTION, super::MALFORMED_DESCRIPTION),
+        ("PUBLIC_NOT_CONFIGURED", portal::PUBLIC_NOT_CONFIGURED, super::PUBLIC_NOT_CONFIGURED),
+        ("NAME_MISMATCH", portal::NAME_MISMATCH, super::NAME_MISMATCH),
+    ];
+
+    #[test]
+    fn the_portal_copies_are_the_contract_reasons() {
+        let source = include_str!("../../../../portal/src/reasons.rs");
+        let declared: Vec<&str> = source
+            .lines()
+            .filter_map(|line| line.strip_prefix("pub(crate) const "))
+            .filter_map(|line| line.split_once(": &str").map(|(name, _)| name))
+            .collect();
+        let pinned: Vec<&str> = PINNED.iter().map(|(name, _, _)| *name).collect();
+        assert_eq!(declared, pinned, "every reason in portal/src/reasons.rs is pinned here, in file order");
+        assert!(!source.lines().any(|line| line.trim_start().starts_with("use ")), "the portal file imports nothing");
+        for (name, copy, contract) in PINNED {
+            assert_eq!(copy, contract, "{name}");
+            assert!(copy.chars().count() <= portal::REASON_TEXT, "the portal cuts {name} before comparing it");
+        }
+    }
+}

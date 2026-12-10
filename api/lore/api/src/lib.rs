@@ -14,6 +14,8 @@ use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
+pub mod reasons;
+
 /// The authz kind lore declares: a repository is a resource of it, named by its 32-character id.
 pub const AUTHZ_KIND: &str = "lore";
 
@@ -74,11 +76,20 @@ pub struct Created {
     /// 32 lowercase hex characters.
     pub id: String,
     pub name: String,
-    /// Whether the repository is public. False when `public` was asked but the visibility grant
-    /// failed; `note` then says why.
-    pub public: bool,
-    /// Empty unless the repository stayed private against the request.
-    pub note: String,
+    pub visibility: Visibility,
+}
+
+/// The visibility a [`Player::create`] left the repository with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Visibility {
+    /// Anyone can browse it.
+    Public,
+    /// Only its members can: `public` was not asked, or making it public failed (lore logs why).
+    Private,
+    /// Making it public lost its answer and reading the grant back failed, so it may be either
+    /// (lore logs why).
+    Unknown,
 }
 
 /// A player holding a role on a repository.
@@ -167,7 +178,9 @@ pub trait Player: Send + Sync {
     /// Creates a repository on loreserver with a default branch `main`; the caller needs lore's
     /// global `create-repo` (else Forbidden) and becomes its creator. `public` also makes it
     /// readable without signing in; with no anonymous client configured `public` is Invalid and
-    /// nothing is created. A name loreserver already holds is Conflict.
+    /// nothing is created. A name loreserver already holds is Conflict, one it refuses Invalid
+    /// [`reasons::MALFORMED_NAME`]. The repository exists once this answers, whatever its
+    /// [`Visibility`].
     #[http(verb = "POST", path = "/lore/repositories", auth = "player", success = 201)]
     async fn create(&self, identity: Identity, name: String, description: String, public: bool) -> Result<Created, Error>;
 
@@ -260,5 +273,11 @@ mod tests {
         assert_eq!(MAX_ROLE_BYTES, 64);
         assert_eq!(MAX_PLAYER_ID_BYTES, 64);
         assert_eq!(MAX_BRANCH_NAME_BYTES, 1000);
+    }
+
+    #[test]
+    fn a_created_visibility_is_snake_case_on_the_wire() {
+        let wire = [Visibility::Public, Visibility::Private, Visibility::Unknown].map(|v| serde_json::to_value(v).unwrap());
+        assert_eq!(wire, ["public", "private", "unknown"]);
     }
 }

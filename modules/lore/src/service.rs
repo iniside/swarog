@@ -54,22 +54,13 @@ const ALL_TAG: &str = "a:";
 /// The tag of a cursor paging the repositories authz lists for the caller.
 const ONLY_TAG: &str = "o:";
 
-/// Invalid: the repository id is not 16 bytes.
-pub(crate) const MALFORMED_ID: &str = "lore: malformed repository id";
-/// Invalid: the name is empty, over [`MAX_NAME_BYTES`] or holds a control character.
-pub(crate) const MALFORMED_NAME: &str = "lore: malformed repository name";
-/// Invalid: a `limit` of 0.
-pub(crate) const ZERO_LIMIT: &str = "lore: zero limit";
-/// Invalid: a cursor that is malformed or does not match the current answer.
-pub(crate) const MALFORMED_CURSOR: &str = "lore: malformed cursor";
-/// Forbidden: the caller's global role lacks [`CREATE_REPO`].
-pub(crate) const MAY_NOT_REGISTER: &str = "lore: may not register a repository";
-/// Forbidden: the caller lacks [`OWNER_ACTION`] on the repository.
-pub(crate) const MAY_NOT_UNREGISTER: &str = "lore: may not unregister the repository";
+/// Reasons a player op answers, part of the lore contract.
+pub(crate) use loreapi::reasons::{
+    MALFORMED_CURSOR, MALFORMED_ID, MALFORMED_NAME, MAY_NOT_REGISTER, MAY_NOT_UNREGISTER, UNKNOWN_REPOSITORY,
+    ZERO_LIMIT,
+};
 /// Forbidden: the caller lacks [`OWNER_ACTION`] on the repository it went to rename.
 pub(crate) const MAY_NOT_RENAME: &str = "lore: may not rename the repository";
-/// NotFound: no granted repository has the id.
-pub(crate) const UNKNOWN_REPOSITORY: &str = "lore: unknown repository";
 /// Conflict: the id is registered under another name.
 pub(crate) const REGISTERED_ELSEWHERE: &str = "lore: repository id registered under another name";
 /// Unavailable: the id's row changed under the call: it was unregistered between the insert and

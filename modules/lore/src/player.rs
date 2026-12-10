@@ -11,8 +11,8 @@ use accountsapi::Directory;
 use async_trait::async_trait;
 use authzapi::{AuthzQuery, AuthzWrite, Principal, PrincipalKind};
 use loreapi::{
-    Created, Member, Members, Repository, RepositoryPage, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES,
-    MAX_NAME_BYTES,
+    Created, Member, Members, Repository, RepositoryPage, Visibility, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES,
+    MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES,
 };
 use opsapi::{Error, Identity, Status};
 use tonic::Code;
@@ -32,25 +32,14 @@ use crate::token::is_setup_error;
 
 /// The default branch every created repository starts with.
 pub(crate) const DEFAULT_BRANCH: &str = "main";
-/// Invalid: the description is over [`MAX_DESCRIPTION_BYTES`] or holds a NUL.
-pub(crate) const MALFORMED_DESCRIPTION: &str = "lore: malformed repository description";
-/// Invalid: `confirm_name` is not the repository's name.
-pub(crate) const NAME_MISMATCH: &str = "lore: confirm_name does not match the repository name";
-/// Conflict: loreserver already holds a repository of that name.
-pub(crate) const NAME_TAKEN: &str = "lore: a repository of that name already exists";
+/// Reasons a player op answers, part of the lore contract.
+pub(crate) use loreapi::reasons::{
+    MALFORMED_BRANCH, MALFORMED_DESCRIPTION, MAY_NOT_PROTECT, MAY_NOT_SET_VISIBILITY, MISSING_PLAYER, NAME_MISMATCH,
+    NAME_TAKEN, VISIBILITY_UNCHANGED,
+};
 /// Why a public create stays private: loreserver answered before its registration was granted to
 /// the caller.
 pub(crate) const NOT_SETTLED: &str = "its registration is not settled yet";
-/// Invalid: the branch name is empty, over [`MAX_BRANCH_NAME_BYTES`] or holds a NUL.
-pub(crate) const MALFORMED_BRANCH: &str = "lore: malformed branch name";
-/// Forbidden: the caller does not hold `set-protected` on the repository.
-pub(crate) const MAY_NOT_PROTECT: &str = "lore: protecting a branch needs set-protected on the repository";
-/// Forbidden: the caller does not hold `owner` on the repository.
-pub(crate) const MAY_NOT_SET_VISIBILITY: &str = "lore: setting a repository's visibility needs owner on the repository";
-/// Invalid: the visibility asked for is the one the caller saw, so nothing would change.
-pub(crate) const VISIBILITY_UNCHANGED: &str = "lore: the visibility asked for is the one shown";
-/// Invalid: the caller is not a player.
-pub(crate) const MISSING_PLAYER: &str = "missing player identity";
 
 pub(crate) struct LorePlayer {
     pub(crate) svc: Arc<Service>,
@@ -72,8 +61,10 @@ fn player(identity: &Identity) -> Result<Principal, Error> {
         .ok_or_else(|| Error::invalid(MISSING_PLAYER))
 }
 
-/// A loreserver refusal of `RepositoryCreate` or `RepositoryDelete` as the player op answers it.
-fn loreserver_error(e: anyhow::Error, forbidden: &str) -> Error {
+/// A loreserver refusal of `RepositoryCreate` or `RepositoryDelete` as the player op answers it:
+/// INVALID_ARGUMENT is Invalid `invalid` when the op names one (loreserver's text is logged), else
+/// Invalid with loreserver's text.
+fn loreserver_error(e: anyhow::Error, forbidden: &str, invalid: Option<&str>) -> Error {
     if is_setup_error(&e) {
         return Error::unavailable(format!("{e:#}"));
     }
@@ -82,7 +73,13 @@ fn loreserver_error(e: anyhow::Error, forbidden: &str) -> Error {
         Some(Code::NotFound) => Error::not_found(UNKNOWN_REPOSITORY),
         // Our own check passed, so this is lore's register or unregister callback refusing.
         Some(Code::PermissionDenied) => Error::forbidden(forbidden),
-        Some(Code::InvalidArgument) => Error::invalid(format!("{e:#}")),
+        Some(Code::InvalidArgument) => match invalid {
+            Some(reason) => {
+                tracing::info!(error = %format!("{e:#}"), "lore: loreserver refused the request as invalid");
+                Error::invalid(reason)
+            }
+            None => Error::invalid(format!("{e:#}")),
+        },
         _ => Error::unavailable(format!("{e:#}")),
     }
 }
@@ -182,23 +179,25 @@ impl loreapi::Player for LorePlayer {
             .map_err(internal)?;
         lore.create_repository(&new)
             .await
-            .map_err(|e| loreserver_error(e, MAY_NOT_REGISTER))?;
+            // Our caps are under loreserver's for every field but the name, so its INVALID_ARGUMENT
+            // is the name's (loreserver's `repository::is_valid_name`).
+            .map_err(|e| loreserver_error(e, MAY_NOT_REGISTER, Some(MALFORMED_NAME)))?;
         let id = to_hex(&new.id);
         let Some(client) = public_client else {
-            return Ok(Created { id, name: new.name, public: false, note: String::new() });
+            return Ok(Created { id, name: new.name, visibility: Visibility::Private });
         };
-        let note = match self.make_public(&caller, &new.id, client).await {
-            Ok(()) => return Ok(Created { id, name: new.name, public: true, note: String::new() }),
+        let visibility = match self.make_public(&caller, &new.id, client).await {
+            Ok(()) => Visibility::Public,
             Err(NotPublic::Private(reason)) => {
                 tracing::warn!(repository = %id, reason = %reason, "lore: a created repository stays private");
-                format!("The repository was created but stays private: {reason}")
+                Visibility::Private
             }
             Err(NotPublic::Unknown(reason)) => {
                 tracing::warn!(repository = %id, reason = %reason, "lore: a created repository's visibility unknown");
-                format!("The repository was created but its visibility is unknown: {reason}")
+                Visibility::Unknown
             }
         };
-        Ok(Created { id, name: new.name, public: false, note })
+        Ok(Created { id, name: new.name, visibility })
     }
 
     async fn delete(&self, identity: Identity, repository: String, confirm_name: String) -> Result<(), Error> {
@@ -228,7 +227,7 @@ impl loreapi::Player for LorePlayer {
             .map_err(internal)?;
         lore.delete_repository(&id)
             .await
-            .map_err(|e| loreserver_error(e, MAY_NOT_UNREGISTER))
+            .map_err(|e| loreserver_error(e, MAY_NOT_UNREGISTER, None))
     }
 
     async fn members(&self, identity: Identity, repository: String) -> Result<Members, Error> {

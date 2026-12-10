@@ -14,10 +14,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::auth::routes::same;
 use crate::browse_pages::{self, failed, page, user};
-use crate::gateway::OpError;
+use crate::gateway::{OpError, Visibility};
 use crate::lore::browse::BrowseError;
 use crate::lore::RepositoryId;
 use crate::pages::RepoView;
+use crate::reasons::{MALFORMED_DESCRIPTION, MALFORMED_NAME, NAME_MISMATCH, NAME_TAKEN, PUBLIC_NOT_CONFIGURED};
 use crate::session::Session;
 use crate::views::User;
 use crate::Portal;
@@ -106,9 +107,9 @@ async fn new_page(
 }
 
 /// The banner and status of a refused create; `None` for an error that is the error page.
-fn create_refused(error: &OpError, name: &str, public: bool) -> Option<(StatusCode, Banner)> {
+fn create_refused(error: &OpError, name: &str) -> Option<(StatusCode, Banner)> {
     Some(match error {
-        OpError::Conflict(_) => {
+        OpError::Conflict(reason) if reason == NAME_TAKEN => {
             let banner = Banner {
                 class: "err",
                 lead: "A repository named ",
@@ -117,16 +118,13 @@ fn create_refused(error: &OpError, name: &str, public: bool) -> Option<(StatusCo
             };
             (StatusCode::CONFLICT, banner)
         }
-        // lore checks the name first (its reason names "repository name"), then the description;
-        // only a public request is refused for want of an anonymous client.
-        OpError::Invalid(reason) if reason.contains("repository name") => {
+        OpError::Invalid(reason) if reason == MALFORMED_NAME => {
             (StatusCode::BAD_REQUEST, Banner::err("Name may contain only lowercase letters, digits and dashes."))
         }
-        OpError::Invalid(reason) if reason.contains("description") => {
-            (StatusCode::BAD_REQUEST, Banner::err(reason.clone()))
+        OpError::Invalid(reason) if reason == MALFORMED_DESCRIPTION => {
+            (StatusCode::BAD_REQUEST, Banner::err(MALFORMED_DESCRIPTION))
         }
-        OpError::Invalid(_) if !public => return None,
-        OpError::Invalid(_) => {
+        OpError::Invalid(reason) if reason == PUBLIC_NOT_CONFIGURED => {
             (StatusCode::BAD_REQUEST, Banner::err("Public repositories are not available on this server."))
         }
         OpError::Forbidden => (StatusCode::FORBIDDEN, Banner::err("You are not allowed to create repositories.")),
@@ -134,13 +132,15 @@ fn create_refused(error: &OpError, name: &str, public: bool) -> Option<(StatusCo
             StatusCode::SERVICE_UNAVAILABLE,
             Banner::err("Repository creation is unavailable right now. Try again later."),
         ),
-        OpError::Unauthorized | OpError::NotFound | OpError::Failed(_) => return None,
+        OpError::Conflict(_) | OpError::Invalid(_) | OpError::Unauthorized | OpError::NotFound | OpError::Failed(_) => {
+            return None
+        }
     })
 }
 
 /// Creates the repository the form names and goes to it; a refusal is the form again with its
-/// banner and the values sent. A repository created but left private against the request is the
-/// form with the warning naming it.
+/// banner and the values sent. A repository created but left private against the request, or
+/// whose visibility is unknown, is the form with the warning naming it.
 async fn create(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Option<Arc<Session>>>,
@@ -160,21 +160,19 @@ async fn create(
             let error = BrowseError::Failed(format!("lore.create answered the id {:?}", created.id));
             return failed(&portal, Some(&session), &error);
         }
-        Ok(created) if created.note.is_empty() => {
+        Ok(created) if !public || created.visibility == Visibility::Public => {
             return Redirect::to(&format!("/r/{}", created.id)).into_response();
         }
         Ok(created) => {
-            tracing::warn!("repository {} was created but stays private: {}", created.id, created.note);
-            let banner = Banner {
-                class: "warn",
-                lead: "Repository ",
-                name: Some(created.name),
-                tail: " was created but could not be made public. It stays private. Change it in its Settings."
-                    .to_string(),
+            tracing::warn!("repository {} was created but not public: {:?}", created.id, created.visibility);
+            let tail = match created.visibility {
+                Visibility::Unknown => " was created but its visibility is unknown. Check it in its Settings.",
+                _ => " was created but could not be made public. It stays private. Change it in its Settings.",
             };
+            let banner = Banner { class: "warn", lead: "Repository ", name: Some(created.name), tail: tail.to_string() };
             (StatusCode::OK, banner)
         }
-        Err(error) => match create_refused(&error, &form.name, public) {
+        Err(error) => match create_refused(&error, &form.name) {
             Some(refused) => {
                 tracing::warn!("create refused: {error}");
                 refused
@@ -266,7 +264,7 @@ async fn delete(
     let token = session.login.lock().await.access_token.clone();
     let (status, error) = match portal.gateway.delete(&token, &repository, &form.confirm_name).await {
         Ok(()) => return Redirect::to("/").into_response(),
-        Err(OpError::Invalid(_)) => {
+        Err(OpError::Invalid(reason)) if reason == NAME_MISMATCH || reason == MALFORMED_NAME => {
             (StatusCode::BAD_REQUEST, "Type the repository name exactly to delete it.".to_string())
         }
         Err(OpError::Conflict(reason)) => (StatusCode::CONFLICT, reason),

@@ -19,6 +19,7 @@ use tower::ServiceExt as _;
 use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_gateway::{FakeGateway, CREATED_ID};
+use crate::reasons::{MALFORMED_DESCRIPTION, MALFORMED_NAME, NAME_MISMATCH, NAME_TAKEN, PUBLIC_NOT_CONFIGURED};
 use crate::fake_issuer::{FakeIssuer, HANDLE};
 use crate::lore::fake_lore::FakeLore;
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
@@ -170,14 +171,14 @@ async fn a_create_calls_the_op_as_the_user_and_goes_to_the_new_repository() {
 #[tokio::test]
 async fn each_create_refusal_is_its_banner_on_the_form_with_the_values_sent() {
     let cases = [
-        (StatusCode::CONFLICT, "lore: a repository of that name already exists", "private",
+        (StatusCode::CONFLICT, NAME_TAKEN, "private",
          r#"A repository named <span class="mono">game2</span> already exists."#),
-        (StatusCode::BAD_REQUEST, "lore: malformed repository name", "public",
+        (StatusCode::BAD_REQUEST, MALFORMED_NAME, "public",
          "Name may contain only lowercase letters, digits and dashes."),
-        (StatusCode::BAD_REQUEST, "Anonymous browsing is not configured", "public",
+        (StatusCode::BAD_REQUEST, PUBLIC_NOT_CONFIGURED, "public",
          "Public repositories are not available on this server."),
-        (StatusCode::BAD_REQUEST, "lore: malformed repository description", "private",
-         "lore: malformed repository description"),
+        (StatusCode::BAD_REQUEST, MALFORMED_DESCRIPTION, "private",
+         MALFORMED_DESCRIPTION),
         (StatusCode::FORBIDDEN, "lore: may not register a repository", "private",
          "You are not allowed to create repositories."),
         (StatusCode::SERVICE_UNAVAILABLE, "no loreserver", "private",
@@ -196,15 +197,39 @@ async fn each_create_refusal_is_its_banner_on_the_form_with_the_values_sent() {
 }
 
 #[tokio::test]
-async fn a_public_create_left_private_is_the_warning_naming_the_new_repository() {
-    let f = fixture(&["read"]).await;
-    f.gateway.state.lock().unwrap().note = "The repository was created but stays private: no role".to_string();
-    let response = f.post("/new", &f.signed("name=game2&visibility=public")).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let page = body(response).await;
-    let warning =
-        r#"<div class="banner warn"><div class="grow">Repository <span class="mono">game2</span> was created but could not be made public. It stays private. Change it in its Settings.</div></div>"#;
-    assert!(page.contains(warning), "{page}");
+async fn a_public_create_left_private_or_unknown_is_the_warning_naming_the_new_repository() {
+    let cases = [
+        ("private", "was created but could not be made public. It stays private. Change it in its Settings."),
+        ("unknown", "was created but its visibility is unknown. Check it in its Settings."),
+    ];
+    for (visibility, tail) in cases {
+        let f = fixture(&["read"]).await;
+        f.gateway.state.lock().unwrap().visibility = Some(visibility);
+        let response = f.post("/new", &f.signed("name=game2&visibility=public")).await;
+        assert_eq!(response.status(), StatusCode::OK, "{visibility}");
+        let page = body(response).await;
+        let warning =
+            format!(r#"<div class="banner warn"><div class="grow">Repository <span class="mono">game2</span> {tail}</div></div>"#);
+        assert!(page.contains(&warning), "{visibility}: {page}");
+    }
+}
+
+#[tokio::test]
+async fn a_create_refused_for_a_reason_that_only_resembles_a_known_one_is_the_failure_page() {
+    // The reasons are compared exactly: a refusal naming the name or the description in other
+    // words is no banner of theirs.
+    for (status, reason) in [
+        (StatusCode::BAD_REQUEST, "Invalid repository name"),
+        (StatusCode::BAD_REQUEST, "lore: malformed repository description, and more"),
+        (StatusCode::CONFLICT, "lore: repository id registered under another name"),
+    ] {
+        let f = fixture(&["read"]).await;
+        f.gateway.state.lock().unwrap().write_status = Some((status, reason.to_string()));
+        let response = f.post("/new", &f.signed("name=game2&visibility=public")).await;
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR, "{reason}");
+        let page = body(response).await;
+        assert!(!page.contains(r#"<form class="form" method="post" action="/new">"#), "{reason}: {page}");
+    }
 }
 
 #[tokio::test]
@@ -272,8 +297,7 @@ async fn a_delete_calls_the_op_with_the_typed_name_and_goes_back_to_the_list() {
 #[tokio::test]
 async fn a_delete_refused_for_the_name_is_its_banner_on_the_settings_tab() {
     let f = fixture(&["read", "owner"]).await;
-    let reason = "lore: confirm_name does not match the repository name";
-    f.gateway.state.lock().unwrap().write_status = Some((StatusCode::BAD_REQUEST, reason.to_string()));
+    f.gateway.state.lock().unwrap().write_status = Some((StatusCode::BAD_REQUEST, NAME_MISMATCH.to_string()));
     let response = f.post(&format!("/r/{REPO}/delete"), &f.signed("confirm_name=gmae")).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let page = body(response).await;

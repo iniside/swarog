@@ -19,31 +19,11 @@ use crate::catalog::KIND;
 use crate::player::LorePlayer;
 use crate::service::{from_hex, holds, internal, ADMIN_ACTION, MALFORMED_ID, OWNER_ACTION, READ, UNKNOWN_REPOSITORY};
 
-/// Forbidden: the caller holds neither `admin` nor `owner` on the repository.
-pub(crate) const MAY_NOT_MANAGE: &str = "lore: managing members needs admin or owner on the repository";
-/// Forbidden: the role holds an action the caller does not hold on the repository.
-pub(crate) const ROLE_NOT_HELD: &str = "lore: the role has actions you do not hold on the repository";
-/// Invalid: no role of that name can be given on a repository.
-pub(crate) const NOT_A_ROLE: &str = "lore: not a role a member can be given";
-/// Invalid: the handle is over [`MAX_HANDLE_BYTES`].
-pub(crate) const MALFORMED_HANDLE: &str = "lore: malformed handle";
-/// Invalid: the role is over [`MAX_ROLE_BYTES`].
-pub(crate) const MALFORMED_ROLE: &str = "lore: malformed role";
-/// Invalid: no player has the handle.
-pub(crate) const UNKNOWN_HANDLE: &str = "lore: no player has that handle";
-/// Conflict: the player already holds a role on the repository.
-pub(crate) const ALREADY_MEMBER: &str =
-    "lore: that player already holds a role on this repository; reload the members to change it";
-/// Invalid: the player id is empty or over [`MAX_PLAYER_ID_BYTES`].
-pub(crate) const MALFORMED_PLAYER: &str = "lore: malformed player id";
-/// Forbidden: the member's current role holds an action the caller does not hold on the repository.
-pub(crate) const MEMBER_ROLE_NOT_HELD: &str = "lore: that member's role has actions you do not hold on the repository";
-/// Conflict: the member's role is not the one the caller was shown, or the player holds none.
-pub(crate) const MEMBER_CHANGED: &str =
-    "lore: that member's role changed since the members were shown; reload the members and try again";
-/// Conflict: the change or remove would leave the repository with no player holding owner.
-pub(crate) const LAST_OWNER: &str = "lore: that member is the repository's last owner; give another member a role \
-     holding owner first, or delete the repository";
+/// Reasons a player op answers, part of the lore contract.
+pub(crate) use loreapi::reasons::{
+    ALREADY_MEMBER, LAST_OWNER, MALFORMED_HANDLE, MALFORMED_PLAYER, MALFORMED_ROLE, MAY_NOT_MANAGE, MEMBER_CHANGED,
+    MEMBER_ROLE_NOT_HELD, NOT_A_ROLE, ROLE_NOT_HELD, UNKNOWN_HANDLE,
+};
 
 const _: () = assert!(MAX_HANDLE_BYTES == accountsapi::MAX_HANDLE_BYTES);
 const _: () = assert!(MAX_ROLE_BYTES == authzapi::MAX_NAME_BYTES);
