@@ -7,6 +7,7 @@ use lore_wire::lore::model::v1::Repository;
 use serde_json::json;
 use tonic::codegen::Bytes;
 
+use super::inbox::{InboxFilter, Notification};
 use super::review::{ListFilter, MergeRequestPage, NewComment, NewMergeRequest, StateCounts, ViewedFile};
 use super::{Gateway, OpError};
 use crate::auth::Timeouts;
@@ -350,6 +351,206 @@ async fn a_merge_request_id_stays_one_path_segment() {
     assert_eq!(fake.calls()[0].path, "/review/merge-requests/a%2F..%2F..%2Flore%20b%3F/get");
     for id in ["", ".", ".."] {
         let error = gateway.review(BEARER).close(id).await.unwrap_err();
+        assert!(matches!(error, OpError::NotFound), "{id:?}: {error:?}");
+    }
+    assert_eq!(fake.calls().len(), 1, "an id no segment carries is never sent");
+}
+
+/// The caller of the fake's inbox and of its locks.
+const ANN: &str = "player-ann";
+const BOB: &str = "player-bob";
+
+fn lock(path: &str, owner_id: &str) -> serde_json::Value {
+    json!({ "path": path, "owner_id": owner_id, "owner_handle": "", "locked_at": "2026-12-09T10:00:00Z" })
+}
+
+#[tokio::test]
+async fn my_locks_sends_the_bearer_once_with_its_cursor_and_limit_and_pages_the_callers_locks() {
+    let (gateway, fake) = client(Vec::new()).await;
+    fake.state.lock().unwrap().locks = vec![lock("a.bin", ANN), lock("b.bin", BOB), lock("c.bin", ANN)];
+
+    let first = gateway.my_locks(BEARER, "", 1).await.unwrap();
+    let second = gateway.my_locks(BEARER, &first.next, 1).await.unwrap();
+
+    assert_eq!((first.locks[0].path.as_str(), first.next.as_str()), ("a.bin", "1"));
+    assert_eq!((second.locks[0].path.as_str(), second.next.as_str()), ("c.bin", ""));
+    assert_eq!(second.locks[0].locked_at.as_deref(), Some("2026-12-09T10:00:00Z"));
+    let calls = fake.calls();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    for (call, cursor) in calls.iter().zip(["", "1"]) {
+        assert_eq!(call.path, "/lore/my-locks/list");
+        assert_eq!(call.api_key.as_deref(), Some(API_KEY));
+        assert_eq!(call.bearer.as_deref(), Some(format!("Bearer {BEARER}").as_str()));
+        assert_eq!(call.body, json!({ "cursor": cursor, "limit": 1 }));
+    }
+}
+
+/// Ann's inbox: r1 requested (unread), r2 commented (unread), r1 commented (unread), r1 merged (read); Bob's one row.
+fn fill_inbox(fake: &FakeGateway) {
+    let mut state = fake.state.lock().unwrap();
+    let inbox = &mut state.inbox;
+    inbox.add(ANN, "review.requested", "r1", "one", false);
+    inbox.add(ANN, "review.commented", "r2", "two", false);
+    inbox.add(ANN, "review.commented", "r1", "three", false);
+    inbox.add(ANN, "review.merged", "r1", "four", true);
+    inbox.add(BOB, "review.requested", "r1", "bob's", false);
+}
+
+fn titles(items: &[Notification]) -> Vec<&str> {
+    items.iter().map(|n| n.title.as_str()).collect()
+}
+
+#[tokio::test]
+async fn each_inbox_op_sends_its_path_and_body_as_the_user_once() {
+    let (gateway, fake) = client(Vec::new()).await;
+    fill_inbox(&fake);
+    let inbox = gateway.inbox(BEARER);
+
+    let filter = InboxFilter { unread_only: true, repository: "r1", kind: "review.commented" };
+    let page = inbox.list(&filter, "", 10).await.unwrap();
+    let id = page.items[0].id.clone();
+    inbox.mark_read(&id).await.unwrap();
+    inbox.mark_all_read(&page.newest, &InboxFilter { repository: "r1", ..InboxFilter::default() }).await.unwrap();
+    inbox.mark_read("a/b c").await.unwrap_err();
+
+    let calls = fake.calls();
+    for call in &calls {
+        assert_eq!(call.api_key.as_deref(), Some(API_KEY), "{call:?}");
+        assert_eq!(call.bearer.as_deref(), Some(format!("Bearer {BEARER}").as_str()), "{call:?}");
+    }
+    let taken: Vec<_> = calls.iter().map(|c| (c.path.clone(), c.body.clone())).collect();
+    let expected = [
+        ("/notifications/list".to_string(), json!({
+            "cursor": "", "limit": 10, "unread_only": 1, "repository": "r1", "kind": "review.commented",
+        })),
+        (format!("/notifications/{id}/read"), json!({})),
+        ("/notifications/read".to_string(), json!({ "up_to": page.newest, "repository": "r1", "kind": "" })),
+        ("/notifications/a%2Fb%20c/read".to_string(), json!({})),
+    ];
+    assert_eq!(taken, expected);
+    assert_eq!((page.items[0].title.as_str(), page.items[0].kind.as_str(), page.items[0].repository.as_str()), ("three", "review.commented", "r1"));
+}
+
+#[tokio::test]
+async fn the_inbox_list_filters_pages_newest_first_and_counts_every_unread_row_of_the_caller() {
+    let (gateway, fake) = client(Vec::new()).await;
+    fill_inbox(&fake);
+    let inbox = gateway.inbox(BEARER);
+    let all = InboxFilter::default();
+
+    let first = inbox.list(&all, "", 3).await.unwrap();
+    assert_eq!((titles(&first.items), first.unread), (vec!["four", "three", "two"], 3));
+    assert!(!first.next_cursor.is_empty() && !first.items[0].read_at.is_empty() && first.items[1].read_at.is_empty());
+    let last = inbox.list(&all, &first.next_cursor, 3).await.unwrap();
+    assert_eq!((titles(&last.items), last.next_cursor.as_str()), (vec!["one"], ""));
+    let default_limit = inbox.list(&all, "", 0).await.unwrap();
+    assert_eq!(default_limit.items.len(), 4);
+
+    let unread = inbox.list(&InboxFilter { unread_only: true, ..all }, "", 0).await.unwrap();
+    assert_eq!(titles(&unread.items), ["three", "two", "one"]);
+    let by_repository = inbox.list(&InboxFilter { repository: "r2", ..all }, "", 0).await.unwrap();
+    assert_eq!((titles(&by_repository.items), by_repository.unread), (vec!["two"], 3));
+    let by_kind = inbox.list(&InboxFilter { kind: "review.merged", ..all }, "", 0).await.unwrap();
+    assert_eq!(titles(&by_kind.items), ["four"]);
+    let both = InboxFilter { unread_only: true, repository: "r1", kind: "review.commented" };
+    assert_eq!(titles(&inbox.list(&both, "", 0).await.unwrap().items), ["three"]);
+    let empty = inbox.list(&InboxFilter { repository: "r9", ..all }, "", 0).await.unwrap();
+    assert_eq!((empty.items.len(), empty.newest.as_str()), (0, ""));
+
+    fake.state.lock().unwrap().reviews.caller_id = BOB.to_string();
+    let bob = inbox.list(&all, "", 0).await.unwrap();
+    assert_eq!((titles(&bob.items), bob.unread), (vec!["bob's"], 1));
+}
+
+#[tokio::test]
+async fn mark_all_read_stamps_only_unread_rows_at_or_below_newest_that_the_filters_keep() {
+    let (gateway, fake) = client(Vec::new()).await;
+    fill_inbox(&fake);
+    let inbox = gateway.inbox(BEARER);
+    let r1 = InboxFilter { repository: "r1", ..InboxFilter::default() };
+
+    let shown = inbox.list(&r1, "", 0).await.unwrap();
+    fake.state.lock().unwrap().inbox.add(ANN, "review.commented", "r1", "arrived later", false);
+    inbox.mark_all_read(&shown.newest, &r1).await.unwrap();
+
+    let after = inbox.list(&InboxFilter::default(), "", 0).await.unwrap();
+    let state: Vec<(&str, bool)> = after.items.iter().map(|n| (n.title.as_str(), n.read_at.is_empty())).collect();
+    assert_eq!(state, [("arrived later", true), ("four", false), ("three", false), ("two", true), ("one", false)]);
+    assert_eq!(after.unread, 2);
+    let first_read = shown.items[0].read_at.clone();
+    assert_eq!(after.items[1].read_at, first_read, "a row already read keeps its stamp");
+    fake.state.lock().unwrap().reviews.caller_id = BOB.to_string();
+    assert_eq!(inbox.list(&InboxFilter::default(), "", 0).await.unwrap().unread, 1, "another player's row is not stamped");
+}
+
+#[tokio::test]
+async fn the_inbox_answers_the_rules_the_module_keeps_as_their_errors() {
+    let (gateway, fake) = client(Vec::new()).await;
+    fill_inbox(&fake);
+    let inbox = gateway.inbox(BEARER);
+    let all = InboxFilter::default();
+    let ours = inbox.list(&all, "", 0).await.unwrap().items[1].id.clone();
+    let bobs = fake.state.lock().unwrap().inbox.add(BOB, "review.merged", "r1", "bob's second", false)["id"].as_str().unwrap().to_string();
+
+    assert!(matches!(inbox.list(&all, "", -1).await, Err(OpError::Invalid(_))));
+    assert!(matches!(inbox.list(&all, "garbage", 0).await, Err(OpError::Invalid(_))));
+    assert!(matches!(inbox.mark_all_read("", &all).await, Err(OpError::Invalid(_))));
+    assert!(matches!(inbox.mark_all_read("garbage", &all).await, Err(OpError::Invalid(_))));
+    assert!(matches!(inbox.mark_read("not-a-uuid").await, Err(OpError::NotFound)));
+    assert!(matches!(inbox.mark_read("ffffffff-ffff-4fff-8fff-ffffffffffff").await, Err(OpError::NotFound)));
+    assert!(matches!(inbox.mark_read(&bobs).await, Err(OpError::NotFound)), "another player's row is NotFound, never Forbidden");
+    inbox.mark_read(&ours).await.unwrap();
+    inbox.mark_read(&ours).await.unwrap();
+    let read = inbox.list(&all, "", 0).await.unwrap();
+    assert_eq!(read.unread, 2);
+}
+
+/// Each inbox op and `lore.myLocks` called once, its answer dropped.
+async fn every_inbox_op(gateway: &Gateway) -> Vec<(&'static str, Result<(), OpError>)> {
+    let inbox = gateway.inbox(BEARER);
+    let all = InboxFilter::default();
+    vec![
+        ("my_locks", gateway.my_locks(BEARER, "", 0).await.map(drop)),
+        ("list", inbox.list(&all, "", 0).await.map(drop)),
+        ("mark_read", inbox.mark_read("00000000-0000-4000-9000-000000000001").await),
+        ("mark_all_read", inbox.mark_all_read("n1", &all).await),
+    ]
+}
+
+#[tokio::test]
+async fn each_refusing_status_of_the_inbox_ops_and_my_locks_is_its_error_and_none_is_retried() {
+    let cases: [Case; 7] = [
+        (StatusCode::UNAUTHORIZED, |e| matches!(e, OpError::Unauthorized)),
+        (StatusCode::FORBIDDEN, |e| matches!(e, OpError::Forbidden(text) if text == "REASON")),
+        (StatusCode::NOT_FOUND, |e| matches!(e, OpError::NotFound)),
+        (StatusCode::BAD_REQUEST, |e| matches!(e, OpError::Invalid(text) if text == "REASON")),
+        (StatusCode::CONFLICT, |e| matches!(e, OpError::Conflict(text) if text == "REASON")),
+        (StatusCode::SERVICE_UNAVAILABLE, |e| matches!(e, OpError::Unavailable(_))),
+        (StatusCode::INTERNAL_SERVER_ERROR, |e| matches!(e, OpError::Failed(_))),
+    ];
+    let (gateway, fake) = client(Vec::new()).await;
+    for (status, expected) in cases {
+        fake.state.lock().unwrap().status = Some((status, "REASON".to_string()));
+        let answers = every_inbox_op(&gateway).await;
+        assert_eq!(answers.len(), 4);
+        for (op, answer) in answers {
+            let error = answer.unwrap_err();
+            assert!(expected(&error), "{op} {status}: {error:?}");
+            let text = format!("{error} {error:?}");
+            assert!(!text.contains(API_KEY) && !text.contains(BEARER), "{text}");
+        }
+    }
+    assert_eq!(fake.calls().len(), 7 * 4, "a refused op is called once, never retried");
+}
+
+#[tokio::test]
+async fn a_notification_id_stays_one_path_segment() {
+    let (gateway, fake) = client(Vec::new()).await;
+    let error = gateway.inbox(BEARER).mark_read("a/../../lore b?").await.unwrap_err();
+    assert!(matches!(error, OpError::NotFound), "{error:?}");
+    assert_eq!(fake.calls()[0].path, "/notifications/a%2F..%2F..%2Flore%20b%3F/read");
+    for id in ["", ".", ".."] {
+        let error = gateway.inbox(BEARER).mark_read(id).await.unwrap_err();
         assert!(matches!(error, OpError::NotFound), "{id:?}: {error:?}");
     }
     assert_eq!(fake.calls().len(), 1, "an id no segment carries is never sent");

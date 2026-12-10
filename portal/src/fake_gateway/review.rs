@@ -51,13 +51,13 @@ impl Default for Reviews {
     }
 }
 
-type Answer = Result<Response, (StatusCode, &'static str)>;
+pub(super) type Answer = Result<Response, (StatusCode, &'static str)>;
 
 const INVALID: StatusCode = StatusCode::BAD_REQUEST;
 const NOT_OPEN: (StatusCode, &str) = (StatusCode::CONFLICT, "the merge request is not open");
 const NOT_AUTHOR: (StatusCode, &str) = (StatusCode::FORBIDDEN, "only the author may do that");
 
-fn text(body: &Value, key: &str) -> String {
+pub(super) fn text(body: &Value, key: &str) -> String {
     body[key].as_str().unwrap_or_default().to_string()
 }
 
@@ -78,7 +78,7 @@ fn page(rows: Vec<Value>, body: &Value) -> (Vec<Value>, String) {
 }
 
 /// reviewapi's id check: any id that is not uuid text names no merge request, before any other rule.
-fn is_uuid_text(id: &str) -> bool {
+pub(super) fn is_uuid_text(id: &str) -> bool {
     id.len() == 36 && id.bytes().enumerate().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { c == b'-' } else { c.is_ascii_hexdigit() })
 }
 
@@ -393,7 +393,7 @@ pub(super) fn routes() -> Router<FakeGateway> {
         .route("/review/merge-requests/{id}/viewed/list", post(viewed_files))
 }
 
-fn answer(result: Answer) -> Response {
+pub(super) fn answer(result: Answer) -> Response {
     result.unwrap_or_else(|(status, text)| (status, text).into_response())
 }
 

@@ -160,20 +160,7 @@ impl Gateway {
 /// The path of op `op` of merge request `id`, the opaque id percent-encoded so it stays one path segment. An id
 /// no segment can carry (empty, `.` or `..`, which URL parsing collapses) names no merge request: NotFound.
 fn merge_request_path(id: &str, op: &str) -> Result<String, OpError> {
-    if matches!(id, "" | "." | "..") {
-        return Err(OpError::NotFound);
-    }
-    let mut path = String::from("review/merge-requests/");
-    for byte in id.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            path.push(byte as char);
-        } else {
-            path.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    path.push('/');
-    path.push_str(op);
-    Ok(path)
+    Ok(format!("review/merge-requests/{}/{op}", super::encode_segment(id)?))
 }
 
 impl Review<'_> {

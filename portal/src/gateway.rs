@@ -15,6 +15,8 @@ use crate::config::Config;
 use crate::lore::{ListedRepository, Listing, RepositoryId, LISTING_CAP};
 use crate::reasons::REASON_TEXT;
 
+#[expect(dead_code, reason = "no page reads the inbox ops yet")]
+pub(crate) mod inbox;
 #[expect(dead_code, reason = "no page reads the review ops yet")]
 pub(crate) mod review;
 
@@ -136,6 +138,23 @@ pub(crate) struct LockPage {
 
 /// The `limit` of one `lore.locks` page: the op's own clamp.
 pub(crate) const LOCK_PAGE: u32 = 100;
+
+/// `id` as the percent-encoded path segment it stays one as. An id no segment can carry (empty, `.` or `..`, which
+/// URL parsing collapses) names nothing: NotFound, before any call.
+fn encode_segment(id: &str) -> Result<String, OpError> {
+    if matches!(id, "" | "." | "..") {
+        return Err(OpError::NotFound);
+    }
+    let mut segment = String::new();
+    for byte in id.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            segment.push(byte as char);
+        } else {
+            segment.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    Ok(segment)
+}
 
 /// The visibility `lore.create` left the repository with (`loreapi::Visibility`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -307,6 +326,14 @@ impl Gateway {
         };
         let body = serde_json::json!({ "branch": branch, "cursor": cursor, "limit": LOCK_PAGE });
         self.call(&path, bearer, &body).await
+    }
+
+    /// The page after `cursor` (empty: the first) of the locks the user whose access token is `bearer` holds, in
+    /// the repositories the user reads (`lore.myLocks`), `limit` rows at most. Sent once, never retried.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no page reads the caller's locks yet"))]
+    pub(crate) async fn my_locks(&self, bearer: &str, cursor: &str, limit: u32) -> Result<LockPage, OpError> {
+        let body = serde_json::json!({ "cursor": cursor, "limit": limit });
+        self.call("lore/my-locks/list", Some(bearer), &body).await
     }
 
     /// Gives the player whose handle is `handle` the role `role` on repository `id`
