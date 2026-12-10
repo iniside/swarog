@@ -297,7 +297,7 @@ rpc module=partyapi::player_rpc method=party.setReady verb=POST path=/party/set_
 rpc module=reviewapi::player_rpc method=review.close verb=POST path=/review/merge-requests/{id}/close auth=Player success=200 retry=Never
 rpc module=reviewapi::player_rpc method=review.comment verb=POST path=/review/merge-requests/{id}/comments auth=Player success=201 retry=Never
 rpc module=reviewapi::player_rpc method=review.create verb=POST path=/review/merge-requests auth=Player success=201 retry=Never
-rpc module=reviewapi::player_rpc method=review.edit verb=POST path=/review/merge-requests/{id}/edit auth=Player success=200 retry=OnceAfterReconnect
+rpc module=reviewapi::player_rpc method=review.edit verb=POST path=/review/merge-requests/{id}/edit auth=Player success=200 retry=Never
 rpc module=reviewapi::player_rpc method=review.get verb=POST path=/review/merge-requests/{id}/get auth=Player success=200 retry=OnceAfterReconnect
 rpc module=reviewapi::player_rpc method=review.list verb=POST path=/review/merge-requests/list auth=Player success=200 retry=OnceAfterReconnect
 rpc module=reviewapi::player_rpc method=review.ready verb=POST path=/review/merge-requests/{id}/ready auth=Player success=200 retry=Never
@@ -699,7 +699,7 @@ wire module=ratingapi::mmr_reader_rpc method=rating.mmr retry=OnceAfterReconnect
 wire module=reviewapi::player_rpc method=review.close retry=Never
 wire module=reviewapi::player_rpc method=review.comment retry=Never
 wire module=reviewapi::player_rpc method=review.create retry=Never
-wire module=reviewapi::player_rpc method=review.edit retry=OnceAfterReconnect
+wire module=reviewapi::player_rpc method=review.edit retry=Never
 wire module=reviewapi::player_rpc method=review.get retry=OnceAfterReconnect
 wire module=reviewapi::player_rpc method=review.list retry=OnceAfterReconnect
 wire module=reviewapi::player_rpc method=review.ready retry=Never

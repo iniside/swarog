@@ -36,26 +36,29 @@ pub struct Opened {
     pub reviewer_ids: Vec<String>,
 }
 
-/// [`Updated::change`] when the author marked a draft ready (`reviewapi::Player::ready`).
-pub const CHANGE_READY: &str = "ready";
-
-/// [`Updated::change`] when the author set the reviewers (`reviewapi::Player::set_reviewers`).
-pub const CHANGE_REVIEWERS: &str = "reviewers";
-
-/// [`Updated::change`] when the author edited the title or description (`reviewapi::Player::edit`).
-pub const CHANGE_EDITED: &str = "edited";
+/// What an [`Updated`] changed, on the wire as `"ready"`, `"reviewers"` or `"edited"`. A new
+/// variant is a new event version: a consumer of this one refuses a value it does not know.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Change {
+    /// The author marked a draft ready (`reviewapi::Player::ready`).
+    Ready,
+    /// The author set the reviewers (`reviewapi::Player::set_reviewers`).
+    Reviewers,
+    /// The author edited the title or description (`reviewapi::Player::edit`).
+    Edited,
+}
 
 /// The author marked a draft ready, set the reviewers or edited the title or description;
-/// `change` says which, [`CHANGE_READY`], [`CHANGE_REVIEWERS`] or [`CHANGE_EDITED`].
-/// `title` is the one after the change. `reviewer_ids` is the whole current set,
-/// `added_reviewer_ids` the players in it who were not reviewers before (always empty on
-/// [`CHANGE_READY`] and [`CHANGE_EDITED`]). A `set_reviewers` naming the same reviewers as
+/// `change` says which. `title` is the one after the change. `reviewer_ids` is the whole
+/// current set, `added_reviewer_ids` the players in it who were not reviewers before (always
+/// empty on [`Change::Ready`] and [`Change::Edited`]). A `set_reviewers` naming the same reviewers as
 /// before, or an `edit` with the stored title and description, changes nothing and emits no
 /// `Updated`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Updated {
     pub merge_request_id: String,
-    pub change: String,
+    pub change: Change,
     pub repository: String,
     pub title: String,
     pub author_id: String,
@@ -223,7 +226,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             1,
             serde_json::to_value(Updated {
                 merge_request_id: MR.to_string(),
-                change: CHANGE_REVIEWERS.to_string(),
+                change: Change::Reviewers,
                 repository: REPO.to_string(),
                 title: TITLE.to_string(),
                 author_id: AUTHOR.to_string(),

@@ -703,7 +703,7 @@ impl Player for Service {
         let reviewers = self.store.reviewers_tx(&mut tx, &id).await.map_err(internal)?;
         let event = reviewevents::Updated {
             merge_request_id: id,
-            change: reviewevents::CHANGE_READY.to_string(),
+            change: reviewevents::Change::Ready,
             repository: ready.repository.clone(),
             title: ready.title.clone(),
             author_id: ready.author_id.clone(),
@@ -740,7 +740,7 @@ impl Player for Service {
         let reviewers = self.store.reviewers_tx(&mut tx, &id).await.map_err(internal)?;
         let event = reviewevents::Updated {
             merge_request_id: id,
-            change: reviewevents::CHANGE_EDITED.to_string(),
+            change: reviewevents::Change::Edited,
             repository: edited.repository.clone(),
             title: edited.title.clone(),
             author_id: edited.author_id.clone(),
@@ -788,7 +788,7 @@ impl Player for Service {
         let after = self.store.reviewers_tx(&mut tx, &id).await.map_err(internal)?;
         let event = reviewevents::Updated {
             merge_request_id: id,
-            change: reviewevents::CHANGE_REVIEWERS.to_string(),
+            change: reviewevents::Change::Reviewers,
             repository: updated.repository,
             title: updated.title,
             author_id: updated.author_id,

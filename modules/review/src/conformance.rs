@@ -405,6 +405,13 @@ pub fn conformance_edit_title_rejected(len: usize) -> bool {
     outcome(|svc| async move { svc.edit(player(), MERGE_REQUEST_ID.into(), "t".repeat(len), String::new()).await }, invalid)
 }
 
+/// A title of valid length holding a NUL: a clean one of that length fails on the store read,
+/// so Invalid comes only from the title check.
+#[doc(hidden)]
+pub fn conformance_edit_title_nul_rejected() -> bool {
+    outcome(|svc| async move { svc.edit(player(), MERGE_REQUEST_ID.into(), "con\0formance".into(), String::new()).await }, invalid)
+}
+
 #[doc(hidden)]
 pub fn conformance_edit_description_rejected(len: usize) -> bool {
     outcome(

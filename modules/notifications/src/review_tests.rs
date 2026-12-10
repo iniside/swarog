@@ -6,6 +6,7 @@ use notificationsapi::{
     MAX_ACTOR_HANDLE_BYTES, MAX_BODY_BYTES, MAX_FILE_BYTES, MAX_REPOSITORY_BYTES, MAX_SUBJECT_BYTES,
     MAX_TITLE_BYTES,
 };
+use reviewevents::Change;
 use sqlx::PgPool;
 
 use crate::review::*;
@@ -35,10 +36,10 @@ fn opened(draft: i64, reviewers: &[&str]) -> reviewevents::Opened {
     }
 }
 
-fn updated(change: &str, draft: i64, actor: &str, reviewers: &[&str], added: &[&str]) -> reviewevents::Updated {
+fn updated(change: Change, draft: i64, actor: &str, reviewers: &[&str], added: &[&str]) -> reviewevents::Updated {
     reviewevents::Updated {
         merge_request_id: "mr-1".into(),
-        change: change.into(),
+        change,
         repository: "repo-1".into(),
         title: "Add the thing".into(),
         author_id: AUTHOR.into(),
@@ -112,7 +113,7 @@ fn opened_asks_the_reviewers_unless_it_is_a_draft() {
 
 #[test]
 fn ready_asks_every_reviewer() {
-    let fan = updated_fan(updated(reviewevents::CHANGE_READY, 0, AUTHOR, &[REVIEWER, OTHER_REVIEWER], &[]));
+    let fan = updated_fan(updated(Change::Ready, 0, AUTHOR, &[REVIEWER, OTHER_REVIEWER], &[]));
     assert_eq!(
         rows(&fan),
         vec![row(REVIEWER, KIND_REVIEW_REQUESTED), row(OTHER_REVIEWER, KIND_REVIEW_REQUESTED)]
@@ -121,18 +122,15 @@ fn ready_asks_every_reviewer() {
 
 #[test]
 fn set_reviewers_asks_only_the_added_ones_and_not_on_a_draft() {
-    let change = reviewevents::CHANGE_REVIEWERS;
-    let fan = updated_fan(updated(change, 0, AUTHOR, &[REVIEWER, OTHER_REVIEWER], &[OTHER_REVIEWER]));
+    let fan = updated_fan(updated(Change::Reviewers, 0, AUTHOR, &[REVIEWER, OTHER_REVIEWER], &[OTHER_REVIEWER]));
     assert_eq!(rows(&fan), vec![row(OTHER_REVIEWER, KIND_REVIEW_REQUESTED)]);
-    let draft = updated_fan(updated(change, 1, AUTHOR, &[REVIEWER, OTHER_REVIEWER], &[OTHER_REVIEWER]));
+    let draft = updated_fan(updated(Change::Reviewers, 1, AUTHOR, &[REVIEWER, OTHER_REVIEWER], &[OTHER_REVIEWER]));
     assert!(rows(&draft).is_empty(), "adding a reviewer to a draft asks nobody");
-    let other = updated_fan(updated("title", 0, AUTHOR, &[REVIEWER], &[REVIEWER]));
-    assert!(rows(&other).is_empty(), "a change review names no recipient for");
 }
 
 #[test]
 fn an_edit_asks_nobody() {
-    let fan = updated_fan(updated(reviewevents::CHANGE_EDITED, 0, AUTHOR, &[REVIEWER], &[REVIEWER]));
+    let fan = updated_fan(updated(Change::Edited, 0, AUTHOR, &[REVIEWER], &[REVIEWER]));
     assert!(rows(&fan).is_empty(), "an edited title or description notifies nobody");
 }
 
@@ -463,11 +461,11 @@ async fn every_emitted_review_event_reaches_the_inbox_through_its_subscription()
     e.author_id = authors[0].clone();
     emit(&ctx, &pool, &reviewevents::OPENED, &e).await;
 
-    let mut e = updated(reviewevents::CHANGE_READY, 0, &authors[1], &[ready_reviewer.as_str()], &[]);
+    let mut e = updated(Change::Ready, 0, &authors[1], &[ready_reviewer.as_str()], &[]);
     e.author_id = authors[1].clone();
     emit(&ctx, &pool, &reviewevents::UPDATED, &e).await;
 
-    let mut e = updated(reviewevents::CHANGE_EDITED, 0, &authors[1], &[edited_reviewer.as_str()], &[]);
+    let mut e = updated(Change::Edited, 0, &authors[1], &[edited_reviewer.as_str()], &[]);
     e.author_id = authors[1].clone();
     emit(&ctx, &pool, &reviewevents::UPDATED, &e).await;
 

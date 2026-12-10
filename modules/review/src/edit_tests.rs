@@ -26,7 +26,7 @@ async fn the_author_edits_title_and_description_and_one_updated_names_the_change
         assert_eq!(f.svc.store.merge_request(&mr.id).await.unwrap(), Some(edited.clone()), "the answer is the stored row");
         let events = events_of(&p, "review.updated", &mr.id).await;
         assert_eq!(events.len(), 1, "an edit emits one review.updated");
-        assert_eq!(events[0]["change"], reviewevents::CHANGE_EDITED);
+        assert_eq!(events[0]["change"], "edited");
         assert_eq!(events[0]["title"], "A better title");
         assert_eq!(events[0]["actor_id"], author.as_str());
         assert_eq!(events[0]["actor_handle"], "Ann#0001");
@@ -103,4 +103,57 @@ async fn edit_refuses_a_stranger_bad_text_and_a_closed_or_merged_request() {
         assert!(events_of(&p, "review.updated", &mr.id).await.is_empty(), "a refused edit emits nothing");
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_draft_is_edited_and_its_updated_says_draft() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let author = player();
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_read(&author, &repository);
+        f.directory.insert(&author, "Ann#0001");
+        let mr = create_with(&f, &author, &repository, &target, 1, &[]).await;
+
+        let edited = edit_as(&f, &author, &mr.id, "Still a draft", "").await.unwrap();
+        assert_eq!((edited.title.as_str(), edited.draft), ("Still a draft", 1), "an edit keeps the draft flag");
+        let events = events_of(&p, "review.updated", &mr.id).await;
+        assert_eq!(events.len(), 1, "a draft's edit emits one review.updated");
+        assert_eq!(events[0]["change"], "edited");
+        assert_eq!(events[0]["draft"], 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_stored_text_is_refused_to_a_non_author_and_on_a_closed_request() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let (author, reader) = (player(), player());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_read(&author, &repository);
+        f.authz.grant_read(&reader, &repository);
+        f.directory.insert(&author, "Ann#0001");
+        f.directory.insert(&reader, "Rex#0002");
+        let mr = create_with(&f, &author, &repository, &target, 0, &[]).await;
+
+        let stranger = edit_as(&f, &reader, &mr.id, &mr.title, &mr.description).await;
+        assert_err(stranger, Status::Forbidden, NOT_AUTHOR, "a reader sending the stored text");
+        set_state(&p, &mr.id, "closed").await;
+        let closed = edit_as(&f, &author, &mr.id, &mr.title, &mr.description).await;
+        assert_err(closed, Status::Conflict, NOT_OPEN, "the author sending the stored text to a closed request");
+    })
+    .await;
+}
+
+#[test]
+fn the_conformance_edit_probe_refuses_a_nul_title_before_the_read() {
+    assert!(crate::conformance::conformance_edit_title_nul_rejected());
+    assert!(crate::conformance::conformance_edit_title_rejected(0), "an empty title is Invalid before the read");
+    let clean = "con_formance".len();
+    assert!(!crate::conformance::conformance_edit_title_rejected(clean), "a clean title of that length fails on the read");
 }

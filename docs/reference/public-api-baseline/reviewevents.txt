@@ -1,5 +1,30 @@
 # cargo-public-api 0.52.0 -- regenerate via cargo run -p verifyctl -- --bless-public-api
 pub mod reviewevents
+pub enum reviewevents::Change
+pub reviewevents::Change::Edited
+pub reviewevents::Change::Ready
+pub reviewevents::Change::Reviewers
+impl core::clone::Clone for reviewevents::Change
+pub fn reviewevents::Change::clone(&self) -> Self
+impl core::cmp::Eq for reviewevents::Change
+impl core::cmp::PartialEq for reviewevents::Change
+pub fn reviewevents::Change::eq(&self, &Self) -> bool
+impl core::fmt::Debug for reviewevents::Change
+pub fn reviewevents::Change::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for reviewevents::Change
+impl core::marker::StructuralPartialEq for reviewevents::Change
+impl serde_core::ser::Serialize for reviewevents::Change
+pub fn reviewevents::Change::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewevents::Change
+pub fn reviewevents::Change::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewevents::Change
+impl core::marker::Freeze for reviewevents::Change
+impl core::marker::Send for reviewevents::Change
+impl core::marker::Sync for reviewevents::Change
+impl core::marker::Unpin for reviewevents::Change
+impl core::marker::UnsafeUnpin for reviewevents::Change
+impl core::panic::unwind_safe::RefUnwindSafe for reviewevents::Change
+impl core::panic::unwind_safe::UnwindSafe for reviewevents::Change
 pub struct reviewevents::Closed
 pub reviewevents::Closed::actor_handle: alloc::string::String
 pub reviewevents::Closed::actor_id: alloc::string::String
@@ -187,7 +212,7 @@ pub reviewevents::Updated::actor_handle: alloc::string::String
 pub reviewevents::Updated::actor_id: alloc::string::String
 pub reviewevents::Updated::added_reviewer_ids: alloc::vec::Vec<alloc::string::String>
 pub reviewevents::Updated::author_id: alloc::string::String
-pub reviewevents::Updated::change: alloc::string::String
+pub reviewevents::Updated::change: reviewevents::Change
 pub reviewevents::Updated::draft: i64
 pub reviewevents::Updated::merge_request_id: alloc::string::String
 pub reviewevents::Updated::repository: alloc::string::String
@@ -213,9 +238,6 @@ impl core::marker::Unpin for reviewevents::Updated
 impl core::marker::UnsafeUnpin for reviewevents::Updated
 impl core::panic::unwind_safe::RefUnwindSafe for reviewevents::Updated
 impl core::panic::unwind_safe::UnwindSafe for reviewevents::Updated
-pub const reviewevents::CHANGE_EDITED: &str
-pub const reviewevents::CHANGE_READY: &str
-pub const reviewevents::CHANGE_REVIEWERS: &str
 pub static reviewevents::CLOSED: std::sync::lazy_lock::LazyLock<bus::EventType<reviewevents::Closed>>
 pub static reviewevents::COMMENTED: std::sync::lazy_lock::LazyLock<bus::EventType<reviewevents::Commented>>
 pub static reviewevents::MERGED: std::sync::lazy_lock::LazyLock<bus::EventType<reviewevents::Merged>>

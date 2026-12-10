@@ -150,17 +150,17 @@ by hand) for a changed contract crate (added 2026-12-10 after the Step 3 review)
 ### Step 4: Review edit
 
 - (a) `api/review/api/src/lib.rs` (new `edit`; `create`'s "not editable later" sentence goes),
-  `api/review/events/src/lib.rs` (`CHANGE_EDITED`), `modules/review/src/service.rs`, `store.rs`,
+  `api/review/events/src/lib.rs` (`Change::Edited`), `modules/review/src/service.rs`, `store.rs`,
   `modules/review/src/lib.rs` (registration is by the generated glue), the op catalog
   (`opscatalog/src/generated.rs`), `docs/reference/contract-golden/contracts.txt`,
   `tools/conformance/input-fields.golden.tsv`, `tools/conformance/src/policy.rs` (Validated entries, :290),
   `modules/apikeys/src/lib.rs` dev policy (:124-126), `tests.rs`.
 - (b) After Step 3 (both touch the same contract files; serial avoids conflicts).
 - (c) `#[http(verb = "POST", path = "/review/merge-requests/{id}/edit", auth = "player", success = 200)]` with
-  `path_args(merge_request_id = "id")` (as the ops from `api/review/api/src/lib.rs:262`) and `#[retry_safe]` (a
-  repeat with the same text is a no-op): `edit(identity, merge_request_id, title, description) -> MergeRequest`. Author only (another reader Forbidden, a non-reader
+  `path_args(merge_request_id = "id")` (as the ops from `api/review/api/src/lib.rs:262`) and no `#[retry_safe]` (a
+  replayed edit could undo a newer one): `edit(identity, merge_request_id, title, description) -> MergeRequest`. Author only (another reader Forbidden, a non-reader
   NotFound); open only (closed or merged Conflict); title validated as in `create`; same title and description →
-  Ok, no write, no event; else update + `Updated { change: CHANGE_EDITED, … }` in one transaction under the
+  Ok, no write, no event; else update + `Updated { change: Change::Edited, … }` in one transaction under the
   repository lock. Notifications unchanged (I5); a test there proves an `edited` update writes no row.
 - (d) `[opus]` core-implementer. Tests: author edit, non-author Forbidden, closed Conflict, no-op emits nothing,
   notifications ignore `edited`.

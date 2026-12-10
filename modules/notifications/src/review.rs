@@ -15,6 +15,7 @@ use notificationsapi::{
     MAX_ACTOR_HANDLE_BYTES, MAX_BODY_BYTES, MAX_FILE_BYTES, MAX_REPOSITORY_BYTES, MAX_SUBJECT_BYTES,
     MAX_TITLE_BYTES,
 };
+use reviewevents::Change;
 use sqlx::PgConnection;
 
 use crate::projection::deliver_or_skip;
@@ -150,14 +151,12 @@ pub(crate) fn opened_fan(e: reviewevents::Opened) -> Fan {
 }
 
 /// `ready` asks every reviewer; `reviewers` asks only the added ones, and only on a merge
-/// request that is not a draft. Any other change names nobody.
+/// request that is not a draft; an edit names nobody.
 pub(crate) fn updated_fan(e: reviewevents::Updated) -> Fan {
-    let roles = match e.change.as_str() {
-        reviewevents::CHANGE_READY => vec![(KIND_REVIEW_REQUESTED, e.reviewer_ids)],
-        reviewevents::CHANGE_REVIEWERS if e.draft == 0 => {
-            vec![(KIND_REVIEW_REQUESTED, e.added_reviewer_ids)]
-        }
-        _ => Vec::new(),
+    let roles = match e.change {
+        Change::Ready => vec![(KIND_REVIEW_REQUESTED, e.reviewer_ids)],
+        Change::Reviewers if e.draft == 0 => vec![(KIND_REVIEW_REQUESTED, e.added_reviewer_ids)],
+        Change::Reviewers | Change::Edited => Vec::new(),
     };
     Fan {
         actor_id: e.actor_id,

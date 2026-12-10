@@ -340,7 +340,7 @@ async fn derives_every_logged_topic() {
             "review.updated",
             payload(reviewevents::Updated {
                 merge_request_id: format!("mr-{m}"),
-                change: reviewevents::CHANGE_READY.into(),
+                change: reviewevents::Change::Ready,
                 repository: format!("r-{m}"),
                 title: "Forest".into(),
                 author_id: p.clone(),
