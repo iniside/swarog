@@ -1,6 +1,6 @@
 # Review TODO
 
-Last updated: 2026-12-08
+Last updated: 2026-12-10
 
 ## In progress
 
@@ -45,3 +45,14 @@ _None._
   `read` who sends `review` is added as a reviewer without a cap, so `get` can return more than 16 reviewers,
   unpaged. Their number is bounded by the repository's readers. Owner decision (2026-12-02): no Conflict on
   `review`; page the reviewer list in `get` if it ever matters.
+
+### Deferred
+
+- [ ] **Unsubscribe from a merge request**
+  The portal mockup (`UILayout/portal/merge-request.html`, sidebar) has an Unsubscribe control; review has no op for
+  it, so a reviewer, author or mentioned player keeps getting `review.*` inbox rows until the request closes. Owner,
+  2026-12-10: left out of the portal review screens (roadmap Step 13), to be added later.
+- [ ] **Required approvals per target branch**
+  The mockups show "Main needs 2 approvals" (`new-merge-request.html`, `merge-box-states.html`); review stores no
+  required count, so `approvals` in `get` is a number with no threshold. Owner, 2026-12-10: left out of Step 13,
+  to be added later.

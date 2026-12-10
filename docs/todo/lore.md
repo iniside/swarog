@@ -128,7 +128,10 @@ _None._
 - [ ] **No per-line attribution in the portal's file view**
   The text view has no attribution column: Lore has no blame RPC.
 - [ ] **No lock or release from the portal**
-  The file-asset page shows the lock state read-only (`LockService.Query`); it has no lock or release button.
+  The file-asset page shows the lock state read-only (`LockService.Query`); it has no lock or release button. The
+  Step 13 mockups (`repo-locks.html`, `my-locks.html`, `notifications.html`, `merge-request-files.html`) draw
+  Release lock, bulk release, Ask to release and Lock it now. Owner, 2026-12-10: the review screens keep locks
+  read-only for now; this may change later. Ask to release would also need a lock notification kind.
 
 ### Known limits (lore-portal-login-browse step 4c)
 

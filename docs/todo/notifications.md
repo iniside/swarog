@@ -1,6 +1,6 @@
 # Notifications
 
-Last updated: 2026-12-08
+Last updated: 2026-12-10
 
 ## In progress
 
@@ -46,3 +46,10 @@ _None._
 - [ ] **Required fields are checked trimmed but stored untrimmed**
   The Send notification form refuses a blank title or message after trimming, but stores
   the values as typed, with their leading and trailing spaces.
+
+### Deferred
+
+- [ ] **Per-reason notification preferences**
+  The portal mockup `UILayout/portal/notifications.html` has a "Notify me about" list per reason and an email note;
+  the module has no preference store and writes a row for every recipient of each `review.*` event. Owner,
+  2026-12-10: left out of the portal review screens (Lore roadmap Step 13), to be added later.
