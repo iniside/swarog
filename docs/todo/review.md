@@ -1,12 +1,17 @@
 # Review TODO
 
-Last updated: 2026-12-10
+Last updated: 2026-12-11
 
 ## In progress
 
 _None._
 
 ## Open
+
+### Known limits (lore-portal-review step 13c)
+
+- [ ] **Proper UI for opening a merge request**
+  The step 13c entry points work but the owner judged the UI poor (2026-12-11 live test): a header button that lands on the compare picker, per-row Compare / New merge request buttons on the branches page, and free-text branch inputs with a datalist. Redesign the flow properly (mockup first), e.g. a branch picker in the new-merge-request form and a link to the existing open MR instead of "New merge request" when one exists.
 
 ### Known limits (lore-portal-review step 11)
 
