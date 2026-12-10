@@ -8,6 +8,27 @@ _None._
 
 ## Open
 
+### Known limits (lore-portal-review step 11)
+
+- [ ] **Compare page: no test for a branch name read past a cut listing**
+  The compare page reads a branch by name when the Lore branch listing is cut; no test covers that path.
+- [ ] **Compare page: no test for a failed file or merge diff**
+  A failed file diff or merge diff must show as unknown (I8); no test drives either failure.
+- [ ] **Compare page: no test for "No revisions on <head>"**
+- [ ] **Compare page: Swap shown when both branches are the same and the base is missing**
+- [ ] **Diff banners copied in three pages**
+  The timeout and "first N diffs" banners are duplicated across three pages; move them into one shared partial.
+- [ ] **Compare page: two separate by-name branch reads**
+  `portal/src/compare_pages.rs:150-151` reads base and head in two calls; make it one read.
+- [ ] **New merge request: Forbidden on create would show the author-only text**
+  Latent: review create never answers Forbidden today. The create refusal mapping should get its own wording.
+- [ ] **New merge request: form unusable when the default branch can't be read**
+  `portal/src/browse_pages.rs:191`: an unreadable default branch blocks the form; let the user pick both branches.
+- [ ] **New merge request: unreachable repository id check**
+  `portal/src/merge_request_new.rs:138-140` parses a repository id that routing already checked; remove it.
+- [ ] **Fake gateway: create accepts a repository that is not an id**
+  The real review module refuses it; the fake should too.
+
 ### Known limits (review-module step 10i)
 
 - [ ] **Merge detection follows parent links only**
