@@ -238,6 +238,26 @@ Phase plans F1.x run in order; F2-F5 each get a plan after F1 lands.
   messages when it emits the event. Git commits follow the same rule when git support lands.
 - Lane: core-implementer, top tier.
 
+### F1.7 Agent workflow through review (Lore repositories)
+- Owner 2026-12-10: an agent pushes its work to a branch and opens a merge request instead
+  of committing straight to the main branch; a reviewer agent reviews as usual and leaves
+  the review on the merge request (visible in the portal); the authoring agent merges
+  after approval or when the round limit runs out ("to jest raczej detal workflow dla
+  kazdego uzytkownika").
+- The backend imposes no workflow: whether a change goes through review, the round limit
+  and the merge rule are per-user settings of the CLI/agent setup, not server rules.
+- Needs: CLI `mr` commands (open, review, comment, verdict, merge) over the existing
+  `review` player ops; the apikeys role for agents also lists those ops; author and
+  reviewer are separate player accounts (the phase plan checks that review refuses a
+  self-approval); merge from the client exists (the Lore roadmap's separate merge plan
+  lands first).
+- Automatic: the merge request links to items named in its title/description (F1.6a);
+  findings still open when the round limit runs out become tracker items linked to the
+  merge request (`discovered-from`), so nothing is lost on a forced merge.
+- Applies to Lore repositories; this repo (git, work on master) joins when git support
+  lands.
+- Lane: core-implementer, top tier.
+
 ### F1.6 Split proof
 - Named `tools/splitproof` assertions through gateway-svc: create with duplicate refusal,
   state preconditions, claim through the gateway, private-project refusal, anonymous
