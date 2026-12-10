@@ -11,7 +11,7 @@
 
 use super::bridge_config::{bridge_vars, config_of};
 use super::fake_lore::{wire_branch, FakeLore};
-use super::reconcile::{bridge, created, events, forget_all, last_push, pushed};
+use super::reconcile::{bridge, created, events, last_push, pushed};
 use super::token_cache::{token, Mint};
 use super::*;
 use crate::bridge::BridgeConfig;
@@ -124,8 +124,9 @@ async fn until(what: &str, mut ready: impl FnMut() -> bool) {
 #[tokio::test]
 async fn a_stream_reconciles_only_once_its_headers_arrived() {
     let Some(rig) = rig().await else { return };
-    let id = fresh_id(&rig.pool).await;
-    insert_row(&rig.pool, &id).await;
+    let inserted = Inserted::new(&rig.pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     rig.set_head(0xaa);
     let hold = Arc::new(Notify::new());
     rig.fake.state.lock().unwrap().hold_subscribe = Some(hold.clone());
@@ -145,14 +146,14 @@ async fn a_stream_reconciles_only_once_its_headers_arrived() {
     assert_eq!(lists, vec![1], "one reconcile, after the Subscribe answered its headers");
     assert_eq!(events(&rig.pool, &id).await, vec![created(&id, &main_at(0xaa))]);
     drop(streams);
-    forget_all(&rig.pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn hints_coalesce_into_one_reconcile_and_a_push_names_its_pusher() {
     let Some(rig) = rig().await else { return };
-    let id = fresh_id(&rig.pool).await;
-    insert_row(&rig.pool, &id).await;
+    let inserted = Inserted::new(&rig.pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     rig.set_head(0xaa);
     let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]);
     streams.open(id);
@@ -192,14 +193,14 @@ async fn hints_coalesce_into_one_reconcile_and_a_push_names_its_pusher() {
     assert_eq!(events(&rig.pool, &id).await, want);
     assert_eq!(rig.branch_lists(&id), 4, "the open, the parked hint, the three coalesced, the push");
     drop(streams);
-    forget_all(&rig.pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn pushes_on_two_branches_before_one_reconcile_each_name_their_pusher() {
     let Some(rig) = rig().await else { return };
-    let id = fresh_id(&rig.pool).await;
-    insert_row(&rig.pool, &id).await;
+    let inserted = Inserted::new(&rig.pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     rig.set_heads(0xaa, 0xaa);
     let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]);
     streams.open(id);
@@ -231,7 +232,6 @@ async fn pushes_on_two_branches_before_one_reconcile_each_name_their_pusher() {
     assert_eq!(events(&rig.pool, &id).await, want);
     assert_eq!(last_push(&rig.pool, &id).await.1.as_deref(), Some("bob"), "the push heard last is the last push");
     drop(streams);
-    forget_all(&rig.pool, &[id]).await;
 }
 
 /// A push event's last push is written before the reconcile it asks for, so the row is written once
@@ -240,8 +240,9 @@ async fn pushes_on_two_branches_before_one_reconcile_each_name_their_pusher() {
 #[tokio::test]
 async fn a_heard_push_writes_the_last_push_and_the_later_one_wins() {
     let Some(rig) = rig().await else { return };
-    let id = fresh_id(&rig.pool).await;
-    insert_row(&rig.pool, &id).await;
+    let inserted = Inserted::new(&rig.pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     rig.set_head(0xaa);
     let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]);
     streams.open(id);
@@ -260,7 +261,6 @@ async fn a_heard_push_writes_the_last_push_and_the_later_one_wins() {
     assert_eq!(by.as_deref(), Some("bob"), "the later push wins");
     assert!(second >= first, "and dates the row");
     drop(streams);
-    forget_all(&rig.pool, &[id]).await;
 }
 
 /// A last push Postgres refuses (a NUL in the user id) is logged and dropped; its reconcile still
@@ -268,8 +268,9 @@ async fn a_heard_push_writes_the_last_push_and_the_later_one_wins() {
 #[tokio::test]
 async fn a_failed_last_push_write_leaves_the_stream_open() {
     let Some(rig) = rig().await else { return };
-    let id = fresh_id(&rig.pool).await;
-    insert_row(&rig.pool, &id).await;
+    let inserted = Inserted::new(&rig.pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     rig.set_head(0xaa);
     let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]);
     streams.open(id);
@@ -284,14 +285,14 @@ async fn a_failed_last_push_write_leaves_the_stream_open() {
     assert_eq!(last_push(&rig.pool, &id).await.1.as_deref(), Some("ana"), "the loops went on");
     assert_eq!((activity.is_open(), activity.opens()), (true, 1), "never reopened");
     drop(streams);
-    forget_all(&rig.pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn a_sweep_while_the_hinted_reconcile_backs_off_names_the_pusher() {
     let Some(rig) = rig().await else { return };
-    let id = fresh_id(&rig.pool).await;
-    insert_row(&rig.pool, &id).await;
+    let inserted = Inserted::new(&rig.pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     rig.set_head(0xaa);
     // The hinted retry waits an hour, so the sweep below runs before it without racing a clock.
     let mut streams =
@@ -316,14 +317,14 @@ async fn a_sweep_while_the_hinted_reconcile_backs_off_names_the_pusher() {
     assert_eq!(events(&rig.pool, &id).await, want, "the sweep committed the push with its pusher");
     assert_eq!(activity.held_pushes(), 1, "only a stream reconcile drops the push");
     drop(streams);
-    forget_all(&rig.pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn a_retried_reconcile_that_succeeds_drops_the_push() {
     let Some(rig) = rig().await else { return };
-    let id = fresh_id(&rig.pool).await;
-    insert_row(&rig.pool, &id).await;
+    let inserted = Inserted::new(&rig.pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     rig.set_head(0xaa);
     // A zero backoff retries at once, so nothing below waits on a clock.
     let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]).first_retry(Duration::ZERO);
@@ -345,14 +346,14 @@ async fn a_retried_reconcile_that_succeeds_drops_the_push() {
     ];
     assert_eq!(events(&rig.pool, &id).await, want, "one push event, naming its pusher");
     drop(streams);
-    forget_all(&rig.pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn the_sweep_catches_a_dropped_event() {
     let Some(rig) = rig().await else { return };
-    let id = fresh_id(&rig.pool).await;
-    insert_row(&rig.pool, &id).await;
+    let inserted = Inserted::new(&rig.pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     rig.set_head(0xaa);
     let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]);
     streams.sweep().await.unwrap();
@@ -367,35 +368,35 @@ async fn the_sweep_catches_a_dropped_event() {
     assert_eq!(events(&rig.pool, &id).await, want);
     assert_eq!(activity.hints(), 0, "no stream event told of the push");
     drop(streams);
-    forget_all(&rig.pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn the_sweep_picks_up_a_new_repository() {
     let Some(rig) = rig().await else { return };
-    let (old, new) = (fresh_id(&rig.pool).await, fresh_id(&rig.pool).await);
-    insert_row(&rig.pool, &old).await;
+    let inserted = Inserted::new(&rig.pool);
+    let (old, new) = (inserted.fresh().await, inserted.fresh().await);
+    insert_row(&inserted, &old).await;
     rig.set_head(0xaa);
     let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[old, new]);
     streams.sweep().await.unwrap();
     assert!(streams.activity(&new).is_none(), "an unregistered repository has no stream");
     assert!(events(&rig.pool, &new).await.is_empty());
 
-    insert_row(&rig.pool, &new).await;
+    insert_row(&inserted, &new).await;
     streams.sweep().await.unwrap();
     assert_eq!(events(&rig.pool, &new).await[0], created(&new, &main_at(0xaa)), "the sweep reconciled it");
     until("the new repository's stream", || rig.fake.open_streams(&new) == 1).await;
     assert_eq!(rig.fake.open_streams(&old), 1);
     drop(streams);
-    forget_all(&rig.pool, &[old, new]).await;
 }
 
 #[tokio::test]
 async fn the_sweep_closes_an_unregistered_repository_s_stream() {
     let Some(rig) = rig().await else { return };
-    let (kept, gone) = (fresh_id(&rig.pool).await, fresh_id(&rig.pool).await);
-    insert_row(&rig.pool, &kept).await;
-    insert_row(&rig.pool, &gone).await;
+    let inserted = Inserted::new(&rig.pool);
+    let (kept, gone) = (inserted.fresh().await, inserted.fresh().await);
+    insert_row(&inserted, &kept).await;
+    insert_row(&inserted, &gone).await;
     let board = Arc::new(StreamBoard::default());
     let mut streams = rig.streams_on(Mint::answering(vec![token("t1")]), &[kept, gone], board.clone());
     streams.sweep().await.unwrap();
@@ -412,14 +413,14 @@ async fn the_sweep_closes_an_unregistered_repository_s_stream() {
     until("the unregistered repository's stream closed", || rig.fake.open_streams(&gone) == 0).await;
     assert_eq!(rig.fake.open_streams(&kept), 1, "the other stream stays open");
     drop(streams);
-    forget_all(&rig.pool, &[kept, gone]).await;
 }
 
 #[tokio::test]
 async fn the_board_shows_opens_and_the_last_error_and_empties_when_the_streams_drop() {
     let Some(rig) = rig().await else { return };
-    let id = fresh_id(&rig.pool).await;
-    insert_row(&rig.pool, &id).await;
+    let inserted = Inserted::new(&rig.pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     rig.set_head(0xaa);
     let board = Arc::new(StreamBoard::default());
     let mut streams = rig.streams_on(Mint::answering(vec![token("t1")]), &[id], board.clone());
@@ -436,14 +437,14 @@ async fn the_board_shows_opens_and_the_last_error_and_empties_when_the_streams_d
     assert_eq!(activity.last_error().as_deref(), Some("lore: Subscribe: Unavailable: the fake ends this stream"));
     drop(streams);
     assert!(board.snapshot().is_empty(), "a dropped lead leaves no rows");
-    forget_all(&rig.pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn a_complete_sweep_restarts_the_stall_clock() {
     let Some(rig) = rig().await else { return };
-    let id = fresh_id(&rig.pool).await;
-    insert_row(&rig.pool, &id).await;
+    let inserted = Inserted::new(&rig.pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]);
     let health = Health::new(Duration::from_secs(60));
     health.lead();
@@ -455,15 +456,15 @@ async fn a_complete_sweep_restarts_the_stall_clock() {
     assert_eq!(health.check(), Ok(()));
     assert_eq!(events(&rig.pool, &id).await, Vec::new(), "an empty repository emits nothing");
     drop(streams);
-    forget_all(&rig.pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn a_refused_mint_costs_one_mint_per_sweep_period_and_ends_each_sweep() {
     let Some(rig) = rig().await else { return };
-    let (first, second) = (fresh_id(&rig.pool).await, fresh_id(&rig.pool).await);
-    insert_row(&rig.pool, &first).await;
-    insert_row(&rig.pool, &second).await;
+    let inserted = Inserted::new(&rig.pool);
+    let (first, second) = (inserted.fresh().await, inserted.fresh().await);
+    insert_row(&inserted, &first).await;
+    insert_row(&inserted, &second).await;
     let mint = Mint::answering(vec![Err(Error::new(Status::Forbidden, "no lore role"))]);
     let mut streams = rig.streams(mint.clone(), &[first, second]);
     let e = streams.sweep().await.expect_err("a refused setup fails the sweep");
@@ -475,5 +476,7 @@ async fn a_refused_mint_costs_one_mint_per_sweep_period_and_ends_each_sweep() {
     assert_eq!(mint.calls(), 1, "the sweeps and the streams share one refused mint");
     assert!(rig.fake.seen().is_empty(), "nothing reached loreserver");
     drop(streams);
-    forget_all(&rig.pool, &[first, second]).await;
+    // The refused sweep's transaction is rolled back on this runtime, which the drop of `inserted`
+    // blocks; closing the pool waits for it.
+    rig.pool.close().await;
 }

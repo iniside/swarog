@@ -407,7 +407,6 @@ async fn list_names_each_readable_repository_with_its_actions_and_nobody_elses()
     let cursor = "a".repeat(MAX_CURSOR_BYTES + 1);
     assert_refused(t.player.list(as_player("p1"), cursor, 10).await, Status::Invalid, MALFORMED_CURSOR);
     assert_refused(t.player.list(Identity::none(), String::new(), 10).await, Status::Invalid, MISSING_PLAYER);
-    forget(&t.pool, &[mine, theirs]).await;
 }
 
 /// With the bridge each row carries its description, default branch, last push with the pusher's
@@ -451,7 +450,6 @@ async fn list_shows_each_rows_metadata_last_push_and_lock_count() {
     assert_eq!((empty.description, empty.default_branch, empty.last_push_at), (None, None, None));
     assert_eq!(pushed_by, (None, None));
     assert_eq!(empty.locks, Some(0));
-    forget(&t.pool, &[pushed, gone, bare]).await;
 }
 
 /// A failed accounts lookup costs only the handles: the page still answers, the pusher's id kept.
@@ -471,7 +469,6 @@ async fn list_without_accounts_answers_with_no_pusher_handle() {
     let page = t.player.list(as_player("p1"), String::new(), 10).await.expect("the list answers without accounts");
     let rows: Vec<_> = page.repositories.iter().map(|r| (r.name.as_str(), r.last_push_by.as_deref(), r.last_push_handle.as_deref())).collect();
     assert_eq!(rows, [("games/pushed", Some("p9"), None)]);
-    forget(&t.pool, &[id]).await;
 }
 
 /// `public_list` asks authz as the anonymous client, a client principal: it lists the rows that
@@ -510,7 +507,6 @@ async fn public_list_names_the_rows_the_anonymous_client_reads_with_their_fields
     let cursor = format!("o:{}", "a".repeat(MAX_CURSOR_BYTES - 1));
     assert_refused(t.player.public_list(cursor, 10).await, Status::Invalid, MALFORMED_CURSOR);
     assert_refused(t.player.public_list(String::new(), 0).await, Status::Invalid, ZERO_LIMIT);
-    forget(&t.pool, &[public, private, namesake]).await;
 }
 
 /// With no anonymous client configured nothing is public: an empty page, not an error. No authz
@@ -527,7 +523,6 @@ async fn public_list_without_an_anonymous_client_answers_an_empty_page() {
     assert_refused(t.player.public_list(String::new(), 0).await, Status::Invalid, ZERO_LIMIT);
     let cursor = format!("o:{}", "a".repeat(MAX_CURSOR_BYTES - 1));
     assert_refused(t.player.public_list(cursor, 10).await, Status::Invalid, MALFORMED_CURSOR);
-    forget(&t.pool, &[id]).await;
 }
 
 // Create.
@@ -539,6 +534,7 @@ async fn create_registers_the_repository_as_the_player() {
 
     let created = t.player.create(as_player("p1"), "games/alpha".into(), "the game".into(), false).await.unwrap();
     let id = created_id(&created);
+    t.rows.own(&[id]);
     let want = Created { id: to_hex(&id), name: "games/alpha".into(), visibility: Visibility::Private };
     assert_eq!(created, want);
     {
@@ -557,7 +553,6 @@ async fn create_registers_the_repository_as_the_player() {
     let want = vec![change(loreevents::CHANGE_REGISTERED, "games/alpha", "p1")];
     assert_eq!(changes(&t.pool, &id).await, want, "the player is the actor");
     assert!(t.authz.checked.lock().unwrap().is_empty(), "a private repository grants no visibility");
-    forget(&t.pool, &[id]).await;
 }
 
 #[tokio::test]
@@ -594,7 +589,6 @@ async fn without_a_bridge_create_and_delete_are_unavailable() {
     let answer = t.player.delete(as_player("p1"), to_hex(&id), "games/alpha".into()).await;
     assert_refused(answer, Status::Unavailable, NO_LORESERVER);
     assert!(!intent_left(&t.pool, &id, DELETE_INTENT).await, "no intent without a loreserver to call");
-    forget(&t.pool, &[id]).await;
 }
 
 #[tokio::test]
@@ -627,10 +621,10 @@ async fn a_public_create_grants_public_viewer_to_the_anonymous_client() {
 
     let created = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), true).await.unwrap();
     let id = created_id(&created);
+    t.rows.own(&[id]);
     assert_eq!(created.visibility, Visibility::Public, "{created:?}");
     let grants = t.authz.checked.lock().unwrap().clone();
     assert_eq!(grants, [(to_hex(&id), format!("client {ANONYMOUS}"), None, PUBLIC_ROLE.to_string())]);
-    forget(&t.pool, &[id]).await;
 }
 
 #[tokio::test]
@@ -642,6 +636,7 @@ async fn a_failed_public_grant_keeps_the_repository_private() {
 
     let created = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), true).await.unwrap();
     let id = created_id(&created);
+    t.rows.own(&[id]);
     assert_eq!(created.visibility, Visibility::Private, "{created:?}");
     assert_eq!(granted(&t.pool, &id).await, Some(true), "the repository itself is created");
 
@@ -649,9 +644,9 @@ async fn a_failed_public_grant_keeps_the_repository_private() {
     t.authz.roles.lock().unwrap().clear();
     *t.authz.checked_fails.lock().unwrap() = None;
     let other = t.player.create(as_player("p1"), "games/beta".into(), String::new(), true).await.unwrap();
+    t.rows.own(&[created_id(&other)]);
     assert_eq!(other.visibility, Visibility::Private, "{other:?}");
     assert!(t.authz.checked.lock().unwrap().is_empty());
-    forget(&t.pool, &[id, created_id(&other)]).await;
 }
 
 #[tokio::test]
@@ -662,13 +657,14 @@ async fn a_public_create_whose_grant_answer_is_lost_reads_the_visibility_back() 
     *t.authz.checked_lost.lock().unwrap() = true;
 
     let created = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), true).await.unwrap();
+    t.rows.own(&[created_id(&created)]);
     assert_eq!(created.visibility, Visibility::Public, "the grant landed: {created:?}");
 
     // The read-back fails too: the answer says the visibility is unknown.
     *t.authz.holders_fail.lock().unwrap() = Some(Error::unavailable("holders unreachable"));
     let other = t.player.create(as_player("p1"), "games/beta".into(), String::new(), true).await.unwrap();
+    t.rows.own(&[created_id(&other)]);
     assert_eq!(other.visibility, Visibility::Unknown, "{other:?}");
-    forget(&t.pool, &[created_id(&created), created_id(&other)]).await;
 }
 
 #[tokio::test]
@@ -679,10 +675,10 @@ async fn a_public_create_answered_before_its_registration_stays_private() {
 
     let created = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), true).await.unwrap();
     let id = created_id(&created);
+    t.rows.own(&[id]);
     assert_eq!(created.visibility, Visibility::Private, "{created:?}");
     assert!(t.authz.checked.lock().unwrap().is_empty(), "nothing is granted to the anonymous client");
     assert_eq!(stored_name(&t.pool, &id).await, None, "loreserver never registered it");
-    forget(&t.pool, &[id]).await;
 }
 
 /// The player loses `create-repo` between the op's check and loreserver's callback: lore's
@@ -700,9 +696,9 @@ async fn a_create_the_registry_callback_refuses_is_forbidden() {
     assert_refused(answer, Status::Forbidden, MAY_NOT_REGISTER);
     let sent = t.fake.state.lock().unwrap().created.clone();
     let id: RepositoryId = sent[0].id.to_vec().try_into().unwrap();
+    t.rows.own(&[id]);
     assert_eq!(stored_name(&t.pool, &id).await, None, "no registry row");
     assert!(t.authz.on.lock().unwrap().is_empty(), "nothing granted");
-    forget(&t.pool, &[id]).await;
 }
 
 #[tokio::test]
@@ -722,7 +718,7 @@ async fn delete_of_a_repository_the_caller_cannot_read_is_not_found() {
     let Some(t) = ops(Loreserver::Registering, None).await else { return };
     let (theirs, pending, unknown) = (fresh_id(&t.pool).await, fresh_id(&t.pool).await, fresh_id(&t.pool).await);
     insert_named(&t.rows, &theirs, "games/theirs").await;
-    insert_pending(&t.pool, &pending, "p1").await;
+    insert_pending(&t.rows, &pending, "p1").await;
     t.authz.holds_on("p1", &theirs, &[]);
     t.authz.holds_on("p1", &pending, &[READ, OWNER_ACTION]);
 
@@ -734,7 +730,6 @@ async fn delete_of_a_repository_the_caller_cannot_read_is_not_found() {
     assert_refused(answer, Status::NotFound, UNKNOWN_REPOSITORY);
     assert!(!intent_left(&t.pool, &theirs, DELETE_INTENT).await);
     assert!(t.fake.seen().is_empty(), "loreserver is never called");
-    forget(&t.pool, &[theirs, pending]).await;
 }
 
 #[tokio::test]
@@ -748,7 +743,6 @@ async fn delete_by_a_reader_who_is_not_owner_is_forbidden() {
     assert_refused(answer, Status::Forbidden, MAY_NOT_UNREGISTER);
     assert!(!intent_left(&t.pool, &id, DELETE_INTENT).await);
     assert!(t.fake.seen().is_empty(), "loreserver is never called");
-    forget(&t.pool, &[id]).await;
 }
 
 #[tokio::test]
@@ -762,7 +756,6 @@ async fn delete_with_another_confirm_name_is_invalid() {
     assert_refused(answer, Status::Invalid, NAME_MISMATCH);
     assert!(!intent_left(&t.pool, &id, DELETE_INTENT).await);
     assert_eq!(granted(&t.pool, &id).await, Some(true));
-    forget(&t.pool, &[id]).await;
 }
 
 #[tokio::test]
@@ -771,6 +764,7 @@ async fn delete_unregisters_the_repository_as_the_player() {
     t.authz.holds_globally("p1", &[CREATE_REPO]);
     let created = t.player.create(as_player("p1"), "games/alpha".into(), String::new(), false).await.unwrap();
     let id = created_id(&created);
+    t.rows.own(&[id]);
 
     t.player.delete(as_player("p1"), created.id.clone(), "games/alpha".into()).await.unwrap();
     assert_eq!(t.fake.state.lock().unwrap().deleted, [id.to_vec()]);
@@ -782,7 +776,6 @@ async fn delete_unregisters_the_repository_as_the_player() {
         change(loreevents::CHANGE_UNREGISTERED, "games/alpha", "p1"),
     ];
     assert_eq!(changes(&t.pool, &id).await, want, "the player is the actor of both");
-    forget(&t.pool, &[id]).await;
 }
 
 #[tokio::test]
@@ -804,7 +797,6 @@ async fn a_repeated_delete_refreshes_the_intent() {
     t.player.delete(as_player("p1"), to_hex(&id), "games/alpha".into()).await.unwrap();
     assert!(live_intent(&t.pool, &id, DELETE_INTENT).await, "the repeat writes a live intent over the expired one");
     assert_eq!(t.fake.state.lock().unwrap().deleted.len(), 2, "each delete reaches loreserver");
-    forget(&t.pool, &[id]).await;
 }
 
 /// The player loses `owner` between the op's check and loreserver's callback: lore's
@@ -824,7 +816,6 @@ async fn a_delete_the_registry_callback_refuses_is_forbidden() {
     assert_refused(answer, Status::Forbidden, MAY_NOT_UNREGISTER);
     assert_eq!(t.fake.state.lock().unwrap().deleted, [id.to_vec()], "loreserver was asked");
     assert_eq!(granted(&t.pool, &id).await, Some(true), "the registry row is kept");
-    forget(&t.pool, &[id]).await;
 }
 
 #[tokio::test]
@@ -837,7 +828,6 @@ async fn a_delete_loreserver_does_not_know_is_not_found() {
 
     let answer = t.player.delete(as_player("p1"), to_hex(&id), "games/alpha".into()).await;
     assert_refused(answer, Status::NotFound, UNKNOWN_REPOSITORY);
-    forget(&t.pool, &[id]).await;
 }
 
 /// loreserver's text never reaches the player: its INVALID_ARGUMENT is the contract's reason.
@@ -851,7 +841,6 @@ async fn a_delete_loreserver_refuses_as_invalid_is_a_malformed_id() {
 
     let answer = t.player.delete(as_player("p1"), to_hex(&id), "games/alpha".into()).await;
     assert_refused(answer, Status::Invalid, loreapi::reasons::MALFORMED_ID);
-    forget(&t.pool, &[id]).await;
 }
 
 // Protect.
@@ -870,13 +859,6 @@ async fn branches(pool: &PgPool, repo: &RepositoryId, named: &[(u8, &str)]) {
     }
 }
 
-/// [`forget`] and the branches of `ids`.
-async fn forget_branches(pool: &PgPool, ids: &[RepositoryId]) {
-    let rows: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
-    sqlx::query("DELETE FROM lore.branch_heads WHERE repository = ANY($1)").bind(&rows).execute(pool).await.unwrap();
-    forget(pool, ids).await;
-}
-
 fn protected(t: &Ops) -> Vec<(Vec<u8>, bool)> {
     t.fake.state.lock().unwrap().protected.clone()
 }
@@ -892,7 +874,6 @@ async fn protect_sets_and_clears_the_named_branch_through_loreserver() {
     t.player.protect(as_player("p1"), to_hex(&id), "main".into(), true).await.unwrap();
     t.player.protect(as_player("p1"), to_hex(&id), "dev".into(), false).await.unwrap();
     assert_eq!(protected(&t), [(vec![1; 16], true), (vec![2; 16], false)]);
-    forget_branches(&t.pool, &[id]).await;
 }
 
 #[tokio::test]
@@ -919,7 +900,6 @@ async fn without_a_bridge_protect_is_unavailable() {
     let unknown = fresh_id(&t.pool).await;
     let answer = t.player.protect(as_player("p2"), to_hex(&unknown), "main".into(), true).await;
     assert_refused(answer, Status::Unavailable, NO_LORESERVER);
-    forget(&t.pool, &[id]).await;
 }
 
 #[tokio::test]
@@ -941,7 +921,6 @@ async fn protect_of_a_repository_the_caller_cannot_read_is_not_found() {
     let answer = t.player.protect(as_player("p3"), to_hex(&theirs), "main".into(), true).await;
     assert_refused(answer, Status::NotFound, UNKNOWN_REPOSITORY);
     assert!(protected(&t).is_empty(), "global set-protected without read finds nothing");
-    forget_branches(&t.pool, &[pending, theirs]).await;
 }
 
 #[tokio::test]
@@ -962,7 +941,6 @@ async fn protect_without_set_protected_is_forbidden_and_a_global_one_allows_it()
     assert!(protected(&t).is_empty(), "a refusal never reaches loreserver");
     t.player.protect(as_player("global"), to_hex(&id), "main".into(), true).await.unwrap();
     assert_eq!(protected(&t), [(vec![1; 16], true)]);
-    forget_branches(&t.pool, &[id]).await;
 }
 
 #[tokio::test]
@@ -980,7 +958,6 @@ async fn protect_of_a_name_no_branch_or_several_branches_have_is_invalid() {
     let several = t.player.protect(as_player("p1"), to_hex(&id), "dup".into(), true).await;
     assert_refused(several, Status::Invalid, SEVERAL_BRANCHES);
     assert!(protected(&t).is_empty());
-    forget_branches(&t.pool, &[id]).await;
 }
 
 #[tokio::test]
@@ -995,7 +972,6 @@ async fn a_protect_loreserver_denies_names_the_bridge_client_and_the_role() {
     let e = t.player.protect(as_player("p1"), to_hex(&id), "main".into(), true).await.expect_err("PERMISSION_DENIED");
     assert_eq!(e.status, Status::Unavailable, "{e:?}");
     assert!(e.msg.contains("global admin role") && e.msg.contains(BRIDGE_CLIENT), "{e:?}");
-    forget_branches(&t.pool, &[id]).await;
 }
 
 /// loreserver's text never reaches the player: its INVALID_ARGUMENT is the contract's reason.
@@ -1010,7 +986,6 @@ async fn a_protect_loreserver_refuses_as_invalid_is_a_malformed_id() {
 
     let answer = t.player.protect(as_player("p1"), to_hex(&id), "main".into(), true).await;
     assert_refused(answer, Status::Invalid, MALFORMED_ID);
-    forget_branches(&t.pool, &[id]).await;
 }
 
 #[test]

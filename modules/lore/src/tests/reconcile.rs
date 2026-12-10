@@ -228,28 +228,6 @@ async fn held(pool: &PgPool, id: &RepositoryId) -> Vec<(Vec<u8>, Vec<u8>, String
         .unwrap()
 }
 
-/// Deletes the rows of `ids` (their state cascades), their `lore.events` rows and every
-/// `lore.*` event of them.
-pub(super) async fn forget_all(pool: &PgPool, ids: &[RepositoryId]) {
-    let hex: Vec<String> = ids.iter().map(|id| to_hex(id)).collect();
-    let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
-    sqlx::query("DELETE FROM lore.repositories WHERE id = ANY($1)")
-        .bind(&ids)
-        .execute(pool)
-        .await
-        .unwrap();
-    sqlx::query("DELETE FROM lore.events WHERE repository = ANY($1)")
-        .bind(&ids)
-        .execute(pool)
-        .await
-        .unwrap();
-    sqlx::query("DELETE FROM asyncevents.events WHERE topic LIKE 'lore.%' AND payload->>'repository' = ANY($1)")
-        .bind(hex)
-        .execute(pool)
-        .await
-        .unwrap();
-}
-
 /// Waits until a backend of this database blocks on a lock running a statement that starts
 /// with `statement`.
 async fn blocked_on_lock(pool: &PgPool, statement: &str) {
@@ -279,8 +257,9 @@ const UNREGISTER_DELETE: &str = "DELETE FROM lore.repositories WHERE id = $1 AND
 async fn a_first_sighting_emits_branch_created_only_and_a_repeat_nothing() {
     let _serial = SERIAL.lock().await;
     let Some((pool, bus, _, _)) = bridge().await else { return };
-    let id = fresh_id(&pool).await;
-    insert_row(&pool, &id).await;
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     let reads = FakeReads::default();
     let (main, dev) = (branch(MAIN, "main", 0xaa), branch(DEV, "dev", 0xbb));
     reads.set_branches(vec![main.clone(), dev.clone()]);
@@ -308,15 +287,15 @@ async fn a_first_sighting_emits_branch_created_only_and_a_repeat_nothing() {
     assert_eq!(events(&pool, &id).await, want, "a branch pushed new is created only, its event naming no pusher");
     assert!(push_ats(&pool, &id).await.is_empty(), "no lore.branch_pushed for a new branch");
     assert_eq!(last_push(&pool, &id).await, (None, None), "nor a last push, its hint notwithstanding");
-    forget_all(&pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn a_head_change_emits_one_push_and_a_return_another() {
     let _serial = SERIAL.lock().await;
     let Some((pool, bus, _, _)) = bridge().await else { return };
-    let id = fresh_id(&pool).await;
-    insert_row(&pool, &id).await;
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     let reads = FakeReads::default();
     let (a, b) = (branch(MAIN, "main", 0xaa), branch(MAIN, "main", 0xbb));
     reads.set_branches(vec![a.clone()]);
@@ -329,15 +308,15 @@ async fn a_head_change_emits_one_push_and_a_return_another() {
     let want = vec![created(&id, &a), pushed(&id, &a, &b, None), pushed(&id, &b, &a, None)];
     assert_eq!(events(&pool, &id).await, want, "A to B to A: two pushes, each with its previous head");
     assert_eq!(heads(&pool, &id).await, vec![(MAIN.to_vec(), "main".to_string(), vec![0xaa; 32])]);
-    forget_all(&pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn a_gone_branch_emits_branch_deleted_with_its_last_head() {
     let _serial = SERIAL.lock().await;
     let Some((pool, bus, _, _)) = bridge().await else { return };
-    let id = fresh_id(&pool).await;
-    insert_row(&pool, &id).await;
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     let reads = FakeReads::default();
     let (main, dev) = (branch(MAIN, "main", 0xaa), branch(DEV, "dev", 0xbb));
     reads.set_branches(vec![main.clone(), dev.clone()]);
@@ -347,15 +326,15 @@ async fn a_gone_branch_emits_branch_deleted_with_its_last_head() {
 
     assert_eq!(events(&pool, &id).await, vec![created(&id, &main), created(&id, &dev), deleted(&id, &dev)]);
     assert_eq!(heads(&pool, &id).await, vec![(MAIN.to_vec(), "main".to_string(), vec![0xaa; 32])]);
-    forget_all(&pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn a_hint_fills_pushed_by_only_when_its_revision_is_the_new_head() {
     let _serial = SERIAL.lock().await;
     let Some((pool, bus, _, _)) = bridge().await else { return };
-    let id = fresh_id(&pool).await;
-    insert_row(&pool, &id).await;
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     let reads = FakeReads::default();
     let (a, b, c) = (branch(MAIN, "main", 0xaa), branch(MAIN, "main", 0xbb), branch(MAIN, "main", 0xcc));
     reads.set_branches(vec![a.clone()]);
@@ -375,15 +354,15 @@ async fn a_hint_fills_pushed_by_only_when_its_revision_is_the_new_head() {
     let want = vec![created(&id, &a), pushed(&id, &a, &b, Some(&matching)), pushed(&id, &b, &c, None)];
     assert_eq!(events(&pool, &id).await, want, "a hint for an older revision fills nothing");
     assert_eq!(last_push(&pool, &id).await, (None, None), "a reconciled push is no last push: the stream writes it");
-    forget_all(&pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn a_lock_emits_locked_its_release_unlocked_and_an_owner_change_both() {
     let _serial = SERIAL.lock().await;
     let Some((pool, bus, _, _)) = bridge().await else { return };
-    let id = fresh_id(&pool).await;
-    insert_row(&pool, &id).await;
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     let reads = FakeReads::default();
     let (mine, theirs) = (lock("p1"), lock("p2"));
     reads.set_locks(vec![mine.clone()]);
@@ -402,7 +381,6 @@ async fn a_lock_emits_locked_its_release_unlocked_and_an_owner_change_both() {
     ];
     assert_eq!(events(&pool, &id).await, want, "an owner change releases the old owner's lock first");
     assert!(held(&pool, &id).await.is_empty());
-    forget_all(&pool, &[id]).await;
 }
 
 /// Two branches pushed in one snapshot: each event names its own hint's pusher, whatever the order
@@ -411,8 +389,9 @@ async fn a_lock_emits_locked_its_release_unlocked_and_an_owner_change_both() {
 async fn two_pushes_in_one_snapshot_each_name_their_own_pusher() {
     let _serial = SERIAL.lock().await;
     let Some((pool, bus, _, _)) = bridge().await else { return };
-    let id = fresh_id(&pool).await;
-    insert_row(&pool, &id).await;
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     let reads = FakeReads::default();
     let (main, dev) = (branch(MAIN, "main", 0xaa), branch(DEV, "dev", 0xbb));
     reads.set_branches(vec![main.clone(), dev.clone()]);
@@ -432,15 +411,15 @@ async fn two_pushes_in_one_snapshot_each_name_their_own_pusher() {
     let pushes = [pushed(&id, &main, &main2, Some(&hints[1])), pushed(&id, &dev, &dev2, Some(&hints[0]))];
     assert_eq!(events(&pool, &id).await[2..], pushes[..], "each push names its own hint's pusher");
     assert_eq!(last_push(&pool, &id).await, (None, None), "the reconcile writes no last push");
-    forget_all(&pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn a_pending_or_absent_repository_reads_nothing_and_emits_nothing() {
     let _serial = SERIAL.lock().await;
     let Some((pool, bus, _, _)) = bridge().await else { return };
-    let (pending, absent) = (fresh_id(&pool).await, fresh_id(&pool).await);
-    insert_pending(&pool, &pending, "p1").await;
+    let inserted = Inserted::new(&pool);
+    let (pending, absent) = (inserted.fresh().await, inserted.fresh().await);
+    insert_pending(&inserted, &pending, "p1").await;
     let reads = FakeReads::default();
     reads.set_branches(vec![branch(MAIN, "main", 0xaa)]);
     reads.hang.store(true, Ordering::SeqCst);
@@ -450,15 +429,15 @@ async fn a_pending_or_absent_repository_reads_nothing_and_emits_nothing() {
         assert!(events(&pool, &id).await.is_empty());
         assert!(heads(&pool, &id).await.is_empty());
     }
-    forget_all(&pool, &[pending, absent]).await;
 }
 
 #[tokio::test]
 async fn a_failure_after_an_emit_rolls_back_the_state_and_the_emits() {
     let _serial = SERIAL.lock().await;
     let Some((pool, bus, _, _)) = bridge().await else { return };
-    let id = fresh_id(&pool).await;
-    insert_row(&pool, &id).await;
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     let reads = FakeReads::default();
     reads.set_branches(vec![branch(MAIN, "main", 0xaa)]);
     let malformed = Lock {
@@ -477,15 +456,15 @@ async fn a_failure_after_an_emit_rolls_back_the_state_and_the_emits() {
     assert!(past.expect_err("a read past its deadline fails").to_string().contains("deadline"));
     reads.hang.store(false, Ordering::SeqCst);
     assert_eq!(reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap(), Reconciled::Applied(1), "the row lock was released");
-    forget_all(&pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn two_reconciles_racing_on_one_change_emit_once() {
     let _serial = SERIAL.lock().await;
     let Some((pool, bus, _, _)) = bridge().await else { return };
-    let id = fresh_id(&pool).await;
-    insert_row(&pool, &id).await;
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     let reads = Arc::new(FakeReads::default());
     let (a, b) = (branch(MAIN, "main", 0xaa), branch(MAIN, "main", 0xbb));
     reads.set_branches(vec![a.clone()]);
@@ -508,15 +487,15 @@ async fn two_reconciles_racing_on_one_change_emit_once() {
     assert_eq!(first.await.unwrap(), Reconciled::Applied(1));
     assert_eq!(second.await.unwrap(), Reconciled::Applied(0), "it read after the first committed");
     assert_eq!(events(&pool, &id).await, vec![created(&id, &a), pushed(&id, &a, &b, None)]);
-    forget_all(&pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn a_newer_snapshot_waiting_on_the_row_lock_commits_after_the_older_one() {
     let _serial = SERIAL.lock().await;
     let Some((pool, bus, _, _)) = bridge().await else { return };
-    let id = fresh_id(&pool).await;
-    insert_row(&pool, &id).await;
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     let reads = Arc::new(FakeReads::default());
     let (a, b) = (branch(MAIN, "main", 0xaa), branch(MAIN, "main", 0xbb));
 
@@ -539,15 +518,15 @@ async fn a_newer_snapshot_waiting_on_the_row_lock_commits_after_the_older_one() 
     assert_eq!(newer.await.unwrap(), Reconciled::Applied(1));
     assert_eq!(events(&pool, &id).await, vec![created(&id, &a), pushed(&id, &a, &b, None)], "never rewound to A");
     assert_eq!(heads(&pool, &id).await, vec![(MAIN.to_vec(), "main".to_string(), vec![0xbb; 32])]);
-    forget_all(&pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn an_unregister_during_a_reconcile_waits_and_leaves_no_state_or_later_events() {
     let _serial = SERIAL.lock().await;
     let Some((pool, bus, fake, svc)) = bridge().await else { return };
-    let id = fresh_id(&pool).await;
-    insert_row(&pool, &id).await;
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     fake.holds_globally("p3", &["owner"]);
     let reads = Arc::new(FakeReads::default());
     let main = branch(MAIN, "main", 0xaa);
@@ -584,15 +563,15 @@ async fn an_unregister_during_a_reconcile_waits_and_leaves_no_state_or_later_eve
 
     assert_eq!(reconcile(&pool, &bus, &*reads, &id, &[]).await.unwrap(), Reconciled::Absent);
     assert_eq!(events(&pool, &id).await.len(), 2, "nothing after the unregister");
-    forget_all(&pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn each_event_row_names_its_branch_and_actor() {
     let _serial = SERIAL.lock().await;
     let Some((pool, bus, fake, svc)) = bridge().await else { return };
-    let id = fresh_id(&pool).await;
-    insert_row(&pool, &id).await;
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     let reads = FakeReads::default();
     let (a, b) = (branch(MAIN, "main", 0xaa), branch(MAIN, "main", 0xbb));
     reads.set_branches(vec![a.clone(), branch(DEV, "dev", 0xcc)]);
@@ -615,15 +594,15 @@ async fn each_event_row_names_its_branch_and_actor() {
         ("lore.repository_changed".to_string(), None, some("p3")),
     ];
     assert_eq!(event_rows(&pool, &id).await, want, "the unregister's row outlives the repository's");
-    forget_all(&pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn locked_at_follows_the_query_answer() {
     let _serial = SERIAL.lock().await;
     let Some((pool, bus, _, _)) = bridge().await else { return };
-    let id = fresh_id(&pool).await;
-    insert_row(&pool, &id).await;
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     let reads = FakeReads::default();
     let (first, later) = (1_700_000_000_123_456, 1_700_000_100_000_001);
     reads.set_locks(vec![Lock { locked_at: Some(first), ..lock("p1") }]);
@@ -641,5 +620,4 @@ async fn locked_at_follows_the_query_answer() {
     reads.set_locks(vec![lock("p1")]);
     reconcile(&pool, &bus, &reads, &id, &[]).await.unwrap();
     assert_eq!(locked_at(&pool, &id).await, vec![None], "Lore sent no time");
-    forget_all(&pool, &[id]).await;
 }

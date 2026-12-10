@@ -1099,22 +1099,19 @@ async fn stored_name(pool: &PgPool, id: &RepositoryId) -> Option<String> {
         .unwrap()
 }
 
-/// A granted repository named `repo`.
-async fn insert_row(pool: &PgPool, id: &RepositoryId) {
-    sqlx::query("INSERT INTO lore.repositories (id, name, registered_by, granted) VALUES ($1, 'repo', 'p0', true)")
-        .bind(&id[..])
-        .execute(pool)
-        .await
-        .unwrap();
+/// A granted repository named `repo`, deleted when `rows` drops.
+async fn insert_row(rows: &Inserted, id: &RepositoryId) {
+    rows.insert(id, "repo", true).await;
 }
 
 /// A repository named `alpha` that `registered_by` inserted and never marked granted, as a
-/// register that stopped between the insert and the mark leaves it.
-async fn insert_pending(pool: &PgPool, id: &RepositoryId, registered_by: &str) {
+/// register that stopped between the insert and the mark leaves it; deleted when `rows` drops.
+async fn insert_pending(rows: &Inserted, id: &RepositoryId, registered_by: &str) {
+    rows.own(&[*id]);
     sqlx::query("INSERT INTO lore.repositories (id, name, registered_by) VALUES ($1, 'alpha', $2)")
         .bind(&id[..])
         .bind(registered_by)
-        .execute(pool)
+        .execute(&rows.pool)
         .await
         .unwrap();
 }
@@ -1127,7 +1124,8 @@ async fn granted(pool: &PgPool, id: &RepositoryId) -> Option<bool> {
         .unwrap()
 }
 
-/// Deletes the rows of `ids`, their `lore.events` rows and their `lore.repository_changed` events.
+/// Deletes the rows of `ids` (their state cascades), their intents, their `lore.events` rows and
+/// every `lore.*` durable event of them.
 async fn forget(pool: &PgPool, ids: &[RepositoryId]) {
     let hex: Vec<String> = ids.iter().map(|id| to_hex(id)).collect();
     let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
@@ -1146,16 +1144,20 @@ async fn forget(pool: &PgPool, ids: &[RepositoryId]) {
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query("DELETE FROM asyncevents.events WHERE topic = $1 AND payload->>'repository' = ANY($2)")
-        .bind(loreevents::REPOSITORY_CHANGED.topic())
+    sqlx::query("DELETE FROM asyncevents.events WHERE topic LIKE 'lore.%' AND payload->>'repository' = ANY($1)")
         .bind(hex)
         .execute(pool)
         .await
         .unwrap();
 }
 
-/// The repository rows a test inserted, [`forget`]-ed when it ends, passed or failed, so no
-/// granted row outlives the test in the shared database for a later fleet's bridge to follow.
+/// How long the drop of [`Inserted`] waits for its delete; a row lock a test still holds fails
+/// the test past it instead of hanging it.
+const FORGET_WITHIN: Duration = Duration::from_secs(30);
+
+/// The repositories a test made, [`forget`]-ed when it ends, passed or failed, so no row
+/// outlives the test in the shared database for a later fleet's bridge to follow. Every test that
+/// inserts a `lore.repositories` row, or has the service create one, owns its id here.
 struct Inserted {
     pool: PgPool,
     ids: std::sync::Mutex<Vec<RepositoryId>>,
@@ -1166,9 +1168,21 @@ impl Inserted {
         Self { pool: pool.clone(), ids: Default::default() }
     }
 
+    /// A fresh id this guard owns, for a row the test or the service under test inserts.
+    async fn fresh(&self) -> RepositoryId {
+        let id = fresh_id(&self.pool).await;
+        self.own(&[id]);
+        id
+    }
+
+    /// Owns `ids`, rows the service under test creates under ids the test did not draw here.
+    fn own(&self, ids: &[RepositoryId]) {
+        self.ids.lock().unwrap().extend_from_slice(ids);
+    }
+
     /// The row `id` named `name`, registered by `p0`, granted or pending.
     async fn insert(&self, id: &RepositoryId, name: &str, granted: bool) {
-        self.ids.lock().unwrap().push(*id);
+        self.own(&[*id]);
         sqlx::query("INSERT INTO lore.repositories (id, name, registered_by, granted) VALUES ($1, $2, 'p0', $3)")
             .bind(&id[..])
             .bind(name)
@@ -1181,7 +1195,7 @@ impl Inserted {
 
 impl Drop for Inserted {
     /// The test's runtime is blocked in this drop and the pool's connections belong to it, so
-    /// the delete runs on a thread and a connection of its own.
+    /// the delete runs on a thread and a connection of its own, bounded by [`FORGET_WITHIN`].
     fn drop(&mut self) {
         let ids = std::mem::take(self.ids.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner));
         if ids.is_empty() {
@@ -1190,9 +1204,12 @@ impl Drop for Inserted {
         let deleted = std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             runtime.block_on(async {
-                let pool = sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&testdb::dsn()).await.unwrap();
-                forget(&pool, &ids).await;
-                pool.close().await;
+                let forgot = tokio::time::timeout(FORGET_WITHIN, async {
+                    let pool = sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&testdb::dsn()).await.unwrap();
+                    forget(&pool, &ids).await;
+                    pool.close().await;
+                });
+                forgot.await.expect("the test's repository rows were not deleted in time; a row lock is still held");
             });
         })
         .join();
@@ -1214,8 +1231,9 @@ fn names(actions: &[&str]) -> Vec<String> {
 #[tokio::test]
 async fn register_refuses_without_create_repo() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
     fake.holds_globally("p1", &["read", "owner"]);
-    let id = fresh_id(&pool).await;
+    let id = inserted.fresh().await;
 
     assert_error(svc.register(player("p1"), id.to_vec(), "alpha".into()).await, Status::Forbidden, MAY_NOT_REGISTER);
     assert_eq!(stored_name(&pool, &id).await, None, "no row");
@@ -1225,9 +1243,10 @@ async fn register_refuses_without_create_repo() {
 #[tokio::test]
 async fn register_inserts_then_grants_and_a_repeat_grants_nothing() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
     fake.holds_globally("p1", &[CREATE_REPO]);
     fake.holds_globally("p2", &[CREATE_REPO]);
-    let id = fresh_id(&pool).await;
+    let id = inserted.fresh().await;
 
     svc.register(player("p1"), id.to_vec(), "alpha".into()).await.unwrap();
     assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("alpha"));
@@ -1246,15 +1265,15 @@ async fn register_inserts_then_grants_and_a_repeat_grants_nothing() {
     assert_eq!(fake.grants(), granted, "another name grants nothing");
     assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("alpha"));
     assert_eq!(changes(&pool, &id).await, registered, "a repeat or a conflict emits nothing");
-    forget(&pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn a_failed_grant_deletes_the_row_and_answers_its_error() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
     fake.holds_globally("p1", &[CREATE_REPO]);
     for failure in [Error::unavailable("authz unreachable"), Error::conflict(RESOURCE_DROPPED)] {
-        let id = fresh_id(&pool).await;
+        let id = inserted.fresh().await;
         *fake.grant_fails.lock().unwrap() = Some(failure.clone());
 
         let answer = svc.register(player("p1"), id.to_vec(), "alpha".into()).await;
@@ -1269,8 +1288,9 @@ async fn a_failed_grant_deletes_the_row_and_answers_its_error() {
 async fn a_register_whose_caller_goes_away_still_grants() {
     let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     let Some((pool, fake, svc)) = registry(Some((entered.clone(), release.clone()))).await else { return };
+    let inserted = Inserted::new(&pool);
     fake.holds_globally("p1", &[CREATE_REPO]);
-    let id = fresh_id(&pool).await;
+    let id = inserted.fresh().await;
 
     tokio::select! {
         _ = svc.register(player("p1"), id.to_vec(), "alpha".into()) => panic!("the grant is held"),
@@ -1286,7 +1306,13 @@ async fn a_register_whose_caller_goes_away_still_grants() {
     }
     assert_eq!(fake.grants(), vec![Call::GrantCreator(to_hex(&id), "p1".into(), true)]);
     assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("alpha"));
-    forget(&pool, &[id]).await;
+    // The spawned register marks the row on this runtime, which the drop of `inserted` blocks.
+    for _ in 0..1000 {
+        if granted(&pool, &id).await == Some(true) {
+            break;
+        }
+    }
+    assert_eq!(granted(&pool, &id).await, Some(true), "the register ran to its mark");
 }
 
 /// Starts `register` and returns it once its first creator grant is held at the gate.
@@ -1308,9 +1334,10 @@ async fn held_at_the_grant<'a>(
 async fn another_callers_repeat_waits_for_the_grant_and_a_failed_grant_leaves_no_row() {
     let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     let Some((pool, fake, svc)) = registry(Some((entered.clone(), release.clone()))).await else { return };
+    let inserted = Inserted::new(&pool);
     fake.holds_globally("p1", &[CREATE_REPO]);
     fake.holds_globally("p2", &[CREATE_REPO]);
-    let id = fresh_id(&pool).await;
+    let id = inserted.fresh().await;
 
     let first = held_at_the_grant(&svc, &entered, "p1", &id).await;
     let repeat = svc.register(player("p2"), id.to_vec(), "alpha".into()).await;
@@ -1329,6 +1356,7 @@ async fn another_callers_repeat_waits_for_the_grant_and_a_failed_grant_leaves_no
 #[tokio::test]
 async fn the_inserting_callers_repeat_settles_a_failed_or_interrupted_grant() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
     fake.holds_globally("p1", &[CREATE_REPO]);
     fake.holds_globally("p2", &[CREATE_REPO]);
     let grants_on = |id: &RepositoryId| {
@@ -1337,8 +1365,8 @@ async fn the_inserting_callers_repeat_settles_a_failed_or_interrupted_grant() {
     };
 
     // Interrupted: the row is in, its grant never marked.
-    let id = fresh_id(&pool).await;
-    insert_pending(&pool, &id, "p1").await;
+    let id = inserted.fresh().await;
+    insert_pending(&inserted, &id, "p1").await;
     let other = svc.register(player("p2"), id.to_vec(), "alpha".into()).await;
     assert_error(other, Status::Unavailable, REGISTRATION_PENDING);
     *fake.grant_fails.lock().unwrap() = Some(Error::unavailable("authz unreachable"));
@@ -1356,7 +1384,7 @@ async fn the_inserting_callers_repeat_settles_a_failed_or_interrupted_grant() {
     assert!(fake.grants().iter().all(|call| matches!(call, Call::GrantCreator(_, by, _) if by == "p1")), "p2 is never granted");
 
     // Failed: the row went with the grant, so the repeat inserts and grants again.
-    let id2 = fresh_id(&pool).await;
+    let id2 = inserted.fresh().await;
     *fake.grant_fails.lock().unwrap() = Some(Error::unavailable("authz unreachable"));
     let failed = svc.register(player("p1"), id2.to_vec(), "alpha".into()).await;
     assert_error(failed, Status::Unavailable, "authz unreachable");
@@ -1364,15 +1392,15 @@ async fn the_inserting_callers_repeat_settles_a_failed_or_interrupted_grant() {
     svc.register(player("p1"), id2.to_vec(), "alpha".into()).await.unwrap();
     assert_eq!(granted(&pool, &id2).await, Some(true));
     assert_eq!(grants_on(&id2), 2, "the failed grant and the one that held");
-    forget(&pool, &[id, id2]).await;
 }
 
 #[tokio::test]
 async fn the_winners_undo_keeps_a_row_its_repeat_marked_granted() {
     let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     let Some((pool, fake, svc)) = registry(Some((entered.clone(), release.clone()))).await else { return };
+    let inserted = Inserted::new(&pool);
     fake.holds_globally("p1", &[CREATE_REPO]);
-    let id = fresh_id(&pool).await;
+    let id = inserted.fresh().await;
 
     let first = held_at_the_grant(&svc, &entered, "p1", &id).await;
     svc.register(player("p1"), id.to_vec(), "alpha".into()).await.unwrap();
@@ -1383,7 +1411,6 @@ async fn the_winners_undo_keeps_a_row_its_repeat_marked_granted() {
     assert_error(first.await, Status::Unavailable, "authz unreachable");
     assert_eq!(granted(&pool, &id).await, Some(true), "the winner's undo keeps a granted row");
     assert_eq!(changes(&pool, &id).await, vec![change(loreevents::CHANGE_REGISTERED, "alpha", "p1")]);
-    forget(&pool, &[id]).await;
 }
 
 /// Two marks of one row: the winner's grant is held while its repeat grants and marks, then the
@@ -1392,8 +1419,9 @@ async fn the_winners_undo_keeps_a_row_its_repeat_marked_granted() {
 async fn a_mark_that_finds_the_row_granted_emits_nothing() {
     let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     let Some((pool, fake, svc)) = registry(Some((entered.clone(), release.clone()))).await else { return };
+    let inserted = Inserted::new(&pool);
     fake.holds_globally("p1", &[CREATE_REPO]);
-    let id = fresh_id(&pool).await;
+    let id = inserted.fresh().await;
 
     let first = held_at_the_grant(&svc, &entered, "p1", &id).await;
     svc.register(player("p1"), id.to_vec(), "alpha".into()).await.unwrap();
@@ -1401,16 +1429,16 @@ async fn a_mark_that_finds_the_row_granted_emits_nothing() {
     first.await.unwrap();
     assert_eq!(granted(&pool, &id).await, Some(true));
     assert_eq!(changes(&pool, &id).await, vec![change(loreevents::CHANGE_REGISTERED, "alpha", "p1")], "one mark emitted");
-    forget(&pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn a_repeat_whose_row_goes_before_the_mark_is_unavailable() {
     let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     let Some((pool, fake, svc)) = registry(Some((entered.clone(), release.clone()))).await else { return };
+    let inserted = Inserted::new(&pool);
     fake.holds_globally("p1", &[CREATE_REPO]);
-    let id = fresh_id(&pool).await;
-    insert_pending(&pool, &id, "p1").await;
+    let id = inserted.fresh().await;
+    insert_pending(&inserted, &id, "p1").await;
 
     let repeat = held_at_the_grant(&svc, &entered, "p1", &id).await;
     forget(&pool, &[id]).await;
@@ -1423,9 +1451,10 @@ async fn a_repeat_whose_row_goes_before_the_mark_is_unavailable() {
 #[tokio::test]
 async fn a_repeat_whose_grant_is_refused_removes_its_pending_row() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
     fake.holds_globally("p1", &[CREATE_REPO]);
-    let id = fresh_id(&pool).await;
-    insert_pending(&pool, &id, "p1").await;
+    let id = inserted.fresh().await;
+    insert_pending(&inserted, &id, "p1").await;
     let refused = Error::conflict(RESOURCE_DROPPED);
     *fake.grant_fails.lock().unwrap() = Some(refused.clone());
 
@@ -1438,8 +1467,9 @@ async fn a_repeat_whose_grant_is_refused_removes_its_pending_row() {
 #[tokio::test]
 async fn unregister_refuses_without_owner_then_deletes_and_drops() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
     fake.holds_globally("p1", &[CREATE_REPO]);
-    let id = fresh_id(&pool).await;
+    let id = inserted.fresh().await;
     svc.register(player("p1"), id.to_vec(), "alpha".into()).await.unwrap();
     fake.holds_on("p2", &id, &["read", "write", "admin"]);
 
@@ -1456,22 +1486,21 @@ async fn unregister_refuses_without_owner_then_deletes_and_drops() {
     assert_eq!(changes(&pool, &id).await, vec![registered.clone(), unregistered.clone()], "the delete emitted once");
     svc.unregister(player("p1"), id.to_vec()).await.unwrap();
     assert_eq!(changes(&pool, &id).await, vec![registered, unregistered], "an unregister with no row emits nothing");
-    let first = id;
 
     // A global owner unregisters a repository it holds nothing on.
-    let id = fresh_id(&pool).await;
-    insert_row(&pool, &id).await;
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     fake.holds_globally("p3", &["owner"]);
     svc.unregister(player("p3"), id.to_vec()).await.unwrap();
     assert_eq!(stored_name(&pool, &id).await, None);
     assert_eq!(changes(&pool, &id).await, vec![change(loreevents::CHANGE_UNREGISTERED, "repo", "p3")], "by the caller");
-    forget(&pool, &[first, id]).await;
 }
 
 #[tokio::test]
 async fn unregister_of_an_absent_row_is_ok_unless_held_and_the_creator_retries_a_failed_drop() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
-    let absent = fresh_id(&pool).await;
+    let inserted = Inserted::new(&pool);
+    let absent = inserted.fresh().await;
     fake.holds_globally("p2", &["read", "write", "admin"]);
     svc.unregister(player("p2"), absent.to_vec()).await.unwrap();
     let asked = vec![Call::Actions("p2".into(), Some(to_hex(&absent))), Call::Holders(to_hex(&absent))];
@@ -1482,7 +1511,7 @@ async fn unregister_of_an_absent_row_is_ok_unless_held_and_the_creator_retries_a
     assert_eq!(fake.drops(), vec![Call::Drop(to_hex(&absent), false)], "a global owner drops");
 
     fake.holds_globally("p1", &[CREATE_REPO]);
-    let id = fresh_id(&pool).await;
+    let id = inserted.fresh().await;
     svc.register(player("p1"), id.to_vec(), "alpha".into()).await.unwrap();
     *fake.drop_fails.lock().unwrap() = Some(Error::unavailable("authz unreachable"));
     assert_error(svc.unregister(player("p1"), id.to_vec()).await, Status::Unavailable, "authz unreachable");
@@ -1502,8 +1531,9 @@ async fn unregister_of_an_absent_row_is_ok_unless_held_and_the_creator_retries_a
 #[tokio::test]
 async fn a_global_owner_removes_a_pending_row_and_drops_it() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
-    let id = fresh_id(&pool).await;
-    insert_pending(&pool, &id, "p1").await;
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_pending(&inserted, &id, "p1").await;
     fake.holds_globally("p1", &[CREATE_REPO]);
     fake.holds_on("p1", &id, &["owner"]);
     fake.holds_globally("p2", &["read", "write", "admin"]);
@@ -1526,8 +1556,9 @@ async fn a_global_owner_removes_a_pending_row_and_drops_it() {
 #[tokio::test]
 async fn an_owner_renames_and_each_rename_emits_one_renamed_event() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
     fake.holds_globally("p1", &[CREATE_REPO]);
-    let (id, other) = (fresh_id(&pool).await, fresh_id(&pool).await);
+    let (id, other) = (inserted.fresh().await, inserted.fresh().await);
     svc.register(player("p1"), id.to_vec(), "alpha".into()).await.unwrap();
     svc.register(player("p1"), other.to_vec(), "delta".into()).await.unwrap();
     let registered = change(loreevents::CHANGE_REGISTERED, "alpha", "p1");
@@ -1556,14 +1587,14 @@ async fn an_owner_renames_and_each_rename_emits_one_renamed_event() {
     assert_eq!(changes(&pool, &id).await, want);
     assert_eq!(stored_name(&pool, &other).await.as_deref(), Some("delta"), "the other repository keeps its name");
     assert!(fake.grants().len() == 2 && fake.drops().is_empty(), "a rename grants and drops nothing");
-    forget(&pool, &[id, other]).await;
 }
 
 #[tokio::test]
 async fn a_rename_without_owner_changes_nothing_whatever_the_name() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
     fake.holds_globally("p1", &[CREATE_REPO]);
-    let (id, unknown) = (fresh_id(&pool).await, fresh_id(&pool).await);
+    let (id, unknown) = (inserted.fresh().await, inserted.fresh().await);
     svc.register(player("p1"), id.to_vec(), "alpha".into()).await.unwrap();
     fake.holds_on("p2", &id, &["read", "write", "admin"]);
     fake.holds_globally("p2", &["read", "write", "admin"]);
@@ -1576,16 +1607,16 @@ async fn a_rename_without_owner_changes_nothing_whatever_the_name() {
     assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("alpha"), "the name stays");
     let registered = change(loreevents::CHANGE_REGISTERED, "alpha", "p1");
     assert_eq!(changes(&pool, &id).await, vec![registered], "a refused rename emits nothing");
-    forget(&pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn an_owners_rename_checks_the_name_then_the_row() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
     fake.holds_globally("p3", &["owner"]);
-    let (unknown, pending, id) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
-    insert_row(&pool, &id).await;
-    insert_pending(&pool, &pending, "p1").await;
+    let (unknown, pending, id) = (inserted.fresh().await, inserted.fresh().await, inserted.fresh().await);
+    insert_row(&inserted, &id).await;
+    insert_pending(&inserted, &pending, "p1").await;
     fake.holds_on("p1", &pending, &["owner"]);
 
     for name in [String::new(), "n".repeat(256), "al\npha".to_string()] {
@@ -1607,7 +1638,6 @@ async fn an_owners_rename_checks_the_name_then_the_row() {
 
     svc.rename(player("p3"), id.to_vec(), "n".repeat(255)).await.unwrap();
     assert_eq!(stored_name(&pool, &id).await.map(|name| name.len()), Some(255), "a 255-byte name renames");
-    forget(&pool, &[id, pending]).await;
 }
 
 /// The write locks the granted row and writes only a changed name, so a row deleted or ungranted
@@ -1615,10 +1645,11 @@ async fn an_owners_rename_checks_the_name_then_the_row() {
 #[tokio::test]
 async fn the_rename_write_requires_a_granted_row() {
     let Some((pool, _fake, _svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
     let store = store::Store::new(pool.clone());
-    let (absent, pending, id) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
-    insert_pending(&pool, &pending, "p1").await;
-    insert_row(&pool, &id).await;
+    let (absent, pending, id) = (inserted.fresh().await, inserted.fresh().await, inserted.fresh().await);
+    insert_pending(&inserted, &pending, "p1").await;
+    insert_row(&inserted, &id).await;
     let mut tx = pool.begin().await.unwrap();
     assert_eq!(store.rename_granted(&mut tx, &absent, "beta").await.unwrap(), store::Renamed::Gone);
     assert_eq!(store.rename_granted(&mut tx, &pending, "beta").await.unwrap(), store::Renamed::Gone);
@@ -1627,7 +1658,6 @@ async fn the_rename_write_requires_a_granted_row() {
     tx.commit().await.unwrap();
     assert_eq!(stored_name(&pool, &pending).await.as_deref(), Some("alpha"));
     assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("beta"));
-    forget(&pool, &[pending, id]).await;
 }
 
 /// The transaction `rename` runs once its read found the row granted: a row deleted or ungranted
@@ -1635,12 +1665,13 @@ async fn the_rename_write_requires_a_granted_row() {
 #[tokio::test]
 async fn the_rename_transaction_answers_not_found_only_without_a_granted_row() {
     let Some((pool, _fake, _svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
     let transport = asyncevents::testing::transport(pool.clone());
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     let store = store::Store::new(pool.clone());
-    let (absent, pending, id) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
-    insert_pending(&pool, &pending, "p1").await;
-    insert_row(&pool, &id).await;
+    let (absent, pending, id) = (inserted.fresh().await, inserted.fresh().await, inserted.fresh().await);
+    insert_pending(&inserted, &pending, "p1").await;
+    insert_row(&inserted, &id).await;
     for target in [&absent, &pending] {
         let gone = service::rename_granted(&store, ctx.bus(), target, "beta".into(), "p3".into()).await;
         assert_error(gone, Status::NotFound, UNKNOWN_REPOSITORY);
@@ -1651,7 +1682,6 @@ async fn the_rename_transaction_answers_not_found_only_without_a_granted_row() {
 
     service::rename_granted(&store, ctx.bus(), &id, "repo".into(), "p3".into()).await.unwrap();
     assert_eq!(changes(&pool, &id).await, vec![], "the granted row's own name is Ok and emits nothing");
-    forget(&pool, &[pending, id]).await;
 }
 
 /// Renames `id` to `name` by `by` in a transaction of its own, as `service::rename_granted` does,
@@ -1715,11 +1745,12 @@ async fn backend_pid(conn: &mut sqlx::PgConnection) -> i32 {
 #[tokio::test]
 async fn of_two_renames_to_one_name_only_the_first_writes_and_emits() {
     let Some((pool, _fake, _svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
     let transport = asyncevents::testing::transport(pool.clone());
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     let store = store::Store::new(pool.clone());
-    let id = fresh_id(&pool).await;
-    insert_row(&pool, &id).await;
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
 
     let mut first = pool.begin().await.unwrap();
     service::rename_on(&store, ctx.bus(), &mut first, &id, "x".into(), "p1".into()).await.unwrap();
@@ -1730,7 +1761,6 @@ async fn of_two_renames_to_one_name_only_the_first_writes_and_emits() {
     assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("x"));
     let renamed = change(loreevents::CHANGE_RENAMED, "x", "p1");
     assert_eq!(changes(&pool, &id).await, vec![renamed], "only the rename that wrote the name emits");
-    forget(&pool, &[id]).await;
 }
 
 /// A rename that waited on another rename's row lock compares the name that rename committed: a
@@ -1738,11 +1768,12 @@ async fn of_two_renames_to_one_name_only_the_first_writes_and_emits() {
 #[tokio::test]
 async fn a_rename_that_waited_on_another_name_writes_after_it() {
     let Some((pool, _fake, _svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
     let transport = asyncevents::testing::transport(pool.clone());
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     let store = store::Store::new(pool.clone());
-    let id = fresh_id(&pool).await;
-    insert_row(&pool, &id).await;
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
 
     let mut first = pool.begin().await.unwrap();
     service::rename_on(&store, ctx.bus(), &mut first, &id, "y".into(), "p1".into()).await.unwrap();
@@ -1752,7 +1783,6 @@ async fn a_rename_that_waited_on_another_name_writes_after_it() {
     assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("x"), "the rename that waited wins");
     let want = vec![change(loreevents::CHANGE_RENAMED, "y", "p1"), change(loreevents::CHANGE_RENAMED, "x", "p2")];
     assert_eq!(changes(&pool, &id).await, want);
-    forget(&pool, &[id]).await;
 }
 
 /// A rename that waited on a transaction deleting the row and inserting a granted row of the same
@@ -1760,11 +1790,12 @@ async fn a_rename_that_waited_on_another_name_writes_after_it() {
 #[tokio::test]
 async fn a_rename_that_waited_on_a_delete_and_reinsert_is_not_found() {
     let Some((pool, _fake, _svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
     let transport = asyncevents::testing::transport(pool.clone());
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     let store = store::Store::new(pool.clone());
-    let id = fresh_id(&pool).await;
-    insert_row(&pool, &id).await;
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
 
     let mut first = pool.begin().await.unwrap();
     sqlx::query("DELETE FROM lore.repositories WHERE id = $1").bind(&id[..]).execute(&mut *first).await.unwrap();
@@ -1778,14 +1809,14 @@ async fn a_rename_that_waited_on_a_delete_and_reinsert_is_not_found() {
     assert_error(waited, Status::NotFound, UNKNOWN_REPOSITORY);
     assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("alpha"), "the re-inserted row keeps its name");
     assert_eq!(changes(&pool, &id).await, vec![], "a rename that wrote nothing emits nothing");
-    forget(&pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn list_pages_every_repository_for_a_global_reader() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
     fake.holds_globally("p1", &["read", CREATE_REPO, "presign"]);
-    let base = fresh_id(&pool).await;
+    let base = inserted.fresh().await;
     let at = |last: u8| -> RepositoryId {
         let mut id = base;
         id[15] = last;
@@ -1793,7 +1824,7 @@ async fn list_pages_every_repository_for_a_global_reader() {
     };
     let ids = [at(1), at(2), at(3)];
     for id in &ids {
-        insert_row(&pool, id).await;
+        insert_row(&inserted, id).await;
     }
     fake.holds_on("p1", &ids[1], &["owner", "write"]);
 
@@ -1812,16 +1843,16 @@ async fn list_pages_every_repository_for_a_global_reader() {
 
     let foreign = svc.list(player("p1"), Some("o:0".into()), 2).await;
     assert_error(foreign, Status::Invalid, MALFORMED_CURSOR);
-    forget(&pool, &ids).await;
 }
 
 #[tokio::test]
 async fn list_pages_the_resources_authz_lists_and_skips_the_rest() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
     fake.holds_globally("p1", &[CREATE_REPO, "presign"]);
-    let (a, b, c, rowless) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
+    let (a, b, c, rowless) = (inserted.fresh().await, inserted.fresh().await, inserted.fresh().await, inserted.fresh().await);
     for id in [&a, &b, &c] {
-        insert_row(&pool, id).await;
+        insert_row(&inserted, id).await;
     }
     fake.holds_on("p1", &a, &["read"]);
     fake.holds_on("p1", &b, &["read", "admin"]);
@@ -1860,21 +1891,21 @@ async fn list_pages_the_resources_authz_lists_and_skips_the_rest() {
     svc.list(player("p1"), None, 1000).await.unwrap();
     let asked = fake.calls().into_iter().rev().find(|call| matches!(call, Call::ResourcesFor(..)));
     assert_eq!(asked, Some(Call::ResourcesFor(None, MAX_PAGE_LIMIT)), "a larger limit is clamped");
-    forget(&pool, &[a, b, c]).await;
 }
 
 #[tokio::test]
 async fn a_pending_row_is_absent_from_both_list_paths() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
-    let base = fresh_id(&pool).await;
+    let inserted = Inserted::new(&pool);
+    let base = inserted.fresh().await;
     let at = |last: u8| -> RepositoryId {
         let mut id = base;
         id[15] = last;
         id
     };
     let (pending, settled) = (at(1), at(2));
-    insert_pending(&pool, &pending, "p1").await;
-    insert_row(&pool, &settled).await;
+    insert_pending(&inserted, &pending, "p1").await;
+    insert_row(&inserted, &settled).await;
 
     fake.holds_globally("p1", &["read"]);
     let all = svc.list(player("p1"), Some(format!("a:{}", to_hex(&at(0)))), 1).await.unwrap();
@@ -1887,7 +1918,6 @@ async fn a_pending_row_is_absent_from_both_list_paths() {
     let only = svc.list(player("p2"), None, 2).await.unwrap();
     let ids: Vec<RepositoryId> = only.repositories.iter().map(|listed| listed.id).collect();
     assert_eq!(ids, vec![settled], "the Only page skips a pending row");
-    forget(&pool, &[pending, settled]).await;
 }
 
 #[tokio::test]
@@ -1906,10 +1936,11 @@ async fn a_malformed_cursor_or_a_zero_limit_is_invalid_before_authz() {
 #[tokio::test]
 async fn an_unreachable_authz_answers_unavailable_everywhere() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
     fake.holds_globally("p1", &[CREATE_REPO, "read", "owner"]);
     fake.down.store(true, Ordering::SeqCst);
-    let (id, registered) = (fresh_id(&pool).await, fresh_id(&pool).await);
-    insert_row(&pool, &registered).await;
+    let (id, registered) = (inserted.fresh().await, inserted.fresh().await);
+    insert_row(&inserted, &registered).await;
 
     let is_unreachable = |result: Result<(), Error>| assert_error(result, Status::Unavailable, "authz unreachable");
     is_unreachable(svc.register(player("p1"), id.to_vec(), "alpha".into()).await);
@@ -1919,12 +1950,12 @@ async fn an_unreachable_authz_answers_unavailable_everywhere() {
     is_unreachable(svc.rename(player("p1"), registered.to_vec(), "beta".into()).await);
     assert_eq!(stored_name(&pool, &registered).await.as_deref(), Some("repo"), "the row stays without the permission check");
     assert_error(svc.list(player("p1"), None, 10).await, Status::Unavailable, "authz unreachable");
-    forget(&pool, &[registered]).await;
 }
 
 #[tokio::test]
 async fn malformed_input_is_invalid_before_authz() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
     fake.holds_globally("p1", &[CREATE_REPO, "read", "owner"]);
     let malformed = [
         (player("p1"), vec![7; 15], "alpha".to_string(), MALFORMED_ID),
@@ -1940,10 +1971,9 @@ async fn malformed_input_is_invalid_before_authz() {
     assert_error(svc.rename(player("p1"), vec![7; 15], "alpha".into()).await, Status::Invalid, MALFORMED_ID);
     assert!(fake.calls().is_empty(), "no authz call: {:?}", fake.calls());
 
-    let id = fresh_id(&pool).await;
+    let id = inserted.fresh().await;
     svc.register(player("p1"), id.to_vec(), "n".repeat(255)).await.unwrap();
     assert_eq!(stored_name(&pool, &id).await.map(|name| name.len()), Some(255), "a 255-byte name registers");
-    forget(&pool, &[id]).await;
 }
 
 // The callers' configuration.
@@ -1987,9 +2017,10 @@ async fn an_unset_login_audience_fails_migrate() {
 #[tokio::test]
 async fn a_client_registers_lists_and_unregisters_as_itself() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
     let ci = client("c_lore_ci");
     fake.holds_globally("client c_lore_ci", &[CREATE_REPO]);
-    let id = fresh_id(&pool).await;
+    let id = inserted.fresh().await;
 
     svc.register(ci.clone(), id.to_vec(), "alpha".into()).await.unwrap();
     assert_eq!(granted(&pool, &id).await, Some(true));
@@ -2012,7 +2043,6 @@ async fn a_client_registers_lists_and_unregisters_as_itself() {
     let by = "client:c_lore_ci";
     let want = vec![change(loreevents::CHANGE_REGISTERED, "alpha", by), change(loreevents::CHANGE_UNREGISTERED, "alpha", by)];
     assert_eq!(changes(&pool, &id).await, want, "a client is named as its registrant");
-    forget(&pool, &[id]).await;
 }
 
 /// A pending row keeps its inserting caller with its kind: a client whose id is a player's is
@@ -2020,22 +2050,21 @@ async fn a_client_registers_lists_and_unregisters_as_itself() {
 #[tokio::test]
 async fn a_pending_row_tells_a_client_from_a_player_with_its_id() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
     fake.holds_globally("client p9", &[CREATE_REPO]);
-    let id = fresh_id(&pool).await;
-    insert_pending(&pool, &id, "p9").await;
+    let id = inserted.fresh().await;
+    insert_pending(&inserted, &id, "p9").await;
 
     let other = svc.register(client("p9"), id.to_vec(), "alpha".into()).await;
     assert_error(other, Status::Unavailable, REGISTRATION_PENDING);
     assert!(fake.grants().is_empty(), "no grant for the player's pending row");
     assert_eq!(granted(&pool, &id).await, Some(false));
-    forget(&pool, &[id]).await;
 
-    let id = fresh_id(&pool).await;
-    insert_pending(&pool, &id, "client:p9").await;
+    let id = inserted.fresh().await;
+    insert_pending(&inserted, &id, "client:p9").await;
     svc.register(client("p9"), id.to_vec(), "alpha".into()).await.unwrap();
     assert_eq!(fake.grants(), vec![Call::GrantCreator(to_hex(&id), "client p9".into(), true)]);
     assert_eq!(granted(&pool, &id).await, Some(true), "the inserting client settled its grant");
-    forget(&pool, &[id]).await;
 }
 
 // Intents.
@@ -2096,7 +2125,8 @@ async fn bridged() -> Option<(PgPool, Arc<FakeAuthz>, Service)> {
 #[tokio::test]
 async fn the_bridge_with_a_create_intent_registers_as_the_player() {
     let Some((pool, fake, svc)) = bridged().await else { return };
-    let id = fresh_id(&pool).await;
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
     intend(&pool, &id, CREATE_INTENT, "p1", Some("alpha"), 10).await;
 
     svc.register(client(BRIDGE), id.to_vec(), "alpha".into()).await.unwrap();
@@ -2111,7 +2141,6 @@ async fn the_bridge_with_a_create_intent_registers_as_the_player() {
     assert_eq!(fake.grants(), grants, "a repeated callback grants nothing");
     let want = vec![change(loreevents::CHANGE_REGISTERED, "alpha", "p1")];
     assert_eq!(changes(&pool, &id).await, want, "the player is the actor, once");
-    forget(&pool, &[id]).await;
 }
 
 /// The insert copies the create intent's description and default branch; a register with no
@@ -2119,7 +2148,8 @@ async fn the_bridge_with_a_create_intent_registers_as_the_player() {
 #[tokio::test]
 async fn register_copies_the_create_intents_description_and_default_branch() {
     let Some((pool, _, svc)) = bridged().await else { return };
-    let (intended, cli) = (fresh_id(&pool).await, fresh_id(&pool).await);
+    let inserted = Inserted::new(&pool);
+    let (intended, cli) = (inserted.fresh().await, inserted.fresh().await);
     intend(&pool, &intended, CREATE_INTENT, "p1", Some("alpha"), 10).await;
     sqlx::query(
         "UPDATE lore.repository_intents SET description = 'the game', default_branch = 'trunk' \
@@ -2136,20 +2166,19 @@ async fn register_copies_the_create_intents_description_and_default_branch() {
     assert!(!intent_left(&pool, &intended, CREATE_INTENT).await);
     svc.register(player("p1"), cli.to_vec(), "beta".into()).await.unwrap();
     assert_eq!(metadata(&pool, &cli).await, Some((None, None)), "no intent, no description or default branch");
-    forget(&pool, &[intended, cli]).await;
 }
 
 #[tokio::test]
 async fn the_bridge_without_an_intent_registers_as_itself() {
     let Some((pool, fake, svc)) = bridged().await else { return };
-    let id = fresh_id(&pool).await;
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
 
     svc.register(client(BRIDGE), id.to_vec(), "alpha".into()).await.unwrap();
     let bridge = format!("client {BRIDGE}");
     assert_eq!(fake.grants(), vec![Call::GrantCreator(to_hex(&id), bridge, true)]);
     let by = format!("client:{BRIDGE}");
     assert_eq!(changes(&pool, &id).await, vec![change(loreevents::CHANGE_REGISTERED, "alpha", &by)]);
-    forget(&pool, &[id]).await;
 }
 
 /// Another client, the bridge's id without a bridge configured, an expired intent on a first
@@ -2157,39 +2186,38 @@ async fn the_bridge_without_an_intent_registers_as_itself() {
 #[tokio::test]
 async fn an_intent_is_ignored_unless_the_bridge_calls_with_a_live_one_for_the_name() {
     let Some((pool, fake, svc)) = bridged().await else { return };
+    let inserted = Inserted::new(&pool);
     fake.holds_globally("client c_other", &[CREATE_REPO]);
     let cases: [(&str, i32, &str); 3] = [("c_other", 10, "alpha"), (BRIDGE, -1, "alpha"), (BRIDGE, 10, "beta")];
     for (caller, minutes, intended) in cases {
-        let id = fresh_id(&pool).await;
+        let id = inserted.fresh().await;
         intend(&pool, &id, CREATE_INTENT, "p1", Some(intended), minutes).await;
         svc.register(client(caller), id.to_vec(), "alpha".into()).await.unwrap();
         let grant = Call::GrantCreator(to_hex(&id), format!("client {caller}"), true);
         assert_eq!(fake.grants().last(), Some(&grant), "{caller} {minutes} {intended}");
         assert_eq!(registered_by(&pool, &id).await, Some(format!("client:{caller}")));
-        forget(&pool, &[id]).await;
     }
 
     let Some((pool, fake, plain)) = registry(None).await else { return };
     fake.holds_globally(&format!("client {BRIDGE}"), &[CREATE_REPO]);
-    let id = fresh_id(&pool).await;
+    let id = inserted.fresh().await;
     intend(&pool, &id, CREATE_INTENT, "p1", Some("alpha"), 10).await;
     plain.register(client(BRIDGE), id.to_vec(), "alpha".into()).await.unwrap();
     assert_eq!(registered_by(&pool, &id).await, Some(format!("client:{BRIDGE}")), "no bridge configured");
-    forget(&pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn an_intent_grants_nothing_by_itself_and_outlives_a_failed_grant() {
     let Some((pool, fake, svc)) = bridged().await else { return };
+    let inserted = Inserted::new(&pool);
     fake.holds_globally("p2", &["read"]);
-    let id = fresh_id(&pool).await;
+    let id = inserted.fresh().await;
     intend(&pool, &id, CREATE_INTENT, "p2", Some("alpha"), 10).await;
     let refused = svc.register(client(BRIDGE), id.to_vec(), "alpha".into()).await;
     assert_error(refused, Status::Forbidden, MAY_NOT_REGISTER);
     assert_eq!(stored_name(&pool, &id).await, None);
-    forget(&pool, &[id]).await;
 
-    let id = fresh_id(&pool).await;
+    let id = inserted.fresh().await;
     intend(&pool, &id, CREATE_INTENT, "p1", Some("alpha"), 10).await;
     *fake.grant_fails.lock().unwrap() = Some(Error::internal("authz broke"));
     let failed = svc.register(client(BRIDGE), id.to_vec(), "alpha".into()).await;
@@ -2204,7 +2232,6 @@ async fn an_intent_grants_nothing_by_itself_and_outlives_a_failed_grant() {
     assert_eq!(registered_by(&pool, &id).await.as_deref(), Some("p1"));
     assert!(!intent_left(&pool, &id, CREATE_INTENT).await, "the mark deletes the intent");
     assert_eq!(changes(&pool, &id).await, vec![change(loreevents::CHANGE_REGISTERED, "alpha", "p1")]);
-    forget(&pool, &[id]).await;
 }
 
 /// A register interrupted after its insert leaves the player's row pending; the bridge's repeat
@@ -2212,8 +2239,9 @@ async fn an_intent_grants_nothing_by_itself_and_outlives_a_failed_grant() {
 #[tokio::test]
 async fn an_expired_intent_settles_its_players_pending_row() {
     let Some((pool, fake, svc)) = bridged().await else { return };
-    let id = fresh_id(&pool).await;
-    insert_pending(&pool, &id, "p1").await;
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_pending(&inserted, &id, "p1").await;
     intend(&pool, &id, CREATE_INTENT, "p1", Some("alpha"), -60).await;
 
     svc.register(client(BRIDGE), id.to_vec(), "alpha".into()).await.unwrap();
@@ -2221,14 +2249,14 @@ async fn an_expired_intent_settles_its_players_pending_row() {
     assert_eq!(granted(&pool, &id).await, Some(true));
     assert!(!intent_left(&pool, &id, CREATE_INTENT).await);
     assert_eq!(changes(&pool, &id).await, vec![change(loreevents::CHANGE_REGISTERED, "alpha", "p1")]);
-    forget(&pool, &[id]).await;
 }
 
 #[tokio::test]
 async fn the_bridge_with_a_delete_intent_unregisters_as_the_player() {
     let Some((pool, fake, svc)) = bridged().await else { return };
-    let id = fresh_id(&pool).await;
-    insert_row(&pool, &id).await;
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     fake.holds_on("p1", &id, &[OWNER_ACTION]);
     intend(&pool, &id, DELETE_INTENT, "p1", None, 10).await;
 
@@ -2236,7 +2264,6 @@ async fn the_bridge_with_a_delete_intent_unregisters_as_the_player() {
     assert_eq!(stored_name(&pool, &id).await, None);
     assert!(!intent_left(&pool, &id, DELETE_INTENT).await, "the intent goes with the row");
     assert_eq!(changes(&pool, &id).await, vec![change(loreevents::CHANGE_UNREGISTERED, "repo", "p1")]);
-    forget(&pool, &[id]).await;
 }
 
 /// The bridge's global role holds `owner`: a player whose `owner` was revoked after the op wrote
@@ -2245,8 +2272,9 @@ async fn the_bridge_with_a_delete_intent_unregisters_as_the_player() {
 #[tokio::test]
 async fn a_delete_intent_of_a_player_without_owner_is_refused() {
     let Some((pool, fake, svc)) = bridged().await else { return };
-    let id = fresh_id(&pool).await;
-    insert_row(&pool, &id).await;
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
     intend(&pool, &id, DELETE_INTENT, "p1", None, 10).await;
 
     let refused = svc.unregister(client(BRIDGE), id.to_vec()).await;
@@ -2264,7 +2292,6 @@ async fn a_delete_intent_of_a_player_without_owner_is_refused() {
     assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("repo"), "an expired intent deletes nothing");
     assert!(fake.drops().is_empty());
     assert!(changes(&pool, &id).await.is_empty());
-    forget(&pool, &[id]).await;
 }
 
 /// The bridge never unregisters as itself, though its global role holds `owner`: without a
@@ -2272,9 +2299,10 @@ async fn a_delete_intent_of_a_player_without_owner_is_refused() {
 #[tokio::test]
 async fn the_bridge_without_a_delete_intent_may_not_unregister() {
     let Some((pool, fake, svc)) = bridged().await else { return };
-    let (row, pending, gone) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
-    insert_row(&pool, &row).await;
-    insert_pending(&pool, &pending, "p1").await;
+    let inserted = Inserted::new(&pool);
+    let (row, pending, gone) = (inserted.fresh().await, inserted.fresh().await, inserted.fresh().await);
+    insert_row(&inserted, &row).await;
+    insert_pending(&inserted, &pending, "p1").await;
     intend(&pool, &row, CREATE_INTENT, "p1", Some("repo"), 10).await;
     for id in [row, pending, gone] {
         let refused = svc.unregister(client(BRIDGE), id.to_vec()).await;
@@ -2285,7 +2313,6 @@ async fn the_bridge_without_a_delete_intent_may_not_unregister() {
     assert!(fake.drops().is_empty());
     assert!(fake.calls().is_empty(), "refused before authz is asked");
     assert!(changes(&pool, &row).await.is_empty());
-    forget(&pool, &[row, pending, gone]).await;
 }
 
 // lore.user.v1.
@@ -2551,6 +2578,7 @@ async fn init_mounts_lore_user_v1_for_the_configured_audiences() {
 #[tokio::test]
 async fn the_registry_rpcs_answer_for_a_login_an_exchanged_and_a_service_token() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
     let router = grpc_router(svc, FakeVerifier::new(), FakeDirectory::new());
     let register = |id: &RepositoryId, name: &str, token: &str| {
         let request = RepositoryRegisterRequest {
@@ -2575,7 +2603,7 @@ async fn the_registry_rpcs_answer_for_a_login_an_exchanged_and_a_service_token()
         let request = bearing(request, token);
         async move { repositories(&router).repository_rename(request).await.map(drop) }
     };
-    let (a, b, unknown) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
+    let (a, b, unknown) = (inserted.fresh().await, inserted.fresh().await, inserted.fresh().await);
 
     assert_code(register(&a, "alpha", LOGIN_P1).await, Code::PermissionDenied, MAY_NOT_REGISTER);
     fake.holds_globally("p1", &[CREATE_REPO]);
@@ -2605,7 +2633,7 @@ async fn the_registry_rpcs_answer_for_a_login_an_exchanged_and_a_service_token()
     assert_eq!(stored_name(&pool, &b).await, None);
 
     fake.down.store(true, Ordering::SeqCst);
-    let c = fresh_id(&pool).await;
+    let c = inserted.fresh().await;
     assert_code(register(&c, "gamma", LOGIN_P1).await, Code::Unavailable, "authz unreachable");
     assert_code(unregister(c.to_vec(), SERVICE_CI).await, Code::Unavailable, "authz unreachable");
     assert_code(rename(&b, "delta", SERVICE_CI).await, Code::Unavailable, "authz unreachable");
@@ -2624,12 +2652,13 @@ async fn list_all(router: &axum::Router, token: &str) -> Result<Vec<(Vec<u8>, Ve
 #[tokio::test]
 async fn repository_list_streams_every_page_to_each_caller() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
     let router = grpc_router(svc, FakeVerifier::new(), FakeDirectory::new());
     let count = MAX_PAGE_LIMIT as usize + 50;
     let mut ids = Vec::with_capacity(count);
     for _ in 0..count {
-        let id = fresh_id(&pool).await;
-        insert_row(&pool, &id).await;
+        let id = inserted.fresh().await;
+        insert_row(&inserted, &id).await;
         fake.holds_on("p1", &id, &["read", "owner"]);
         fake.holds_on("client ci", &id, &["read"]);
         ids.push(id);
@@ -2662,7 +2691,6 @@ async fn repository_list_streams_every_page_to_each_caller() {
 
     fake.down.store(true, Ordering::SeqCst);
     assert_code(list_all(&router, LOGIN_P1).await, Code::Unavailable, "authz unreachable");
-    forget(&pool, &ids).await;
 }
 
 #[tokio::test]

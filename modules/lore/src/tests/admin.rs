@@ -59,7 +59,6 @@ use crate::client::HEALTH_DEADLINE;
 use crate::leader::Health;
 use crate::streams::Activity;
 use super::lore_client::{health_target, http_listener};
-use super::reconcile::forget_all;
 use controlplane::{ServiceState, ServiceStatus, MAX_SELECTED};
 use lore_wire::urc::rpc::{HostInfo, ServerInfoResponse};
 use controlplane::{
@@ -866,7 +865,8 @@ async fn the_branches_read_the_newest_push_or_creation_and_count_locks_per_branc
 #[tokio::test]
 async fn the_last_push_and_registered_facts_read_the_rows_last_push_and_the_registration() {
     let Some(pool) = migrated().await else { return };
-    let id = fresh_id(&pool).await;
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
     let mut conn = pool.acquire().await.unwrap();
     repo(&mut conn, &id, &format!("t9f-{}", to_hex(&id)), true, "timestamptz '2026-11-30 08:05:00+00'").await;
     let admin = LoreAdmin::new(pool.clone(), unused_access(), None, None, None);
@@ -891,8 +891,6 @@ async fn the_last_push_and_registered_facts_read_the_rows_last_push_and_the_regi
     let anonymous = (anonymous.value.as_str(), anonymous.more.len());
     assert_eq!(anonymous, ("last push 1 min ago", 0), "a row with a last push but no pusher");
 
-    sqlx::query("DELETE FROM lore.events WHERE repository = $1").bind(&id[..]).execute(&pool).await.unwrap();
-    forget(&pool, &[id]).await;
 }
 
 #[test]
@@ -926,9 +924,10 @@ async fn the_branches_read_dates_each_row_through_the_branch_dated_index() {
     tx.rollback().await.unwrap();
 }
 
-/// Commits `id` as `name` with `branches` (id byte, name); `forget` deletes it.
-async fn committed(pool: &PgPool, id: &RepositoryId, name: &str, granted: bool, branches: &[(u8, &str)]) {
-    let mut conn = pool.acquire().await.unwrap();
+/// Commits `id` as `name` with `branches` (id byte, name), deleted when `rows` drops.
+async fn committed(rows: &Inserted, id: &RepositoryId, name: &str, granted: bool, branches: &[(u8, &str)]) {
+    rows.own(&[*id]);
+    let mut conn = rows.pool.acquire().await.unwrap();
     repo(&mut conn, id, name, granted, "now()").await;
     for (b, branch_name) in branches {
         branch(&mut conn, id, *b, branch_name).await;
@@ -947,11 +946,12 @@ fn with_branch(mut q: PanelQuery, branch: &str) -> PanelQuery {
 #[tokio::test]
 async fn the_repository_page_reads_a_granted_repository_through_the_provider() {
     let Some(pool) = migrated().await else { return };
+    let inserted = Inserted::new(&pool);
     let (g, p, unknown) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
     let prefix = format!("t9f-{}", to_hex(&g));
     let name = format!("{prefix}-g");
-    committed(&pool, &g, &name, true, &[(1, "main"), (2, "dev")]).await;
-    committed(&pool, &p, &format!("{prefix}-p"), false, &[(3, "main")]).await;
+    committed(&inserted, &g, &name, true, &[(1, "main"), (2, "dev")]).await;
+    committed(&inserted, &p, &format!("{prefix}-p"), false, &[(3, "main")]).await;
     lock_on(&mut pool.acquire().await.unwrap(), &g, 2, 1, "now()").await;
     let hosted = LoreAdmin::new(pool.clone(), unused_access(), None, None, Some("lore.test:7443".into()));
     let bare = LoreAdmin::new(pool.clone(), unused_access(), None, None, None);
@@ -1009,7 +1009,6 @@ async fn the_repository_page_reads_a_granted_repository_through_the_provider() {
     assert_eq!((hits[0].subtitle.as_str(), hits[0].badge.as_deref()), ("2 branches", Some("1 lock")));
     assert!(hosted.search(search("player", &prefix)).await.unwrap().is_empty(), "another kind");
     assert!(hosted.search(search(KIND, "  ")).await.unwrap().is_empty(), "a blank query");
-    forget(&pool, &[g, p]).await;
 }
 
 fn save(id: &RepositoryId, input: &[(&str, &str)]) -> InvokeCall {
@@ -1023,10 +1022,11 @@ fn errors(pairs: &[(&str, &str)]) -> InvokeOutcome {
 #[tokio::test]
 async fn save_protects_or_unprotects_the_named_branch_and_names_the_missing_role() {
     let Some(pool) = migrated().await else { return };
+    let inserted = Inserted::new(&pool);
     let (g, p) = (fresh_id(&pool).await, fresh_id(&pool).await);
     let prefix = format!("t9f-{}", to_hex(&g));
-    committed(&pool, &g, &format!("{prefix}-g"), true, &[(1, "main"), (2, "dup"), (3, "dup"), (5, " edge ")]).await;
-    committed(&pool, &p, &format!("{prefix}-p"), false, &[(4, "main")]).await;
+    committed(&inserted, &g, &format!("{prefix}-g"), true, &[(1, "main"), (2, "dup"), (3, "dup"), (5, " edge ")]).await;
+    committed(&inserted, &p, &format!("{prefix}-p"), false, &[(4, "main")]).await;
     let fake = FakeLore::default();
     let admin = provider_over(&fake, pool.clone()).await;
 
@@ -1065,7 +1065,6 @@ async fn save_protects_or_unprotects_the_named_branch_and_names_the_missing_role
     let detailed = e.msg.contains("cannot read the repository id");
     assert!(e.status == Status::Invalid && detailed, "the operator sees loreserver's text: {e:?}");
     assert_eq!(fake.state.lock().unwrap().protected.len(), 3);
-    forget(&pool, &[g, p]).await;
 }
 
 
@@ -1198,11 +1197,12 @@ fn with(mut q: PanelQuery, key: &str, value: &str) -> PanelQuery {
 #[tokio::test]
 async fn the_locks_tables_read_granted_locks_in_held_order_filtered_searched_and_paged() {
     let Some(pool) = migrated().await else { return };
+    let inserted = Inserted::new(&pool);
     let (g, other, p) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
     let name = format!("t9g-{}", to_hex(&g));
-    committed(&pool, &g, &name, true, &[(1, "main")]).await;
-    committed(&pool, &other, &format!("{name}-o"), true, &[]).await;
-    committed(&pool, &p, &name, false, &[]).await;
+    committed(&inserted, &g, &name, true, &[(1, "main")]).await;
+    committed(&inserted, &other, &format!("{name}-o"), true, &[]).await;
+    committed(&inserted, &p, &name, false, &[]).await;
     lock_at(&pool, &g, 1, 1, "Maps/new.umap", "p1", "now() - interval '1 hour'").await;
     lock_at(&pool, &g, 1, 2, "Maps/old.umap", "p2", "now() - interval '20 days'").await;
     lock_at(&pool, &g, 2, 3, "Docs/none.md", "p1", "NULL").await;
@@ -1256,16 +1256,16 @@ async fn the_locks_tables_read_granted_locks_in_held_order_filtered_searched_and
     let after = parse_lock_cursor(&lock_cursor_of(&last[0])).unwrap();
     assert!(admin_reads::locks(&mut conn, &scope, Some(&after), 2).await.unwrap().is_empty(), "past the timeless last");
     drop(conn);
-    forget(&pool, &[g, other, p]).await;
 }
 
 #[tokio::test]
 async fn force_unlock_prepares_from_the_row_and_sends_it_as_lore_locks_holds_it() {
     let Some(pool) = migrated().await else { return };
+    let inserted = Inserted::new(&pool);
     let (g, h) = (fresh_id(&pool).await, fresh_id(&pool).await);
     let name = format!("t9g-{}", to_hex(&g));
-    committed(&pool, &g, &name, true, &[(1, "main")]).await;
-    committed(&pool, &h, &format!("{name}-h"), true, &[]).await;
+    committed(&inserted, &g, &name, true, &[(1, "main")]).await;
+    committed(&inserted, &h, &format!("{name}-h"), true, &[]).await;
     lock_at(&pool, &g, 1, 1, "Maps/Big.umap", "p1", "now() - interval '20 days'").await;
     let fake = FakeLore::default();
     let admin = provider_over(&fake, pool.clone()).await;
@@ -1319,14 +1319,14 @@ async fn force_unlock_prepares_from_the_row_and_sends_it_as_lore_locks_holds_it(
     let e = admin.invoke(unlock(FORCE_UNLOCK, None, &item)).await.expect_err("PERMISSION_DENIED");
     assert_eq!(e.status, Status::Unavailable, "{e:?}");
     assert!(e.msg.contains("global admin role") && e.msg.contains("lore-bridge"), "names the role and the client: {e:?}");
-    forget(&pool, &[g, h]).await;
 }
 
 #[tokio::test]
 async fn force_unlock_of_a_lock_on_a_pending_repository_reads_as_already_released() {
     let Some(pool) = migrated().await else { return };
+    let inserted = Inserted::new(&pool);
     let g = fresh_id(&pool).await;
-    committed(&pool, &g, &format!("t9g-pending-{}", to_hex(&g)), false, &[(1, "main")]).await;
+    committed(&inserted, &g, &format!("t9g-pending-{}", to_hex(&g)), false, &[(1, "main")]).await;
     lock_at(&pool, &g, 1, 1, "Maps/Big.umap", "p1", "now() - interval '1 day'").await;
     let fake = FakeLore::default();
     let admin = provider_over(&fake, pool.clone()).await;
@@ -1341,16 +1341,16 @@ async fn force_unlock_of_a_lock_on_a_pending_repository_reads_as_already_release
     }
     assert!(fake.state.lock().unwrap().unlocked.is_empty(), "no Unlock reaches loreserver");
     assert!(fake.seen().iter().all(|s| s.method != "Unlock"));
-    forget(&pool, &[g]).await;
 }
 
 #[tokio::test]
 async fn force_unlock_of_a_selection_sends_the_held_locks_and_counts_the_rest() {
     let Some(pool) = migrated().await else { return };
+    let inserted = Inserted::new(&pool);
     let (g, h) = (fresh_id(&pool).await, fresh_id(&pool).await);
     let name = format!("t9k2-{}", to_hex(&g));
-    committed(&pool, &g, &name, true, &[(1, "main")]).await;
-    committed(&pool, &h, &format!("{name}-h"), true, &[]).await;
+    committed(&inserted, &g, &name, true, &[(1, "main")]).await;
+    committed(&inserted, &h, &format!("{name}-h"), true, &[]).await;
     lock_at(&pool, &g, 1, 1, "Maps/a.umap", "p1", "now() - interval '20 days'").await;
     lock_at(&pool, &g, 1, 2, "Maps/b.umap", "p2", "now() - interval '2 hours'").await;
     lock_at(&pool, &g, 1, 3, "Maps/c.umap", "p3", "now() - interval '3 hours'").await;
@@ -1453,7 +1453,6 @@ async fn force_unlock_of_a_selection_sends_the_held_locks_and_counts_the_rest() 
     let e = admin.invoke(invoke_set(FORCE_UNLOCK, None, denied)).await.expect_err("denied");
     assert_eq!(e.status, Status::Unavailable, "every send failed: {e:?}");
     assert!(e.msg.contains("global admin role"), "the first refusal keeps its role hint: {e:?}");
-    forget(&pool, &[g, h]).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -1940,9 +1939,10 @@ fn lore_roles() -> Vec<(String, Vec<String>)> {
 #[tokio::test]
 async fn the_access_tab_lists_the_repository_holders_with_their_role_and_its_actions() {
     let Some(pool) = migrated().await else { return };
+    let inserted = Inserted::new(&pool);
     let (g, p, unknown) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
-    committed(&pool, &g, &format!("t9h-{}", to_hex(&g)), true, &[]).await;
-    committed(&pool, &p, &format!("t9h-{}-p", to_hex(&g)), false, &[]).await;
+    committed(&inserted, &g, &format!("t9h-{}", to_hex(&g)), true, &[]).await;
+    committed(&inserted, &p, &format!("t9h-{}-p", to_hex(&g)), false, &[]).await;
     let (r, elsewhere) = (to_hex(&g), to_hex(&unknown));
     let mut grants = vec![
         (r.clone(), client("bridge"), "creator".to_string()),
@@ -1990,16 +1990,16 @@ async fn the_access_tab_lists_the_repository_holders_with_their_role_and_its_act
         let e = down.panel(on(&g, REPO_ACCESS)).await.expect_err("authz is down");
         assert_eq!(e.status, Status::Unavailable, "an unreachable authz never reads as no holders");
     }
-    forget(&pool, &[g, p]).await;
 }
 
 #[tokio::test]
 async fn add_change_and_remove_write_the_repository_grant_through_authz_with_no_loreserver() {
     let Some(pool) = migrated().await else { return };
+    let inserted = Inserted::new(&pool);
     let (g, p) = (fresh_id(&pool).await, fresh_id(&pool).await);
     let name = format!("t9a-{}", to_hex(&g));
-    committed(&pool, &g, &name, true, &[]).await;
-    committed(&pool, &p, &format!("{name}-p"), false, &[]).await;
+    committed(&inserted, &g, &name, true, &[]).await;
+    committed(&inserted, &p, &format!("{name}-p"), false, &[]).await;
     let r = to_hex(&g);
     let names = [("p1", "Ann#0001"), ("bridge", "Bridge service")];
     let authz = Arc::new(RoleAuthz {
@@ -2112,14 +2112,14 @@ async fn add_change_and_remove_write_the_repository_grant_through_authz_with_no_
         (Status::NotFound, "authz: unknown player p9"),
         "authz's refusal passes through"
     );
-    forget(&pool, &[g, p]).await;
 }
 
 #[tokio::test]
 async fn add_change_and_remove_refuse_a_holder_whose_role_is_not_the_one_shown_and_write_nothing() {
     let Some(pool) = migrated().await else { return };
+    let inserted = Inserted::new(&pool);
     let g = fresh_id(&pool).await;
-    committed(&pool, &g, &format!("t9c-{}", to_hex(&g)), true, &[]).await;
+    committed(&inserted, &g, &format!("t9c-{}", to_hex(&g)), true, &[]).await;
     let r = to_hex(&g);
     let authz = Arc::new(RoleAuthz {
         grants: vec![(r.clone(), player("p1"), "viewer".into())],
@@ -2168,7 +2168,6 @@ async fn add_change_and_remove_refuse_a_holder_whose_role_is_not_the_one_shown_a
     let admin = LoreAdmin::new(pool.clone(), access_over(refusing), None, None, None);
     let e = admin.invoke(act(ACCESS_REMOVE, Some(&as_lead), &[])).await.unwrap_err();
     assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, authzapi::RESOURCE_DROPPED), "another Conflict passes");
-    forget(&pool, &[g]).await;
 }
 
 #[test]
@@ -2219,10 +2218,11 @@ fn anon_names() -> HashMap<String, String> {
 #[tokio::test]
 async fn make_private_and_make_public_write_the_anonymous_viewer_grant_and_the_holders_leave_it_out() {
     let Some(pool) = migrated().await else { return };
+    let inserted = Inserted::new(&pool);
     let (g, h) = (fresh_id(&pool).await, fresh_id(&pool).await);
     let name = format!("t9v-{}", to_hex(&g));
-    committed(&pool, &g, &name, true, &[]).await;
-    committed(&pool, &h, &format!("{name}-h"), true, &[]).await;
+    committed(&inserted, &g, &name, true, &[]).await;
+    committed(&inserted, &h, &format!("{name}-h"), true, &[]).await;
     let (r, s) = (to_hex(&g), to_hex(&h));
     let authz = Arc::new(RoleAuthz {
         grants: vec![(r.clone(), client("anon"), "public-viewer".into()), (r.clone(), player("p1"), "lead".into())],
@@ -2264,17 +2264,17 @@ async fn make_private_and_make_public_write_the_anonymous_viewer_grant_and_the_h
     // Unconfigured, the same client is an ordinary holder.
     let plain = LoreAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None);
     assert_eq!(table(&plain.panel(on(&g, REPO_ACCESS)).await.unwrap()).page.total, Some(2));
-    forget(&pool, &[g, h]).await;
 }
 
 #[tokio::test]
 async fn a_visibility_write_on_a_changed_state_asks_to_reload_and_another_role_is_never_replaced() {
     let Some(pool) = migrated().await else { return };
+    let inserted = Inserted::new(&pool);
     let (g, h, k) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
     let name = format!("t9x-{}", to_hex(&g));
-    committed(&pool, &g, &name, true, &[]).await;
-    committed(&pool, &h, &format!("{name}-h"), true, &[]).await;
-    committed(&pool, &k, &format!("{name}-k"), true, &[]).await;
+    committed(&inserted, &g, &name, true, &[]).await;
+    committed(&inserted, &h, &format!("{name}-h"), true, &[]).await;
+    committed(&inserted, &k, &format!("{name}-k"), true, &[]).await;
     let r = to_hex(&g);
     let authz = Arc::new(RoleAuthz {
         grants: vec![(r.clone(), client("anon"), "public-viewer".into()), (to_hex(&h), client("anon"), "developer".into())],
@@ -2309,16 +2309,16 @@ async fn a_visibility_write_on_a_changed_state_asks_to_reload_and_another_role_i
         changed(admin.invoke(act(action, &h)).await.unwrap_err());
     }
     assert_eq!(authz.writes(), [format!("revoke {r} client:anon")]);
-    forget(&pool, &[g, h, k]).await;
 }
 
 #[tokio::test]
 async fn make_public_is_refused_while_public_viewer_is_missing_or_widened_and_make_private_still_works() {
     let Some(pool) = migrated().await else { return };
+    let inserted = Inserted::new(&pool);
     let (g, h) = (fresh_id(&pool).await, fresh_id(&pool).await);
     let name = format!("t9w-{}", to_hex(&g));
-    committed(&pool, &g, &name, true, &[]).await;
-    committed(&pool, &h, &format!("{name}-h"), true, &[]).await;
+    committed(&inserted, &g, &name, true, &[]).await;
+    committed(&inserted, &h, &format!("{name}-h"), true, &[]).await;
     let r = to_hex(&g);
     let widened: Vec<(String, Vec<String>)> = lore_roles()
         .into_iter()
@@ -2357,14 +2357,14 @@ async fn make_public_is_refused_while_public_viewer_is_missing_or_widened_and_ma
         assert!(matches!(made, InvokeOutcome::Ok { .. }), "{why}: {made:?}");
         assert_eq!(authz.writes(), [format!("revoke {r} client:anon")], "{why}");
     }
-    forget(&pool, &[g, h]).await;
 }
 
 #[tokio::test]
 async fn without_a_configured_or_known_anonymous_client_the_visibility_panel_offers_no_toggle() {
     let Some(pool) = migrated().await else { return };
+    let inserted = Inserted::new(&pool);
     let g = fresh_id(&pool).await;
-    committed(&pool, &g, &format!("t9y-{}", to_hex(&g)), true, &[]).await;
+    committed(&inserted, &g, &format!("t9y-{}", to_hex(&g)), true, &[]).await;
     let authz = Arc::new(RoleAuthz { roles: lore_roles(), names: anon_names(), ..RoleAuthz::default() });
     let act = InvokeCall { entity: Some(repo_ref(&g)), ..call(VISIBILITY_PUBLIC, &[]) };
 
@@ -2385,16 +2385,16 @@ async fn without_a_configured_or_known_anonymous_client_the_visibility_panel_off
     let body = ghost.panel(on(&g, REPO_VISIBILITY)).await.unwrap();
     let note = ("anonymous client missing".to_string(), Some((Tone::Warn, PUBLIC_CLIENT_MISSING.to_string())));
     assert_eq!(visibility_note(&body), note, "accounts no longer knows it");
-    forget(&pool, &[g]).await;
 }
 
 #[tokio::test]
 async fn the_repositories_table_reads_visibility_from_every_page_of_the_anonymous_client_s_grants() {
     let Some(pool) = migrated().await else { return };
+    let inserted = Inserted::new(&pool);
     let ids = [fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await];
     let prefix = format!("t9z-{}", to_hex(&ids[0]));
     for (i, id) in ids.iter().enumerate() {
-        committed(&pool, id, &format!("{prefix}-{i}"), true, &[]).await;
+        committed(&inserted, id, &format!("{prefix}-{i}"), true, &[]).await;
     }
     // Three public repositories, more than the fake's two grants a page; the fourth private.
     let grants = ids[..3].iter().map(|id| (to_hex(id), client("anon"), "public-viewer".to_string())).collect();
@@ -2411,7 +2411,6 @@ async fn the_repositories_table_reads_visibility_from_every_page_of_the_anonymou
     assert_eq!(shown(admin.panel(query.clone()).await.unwrap()), expect(3));
     let unset = LoreAdmin::new(pool.clone(), access_over(authz), None, None, None);
     assert_eq!(shown(unset.panel(query).await.unwrap()), expect(0), "unconfigured, every repository is private");
-    forget(&pool, &ids).await;
 }
 
 #[test]
@@ -2465,14 +2464,15 @@ fn repo_rows(body: &PanelBody) -> Vec<RepoRowView> {
 #[tokio::test]
 async fn the_player_repositories_tab_lists_names_the_wildcard_and_unknown_ids_across_pages() {
     let Some(pool) = migrated().await else { return };
+    let inserted = Inserted::new(&pool);
     let (mut g, mut p, mut u) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
     // Below every `ff…` filler whatever the draw, so the first page ends on the last filler.
     for id in [&mut g, &mut p, &mut u] {
         id[0] &= 0x7f;
     }
     let name = format!("t9r-{}", to_hex(&g));
-    committed(&pool, &g, &name, true, &[]).await;
-    committed(&pool, &p, &format!("{name}-p"), false, &[]).await;
+    committed(&inserted, &g, &name, true, &[]).await;
+    committed(&inserted, &p, &format!("{name}-p"), false, &[]).await;
     let (r, pending, unknown) = (to_hex(&g), to_hex(&p), to_hex(&u));
     let mut grants = vec![
         (r.clone(), player("p1"), "developer".to_string()),
@@ -2530,17 +2530,17 @@ async fn the_player_repositories_tab_lists_names_the_wildcard_and_unknown_ids_ac
         let e = down.panel(q).await.expect_err("authz is down");
         assert_eq!(e.status, Status::Unavailable, "an unreachable authz never reads as no repositories");
     }
-    forget(&pool, &[g, p]).await;
 }
 
 #[tokio::test]
 async fn add_repository_change_role_and_remove_write_the_players_grant_with_no_loreserver() {
     let Some(pool) = migrated().await else { return };
+    let inserted = Inserted::new(&pool);
     let (g, h, p) = (fresh_id(&pool).await, fresh_id(&pool).await, fresh_id(&pool).await);
     let name = format!("t9w-{}", to_hex(&g));
-    committed(&pool, &g, &name, true, &[]).await;
-    committed(&pool, &h, &format!("{name}-h"), true, &[]).await;
-    committed(&pool, &p, &format!("{name}-p"), false, &[]).await;
+    committed(&inserted, &g, &name, true, &[]).await;
+    committed(&inserted, &h, &format!("{name}-h"), true, &[]).await;
+    committed(&inserted, &p, &format!("{name}-p"), false, &[]).await;
     let (rg, rh) = (to_hex(&g), to_hex(&h));
     let authz = Arc::new(RoleAuthz {
         grants: vec![(rg.clone(), player("p1"), "viewer".into()), ("urc-*".into(), player("p1"), "repo-creator".into())],
@@ -2652,7 +2652,6 @@ async fn add_repository_change_role_and_remove_write_the_players_grant_with_no_l
     let down = LoreAdmin::new(pool.clone(), access_over(down_authz), None, None, None);
     let e = down.invoke(act(PLAYER_REPO_ADD, None, &[(FIELD_REPOSITORY, &rh), (FIELD_ROLE, "Lead")])).await.unwrap_err();
     assert_eq!(e.status, Status::Unavailable, "an unreachable authz");
-    forget(&pool, &[g, h, p]).await;
 }
 
 #[test]
@@ -2931,9 +2930,10 @@ fn verbs(entries: &[TimelineEntry]) -> Vec<&str> {
 #[tokio::test]
 async fn the_timelines_read_granted_events_newest_first_by_type_and_page_by_keyset() {
     let Some(pool) = migrated().await else { return };
+    let inserted = Inserted::new(&pool);
     let (g, p) = (fresh_id(&pool).await, fresh_id(&pool).await);
-    committed(&pool, &g, &format!("t9i-{}", to_hex(&g)), true, &[(1, "main")]).await;
-    committed(&pool, &p, &format!("t9i-{}", to_hex(&p)), false, &[]).await;
+    committed(&inserted, &g, &format!("t9i-{}", to_hex(&g)), true, &[(1, "main")]).await;
+    committed(&inserted, &p, &format!("t9i-{}", to_hex(&p)), false, &[]).await;
     let lock = "lore.lock_changed";
     summary_event(&pool, &g, None, "lore.repository_changed", "6 minutes", Some("p0"), r#"{"change":"registered"}"#)
         .await;
@@ -3034,7 +3034,6 @@ async fn the_timelines_read_granted_events_newest_first_by_type_and_page_by_keys
         edge.before = Some(format!("{at_us}.{}", i64::MAX));
         admin.panel(edge).await.unwrap_or_else(|e| panic!("the edge {at_us} reaches the query: {e:?}"));
     }
-    forget(&pool, &[g, p]).await;
 }
 
 #[tokio::test]
@@ -3271,9 +3270,10 @@ fn the_streams_panel_draws_running_degraded_and_down_rows_by_name() {
 #[tokio::test]
 async fn the_streams_panel_shows_only_the_leader_s_streams_by_repository_name() {
     let Some(pool) = migrated().await else { return };
+    let inserted = Inserted::new(&pool);
     let (named, unknown) = (fresh_id(&pool).await, fresh_id(&pool).await);
     let name = format!("t9j-{}", to_hex(&named));
-    committed(&pool, &named, &name, true, &[]).await;
+    committed(&inserted, &named, &name, true, &[]).await;
     let lead = Arc::new(Health::new(Duration::from_secs(60)));
     let admin = LoreAdmin::new(pool.clone(), unused_access(), None, None, None).leading_by(lead.clone());
 
@@ -3297,5 +3297,4 @@ async fn the_streams_panel_shows_only_the_leader_s_streams_by_repository_name() 
     want.sort();
     assert_eq!(names, want, "a repository with no granted row shows its id");
     assert!(status.items.iter().all(|i| i.state == ServiceState::Down));
-    forget_all(&pool, &[named, unknown]).await;
 }
