@@ -304,6 +304,25 @@ async fn a_diff_drops_linked_content_and_a_link_or_conflict_nested_under_a_mount
 }
 
 #[tokio::test]
+async fn a_diff_keeps_the_old_path_of_a_moved_mount_and_the_own_paths_of_a_hidden_conflict() {
+    let fake = FakeLore::default();
+    let moved = DiffChange { node_type: NodeType::Link as i32, path_from: "old/lib".to_string(), ..change_at("lib") };
+    let own = DiffChange { path_from: "Maps/Was.umap".to_string(), ..change_at("Maps/A.umap") };
+    let answers = vec![
+        partition(1, RepositoryId([9; 16])),
+        RevisionDiffResponse { payload: Some(Payload::Change(moved)) },
+        conflict(linked("lib/A.umap"), own),
+    ];
+    fake.state.lock().unwrap().diff = answers;
+    let lore = lore_at(fake.serve(None).await);
+
+    let diff = lore.diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), RevisionRef::Signature(sig("m3"))).await;
+    let diff = diff.unwrap();
+    assert_eq!((diff.links.len(), diff.conflicts.len(), diff.hidden_conflicts), (1, 0, 1));
+    assert_eq!(diff.other_paths, ["old/lib", "Maps/A.umap", "Maps/Was.umap"]);
+}
+
+#[tokio::test]
 async fn a_deleted_mount_is_no_mount_and_an_own_folder_added_at_its_path_is_kept() {
     // Lore walks a link replaced by an own folder as a delete and an add; the deleted link keeps its
     // LINK type and its index (revision.rs:978-981).

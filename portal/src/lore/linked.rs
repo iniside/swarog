@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 
-use lore_wire::lore::thin_client::v1::{DiffConflict, DiffPartition, NodeType};
+use lore_wire::lore::thin_client::v1::{DiffChange, DiffConflict, DiffPartition, NodeType};
 
 use super::RepositoryId;
 
@@ -90,13 +90,23 @@ impl Partitions {
     /// Whether `conflict` is dropped whole: a half that is no link lives in a linked repository, or
     /// a half that is a link lies under a mount already admitted. Half a conflict is not one.
     pub(crate) fn hides(&self, conflict: &DiffConflict) -> bool {
-        conflict.change_from.iter().chain(&conflict.change_to).any(|change| {
-            if change.node_type == NodeType::Link as i32 {
-                self.nested(&change.path)
-            } else {
-                is_linked(change.link_repository_index)
-            }
-        })
+        halves(conflict).any(|change| self.foreign(change))
+    }
+
+    /// The paths of this repository that `conflict`'s own halves name, each half's path and the path it moved
+    /// from, none empty: what a hidden conflict still changes here.
+    pub(crate) fn own_paths(&self, conflict: &DiffConflict) -> Vec<String> {
+        let own = halves(conflict).filter(|change| !self.foreign(change));
+        own.flat_map(|change| [&change.path, &change.path_from]).filter(|path| !path.is_empty()).cloned().collect()
+    }
+
+    /// Whether a conflict half lies outside this repository ([`Partitions::hides`]).
+    fn foreign(&self, change: &DiffChange) -> bool {
+        if change.node_type == NodeType::Link as i32 {
+            self.nested(&change.path)
+        } else {
+            is_linked(change.link_repository_index)
+        }
     }
 
     /// Whether `path` lies under a mount already admitted.
@@ -112,6 +122,10 @@ impl Partitions {
 }
 
 /// Whether `path` lies below `mount`.
-fn under(path: &str, mount: &str) -> bool {
+pub(crate) fn under(path: &str, mount: &str) -> bool {
     path.strip_prefix(mount).is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn halves(conflict: &DiffConflict) -> impl Iterator<Item = &DiffChange> {
+    conflict.change_from.iter().chain(&conflict.change_to)
 }

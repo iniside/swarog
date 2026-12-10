@@ -41,6 +41,9 @@ pub(crate) struct Diff {
     /// The conflicts dropped because a half lies in linked content ([`Partitions::hides`]): never
     /// shown, never counted against the cap, but a merge with one does not merge cleanly.
     pub(crate) hidden_conflicts: usize,
+    /// The paths of this repository the diff changes that no kept entry names: the path a link
+    /// mount moved from and the own halves of the hidden conflicts ([`Partitions::own_paths`]).
+    pub(crate) other_paths: Vec<String>,
 }
 
 impl Diff {
@@ -128,7 +131,7 @@ impl Lore {
     /// a link under a mount already seen (a nested link) and a conflict with either half hidden are
     /// dropped before they count ([`Partitions::admit`]): the portal shows no content of a linked
     /// repository, and half a conflict is not one. A dropped conflict is still counted in
-    /// [`Diff::hidden_conflicts`].
+    /// [`Diff::hidden_conflicts`] and its own paths in [`Diff::other_paths`].
     pub(crate) async fn diff(
         &self,
         repository: &RepositoryId,
@@ -169,7 +172,10 @@ impl Lore {
                 match answer.payload {
                     Some(Payload::Header(_)) | None => {}
                     Some(Payload::Partition(announcement)) => partitions.announce(&announcement),
-                    Some(Payload::Conflict(_)) if kind == Kind::Hidden => diff.hidden_conflicts += 1,
+                    Some(Payload::Conflict(conflict)) if kind == Kind::Hidden => {
+                        diff.hidden_conflicts += 1;
+                        diff.other_paths.extend(partitions.own_paths(&conflict));
+                    }
                     Some(Payload::Change(_)) if kind == Kind::Hidden => {}
                     Some(Payload::Change(_) | Payload::Conflict(_)) if full => {
                         // Dropping the stream cancels the call: the rest is never read.
@@ -178,6 +184,9 @@ impl Lore {
                     }
                     Some(Payload::Change(change)) if kind == Kind::Link => {
                         let action = change.action();
+                        if !change.path_from.is_empty() {
+                            diff.other_paths.push(change.path_from);
+                        }
                         let link = partitions.link(change.path, change.link_repository_index, change.tracking);
                         diff.links.push(LinkChange { link, action });
                     }

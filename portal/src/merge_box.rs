@@ -12,6 +12,7 @@ use crate::gateway::review::{MergeRequest, Reviewer};
 use crate::gateway::{Lock, LockPage, OpError, LOCK_PAGE};
 use crate::lore::browse::{not_found, Repo};
 use crate::lore::history::{Diff, RevisionRef, DIFF_CAP};
+use crate::lore::linked::under;
 use crate::lore::{BranchQuery, RepositoryId};
 use crate::pages::encode_path;
 use crate::pages_history::unhex;
@@ -62,16 +63,19 @@ impl Mergeability {
     }
 }
 
-/// The paths `diff` changes in this repository (changes, both halves of each conflict, link mounts), each without
-/// a leading `/`; `None` for a diff cut short, whose changed paths are not all known.
+/// The paths `diff` changes in this repository (changes and both halves of each conflict, with the paths they moved
+/// from, link mounts, the paths no kept entry names), each without a leading `/` and none empty; `None` for a diff
+/// cut short, whose changed paths are not all known.
 fn changed(diff: &Diff) -> Option<HashSet<String>> {
     if diff.cut {
         return None;
     }
     let conflicts = diff.conflicts.iter().flat_map(|conflict| conflict.change_from.iter().chain(&conflict.change_to));
-    let paths = diff.changes.iter().chain(conflicts).map(|change| change.path.as_str());
+    let entries = diff.changes.iter().chain(conflicts);
+    let entries = entries.flat_map(|change| [change.path.as_str(), change.path_from.as_str()]);
     let links = diff.links.iter().map(|change| change.link.path.as_str());
-    Some(paths.chain(links).map(|path| path.trim_start_matches('/').to_string()).collect())
+    let paths = entries.chain(links).chain(diff.other_paths.iter().map(String::as_str));
+    Some(paths.map(|path| path.trim_start_matches('/')).filter(|path| !path.is_empty()).map(str::to_string).collect())
 }
 
 /// What the box reads for an open merge request: mergeability, and the locks others hold on the source branch,
@@ -91,10 +95,14 @@ struct Held {
 }
 
 impl Held {
-    /// Keeps the locks on a path in `changed`; with no `changed`, keeps them all and says so.
+    /// Keeps the locks on a path in `changed` or under one (a changed directory or link mount); with no `changed`,
+    /// keeps them all and says so.
     fn on(mut self, changed: Option<&HashSet<String>>) -> Held {
         match changed {
-            Some(changed) => self.others.retain(|lock| changed.contains(lock.path.trim_start_matches('/'))),
+            Some(changed) => self.others.retain(|lock| {
+                let path = lock.path.trim_start_matches('/');
+                changed.contains(path) || changed.iter().any(|changed| under(path, changed))
+            }),
             None => self.whole_branch = true,
         }
         self
@@ -197,11 +205,16 @@ pub(crate) struct MergeBox {
     commands: Vec<Line>,
 }
 
-/// Whether `word` is one argument, unquoted and unchanged, in sh, cmd.exe and PowerShell, and never an option: ASCII
-/// letters, digits and `/ . _ -`, not empty and with no leading `-`.
+/// The words `lore branch merge` reads as its subcommand, not a branch (lore-client's `BranchMergeCommands` and
+/// clap's `help`); `lore branch switch` has no subcommand.
+const MERGE_SUBCOMMANDS: [&str; 8] = ["unresolve", "into", "start", "restart", "resolve", "abort", "conflicts", "help"];
+
+/// Whether `word` is one argument, unquoted and unchanged, in sh, cmd.exe and PowerShell, and never an option or a
+/// subcommand: ASCII letters, digits and `/ . _ -`, not empty, with no leading `-` and none of [`MERGE_SUBCOMMANDS`].
 fn shell_safe(word: &str) -> bool {
     !word.is_empty()
         && !word.starts_with('-')
+        && !MERGE_SUBCOMMANDS.contains(&word)
         && word.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'))
 }
 
@@ -210,13 +223,20 @@ fn command(text: String) -> Line {
 }
 
 /// The Lore client lines that merge `mr`, or with conflicts bring the target into the source first; a note in their
-/// place when a branch name is not [`shell_safe`]. Each branch follows `--`, so a name that is also a subcommand
-/// (`resolve`) stays a branch; a message is double-quoted, which reads the same in all three shells when it holds
+/// place when a branch name is not [`shell_safe`]. Each branch follows `--`, so a name that looks like an option stays
+/// a branch; a name that is a merge subcommand is refused all the same, since Windows PowerShell 5.1 may drop the
+/// `--`. A message is double-quoted, which reads the same in all three shells when it holds
 /// only safe characters and spaces.
 fn commands(mr: &MergeRequest, conflicts: bool) -> Vec<Line> {
     let (source, target) = (&mr.source_branch, &mr.target_branch);
     if !shell_safe(source) || !shell_safe(target) {
-        return vec![Line { text: "Quote the branch names for your shell.".to_string(), note: true }];
+        let named_like_a_subcommand = [source, target].iter().any(|name| MERGE_SUBCOMMANDS.contains(&name.as_str()));
+        let text = if named_like_a_subcommand {
+            "A branch is named like a Lore client subcommand: write these commands by hand."
+        } else {
+            "Quote the branch names for your shell."
+        };
+        return vec![Line { text: text.to_string(), note: true }];
     }
     if conflicts {
         return vec![
@@ -306,10 +326,13 @@ pub(crate) fn merge_box(
             shown.mergeable = "conflicts";
             shown.conflicts = paths;
             let least = if cut { "At least " } else { "" };
-            shown.conflicts_text = format!("{least}{} conflicts", plural(own, "file has", "files have"));
-            if linked > 0 {
-                shown.conflicts_text += &format!(", plus {linked} in linked content");
-            }
+            shown.conflicts_text = if own == 0 {
+                format!("{least}{} in linked content", plural(linked, "conflict", "conflicts"))
+            } else if linked > 0 {
+                format!("{least}{} conflicts, plus {linked} in linked content", plural(own, "file has", "files have"))
+            } else {
+                format!("{least}{} conflicts", plural(own, "file has", "files have"))
+            };
         }
         Mergeability::Unknown(why) => {
             shown.mergeable = "unknown";

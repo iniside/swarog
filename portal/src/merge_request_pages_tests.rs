@@ -628,7 +628,7 @@ async fn a_conflict_hidden_in_linked_content_is_never_clean() {
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let shown = merge_box(&body);
-    for text in [r#"Conflicts with <span class="ref">main</span>"#, "0 files have conflicts, plus 1 in linked content"] {
+    for text in [r#"Conflicts with <span class="ref">main</span>"#, "1 conflict in linked content"] {
         assert!(shown.contains(text), "{text} missing: {shown}");
     }
     assert!(!shown.contains("No conflicts") && !shown.contains("Ready to merge"), "a hidden conflict shown as clean: {shown}");
@@ -650,14 +650,22 @@ async fn changes_requested_heads_the_box_with_no_merge_commands() {
 }
 
 #[tokio::test]
-async fn a_branch_named_like_a_subcommand_follows_the_double_dash() {
+async fn each_branch_follows_the_double_dash_and_one_named_like_a_merge_subcommand_prints_a_note() {
     let f = fixture().await;
+    f.set(&f.mine, "source_branch", json!("Resolve"));
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = merge_box(&body);
+    let merge = format!("lore branch merge --message &quot;Merge request {}&quot; -- Resolve\n", f.mine);
+    assert!(shown.contains(&merge), "{merge} missing: {shown}");
+
     f.set(&f.mine, "source_branch", json!("resolve"));
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let shown = merge_box(&body);
-    let merge = format!("lore branch merge --message &quot;Merge request {}&quot; -- resolve\n", f.mine);
-    assert!(shown.contains(&merge), "{merge} missing: {shown}");
+    let note = "A branch is named like a Lore client subcommand: write these commands by hand.";
+    assert!(shown.contains(note), "{note} missing: {shown}");
+    assert!(!shown.contains("lore branch"), "{shown}");
 }
 
 #[tokio::test]
