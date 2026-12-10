@@ -164,11 +164,11 @@ struct FilesPage {
 }
 
 /// What was read for the page: the diff, both sides of its first files and whether it starts at a fork point.
-struct Compared {
+pub(crate) struct Compared {
     diff: Diff,
     reads: Vec<(pages_history::Read, pages_history::Read)>,
     late: bool,
-    forked: bool,
+    pub(crate) forked: bool,
 }
 
 /// The diff from the fork point (else the base head) to the source head and the content of its first [`MAX_DIFFS`]
@@ -188,13 +188,25 @@ async fn compare(
         Some(fork) => fork,
         None => unhex(&mr.base_head, "base head")?,
     };
+    compare_from(&repo, base, source, forked, deadline).await
+}
+
+/// The diff from `base` (the fork point when `forked`) to `source` and the content of its first [`MAX_DIFFS`] changed
+/// files, both sides each, read until `deadline`.
+pub(crate) async fn compare_from(
+    repo: &Repo<'_>,
+    base: Bytes,
+    source: Bytes,
+    forked: bool,
+    deadline: tokio::time::Instant,
+) -> Result<Compared, BrowseError> {
     let diff = repo.diff(RevisionRef::Signature(base), RevisionRef::Signature(source)).await?;
     // Collected first: a lazy iterator held across the awaits would make the handler not Send.
     let pairs: Vec<_> = pages_history::file_changes(&diff)
         .into_iter()
         .take(MAX_DIFFS)
         .map(|change| async {
-            tokio::join!(read(&repo, change.content_from.as_ref()), read(&repo, change.content_to.as_ref()))
+            tokio::join!(read(repo, change.content_from.as_ref()), read(repo, change.content_to.as_ref()))
         })
         .collect();
     let (reads, late) = gather(pairs, deadline).await;
@@ -206,10 +218,36 @@ fn unhex(text: &str, what: &str) -> Result<Bytes, BrowseError> {
 }
 
 /// The diffed files: each with its new and its old path (empty when it did not move), the line diffs and the counts.
-struct Built {
-    diffs: Diffs,
-    paths: Vec<(String, String)>,
-    count: usize,
+pub(crate) struct Built {
+    pub(crate) diffs: Diffs,
+    pub(crate) paths: Vec<(String, String)>,
+    pub(crate) count: usize,
+}
+
+/// What [`build`] makes of a [`Compared`]: the files, whether the content reads stopped at the deadline (`late`),
+/// whether the diff starts at a fork point and whether it was cut.
+pub(crate) struct Shown {
+    pub(crate) built: Built,
+    pub(crate) late: bool,
+    pub(crate) forked: bool,
+    pub(crate) cut: bool,
+}
+
+/// The line diffs of `compared`: CPU work bounded by [`DIFF_TIME`], off the runtime's worker threads.
+pub(crate) async fn build(compared: Compared) -> Result<Shown, BrowseError> {
+    let Compared { diff, reads, late, forked } = compared;
+    let cut = diff.cut;
+    let built = tokio::task::spawn_blocking(move || {
+        let changes = pages_history::file_changes(&diff);
+        let diffs = pages_history::diffs(&changes, &reads, Instant::now() + DIFF_TIME);
+        let paths = changes.iter().take(diffs.diffs.len()).map(|c| (c.path.clone(), c.path_from.clone())).collect();
+        Built { diffs, paths, count: changes.len() }
+    })
+    .await;
+    match built {
+        Ok(built) => Ok(Shown { built, late, forked, cut }),
+        Err(error) => Err(BrowseError::Failed(format!("the files page was not built: {error}"))),
+    }
 }
 
 /// The hunk and the row in it of the rendered row of `diff` that shows `line` of `side` ("old" or "new").
@@ -336,21 +374,7 @@ async fn render(
         }
     };
     let built = match compared {
-        Ok(Compared { diff, reads, late, forked }) => {
-            let cut = diff.cut;
-            // The line diffs are CPU work bounded by DIFF_TIME: off the runtime's worker threads.
-            let built = tokio::task::spawn_blocking(move || {
-                let changes = pages_history::file_changes(&diff);
-                let diffs = pages_history::diffs(&changes, &reads, Instant::now() + DIFF_TIME);
-                let paths = changes.iter().take(diffs.diffs.len()).map(|c| (c.path.clone(), c.path_from.clone())).collect();
-                Built { diffs, paths, count: changes.len() }
-            })
-            .await;
-            match built {
-                Ok(built) => Ok((built, late, forked, cut)),
-                Err(error) => Err(BrowseError::Failed(format!("the files page was not built: {error}"))),
-            }
-        }
+        Ok(compared) => build(compared).await,
         Err(error) => Err(error),
     };
     let threads = read_only_threads(&view.comments, &repo_href, now);
@@ -382,7 +406,7 @@ async fn render(
         more_comments: !view.next_cursor.is_empty(),
     };
     let model = match built {
-        Ok((Built { diffs: Diffs { diffs, files, added, removed }, paths, count }, late, forked, cut)) => {
+        Ok(Shown { built: Built { diffs: Diffs { diffs, files, added, removed }, paths, count }, late, forked, cut }) => {
             let mut sections: Vec<Section> = diffs
                 .into_iter()
                 .zip(&paths)

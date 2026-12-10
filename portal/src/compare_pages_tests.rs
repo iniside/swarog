@@ -1,0 +1,131 @@
+//! The compare page end to end over the fake loreserver: two branches with their mergeability, files and revisions,
+//! I8 on a conflicted and on a cut diff, a branch that is not there, the same branch twice, the picker, the encoded
+//! Swap and Create merge request links, and a repository the user cannot read.
+
+use axum::http::StatusCode;
+use lore_wire::lore::model::v1::{Branch, BranchPoint};
+use lore_wire::lore::thin_client::v1::revision_diff_response::Payload;
+use lore_wire::lore::thin_client::v1::{Action, DiffChange, NodeType, RevisionDiffResponse};
+use tonic::codegen::Bytes;
+
+use crate::lore::history::DIFF_CAP;
+use crate::merge_request_pages::tests::{change, conflict, fixture, sig, Fixture, OTHER, REPO};
+
+/// `text` as the templates write it into an attribute: `&` and `/` escaped.
+fn attr(text: &str) -> String {
+    text.replace('&', "&amp;").replace('/', "&#x2f;")
+}
+
+/// `name` (id `id`) at revision 5, forked from `main` at 2, over the revision chain 1..=5, its diff changing `src/a.txt`.
+async fn setup(name: &str) -> Fixture {
+    let f = fixture().await;
+    f.chain(1, 5);
+    let mut state = f.lore.state.lock().unwrap();
+    state.branches.push(Branch {
+        id: Bytes::from_static(b"topic-id"),
+        name: name.to_string(),
+        latest: sig(5),
+        stack: vec![BranchPoint { branch_id: Bytes::from_static(b"main-id"), revision_signature: sig(2) }],
+        ..Default::default()
+    });
+    state.diff = vec![file("src/a.txt")];
+    drop(state);
+    f
+}
+
+/// A file at `path` changed in place, its content unread.
+fn file(path: &str) -> RevisionDiffResponse {
+    let change = DiffChange { path: path.to_string(), action: Action::Keep as i32, node_type: NodeType::File as i32, ..Default::default() };
+    RevisionDiffResponse { payload: Some(Payload::Change(change)) }
+}
+
+impl Fixture {
+    async fn compare(&self, query: &str) -> (StatusCode, String) {
+        self.page(&format!("/r/{REPO}/compare?{query}")).await
+    }
+}
+
+#[tokio::test]
+async fn two_branches_show_a_clean_merge_their_files_and_the_revisions_since_the_fork() {
+    let f = setup("topic").await;
+    let (status, body) = f.compare("base=main&head=topic").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("No conflicts with"), "{body}");
+    assert!(body.contains(r#"<span class="path grow">src&#x2f;a.txt</span>"#), "{body}");
+    assert!(body.contains("Change 5") && body.contains("Change 3"), "{body}");
+    assert!(!body.contains("Change 2"), "the fork point is not the head's own revision: {body}");
+    assert!(!body.contains("fork point unknown"), "{body}");
+    let histories = f.lore.state.lock().unwrap().histories.clone();
+    assert_eq!(histories.len(), 1, "one history read");
+}
+
+#[tokio::test]
+async fn a_conflict_is_conflicts() {
+    let f = setup("topic").await;
+    f.lore.state.lock().unwrap().diff = vec![file("src/a.txt"), conflict("src/b.txt")];
+    let (status, body) = f.compare("base=main&head=topic").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("1 file has conflicts"), "{body}");
+    assert!(body.contains(r#"<span class="mono">src&#x2f;b.txt</span>"#), "{body}");
+    assert!(!body.contains("No conflicts with"), "{body}");
+}
+
+#[tokio::test]
+async fn a_cut_diff_is_unknown_never_clean() {
+    let f = setup("topic").await;
+    f.lore.state.lock().unwrap().diff = (0..=DIFF_CAP).map(|i| change(&format!("f{i}"))).collect();
+    let (status, body) = f.compare("base=main&head=topic").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Conflicts unknown: the comparison has more than 1,000 changes"), "{body}");
+    assert!(!body.contains("No conflicts with"), "{body}");
+    assert!(body.contains("the diff was cut at"), "{body}");
+}
+
+#[tokio::test]
+async fn an_unknown_head_branch_is_a_notice_with_no_comparison() {
+    let f = setup("topic").await;
+    let (status, body) = f.compare("base=main&head=nope").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#"There is no branch named <span class="mono">nope</span>"#), "{body}");
+    assert!(!body.contains("Merge status") && !body.contains("Create merge request"), "{body}");
+    assert!(f.lore.state.lock().unwrap().histories.is_empty(), "no reads past the branches");
+}
+
+#[tokio::test]
+async fn the_same_branch_twice_is_nothing_to_compare() {
+    let f = setup("topic").await;
+    let (status, body) = f.compare("base=topic&head=topic").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("there is nothing to compare"), "{body}");
+    assert!(!body.contains("Merge status") && !body.contains("Create merge request"), "{body}");
+}
+
+#[tokio::test]
+async fn swap_and_create_links_carry_both_names_encoded_with_the_default_branch_as_base() {
+    let name = "feature/x y&z";
+    let f = setup(name).await;
+    let (status, body) = f.compare("head=feature%2Fx+y%26z").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let swap = attr(&format!("/r/{REPO}/compare?base=feature%2Fx+y%26z&head=main"));
+    assert!(body.contains(&format!(r#"<a class="btn" href="{swap}">Swap</a>"#)), "{body}");
+    let create = attr(&format!("/r/{REPO}/mr/new?base=main&head=feature%2Fx+y%26z"));
+    assert!(body.contains(&format!(r#"href="{create}">Create merge request</a>"#)), "{body}");
+    assert!(body.contains("feature&#x2f;x y&amp;z"), "the name is escaped: {body}");
+}
+
+#[tokio::test]
+async fn no_head_is_a_branch_picker() {
+    let f = setup("topic").await;
+    let (status, body) = f.compare("").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let pick = attr(&format!("/r/{REPO}/compare?base=main&head=topic"));
+    assert!(body.contains(&format!(r#"href="{pick}">topic</a>"#)), "{body}");
+    assert!(!body.contains("Merge status") && !body.contains("Swap</a>"), "{body}");
+}
+
+#[tokio::test]
+async fn an_unreadable_repository_is_not_found() {
+    let f = setup("topic").await;
+    let (status, body) = f.page(&format!("/r/{OTHER}/compare?base=main&head=topic")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}

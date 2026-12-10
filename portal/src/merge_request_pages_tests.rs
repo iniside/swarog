@@ -399,7 +399,7 @@ fn merge_box(body: &str) -> &str {
     &body[at..]
 }
 
-fn conflict(path: &str) -> RevisionDiffResponse {
+pub(crate) fn conflict(path: &str) -> RevisionDiffResponse {
     let change = || DiffChange { path: path.to_string(), ..Default::default() };
     RevisionDiffResponse { payload: Some(Payload::Conflict(DiffConflict { change_from: Some(change()), change_to: Some(change()) })) }
 }
@@ -693,7 +693,7 @@ pub(crate) fn sig_hex(n: u8) -> String {
 
 impl Fixture {
     /// Revisions `from..=to` in the fake's graph, each the first parent of the next, `from` with no parent.
-    fn chain(&self, from: u8, to: u8) {
+    pub(crate) fn chain(&self, from: u8, to: u8) {
         let mut state = self.lore.state.lock().unwrap();
         for n in from..=to {
             let revision = ListedRevision {

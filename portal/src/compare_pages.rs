@@ -1,0 +1,216 @@
+//! The compare page, `GET /r/{id}/compare?base=&head=`: what merging branch `head` into branch `base` would bring.
+//! Both names resolve to their branches' latest revisions here in the portal (the wire names revisions by signature);
+//! the page shows whether `head` merges into `base` cleanly (I8: a cut or failed diff is unknown, any conflict,
+//! linked content's included, is conflicts), the files changed since `head` forked from `base` (from `base`'s latest
+//! without a fork point, and the page says so) and `head`'s revisions since then. A missing `base` is the
+//! repository's default branch; a missing `head` is a branch picker. A branch that is not there or a read that
+//! failed is a notice on the page, never an error page; only a repository the user cannot read is.
+
+use std::sync::Arc;
+
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Path, Query, State};
+use axum::response::Response;
+use axum::routing::get;
+use axum::{Extension, Router};
+use lore_wire::lore::model::v1::Branch;
+use serde::{Deserialize, Serialize};
+
+use crate::browse_pages::{failed, now_ms, open_counting, page, user};
+use crate::history_pages::READS_TIME;
+use crate::lore::browse::{BrowseError, Repo};
+use crate::lore::history::Count;
+use crate::lore::BranchQuery;
+use crate::merge_box::{merge_diff, Mergeability, Mergeable, Unknown};
+use crate::merge_request_files::{build, compare_from, Built, Shown};
+use crate::merge_request_pages::query_value;
+use crate::merge_request_revisions::{fork_of, rows, source_history, Row};
+use crate::pages_history::{Diffs, FileDiff, FileRow, DIFF_CAP_LABEL, MAX_DIFFS};
+use crate::session::Session;
+use crate::views::User;
+use crate::Portal;
+
+pub(crate) fn routes() -> Router<Arc<Portal>> {
+    Router::new().route("/r/{id}/compare", get(view))
+}
+
+/// The two branch names; an empty one is missing.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CompareParams {
+    base: String,
+    head: String,
+}
+
+/// A branch the page links to from its picker.
+#[derive(Serialize)]
+struct Pick {
+    name: String,
+    href: String,
+}
+
+/// Whether `head` merges into `base`, as `templates/mergeability.html` draws it.
+#[derive(Serialize)]
+struct Merge {
+    target: String,
+    #[serde(flatten)]
+    mergeable: Mergeable,
+}
+
+#[derive(Default, Serialize)]
+struct ComparePage {
+    title: String,
+    user: Option<User>,
+    repo_name: String,
+    repo_href: String,
+    base: String,
+    head: String,
+    /// Why a side shows no branch: "missing" when the repository has no branch of that name, "failed" when it could
+    /// not be read; empty when it was read.
+    base_notice: &'static str,
+    head_notice: &'static str,
+    /// No head was named: the branches to compare with `base`.
+    picker: Option<Vec<Pick>>,
+    /// The repository lists more branches than the picker shows.
+    picker_cut: bool,
+    /// `base` and `head` name the same branch.
+    same: bool,
+    swap: String,
+    /// The merge request form for these branches, when both were read and differ.
+    create: String,
+    /// Both branches were read and differ: the page shows the comparison.
+    compared: bool,
+    merge: Option<Merge>,
+    /// The diff could not be read: the page says so in place of the files.
+    files_failed: bool,
+    /// `head` has no fork point from `base`: the diff starts at `base`'s latest revision.
+    fork_unknown: bool,
+    count: usize,
+    added: usize,
+    removed: usize,
+    files: Vec<FileRow>,
+    sections: Vec<FileDiff>,
+    undiffed: usize,
+    late: bool,
+    max_diffs: usize,
+    cut: bool,
+    cap: &'static str,
+    /// The history could not be read: the page says so in place of the revisions.
+    history_failed: bool,
+    rows: Vec<Row>,
+    /// How many revisions the page lists: "3", or "100+" when the walk had more.
+    revisions: String,
+}
+
+/// The branch named `name`, or the notice its side shows.
+fn resolved(read: Result<Branch, BrowseError>, name: &str) -> Result<Branch, &'static str> {
+    match read {
+        Ok(branch) => Ok(branch),
+        Err(BrowseError::NotFound) => Err("missing"),
+        Err(error) => {
+            tracing::warn!("the branch {name:?} could not be read: {error}");
+            Err("failed")
+        }
+    }
+}
+
+async fn view(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(id): Path<String>,
+    params: Result<Query<CompareParams>, QueryRejection>,
+) -> Response {
+    let CompareParams { base, head } = params.map(|Query(params)| params).unwrap_or_default();
+    let opened = match open_counting(&portal, Some(&session), &id, false).await {
+        Ok(opened) => opened,
+        Err(error) => return failed(&portal, Some(&session), &error),
+    };
+    let base = if base.is_empty() { opened.default_branch.name.clone() } else { base };
+    let view = opened.view(&portal);
+    let repo_href = view.href;
+    let href = |base: &str, head: &str| format!("{repo_href}/compare?base={}&head={}", query_value(base), query_value(head));
+    let mut model = ComparePage {
+        title: format!("Compare · {}", view.name),
+        user: user(Some(&session)),
+        repo_name: view.name,
+        swap: if head.is_empty() { String::new() } else { href(&head, &base) },
+        max_diffs: MAX_DIFFS,
+        cap: DIFF_CAP_LABEL,
+        ..ComparePage::default()
+    };
+    if head.is_empty() {
+        let branches = opened.branches.entries.iter().filter(|branch| branch.name != base);
+        model.picker = Some(branches.map(|branch| Pick { name: branch.name.clone(), href: href(&base, &branch.name) }).collect());
+        model.picker_cut = opened.branches.cut;
+    } else if head == base {
+        model.same = true;
+    } else {
+        let repo = &opened.repo;
+        let (base_read, head_read) =
+            tokio::join!(repo.branch(BranchQuery::Name(base.clone())), repo.branch(BranchQuery::Name(head.clone())));
+        match (resolved(base_read, &base), resolved(head_read, &head)) {
+            (Ok(target), Ok(source)) => {
+                model.create = format!("{repo_href}/mr/new?base={}&head={}", query_value(&base), query_value(&head));
+                model = compared(repo, &target, &source, &repo_href, model).await;
+            }
+            (target, source) => {
+                model.base_notice = target.err().unwrap_or("");
+                model.head_notice = source.err().unwrap_or("");
+            }
+        }
+    }
+    let model = ComparePage { base, head, repo_href, ..model };
+    page(&portal, "compare.html", &model)
+}
+
+/// `model` with the comparison of `source` into `target`: the mergeability diff, the files diff with its content reads
+/// and one history read, all at once, each failing alone.
+async fn compared(repo: &Repo<'_>, target: &Branch, source: &Branch, repo_href: &str, model: ComparePage) -> ComparePage {
+    let deadline = tokio::time::Instant::now() + READS_TIME;
+    let fork = fork_of(source, target);
+    let forked = fork.is_some();
+    let from = fork.clone().unwrap_or_else(|| target.latest.clone());
+    let files = async { build(compare_from(repo, from, source.latest.clone(), forked, deadline).await?).await };
+    let (merged, files, history) = tokio::join!(
+        merge_diff(repo, target.latest.clone(), source.latest.clone()),
+        files,
+        source_history(repo, Some(source), source.latest.clone(), fork),
+    );
+    let mergeability = match merged {
+        Ok(diff) => Mergeability::of(&diff),
+        Err(error) => {
+            tracing::warn!("the mergeability of {:?} into {:?} could not be read: {error}", source.name, target.name);
+            Mergeability::Unknown(Unknown::Failed)
+        }
+    };
+    let model = ComparePage {
+        compared: true,
+        fork_unknown: !forked,
+        merge: Some(Merge { target: target.name.clone(), mergeable: Mergeable::from(mergeability) }),
+        ..model
+    };
+    let model = match history {
+        Ok(history) => {
+            let revisions = Count { revisions: history.revisions.len(), more: history.more }.label();
+            ComparePage { rows: rows(&history, repo_href, now_ms()), revisions, ..model }
+        }
+        Err(error) => {
+            tracing::warn!("the revisions of {:?} could not be read: {error}", source.name);
+            ComparePage { history_failed: true, ..model }
+        }
+    };
+    match files {
+        Ok(Shown { built: Built { diffs: Diffs { diffs, files, added, removed }, count, .. }, late, cut, .. }) => {
+            let undiffed = count.saturating_sub(diffs.len());
+            ComparePage { count, added, removed, files, sections: diffs, undiffed, late, cut, ..model }
+        }
+        Err(error) => {
+            tracing::warn!("the diff of {:?} from {:?} could not be read: {error}", source.name, target.name);
+            ComparePage { files_failed: true, ..model }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "compare_pages_tests.rs"]
+mod tests;

@@ -28,7 +28,7 @@
       <div class="panel" aria-label="Revisions">
         <div class="panel-head"><b>{{ count }} revisions</b>{% if fork_unknown %}<span class="dim"> · fork point unknown, listed from the source head</span>{% else %}<span class="dim"> · since <span class="ref">{{ head.source }}</span> forked from <span class="ref">{{ head.target }}</span></span>{% endif %}</div>
         {%- for row in rows %}
-        <div class="rev-row"><span class="mono dim">#{{ row.number }}</span><a class="grow" href="{{ row.href }}">{{ row.message }}</a><span class="user-cell"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ row.initials }}</span>{{ row.author }}</span><span class="dim">{{ row.when }}</span></div>
+        {%- include "revision-row.html" %}
         {%- else %}
         <div class="rev-row dim">No revisions since the fork point.</div>
         {%- endfor %}

@@ -140,7 +140,7 @@ fn conflicts_text(own: usize, linked: usize, cut: bool) -> String {
     let paths = if own == 0 { Vec::new() } else { vec!["a".to_string()] };
     let mergeability = Mergeability::Conflicts { paths, own, linked, cut };
     let reads = Reads { mergeability, locks: None };
-    merge_box(&open("feature", "main"), &[], "", Some(reads), "/r", |at| at.to_string()).conflicts_text
+    merge_box(&open("feature", "main"), &[], "", Some(reads), "/r", |at| at.to_string()).mergeable.conflicts_text
 }
 
 #[test]

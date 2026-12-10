@@ -7,6 +7,7 @@
 mod assets;
 mod auth;
 mod browse_pages;
+mod compare_pages;
 mod config;
 mod gateway;
 mod history_pages;
@@ -133,6 +134,10 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
         )
         .merge(
             merge_request_files::routes()
+                .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
+        )
+        .merge(
+            compare_pages::routes()
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
         )
         .merge(auth::routes::routes())

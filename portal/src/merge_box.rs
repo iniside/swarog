@@ -10,7 +10,7 @@ use tonic::codegen::Bytes;
 
 use crate::gateway::review::{MergeRequest, Reviewer};
 use crate::gateway::{Lock, LockPage, OpError, LOCK_PAGE};
-use crate::lore::browse::{not_found, Repo};
+use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{Diff, RevisionRef, DIFF_CAP};
 use crate::lore::linked::under;
 use crate::lore::{BranchQuery, RepositoryId};
@@ -45,7 +45,7 @@ pub(crate) enum Mergeability {
 
 impl Mergeability {
     /// The one place the box decides I8.
-    fn of(diff: &Diff) -> Mergeability {
+    pub(crate) fn of(diff: &Diff) -> Mergeability {
         if diff.conflicts.is_empty() && diff.hidden_conflicts == 0 {
             return if diff.cut { Mergeability::Unknown(Unknown::Cut) } else { Mergeability::Clean };
         }
@@ -121,7 +121,7 @@ async fn mergeability(
         let source = unhex(&mr.source_head).ok_or_else(|| not_found(format_args!("source head {:?} is not hex", mr.source_head)))?;
         let repo = Repo::open(portal, Some(session), repository, Instant::now()).await?;
         let target = repo.branch(BranchQuery::Name(mr.target_branch.clone())).await?;
-        repo.diff(RevisionRef::Signature(target.latest), RevisionRef::Signature(Bytes::from(source))).await
+        merge_diff(&repo, target.latest, Bytes::from(source)).await
     };
     match read.await {
         Ok(diff) => (Mergeability::of(&diff), changed(&diff)),
@@ -130,6 +130,12 @@ async fn mergeability(
             (Mergeability::Unknown(Unknown::Failed), None)
         }
     }
+}
+
+/// The diff whose conflicts say whether `source` merges into the target branch whose head is `target`: from the target
+/// head to the source head, read as is (I8 is [`Mergeability::of`]).
+pub(crate) async fn merge_diff(repo: &Repo<'_>, target: Bytes, source: Bytes) -> Result<Diff, BrowseError> {
+    repo.diff(RevisionRef::Signature(target), RevisionRef::Signature(source)).await
 }
 
 /// The first page of the locks on the source branch, less those `session`'s user holds.
@@ -192,10 +198,8 @@ pub(crate) struct MergeBox {
     when: String,
     revision: Option<String>,
     revision_short: String,
-    mergeable: &'static str,
-    unknown: &'static str,
-    conflicts: Vec<String>,
-    conflicts_text: String,
+    #[serde(flatten)]
+    mergeable: Mergeable,
     approvals: Check,
     approved: Vec<String>,
     changes: Vec<String>,
@@ -203,6 +207,42 @@ pub(crate) struct MergeBox {
     held: Vec<HeldRow>,
     held_more: bool,
     commands: Vec<Line>,
+}
+
+/// What `templates/mergeability.html` draws of a [`Mergeability`]: `mergeable` is `clean`, `conflicts` or `unknown`
+/// (empty: not read), `unknown` why (`cut` or `failed`).
+#[derive(Default, Serialize)]
+pub(crate) struct Mergeable {
+    mergeable: &'static str,
+    unknown: &'static str,
+    conflicts: Vec<String>,
+    conflicts_text: String,
+}
+
+impl From<Mergeability> for Mergeable {
+    fn from(mergeability: Mergeability) -> Mergeable {
+        match mergeability {
+            Mergeability::Clean => Mergeable { mergeable: "clean", ..Mergeable::default() },
+            Mergeability::Conflicts { paths, own, linked, cut } => {
+                let least = if cut { "At least " } else { "" };
+                let conflicts_text = if own == 0 {
+                    format!("{least}{} in linked content", plural(linked, "conflict", "conflicts"))
+                } else if linked > 0 {
+                    format!("{least}{} conflicts, plus {linked} in linked content", plural(own, "file has", "files have"))
+                } else {
+                    format!("{least}{} conflicts", plural(own, "file has", "files have"))
+                };
+                Mergeable { mergeable: "conflicts", unknown: "", conflicts: paths, conflicts_text }
+            }
+            Mergeability::Unknown(why) => {
+                let unknown = match why {
+                    Unknown::Cut => "cut",
+                    Unknown::Failed => "failed",
+                };
+                Mergeable { mergeable: "unknown", unknown, ..Mergeable::default() }
+            }
+        }
+    }
 }
 
 /// The words `lore branch merge` reads as its subcommand, not a branch (lore-client's `BranchMergeCommands` and
@@ -284,10 +324,7 @@ pub(crate) fn merge_box(
         when: String::new(),
         revision: None,
         revision_short: String::new(),
-        mergeable: "",
-        unknown: "",
-        conflicts: Vec::new(),
-        conflicts_text: String::new(),
+        mergeable: Mergeable::default(),
         approvals: Check { class: if approved.is_empty() { "muted" } else { "ok" }, text: approvals.to_string() },
         approved,
         changes,
@@ -320,28 +357,7 @@ pub(crate) fn merge_box(
         return shown;
     };
     let conflicts = matches!(mergeability, Mergeability::Conflicts { .. });
-    match mergeability {
-        Mergeability::Clean => shown.mergeable = "clean",
-        Mergeability::Conflicts { paths, own, linked, cut } => {
-            shown.mergeable = "conflicts";
-            shown.conflicts = paths;
-            let least = if cut { "At least " } else { "" };
-            shown.conflicts_text = if own == 0 {
-                format!("{least}{} in linked content", plural(linked, "conflict", "conflicts"))
-            } else if linked > 0 {
-                format!("{least}{} conflicts, plus {linked} in linked content", plural(own, "file has", "files have"))
-            } else {
-                format!("{least}{} conflicts", plural(own, "file has", "files have"))
-            };
-        }
-        Mergeability::Unknown(why) => {
-            shown.mergeable = "unknown";
-            shown.unknown = match why {
-                Unknown::Cut => "cut",
-                Unknown::Failed => "failed",
-            };
-        }
-    }
+    shown.mergeable = Mergeable::from(mergeability);
     let locked = match locks {
         None => {
             let text = "The locks on the source branch could not be read right now.".to_string();
@@ -381,7 +397,7 @@ pub(crate) fn merge_box(
         ("conflicts", "err")
     } else if changes_requested {
         ("changes", "err")
-    } else if shown.mergeable == "unknown" {
+    } else if shown.mergeable.mergeable == "unknown" {
         ("unknown", "warn")
     } else if locked {
         ("locked", "warn")

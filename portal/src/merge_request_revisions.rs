@@ -30,8 +30,9 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
     Router::new().route("/r/{id}/mr/{mr}/revisions", get(view))
 }
 
+/// One revision as `templates/revision-row.html` draws it.
 #[derive(Serialize)]
-struct Row {
+pub(crate) struct Row {
     number: u64,
     message: String,
     href: String,
@@ -78,9 +79,7 @@ pub(crate) async fn fork_point(repo: &Repo<'_>, mr: &MergeRequest) -> ForkPoint 
         repo.branch(BranchQuery::Name(mr.target_branch.clone())),
     );
     let fork = match (&source, &target) {
-        (Ok(source), Ok(target)) => {
-            source.stack.first().filter(|fork| fork.branch_id == target.id).map(|fork| fork.revision_signature.clone())
-        }
+        (Ok(source), Ok(target)) => fork_of(source, target),
         (source, target) => {
             if let Err(error) = source {
                 tracing::warn!("the source branch of merge request {} could not be read: {error}", mr.id);
@@ -94,20 +93,46 @@ pub(crate) async fn fork_point(repo: &Repo<'_>, mr: &MergeRequest) -> ForkPoint 
     ForkPoint { source: source.ok(), fork }
 }
 
+/// Where `source` forked from `target`: its first stack entry when that entry is `target`.
+pub(crate) fn fork_of(source: &Branch, target: &Branch) -> Option<Bytes> {
+    source.stack.first().filter(|fork| fork.branch_id == target.id).map(|fork| fork.revision_signature.clone())
+}
+
+/// One page of the first-parent history from `head`: back to `fork` when there is one, else along `source` (when it was
+/// read) as far as it reaches.
+pub(crate) async fn source_history(repo: &Repo<'_>, source: Option<&Branch>, head: Bytes, fork: Option<Bytes>) -> Result<History, BrowseError> {
+    let query = HistoryQuery {
+        branch: if fork.is_some() { None } else { source.map(|branch| branch.id.clone()) },
+        source: Some(head),
+        target: fork,
+        limit: HISTORY_PAGE,
+    };
+    repo.history(query).await
+}
+
+/// The rows of `history`, each linking its revision under `repo_href`; `now` dates them.
+pub(crate) fn rows(history: &History, repo_href: &str, now: u64) -> Vec<Row> {
+    history
+        .revisions
+        .iter()
+        .map(|revision| Row {
+            number: revision.number,
+            message: first_line(&revision.commit_message).to_string(),
+            href: format!("{repo_href}/rev/{}", hex(&revision.id)),
+            author: revision.created_by.clone(),
+            initials: initials(&revision.created_by),
+            when: ago(revision.timestamp, now),
+        })
+        .collect()
+}
+
 /// The source's history from its head: the fork point, then one history read.
 async fn walk(portal: &Portal, session: &Session, repository: RepositoryId, mr: &MergeRequest) -> Result<Walk, BrowseError> {
     let head = unhex(&mr.source_head).ok_or_else(|| not_found(format_args!("source head {:?} is not hex", mr.source_head)))?;
     let repo = Repo::open(portal, Some(session), repository, Instant::now()).await?;
     let ForkPoint { source, fork } = fork_point(&repo, mr).await;
     let forked = fork.is_some();
-    let query = HistoryQuery {
-        // Without a fork point the walk goes from the source head along the source branch, as far as it reaches.
-        branch: if forked { None } else { source.map(|branch| branch.id) },
-        source: Some(Bytes::from(head)),
-        target: fork,
-        limit: HISTORY_PAGE,
-    };
-    Ok(Walk { history: repo.history(query).await?, forked })
+    Ok(Walk { history: source_history(&repo, source.as_ref(), Bytes::from(head), fork).await?, forked })
 }
 
 async fn view(
@@ -126,18 +151,7 @@ async fn view(
     let walked = walk(&portal, &session, repository, mr).await;
     let (rows, count, fork_unknown, failed) = match walked {
         Ok(Walk { history, forked }) => {
-            let rows = history
-                .revisions
-                .iter()
-                .map(|revision| Row {
-                    number: revision.number,
-                    message: first_line(&revision.commit_message).to_string(),
-                    href: format!("{repo_href}/rev/{}", hex(&revision.id)),
-                    author: revision.created_by.clone(),
-                    initials: initials(&revision.created_by),
-                    when: ago(revision.timestamp, now),
-                })
-                .collect();
+            let rows = rows(&history, &repo_href, now);
             let count = Count { revisions: history.revisions.len(), more: history.more }.label();
             (rows, count, !forked, false)
         }

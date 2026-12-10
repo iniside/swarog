@@ -1,0 +1,2 @@
+{#- One revision of a list, `row` (`merge_request_revisions::Row`); the page styles `.rev-row`. #}
+<div class="rev-row"><span class="mono dim">#{{ row.number }}</span><a class="grow" href="{{ row.href }}">{{ row.message }}</a><span class="user-cell"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ row.initials }}</span>{{ row.author }}</span><span class="dim">{{ row.when }}</span></div>
