@@ -12,6 +12,9 @@
           <h1>Repositories</h1>
           <div class="muted">{% if user %}{{ count }} {{ "repository" if count == 1 else "repositories" }} you can access in {{ deployment or "—" }}. Access is set by a lead in Swarog Admin.{% else %}{{ count }} public {{ "repository" if count == 1 else "repositories" }} in {{ deployment or "—" }}. <a href="/login">Sign in</a> to see the private ones you have access to.{% endif %}</div>
         </div>
+        {%- if user %}
+        <a class="btn primary" href="/new">New repository</a>
+        {%- endif %}
       </div>
       {%- if cut %}
       <div class="banner warn">Only the first {{ cap }} repositories are shown: the list was cut at {{ cap }}.</div>

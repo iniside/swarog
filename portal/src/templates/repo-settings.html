@@ -1,0 +1,24 @@
+{% extends "repo.html" %}
+{% block crumb_tail %}<span class="cur">Settings</span>{% endblock %}
+{% block body %}
+      <div class="grid g-21">
+        <div class="stack"></div>
+        <div class="stack">
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title" style="color: var(--err)">Danger zone</div></div>
+            <div class="panel-body">
+              {%- if error %}
+              <div class="banner err" style="margin-bottom: 12px"><div class="grow">{{ error }}</div></div>
+              {%- endif %}
+              <form class="form" method="post" action="{{ repo.href }}/delete">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <div class="muted">Deleting a repository removes its files, history and members for everyone. This cannot be undone.</div>
+                <label class="fl" for="dn">Type <span class="mono">{{ repo.name }}</span> to confirm</label>
+                <div><input id="dn" name="confirm_name" class="input mono" style="width: 100%" placeholder="{{ repo.name }}" value="{{ confirm }}"></div>
+                <div class="form-actions"><button class="btn danger" type="submit">Delete repository</button></div>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+{% endblock %}

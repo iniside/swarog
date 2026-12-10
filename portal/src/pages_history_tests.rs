@@ -36,6 +36,7 @@ fn repo(n: u8, name: &str) -> ListedRepository {
         description: "game".to_string(),
         default_branch: "main".to_string(),
         public: false,
+        actions: Vec::new(),
     }
 }
 

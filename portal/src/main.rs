@@ -12,6 +12,7 @@ mod gateway;
 mod history_pages;
 mod limiter;
 mod lore;
+mod manage_pages;
 mod markdown;
 mod pages;
 mod pages_history;
@@ -108,6 +109,10 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .merge(browse)
+        .merge(
+            manage_pages::routes()
+                .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
+        )
         .merge(auth::routes::routes())
         .merge(assets::routes())
         .layer(middleware::from_fn(security_headers))

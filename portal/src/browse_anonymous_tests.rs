@@ -224,7 +224,7 @@ async fn a_failing_list_token_gives_an_anonymous_visitor_the_error_page() {
 
 fn listed(n: u8, public: bool) -> ListedRepository {
     let id = RepositoryId([n; 16]);
-    ListedRepository { id, name: format!("r{n}"), description: String::new(), default_branch: "main".into(), public }
+    ListedRepository { id, name: format!("r{n}"), description: String::new(), default_branch: "main".into(), public, actions: Vec::new() }
 }
 
 #[test]

@@ -248,7 +248,7 @@ struct Logout {
 }
 
 /// Whether `a` and `b` are equal, in a time that depends only on their lengths.
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 

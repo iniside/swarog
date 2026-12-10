@@ -1,0 +1,284 @@
+//! The management routes end to end over the fake issuer, the fake loreserver and the fake gateway:
+//! the New repository page and its create, the Settings tab drawn only for a holder of `admin` or
+//! `owner`, the delete, each POST refused without the session's CSRF token, and each op refusal
+//! rendered on its form.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::body::{to_bytes, Body};
+use axum::extract::connect_info::MockConnectInfo;
+use axum::http::{header, Request, StatusCode};
+use axum::response::Response;
+use axum::Router;
+use lore_wire::lore::model::v1::{Branch, Repository};
+use tonic::codegen::Bytes;
+use tower::ServiceExt as _;
+
+use crate::auth::Timeouts;
+use crate::config;
+use crate::fake_gateway::{FakeGateway, CREATED_ID};
+use crate::fake_issuer::{FakeIssuer, HANDLE};
+use crate::lore::fake_lore::FakeLore;
+use crate::session::{random_token, Login, Session, SESSION_COOKIE};
+use crate::{router, Portal};
+
+const REPO: &str = "0123456789abcdef0123456789abcdef";
+
+/// A fake loreserver holding repository `REPO`, named `game`, with branch `main`.
+fn lore() -> FakeLore {
+    let fake = FakeLore::default();
+    let mut state = fake.state.lock().unwrap();
+    let id: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&REPO[i * 2..i * 2 + 2], 16).unwrap()).collect();
+    state.repositories = vec![Repository {
+        id: Bytes::from(id),
+        name: "game".to_string(),
+        default_branch_name: "main".to_string(),
+        ..Default::default()
+    }];
+    state.branches = vec![Branch {
+        id: Bytes::from_static(b"main-id"),
+        name: "main".to_string(),
+        latest: Bytes::from_static(&[1; 32]),
+        ..Default::default()
+    }];
+    drop(state);
+    fake
+}
+
+struct Fixture {
+    app: Router,
+    cookie: String,
+    session: Arc<Session>,
+    gateway: FakeGateway,
+    _issuer: FakeIssuer,
+}
+
+/// The portal over the fakes, a session signed in there, and the gateway, whose `lore.list`
+/// answers `actions` on every repository.
+async fn fixture(actions: &[&str]) -> Fixture {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    let addr = fake.serve(None).await;
+    let gateway = FakeGateway::over(&fake);
+    gateway.state.lock().unwrap().actions = Some(actions.iter().map(|a| a.to_string()).collect());
+    let gateway_addr = gateway.serve().await;
+    let mut vars = crate::tests::complete();
+    vars.insert(config::ISSUER, issuer.issuer.to_string());
+    vars.insert(config::LORE_GRPC_URL, format!("http://{addr}"));
+    vars.insert(config::GATEWAY_URL, format!("http://{gateway_addr}"));
+    let portal = Arc::new(Portal::new(crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap());
+    let now = Instant::now();
+    let expires = now + Duration::from_secs(900);
+    let login = Login { access_token: issuer.mint_login(), refresh_token: None, expires };
+    let cookie = random_token();
+    let session = Session::new(HANDLE.to_string(), login);
+    portal.sessions.insert(cookie.clone(), session.clone(), expires, now);
+    let app = router(portal).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
+    Fixture { app, cookie, session, gateway, _issuer: issuer }
+}
+
+impl Fixture {
+    async fn send(&self, request: Request<Body>) -> Response {
+        self.app.clone().oneshot(request).await.unwrap()
+    }
+
+    async fn get(&self, path: &str) -> Response {
+        let request = Request::get(path).header(header::COOKIE, format!("{SESSION_COOKIE}={}", self.cookie));
+        self.send(request.body(Body::empty()).unwrap()).await
+    }
+
+    async fn post(&self, path: &str, form: &str) -> Response {
+        let request = Request::post(path)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(header::COOKIE, format!("{SESSION_COOKIE}={}", self.cookie));
+        self.send(request.body(Body::from(form.to_string())).unwrap()).await
+    }
+
+    /// `form` with the session's CSRF token in front.
+    fn signed(&self, form: &str) -> String {
+        format!("csrf={}&{form}", self.session.csrf)
+    }
+
+    /// The paths the gateway was called on, `lore.list` left out.
+    fn writes(&self) -> Vec<crate::fake_gateway::Call> {
+        self.gateway.calls().into_iter().filter(|c| c.path != "/lore/repositories/list").collect()
+    }
+}
+
+async fn body(response: Response) -> String {
+    let bytes = to_bytes(response.into_body(), 1 << 22).await.unwrap();
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+/// `href` as minijinja escapes it in an attribute.
+fn escaped(href: &str) -> String {
+    href.replace('/', "&#x2f;")
+}
+
+fn location(response: &Response) -> &str {
+    response.headers().get(header::LOCATION).unwrap().to_str().unwrap()
+}
+
+#[tokio::test]
+async fn the_list_has_the_new_repository_button_and_the_form_posts_the_sessions_csrf_token() {
+    let f = fixture(&["read"]).await;
+    let list = body(f.get("/").await).await;
+    assert!(list.contains(r#"<a class="btn primary" href="/new">New repository</a>"#), "{list}");
+
+    let response = f.get("/new").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = body(response).await;
+    assert!(page.contains(r#"<form class="form" method="post" action="/new">"#), "{page}");
+    assert!(page.contains(&format!(r#"name="csrf" value="{}""#, f.session.csrf)), "{page}");
+    assert!(page.contains("Create repository") && page.contains(r#"value="private" checked"#), "{page}");
+}
+
+#[tokio::test]
+async fn the_new_repository_page_without_a_session_goes_to_sign_in() {
+    let f = fixture(&["read"]).await;
+    let response = f.send(Request::get("/new").body(Body::empty()).unwrap()).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&response), "/login?next=%2Fnew");
+}
+
+#[tokio::test]
+async fn a_create_without_the_csrf_token_is_refused_and_calls_no_op() {
+    let f = fixture(&["read"]).await;
+    for form in ["name=game2&visibility=private".to_string(), "csrf=wrong&name=game2".to_string()] {
+        let response = f.post("/new", &form).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{form}");
+    }
+    assert!(f.writes().is_empty(), "{:?}", f.writes());
+}
+
+#[tokio::test]
+async fn a_create_calls_the_op_as_the_user_and_goes_to_the_new_repository() {
+    let f = fixture(&["read"]).await;
+    let response = f.post("/new", &f.signed("name=game2&description=the+second&visibility=public")).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&response), format!("/r/{CREATED_ID}"));
+    let writes = f.writes();
+    assert_eq!(writes.len(), 1, "{writes:?}");
+    assert_eq!(writes[0].path, "/lore/repositories");
+    assert_eq!(writes[0].body, serde_json::json!({ "name": "game2", "description": "the second", "public": true }));
+    let bearer = f.session.login.lock().await.access_token.clone();
+    assert_eq!(writes[0].bearer.as_deref(), Some(format!("Bearer {bearer}").as_str()));
+}
+
+#[tokio::test]
+async fn each_create_refusal_is_its_banner_on_the_form_with_the_values_sent() {
+    let cases = [
+        (StatusCode::CONFLICT, "lore: a repository of that name already exists", "private",
+         r#"A repository named <span class="mono">game2</span> already exists."#),
+        (StatusCode::BAD_REQUEST, "lore: malformed repository name", "public",
+         "Name may contain only lowercase letters, digits and dashes."),
+        (StatusCode::BAD_REQUEST, "Anonymous browsing is not configured", "public",
+         "Public repositories are not available on this server."),
+        (StatusCode::BAD_REQUEST, "lore: malformed repository description", "private",
+         "lore: malformed repository description"),
+        (StatusCode::FORBIDDEN, "lore: may not register a repository", "private",
+         "You are not allowed to create repositories."),
+        (StatusCode::SERVICE_UNAVAILABLE, "no loreserver", "private",
+         "Repository creation is unavailable right now. Try again later."),
+    ];
+    for (status, reason, visibility, banner) in cases {
+        let f = fixture(&["read"]).await;
+        f.gateway.state.lock().unwrap().write_status = Some((status, reason.to_string()));
+        let response = f.post("/new", &f.signed(&format!("name=game2&description=keep+me&visibility={visibility}"))).await;
+        assert_eq!(response.status(), status, "{reason}");
+        let page = body(response).await;
+        assert!(page.contains(&format!(r#"<div class="banner err"><div class="grow">{banner}</div></div>"#)), "{reason}: {page}");
+        assert!(page.contains(r#"value="game2""#) && page.contains(r#"value="keep me""#), "{page}");
+        assert!(page.contains(&format!(r#"value="{visibility}" checked"#)), "{page}");
+    }
+}
+
+#[tokio::test]
+async fn a_public_create_left_private_is_the_warning_naming_the_new_repository() {
+    let f = fixture(&["read"]).await;
+    f.gateway.state.lock().unwrap().note = "The repository was created but stays private: no role".to_string();
+    let response = f.post("/new", &f.signed("name=game2&visibility=public")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = body(response).await;
+    let warning = format!(
+        r#"<div class="banner warn"><div class="grow">Repository <a class="mono" href="{}">game2</a> was created but could not be made public. It stays private. Change it in its Settings.</div></div>"#,
+        escaped(&format!("/r/{CREATED_ID}"))
+    );
+    assert!(page.contains(&warning), "{page}");
+}
+
+#[tokio::test]
+async fn the_settings_tab_is_hidden_and_refused_for_a_caller_without_admin_or_owner() {
+    let f = fixture(&["read", "write"]).await;
+    let page = body(f.get(&format!("/r/{REPO}/branches")).await).await;
+    assert!(page.contains("Branches"), "{page}");
+    assert!(!page.contains("/settings"), "{page}");
+    assert_eq!(f.get(&format!("/r/{REPO}/settings")).await.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn the_settings_tab_shows_the_danger_zone_to_an_admin_or_an_owner() {
+    for action in ["admin", "owner"] {
+        let f = fixture(&["read", action]).await;
+        let href = escaped(&format!("/r/{REPO}"));
+        let page = body(f.get(&format!("/r/{REPO}/branches")).await).await;
+        assert!(page.contains(&format!(r#"<a class="tab" href="{href}/settings">Settings</a>"#)), "{page}");
+        let response = f.get(&format!("/r/{REPO}/settings")).await;
+        assert_eq!(response.status(), StatusCode::OK, "{action}");
+        let page = body(response).await;
+        assert!(page.contains(&format!(r#"<a class="tab on" href="{href}/settings">Settings</a>"#)), "{page}");
+        assert!(page.contains("Danger zone"), "{page}");
+        assert!(page.contains(&format!(r#"<form class="form" method="post" action="{href}/delete">"#)), "{page}");
+        assert!(page.contains(&format!(r#"name="csrf" value="{}""#, f.session.csrf)), "{page}");
+        assert!(page.contains(r#"Type <span class="mono">game</span> to confirm"#), "{page}");
+    }
+}
+
+#[tokio::test]
+async fn a_delete_without_the_csrf_token_is_refused_and_calls_no_op() {
+    let f = fixture(&["read", "owner"]).await;
+    let response = f.post(&format!("/r/{REPO}/delete"), "confirm_name=game").await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(f.writes().is_empty(), "{:?}", f.writes());
+}
+
+#[tokio::test]
+async fn a_delete_calls_the_op_with_the_typed_name_and_goes_back_to_the_list() {
+    let f = fixture(&["read", "owner"]).await;
+    let response = f.post(&format!("/r/{REPO}/delete"), &f.signed("confirm_name=game")).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&response), "/");
+    let writes = f.writes();
+    assert_eq!(writes.len(), 1, "{writes:?}");
+    assert_eq!(writes[0].path, format!("/lore/repositories/{REPO}/delete"));
+    assert_eq!(writes[0].body, serde_json::json!({ "confirm_name": "game" }));
+}
+
+#[tokio::test]
+async fn each_delete_refusal_is_its_banner_on_the_settings_tab() {
+    let cases = [
+        (StatusCode::BAD_REQUEST, "lore: confirm_name does not match the repository name",
+         "Type the repository name exactly to delete it."),
+        (StatusCode::FORBIDDEN, "lore: may not unregister the repository",
+         "You are not allowed to delete this repository."),
+    ];
+    for (status, reason, banner) in cases {
+        let f = fixture(&["read", "admin"]).await;
+        f.gateway.state.lock().unwrap().write_status = Some((status, reason.to_string()));
+        let response = f.post(&format!("/r/{REPO}/delete"), &f.signed("confirm_name=gmae")).await;
+        assert_eq!(response.status(), status, "{reason}");
+        let page = body(response).await;
+        assert!(page.contains(&format!(r#"<div class="grow">{banner}</div>"#)), "{reason}: {page}");
+        assert!(page.contains(r#"value="gmae""#), "{page}");
+    }
+}
+
+#[tokio::test]
+async fn a_delete_the_op_finds_unavailable_is_the_retry_page() {
+    let f = fixture(&["read", "owner"]).await;
+    f.gateway.state.lock().unwrap().write_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    let response = f.post(&format!("/r/{REPO}/delete"), &f.signed("confirm_name=game")).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+}

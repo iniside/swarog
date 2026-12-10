@@ -1,0 +1,42 @@
+{% extends "shell.html" %}
+{% block head %}
+  <style>
+    .small { font-size: 12px; }
+  </style>
+{% endblock %}
+{% block crumbs %}<a href="/">Repositories</a><span class="sep">/</span><span class="cur">New repository</span>{% endblock %}
+{% block content %}
+      <div class="page-head">
+        <div class="grow">
+          <h1>New repository</h1>
+          <div class="sub">In {{ deployment or "—" }}. You become its owner.</div>
+        </div>
+      </div>
+      <div class="grid g-21">
+        <div class="stack">
+          {%- if banner %}
+          <div class="banner {{ banner.class }}"><div class="grow">{{ banner.lead }}{% if banner.name %}{% if banner.href %}<a class="mono" href="{{ banner.href }}">{{ banner.name }}</a>{% else %}<span class="mono">{{ banner.name }}</span>{% endif %}{% endif %}{{ banner.tail }}</div></div>
+          {%- endif %}
+          <div class="panel">
+            <div class="panel-body">
+              <form class="form" method="post" action="/new">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <label class="fl" for="rn">Name</label>
+                <div><input id="rn" name="name" class="input mono" style="width: 100%" value="{{ name }}" required><div class="help">Lowercase letters, digits and dashes.</div></div>
+                <label class="fl" for="rd">Description</label>
+                <div><input id="rd" name="description" class="input" style="width: 100%" value="{{ description }}"></div>
+                <label class="fl">Visibility</label>
+                <div class="stack" style="gap: 8px">
+                  <label class="row" style="gap: 8px"><input type="radio" name="visibility" value="private"{% if not public %} checked{% endif %}><span class="badge plain">Private</span><span class="dim small">Only people you add can see it.</span></label>
+                  <label class="row" style="gap: 8px"><input type="radio" name="visibility" value="public"{% if public %} checked{% endif %}><span class="badge info">Public</span><span class="dim small">Anyone can browse it, signed in or not. Only members can push.</span></label>
+                </div>
+                <div class="form-actions">
+                  <a class="btn" href="/">Cancel</a>
+                  <button class="btn primary" type="submit">Create repository</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+{% endblock %}

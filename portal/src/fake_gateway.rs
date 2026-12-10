@@ -1,12 +1,13 @@
-//! A fake Swarog gateway in-process: `POST /lore/repositories/list` over loopback HTTP/1, answering
+//! A fake Swarog gateway in-process over loopback HTTP/1: `POST /lore/repositories/list` answering
 //! the repositories of a fake loreserver's state (`repositories`, the signed-in user's) as `lore.list`
-//! pages. It records each call's path, `X-Api-Key`, bearer and body, and can answer every call with
-//! one status instead.
+//! pages, `POST /lore/repositories` (`lore.create`) and `POST /lore/repositories/{id}/delete`
+//! (`lore.delete`). It records each call's path, `X-Api-Key`, bearer and body, and can answer every
+//! call, or only the writes, with one status instead.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
-use axum::extract::State as Extract;
+use axum::extract::{Path, State as Extract};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
@@ -32,6 +33,12 @@ pub(crate) struct State {
     pub(crate) status: Option<(StatusCode, String)>,
     /// The most repositories one page holds, below the request's `limit`; 0 is no bound of its own.
     pub(crate) page: usize,
+    /// The caller's actions on every listed repository; none set answers `["read"]`.
+    pub(crate) actions: Option<Vec<String>>,
+    /// Every create and delete answers this status, with `body` as its text.
+    pub(crate) write_status: Option<(StatusCode, String)>,
+    /// A create's `note`.
+    pub(crate) note: String,
     pub(crate) calls: Vec<Call>,
 }
 
@@ -53,7 +60,11 @@ impl FakeGateway {
 
     /// Serves the fake on a loopback port.
     pub(crate) async fn serve(&self) -> SocketAddr {
-        let app = Router::new().route("/lore/repositories/list", post(list)).with_state(self.clone());
+        let app = Router::new()
+            .route("/lore/repositories/list", post(list))
+            .route("/lore/repositories", post(create))
+            .route("/lore/repositories/{id}/delete", post(delete))
+            .with_state(self.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
@@ -63,18 +74,66 @@ impl FakeGateway {
     }
 }
 
-async fn list(Extract(fake): Extract<FakeGateway>, headers: HeaderMap, Json(body): Json<serde_json::Value>) -> Response {
+/// Records the call to `path`: the status every call answers, if set.
+fn record(
+    fake: &FakeGateway,
+    path: String,
+    headers: &HeaderMap,
+    body: &serde_json::Value,
+) -> Option<(StatusCode, String)> {
     let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let call = Call {
-        path: "/lore/repositories/list".to_string(),
+        path,
         api_key: text(API_KEY_HEADER),
         bearer: text(header::AUTHORIZATION.as_str()),
         body: body.clone(),
     };
-    let (status, page) = {
-        let mut state = fake.state.lock().unwrap();
-        state.calls.push(call);
-        (state.status.clone(), state.page)
+    let mut state = fake.state.lock().unwrap();
+    state.calls.push(call);
+    state.status.clone()
+}
+
+/// The repository id every create answers.
+pub(crate) const CREATED_ID: &str = "00112233445566778899aabbccddeeff";
+
+async fn create(
+    Extract(fake): Extract<FakeGateway>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let status = record(&fake, "/lore/repositories".to_string(), &headers, &body);
+    let state = fake.state.lock().unwrap();
+    if let Some((status, text)) = status.or_else(|| state.write_status.clone()) {
+        return (status, text).into_response();
+    }
+    let created = serde_json::json!({
+        "id": CREATED_ID,
+        "name": body["name"],
+        "public": body["public"].as_bool().unwrap_or(false) && state.note.is_empty(),
+        "note": state.note,
+    });
+    (StatusCode::CREATED, Json(created)).into_response()
+}
+
+async fn delete(
+    Extract(fake): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let status = record(&fake, format!("/lore/repositories/{id}/delete"), &headers, &body);
+    let write_status = fake.state.lock().unwrap().write_status.clone();
+    if let Some((status, text)) = status.or(write_status) {
+        return (status, text).into_response();
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn list(Extract(fake): Extract<FakeGateway>, headers: HeaderMap, Json(body): Json<serde_json::Value>) -> Response {
+    let status = record(&fake, "/lore/repositories/list".to_string(), &headers, &body);
+    let (page, actions) = {
+        let state = fake.state.lock().unwrap();
+        (state.page, state.actions.clone().unwrap_or_else(|| vec!["read".to_string()]))
     };
     if let Some((status, text)) = status {
         return (status, text).into_response();
@@ -96,7 +155,7 @@ async fn list(Extract(fake): Extract<FakeGateway>, headers: HeaderMap, Json(body
     let end = (start + limit).min(ids.len());
     let repositories: Vec<_> = ids[start.min(end)..end]
         .iter()
-        .map(|(id, name)| serde_json::json!({ "id": id, "name": name, "actions": ["read"] }))
+        .map(|(id, name)| serde_json::json!({ "id": id, "name": name, "actions": actions }))
         .collect();
     let next = if end < ids.len() { end.to_string() } else { String::new() };
     Json(serde_json::json!({ "repositories": repositories, "next": next })).into_response()

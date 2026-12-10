@@ -145,6 +145,11 @@ pub(crate) async fn open<'a>(
 }
 
 impl Opened<'_> {
+    /// Whether the caller holds `admin` or `owner` on the repository.
+    pub(crate) fn manages(&self) -> bool {
+        self.listed.manages()
+    }
+
     pub(crate) fn view(&self, portal: &Portal) -> RepoView {
         RepoView::new(&self.listed, &self.branches, &portal.config.clone_host)
     }

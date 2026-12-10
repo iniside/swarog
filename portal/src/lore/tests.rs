@@ -145,6 +145,7 @@ async fn the_list_carries_its_token_and_no_partition() {
         description: "the game".to_string(),
         default_branch: "main".to_string(),
         public: false,
+        actions: Vec::new(),
     };
     assert_eq!(listed.entries, vec![game], "an id that is not 16 bytes is skipped");
     assert!(!listed.cut);

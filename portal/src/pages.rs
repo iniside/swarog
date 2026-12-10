@@ -12,7 +12,7 @@ use crate::lore::{ListedRepository, Listing, Tree, TreeEntry, LISTING_CAP};
 use crate::views::{initials, User};
 
 /// The page templates, registered next to the shell and the sign-in page.
-pub(crate) const TEMPLATES: [(&str, &str); 10] = [
+pub(crate) const TEMPLATES: [(&str, &str); 12] = [
     ("repositories.html", include_str!("templates/repositories.html")),
     ("repo.html", include_str!("templates/repo.html")),
     ("repo-files.html", include_str!("templates/repo-files.html")),
@@ -23,6 +23,8 @@ pub(crate) const TEMPLATES: [(&str, &str); 10] = [
     ("revision.html", include_str!("templates/revision.html")),
     ("branches.html", include_str!("templates/branches.html")),
     ("state.html", include_str!("templates/state.html")),
+    ("repo-new.html", include_str!("templates/repo-new.html")),
+    ("repo-settings.html", include_str!("templates/repo-settings.html")),
 ];
 
 /// `bytes` as "412 B", "0.4 KB", "96.4 MB", "412 MB".
@@ -129,6 +131,8 @@ pub(crate) struct RepoView {
     public: bool,
     branches: String,
     clone: String,
+    /// The caller holds `admin` or `owner` there: the Settings tab is drawn.
+    settings: bool,
 }
 
 impl RepoView {
@@ -142,6 +146,7 @@ impl RepoView {
             public: repo.public,
             branches: if branches.cut { format!("{count}+") } else { count.to_string() },
             clone: format!("lore clone lore://{clone_host}/{}", repo.name),
+            settings: repo.manages(),
         }
     }
 }

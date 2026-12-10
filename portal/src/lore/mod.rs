@@ -122,6 +122,16 @@ pub(crate) struct ListedRepository {
     pub(crate) default_branch: String,
     /// The anonymous client may read it too (its row says Public).
     pub(crate) public: bool,
+    /// The caller's lore actions there as `lore.list` answered them; empty on a row only
+    /// loreserver listed (the public list, a repository's own record).
+    pub(crate) actions: Vec<String>,
+}
+
+impl ListedRepository {
+    /// Whether the caller holds `admin` or `owner` there: the Settings tab is theirs.
+    pub(crate) fn manages(&self) -> bool {
+        self.actions.iter().any(|action| action == "admin" || action == "owner")
+    }
 }
 
 /// Which folder `RevisionTree` reads: the direct children of `path_prefix` (the root when unset)
@@ -243,6 +253,7 @@ impl Lore {
                     description: repository.description,
                     default_branch: repository.default_branch_name,
                     public: false,
+                    actions: Vec::new(),
                 };
                 if !listed.keep(entry) {
                     break;
@@ -269,6 +280,7 @@ impl Lore {
                 description: found.description,
                 default_branch: found.default_branch_name,
                 public: false,
+                actions: Vec::new(),
             })
         })
         .await

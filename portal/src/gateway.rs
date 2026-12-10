@@ -19,8 +19,9 @@ pub(crate) const API_KEY_HEADER: &str = "x-api-key";
 /// The `limit` of one `lore.list` page: the op's own clamp.
 pub(crate) const LIST_PAGE: u32 = 100;
 
-/// The longest part of a 409's body an [`OpError::Conflict`] keeps.
-const CONFLICT_TEXT: usize = 200;
+/// The longest part of a 400's or a 409's body an [`OpError::Invalid`] or [`OpError::Conflict`]
+/// keeps.
+const REASON_TEXT: usize = 200;
 
 /// Why an op gave no answer.
 #[derive(Debug, thiserror::Error)]
@@ -34,6 +35,9 @@ pub(crate) enum OpError {
     /// 404: no such repository for this user, or none at all.
     #[error("not found (404)")]
     NotFound,
+    /// 400, with the start of the answer's body (the op's reason).
+    #[error("invalid (400): {0}")]
+    Invalid(String),
     /// 409, with the start of the answer's body (the op's reason).
     #[error("conflict (409): {0}")]
     Conflict(String),
@@ -73,6 +77,17 @@ struct RepositoryPage {
 struct Repository {
     id: String,
     name: String,
+    actions: Vec<String>,
+}
+
+/// The answer of `lore.create`.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Created {
+    /// 32 lowercase hex digits.
+    pub(crate) id: String,
+    pub(crate) name: String,
+    /// Empty unless the repository stayed private against the request.
+    pub(crate) note: String,
 }
 
 impl Gateway {
@@ -95,8 +110,14 @@ impl Gateway {
     }
 
     /// Calls the op at `path` (relative to the gateway, no leading `/`) with `body`, as the user
-    /// whose access token is `bearer`.
+    /// whose access token is `bearer`, and decodes its answer.
     async fn call<T: DeserializeOwned>(&self, path: &str, bearer: &str, body: &serde_json::Value) -> Result<T, OpError> {
+        let response = self.send(path, bearer, body).await?;
+        response.json::<T>().await.map_err(|e| OpError::Failed(format!("{path}: {e}")))
+    }
+
+    /// Calls the op at `path` as [`Gateway::call`] does; a success answer's body is not read.
+    async fn send(&self, path: &str, bearer: &str, body: &serde_json::Value) -> Result<reqwest::Response, OpError> {
         let url = self.base.join(path).map_err(|e| OpError::Failed(format!("the op path {path}: {e}")))?;
         let mut authorization = HeaderValue::from_str(&format!("Bearer {bearer}"))
             .map_err(|_| OpError::Failed("the session's access token is not a header value".to_string()))?;
@@ -111,15 +132,19 @@ impl Gateway {
             .await?;
         let status = response.status();
         if status.is_success() {
-            return response.json::<T>().await.map_err(|e| OpError::Failed(format!("{path}: {e}")));
+            return Ok(response);
         }
         Err(match status {
             StatusCode::UNAUTHORIZED => OpError::Unauthorized,
             StatusCode::FORBIDDEN => OpError::Forbidden,
             StatusCode::NOT_FOUND => OpError::NotFound,
+            StatusCode::BAD_REQUEST => {
+                let text = response.text().await.unwrap_or_default();
+                OpError::Invalid(text.chars().take(REASON_TEXT).collect())
+            }
             StatusCode::CONFLICT => {
                 let text = response.text().await.unwrap_or_default();
-                OpError::Conflict(text.chars().take(CONFLICT_TEXT).collect())
+                OpError::Conflict(text.chars().take(REASON_TEXT).collect())
             }
             StatusCode::SERVICE_UNAVAILABLE => OpError::Unavailable(format!("{path} answered {status}")),
             other => OpError::Failed(format!("{path} answered {other}")),
@@ -147,6 +172,7 @@ impl Gateway {
                     description: String::new(),
                     default_branch: String::new(),
                     public: false,
+                    actions: repository.actions,
                 };
                 if !listing.keep(entry) {
                     return Ok(listing);
@@ -159,6 +185,27 @@ impl Gateway {
         }
         listing.cut = true;
         Ok(listing)
+    }
+
+    /// Creates the repository `name` (`lore.create`) as the user whose access token is `bearer`;
+    /// `public` asks that it be readable without signing in.
+    pub(crate) async fn create(
+        &self,
+        bearer: &str,
+        name: &str,
+        description: &str,
+        public: bool,
+    ) -> Result<Created, OpError> {
+        let body = serde_json::json!({ "name": name, "description": description, "public": public });
+        self.call("lore/repositories", bearer, &body).await
+    }
+
+    /// Deletes the repository `id` (`lore.delete`) as the user whose access token is `bearer`;
+    /// `confirm_name` is the name the user typed.
+    pub(crate) async fn delete(&self, bearer: &str, id: &RepositoryId, confirm_name: &str) -> Result<(), OpError> {
+        let path = format!("lore/repositories/{}/delete", id.hex());
+        let body = serde_json::json!({ "confirm_name": confirm_name });
+        self.send(&path, bearer, &body).await.map(drop)
     }
 }
 
