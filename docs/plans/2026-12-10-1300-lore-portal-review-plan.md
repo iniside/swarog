@@ -81,8 +81,10 @@ test rollout at a time (`safe-verification`), commit `(lore-portal-review step N
 signature, a wire type or an event payload updates, in that step, so every gate is green at its commit: the op
 catalog (`opscatalog/src/generated.rs`), `docs/reference/contract-golden/contracts.txt`,
 `tools/conformance/input-fields.golden.tsv`, the `Validated` entries and caps in `tools/conformance/src/policy.rs`
-and the module's `conformance` cases, the event golden samples (`api/review/events/src/tests.rs`) and the apikeys
-dev policy (`modules/apikeys/src/lib.rs:124-126`) for a new op.
+and the module's `conformance` cases, the event golden samples (`api/review/events/src/tests.rs`) the apikeys
+dev policy (`modules/apikeys/src/lib.rs:124-126`) for a new op, and the public-api baseline
+(`docs/reference/public-api-baseline/<crate>.txt`, `cargo run -p verifyctl -- --bless-public-api`, the diff checked
+by hand) for a changed contract crate (added 2026-12-10 after the Step 3 review).
 
 ### Step 1: Mockups
 
