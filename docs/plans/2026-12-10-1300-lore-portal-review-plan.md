@@ -380,6 +380,11 @@ with the public client token (an anonymous visitor, or a signed-in player with n
     `merge_box::Mergeability::of`, files and revisions reusing 10a/10b rendering, Swap link; tests: two branches, unknown branch.
   - **11b** the new merge request form: `/r/{id}/mr/new?base=&head=` posting `create`, 303 to the new page on success,
     Conflict linking the open one, Invalid reviewer banner; drops the last `#[expect(dead_code)]` reason on `mod review`.
+  - **11c** (added after the 11b review) branch ids: review stores `source_branch`/`target_branch` as Lore branch ids
+    (32 hex, `check_lore_id`), the portal sent and read names. The portal sends ids (names resolved from the branch
+    listing), reads branches by `BranchQuery::Id`, and every page shows the branch name, never the id; the fake review
+    `create` refuses a non-id branch. Also one shared comma-only list parser for labels and reviewers, and a test for a
+    POST to an unreadable repository.
 
 ### Step 12: Locks screens
 
