@@ -13,6 +13,13 @@ _None._
 - [ ] **Proper UI for opening a merge request**
   The step 13c entry points work but the owner judged the UI poor (2026-12-11 live test): a header button that lands on the compare picker, per-row Compare / New merge request buttons on the branches page, and free-text branch inputs with a datalist. Redesign the flow properly (mockup first), e.g. a branch picker in the new-merge-request form and a link to the existing open MR instead of "New merge request" when one exists.
 
+- [ ] **File diff: mixed line endings misreported**
+  `line_ending` (portal/src/pages_history.rs) calls a file CRLF when any line ends in CRLF, so a mixed file whose endings flip shows "No line changes." with no note, and an LF file gaining one CRLF line gets an "LF to CRLF" note.
+- [ ] **File diff: lone CR line endings not normalized**
+  A change from CR to LF still shows the whole file replaced, with no note.
+- [ ] **File diff: no "no newline at end of file" marker**
+  Adding or removing only the final newline shows the last line removed and re-added with identical text.
+
 ### Known limits (lore-portal-review step 11)
 
 - [ ] **Compare page: no test for a branch name read past a cut listing**

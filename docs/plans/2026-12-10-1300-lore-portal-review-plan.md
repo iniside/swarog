@@ -423,6 +423,12 @@ with the public client token (an anonymous visitor, or a signed-in player with n
 - Errata (2026-12-10, owner): order after Step 13 is Step 16 (Hetzner deploy, owner looks at the portal) first, then the
   workspace suite, Step 14 (splitproof), Step 15.
 
+- Errata (2026-12-11, owner live test): 13c added the entry points to open a merge request (header button, branches
+  page Compare / New merge request, branch name suggestions in the form); review fixes styled the behind and ahead cell,
+  named the merge commit by branch and title instead of the merge request id, and diffed lines without their CR with a
+  note when the line endings changed. Steps 17-19 were added after the live test; each lands, deploys and is checked by
+  the owner before the workspace suite, Step 14 and Step 15.
+
 ### Step 14: Split proof of the new ops
 
 - (a) `tools/splitproof/src/review_checks.rs`, `tools/splitproof/src/lore_player_checks.rs`.
@@ -458,6 +464,69 @@ with the public client token (an anonymous visitor, or a signed-in player with n
   lists and counts, a full review round, inline thread on a deleted line, compare and create, locks pages, the
   notifications page and bell, and the repository list's open-count column speed.
 - `[inline]` deploy by the main session; the checks are the owner's.
+
+### Step 17: Account names instead of ids (added 2026-12-11, approved by the owner 2026-12-11)
+
+- (a) Lore: a new player op `lore.users(repository, ids)` in `api/lore/api` (needs `read` on the repository, at most
+  256 ids, unknown ids left out) answered from one `accountsapi::Directory::players_by_id` call, the
+  `modules/lore/src/locks.rs:151` pattern; `scripts/lib/portal.sh:129` policy entry. Portal: one call per page for
+  the distinct revision `created_by` ids, one helper beside `views.rs:33` `initials`, used at
+  `pages_history.rs:157-158, 598-599, 717-718`, `pages.rs:306-307`, `merge_request_revisions.rs:104-105` and the
+  lock owner fallback `locks_pages.rs:109`; a miss or a failed call shows an 8-character id prefix, never the page
+  error. Lore CLI: `modules/lore/src/grpc.rs:222` answers `UserGet` with the handle in `display_name` (owner
+  decision D1).
+- (b) Independent of Steps 18-19. Gateway op + policy: the Hetzner `lore-portal` key needs `apikeysctl set-policy` at
+  deploy.
+- (c) Why not `lore.user.v1.UserGet` from the portal: the portal's exchanged token only passes lore's gRPC audience
+  check when a resource server is declared (`modules/lore/src/lib.rs:362`), and the portal has no channel to Swarog's
+  gRPC today; why not a public `accounts.handles`: `Directory` is wire-only by design
+  (`api/accounts/api/src/lib.rs:275-277`).
+- (d) 17a `[opus]` core-implementer: the lore op, contract lists, conformance case, policy entry; tests in
+  `modules/lore`, `api/lore/api`. 17b `[opus]` core-implementer: the portal helper and the six sites; tests: names
+  shown, prefix on a miss and on a failed call, one call per page.
+
+### Step 18: Draft merge request on the first push of a new branch (added 2026-12-11, approved by the owner 2026-12-11)
+
+- (a) Lore contract, additive: `pushed_by: Option<String>` with `#[serde(default)]` on `BranchCreated`
+  (`api/lore/events/src/lib.rs:47-52`), filled at `modules/lore/src/reconcile.rs:187` from the same stream hint the push
+  path matches at `:211`; a `Revisions` method that returns the repository's default branch (id, name). Review: a
+  subscription `review.branch-created.v1` on `lore.branch_created` (AfterRegistration) that, in the delivery
+  transaction under `lock_repository_tx`, skips a purged repository, a missing pusher and a source branch that ever had a
+  merge request, else inserts an `auto_opens` row (new table, UNIQUE (repository, source_branch), ON CONFLICT DO
+  NOTHING). A leased worker shaped like `merge_checks` (`modules/review/src/lib.rs:115-128`) drains it: drops the row for
+  the default branch itself or a deleted branch, checks `may_read(pusher)`, re-checks under the lock and opens a draft
+  through `create`'s transaction body split into an internal function (`service.rs:356-454`); a unique violation is
+  done.
+- (b) Owner decisions D2-D5 below. Needs a split proof in Step 14 (the new `Revisions` method over the lore stub to
+  `review-svc`, the new subscription).
+- (c) Redelivery is safe: the effect is in the delivery transaction plus the UNIQUE row, and the worker re-checks
+  "any merge request for this source" under the repository lock. A rebuilt lore schema re-emits `BranchCreated` for
+  every branch with no pusher, so it opens nothing.
+- (d) 18a `[opus]` core-implementer: the lore event field, its wire sample, the `Revisions` method and stub; tests in
+  `modules/lore`, `api/lore/events`, `api/lore/api`. 18b `[opus]` core-implementer: review subscription, table,
+  worker, `create` split; tests in `modules/review` (opens once, redelivery, default branch, earlier MR, no pusher,
+  deleted branch).
+
+### Step 19: Branch switcher on Files and History (added 2026-12-11, approved by the owner 2026-12-11)
+
+- (a) `/r/{id}`, `/r/{id}/tree/*`, `/r/{id}/blob/*` (`browse_pages.rs:36-38`) and `/r/{id}/history`
+  (`history_pages.rs:55`) take `?branch=<name>` and read that branch's head; no parameter is the default branch. The
+  "Branch" chip (`repo-files.html:6`, `file-text.html:5`, `file-asset.html:5`, `history.html:16`) becomes a dropdown
+  of the listed branches (default first) linking the same page on that branch; every folder, file, crumb and paging link
+  on those pages keeps the parameter, built with `query_value`. A name the listing does not have, past a cut listing
+  too, is resolved by name like `branch_names.rs` `name_past_the_cut`; an unknown name is the not-found page with a link
+  to the default branch.
+- (b) Portal only; independent of Steps 17-18.
+- (d) 19a `[opus]` core-implementer: browse pages and the dropdown; 19b: history. Tests: each page on a non-default
+  branch, links keep the branch, unknown branch, escaping of a name with `&` and `/`.
+
+
+Owner decisions for Steps 17-18 (decided 2026-12-11, "ok mozesz tak zrobic, narazie zacznij od kroku 17"):
+- D1: the Lore CLI shows the handle `Name#1234` (unique), not the plain display name.
+- D2: the draft's title is the branch name.
+- D3: a source branch that ever had a merge request (closed or merged) never gets an automatic one again.
+- D4: a push with no known pusher opens nothing.
+- D5: a repository with no default branch opens nothing.
 
 ## Verification
 
