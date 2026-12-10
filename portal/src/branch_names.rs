@@ -1,7 +1,7 @@
 //! A merge request's branches: review keeps each as a Lore branch id (32 lowercase hex), the pages read them by id and
 //! show the branch name, never the id.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 
 use lore_wire::lore::model::v1::Branch;
@@ -97,21 +97,56 @@ pub(crate) struct Named {
     pub(crate) cut: bool,
 }
 
-/// The branch names of each repository (hex) in `repositories` as `session`'s user reads it: one branch listing per
-/// distinct repository, all at once. A repository whose listing could not be read has no entry; a cut listing names
-/// only the branches it holds and says so.
+/// The (repository, branch id) pairs `mrs` show: each one's source and target. A `Vec`, not a lazy iterator, so a
+/// handler holding it across an await stays `Send` for axum.
+pub(crate) fn ends_of<'m>(mrs: impl IntoIterator<Item = &'m MergeRequest>) -> Vec<(&'m str, &'m str)> {
+    mrs.into_iter().flat_map(|mr| [(mr.repository.as_str(), mr.source_branch.as_str()), (mr.repository.as_str(), mr.target_branch.as_str())]).collect()
+}
+
+/// Adds to `names`, the names a cut listing of `repo` holds, each branch id of `ids` it lacks, read by id, all at once.
+/// Only the ids a page shows are read, never the whole repository; a read that fails or finds no branch leaves its id
+/// out, so the page shows [`UNKNOWN_BRANCH`], and none is retried.
+pub(crate) async fn name_past_the_cut<'i>(repo: &Repo<'_>, names: &mut HashMap<String, String>, ids: impl IntoIterator<Item = &'i str>) {
+    let mut missing: Vec<&str> = ids.into_iter().filter(|id| !names.contains_key(*id)).collect();
+    missing.sort_unstable();
+    missing.dedup();
+    let reads = missing.into_iter().map(|id| async move { (id, by_id(repo, id).await) });
+    for (id, read) in futures::future::join_all(reads).await {
+        match read {
+            Ok(branch) => {
+                names.insert(id.to_string(), branch.name);
+            }
+            Err(BrowseError::NotFound) => {}
+            Err(error) => tracing::warn!("branch {id}, past its repository's cut listing, could not be read: {error}"),
+        }
+    }
+}
+
+/// The branch names of each repository (hex) in `shown`, pairs of a repository and a branch id a page shows, as
+/// `session`'s user reads it: one branch listing per distinct repository, all at once. When a listing is cut, the shown
+/// ids it lacks are read by id ([`name_past_the_cut`]). A repository whose listing could not be read has no entry; a
+/// cut listing still says so, since a branch it misses that could not be read by id may exist.
 pub(crate) async fn names_by_repository<'r>(
     portal: &Portal,
     session: &Session,
-    repositories: impl IntoIterator<Item = &'r str>,
+    shown: impl IntoIterator<Item = (&'r str, &'r str)>,
 ) -> HashMap<String, Named> {
-    let mut distinct: Vec<&str> = repositories.into_iter().collect();
-    distinct.sort_unstable();
-    distinct.dedup();
-    let reads = distinct.into_iter().filter_map(|hex| Some((hex, RepositoryId::parse(hex)?))).map(|(hex, id)| async move {
-        let listed = async { Repo::open(portal, Some(session), id, Instant::now()).await?.branches().await };
+    let mut wanted: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (repository, id) in shown {
+        wanted.entry(repository).or_default().push(id);
+    }
+    let reads = wanted.into_iter().filter_map(|(hex, ids)| Some((hex, ids, RepositoryId::parse(hex)?))).map(|(hex, ids, id)| async move {
+        let listed = async {
+            let repo = Repo::open(portal, Some(session), id, Instant::now()).await?;
+            let listing = repo.branches().await?;
+            let mut names = names(&listing.entries);
+            if listing.cut {
+                name_past_the_cut(&repo, &mut names, ids).await;
+            }
+            Ok::<_, BrowseError>(Named { names, cut: listing.cut })
+        };
         match listed.await {
-            Ok(listing) => Some((hex.to_string(), Named { names: names(&listing.entries), cut: listing.cut })),
+            Ok(named) => Some((hex.to_string(), named)),
             Err(error) => {
                 tracing::warn!("the branches of repository {hex} could not be listed: {error}");
                 None

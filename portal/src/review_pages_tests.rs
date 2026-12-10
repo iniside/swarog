@@ -246,6 +246,67 @@ async fn cross_rows_show_branch_names_with_one_listing_read_per_repository() {
     let mut lists = branch_lists(&fake);
     lists.sort();
     assert_eq!(lists, [REPO, OTHER], "four rows over two repositories, one listing each");
+    assert_eq!(branch_reads(&fake), 0, "a full listing names every row without a read by id");
+}
+
+/// The fake loreserver's `BranchGet` calls.
+fn branch_reads(fake: &FakeLore) -> usize {
+    fake.seen().into_iter().filter(|seen| seen.method == "BranchGet").count()
+}
+
+/// [`lore`] with its branch listing cut just before `feature/other`: fillers fill the listing to its cap, so
+/// `feature/other` streams past it and only a read by id names it.
+fn cut_before_other() -> FakeLore {
+    let fake = lore();
+    {
+        let mut state = fake.state.lock().unwrap();
+        let other = state.branches.iter().position(|branch| branch.name == "feature/other").unwrap();
+        let other = state.branches.remove(other);
+        let fillers = crate::lore::LISTING_CAP - state.branches.len();
+        let filler = |i: usize| {
+            let name = format!("filler{i:04}");
+            Branch { id: branch_id(&name), name, latest: Bytes::from_static(&[1; 32]), ..Default::default() }
+        };
+        state.branches.extend((0..fillers).map(filler));
+        state.branches.push(other);
+    }
+    fake
+}
+
+#[tokio::test]
+async fn a_cross_row_names_a_branch_past_a_cut_listing_with_one_read_by_id() {
+    let fake = cut_before_other();
+    let f = fixture_over(fake.clone()).await;
+    let (status, page) = f.page("/merge-requests?tab=open&who=all").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(&escaped("feature/other")) && !page.contains("unknown branch"), "{page}");
+    assert_eq!(branch_reads(&fake), 1, "one read by id, for feature/other only");
+}
+
+#[tokio::test]
+async fn a_failed_read_past_a_cut_listing_shows_the_placeholder_and_is_not_retried() {
+    let fake = cut_before_other();
+    fake.state.lock().unwrap().refuse_method = Some(("BranchGet", tonic::Code::Unavailable));
+    let f = fixture_over(fake.clone()).await;
+    let (status, page) = f.page("/merge-requests?tab=open&who=all").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("unknown branch") && !page.contains(&branch_hex("feature/other")), "{page}");
+    assert_eq!(branch_reads(&fake), 1, "one read, never retried");
+}
+
+#[tokio::test]
+async fn a_repositorys_rows_name_a_branch_past_a_cut_listing_with_one_read_by_id() {
+    let full = lore();
+    let f = fixture_over(full.clone()).await;
+    let (status, page) = f.page(&format!("/r/{REPO}/merge-requests?tab=open")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let opening = branch_reads(&full);
+    let fake = cut_before_other();
+    let f = fixture_over(fake.clone()).await;
+    let (status, page) = f.page(&format!("/r/{REPO}/merge-requests?tab=open")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(&escaped("feature/other")) && !page.contains("unknown branch"), "{page}");
+    assert_eq!(branch_reads(&fake), opening + 1, "the page's own reads plus one by id, for feature/other only");
 }
 
 #[tokio::test]

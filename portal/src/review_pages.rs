@@ -13,7 +13,7 @@ use axum::routing::get;
 use axum::{Extension, Router};
 use serde::{Deserialize, Serialize};
 
-use crate::branch_names::{name_in, names, names_by_repository};
+use crate::branch_names::{ends_of, name_in, name_past_the_cut, names, names_by_repository};
 use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in};
 use crate::gateway::review::{ListFilter, MergeRequest, MergeRequestPage, Review, StateCounts};
 use crate::lore::browse::BrowseError;
@@ -332,7 +332,7 @@ async fn across(
         }
     };
     let name = |id: &str| Some(names.get(id).cloned().unwrap_or_else(|| id.to_string()));
-    let shown = listed.items.iter().chain(merged.iter().flatten()).map(|mr| mr.repository.as_str());
+    let shown = ends_of(listed.items.iter().chain(merged.iter().flatten()));
     let branches = names_by_repository(&portal, &session, shown).await;
     let branch = |repository: &str, id: &str| name_in(branches.get(repository).map(|named| &named.names), id);
     let who = Who::EVERY
@@ -364,7 +364,11 @@ async fn in_repository(
         let merged = ListFilter { repository: &hex, state: "merged", ..ListFilter::default() };
         let (listed, merged) = tokio::join!(review.list(&filter, &asked.cursor, PAGE), recent(&review, asked.tab, merged));
         let listed = listed?;
-        let branches = names(opened.branches.entries.iter().chain([&opened.default_branch]));
+        let mut branches = names(opened.branches.entries.iter().chain([&opened.default_branch]));
+        if opened.branches.cut {
+            let shown = ends_of(listed.items.iter().chain(merged.iter().flatten())).into_iter().map(|(_, id)| id);
+            name_past_the_cut(&opened.repo, &mut branches, shown).await;
+        }
         let mut repo = opened.view(&portal);
         repo.merge_requests = Some(listed.counts.open);
         let base = format!("{}/merge-requests", repo.href);
