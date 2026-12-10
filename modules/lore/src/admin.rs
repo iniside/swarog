@@ -1618,8 +1618,6 @@ pub(crate) fn protection_body(names: Vec<String>, wanted: Option<&str>) -> Panel
     PanelBody { heading: Some(selected), ..PanelBody::new(Primitive::Form(form)) }
 }
 
-/// The Protection form's branch name, as typed since a branch name may hold edge whitespace, and
-/// switch, or the errors of each field. An absent switch is off, as an unchecked box posts nothing.
 /// The id of the one branch of repository `id` named `name` (as given, not trimmed), or why
 /// there is none to protect: [`NO_SUCH_BRANCH`] or [`SEVERAL_BRANCHES`]. The admin Protection form
 /// and the player `protect` op both look the branch up here.
@@ -1657,6 +1655,8 @@ pub(crate) fn protect_error(e: anyhow::Error, bridge: Option<&Bridge>) -> Error 
     }
 }
 
+/// The Protection form's branch name, as typed since a branch name may hold edge whitespace, and
+/// switch, or the errors of each field. An absent switch is off, as an unchecked box posts nothing.
 pub(crate) fn protection_input(input: &BTreeMap<String, String>) -> Result<(String, bool), BTreeMap<String, String>> {
     let mut errors = BTreeMap::new();
     let name = input.get(FIELD_BRANCH).cloned().unwrap_or_default();

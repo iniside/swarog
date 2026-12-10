@@ -685,6 +685,9 @@ async fn without_a_bridge_protect_is_unavailable() {
     t.authz.holds_on("p1", &id, &[READ, SET_PROTECTED]);
     let answer = t.player.protect(as_player("p1"), to_hex(&id), "main".into(), true).await;
     assert_refused(answer, Status::Unavailable, NO_LORESERVER);
+    let unknown = fresh_id(&t.pool).await;
+    let answer = t.player.protect(as_player("p2"), to_hex(&unknown), "main".into(), true).await;
+    assert_refused(answer, Status::Unavailable, NO_LORESERVER);
     forget(&t.pool, &[id]).await;
 }
 
@@ -708,6 +711,8 @@ async fn protect_of_a_repository_the_caller_cannot_read_is_not_found() {
         let answer = t.player.protect(as_player("p1"), to_hex(&id), "main".into(), true).await;
         assert_refused(answer, Status::NotFound, UNKNOWN_REPOSITORY);
     }
+    let answer = t.player.protect(as_player("p3"), to_hex(&theirs), "main".into(), true).await;
+    assert_refused(answer, Status::NotFound, UNKNOWN_REPOSITORY);
     assert!(protected(&t).is_empty(), "global set-protected without read finds nothing");
     forget_branches(&t.pool, &[pending, theirs]).await;
 }
