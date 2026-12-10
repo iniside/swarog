@@ -4,7 +4,7 @@
 //! /review/merge-requests/{id}/...` for the eleven ops on one merge request. Every caller is `Reviews::caller_id`, named by its handle in `players`.
 //! It keeps the rules a page shows (author only, open only, one open merge request per branch pair, a reply's root)
 //! in reviewapi's order and with its reason texts, a merge request of an `unreadable` repository not found, but not
-//! reviewapi's other bounds; cursors are plain offsets.
+//! reviewapi's other bounds; cursors are plain offsets, any other cursor text Invalid with reviewapi's malformed-cursor reason.
 
 use std::collections::BTreeMap;
 
@@ -66,6 +66,8 @@ const NOT_OPEN: (StatusCode, &str) = (StatusCode::CONFLICT, "merge request is no
 const NOT_AUTHOR: (StatusCode, &str) = (StatusCode::FORBIDDEN, "only the author may change this merge request");
 const NO_THREAD: (StatusCode, &str) = (INVALID, "no comment with that id in this merge request");
 const OPEN_EXISTS: &str = "an open merge request already exists for this source and target";
+/// reviewapi's reason for a cursor it cannot decode.
+const MALFORMED_CURSOR: (StatusCode, &str) = (INVALID, "cursor is malformed");
 
 pub(super) fn text(body: &Value, key: &str) -> String {
     body[key].as_str().unwrap_or_default().to_string()
@@ -75,16 +77,21 @@ fn texts(body: &Value, key: &str) -> Vec<String> {
     body[key].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect()
 }
 
-/// The page of `rows` after the offset `cursor` names, `limit` 0 taking 50 and clamped to 100.
-fn page(rows: Vec<Value>, body: &Value) -> (Vec<Value>, String) {
-    let start: usize = text(body, "cursor").parse().unwrap_or(0);
+/// The page of `rows` after the offset `cursor` names, `limit` 0 taking 50 and clamped to 100; a cursor that is
+/// not an offset is refused.
+fn page(rows: Vec<Value>, body: &Value) -> Result<(Vec<Value>, String), (StatusCode, &'static str)> {
+    let cursor = text(body, "cursor");
+    let start: usize = match cursor.as_str() {
+        "" => 0,
+        cursor => cursor.parse().map_err(|_| MALFORMED_CURSOR)?,
+    };
     let limit = match body["limit"].as_u64().unwrap_or(0) {
         0 => 50,
         limit => limit.min(100) as usize,
     };
     let end = (start + limit).min(rows.len());
     let next = if end < rows.len() { end.to_string() } else { String::new() };
-    (rows[start.min(end)..end].to_vec(), next)
+    Ok((rows[start.min(end)..end].to_vec(), next))
 }
 
 /// reviewapi's id check: any id that is not uuid text names no merge request, before any other rule.
@@ -208,7 +215,7 @@ impl Reviews {
         let count = |s: &str| kept.iter().filter(|m| m["state"] == s).count();
         let counts = json!({ "open": count("open"), "merged": count("merged"), "closed": count("closed") });
         let kept = kept.into_iter().filter(|m| state.is_empty() || m["state"] == state.as_str()).collect();
-        let (items, next_cursor) = page(kept, body);
+        let (items, next_cursor) = page(kept, body)?;
         Ok(Json(json!({ "items": items, "next_cursor": next_cursor, "counts": counts })).into_response())
     }
 
@@ -227,7 +234,7 @@ impl Reviews {
         let merge_request = self.find(id)?.clone();
         let reviewers = self.reviewers.get(id).cloned().unwrap_or_default();
         let approvals = reviewers.iter().filter(|r| r["state"] == "approved").count();
-        let (comments, next_cursor) = page(self.comments.get(id).cloned().unwrap_or_default(), body);
+        let (comments, next_cursor) = page(self.comments.get(id).cloned().unwrap_or_default(), body)?;
         let view = json!({
             "merge_request": merge_request,
             "reviewers": reviewers,
@@ -364,7 +371,7 @@ impl Reviews {
             .filter(|((mr, _), _)| mr == id)
             .map(|((_, file), revision)| json!({ "file": file, "revision": revision }))
             .collect();
-        let (items, next_cursor) = page(rows, body);
+        let (items, next_cursor) = page(rows, body)?;
         Ok(Json(json!({ "items": items, "next_cursor": next_cursor })).into_response())
     }
 

@@ -54,8 +54,8 @@ _None._
 - [ ] **No timeline events on the merge request page**
   The mockup's pushes, reviewer changes, close and reopen rows are not drawn: review has no read op for its events.
 - [ ] **A write through a mismatched repository URL still runs**
-  The conversation forms post to `/repositories/{repo}/merge-requests/{id}`; a write whose `{repo}` is not the
-  merge request's repository reaches the op, and only the re-read answers 404. Nothing leaks (the op checks
+  The conversation forms post to `/r/{repo}/mr/{mr}/<op>`; a write whose `{repo}` is not the
+  merge request's repository reaches the op, and only the page it redirects to answers 404. Nothing leaks (the op checks
   `read` itself), but the write lands.
 
 ### Known limits (lore-portal-review step 8a)

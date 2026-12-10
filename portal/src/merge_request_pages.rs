@@ -1,7 +1,8 @@
 //! A merge request's Conversation page, `GET /r/{id}/mr/{mr}`, and its forms: `POST /r/{id}/mr/{mr}/comment` (a
 //! comment or, with `thread_root`, a reply), `resolve`, `review`, `close`, `reopen`, `ready`, `reviewers` and `edit`. A form
-//! checks the session's CSRF token before any call, sends its op once and answers the page read again: 200 when the
-//! op took it, else the op's refusal as a banner over the values sent.
+//! checks the session's CSRF token before any call and sends its op once. An op that took it answers 303 to the page (its
+//! cursor kept), so a reload reads the page and never sends the op again; a refusal is the page read again with the
+//! op's refusal as a banner over the values sent.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -9,7 +10,7 @@ use std::sync::Arc;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use serde::{Deserialize, Serialize};
@@ -466,10 +467,18 @@ fn checked(portal: &Portal, session: &Session, csrf: Option<&str>, id: &str, wha
     None
 }
 
-/// The page after a write that answered `sent`.
+/// The answer to a write that answered `sent`: 303 to the page `at` names when the op took it, since review.comment
+/// and review.review are not safe to send twice; else the page with the refusal's banner.
 async fn answered(portal: &Portal, session: &Session, at: Shown<'_>, sent: Result<(), OpError>, doing: &str, kept: Kept) -> Response {
     let error = match sent {
-        Ok(()) => return render(portal, session, &at, Kept::default(), None, StatusCode::OK).await,
+        Ok(()) => {
+            let repository = RepositoryId::parse(at.id).map_or_else(|| at.id.to_string(), |id| id.hex());
+            let mut href = format!("/r/{repository}/mr/{}", encode_path(at.mr));
+            if !at.cursor.is_empty() {
+                href = format!("{href}?cursor={}", query_value(at.cursor));
+            }
+            return Redirect::to(&href).into_response();
+        }
         Err(error) => error,
     };
     let Some((status, banner)) = refused(&error, doing) else {

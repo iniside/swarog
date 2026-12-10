@@ -108,13 +108,21 @@ fn encoded(text: &str) -> String {
 }
 
 impl Fixture {
-    async fn send(&self, request: axum::http::request::Builder, body: Body) -> (StatusCode, String) {
+    /// The status, the Location header if any, and the body of `request`.
+    async fn respond(&self, request: axum::http::request::Builder, body: Body) -> (StatusCode, Option<String>, String) {
         let request = request.header(header::COOKIE, format!("{SESSION_COOKIE}={}", self.cookie));
         let response = self.app.clone().oneshot(request.body(body).unwrap()).await.unwrap();
         let status = response.status();
-        assert!(response.headers().get(header::LOCATION).is_none(), "a form answers the page, never a redirect");
+        let location = response.headers().get(header::LOCATION).map(|l| l.to_str().unwrap().to_string());
         let body = to_bytes(response.into_body(), 1 << 22).await.unwrap();
-        (status, String::from_utf8(body.to_vec()).unwrap())
+        (status, location, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    /// `request`'s status and body; it must answer a page, never a redirect.
+    async fn send(&self, request: axum::http::request::Builder, body: Body) -> (StatusCode, String) {
+        let (status, location, body) = self.respond(request, body).await;
+        assert_eq!(location, None, "a page or a refused form answers the page, never a redirect");
+        (status, body)
     }
 
     async fn page(&self, path: &str) -> (StatusCode, String) {
@@ -129,6 +137,23 @@ impl Fixture {
     async fn post_raw(&self, path: &str, form: &str) -> (StatusCode, String) {
         let request = Request::post(path).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
         self.send(request, Body::from(form.to_string())).await
+    }
+
+    /// Posts `form` as `post` does, which must answer 303 with no body, and answers its Location.
+    async fn redirect(&self, mr: &str, op: &str, form: &str) -> String {
+        let path = format!("/r/{REPO}/mr/{mr}/{op}");
+        let request = Request::post(path).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        let form = format!("csrf={}&{form}", self.session.csrf);
+        let (status, location, body) = self.respond(request, Body::from(form)).await;
+        assert_eq!((status, body.as_str()), (StatusCode::SEE_OTHER, ""), "{op}: a form the op took redirects");
+        location.expect("a 303 carries a Location")
+    }
+
+    /// Posts `form` as `post` does, which must redirect to `mr`'s page, and answers that page.
+    async fn posted(&self, mr: &str, op: &str, form: &str) -> (StatusCode, String) {
+        let location = self.redirect(mr, op, form).await;
+        assert_eq!(location, self.path(mr), "{op}");
+        self.page(&location).await
     }
 
     fn path(&self, mr: &str) -> String {
@@ -249,35 +274,39 @@ async fn comments_page_by_cursor_and_a_reply_whose_root_is_earlier_has_no_reply_
 }
 
 #[tokio::test]
-async fn each_form_succeeds_and_answers_the_page_read_again() {
+async fn each_form_succeeds_and_redirects_to_the_page() {
     let mut f = fixture().await;
     let (mine, theirs) = (f.mine.clone(), f.theirs.clone());
-    let (status, body) = f.post(&mine, "comment", "body=Looks+good").await;
+    let (status, body) = f.posted(&mine, "comment", "body=Looks+good").await;
     assert_eq!((status, body.contains("Looks good")), (StatusCode::OK, true), "{body}");
     let root = f.comment(&mine, bob(), "a question", "", false);
-    let (status, body) = f.post(&mine, "comment", &format!("thread_root={root}&body=an+answer")).await;
+    let (status, body) = f.posted(&mine, "comment", &format!("thread_root={root}&body=an+answer")).await;
     assert_eq!((status, body.contains("an answer")), (StatusCode::OK, true), "{body}");
-    let (status, body) = f.post(&mine, "resolve", &format!("comment_id={root}&thread_root={root}&body=")).await;
+    let (status, body) = f.posted(&mine, "resolve", &format!("comment_id={root}&thread_root={root}&body=")).await;
     assert_eq!((status, body.contains(r#"<div class="thread resolved"#)), (StatusCode::OK, true), "{body}");
-    let (status, body) = f.post(&theirs, "review", "verdict=request_changes&body=Fix+the+fog").await;
+    let (status, body) = f.posted(&theirs, "review", "verdict=request_changes&body=Fix+the+fog").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains(r#"<span class="rs changes">"#) && body.contains("Fix the fog"), "{body}");
-    let (status, body) = f.post(&mine, "reviewers", "reviewers=+Bob%235678+,").await;
+    let (status, body) = f.posted(&mine, "reviewers", "reviewers=+Bob%235678+,").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let sent = f.gateway.calls().into_iter().rfind(|c| c.path.ends_with("/reviewers")).unwrap();
     assert_eq!(sent.body, json!({ "reviewers": ["Bob#5678"] }), "handles split and trimmed");
-    let (status, body) = f.post(&mine, "edit", "title=Renamed&description=Now+with+*fog*").await;
+    let (status, body) = f.posted(&mine, "edit", "title=Renamed&description=Now+with+*fog*").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("<h1>Renamed") && body.contains("<em>fog</em>"), "{body}");
-    let (status, body) = f.post(&mine, "close", "body=").await;
+    let (status, body) = f.posted(&mine, "close", "body=").await;
     assert_eq!((status, body.contains(r#"<span class="badge err">closed</span>"#)), (StatusCode::OK, true), "{body}");
     assert!(body.contains("/reopen") && !body.contains("Leave a comment"), "a closed one takes Reopen, no comment: {body}");
-    let (status, body) = f.post(&mine, "reopen", "").await;
+    let (status, body) = f.posted(&mine, "reopen", "").await;
     assert_eq!((status, body.contains(r#"<span class="badge info">open</span>"#)), (StatusCode::OK, true), "{body}");
     f.gateway.state.lock().unwrap().reviews.merge_requests.iter_mut().find(|m| m["id"] == mine.as_str()).unwrap()["draft"] = json!(1);
-    let (status, body) = f.post(&mine, "ready", "").await;
+    let (status, body) = f.posted(&mine, "ready", "").await;
     assert_eq!((status, body.contains(r#"<span class="badge info">open</span>"#)), (StatusCode::OK, true), "{body}");
     assert_eq!(f.merge_request(&mine)["draft"], json!(0));
+    let location = f.redirect(&mine, "comment", "cursor=50&body=On+a+later+page").await;
+    assert_eq!(location, format!("{}?cursor=50", f.path(&mine)), "the cursor the form sent is kept");
+    let location = f.redirect(&mine, "comment", "cursor=a%2Fb+c%26d&body=Odd+cursor").await;
+    assert_eq!(location, format!("{}?cursor=a%2Fb+c%26d", f.path(&mine)), "the kept cursor is URL-encoded");
 }
 
 #[tokio::test]
@@ -303,8 +332,8 @@ async fn each_refusal_is_its_banner_over_the_values_sent() {
     assert!(body.contains(">Kept text</textarea>") && body.contains(r#"<details class="pop-anchor" open>"#), "{body}");
     let (_, body) = f.post(&mine, "reviewers", "reviewers=Nobody%230000").await;
     assert!(body.contains(r#"value="Nobody#0000""#), "{body}");
-    let (_, body) = f.post(&theirs, "review", "verdict=request_changes&body=Kept+review").await;
-    assert!(!body.contains(">Kept review</textarea>"), "an accepted review leaves no kept text: {body}");
+    let location = f.redirect(&theirs, "review", "verdict=request_changes&body=Kept+review").await;
+    assert_eq!(location, f.path(&theirs), "an accepted review redirects, keeping no text");
 
     let root = f.comment(&mine, bob(), "a question", "", false);
     f.gateway.state.lock().unwrap().reviews.write_refusal = Some((StatusCode::SERVICE_UNAVAILABLE, ""));
@@ -341,6 +370,9 @@ async fn a_merge_request_of_another_or_an_unreadable_repository_is_not_found() {
     assert_eq!(f.review_calls().len(), calls, "a URL naming no repository calls nothing");
     let (status, _) = f.page(&format!("{}?cursor=x", f.path(&encoded("no/such")))).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "a merge request id that is not one");
+    let (status, _) = f.page(&format!("{}?cursor=x", f.path(&f.mine))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a cursor review.get refuses names no page");
+    assert_eq!(f.gets().last().unwrap()["cursor"], "x", "review.get took the cursor and refused it");
 }
 
 #[tokio::test]
