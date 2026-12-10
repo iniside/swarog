@@ -337,6 +337,11 @@ with the public client token (an anonymous visitor, or a signed-in player with n
   revision link; closed shows closed-by and Reopen. The merge commands (`lore` CLI lines for this source and target)
   in a `<pre>`. Locks other players hold on the source branch, read-only, from `lore.locks(branch = source)`.
 - (d) `[opus]` core-implementer. Tests: each merge box state, unknown on a cut diff, locks Unavailable.
+- Errata (2026-12-10, implementation): review stores no merge commit, so the merged box links the merge request's
+  `source_head` (the revision merge detection found in the target) as the merged revision. The target head is read
+  from the target branch at page time, not `base_head` (the head at creation). Locks are one `lore.locks` page
+  (`LOCK_PAGE`, 100) with a note when the branch holds more. The Reopen form moved from the conversation foot into
+  the box.
 
 ### Step 10: Files changed and revisions
 

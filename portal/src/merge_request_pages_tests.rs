@@ -11,8 +11,11 @@ use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{header, Request, StatusCode};
 use axum::Router;
 use lore_wire::lore::model::v1::{Branch, Repository};
+use lore_wire::lore::thin_client::v1::revision_diff_response::Payload;
+use lore_wire::lore::thin_client::v1::{DiffChange, DiffConflict, RevisionDiffResponse};
 use serde_json::{json, Value};
 use tonic::codegen::Bytes;
+use tonic::Code;
 use tower::ServiceExt as _;
 
 use crate::auth::Timeouts;
@@ -21,6 +24,7 @@ use crate::fake_gateway::FakeGateway;
 use crate::fake_gateway::review::NOW;
 use crate::fake_issuer::{FakeIssuer, HANDLE, PLAYER_ID};
 use crate::lore::fake_lore::FakeLore;
+use crate::lore::history::DIFF_CAP;
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
 use crate::{router, Portal};
 
@@ -35,6 +39,7 @@ struct Fixture {
     session: Arc<Session>,
     cookie: String,
     gateway: FakeGateway,
+    lore: FakeLore,
     /// The player's open merge request in `REPO`, Bob its approving reviewer.
     mine: String,
     /// Bob's open merge request in `REPO`.
@@ -95,7 +100,7 @@ async fn fixture() -> Fixture {
     let session = Session::new(PLAYER_ID.to_string(), HANDLE.to_string(), login);
     portal.sessions.insert(cookie.clone(), session.clone(), expires, now);
     let app = router(portal).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
-    Fixture { _issuer: issuer, app, session, cookie, gateway, mine, theirs, elsewhere, next_comment: 0 }
+    Fixture { _issuer: issuer, app, session, cookie, gateway, lore: fake, mine, theirs, elsewhere, next_comment: 0 }
 }
 
 /// `text` as the templates' HTML escaping writes it into an attribute.
@@ -385,4 +390,194 @@ async fn a_form_without_the_csrf_token_is_refused_with_no_call() {
         }
     }
     assert_eq!(f.review_calls(), Vec::<String>::new());
+}
+
+/// The merge box of `body`: the page from the box on.
+fn merge_box(body: &str) -> &str {
+    let at = body.find(r#"<div class="mbox""#).unwrap_or_else(|| panic!("no merge box: {body}"));
+    &body[at..]
+}
+
+fn conflict(path: &str) -> RevisionDiffResponse {
+    let change = || DiffChange { path: path.to_string(), ..Default::default() };
+    RevisionDiffResponse { payload: Some(Payload::Conflict(DiffConflict { change_from: Some(change()), change_to: Some(change()) })) }
+}
+
+fn change(path: &str) -> RevisionDiffResponse {
+    RevisionDiffResponse { payload: Some(Payload::Change(DiffChange { path: path.to_string(), ..Default::default() })) }
+}
+
+fn lock(path: &str, owner: (&str, &str)) -> Value {
+    json!({ "path": path, "owner_id": owner.0, "owner_handle": owner.1, "locked_at": NOW })
+}
+
+impl Fixture {
+    fn set(&self, mr: &str, field: &str, value: Value) {
+        let mut state = self.gateway.state.lock().unwrap();
+        state.reviews.merge_requests.iter_mut().find(|m| m["id"] == mr).unwrap()[field] = value;
+    }
+
+    fn lore_calls(&self) -> Vec<&'static str> {
+        self.lore.seen().into_iter().map(|seen| seen.method).collect()
+    }
+
+    fn lock_calls(&self) -> Vec<Value> {
+        self.gateway.calls().into_iter().filter(|c| c.path.ends_with("/locks/list")).map(|c| c.body).collect()
+    }
+}
+
+#[tokio::test]
+async fn an_open_merge_request_with_a_whole_diff_and_no_conflicts_is_ready_with_the_merge_commands() {
+    let f = fixture().await;
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = merge_box(&body);
+    for text in [
+        "Ready to merge",
+        r#"No conflicts with <span class="ref">main</span>"#,
+        "1 approval",
+        "No changes requested",
+        "No files locked by others",
+        "Run with the Lore client",
+        &format!("<pre>lore branch switch main\nlore sync\nlore branch merge feature&#x2f;mine --message &#x27;Merge request {}&#x27;\nlore push</pre>", f.mine),
+    ] {
+        assert!(shown.contains(text), "{text} missing: {shown}");
+    }
+    assert!(f.lore_calls().contains(&"RevisionDiff"), "the box reads the diff: {:?}", f.lore_calls());
+    let locks = f.lock_calls();
+    assert_eq!(locks.len(), 1, "one lore.locks page: {locks:?}");
+    assert_eq!(locks[0]["branch"], "feature/mine", "the locks of the source branch");
+}
+
+#[tokio::test]
+async fn conflicts_are_listed_by_path_with_the_commands_that_bring_the_target_in() {
+    let f = fixture().await;
+    f.lore.state.lock().unwrap().diff =
+        vec![change("Docs/readme.md"), conflict("Content/Maps/A.umap"), conflict("Source/<b>.cpp"), conflict("Content/Maps/A.umap")];
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = merge_box(&body);
+    for text in [
+        r#"Conflicts with <span class="ref">main</span>"#,
+        "2 files have conflicts",
+        r#"<li><span class="mono">Content&#x2f;Maps&#x2f;A.umap</span></li><li><span class="mono">Source&#x2f;&lt;b&gt;.cpp</span></li></ul>"#,
+        "<pre>lore branch switch feature&#x2f;mine\nlore branch merge main\n<span class=\"note\">resolve the conflicts</span>\nlore commit &#x27;Merge main&#x27;\nlore push</pre>",
+    ] {
+        assert!(shown.contains(text), "{text} missing: {shown}");
+    }
+    assert!(!shown.contains("Ready to merge") && !shown.contains("No conflicts"), "{shown}");
+}
+
+#[tokio::test]
+async fn a_cut_diff_is_unknown_never_clean() {
+    let f = fixture().await;
+    f.lore.state.lock().unwrap().diff = (0..=DIFF_CAP).map(|i| change(&format!("file{i}"))).collect();
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = merge_box(&body);
+    assert!(shown.contains("Mergeability unknown"), "{shown}");
+    assert!(shown.contains("Conflicts unknown: the comparison has more than 1,000 changes"), "{shown}");
+    assert!(!shown.contains("Ready to merge") && !shown.contains("No conflicts"), "a cut diff shown as clean: {shown}");
+}
+
+#[tokio::test]
+async fn a_failed_diff_is_unknown_and_the_page_still_renders() {
+    let f = fixture().await;
+    f.lore.state.lock().unwrap().refuse = Some(Code::Internal);
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = merge_box(&body);
+    assert!(shown.contains("Mergeability unknown"), "{shown}");
+    assert!(shown.contains("Conflicts unknown: the comparison could not be read right now"), "{shown}");
+    assert!(!shown.contains("Ready to merge") && !shown.contains("No conflicts"), "a failed diff shown as clean: {shown}");
+}
+
+#[tokio::test]
+async fn a_draft_shows_draft_and_no_merge_commands() {
+    let f = fixture().await;
+    f.set(&f.mine, "draft", json!(1));
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = merge_box(&body);
+    assert!(shown.contains(r#"<div class="mbox-title">Draft</div>"#), "{shown}");
+    assert!(shown.contains("No conflicts with"), "the checks still run: {shown}");
+    assert!(!shown.contains("Run with the Lore client") && !shown.contains("Ready to merge"), "{shown}");
+}
+
+#[tokio::test]
+async fn a_merged_merge_request_names_its_merger_and_links_the_merged_revision_and_reads_nothing_more() {
+    let f = fixture().await;
+    f.set(&f.mine, "state", json!("merged"));
+    f.set(&f.mine, "merged_at", json!(NOW));
+    f.set(&f.mine, "merged_by_handle", json!(BOB_HANDLE));
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = merge_box(&body);
+    let revision = escaped(&format!("/r/{REPO}/rev/{}", "a".repeat(64)));
+    for text in [
+        format!(r#"Merged by Bob#5678 in <a class="mono" href="{revision}">rev:aaaaaaa</a>"#),
+        format!(r#"<a class="btn sm" href="{revision}">View merged revision</a>"#),
+        r#"Detected from the push to <span class="ref">main</span>"#.to_string(),
+    ] {
+        assert!(shown.contains(&text), "{text} missing: {shown}");
+    }
+    assert!(!shown.contains("Run with the Lore client") && !shown.contains("mbox-checks"), "{shown}");
+    assert!(!f.lore_calls().contains(&"RevisionDiff"), "a merged request reads no diff: {:?}", f.lore_calls());
+    assert!(f.lock_calls().is_empty(), "a merged request reads no locks");
+}
+
+#[tokio::test]
+async fn a_merged_merge_request_with_no_merger_names_no_one() {
+    let f = fixture().await;
+    f.set(&f.mine, "state", json!("merged"));
+    f.set(&f.mine, "merged_at", json!(NOW));
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = merge_box(&body);
+    assert!(shown.contains(r#"<div class="mbox-title">Merged in <a class="mono""#), "{shown}");
+    assert!(!shown.contains("Merged by"), "{shown}");
+}
+
+#[tokio::test]
+async fn a_closed_merge_request_names_its_closer_and_offers_reopen_in_the_box() {
+    let f = fixture().await;
+    f.set(&f.theirs, "state", json!("closed"));
+    f.set(&f.theirs, "closed_at", json!(NOW));
+    f.set(&f.theirs, "closed_by_handle", json!(BOB_HANDLE));
+    let (status, body) = f.page(&f.path(&f.theirs)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = merge_box(&body);
+    assert!(shown.contains("Closed without merging"), "{shown}");
+    assert!(shown.contains("Closed by Bob#5678 "), "{shown}");
+    let action = format!(r#"<form class="mbox-foot" method="post" action="{}/reopen">"#, escaped(&f.path(&f.theirs)));
+    assert!(shown.contains(&action), "Reopen in the box: {shown}");
+    assert_eq!(body.matches("Reopen merge request").count(), 1, "one Reopen: {body}");
+    assert!(!shown.contains("Run with the Lore client"), "{shown}");
+    assert!(!f.lore_calls().contains(&"RevisionDiff") && f.lock_calls().is_empty(), "a closed request reads nothing more");
+}
+
+#[tokio::test]
+async fn the_locks_other_players_hold_on_the_source_branch_are_listed_by_handle_and_the_viewers_own_left_out() {
+    let f = fixture().await;
+    f.gateway.state.lock().unwrap().locks = vec![lock("Content/Mine.umap", ann()), lock("Content/Theirs.umap", bob())];
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = merge_box(&body);
+    for text in ["Files are locked by others", "1 file locked by others", "Content&#x2f;Theirs.umap", "Bob#5678"] {
+        assert!(shown.contains(text), "{text} missing: {shown}");
+    }
+    assert!(!shown.contains("Mine.umap"), "the viewer's own lock is not another player's: {shown}");
+    assert!(!body.contains(BOB), "a player id is never shown: {body}");
+}
+
+#[tokio::test]
+async fn unavailable_locks_are_a_notice_in_the_box_and_the_page_still_renders() {
+    let f = fixture().await;
+    f.gateway.state.lock().unwrap().locks_status = Some((StatusCode::SERVICE_UNAVAILABLE, "no loreserver".to_string()));
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = merge_box(&body);
+    assert!(shown.contains("The locks on the source branch could not be read right now."), "{shown}");
+    assert!(!shown.contains("No files locked by others"), "unread locks shown as none: {shown}");
+    assert!(shown.contains("No conflicts with"), "the rest of the box still shows: {shown}");
 }

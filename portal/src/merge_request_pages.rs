@@ -21,6 +21,7 @@ use crate::gateway::OpError;
 use crate::lore::browse::BrowseError;
 use crate::lore::RepositoryId;
 use crate::manage_pages::{csrf_ok, Banner};
+use crate::merge_box::{self, MergeBox, Reads};
 use crate::pages::{ago, encode_path, rfc3339_ms};
 use crate::session::Session;
 use crate::views::{initials, User};
@@ -190,6 +191,7 @@ struct ConversationPage {
     approvals: String,
     participants: Vec<Person>,
     may: May,
+    merge: MergeBox,
     banner: Option<Banner>,
     comment: String,
     review_body: String,
@@ -303,13 +305,14 @@ struct Input<'a> {
     repo_href: String,
     cursor: &'a str,
     view: MergeRequestView,
+    reads: Option<Reads>,
     kept: Kept,
     banner: Option<Banner>,
     now: u64,
 }
 
 fn conversation(input: Input<'_>) -> ConversationPage {
-    let Input { session, repo_name, repo_href, cursor, view, kept, banner, now } = input;
+    let Input { session, repo_name, repo_href, cursor, view, reads, kept, banner, now } = input;
     let mr = &view.merge_request;
     let href = format!("{repo_href}/mr/{}", encode_path(&mr.id));
     let open = mr.state == "open";
@@ -346,6 +349,7 @@ fn conversation(input: Input<'_>) -> ConversationPage {
     };
     let current = view.reviewers.iter().map(|r| r.handle.as_str()).collect::<Vec<_>>().join(", ");
     let (edit_title, edit_description) = kept.edit.unwrap_or_else(|| (mr.title.clone(), mr.description.clone()));
+    let merge = merge_box::merge_box(mr, &view.reviewers, &approvals, reads, &repo_href, |text| when(text, now));
     ConversationPage {
         title: mr.title.clone(),
         user: user(Some(session)),
@@ -359,6 +363,7 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         approvals,
         participants: participants(mr, &view.comments),
         may,
+        merge,
         banner,
         comment: kept.comment,
         review_body: kept.review_body,
@@ -403,12 +408,14 @@ async fn render(portal: &Portal, session: &Session, at: &Shown<'_>, kept: Kept, 
             hex.clone()
         }
     };
+    let reads = merge_box::read(portal, session, &token, repository, &view.merge_request).await;
     let model = conversation(Input {
         session,
         repo_name,
         repo_href: format!("/r/{hex}"),
         cursor: at.cursor,
         view,
+        reads,
         kept,
         banner,
         now: now_ms(),

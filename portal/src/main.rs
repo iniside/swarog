@@ -14,6 +14,7 @@ mod limiter;
 mod lore;
 mod manage_pages;
 mod markdown;
+mod merge_box;
 mod merge_request_pages;
 mod pages;
 mod pages_history;
