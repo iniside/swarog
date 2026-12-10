@@ -9,10 +9,9 @@ use std::time::Instant;
 
 use lore_wire::lore::model::v1::{Address, Branch};
 use lore_wire::lore::thin_client::v1::{Revision, TreeNode};
-use tonic::codegen::Bytes;
 
 use super::content::Content;
-use super::history::{Diff, Divergence, HeldLock, History, HistoryQuery, RevisionRef};
+use super::history::{Diff, Divergence, History, HistoryQuery, RevisionRef};
 use super::{BranchQuery, ListedRepository, Listing, Lookup, Lore, LoreError, RepositoryId, Tree, TreeQuery};
 use crate::auth::exchange::{repo_token, RepoError};
 use crate::auth::public;
@@ -232,10 +231,5 @@ impl<'a> Repo<'a> {
         default: &Branch,
     ) -> Result<Option<Divergence>, BrowseError> {
         Ok(self.lore.divergence(&self.id, &self.token, branch, default).await?)
-    }
-
-    /// The locks held in the repository, read only; on `branch` only when given.
-    pub(crate) async fn locks(&self, branch: Option<Bytes>) -> Result<Vec<HeldLock>, BrowseError> {
-        Ok(self.lore.locks(&self.id, &self.token, branch).await?)
     }
 }

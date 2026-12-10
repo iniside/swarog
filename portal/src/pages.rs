@@ -7,7 +7,7 @@ use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::thin_client::v1::{NodeType, Revision, TreeNode};
 use serde::Serialize;
 
-use crate::lore::history::HeldLock;
+use crate::gateway::Lock;
 use crate::lore::{ListedRepository, Listing, Tree, TreeEntry, LISTING_CAP};
 use crate::views::{initials, User};
 
@@ -482,18 +482,18 @@ pub(crate) struct LockView {
 }
 
 /// The lock on the file at `path` among `held`, read only; `None` held list means it could not be read.
-/// Lore locks a file by its path: the resource's description is the path and its hash is the
-/// path's hash (lore-revision `lock::util::assemble_resource_for_path`), never the content's.
-pub(crate) fn lock_view(held: Option<&[HeldLock]>, path: &str, handle: Option<&str>, now_ms: u64) -> LockView {
+/// Lore locks a file by its path (lore-revision `lock::util::assemble_resource_for_path`), never by
+/// its content. "mine" compares the owner with `player_id`, the session's, never with a handle.
+pub(crate) fn lock_view(held: Option<&[Lock]>, path: &str, player_id: Option<&str>, now_ms: u64) -> LockView {
     let Some(held) = held else {
         return LockView { state: "unknown", owner: String::new(), since: None };
     };
-    match held.iter().find(|l| l.description == path) {
+    match held.iter().find(|l| l.path == path) {
         None => LockView { state: "free", owner: String::new(), since: None },
         Some(lock) => LockView {
-            state: if Some(lock.owner.as_str()) == handle { "mine" } else { "other" },
-            owner: lock.owner.clone(),
-            since: lock.locked_at.map(|s| ago(u64::try_from(s).unwrap_or(0).saturating_mul(1000), now_ms)),
+            state: if Some(lock.owner_id.as_str()) == player_id { "mine" } else { "other" },
+            owner: if lock.owner_handle.is_empty() { lock.owner_id.clone() } else { lock.owner_handle.clone() },
+            since: lock.locked_at.as_deref().and_then(rfc3339_ms).map(|at| ago(at, now_ms)),
         },
     }
 }

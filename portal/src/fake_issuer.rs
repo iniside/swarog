@@ -29,6 +29,8 @@ use crate::session::random_token;
 pub(crate) const CLIENT_ID: &str = "lore-portal";
 pub(crate) const CLIENT_SECRET: &str = "portal-secret-value";
 pub(crate) const HANDLE: &str = "aiko.tanaka";
+/// The `sub` of every ID token: the signed-in player's id.
+pub(crate) const PLAYER_ID: &str = "player-1";
 /// The anonymous client: its only grant is `client_credentials`.
 pub(crate) const PUBLIC_CLIENT_ID: &str = "lore-anonymous";
 pub(crate) const PUBLIC_CLIENT_SECRET: &str = "anonymous-secret-value";
@@ -57,6 +59,8 @@ pub(crate) struct Faults {
     pub(crate) issuer: Option<String>,
     /// The ID token's header `kid`.
     pub(crate) kid: Option<String>,
+    /// The ID token's `sub`.
+    pub(crate) sub: Option<String>,
     /// The ID token expired an hour ago.
     pub(crate) expired: bool,
     /// The access token's `expires_in`.
@@ -306,7 +310,7 @@ fn code_grant(fake: &Fake, form: &HashMap<String, String>) -> Response {
     let faults = fake.faults.lock().unwrap();
     let claims = json!({
         "iss": faults.issuer.as_deref().unwrap_or(&fake.issuer),
-        "sub": "player-1",
+        "sub": faults.sub.as_deref().unwrap_or(PLAYER_ID),
         "aud": faults.audience.as_deref().unwrap_or(CLIENT_ID),
         "iat": iat,
         "exp": if faults.expired { iat - 3600 } else { iat + 900 },

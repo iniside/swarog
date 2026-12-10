@@ -5,7 +5,7 @@
 //! `lore-partition-bin`, the repository's 16-byte id. [`browse`] binds the calls to a session:
 //! every call with the repository's token (the lists come from the gateway, [`crate::gateway`]).
 //! [`content`] reads a file's content through its fragments (D7); [`history`] reads
-//! revisions, diffs, a branch's history and its locks; [`linked`] decides what of a linked
+//! revisions, diffs and a branch's history; [`linked`] decides what of a linked
 //! repository a stream shows (only its link). Every listing keeps at most [`LISTING_CAP`] entries.
 
 pub(crate) mod browse;

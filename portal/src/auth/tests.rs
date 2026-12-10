@@ -17,7 +17,7 @@ use super::routes::safe_return_to;
 use super::{deadline, Timeouts, MAX_TOKEN_LIFETIME};
 use crate::limiter::Limiter;
 use crate::config::{self, Config};
-use crate::fake_issuer::{silent_issuer, FakeIssuer, Faults, HANDLE};
+use crate::fake_issuer::{silent_issuer, FakeIssuer, Faults, HANDLE, PLAYER_ID};
 use crate::session::{Capped, LOGIN_COOKIE, SESSION_COOKIE};
 use crate::tests::{complete, load};
 use crate::{router, Portal};
@@ -114,7 +114,7 @@ pub(super) async fn get(app: &Router, path: &str, session: Option<&str>) -> Resp
 #[tokio::test]
 async fn a_sign_in_lands_on_the_requested_page_with_a_session() {
     let issuer = FakeIssuer::start().await;
-    let (app, _) = app(&issuer);
+    let (app, portal) = app(&issuer);
 
     let page = get(&app, "/?tab=files", None).await;
     assert_eq!(page.status(), StatusCode::SEE_OTHER);
@@ -135,6 +135,8 @@ async fn a_sign_in_lands_on_the_requested_page_with_a_session() {
         assert!(session_header.contains(flag), "{flag} in {session_header}");
     }
     let session = set_cookie(&response, SESSION_COOKIE).expect("session cookie");
+    let stored = portal.sessions.get(&session, Instant::now()).expect("stored session");
+    assert_eq!((stored.player_id.as_str(), stored.handle.as_str()), (PLAYER_ID, HANDLE));
 
     let page = get(&app, "/", Some(&session)).await;
     assert_eq!(page.status(), SIGNED_IN);
@@ -191,6 +193,7 @@ async fn an_id_token_failing_any_check_is_refused() {
         ("issuer", Faults { issuer: Some("http://127.0.0.1:1/accounts/oidc".into()), ..Faults::default() }),
         ("expired", Faults { expired: true, ..Faults::default() }),
         ("unknown kid", Faults { kid: Some("another-key".into()), ..Faults::default() }),
+        ("empty sub", Faults { sub: Some(String::new()), ..Faults::default() }),
     ];
     for (name, fault) in faults {
         let (response, portal, _issuer) = sign_in_with(fault, Timeouts::DEFAULT).await;

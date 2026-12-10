@@ -15,6 +15,7 @@ use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::thin_client::v1::{NodeType, TreeNode};
 use serde::{Deserialize, Serialize};
 
+use crate::gateway::Lock;
 use crate::lore::browse::{self, not_found, BrowseError, Repo};
 use crate::lore::content::Content;
 use crate::lore::{unpushed, BranchQuery, ListedRepository, Listing, Lookup, RepositoryId, Tree, TreeQuery};
@@ -377,19 +378,42 @@ async fn file(
             Content::TooLarge { .. } => "Larger than 1 MiB, not shown as text.",
             Content::CannotPreview { .. } => "Stored with a codec the portal cannot preview.",
         };
-        // The lock state is read only; a failed read shows "unavailable" rather than failing the page.
-        let held = match opened.repo.locks(Some(opened.default_branch.id.clone())).await {
-            Ok(held) => Some(held),
-            Err(error) => {
-                tracing::warn!("the locks could not be read: {error}");
-                None
-            }
+        let held = match session.as_deref() {
+            Some(session) => file_locks(&portal, session, &opened.listed.id, &opened.default_branch.name, &path).await,
+            None => None,
         };
-        let lock = pages::lock_view(held.as_deref(), &path, session.as_deref().map(|s| s.handle.as_str()), now_ms());
+        let lock = pages::lock_view(held.as_deref(), &path, session.as_deref().map(|s| s.player_id.as_str()), now_ms());
         Ok(Built::Asset(pages::file_asset(input, reason, lock)))
     }
     .await;
     answer(&portal, session.as_deref(), built)
+}
+
+/// The most `lore.locks` pages the file page reads looking for its file's lock.
+const LOCK_PAGES: usize = 10;
+
+/// The locks on `path` on `branch` of repository `id`, read with `lore.locks` as `session`'s user;
+/// `None`, shown as "unknown", when the read failed or did not reach the last page.
+async fn file_locks(portal: &Portal, session: &Session, id: &RepositoryId, branch: &str, path: &str) -> Option<Vec<Lock>> {
+    let token = session.login.lock().await.access_token.clone();
+    let mut held = Vec::new();
+    let mut cursor = String::new();
+    for _ in 0..LOCK_PAGES {
+        let page = match portal.gateway.locks(&token, id, branch, &cursor).await {
+            Ok(page) => page,
+            Err(error) => {
+                tracing::warn!("the locks could not be read: {error}");
+                return None;
+            }
+        };
+        held.extend(page.locks.into_iter().filter(|lock| lock.path == path));
+        if !held.is_empty() || page.next.is_empty() {
+            return Some(held);
+        }
+        cursor = page.next;
+    }
+    tracing::warn!("lore.locks held more than {LOCK_PAGES} pages; the lock of {path:?} is unknown");
+    None
 }
 
 /// The page a Files tab path became: its folder's (with its template), its file's, the redirect to

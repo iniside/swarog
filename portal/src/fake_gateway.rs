@@ -4,8 +4,8 @@
 //! `POST /lore/repositories` (`lore.create`), `POST /lore/repositories/{id}/delete`
 //! (`lore.delete`), `POST /lore/repositories/{id}/members/list` (`lore.members`) and the member
 //! writes `POST /lore/repositories/{id}/members`, `.../members/change` and `.../members/remove`
-//! (`lore.addMember`, `lore.changeMember`, `lore.removeMember`), `.../protect` (`lore.protect`) and
-//! `.../visibility` (`lore.setVisibility`). It records each call's path, `X-Api-Key`, bearer and body, and can answer every
+//! (`lore.addMember`, `lore.changeMember`, `lore.removeMember`), `.../protect` (`lore.protect`),
+//! `.../visibility` (`lore.setVisibility`) and `.../locks/list` (`lore.locks`). It records each call's path, `X-Api-Key`, bearer and body, and can answer every
 //! call, or only the writes, with one status instead.
 
 use std::net::SocketAddr;
@@ -50,6 +50,10 @@ pub(crate) struct State {
     pub(crate) visibility: Option<&'static str>,
     /// The answer of `lore.members`; none set answers no member and no grantable role.
     pub(crate) members: Option<serde_json::Value>,
+    /// The rows `lore.locks` pages, whatever the branch asked for.
+    pub(crate) locks: Vec<serde_json::Value>,
+    /// `lore.locks` answers this status, with `body` as its text.
+    pub(crate) locks_status: Option<(StatusCode, String)>,
     pub(crate) calls: Vec<Call>,
 }
 
@@ -81,6 +85,7 @@ impl FakeGateway {
             .route("/lore/repositories/{id}/members/{write}", post(write))
             .route("/lore/repositories/{id}/protect", post(write))
             .route("/lore/repositories/{id}/visibility", post(write))
+            .route("/lore/repositories/{id}/locks/list", post(locks))
             .with_state(self.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -186,7 +191,22 @@ async fn list(Extract(fake): Extract<FakeGateway>, headers: HeaderMap, Json(body
         .iter()
         .filter_map(|r| hex(r).map(|id| serde_json::json!({ "id": id, "name": r.name, "actions": actions })))
         .collect();
-    page(&fake, rows, &body)
+    page(&fake, rows, &body, "repositories")
+}
+
+async fn locks(
+    Extract(fake): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let status = record(&fake, format!("/lore/repositories/{id}/locks/list"), &headers, &body);
+    let locks_status = fake.state.lock().unwrap().locks_status.clone();
+    if let Some((status, text)) = status.or(locks_status) {
+        return (status, text).into_response();
+    }
+    let rows = fake.state.lock().unwrap().locks.clone();
+    page(&fake, rows, &body, "locks")
 }
 
 /// `lore.publicList`: the fake loreserver's `public` repositories, each with its description and
@@ -215,7 +235,7 @@ async fn public_list(
             }))
         })
         .collect();
-    page(&fake, rows, &body)
+    page(&fake, rows, &body, "repositories")
 }
 
 /// `r`'s id as 32 hex digits; `None` for an id that is not 16 bytes.
@@ -223,8 +243,8 @@ fn hex(r: &Repository) -> Option<String> {
     <[u8; 16]>::try_from(r.id.as_ref()).ok().map(|id| RepositoryId(id).hex())
 }
 
-/// The page of `rows` the request `body` asks for, each with the fake's added fields.
-fn page(fake: &FakeGateway, mut rows: Vec<serde_json::Value>, body: &serde_json::Value) -> Response {
+/// The page of `rows` the request `body` asks for under `key`, each with the fake's added fields.
+fn page(fake: &FakeGateway, mut rows: Vec<serde_json::Value>, body: &serde_json::Value, key: &str) -> Response {
     let (bound, extra) = {
         let state = fake.state.lock().unwrap();
         (state.page, state.row.clone())
@@ -239,6 +259,6 @@ fn page(fake: &FakeGateway, mut rows: Vec<serde_json::Value>, body: &serde_json:
     }
     let end = (start + limit).min(rows.len());
     let next = if end < rows.len() { end.to_string() } else { String::new() };
-    let repositories = rows[start.min(end)..end].to_vec();
-    Json(serde_json::json!({ "repositories": repositories, "next": next })).into_response()
+    let rows = rows[start.min(end)..end].to_vec();
+    Json(serde_json::json!({ key: rows, "next": next })).into_response()
 }

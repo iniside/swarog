@@ -29,7 +29,7 @@ use super::{BranchQuery, Lookup, Lore, LoreError, RepositoryId, TreeEntry, TreeQ
 use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_gateway::FakeGateway;
-use crate::fake_issuer::{FakeIssuer, HANDLE, REPO_DENIED};
+use crate::fake_issuer::{FakeIssuer, HANDLE, PLAYER_ID, REPO_DENIED};
 use crate::session::{random_token, Login, Session};
 use crate::Portal;
 
@@ -296,7 +296,6 @@ async fn permission_denied_and_not_found_are_not_found_and_unavailable_is_the_re
                 .await
                 .map(drop),
             lore.history(&REPO, TOKEN, HistoryQuery::default()).await.map(drop),
-            lore.locks(&REPO, TOKEN, None).await.map(drop),
         ];
         for answer in answers {
             let shown = match BrowseError::from(answer.expect_err("refused")) {
@@ -507,7 +506,7 @@ async fn signed_in(issuer: &FakeIssuer, fake: &FakeLore) -> (Portal, Arc<Session
         refresh_token: None,
         expires: Instant::now() + Duration::from_secs(900),
     };
-    (portal, Session::new(HANDLE.to_string(), login), gateway)
+    (portal, Session::new(PLAYER_ID.to_string(), HANDLE.to_string(), login), gateway)
 }
 
 #[tokio::test]
@@ -538,7 +537,6 @@ async fn a_session_lists_with_its_login_token_and_reads_a_repository_with_its_ex
     let mut feature = branch(b"feature-id", "feature");
     feature.stack[0].branch_id = main.id.clone();
     repo.divergence(&feature, &main).await.unwrap();
-    repo.locks(None).await.unwrap();
 
     let exchanged = session.exchanged.lock().unwrap()[REPO_HEX].token.clone();
     assert_ne!(exchanged, login);
@@ -555,7 +553,6 @@ async fn a_session_lists_with_its_login_token_and_reads_a_repository_with_its_ex
         seen("BranchRevisionList", Some(&REPO), &exchanged),
         seen("BranchRevisionList", Some(&REPO), &exchanged),
         seen("BranchRevisionList", Some(&REPO), &exchanged),
-        seen("LockQuery", Some(&REPO), &exchanged),
     ];
     assert_eq!(fake.seen(), expected);
     assert_eq!(issuer.exchanges(), 1);

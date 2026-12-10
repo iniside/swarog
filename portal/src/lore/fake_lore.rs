@@ -23,8 +23,6 @@ use lore_wire::lore::storage::v1 as store;
 use lore_wire::lore::storage::v1::storage_service_server::{StorageService, StorageServiceServer};
 use lore_wire::lore::thin_client::v1 as thin;
 use lore_wire::lore::thin_client::v1::thin_client_service_server::{ThinClientService, ThinClientServiceServer};
-use lore_wire::urc::lock as lock;
-use lore_wire::urc::lock::lock_service_server::{LockService, LockServiceServer};
 use lore_wire::urc::model as urc;
 use lore_wire::urc::rpc_legacy::revision_service_server::{
     RevisionService as LegacyRevisionService, RevisionServiceServer as LegacyRevisionServiceServer,
@@ -86,8 +84,6 @@ pub(crate) struct State {
     pub(crate) graph: HashMap<Vec<u8>, urc::Revision>,
     /// The `BranchRevisionList` requests, in order.
     pub(crate) histories: Vec<urc::BranchRevisionListRequest>,
-    /// `LockService.Query`'s locks, filtered by the request's branch.
-    pub(crate) locks: Vec<lock::Lock>,
     /// Every call answers this code instead.
     pub(crate) refuse: Option<Code>,
     /// Every call is taken and never answered.
@@ -162,15 +158,13 @@ impl FakeLore {
         use lore_wire::lore::revision::v1::revision_service_server::SERVICE_NAME as REVISION;
         use lore_wire::lore::storage::v1::storage_service_server::SERVICE_NAME as STORAGE;
         use lore_wire::lore::thin_client::v1::thin_client_service_server::SERVICE_NAME as THIN_CLIENT;
-        use lore_wire::urc::lock::lock_service_server::SERVICE_NAME as LOCK;
         use lore_wire::urc::rpc_legacy::revision_service_server::SERVICE_NAME as LEGACY_REVISION;
         let router = axum::Router::new()
             .route_service(&format!("/{REPOSITORY}/{{*method}}"), RepositoryServiceServer::new(self.clone()))
             .route_service(&format!("/{REVISION}/{{*method}}"), RevisionServiceServer::new(self.clone()))
             .route_service(&format!("/{THIN_CLIENT}/{{*method}}"), ThinClientServiceServer::new(self.clone()))
             .route_service(&format!("/{STORAGE}/{{*method}}"), StorageServiceServer::new(self.clone()))
-            .route_service(&format!("/{LEGACY_REVISION}/{{*method}}"), LegacyRevisionServiceServer::new(self.clone()))
-            .route_service(&format!("/{LOCK}/{{*method}}"), LockServiceServer::new(self.clone()));
+            .route_service(&format!("/{LEGACY_REVISION}/{{*method}}"), LegacyRevisionServiceServer::new(self.clone()));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
@@ -529,37 +523,6 @@ impl LegacyRevisionService for FakeLore {
     }
 
     async fn revision_list(&self, _: Request<urc::RevisionListRequest>) -> Answer<urc::RevisionListResponse> {
-        unimplemented()
-    }
-}
-
-/// The lock service, of which the portal calls only `Query`.
-#[tonic::async_trait]
-impl LockService for FakeLore {
-    async fn query(&self, request: Request<lock::QueryRequest>) -> Answer<lock::QueryResponse> {
-        self.take("LockQuery", &request).await?;
-        let branch = request.into_inner().branch;
-        let locks = self.state.lock().unwrap().locks.clone();
-        let result = locks
-            .into_iter()
-            .filter(|l| branch.as_ref().is_none_or(|b| l.resource.as_ref().is_some_and(|r| r.branch == *b)))
-            .collect();
-        Ok(Response::new(lock::QueryResponse { result }))
-    }
-
-    async fn lock(&self, _: Request<lock::LockRequest>) -> Answer<lock::LockResponse> {
-        unimplemented()
-    }
-
-    async fn status(&self, _: Request<lock::StatusRequest>) -> Answer<lock::StatusResponse> {
-        unimplemented()
-    }
-
-    async fn unlock(&self, _: Request<lock::UnlockRequest>) -> Answer<lock::UnlockResponse> {
-        unimplemented()
-    }
-
-    async fn admin_lock(&self, _: Request<lock::AdminLockRequest>) -> Answer<lock::AdminLockResponse> {
         unimplemented()
     }
 }

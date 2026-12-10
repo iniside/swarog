@@ -1,8 +1,8 @@
 //! A repository's history as loreserver tells it: one revision (`RevisionInfo`), what a revision
 //! changed (`RevisionDiff`), a page of a branch's first-parent history (the legacy
 //! `BranchRevisionList`, at most [`HISTORY_PAGE`] revisions a call), how far a branch has moved
-//! from the default branch since it forked, and the locks held on it (`LockService.Query`, read
-//! only). Every call is bounded and mapped like the rest of the client (D5b, D6).
+//! from the default branch since it forked. Every call is bounded and mapped like the rest of the
+//! client (D5b, D6).
 
 use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::thin_client::v1::revision_diff_response::Payload;
@@ -11,8 +11,6 @@ use lore_wire::lore::thin_client::v1::{
     revision_diff_request, revision_info_request, Action, DiffChange, DiffConflict, Revision,
     RevisionDiffRequest, RevisionInfoRequest,
 };
-use lore_wire::urc::lock::lock_service_client::LockServiceClient;
-use lore_wire::urc::lock::QueryRequest;
 use lore_wire::urc::model::{BranchRevisionListRequest, Revision as ListedRevision};
 use lore_wire::urc::rpc_legacy::revision_service_client::RevisionServiceClient;
 use tonic::codegen::Bytes;
@@ -100,18 +98,6 @@ pub(crate) struct Divergence {
     pub(crate) behind: Count,
 }
 
-/// A lock held on a file, as `LockService.Query` answered it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct HeldLock {
-    pub(crate) branch: Bytes,
-    /// The hash of the path Lore's client locked (never of the file's content).
-    pub(crate) hash: Bytes,
-    /// What the locker named the resource by: the file's path when Lore's client locked it.
-    pub(crate) description: String,
-    pub(crate) owner: String,
-    /// Unix seconds, when loreserver said.
-    pub(crate) locked_at: Option<i64>,
-}
 
 impl Lore {
     /// The revision `at` names; an answer with no revision is not found.
@@ -243,35 +229,6 @@ impl Lore {
         let (ahead, behind) =
             tokio::try_join!(self.history(repository, token, ahead), self.history(repository, token, behind))?;
         Ok(Some(Divergence { ahead: Count::of(&ahead), behind: Count::of(&behind) }))
-    }
-
-    /// The locks held in `repository`, on `branch` only when given. A lock with no resource is
-    /// skipped.
-    pub(crate) async fn locks(
-        &self,
-        repository: &RepositoryId,
-        token: &str,
-        branch: Option<Bytes>,
-    ) -> Result<Vec<HeldLock>, LoreError> {
-        let message = QueryRequest { branch, owner: None, description: None };
-        let request = self.request(message, Some(repository), token)?;
-        let mut client = LockServiceClient::new(self.channel.clone());
-        let answer = self.bounded(async move { Ok(client.query(request).await?.into_inner()) }).await?;
-        let mut held = Vec::with_capacity(answer.result.len());
-        for lock in answer.result {
-            let Some(resource) = lock.resource else {
-                tracing::warn!("loreserver answered a lock with no resource; skipped");
-                continue;
-            };
-            held.push(HeldLock {
-                branch: resource.branch,
-                hash: resource.hash,
-                description: resource.description,
-                owner: lock.owner,
-                locked_at: lock.locked_at.map(|at| at.seconds),
-            });
-        }
-        Ok(held)
     }
 }
 

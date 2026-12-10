@@ -133,6 +133,7 @@ expires.
   cut folder shows no README past its cut, and a file past the cut answers "This folder is too large to search".
 - A revision page diffs at most 20 files; the branches page reads ahead/behind for at most 50 branches, counted from
   the fork point and labelled "since fork".
-- Lock state is shown read-only. Lock and release and per-line attribution are not built.
+- Lock state is shown read-only, from `lore.locks`; an anonymous visitor sees it as unavailable (the op needs a
+  player). Lock and release and per-line attribution are not built.
 
 Open work: [docs/todo/lore.md](../todo/lore.md).

@@ -3,7 +3,8 @@
 //! folder's level and a lookup there that runs out of time, a cut folder's README, a fresh branch's
 //! head, a history page continued from a revision that is not the default branch's, an empty
 //! repository, a folder a `/blob/` URL names, redirected to its folder page, and the list's `?q=`
-//! filter, a query that does not parse filtering nothing.
+//! filter, a query that does not parse filtering nothing; the file page's lock read through
+//! `lore.locks`, "mine" by the player id.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -26,7 +27,7 @@ use super::clean;
 use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_gateway::FakeGateway;
-use crate::fake_issuer::{FakeIssuer, HANDLE};
+use crate::fake_issuer::{FakeIssuer, HANDLE, PLAYER_ID};
 use crate::lore::fake_lore::{FakeLore, Seen};
 use crate::lore::{LISTING_CAP, SCAN_BOUND};
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
@@ -95,8 +96,18 @@ async fn portal_scanning(issuer: &FakeIssuer, fake: &FakeLore, scan_bound: usize
 
 /// [`portal_scanning`], and the signed-in session.
 async fn signed_in(issuer: &FakeIssuer, fake: &FakeLore, scan_bound: usize) -> (Router, String, Arc<Session>) {
+    signed_in_over(issuer, fake, &FakeGateway::over(fake), scan_bound).await
+}
+
+/// [`signed_in`] through `gateway`.
+async fn signed_in_over(
+    issuer: &FakeIssuer,
+    fake: &FakeLore,
+    gateway: &FakeGateway,
+    scan_bound: usize,
+) -> (Router, String, Arc<Session>) {
     let addr = fake.serve(None).await;
-    let gateway = FakeGateway::over(fake).serve().await;
+    let gateway = gateway.serve().await;
     let mut vars = crate::tests::complete();
     vars.insert(config::ISSUER, issuer.issuer.to_string());
     vars.insert(config::LORE_GRPC_URL, format!("http://{addr}"));
@@ -108,7 +119,7 @@ async fn signed_in(issuer: &FakeIssuer, fake: &FakeLore, scan_bound: usize) -> (
     let expires = now + Duration::from_secs(900);
     let login = Login { access_token: issuer.mint_login(), refresh_token: None, expires };
     let id = random_token();
-    let session = Session::new(HANDLE.to_string(), login);
+    let session = Session::new(PLAYER_ID.to_string(), HANDLE.to_string(), login);
     portal.sessions.insert(id.clone(), session.clone(), expires, now);
     let app = router(portal).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
     (app, id, session)
@@ -576,4 +587,57 @@ async fn a_list_query_that_does_not_parse_renders_the_unfiltered_page() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("<html"), "{body}");
     assert!(body.contains(&format!("&#x2f;r&#x2f;{REPO}")), "{body}");
+}
+
+/// A lock row of `lore.locks` on `path` held by `owner_id`.
+fn lock_row(path: &str, owner_id: &str) -> serde_json::Value {
+    serde_json::json!({
+        "repository": REPO,
+        "repository_name": "game",
+        "branch": "main",
+        "path": path,
+        "owner_id": owner_id,
+        "owner_handle": "marta.k",
+        "locked_at": null,
+        "stale": false,
+    })
+}
+
+#[tokio::test]
+async fn the_file_page_reads_its_lock_through_lore_locks_and_knows_its_own_by_player_id() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore(vec![node("hero.psd", 0)]);
+    let blob = Fragment { flags: 0, size_payload: 3, size_content: 3 };
+    fake.state.lock().unwrap().blobs.insert(vec![7; 32], (blob, vec![0xff, 0xfe, 0x00]));
+    let gateway = FakeGateway::over(&fake);
+    {
+        let mut state = gateway.state.lock().unwrap();
+        state.page = 1;
+        state.locks = vec![lock_row("other.psd", "player-9"), lock_row("hero.psd", PLAYER_ID)];
+    }
+    let (app, cookie, session) = signed_in_over(&issuer, &fake, &gateway, SCAN_BOUND).await;
+    let path = format!("/r/{REPO}/blob/hero.psd");
+
+    let (status, body) = page(&app, &path, &cookie).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Locked by you"), "{body}");
+    let bearer = format!("Bearer {}", session.login.lock().await.access_token);
+    let asked: Vec<_> = gateway.calls().into_iter().filter(|c| c.path.ends_with("/locks/list")).collect();
+    let cursors: Vec<_> = asked.iter().map(|c| c.body["cursor"].as_str().unwrap().to_string()).collect();
+    assert_eq!(cursors, ["", "1"], "the lock is on the second page");
+    for call in &asked {
+        assert_eq!(call.path, format!("/lore/repositories/{REPO}/locks/list"));
+        assert_eq!(call.body["branch"], "main");
+        assert_eq!(call.bearer.as_deref(), Some(bearer.as_str()));
+    }
+
+    // The session's handle as the owner id is another player's lock.
+    gateway.state.lock().unwrap().locks = vec![lock_row("hero.psd", HANDLE)];
+    let (_, body) = page(&app, &path, &cookie).await;
+    assert!(body.contains("Locked by marta.k") && !body.contains("Locked by you"), "{body}");
+
+    gateway.state.lock().unwrap().locks_status = Some((StatusCode::SERVICE_UNAVAILABLE, String::new()));
+    let (status, body) = page(&app, &path, &cookie).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Lock state unavailable"), "{body}");
 }

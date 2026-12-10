@@ -45,6 +45,8 @@ pub(crate) struct PreLogin {
 
 /// A signed-in user; the browser holds only the cookie naming the session.
 pub(crate) struct Session {
+    /// The id token's `sub`: the player id lore and review name the user by.
+    pub(crate) player_id: String,
     pub(crate) handle: String,
     /// What every form this session posts carries; a cross-site page cannot read it.
     pub(crate) csrf: String,
@@ -56,8 +58,9 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    pub(crate) fn new(handle: String, login: Login) -> Arc<Session> {
+    pub(crate) fn new(player_id: String, handle: String, login: Login) -> Arc<Session> {
         Arc::new(Session {
+            player_id,
             handle,
             csrf: random_token(),
             login: tokio::sync::Mutex::new(login),

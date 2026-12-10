@@ -103,7 +103,14 @@ struct OAuthError {
 #[derive(Deserialize)]
 struct IdClaims {
     nonce: Option<String>,
+    sub: String,
     preferred_username: String,
+}
+
+/// Who an ID token names: the player id (`sub`) and the handle (`preferred_username`).
+pub(crate) struct SignedIn {
+    pub(crate) player_id: String,
+    pub(crate) handle: String,
 }
 
 /// OAuth error codes that say "not now" rather than "no": the call may succeed later unchanged.
@@ -182,13 +189,13 @@ impl Issuer {
         Ok(url)
     }
 
-    /// Redeems `code` for `login` and checks the ID token: the tokens and the user's handle.
+    /// Redeems `code` for `login` and checks the ID token: the tokens and who signed in.
     pub(crate) async fn redeem(
         &self,
         config: &Config,
         code: &str,
         login: &PreLogin,
-    ) -> Result<(Tokens, String), AuthError> {
+    ) -> Result<(Tokens, SignedIn), AuthError> {
         let grant = [
             ("grant_type", "authorization_code"),
             ("code", code),
@@ -198,8 +205,8 @@ impl Issuer {
         let tokens = self.token_call(config, &grant).await?;
         let discovery = self.discovery(config).await?;
         let id_token = tokens.id_token.as_deref().ok_or_else(|| AuthError::Invalid("no id_token".into()))?;
-        let handle = self.check_id_token(config, discovery, id_token, &login.nonce).await?;
-        Ok((tokens, handle))
+        let signed_in = self.check_id_token(config, discovery, id_token, &login.nonce).await?;
+        Ok((tokens, signed_in))
     }
 
     /// A new login for `refresh_token`; the answer's refresh token replaces it when present.
@@ -277,14 +284,14 @@ impl Issuer {
         Ok(response.json().await?)
     }
 
-    /// The handle in `id_token` once its signature, `typ`, issuer, audience, expiry and nonce hold.
+    /// Who `id_token` names once its signature, `typ`, issuer, audience, expiry and nonce hold.
     async fn check_id_token(
         &self,
         config: &Config,
         discovery: &Discovery,
         id_token: &str,
         nonce: &str,
-    ) -> Result<String, AuthError> {
+    ) -> Result<SignedIn, AuthError> {
         let invalid = |what: &str| AuthError::Invalid(format!("id_token: {what}"));
         let header = decode_header(id_token).map_err(|e| invalid(&e.to_string()))?;
         // An access token is `at+jwt`; only an ID token is `JWT`.
@@ -302,9 +309,12 @@ impl Issuer {
         if claims.nonce.as_deref() != Some(nonce) {
             return Err(invalid("nonce mismatch"));
         }
+        if claims.sub.is_empty() {
+            return Err(invalid("empty sub"));
+        }
         if claims.preferred_username.is_empty() {
             return Err(invalid("empty preferred_username"));
         }
-        Ok(claims.preferred_username)
+        Ok(SignedIn { player_id: claims.sub, handle: claims.preferred_username })
     }
 }

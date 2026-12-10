@@ -25,7 +25,7 @@ use crate::reasons::{
     NAME_MISMATCH, NAME_TAKEN, NO_SUCH_BRANCH, PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING, PUBLIC_ROLE_TOO_BROAD,
     ROLE_NOT_HELD, SEVERAL_BRANCHES, UNKNOWN_HANDLE, VISIBILITY_CHANGED, VISIBILITY_UNCHANGED,
 };
-use crate::fake_issuer::{FakeIssuer, HANDLE, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET};
+use crate::fake_issuer::{FakeIssuer, HANDLE, PLAYER_ID, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET};
 use crate::lore::fake_lore::FakeLore;
 use crate::lore::LISTING_CAP;
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
@@ -105,7 +105,7 @@ async fn fixture_over(
     let expires = now + Duration::from_secs(900);
     let login = Login { access_token: issuer.mint_login(), refresh_token: None, expires };
     let cookie = random_token();
-    let session = Session::new(HANDLE.to_string(), login);
+    let session = Session::new(PLAYER_ID.to_string(), HANDLE.to_string(), login);
     portal.sessions.insert(cookie.clone(), session.clone(), expires, now);
     let app = router(portal).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
     Fixture { app, cookie, session, gateway, _issuer: issuer }

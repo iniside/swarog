@@ -22,7 +22,7 @@ use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_gateway::FakeGateway;
 use crate::fake_issuer::{
-    FakeIssuer, Faults, HANDLE, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, REPO_DENIED,
+    FakeIssuer, Faults, HANDLE, PLAYER_ID, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, REPO_DENIED,
     REPO_TOKEN_PREFIX,
 };
 use crate::limiter::LOGIN_BURST;
@@ -80,7 +80,7 @@ async fn portal(issuer: &FakeIssuer, fake: &FakeLore, anonymous: bool) -> (Route
     let expires = now + Duration::from_secs(900);
     let login = Login { access_token: issuer.mint_login(), refresh_token: None, expires };
     let id = random_token();
-    portal.sessions.insert(id.clone(), Session::new(HANDLE.to_string(), login), expires, now);
+    portal.sessions.insert(id.clone(), Session::new(PLAYER_ID.to_string(), HANDLE.to_string(), login), expires, now);
     let app = router(portal.clone()).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
     (app, portal, id, fake_gateway)
 }

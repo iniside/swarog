@@ -1,7 +1,7 @@
-//! Revisions, diffs, history and locks against the fake loreserver: each call's metadata and
+//! Revisions, diffs and history against the fake loreserver: each call's metadata and
 //! request, a diff cut at its cap, ahead and behind counted from the two walks with "100+" when a
-//! walk had more, no walk for a branch that did not fork from the default one, the lock query's
-//! results mapped, and a stalled server timing each call out. The D6 mapping of every call is in
+//! walk had more, no walk for a branch that did not fork from the default one, and a stalled server
+//! timing each call out. The D6 mapping of every call is in
 //! `lore::tests`.
 
 use std::future::Future;
@@ -13,12 +13,11 @@ use lore_wire::lore::thin_client::v1::revision_diff_response::Payload;
 use lore_wire::lore::thin_client::v1::{
     Action, DiffChange, DiffConflict, DiffPartition, NodeType, Revision, RevisionDiffHeader, RevisionDiffResponse,
 };
-use lore_wire::urc::lock::{Lock, Resource};
 use lore_wire::urc::model::Revision as ListedRevision;
 use tonic::codegen::Bytes;
 use url::Url;
 
-use super::{Count, Divergence, HeldLock, HistoryQuery, LinkChange, RevisionRef, DIFF_CAP, HISTORY_PAGE};
+use super::{Count, Divergence, HistoryQuery, LinkChange, RevisionRef, DIFF_CAP, HISTORY_PAGE};
 use crate::lore::linked::Link;
 use crate::auth::Timeouts;
 use crate::lore::fake_lore::{FakeLore, Seen};
@@ -101,9 +100,8 @@ async fn each_call_carries_the_repository_its_token_and_its_request() {
     assert_eq!(ids, [sig("m3"), sig("m2"), sig("m1"), sig("m0")]);
     assert_eq!(page.revisions[0].commit_message, "commit m3");
     assert!(!page.more, "the walk reached the root");
-    lore.locks(&REPO, TOKEN, None).await.unwrap();
 
-    let methods = ["RevisionInfo", "RevisionDiff", "BranchRevisionList", "LockQuery"];
+    let methods = ["RevisionInfo", "RevisionDiff", "BranchRevisionList"];
     assert_eq!(fake.seen(), methods.map(seen).to_vec());
     let asked = fake.state.lock().unwrap().histories.clone();
     assert_eq!(asked[0].limit, Some(HISTORY_PAGE), "a limit past loreserver's page is clamped to it");
@@ -364,34 +362,6 @@ async fn a_revision_info_with_no_revision_is_not_found() {
 }
 
 #[tokio::test]
-async fn the_lock_query_is_read_only_and_its_locks_are_mapped() {
-    let fake = FakeLore::default();
-    let resource =
-        |branch: &str, path: &str| Resource { branch: sig(branch), hash: sig("h"), description: path.to_string() };
-    let mut held = Lock { resource: Some(resource("main", "art/hero.psd")), owner: "ada".to_string(), locked_at: None };
-    held.locked_at.get_or_insert_with(Default::default).seconds = 1_700_000_000;
-    let other = Lock { resource: Some(resource("feature", "art/map.psd")), owner: "bo".to_string(), locked_at: None };
-    let bare = Lock { resource: None, owner: "nobody".to_string(), locked_at: None };
-    fake.state.lock().unwrap().locks = vec![held, other, bare];
-    let lore = lore_at(fake.serve(None).await);
-
-    let on_main = lore.locks(&REPO, TOKEN, Some(sig("main"))).await.unwrap();
-    let expected = HeldLock {
-        branch: sig("main"),
-        hash: sig("h"),
-        description: "art/hero.psd".to_string(),
-        owner: "ada".to_string(),
-        locked_at: Some(1_700_000_000),
-    };
-    assert_eq!(on_main, vec![expected]);
-    let all = lore.locks(&REPO, TOKEN, None).await.unwrap();
-    let owners: Vec<_> = all.iter().map(|l| l.owner.as_str()).collect();
-    assert_eq!(owners, ["ada", "bo"], "a lock with no resource is skipped");
-    assert_eq!(all[1].locked_at, None);
-    assert_eq!(fake.seen(), vec![seen("LockQuery"), seen("LockQuery")], "Query is the only lock call");
-}
-
-#[tokio::test]
 async fn a_stalled_server_times_out_each_call_into_the_retry_page() {
     let (fake, default, feature) = forked(4, 2);
     fake.state.lock().unwrap().stall = true;
@@ -406,7 +376,6 @@ async fn a_stalled_server_times_out_each_call_into_the_retry_page() {
         stalled(lore.diff(&REPO, TOKEN, at(), at())).await,
         stalled(lore.history(&REPO, TOKEN, HistoryQuery::default())).await,
         stalled(lore.divergence(&REPO, TOKEN, &feature, &default)).await,
-        stalled(lore.locks(&REPO, TOKEN, None)).await,
     ];
     for error in errors {
         assert!(matches!(error, LoreError::Timeout), "{error:?}");

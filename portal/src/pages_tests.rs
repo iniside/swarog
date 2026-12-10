@@ -7,12 +7,14 @@ use tonic::codegen::Bytes;
 
 use super::*;
 use crate::pages;
-use crate::lore::history::HeldLock;
+use crate::gateway::Lock;
 use crate::lore::linked::Link;
 use crate::lore::RepositoryId;
 use crate::views::Views;
 
 const NOW: u64 = 1_800_000_000_000;
+/// The signed-in player's id.
+const PLAYER: &str = "player-7";
 
 fn views() -> Views {
     Views::new(Some("emberline-prod")).unwrap()
@@ -301,49 +303,48 @@ fn the_asset_page_shows_metadata_and_the_lock_state_without_a_lock_button() {
     let tree = tree(vec![node("Content/Frost<1>.umap", NodeType::File, 96_400_000, 1)], false);
     let node = first_node(&tree);
     let path = "Content/Frost<1>.umap";
-    let held = |owner: &str| HeldLock {
-        branch: Bytes::new(),
-        hash: Bytes::new(),
-        description: path.to_string(),
-        owner: owner.to_string(),
-        locked_at: Some(i64::try_from(NOW / 1000).unwrap() - 7 * 3600),
+    let held = |owner_id: &str, owner_handle: &str| Lock {
+        path: path.to_string(),
+        owner_id: owner_id.to_string(),
+        owner_handle: owner_handle.to_string(),
+        locked_at: Some("2027-01-15T01:00:00.000000Z".to_string()),
     };
     let render = |lock: LockView| {
         let input = file_input(&tree, node, path, &known);
         let model = pages::file_asset(input, "Binary content, not shown as text.", lock);
         render("file-asset.html", &model)
     };
-    let free = render(pages::lock_view(Some(&[]), path, Some("aiko.tanaka"), NOW));
+    let free = render(pages::lock_view(Some(&[]), path, Some(PLAYER), NOW));
     assert!(free.contains("Not locked") && free.contains("Frost&lt;1&gt;.umap") && free.contains("91.9 MB"), "{free}");
     assert!(free.contains("7e1fa0") && free.contains("rev:42") && free.contains("Binary content"), "{free}");
-    let other = render(pages::lock_view(Some(&[held("marta<k>")]), path, Some("aiko.tanaka"), NOW));
+    let other = render(pages::lock_view(Some(&[held("player-9", "marta<k>")]), path, Some(PLAYER), NOW));
     assert!(other.contains("Locked by marta&lt;k&gt;") && other.contains("Since 7 h ago"), "{other}");
-    let mine = render(pages::lock_view(Some(&[held("aiko.tanaka")]), path, Some("aiko.tanaka"), NOW));
+    let no_handle = render(pages::lock_view(Some(&[held("operator-x", "")]), path, Some(PLAYER), NOW));
+    assert!(no_handle.contains("Locked by operator-x"), "{no_handle}");
+    let mine = render(pages::lock_view(Some(&[held(PLAYER, "aiko.tanaka")]), path, Some(PLAYER), NOW));
     assert!(mine.contains("Locked by you") && mine.contains("lockbox mine"), "{mine}");
-    let unknown = render(pages::lock_view(None, path, Some("aiko.tanaka"), NOW));
+    let unknown = render(pages::lock_view(None, path, Some(PLAYER), NOW));
     assert!(unknown.contains("Lock state unavailable"), "{unknown}");
-    for page in [&free, &other, &mine, &unknown] {
+    for page in [&free, &other, &no_handle, &mine, &unknown] {
         assert!(!page.contains("<button") || !page.contains("Lock</button>"), "{page}");
         assert!(!page.contains("Release lock") && !page.contains("Ask to release"), "{page}");
     }
 }
 
 #[test]
-fn a_lock_is_matched_by_its_path_and_never_by_the_files_content_hash() {
-    let content_hash = Bytes::from_static(&[0x7e, 0x1f, 0xa0]);
-    let held = |description: &str, hash: Bytes| HeldLock {
-        branch: Bytes::new(),
-        hash,
-        description: description.to_string(),
-        owner: "marta.k".to_string(),
+fn a_lock_is_matched_by_its_path_and_mine_by_the_player_id_never_the_handle() {
+    let held = |path: &str, owner_id: &str| Lock {
+        path: path.to_string(),
+        owner_id: owner_id.to_string(),
+        owner_handle: "aiko.tanaka".to_string(),
         locked_at: None,
     };
-    // Another file with the same content: its lock's hash is its own path's, but even one equal
-    // to this file's content hash names another file.
-    let elsewhere = [held("Content/Copy.umap", content_hash)];
-    assert_eq!(pages::lock_view(Some(&elsewhere), "Content/Frost.umap", Some("aiko.tanaka"), NOW).state, "free");
-    let here = [held("Content/Frost.umap", Bytes::from_static(b"path-hash"))];
-    assert_eq!(pages::lock_view(Some(&here), "Content/Frost.umap", Some("aiko.tanaka"), NOW).state, "other");
+    let frost = "Content/Frost.umap";
+    assert_eq!(pages::lock_view(Some(&[held("Content/Copy.umap", PLAYER)]), frost, Some(PLAYER), NOW).state, "free");
+    assert_eq!(pages::lock_view(Some(&[held(frost, PLAYER)]), frost, Some(PLAYER), NOW).state, "mine");
+    // An owner equal to the session's handle is another player's lock.
+    assert_eq!(pages::lock_view(Some(&[held(frost, "aiko.tanaka")]), frost, Some(PLAYER), NOW).state, "other");
+    assert_eq!(pages::lock_view(Some(&[held(frost, PLAYER)]), frost, None, NOW).state, "other");
 }
 
 #[test]

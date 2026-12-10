@@ -150,7 +150,7 @@ async fn callback(State(portal): State<Arc<Portal>>, jar: CookieJar, Query(query
     let Some(code) = query.code else {
         return failed(&portal, &AuthError::Invalid("callback without a code".into()), &login.return_to);
     };
-    let (tokens, handle) = match portal.issuer.redeem(&portal.config, &code, &login).await {
+    let (tokens, who) = match portal.issuer.redeem(&portal.config, &code, &login).await {
         Ok(redeemed) => redeemed,
         Err(error) => return failed(&portal, &error, &login.return_to),
     };
@@ -161,7 +161,7 @@ async fn callback(State(portal): State<Arc<Portal>>, jar: CookieJar, Query(query
     let id = random_token();
     let signed_in = Login { access_token: tokens.access_token, refresh_token: tokens.refresh_token, expires };
     let session_deadline = signed_in.session_deadline(now);
-    portal.sessions.insert(id.clone(), Session::new(handle, signed_in), session_deadline, now);
+    portal.sessions.insert(id.clone(), Session::new(who.player_id, who.handle, signed_in), session_deadline, now);
     let cookies = AppendHeaders([
         (SET_COOKIE, cookie(&portal, LOGIN_COOKIE, "", Some(0))),
         (SET_COOKIE, cookie(&portal, SESSION_COOKIE, &id, None)),

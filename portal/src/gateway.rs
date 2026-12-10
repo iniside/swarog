@@ -111,6 +111,28 @@ pub(crate) struct Members {
     pub(crate) grantable: Vec<String>,
 }
 
+/// A file lock lore holds (`loreapi::Lock`).
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct Lock {
+    pub(crate) path: String,
+    /// The holder's player id; any string for a lock an operator took.
+    pub(crate) owner_id: String,
+    /// Empty when `owner_id` names no player accounts knows.
+    pub(crate) owner_handle: String,
+    /// RFC3339 in UTC; none when Lore sent no time.
+    pub(crate) locked_at: Option<String>,
+}
+
+/// One page of `lore.locks` (`loreapi::LockPage`); `next` is empty on the last page.
+#[derive(Debug, Deserialize)]
+pub(crate) struct LockPage {
+    pub(crate) locks: Vec<Lock>,
+    pub(crate) next: String,
+}
+
+/// The `limit` of one `lore.locks` page: the op's own clamp.
+pub(crate) const LOCK_PAGE: u32 = 100;
+
 /// The visibility `lore.create` left the repository with (`loreapi::Visibility`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -263,6 +285,14 @@ impl Gateway {
     pub(crate) async fn members(&self, bearer: &str, id: &RepositoryId) -> Result<Members, OpError> {
         let path = format!("lore/repositories/{}/members/list", id.hex());
         self.call(&path, Some(bearer), &serde_json::json!({})).await
+    }
+
+    /// The page after `cursor` (empty: the first) of the locks held on the branch named `branch` of
+    /// repository `id` (`lore.locks`), as the user whose access token is `bearer`.
+    pub(crate) async fn locks(&self, bearer: &str, id: &RepositoryId, branch: &str, cursor: &str) -> Result<LockPage, OpError> {
+        let path = format!("lore/repositories/{}/locks/list", id.hex());
+        let body = serde_json::json!({ "branch": branch, "cursor": cursor, "limit": LOCK_PAGE });
+        self.call(&path, Some(bearer), &body).await
     }
 
     /// Gives the player whose handle is `handle` the role `role` on repository `id`
