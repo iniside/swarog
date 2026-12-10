@@ -67,10 +67,11 @@ pub struct Repository {
     pub description: Option<String>,
     /// The default branch's name as [`Player::create`] made it; `None` as for `description`.
     pub default_branch: Option<String>,
-    /// When lore's event bridge last saw a branch head move or a new branch, RFC3339 in UTC;
-    /// `None` before the first push it saw, and always without the bridge.
+    /// When lore's event bridge last heard a push on Lore's notification stream, RFC3339 in UTC;
+    /// `None` before the first push it heard, and always without the bridge. A push made while
+    /// the bridge's stream was down is not counted.
     pub last_push_at: Option<String>,
-    /// The player id Lore's hint named for that push; `None` when the hint named no pusher.
+    /// The user id that push event named.
     pub last_push_by: Option<String>,
     /// That player's handle as accounts knows it, or the deleted-player name; `None` with
     /// `last_push_by`, and when the accounts lookup failed.

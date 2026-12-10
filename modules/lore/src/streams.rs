@@ -11,6 +11,15 @@
 //! branches each name their pusher; the sweep reads a copy of those pushes, so a push the sweep
 //! commits first still names its pusher.
 //!
+//! A push event also names the repository's last pusher: the stream keeps the user of the latest
+//! push it heard, and the repository's apply loop, before its next reconcile, writes it to the row's
+//! `last_push_by` with `last_push_at` = now(), on a registered and granted row; a later push
+//! overwrites the kept one, so the last write wins. The listening loop never writes: a reconcile
+//! holds the row's lock while it reads Lore, and a write waiting on it would stall the stream. A
+//! failed write is logged and dropped; the loops go on. Only a push the stream hears is written: one
+//! made while the stream is down reaches `lore.branch_pushed` through the sweep but not the row,
+//! and a first sighting (a new stream, a fresh schema) leaves the row as it was.
+//!
 //! A failed subscribe, stream or reconcile retries with the catalog's backoff (1 s doubling to
 //! 30 s); a failed sweep is tried again after that backoff, never later than the sweep period. A
 //! setup error (the token refused) ends a sweep at the first repository that meets it and is tried
@@ -18,7 +27,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -54,10 +63,10 @@ pub(crate) struct Activity {
     /// A reconcile is asked for and has not started yet.
     pending: AtomicBool,
     /// The latest push the stream reported on each branch, by branch id, until a stream reconcile
-    /// commits it; each carries its `arrival`, which orders the pushes across branches.
+    /// commits it.
     pushes: Mutex<BTreeMap<Vec<u8>, Hint>>,
-    /// The next hint's `arrival`.
-    arrivals: AtomicU64,
+    /// The user of the latest push heard, until the apply loop writes it as the last push.
+    last_pusher: Mutex<Option<String>>,
     /// Stream events received.
     hints: AtomicUsize,
     /// Reconciles the stream asked for that ended without an error.
@@ -78,8 +87,8 @@ impl Activity {
     }
 
     fn heard(&self, event: &Event) {
-        if let Some(mut hint) = hint_of(event) {
-            hint.arrival = self.arrivals.fetch_add(1, Ordering::SeqCst);
+        if let Some(hint) = hint_of(event) {
+            *self.last_pusher.lock().unwrap_or_else(|e| e.into_inner()) = Some(hint.pushed_by.clone());
             self.lock_pushes().insert(hint.branch.clone(), hint);
         }
         self.hints.fetch_add(1, Ordering::SeqCst);
@@ -145,7 +154,6 @@ fn hint_of(event: &Event) -> Option<Hint> {
             revision: pushed.revision.to_vec(),
             pushed_by: pushed.user_id.clone(),
             revision_number: pushed.revision_number,
-            arrival: 0,
         }),
         _ => None,
     }
@@ -371,13 +379,37 @@ async fn listen(shared: &Shared, repository: &RepositoryId, activity: &Activity)
     }
 }
 
-/// Runs the reconciles `repository`'s stream asks for, one at a time; a failed one is asked for
-/// again after the backoff.
+/// Writes `by`'s push as `repository`'s last push, dated now (after any reconcile that was running
+/// when the stream heard it), on a registered and granted row; the last write wins. A failure is
+/// logged, never returned: the loops go on.
+async fn write_last_push(pool: &PgPool, repository: &RepositoryId, by: &str) {
+    let written = sqlx::query(
+        "UPDATE lore.repositories SET last_push_at = now(), last_push_by = $2 WHERE id = $1 AND granted",
+    )
+    .bind(&repository[..])
+    .bind(by)
+    .execute(pool)
+    .await;
+    if let Err(e) = written {
+        tracing::warn!(
+            repository = %to_hex(repository),
+            error = %format!("{e:#}"),
+            "lore bridge: writing the repository's last push failed"
+        );
+    }
+}
+
+/// Runs the reconciles `repository`'s stream asks for, one at a time, each after writing the last
+/// push heard since the one before; a failed reconcile is asked for again after the backoff.
 async fn apply(shared: &Shared, repository: &RepositoryId, activity: &Activity) -> Infallible {
     let mut retry = shared.first_retry;
     loop {
         activity.wake.notified().await;
         activity.pending.store(false, Ordering::SeqCst);
+        let pusher = activity.last_pusher.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(by) = pusher {
+            write_last_push(&shared.pool, repository, &by).await;
+        }
         let taken = std::mem::take(&mut *activity.lock_pushes());
         let pushes: Vec<Hint> = taken.values().cloned().collect();
         match reconcile(&shared.pool, &shared.bus, &shared.lore, repository, &pushes).await {

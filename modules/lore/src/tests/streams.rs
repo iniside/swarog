@@ -1,7 +1,8 @@
 //! The bridge's streams and sweep against the fake loreserver on loopback, over live Postgres:
 //! a stream reconciles once its headers arrived, hints coalesce and carry the pusher, pushes on two
-//! branches each keep their pusher and the one heard last names the repository's last pusher,
-//! a stream reconcile that succeeds drops the pushes it committed, the sweep catches a dropped event, names the pusher of a push whose hinted reconcile is backed
+//! branches each keep their pusher, a push heard writes the repository's last push (the later one
+//! wins, a failed write leaves the stream open), a stream reconcile that succeeds drops the pushes it
+//! committed, the sweep catches a dropped event, names the pusher of a push whose hinted reconcile is backed
 //! off, opens a new repository's stream and closes an unregistered one's, a complete sweep is
 //! recorded in the readiness, and a refused setup costs one mint and ends the sweep at its first
 //! repository; the board shows each stream's opens and last error, drops a closed stream and
@@ -98,13 +99,7 @@ fn push_event(id: &RepositoryId, branch: &[u8; 16], head: u8, by: &str, number: 
 }
 
 fn push_hint(branch: &[u8; 16], head: u8, by: &str, number: u64) -> Hint {
-    Hint {
-        branch: branch.to_vec(),
-        revision: vec![head; 32],
-        pushed_by: by.into(),
-        revision_number: number,
-        arrival: 0,
-    }
+    Hint { branch: branch.to_vec(), revision: vec![head; 32], pushed_by: by.into(), revision_number: number }
 }
 
 fn lock_event(id: &RepositoryId) -> Event {
@@ -200,8 +195,6 @@ async fn hints_coalesce_into_one_reconcile_and_a_push_names_its_pusher() {
     forget_all(&rig.pool, &[id]).await;
 }
 
-/// The later push is on the branch whose id sorts first, so the row names its pusher only when
-/// the reconcile follows the stream's order, not the branches'.
 #[tokio::test]
 async fn pushes_on_two_branches_before_one_reconcile_each_name_their_pusher() {
     let Some(rig) = rig().await else { return };
@@ -217,8 +210,8 @@ async fn pushes_on_two_branches_before_one_reconcile_each_name_their_pusher() {
     let (entered, release) = rig.hold_branch_list();
     rig.fake.publish(lock_event(&id));
     entered.notified().await;
-    rig.fake.publish(push_event(&id, &SIDE, 0xcc, "bob", 9));
     rig.fake.publish(push_event(&id, &MAIN, 0xbb, "ana", 7));
+    rig.fake.publish(push_event(&id, &SIDE, 0xcc, "bob", 9));
     until("three hints heard", || activity.hints() == 3).await;
     // The parked one reads the old heads; the next one, which holds both pushes, parks until the
     // heads moved, so it alone commits both.
@@ -236,7 +229,60 @@ async fn pushes_on_two_branches_before_one_reconcile_each_name_their_pusher() {
         pushed(&id, &side_at(0xaa), &side_at(0xcc), Some(&push_hint(&SIDE, 0xcc, "bob", 9))),
     ];
     assert_eq!(events(&rig.pool, &id).await, want);
-    assert_eq!(last_push(&rig.pool, &id).await.1.as_deref(), Some("ana"), "the push heard last names the last pusher");
+    assert_eq!(last_push(&rig.pool, &id).await.1.as_deref(), Some("bob"), "the push heard last is the last push");
+    drop(streams);
+    forget_all(&rig.pool, &[id]).await;
+}
+
+/// A push event's last push is written before the reconcile it asks for, so the row is written once
+/// that reconcile counted; the reconcile of the open leaves it `NULL`, and the later of two pushes
+/// wins.
+#[tokio::test]
+async fn a_heard_push_writes_the_last_push_and_the_later_one_wins() {
+    let Some(rig) = rig().await else { return };
+    let id = fresh_id(&rig.pool).await;
+    insert_row(&rig.pool, &id).await;
+    rig.set_head(0xaa);
+    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]);
+    streams.open(id);
+    let activity = streams.activity(&id).unwrap();
+    until("the reconcile of the open", || activity.reconciles() == 1).await;
+    assert_eq!(last_push(&rig.pool, &id).await, (None, None), "a first sighting is no last push");
+
+    rig.fake.publish(push_event(&id, &MAIN, 0xbb, "ana", 2));
+    until("the first push's reconcile", || activity.reconciles() == 2).await;
+    let (first, by) = last_push(&rig.pool, &id).await;
+    assert_eq!((first.is_some(), by.as_deref()), (true, Some("ana")), "the push heard is the last push");
+
+    rig.fake.publish(push_event(&id, &SIDE, 0xcc, "bob", 3));
+    until("the second push's reconcile", || activity.reconciles() == 3).await;
+    let (second, by) = last_push(&rig.pool, &id).await;
+    assert_eq!(by.as_deref(), Some("bob"), "the later push wins");
+    assert!(second >= first, "and dates the row");
+    drop(streams);
+    forget_all(&rig.pool, &[id]).await;
+}
+
+/// A last push Postgres refuses (a NUL in the user id) is logged and dropped; its reconcile still
+/// runs, the stream stays open and the next push is written.
+#[tokio::test]
+async fn a_failed_last_push_write_leaves_the_stream_open() {
+    let Some(rig) = rig().await else { return };
+    let id = fresh_id(&rig.pool).await;
+    insert_row(&rig.pool, &id).await;
+    rig.set_head(0xaa);
+    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]);
+    streams.open(id);
+    let activity = streams.activity(&id).unwrap();
+    until("the reconcile of the open", || activity.reconciles() == 1).await;
+
+    rig.fake.publish(push_event(&id, &MAIN, 0xbb, "a\0b", 2));
+    until("the refused push's reconcile", || activity.reconciles() == 2).await;
+    assert_eq!(last_push(&rig.pool, &id).await, (None, None), "the refused write left the row");
+    rig.fake.publish(push_event(&id, &MAIN, 0xcc, "ana", 3));
+    until("the next push's reconcile", || activity.reconciles() == 3).await;
+    assert_eq!(last_push(&rig.pool, &id).await.1.as_deref(), Some("ana"), "the loops went on");
+    assert_eq!((activity.is_open(), activity.opens()), (true, 1), "never reopened");
     drop(streams);
     forget_all(&rig.pool, &[id]).await;
 }

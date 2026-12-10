@@ -1,9 +1,9 @@
 //! The bridge's state and its reconcile: what Lore last showed of a repository's branches and
 //! locks, in `lore.branch_heads` and `lore.locks`, and the transaction that diffs a fresh read
 //! of Lore against it and emits one durable `loreevents` event per difference, each with its
-//! `lore.events` row (`event_log.rs`). The state is the authority; the events are its diffs. A
-//! snapshot with a push or a new branch also writes the repository row's `last_push_at` and
-//! `last_push_by`.
+//! `lore.events` row (`event_log.rs`). The state is the authority; the events are its diffs. The
+//! repository row's `last_push_at` and `last_push_by` are not the reconcile's: the stream writes
+//! them as it hears a push (`streams.rs`).
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -44,15 +44,12 @@ pub(crate) struct Lock {
 }
 
 /// What Lore's stream said of a push: who pushed `revision` to `branch`, and its number.
-/// `arrival` is the hint's place in its repository's stream, stamped by the stream's activity
-/// as it hears the event: a later hint has a greater one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Hint {
     pub(crate) branch: Vec<u8>,
     pub(crate) revision: Vec<u8>,
     pub(crate) pushed_by: String,
     pub(crate) revision_number: u64,
-    pub(crate) arrival: u64,
 }
 
 /// The two reads of one repository's current state in Lore.
@@ -138,8 +135,6 @@ async fn apply_branches(
     let seen: BTreeMap<BranchKey, Branch> = branches.into_iter().map(|branch| (branch.id.clone(), branch)).collect();
     let repo = to_hex(repository);
     let mut emitted = 0;
-    // The branches this snapshot pushed or created, each with its new head.
-    let mut moved: Vec<(&BranchKey, &[u8])> = Vec::new();
     for (id, branch) in &seen {
         match known.remove(id) {
             None => {
@@ -158,7 +153,6 @@ async fn apply_branches(
                 };
                 let row = Row { repository, branch: Some(&id[..]), actor: None };
                 record(conn, bus, &BRANCH_CREATED, &created, row).await?;
-                moved.push((id, &branch.head));
                 emitted += 1;
             }
             Some((name, head)) => {
@@ -175,10 +169,7 @@ async fn apply_branches(
                 if head == branch.head {
                     continue;
                 }
-                let hint = hints
-                    .iter()
-                    .filter(|hint| hint.branch == *id && hint.revision == branch.head)
-                    .max_by_key(|hint| hint.arrival);
+                let hint = hints.iter().find(|hint| hint.branch == *id && hint.revision == branch.head);
                 let pushed = BranchPushed {
                     repository: repo.clone(),
                     branch: to_hex(id),
@@ -190,7 +181,6 @@ async fn apply_branches(
                 };
                 let row = Row { repository, branch: Some(&id[..]), actor: pushed.pushed_by.as_deref() };
                 record(conn, bus, &BRANCH_PUSHED, &pushed, row).await?;
-                moved.push((id, &branch.head));
                 emitted += 1;
             }
         }
@@ -210,22 +200,6 @@ async fn apply_branches(
         let row = Row { repository, branch: Some(&id[..]), actor: None };
         record(conn, bus, &BRANCH_DELETED, &deleted, row).await?;
         emitted += 1;
-    }
-    // On the transaction that emitted the pushes and creations, so the row's last push commits or
-    // rolls back with them; `now()` is the `at` of their `lore.events` rows. The pusher is the
-    // one named by the matching hint (any of them) that arrived last on the stream, the greatest
-    // `arrival`, whatever the order of `hints`; `None` when no hint matches.
-    if !moved.is_empty() {
-        let by = hints
-            .iter()
-            .filter(|hint| moved.iter().any(|(id, head)| hint.branch == **id && hint.revision == *head))
-            .max_by_key(|hint| hint.arrival)
-            .map(|hint| hint.pushed_by.clone());
-        sqlx::query("UPDATE lore.repositories SET last_push_at = now(), last_push_by = $2 WHERE id = $1")
-            .bind(&repository[..])
-            .bind(by)
-            .execute(&mut *conn)
-            .await?;
     }
     Ok(emitted)
 }

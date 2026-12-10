@@ -64,11 +64,11 @@
 //!
 //! `lore.repositories.description` and `default_branch` are copied from the create intent by the
 //! insert that registers the repository, `NULL` without one (a create through Lore's CLI);
-//! `last_push_at` and `last_push_by` are written by the bridge's reconcile in the transaction that
-//! emits `lore.branch_pushed` or `lore.branch_created` (a new branch counts as a push), the pusher
-//! being the one named by the matching hint the repository's stream delivered last (each hint
-//! carries its arrival, stamped as the stream hears it); they are the one source of the last push, the
-//! admin page's too (`lore.events` is pruned, so it cannot answer it).
+//! `last_push_at` and `last_push_by` are written from the bridge's stream: the latest push event's
+//! user, kept as the stream hears it, is written with now() before the stream's next reconcile (the
+//! last write wins), never by the reconcile itself, so a first sighting and
+//! a push made while the stream is down leave them as they were (`streams.rs`); they are the one
+//! source of the last push, the admin page's too (`lore.events` is pruned, so it cannot answer it).
 //!
 //! `migrate` refuses a `lore.repositories` without the `registered_by`, `granted`, `description`,
 //! `default_branch`, `last_push_at` and `last_push_by` columns, a `lore.repository_intents` without
