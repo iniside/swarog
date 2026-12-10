@@ -150,6 +150,11 @@ impl Opened<'_> {
         self.listed.manages()
     }
 
+    /// Whether the caller holds `owner` on the repository.
+    pub(crate) fn owns(&self) -> bool {
+        self.listed.owns()
+    }
+
     pub(crate) fn view(&self, portal: &Portal) -> RepoView {
         RepoView::new(&self.listed, &self.branches, &portal.config.clone_host)
     }

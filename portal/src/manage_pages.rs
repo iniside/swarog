@@ -30,20 +30,18 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
         .route("/r/{id}/delete", axum::routing::post(delete))
 }
 
-/// One banner of the New repository page: `lead`, then `name` in mono (a link when `href`), then
-/// `tail`.
+/// One banner of the New repository page: `lead`, then `name` in mono, then `tail`.
 #[derive(Serialize)]
 struct Banner {
     class: &'static str,
     lead: &'static str,
     name: Option<String>,
-    href: Option<String>,
     tail: String,
 }
 
 impl Banner {
     fn err(text: impl Into<String>) -> Banner {
-        Banner { class: "err", lead: "", name: None, href: None, tail: text.into() }
+        Banner { class: "err", lead: "", name: None, tail: text.into() }
     }
 }
 
@@ -63,6 +61,8 @@ struct SettingsPage {
     user: Option<User>,
     repo: RepoView,
     tab: &'static str,
+    /// The caller holds `owner` there, which `lore.delete` needs: the danger zone is drawn.
+    owns: bool,
     /// The delete form's error banner.
     error: Option<String>,
     /// The name the delete form was sent with.
@@ -113,7 +113,6 @@ fn create_refused(error: &OpError, name: &str, public: bool) -> Option<(StatusCo
                 class: "err",
                 lead: "A repository named ",
                 name: Some(name.to_string()),
-                href: None,
                 tail: " already exists.".to_string(),
             };
             (StatusCode::CONFLICT, banner)
@@ -123,9 +122,10 @@ fn create_refused(error: &OpError, name: &str, public: bool) -> Option<(StatusCo
         OpError::Invalid(reason) if reason.contains("repository name") => {
             (StatusCode::BAD_REQUEST, Banner::err("Name may contain only lowercase letters, digits and dashes."))
         }
-        OpError::Invalid(reason) if reason.contains("description") || !public => {
+        OpError::Invalid(reason) if reason.contains("description") => {
             (StatusCode::BAD_REQUEST, Banner::err(reason.clone()))
         }
+        OpError::Invalid(_) if !public => return None,
         OpError::Invalid(_) => {
             (StatusCode::BAD_REQUEST, Banner::err("Public repositories are not available on this server."))
         }
@@ -168,7 +168,6 @@ async fn create(
             let banner = Banner {
                 class: "warn",
                 lead: "Repository ",
-                href: Some(format!("/r/{}", created.id)),
                 name: Some(created.name),
                 tail: " was created but could not be made public. It stays private. Change it in its Settings."
                     .to_string(),
@@ -217,11 +216,13 @@ async fn settings_page(
         return failed(portal, Some(session), &BrowseError::NotFound);
     }
     let repo = opened.view(portal);
+    let owns = opened.owns();
     let model = SettingsPage {
         title: format!("{} settings", repo.name),
         user: user(Some(session)),
         repo,
         tab: "settings",
+        owns,
         error,
         confirm,
     };
@@ -267,9 +268,6 @@ async fn delete(
         Ok(()) => return Redirect::to("/").into_response(),
         Err(OpError::Invalid(_)) => {
             (StatusCode::BAD_REQUEST, "Type the repository name exactly to delete it.".to_string())
-        }
-        Err(OpError::Forbidden) => {
-            (StatusCode::FORBIDDEN, "You are not allowed to delete this repository.".to_string())
         }
         Err(OpError::Conflict(reason)) => (StatusCode::CONFLICT, reason),
         Err(error) => return failed(&portal, Some(&session), &BrowseError::from(error)),

@@ -132,6 +132,11 @@ impl ListedRepository {
     pub(crate) fn manages(&self) -> bool {
         self.actions.iter().any(|action| action == "admin" || action == "owner")
     }
+
+    /// Whether the caller holds `owner` there: `lore.delete` needs it, so the danger zone is theirs.
+    pub(crate) fn owns(&self) -> bool {
+        self.actions.iter().any(|action| action == "owner")
+    }
 }
 
 /// Which folder `RevisionTree` reads: the direct children of `path_prefix` (the root when unset)

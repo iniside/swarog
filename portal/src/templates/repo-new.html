@@ -15,7 +15,7 @@
       <div class="grid g-21">
         <div class="stack">
           {%- if banner %}
-          <div class="banner {{ banner.class }}"><div class="grow">{{ banner.lead }}{% if banner.name %}{% if banner.href %}<a class="mono" href="{{ banner.href }}">{{ banner.name }}</a>{% else %}<span class="mono">{{ banner.name }}</span>{% endif %}{% endif %}{{ banner.tail }}</div></div>
+          <div class="banner {{ banner.class }}"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}</div></div>
           {%- endif %}
           <div class="panel">
             <div class="panel-body">

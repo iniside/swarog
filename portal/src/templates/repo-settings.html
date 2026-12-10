@@ -4,6 +4,7 @@
       <div class="grid g-21">
         <div class="stack"></div>
         <div class="stack">
+          {%- if owns %}
           <div class="panel">
             <div class="panel-head"><div class="panel-title" style="color: var(--err)">Danger zone</div></div>
             <div class="panel-body">
@@ -19,6 +20,7 @@
               </form>
             </div>
           </div>
+          {%- endif %}
         </div>
       </div>
 {% endblock %}

@@ -202,11 +202,21 @@ async fn a_public_create_left_private_is_the_warning_naming_the_new_repository()
     let response = f.post("/new", &f.signed("name=game2&visibility=public")).await;
     assert_eq!(response.status(), StatusCode::OK);
     let page = body(response).await;
-    let warning = format!(
-        r#"<div class="banner warn"><div class="grow">Repository <a class="mono" href="{}">game2</a> was created but could not be made public. It stays private. Change it in its Settings.</div></div>"#,
-        escaped(&format!("/r/{CREATED_ID}"))
-    );
-    assert!(page.contains(&warning), "{page}");
+    let warning =
+        r#"<div class="banner warn"><div class="grow">Repository <span class="mono">game2</span> was created but could not be made public. It stays private. Change it in its Settings.</div></div>"#;
+    assert!(page.contains(warning), "{page}");
+}
+
+#[tokio::test]
+async fn a_private_create_lore_refuses_for_no_known_reason_is_the_failure_page() {
+    let f = fixture(&["read"]).await;
+    f.gateway.state.lock().unwrap().write_status =
+        Some((StatusCode::BAD_REQUEST, "lore: something else is wrong".to_string()));
+    let response = f.post("/new", &f.signed("name=game2&visibility=private")).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let page = body(response).await;
+    assert!(!page.contains("something else is wrong"), "{page}");
+    assert!(!page.contains(r#"<form class="form" method="post" action="/new">"#), "{page}");
 }
 
 #[tokio::test]
@@ -219,8 +229,8 @@ async fn the_settings_tab_is_hidden_and_refused_for_a_caller_without_admin_or_ow
 }
 
 #[tokio::test]
-async fn the_settings_tab_shows_the_danger_zone_to_an_admin_or_an_owner() {
-    for action in ["admin", "owner"] {
+async fn the_settings_tab_shows_the_danger_zone_to_an_owner_only() {
+    for (action, danger) in [("admin", false), ("owner", true)] {
         let f = fixture(&["read", action]).await;
         let href = escaped(&format!("/r/{REPO}"));
         let page = body(f.get(&format!("/r/{REPO}/branches")).await).await;
@@ -229,10 +239,13 @@ async fn the_settings_tab_shows_the_danger_zone_to_an_admin_or_an_owner() {
         assert_eq!(response.status(), StatusCode::OK, "{action}");
         let page = body(response).await;
         assert!(page.contains(&format!(r#"<a class="tab on" href="{href}/settings">Settings</a>"#)), "{page}");
-        assert!(page.contains("Danger zone"), "{page}");
-        assert!(page.contains(&format!(r#"<form class="form" method="post" action="{href}/delete">"#)), "{page}");
-        assert!(page.contains(&format!(r#"name="csrf" value="{}""#, f.session.csrf)), "{page}");
-        assert!(page.contains(r#"Type <span class="mono">game</span> to confirm"#), "{page}");
+        assert_eq!(page.contains("Danger zone"), danger, "{action}: {page}");
+        let form = format!(r#"<form class="form" method="post" action="{href}/delete">"#);
+        assert_eq!(page.contains(&form), danger, "{action}: {page}");
+        if danger {
+            assert!(page.contains(&format!(r#"name="csrf" value="{}""#, f.session.csrf)), "{page}");
+            assert!(page.contains(r#"Type <span class="mono">game</span> to confirm"#), "{page}");
+        }
     }
 }
 
@@ -257,22 +270,26 @@ async fn a_delete_calls_the_op_with_the_typed_name_and_goes_back_to_the_list() {
 }
 
 #[tokio::test]
-async fn each_delete_refusal_is_its_banner_on_the_settings_tab() {
-    let cases = [
-        (StatusCode::BAD_REQUEST, "lore: confirm_name does not match the repository name",
-         "Type the repository name exactly to delete it."),
-        (StatusCode::FORBIDDEN, "lore: may not unregister the repository",
-         "You are not allowed to delete this repository."),
-    ];
-    for (status, reason, banner) in cases {
-        let f = fixture(&["read", "admin"]).await;
-        f.gateway.state.lock().unwrap().write_status = Some((status, reason.to_string()));
-        let response = f.post(&format!("/r/{REPO}/delete"), &f.signed("confirm_name=gmae")).await;
-        assert_eq!(response.status(), status, "{reason}");
-        let page = body(response).await;
-        assert!(page.contains(&format!(r#"<div class="grow">{banner}</div>"#)), "{reason}: {page}");
-        assert!(page.contains(r#"value="gmae""#), "{page}");
-    }
+async fn a_delete_refused_for_the_name_is_its_banner_on_the_settings_tab() {
+    let f = fixture(&["read", "owner"]).await;
+    let reason = "lore: confirm_name does not match the repository name";
+    f.gateway.state.lock().unwrap().write_status = Some((StatusCode::BAD_REQUEST, reason.to_string()));
+    let response = f.post(&format!("/r/{REPO}/delete"), &f.signed("confirm_name=gmae")).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let page = body(response).await;
+    assert!(page.contains(r#"<div class="grow">Type the repository name exactly to delete it.</div>"#), "{page}");
+    assert!(page.contains(r#"value="gmae""#), "{page}");
+}
+
+#[tokio::test]
+async fn a_delete_lore_forbids_is_the_failure_page() {
+    let f = fixture(&["read", "owner"]).await;
+    let reason = "lore: may not unregister the repository";
+    f.gateway.state.lock().unwrap().write_status = Some((StatusCode::FORBIDDEN, reason.to_string()));
+    let response = f.post(&format!("/r/{REPO}/delete"), &f.signed("confirm_name=game")).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let page = body(response).await;
+    assert!(!page.contains("Danger zone"), "{page}");
 }
 
 #[tokio::test]
