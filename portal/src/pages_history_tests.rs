@@ -330,3 +330,48 @@ fn the_branches_page_labels_since_fork_and_shows_none_for_an_unforked_branch() {
     assert!(page.contains("cut at 1,000") && page.contains("Showing 3 branches"), "{page}");
     assert!(page.contains(r#"class="tab on" href="/r/"#) && page.contains(">Branches"), "{page}");
 }
+
+
+#[test]
+fn a_non_default_branch_links_its_compare_page_and_a_new_merge_request_and_the_default_row_links_neither() {
+    let main = branch(1, "main");
+    let feature = branch(2, "feature/fog & rain");
+    let inputs = [
+        BranchInput { branch: &main, head: None, divergence: None },
+        BranchInput { branch: &feature, head: None, divergence: None },
+    ];
+    let model = pages_history::branches(user(), view(), &main, &inputs, false, false, NOW);
+    let encoded = crate::merge_request_pages::query_value("feature/fog & rain");
+    assert!(!encoded.contains(' ') && !encoded.contains('&'), "{encoded}");
+    let compare = format!("{}/compare?base=main&amp;head={encoded}", href());
+    let new = format!("{}/mr/new?head={encoded}", href());
+    let page = render("branches.html", &model);
+    assert!(page.contains(&format!(r#"<a class="btn sm" href="{compare}">Compare</a>"#)), "{page}");
+    assert!(page.contains(&format!(r#"<a class="btn sm" href="{new}">New merge request</a>"#)), "{page}");
+    assert_eq!(page.matches(">Compare</a>").count(), 1, "{page}");
+    assert_eq!(page.matches(r#"<a class="btn sm" href="/r/"#).count(), 2, "{page}");
+}
+
+#[test]
+fn the_repository_header_offers_a_new_merge_request_to_a_signed_in_user_only() {
+    let main = branch(1, "main");
+    let feature = branch(2, "spike");
+    let inputs = [
+        BranchInput { branch: &main, head: None, divergence: None },
+        BranchInput { branch: &feature, head: None, divergence: None },
+    ];
+    let button = format!(r#"<a class="btn primary" href="{}/compare">New merge request</a>"#, href());
+    let page = render("branches.html", &pages_history::branches(user(), view(), &main, &inputs, false, false, NOW));
+    assert!(page.contains(&button), "{page}");
+    let page = render("branches.html", &pages_history::branches(None, view(), &main, &inputs, false, false, NOW));
+    assert!(!page.contains("New merge request"), "{page}");
+    assert!(page.contains(">Compare</a>"), "{page}");
+}
+
+#[test]
+fn an_empty_branch_listing_spans_every_column() {
+    let main = branch(1, "main");
+    let page = render("branches.html", &pages_history::branches(user(), view(), &main, &[], false, false, NOW));
+    assert!(page.contains(r#"<td colspan="6" class="dim">No branches."#), "{page}");
+    assert_eq!(page.matches("<th>").count(), 6, "{page}");
+}

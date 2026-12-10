@@ -16,7 +16,7 @@
           <span class="dim small">Behind / ahead of <span class="ref">{{ default_name }}</span>, since fork</span>
         </div>
         <table class="tbl">
-          <thead><tr><th>Branch</th><th>Head</th><th>Pushed by</th><th>Updated</th><th>Behind · ahead</th></tr></thead>
+          <thead><tr><th>Branch</th><th>Head</th><th>Pushed by</th><th>Updated</th><th>Behind · ahead</th><th></th></tr></thead>
           <tbody>
             {%- for row in rows %}
             <tr>
@@ -29,9 +29,10 @@
               <td><span class="dim">—</span></td><td><span class="dim">—</span></td><td><span class="dim">—</span></td>
               {%- endif %}
               <td>{% if row.default %}<span class="dim small">base</span>{% elif row.ab %}<div class="ab"><span class="n">{{ row.ab.behind }}</span><span class="bar l"><i style="width: {{ row.ab.behind_width }}px"></i></span><span class="bar r"><i style="width: {{ row.ab.ahead_width }}px"></i></span><span class="n">{{ row.ab.ahead }}</span></div>{% else %}<span class="dim">—</span>{% endif %}</td>
+              <td>{% if not row.default %}<span class="row" style="gap: 6px; justify-content: flex-end"><a class="btn sm" href="{{ row.compare_href }}">Compare</a>{% if user %}<a class="btn sm" href="{{ row.new_href }}">New merge request</a>{% endif %}</span>{% endif %}</td>
             </tr>
             {%- else %}
-            <tr><td colspan="5" class="dim">No branches.</td></tr>
+            <tr><td colspan="6" class="dim">No branches.</td></tr>
             {%- endfor %}
           </tbody>
         </table>

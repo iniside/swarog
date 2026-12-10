@@ -15,7 +15,7 @@ use crate::lore::content::Content;
 use crate::lore::history::{Diff, Divergence, DIFF_CAP};
 use crate::lore::linked::Link;
 use crate::lore::{ListedRepository, LISTING_CAP};
-use crate::merge_request_pages::Thread;
+use crate::merge_request_pages::{query_value, Thread};
 use crate::pages::{ago, size, RepoView};
 use crate::views::{initials, User};
 
@@ -653,6 +653,10 @@ struct BranchRow {
     default: bool,
     head: Option<Head>,
     ab: Option<Ab>,
+    /// The compare page of this branch against the default branch; empty on the default row.
+    compare_href: String,
+    /// The new merge request form from this branch into the default branch; empty on the default row.
+    new_href: String,
 }
 
 #[derive(Serialize)]
@@ -690,23 +694,37 @@ pub(crate) fn branches(
 ) -> BranchesPage {
     let rows = inputs
         .iter()
-        .map(|input| BranchRow {
-            name: input.branch.name.clone(),
-            default: input.branch.id == default.id,
-            head: input.head.map(|r| Head {
-                number: r.number,
-                href: format!("{}/rev/{}", repo.href, hex(&r.signature)),
-                message: first_line(&r.commit_message).to_string(),
-                initials: initials(&r.created_by),
-                author: r.created_by.clone(),
-                when: ago(r.timestamp, now_ms),
-            }),
-            ab: input.divergence.map(|d| Ab {
-                behind: d.behind.label(),
-                ahead: d.ahead.label(),
-                behind_width: bar(d.behind.revisions),
-                ahead_width: bar(d.ahead.revisions),
-            }),
+        .map(|input| {
+            let name = &input.branch.name;
+            let is_default = input.branch.id == default.id;
+            let (compare_href, new_href) = if is_default {
+                (String::new(), String::new())
+            } else {
+                (
+                    format!("{}/compare?base={}&head={}", repo.href, query_value(&default.name), query_value(name)),
+                    format!("{}/mr/new?head={}", repo.href, query_value(name)),
+                )
+            };
+            BranchRow {
+                name: name.clone(),
+                default: is_default,
+                compare_href,
+                new_href,
+                head: input.head.map(|r| Head {
+                    number: r.number,
+                    href: format!("{}/rev/{}", repo.href, hex(&r.signature)),
+                    message: first_line(&r.commit_message).to_string(),
+                    initials: initials(&r.created_by),
+                    author: r.created_by.clone(),
+                    when: ago(r.timestamp, now_ms),
+                }),
+                ab: input.divergence.map(|d| Ab {
+                    behind: d.behind.label(),
+                    ahead: d.ahead.label(),
+                    behind_width: bar(d.behind.revisions),
+                    ahead_width: bar(d.ahead.revisions),
+                }),
+            }
         })
         .collect::<Vec<_>>();
     BranchesPage {

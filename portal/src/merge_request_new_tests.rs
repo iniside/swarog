@@ -40,12 +40,25 @@ async fn the_form_is_prefilled_from_the_query_and_defaults_base_to_the_default_b
     let f = fixture().await;
     let (status, body) = f.page(&format!("/r/{REPO}/mr/new?head={}", encoded("feature/x"))).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains(&format!(r#"name="head" aria-label="Source branch" value="{}""#, escaped("feature/x"))), "{body}");
-    assert!(body.contains(r#"name="base" aria-label="Target branch" value="main""#), "{body}");
+    assert!(body.contains(&format!(r#"name="head" list="branch-names" aria-label="Source branch" value="{}""#, escaped("feature/x"))), "{body}");
+    assert!(body.contains(r#"name="base" list="branch-names" aria-label="Target branch" value="main""#), "{body}");
     assert!(body.contains(&format!(r#"value="{}""#, f.session.csrf)), "{body}");
     let (status, body) = f.page(&format!("/r/{REPO}/mr/new?base=dev&head=topic")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains(r#"value="dev""#) && body.contains(r#"value="topic""#), "{body}");
+}
+
+#[tokio::test]
+async fn the_branch_inputs_suggest_every_listed_branch_name() {
+    let f = fixture().await;
+    f.branch("feature/<fog>");
+    let (status, body) = f.page(&format!("/r/{REPO}/mr/new")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let datalist = body.split(r#"<datalist id="branch-names">"#).nth(1).and_then(|rest| rest.split("</datalist>").next());
+    let datalist = datalist.unwrap_or_else(|| panic!("no datalist: {body}"));
+    assert!(datalist.starts_with(r#"<option value="main">"#), "{datalist}");
+    assert!(datalist.contains(r#"<option value="feature&#x2f;&lt;fog&gt;">"#), "{datalist}");
+    assert_eq!(datalist.matches(r#"<option value="main">"#).count(), 1, "{datalist}");
 }
 
 #[tokio::test]

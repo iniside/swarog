@@ -12,9 +12,10 @@
       <form class="stack" style="max-width: 720px" method="post" action="{{ repo_href }}/mr/new">
         <input type="hidden" name="csrf" value="{{ user.csrf }}">
         <div class="row">
-          <label class="grow">Merge <input class="input mono" name="head" aria-label="Source branch" value="{{ head }}"></label>
-          <label class="grow">into <input class="input mono" name="base" aria-label="Target branch" value="{{ base }}"></label>
+          <label class="grow">Merge <input class="input mono" name="head" list="branch-names" aria-label="Source branch" value="{{ head }}"></label>
+          <label class="grow">into <input class="input mono" name="base" list="branch-names" aria-label="Target branch" value="{{ base }}"></label>
         </div>
+        <datalist id="branch-names">{% for name in names %}<option value="{{ name }}">{% endfor %}</datalist>
         <input class="input" name="title" aria-label="Title" placeholder="Title" value="{{ mr_title }}">
         <textarea class="textarea" name="description" style="min-height: 120px; font-family: var(--font-sans)" aria-label="Description" placeholder="Description">{{ description }}</textarea>
         <input class="input" name="labels" aria-label="Labels, comma-separated" placeholder="Labels" value="{{ labels }}">

@@ -20,6 +20,9 @@
           <div class="muted">{{ repo.description }}</div>
         </div>
         <a class="btn" href="{{ repo.href }}/branches">{{ repo.branches }} {{ "branch" if repo.branches == "1" else "branches" }}</a>
+        {%- if user is defined and user %}
+        <a class="btn primary" href="{{ repo.href }}/compare">New merge request</a>
+        {%- endif %}
       </div>
       <div class="tabs">
         <a class="tab{% if tab is not defined %} on{% endif %}" href="{{ repo.href }}">Files</a>

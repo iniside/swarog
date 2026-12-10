@@ -70,6 +70,8 @@ struct NewPage {
     draft: bool,
     labels: String,
     reviewers: String,
+    /// Every listed branch name, the default first: the branch inputs' suggestions.
+    names: Vec<String>,
 }
 
 /// The id review keeps for the branch named `name` of `opened`: from its listing, else, when the listing is cut, one
@@ -101,12 +103,17 @@ async fn render(portal: &Portal, session: &Session, id: &str, model: NewPage, st
 async fn filled(portal: &Portal, session: &Session, opened: &Opened<'_>, model: NewPage, status: StatusCode) -> Response {
     let base = if model.base.is_empty() { opened.default_branch.name.clone() } else { model.base.clone() };
     let view = opened.view(portal);
+    let default_name = &opened.default_branch.name;
+    let names = std::iter::once(default_name.clone())
+        .chain(opened.branches.entries.iter().map(|branch| branch.name.clone()).filter(|name| name != default_name))
+        .collect();
     let model = NewPage {
         title: format!("New merge request · {}", view.name),
         user: signed_in(portal, Some(session)).await,
         repo_name: view.name,
         repo_href: view.href,
         base,
+        names,
         ..model
     };
     let mut response = page(portal, "merge-request-new.html", &model);
