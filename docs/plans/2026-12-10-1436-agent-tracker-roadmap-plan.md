@@ -207,9 +207,7 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
 - Expected steps:
   1. Item create/get by `KEY-n`/set fields/set state with optimistic concurrency
      (`version` / `expected_version`), write provenance (`on_behalf_of`, `model`),
-     history, vocabulary refusal (`Invalid` with the allowed set), and first-class
-     `decision` records (who, when, what, optional verbatim quote, target item; written
-     when closing `needs-decision` or recording an owner decision); handles resolved
+     history and vocabulary refusal (`Invalid` with the allowed set); handles resolved
      through `accountsapi::Directory` before the transaction. When `on_behalf_of` is set
      and `owner` is omitted (e.g. on create or `needs-decision`), `owner` defaults to
      `on_behalf_of`.
@@ -231,6 +229,9 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
   6. `auth = "none"` public reads (projects, items in public projects), checking the
      visibility column in tracker's own query. Lore's public list works differently (a
      public-viewer grant, `api/lore/api/src/lib.rs:205`); the phase plan picks one rule.
+  7. First-class `decision` records (who, when, what, optional verbatim quote, target
+     item; written when closing `needs-decision` or recording an owner decision), listed
+     through step 4's list op. Split out of step 1 to keep each step one mechanism.
 - Invariants and tests: state preconditions (`duplicate` needs a `duplicates` link,
   `blocked` a `blocks` link, closing `needs-decision` needs `decide` on the JWT `actor`,
   never `on_behalf_of`); stale `expected_version` returns `Conflict`; `model` is
@@ -285,8 +286,8 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
      so no DROP and no v2.
   3. tracker: subscribe to `lore.*`; item keys in a message link the item to the
      revision (`implemented-by`); a closing keyword changes the state (words and target
-     state settled in the phase plan); merge request titles link the same way through
-     `review` events (description only if the owner adds that field, Owner questions).
+     state settled in the phase plan); merge request titles and descriptions link the same way through
+     `review` events, which gain an additive `description` field (owner 2026-12-11).
   4. tracker: project → Lore repository link (one repository per project, one project
      per repository), set only by a caller holding admin/owner on the repository, checked
      through `AuthzQuery` on kind `lore` (no `requires(lore)`); cleared when
@@ -300,6 +301,8 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
     item in a project not linked to the pushing repository makes no link (no probing of
     private projects).
   - A truncated message list never fails the push.
+  - Automatic writes carry no `expected_version`: they apply to the current row and bump
+    `version`, so a concurrent human edit then gets `Conflict` and reloads.
 - Lane: core-implementer, top tier, one per step.
 
 ### F1.6 Split proof

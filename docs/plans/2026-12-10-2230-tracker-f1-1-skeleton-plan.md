@@ -1,6 +1,6 @@
 # Tracker F1.1: module skeleton, schema, project registry
 
-Status: waiting for approval
+Status: approved 2026-12-11 (owner: "ok, moze tak byc"); not dispatched until the owner says so
 
 ## Context
 
@@ -147,9 +147,9 @@ architecture-review once after step 8 (new module, new seams).
 
 ## Owner questions
 
-1. Project creation is gated on a global `create-project` action, like lore's
-   `create-repo` (recommended), rather than open to every player. OK?
-2. Hetzner Postgres: does `select * from pg_available_extensions where name='pg_trgm'`
+1. Decided 2026-12-11: project creation is gated on a global `create-project` action,
+   like lore's `create-repo`.
+2. Hetzner Postgres (open): does `select * from pg_available_extensions where name='pg_trgm'`
    return a row? If not, the contrib package must be installed there before the tracker
    deploys.
 
