@@ -176,10 +176,11 @@ async fn create_key_stores_only_the_digest_once() {
 }
 
 /// The policy `scripts/lore-install.sh` gives the portal's role (`SWAROG_PORTAL_API_POLICY` in
-/// `scripts/lib/portal.sh`) names every lore player op and nothing else, so an op added to
-/// `loreapi::Player` fails here instead of on a deployed portal.
+/// `scripts/lib/portal.sh`) names every lore and review player op plus exactly the notifications
+/// `list`, `markRead` and `markAllRead` (never `delete`), so an op added to `loreapi::Player` or
+/// `reviewapi::Player` fails here instead of on a deployed portal.
 #[test]
-fn the_installer_portal_policy_is_every_lore_player_op() {
+fn the_installer_portal_policy_is_lore_ops_review_ops_and_three_inbox_ops() {
     let lib = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/lib/portal.sh"))
         .expect("scripts/lib/portal.sh is readable");
     let policy = lib
@@ -188,8 +189,18 @@ fn the_installer_portal_policy_is_every_lore_player_op() {
         .expect("portal.sh sets SWAROG_PORTAL_API_POLICY");
     let mut wanted: Vec<&str> = policy.trim_matches('"').split(',').collect();
     let mut ops: Vec<&str> = loreapi::player_rpc::wire_ops().iter().map(|op| op.method).collect();
+    ops.extend(reviewapi::player_rpc::wire_ops().iter().map(|op| op.method));
+    ops.extend(["notifications.list", "notifications.markRead", "notifications.markAllRead"]);
     wanted.sort_unstable();
     ops.sort_unstable();
 
     assert_eq!(wanted, ops);
+
+    // The three inbox names are real wire ops, and the policy leaves out the one it must.
+    let inbox: Vec<&str> = notificationsapi::player_rpc::wire_ops().iter().map(|op| op.method).collect();
+    for name in ["notifications.list", "notifications.markRead", "notifications.markAllRead"] {
+        assert!(inbox.contains(&name), "{name} is not a notifications wire op");
+    }
+    assert!(inbox.contains(&"notifications.delete"));
+    assert!(!wanted.contains(&"notifications.delete"));
 }
