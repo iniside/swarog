@@ -1,0 +1,24 @@
+[package]
+name = "apikeysctl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The apikeys operator CLI. `create-role` calls apikeys' own `Service::ensure_role` and
+# `create-key` its `Service::create_key`, so the name and policy checks, the secret
+# generation and the digest at rest stay in the module; no module depends on this tool.
+[[bin]]
+name = "apikeysctl"
+path = "src/main.rs"
+
+[dependencies]
+apikeys = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+[dev-dependencies]
+lifecycle = { workspace = true }
+testdb = { workspace = true }
+sha2 = { workspace = true }
+base64 = { workspace = true }

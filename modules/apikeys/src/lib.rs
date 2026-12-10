@@ -36,7 +36,8 @@ use async_trait::async_trait;
 use lifecycle::{Context, Ddl, Module};
 use opsapi::Error;
 
-use crate::store::{KeyRow, Revoke, RoleRow, Store, WriteError};
+use crate::store::{KeyRow, Revoke, RoleRow, Store};
+pub use crate::store::WriteError;
 
 /// Creates this module's OWN schema and nothing else — full logical isolation (#10).
 /// Idempotent DDL (`CREATE … IF NOT EXISTS`), fresh-boot only per the wipe policy: since
@@ -173,6 +174,28 @@ impl apikeysapi::Keys for Service {
 // a WriteError never maps to NotFound (finding #2). A missing row is an outcome, not an
 // error: revoke_key answers Revoke::Absent and delete_role Ok(false).
 impl Service {
+    /// A service over `pool` for an operator tool (`apikeysctl`); the schema must exist
+    /// (the server's first boot ran `migrate`).
+    pub fn new(pool: sqlx::PgPool) -> Service {
+        Service { store: Store { pool } }
+    }
+
+    /// Creates role `name` with `policy` unless a role of that name exists, which keeps its
+    /// stored policy. The policy and name are checked first either way, so an invalid policy
+    /// is [`WriteError::Invalid`] even for an existing role.
+    pub async fn ensure_role(&self, name: &str, policy: &str) -> Result<RoleEnsured, WriteError> {
+        match self.store.create_role(name, policy).await {
+            Ok(()) => Ok(RoleEnsured::Created),
+            Err(WriteError::Taken) => match self.store.role(name).await? {
+                Some(row) => Ok(RoleEnsured::Present { policy: row.policy }),
+                None => Err(WriteError::Conflict(format!(
+                    "apikeys: role {name:?} was deleted while it was being created"
+                ))),
+            },
+            Err(e) => Err(e),
+        }
+    }
+
     pub(crate) async fn create_role(&self, name: &str, policy: &str) -> Result<(), WriteError> {
         self.store.create_role(name, policy).await
     }
@@ -202,7 +225,7 @@ impl Service {
     /// Mints a key under `role`, recording the operator login `created_by`, and returns its
     /// show-once `secret` (the plaintext exists here and nowhere else after this call) plus
     /// its display `prefix`.
-    pub(crate) async fn create_key(
+    pub async fn create_key(
         &self,
         name: &str,
         role: &str,
@@ -228,6 +251,15 @@ impl Service {
 // ============================================================================
 // Module — the lifecycle wiring.
 // ============================================================================
+
+/// What [`Service::ensure_role`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RoleEnsured {
+    /// The role did not exist and now holds the given policy.
+    Created,
+    /// The role existed; its stored `policy` is kept.
+    Present { policy: String },
+}
 
 /// The apikeys module. Holds the constructed service (shared between `register` and the
 /// edge face). Edge exposure is topology-blind: `init` contributes the generated Keys

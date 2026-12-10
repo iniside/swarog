@@ -96,6 +96,9 @@ members = [
     # Authz operator CLI: `grant-global` gives an OIDC client a global role on a kind through
     # authz's own checked write (the installer grants lore's bridge client).
     "tools/authzctl",
+    # API-keys operator CLI: `create-role` (insert-if-absent) and `create-key` through the
+    # apikeys module's own writers; the key's secret goes to stdout or a file, never argv.
+    "tools/apikeysctl",
     # Demo-data seeder: drives a running fleet's public gateway API so the admin panel
     # shows deterministic data. No DB access, no workspace-crate dependencies.
     "tools/demoseed",

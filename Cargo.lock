@@ -265,6 +265,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "apikeysctl"
+version = "0.1.0"
+dependencies = [
+ "apikeys",
+ "base64 0.22.1",
+ "lifecycle",
+ "sha2 0.10.9",
+ "sqlx",
+ "testdb",
+ "tokio",
+]
+
+[[package]]
 name = "apikeysrpc"
 version = "0.1.0"
 dependencies = [

@@ -204,7 +204,7 @@ pub(crate) fn validate_name(cap: &ColumnCap, name: &str) -> Result<(), WriteErro
 /// none of these map to `NotFound` — a domain conflict is a [`opsapi::Status::Conflict`]
 /// (409) and never masquerades as the edge's UnknownMethod → NotFound → "read-only".
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum WriteError {
+pub enum WriteError {
     /// CAS miss / FK violation — the operator's evidence no longer holds, or the write
     /// conflicts with existing durable state.
     #[error("conflict: {0}")]
