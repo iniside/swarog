@@ -81,7 +81,7 @@
         <div class="panel">
           <div class="panel-head"><div class="panel-title">Changed files</div><div class="panel-meta">{{ count }} {{ "file" if count == 1 else "files" }}{% if sections %} · <span class="chg"><span class="a">+{{ added }}</span> <span class="d">−{{ removed }}</span> lines</span>{% endif %}</div></div>
           <div class="panel-body flush" style="padding: 4px 0">
-            {%- for file in files %}<div class="fl-row"><span class="st {{ file.status }}">{{ file.status }}</span><span class="p">{{ file.path }}</span><span class="chg"><span class="a">{{ file.add }}</span> <span class="d">{{ file.del }}</span></span><span></span></div>
+            {%- for file in files %}{% include "file-row.html" %}
             {%- else %}
             <div class="dim small" style="padding: 6px 12px">No files changed.</div>
             {%- endfor %}
@@ -89,54 +89,7 @@
         </div>
         <div class="stack" style="gap: 14px">
           {%- for diff in sections %}
-          <div class="dfile"><div class="dfile-head"><span class="st {{ diff.status }}">{{ diff.status }}</span><span class="path grow">{{ diff.path }}</span><span class="chg"><span class="a">{{ diff.add }}</span> <span class="d">{{ diff.del }}</span></span><a class="lnk" href="{{ diff.line_href }}&line=0#c">Comment on file</a>
-            {%- if diff.viewed != "unknown" %}<form method="post" action="{{ href }}/files/viewed" aria-label="Viewed {{ diff.path }}"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="file" value="{{ diff.file }}"><input type="hidden" name="revision" value="{{ revision }}">
-              {%- if diff.viewed == "viewed" %}<span class="badge viewed">Viewed</span><input type="hidden" name="viewed" value="false"><button class="btn sm" type="submit">Unmark viewed</button>
-              {%- else %}{% if diff.viewed == "changed" %}<span class="badge changed">Changed since viewed</span>{% endif %}<input type="hidden" name="viewed" value="true"><button class="btn sm" type="submit">Mark viewed</button>
-              {%- endif %}</form>
-            {%- endif %}</div>
-            {%- if diff.outdated %}
-            <div class="above outdated"><div class="lbl">Outdated: on another revision of this file</div>{% for thread in diff.outdated %}{{ show_thread(thread) }}{% endfor %}</div>
-            {%- endif %}
-            {%- if diff.file_level %}
-            <div class="above file-level"><div class="lbl">On the whole file</div>{% for thread in diff.file_level %}{{ show_thread(thread) }}{% endfor %}</div>
-            {%- endif %}
-            {%- if diff.unplaced %}
-            <div class="above unplaced"><div class="lbl">On lines this diff does not show</div>{% for thread in diff.unplaced %}{{ show_thread(thread) }}{% endfor %}</div>
-            {%- endif %}
-            {%- if diff.form and diff.form.line == 0 %}
-            <div class="above line-form">{{ comment_form(diff, href, revision, user.csrf) }}</div>
-            {%- endif %}
-            {%- if diff.kind == "text" %}
-            {%- if diff.hunks %}
-            <table class="dv">
-              {%- for hunk in diff.hunks %}
-              {%- set hunk_at = loop.index0 %}
-              <tr class="hunk"><td colspan="5">{{ hunk.header }}</td></tr>
-              {%- for row in hunk.rows %}
-              <tr{% if row.kind != "ctx" %} class="{{ row.kind }}"{% endif %}><td class="o">{% if row.old is not none %}{{ row.old }}{% endif %}</td><td class="n">{% if row.new is not none %}{{ row.new }}{% endif %}</td><td class="k">{% if row.new is not none %}<a href="{{ diff.line_href }}&line={{ row.new }}&side=new#c">comment</a>{% elif row.old is not none %}<a href="{{ diff.line_href }}&line={{ row.old }}&side=old#c">comment</a>{% endif %}</td><td class="s">{{ row.sign }}</td><td class="c">{{ row.text }}</td></tr>
-              {%- if row.threads %}
-              <tr class="threads"><td colspan="5">{% for thread in row.threads %}{{ show_thread(thread) }}{% endfor %}</td></tr>
-              {%- endif %}
-              {%- if diff.form and diff.form.line != 0 and diff.form.hunk == hunk_at and diff.form.row == loop.index0 %}
-              <tr class="line-form"><td colspan="5">{{ comment_form(diff, href, revision, user.csrf) }}</td></tr>
-              {%- endif %}
-              {%- endfor %}
-              {%- endfor %}
-            </table>
-            {%- else %}
-            <div style="padding: 8px 14px" class="dim small">No line changes.</div>
-            {%- endif %}
-            {%- elif diff.kind == "asset" %}
-            <div class="adiff">
-              <div><div class="lbl">Before</div>{% if diff.before %}<dl class="props"><dt>Size</dt><dd>{{ diff.before.size or "unknown" }}</dd><dt>Content hash</dt><dd><span class="mono">{{ diff.before.hash }}</span></dd></dl>{% else %}<div class="dim small">Not present.</div>{% endif %}</div>
-              <div><div class="lbl">After</div>{% if diff.after %}<dl class="props"><dt>Size</dt><dd>{{ diff.after.size or "unknown" }}</dd><dt>Content hash</dt><dd><span class="mono">{{ diff.after.hash }}</span></dd></dl>{% else %}<div class="dim small">Not present.</div>{% endif %}</div>
-            </div>
-            <div style="padding: 8px 14px; border-top: 1px solid var(--border)" class="dim small">{{ diff.note }}</div>
-            {%- else %}
-            <div style="padding: 8px 14px" class="dim small">{{ diff.note }}</div>
-            {%- endif %}
-          </div>
+          {%- include "file-diff.html" %}
           {%- endfor %}
         </div>
       </div>
