@@ -248,6 +248,7 @@ enum Loreserver {
 
 struct Ops {
     pool: PgPool,
+    rows: Inserted,
     authz: Arc<PlayerAuthz>,
     fake: FakeLore,
     player: LorePlayer,
@@ -290,7 +291,7 @@ async fn ops(loreserver: Loreserver, public: Option<&str>) -> Option<Ops> {
         public_client: public.map(str::to_owned),
         players: Arc::new(Unused),
     };
-    Some(Ops { pool, authz, fake, player })
+    Some(Ops { rows: Inserted::new(&pool), pool, authz, fake, player })
 }
 
 pub(super) fn as_player(id: &str) -> Identity {
@@ -302,14 +303,9 @@ pub(super) fn assert_refused<T: std::fmt::Debug>(answer: Result<T, Error>, statu
     assert_eq!((e.status, e.msg.as_str()), (status, msg), "{e:?}");
 }
 
-/// A granted repository named `name`.
-pub(super) async fn insert_named(pool: &PgPool, id: &RepositoryId, name: &str) {
-    sqlx::query("INSERT INTO lore.repositories (id, name, registered_by, granted) VALUES ($1, $2, 'p0', true)")
-        .bind(&id[..])
-        .bind(name)
-        .execute(pool)
-        .await
-        .unwrap();
+/// A granted repository named `name`, deleted when `rows` drops.
+pub(super) async fn insert_named(rows: &Inserted, id: &RepositoryId, name: &str) {
+    rows.insert(id, name, true).await;
 }
 
 /// `count` locks held in `id` on distinct paths.
@@ -383,8 +379,8 @@ fn created_id(created: &Created) -> RepositoryId {
 async fn list_names_each_readable_repository_with_its_actions_and_nobody_elses() {
     let Some(t) = ops(Loreserver::Absent, None).await else { return };
     let (mine, theirs) = (fresh_id(&t.pool).await, fresh_id(&t.pool).await);
-    insert_named(&t.pool, &mine, "games/mine").await;
-    insert_named(&t.pool, &theirs, "games/theirs").await;
+    insert_named(&t.rows, &mine, "games/mine").await;
+    insert_named(&t.rows, &theirs, "games/theirs").await;
     t.authz.holds_on("p1", &mine, &["write", READ]);
     t.authz.holds_on("p2", &theirs, &[READ]);
 
@@ -423,7 +419,7 @@ async fn list_shows_each_rows_metadata_last_push_and_lock_count() {
     t.player.players = Arc::new(Handles(vec![("p9".into(), "Pusher#0009".into())]));
     let (pushed, gone, bare) = (fresh_id(&t.pool).await, fresh_id(&t.pool).await, fresh_id(&t.pool).await);
     for (id, name) in [(&pushed, "games/pushed"), (&gone, "games/gone"), (&bare, "games/bare")] {
-        insert_named(&t.pool, id, name).await;
+        insert_named(&t.rows, id, name).await;
         t.authz.holds_on("p1", id, &[READ]);
     }
     let described = "UPDATE lore.repositories SET description = $2, default_branch = 'main', \
@@ -464,7 +460,7 @@ async fn list_without_accounts_answers_with_no_pusher_handle() {
     let Some(mut t) = ops(Loreserver::Silent, None).await else { return };
     t.player.players = Arc::new(NoAccounts);
     let id = fresh_id(&t.pool).await;
-    insert_named(&t.pool, &id, "games/pushed").await;
+    insert_named(&t.rows, &id, "games/pushed").await;
     t.authz.holds_on("p1", &id, &[READ]);
     sqlx::query("UPDATE lore.repositories SET last_push_at = now(), last_push_by = 'p9' WHERE id = $1")
         .bind(&id[..])
@@ -487,7 +483,7 @@ async fn public_list_names_the_rows_the_anonymous_client_reads_with_their_fields
     t.player.players = Arc::new(Handles(vec![("p9".into(), "Pusher#0009".into())]));
     let (public, private, namesake) = (fresh_id(&t.pool).await, fresh_id(&t.pool).await, fresh_id(&t.pool).await);
     for (id, name) in [(&public, "games/public"), (&private, "games/private"), (&namesake, "games/namesake")] {
-        insert_named(&t.pool, id, name).await;
+        insert_named(&t.rows, id, name).await;
     }
     t.authz.holds_on(&format!("client {ANONYMOUS}"), &public, &PUBLIC_ACTIONS);
     t.authz.holds_on("p1", &private, &[READ, "write"]);
@@ -523,7 +519,7 @@ async fn public_list_names_the_rows_the_anonymous_client_reads_with_their_fields
 async fn public_list_without_an_anonymous_client_answers_an_empty_page() {
     let Some(t) = ops(Loreserver::Absent, None).await else { return };
     let id = fresh_id(&t.pool).await;
-    insert_named(&t.pool, &id, "games/public").await;
+    insert_named(&t.rows, &id, "games/public").await;
     t.authz.holds_on(&format!("client {ANONYMOUS}"), &id, &PUBLIC_ACTIONS);
 
     let page = t.player.public_list(String::new(), 10).await.unwrap();
@@ -589,7 +585,7 @@ async fn a_public_create_without_a_public_client_is_invalid() {
 async fn without_a_bridge_create_and_delete_are_unavailable() {
     let Some(t) = ops(Loreserver::Absent, Some(ANONYMOUS)).await else { return };
     let id = fresh_id(&t.pool).await;
-    insert_named(&t.pool, &id, "games/alpha").await;
+    insert_named(&t.rows, &id, "games/alpha").await;
     t.authz.holds_globally("p1", &[CREATE_REPO]);
     t.authz.holds_on("p1", &id, &[READ, OWNER_ACTION]);
 
@@ -725,7 +721,7 @@ async fn a_create_loreserver_answers_outside_the_map_is_unavailable() {
 async fn delete_of_a_repository_the_caller_cannot_read_is_not_found() {
     let Some(t) = ops(Loreserver::Registering, None).await else { return };
     let (theirs, pending, unknown) = (fresh_id(&t.pool).await, fresh_id(&t.pool).await, fresh_id(&t.pool).await);
-    insert_named(&t.pool, &theirs, "games/theirs").await;
+    insert_named(&t.rows, &theirs, "games/theirs").await;
     insert_pending(&t.pool, &pending, "p1").await;
     t.authz.holds_on("p1", &theirs, &[]);
     t.authz.holds_on("p1", &pending, &[READ, OWNER_ACTION]);
@@ -745,7 +741,7 @@ async fn delete_of_a_repository_the_caller_cannot_read_is_not_found() {
 async fn delete_by_a_reader_who_is_not_owner_is_forbidden() {
     let Some(t) = ops(Loreserver::Registering, None).await else { return };
     let id = fresh_id(&t.pool).await;
-    insert_named(&t.pool, &id, "games/alpha").await;
+    insert_named(&t.rows, &id, "games/alpha").await;
     t.authz.holds_on("p2", &id, &[READ, "write"]);
 
     let answer = t.player.delete(as_player("p2"), to_hex(&id), "games/alpha".into()).await;
@@ -759,7 +755,7 @@ async fn delete_by_a_reader_who_is_not_owner_is_forbidden() {
 async fn delete_with_another_confirm_name_is_invalid() {
     let Some(t) = ops(Loreserver::Registering, None).await else { return };
     let id = fresh_id(&t.pool).await;
-    insert_named(&t.pool, &id, "games/alpha").await;
+    insert_named(&t.rows, &id, "games/alpha").await;
     t.authz.holds_on("p1", &id, &[READ, OWNER_ACTION]);
 
     let answer = t.player.delete(as_player("p1"), to_hex(&id), "games/alph".into()).await;
@@ -793,7 +789,7 @@ async fn delete_unregisters_the_repository_as_the_player() {
 async fn a_repeated_delete_refreshes_the_intent() {
     let Some(t) = ops(Loreserver::Silent, None).await else { return };
     let id = fresh_id(&t.pool).await;
-    insert_named(&t.pool, &id, "games/alpha").await;
+    insert_named(&t.rows, &id, "games/alpha").await;
     t.authz.holds_on("p1", &id, &[READ, OWNER_ACTION]);
 
     t.player.delete(as_player("p1"), to_hex(&id), "games/alpha".into()).await.unwrap();
@@ -817,7 +813,7 @@ async fn a_repeated_delete_refreshes_the_intent() {
 async fn a_delete_the_registry_callback_refuses_is_forbidden() {
     let Some(t) = ops(Loreserver::Registering, None).await else { return };
     let id = fresh_id(&t.pool).await;
-    insert_named(&t.pool, &id, "games/alpha").await;
+    insert_named(&t.rows, &id, "games/alpha").await;
     t.authz.holds_on("p1", &id, &[READ, OWNER_ACTION]);
     let (authz, resource) = (t.authz.clone(), to_hex(&id));
     t.fake.state.lock().unwrap().before_registry = Some(Arc::new(move || {
@@ -835,7 +831,7 @@ async fn a_delete_the_registry_callback_refuses_is_forbidden() {
 async fn a_delete_loreserver_does_not_know_is_not_found() {
     let Some(t) = ops(Loreserver::Silent, None).await else { return };
     let id = fresh_id(&t.pool).await;
-    insert_named(&t.pool, &id, "games/alpha").await;
+    insert_named(&t.rows, &id, "games/alpha").await;
     t.authz.holds_on("p1", &id, &[READ, OWNER_ACTION]);
     t.fake.state.lock().unwrap().repository_answer = Some(Code::NotFound);
 
@@ -849,7 +845,7 @@ async fn a_delete_loreserver_does_not_know_is_not_found() {
 async fn a_delete_loreserver_refuses_as_invalid_is_a_malformed_id() {
     let Some(t) = ops(Loreserver::Silent, None).await else { return };
     let id = fresh_id(&t.pool).await;
-    insert_named(&t.pool, &id, "games/alpha").await;
+    insert_named(&t.rows, &id, "games/alpha").await;
     t.authz.holds_on("p1", &id, &[READ, OWNER_ACTION]);
     t.fake.state.lock().unwrap().repository_answer = Some(Code::InvalidArgument);
 
@@ -889,7 +885,7 @@ fn protected(t: &Ops) -> Vec<(Vec<u8>, bool)> {
 async fn protect_sets_and_clears_the_named_branch_through_loreserver() {
     let Some(t) = ops(Loreserver::Silent, None).await else { return };
     let id = fresh_id(&t.pool).await;
-    insert_named(&t.pool, &id, "games/alpha").await;
+    insert_named(&t.rows, &id, "games/alpha").await;
     branches(&t.pool, &id, &[(1, "main"), (2, "dev")]).await;
     t.authz.holds_on("p1", &id, &[READ, SET_PROTECTED]);
 
@@ -916,7 +912,7 @@ async fn protect_refuses_a_malformed_repository_or_branch_before_anything() {
 async fn without_a_bridge_protect_is_unavailable() {
     let Some(t) = ops(Loreserver::Absent, None).await else { return };
     let id = fresh_id(&t.pool).await;
-    insert_named(&t.pool, &id, "games/alpha").await;
+    insert_named(&t.rows, &id, "games/alpha").await;
     t.authz.holds_on("p1", &id, &[READ, SET_PROTECTED]);
     let answer = t.player.protect(as_player("p1"), to_hex(&id), "main".into(), true).await;
     assert_refused(answer, Status::Unavailable, NO_LORESERVER);
@@ -930,12 +926,8 @@ async fn without_a_bridge_protect_is_unavailable() {
 async fn protect_of_a_repository_the_caller_cannot_read_is_not_found() {
     let Some(t) = ops(Loreserver::Silent, None).await else { return };
     let (unknown, pending, theirs) = (fresh_id(&t.pool).await, fresh_id(&t.pool).await, fresh_id(&t.pool).await);
-    sqlx::query("INSERT INTO lore.repositories (id, name, registered_by, granted) VALUES ($1, 'games/pending', 'p0', false)")
-        .bind(&pending[..])
-        .execute(&t.pool)
-        .await
-        .unwrap();
-    insert_named(&t.pool, &theirs, "games/theirs").await;
+    t.rows.insert(&pending, "games/pending", false).await;
+    insert_named(&t.rows, &theirs, "games/theirs").await;
     branches(&t.pool, &theirs, &[(1, "main")]).await;
     branches(&t.pool, &pending, &[(1, "main")]).await;
     t.authz.holds_on("p1", &pending, &[READ, SET_PROTECTED]);
@@ -956,7 +948,7 @@ async fn protect_of_a_repository_the_caller_cannot_read_is_not_found() {
 async fn protect_without_set_protected_is_forbidden_and_a_global_one_allows_it() {
     let Some(t) = ops(Loreserver::Silent, None).await else { return };
     let id = fresh_id(&t.pool).await;
-    insert_named(&t.pool, &id, "games/alpha").await;
+    insert_named(&t.rows, &id, "games/alpha").await;
     branches(&t.pool, &id, &[(1, "main")]).await;
     t.authz.holds_on("lead", &id, &[READ, "presign", "write", "push-protected"]);
     t.authz.holds_on("owner", &id, &[READ, OWNER_ACTION, "admin"]);
@@ -977,7 +969,7 @@ async fn protect_without_set_protected_is_forbidden_and_a_global_one_allows_it()
 async fn protect_of_a_name_no_branch_or_several_branches_have_is_invalid() {
     let Some(t) = ops(Loreserver::Silent, None).await else { return };
     let id = fresh_id(&t.pool).await;
-    insert_named(&t.pool, &id, "games/alpha").await;
+    insert_named(&t.rows, &id, "games/alpha").await;
     branches(&t.pool, &id, &[(1, "main"), (2, "dup"), (3, "dup")]).await;
     t.authz.holds_on("p1", &id, &[READ, SET_PROTECTED]);
 
@@ -995,7 +987,7 @@ async fn protect_of_a_name_no_branch_or_several_branches_have_is_invalid() {
 async fn a_protect_loreserver_denies_names_the_bridge_client_and_the_role() {
     let Some(t) = ops(Loreserver::Silent, None).await else { return };
     let id = fresh_id(&t.pool).await;
-    insert_named(&t.pool, &id, "games/alpha").await;
+    insert_named(&t.rows, &id, "games/alpha").await;
     branches(&t.pool, &id, &[(1, "main")]).await;
     t.authz.holds_on("p1", &id, &[READ, SET_PROTECTED]);
     t.fake.state.lock().unwrap().deny_protect = true;
@@ -1011,7 +1003,7 @@ async fn a_protect_loreserver_denies_names_the_bridge_client_and_the_role() {
 async fn a_protect_loreserver_refuses_as_invalid_is_a_malformed_id() {
     let Some(t) = ops(Loreserver::Silent, None).await else { return };
     let id = fresh_id(&t.pool).await;
-    insert_named(&t.pool, &id, "games/alpha").await;
+    insert_named(&t.rows, &id, "games/alpha").await;
     branches(&t.pool, &id, &[(1, "main")]).await;
     t.authz.holds_on("p1", &id, &[READ, SET_PROTECTED]);
     t.fake.state.lock().unwrap().invalid_protect = true;
@@ -1049,7 +1041,7 @@ fn anonymous_roles(t: &Ops, id: &RepositoryId) -> Vec<String> {
 async fn owned(t: &Ops) -> RepositoryId {
     t.authz.declares_public_viewer();
     let id = fresh_id(&t.pool).await;
-    insert_named(&t.pool, &id, "games/alpha").await;
+    insert_named(&t.rows, &id, "games/alpha").await;
     t.authz.holds_on("p1", &id, &[READ, OWNER_ACTION]);
     id
 }
@@ -1126,12 +1118,8 @@ async fn set_visibility_of_a_repository_the_caller_cannot_read_is_not_found() {
     let Some(t) = ops(Loreserver::Absent, Some(ANONYMOUS)).await else { return };
     t.authz.declares_public_viewer();
     let (unknown, pending, theirs) = (fresh_id(&t.pool).await, fresh_id(&t.pool).await, fresh_id(&t.pool).await);
-    sqlx::query("INSERT INTO lore.repositories (id, name, registered_by, granted) VALUES ($1, 'games/pending', 'p0', false)")
-        .bind(&pending[..])
-        .execute(&t.pool)
-        .await
-        .unwrap();
-    insert_named(&t.pool, &theirs, "games/theirs").await;
+    t.rows.insert(&pending, "games/pending", false).await;
+    insert_named(&t.rows, &theirs, "games/theirs").await;
     t.authz.holds_on("p1", &pending, &[READ, OWNER_ACTION]);
     t.authz.holds_on("p2", &theirs, &[READ, OWNER_ACTION]);
     t.authz.holds_globally("p1", &[OWNER_ACTION]);
@@ -1151,7 +1139,7 @@ async fn set_visibility_without_owner_is_forbidden_and_a_global_one_allows_it() 
     let Some(t) = ops(Loreserver::Absent, Some(ANONYMOUS)).await else { return };
     t.authz.declares_public_viewer();
     let id = fresh_id(&t.pool).await;
-    insert_named(&t.pool, &id, "games/alpha").await;
+    insert_named(&t.rows, &id, "games/alpha").await;
     t.authz.holds_on("lead", &id, &[READ, "presign", "write", "push-protected"]);
     t.authz.holds_on("admin", &id, &[READ, "admin", SET_PROTECTED]);
     t.authz.holds_on("global", &id, &[READ]);

@@ -300,6 +300,7 @@ impl Directory for MemberAuthz {
 
 struct Ops {
     pool: PgPool,
+    rows: Inserted,
     authz: Arc<MemberAuthz>,
     player: LorePlayer,
 }
@@ -312,7 +313,7 @@ async fn ops(players: &[(&str, &str)]) -> Option<Ops> {
     Lore::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
     let authz = Arc::new(MemberAuthz::declared(players));
     let player = player_over(&pool, pool.clone(), &authz);
-    Some(Ops { pool, authz, player })
+    Some(Ops { rows: Inserted::new(&pool), pool, authz, player })
 }
 
 fn dsn() -> String {
@@ -340,7 +341,7 @@ const PLAYERS: [(&str, &str); 4] =
 /// A granted repository the caller manages, with `role` there.
 async fn managed_by(t: &Ops, caller: &str, role: &str) -> RepositoryId {
     let id = fresh_id(&t.pool).await;
-    insert_named(&t.pool, &id, "games/members").await;
+    insert_named(&t.rows, &id, "games/members").await;
     t.authz.grant_on(caller, &id, role);
     id
 }
@@ -414,7 +415,7 @@ async fn an_edited_preset_is_given_by_its_stored_actions_not_its_name() {
 async fn global_roles_count_toward_reading_managing_and_the_actions_held() {
     let Some(t) = ops(&PLAYERS).await else { return };
     let id = fresh_id(&t.pool).await;
-    insert_named(&t.pool, &id, "games/global").await;
+    insert_named(&t.rows, &id, "games/global").await;
     t.authz.grant_globally("p-admin", "admin");
 
     let members = t.player.members(as_player("p-admin"), to_hex(&id)).await.unwrap();
@@ -438,11 +439,7 @@ async fn another_players_unknown_or_pending_repository_is_not_found() {
     let theirs = managed_by(&t, "p-dev", "admin").await;
     let unknown = fresh_id(&t.pool).await;
     let pending = fresh_id(&t.pool).await;
-    sqlx::query("INSERT INTO lore.repositories (id, name, registered_by, granted) VALUES ($1, 'games/pending', 'p0', false)")
-        .bind(&pending[..])
-        .execute(&t.pool)
-        .await
-        .unwrap();
+    t.rows.insert(&pending, "games/pending", false).await;
     t.authz.grant_on("p-admin", &pending, "admin");
 
     for id in [theirs, unknown, pending] {

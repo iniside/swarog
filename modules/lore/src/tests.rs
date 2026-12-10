@@ -1154,6 +1154,54 @@ async fn forget(pool: &PgPool, ids: &[RepositoryId]) {
         .unwrap();
 }
 
+/// The repository rows a test inserted, [`forget`]-ed when it ends, passed or failed, so no
+/// granted row outlives the test in the shared database for a later fleet's bridge to follow.
+struct Inserted {
+    pool: PgPool,
+    ids: std::sync::Mutex<Vec<RepositoryId>>,
+}
+
+impl Inserted {
+    fn new(pool: &PgPool) -> Self {
+        Self { pool: pool.clone(), ids: Default::default() }
+    }
+
+    /// The row `id` named `name`, registered by `p0`, granted or pending.
+    async fn insert(&self, id: &RepositoryId, name: &str, granted: bool) {
+        self.ids.lock().unwrap().push(*id);
+        sqlx::query("INSERT INTO lore.repositories (id, name, registered_by, granted) VALUES ($1, $2, 'p0', $3)")
+            .bind(&id[..])
+            .bind(name)
+            .bind(granted)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+    }
+}
+
+impl Drop for Inserted {
+    /// The test's runtime is blocked in this drop and the pool's connections belong to it, so
+    /// the delete runs on a thread and a connection of its own.
+    fn drop(&mut self) {
+        let ids = std::mem::take(self.ids.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner));
+        if ids.is_empty() {
+            return;
+        }
+        let deleted = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            runtime.block_on(async {
+                let pool = sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&testdb::dsn()).await.unwrap();
+                forget(&pool, &ids).await;
+                pool.close().await;
+            });
+        })
+        .join();
+        if deleted.is_err() && !std::thread::panicking() {
+            panic!("the test's repository rows were not deleted");
+        }
+    }
+}
+
 fn assert_error(result: Result<impl std::fmt::Debug, Error>, status: Status, msg: &str) {
     let e = result.expect_err("an error");
     assert_eq!((e.status, e.msg.as_str()), (status, msg));
