@@ -206,7 +206,7 @@ anonymous client's grants. Deleting the anonymous client in accounts makes every
 the record.
 
 The other player ops (`loreapi::Player`, `api/lore/api/src/lib.rs`) take a player token: `lore.list`, `lore.create`
-and `lore.delete` (each writes a `lore.repository_intents` row first), the member ops, `lore.protect` (needs
+and `lore.delete` (the last two each write a `lore.repository_intents` row first), the member ops, `lore.protect` (needs
 `set-protected`) and `lore.setVisibility` (needs `owner`); the [Lore portal](lore-portal.md) calls them.
 
 The player op `lore.publicList` (`POST /lore/public/repositories/list`, `auth = "none"`: no player token, but the

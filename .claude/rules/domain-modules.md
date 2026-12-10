@@ -113,7 +113,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   admin page reads the same columns), with the pusher's handle from one accounts lookup per page (a failed lookup leaves the handles `None`, the
   list still answers), and the lock count (`None` without the bridge). The player ops (`loreapi::Player`, through the
   gateway with a player token; `modules/lore/src/player.rs`, `members.rs`) are `list`, `create`, `delete`, `members`,
-  `addMember`, `changeMember`, `removeMember` (these three need `admin` or `owner`), `protect` (`set-protected`),
+  `addMember`, `changeMember`, `removeMember` (these four need `admin` or `owner`; without `read` NotFound), `protect` (`set-protected`),
   `setVisibility` (`owner`) and `publicList` (`auth = "none"`: the rows `LORE_PUBLIC_CLIENT_ID` reads, an empty page
   when unset). `create` (global `create-repo`) and `delete` (`owner`) write a `lore.repository_intents` row, then call
   loreserver with the bridge's service token; the bridge client's register or unregister then acts as that intent's
@@ -136,7 +136,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   kind lacks it.
   Every authz error passes through (an unreachable authz is Unavailable, never allow); a caller is a player
   or a service client, each authorized as itself. `LORE_LOGIN_AUDIENCE` (the token audience of the Lore CLI's
-  and the Lore portal's login clients) is required: unset fails `migrate`; blank, malformed, web or `swarog` fails `init`
+  login client; the portal's uses `swarog`) is required: unset fails `migrate`; blank, malformed, web or `swarog` fails `init`
   (setup: `docs/reference/lore.md`). lore
   requires `accounts` and resolves its `TokenVerifier`, `Directory`, `ClientDirectory` and (with the bridge) the
   `ServiceTokens` mint at `init` (lore-svc dials accounts-svc). A configured resource server declares the wildcard `urc-*`

@@ -20,7 +20,8 @@ modules it names). The plan it landed under:
   `GET /callback`, `POST /logout`, `/assets/*`, and behind a session: `/`, `/r/{id}`, `/r/{id}/tree/{*path}`,
   `/r/{id}/blob/{*path}`, `/r/{id}/history`, `/r/{id}/rev/{signature}`, `/r/{id}/branches`. A request without a
   live session is redirected to `/login`, unless the anonymous client is configured (below). Signed in only:
-  `GET`/`POST /new` (New repository), `GET /r/{id}/settings` and its POSTs (members, protection, visibility, delete),
+  `GET`/`POST /new` (New repository), `GET /r/{id}/settings`, `POST /r/{id}/members`, `/r/{id}/members/change`,
+  `/r/{id}/members/remove`, `/r/{id}/protect`, `/r/{id}/visibility` and `/r/{id}/delete`,
   each a lore player op through the gateway (`portal/src/manage_pages.rs`).
 
 **Anonymous browsing.** With `PORTAL_PUBLIC_CLIENT_ID` and `PORTAL_PUBLIC_CLIENT_SECRET` set, the browse routes above

@@ -89,7 +89,7 @@ struct Fake {
     revoked: Mutex<Vec<String>>,
     refreshes: AtomicUsize,
     exchanges: AtomicUsize,
-    /// The repositories (hex ids) the anonymous client holds `viewer` on.
+    /// The repositories (hex ids) the anonymous client holds `public-viewer` on.
     public: Mutex<HashSet<String>>,
     anonymous: AtomicUsize,
 }
