@@ -46,7 +46,7 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
 
 /// One banner of a form: `lead`, then `name` in mono, then `tail`.
 #[derive(Serialize)]
-struct Banner {
+pub(crate) struct Banner {
     class: &'static str,
     lead: &'static str,
     name: Option<String>,
@@ -54,7 +54,7 @@ struct Banner {
 }
 
 impl Banner {
-    fn err(text: impl Into<String>) -> Banner {
+    pub(crate) fn err(text: impl Into<String>) -> Banner {
         Banner { class: "err", lead: "", name: None, tail: text.into() }
     }
 }
@@ -195,7 +195,7 @@ struct DeleteForm {
 }
 
 /// Whether `csrf` is the session's CSRF token.
-fn csrf_ok(session: &Session, csrf: Option<&str>) -> bool {
+pub(crate) fn csrf_ok(session: &Session, csrf: Option<&str>) -> bool {
     csrf.is_some_and(|csrf| same(csrf, &session.csrf))
 }
 

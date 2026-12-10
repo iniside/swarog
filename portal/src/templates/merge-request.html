@@ -1,0 +1,140 @@
+{% extends "shell.html" %}
+{% block head %}
+  <style>
+    .mr-id { font-family: var(--font-mono); color: var(--text-3); font-size: 12px; }
+    .ref { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
+    .small { font-size: 12px; }
+    .avs { display: inline-flex; }
+    .avs .avatar { border: 2px solid var(--panel); margin-left: -6px; }
+    .avs .avatar:first-child { margin-left: 0; }
+    .lbl-chip { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 9px; font-size: 11px; font-weight: 500; border: 1px solid var(--border); color: var(--text-2); background: var(--panel-2); }
+    .mr-head h1 { font-size: 18px; letter-spacing: -.01em; }
+    .side-sec { padding: 12px 14px; border-bottom: 1px solid var(--border); }
+    .side-sec:last-child { border-bottom: 0; }
+    .side-sec .k { font-size: 11.5px; color: var(--text-3); font-weight: 500; margin-bottom: 6px; display: flex; }
+    .side-sec .k .btn { margin-left: auto; }
+    .rv-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 12.5px; }
+    .rv-row .grow { min-width: 0; }
+    .md { font-size: 13px; line-height: 1.55; }
+    .md h3 { font-size: 13px; margin: 10px 0 4px; }
+    .md ul { margin: 4px 0; padding-left: 18px; }
+    .md code { font-family: var(--font-mono); font-size: 12px; background: var(--muted-soft); padding: 0 4px; border-radius: 3px; }
+    .textarea { width: 100%; min-height: 160px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; padding: 8px 10px; border: 1px solid var(--control-border); border-radius: var(--radius); background: var(--panel); color: var(--text); resize: vertical; box-sizing: border-box; }
+    .pop-anchor { position: relative; }
+    .review-pop { position: absolute !important; right: 0; top: 40px; width: 380px; z-index: 5; }
+    details > summary { list-style: none; }
+    details > summary::-webkit-details-marker { display: none; }
+    .thread form { margin: 0; }
+  </style>
+{% endblock %}
+{% block crumbs %}<a href="/merge-requests">Merge requests</a><span class="sep">/</span><a class="mono" href="{{ repo_href }}">{{ repo_name }}</a><span class="sep">/</span><span class="cur mono">{{ head.id }}</span>{% endblock %}
+{% block content %}
+      <div class="page-head mr-head">
+        <div class="grow">
+          <h1>{{ head.title }} <span class="mr-id" style="font-size: 16px">{{ head.id }}</span></h1>
+          <div class="row" style="margin-top: 6px; gap: 10px; font-size: 12.5px; color: var(--text-2)">
+            <span class="badge {{ head.badge }}">{{ head.state }}</span>
+            <span class="user-cell"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ head.initials }}</span>{{ head.author }}</span> wants to merge <span class="ref">{{ head.source }}</span> into <span class="ref">{{ head.target }}</span>
+            <span class="dim">· opened {{ head.opened }}</span>
+          </div>
+        </div>
+        {%- if may.ready %}
+        <form method="post" action="{{ href }}/ready"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="cursor" value="{{ cursor }}"><button class="btn" type="submit">Mark ready</button></form>
+        {%- endif %}
+        {%- if may.edit %}
+        <details class="pop-anchor"{% if open == "edit" %} open{% endif %}>
+          <summary class="btn">Edit</summary>
+          <form class="popover review-pop" method="post" action="{{ href }}/edit" aria-label="Edit merge request">
+            <div class="popover-head">Edit merge request</div>
+            <input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="cursor" value="{{ cursor }}">
+            <div style="padding: 10px 12px" class="stack">
+              <input class="input" name="title" aria-label="Title" value="{{ edit_title }}">
+              <textarea class="textarea" name="description" style="min-height: 80px; font-family: var(--font-sans)" aria-label="Description">{{ edit_description }}</textarea>
+            </div>
+            <div class="modal-foot" style="border-radius: 0 0 8px 8px"><button class="btn primary" type="submit">Save</button></div>
+          </form>
+        </details>
+        {%- endif %}
+        {%- if may.review %}
+        <details class="pop-anchor"{% if open == "review" %} open{% endif %}>
+          <summary class="btn primary">Review<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg></summary>
+          <form class="popover review-pop" method="post" action="{{ href }}/review" role="dialog" aria-label="Finish your review">
+            <div class="popover-head">Finish your review</div>
+            <input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="cursor" value="{{ cursor }}">
+            <div style="padding: 10px 12px" class="stack">
+              <textarea class="textarea" name="body" style="min-height: 80px; font-family: var(--font-sans)" aria-label="Review summary">{{ review_body }}</textarea>
+              <div class="stack" style="gap: 6px; font-size: 12.5px">
+                <label class="row"><input type="radio" name="verdict" value="approve"{% if review_verdict != "request_changes" %} checked{% endif %}> <span><b>Approve</b></span></label>
+                <label class="row"><input type="radio" name="verdict" value="request_changes"{% if review_verdict == "request_changes" %} checked{% endif %}> <span><b>Request changes</b><span class="dim"> · blocks merge until you re-review</span></span></label>
+              </div>
+            </div>
+            <div class="modal-foot" style="border-radius: 0 0 8px 8px"><button class="btn primary" type="submit">Submit review</button></div>
+          </form>
+        </details>
+        {%- endif %}
+      </div>
+      <div class="tabs" style="margin-bottom: 14px"><a class="tab on" href="{{ href }}">Conversation <span class="count">{{ head.comments }}</span></a></div>
+      {%- if banner %}
+      <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}</div></div>
+      {%- endif %}
+      <div class="grid g-21">
+        <div class="stack">
+          <div class="thread" style="max-width: none">
+            <div class="cmt"><span class="avatar" style="width: 24px; height: 24px; font-size: 11px">{{ head.initials }}</span><div><div class="h"><b>{{ head.author }}</b> · opened {{ head.opened }}</div>
+              <div class="md">{{ head.description | safe }}</div></div></div>
+          </div>
+          {%- if first %}
+          <div class="row"><a class="btn sm" href="{{ first }}">First comments</a></div>
+          {%- endif %}
+          {%- for thread in threads %}
+          <div class="thread{% if thread.resolved %} resolved{% endif %}" style="max-width: none">
+            {%- if thread.resolved %}<div class="thread-foot dim small" style="border-bottom: 1px solid var(--border)">Resolved{% if thread.root and thread.root.file %} · <span class="mono">{{ thread.root.file }}</span>{% endif %}</div>{% endif %}
+            {%- if thread.root %}
+            <div class="cmt"><span class="avatar" style="width: 24px; height: 24px; font-size: 11px">{{ thread.root.initials }}</span><div><div class="h"><b>{{ thread.root.author }}</b> · {{ thread.root.when }}{% if thread.root.file %} · on <span class="mono">{{ thread.root.file }}</span>{% if thread.root.line %} line {{ thread.root.line }}{% endif %}{% endif %}</div><div class="md">{{ thread.root.body | safe }}</div></div></div>
+            {%- endif %}
+            {%- for reply in thread.replies %}
+            <div class="cmt"><span class="avatar" style="width: 24px; height: 24px; font-size: 11px">{{ reply.initials }}</span><div><div class="h"><b>{{ reply.author }}</b> · {{ reply.when }}</div><div class="md">{{ reply.body | safe }}</div></div></div>
+            {%- endfor %}
+            {%- if thread.answerable %}
+            <form class="thread-foot" method="post" action="{{ href }}/comment">
+              <input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="cursor" value="{{ cursor }}"><input type="hidden" name="thread_root" value="{{ thread.root_id }}"><input type="hidden" name="comment_id" value="{{ thread.root_id }}">
+              <input class="input grow" name="body" placeholder="Reply" aria-label="Reply" value="{{ thread.reply }}"><button class="btn sm" type="submit">Reply</button><button class="btn sm" type="submit" formaction="{{ href }}/resolve">Resolve thread</button>
+            </form>
+            {%- endif %}
+          </div>
+          {%- endfor %}
+          {%- if later %}
+          <div class="row"><a class="btn sm" href="{{ later }}">Later comments</a></div>
+          {%- endif %}
+          {%- if may.comment %}
+          <form class="thread" style="max-width: none" method="post" action="{{ href }}/comment">
+            <input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="cursor" value="{{ cursor }}">
+            <div style="padding: 10px 12px" class="stack">
+              <textarea class="textarea" name="body" style="min-height: 70px; font-family: var(--font-sans)" placeholder="Leave a comment" aria-label="Leave a comment">{{ comment }}</textarea>
+              <div class="row"><span class="dim small">Markdown supported</span><span class="grow"></span>{% if may.close %}<button class="btn" type="submit" formaction="{{ href }}/close">Close merge request</button>{% endif %}<button class="btn primary" type="submit">Comment</button></div>
+            </div>
+          </form>
+          {%- elif may.reopen %}
+          <form class="thread" style="max-width: none" method="post" action="{{ href }}/reopen">
+            <input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="cursor" value="{{ cursor }}">
+            <div style="padding: 10px 12px" class="row"><span class="grow"></span><button class="btn" type="submit">Reopen merge request</button></div>
+          </form>
+          {%- endif %}
+        </div>
+        <div class="panel" style="align-self: start">
+          <div class="side-sec"><div class="k">Reviewers{% if may.edit %}<details{% if open == "reviewers" %} open{% endif %} style="margin-left: auto"><summary class="btn sm ghost">Edit</summary><form class="stack" style="margin-top: 6px" method="post" action="{{ href }}/reviewers"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="cursor" value="{{ cursor }}"><input class="input mono" name="reviewers" aria-label="Reviewer handles, comma-separated" placeholder="Name#1234, Other#5678" value="{{ reviewers_text }}"><button class="btn sm primary" type="submit">Save reviewers</button></form></details>{% endif %}</div>
+            {%- for reviewer in reviewers %}
+            <div class="rv-row"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ reviewer.initials }}</span><span class="grow">{{ reviewer.handle }}</span><span class="rs {{ reviewer.class }}"><span class="dot">{% if reviewer.class == "approved" %}<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"></path></svg>{% elif reviewer.class == "changes" %}<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>{% else %}<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle></svg>{% endif %}</span>{{ reviewer.label }}</span></div>
+            {%- endfor %}
+            <div class="small dim" style="margin-top: 6px">{{ approvals }}</div>
+          </div>
+          <div class="side-sec"><div class="k">Labels</div><div class="row">{% for label in head.labels %}<span class="lbl-chip">{{ label }}</span> {% endfor %}</div></div>
+          <div class="side-sec"><div class="k">Details</div>
+            <dl class="props">
+              <dt>Id</dt><dd class="mono">{{ head.id }}</dd>
+              <dt>Participants</dt><dd><span class="avs">{% for person in participants %}<span class="avatar" style="width: 20px; height: 20px; font-size: 9px" title="{{ person.handle }}">{{ person.initials }}</span>{% endfor %}</span></dd>
+            </dl>
+          </div>
+        </div>
+      </div>
+{% endblock %}

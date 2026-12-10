@@ -3,7 +3,8 @@
 //! caller reading the repositories of `lore.list`), `POST /review/merge-requests` (`review.create`) and `POST
 //! /review/merge-requests/{id}/...` for the eleven ops on one merge request. Every caller is `Reviews::caller_id`, named by its handle in `players`.
 //! It keeps the rules a page shows (author only, open only, one open merge request per branch pair, a reply's root)
-//! but not reviewapi's bounds; cursors are plain offsets.
+//! in reviewapi's order and with its reason texts, a merge request of an `unreadable` repository not found, but not
+//! reviewapi's other bounds; cursors are plain offsets.
 
 use std::collections::BTreeMap;
 
@@ -34,6 +35,8 @@ pub(crate) struct Reviews {
     pub(crate) viewed: BTreeMap<(String, String), String>,
     /// Repositories of `lore.list` the caller cannot read: `review.openCounts` leaves them out.
     pub(crate) unreadable: Vec<String>,
+    /// The answer every op on one merge request but `get` gives, when set.
+    pub(crate) write_refusal: Option<(StatusCode, &'static str)>,
     next_id: u64,
 }
 
@@ -50,6 +53,7 @@ impl Default for Reviews {
             comments: BTreeMap::new(),
             viewed: BTreeMap::new(),
             unreadable: Vec::new(),
+            write_refusal: None,
             next_id: 0,
         }
     }
@@ -58,8 +62,10 @@ impl Default for Reviews {
 pub(super) type Answer = Result<Response, (StatusCode, &'static str)>;
 
 const INVALID: StatusCode = StatusCode::BAD_REQUEST;
-const NOT_OPEN: (StatusCode, &str) = (StatusCode::CONFLICT, "the merge request is not open");
-const NOT_AUTHOR: (StatusCode, &str) = (StatusCode::FORBIDDEN, "only the author may do that");
+const NOT_OPEN: (StatusCode, &str) = (StatusCode::CONFLICT, "merge request is not open");
+const NOT_AUTHOR: (StatusCode, &str) = (StatusCode::FORBIDDEN, "only the author may change this merge request");
+const NO_THREAD: (StatusCode, &str) = (INVALID, "no comment with that id in this merge request");
+const OPEN_EXISTS: &str = "an open merge request already exists for this source and target";
 
 pub(super) fn text(body: &Value, key: &str) -> String {
     body[key].as_str().unwrap_or_default().to_string()
@@ -128,7 +134,21 @@ impl Reviews {
     }
 
     fn find(&mut self, id: &str) -> Result<&mut Value, (StatusCode, &'static str)> {
-        self.merge_requests.iter_mut().find(|m| m["id"] == id).ok_or((StatusCode::NOT_FOUND, ""))
+        let unreadable = &self.unreadable;
+        self.merge_requests
+            .iter_mut()
+            .find(|m| m["id"] == id && !unreadable.iter().any(|r| m["repository"] == r.as_str()))
+            .ok_or((StatusCode::NOT_FOUND, ""))
+    }
+
+    /// The top-level comment `root` of merge request `id`, as reviewapi checks a thread root.
+    fn thread_root(&mut self, id: &str, root: &str) -> Result<&mut Value, (StatusCode, &'static str)> {
+        let comments = self.comments.entry(id.to_string()).or_default();
+        let comment = comments.iter_mut().find(|c| c["id"] == root).ok_or(NO_THREAD)?;
+        if comment["thread_root"] != "" {
+            return Err((INVALID, "a reply does not start a thread"));
+        }
+        Ok(comment)
     }
 
     fn open(&mut self, id: &str) -> Result<&mut Value, (StatusCode, &'static str)> {
@@ -156,10 +176,13 @@ impl Reviews {
         let mut reviewers: Vec<Value> = Vec::new();
         for handle in handles {
             let Some((player_id, handle)) = self.players.iter().find(|(_, h)| h == handle) else {
-                return Err((INVALID, "unknown reviewer"));
+                return Err((INVALID, "no player with that reviewer handle"));
             };
-            if player_id == author_id || reviewers.iter().any(|r| r["player_id"] == player_id.as_str()) {
-                return Err((INVALID, "the author or a repeated reviewer"));
+            if player_id == author_id {
+                return Err((INVALID, "the author cannot be a reviewer"));
+            }
+            if reviewers.iter().any(|r| r["player_id"] == player_id.as_str()) {
+                return Err((INVALID, "a reviewer is named twice"));
             }
             let state = before.iter().find(|r| r["player_id"] == player_id.as_str()).map_or("requested".into(), |r| r["state"].clone());
             reviewers.push(json!({ "player_id": player_id, "handle": handle, "state": state }));
@@ -222,7 +245,7 @@ impl Reviews {
         }
         let pair = |m: &&Value| m["repository"] == repository.as_str() && m["source_branch"] == source.as_str() && m["target_branch"] == target.as_str();
         if self.merge_requests.iter().filter(pair).any(|m| m["state"] == "open") {
-            return Err((StatusCode::CONFLICT, "an open merge request for these branches exists"));
+            return Err((StatusCode::CONFLICT, OPEN_EXISTS));
         }
         let caller = self.caller_id.clone();
         let reviewers = self.named(&texts(body, "reviewers"), &caller, &[])?;
@@ -236,14 +259,17 @@ impl Reviews {
     }
 
     fn comment(&mut self, id: &str, body: &Value) -> Answer {
-        self.open(id)?;
-        let root = text(body, "thread_root");
-        let comments = self.comments.entry(id.to_string()).or_default();
-        if !root.is_empty() && !comments.iter().any(|c| c["id"] == root.as_str() && c["thread_root"] == "") {
-            return Err((INVALID, "thread_root names no top-level comment of this merge request"));
-        }
         if text(body, "body").is_empty() {
-            return Err((INVALID, "an empty comment"));
+            return Err((INVALID, "body must not be empty"));
+        }
+        let root = text(body, "thread_root");
+        if !root.is_empty() && !is_uuid_text(&root) {
+            return Err(NO_THREAD);
+        }
+        let root = root.to_ascii_lowercase();
+        self.open(id)?;
+        if !root.is_empty() {
+            self.thread_root(id, &root)?;
         }
         let comment = self.push_comment(id, body, &root);
         Ok((StatusCode::CREATED, Json(comment)).into_response())
@@ -273,13 +299,13 @@ impl Reviews {
     }
 
     fn resolve(&mut self, id: &str, body: &Value) -> Answer {
-        self.open(id)?;
         let comment_id = text(body, "comment_id");
-        let comments = self.comments.entry(id.to_string()).or_default();
-        let Some(comment) = comments.iter_mut().find(|c| c["id"] == comment_id.as_str() && c["thread_root"] == "") else {
-            return Err((INVALID, "comment_id names no top-level comment of this merge request"));
-        };
-        comment["resolved"] = json!(1);
+        if !is_uuid_text(&comment_id) {
+            return Err(NO_THREAD);
+        }
+        let comment_id = comment_id.to_ascii_lowercase();
+        self.open(id)?;
+        self.thread_root(id, &comment_id)?["resolved"] = json!(1);
         Ok(StatusCode::NO_CONTENT.into_response())
     }
 
@@ -287,12 +313,13 @@ impl Reviews {
         let state = match body["verdict"].as_str() {
             Some("approve") => "approved",
             Some("request_changes") => "changes_requested",
-            _ => return Err((INVALID, "unknown verdict")),
+            _ => return Err((INVALID, "verdict must be approve or request_changes")),
         };
         let caller = self.caller_id.clone();
-        if self.open(id)?["author_id"] == caller.as_str() {
-            return Err((INVALID, "the author reviews their own merge request"));
+        if self.find(id)?["author_id"] == caller.as_str() {
+            return Err((INVALID, "the author cannot review their own merge request"));
         }
+        self.open(id)?;
         let reviewer = json!({ "player_id": caller, "handle": self.handle_of(&caller), "state": state });
         let reviewers = self.reviewers.entry(id.to_string()).or_default();
         match reviewers.iter_mut().find(|r| r["player_id"] == caller.as_str()) {
@@ -306,16 +333,23 @@ impl Reviews {
     }
 
     fn viewed(&mut self, id: &str, body: &Value) -> Answer {
-        self.open(id)?;
         let (file, revision) = (text(body, "file"), text(body, "revision"));
-        if file.is_empty() || revision.len() != 64 {
-            return Err((INVALID, "an empty file or a revision that is not 64 characters"));
+        if file.is_empty() {
+            return Err((INVALID, "file must not be empty"));
         }
-        match body["viewed"].as_i64() {
-            Some(1) => self.viewed.insert((id.to_string(), file), revision),
-            Some(0) => self.viewed.remove(&(id.to_string(), file)),
-            _ => return Err((INVALID, "viewed is 0 or 1")),
+        if revision.len() != 64 {
+            return Err((INVALID, "revision must be 64 lowercase hex characters"));
+        }
+        let viewed = match body["viewed"].as_i64() {
+            Some(flag @ (0 | 1)) => flag == 1,
+            _ => return Err((INVALID, "viewed must be 0 or 1")),
         };
+        self.open(id)?;
+        if viewed {
+            self.viewed.insert((id.to_string(), file), revision);
+        } else {
+            self.viewed.remove(&(id.to_string(), file));
+        }
         Ok(StatusCode::NO_CONTENT.into_response())
     }
 
@@ -339,6 +373,10 @@ impl Reviews {
         if !is_uuid_text(id) {
             return Err((StatusCode::NOT_FOUND, ""));
         }
+        let id = &id.to_ascii_lowercase();
+        if let Some(refusal) = self.write_refusal.filter(|_| op != "get") {
+            return Err(refusal);
+        }
         let merge_request = match op {
             "get" => return self.get(id, body),
             "comments" => return self.comment(id, body),
@@ -346,23 +384,31 @@ impl Reviews {
             "review" => return self.review(id, body),
             "viewed" => return self.viewed(id, body),
             "reviewers" => {
-                let author = text(self.authored(id)?, "author_id");
+                let handles = texts(body, "reviewers");
+                if handles.len() > 16 {
+                    return Err((INVALID, "at most 16 reviewers"));
+                }
+                let author = text(self.find(id)?, "author_id");
+                if author != self.caller_id {
+                    return Err(NOT_AUTHOR);
+                }
                 let before = self.reviewers.get(id).cloned().unwrap_or_default();
-                let reviewers = self.named(&texts(body, "reviewers"), &author, &before)?;
+                let reviewers = self.named(&handles, &author, &before)?;
+                self.open(id)?;
                 self.reviewers.insert(id.to_string(), reviewers.clone());
                 return Ok(Json(reviewers).into_response());
             }
             "ready" => {
                 let merge_request = self.authored(id)?;
                 if merge_request["draft"] != 1 {
-                    return Err((INVALID, "not a draft"));
+                    return Err((INVALID, "merge request is not a draft"));
                 }
                 merge_request["draft"] = json!(0);
                 merge_request
             }
             "edit" => {
-                if text(body, "title").is_empty() {
-                    return Err((INVALID, "an empty title"));
+                if text(body, "title").is_empty() || text(body, "title").len() > 200 {
+                    return Err((INVALID, "title must be 1 to 200 bytes"));
                 }
                 let merge_request = self.authored(id)?;
                 merge_request["title"] = body["title"].clone();
@@ -379,12 +425,15 @@ impl Reviews {
             }
             "reopen" => {
                 let merge_request = self.find(id)?.clone();
+                if merge_request["state"] == "merged" {
+                    return Err((StatusCode::CONFLICT, "a merged merge request cannot be reopened"));
+                }
                 if merge_request["state"] != "closed" {
-                    return Err((StatusCode::CONFLICT, "the merge request is not closed"));
+                    return Err((StatusCode::CONFLICT, "merge request is not closed"));
                 }
                 let pair = ["repository", "source_branch", "target_branch"];
                 if self.merge_requests.iter().any(|m| m["state"] == "open" && pair.iter().all(|k| m[k] == merge_request[k])) {
-                    return Err((StatusCode::CONFLICT, "an open merge request for these branches exists"));
+                    return Err((StatusCode::CONFLICT, OPEN_EXISTS));
                 }
                 let merge_request = self.find(id)?;
                 merge_request["state"] = json!("open");

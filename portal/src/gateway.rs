@@ -19,7 +19,7 @@ use crate::reasons::REASON_TEXT;
 
 #[expect(dead_code, reason = "no page reads the inbox ops yet")]
 pub(crate) mod inbox;
-#[expect(dead_code, reason = "only the merge request lists read the review ops yet; Steps 9-11 read the rest")]
+#[expect(dead_code, reason = "Steps 10-11 read viewed, viewedFiles and create")]
 pub(crate) mod review;
 
 /// The header the gateway reads the API key from.

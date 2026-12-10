@@ -1,0 +1,614 @@
+//! A merge request's Conversation page, `GET /r/{id}/mr/{mr}`, and its forms: `POST /r/{id}/mr/{mr}/comment` (a
+//! comment or, with `thread_root`, a reply), `resolve`, `review`, `close`, `reopen`, `ready`, `reviewers` and `edit`. A form
+//! checks the session's CSRF token before any call, sends its op once and answers the page read again: 200 when the
+//! op took it, else the op's refusal as a banner over the values sent.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Extension, Form, Router};
+use serde::{Deserialize, Serialize};
+
+use crate::browse_pages::{failed, now_ms, page, user};
+use crate::gateway::review::{MergeRequest, MergeRequestView, NewComment, ReviewComment, Reviewer};
+use crate::gateway::OpError;
+use crate::lore::browse::BrowseError;
+use crate::lore::RepositoryId;
+use crate::manage_pages::{csrf_ok, Banner};
+use crate::pages::{ago, encode_path, rfc3339_ms};
+use crate::session::Session;
+use crate::views::{initials, User};
+use crate::{markdown, Portal};
+
+/// Comments per page.
+const PAGE: u32 = 50;
+
+pub(crate) fn routes() -> Router<Arc<Portal>> {
+    Router::new()
+        .route("/r/{id}/mr/{mr}", get(view))
+        .route("/r/{id}/mr/{mr}/comment", post(comment))
+        .route("/r/{id}/mr/{mr}/resolve", post(resolve))
+        .route("/r/{id}/mr/{mr}/review", post(review))
+        .route("/r/{id}/mr/{mr}/close", post(close))
+        .route("/r/{id}/mr/{mr}/reopen", post(reopen))
+        .route("/r/{id}/mr/{mr}/ready", post(ready))
+        .route("/r/{id}/mr/{mr}/reviewers", post(reviewers))
+        .route("/r/{id}/mr/{mr}/edit", post(edit))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PageParams {
+    cursor: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CommentForm {
+    csrf: Option<String>,
+    cursor: String,
+    body: String,
+    thread_root: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ResolveForm {
+    csrf: Option<String>,
+    cursor: String,
+    comment_id: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ReviewForm {
+    csrf: Option<String>,
+    cursor: String,
+    verdict: String,
+    body: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PlainForm {
+    csrf: Option<String>,
+    cursor: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ReviewersForm {
+    csrf: Option<String>,
+    cursor: String,
+    reviewers: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct EditForm {
+    csrf: Option<String>,
+    cursor: String,
+    title: String,
+    description: String,
+}
+
+/// What a refused form sent, shown again in its form; `open` names the `<details>` form that stays open.
+#[derive(Default)]
+struct Kept {
+    comment: String,
+    reply_root: String,
+    reply: String,
+    review_body: String,
+    review_verdict: String,
+    reviewers: Option<String>,
+    edit: Option<(String, String)>,
+    open: &'static str,
+}
+
+#[derive(Serialize)]
+struct Head {
+    id: String,
+    title: String,
+    badge: &'static str,
+    state: String,
+    author: String,
+    initials: String,
+    source: String,
+    target: String,
+    opened: String,
+    description: String,
+    labels: Vec<String>,
+    comments: i64,
+}
+
+#[derive(Serialize)]
+struct Comment {
+    author: String,
+    initials: String,
+    when: String,
+    file: String,
+    line: i64,
+    body: String,
+}
+
+/// A thread: its root comment and the replies on this page. A reply whose root is on an earlier page is a thread
+/// without a root, never answerable from here.
+#[derive(Serialize)]
+struct Thread {
+    root: Option<Comment>,
+    root_id: String,
+    replies: Vec<Comment>,
+    resolved: bool,
+    answerable: bool,
+    reply: String,
+}
+
+#[derive(Serialize)]
+struct ReviewerRow {
+    handle: String,
+    initials: String,
+    class: &'static str,
+    label: &'static str,
+}
+
+#[derive(Serialize)]
+struct Person {
+    handle: String,
+    initials: String,
+}
+
+/// The forms the caller may use.
+#[derive(Serialize)]
+struct May {
+    edit: bool,
+    ready: bool,
+    review: bool,
+    close: bool,
+    reopen: bool,
+    comment: bool,
+}
+
+#[derive(Serialize)]
+struct ConversationPage {
+    title: String,
+    user: Option<User>,
+    repo_name: String,
+    repo_href: String,
+    href: String,
+    cursor: String,
+    head: Head,
+    threads: Vec<Thread>,
+    later: Option<String>,
+    first: Option<String>,
+    reviewers: Vec<ReviewerRow>,
+    approvals: String,
+    participants: Vec<Person>,
+    may: May,
+    banner: Option<Banner>,
+    comment: String,
+    review_body: String,
+    review_verdict: String,
+    reviewers_text: String,
+    edit_title: String,
+    edit_description: String,
+    open: &'static str,
+}
+
+/// The page a form or a link names: repository `id` as the URL wrote it, merge request `mr` and the comment page.
+struct Shown<'a> {
+    id: &'a str,
+    mr: &'a str,
+    cursor: &'a str,
+}
+
+/// How long ago the RFC3339 `text` was; "—" for none.
+fn when(text: &str, now: u64) -> String {
+    rfc3339_ms(text).map_or_else(|| "—".to_string(), |ms| ago(ms, now))
+}
+
+fn badge(mr: &MergeRequest) -> (&'static str, String) {
+    match mr.state.as_str() {
+        "merged" => ("ok", "merged".to_string()),
+        "closed" => ("err", "closed".to_string()),
+        "open" if mr.draft => ("plain", "draft".to_string()),
+        "open" => ("info", "open".to_string()),
+        other => ("plain", other.to_string()),
+    }
+}
+
+fn shown_comment(comment: &ReviewComment, repo_href: &str, now: u64) -> Comment {
+    Comment {
+        author: comment.author_handle.clone(),
+        initials: initials(&comment.author_handle),
+        when: when(&comment.created_at, now),
+        file: comment.file.clone(),
+        line: comment.line,
+        body: markdown::render(&comment.body, repo_href, ""),
+    }
+}
+
+/// `comments` (oldest first) grouped by their thread root; only an unresolved thread with its root on this page of an open
+/// merge request takes a reply or a resolve.
+fn threads(comments: &[ReviewComment], open: bool, kept: &Kept, repo_href: &str, now: u64) -> Vec<Thread> {
+    let mut threads: Vec<Thread> = Vec::new();
+    let mut by_root: HashMap<String, usize> = HashMap::new();
+    for comment in comments {
+        let shown = shown_comment(comment, repo_href, now);
+        if comment.thread_root.is_empty() {
+            by_root.insert(comment.id.to_ascii_lowercase(), threads.len());
+            let reply = if kept.reply_root.eq_ignore_ascii_case(&comment.id) { kept.reply.clone() } else { String::new() };
+            threads.push(Thread {
+                root: Some(shown),
+                root_id: comment.id.clone(),
+                replies: Vec::new(),
+                resolved: comment.resolved,
+                answerable: open && !comment.resolved,
+                reply,
+            });
+            continue;
+        }
+        let root = comment.thread_root.to_ascii_lowercase();
+        match by_root.get(&root) {
+            Some(&at) => threads[at].replies.push(shown),
+            None => {
+                by_root.insert(root, threads.len());
+                threads.push(Thread {
+                    root: None,
+                    root_id: comment.thread_root.clone(),
+                    replies: vec![shown],
+                    resolved: false,
+                    answerable: false,
+                    reply: String::new(),
+                });
+            }
+        }
+    }
+    threads
+}
+
+fn reviewer_row(reviewer: &Reviewer) -> ReviewerRow {
+    let (class, label) = match reviewer.state.as_str() {
+        "approved" => ("approved", "Approved"),
+        "changes_requested" => ("changes", "Changes requested"),
+        _ => ("pending", "Pending"),
+    };
+    ReviewerRow { handle: reviewer.handle.clone(), initials: initials(&reviewer.handle), class, label }
+}
+
+/// The author, then each other comment author of this page, each once.
+fn participants(mr: &MergeRequest, comments: &[ReviewComment]) -> Vec<Person> {
+    let mut handles: Vec<&str> = vec![mr.author_handle.as_str()];
+    for comment in comments {
+        if !handles.contains(&comment.author_handle.as_str()) {
+            handles.push(&comment.author_handle);
+        }
+    }
+    handles.into_iter().filter(|h| !h.is_empty()).map(|h| Person { handle: h.to_string(), initials: initials(h) }).collect()
+}
+
+fn query_value(text: &str) -> String {
+    url::form_urlencoded::byte_serialize(text.as_bytes()).collect()
+}
+
+/// What one read of the page holds.
+struct Input<'a> {
+    session: &'a Session,
+    repo_name: String,
+    repo_href: String,
+    cursor: &'a str,
+    view: MergeRequestView,
+    kept: Kept,
+    banner: Option<Banner>,
+    now: u64,
+}
+
+fn conversation(input: Input<'_>) -> ConversationPage {
+    let Input { session, repo_name, repo_href, cursor, view, kept, banner, now } = input;
+    let mr = &view.merge_request;
+    let href = format!("{repo_href}/mr/{}", encode_path(&mr.id));
+    let open = mr.state == "open";
+    let author = mr.author_id.eq_ignore_ascii_case(&session.player_id);
+    let may = May {
+        edit: author && open,
+        ready: author && open && mr.draft,
+        review: !author && open,
+        close: open,
+        reopen: mr.state == "closed",
+        comment: open,
+    };
+    let (badge, state) = badge(mr);
+    let head = Head {
+        id: mr.id.clone(),
+        title: mr.title.clone(),
+        badge,
+        state,
+        author: mr.author_handle.clone(),
+        initials: initials(&mr.author_handle),
+        source: mr.source_branch.clone(),
+        target: mr.target_branch.clone(),
+        opened: when(&mr.created_at, now),
+        description: markdown::render(&mr.description, &repo_href, ""),
+        labels: mr.labels.clone(),
+        comments: mr.comment_count,
+    };
+    let threads = threads(&view.comments, open, &kept, &repo_href, now);
+    let later = (!view.next_cursor.is_empty()).then(|| format!("{href}?cursor={}", query_value(&view.next_cursor)));
+    let first = (!cursor.is_empty()).then(|| href.clone());
+    let approvals = match view.approvals {
+        1 => "1 approval".to_string(),
+        n => format!("{n} approvals"),
+    };
+    let current = view.reviewers.iter().map(|r| r.handle.as_str()).collect::<Vec<_>>().join(", ");
+    let (edit_title, edit_description) = kept.edit.unwrap_or_else(|| (mr.title.clone(), mr.description.clone()));
+    ConversationPage {
+        title: mr.title.clone(),
+        user: user(Some(session)),
+        repo_name,
+        cursor: cursor.to_string(),
+        head,
+        threads,
+        later,
+        first,
+        reviewers: view.reviewers.iter().map(reviewer_row).collect(),
+        approvals,
+        participants: participants(mr, &view.comments),
+        may,
+        banner,
+        comment: kept.comment,
+        review_body: kept.review_body,
+        review_verdict: kept.review_verdict,
+        reviewers_text: kept.reviewers.unwrap_or(current),
+        edit_title,
+        edit_description,
+        open: kept.open,
+        repo_href,
+        href,
+    }
+}
+
+/// The page `at` names, read again, with `status`. A repository id that is not one, or a merge request of another
+/// repository, is the not-found page.
+async fn render(portal: &Portal, session: &Session, at: &Shown<'_>, kept: Kept, banner: Option<Banner>, status: StatusCode) -> Response {
+    let Some(repository) = RepositoryId::parse(at.id) else {
+        tracing::warn!("the repository id {:?} in the URL is not a repository id", at.id);
+        return failed(portal, Some(session), &BrowseError::NotFound);
+    };
+    let hex = repository.hex();
+    let token = session.login.lock().await.access_token.clone();
+    let review = portal.gateway.review(&token);
+    let (view, names) = tokio::join!(review.get(at.mr, at.cursor, PAGE), portal.gateway.repository_names(&token));
+    let view = match view {
+        Ok(view) if view.merge_request.repository.eq_ignore_ascii_case(&hex) => view,
+        Ok(view) => {
+            tracing::warn!("merge request {} is in repository {}, not {hex}", at.mr, view.merge_request.repository);
+            return failed(portal, Some(session), &BrowseError::NotFound);
+        }
+        // A cursor the URL carries that review.get refuses names no page.
+        Err(OpError::Invalid(reason)) => {
+            tracing::warn!("review.get of {} refused: {reason}", at.mr);
+            return failed(portal, Some(session), &BrowseError::NotFound);
+        }
+        Err(error) => return failed(portal, Some(session), &BrowseError::from(error)),
+    };
+    let repo_name = match names {
+        Ok((names, _)) => names.get(&hex).cloned().unwrap_or_else(|| hex.clone()),
+        Err(error) => {
+            tracing::warn!("lore.list for the repository name failed: {error}");
+            hex.clone()
+        }
+    };
+    let model = conversation(Input {
+        session,
+        repo_name,
+        repo_href: format!("/r/{hex}"),
+        cursor: at.cursor,
+        view,
+        kept,
+        banner,
+        now: now_ms(),
+    });
+    let mut response = page(portal, "merge-request.html", &model);
+    if response.status() == StatusCode::OK {
+        *response.status_mut() = status;
+    }
+    response
+}
+
+async fn view(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path((id, mr)): Path<(String, String)>,
+    params: Result<Query<PageParams>, QueryRejection>,
+) -> Response {
+    let cursor = params.map(|Query(params)| params.cursor).unwrap_or_default();
+    render(&portal, &session, &Shown { id: &id, mr: &mr, cursor: &cursor }, Kept::default(), None, StatusCode::OK).await
+}
+
+/// `reason` as a sentence: its first letter upper case, a full stop at its end.
+fn sentence(reason: &str) -> String {
+    let mut chars = reason.chars();
+    let mut text: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
+    if !text.ends_with('.') {
+        text.push('.');
+    }
+    text
+}
+
+/// The banner and status of a refused write (`doing` names it in the retry text); `None` for an error that is a
+/// page of its own.
+fn refused(error: &OpError, doing: &str) -> Option<(StatusCode, Banner)> {
+    Some(match error {
+        OpError::Invalid(reason) => (StatusCode::BAD_REQUEST, Banner::err(sentence(reason))),
+        OpError::Conflict(reason) => (StatusCode::CONFLICT, Banner::err(sentence(reason))),
+        OpError::Forbidden(_) => (StatusCode::FORBIDDEN, Banner::err("Only the author may do that.")),
+        OpError::Unavailable(_) => {
+            (StatusCode::SERVICE_UNAVAILABLE, Banner::err(format!("{doing} is unavailable right now. Try again later.")))
+        }
+        OpError::Unauthorized | OpError::NotFound | OpError::Failed(_) => return None,
+    })
+}
+
+/// A write's refusal before any call: a form without the session's CSRF token, or a URL naming no repository.
+fn checked(portal: &Portal, session: &Session, csrf: Option<&str>, id: &str, what: &str) -> Option<Response> {
+    if !csrf_ok(session, csrf) {
+        tracing::warn!("{what} refused: the form does not carry the session's CSRF token");
+        return Some(StatusCode::FORBIDDEN.into_response());
+    }
+    if RepositoryId::parse(id).is_none() {
+        tracing::warn!("the repository id {id:?} in the URL is not a repository id");
+        return Some(failed(portal, Some(session), &BrowseError::NotFound));
+    }
+    None
+}
+
+/// The page after a write that answered `sent`.
+async fn answered(portal: &Portal, session: &Session, at: Shown<'_>, sent: Result<(), OpError>, doing: &str, kept: Kept) -> Response {
+    let error = match sent {
+        Ok(()) => return render(portal, session, &at, Kept::default(), None, StatusCode::OK).await,
+        Err(error) => error,
+    };
+    let Some((status, banner)) = refused(&error, doing) else {
+        return failed(portal, Some(session), &BrowseError::from(error));
+    };
+    tracing::warn!("{doing} on merge request {} refused: {error}", at.mr);
+    render(portal, session, &at, kept, Some(banner), status).await
+}
+
+async fn token(session: &Session) -> String {
+    session.login.lock().await.access_token.clone()
+}
+
+async fn comment(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path((id, mr)): Path<(String, String)>,
+    Form(form): Form<CommentForm>,
+) -> Response {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "comment") {
+        return refusal;
+    }
+    let token = token(&session).await;
+    let new = NewComment { body: &form.body, thread_root: &form.thread_root, ..NewComment::default() };
+    let sent = portal.gateway.review(&token).comment(&mr, &new).await.map(drop);
+    let kept = if form.thread_root.is_empty() {
+        Kept { comment: form.body, ..Kept::default() }
+    } else {
+        Kept { reply_root: form.thread_root, reply: form.body, ..Kept::default() }
+    };
+    answered(&portal, &session, Shown { id: &id, mr: &mr, cursor: &form.cursor }, sent, "Commenting", kept).await
+}
+
+async fn resolve(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path((id, mr)): Path<(String, String)>,
+    Form(form): Form<ResolveForm>,
+) -> Response {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "resolve") {
+        return refusal;
+    }
+    let token = token(&session).await;
+    let sent = portal.gateway.review(&token).resolve(&mr, &form.comment_id).await;
+    answered(&portal, &session, Shown { id: &id, mr: &mr, cursor: &form.cursor }, sent, "Resolving", Kept::default()).await
+}
+
+async fn review(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path((id, mr)): Path<(String, String)>,
+    Form(form): Form<ReviewForm>,
+) -> Response {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "review") {
+        return refusal;
+    }
+    let token = token(&session).await;
+    let sent = portal.gateway.review(&token).review(&mr, &form.verdict, &form.body).await.map(drop);
+    let kept = Kept { review_body: form.body, review_verdict: form.verdict, open: "review", ..Kept::default() };
+    answered(&portal, &session, Shown { id: &id, mr: &mr, cursor: &form.cursor }, sent, "Reviewing", kept).await
+}
+
+async fn close(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path((id, mr)): Path<(String, String)>,
+    Form(form): Form<PlainForm>,
+) -> Response {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "close") {
+        return refusal;
+    }
+    let token = token(&session).await;
+    let sent = portal.gateway.review(&token).close(&mr).await.map(drop);
+    answered(&portal, &session, Shown { id: &id, mr: &mr, cursor: &form.cursor }, sent, "Closing", Kept::default()).await
+}
+
+async fn reopen(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path((id, mr)): Path<(String, String)>,
+    Form(form): Form<PlainForm>,
+) -> Response {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "reopen") {
+        return refusal;
+    }
+    let token = token(&session).await;
+    let sent = portal.gateway.review(&token).reopen(&mr).await.map(drop);
+    answered(&portal, &session, Shown { id: &id, mr: &mr, cursor: &form.cursor }, sent, "Reopening", Kept::default()).await
+}
+
+async fn ready(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path((id, mr)): Path<(String, String)>,
+    Form(form): Form<PlainForm>,
+) -> Response {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "ready") {
+        return refusal;
+    }
+    let token = token(&session).await;
+    let sent = portal.gateway.review(&token).ready(&mr).await.map(drop);
+    answered(&portal, &session, Shown { id: &id, mr: &mr, cursor: &form.cursor }, sent, "Marking ready", Kept::default()).await
+}
+
+/// The handles of a comma-separated list, each trimmed, empty ones dropped.
+fn handles(text: &str) -> Vec<String> {
+    text.split(',').map(str::trim).filter(|h| !h.is_empty()).map(str::to_string).collect()
+}
+
+async fn reviewers(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path((id, mr)): Path<(String, String)>,
+    Form(form): Form<ReviewersForm>,
+) -> Response {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "set reviewers") {
+        return refusal;
+    }
+    let token = token(&session).await;
+    let sent = portal.gateway.review(&token).set_reviewers(&mr, &handles(&form.reviewers)).await.map(drop);
+    let kept = Kept { reviewers: Some(form.reviewers), open: "reviewers", ..Kept::default() };
+    answered(&portal, &session, Shown { id: &id, mr: &mr, cursor: &form.cursor }, sent, "Changing reviewers", kept).await
+}
+
+async fn edit(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path((id, mr)): Path<(String, String)>,
+    Form(form): Form<EditForm>,
+) -> Response {
+    if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "edit") {
+        return refusal;
+    }
+    let token = token(&session).await;
+    let sent = portal.gateway.review(&token).edit(&mr, &form.title, &form.description).await.map(drop);
+    let kept = Kept { edit: Some((form.title, form.description)), open: "edit", ..Kept::default() };
+    answered(&portal, &session, Shown { id: &id, mr: &mr, cursor: &form.cursor }, sent, "Editing", kept).await
+}
+
+#[cfg(test)]
+#[path = "merge_request_pages_tests.rs"]
+mod tests;

@@ -1,0 +1,356 @@
+//! The Conversation page end to end over the fake issuer, the fake loreserver and the fake gateway: the head, the
+//! side panel and the forms each caller may use, threads grouped by their root, comments paged by cursor, each form's
+//! success and refusal, a merge request of another or an unreadable repository, and a form without the CSRF token.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::body::{to_bytes, Body};
+use axum::extract::connect_info::MockConnectInfo;
+use axum::http::{header, Request, StatusCode};
+use axum::Router;
+use lore_wire::lore::model::v1::{Branch, Repository};
+use serde_json::{json, Value};
+use tonic::codegen::Bytes;
+use tower::ServiceExt as _;
+
+use crate::auth::Timeouts;
+use crate::config;
+use crate::fake_gateway::FakeGateway;
+use crate::fake_gateway::review::NOW;
+use crate::fake_issuer::{FakeIssuer, HANDLE, PLAYER_ID};
+use crate::lore::fake_lore::FakeLore;
+use crate::session::{random_token, Login, Session, SESSION_COOKIE};
+use crate::{router, Portal};
+
+const REPO: &str = "0123456789abcdef0123456789abcdef";
+const OTHER: &str = "fedcba9876543210fedcba9876543210";
+const BOB: &str = "player-bob";
+const BOB_HANDLE: &str = "Bob#5678";
+
+struct Fixture {
+    _issuer: FakeIssuer,
+    app: Router,
+    session: Arc<Session>,
+    cookie: String,
+    gateway: FakeGateway,
+    /// The player's open merge request in `REPO`, Bob its approving reviewer.
+    mine: String,
+    /// Bob's open merge request in `REPO`.
+    theirs: String,
+    /// Bob's open merge request in `OTHER`.
+    elsewhere: String,
+    next_comment: u64,
+}
+
+fn lore() -> FakeLore {
+    let fake = FakeLore::default();
+    let mut state = fake.state.lock().unwrap();
+    let id: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&REPO[i * 2..i * 2 + 2], 16).unwrap()).collect();
+    state.repositories = vec![Repository {
+        id: Bytes::from(id),
+        name: "game".to_string(),
+        default_branch_name: "main".to_string(),
+        ..Default::default()
+    }];
+    state.branches = vec![Branch {
+        id: Bytes::from_static(b"main-id"),
+        name: "main".to_string(),
+        latest: Bytes::from_static(&[1; 32]),
+        ..Default::default()
+    }];
+    drop(state);
+    fake
+}
+
+async fn fixture() -> Fixture {
+    let fake = lore();
+    let issuer = FakeIssuer::start().await;
+    let gateway = FakeGateway::over(&fake);
+    let (mine, theirs, elsewhere) = {
+        let mut state = gateway.state.lock().unwrap();
+        let reviews = &mut state.reviews;
+        reviews.caller_id = PLAYER_ID.to_string();
+        reviews.players = vec![(PLAYER_ID.to_string(), HANDLE.to_string()), (BOB.to_string(), BOB_HANDLE.to_string())];
+        let id = |mr: Value| mr["id"].as_str().unwrap().to_string();
+        let mine = id(reviews.add(REPO, "feature/mine", "main", "Mine open", PLAYER_ID, "open"));
+        let theirs = id(reviews.add(REPO, "feature/theirs", "main", "Theirs open", BOB, "open"));
+        let elsewhere = id(reviews.add(OTHER, "feature/else", "main", "Elsewhere open", BOB, "open"));
+        let reviewer = json!({ "player_id": BOB, "handle": BOB_HANDLE, "state": "approved" });
+        reviews.reviewers.insert(mine.clone(), vec![reviewer]);
+        (mine, theirs, elsewhere)
+    };
+    let addr = fake.serve(None).await;
+    let served = gateway.serve().await;
+    let mut vars = crate::tests::complete();
+    vars.insert(config::ISSUER, issuer.issuer.to_string());
+    vars.insert(config::LORE_GRPC_URL, format!("http://{addr}"));
+    vars.insert(config::GATEWAY_URL, format!("http://{served}"));
+    let portal = Arc::new(Portal::new(crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap());
+    let now = Instant::now();
+    let expires = now + Duration::from_secs(900);
+    let login = Login { access_token: issuer.mint_login(), refresh_token: None, expires };
+    let cookie = random_token();
+    let session = Session::new(PLAYER_ID.to_string(), HANDLE.to_string(), login);
+    portal.sessions.insert(cookie.clone(), session.clone(), expires, now);
+    let app = router(portal).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
+    Fixture { _issuer: issuer, app, session, cookie, gateway, mine, theirs, elsewhere, next_comment: 0 }
+}
+
+/// `text` as the templates' HTML escaping writes it into an attribute.
+fn escaped(text: &str) -> String {
+    text.replace('/', "&#x2f;")
+}
+
+fn encoded(text: &str) -> String {
+    url::form_urlencoded::byte_serialize(text.as_bytes()).collect()
+}
+
+impl Fixture {
+    async fn send(&self, request: axum::http::request::Builder, body: Body) -> (StatusCode, String) {
+        let request = request.header(header::COOKIE, format!("{SESSION_COOKIE}={}", self.cookie));
+        let response = self.app.clone().oneshot(request.body(body).unwrap()).await.unwrap();
+        let status = response.status();
+        assert!(response.headers().get(header::LOCATION).is_none(), "a form answers the page, never a redirect");
+        let body = to_bytes(response.into_body(), 1 << 22).await.unwrap();
+        (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    async fn page(&self, path: &str) -> (StatusCode, String) {
+        self.send(Request::get(path), Body::empty()).await
+    }
+
+    /// Posts `form` with the session's CSRF token to op `op` of merge request `mr` in `REPO`.
+    async fn post(&self, mr: &str, op: &str, form: &str) -> (StatusCode, String) {
+        self.post_raw(&format!("/r/{REPO}/mr/{mr}/{op}"), &format!("csrf={}&{form}", self.session.csrf)).await
+    }
+
+    async fn post_raw(&self, path: &str, form: &str) -> (StatusCode, String) {
+        let request = Request::post(path).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        self.send(request, Body::from(form.to_string())).await
+    }
+
+    fn path(&self, mr: &str) -> String {
+        format!("/r/{REPO}/mr/{mr}")
+    }
+
+    /// Adds a comment by `author` to `mr` as the fake stores one and answers its id.
+    fn comment(&mut self, mr: &str, author: (&str, &str), body: &str, root: &str, resolved: bool) -> String {
+        self.next_comment += 1;
+        let id = format!("00000000-0000-4000-9000-{:012x}", self.next_comment);
+        let comment = json!({
+            "id": id, "author_id": author.0, "author_handle": author.1, "body": body, "file": "", "line": 0, "side": "",
+            "revision": "", "thread_root": root, "resolved": i64::from(resolved), "created_at": NOW,
+        });
+        self.gateway.state.lock().unwrap().reviews.comments.entry(mr.to_string()).or_default().push(comment);
+        id
+    }
+
+    /// The paths of the review calls the gateway took.
+    fn review_calls(&self) -> Vec<String> {
+        self.gateway.calls().into_iter().map(|c| c.path).filter(|p| p.starts_with("/review/")).collect()
+    }
+
+    /// The bodies of the `review.get` calls.
+    fn gets(&self) -> Vec<Value> {
+        self.gateway.calls().into_iter().filter(|c| c.path.ends_with("/get")).map(|c| c.body).collect()
+    }
+
+    fn merge_request(&self, mr: &str) -> Value {
+        self.gateway.state.lock().unwrap().reviews.merge_requests.iter().find(|m| m["id"] == mr).unwrap().clone()
+    }
+}
+
+fn bob() -> (&'static str, &'static str) {
+    (BOB, BOB_HANDLE)
+}
+
+fn ann() -> (&'static str, &'static str) {
+    (PLAYER_ID, HANDLE)
+}
+
+#[tokio::test]
+async fn the_page_shows_the_head_the_side_panel_and_the_author_forms() {
+    let f = fixture().await;
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for shown in [
+        "Mine open",
+        r#"<span class="badge info">open</span>"#,
+        r#"wants to merge <span class="ref">feature/mine</span> into <span class="ref">main</span>"#,
+        r#"<a class="mono" href="&#x2f;r&#x2f;0123456789abcdef0123456789abcdef">game</a>"#,
+        r#"<span class="rs approved">"#,
+        "Bob#5678",
+        "1 approval",
+        "Conversation <span class=\"count\">0</span>",
+    ] {
+        assert!(body.contains(shown), "{shown} missing: {body}");
+    }
+    let mr = escaped(&f.path(&f.mine));
+    assert!(body.contains(&format!(r#"action="{mr}/edit""#)), "the author's Edit form: {body}");
+    assert!(body.contains(&format!(r#"action="{mr}/reviewers""#)), "the author's reviewers form: {body}");
+    assert!(body.contains(&format!(r#"formaction="{mr}/close""#)), "Close: {body}");
+    assert!(!body.contains(&format!(r#"action="{mr}/review""#)), "the author does not review: {body}");
+    assert!(!body.contains(&format!(r#"action="{mr}/ready""#)), "not a draft: {body}");
+}
+
+#[tokio::test]
+async fn edit_and_ready_are_hidden_from_a_non_author_who_may_review() {
+    let f = fixture().await;
+    f.gateway.state.lock().unwrap().reviews.merge_requests.iter_mut().find(|m| m["id"] == f.theirs.as_str()).unwrap()["draft"] = json!(1);
+    let (status, body) = f.page(&f.path(&f.theirs)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mr = escaped(&f.path(&f.theirs));
+    assert!(body.contains(r#"<span class="badge plain">draft</span>"#), "{body}");
+    assert!(!body.contains(&format!(r#"action="{mr}/edit""#)), "Edit shown to a non-author: {body}");
+    assert!(!body.contains(&format!(r#"action="{mr}/reviewers""#)), "reviewers form shown to a non-author: {body}");
+    assert!(!body.contains(&format!(r#"action="{mr}/ready""#)), "Mark ready shown to a non-author: {body}");
+    assert!(body.contains(&format!(r#"action="{mr}/review""#)), "a reader reviews: {body}");
+}
+
+#[tokio::test]
+async fn replies_sit_under_their_root_and_only_an_open_unresolved_thread_takes_one() {
+    let mut f = fixture().await;
+    let mine = f.mine.clone();
+    let root = f.comment(&mine, bob(), "Why <script>x</script>?", "", false);
+    f.comment(&mine, ann(), "Because **fog**.", &root, false);
+    f.comment(&mine, bob(), "Done here.", "", true);
+    let (status, body) = f.page(&f.path(&mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Why &lt;script&gt;x&lt;/script&gt;?"), "a body's HTML is escaped: {body}");
+    assert!(body.contains("<strong>fog</strong>"), "a body is markdown: {body}");
+    let at = |text: &str| body.find(text).unwrap_or_else(|| panic!("{text} missing: {body}"));
+    let (why, fog, resolved, done) = (at("Why"), at("<strong>fog</strong>"), at(r#"<div class="thread resolved""#), at("Done here."));
+    assert!(why < fog && fog < resolved && resolved < done, "the reply sits in its root's thread, before the resolved one: {body}");
+    assert_eq!(body.matches("Resolve thread").count(), 1, "one unresolved thread: {body}");
+    assert!(body.contains(&format!(r#"name="thread_root" value="{root}""#)), "{body}");
+}
+
+#[tokio::test]
+async fn comments_page_by_cursor_and_a_reply_whose_root_is_earlier_has_no_reply_form() {
+    let mut f = fixture().await;
+    let mine = f.mine.clone();
+    let root = f.comment(&mine, bob(), "first root", "", false);
+    for n in 1..=50 {
+        f.comment(&mine, ann(), &format!("reply number {n}"), &root, false);
+    }
+    let (status, body) = f.page(&f.path(&mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(f.gets().last().unwrap(), &json!({ "cursor": "", "limit": 50 }));
+    assert!(body.contains(&format!(r#"href="{}?cursor=50">Later comments"#, escaped(&f.path(&mine)))), "{body}");
+    assert!(!body.contains("First comments") && !body.contains("reply number 50<"), "{body}");
+    let (status, body) = f.page(&format!("{}?cursor=50", f.path(&mine))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(f.gets().last().unwrap(), &json!({ "cursor": "50", "limit": 50 }));
+    assert!(body.contains("reply number 50") && !body.contains("first root"), "{body}");
+    assert!(body.contains(&format!(r#"href="{}">First comments"#, escaped(&f.path(&mine)))), "{body}");
+    assert!(!body.contains("Later comments") && !body.contains("Resolve thread"), "{body}");
+}
+
+#[tokio::test]
+async fn each_form_succeeds_and_answers_the_page_read_again() {
+    let mut f = fixture().await;
+    let (mine, theirs) = (f.mine.clone(), f.theirs.clone());
+    let (status, body) = f.post(&mine, "comment", "body=Looks+good").await;
+    assert_eq!((status, body.contains("Looks good")), (StatusCode::OK, true), "{body}");
+    let root = f.comment(&mine, bob(), "a question", "", false);
+    let (status, body) = f.post(&mine, "comment", &format!("thread_root={root}&body=an+answer")).await;
+    assert_eq!((status, body.contains("an answer")), (StatusCode::OK, true), "{body}");
+    let (status, body) = f.post(&mine, "resolve", &format!("comment_id={root}&thread_root={root}&body=")).await;
+    assert_eq!((status, body.contains(r#"<div class="thread resolved"#)), (StatusCode::OK, true), "{body}");
+    let (status, body) = f.post(&theirs, "review", "verdict=request_changes&body=Fix+the+fog").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#"<span class="rs changes">"#) && body.contains("Fix the fog"), "{body}");
+    let (status, body) = f.post(&mine, "reviewers", "reviewers=+Bob%235678+,").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let sent = f.gateway.calls().into_iter().rfind(|c| c.path.ends_with("/reviewers")).unwrap();
+    assert_eq!(sent.body, json!({ "reviewers": ["Bob#5678"] }), "handles split and trimmed");
+    let (status, body) = f.post(&mine, "edit", "title=Renamed&description=Now+with+*fog*").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("<h1>Renamed") && body.contains("<em>fog</em>"), "{body}");
+    let (status, body) = f.post(&mine, "close", "body=").await;
+    assert_eq!((status, body.contains(r#"<span class="badge err">closed</span>"#)), (StatusCode::OK, true), "{body}");
+    assert!(body.contains("/reopen") && !body.contains("Leave a comment"), "a closed one takes Reopen, no comment: {body}");
+    let (status, body) = f.post(&mine, "reopen", "").await;
+    assert_eq!((status, body.contains(r#"<span class="badge info">open</span>"#)), (StatusCode::OK, true), "{body}");
+    f.gateway.state.lock().unwrap().reviews.merge_requests.iter_mut().find(|m| m["id"] == mine.as_str()).unwrap()["draft"] = json!(1);
+    let (status, body) = f.post(&mine, "ready", "").await;
+    assert_eq!((status, body.contains(r#"<span class="badge info">open</span>"#)), (StatusCode::OK, true), "{body}");
+    assert_eq!(f.merge_request(&mine)["draft"], json!(0));
+}
+
+#[tokio::test]
+async fn each_refusal_is_its_banner_over_the_values_sent() {
+    let mut f = fixture().await;
+    let (mine, theirs) = (f.mine.clone(), f.theirs.clone());
+    let cases = [
+        (&mine, "comment", "body=".to_string(), StatusCode::BAD_REQUEST, "Body must not be empty."),
+        (&mine, "review", "verdict=approve&body=Self+praise".to_string(), StatusCode::BAD_REQUEST, "The author cannot review their own merge request."),
+        (&theirs, "edit", "title=Mine+now&description=".to_string(), StatusCode::FORBIDDEN, "Only the author may do that."),
+        (&mine, "edit", "title=&description=Kept+text".to_string(), StatusCode::BAD_REQUEST, "Title must be 1 to 200 bytes."),
+        (&mine, "reviewers", "reviewers=Nobody%230000".to_string(), StatusCode::BAD_REQUEST, "No player with that reviewer handle."),
+        (&mine, "reopen", String::new(), StatusCode::CONFLICT, "Merge request is not closed."),
+        (&mine, "resolve", "comment_id=not-a-comment".to_string(), StatusCode::BAD_REQUEST, "No comment with that id in this merge request."),
+    ];
+    for (mr, op, form, status, banner) in cases {
+        let (answered, body) = f.post(mr, op, &form).await;
+        assert_eq!(answered, status, "{op}: {body}");
+        assert!(body.contains(&format!(r#"<div class="banner err" style="margin-bottom: 12px"><div class="grow">{banner}</div></div>"#)), "{op}: {body}");
+        assert_eq!(body.matches(r#"<div class="banner"#).count(), 1, "{op}: one banner");
+    }
+    let (_, body) = f.post(&mine, "edit", "title=&description=Kept+text").await;
+    assert!(body.contains(">Kept text</textarea>") && body.contains(r#"<details class="pop-anchor" open>"#), "{body}");
+    let (_, body) = f.post(&mine, "reviewers", "reviewers=Nobody%230000").await;
+    assert!(body.contains(r#"value="Nobody#0000""#), "{body}");
+    let (_, body) = f.post(&theirs, "review", "verdict=request_changes&body=Kept+review").await;
+    assert!(!body.contains(">Kept review</textarea>"), "an accepted review leaves no kept text: {body}");
+
+    let root = f.comment(&mine, bob(), "a question", "", false);
+    f.gateway.state.lock().unwrap().reviews.write_refusal = Some((StatusCode::SERVICE_UNAVAILABLE, ""));
+    let (status, body) = f.post(&mine, "comment", "body=Kept+comment").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(body.contains("Commenting is unavailable right now. Try again later.") && body.contains(">Kept comment</textarea>"), "{body}");
+    f.gateway.state.lock().unwrap().reviews.write_refusal = Some((StatusCode::CONFLICT, "merge request is not open"));
+    let (status, body) = f.post(&mine, "comment", &format!("thread_root={root}&body=Kept+reply")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("Merge request is not open.") && body.contains(r#"value="Kept reply""#), "{body}");
+    f.gateway.state.lock().unwrap().reviews.write_refusal = Some((StatusCode::NOT_FOUND, ""));
+    let (status, _) = f.post(&mine, "close", "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a NotFound write is the not-found page");
+}
+
+#[tokio::test]
+async fn a_merge_request_of_another_or_an_unreadable_repository_is_not_found() {
+    let f = fixture().await;
+    let (status, body) = f.page(&f.path(&f.elsewhere)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a merge request of OTHER under REPO's URL: {body}");
+    let (status, _) = f.page(&format!("/r/{OTHER}/mr/{}", f.mine)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a merge request of REPO under OTHER's URL");
+    let (status, body) = f.page(&format!("/r/{OTHER}/mr/{}", f.elsewhere)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&format!(r#"<a class="mono" href="&#x2f;r&#x2f;{OTHER}">{OTHER}</a>"#)), "no name: the id: {body}");
+    f.gateway.state.lock().unwrap().reviews.unreadable = vec![OTHER.to_string()];
+    let (status, _) = f.page(&format!("/r/{OTHER}/mr/{}", f.elsewhere)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "an unreadable repository's merge request");
+    let calls = f.review_calls().len();
+    let (status, _) = f.page(&format!("/r/not-an-id/mr/{}", f.mine)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = f.post_raw(&format!("/r/not-an-id/mr/{}/comment", f.mine), &format!("csrf={}&body=x", f.session.csrf)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(f.review_calls().len(), calls, "a URL naming no repository calls nothing");
+    let (status, _) = f.page(&format!("{}?cursor=x", f.path(&encoded("no/such")))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a merge request id that is not one");
+}
+
+#[tokio::test]
+async fn a_form_without_the_csrf_token_is_refused_with_no_call() {
+    let f = fixture().await;
+    for op in ["comment", "resolve", "review", "close", "reopen", "ready", "reviewers", "edit"] {
+        for form in ["body=x", "csrf=wrong&body=x"] {
+            let (status, _) = f.post_raw(&format!("{}/{op}", f.path(&f.mine)), form).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{op} {form}");
+        }
+    }
+    assert_eq!(f.review_calls(), Vec::<String>::new());
+}
