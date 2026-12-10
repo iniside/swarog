@@ -1090,6 +1090,7 @@ fn a_lock(hash: u8, path: &str, branch_name: Option<&str>, held_s: Option<i64>, 
         branch_name: branch_name.map(Into::into),
         locked_us: held_s.map(|s| 1_000_000 * (1_000 - s)),
         held_s,
+        locked_at: None,
         stale,
     }
 }

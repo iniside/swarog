@@ -9,7 +9,7 @@
 //!
 //! Every `loreapi::Player` probe runs the op on a `LorePlayer` with no bridge and an authz that
 //! answers Unavailable and an anonymous client configured, as a player: within the cap `create`,
-//! `delete` and `protect` reach the missing loreserver and `list` and `public_list` (as the
+//! `delete`, `protect`, `locks` and `my_locks` reach the missing loreserver and `list` and `public_list` (as the
 //! anonymous client, with no identity) reach authz, each answering
 //! Unavailable, and the member ops and `set_visibility` reach the unreachable database, answering
 //! Internal; past it only the field's own check answers `Invalid`.
@@ -240,6 +240,40 @@ pub fn conformance_protect_branch_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_set_visibility_repository_rejected(len: usize) -> bool {
     player_rejected(|p| async move { p.set_visibility(as_player(), hex(len), true, false).await })
+}
+
+/// A `len`-digit repository id with a valid branch name; at [`ID_HEX_BYTES`] `locks` reaches the
+/// missing bridge.
+#[doc(hidden)]
+pub fn conformance_locks_repository_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.locks(as_player(), hex(len), "main".to_string(), String::new(), 10).await })
+}
+
+/// A `len`-byte branch name with a valid repository id.
+#[doc(hidden)]
+pub fn conformance_locks_branch_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.locks(as_player(), id(), "b".repeat(len), String::new(), 10).await })
+}
+
+/// A well-formed `len`-byte lock cursor (no time, a repository id, a branch id and a hash padded
+/// to the length); within the cap `locks` parses it and reaches the missing bridge.
+#[doc(hidden)]
+pub fn conformance_locks_cursor_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.locks(as_player(), id(), String::new(), lock_cursor(len), 10).await })
+}
+
+/// The `locks` probe's cursor for `my_locks`.
+#[doc(hidden)]
+pub fn conformance_my_locks_cursor_rejected(len: usize) -> bool {
+    player_rejected(|p| async move { p.my_locks(as_player(), lock_cursor(len), 10).await })
+}
+
+/// A lock page cursor of `len` bytes; it parses when `len` is even and at least 68, as the cap
+/// (514) is, and one byte over the cap the length check refuses it before any parse.
+fn lock_cursor(len: usize) -> String {
+    let cursor = format!("-.{}.{}.", id(), id());
+    let pad = len.saturating_sub(cursor.len());
+    format!("{cursor}{}", "a".repeat(pad))
 }
 
 fn as_player() -> Identity {

@@ -569,7 +569,7 @@ impl LoreAdmin {
             None => req.params.get(PARAM_REPO).map(String::as_str).filter(|s| !s.is_empty()),
         };
         let after = req.cursor.as_deref().map(parse_lock_cursor).transpose()?;
-        let scope = LockScope { repository, repo_name, stale, search };
+        let scope = LockScope { repository, repo_name, stale, search, ..LockScope::default() };
         let mut conn = self.conn().await?;
         let rows = admin_reads::locks(&mut conn, &scope, after.as_ref(), PAGE_SIZE as i64 + 1).await.map_err(db_error)?;
         let total = admin_reads::lock_count(&mut conn, &scope).await.map_err(db_error)?;

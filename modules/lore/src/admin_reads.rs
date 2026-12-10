@@ -8,8 +8,9 @@ use sqlx::{PgConnection, Row};
 
 use crate::store::RepositoryId;
 
-/// A lock older than this is stale; a lock with no `locked_at` never is.
-const STALE: &str = "interval '14 days'";
+/// A lock older than this is stale; a lock with no `locked_at` never is. `loreapi::STALE_LOCK_DAYS`
+/// days, which a test pins.
+pub(crate) const STALE: &str = "interval '14 days'";
 
 /// An event `e` of a granted repository: an unregistered repository's events outlive its row,
 /// since `lore.events` has no foreign key.
@@ -419,6 +420,13 @@ pub(crate) struct LockScope<'a> {
     pub(crate) stale: bool,
     /// Text the path contains, case-insensitively.
     pub(crate) search: Option<&'a str>,
+    /// The locks of the branches with this name in `lore.branch_heads`, the player `lore.locks`
+    /// filter; a lock whose branch has no row there is never in it.
+    pub(crate) branch_name: Option<&'a str>,
+    /// The locks this owner holds, the player `lore.myLocks` page's.
+    pub(crate) owner: Option<&'a str>,
+    /// The locks of these repositories only, the repositories the caller of `lore.myLocks` reads.
+    pub(crate) repositories: Option<&'a [RepositoryId]>,
 }
 
 /// Where a Locks page starts: after the lock with these keys, in the table's order.
@@ -446,23 +454,44 @@ pub(crate) struct LockRow {
     pub(crate) locked_us: Option<i64>,
     /// Seconds since `locked_at`, by the database clock.
     pub(crate) held_s: Option<i64>,
+    /// `locked_at` as RFC3339 in UTC, to the microsecond.
+    pub(crate) locked_at: Option<String>,
     pub(crate) stale: bool,
 }
 
 const LOCK_COLUMNS: &str = "l.repository, r.name AS repo_name, l.branch, l.hash, l.path, l.owner, b.name AS branch_name, \
      (EXTRACT(EPOCH FROM l.locked_at) * 1000000)::bigint AS locked_us, \
-     EXTRACT(EPOCH FROM now() - l.locked_at)::bigint AS held_s";
+     EXTRACT(EPOCH FROM now() - l.locked_at)::bigint AS held_s, \
+     to_char(l.locked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS locked_at";
 
 const LOCK_FROM: &str = "FROM lore.locks l \
      JOIN lore.repositories r ON r.id = l.repository AND r.granted \
      LEFT JOIN lore.branch_heads b ON b.repository = l.repository AND b.branch = l.branch";
 
-/// `scope` as a condition on `$1` to `$4`.
+/// `scope` as a condition on `$1` to `$7`, bound by [`bind_scope`], over [`LOCK_FROM`].
 fn scope_sql() -> String {
     format!(
         "($1::bytea IS NULL OR l.repository = $1) AND ($2::text IS NULL OR r.name = $2) \
-         AND (NOT $3::boolean OR l.locked_at < now() - {STALE}) AND ($4::text IS NULL OR l.path ILIKE $4)"
+         AND (NOT $3::boolean OR l.locked_at < now() - {STALE}) AND ($4::text IS NULL OR l.path ILIKE $4) \
+         AND ($5::text IS NULL OR b.name = $5) AND ($6::text IS NULL OR l.owner = $6) \
+         AND ($7::bytea[] IS NULL OR l.repository = ANY($7))"
     )
+}
+
+/// Binds `scope` as `$1` to `$7` of [`scope_sql`].
+fn bind_scope<'q>(
+    query: sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>,
+    scope: &LockScope<'q>,
+) -> sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments> {
+    let repositories: Option<Vec<Vec<u8>>> = scope.repositories.map(|ids| ids.iter().map(|id| id.to_vec()).collect());
+    query
+        .bind(scope.repository.map(|id| &id[..]))
+        .bind(scope.repo_name)
+        .bind(scope.stale)
+        .bind(scope.search.map(contains_pattern))
+        .bind(scope.branch_name)
+        .bind(scope.owner)
+        .bind(repositories)
 }
 
 fn lock_row(row: &sqlx::postgres::PgRow) -> Result<LockRow, sqlx::Error> {
@@ -476,6 +505,7 @@ fn lock_row(row: &sqlx::postgres::PgRow) -> Result<LockRow, sqlx::Error> {
         branch_name: row.try_get("branch_name")?,
         locked_us: row.try_get("locked_us")?,
         held_s: row.try_get("held_s")?,
+        locked_at: row.try_get("locked_at")?,
         stale: row.try_get("stale")?,
     })
 }
@@ -494,20 +524,16 @@ pub(crate) async fn locks(
            SELECT {LOCK_COLUMNS}, COALESCE(l.locked_at < now() - {STALE}, false) AS stale \
            {LOCK_FROM} WHERE {} \
          ) q \
-         WHERE (NOT $5::boolean \
-           OR ($6::bigint IS NULL AND q.locked_us IS NULL \
-                 AND (q.repository, q.branch, q.hash) > ($7::bytea, $8::bytea, $9::bytea)) \
-           OR ($6::bigint IS NOT NULL AND (q.locked_us > $6 OR q.locked_us IS NULL \
-                 OR (q.locked_us = $6 AND (q.repository, q.branch, q.hash) > ($7, $8, $9))))) \
+         WHERE (NOT $8::boolean \
+           OR ($9::bigint IS NULL AND q.locked_us IS NULL \
+                 AND (q.repository, q.branch, q.hash) > ($10::bytea, $11::bytea, $12::bytea)) \
+           OR ($9::bigint IS NOT NULL AND (q.locked_us > $9 OR q.locked_us IS NULL \
+                 OR (q.locked_us = $9 AND (q.repository, q.branch, q.hash) > ($10, $11, $12))))) \
          ORDER BY q.locked_us ASC NULLS LAST, q.repository, q.branch, q.hash \
-         LIMIT $10",
+         LIMIT $13",
         scope_sql()
     );
-    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
-        .bind(scope.repository.map(|id| &id[..]))
-        .bind(scope.repo_name)
-        .bind(scope.stale)
-        .bind(scope.search.map(contains_pattern))
+    let rows = bind_scope(sqlx::query(sqlx::AssertSqlSafe(sql)), scope)
         .bind(after.is_some())
         .bind(after.and_then(|a| a.locked_us))
         .bind(after.map(|a| &a.repository[..]))
@@ -522,16 +548,11 @@ pub(crate) async fn locks(
 /// The locks in `scope`, an exact `count(*)` as `locks` scans.
 pub(crate) async fn lock_count(conn: &mut PgConnection, scope: &LockScope<'_>) -> Result<i64, sqlx::Error> {
     let sql = format!(
-        "SELECT count(*) FROM lore.locks l JOIN lore.repositories r ON r.id = l.repository AND r.granted WHERE {}",
+        "SELECT count(*) {LOCK_FROM} WHERE {}",
         scope_sql()
     );
-    sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-        .bind(scope.repository.map(|id| &id[..]))
-        .bind(scope.repo_name)
-        .bind(scope.stale)
-        .bind(scope.search.map(contains_pattern))
-        .fetch_one(&mut *conn)
-        .await
+    let row = bind_scope(sqlx::query(sqlx::AssertSqlSafe(sql)), scope).fetch_one(&mut *conn).await?;
+    row.try_get(0)
 }
 
 /// The lock of a granted repository with these keys; `None` when there is none.

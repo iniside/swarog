@@ -34,14 +34,15 @@ const ANONYMOUS: &str = "c_anonymous";
 type CheckedGrant = (String, String, Option<String>, String);
 
 /// `AuthzQuery` + `AuthzWrite` over in-memory grants, each principal keyed by [`who`]:
-/// `global` per principal, `on` per principal and resource. `resources_for` answers the
-/// resources `on` grants the action on, in one page; `grant_checked` records the write and
+/// `global` per principal, `on` per principal and resource. `resources_for` answers `All` when
+/// `global` holds the action, else the resources `on` grants it on, in one page (or in pages of
+/// [`PlayerAuthz::resources_page`]); `grant_checked` records the write and
 /// `holders` answers the recorded writes on the resource. The checked writes refuse as authz's:
 /// `grant_checked` with no expected role while the principal holds one there is Conflict
 /// `ALREADY_GRANTED`; `revoke_checked` removes the recorded grant only while its role is the one
 /// shown, else Conflict `GRANT_CHANGED`.
 #[derive(Default)]
-struct PlayerAuthz {
+pub(super) struct PlayerAuthz {
     global: Mutex<HashMap<String, Vec<String>>>,
     on: Mutex<HashMap<(String, String), Vec<String>>>,
     roles: Mutex<Vec<RoleInfo>>,
@@ -52,15 +53,17 @@ struct PlayerAuthz {
     checked: Mutex<Vec<CheckedGrant>>,
     /// Set: `holders` answers it.
     holders_fail: Mutex<Option<Error>>,
+    /// Set: `resources_for` answers this many resources a page, its cursor the index of the next.
+    pub(super) resources_page: Mutex<Option<usize>>,
 }
 
 impl PlayerAuthz {
-    fn holds_globally(&self, principal: &str, actions: &[&str]) {
+    pub(super) fn holds_globally(&self, principal: &str, actions: &[&str]) {
         let actions = actions.iter().map(|action| action.to_string()).collect();
         self.global.lock().unwrap().insert(principal.into(), actions);
     }
 
-    fn holds_on(&self, principal: &str, id: &RepositoryId, actions: &[&str]) {
+    pub(super) fn holds_on(&self, principal: &str, id: &RepositoryId, actions: &[&str]) {
         let actions = actions.iter().map(|action| action.to_string()).collect();
         self.on.lock().unwrap().insert((principal.into(), to_hex(id)), actions);
     }
@@ -170,11 +173,14 @@ impl AuthzQuery for PlayerAuthz {
         principal: Principal,
         kind: String,
         action: String,
-        _: Option<String>,
+        cursor: Option<String>,
         _: u32,
     ) -> Result<Resources, Error> {
         assert_eq!(kind, KIND);
         let key = who(&principal);
+        if self.global.lock().unwrap().get(&key).is_some_and(|held| held.contains(&action)) {
+            return Ok(Resources::All);
+        }
         let mut resources: Vec<String> = self
             .on
             .lock()
@@ -184,7 +190,13 @@ impl AuthzQuery for PlayerAuthz {
             .map(|((_, resource), _)| resource.clone())
             .collect();
         resources.sort();
-        Ok(Resources::Only { resources, next: None })
+        let Some(size) = *self.resources_page.lock().unwrap() else {
+            return Ok(Resources::Only { resources, next: None });
+        };
+        let start: usize = cursor.map_or(0, |at| at.parse().unwrap());
+        let end = (start + size).min(resources.len());
+        let next = (end < resources.len()).then(|| end.to_string());
+        Ok(Resources::Only { resources: resources[start..end].to_vec(), next })
     }
 
     async fn roles(&self, kind: String) -> Result<Vec<RoleInfo>, Error> {
@@ -237,7 +249,7 @@ impl AuthzQuery for PlayerAuthz {
 
 /// What stands behind the ops' bridge.
 #[derive(Clone, Copy, PartialEq)]
-enum Loreserver {
+pub(super) enum Loreserver {
     /// No bridge configured.
     Absent,
     /// The fake loreserver, which answers without calling the registry back.
@@ -246,18 +258,18 @@ enum Loreserver {
     Registering,
 }
 
-struct Ops {
-    pool: PgPool,
-    rows: Inserted,
-    authz: Arc<PlayerAuthz>,
+pub(super) struct Ops {
+    pub(super) pool: PgPool,
+    pub(super) rows: Inserted,
+    pub(super) authz: Arc<PlayerAuthz>,
     fake: FakeLore,
-    player: LorePlayer,
+    pub(super) player: LorePlayer,
 }
 
 /// The player ops over a migrated pool, a real durable plane and `loreserver`, with `public` as
 /// `LORE_PUBLIC_CLIENT_ID`; the bridge client may create and own repositories globally, as
 /// operators set it up. `None` without a local Postgres.
-async fn ops(loreserver: Loreserver, public: Option<&str>) -> Option<Ops> {
+pub(super) async fn ops(loreserver: Loreserver, public: Option<&str>) -> Option<Ops> {
     let pool = test_pool().await?;
     let dsn = std::env::var("DATABASE_URL")
         .unwrap_or_else(|_| "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable".into());
@@ -334,7 +346,7 @@ async fn lock_rows(pool: &PgPool, id: &RepositoryId, count: u8) {
 }
 
 /// accounts' player lookups over a fixed id-to-handle list.
-struct Handles(Vec<(String, String)>);
+pub(super) struct Handles(pub(super) Vec<(String, String)>);
 
 #[async_trait]
 impl Directory for Handles {
@@ -354,7 +366,7 @@ impl Directory for Handles {
 }
 
 /// accounts' player lookups, unreachable.
-struct NoAccounts;
+pub(super) struct NoAccounts;
 
 #[async_trait]
 impl Directory for NoAccounts {

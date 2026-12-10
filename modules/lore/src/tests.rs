@@ -2758,6 +2758,7 @@ mod default_role;
 mod event_log;
 mod fake_lore;
 mod leader;
+mod locks;
 mod lore_client;
 mod members;
 mod player;

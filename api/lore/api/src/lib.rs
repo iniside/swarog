@@ -1,7 +1,7 @@
 //! `loreapi` — the lore module's PURE, transport-free contract under the `lore` prefix: the
 //! wire-only [`Revisions`] capability, which reads a Lore repository's branches and history from
 //! loreserver for a trusted peer, and the player-facing [`Player`] capability, which lists,
-//! creates and deletes the caller's repositories, manages their members, protects their branches and sets their visibility. `#[rpc]` generates their transport-free surface
+//! creates and deletes the caller's repositories, manages their members, protects their branches, sets their visibility and reads their locks. `#[rpc]` generates their transport-free surface
 //! into the child `revisions_rpc` and `player_rpc` modules; the edge-dependent glue lives in the
 //! sibling `lorerpc`.
 //!
@@ -48,6 +48,9 @@ pub const MAX_ROLE_BYTES: usize = 64;
 
 /// Bytes of a player id, as authz caps a principal id; an empty or longer one is Invalid.
 pub const MAX_PLAYER_ID_BYTES: usize = 64;
+
+/// Days after which a held [`Lock`] is stale, as the admin Locks pages count it.
+pub const STALE_LOCK_DAYS: u32 = 14;
 
 /// Bytes of a branch name, as loreserver caps one (`branch::MAX_NAME_LEN` of `lore-revision`); an
 /// empty or longer one is Invalid.
@@ -130,6 +133,35 @@ pub struct Members {
     pub grantable: Vec<String>,
 }
 
+/// A file lock Lore holds, as lore's event bridge last saw it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lock {
+    /// The repository's id, 32 lowercase hex characters.
+    pub repository: String,
+    pub repository_name: String,
+    /// The locked branch's name; empty when lore knows no live branch of the lock's branch id.
+    pub branch: String,
+    pub path: String,
+    /// The user id Lore names as the holder: the player id for a lock a player took, any string
+    /// for one an operator took through Lore's admin call.
+    pub owner_id: String,
+    /// That player's handle as accounts knows it; empty when `owner_id` names no player accounts
+    /// knows, and when the accounts lookup failed.
+    pub owner_handle: String,
+    /// When Lore took the lock, RFC3339 in UTC; `None` when Lore sent no time.
+    pub locked_at: Option<String>,
+    /// Held longer than [`STALE_LOCK_DAYS`]; never for a lock with no `locked_at`.
+    pub stale: bool,
+}
+
+/// One page of [`Player::locks`] or [`Player::my_locks`], oldest lock first, those with no
+/// `locked_at` last. `next` is opaque and EMPTY when the page is the last one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LockPage {
+    pub locks: Vec<Lock>,
+    pub next: String,
+}
+
 /// A live branch as loreserver answers it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BranchHead {
@@ -182,8 +214,8 @@ pub trait Revisions: Send + Sync {
 
 /// The player-facing repository capability. Every op is `POST` with its arguments in the body,
 /// and every op but `public_list` needs a player identity. Without a configured loreserver,
-/// `create`, `delete` and `protect` are Unavailable; `list`, `public_list`, the member ops and
-/// `set_visibility` need none.
+/// `create`, `delete`, `protect`, `locks` and `my_locks` are Unavailable; `list`, `public_list`,
+/// the member ops and `set_visibility` need none.
 #[rpc(prefix = "lore")]
 #[async_trait]
 pub trait Player: Send + Sync {
@@ -285,6 +317,32 @@ pub trait Player: Send + Sync {
     #[http(verb = "POST", path = "/lore/repositories/{id}/visibility", auth = "player", success = 204,
            path_args(repository = "id"))]
     async fn set_visibility(&self, identity: Identity, repository: String, public: bool, shown_public: bool) -> Result<(), Error>;
+
+    /// One page of the locks held in `repository`, as lore's event bridge last saw them; `branch`
+    /// empty is every branch, else the live branches of that name only. A repository the caller
+    /// cannot read is NotFound; a `branch` over [`MAX_BRANCH_NAME_BYTES`] or holding a NUL is
+    /// Invalid [`reasons::MALFORMED_BRANCH`]. Each owner's handle comes from one accounts lookup
+    /// per page; when it fails the page still answers, every `owner_handle` empty. Without the
+    /// bridge (`LORE_GRPC_URL` unset) lore holds no locks, so the op answers Unavailable rather
+    /// than an empty page. An empty `cursor` starts at the first page; `limit` 0 is Invalid, a
+    /// larger one is clamped to 100.
+    #[http(verb = "POST", path = "/lore/repositories/{id}/locks/list", auth = "player", success = 200,
+           path_args(repository = "id"))]
+    #[retry_safe]
+    async fn locks(
+        &self,
+        identity: Identity,
+        repository: String,
+        branch: String,
+        cursor: String,
+        limit: u32,
+    ) -> Result<LockPage, Error>;
+
+    /// One page of the locks the caller holds, in the repositories the caller can read, with the
+    /// fields, order, paging and Unavailable of [`Player::locks`].
+    #[http(verb = "POST", path = "/lore/my-locks/list", auth = "player", success = 200)]
+    #[retry_safe]
+    async fn my_locks(&self, identity: Identity, cursor: String, limit: u32) -> Result<LockPage, Error>;
 }
 
 #[cfg(test)]
@@ -306,6 +364,7 @@ mod tests {
         assert_eq!(MAX_ROLE_BYTES, 64);
         assert_eq!(MAX_PLAYER_ID_BYTES, 64);
         assert_eq!(MAX_BRANCH_NAME_BYTES, 1000);
+        assert_eq!(STALE_LOCK_DAYS, 14);
     }
 
     #[test]

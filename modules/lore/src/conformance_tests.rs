@@ -24,6 +24,7 @@ fn every_id_probe_refuses_around_its_one_admitted_length() {
     exact(conformance_remove_member_repository_rejected, ID_HEX_BYTES);
     exact(conformance_protect_repository_rejected, ID_HEX_BYTES);
     exact(conformance_set_visibility_repository_rejected, ID_HEX_BYTES);
+    exact(conformance_locks_repository_rejected, ID_HEX_BYTES);
 }
 
 /// A capped field passes at its cap and is refused one byte over it.
@@ -46,6 +47,9 @@ fn every_player_probe_refuses_one_byte_over_its_cap() {
     capped(conformance_remove_member_player_rejected, MAX_PLAYER_ID_BYTES);
     capped(conformance_remove_member_shown_role_rejected, MAX_ROLE_BYTES);
     capped(conformance_protect_branch_rejected, MAX_BRANCH_NAME_BYTES);
+    capped(conformance_locks_branch_rejected, MAX_BRANCH_NAME_BYTES);
+    capped(conformance_locks_cursor_rejected, MAX_CURSOR_BYTES);
+    capped(conformance_my_locks_cursor_rejected, MAX_CURSOR_BYTES);
 }
 
 #[test]

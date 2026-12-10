@@ -181,11 +181,15 @@ lore.create	name	external
 lore.delete	confirm_name	external
 lore.delete	repository	external
 lore.list	cursor	external
+lore.locks	branch	external
+lore.locks	cursor	external
+lore.locks	repository	external
 lore.members	repository	external
 lore.mergedHeads	candidates	wire
 lore.mergedHeads	head	wire
 lore.mergedHeads	repository	wire
 lore.mergedHeads	stop_at	wire
+lore.myLocks	cursor	external
 lore.protect	branch	external
 lore.protect	repository	external
 lore.publicList	cursor	external

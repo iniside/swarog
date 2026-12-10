@@ -62,7 +62,8 @@
 //! with no foreign key, so an unregister keeps its own event; the admin pages read it. Each
 //! `scheduler.fired{lore-events-prune}` deletes the rows older than 90 days and the expired
 //! repository intents that have no pending row (`prune.rs`).
-//! `lore.locks.locked_at` is the time Lore took the lock, `NULL` when Lore sent none.
+//! `lore.locks.locked_at` is the time Lore took the lock, `NULL` when Lore sent none; `owner`, indexed
+//! for `lore.myLocks`, is the user id Lore names as the holder (`locks.rs` serves the player reads).
 //! `lore.billing_snapshots` holds the seat counts the billing page reads.
 //!
 //! `lore.repositories.description` and `default_branch` are copied from the create intent by the
@@ -94,6 +95,7 @@ mod default_role;
 mod event_log;
 mod grpc;
 mod leader;
+mod locks;
 mod members;
 mod player;
 mod prune;
@@ -276,6 +278,7 @@ impl Module for Lore {
                 "CREATE INDEX events_repository_at_idx ON lore.events (repository, at)",
             )
             .index("lore.events_branch_dated_idx", admin_reads::BRANCH_DATED_INDEX_DDL)
+            .index("lore.locks_owner_idx", "CREATE INDEX locks_owner_idx ON lore.locks (owner)")
             .run()
             .await?;
         Ok(())
