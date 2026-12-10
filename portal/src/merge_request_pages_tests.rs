@@ -178,7 +178,7 @@ async fn the_page_shows_the_head_the_side_panel_and_the_author_forms() {
     for shown in [
         "Mine open",
         r#"<span class="badge info">open</span>"#,
-        r#"wants to merge <span class="ref">feature/mine</span> into <span class="ref">main</span>"#,
+        r#"wants to merge <span class="ref">feature&#x2f;mine</span> into <span class="ref">main</span>"#,
         r#"<a class="mono" href="&#x2f;r&#x2f;0123456789abcdef0123456789abcdef">game</a>"#,
         r#"<span class="rs approved">"#,
         "Bob#5678",
