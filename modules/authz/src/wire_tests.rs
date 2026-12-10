@@ -130,6 +130,14 @@ async fn every_op_crosses_the_edge_with_its_answer() {
     let absent =
         wire.write.revoke_checked(kind.clone(), "r3".into(), user(&a), "reader".into(), None).await.unwrap_err();
     assert_eq!((absent.status, absent.msg.as_str()), (Status::Conflict, authzapi::GRANT_CHANGED));
+    // `keep` crosses too: the last player answering `write` on r3 stays, its refusal coded.
+    let keep = || Some("write".to_string());
+    wire.write.grant_checked(kind.clone(), "r3".into(), user(&a), None, "reader".into(), keep()).await.unwrap();
+    let last =
+        wire.write.revoke_checked(kind.clone(), "r3".into(), user(&a), "reader".into(), keep()).await.unwrap_err();
+    assert_eq!((last.status, last.msg.as_str()), (Status::Conflict, authzapi::LAST_HOLDER));
+    assert_eq!(grant_of(&pool, &kind, "r3", &a).await.as_deref(), Some("reader"));
+    wire.write.revoke_checked(kind.clone(), "r3".into(), user(&a), "reader".into(), None).await.unwrap();
     // The checked global pair and the global role read cross too, a refusal with its code.
     assert_eq!(wire.query.global_role(user(&a), kind.clone()).await.unwrap(), None);
     wire.write.grant_global_checked(kind.clone(), user(&a), None, "viewer".into()).await.unwrap();

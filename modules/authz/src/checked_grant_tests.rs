@@ -354,6 +354,37 @@ async fn keep_counts_players_holding_a_role_with_the_action_on_the_resource() {
     cleanup(&pool, &[&kind], &[&a, &b]).await;
 }
 
+/// `keep` counts a role by its answer, not its stored actions: the creator role stores none
+/// and answers the whole catalog, and a role storing the action stops counting once a redeclare
+/// drops it from the catalog.
+#[tokio::test]
+async fn keep_counts_a_role_by_its_answer() {
+    let Some(pool) = test_pool().await else { return };
+    let (a, b) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (_ctx, svc) = wired(&pool, Some(&[&a, &b])).await;
+    let (kind, _) = keep_kind(&pool, &svc, "keepa").await;
+    let revoke = |who: &str, res: &str, shown: &str| {
+        svc.revoke_checked(kind.clone(), res.into(), user(who), shown.into(), own())
+    };
+
+    // The creator role holds `own` through the catalog: its last holder stays.
+    svc.grant_creator(kind.clone(), "r1".into(), user(&a)).await.unwrap();
+    expect_err(revoke(&a, "r1", CREATOR_ROLE).await, Status::Conflict, LAST_HOLDER);
+    assert_eq!(grant_of(&pool, &kind, "r1", &a).await.as_deref(), Some(CREATOR_ROLE));
+    svc.grant_creator(kind.clone(), "r1".into(), user(&b)).await.unwrap();
+    revoke(&a, "r1", CREATOR_ROLE).await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, "r1", &a).await, None);
+
+    // `owner` still stores `own`, but once the catalog drops it nobody holds it, so its
+    // last holder's revoke is no longer refused.
+    grant(&svc, &kind, "r2", &a, "owner").await.unwrap();
+    expect_err(revoke(&a, "r2", "owner").await, Status::Conflict, LAST_HOLDER);
+    declare(&svc, &kind, &["read"]).await;
+    revoke(&a, "r2", "owner").await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, "r2", &a).await, None);
+    cleanup(&pool, &[&kind], &[&a, &b]).await;
+}
+
 /// A player authz recorded as deleted holds nothing `keep` counts.
 #[tokio::test]
 async fn keep_does_not_count_a_deleted_player() {

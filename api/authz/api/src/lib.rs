@@ -424,8 +424,11 @@ pub trait AuthzWrite: Send + Sync {
     /// hold on the resource a role answering that action, while one did before; clients and
     /// global roles never count, and a write that leaves at least one such player, or meets none
     /// before it, is never refused by it. The count and the write run in one transaction under
-    /// the resource's lock, which every grant write on the resource takes. A `keep` failing
-    /// [`check_name`] is Invalid, checked with `role`; `None` guards nothing.
+    /// the resource's lock, which every write that can change who holds the action on the
+    /// resource takes, except an operator's role edit and a kind redeclare that drops the
+    /// action: either can leave no holder. The purge sweep removes only a deleted player's rows,
+    /// which never counted. A `keep` failing [`check_name`] is Invalid, checked with `role`;
+    /// `None` guards nothing.
     ///
     /// Not retry-safe: authz cannot tell a replay of a landed call from a real mismatch, so a
     /// lost answer reaches the caller as Unavailable, never replayed.
