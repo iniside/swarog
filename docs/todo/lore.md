@@ -1,6 +1,6 @@
 # Lore
 
-Last updated: 2026-12-09
+Last updated: 2026-12-10
 
 ## In progress
 
@@ -17,6 +17,22 @@ _None._
   push refused) with Swarog as `cmd/*-svc` processes behind gateway-svc. Only the monolith run has been done.
 
 ## Open
+
+### Known limits (lore-my-repositories step 4)
+
+- [ ] **Page the player members list**
+  The `lore.members` player op returns every player holder of a repository in one answer. Owner deferred paging
+  (2026-12-09); add a cursor when repositories grow large member lists.
+- [ ] **A separate catalog action for managing members**
+  Today adding, changing and removing a repository's members needs the `admin` or `owner` action
+  (`modules/lore/src/members.rs`). Owner idea (2026-12-09): a dedicated action (e.g. `manage-members`) in the
+  `lore` kind, held by the presets that should manage members, so the right can be given without `admin`.
+- [ ] **Two managers demoting each other at once both succeed**
+  Since 4b3b (`1d207b95`) lore checks the caller's right to change or remove a member (`covers` in
+  `modules/lore/src/members.rs` `target()`) before authz's checked write, outside authz's transaction; authz compares
+  only the target's role. Two admins changing each other admin→viewer at the same time both commit, which no serial
+  order allows (the last owner is still kept by authz). Owner (2026-12-10): leave it for now, investigate later; one
+  option is authz checking the acting principal's answered actions in its own transaction.
 
 ### Portal merge
 

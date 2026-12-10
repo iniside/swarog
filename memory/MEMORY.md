@@ -77,15 +77,17 @@
 - [Admin seam = controlplane::Provider](admin-extension-points-shipped.md) — Provider in PROVIDER_SLOT, served over cp.* face; core/admin is the portal; old seam razed
 - [Splitproof is proof surface](splitproof-is-proof-surface.md) — authoring = test-author opus; auditing = proof-auditor
 - [Plans: invariants, not prose code](plans-specify-invariants-not-prose-code.md) — specify decisions + invariants; one plan review
+- [Invariant lives with the writer](invariant-lives-with-the-writer.md) — rule guarding a write goes in the writer's transaction; plan review checks no invariant spans two modules; small steps, decisions settled up front
 - [Purge race is a bug](purge-race-is-a-bug-not-accepted.md) — fix tombstone/sweep races per module, never accept
 - [Cheap-tier ports: fix workflow, not model](cheap-tier-ports-fix-workflow-not-model.md) — view parts stay sonnet
 - [Admin refactor: red gates expected](admin-refactor-red-gates-expected.md) — /admin splitproof 404s expected until the panel lands
 - [demoseed is the one seeder](demoseed-is-the-one-seeder.md) — public-API seeding only, no per-module seeders
 - [Step 13 resume point](step13-resume-point.md) — admin redesign state; Step 22 scheduler done, next 23 config (ask owner)
 - [Demoseed client simulator decisions](demoseed-client-simulator-decisions.md) — replaces Step 24b; parallel, every public op, report errors at end, monolith only
-- [Lore integration decisions](lore-integration-decisions.md) — Tier 2, OIDC IdP, stock loreserver, in-repo portal, review in Swarog tables, RBAC = authz module; one JWT token mechanism, clients made in the portal; portal = GitHub-like repo management via lore ops (2026-12-08); October P1–P5 are research only
+- [Lore integration decisions](lore-integration-decisions.md) — Tier 2, OIDC IdP, stock loreserver, in-repo portal, review in Swarog tables, RBAC = authz module; one JWT token mechanism, clients made in the portal; portal = GitHub-like repo management via lore ops (2026-12-08); October P1–P5 are research only; 12b decisions 2026-12-09
 - [Hetzner installer test host](hetzner-installer-test-host.md) — Swarog monolith = loreserver IdP; live run passed 2026-12-01; old arc services deleted
 - [Lore Hetzner deploy decisions](lore-hetzner-deploy-decisions.md) — 2026-12-08: profile-lore + portal, Caddy by subdomain (lore/swarog.arcx.dev), native, auto OIDC client, fresh DB
 - [Weles out of scope](weles-out-of-scope.md) — don't raise or fix weles gate failures; owner said it twice
+- [Redeploy with the host's profile](redeploy-with-the-hosts-profile.md) — read SWAROG_FEATURES on the host; Hetzner = profile-lore, never default features
 - [Lore admin access UX decisions](lore-admin-access-ux-decisions.md) — 2026-12-08: per-repo grants only, no global role, never type IDs; Add User / Add Repository flows
 - [Agent tracker idea](agent-tracker-idea.md) — research only, after the Lore portal plan; repo-independent, simple API, closed vocabulary

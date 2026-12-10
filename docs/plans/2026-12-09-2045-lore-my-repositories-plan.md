@@ -285,3 +285,13 @@ review in the portal); the C# client; weles; admincheck; loreserver changes; ano
   `api/authz/api/src/lib.rs:91-93`, and picks it up itself), installer steps for
   the key and default role, then the owner checks create/members/protection/visibility/delete live.
 - (d) main session; owner check.
+
+## Errata 2026-12-09: plan review after Step 4 (owner-approved)
+
+- **Step 4b3 (new, owner decision after the 4b2 review):** the last-owner rule moves into authz. 4b3a: `AuthzWrite::grant_checked`/`revoke_checked` gain `keep: Option<action>`; authz refuses (`LAST_HOLDER`) a write that leaves no player holding that action on the resource, check and write in one authz transaction. 4b3b: lore passes `keep = owner` on change/remove, deletes its members lock (`Store::lock_members_tx`), and judges a holder's role from the unfiltered role list (`repo-creator`/`public-viewer` granted on a repository are no longer action-less). Invariant: a rule guarding a write lives in the writer's transaction.
+- **Step 4c is two tasks:** 4c1 `protect`, 4c2 `set_visibility`. The visibility refusal (role `public-viewer` missing or widened) is read in lore and written in authz, as the admin toggle; a concurrent operator role edit between them is accepted, as there.
+- **Step 7 (c) settled:** the gateway accepts a player token minted for a confidential client (it checks signature, issuer, audience `swarog` and revocations only, `modules/gateway/src/verifier.rs:175-248`); Step 7 adds one gateway test that proves it.
+- **Step 9 is three steps:** 9a New repository page and delete (danger zone); 9b members (role choices from `Members.grantable`, no levels; the Step 1 leftover "Settings tab by level" is void); 9c visibility and protection.
+- **Step 10 data source (owner: a):** Last push and Locks come from Swarog's own tables, not per-repository gRPC: `lore.list` gains per-repository last push (newest `lore.events` push, as `modules/lore/src/admin_reads.rs` reads it) and lock count (`lore.locks`), one query; without a bridge they are empty and the portal shows "—". So Step 10 is 10a (`lore.list` fields, gates; `[core-implementer]` opus) and 10b (columns, filter, sort, not-found icon; `[mockup-implementer]` sonnet).
+- **4b3b (`1d207b95`):** lore no longer counts owners nor takes `MEMBERS_LOCK_NS` (the 4b2 errata above is historical); change and remove pass `keep = owner` and map `LAST_HOLDER` to `LAST_OWNER`.
+- **4b3a (`682a4751`): a holder "holds" `keep` by the actions authz answers for its role** (the stored actions still in the catalog, or the whole catalog for a full-catalog role such as the creator role), not by the raw stored list; otherwise a repository's creator would not count as an owner. Clients, global roles and deleted players never count.
