@@ -9,7 +9,7 @@ use opsapi::{Error, Status};
 /// Caps the request body the gateway buffers before decoding an operation, so a
 /// hostile client cannot make the front-handler allocate without bound. 1 MiB is
 /// comfortably above any player operation's request (matches Go's `maxBodyBytes`,
-/// and `edge::MAX_PLAYER_FRAME` mirrors it on the QUIC plane).
+/// and `edge::MAX_CLIENT_FRAME` mirrors it on the QUIC plane).
 pub(crate) const MAX_BODY_BYTES: usize = 1 << 20;
 
 /// A front-originated response envelope matching EXACTLY the shape the `#[rpc]`

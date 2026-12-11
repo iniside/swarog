@@ -7,8 +7,8 @@
 //!   - **HTTP** — one axum FALLBACK handler mounted onto the shared `Context` router,
 //!     so `app` stays topology-blind (the leaf-slot seam). Port of Go's
 //!     `modules/gateway` (`gateway.go` + `backend.go`).
-//!   - **Player QUIC** — an [`edge::PlayerHandler`] installed on a shared
-//!     [`edge::PlayerServer`] (when `main` wires one via
+//!   - **Player QUIC** — an [`edge::ClientPlaneHandler`] installed on a shared
+//!     [`edge::ClientPlaneServer`] (when `main` wires one via
 //!     [`Gateway::with_player_edge`]). The player speaks the wire request shape
 //!     directly, so this plane skips the HTTP body/path translation but shares
 //!     EVERYTHING else: the same route table, the same auth-once boundary, the same
@@ -177,7 +177,7 @@ const POOL_STOP_BUDGET: Duration = Duration::from_secs(2);
 // ---------------------------------------------------------------------------
 
 /// The front-door module. Stateless apart from the [`SessionVerifier`] it fronts
-/// auth with and the optional shared [`edge::PlayerServer`] it wires the player
+/// auth with and the optional shared [`edge::ClientPlaneServer`] it wires the player
 /// plane onto; the route table is read lazily from the `Context` on the first
 /// request.
 pub struct Gateway {
@@ -197,7 +197,7 @@ pub struct Gateway {
     /// passed as a shared handle). `init` installs the
     /// [`FrontDoor::player_handler`] on it so the process fronts players over QUIC
     /// as well as HTTP. `None` for a process with no public player port.
-    player_edge: Option<Arc<Mutex<edge::PlayerServer>>>,
+    player_edge: Option<Arc<Mutex<edge::ClientPlaneServer>>>,
     /// HTTP reverse-proxy passthrough routes `(prefix, origin)` the composition root
     /// wired via [`Gateway::with_passthrough`] (e.g. `("/admin", "127.0.0.1:8085")`).
     /// Handed to the [`FrontDoor`]'s [`proxy::ProxyTable`] at `init`. Empty on the
@@ -354,12 +354,12 @@ impl Gateway {
         self
     }
 
-    /// Additionally fronts players over the shared QUIC [`edge::PlayerServer`]
+    /// Additionally fronts players over the shared QUIC [`edge::ClientPlaneServer`]
     /// (builder-style, composable with [`Gateway::with_verifier`]). `main` constructs
     /// the server, hands the SAME handle here and to `app::run` (which `listen`s it
     /// after Build) — `init` installs the front handler in between, so by the time
     /// the port is open the front is wired.
-    pub fn with_player_edge(mut self, shared: Arc<Mutex<edge::PlayerServer>>) -> Self {
+    pub fn with_player_edge(mut self, shared: Arc<Mutex<edge::ClientPlaneServer>>) -> Self {
         self.player_edge = Some(shared);
         self
     }

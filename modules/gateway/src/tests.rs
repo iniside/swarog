@@ -1266,7 +1266,7 @@ async fn remote_caller_builds_and_caches_a_pool_for_a_single_instance_provider()
 
 // ---- the player handler: the pinned {status, err} grammar on every outcome ----
 
-/// Drives the player handler exactly as the `edge::PlayerServer` would, returning
+/// Drives the player handler exactly as the `edge::ClientPlaneServer` would, returning
 /// the response payload as a string. The handler is Ok on EVERY domain outcome
 /// (the pinned grammar), so unwrapping here is itself an assertion.
 async fn call_player(

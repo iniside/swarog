@@ -207,7 +207,7 @@ impl FrontDoor {
             )
     }
 
-    /// The player-plane dispatch handler, installed on an [`edge::PlayerServer`].
+    /// The player-plane dispatch handler, installed on an [`edge::ClientPlaneServer`].
     ///
     /// The PINNED response grammar: every FRONT-originated domain outcome — auth
     /// failures included — returns handler `Ok(bytes)` where `bytes` is the generated
@@ -216,7 +216,7 @@ impl FrontDoor {
     /// player server surfaces as `ok:false`) is reserved for transport faults and is
     /// NEVER used for a domain failure, so a player client decodes ONE grammar:
     /// check `ok`, then decode the payload and check `status`.
-    pub fn player_handler(self: &Arc<Self>) -> edge::PlayerHandler {
+    pub fn player_handler(self: &Arc<Self>) -> edge::ClientPlaneHandler {
         let front = self.clone();
         Arc::new(move |method, token, api_key, payload| {
             let front = front.clone();
