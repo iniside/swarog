@@ -54,6 +54,15 @@ pub const MAX_NAME_BYTES: usize = 255;
 /// Bytes of a project description.
 pub const MAX_DESCRIPTION_BYTES: usize = 4096;
 
+/// Bytes of a user's `Name#1234` handle, as accounts caps it; a longer one is Invalid.
+pub const MAX_HANDLE_BYTES: usize = 133;
+/// Bytes of a role name, as authz caps a name; a longer one is Invalid.
+pub const MAX_ROLE_BYTES: usize = 64;
+/// Bytes of a user id, as authz caps a principal id; an empty or longer one is Invalid.
+pub const MAX_USER_ID_BYTES: usize = 64;
+/// Bytes of an area name.
+pub const MAX_AREA_NAME_BYTES: usize = 255;
+
 /// Upper bound on a [`User::list`] `limit`; a larger value is clamped to it.
 pub const MAX_PAGE_LIMIT: i64 = 100;
 /// The page size [`User::list`] uses when `limit == 0`.
@@ -94,6 +103,44 @@ pub struct Project {
 pub struct ProjectPage {
     pub projects: Vec<Project>,
     pub next: String,
+}
+
+/// A user holding a role on a project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Member {
+    /// The user's id, which names the member in a later member write.
+    pub user: String,
+    /// The user's `Name#1234` handle.
+    pub handle: String,
+    pub role: String,
+}
+
+/// The answer of [`User::members`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Members {
+    /// Ordered by handle.
+    pub members: Vec<Member>,
+    /// The roles the caller may give a member (those whose every project action the caller
+    /// holds there), the [`DEFAULT_ROLES`] first in their order, then the others by name.
+    pub grantable: Vec<String>,
+}
+
+/// An area of a project, a label its items take.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Area {
+    /// A uuid.
+    pub id: String,
+    /// Unique among the project's areas, archived ones included.
+    pub name: String,
+    /// An archived area stays listed and takes no new use.
+    pub archived: bool,
+}
+
+/// The answer of [`User::areas`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Areas {
+    /// Ordered by name.
+    pub areas: Vec<Area>,
 }
 
 /// The client-facing project capability. Every op is `POST` with its arguments in the body
@@ -153,6 +200,72 @@ pub trait User: Send + Sync {
         public: bool,
         shown_public: bool,
     ) -> Result<(), Error>;
+
+    /// The users holding a role on `project`, and the roles the caller may give. The caller
+    /// needs [`ADMIN`] there (else Forbidden); a project the caller cannot read is NotFound. A
+    /// role is given, changed or removed only by a caller holding every project action of it
+    /// there, global actions included.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/members/list", auth = "user", success = 200,
+           path_args(project = "id"))]
+    #[retry_safe]
+    async fn members(&self, identity: Identity, project: String) -> Result<Members, Error>;
+
+    /// Gives the user whose handle is `handle` the role `role` on `project`, under the rules
+    /// of [`User::members`]. A role with an action the caller does not hold there is Forbidden;
+    /// an unknown handle, or a role that cannot be given on a project, is Invalid (the message
+    /// names the roles that can); a user who already holds a role there is Conflict.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/members", auth = "user", success = 201,
+           path_args(project = "id"))]
+    async fn add_member(&self, identity: Identity, project: String, handle: String, role: String) -> Result<Member, Error>;
+
+    /// Changes the role of `user` (a user id [`User::members`] answered) on `project` from
+    /// `shown_role` to `role`, under the rules of [`User::add_member`] for `role`. The caller
+    /// also needs every project action of the member's current role (else Forbidden). A member
+    /// whose role is no longer `shown_role`, or a user holding no role there, is Conflict asking
+    /// for a reload; taking [`ADMIN`] from the project's last user holding it is Conflict.
+    /// `role` equal to `shown_role` writes nothing.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/members/change", auth = "user", success = 200,
+           path_args(project = "id"))]
+    async fn change_member(
+        &self,
+        identity: Identity,
+        project: String,
+        user: String,
+        role: String,
+        shown_role: String,
+    ) -> Result<Member, Error>;
+
+    /// Takes the role `shown_role` of `user` on `project` away, under the member rules of
+    /// [`User::change_member`]; removing the project's last user holding [`ADMIN`] is Conflict.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/members/remove", auth = "user", success = 204,
+           path_args(project = "id"))]
+    async fn remove_member(&self, identity: Identity, project: String, user: String, shown_role: String) -> Result<(), Error>;
+
+    /// The areas of `project`, archived ones included; a project the caller cannot read is
+    /// NotFound.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/areas/list", auth = "user", success = 200,
+           path_args(project = "id"))]
+    #[retry_safe]
+    async fn areas(&self, identity: Identity, project: String) -> Result<Areas, Error>;
+
+    /// Adds an area named `name` to `project`; the caller needs [`ADMIN`] there (else
+    /// Forbidden), and a project the caller cannot read is NotFound. A `name` empty, over
+    /// [`MAX_AREA_NAME_BYTES`] or held by another area of the project is Invalid.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/areas", auth = "user", success = 201,
+           path_args(project = "id"))]
+    async fn add_area(&self, identity: Identity, project: String, name: String) -> Result<Area, Error>;
+
+    /// Renames `area` of `project` to `name`, under the rules of [`User::add_area`]; an area
+    /// the project lacks is NotFound and an archived one Invalid.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/areas/rename", auth = "user", success = 200,
+           path_args(project = "id"))]
+    async fn rename_area(&self, identity: Identity, project: String, area: String, name: String) -> Result<Area, Error>;
+
+    /// Archives `area` of `project`; the caller needs [`ADMIN`] there (else Forbidden). An area
+    /// the project lacks is NotFound; an archived one stays archived.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/areas/archive", auth = "user", success = 204,
+           path_args(project = "id"))]
+    async fn archive_area(&self, identity: Identity, project: String, area: String) -> Result<(), Error>;
 }
 
 #[cfg(test)]

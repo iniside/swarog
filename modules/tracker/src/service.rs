@@ -1,14 +1,16 @@
-//! The project registry (`trackerapi::User`). The row is inserted before its creator grant and
-//! marked granted after it; the row alone records visibility, authz holds only permissions.
+//! The project registry (`trackerapi::User`); its member ops are `members.rs`, its area ops
+//! `areas.rs`. The row is inserted before its creator grant and marked granted after it; the row
+//! alone records visibility, authz holds only permissions.
 
 use std::sync::Arc;
 
+use accountsapi::Directory;
 use async_trait::async_trait;
 use authzapi::{Actions, AuthzQuery, AuthzWrite, Principal, PrincipalKind, Resources};
 use opsapi::{Error, Identity, Status};
 use pgpipe::Pipe;
 use trackerapi::{
-    check_key, Project, ProjectPage, ACTIONS, ADMIN, AUTHZ_KIND, CREATE_PROJECT, DEFAULT_PAGE_LIMIT,
+    check_key, Area, Areas, Member, Members, Project, ProjectPage, ACTIONS, ADMIN, AUTHZ_KIND, CREATE_PROJECT, DEFAULT_PAGE_LIMIT,
     MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, MAX_PAGE_LIMIT, READ,
 };
 
@@ -37,31 +39,32 @@ pub(crate) struct Projects {
     pub(crate) pipe: Pipe,
     pub(crate) query: Arc<dyn AuthzQuery>,
     pub(crate) write: Arc<dyn AuthzWrite>,
+    pub(crate) users: Arc<dyn Directory>,
 }
 
-fn user(identity: &Identity) -> Result<Principal, Error> {
+pub(crate) fn user(identity: &Identity) -> Result<Principal, Error> {
     identity
         .user_id()
         .map(|id| Principal { kind: PrincipalKind::User, id: id.to_string() })
         .ok_or_else(|| Error::invalid(MISSING_USER))
 }
 
-fn internal(e: pgpipe::Error) -> Error {
+pub(crate) fn internal(e: pgpipe::Error) -> Error {
     tracing::error!(error = %e, "tracker: a project statement failed");
     Error::internal(e.to_string())
 }
 
 /// authz's answer for an undeclared kind is Unavailable here: nothing is allowed before the
 /// kind exists. Every other authz error passes through.
-fn authz(e: Error) -> Error {
+pub(crate) fn authz(e: Error) -> Error {
     if e.status == Status::NotFound && e.msg == authzapi::UNKNOWN_KIND {
         return Error::unavailable(KIND_NOT_DECLARED);
     }
     e
 }
 
-/// A canonical (lowercase, hyphenated) uuid, the only form a project id takes.
-fn is_project_id(id: &str) -> bool {
+/// A canonical (lowercase, hyphenated) uuid, the only form a project or area id takes.
+pub(crate) fn is_uuid(id: &str) -> bool {
     id.len() == 36
         && id.bytes().enumerate().all(|(i, b)| match i {
             8 | 13 | 18 | 23 => b == b'-',
@@ -69,7 +72,7 @@ fn is_project_id(id: &str) -> bool {
         })
 }
 
-fn holds(held: &Actions, action: &str) -> bool {
+pub(crate) fn holds(held: &Actions, action: &str) -> bool {
     held.global.iter().chain(&held.resource).any(|held| held == action)
 }
 
@@ -112,8 +115,8 @@ fn check_fields(new: &NewProject) -> Result<(), Error> {
 impl Projects {
     /// The row of `project` and what `caller` holds on it, when the caller can read it; NotFound
     /// otherwise, whether or not the row exists.
-    async fn visible(&self, caller: &Principal, project: &str) -> Result<(ProjectRow, Actions), Error> {
-        if !is_project_id(project) {
+    pub(crate) async fn visible(&self, caller: &Principal, project: &str) -> Result<(ProjectRow, Actions), Error> {
+        if !is_uuid(project) {
             return Err(Error::not_found(UNKNOWN_PROJECT));
         }
         let Some(row) = store::by_id(&self.pipe, project).await.map_err(internal)? else {
@@ -126,6 +129,19 @@ impl Projects {
             .map_err(authz)?;
         if !readable(&row, &held) {
             return Err(Error::not_found(UNKNOWN_PROJECT));
+        }
+        Ok((row, held))
+    }
+
+    /// [`Self::visible`] for a granted project on which `caller` holds [`ADMIN`]: a pending one is
+    /// Unavailable, one without it Forbidden.
+    pub(crate) async fn administered(&self, caller: &Principal, project: &str) -> Result<(ProjectRow, Actions), Error> {
+        let (row, held) = self.visible(caller, project).await?;
+        if !row.granted {
+            return Err(Error::unavailable(REGISTRATION_PENDING));
+        }
+        if !holds(&held, ADMIN) {
+            return Err(Error::forbidden(MAY_NOT_ADMINISTER));
         }
         Ok((row, held))
     }
@@ -143,7 +159,7 @@ impl Projects {
             match page {
                 Resources::All => return Ok(None),
                 Resources::Only { resources, next } => {
-                    ids.extend(resources.into_iter().filter(|id| is_project_id(id)));
+                    ids.extend(resources.into_iter().filter(|id| is_uuid(id)));
                     match next {
                         Some(next) => cursor = Some(next),
                         None => return Ok(Some(ids)),
@@ -226,7 +242,7 @@ impl trackerapi::User for Projects {
 
     async fn delete(&self, identity: Identity, project: String, confirm_key: String) -> Result<(), Error> {
         let caller = user(&identity)?;
-        if is_project_id(&project) && store::by_id(&self.pipe, &project).await.map_err(internal)?.is_none() {
+        if is_uuid(&project) && store::by_id(&self.pipe, &project).await.map_err(internal)?.is_none() {
             // A delete whose drop_resource failed left the grants without their row: an admin
             // on the resource drops them. Anyone else meets NotFound, as for an id never used.
             let held = self.query.actions(caller, AUTHZ_KIND.into(), Some(project.clone())).await.map_err(authz)?;
@@ -297,13 +313,7 @@ impl trackerapi::User for Projects {
 
     async fn set_visibility(&self, identity: Identity, project: String, public: bool, shown_public: bool) -> Result<(), Error> {
         let caller = user(&identity)?;
-        let (row, held) = self.visible(&caller, &project).await?;
-        if !row.granted {
-            return Err(Error::unavailable(REGISTRATION_PENDING));
-        }
-        if !holds(&held, ADMIN) {
-            return Err(Error::forbidden(MAY_NOT_ADMINISTER));
-        }
+        let (row, _) = self.administered(&caller, &project).await?;
         if public == shown_public {
             return Err(Error::invalid(VISIBILITY_UNCHANGED));
         }
@@ -311,5 +321,44 @@ impl trackerapi::User for Projects {
             return Err(Error::conflict(VISIBILITY_CHANGED));
         }
         Ok(())
+    }
+
+    async fn members(&self, identity: Identity, project: String) -> Result<Members, Error> {
+        self.member_list(user(&identity)?, project).await
+    }
+
+    async fn add_member(&self, identity: Identity, project: String, handle: String, role: String) -> Result<Member, Error> {
+        self.member_add(user(&identity)?, project, handle, role).await
+    }
+
+    async fn change_member(
+        &self,
+        identity: Identity,
+        project: String,
+        user_id: String,
+        role: String,
+        shown_role: String,
+    ) -> Result<Member, Error> {
+        self.member_change(user(&identity)?, project, user_id, role, shown_role).await
+    }
+
+    async fn remove_member(&self, identity: Identity, project: String, user_id: String, shown_role: String) -> Result<(), Error> {
+        self.member_remove(user(&identity)?, project, user_id, shown_role).await
+    }
+
+    async fn areas(&self, identity: Identity, project: String) -> Result<Areas, Error> {
+        self.area_list(user(&identity)?, project).await
+    }
+
+    async fn add_area(&self, identity: Identity, project: String, name: String) -> Result<Area, Error> {
+        self.area_add(user(&identity)?, project, name).await
+    }
+
+    async fn rename_area(&self, identity: Identity, project: String, area: String, name: String) -> Result<Area, Error> {
+        self.area_rename(user(&identity)?, project, area, name).await
+    }
+
+    async fn archive_area(&self, identity: Identity, project: String, area: String) -> Result<(), Error> {
+        self.area_archive(user(&identity)?, project, area).await
     }
 }

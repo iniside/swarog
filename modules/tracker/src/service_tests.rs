@@ -1,234 +1,13 @@
 //! The project ops against the local Postgres and an in-memory authz double.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use opsapi::{Error, Status};
+use trackerapi::{User, ADMIN, CREATE_PROJECT, READ, VIEWER_ROLE};
 
-use async_trait::async_trait;
-use authzapi::{
-    Actions, AuthzQuery, AuthzWrite, GrantsPage, HoldersPage, Principal, ResourceAccess, Resources, RoleInfo,
-};
-use opsapi::{Error, Identity, Status};
-use pgpipe::Pipe;
-use trackerapi::{User, ADMIN, CREATE_PROJECT, READ};
-
-use crate::schema::migrate;
-use crate::schema_tests::DB_LOCK;
 use crate::service::{
-    Projects, CONFIRM_MISMATCH, KIND_NOT_DECLARED, MALFORMED_CURSOR, MAY_NOT_ADMINISTER, MAY_NOT_CREATE,
-    NEGATIVE_LIMIT, REGISTRATION_PENDING, UNKNOWN_PROJECT, VISIBILITY_CHANGED, VISIBILITY_UNCHANGED,
+    CONFIRM_MISMATCH, KIND_NOT_DECLARED, MALFORMED_CURSOR, MAY_NOT_ADMINISTER, MAY_NOT_CREATE, NEGATIVE_LIMIT,
+    REGISTRATION_PENDING, UNKNOWN_PROJECT, VISIBILITY_CHANGED, VISIBILITY_UNCHANGED,
 };
-use crate::store::{self, ProjectRow};
-
-const ALICE: &str = "00000000-0000-4000-8000-00000000000a";
-const BOB: &str = "00000000-0000-4000-8000-00000000000b";
-const CAROL: &str = "00000000-0000-4000-8000-00000000000c";
-const PROJECT_ACTIONS: [&str; 4] = ["read", "write", "decide", "admin"];
-
-/// Global roles and per-project grants by user id. `grant_answers` answers `grant_creator` first
-/// and `drop_answers` `drop_resource`; `down` answers every query with `down`'s error.
-#[derive(Default)]
-struct FakeAuthz {
-    global: Mutex<HashMap<String, Vec<String>>>,
-    on: Mutex<HashMap<(String, String), Vec<String>>>,
-    grant_answers: Mutex<Vec<Error>>,
-    drop_answers: Mutex<Vec<Error>>,
-    down: Mutex<Option<Error>>,
-    dropped: Mutex<Vec<String>>,
-}
-
-impl FakeAuthz {
-    fn holds_globally(&self, user: &str, actions: &[&str]) {
-        self.global.lock().unwrap().insert(user.into(), actions.iter().map(|a| a.to_string()).collect());
-    }
-
-    fn holds_on(&self, user: &str, project: &str, actions: &[&str]) {
-        let actions = actions.iter().map(|a| a.to_string()).collect();
-        self.on.lock().unwrap().insert((user.into(), project.into()), actions);
-    }
-
-    fn held_on(&self, user: &str, project: &str) -> Option<Vec<String>> {
-        self.on.lock().unwrap().get(&(user.to_string(), project.to_string())).cloned()
-    }
-
-    fn down(&self) -> Result<(), Error> {
-        match self.down.lock().unwrap().clone() {
-            Some(e) => Err(e),
-            None => Ok(()),
-        }
-    }
-}
-
-#[async_trait]
-impl AuthzWrite for FakeAuthz {
-    async fn grant(&self, _: String, _: String, _: Principal, _: String) -> Result<(), Error> {
-        unreachable!("the project ops write no unchecked grant")
-    }
-
-    async fn revoke(&self, _: String, _: String, _: Principal) -> Result<(), Error> {
-        unreachable!("the project ops revoke nothing")
-    }
-
-    async fn grant_checked(
-        &self,
-        _: String,
-        _: String,
-        _: Principal,
-        _: Option<String>,
-        _: String,
-        _: Option<String>,
-    ) -> Result<(), Error> {
-        unreachable!("the project ops write no checked grant")
-    }
-
-    async fn revoke_checked(&self, _: String, _: String, _: Principal, _: String, _: Option<String>) -> Result<(), Error> {
-        unreachable!("the project ops write no checked revoke")
-    }
-
-    async fn grant_global_checked(&self, _: String, _: Principal, _: Option<String>, _: String) -> Result<(), Error> {
-        unreachable!("the project ops write no global role")
-    }
-
-    async fn revoke_global_checked(&self, _: String, _: Principal, _: String) -> Result<(), Error> {
-        unreachable!("the project ops write no global role")
-    }
-
-    async fn grant_creator(&self, kind: String, resource: String, principal: Principal) -> Result<(), Error> {
-        assert_eq!(kind, trackerapi::AUTHZ_KIND);
-        if let Some(e) = self.grant_answers.lock().unwrap().pop() {
-            return Err(e);
-        }
-        self.holds_on(&principal.id, &resource, &trackerapi::ACTIONS);
-        Ok(())
-    }
-
-    async fn drop_resource(&self, kind: String, resource: String) -> Result<(), Error> {
-        assert_eq!(kind, trackerapi::AUTHZ_KIND);
-        if let Some(e) = self.drop_answers.lock().unwrap().pop() {
-            return Err(e);
-        }
-        self.on.lock().unwrap().retain(|(_, on), _| *on != resource);
-        self.dropped.lock().unwrap().push(resource);
-        Ok(())
-    }
-}
-
-#[async_trait]
-impl AuthzQuery for FakeAuthz {
-    async fn actions(&self, principal: Principal, kind: String, resource: Option<String>) -> Result<Actions, Error> {
-        assert_eq!(kind, trackerapi::AUTHZ_KIND);
-        self.down()?;
-        let global = self.global.lock().unwrap().get(&principal.id).cloned().unwrap_or_default();
-        let resource = resource.and_then(|on| self.held_on(&principal.id, &on)).unwrap_or_default();
-        Ok(Actions { global, resource })
-    }
-
-    async fn resources_for(
-        &self,
-        principal: Principal,
-        kind: String,
-        action: String,
-        cursor: Option<String>,
-        _: u32,
-    ) -> Result<Resources, Error> {
-        assert_eq!(kind, trackerapi::AUTHZ_KIND);
-        self.down()?;
-        if self.global.lock().unwrap().get(&principal.id).is_some_and(|held| held.contains(&action)) {
-            return Ok(Resources::All);
-        }
-        let mut resources: Vec<String> = self
-            .on
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|((user, _), held)| *user == principal.id && held.contains(&action))
-            .map(|((_, on), _)| on.clone())
-            .collect();
-        resources.sort();
-        // One resource a page, so a caller that reads one page only misses the rest.
-        let start: usize = cursor.map_or(0, |at| at.parse().unwrap());
-        let end = (start + 1).min(resources.len());
-        let next = (end < resources.len()).then(|| end.to_string());
-        Ok(Resources::Only { resources: resources[start..end].to_vec(), next })
-    }
-
-    async fn roles(&self, _: String) -> Result<Vec<RoleInfo>, Error> {
-        unreachable!("the project ops ask for no roles")
-    }
-
-    async fn holders(&self, _: String, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
-        unreachable!("the project ops ask for no holders")
-    }
-
-    async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
-        unreachable!("the project ops ask for no holders")
-    }
-
-    async fn global_role(&self, _: Principal, _: String) -> Result<Option<String>, Error> {
-        unreachable!("the project ops ask for no global role")
-    }
-
-    async fn grants_of(&self, _: Principal, _: String, _: Option<String>, _: u32) -> Result<GrantsPage, Error> {
-        unreachable!("the project ops ask for no grants of a principal")
-    }
-
-    async fn resource_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
-        unreachable!("the project ops ask for no resource access")
-    }
-
-    async fn audience_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
-        unreachable!("the project ops ask for no audience access")
-    }
-}
-
-struct Fixture {
-    projects: Projects,
-    authz: Arc<FakeAuthz>,
-    pipe: Pipe,
-    _lock: tokio::sync::MutexGuard<'static, ()>,
-}
-
-/// An empty `tracker.projects`, held for the test against the schema tests' drops.
-async fn fixture() -> Fixture {
-    let lock = DB_LOCK.lock().await;
-    assert!(!testdb::skip_allowed(), "tracker tests require strict testdb");
-    let pool = testdb::test_pool().await.expect("live Postgres required");
-    migrate(&pool).await.unwrap();
-    sqlx::query("DELETE FROM tracker.projects").execute(&pool).await.unwrap();
-    let pipe = testdb::test_pipe().await.expect("live Postgres required");
-    let authz = Arc::new(FakeAuthz::default());
-    authz.holds_globally(ALICE, &[CREATE_PROJECT]);
-    let projects = Projects { pipe: pipe.clone(), query: authz.clone(), write: authz.clone() };
-    Fixture { projects, authz, pipe, _lock: lock }
-}
-
-fn who(user: &str) -> Identity {
-    Identity::user(user)
-}
-
-impl Fixture {
-    async fn create(&self, user: &str, key: &str, public: bool) -> Result<trackerapi::Project, Error> {
-        self.projects.create(who(user), key.into(), format!("{key} name"), String::new(), public).await
-    }
-
-    async fn row(&self, key: &str) -> Option<ProjectRow> {
-        store::by_key(&self.pipe, key).await.unwrap()
-    }
-
-    /// A pending row of `ALICE`: her create whose grant answered Unavailable.
-    async fn pending(&self, key: &str, public: bool) -> ProjectRow {
-        self.authz.grant_answers.lock().unwrap().push(Error::unavailable("authz down"));
-        let err = self.create(ALICE, key, public).await.unwrap_err();
-        assert_eq!(err.status, Status::Unavailable);
-        let row = self.row(key).await.expect("the unanswered grant leaves the row");
-        assert!(!row.granted);
-        row
-    }
-}
-
-fn assert_refused(result: Result<impl std::fmt::Debug, Error>, status: Status, msg: &str) {
-    let err = result.unwrap_err();
-    assert_eq!((err.status, err.msg.as_str()), (status, msg));
-}
+use crate::test_support::{assert_refused, fixture, who, ALICE, BOB, CAROL, PROJECT_ACTIONS};
 
 #[tokio::test]
 async fn create_grants_the_creator_and_marks_the_row() {
@@ -340,7 +119,7 @@ async fn a_pending_row_is_deleted_by_a_global_admin_and_hidden_from_others() {
 async fn delete_needs_admin_and_the_key_then_drops_the_resource() {
     let f = fixture().await;
     let created = f.create(ALICE, "SWG", false).await.unwrap();
-    f.authz.holds_on(BOB, &created.id, &[READ]);
+    f.authz.grants(BOB, &created.id, VIEWER_ROLE);
     assert_refused(
         f.projects.delete(who(BOB), created.id.clone(), "SWG".into()).await,
         Status::Forbidden,
@@ -370,7 +149,7 @@ async fn an_admins_repeat_delete_drops_the_grants_a_failed_drop_left() {
     );
     assert!(f.row("SWG").await.is_none());
     assert!(f.authz.held_on(ALICE, &created.id).is_some(), "the failed drop left the grants");
-    f.authz.holds_on(BOB, &created.id, &[READ]);
+    f.authz.grants(BOB, &created.id, VIEWER_ROLE);
     assert_refused(
         f.projects.delete(who(BOB), created.id.clone(), "SWG".into()).await,
         Status::NotFound,
@@ -418,7 +197,7 @@ async fn set_visibility_needs_admin_and_refuses_a_stale_form() {
     let f = fixture().await;
     let created = f.create(ALICE, "SWG", false).await.unwrap();
     let id = created.id.clone();
-    f.authz.holds_on(BOB, &id, &[READ]);
+    f.authz.grants(BOB, &id, VIEWER_ROLE);
     assert_refused(f.projects.set_visibility(who(BOB), id.clone(), true, false).await, Status::Forbidden, MAY_NOT_ADMINISTER);
     assert_refused(
         f.projects.set_visibility(who(ALICE), id.clone(), true, true).await,
@@ -460,7 +239,7 @@ async fn list_pages_the_readable_granted_projects_by_key() {
     f.create(BOB, "BBB", false).await.unwrap();
     let public = f.create(BOB, "DDD", true).await.unwrap();
     f.pending("EEE", true).await;
-    f.authz.holds_on(CAROL, &mine_c.id, &[READ]);
+    f.authz.grants(CAROL, &mine_c.id, VIEWER_ROLE);
 
     let mut seen = Vec::new();
     let mut cursor = String::new();

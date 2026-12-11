@@ -51,4 +51,5 @@ fn contract_constants_are_pinned() {
     );
     assert_eq!(PROJECT_CREATOR_ROLE, "project-creator");
     assert_eq!((MIN_KEY_LEN, MAX_KEY_LEN), (2, 10));
+    assert_eq!((MAX_HANDLE_BYTES, MAX_ROLE_BYTES, MAX_USER_ID_BYTES, MAX_AREA_NAME_BYTES), (133, 64, 64, 255));
 }

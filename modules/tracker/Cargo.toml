@@ -20,6 +20,8 @@ trackerapi = { workspace = true }
 trackerrpc = { workspace = true }
 # The authz capability contracts: the kind declaration, the creator grant and the checks.
 authzapi = { workspace = true }
+# accounts' Directory: a member's handle, resolved by id or to an id.
+accountsapi = { workspace = true }
 sqlx = { workspace = true }
 pgpipe = { workspace = true }
 anyhow = { workspace = true }

@@ -1,9 +1,13 @@
 //! `tracker` — the agent tracker: projects (each an authz resource of kind `tracker`), their
 //! areas, and the global item vocabulary (types, flags, priorities) that `migrate` seeds and
 //! the operator edits. Schema, extension and seed: `schema.rs`. `start` declares the kind and
-//! its roles in the background (`catalog.rs`); the project ops are `service.rs`.
+//! its roles in the background (`catalog.rs`); the project ops are `service.rs`, the member ops
+//! `members.rs` (handles through `accountsapi::Directory`) and the area ops `areas.rs`.
 
+mod area_store;
+mod areas;
 mod catalog;
+mod members;
 mod schema;
 mod service;
 mod store;
@@ -12,10 +16,17 @@ mod catalog_tests;
 #[cfg(test)]
 mod schema_tests;
 #[cfg(test)]
+mod areas_tests;
+#[cfg(test)]
+mod members_tests;
+#[cfg(test)]
 mod service_tests;
+#[cfg(test)]
+mod test_support;
 
 use std::sync::{Arc, Mutex, OnceLock};
 
+use accountsapi::Directory;
 use async_trait::async_trait;
 use authzapi::{AuthzCatalog, AuthzQuery, AuthzWrite};
 use catalog::CatalogState;
@@ -94,6 +105,7 @@ impl Module for Tracker {
         let catalog = registry.require::<dyn AuthzCatalog>(authzapi::authz_catalog_rpc::REGISTRY_KEY);
         let write = registry.require::<dyn AuthzWrite>(authzapi::authz_write_rpc::REGISTRY_KEY);
         let query = registry.require::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY);
+        let users = registry.require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY);
         self.catalog
             .set(catalog)
             .map_err(|_| anyhow::anyhow!("tracker.init ran twice"))?;
@@ -103,6 +115,7 @@ impl Module for Tracker {
             pipe: self.store().pipe.clone(),
             query,
             write,
+            users,
         });
         for op in trackerapi::user_rpc::operations(projects.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
