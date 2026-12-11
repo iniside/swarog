@@ -127,6 +127,9 @@ _None._
   registered by hand the same day (`RepositoryRegister` over the gateway with its creator's Lore CLI login token). Wanted:
   an operator import (id, name, owner) in the Repositories page, or a bridge reconcile that offers loreserver's
   unregistered repositories.
+  Owner 2026-12-11: this is the case of adding Swarog to a Lore server that already holds repositories; Swarog must
+  offer adding those existing repositories (the Hetzner wipe of 2026-12-11 left the old ones unregistered in
+  `/mnt/depot/lore.bak-2026-12-11`, kept by choice).
 
 ### Portal sign-up
 
