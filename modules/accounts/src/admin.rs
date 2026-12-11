@@ -831,7 +831,7 @@ fn manifest() -> Manifest {
         entity_kinds: vec![
             EntityKindDecl {
                 kind: KIND.to_string(),
-                label: "Player".to_string(),
+                label: "User".to_string(),
                 icon: "user".to_string(),
             },
             EntityKindDecl {
@@ -852,7 +852,7 @@ fn manifest() -> Manifest {
             ),
             // Untitled: the mockup's users table has no panel head.
             contribution(USERS, Point::Page(PAGE.to_string()), 10, "", "", None),
-            contribution(HEADER, Point::EntityHeader(KIND.to_string()), 0, "Player", "user", None),
+            contribution(HEADER, Point::EntityHeader(KIND.to_string()), 0, "User", "user", None),
             contribution(
                 FACT_ID,
                 Point::EntitySummary(KIND.to_string()),
@@ -872,7 +872,7 @@ fn manifest() -> Manifest {
             tab(PROFILE, order::user_tab::ACCOUNTS_PROFILE, "Profile"),
             tab(IDENTITIES, order::user_tab::ACCOUNTS_IDENTITIES, "Linked identities"),
             tab(SESSIONS, order::user_tab::ACCOUNTS_SESSIONS, "Active sessions"),
-            contribution(LABEL, Point::EntityLabel { kind: KIND.to_string() }, 0, "Player", "", None),
+            contribution(LABEL, Point::EntityLabel { kind: KIND.to_string() }, 0, "User", "", None),
             contribution(LABEL_CLIENT, Point::EntityLabel { kind: CLIENT_KIND.to_string() }, 0, "OIDC client", "", None),
             contribution(CLIENTS, Point::Page(CLIENTS_PAGE.to_string()), 10, "Clients", "", None),
             contribution(SIGNING_KEYS, Point::Page(CLIENTS_PAGE.to_string()), 20, "Signing keys", "", None),
