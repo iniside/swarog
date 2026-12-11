@@ -7,12 +7,12 @@
 use super::*;
 use futures::Stream;
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use lore_wire::lore::model::v1::{Branch as WireBranch, RevisionItem};
+use lore_wire::lore::model::v1::{Branch as WireBranch, Repository as WireRepository, RevisionItem};
 use lore_wire::lore::notification::notification_service_server::{NotificationService, NotificationServiceServer};
 use lore_wire::lore::notification::{Event, PublishRequest, SubscribeRequest};
 use lore_wire::lore::repository::v1::repository_service_server::{RepositoryService, RepositoryServiceServer};
 use lore_wire::lore::repository::v1::{
-    RepositoryCreateRequest, RepositoryCreateResponse, RepositoryDeleteRequest, RepositoryDeleteResponse, RepositoryGetRequest,
+    repository_get_request, RepositoryCreateRequest, RepositoryCreateResponse, RepositoryDeleteRequest, RepositoryDeleteResponse, RepositoryGetRequest,
     RepositoryGetResponse, RepositoryListRequest, RepositoryListResponse, RepositoryMetadataGetRequest,
     RepositoryMetadataGetResponse, RepositoryMetadataSetRequest, RepositoryMetadataSetResponse, RepositoryRenameRequest,
     RepositoryRenameResponse, ScopeArchiveRequest, ScopeArchiveResponse, ScopeCreateRequest, ScopeCreateResponse,
@@ -123,6 +123,8 @@ pub(super) struct FakeState {
     pub(super) before_registry: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Set: `RepositoryCreate` and `RepositoryDelete` answer this code before anything else.
     pub(super) repository_answer: Option<tonic::Code>,
+    /// The repositories `RepositoryGet` knows by id; any other is `NOT_FOUND`.
+    pub(super) repositories: Vec<WireRepository>,
 }
 
 #[derive(Clone, Default)]
@@ -518,8 +520,16 @@ impl RepositoryService for FakeLore {
         Ok(Response::new(RepositoryDeleteResponse { repository: None }))
     }
 
-    async fn repository_get(&self, _: Request<RepositoryGetRequest>) -> Answer<RepositoryGetResponse> {
-        Err(GrpcStatus::unimplemented("fake"))
+    async fn repository_get(&self, request: Request<RepositoryGetRequest>) -> Answer<RepositoryGetResponse> {
+        self.check("RepositoryGet", &request)?;
+        let Some(repository_get_request::Query::Id(id)) = request.into_inner().query else {
+            return Err(GrpcStatus::invalid_argument("the fake looks repositories up by id"));
+        };
+        let state = self.state.lock().unwrap();
+        match state.repositories.iter().find(|repository| repository.id == id) {
+            Some(repository) => Ok(Response::new(RepositoryGetResponse { repository: Some(repository.clone()) })),
+            None => Err(GrpcStatus::not_found("the fake knows no such repository")),
+        }
     }
 
     type RepositoryListStream = Boxed<RepositoryListResponse>;

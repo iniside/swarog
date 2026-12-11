@@ -95,6 +95,11 @@ pub fn conformance_branch_head_branch_rejected(len: usize) -> bool {
 }
 
 #[doc(hidden)]
+pub fn conformance_default_branch_repository_rejected(len: usize) -> bool {
+    rejected(|r| async move { r.default_branch(hex(len)).await })
+}
+
+#[doc(hidden)]
 pub fn conformance_merged_heads_repository_rejected(len: usize) -> bool {
     rejected(|r| async move { r.merged_heads(hex(len), revision(), revision(), vec![revision()]).await })
 }

@@ -191,6 +191,14 @@ pub struct BranchHead {
     pub head: String,
 }
 
+/// A repository's default branch as loreserver answers it: fixed when the repository was created.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DefaultBranch {
+    /// The branch's id, 32 lowercase hex characters.
+    pub branch: String,
+    pub name: String,
+}
+
 /// The answer of [`Revisions::merged_heads`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergedHeads {
@@ -231,6 +239,12 @@ pub trait Revisions: Send + Sync {
         stop_at: String,
         candidates: Vec<String>,
     ) -> Result<MergedHeads, Error>;
+
+    /// The default branch of `repository` as loreserver's `RepositoryGet` answers it; `None` when
+    /// loreserver knows no such repository or names no default branch (an empty or all-zero id). A
+    /// malformed id is Invalid; a default branch id that is not 16 bytes is Internal.
+    #[retry_safe]
+    async fn default_branch(&self, repository: String) -> Result<Option<DefaultBranch>, Error>;
 }
 
 /// The player-facing repository capability. Every op is `POST` with its arguments in the body,

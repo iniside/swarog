@@ -276,6 +276,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("inventory.listCharacter", "character_id", External), Opaque { rationale: "opaque character UUID authorized through characters::Ownership" }),
         (key("lore.branchHead", "branch", Wire), Validated { cap: lore::conformance::ID_HEX_BYTES, basis: "lore's Revisions::branch_head refuses this branch with Invalid unless it is exactly 32 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lore branch head branch\" CapCase drives the op itself on the loreapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
         (key("lore.branchHead", "repository", Wire), Validated { cap: lore::conformance::ID_HEX_BYTES, basis: "lore's Revisions::branch_head refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lore branch head repository\" CapCase drives the op itself on the loreapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
+        (key("lore.defaultBranch", "repository", Wire), Validated { cap: lore::conformance::ID_HEX_BYTES, basis: "lore's Revisions::default_branch refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as its first check, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lore default branch repository\" CapCase drives the op itself on the loreapi::Revisions impl with no loreserver, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
         (key("lore.addMember", "handle", External), Validated { cap: lore::conformance::MAX_HANDLE_BYTES, basis: "lore's Player::add_member refuses a handle over loreapi::MAX_HANDLE_BYTES (pinned at compile time to accountsapi::MAX_HANDLE_BYTES) with Invalid as its first check after the player identity, before the id check, any statement, authz or the accounts lookup; the handle goes to accounts' find_by_handle only, bound and never interpolated. The \"lore add member handle\" CapCase drives the op itself as a player with no reachable database: at the cap it answers Internal from the registration read, over it Invalid" }),
         (key("lore.addMember", "repository", External), Validated { cap: lore::conformance::ID_HEX_BYTES, basis: "lore's Player::add_member refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, after the handle and role caps and before any statement or authz call. The \"lore add member repository\" CapCase drives the op itself as a player with no reachable database, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
         (key("lore.addMember", "role", External), Validated { cap: lore::conformance::MAX_ROLE_BYTES, basis: "lore's Player::add_member refuses a role over loreapi::MAX_ROLE_BYTES (pinned at compile time to authzapi::MAX_NAME_BYTES) with Invalid after the handle cap and before the id check, any statement or authz; a role is then only matched against the kind's offered roles, never written unless it is one. The \"lore add member role\" CapCase drives the op itself as a player with no reachable database: at the cap it answers Internal from the registration read, over it Invalid" }),
@@ -2217,6 +2218,15 @@ fn lore() -> Entry {
                         credential: None,
                         proves: &[("lore.branchHead", "branch")],
                         probe: Arc::new(lore::conformance::conformance_branch_head_branch_rejected),
+                    },
+                    CapCase {
+                        name: "lore default branch repository",
+                        cap: lore::conformance::ID_HEX_BYTES,
+                        exact: true,
+                        writer: None,
+                        credential: None,
+                        proves: &[("lore.defaultBranch", "repository")],
+                        probe: Arc::new(lore::conformance::conformance_default_branch_repository_rejected),
                     },
                     CapCase {
                         name: "lore merged heads repository",

@@ -1,5 +1,5 @@
 //! lore's gRPC client to loreserver over one channel: the bridge's `BranchList` and lock `Query`
-//! behind [`LoreReads`] and `Subscribe`; `Revisions`' `BranchGet` and `RevisionList`; the admin
+//! behind [`LoreReads`] and `Subscribe`; `Revisions`' `BranchGet`, `RevisionList` and `RepositoryGet`; the admin
 //! provider's force `Unlock`, legacy `BranchProtect`/`BranchUnprotect`, `RepositoryCreate` and
 //! `ServerInfo`. Every call but
 //! `ServerInfo` carries the service token as its bearer, and every call on a repository names it in
@@ -26,7 +26,7 @@ use lore_wire::lore::revision::v1::{
     branch_get_request, revision_list_request, BranchGetRequest, BranchListRequest, BranchListResponse, RevisionListRequest,
 };
 use lore_wire::lore::repository::v1::repository_service_client::RepositoryServiceClient;
-use lore_wire::lore::repository::v1::{RepositoryCreateRequest, RepositoryDeleteRequest};
+use lore_wire::lore::repository::v1::{repository_get_request, RepositoryCreateRequest, RepositoryDeleteRequest, RepositoryGetRequest};
 use lore_wire::urc::lock::lock_service_client::LockServiceClient;
 use lore_wire::urc::lock::{QueryRequest, Resource, UnlockRequest};
 use lore_wire::urc::model::{BranchProtectRequest, BranchUnprotectRequest};
@@ -239,6 +239,25 @@ impl LoreClient {
             Ok(())
         })
         .await
+    }
+
+    /// The default branch id and name of `repository` as `RepositoryGet` answers it by id, as they
+    /// are on the wire (an id loreserver left unset is empty), or `None` when loreserver knows no
+    /// such repository (`NOT_FOUND`).
+    pub(crate) async fn default_branch(&self, repository: &RepositoryId) -> anyhow::Result<Option<(Vec<u8>, String)>> {
+        let found = self
+            .authorized("RepositoryGet", |token| async move {
+                let query = repository_get_request::Query::Id(Bytes::copy_from_slice(repository));
+                let message = RepositoryGetRequest { query: Some(query) };
+                let request = self.request(message, Some(repository), &token, Some(self.deadline))?;
+                match RepositoryServiceClient::new(self.channel.clone()).repository_get(request).await {
+                    Ok(answer) => Ok(answer.into_inner().repository),
+                    Err(status) if status.code() == Code::NotFound => Ok(None),
+                    Err(status) => Err(status),
+                }
+            })
+            .await?;
+        Ok(found.map(|repository| (repository.default_branch_id.to_vec(), repository.default_branch_name)))
     }
 
     /// `branch` of `repository` as `BranchGet` answers it by id, or `None` when loreserver knows no

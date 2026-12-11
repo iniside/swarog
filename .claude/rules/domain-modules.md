@@ -157,8 +157,10 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   process leads and its last complete sweep is older than 3 sweep periods; a follower is green. Setup:
   `docs/reference/lore.md`. Open limits: `docs/todo/lore.md`.
   `init` also serves `loreapi::Revisions` (wire-only, `modules/lore/src/revisions.rs`) on lore's internal edge face:
-  `branch_head` and `merged_heads` (at most 100 candidates; the walk is `modules/lore/src/ancestry.rs`). Without a
-  configured loreserver both answer Unavailable.
+  `branch_head`, `merged_heads` (at most 100 candidates; the walk is `modules/lore/src/ancestry.rs`) and
+  `default_branch` (loreserver's `RepositoryGet`; `None` for an unknown repository or one naming no default branch).
+  Without a configured loreserver each answers Unavailable. `lore.branch_created` carries `pushed_by` when the stream
+  heard that branch's push before the reconcile that first saw it.
 - **review** — merge requests between two branches of a Lore repository (`modules/review`, `cmd/review-svc`,
   schema `review`; contracts `reviewapi`, `reviewevents`). Fourteen `#[http]` player ops under
   `/review/merge-requests` (`api/review/api/src/lib.rs`): list, open_counts, get, create, ready, edit, set_reviewers,

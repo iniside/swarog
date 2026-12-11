@@ -1,11 +1,11 @@
 //! The `loreapi::Revisions` capability over the bridge's loreserver client: `branch_head` reads
-//! `BranchGet`; `merged_heads` walks `RevisionList` pages (`ancestry.rs`). Without a configured
-//! bridge both answer Unavailable.
+//! `BranchGet`; `merged_heads` walks `RevisionList` pages (`ancestry.rs`); `default_branch` reads
+//! `RepositoryGet`. Without a configured bridge every method answers Unavailable.
 
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
-use loreapi::{BranchHead, MergedHeads, Revisions, MAX_CANDIDATES, NO_HEAD, UNKNOWN_BRANCH};
+use loreapi::{BranchHead, DefaultBranch, MergedHeads, Revisions, MAX_CANDIDATES, NO_HEAD, UNKNOWN_BRANCH};
 use opsapi::Error;
 
 use crate::ancestry::{self, Budget, Signature, NONE};
@@ -92,5 +92,25 @@ impl Revisions for LoreRevisions {
             .filter_map(|(candidate, reached)| reached.then_some(candidate))
             .collect();
         Ok(MergedHeads { merged, truncated })
+    }
+
+    async fn default_branch(&self, repository: String) -> Result<Option<DefaultBranch>, Error> {
+        let repository = repository_id(&repository)?;
+        let (id, name) = match self.lore()?.default_branch(&repository).await {
+            Ok(Some(found)) => found,
+            Ok(None) => return Ok(None),
+            Err(e) => return Err(Error::unavailable(format!("{e:#}"))),
+        };
+        if id.is_empty() || id.iter().all(|byte| *byte == 0) {
+            return Ok(None);
+        }
+        match <[u8; 16]>::try_from(id.as_slice()) {
+            Ok(branch) => Ok(Some(DefaultBranch { branch: to_hex(&branch), name })),
+            Err(_) => Err(Error::internal(format!(
+                "lore: loreserver answered a {}-byte default branch id for repository {}",
+                id.len(),
+                to_hex(&repository)
+            ))),
+        }
     }
 }

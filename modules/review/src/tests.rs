@@ -283,6 +283,11 @@ impl Revisions for FakeLore {
         Ok(BranchHead { name: format!("branch-{branch}"), head })
     }
 
+    /// No repository names a default branch.
+    async fn default_branch(&self, _repository: String) -> Result<Option<loreapi::DefaultBranch>, Error> {
+        Ok(None)
+    }
+
     async fn merged_heads(&self, repository: String, head: String, stop_at: String, candidates: Vec<String>)
         -> Result<MergedHeads, Error> {
         if !self.repositories.lock().unwrap().contains(&repository) {

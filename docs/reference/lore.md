@@ -148,6 +148,9 @@ rename and unregister); each has an audit sink. `Subscribe` is lossy, so its eve
 `BranchList` and lock `Query` and emits the differences from `lore.branch_heads` and `lore.locks`, and a sweep
 reconciles every granted repository each period. Events are state differences, not push history: A→B→C between two
 reads is one push A→C, and A→B→A or a lock plus unlock inside one window emit nothing. A branch rename emits no event.
+`lore.branch_pushed` and `lore.branch_created` name the pusher (`pushed_by`) when the stream heard a push of that
+branch at the new head before the reconcile; a branch first seen without one (by the sweep, while the stream was down,
+or after a rebuilt `lore` schema) names none.
 A reconcile reads loreserver with no pool connection held and commits only while the repository row's generation is
 the one it read before (else it reads again, at most 3 times, then fails for the backoff); at most 4 reconciles run
 at once per process (`modules/lore/src/reconcile.rs`).

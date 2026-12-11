@@ -49,6 +49,12 @@ pub struct BranchCreated {
     pub branch: String,
     pub branch_name: String,
     pub head: String,
+    /// The user loreserver's push event names for `head` of this branch, when the stream saw one
+    /// before the reconcile that first saw the branch; `None` for a branch first seen without one
+    /// (a sweep, a stream that was down, a rebuilt lore schema) and in an event emitted before
+    /// this field existed.
+    #[serde(default)]
+    pub pushed_by: Option<String>,
 }
 
 /// A known branch is gone; `last_head` is the head it was last seen at.
@@ -115,8 +121,8 @@ pub static REPOSITORY_CHANGED: LazyLock<EventType<RepositoryChanged>> =
 /// Fully-POPULATED wire sample per defined `(topic, version)`: every field set, so
 /// serde's actual JSON keys land in the golden and a silent `#[serde(rename)]` or a
 /// reshaped field fails the blocking stage instead of poisoning retained durable JSON.
-/// [`BranchPushed`] has a second sample with its `Option` fields `None`, pinning their
-/// `null` shape (the Option-None convention).
+/// [`BranchPushed`] and [`BranchCreated`] have a second sample with their `Option` fields
+/// `None`, pinning their `null` shape (the Option-None convention).
 #[doc(hidden)]
 pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
     const REPOSITORY: &str = "0123456789abcdef0123456789abcdef";
@@ -158,6 +164,19 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 branch: BRANCH.to_string(),
                 branch_name: "main".to_string(),
                 head: "aa".repeat(32),
+                pushed_by: Some("player-1".to_string()),
+            })
+            .expect("BranchCreated serializes to json"),
+        ),
+        (
+            "lore.branch_created",
+            1,
+            serde_json::to_value(BranchCreated {
+                repository: REPOSITORY.to_string(),
+                branch: BRANCH.to_string(),
+                branch_name: "dev".to_string(),
+                head: "bb".repeat(32),
+                pushed_by: None,
             })
             .expect("BranchCreated serializes to json"),
         ),
@@ -197,4 +216,28 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             .expect("RepositoryChanged serializes to json"),
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn branch_created_round_trips_its_pusher_and_reads_an_older_payload_as_none() {
+        let created = BranchCreated {
+            repository: "0123456789abcdef0123456789abcdef".into(),
+            branch: "fedcba9876543210fedcba9876543210".into(),
+            branch_name: "feature".into(),
+            head: "aa".repeat(32),
+            pushed_by: Some("player-1".into()),
+        };
+        let json = serde_json::to_value(&created).unwrap();
+        assert_eq!(json["pushed_by"], "player-1");
+        assert_eq!(serde_json::from_value::<BranchCreated>(json).unwrap(), created);
+
+        let mut older = serde_json::to_value(&created).unwrap();
+        older.as_object_mut().unwrap().remove("pushed_by");
+        let read: BranchCreated = serde_json::from_value(older).unwrap();
+        assert_eq!(read, BranchCreated { pushed_by: None, ..created }, "a payload from before the field has no pusher");
+    }
 }

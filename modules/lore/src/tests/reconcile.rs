@@ -115,11 +115,16 @@ fn lock(owner: &str) -> Lock {
 
 
 pub(super) fn created(id: &RepositoryId, b: &Branch) -> (String, serde_json::Value) {
+    created_by(id, b, None)
+}
+
+fn created_by(id: &RepositoryId, b: &Branch, pushed_by: Option<&str>) -> (String, serde_json::Value) {
     let created = BranchCreated {
         repository: to_hex(id),
         branch: to_hex(&b.id),
         branch_name: b.name.clone(),
         head: to_hex(&b.head),
+        pushed_by: pushed_by.map(str::to_string),
     };
     (loreevents::BRANCH_CREATED.topic().to_string(), serde_json::to_value(created).unwrap())
 }
@@ -281,10 +286,19 @@ async fn a_first_sighting_emits_branch_created_only_and_a_repeat_nothing() {
     reads.set_branches(vec![main.clone(), dev.clone(), feature.clone()]);
     let applied = reconcile(&BOUND, &pool, &bus, &reads, &id, std::slice::from_ref(&hint)).await.unwrap();
     assert_eq!(applied, Reconciled::Applied(1));
-    let want = vec![created(&id, &main), created(&id, &dev), created(&id, &feature)];
-    assert_eq!(events(&pool, &id).await, want, "a branch pushed new is created only, its event naming no pusher");
+    let want = vec![created(&id, &main), created(&id, &dev), created_by(&id, &feature, Some("p2"))];
+    assert_eq!(events(&pool, &id).await, want, "a branch pushed new is created only, its event naming the hint's pusher");
+    assert_eq!(event_rows(&pool, &id).await[2], ("lore.branch_created".to_string(), Some(feature.id.clone()), Some("p2".to_string())));
     assert!(push_ats(&pool, &id).await.is_empty(), "no lore.branch_pushed for a new branch");
     assert_eq!(last_push(&pool, &id).await, (None, None), "nor a last push, its hint notwithstanding");
+
+    let (old, other) = (branch([4; 16], "old", 0xdd), branch([5; 16], "other", 0xee));
+    let stale = Hint { branch: old.id.clone(), revision: vec![0x11; 32], pushed_by: "p3".into(), revision_number: 1 };
+    reads.set_branches(vec![main.clone(), dev.clone(), feature.clone(), old.clone(), other.clone()]);
+    let applied = reconcile(&BOUND, &pool, &bus, &reads, &id, std::slice::from_ref(&stale)).await.unwrap();
+    assert_eq!(applied, Reconciled::Applied(2));
+    let created_now = events(&pool, &id).await.split_off(3);
+    assert_eq!(created_now, vec![created(&id, &old), created(&id, &other)], "a hint for another revision, or none, names no pusher");
 }
 
 #[tokio::test]

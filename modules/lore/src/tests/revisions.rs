@@ -11,7 +11,8 @@ use crate::revisions::LoreRevisions;
 use crate::token::TokenCache;
 use lore_wire::lore::model::v1::RevisionItem;
 use lore_wire::lore::revision::v1::revision_list_request::Start;
-use loreapi::{BranchHead, MergedHeads, Revisions, MAX_CANDIDATES, NO_HEAD, UNKNOWN_BRANCH};
+use lore_wire::lore::model::v1::Repository as WireRepository;
+use loreapi::{BranchHead, DefaultBranch, MergedHeads, Revisions, MAX_CANDIDATES, NO_HEAD, UNKNOWN_BRANCH};
 use opsapi::Status;
 use tokio::time::Instant;
 
@@ -106,6 +107,50 @@ async fn branch_head_answers_a_live_branch_and_not_found_otherwise() {
     assert_eq!(e.status, Status::Invalid, "{e:?}");
 }
 
+fn wire_repository(id: &[u8], default_branch_id: &[u8], default_branch_name: &str) -> WireRepository {
+    WireRepository {
+        id: id.to_vec().into(),
+        name: "game".into(),
+        default_branch_id: default_branch_id.to_vec().into(),
+        default_branch_name: default_branch_name.into(),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn default_branch_answers_the_repositorys_default_and_none_without_one() {
+    let (fake, addr) = serve_fake().await;
+    let (none, zero, odd) = ([8u8; 16], [10u8; 16], [11u8; 16]);
+    fake.state.lock().unwrap().repositories = vec![
+        wire_repository(&REPO, &MAIN, "main"),
+        wire_repository(&none, b"", ""),
+        wire_repository(&zero, &[0; 16], "main"),
+        wire_repository(&odd, b"short", "main"),
+    ];
+    let revisions = revisions_over(Some(addr));
+    let hex = crate::service::to_hex;
+
+    let main = revisions.default_branch(hex(&REPO)).await.unwrap();
+    assert_eq!(main, Some(DefaultBranch { branch: hex(&MAIN), name: "main".into() }));
+    for (repository, what) in [(none, "no default branch id"), (zero, "an all-zero id"), ([12; 16], "an unknown repository")] {
+        assert_eq!(revisions.default_branch(hex(&repository)).await.unwrap(), None, "{what}");
+    }
+    let e = revisions.default_branch(hex(&odd)).await.unwrap_err();
+    assert_eq!(e.status, Status::Internal, "a default branch id that is not 16 bytes: {e:?}");
+    let e = revisions.default_branch("7".repeat(31)).await.unwrap_err();
+    assert_eq!(e.status, Status::Invalid, "{e:?}");
+
+    let seen = fake.seen();
+    let partitions: Vec<_> = seen.iter().map(|call| call.partition.clone()).collect();
+    let asked = [REPO, none, zero, [12; 16], odd].map(|id| Some(id.to_vec()));
+    assert_eq!(partitions, asked, "each call names its repository; the malformed id never reaches loreserver");
+    for call in seen {
+        assert_eq!(call.method, "RepositoryGet");
+        assert_eq!(call.bearer.as_deref(), Some("Bearer t1"));
+        assert_eq!(grpc_timeout(call.timeout.as_deref().expect("a grpc-timeout")), READ_DEADLINE);
+    }
+}
+
 #[tokio::test]
 async fn a_refused_token_is_unavailable() {
     let (_fake, addr) = serve_fake().await;
@@ -122,7 +167,9 @@ async fn without_a_loreserver_both_answer_unavailable() {
     let e = revisions.branch_head(crate::service::to_hex(&REPO), crate::service::to_hex(&MAIN)).await.unwrap_err();
     assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, crate::client::NO_LORESERVER));
     let repository = crate::service::to_hex(&REPO);
-    let e = revisions.merged_heads(repository, "ab".repeat(32), "cd".repeat(32), vec![]).await.unwrap_err();
+    let e = revisions.merged_heads(repository.clone(), "ab".repeat(32), "cd".repeat(32), vec![]).await.unwrap_err();
+    assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, crate::client::NO_LORESERVER));
+    let e = revisions.default_branch(repository).await.unwrap_err();
     assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, crate::client::NO_LORESERVER));
 }
 
@@ -137,7 +184,7 @@ async fn register_provides_revisions_under_its_key() {
         reg.apply(&mut server);
     }
     let methods = server.methods();
-    for method in ["lore.branchHead", "lore.mergedHeads"] {
+    for method in ["lore.branchHead", "lore.mergedHeads", "lore.defaultBranch"] {
         assert!(methods.iter().any(|m| m == method), "init serves {method} on the internal edge: {methods:?}");
     }
 }

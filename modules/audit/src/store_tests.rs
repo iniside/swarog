@@ -274,6 +274,7 @@ async fn derives_every_logged_topic() {
                 branch: "b1".into(),
                 branch_name: "main".into(),
                 head: "h1".into(),
+                pushed_by: None,
             }),
             [SYSTEM_ACTOR.into(), "branch_created".into(), format!("repository:r-{m}"), "main · h1".into()],
         ),

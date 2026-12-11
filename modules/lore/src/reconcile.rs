@@ -157,6 +157,11 @@ pub(crate) async fn reconcile_within(
     anyhow::bail!("lore: another reconcile moved the repository's generation under {TRIES} reads of Lore")
 }
 
+/// The push hint for `branch` at `head`: one naming another revision is not this state's.
+fn hint_for<'a>(hints: &'a [Hint], branch: &[u8], head: &[u8]) -> Option<&'a Hint> {
+    hints.iter().find(|hint| hint.branch == branch && hint.revision == head)
+}
+
 async fn apply_branches(
     conn: &mut PgConnection,
     bus: &Bus,
@@ -184,13 +189,15 @@ async fn apply_branches(
                     .bind(&branch.head)
                     .execute(&mut *conn)
                     .await?;
+                let hint = hint_for(hints, id, &branch.head);
                 let created = BranchCreated {
                     repository: repo.clone(),
                     branch: to_hex(id),
                     branch_name: branch.name.clone(),
                     head: to_hex(&branch.head),
+                    pushed_by: hint.map(|hint| hint.pushed_by.clone()),
                 };
-                let row = Row { repository, branch: Some(&id[..]), actor: None };
+                let row = Row { repository, branch: Some(&id[..]), actor: created.pushed_by.as_deref() };
                 record(conn, bus, &BRANCH_CREATED, &created, row).await?;
                 emitted += 1;
             }
@@ -208,7 +215,7 @@ async fn apply_branches(
                 if head == branch.head {
                     continue;
                 }
-                let hint = hints.iter().find(|hint| hint.branch == *id && hint.revision == branch.head);
+                let hint = hint_for(hints, id, &branch.head);
                 let pushed = BranchPushed {
                     repository: repo.clone(),
                     branch: to_hex(id),
