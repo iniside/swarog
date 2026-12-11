@@ -5921,6 +5921,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "tracker"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "lifecycle",
+ "pgpipe",
+ "sqlx",
+ "testdb",
+ "tokio",
+ "trackerapi",
+]
+
+[[package]]
 name = "trackerapi"
 version = "0.1.0"
 dependencies = [

@@ -184,6 +184,7 @@ members = [
     "modules/authz",
     "modules/lore",
     "modules/review",
+    "modules/tracker",
     # Generated, dependency-free ops catalog (Faza C): the (method, verb, path, auth) rows
     # of every #[http]-bound op, produced by tools/opscatalog-gen. A neutral leaf data
     # crate importable by any module (like opsapi); imports nothing itself.
@@ -487,6 +488,7 @@ party = { path = "modules/party" }
 authz = { path = "modules/authz" }
 lore = { path = "modules/lore" }
 review = { path = "modules/review" }
+tracker = { path = "modules/tracker" }
 lore-wire = { path = "vendor/lore-wire" }
 # ---- Demo crates (demos/): non-shipping, importable ONLY by cmd/server (archcheck). ----
 webui = { path = "demos/webui" }
