@@ -352,7 +352,7 @@ fn revision_of<'a>(tree: &'a Tree, node: &TreeNode) -> Option<&'a Revision> {
         .and_then(|r| r.revision.as_deref())
 }
 
-/// The authors (player ids) of the revisions `tree` attributes its nodes to: whose names a folder page shows.
+/// The authors (user ids) of the revisions `tree` attributes its nodes to: whose names a folder page shows.
 pub(crate) fn authors(tree: &Tree) -> impl Iterator<Item = &str> {
     tree.revisions
         .iter()
@@ -361,7 +361,7 @@ pub(crate) fn authors(tree: &Tree) -> impl Iterator<Item = &str> {
         .map(|r| r.created_by.as_str())
 }
 
-/// The author (player id) of the revision that last changed `node` of `tree`: whose name a file page shows.
+/// The author (user id) of the revision that last changed `node` of `tree`: whose name a file page shows.
 pub(crate) fn author_of<'a>(tree: &'a Tree, node: &TreeNode) -> Option<&'a str> {
     revision_of(tree, node).map(|r| r.created_by.as_str())
 }
@@ -563,16 +563,16 @@ pub(crate) struct LockView {
 
 /// The lock on the file at `path` among `held`, read only; `None` held list means it could not be read.
 /// Lore locks a file by its path (lore-revision `lock::util::assemble_resource_for_path`), never by
-/// its content. "mine" compares the owner with `player_id`, the session's, never with a handle; the
+/// its content. "mine" compares the owner with `user_id`, the session's, never with a handle; the
 /// owner shown is the handle alone, never the id (`lore.publicLocks` answers none).
-pub(crate) fn lock_view(held: Option<&[Lock]>, path: &str, player_id: Option<&str>, now_ms: u64) -> LockView {
+pub(crate) fn lock_view(held: Option<&[Lock]>, path: &str, user_id: Option<&str>, now_ms: u64) -> LockView {
     let Some(held) = held else {
         return LockView { state: "unknown", owner: String::new(), since: None };
     };
     match held.iter().find(|l| l.path == path) {
         None => LockView { state: "free", owner: String::new(), since: None },
         Some(lock) => LockView {
-            state: if player_id.is_some_and(|id| is_mine(lock, id)) { "mine" } else { "other" },
+            state: if user_id.is_some_and(|id| is_mine(lock, id)) { "mine" } else { "other" },
             owner: lock.owner_handle.clone(),
             since: lock.locked_at.as_deref().and_then(rfc3339_ms).map(|at| ago(at, now_ms)),
         },

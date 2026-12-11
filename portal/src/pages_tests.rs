@@ -16,8 +16,8 @@ use crate::views::Views;
 static NO_NAMES: std::sync::LazyLock<Names> = std::sync::LazyLock::new(Names::default);
 
 const NOW: u64 = 1_800_000_000_000;
-/// The signed-in player's id.
-const PLAYER: &str = "player-7";
+/// The signed-in user's id.
+const USER: &str = "user-7";
 
 fn views() -> Views {
     Views::new(Some("emberline-prod")).unwrap()
@@ -321,16 +321,16 @@ fn the_asset_page_shows_metadata_and_the_lock_state_without_a_lock_button() {
         let model = pages::file_asset(input, "Binary content, not shown as text.", lock);
         render("file-asset.html", &model)
     };
-    let free = render(pages::lock_view(Some(&[]), path, Some(PLAYER), NOW));
+    let free = render(pages::lock_view(Some(&[]), path, Some(USER), NOW));
     assert!(free.contains("Not locked") && free.contains("Frost&lt;1&gt;.umap") && free.contains("91.9 MB"), "{free}");
     assert!(free.contains("7e1fa0") && free.contains("rev:42") && free.contains("Binary content"), "{free}");
-    let other = render(pages::lock_view(Some(&[held("player-9", "marta<k>")]), path, Some(PLAYER), NOW));
+    let other = render(pages::lock_view(Some(&[held("user-9", "marta<k>")]), path, Some(USER), NOW));
     assert!(other.contains("Locked by marta&lt;k&gt;") && other.contains("Since 7 h ago"), "{other}");
-    let no_handle = render(pages::lock_view(Some(&[held("operator-x", "")]), path, Some(PLAYER), NOW));
+    let no_handle = render(pages::lock_view(Some(&[held("operator-x", "")]), path, Some(USER), NOW));
     assert!(no_handle.contains("<b>Locked</b>") && !no_handle.contains("operator-x"), "{no_handle}");
-    let mine = render(pages::lock_view(Some(&[held(PLAYER, "aiko.tanaka")]), path, Some(PLAYER), NOW));
+    let mine = render(pages::lock_view(Some(&[held(USER, "aiko.tanaka")]), path, Some(USER), NOW));
     assert!(mine.contains("Locked by you") && mine.contains("lockbox mine"), "{mine}");
-    let unknown = render(pages::lock_view(None, path, Some(PLAYER), NOW));
+    let unknown = render(pages::lock_view(None, path, Some(USER), NOW));
     assert!(unknown.contains("Lock state unavailable"), "{unknown}");
     for page in [&free, &other, &no_handle, &mine, &unknown] {
         assert!(!page.contains("<button") || !page.contains("Lock</button>"), "{page}");
@@ -339,7 +339,7 @@ fn the_asset_page_shows_metadata_and_the_lock_state_without_a_lock_button() {
 }
 
 #[test]
-fn a_lock_is_matched_by_its_path_and_mine_by_the_player_id_never_the_handle() {
+fn a_lock_is_matched_by_its_path_and_mine_by_the_user_id_never_the_handle() {
     let held = |path: &str, owner_id: &str| Lock {
         repository: String::new(),
         repository_name: String::new(),
@@ -351,11 +351,11 @@ fn a_lock_is_matched_by_its_path_and_mine_by_the_player_id_never_the_handle() {
         locked_at: None,
     };
     let frost = "Content/Frost.umap";
-    assert_eq!(pages::lock_view(Some(&[held("Content/Copy.umap", PLAYER)]), frost, Some(PLAYER), NOW).state, "free");
-    assert_eq!(pages::lock_view(Some(&[held(frost, PLAYER)]), frost, Some(PLAYER), NOW).state, "mine");
-    // An owner equal to the session's handle is another player's lock.
-    assert_eq!(pages::lock_view(Some(&[held(frost, "aiko.tanaka")]), frost, Some(PLAYER), NOW).state, "other");
-    assert_eq!(pages::lock_view(Some(&[held(frost, PLAYER)]), frost, None, NOW).state, "other");
+    assert_eq!(pages::lock_view(Some(&[held("Content/Copy.umap", USER)]), frost, Some(USER), NOW).state, "free");
+    assert_eq!(pages::lock_view(Some(&[held(frost, USER)]), frost, Some(USER), NOW).state, "mine");
+    // An owner equal to the session's handle is another user's lock.
+    assert_eq!(pages::lock_view(Some(&[held(frost, "aiko.tanaka")]), frost, Some(USER), NOW).state, "other");
+    assert_eq!(pages::lock_view(Some(&[held(frost, USER)]), frost, None, NOW).state, "other");
 }
 
 #[test]

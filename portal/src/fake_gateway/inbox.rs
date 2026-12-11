@@ -17,7 +17,7 @@ use super::{record, FakeGateway};
 
 struct Row {
     seq: u64,
-    player_id: String,
+    user_id: String,
     /// A `notificationsapi::Notification` object.
     value: Value,
 }
@@ -43,9 +43,9 @@ fn sequence(position: &str) -> Result<Option<u64>, (StatusCode, &'static str)> {
 }
 
 impl Inbox {
-    /// Adds a notification of `kind` for `player_id`, `read` or not, newest so far, and answers it. Its id is uuid
+    /// Adds a notification of `kind` for `user_id`, `read` or not, newest so far, and answers it. Its id is uuid
     /// text, as the module issues.
-    pub(crate) fn add(&mut self, player_id: &str, kind: &str, repository: &str, title: &str, read: bool) -> Value {
+    pub(crate) fn add(&mut self, user_id: &str, kind: &str, repository: &str, title: &str, read: bool) -> Value {
         let seq = self.rows.len() as u64 + 1;
         let value = json!({
             "id": format!("00000000-0000-4000-9000-{seq:012x}"),
@@ -61,7 +61,7 @@ impl Inbox {
             "file": "",
             "line": 0,
         });
-        self.rows.push(Row { seq, player_id: player_id.to_string(), value: value.clone() });
+        self.rows.push(Row { seq, user_id: user_id.to_string(), value: value.clone() });
         value
     }
 
@@ -85,7 +85,7 @@ impl Inbox {
     fn matching(&self, caller: &str, body: &Value) -> Vec<&Row> {
         let (repository, kind) = (text(body, "repository"), text(body, "kind"));
         let keep = |row: &&Row| {
-            row.player_id == caller
+            row.user_id == caller
                 && (repository.is_empty() || row.value["repository"] == repository.as_str())
                 && (kind.is_empty() || row.value["kind"] == kind.as_str())
         };
@@ -104,7 +104,7 @@ impl Inbox {
             _ => return Err((INVALID, "unread_only must be 0 or 1")),
         };
         let after = sequence(&text(body, "cursor"))?;
-        let unread = self.rows.iter().filter(|r| r.player_id == caller && r.value["read_at"] == "").count();
+        let unread = self.rows.iter().filter(|r| r.user_id == caller && r.value["read_at"] == "").count();
         let mut rows: Vec<&Row> = self
             .matching(caller, body)
             .into_iter()
@@ -135,9 +135,9 @@ impl Inbox {
         Ok(StatusCode::NO_CONTENT.into_response())
     }
 
-    /// An id that is not uuid text, or another player's, names no row: NotFound, never Forbidden.
+    /// An id that is not uuid text, or another user's, names no row: NotFound, never Forbidden.
     fn mark_read(&mut self, caller: &str, id: &str) -> Answer {
-        let row = self.rows.iter_mut().find(|r| is_uuid_text(id) && r.player_id == caller && r.value["id"] == id);
+        let row = self.rows.iter_mut().find(|r| is_uuid_text(id) && r.user_id == caller && r.value["id"] == id);
         let row = row.ok_or((StatusCode::NOT_FOUND, ""))?;
         if row.value["read_at"] == "" {
             row.value["read_at"] = json!(NOW);

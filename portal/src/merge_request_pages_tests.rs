@@ -23,7 +23,7 @@ use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_gateway::FakeGateway;
 use crate::fake_gateway::review::NOW;
-use crate::fake_issuer::{FakeIssuer, HANDLE, PLAYER_ID};
+use crate::fake_issuer::{FakeIssuer, HANDLE, USER_ID};
 use crate::lore::fake_lore::FakeLore;
 use crate::lore::history::DIFF_CAP;
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
@@ -31,7 +31,7 @@ use crate::{router, Portal};
 
 pub(crate) const REPO: &str = "0123456789abcdef0123456789abcdef";
 pub(crate) const OTHER: &str = "fedcba9876543210fedcba9876543210";
-pub(crate) const BOB: &str = "player-bob";
+pub(crate) const BOB: &str = "user-bob";
 pub(crate) const BOB_HANDLE: &str = "Bob#5678";
 
 pub(crate) struct Fixture {
@@ -41,7 +41,7 @@ pub(crate) struct Fixture {
     cookie: String,
     pub(crate) gateway: FakeGateway,
     pub(crate) lore: FakeLore,
-    /// The player's open merge request in `REPO`, Bob its approving reviewer.
+    /// The user's open merge request in `REPO`, Bob its approving reviewer.
     pub(crate) mine: String,
     /// Bob's open merge request in `REPO`.
     theirs: String,
@@ -50,7 +50,7 @@ pub(crate) struct Fixture {
     next_comment: u64,
 }
 
-/// The source branch of the player's merge request `mine`; the fake holds no branch of the others.
+/// The source branch of the user's merge request `mine`; the fake holds no branch of the others.
 const MINE: &str = "feature/mine";
 
 /// The 16-byte id of the fake's branch `name`: its bytes, zero-padded.
@@ -90,11 +90,11 @@ pub(crate) async fn fixture() -> Fixture {
     let (mine, theirs, elsewhere) = {
         let mut state = gateway.state.lock().unwrap();
         let reviews = &mut state.reviews;
-        reviews.caller_id = PLAYER_ID.to_string();
-        reviews.players = vec![(PLAYER_ID.to_string(), HANDLE.to_string()), (BOB.to_string(), BOB_HANDLE.to_string())];
+        reviews.caller_id = USER_ID.to_string();
+        reviews.users = vec![(USER_ID.to_string(), HANDLE.to_string()), (BOB.to_string(), BOB_HANDLE.to_string())];
         let id = |mr: Value| mr["id"].as_str().unwrap().to_string();
         let main = branch_hex("main");
-        let mine = id(reviews.add(REPO, &branch_hex(MINE), &main, "Mine open", PLAYER_ID, "open"));
+        let mine = id(reviews.add(REPO, &branch_hex(MINE), &main, "Mine open", USER_ID, "open"));
         let theirs = id(reviews.add(REPO, &branch_hex("feature/theirs"), &main, "Theirs open", BOB, "open"));
         let elsewhere = id(reviews.add(OTHER, &branch_hex("feature/else"), &main, "Elsewhere open", BOB, "open"));
         let reviewer = json!({ "user_id": BOB, "handle": BOB_HANDLE, "state": "approved" });
@@ -112,7 +112,7 @@ pub(crate) async fn fixture() -> Fixture {
     let expires = now + Duration::from_secs(900);
     let login = Login { access_token: issuer.mint_login(), refresh_token: None, expires };
     let cookie = random_token();
-    let session = Session::new(PLAYER_ID.to_string(), HANDLE.to_string(), login);
+    let session = Session::new(USER_ID.to_string(), HANDLE.to_string(), login);
     portal.sessions.insert(cookie.clone(), session.clone(), expires, now);
     let app = router(portal).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
     Fixture { _issuer: issuer, app, session, cookie, gateway, lore: fake, mine, theirs, elsewhere, next_comment: 0 }
@@ -220,7 +220,7 @@ fn bob() -> (&'static str, &'static str) {
 }
 
 fn ann() -> (&'static str, &'static str) {
-    (PLAYER_ID, HANDLE)
+    (USER_ID, HANDLE)
 }
 
 #[tokio::test]
@@ -346,7 +346,7 @@ async fn each_refusal_is_its_banner_over_the_values_sent() {
         (&mine, "review", "verdict=approve&body=Self+praise".to_string(), StatusCode::BAD_REQUEST, "The author cannot review their own merge request."),
         (&theirs, "edit", "title=Mine+now&description=".to_string(), StatusCode::FORBIDDEN, "Only the author may do that."),
         (&mine, "edit", "title=&description=Kept+text".to_string(), StatusCode::BAD_REQUEST, "Title must be 1 to 200 bytes."),
-        (&mine, "reviewers", "reviewers=Nobody%230000".to_string(), StatusCode::BAD_REQUEST, "No player with that reviewer handle."),
+        (&mine, "reviewers", "reviewers=Nobody%230000".to_string(), StatusCode::BAD_REQUEST, "No user with that reviewer handle."),
         (&mine, "reopen", String::new(), StatusCode::CONFLICT, "Merge request is not closed."),
         (&mine, "resolve", "comment_id=not-a-comment".to_string(), StatusCode::BAD_REQUEST, "No comment with that id in this merge request."),
     ];
@@ -586,7 +586,7 @@ async fn a_closed_merge_request_names_its_closer_and_offers_reopen_in_the_box() 
 }
 
 #[tokio::test]
-async fn the_locks_other_players_hold_on_the_source_branch_are_listed_by_handle_and_the_viewers_own_left_out() {
+async fn the_locks_other_users_hold_on_the_source_branch_are_listed_by_handle_and_the_viewers_own_left_out() {
     let f = fixture().await;
     f.gateway.state.lock().unwrap().locks =
         vec![lock("Content/Mine.umap", ann()), lock("/Content/Theirs.umap", bob()), lock("Content/Elsewhere.umap", bob())];
@@ -597,9 +597,9 @@ async fn the_locks_other_players_hold_on_the_source_branch_are_listed_by_handle_
     for text in ["Files are locked by others", "1 changed file locked by others<", "Content&#x2f;Theirs.umap", "Bob#5678"] {
         assert!(shown.contains(text), "{text} missing: {shown}");
     }
-    assert!(!shown.contains("Mine.umap"), "the viewer's own lock is not another player's: {shown}");
+    assert!(!shown.contains("Mine.umap"), "the viewer's own lock is not another user's: {shown}");
     assert!(!shown.contains("Elsewhere.umap"), "a lock on a path the merge does not change does not hold it: {shown}");
-    assert!(!body.contains(BOB), "a player id is never shown: {body}");
+    assert!(!body.contains(BOB), "a user id is never shown: {body}");
 }
 
 #[tokio::test]
@@ -793,7 +793,7 @@ pub(crate) fn assert_numbered(body: &str, title: &str, number: i64) {
 }
 
 impl Fixture {
-    /// Every revision of the fake's graph authored by the player `BOB`; `lore.users` names him `BOB_HANDLE` when
+    /// Every revision of the fake's graph authored by the user `BOB`; `lore.users` names him `BOB_HANDLE` when
     /// `named`, else leaves him out.
     pub(crate) fn authored_by_bob(&self, named: bool) {
         for revision in self.lore.state.lock().unwrap().graph.values_mut() {

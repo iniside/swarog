@@ -45,12 +45,12 @@ pub(crate) fn initials(name: &str) -> String {
 /// The most ids one `lore.users` call names, the op's own bound: an id past it shows as its prefix.
 pub(crate) const USERS_CAP: usize = 256;
 
-/// How many leading characters of a player id stand for an account `lore.users` did not name.
+/// How many leading characters of a user id stand for an account `lore.users` did not name.
 const ID_PREFIX: usize = 8;
 
-/// Where one page reads the account names of the player ids it shows: `lore.users` on `repository`, as the user
+/// Where one page reads the account names of the user ids it shows: `lore.users` on `repository`, as the user
 /// whose access token is `bearer`. None when the page was opened with the anonymous client's token: the op takes a
-/// player's token, so no call is made.
+/// user's token, so no call is made.
 pub(crate) struct Accounts<'a> {
     pub(crate) gateway: &'a Gateway,
     pub(crate) bearer: Option<String>,
@@ -76,12 +76,12 @@ impl Accounts<'_> {
     }
 }
 
-/// Account handles by player id, as one `lore.users` call answered.
+/// Account handles by user id, as one `lore.users` call answered.
 #[derive(Default)]
 pub(crate) struct Names(HashMap<String, String>);
 
 impl Names {
-    /// The handle of the player `id`, else the first [`ID_PREFIX`] characters of `id`.
+    /// The handle of the user `id`, else the first [`ID_PREFIX`] characters of `id`.
     pub(crate) fn of(&self, id: &str) -> String {
         match self.0.get(id) {
             Some(handle) if !handle.is_empty() => handle.clone(),

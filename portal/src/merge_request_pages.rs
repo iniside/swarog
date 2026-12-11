@@ -346,7 +346,7 @@ fn conversation(input: Input<'_>) -> ConversationPage {
     let mr = &view.merge_request;
     let href = format!("{repo_href}/mr/{}", encode_path(&mr.id));
     let open = mr.state == "open";
-    let author = mr.author_id.eq_ignore_ascii_case(&session.player_id);
+    let author = mr.author_id.eq_ignore_ascii_case(&session.user_id);
     let may = May {
         edit: author && open,
         ready: author && open && mr.draft,

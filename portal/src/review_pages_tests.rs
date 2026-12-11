@@ -22,7 +22,7 @@ use crate::auth::Timeouts;
 use crate::browse_pages::failed;
 use crate::config;
 use crate::fake_gateway::{Call, FakeGateway};
-use crate::fake_issuer::{FakeIssuer, HANDLE, PLAYER_ID};
+use crate::fake_issuer::{FakeIssuer, HANDLE, USER_ID};
 use crate::lore::browse::BrowseError;
 use crate::lore::fake_lore::FakeLore;
 use crate::merge_request_pages::tests::{branch_hex, branch_id};
@@ -32,7 +32,7 @@ use crate::{router, Portal};
 const REPO: &str = "0123456789abcdef0123456789abcdef";
 /// A repository the one `lore.list` page does not hold.
 const OTHER: &str = "fedcba9876543210fedcba9876543210";
-const BOB: &str = "player-bob";
+const BOB: &str = "user-bob";
 
 struct Fixture {
     _issuer: FakeIssuer,
@@ -63,8 +63,8 @@ fn lore() -> FakeLore {
     fake
 }
 
-/// The portal signed in as `PLAYER_ID`, over a gateway holding five merge requests: in `REPO` "Mine open" and
-/// "Mine merged" by the player and merged by Bob, "Other open" by Bob, and by Bob with the player as reviewer "Review open" in `OTHER`
+/// The portal signed in as `USER_ID`, over a gateway holding five merge requests: in `REPO` "Mine open" and
+/// "Mine merged" by the user and merged by Bob, "Other open" by Bob, and by Bob with the user as reviewer "Review open" in `OTHER`
 /// and "Review closed" in `REPO`.
 async fn fixture() -> Fixture {
     fixture_over(lore()).await
@@ -77,17 +77,17 @@ async fn fixture_over(fake: FakeLore) -> Fixture {
     {
         let mut state = gateway.state.lock().unwrap();
         let reviews = &mut state.reviews;
-        reviews.caller_id = PLAYER_ID.to_string();
-        reviews.players = vec![(PLAYER_ID.to_string(), HANDLE.to_string()), (BOB.to_string(), "Bob#5678".to_string())];
-        reviews.add(REPO, &branch_hex("feature/mine"), &branch_hex("main"), "Mine open", PLAYER_ID, "open");
-        let merged = reviews.add(REPO, &branch_hex("feature/done"), &branch_hex("main"), "Mine merged", PLAYER_ID, "merged");
+        reviews.caller_id = USER_ID.to_string();
+        reviews.users = vec![(USER_ID.to_string(), HANDLE.to_string()), (BOB.to_string(), "Bob#5678".to_string())];
+        reviews.add(REPO, &branch_hex("feature/mine"), &branch_hex("main"), "Mine open", USER_ID, "open");
+        let merged = reviews.add(REPO, &branch_hex("feature/done"), &branch_hex("main"), "Mine merged", USER_ID, "merged");
         let merged = reviews.merge_requests.iter_mut().find(|m| m["id"] == merged["id"]).unwrap();
         merged["merged_by_handle"] = json!("Bob#5678");
         reviews.add(REPO, &branch_hex("feature/other"), &branch_hex("main"), "Other open", BOB, "open");
         for (repository, title, state) in [(OTHER, "Review open", "open"), (REPO, "Review closed", "closed")] {
             let added = reviews.add(repository, &branch_hex("feature/ask"), &branch_hex("main"), title, BOB, state);
             let id = added["id"].as_str().unwrap().to_string();
-            let reviewer = json!({ "user_id": PLAYER_ID, "handle": HANDLE, "state": "pending" });
+            let reviewer = json!({ "user_id": USER_ID, "handle": HANDLE, "state": "pending" });
             reviews.reviewers.insert(id, vec![reviewer]);
         }
     }
@@ -102,7 +102,7 @@ async fn fixture_over(fake: FakeLore) -> Fixture {
     let expires = now + Duration::from_secs(900);
     let login = Login { access_token: issuer.mint_login(), refresh_token: None, expires };
     let cookie = random_token();
-    let session = Session::new(PLAYER_ID.to_string(), HANDLE.to_string(), login);
+    let session = Session::new(USER_ID.to_string(), HANDLE.to_string(), login);
     portal.sessions.insert(cookie.clone(), session.clone(), expires, now);
     let app = router(portal.clone()).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
     Fixture { _issuer: issuer, app, portal, cookie, session, gateway }
@@ -166,12 +166,12 @@ fn rows(page: &str, shown: &[&str]) {
 }
 
 #[tokio::test]
-async fn each_tab_and_filter_lists_its_merge_requests_and_sends_the_players_id_as_its_filter() {
+async fn each_tab_and_filter_lists_its_merge_requests_and_sends_the_users_id_as_its_filter() {
     let cases = [
-        ("open", "review", &["Review open"][..], PLAYER_ID, ""),
-        ("closed", "review", &["Review closed"][..], PLAYER_ID, ""),
-        ("open", "mine", &["Mine open"][..], "", PLAYER_ID),
-        ("merged", "mine", &["Mine merged"][..], "", PLAYER_ID),
+        ("open", "review", &["Review open"][..], USER_ID, ""),
+        ("closed", "review", &["Review closed"][..], USER_ID, ""),
+        ("open", "mine", &["Mine open"][..], "", USER_ID),
+        ("merged", "mine", &["Mine merged"][..], "", USER_ID),
         ("open", "all", &["Mine open", "Other open", "Review open"][..], "", ""),
         ("merged", "all", &["Mine merged"][..], "", ""),
         ("closed", "all", &["Review closed"][..], "", ""),
@@ -338,7 +338,7 @@ async fn a_query_naming_no_known_tab_or_filter_is_open_and_review_requested() {
         assert_eq!(status, StatusCode::OK, "{query}: {page}");
         rows(&page, &["Review open"]);
         let listed = f.listed();
-        assert_eq!((field(&listed, "state"), field(&listed, "reviewer_id")), ("open".to_string(), PLAYER_ID.to_string()));
+        assert_eq!((field(&listed, "state"), field(&listed, "reviewer_id")), ("open".to_string(), USER_ID.to_string()));
         let on_tab = format!(r#"class="tab on" href="{}""#, escaped("/merge-requests?tab=open&who=review"));
         assert!(page.contains(&on_tab), "{page}");
         assert!(page.contains("Recently merged"), "{query}: {page}");
@@ -350,7 +350,7 @@ async fn the_drafts_tab_lists_open_drafts_apart_from_open_and_the_repository_tab
     let f = fixture().await;
     {
         let mut state = f.gateway.state.lock().unwrap();
-        let added = state.reviews.add(REPO, &branch_hex("feature/draft"), &branch_hex("main"), "Mine draft", PLAYER_ID, "open");
+        let added = state.reviews.add(REPO, &branch_hex("feature/draft"), &branch_hex("main"), "Mine draft", USER_ID, "open");
         let draft = state.reviews.merge_requests.iter_mut().find(|m| m["id"] == added["id"]).unwrap();
         draft["draft"] = json!(1);
     }
@@ -586,7 +586,7 @@ async fn recently_merged_reads_the_merged_state_of_the_asked_filter_on_the_open_
     let (_, page) = f.page("/merge-requests?tab=open&who=mine").await;
     let recent = f.recent();
     assert_eq!(recent.len(), 1, "{recent:?}");
-    assert_eq!((field(&recent[0], "state"), field(&recent[0], "author_id")), ("merged".to_string(), PLAYER_ID.to_string()));
+    assert_eq!((field(&recent[0], "state"), field(&recent[0], "author_id")), ("merged".to_string(), USER_ID.to_string()));
     assert_eq!((field(&recent[0], "reviewer_id"), field(&recent[0], "repository")), (String::new(), String::new()));
     let merged = panel(&page);
     assert!(merged.contains("<th>Source revision</th>"), "{page}");
@@ -601,7 +601,7 @@ async fn recently_merged_reads_the_merged_state_of_the_asked_filter_on_the_open_
     let (_, page) = f.page("/merge-requests?tab=open&who=review").await;
     let recent = f.recent();
     assert_eq!(recent.len(), 1, "{recent:?}");
-    assert_eq!((field(&recent[0], "state"), field(&recent[0], "reviewer_id")), ("merged".to_string(), PLAYER_ID.to_string()));
+    assert_eq!((field(&recent[0], "state"), field(&recent[0], "reviewer_id")), ("merged".to_string(), USER_ID.to_string()));
     assert!(panel(&page).contains("No merged merge requests"), "{page}");
     f.forget_calls();
     let (_, page) = f.page(&format!("/r/{REPO}/merge-requests?tab=open")).await;

@@ -61,11 +61,11 @@ impl Who {
         }
     }
 
-    /// The filter of `state` this keeps for the player `player_id`.
-    fn filter<'a>(self, player_id: &'a str, state: &'a str) -> ListFilter<'a> {
+    /// The filter of `state` this keeps for the user `user_id`.
+    fn filter<'a>(self, user_id: &'a str, state: &'a str) -> ListFilter<'a> {
         match self {
-            Who::Review => ListFilter { state, reviewer_id: player_id, ..ListFilter::default() },
-            Who::Mine => ListFilter { state, author_id: player_id, ..ListFilter::default() },
+            Who::Review => ListFilter { state, reviewer_id: user_id, ..ListFilter::default() },
+            Who::Mine => ListFilter { state, author_id: user_id, ..ListFilter::default() },
             Who::All => ListFilter { state, ..ListFilter::default() },
         }
     }
@@ -310,7 +310,7 @@ async fn across(
     let asked = asked(params);
     let token = session.login.lock().await.access_token.clone();
     let review = portal.gateway.review(&token);
-    let me = session.player_id.as_str();
+    let me = session.user_id.as_str();
     let filter = asked.who.filter(me, asked.tab);
     let listed = review.list(&filter, &asked.cursor, PAGE);
     let others = futures::future::join_all(

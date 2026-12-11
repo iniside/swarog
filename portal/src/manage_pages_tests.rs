@@ -25,7 +25,7 @@ use crate::reasons::{
     NAME_MISMATCH, NAME_TAKEN, NO_SUCH_BRANCH, PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING, PUBLIC_ROLE_TOO_BROAD,
     ROLE_NOT_HELD, SEVERAL_BRANCHES, UNKNOWN_HANDLE, VISIBILITY_CHANGED, VISIBILITY_UNCHANGED,
 };
-use crate::fake_issuer::{FakeIssuer, HANDLE, PLAYER_ID, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET};
+use crate::fake_issuer::{FakeIssuer, HANDLE, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, USER_ID};
 use crate::lore::fake_lore::FakeLore;
 use crate::lore::LISTING_CAP;
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
@@ -105,7 +105,7 @@ async fn fixture_over(
     let expires = now + Duration::from_secs(900);
     let login = Login { access_token: issuer.mint_login(), refresh_token: None, expires };
     let cookie = random_token();
-    let session = Session::new(PLAYER_ID.to_string(), HANDLE.to_string(), login);
+    let session = Session::new(USER_ID.to_string(), HANDLE.to_string(), login);
     portal.sessions.insert(cookie.clone(), session.clone(), expires, now);
     let app = router(portal).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
     Fixture { app, cookie, session, gateway, _issuer: issuer }
@@ -151,7 +151,7 @@ impl Fixture {
     fn members(&self) {
         self.gateway.state.lock().unwrap().members = Some(serde_json::json!({
             "members": [
-                { "user": PLAYER_ID, "handle": HANDLE, "role": "admin" },
+                { "user": USER_ID, "handle": HANDLE, "role": "admin" },
                 { "user": "p-jonas", "handle": "jonas.l", "role": "creator" },
                 { "user": "p-elena", "handle": "elena.p", "role": "lead" },
             ],
@@ -453,12 +453,12 @@ async fn the_settings_tab_lists_the_members_with_their_role_and_the_roles_the_ca
 }
 
 #[tokio::test]
-async fn the_settings_tab_knows_the_callers_own_row_by_player_id_never_the_handle() {
+async fn the_settings_tab_knows_the_callers_own_row_by_user_id_never_the_handle() {
     let f = fixture(&["read", "admin"]).await;
     f.gateway.state.lock().unwrap().members = Some(serde_json::json!({
         "members": [
             { "user": "p-other", "handle": HANDLE, "role": "lead" },
-            { "user": PLAYER_ID, "handle": "aiko.renamed", "role": "admin" },
+            { "user": USER_ID, "handle": "aiko.renamed", "role": "admin" },
         ],
         "grantable": ["viewer"],
     }));

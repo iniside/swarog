@@ -17,7 +17,7 @@ use super::routes::safe_return_to;
 use super::{deadline, Timeouts, MAX_TOKEN_LIFETIME};
 use crate::limiter::Limiter;
 use crate::config::{self, Config};
-use crate::fake_issuer::{silent_issuer, FakeIssuer, Faults, HANDLE, PLAYER_ID};
+use crate::fake_issuer::{silent_issuer, FakeIssuer, Faults, HANDLE, USER_ID};
 use crate::session::{Capped, LOGIN_COOKIE, SESSION_COOKIE};
 use crate::tests::{complete, load};
 use crate::{router, Portal};
@@ -136,7 +136,7 @@ async fn a_sign_in_lands_on_the_requested_page_with_a_session() {
     }
     let session = set_cookie(&response, SESSION_COOKIE).expect("session cookie");
     let stored = portal.sessions.get(&session, Instant::now()).expect("stored session");
-    assert_eq!((stored.player_id.as_str(), stored.handle.as_str()), (PLAYER_ID, HANDLE));
+    assert_eq!((stored.user_id.as_str(), stored.handle.as_str()), (USER_ID, HANDLE));
 
     let page = get(&app, "/", Some(&session)).await;
     assert_eq!(page.status(), SIGNED_IN);

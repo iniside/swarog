@@ -1,5 +1,5 @@
-//! The portal's client of Swarog's lore and review player ops (`api/lore/api/src/lib.rs` `lore.Player`,
-//! `api/review/api/src/lib.rs` `review.Player` in [`review`]): JSON over HTTP to the gateway's front door, every op
+//! The portal's client of Swarog's lore and review user ops (`api/lore/api/src/lib.rs` `lore.User`,
+//! `api/review/api/src/lib.rs` `review.User` in [`review`]): JSON over HTTP to the gateway's front door, every op
 //! a `POST /lore/...` or `POST /review/...` with its arguments in the body, sent once and never retried.
 //! Each call carries the portal's API key as `X-Api-Key` and, but for `lore.publicList` and `lore.publicLocks`, the signed-in
 //! user's access token as its bearer; neither ever reaches a log or an error's text. An answer's status maps to an [`OpError`].
@@ -98,12 +98,12 @@ pub(crate) struct Created {
     pub(crate) visibility: Visibility,
 }
 
-/// A player holding a role on a repository (`loreapi::Member`).
+/// A user holding a role on a repository (`loreapi::Member`).
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Member {
-    /// The player's id, which names the member in a change or a remove.
+    /// The user's id, which names the member in a change or a remove.
     pub(crate) user: String,
-    /// The player's `Name#1234` handle.
+    /// The user's `Name#1234` handle.
     pub(crate) handle: String,
     pub(crate) role: String,
 }
@@ -130,9 +130,9 @@ pub(crate) struct Lock {
     #[serde(default)]
     pub(crate) branch: String,
     pub(crate) path: String,
-    /// The holder's player id; any string for a lock an operator took.
+    /// The holder's user id; any string for a lock an operator took.
     pub(crate) owner_id: String,
-    /// Empty when `owner_id` names no player accounts knows.
+    /// Empty when `owner_id` names no user accounts knows.
     pub(crate) owner_handle: String,
     /// RFC3339 in UTC; none when Lore sent no time.
     pub(crate) locked_at: Option<String>,
@@ -141,9 +141,9 @@ pub(crate) struct Lock {
     pub(crate) stale: bool,
 }
 
-/// Whether the player `player_id` holds `lock`: its owner id against theirs, ASCII case ignored, never a handle.
-pub(crate) fn is_mine(lock: &Lock, player_id: &str) -> bool {
-    lock.owner_id.eq_ignore_ascii_case(player_id)
+/// Whether the user `user_id` holds `lock`: its owner id against theirs, ASCII case ignored, never a handle.
+pub(crate) fn is_mine(lock: &Lock, user_id: &str) -> bool {
+    lock.owner_id.eq_ignore_ascii_case(user_id)
 }
 
 /// One page of `lore.locks` (`loreapi::LockPage`); `next` is empty on the last page.
@@ -368,7 +368,7 @@ impl Gateway {
         self.call(&path, bearer, &body).await
     }
 
-    /// The accounts of the players `ids` (at most 256) on repository `id` (`lore.users`), as the user whose access
+    /// The accounts of the users `ids` (at most 256) on repository `id` (`lore.users`), as the user whose access
     /// token is `bearer`; an id no account has is left out. NotFound when the user cannot read the repository.
     pub(crate) async fn users(&self, bearer: &str, id: &RepositoryId, ids: &[&str]) -> Result<Vec<Account>, OpError> {
         let path = format!("lore/repositories/{}/users", id.hex());
@@ -383,7 +383,7 @@ impl Gateway {
         self.call("lore/my-locks/list", Some(bearer), &body).await
     }
 
-    /// Gives the player whose handle is `handle` the role `role` on repository `id`
+    /// Gives the user whose handle is `handle` the role `role` on repository `id`
     /// (`lore.addMember`), as the user whose access token is `bearer`.
     pub(crate) async fn add_member(&self, bearer: &str, id: &RepositoryId, handle: &str, role: &str) -> Result<(), OpError> {
         let path = format!("lore/repositories/{}/members", id.hex());
@@ -391,7 +391,7 @@ impl Gateway {
         self.send(&path, Some(bearer), &body).await.map(drop)
     }
 
-    /// Changes the role of member `player` on repository `id` from `shown_role`, the role the page
+    /// Changes the role of member `user` on repository `id` from `shown_role`, the role the page
     /// showed, to `role` (`lore.changeMember`), as the user whose access token is `bearer`.
     pub(crate) async fn change_member(
         &self,
@@ -406,7 +406,7 @@ impl Gateway {
         self.send(&path, Some(bearer), &body).await.map(drop)
     }
 
-    /// Takes the role `shown_role`, the one the page showed, of member `player` on repository `id`
+    /// Takes the role `shown_role`, the one the page showed, of member `user` on repository `id`
     /// away (`lore.removeMember`), as the user whose access token is `bearer`.
     pub(crate) async fn remove_member(
         &self,

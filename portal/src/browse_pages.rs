@@ -50,7 +50,7 @@ pub(crate) async fn signed_in(portal: &Portal, session: Option<&Session>) -> Opt
     let unread = match portal.gateway.inbox(&token).list(&filter, "", 1).await {
         Ok(listed) => Some(listed.unread),
         Err(error) => {
-            tracing::warn!("the unread count of {} could not be read: {error}", session.player_id);
+            tracing::warn!("the unread count of {} could not be read: {error}", session.user_id);
             None
         }
     };
@@ -222,7 +222,7 @@ async fn session_token(session: &Session) -> String {
 
 /// The open merge requests of each repository in `ids` (hex) the session's user may read, in one `review.openCounts`
 /// call that lasts [`COUNT_BUDGET`] at most; a repository the answer leaves out has no entry, and a failed or late call
-/// leaves none. A visitor with no session has no player token for the review ops: no call, no entries.
+/// leaves none. A visitor with no session has no user token for the review ops: no call, no entries.
 async fn open_counts(portal: &Portal, session: Option<&Session>, ids: &[String]) -> HashMap<String, i64> {
     let Some(session) = session.filter(|_| !ids.is_empty()) else {
         return HashMap::new();
@@ -525,7 +525,7 @@ async fn file(
             Content::CannotPreview { .. } => "Stored with a codec the portal cannot preview.",
         };
         let held = file_locks(&portal, &opened, session.as_deref(), &path).await;
-        let lock = pages::lock_view(held.as_deref(), &path, session.as_deref().map(|s| s.player_id.as_str()), now_ms());
+        let lock = pages::lock_view(held.as_deref(), &path, session.as_deref().map(|s| s.user_id.as_str()), now_ms());
         Ok(Built::Asset(pages::file_asset(input, reason, lock)))
     }
     .await;

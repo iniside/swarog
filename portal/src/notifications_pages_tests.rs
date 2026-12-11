@@ -11,7 +11,7 @@ use axum::http::{header, Request, StatusCode};
 use serde_json::{json, Value};
 
 use crate::fake_gateway::Call;
-use crate::fake_issuer::PLAYER_ID;
+use crate::fake_issuer::USER_ID;
 use crate::merge_request_pages::tests::{fixture, Fixture, REPO};
 
 /// `text` as minijinja escapes it in an attribute.
@@ -22,7 +22,7 @@ fn escaped(text: &str) -> String {
 impl Fixture {
     /// Adds a notification of `kind` in `REPO` for the user; answers its id.
     fn inbox_notify(&self, kind: &str, title: &str, read: bool) -> String {
-        let added = self.gateway.state.lock().unwrap().inbox.add(PLAYER_ID, kind, REPO, title, read);
+        let added = self.gateway.state.lock().unwrap().inbox.add(USER_ID, kind, REPO, title, read);
         added["id"].as_str().unwrap().to_string()
     }
 

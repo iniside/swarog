@@ -107,9 +107,9 @@ struct IdClaims {
     preferred_username: String,
 }
 
-/// Who an ID token names: the player id (`sub`) and the handle (`preferred_username`).
+/// Who an ID token names: the user id (`sub`) and the handle (`preferred_username`).
 pub(crate) struct SignedIn {
-    pub(crate) player_id: String,
+    pub(crate) user_id: String,
     pub(crate) handle: String,
 }
 
@@ -315,6 +315,6 @@ impl Issuer {
         if claims.preferred_username.is_empty() {
             return Err(invalid("empty preferred_username"));
         }
-        Ok(SignedIn { player_id: claims.sub, handle: claims.preferred_username })
+        Ok(SignedIn { user_id: claims.sub, handle: claims.preferred_username })
     }
 }

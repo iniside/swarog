@@ -128,7 +128,7 @@ pub(crate) struct ListedRepository {
     pub(crate) actions: Vec<String>,
     /// When lore last heard a push there, RFC3339 in UTC.
     pub(crate) last_push_at: Option<String>,
-    /// The handle of that push's player.
+    /// The handle of that push's user.
     pub(crate) last_push_handle: Option<String>,
     /// The locks held there as lore last saw them.
     pub(crate) locks: Option<u32>,

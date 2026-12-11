@@ -29,7 +29,7 @@ use super::{BranchQuery, Lookup, Lore, LoreError, RepositoryId, TreeEntry, TreeQ
 use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_gateway::FakeGateway;
-use crate::fake_issuer::{FakeIssuer, HANDLE, PLAYER_ID, REPO_DENIED};
+use crate::fake_issuer::{FakeIssuer, HANDLE, REPO_DENIED, USER_ID};
 use crate::session::{random_token, Login, Session};
 use crate::Portal;
 
@@ -506,7 +506,7 @@ async fn signed_in(issuer: &FakeIssuer, fake: &FakeLore) -> (Portal, Arc<Session
         refresh_token: None,
         expires: Instant::now() + Duration::from_secs(900),
     };
-    (portal, Session::new(PLAYER_ID.to_string(), HANDLE.to_string(), login), gateway)
+    (portal, Session::new(USER_ID.to_string(), HANDLE.to_string(), login), gateway)
 }
 
 #[tokio::test]

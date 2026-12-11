@@ -101,10 +101,10 @@ fn href(base: &str, filter: &str, cursor: &str) -> String {
     format!("{base}?{}", query.finish())
 }
 
-/// The row of `lock` for the player `player_id` at `now` (Unix milliseconds); an owner lore sent no handle for is
+/// The row of `lock` for the user `user_id` at `now` (Unix milliseconds); an owner lore sent no handle for is
 /// named by `names`.
-fn row(lock: Lock, player_id: &str, names: &Names, now: u64) -> Row {
-    let mine = is_mine(&lock, player_id);
+fn row(lock: Lock, user_id: &str, names: &Names, now: u64) -> Row {
+    let mine = is_mine(&lock, user_id);
     let owner = if lock.owner_handle.is_empty() { names.of(&lock.owner_id) } else { lock.owner_handle };
     let since = lock.locked_at.as_deref().and_then(rfc3339_ms).map(|at| ago(at, now)).unwrap_or_default();
     Row {
@@ -154,7 +154,7 @@ async fn locks(
                 let rows = listed
                     .locks
                     .into_iter()
-                    .map(|lock| row(lock, &session.player_id, &names, now))
+                    .map(|lock| row(lock, &session.user_id, &names, now))
                     .filter(|row| match filter {
                         "mine" => row.mine,
                         "stale" => row.stale,
@@ -292,15 +292,15 @@ async fn my_locks(
     let cursor = params.ok().and_then(|Query(params)| params.cursor).unwrap_or_default();
     let token = session.login.lock().await.access_token.clone();
     let review = portal.gateway.review(&token);
-    let open = ListFilter { state: "open", author_id: &session.player_id, ..ListFilter::default() };
-    let draft = ListFilter { state: "draft", author_id: &session.player_id, ..ListFilter::default() };
+    let open = ListFilter { state: "open", author_id: &session.user_id, ..ListFilter::default() };
+    let draft = ListFilter { state: "draft", author_id: &session.user_id, ..ListFilter::default() };
     let listed = async { tokio::try_join!(review.list(&open, "", MERGE_REQUEST_PAGE), review.list(&draft, "", MERGE_REQUEST_PAGE)) };
     let (locks, listed) = tokio::join!(portal.gateway.my_locks(&token, &cursor, LOCK_PAGE), listed);
     let first = (!cursor.is_empty()).then(|| my_href(""));
     let locks = match locks {
         Ok(locks) => locks,
         Err(error) => {
-            tracing::warn!("the locks of {} could not be read: {error}", session.player_id);
+            tracing::warn!("the locks of {} could not be read: {error}", session.user_id);
             let model = MyLocksPage { title: "My locks", user: signed_in(&portal, Some(&session)).await, nav: "locks", rows: None, stale: 0, first, next: None };
             return page(&portal, "my-locks.html", &model);
         }
@@ -308,7 +308,7 @@ async fn my_locks(
     let open = match listed {
         Ok((open, draft)) => Some(OpenMergeRequests::read(&portal, &session, [open, draft], &locks.locks).await),
         Err(error) => {
-            tracing::warn!("the open merge requests of {} could not be read: {error}", session.player_id);
+            tracing::warn!("the open merge requests of {} could not be read: {error}", session.user_id);
             None
         }
     };
@@ -326,7 +326,7 @@ async fn my_locks(
                 repository,
                 repository_href,
                 // Every lock here is the viewer's own: one lore sent no handle for shows its id prefix, with no names read.
-                lock: row(lock, &session.player_id, &Names::default(), now),
+                lock: row(lock, &session.user_id, &Names::default(), now),
             }
         })
         .collect();

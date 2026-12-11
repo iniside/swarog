@@ -4,7 +4,7 @@
 //! head, a history page continued from a revision that is not the default branch's, an empty
 //! repository, a folder a `/blob/` URL names, redirected to its folder page, and the list's `?q=`
 //! filter, a query that does not parse filtering nothing; the file page's lock read through
-//! `lore.locks`, "mine" by the player id, unknown past the page cap and when `lore.locks` fails.
+//! `lore.locks`, "mine" by the user id, unknown past the page cap and when `lore.locks` fails.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -27,7 +27,7 @@ use super::clean;
 use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_gateway::{Call, FakeGateway};
-use crate::fake_issuer::{FakeIssuer, HANDLE, PLAYER_ID};
+use crate::fake_issuer::{FakeIssuer, HANDLE, USER_ID};
 use crate::lore::fake_lore::{FakeLore, Seen};
 use crate::lore::{LISTING_CAP, SCAN_BOUND};
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
@@ -119,7 +119,7 @@ pub(super) async fn signed_in_over(
     let expires = now + Duration::from_secs(900);
     let login = Login { access_token: issuer.mint_login(), refresh_token: None, expires };
     let id = random_token();
-    let session = Session::new(PLAYER_ID.to_string(), HANDLE.to_string(), login);
+    let session = Session::new(USER_ID.to_string(), HANDLE.to_string(), login);
     portal.sessions.insert(id.clone(), session.clone(), expires, now);
     let app = router(portal).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
     (app, id, session)
@@ -604,7 +604,7 @@ fn lock_row(path: &str, owner_id: &str) -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn the_file_page_reads_its_lock_through_lore_locks_and_knows_its_own_by_player_id() {
+async fn the_file_page_reads_its_lock_through_lore_locks_and_knows_its_own_by_user_id() {
     let issuer = FakeIssuer::start().await;
     let fake = lore(vec![node("hero.psd", 0)]);
     let blob = Fragment { flags: 0, size_payload: 3, size_content: 3 };
@@ -613,7 +613,7 @@ async fn the_file_page_reads_its_lock_through_lore_locks_and_knows_its_own_by_pl
     {
         let mut state = gateway.state.lock().unwrap();
         state.page = 1;
-        state.locks = vec![lock_row("other.psd", "player-9"), lock_row("hero.psd", PLAYER_ID)];
+        state.locks = vec![lock_row("other.psd", "user-9"), lock_row("hero.psd", USER_ID)];
     }
     let (app, cookie, session) = signed_in_over(&issuer, &fake, &gateway, SCAN_BOUND).await;
     let path = format!("/r/{REPO}/blob/hero.psd");
@@ -631,7 +631,7 @@ async fn the_file_page_reads_its_lock_through_lore_locks_and_knows_its_own_by_pl
         assert_eq!(call.bearer.as_deref(), Some(bearer.as_str()));
     }
 
-    // The session's handle as the owner id is another player's lock.
+    // The session's handle as the owner id is another user's lock.
     gateway.state.lock().unwrap().locks = vec![lock_row("hero.psd", HANDLE)];
     let (_, body) = page(&app, &path, &cookie).await;
     assert!(body.contains("Locked by marta.k") && !body.contains("Locked by you"), "{body}");
@@ -663,7 +663,7 @@ fn lock_reads(gateway: &FakeGateway) -> usize {
 async fn a_file_lock_past_the_page_cap_is_unknown_and_the_read_stops_at_the_cap() {
     let (app, cookie, gateway, _issuer) = lock_page_fixture().await;
     // More pages than the cap, none of them on hero.psd.
-    let rows = (0..=super::LOCK_PAGES).map(|i| lock_row(&format!("f{i}.psd"), "player-9")).collect();
+    let rows = (0..=super::LOCK_PAGES).map(|i| lock_row(&format!("f{i}.psd"), "user-9")).collect();
     gateway.state.lock().unwrap().locks = rows;
 
     let (status, body) = page(&app, &format!("/r/{REPO}/blob/hero.psd"), &cookie).await;
@@ -683,7 +683,7 @@ async fn a_file_lock_lore_locks_does_not_find_is_unknown_on_a_page_that_still_an
     assert_eq!(lock_reads(&gateway), 1);
 }
 
-/// A player id lore attributes revisions to; its first 8 characters are what a page shows without a name.
+/// A user id lore attributes revisions to; its first 8 characters are what a page shows without a name.
 const MARTA: &str = "4f1c2a9e-0000-4000-8000-00000000marta";
 const MARTA_HANDLE: &str = "Marta#4242";
 

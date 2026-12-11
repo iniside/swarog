@@ -166,7 +166,7 @@ async fn each_review_op_sends_its_path_and_body_as_the_user_and_the_next_read_sh
     };
 
     let created = review.create(&new).await.unwrap();
-    assert!(created.draft && created.state == "open" && created.author_id == "player-ann", "{created:?}");
+    assert!(created.draft && created.state == "open" && created.author_id == "user-ann", "{created:?}");
     let id = created.id.as_str();
     assert!(review.ready(id).await.unwrap().state == "open");
     assert_eq!(review.edit(id, "Add pines", "Second pass").await.unwrap().title, "Add pines");
@@ -183,7 +183,7 @@ async fn each_review_op_sends_its_path_and_body_as_the_user_and_the_next_read_sh
     review.viewed(id, "b.txt", &revision, false).await.unwrap();
     let viewed = review.viewed_files(id, "", 10).await.unwrap();
     assert_eq!(viewed.items, [ViewedFile { file: "a.txt".to_string(), revision: revision.clone() }]);
-    fake.state.lock().unwrap().reviews.caller_id = "player-bob".to_string();
+    fake.state.lock().unwrap().reviews.caller_id = "user-bob".to_string();
     let approval = review.review(id, "approve", "Ship it").await.unwrap();
     assert_eq!((approval.handle.as_str(), approval.state.as_str()), ("Bob#5678", "approved"));
 
@@ -242,25 +242,25 @@ async fn the_review_list_filters_counts_every_state_and_pages_newest_first() {
     {
         let mut state = fake.state.lock().unwrap();
         let reviews = &mut state.reviews;
-        let one = reviews.add("r1", A, MAIN, "one", "player-ann", "open");
-        reviews.add("r1", &"b".repeat(32), MAIN, "two", "player-bob", "merged");
-        reviews.add("r1", &"c".repeat(32), MAIN, "three", "player-ann", "closed");
-        reviews.add("r1", &"d".repeat(32), MAIN, "four", "player-ann", "open");
-        reviews.add("r2", &"e".repeat(32), MAIN, "five", "player-ann", "open");
-        let named = json!({ "user_id": "player-bob", "handle": "Bob#5678", "state": "requested" });
+        let one = reviews.add("r1", A, MAIN, "one", "user-ann", "open");
+        reviews.add("r1", &"b".repeat(32), MAIN, "two", "user-bob", "merged");
+        reviews.add("r1", &"c".repeat(32), MAIN, "three", "user-ann", "closed");
+        reviews.add("r1", &"d".repeat(32), MAIN, "four", "user-ann", "open");
+        reviews.add("r2", &"e".repeat(32), MAIN, "five", "user-ann", "open");
+        let named = json!({ "user_id": "user-bob", "handle": "Bob#5678", "state": "requested" });
         reviews.reviewers.insert(one["id"].as_str().unwrap().to_string(), vec![named]);
     }
     let review = gateway.review(BEARER);
     let titles = |page: &MergeRequestPage| page.items.iter().map(|m| m.title.clone()).collect::<Vec<_>>();
 
-    let mine = ListFilter { repository: "r1", state: "open", author_id: "player-ann", ..ListFilter::default() };
+    let mine = ListFilter { repository: "r1", state: "open", author_id: "user-ann", ..ListFilter::default() };
     let first = review.list(&mine, "", 1).await.unwrap();
     assert_eq!((titles(&first), first.counts), (vec!["four".to_string()], StateCounts { open: 2, merged: 0, closed: 1, draft: 0 }));
     let second = review.list(&mine, &first.next_cursor, 1).await.unwrap();
     assert_eq!((titles(&second), second.next_cursor.as_str()), (vec!["one".to_string()], ""));
     let every = review.list(&ListFilter::default(), "", 0).await.unwrap();
     assert_eq!((every.items.len(), every.counts), (5, StateCounts { open: 3, merged: 1, closed: 1, draft: 0 }));
-    let asked = ListFilter { reviewer_id: "player-bob", ..ListFilter::default() };
+    let asked = ListFilter { reviewer_id: "user-bob", ..ListFilter::default() };
     assert_eq!(titles(&review.list(&asked, "", 0).await.unwrap()), ["one"]);
 }
 
@@ -326,9 +326,9 @@ async fn the_review_ops_answer_the_rules_the_fake_keeps_as_their_errors() {
     let (open, closed, theirs) = {
         let mut state = fake.state.lock().unwrap();
         let reviews = &mut state.reviews;
-        let open = reviews.add("r1", A, MAIN, "open", "player-ann", "open");
-        let closed = reviews.add("r1", &"b".repeat(32), MAIN, "closed", "player-ann", "closed");
-        let theirs = reviews.add("r1", &"c".repeat(32), MAIN, "theirs", "player-bob", "open");
+        let open = reviews.add("r1", A, MAIN, "open", "user-ann", "open");
+        let closed = reviews.add("r1", &"b".repeat(32), MAIN, "closed", "user-ann", "closed");
+        let theirs = reviews.add("r1", &"c".repeat(32), MAIN, "theirs", "user-bob", "open");
         (open["id"].as_str().unwrap().to_string(), closed["id"].as_str().unwrap().to_string(), theirs["id"].as_str().unwrap().to_string())
     };
 
@@ -368,8 +368,8 @@ async fn a_merge_request_id_stays_one_path_segment() {
 }
 
 /// The caller of the fake's inbox and of its locks.
-const ANN: &str = "player-ann";
-const BOB: &str = "player-bob";
+const ANN: &str = "user-ann";
+const BOB: &str = "user-bob";
 
 fn lock(path: &str, owner_id: &str) -> serde_json::Value {
     json!({ "path": path, "owner_id": owner_id, "owner_handle": "", "locked_at": "2026-12-09T10:00:00Z" })
@@ -491,7 +491,7 @@ async fn mark_all_read_stamps_only_unread_rows_at_or_below_newest_that_the_filte
     let first_read = shown.items[0].read_at.clone();
     assert_eq!(after.items[1].read_at, first_read, "a row already read keeps its stamp");
     fake.state.lock().unwrap().reviews.caller_id = BOB.to_string();
-    assert_eq!(inbox.list(&InboxFilter::default(), "", 0).await.unwrap().unread, 1, "another player's row is not stamped");
+    assert_eq!(inbox.list(&InboxFilter::default(), "", 0).await.unwrap().unread, 1, "another user's row is not stamped");
 }
 
 #[tokio::test]
@@ -509,7 +509,7 @@ async fn the_inbox_answers_the_rules_the_module_keeps_as_their_errors() {
     assert!(matches!(inbox.mark_all_read("garbage", &all).await, Err(OpError::Invalid(_))));
     assert!(matches!(inbox.mark_read("not-a-uuid").await, Err(OpError::NotFound)));
     assert!(matches!(inbox.mark_read("ffffffff-ffff-4fff-8fff-ffffffffffff").await, Err(OpError::NotFound)));
-    assert!(matches!(inbox.mark_read(&bobs).await, Err(OpError::NotFound)), "another player's row is NotFound, never Forbidden");
+    assert!(matches!(inbox.mark_read(&bobs).await, Err(OpError::NotFound)), "another user's row is NotFound, never Forbidden");
     inbox.mark_read(&ours).await.unwrap();
     inbox.mark_read(&ours).await.unwrap();
     let read = inbox.list(&all, "", 0).await.unwrap();

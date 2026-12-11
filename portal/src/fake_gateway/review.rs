@@ -1,7 +1,7 @@
-//! The review player ops on the fake gateway, served from in-memory merge requests (`Reviews`): `POST
+//! The review user ops on the fake gateway, served from in-memory merge requests (`Reviews`): `POST
 //! /review/merge-requests/list` (`review.list`), `POST /review/merge-requests/open-counts` (`review.openCounts`, the
 //! caller reading the repositories of `lore.list`), `POST /review/merge-requests` (`review.create`) and `POST
-//! /review/merge-requests/{id}/...` for the eleven ops on one merge request. Every caller is `Reviews::caller_id`, named by its handle in `players`.
+//! /review/merge-requests/{id}/...` for the eleven ops on one merge request. Every caller is `Reviews::caller_id`, named by its handle in `users`.
 //! It keeps the rules a page shows (author only, open only, one open merge request per branch pair, a reply's root)
 //! in reviewapi's order and with its reason texts, a merge request of an `unreadable` repository not found, and the
 //! cap on a comment's or a viewed mark's file path, but not reviewapi's other bounds; cursors are plain offsets, any other cursor text Invalid with reviewapi's malformed-cursor reason.
@@ -22,10 +22,10 @@ pub(crate) const NOW: &str = "2026-12-10T12:00:00Z";
 
 /// The fake's merge requests, oldest first, each a `reviewapi::MergeRequest` object.
 pub(crate) struct Reviews {
-    /// The player id of every caller.
+    /// The user id of every caller.
     pub(crate) caller_id: String,
-    /// Every player the fake knows: (player id, handle).
-    pub(crate) players: Vec<(String, String)>,
+    /// Every user the fake knows: (user id, handle).
+    pub(crate) users: Vec<(String, String)>,
     pub(crate) merge_requests: Vec<Value>,
     /// Each merge request's `reviewapi::Reviewer` objects, by merge request id.
     pub(crate) reviewers: BTreeMap<String, Vec<Value>>,
@@ -45,10 +45,10 @@ pub(crate) struct Reviews {
 impl Default for Reviews {
     fn default() -> Reviews {
         Reviews {
-            caller_id: "player-ann".to_string(),
-            players: vec![
-                ("player-ann".to_string(), "Ann#1234".to_string()),
-                ("player-bob".to_string(), "Bob#5678".to_string()),
+            caller_id: "user-ann".to_string(),
+            users: vec![
+                ("user-ann".to_string(), "Ann#1234".to_string()),
+                ("user-bob".to_string(), "Bob#5678".to_string()),
             ],
             merge_requests: Vec::new(),
             reviewers: BTreeMap::new(),
@@ -162,8 +162,8 @@ impl Reviews {
         format!("00000000-0000-4000-8000-{:012x}", self.next_id)
     }
 
-    fn handle_of(&self, player_id: &str) -> String {
-        self.players.iter().find(|(id, _)| id == player_id).map(|(_, handle)| handle.clone()).unwrap_or_default()
+    fn handle_of(&self, user_id: &str) -> String {
+        self.users.iter().find(|(id, _)| id == user_id).map(|(_, handle)| handle.clone()).unwrap_or_default()
     }
 
     fn find(&mut self, id: &str) -> Result<&mut Value, (StatusCode, &'static str)> {
@@ -208,17 +208,17 @@ impl Reviews {
     fn named(&self, handles: &[String], author_id: &str, before: &[Value]) -> Result<Vec<Value>, (StatusCode, &'static str)> {
         let mut reviewers: Vec<Value> = Vec::new();
         for handle in handles {
-            let Some((player_id, handle)) = self.players.iter().find(|(_, h)| h == handle) else {
-                return Err((INVALID, "no player with that reviewer handle"));
+            let Some((user_id, handle)) = self.users.iter().find(|(_, h)| h == handle) else {
+                return Err((INVALID, "no user with that reviewer handle"));
             };
-            if player_id == author_id {
+            if user_id == author_id {
                 return Err((INVALID, "the author cannot be a reviewer"));
             }
-            if reviewers.iter().any(|r| r["user_id"] == player_id.as_str()) {
+            if reviewers.iter().any(|r| r["user_id"] == user_id.as_str()) {
                 return Err((INVALID, "a reviewer is named twice"));
             }
-            let state = before.iter().find(|r| r["user_id"] == player_id.as_str()).map_or("requested".into(), |r| r["state"].clone());
-            reviewers.push(json!({ "user_id": player_id, "handle": handle, "state": state }));
+            let state = before.iter().find(|r| r["user_id"] == user_id.as_str()).map_or("requested".into(), |r| r["state"].clone());
+            reviewers.push(json!({ "user_id": user_id, "handle": handle, "state": state }));
         }
         Ok(reviewers)
     }

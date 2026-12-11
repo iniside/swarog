@@ -10,7 +10,7 @@ use tonic::codegen::Bytes;
 use tonic::Code;
 
 use crate::fake_gateway::review::NOW;
-use crate::fake_issuer::{HANDLE, PLAYER_ID};
+use crate::fake_issuer::{HANDLE, USER_ID};
 use crate::lore::history::DIFF_CAP;
 use crate::merge_request_pages::tests::{change, encoded, escaped, fixture, sig_hex, tabs, Fixture, OTHER, REPO};
 
@@ -53,13 +53,13 @@ async fn setup() -> Fixture {
 }
 
 impl Fixture {
-    /// A top-level comment by the player on `mine`'s `file` at `line` of `side` at `revision`.
+    /// A top-level comment by the user on `mine`'s `file` at `line` of `side` at `revision`.
     fn line_comment(&self, body: &str, file: &str, line: i64, side: &str, revision: &str) {
         let mut state = self.gateway.state.lock().unwrap();
         let comments = state.reviews.comments.entry(self.mine.clone()).or_default();
         let id = format!("00000000-0000-4000-9000-{:012x}", comments.len() + 1);
         comments.push(json!({
-            "id": id, "author_id": PLAYER_ID, "author_handle": HANDLE, "body": body, "file": file, "line": line,
+            "id": id, "author_id": USER_ID, "author_handle": HANDLE, "body": body, "file": file, "line": line,
             "side": side, "revision": revision, "thread_root": "", "resolved": 0, "created_at": NOW,
         }));
     }

@@ -197,7 +197,7 @@ async fn render(portal: &Portal, session: &Session, tab: &'static str, cursor: &
             (Some(rows), listed.newest, Some(listed.unread), next)
         }
         Err(error) => {
-            tracing::warn!("the notifications of {} could not be read: {error}", session.player_id);
+            tracing::warn!("the notifications of {} could not be read: {error}", session.user_id);
             (None, String::new(), None, None)
         }
     };
@@ -261,7 +261,7 @@ async fn answered(portal: &Portal, session: &Session, tab: &'static str, sent: R
         OpError::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, Banner::err(format!("{doing} is unavailable right now. Try again later."))),
         OpError::Unauthorized | OpError::Failed(_) => return failed(portal, Some(session), &BrowseError::from(error)).await,
     };
-    tracing::warn!("{doing} for {} refused: {error}", session.player_id);
+    tracing::warn!("{doing} for {} refused: {error}", session.user_id);
     render(portal, session, tab, "", Some(banner), status).await
 }
 

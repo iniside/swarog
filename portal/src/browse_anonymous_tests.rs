@@ -25,7 +25,7 @@ use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_gateway::FakeGateway;
 use crate::fake_issuer::{
-    FakeIssuer, Faults, HANDLE, PLAYER_ID, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, REPO_DENIED,
+    FakeIssuer, Faults, HANDLE, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, REPO_DENIED, USER_ID,
     REPO_TOKEN_PREFIX,
 };
 use crate::limiter::LOGIN_BURST;
@@ -83,7 +83,7 @@ async fn portal(issuer: &FakeIssuer, fake: &FakeLore, anonymous: bool) -> (Route
     let expires = now + Duration::from_secs(900);
     let login = Login { access_token: issuer.mint_login(), refresh_token: None, expires };
     let id = random_token();
-    portal.sessions.insert(id.clone(), Session::new(PLAYER_ID.to_string(), HANDLE.to_string(), login), expires, now);
+    portal.sessions.insert(id.clone(), Session::new(USER_ID.to_string(), HANDLE.to_string(), login), expires, now);
     let app = router(portal.clone()).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
     (app, portal, id, fake_gateway)
 }
@@ -118,7 +118,7 @@ async fn an_anonymous_visitor_lists_only_the_public_repositories() {
     assert!(body.contains("shared-game") && body.contains("public-demo"), "{body}");
     assert!(!body.contains("private-tools"), "{body}");
     assert!(body.contains("<th>Visibility</th>"), "{body}");
-    // No player token, no review call: the Open merge requests cell of every row is a dash.
+    // No user token, no review call: the Open merge requests cell of every row is a dash.
     assert!(body.contains(r#"<th style="text-align: right">Open merge requests</th>"#), "{body}");
     assert_eq!(body.matches(r#"<td style="text-align: right"><span class="dim">—</span></td><td style="text-align: right">"#).count(), 2, "{body}");
     let calls = gateway.calls();
@@ -171,14 +171,14 @@ fn with_binary_file(fake: &FakeLore) {
     }
 }
 
-/// `hero.psd` locked in `repository` by `player-9`.
+/// `hero.psd` locked in `repository` by `user-9`.
 fn hero_lock(repository: &str) -> serde_json::Value {
     serde_json::json!({
         "repository": repository,
         "repository_name": "shared",
         "branch": "main",
         "path": "hero.psd",
-        "owner_id": "player-9",
+        "owner_id": "user-9",
         "owner_handle": "marta.k",
         "locked_at": null,
         "stale": false,

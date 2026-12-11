@@ -1,4 +1,4 @@
-//! The notification inbox ops (`api/notifications/api/src/lib.rs`, `notifications.Player`) as the signed-in user, on
+//! The notification inbox ops (`api/notifications/api/src/lib.rs`, `notifications.User`) as the signed-in user, on
 //! [`Gateway`]'s call path: `list`, `markRead` and `markAllRead`. There is no delete: the portal's policy has none.
 //! None is retried, though the ops are `#[retry_safe]`: the portal sends each call once.
 
@@ -72,7 +72,7 @@ impl Inbox<'_> {
         self.gateway.call("notifications/list", Some(self.bearer), &body).await
     }
 
-    /// Stamps notification `id` read (`notifications.markRead`); another player's row is NotFound.
+    /// Stamps notification `id` read (`notifications.markRead`); another user's row is NotFound.
     pub(crate) async fn mark_read(&self, id: &str) -> Result<(), OpError> {
         let path = format!("notifications/{}/read", encode_segment(id)?);
         self.gateway.send(&path, Some(self.bearer), &serde_json::json!({})).await.map(drop)

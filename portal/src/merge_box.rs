@@ -1,5 +1,5 @@
 //! The merge box at the foot of a merge request's Conversation page: its state from the merge request, its reviewers,
-//! whether the source merges into the target cleanly, and the locks other players hold on the source branch, with
+//! whether the source merges into the target cleanly, and the locks other users hold on the source branch, with
 //! the Lore client commands that merge it. Everything here is read; the portal never merges.
 
 use std::collections::HashSet;
@@ -150,7 +150,7 @@ async fn locks(portal: &Portal, session: &Session, token: &str, repository: &Rep
     let page: Result<LockPage, OpError> = portal.gateway.locks(Some(token), repository, source, "").await;
     match page {
         Ok(page) => {
-            let others = page.locks.into_iter().filter(|lock| !is_mine(lock, &session.player_id)).collect();
+            let others = page.locks.into_iter().filter(|lock| !is_mine(lock, &session.user_id)).collect();
             Some(Held { others, more: !page.next.is_empty(), whole_branch: false })
         }
         Err(error) => {

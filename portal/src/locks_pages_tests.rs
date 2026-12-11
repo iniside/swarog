@@ -21,7 +21,7 @@ use tower::ServiceExt as _;
 use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_gateway::{Call, FakeGateway};
-use crate::fake_issuer::{FakeIssuer, HANDLE, PLAYER_ID, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, REPO_DENIED};
+use crate::fake_issuer::{FakeIssuer, HANDLE, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, REPO_DENIED, USER_ID};
 use crate::lore::fake_lore::FakeLore;
 use crate::merge_request_pages::tests::{branch_hex, branch_id};
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
@@ -30,8 +30,8 @@ use crate::{router, Portal};
 const REPO: &str = "0123456789abcdef0123456789abcdef";
 /// A repository the one `lore.list` page does not hold.
 const OTHER: &str = "fedcba9876543210fedcba9876543210";
-const BOB: &str = "player-bob";
-/// An owner id no player account has: lore sends no handle for it.
+const BOB: &str = "user-bob";
+/// An owner id no user account has: lore sends no handle for it.
 const OPERATOR: &str = "operator-7";
 
 struct Fixture {
@@ -56,14 +56,14 @@ fn lock(path: &str, branch: &str, owner: (&str, &str), stale: bool) -> Value {
 }
 
 fn me() -> (&'static str, &'static str) {
-    (PLAYER_ID, HANDLE)
+    (USER_ID, HANDLE)
 }
 
 fn bob() -> (&'static str, &'static str) {
     (BOB, "Bob#5678")
 }
 
-/// The portal signed in as `PLAYER_ID` over a fake loreserver holding repository `REPO`, named `game`, with branch
+/// The portal signed in as `USER_ID` over a fake loreserver holding repository `REPO`, named `game`, with branch
 /// `main`, and a gateway whose `lore.locks` pages `locks`.
 async fn fixture(locks: Vec<Value>) -> Fixture {
     serve(locks, false).await
@@ -108,7 +108,7 @@ async fn serve(locks: Vec<Value>, public: bool) -> Fixture {
     let expires = now + Duration::from_secs(900);
     let login = Login { access_token: issuer.mint_login(), refresh_token: None, expires };
     let cookie = random_token();
-    let session = Session::new(PLAYER_ID.to_string(), HANDLE.to_string(), login);
+    let session = Session::new(USER_ID.to_string(), HANDLE.to_string(), login);
     portal.sessions.insert(cookie.clone(), session, expires, now);
     let app = router(portal).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
     Fixture { _issuer: issuer, app, cookie, gateway }
@@ -317,14 +317,14 @@ async fn only_a_stale_lock_carries_the_stale_badge() {
     assert!(page.contains(&format!(r#"<span class="ref">{}</span>"#, escaped("feature/x"))), "the row's branch: {page}");
 }
 
-/// A lock in repository `repository` (named `name`) on `path` of branch `branch`, held by the signed-in player.
+/// A lock in repository `repository` (named `name`) on `path` of branch `branch`, held by the signed-in user.
 fn held(repository: &str, name: &str, path: &str, branch: &str, stale: bool) -> Value {
     json!({
         "repository": repository,
         "repository_name": name,
         "branch": branch,
         "path": path,
-        "owner_id": PLAYER_ID,
+        "owner_id": USER_ID,
         "owner_handle": HANDLE,
         "locked_at": "2026-12-01T10:00:00Z",
         "stale": stale,
@@ -332,7 +332,7 @@ fn held(repository: &str, name: &str, path: &str, branch: &str, stale: bool) -> 
 }
 
 /// [`fixture`] whose loreserver also holds repository `OTHER` and branch `feature/x`, and whose review fake's caller
-/// is the signed-in player.
+/// is the signed-in user.
 async fn mine(locks: Vec<Value>) -> Fixture {
     let f = fixture(locks).await;
     {
@@ -341,7 +341,7 @@ async fn mine(locks: Vec<Value>) -> Fixture {
         let x = Branch { id: branch_id("feature/x"), name: "feature/x".to_string(), latest: Bytes::from_static(&[2; 32]), ..Default::default() };
         lore.branches.push(x);
     }
-    f.gateway.state.lock().unwrap().reviews.caller_id = PLAYER_ID.to_string();
+    f.gateway.state.lock().unwrap().reviews.caller_id = USER_ID.to_string();
     f
 }
 
@@ -385,8 +385,8 @@ async fn each_lock_shows_the_open_merge_request_from_its_branch_with_one_review_
         held(OTHER, "art", "Other.blend", "feature/x", true),
     ])
     .await;
-    let here = f.merge_request(REPO, "feature/x", "Game work", PLAYER_ID, "open");
-    let there = f.merge_request(OTHER, "feature/x", "Art work", PLAYER_ID, "open");
+    let here = f.merge_request(REPO, "feature/x", "Game work", USER_ID, "open");
+    let there = f.merge_request(OTHER, "feature/x", "Art work", USER_ID, "open");
     let (status, page) = f.page("/locks").await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(page.matches(&mr_link(REPO, &here, "Game work")).count(), 2, "{page}");
@@ -402,7 +402,7 @@ async fn each_lock_shows_the_open_merge_request_from_its_branch_with_one_review_
     let mut asked: Vec<(Value, Value, Value)> =
         lists.iter().map(|c| (c.body["author_id"].clone(), c.body["state"].clone(), c.body["repository"].clone())).collect();
     asked.sort_by_key(|a| a.1.to_string());
-    assert_eq!(asked, [(json!(PLAYER_ID), json!("draft"), json!("")), (json!(PLAYER_ID), json!("open"), json!(""))], "one list of the open ones, one of the drafts");
+    assert_eq!(asked, [(json!(USER_ID), json!("draft"), json!("")), (json!(USER_ID), json!("open"), json!(""))], "one list of the open ones, one of the drafts");
     assert_eq!(f.branch_lists(), [REPO, OTHER], "one listing per distinct repository");
     assert!(page.contains(r#"class="nav-item active" href="/locks""#), "{page}");
 }
@@ -410,7 +410,7 @@ async fn each_lock_shows_the_open_merge_request_from_its_branch_with_one_review_
 #[tokio::test]
 async fn a_lock_whose_branch_holds_only_a_draft_links_the_draft() {
     let f = mine(vec![held(REPO, "game", "Mine.umap", "feature/x", false)]).await;
-    let draft = f.merge_request(REPO, "feature/x", "Draft work", PLAYER_ID, "open");
+    let draft = f.merge_request(REPO, "feature/x", "Draft work", USER_ID, "open");
     f.gateway.state.lock().unwrap().reviews.merge_requests.iter_mut().find(|m| m["id"] == draft.as_str()).unwrap()["draft"] = json!(1);
     let (status, page) = f.page("/locks").await;
     assert_eq!(status, StatusCode::OK, "{page}");
@@ -422,7 +422,7 @@ async fn a_lock_whose_branch_holds_only_a_draft_links_the_draft() {
 async fn a_drafts_list_with_more_behind_it_shows_an_unmatched_lock_unknown_never_none() {
     let f = mine(vec![held(REPO, "game", "Main.umap", "main", false)]).await;
     for i in 0..=super::MERGE_REQUEST_PAGE {
-        let id = f.merge_request(OTHER, "feature/x", &format!("Art {i}"), PLAYER_ID, "open");
+        let id = f.merge_request(OTHER, "feature/x", &format!("Art {i}"), USER_ID, "open");
         f.gateway.state.lock().unwrap().reviews.merge_requests.iter_mut().find(|m| m["id"] == id.as_str()).unwrap()["draft"] = json!(1);
     }
     let (status, page) = f.page("/locks").await;
@@ -434,15 +434,15 @@ async fn a_drafts_list_with_more_behind_it_shows_an_unmatched_lock_unknown_never
 #[tokio::test]
 async fn a_lock_on_another_branch_or_repository_than_the_merge_request_shows_none() {
     let f = mine(vec![held(REPO, "game", "Main.umap", "main", false), held(OTHER, "art", "Other.blend", "feature/x", false)]).await;
-    f.merge_request(REPO, "feature/x", "Game work", PLAYER_ID, "open");
+    f.merge_request(REPO, "feature/x", "Game work", USER_ID, "open");
     f.merge_request(REPO, "main", "Not mine", BOB, "open");
-    f.merge_request(OTHER, "feature/x", "Closed", PLAYER_ID, "closed");
+    f.merge_request(OTHER, "feature/x", "Closed", USER_ID, "closed");
     let (status, page) = f.page("/locks").await;
     assert_eq!(status, StatusCode::OK, "{page}");
     rows(&page, &["Main.umap", "Other.blend"], &["Main.umap", "Other.blend"]);
     assert!(!page.contains("&#x2f;mr&#x2f;"), "{page}");
     assert_eq!(page.matches(r#"<span class="dim">None</span>"#).count(), 2, "{page}");
-    assert_eq!(f.branch_lists(), [REPO], "OTHER holds no open merge request of the player");
+    assert_eq!(f.branch_lists(), [REPO], "OTHER holds no open merge request of the user");
 }
 
 #[tokio::test]
@@ -458,7 +458,7 @@ async fn an_unavailable_locks_read_shows_locks_unknown_never_no_locks() {
 #[tokio::test]
 async fn a_failed_review_list_still_lists_the_locks_with_the_merge_request_unknown() {
     let f = mine(vec![held(REPO, "game", "Mine.umap", "feature/x", false)]).await;
-    f.merge_request(REPO, "feature/x", "Game work", PLAYER_ID, "open");
+    f.merge_request(REPO, "feature/x", "Game work", USER_ID, "open");
     f.gateway.state.lock().unwrap().review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
     let (status, page) = f.page("/locks").await;
     assert_eq!(status, StatusCode::OK, "{page}");
@@ -471,7 +471,7 @@ async fn a_failed_review_list_still_lists_the_locks_with_the_merge_request_unkno
 #[tokio::test]
 async fn a_failed_branch_listing_shows_the_merge_request_unknown_never_none() {
     let f = mine(vec![held(REPO, "game", "Mine.umap", "feature/x", false)]).await;
-    f.merge_request(REPO, "feature/x", "Game work", PLAYER_ID, "open");
+    f.merge_request(REPO, "feature/x", "Game work", USER_ID, "open");
     f.gateway.lore.state.lock().unwrap().refuse_method = Some(("BranchList", tonic::Code::Unavailable));
     let (status, page) = f.page("/locks").await;
     assert_eq!(status, StatusCode::OK, "{page}");
@@ -485,7 +485,7 @@ async fn a_failed_branch_listing_shows_the_merge_request_unknown_never_none() {
 async fn a_review_list_with_more_behind_it_shows_an_unmatched_lock_unknown_never_none() {
     let f = mine(vec![held(REPO, "game", "Main.umap", "main", false)]).await;
     for i in 0..=super::MERGE_REQUEST_PAGE {
-        f.merge_request(OTHER, "feature/x", &format!("Art {i}"), PLAYER_ID, "open");
+        f.merge_request(OTHER, "feature/x", &format!("Art {i}"), USER_ID, "open");
     }
     let (status, page) = f.page("/locks").await;
     assert_eq!(status, StatusCode::OK, "{page}");
@@ -497,8 +497,8 @@ async fn a_review_list_with_more_behind_it_shows_an_unmatched_lock_unknown_never
 #[tokio::test]
 async fn a_deleted_source_branch_in_a_full_listing_leaves_the_other_locks_of_the_repository_known() {
     let f = mine(vec![held(REPO, "game", "Mine.umap", "feature/x", false), held(REPO, "game", "Main.umap", "main", false)]).await;
-    let here = f.merge_request(REPO, "feature/x", "Game work", PLAYER_ID, "open");
-    f.merge_request(REPO, "gone", "Deleted branch", PLAYER_ID, "open");
+    let here = f.merge_request(REPO, "feature/x", "Game work", USER_ID, "open");
+    f.merge_request(REPO, "gone", "Deleted branch", USER_ID, "open");
     let (status, page) = f.page("/locks").await;
     assert_eq!(status, StatusCode::OK, "{page}");
     rows(&page, &["Mine.umap", "Main.umap"], &["Mine.umap", "Main.umap"]);
@@ -551,7 +551,7 @@ impl Fixture {
 #[tokio::test]
 async fn a_lock_on_a_branch_past_a_cut_listing_links_its_merge_request_with_one_read_by_id() {
     let f = mine(vec![held(REPO, "game", "Mine.umap", "feature/x", false)]).await;
-    let here = f.merge_request(REPO, "feature/x", "Game work", PLAYER_ID, "open");
+    let here = f.merge_request(REPO, "feature/x", "Game work", USER_ID, "open");
     f.cut_before_x();
     let (status, page) = f.page("/locks").await;
     assert_eq!(status, StatusCode::OK, "{page}");
@@ -564,7 +564,7 @@ async fn a_lock_on_a_branch_past_a_cut_listing_links_its_merge_request_with_one_
 #[tokio::test]
 async fn a_refused_read_past_a_cut_listing_shows_the_merge_request_unknown_never_none_and_is_not_retried() {
     let f = mine(vec![held(REPO, "game", "Mine.umap", "feature/x", false)]).await;
-    f.merge_request(REPO, "feature/x", "Game work", PLAYER_ID, "open");
+    f.merge_request(REPO, "feature/x", "Game work", USER_ID, "open");
     f.cut_before_x();
     f.gateway.lore.state.lock().unwrap().refuse_method = Some(("BranchGet", tonic::Code::Unavailable));
     let (status, page) = f.page("/locks").await;

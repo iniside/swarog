@@ -1,4 +1,4 @@
-//! The review player ops (`api/review/api/src/lib.rs`, `review.Player`): every op a `POST /review/merge-requests...`
+//! The review user ops (`api/review/api/src/lib.rs`, `review.User`): every op a `POST /review/merge-requests...`
 //! as the signed-in user, on [`Gateway`]'s call path. None is retried: a replayed write could undo a newer one.
 
 use serde::{Deserialize, Deserializer};

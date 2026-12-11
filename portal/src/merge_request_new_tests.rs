@@ -147,7 +147,7 @@ async fn an_unknown_reviewer_is_a_banner_over_the_values_sent() {
     let form = format!("base=main&head={}&title=Kept+title&description=Kept+text&draft=1&reviewers={}", encoded("feature/new"), encoded("Nobody#0000"));
     let (status, location, body) = f.create(&form).await;
     assert_eq!((status, location), (StatusCode::BAD_REQUEST, None), "{body}");
-    assert!(body.contains("No player with that reviewer handle."), "{body}");
+    assert!(body.contains("No user with that reviewer handle."), "{body}");
     assert!(!body.contains("See the open merge requests"), "{body}");
     assert!(body.contains(r#"value="Kept title""#) && body.contains(">Kept text</textarea>"), "{body}");
     assert!(body.contains(r#"value="Nobody#0000""#) && body.contains(r#"value="1" checked"#), "{body}");
