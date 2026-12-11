@@ -8,7 +8,7 @@
 //! (`client_directory_rpc`). The grant crosses accounts-svc's authz stub to authz-svc
 //! (`audience_access` and `resource_access` for a `Client` principal). The client delete crosses
 //! the durable plane: accounts-svc emits `client.deleted`, authz-svc tombstones the client and the
-//! shared `player-purge` fire sweeps its rows. The monolith runs the same pass on its own router,
+//! shared `user-purge` fire sweeps its rows. The monolith runs the same pass on its own router,
 //! every call in-process.
 //!
 //! - [CC1] a confidential client created through the portal with only `client_credentials` (its
@@ -27,7 +27,7 @@
 //! - [CC3] a second such client, holding no role -> 400 `access_denied` and no token.
 //! - [CC4] deleting [CC1]'s client from its row menu on the clients page (the [TK4] path) -> 303
 //!   `Client deleted`, its row gone and ONE `client.deleted` naming it; authz plants its
-//!   `purged_clients` tombstone and a forced `player-purge` fire stamps it swept (the [DL15]
+//!   `purged_clients` tombstone and a forced `user-purge` fire stamps it swept (the [DL15]
 //!   polling shape); its global role row is gone while a survivor client's global role on the same
 //!   kind and role, seeded by SQL, stays, so a sweep by kind or role fails; authz's tombstone and
 //!   sweep cursors are at or past the event and the first purge fire after it; and its
@@ -203,7 +203,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let sweep = cursor_at_or_past(pool, "authz.purge-on-scheduler.v1", &fire).await;
     let (refused_code, refused) = grant(ctx, front, &service, ("audience", PROOF_LORE_AUDIENCE)).await?;
     p.check(
-        &format!("[CC4{tag}] deleting the client through the portal -> 303, its row gone and ONE client.deleted; authz tombstones it, the forced player-purge fire sweeps its global role while a survivor client's stays, both cursors advanced; its credentials -> 401 invalid_client"),
+        &format!("[CC4{tag}] deleting the client through the portal -> 303, its row gone and ONE client.deleted; authz tombstones it, the forced user-purge fire sweeps its global role while a survivor client's stays, both cursors advanced; its credentials -> 401 invalid_client"),
         deleted == (303, "Client deleted".to_string())
             && held == 0
             && events.len() == 1

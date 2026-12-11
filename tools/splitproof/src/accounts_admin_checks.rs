@@ -9,7 +9,7 @@ use crate::characters_admin_checks::{attr, attr_values, cut, table, text};
 use crate::accounts_token_checks::until_refused;
 use crate::{accounts_me, extract_form_fields, pass_nonce, post_json, Ctx, Proof};
 
-/// One login of the pass's player: its bearer, its refresh token and the refresh family both
+/// One login of the pass's user: its bearer, its refresh token and the refresh family both
 /// belong to, as `accounts.refresh_tokens` holds it.
 struct Login {
     token: String,
@@ -23,11 +23,11 @@ type Button = (String, BTreeMap<String, String>);
 /// The accounts provider's two session writes, Revoke (one session, a `Then::Invoke` row button
 /// on the Active sessions panel) and Revoke all (a `Then::Confirm` panel tool whose modal accounts
 /// prepares), drawn and posted through the portal that `admin` holds a session on, over one
-/// pass-registered player with three logins (register and two logins, each its own refresh
+/// pass-registered user with three logins (register and two logins, each its own refresh
 /// family). In the split the portal is admin-svc: the panel and its row actions, the prepared
 /// modal and both invokes are built or run in accounts-svc and reach admin-svc only through its
 /// `accounts` peer over `cp.*`; the effect is read where accounts keeps it (the family's rows in
-/// `accounts.refresh_tokens` and `accounts.token_families`) and as a player meets it (the revoked
+/// `accounts.refresh_tokens` and `accounts.token_families`) and as a user meets it (the revoked
 /// refresh token answers 401 at `/accounts/refresh`; the revoked bearer answers 401 at
 /// `/accounts/me` within `REFUSAL_BOUND` of the revoke, once the gateway's next `token_state`
 /// pull brings the revocation).
@@ -73,16 +73,16 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     if want.len() != 3 || held != want {
         bail!("fixture: {pid} holds families {held:?}, expected three distinct {want:?}");
     }
-    let entity = format!("player:{pid}");
-    let entity_q = format!("player%3A{pid}");
+    let entity = format!("user:{pid}");
+    let entity_q = format!("user%3A{pid}");
 
-    // [AR1] the player's Profile tab slots the Active sessions panel; the panel draws one row
+    // [AR1] the user's Profile tab slots the Active sessions panel; the panel draws one row
     // per family with meta 3, each row's Revoke an enabled button posting revoke-session bound
-    // to the player and that row's family, and the Revoke all tool opens the player's
+    // to the user and that row's family, and the Revoke all tool opens the user's
     // revoke-all modal. Nothing on the panel is drawn refused.
     let sessions_url = format!("/admin/_panel/accounts/sessions?entity={entity_q}");
     let revoke_all_url = format!("/admin/_action/accounts/revoke-all?entity={entity_q}");
-    let (page_code, page) = fetch(admin, &format!("{front}/admin/e/player/{pid}?tab=profile")).await?;
+    let (page_code, page) = fetch(admin, &format!("{front}/admin/e/user/{pid}?tab=profile")).await?;
     let slot = attr_values(&page, "hx-get").contains(&sessions_url);
     let (s_code, s_body) = fetch(admin, &format!("{front}{sessions_url}")).await?;
     let buttons = row_buttons(&s_body);
@@ -192,8 +192,8 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let (ar3_ok, ar3_detail) = ar3.unwrap_or_else(|e| (false, format!("{e:#}")));
     p.check(&format!("[AR3{tag}] a repeated portal Revoke of the ended session is NoOp"), ar3_ok, ar3_detail);
 
-    // [AR4] Revoke all: the prepared modal names the player's handle and counts its two live
-    // sessions; confirmed, it answers "All sessions revoked", the player holds no family, and
+    // [AR4] Revoke all: the prepared modal names the user's handle and counts its two live
+    // sessions; confirmed, it answers "All sessions revoked", the user holds no family, and
     // A's and C's refresh tokens and bearers answer 401.
     let title = format!("Revoke all sessions of {handle}?");
     let ar4 = async {
@@ -223,34 +223,34 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     .await;
     let (ar4_ok, ar4_detail) = ar4.unwrap_or_else(|e| (false, format!("{e:#}")));
     p.check(
-        &format!("[AR4{tag}] portal Revoke all names the player, counts 2 sessions and ends every one of them"),
+        &format!("[AR4{tag}] portal Revoke all names the user, counts 2 sessions and ends every one of them"),
         ar4_ok,
         ar4_detail,
     );
 
     // [AR5] Revoke all again through a fresh modal: it counts 0 sessions and answers NoOp
-    // "The player has no sessions"; the player still holds no family.
+    // "The user has no sessions"; the user still holds no family.
     let ar5 = async {
         let (modal_title, impact, second) = revoke_all(admin, front, &revoke_all_url).await?;
         let left = families(pool, &pid).await?;
         let ok = modal_title == title
             && impact.as_deref() == Some("0")
-            && second == (303, "The player has no sessions".to_string())
+            && second == (303, "The user has no sessions".to_string())
             && left.is_empty();
         anyhow::Ok((ok, format!("modal_title={modal_title:?} impact={impact:?} repeat={second:?} families_left={left:?}")))
     }
     .await;
     let (ar5_ok, ar5_detail) = ar5.unwrap_or_else(|e| (false, format!("{e:#}")));
-    p.check(&format!("[AR5{tag}] a repeated portal Revoke all is NoOp over a player with no sessions"), ar5_ok, ar5_detail);
+    p.check(&format!("[AR5{tag}] a repeated portal Revoke all is NoOp over a user with no sessions"), ar5_ok, ar5_detail);
     Ok(())
 }
 
-/// One register or login through the front door: (player id, the login). The family is read
+/// One register or login through the front door: (user id, the login). The family is read
 /// off the refresh token's row, so a call that minted no family fails the fixture.
 async fn session(ctx: &Ctx, pool: &PgPool, front: &str, path: &str, body: serde_json::Value) -> Result<(String, Login)> {
     let (code, got) = post_json(ctx, &format!("{front}{path}"), body).await?;
     let field = |k: &str| got.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
-    let (pid, token, refresh) = (field("player_id"), field("token"), field("refresh_token"));
+    let (pid, token, refresh) = (field("user_id"), field("token"), field("refresh_token"));
     if !(200..300).contains(&code) || pid.is_empty() || token.is_empty() || refresh.is_empty() {
         bail!("fixture: {path} -> {code} {got}");
     }
@@ -275,18 +275,18 @@ async fn rows_of(pool: &PgPool, family: &str) -> Result<i64> {
     .context("count a family's rows")
 }
 
-/// The families of a player, by its family rows or any refresh token, sorted.
+/// The families of a user, by its family rows or any refresh token, sorted.
 async fn families(pool: &PgPool, pid: &str) -> Result<Vec<String>> {
     sqlx::query_scalar(
-        "SELECT family_id::text FROM accounts.refresh_tokens WHERE player_id::text = $1 \
+        "SELECT family_id::text FROM accounts.refresh_tokens WHERE user_id::text = $1 \
          UNION \
-         SELECT id::text FROM accounts.token_families WHERE player_id::text = $1 \
+         SELECT id::text FROM accounts.token_families WHERE user_id::text = $1 \
          ORDER BY 1",
     )
     .bind(pid)
     .fetch_all(pool)
     .await
-    .context("read a player's families")
+    .context("read a user's families")
 }
 
 /// One POST of `fields` to `accounts/{action}` as the browser posts it, then the PRG's `Location`

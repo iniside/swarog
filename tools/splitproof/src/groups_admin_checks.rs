@@ -2,7 +2,7 @@ use anyhow::{bail, Context, Result};
 use sqlx::PgPool;
 
 use crate::characters_admin_checks::{attr, attr_values, cut, get, table, text};
-use crate::{create_group, extract_form_fields, friends_call, friends_player, membership_row, pass_nonce, Ctx, Proof};
+use crate::{create_group, extract_form_fields, friends_call, friends_user, membership_row, pass_nonce, Ctx, Proof};
 
 /// One drawn Groups row: (group cell raw html, role cell raw html, members text, every
 /// `hx-get` the row carries).
@@ -11,14 +11,14 @@ type Drawn = (String, String, String, Vec<String>);
 /// One drawn row for a failure detail: (group text, href, role text, members, hx-gets).
 type Shown = (String, Vec<String>, String, String, Vec<String>);
 
-/// The groups provider's Groups tab on the player entity page, its count, the `group` entity
+/// The groups provider's Groups tab on the user entity page, its count, the `group` entity
 /// page's header and the operator's `membership.promote`, drawn and posted through the portal
-/// that `admin` holds a session on, over two pass-minted players: A creates the open group G
+/// that `admin` holds a session on, over two pass-minted users: A creates the open group G
 /// and the request-policy group R, B joins G (a member row) and asks to join R (a requested
 /// row). In the split the portal is admin-svc: the tab panel, its count, the group kind and its
 /// header, the promote's prepared modal (whose body names B through groups-svc's `accounts`
 /// directory) and the invoke itself are all built in groups-svc and reach admin-svc only
-/// through its `groups` peer. The memberships are made through the public player API, as the
+/// through its `groups` peer. The memberships are made through the public user API, as the
 /// groups pass ([GR1]/[GR2]) makes them.
 ///
 /// Break run (a full splitproof run, then reverted):
@@ -35,8 +35,8 @@ pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &
 
 async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
     let nonce = pass_nonce(tag);
-    let a = friends_player(ctx, front, &format!("ga-a-{nonce}@test.local"), &format!("GaA{nonce}")).await?;
-    let b = friends_player(ctx, front, &format!("ga-b-{nonce}@test.local"), &format!("GaB{nonce}")).await?;
+    let a = friends_user(ctx, front, &format!("ga-a-{nonce}@test.local"), &format!("GaA{nonce}")).await?;
+    let b = friends_user(ctx, front, &format!("ga-b-{nonce}@test.local"), &format!("GaB{nonce}")).await?;
     let g_name = format!("GaOpen{nonce}");
     let r_name = format!("GaReq{nonce}");
     let (g_code, g) = create_group(ctx, front, &a.token, &g_name, "open").await?;
@@ -60,7 +60,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     }
     // The rows as the DB holds them: the tab must draw exactly these two for B.
     for (group, want) in [(&g, ("member", "member")), (&r, ("requested", ""))] {
-        let row = membership_row(pool, group, &b.player_id).await;
+        let row = membership_row(pool, group, &b.user_id).await;
         let ok = match &row {
             Some((state, role)) => state == want.0 && (want.1.is_empty() || role == want.1),
             None => false,
@@ -72,10 +72,10 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
 
     // [GA1] B's entity page slots the Groups tab panel and its count; the panel draws G's row
     // with the name linked to the group's entity page, role member, 2 members and the Promote
-    // row action bound to player B and item G.
-    let want = |kind: &str| format!("/admin/_panel/groups/{kind}?entity=player%3A{}", b.player_id);
-    let promote_url = format!("/admin/_action/groups/membership.promote?entity=player%3A{}&item={g}", b.player_id);
-    let (page_code, page) = get(admin, &format!("{front}/admin/e/player/{}?tab=groups", b.player_id)).await?;
+    // row action bound to user B and item G.
+    let want = |kind: &str| format!("/admin/_panel/groups/{kind}?entity=user%3A{}", b.user_id);
+    let promote_url = format!("/admin/_action/groups/membership.promote?entity=user%3A{}&item={g}", b.user_id);
+    let (page_code, page) = get(admin, &format!("{front}/admin/e/user/{}?tab=groups", b.user_id)).await?;
     let hx = attr_values(&page, "hx-get");
     let slot = hx.iter().any(|u| *u == want("groups"));
     let count_slot = hx.iter().any(|u| *u == want("tab.count"));
@@ -107,17 +107,17 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let noop_toast = format!("{} was already an admin of {g_name}", b.handle);
     let ga2 = async {
         let (first_modal, first) = promote(admin, front, &promote_url).await?;
-        let promoted = membership_row(pool, &g, &b.player_id).await;
+        let promoted = membership_row(pool, &g, &b.user_id).await;
         // (role_changed rows naming the operator promote of B to admin in G, all role_changed
         // rows in G): the first must be exactly 1; the second says why a mismatch occurred.
-        let events_sql = "SELECT count(*) FILTER (WHERE payload->>'player_id' = $2 AND payload->>'role' = 'admin' \
+        let events_sql = "SELECT count(*) FILTER (WHERE payload->>'user_id' = $2 AND payload->>'role' = 'admin' \
                           AND payload->>'actor_kind' = 'operator'), count(*) \
                           FROM asyncevents.events WHERE topic = 'group.role_changed' AND payload->>'group_id' = $1";
         let events_after_first: (i64, i64) =
-            sqlx::query_as(events_sql).bind(&g).bind(&b.player_id).fetch_one(pool).await.context("count role_changed")?;
+            sqlx::query_as(events_sql).bind(&g).bind(&b.user_id).fetch_one(pool).await.context("count role_changed")?;
         let (second_modal, second) = promote(admin, front, &promote_url).await?;
         let events_after_repeat: (i64, i64) =
-            sqlx::query_as(events_sql).bind(&g).bind(&b.player_id).fetch_one(pool).await.context("count role_changed")?;
+            sqlx::query_as(events_sql).bind(&g).bind(&b.user_id).fetch_one(pool).await.context("count role_changed")?;
         let ok = first_modal == modal_body
             && second_modal == modal_body
             && first.0 == 303
@@ -138,7 +138,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     .await;
     let (ga2_ok, ga2_detail) = ga2.unwrap_or_else(|e| (false, format!("{e:#}")));
     p.check(
-        &format!("[GA2{tag}] portal promote names the player and group, makes the row admin with one role_changed, and a repeat is NoOp"),
+        &format!("[GA2{tag}] portal promote names the user and group, makes the row admin with one role_changed, and a repeat is NoOp"),
         ga2_ok,
         ga2_detail,
     );

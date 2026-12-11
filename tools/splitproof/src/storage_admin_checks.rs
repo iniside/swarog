@@ -3,21 +3,21 @@ use sqlx::PgPool;
 
 use crate::apikeys_admin_checks::patient;
 use crate::characters_admin_checks::{attr, attr_values, cut, get, table, text};
-use crate::{extract_form_fields, friends_call, friends_player, pass_nonce, Ctx, Proof};
+use crate::{extract_form_fields, friends_call, friends_user, pass_nonce, Ctx, Proof};
 
 /// The banner the Cloud saves tab draws, verbatim from `modules/storage/src/admin.rs`
 /// `READONLY_TEXT` (the mockup's pages-core.js:160).
 const READONLY_TEXT: &str =
     "Read-only: storage exposes saves for inspection; edits and deletes are not remotely supported.";
 
-/// The storage provider's Cloud saves tab on the player entity page, the absence of any
-/// download or Delete control on it and on the player row menu, and the dashboard's "Cloud
+/// The storage provider's Cloud saves tab on the user entity page, the absence of any
+/// download or Delete control on it and on the user row menu, and the dashboard's "Cloud
 /// saves used" tile, drawn and posted through the portal that `admin` holds a session on, over
-/// one pass-minted player B who writes `saves/slot-1` through the public player API. In the
+/// one pass-minted user B who writes `saves/slot-1` through the public user API. In the
 /// split the portal is admin-svc: the storage manifest (tab and tile), the tab panel and the
 /// tile are all built in storage-svc and reach admin-svc only through its `storage` peer.
 ///
-/// "Storage purges pending" is not checked here: it shows only between a player's deletion and
+/// "Storage purges pending" is not checked here: it shows only between a user's deletion and
 /// the next purge sweep, so a portal read races the sweep; `modules/storage/src/admin_tests.rs`
 /// proves it over the live tables instead.
 ///
@@ -35,7 +35,7 @@ pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &
 
 async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
     let nonce = pass_nonce(tag);
-    let b = friends_player(ctx, front, &format!("sa-b-{nonce}@test.local"), &format!("SaB{nonce}")).await?;
+    let b = friends_user(ctx, front, &format!("sa-b-{nonce}@test.local"), &format!("SaB{nonce}")).await?;
     let (put_code, put_body) = friends_call(
         ctx,
         front,
@@ -52,7 +52,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
         sqlx::query_scalar::<_, i64>(
             "SELECT version FROM storage.objects WHERE owner_id = $1::uuid AND collection = 'saves' AND key = 'slot-1'",
         )
-        .bind(&b.player_id)
+        .bind(&b.user_id)
         .fetch_optional(pool)
         .await
         .context("read B's saves/slot-1")
@@ -64,8 +64,8 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     // [SA1] B's entity page draws the Cloud saves tab with its lock and slots the tab panel;
     // the panel is read-only with the banner and draws exactly B's one object: slot
     // saves/slot-1, version v1 and a size.
-    let panel_url = format!("/admin/_panel/storage/saves?entity=player%3A{}", b.player_id);
-    let (page_code, page) = get(admin, &format!("{front}/admin/e/player/{}?tab=saves", b.player_id)).await?;
+    let panel_url = format!("/admin/_panel/storage/saves?entity=user%3A{}", b.user_id);
+    let (page_code, page) = get(admin, &format!("{front}/admin/e/user/{}?tab=saves", b.user_id)).await?;
     let tab = tab_button(&page, "Cloud saves");
     let tab_lock = tab.as_deref().is_some_and(|t| t.contains(r#"title="read-only""#));
     let slot = attr_values(&page, "hx-get").contains(&panel_url);
@@ -102,7 +102,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     );
 
     // [SA2] storage draws no control: the panel has no Download all, Delete or row download
-    // button, the player row menu has no "Download cloud saves" item, neither declares a refused
+    // button, the user row menu has no "Download cloud saves" item, neither declares a refused
     // action of the storage module nor wires any /admin/_action/storage/ request, both were
     // loaded (not an error state or a missing peer), a direct POST of the removed
     // storage/save.download is the portal's 404, and B's object is untouched.
@@ -116,7 +116,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
         && !panel_text.contains("Delete")
         && storage_actions(&s_body).is_empty()
         && !named_control(&s_body);
-    let (menu_code, menu) = get(admin, &format!("{front}/admin/_menu/player/{}", b.player_id)).await?;
+    let (menu_code, menu) = get(admin, &format!("{front}/admin/_menu/user/{}", b.user_id)).await?;
     let menu_refused = refused(&menu);
     // Loaded, not just absent: a failed provider call is still served 200 as an error state, and
     // a missing storage peer leaves no menu item, so absence alone passes vacuously.
@@ -138,7 +138,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let post_text = text(&r.text().await.unwrap_or_default());
     let after = version().await?;
     p.check(
-        &format!("[SA2{tag}] storage draws no download or Delete control on the tab or the player row menu"),
+        &format!("[SA2{tag}] storage draws no download or Delete control on the tab or the user row menu"),
         s_code == 200
             && panel_loaded
             && panel_ok

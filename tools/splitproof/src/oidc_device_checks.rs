@@ -29,9 +29,9 @@
 //!   lifetime and the session's `csrf_token`.
 //! - [DG5] `/device/approve` with a csrf that is not the session's, and with none -> exactly 403 "This
 //!   page expired" and the code stays pending (once-wrong: the `ct_eq` of `decide` in `web/device.rs`); with the
-//!   confirm screen's csrf -> 200 "is connected" and the row approved for the player.
+//!   confirm screen's csrf -> 200 "is connected" and the row approved for the user.
 //! - [DG6] the next on-time poll -> 200 with a Bearer JWT, a refresh token, an id_token and scope
-//!   `openid`; `/accounts/me` accepts the bearer as the player, and the row's `family_id` is the token's
+//!   `openid`; `/accounts/me` accepts the bearer as the user, and the row's `family_id` is the token's
 //!   `sid`.
 //! - [DG7] a second code, denied on its confirm screen -> 200 "Device not connected", the row denied,
 //!   and its poll -> 400 `access_denied` (once-wrong: the status check, as [DG2]).
@@ -139,12 +139,12 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
         bail!("fixture: [DG1] issued no code pair");
     }
 
-    // The player, registered over the op path; the browser signs in with the same password.
+    // The user, registered over the op path; the browser signs in with the same password.
     let email = format!("dg-{nonce}@test.local");
     let password = format!("pw-{nonce}");
     let register = serde_json::json!({ "email": email, "password": password, "displayName": "DgA", "clientId": accountsapi::DEV_GAME_CLIENT_ID });
     let (reg_code, reg) = post_json(ctx, &format!("{front}/accounts/register"), register).await?;
-    let pid = s(&reg, "player_id");
+    let pid = s(&reg, "user_id");
     if !(200..300).contains(&reg_code) || pid.is_empty() {
         bail!("fixture: /accounts/register -> {reg_code} {reg}");
     }
@@ -231,15 +231,15 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let approved = browser.decide(APPROVE, &first.user_code, Some(&csrf)).await?;
     let row5 = device_row(pool, &first.device_code).await?;
     p.check(
-        &format!("[DG5{tag}] /device/approve with a csrf not the session's or none -> exactly 403, the code still pending; with the confirm screen's -> 200 connected, the row approved for the player"),
+        &format!("[DG5{tag}] /device/approve with a csrf not the session's or none -> exactly 403, the code still pending; with the confirm screen's -> 200 connected, the row approved for the user"),
         forged.status == 403
             && forged.body.contains("This page expired")
             && missing.status == 403
             && missing.body.contains("This page expired")
-            && row5a.as_ref().is_some_and(|r| r.status == "pending" && r.player_id.is_none())
+            && row5a.as_ref().is_some_and(|r| r.status == "pending" && r.user_id.is_none())
             && approved.status == 200
             && approved.body.contains("is connected")
-            && row5.as_ref().is_some_and(|r| r.status == "approved" && r.player_id.as_deref() == Some(pid.as_str())),
+            && row5.as_ref().is_some_and(|r| r.status == "approved" && r.user_id.as_deref() == Some(pid.as_str())),
         format!(
             "forged={} missing={} after_refused={row5a:?} approve={} connected={} row={row5:?}",
             forged.status,
@@ -257,7 +257,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let sid = s(&jwt_parts(&access).1, "sid");
     let row6 = device_row(pool, &first.device_code).await?;
     p.check(
-        &format!("[DG6{tag}] the on-time poll of the approved device_code -> 200 Bearer JWT, refresh, id_token, scope openid; /accounts/me accepts it as the player; the row's family is the token's sid"),
+        &format!("[DG6{tag}] the on-time poll of the approved device_code -> 200 Bearer JWT, refresh, id_token, scope openid; /accounts/me accepts it as the user; the row's family is the token's sid"),
         c6 == 200
             && s(&t6, "token_type") == "Bearer"
             && access.split('.').count() == 3
@@ -265,7 +265,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
             && !s(&t6, "id_token").is_empty()
             && s(&t6, "scope") == "openid"
             && me_code == 200
-            && s(&me, "player_id") == pid
+            && s(&me, "user_id") == pid
             && !sid.is_empty()
             && row6.as_ref().is_some_and(|r| r.family_id.as_deref() == Some(sid.as_str())),
         format!(
@@ -274,7 +274,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
             !refresh.is_empty(),
             !s(&t6, "id_token").is_empty(),
             s(&t6, "scope"),
-            s(&me, "player_id")
+            s(&me, "user_id")
         ),
     );
 
@@ -430,7 +430,7 @@ struct DeviceRow {
     interval_secs: i32,
     requested_ip: String,
     user_agent: Option<String>,
-    player_id: Option<String>,
+    user_id: Option<String>,
     polled: bool,
     family_id: Option<String>,
 }
@@ -443,19 +443,19 @@ fn digest(device_code: &str) -> Vec<u8> {
 async fn device_row(pool: &PgPool, device_code: &str) -> Result<Option<DeviceRow>> {
     type Row = (String, i32, String, Option<String>, Option<String>, bool, Option<String>);
     let row: Option<Row> = sqlx::query_as(
-        "SELECT status, interval_secs, requested_ip, user_agent, player_id::text, last_polled_at IS NOT NULL, family_id::text \
+        "SELECT status, interval_secs, requested_ip, user_agent, user_id::text, last_polled_at IS NOT NULL, family_id::text \
            FROM accounts.device_codes WHERE device_code_digest = $1",
     )
     .bind(digest(device_code))
     .fetch_optional(pool)
     .await
     .context("read a device code row")?;
-    Ok(row.map(|(status, interval_secs, requested_ip, user_agent, player_id, polled, family_id)| DeviceRow {
+    Ok(row.map(|(status, interval_secs, requested_ip, user_agent, user_id, polled, family_id)| DeviceRow {
         status,
         interval_secs,
         requested_ip,
         user_agent,
-        player_id,
+        user_id,
         polled,
         family_id,
     }))

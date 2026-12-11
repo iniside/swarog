@@ -9,11 +9,11 @@
 //! whose audience is `PROOF_LORE_LOGIN_AUDIENCE`), the token exchanged from it for one repository
 //! (audience `PROOF_LORE_AUDIENCE`) or a service token.
 //!
-//! - [LU1] Register with the login token while the player holds no global `create-repo` ->
-//!   PERMISSION_DENIED and no `lore.repositories` row. The same player is granted the creator role
+//! - [LU1] Register with the login token while the user holds no global `create-repo` ->
+//!   PERMISSION_DENIED and no `lore.repositories` row. The same user is granted the creator role
 //!   only after this, so the refusal is the missing action, not another fault.
-//! - [LU2] with lore's creator role as the player's global role: Register -> OK, the row granted and
-//!   registered by the player, authz holding the player's creator grant on the repository; the
+//! - [LU2] with lore's creator role as the user's global role: Register -> OK, the row granted and
+//!   registered by the user, authz holding the user's creator grant on the repository; the
 //!   repeat under the same name -> OK; another name -> ALREADY_EXISTS, the stored name unchanged.
 //! - [LU3] List with the login token streams the repository exactly once, with `read` and `owner`.
 //! - [LU4] the login token exchanged at `/token` for the repository's resource URL -> 200, `aud`
@@ -28,24 +28,24 @@
 //!   the repository's grants gone. The
 //!   exchanged token's audience is lore's resource server's, so this is the check that fails when
 //!   lore stops accepting `LORE_AUDIENCE`.
-//! - [LU6] with the exchanged token: UserGet for the player and a uuid naming nobody -> exactly the
-//!   player (`id` its uuid, `username` its handle, `display_name` its display name); UserFind by that
+//! - [LU6] with the exchanged token: UserGet for the user and a uuid naming nobody -> exactly the
+//!   user (`id` its uuid, `username` its handle, `display_name` its display name); UserFind by that
 //!   handle -> the same user; UserFind by display name -> nobody.
 //! - [LU7] Register of a fresh id with an empty `authorization` (what a Lore server forwards for a
-//!   caller without one) and with the player's `swarog`-audience login token -> UNAUTHENTICATED both,
+//!   caller without one) and with the user's `swarog`-audience login token -> UNAUTHENTICATED both,
 //!   no row, and the two refusals' messages differ, so the swarog-audience token was refused after
-//!   it was read, not as a missing one. The player holds the global creator role here, so an
+//!   it was read, not as a missing one. The user holds the global creator role here, so an
 //!   accepted token would register.
 //! - [LU8] a confidential client created through the portal with `client_credentials` and the default
 //!   audience `PROOF_LORE_AUDIENCE`, holding the global creator role: its grant naming no target -> 200,
 //!   a service token for that audience with `root_domains` `[PROOF_LORE_ROOT_DOMAINS]`; Register with it
 //!   -> OK, the row registered by `client:<id>` and granted; Unregister with it -> OK, the row gone.
 //! - [LU0] / [LU0m] report only a fault no check records: a transport error, a failed database
-//!   read or write, or a fixture (a client, the player, a login token) missing.
+//!   read or write, or a fixture (a client, the user, a login token) missing.
 //!
 //! At its end the pass deletes every global role, repository grant and `lore.repositories` row it
 //! made, whatever failed, running every delete and reporting all their errors. It leaves behind its
-//! two OIDC clients (the Lore CLI login client and the service client), its player, and the two
+//! two OIDC clients (the Lore CLI login client and the service client), its user, and the two
 //! `authz.dropped_resources` tombstones LU5's and LU8's Unregister write.
 //!
 //! Break runs (each a full splitproof run, then reverted; 2026-12-01, step 7; the green run had
@@ -83,7 +83,7 @@ use tonic::transport::{Channel, Endpoint};
 use tonic::Code;
 
 use crate::oidc_code_checks::{create_client, jwt_parts, login_access_token, post_form, s, Auth, REDIRECT_URI, TOKEN};
-use crate::{friends_player, pass_nonce, Ctx, Proof};
+use crate::{friends_user, pass_nonce, Ctx, Proof};
 
 const KIND: &str = "lore";
 /// The `X-Forwarded-For` client of the pass's hosted sign-in, from TEST-NET-3 and used by no
@@ -158,7 +158,7 @@ struct Lore {
 #[allow(clippy::too_many_arguments)]
 async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, nonce: &str,
     made: &mut Made, tag: &str) -> Result<()> {
-    // The Lore CLI login client, the player and its login token: fixtures of every check.
+    // The Lore CLI login client, the user and its login token: fixtures of every check.
     let fields = [
         ("grant_types", AUTHORIZATION_CODE),
         ("grant_types", TOKEN_EXCHANGE),
@@ -173,14 +173,14 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     };
     let email = format!("lu-{nonce}@test.local");
     let display = format!("LuA{nonce}");
-    let player = friends_player(ctx, front, &email, &display).await?;
+    let user = friends_user(ctx, front, &email, &display).await?;
     let login = login_access_token(ctx, front, &cli, &email, "pw", nonce, SIGN_IN_CLIENT).await?;
     let login_aud = s(&jwt_parts(&login).1, "aud");
     if login_aud != PROOF_LORE_LOGIN_AUDIENCE {
         bail!("fixture: the Lore CLI login token's aud is {login_aud:?}, not {PROOF_LORE_LOGIN_AUDIENCE}");
     }
     let mut lore = dial(front).await?;
-    let repo = repository(nonce, "player");
+    let repo = repository(nonce, "user");
     made.repositories.push(repo.clone());
 
     // ---- [LU1] no create-repo -----------------------------------------------------------------
@@ -188,25 +188,25 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let answer = lore.registry.repository_register(bearing(register(&repo, &name), &login)?).await;
     let row = registration(pool, &repo).await?;
     p.check(
-        &format!("[LU1{tag}] RepositoryRegister through {front} with the Lore CLI login token of a player holding no global create-repo -> PERMISSION_DENIED and no lore.repositories row"),
+        &format!("[LU1{tag}] RepositoryRegister through {front} with the Lore CLI login token of a user holding no global create-repo -> PERMISSION_DENIED and no lore.repositories row"),
         code(&answer) == Code::PermissionDenied && row.is_none(),
         format!("answer={} row={row:?}", status(&answer)),
     );
 
     // ---- [LU2] register, the repeat, another name ------------------------------------------------
-    made.principals.push(("user", player.player_id.clone()));
-    global_creator(pool, "user", &player.player_id).await?;
+    made.principals.push(("user", user.user_id.clone()));
+    global_creator(pool, "user", &user.user_id).await?;
     let first = lore.registry.repository_register(bearing(register(&repo, &name), &login)?).await;
     let repeat = lore.registry.repository_register(bearing(register(&repo, &name), &login)?).await;
     let other = lore.registry.repository_register(bearing(register(&repo, &format!("{name}-other")), &login)?).await;
     let row = registration(pool, &repo).await?;
-    let grant = creator_grant(pool, &repo, "user", &player.player_id).await?;
+    let grant = creator_grant(pool, &repo, "user", &user.user_id).await?;
     p.check(
-        &format!("[LU2{tag}] with lore's creator role as the player's global role: RepositoryRegister -> OK, the row granted and registered by the player, authz holding its creator grant on the repository; the repeat under the same name -> OK; another name -> ALREADY_EXISTS, the stored name unchanged"),
+        &format!("[LU2{tag}] with lore's creator role as the user's global role: RepositoryRegister -> OK, the row granted and registered by the user, authz holding its creator grant on the repository; the repeat under the same name -> OK; another name -> ALREADY_EXISTS, the stored name unchanged"),
         code(&first) == Code::Ok
             && code(&repeat) == Code::Ok
             && code(&other) == Code::AlreadyExists
-            && row == Some((name.clone(), player.player_id.clone(), true))
+            && row == Some((name.clone(), user.user_id.clone(), true))
             && grant,
         format!(
             "first={} repeat={} other={} row={row:?} creator_grant={grant} repository={}",
@@ -270,22 +270,22 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let nobody = "00000000-0000-4000-8000-000000000000".to_string();
     let got = lore
         .users
-        .user_get(bearing(UserGetRequest { partition: Default::default(), id: vec![player.player_id.clone(), nobody] }, &exchanged)?)
+        .user_get(bearing(UserGetRequest { partition: Default::default(), id: vec![user.user_id.clone(), nobody] }, &exchanged)?)
         .await;
     let by_name = lore
         .users
-        .user_find(bearing(UserFindRequest { partition: Default::default(), query: Some(Query::Username(player.handle.clone())) }, &exchanged)?)
+        .user_find(bearing(UserFindRequest { partition: Default::default(), query: Some(Query::Username(user.handle.clone())) }, &exchanged)?)
         .await;
     let by_display = lore
         .users
         .user_find(bearing(UserFindRequest { partition: Default::default(), query: Some(Query::DisplayName(display.clone())) }, &exchanged)?)
         .await;
-    let want = vec![User { id: player.player_id.clone(), display_name: display.clone(), username: player.handle.clone() }];
+    let want = vec![User { id: user.user_id.clone(), display_name: display.clone(), username: user.handle.clone() }];
     let got_users = got.as_ref().map(|r| r.get_ref().user.clone()).ok();
     let found = by_name.as_ref().map(|r| r.get_ref().user.clone()).ok();
     let by_display_users = by_display.as_ref().map(|r| r.get_ref().user.clone()).ok();
     p.check(
-        &format!("[LU6{tag}] with the exchanged token: UserGet for the player and a uuid naming nobody -> exactly the player (id, display name, handle as username); UserFind by the handle -> the player; UserFind by display name -> nobody"),
+        &format!("[LU6{tag}] with the exchanged token: UserGet for the user and a uuid naming nobody -> exactly the user (id, display name, handle as username); UserFind by the handle -> the user; UserFind by display name -> nobody"),
         got_users.as_ref() == Some(&want) && found.as_ref() == Some(&want) && by_display_users == Some(Vec::new()),
         format!(
             "user_get={} {got_users:?} find_username={} {found:?} find_display={} {by_display_users:?} want={want:?}",
@@ -301,9 +301,9 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let empty = lore.registry.repository_register(bearing(register(&refused, &format!("{name}-empty")), "")?).await;
     let web = lore
         .registry
-        .repository_register(bearing(register(&refused, &format!("{name}-swarog")), &format!("Bearer {}", player.token))?)
+        .repository_register(bearing(register(&refused, &format!("{name}-swarog")), &format!("Bearer {}", user.token))?)
         .await;
-    let web_aud = s(&jwt_parts(&player.token).1, "aud");
+    let web_aud = s(&jwt_parts(&user.token).1, "aud");
     let row = registration(pool, &refused).await?;
     p.check(
         &format!("[LU7{tag}] RepositoryRegister by the global creator with an empty authorization and with its {} login token -> UNAUTHENTICATED both with different messages (no token vs a token refused), no row", accountsapi::SWAROG_AUDIENCE),

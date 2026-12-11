@@ -3,7 +3,7 @@
 //!
 //! In the split the portal is admin-svc: the kinds page, the kind's header and its four tabs,
 //! every prepared modal and every invoke are served by authz-svc and reach admin-svc only through
-//! its `authz` peer, and each player cell carries only the player's id, which admin-svc's label
+//! its `authz` peer, and each user cell carries only the user's id, which admin-svc's label
 //! pass resolves to the handle through its `accounts` peer (accounts-svc). Every write is read
 //! back from the `authz` tables, which only authz-svc writes, and from the `admin.action` rows the
 //! portal appends per invoke attempt. The kind is declared over authz-svc's internal edge
@@ -29,8 +29,8 @@ use sqlx::PgPool;
 
 use crate::apikeys_admin_checks::{fetch, patient};
 use crate::characters_admin_checks::{attr, attr_values, cut, table, text};
-use crate::wallet_ledger_checks::player_cell_ok;
-use crate::{envelope_status, extract_form_fields, friends_player, pass_nonce, Ctx, FriendPlayer, Proof};
+use crate::wallet_ledger_checks::user_cell_ok;
+use crate::{envelope_status, extract_form_fields, friends_user, pass_nonce, Ctx, FriendUser, Proof};
 
 /// The owner the pass declares its kind under.
 const OWNER: &str = "splitproof";
@@ -47,7 +47,7 @@ const GRANTS: &str = "authzkind.grants";
 const EFFECTIVE: &str = "authzkind.effective";
 
 /// The pass's kind, its one role and its long resource. The role is `MAX_NAME_BYTES` long and
-/// the resource `MAX_RESOURCE_BYTES`, so the grant row's item (`<role> <player id> <resource>`)
+/// the resource `MAX_RESOURCE_BYTES`, so the grant row's item (`<role> <user id> <resource>`)
 /// is the longest one authz draws, well over the 256 bytes the portal forwarded before
 /// `controlplane::MAX_ITEM_BYTES`.
 struct Pass<'a> {
@@ -106,8 +106,8 @@ pub(super) async fn assertions(
 
 async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, s: &Pass<'_>, edge: Option<SocketAddr>, nonce: &str) -> Result<()> {
     let tag = s.tag;
-    let a = friends_player(ctx, s.front, &format!("azp-a-{nonce}@test.local"), &format!("AzpA{nonce}")).await?;
-    let b = friends_player(ctx, s.front, &format!("azp-b-{nonce}@test.local"), &format!("AzpB{nonce}")).await?;
+    let a = friends_user(ctx, s.front, &format!("azp-a-{nonce}@test.local"), &format!("AzpA{nonce}")).await?;
+    let b = friends_user(ctx, s.front, &format!("azp-b-{nonce}@test.local"), &format!("AzpB{nonce}")).await?;
     let declared_by = declare(ctx, pool, edge, &s.kind).await?;
 
     // [AZA1] the nav page slots the kinds panel, whose row for the pass's kind links to its
@@ -221,29 +221,29 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, s: &Pass<'_>, edge: Opt
         aza3_detail,
     );
 
-    // [AZA4] the Global tab's tool sets a global role by the player's handle; the tab then draws
-    // the row with the player cell labelled with that handle, and the Effective tab, filtered by
-    // the same handle, names the role as the player's global role.
+    // [AZA4] the Global tab's tool sets a global role by the user's handle; the tab then draws
+    // the row with the user cell labelled with that handle, and the Effective tab, filtered by
+    // the same handle, names the role as the user's global role.
     let aza4 = async {
         let (_, global) = s.get(&s.panel(GLOBAL, &[])).await?;
         let Some(url) = action_url(&global, "global.set", None) else {
             bail!("no authz/global.set tool on the Global tab: {}", cut(&global));
         };
         let form = open(s, &url).await?;
-        let set = post(s, "global.set", &form, "global", &[("player", &a.handle), ("role", &s.role)]).await?;
+        let set = post(s, "global.set", &form, "global", &[("user", &a.handle), ("role", &s.role)]).await?;
         let row: Option<String> = sqlx::query_scalar(
             "SELECT role FROM authz.global_roles \
               WHERE kind = $1 AND principal_kind = 'user' AND principal_id = $2::uuid::text",
         )
         .bind(&s.kind)
-        .bind(&a.player_id)
+        .bind(&a.user_id)
         .fetch_optional(pool)
         .await
         .context("read the global role row")?;
         let (drawn_code, drawn) = s.get(&s.panel(GLOBAL, &[])).await?;
         let rows = table(&drawn).1;
-        let labelled = rows.len() == 1 && rows[0].1.first().is_some_and(|c| player_cell_ok(c, &a.player_id, &a.handle));
-        let (eff_code, eff) = s.get(&s.panel(EFFECTIVE, &[("player", &a.handle)])).await?;
+        let labelled = rows.len() == 1 && rows[0].1.first().is_some_and(|c| user_cell_ok(c, &a.user_id, &a.handle));
+        let (eff_code, eff) = s.get(&s.panel(EFFECTIVE, &[("user", &a.handle)])).await?;
         let eff_text = text(&eff);
         let ok = set == (303, "Global role set".to_string())
             && row.as_deref() == Some(s.role.as_str())
@@ -259,7 +259,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, s: &Pass<'_>, edge: Opt
                  effective_state={:?} effective_text={:?}",
                 rows.iter().map(|r| r.1.iter().map(|c| text(c)).collect::<Vec<_>>()).collect::<Vec<_>>(),
                 a.handle,
-                a.player_id,
+                a.user_id,
                 attr(&eff, "data-state"),
                 cut(&eff_text)
             ),
@@ -268,27 +268,27 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, s: &Pass<'_>, edge: Opt
     .await;
     let (aza4_ok, aza4_detail) = aza4.unwrap_or_else(|e| (false, format!("{e:#}")));
     p.check(
-        &format!("[AZA4{tag}] global.set by handle -> 303, authz.global_roles row; the Global row's player cell labelled with the handle, Effective names the role"),
+        &format!("[AZA4{tag}] global.set by handle -> 303, authz.global_roles row; the Global row's user cell labelled with the handle, Effective names the role"),
         aza4_ok,
         aza4_detail,
     );
 
     // [AZA5] the Grants tab's tool grants the role on a MAX_RESOURCE_BYTES resource by handle;
-    // the tab then draws the grant with the player cell labelled with that handle.
+    // the tab then draws the grant with the user cell labelled with that handle.
     let aza5 = async {
         let (_, grants) = s.get(&s.panel(GRANTS, &[])).await?;
         let Some(url) = action_url(&grants, "grant.set", None) else {
             bail!("no authz/grant.set tool on the Grants tab: {}", cut(&grants));
         };
         let form = open(s, &url).await?;
-        let fields = [("resource", s.resource.as_str()), ("player", &b.handle), ("role", &s.role)];
+        let fields = [("resource", s.resource.as_str()), ("user", &b.handle), ("role", &s.role)];
         let granted = post(s, "grant.set", &form, "grants", &fields).await?;
         let rows = grant_rows(pool, &s.kind, &s.resource, &b).await?;
         let (drawn_code, drawn) = s.get(&s.panel(GRANTS, &[])).await?;
         let drawn_rows = table(&drawn).1;
         let labelled = drawn_rows.len() == 1
             && drawn_rows[0].1.first().is_some_and(|c| text(c) == s.resource)
-            && drawn_rows[0].1.get(1).is_some_and(|c| player_cell_ok(c, &b.player_id, &b.handle));
+            && drawn_rows[0].1.get(1).is_some_and(|c| user_cell_ok(c, &b.user_id, &b.handle));
         let ok = granted == (303, "Role granted".to_string()) && rows == [s.role.clone()] && drawn_code == 200 && labelled;
         anyhow::Ok((
             ok,
@@ -296,14 +296,14 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, s: &Pass<'_>, edge: Opt
                 "post={granted:?} rows={rows:?} grants={drawn_code} labelled={labelled} cells={:?} want={} {}",
                 drawn_rows.iter().map(|r| r.1.iter().map(|c| cut(&text(c))).collect::<Vec<_>>()).collect::<Vec<_>>(),
                 b.handle,
-                b.player_id
+                b.user_id
             ),
         ))
     }
     .await;
     let (aza5_ok, aza5_detail) = aza5.unwrap_or_else(|e| (false, format!("{e:#}")));
     p.check(
-        &format!("[AZA5{tag}] grant.set by handle on a {MAX_RESOURCE_BYTES}-byte resource -> 303, authz.grants row; the Grants row's player cell labelled with the handle"),
+        &format!("[AZA5{tag}] grant.set by handle on a {MAX_RESOURCE_BYTES}-byte resource -> 303, authz.grants row; the Grants row's user cell labelled with the handle"),
         aza5_ok,
         aza5_detail,
     );
@@ -332,15 +332,15 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, s: &Pass<'_>, edge: Opt
         aza6_detail,
     );
 
-    // [AZA7] the Grants and Effective tabs filtered by a handle no player has keep the player
+    // [AZA7] the Grants and Effective tabs filtered by a handle no user has keep the user
     // filter drawn as an input holding that handle, and say so in the panel's note.
     let ghost = format!("AzpNobody{}#4242", &nonce[..8]);
     let mut seen = Vec::new();
     let mut aza7_ok = true;
     for contribution in [GRANTS, EFFECTIVE] {
-        let (code, html) = s.get(&s.panel(contribution, &[("player", &ghost)])).await?;
-        let input = extract_form_fields(&html).iter().any(|(k, v)| k == "player" && *v == ghost);
-        let note = text(&html).contains(&format!("No player has the handle {ghost}."));
+        let (code, html) = s.get(&s.panel(contribution, &[("user", &ghost)])).await?;
+        let input = extract_form_fields(&html).iter().any(|(k, v)| k == "user" && *v == ghost);
+        let note = text(&html).contains(&format!("No user has the handle {ghost}."));
         aza7_ok &= code == 200 && attr(&html, "data-state") != "error" && input && note;
         seen.push(format!(
             "{contribution}: code={code} state={:?} input={input} note={note} text={:?}",
@@ -349,7 +349,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, s: &Pass<'_>, edge: Opt
         ));
     }
     p.check(
-        &format!("[AZA7{tag}] Grants and Effective filtered by an unknown handle draw the player input with it and the 'No player has the handle' note"),
+        &format!("[AZA7{tag}] Grants and Effective filtered by an unknown handle draw the user input with it and the 'No user has the handle' note"),
         aza7_ok,
         seen.join(" | "),
     );
@@ -534,15 +534,15 @@ async fn role_row(pool: &PgPool, kind: &str, name: &str) -> Result<Option<(Vec<S
         .context("read the role row")
 }
 
-/// The roles `player` holds on `resource` of `kind`.
-async fn grant_rows(pool: &PgPool, kind: &str, resource: &str, player: &FriendPlayer) -> Result<Vec<String>> {
+/// The roles `user` holds on `resource` of `kind`.
+async fn grant_rows(pool: &PgPool, kind: &str, resource: &str, user: &FriendUser) -> Result<Vec<String>> {
     sqlx::query_scalar(
         "SELECT role FROM authz.grants \
           WHERE kind = $1 AND resource = $2 AND principal_kind = 'user' AND principal_id = $3::uuid::text",
     )
     .bind(kind)
     .bind(resource)
-    .bind(&player.player_id)
+    .bind(&user.user_id)
     .fetch_all(pool)
     .await
     .context("read the grant rows")

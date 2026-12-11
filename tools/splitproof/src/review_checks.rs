@@ -1,6 +1,6 @@
 //! `[RV1]`-`[RV11]` (tag `m` in the monolith): review's merge requests (review-module step 10h), their
 //! inbox rows (review-notifications step 11e), the cross-repository list, open counts, edit and comment
-//! side (lore-portal-review step 14a), and `[DL16]`: review's purge of a deleted player.
+//! side (lore-portal-review step 14a), and `[DL16]`: review's purge of a deleted user.
 //!
 //! The at-risk path is the split's crossings. Every op goes through gateway-svc's front door
 //! Remote to review-svc, which asks authz-svc for `read` on the repository, accounts-svc's
@@ -12,8 +12,8 @@
 //! and decodes the blake3-checked state headers, and review-svc marks the request merged with
 //! `review.merged`. The monolith runs the same pass in-process.
 //!
-//! - [RV1] two players with lore's creator role on a repository the bridge has reconciled: the
-//!   author opens MR1 (feature -> main, the other player its reviewer) and MR2 (other -> main)
+//! - [RV1] two users with lore's creator role on a repository the bridge has reconciled: the
+//!   author opens MR1 (feature -> main, the other user its reviewer) and MR2 (other -> main)
 //!   -> 201 each; the rows hold the heads the fake answers over `BranchGet` (source head S1 or
 //!   S2, base head T0), MR1's reviewer is requested, two `review.opened`, and the fake saw
 //!   `BranchGet` for the repository with a bearer.
@@ -107,7 +107,7 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
 use crate::lore_bridge_checks::{events, hex, id, poll_events, wire_branch, FakeLore, Repo};
-use crate::{cursor_at_or_past, friends_call, friends_player, inbox_page, pass_nonce, Ctx, FriendPlayer, Proof};
+use crate::{cursor_at_or_past, friends_call, friends_user, inbox_page, pass_nonce, Ctx, FriendUser, Proof};
 
 /// The authz kind of a Lore repository, whose `read` every review op needs.
 const KIND: &str = "lore";
@@ -207,9 +207,9 @@ async fn merge_request(pool: &PgPool, id: &str) -> Result<Option<(String, String
     .context("read a merge request")
 }
 
-/// `(player_id, handle, state)` of a merge request's reviewers, in order.
+/// `(user_id, handle, state)` of a merge request's reviewers, in order.
 async fn reviewers(pool: &PgPool, id: &str) -> Result<Vec<(String, String, String)>> {
-    sqlx::query_as("SELECT player_id, handle, state FROM review.reviewers WHERE merge_request_id::text = $1 ORDER BY ord")
+    sqlx::query_as("SELECT user_id, handle, state FROM review.reviewers WHERE merge_request_id::text = $1 ORDER BY ord")
         .bind(id)
         .fetch_all(pool)
         .await
@@ -241,8 +241,8 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     for leftover in &unread_leftovers {
         cleanup_review(pool, leftover).await?;
     }
-    let a = friends_player(ctx, front, &format!("rv-a-{nonce}@test.local"), &format!("RvA{nonce}")).await?;
-    let b = friends_player(ctx, front, &format!("rv-b-{nonce}@test.local"), &format!("RvB{nonce}")).await?;
+    let a = friends_user(ctx, front, &format!("rv-a-{nonce}@test.local"), &format!("RvA{nonce}")).await?;
+    let b = friends_user(ctx, front, &format!("rv-b-{nonce}@test.local"), &format!("RvB{nonce}")).await?;
     let repo = hex(repository);
     let (main, feature, other) = (id(&format!("rv-main-{nonce}")), id(&format!("rv-feature-{nonce}")), id(&format!("rv-other-{nonce}")));
     let t0 = revision([&NONE, &NONE], &format!("rv-t0-{nonce}"));
@@ -250,7 +250,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     let s2 = revision([&t0.0, &NONE], &format!("rv-s2-{nonce}"));
     let m = revision([&t0.0, &s1.0], &format!("rv-m-{nonce}"));
 
-    // ---- fixtures: the fake's three branches, the registration and both players' grants -------
+    // ---- fixtures: the fake's three branches, the registration and both users' grants -------
     fake.set(
         repository,
         Repo {
@@ -265,18 +265,18 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
         .execute(pool)
         .await
         .context("register the pass's repository")?;
-    for player in [&a, &b] {
+    for user in [&a, &b] {
         sqlx::query(
             "INSERT INTO authz.grants (kind, resource, principal_kind, principal_id, role) \
              VALUES ($1, $2, 'user', $3::uuid::text, $4)",
         )
         .bind(KIND)
         .bind(&repo)
-        .bind(&player.player_id)
+        .bind(&user.user_id)
         .bind(CREATOR_ROLE)
         .execute(pool)
         .await
-        .context("grant a player lore's creator role on the repository")?;
+        .context("grant a user lore's creator role on the repository")?;
     }
     // The bridge's first reconcile, so main's later move is a push and not a first sighting.
     let created = poll_events(pool, "lore.branch_created", &repo, 3).await?;
@@ -302,16 +302,16 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     let opened = poll_events(pool, "review.opened", &repo, 2).await?;
     let opened_mr1 = opened.iter().find(|(_, e)| text(e, "/merge_request_id") == mr1);
     let branch_gets = calls(fake, repository, "BranchGet");
-    let row = |source: &[u8]| Some((STATE_OPEN.to_string(), hex(source), hex(&t0.0), a.player_id.clone(), false));
+    let row = |source: &[u8]| Some((STATE_OPEN.to_string(), hex(source), hex(&t0.0), a.user_id.clone(), false));
     p.check(
         &format!("[RV1{tag}] the author opens two merge requests into main -> 201 each, rows with the source heads and base head the fake answers over BranchGet, the named reviewer requested, two review.opened, and lore read the heads with a bearer"),
         mr1_code == 201
             && mr2_code == 201
             && mr1_row == row(&s1.0)
             && mr2_row == row(&s2.0)
-            && mr1_reviewers == vec![(b.player_id.clone(), b.handle.clone(), REVIEWER_REQUESTED.to_string())]
+            && mr1_reviewers == vec![(b.user_id.clone(), b.handle.clone(), REVIEWER_REQUESTED.to_string())]
             && opened.len() == 2
-            && opened_mr1.is_some_and(|(_, e)| text(e, "/author_handle") == a.handle && e["reviewer_ids"] == json!([b.player_id]))
+            && opened_mr1.is_some_and(|(_, e)| text(e, "/author_handle") == a.handle && e["reviewer_ids"] == json!([b.user_id]))
             && branch_gets >= 4,
         format!("codes={mr1_code}/{mr2_code} mr1={mr1_row:?} mr2={mr2_row:?} reviewers={mr1_reviewers:?} opened={opened:?} branch_gets={branch_gets} body={mr1_body}"),
     );
@@ -336,7 +336,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
         &format!("[RV2{tag}] the reviewer comments on a file at S1 -> 201, the review.comments row with the reviewer's handle snapshot, one review.commented naming the comment"),
         comment_code == 201
             && comment_row
-                == Some((b.player_id.clone(), b.handle.clone(), "Content/Maps/Splitproof.umap".to_string(), 7, hex(&s1.0)))
+                == Some((b.user_id.clone(), b.handle.clone(), "Content/Maps/Splitproof.umap".to_string(), 7, hex(&s1.0)))
             && commented.len() == 1
             && text(&commented[0].1, "/comment_id") == comment
             && text(&commented[0].1, "/actor_handle") == b.handle,
@@ -356,10 +356,10 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
         &format!("[RV3{tag}] the reviewer approves with a body -> 200 approved, the reviewer row approved, one review.reviewed and still one review.commented; the author's get answers MR1 open with 1 approval and both comments"),
         review_code == 200
             && text(&review_body, "/state") == REVIEWER_APPROVED
-            && approved == vec![(b.player_id.clone(), b.handle.clone(), REVIEWER_APPROVED.to_string())]
+            && approved == vec![(b.user_id.clone(), b.handle.clone(), REVIEWER_APPROVED.to_string())]
             && reviewed.len() == 1
             && text(&reviewed[0].1, "/verdict") == VERDICT_APPROVE
-            && text(&reviewed[0].1, "/actor_id") == b.player_id
+            && text(&reviewed[0].1, "/actor_id") == b.user_id
             && commented_after.len() == 1
             && get_code == 200
             && text(&view, "/merge_request/state") == STATE_OPEN
@@ -498,7 +498,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     p.check(
         &format!("[RV7{tag}] A comments on MR2 mentioning B -> 201, notifications delivered the review.commented (mentioned_ids [B]); B's list holds exactly one MR2 row, review.mentioned with A's handle and the comment, and A's list none for MR2 (A, the author, is the actor) while it holds B's RV2 review.commented on MR1"),
         mention_code == 201
-            && mention_event.is_some_and(|(_, e)| e["mentioned_ids"] == json!([b.player_id]))
+            && mention_event.is_some_and(|(_, e)| e["mentioned_ids"] == json!([b.user_id]))
             && mention_delivered == 1
             && rv2_delivered == 1
             && b_code == 200
@@ -518,7 +518,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     )
     .bind(KIND)
     .bind(&unread)
-    .bind(&b.player_id)
+    .bind(&b.user_id)
     .bind(CREATOR_ROLE)
     .execute(pool)
     .await
@@ -532,7 +532,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     )
     .bind(&unread)
     .bind(UNREAD_TITLE)
-    .bind(&b.player_id)
+    .bind(&b.user_id)
     .bind(&b.handle)
     .fetch_one(pool)
     .await
@@ -654,10 +654,10 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
 /// `(kind, subject, actor_handle, repository, title, body)` of one inbox row.
 type Row = (String, String, String, String, String, String);
 
-/// Every row of `player`'s inbox, read as that player through `front`'s `/notifications/list`
-/// (one page: the pass's players hold a handful of rows), with the status.
-async fn inbox(ctx: &Ctx, front: &str, player: &FriendPlayer) -> Result<(u16, Vec<Row>)> {
-    let (code, items, _) = inbox_page(ctx, front, &player.token, "", 50).await?;
+/// Every row of `user`'s inbox, read as that user through `front`'s `/notifications/list`
+/// (one page: the pass's users hold a handful of rows), with the status.
+async fn inbox(ctx: &Ctx, front: &str, user: &FriendUser) -> Result<(u16, Vec<Row>)> {
+    let (code, items, _) = inbox_page(ctx, front, &user.token, "", 50).await?;
     let field = |item: &Value, key: &str| item[key].as_str().unwrap_or_default().to_string();
     let rows = items
         .iter()
@@ -686,11 +686,11 @@ async fn inbox_delivered(pool: &PgPool, subscription_id: &str, event_id: &str) -
 /// The `[DL16]` fixture, seeded by SQL BEFORE the delete in a repository of this pass: `s`
 /// (deleted) authors one merge request and `t` (the survivor) another; on `t`'s, `s` and `t`
 /// each comment and mark a file viewed, and `s` is an approved reviewer. Returns the repository.
-pub(super) async fn seed_purge(pool: &PgPool, s: &FriendPlayer, t: &FriendPlayer, tag: &str) -> Result<String> {
+pub(super) async fn seed_purge(pool: &PgPool, s: &FriendUser, t: &FriendUser, tag: &str) -> Result<String> {
     let repo = hex(&id(&format!("dl-review-{}", pass_nonce(tag))));
     let mut tx = pool.begin().await?;
     let mut ids = Vec::new();
-    for (player, source) in [(s, "aa"), (t, "bb")] {
+    for (user, source) in [(s, "aa"), (t, "bb")] {
         let id: String = sqlx::query_scalar(
             "INSERT INTO review.merge_requests (id, repository, source_branch, target_branch, source_head, base_head, \
                      title, description, author_id, author_handle, state, draft, labels) \
@@ -700,41 +700,41 @@ pub(super) async fn seed_purge(pool: &PgPool, s: &FriendPlayer, t: &FriendPlayer
         )
         .bind(&repo)
         .bind(source)
-        .bind(&player.player_id)
-        .bind(&player.handle)
+        .bind(&user.user_id)
+        .bind(&user.handle)
         .fetch_one(&mut *tx)
         .await
         .context("seed a review purge merge request")?;
         ids.push(id);
     }
     let survivor = &ids[1];
-    for player in [s, t] {
+    for user in [s, t] {
         sqlx::query(
             "INSERT INTO review.comments (id, merge_request_id, author_id, author_handle, body, file, line, revision) \
              VALUES (gen_random_uuid(), $1::uuid, $2::uuid::text, $3, 'purge fixture', '', 0, '')",
         )
         .bind(survivor)
-        .bind(&player.player_id)
-        .bind(&player.handle)
+        .bind(&user.user_id)
+        .bind(&user.handle)
         .execute(&mut *tx)
         .await
         .context("seed a review purge comment")?;
         sqlx::query(
-            "INSERT INTO review.viewed_files (merge_request_id, player_id, file, revision) \
+            "INSERT INTO review.viewed_files (merge_request_id, user_id, file, revision) \
              VALUES ($1::uuid, $2::uuid::text, 'Content/Fixture.umap', repeat('1', 64))",
         )
         .bind(survivor)
-        .bind(&player.player_id)
+        .bind(&user.user_id)
         .execute(&mut *tx)
         .await
         .context("seed a review purge viewed file")?;
     }
     sqlx::query(
-        "INSERT INTO review.reviewers (merge_request_id, player_id, handle, state, ord) \
+        "INSERT INTO review.reviewers (merge_request_id, user_id, handle, state, ord) \
          VALUES ($1::uuid, $2::uuid::text, $3, 'approved', 0)",
     )
     .bind(survivor)
-    .bind(&s.player_id)
+    .bind(&s.user_id)
     .bind(&s.handle)
     .execute(&mut *tx)
     .await
@@ -746,7 +746,7 @@ pub(super) async fn seed_purge(pool: &PgPool, s: &FriendPlayer, t: &FriendPlayer
 /// `[DL16]`: `s`'s merge request and viewed file gone, `s`'s comment and reviewer row on `t`'s
 /// merge request kept with the handle cleared, `t`'s rows untouched, the tombstone planted and
 /// swept, and both cursors at or past the event that drove them. Deletes the fixture.
-pub(super) async fn check_purge(pool: &PgPool, p: &mut Proof, (s, t): (&FriendPlayer, &FriendPlayer), repo: &str,
+pub(super) async fn check_purge(pool: &PgPool, p: &mut Proof, (s, t): (&FriendUser, &FriendUser), repo: &str,
     (planted, swept): (bool, bool), (deleted, fire): (&str, &str), tag: &str) -> Result<()> {
     let authored: Vec<(String, i64)> = sqlx::query_as(
         "SELECT author_id, count(*) FROM review.merge_requests WHERE repository = $1 GROUP BY author_id ORDER BY author_id",
@@ -758,9 +758,9 @@ pub(super) async fn check_purge(pool: &PgPool, p: &mut Proof, (s, t): (&FriendPl
     let mut handles: Vec<(String, String, String)> = sqlx::query_as(
         "SELECT 'comment', c.author_id, c.author_handle FROM review.comments c JOIN review.merge_requests m ON m.id = c.merge_request_id \
           WHERE m.repository = $1 \
-         UNION ALL SELECT 'reviewer', r.player_id, r.handle FROM review.reviewers r JOIN review.merge_requests m ON m.id = r.merge_request_id \
+         UNION ALL SELECT 'reviewer', r.user_id, r.handle FROM review.reviewers r JOIN review.merge_requests m ON m.id = r.merge_request_id \
           WHERE m.repository = $1 \
-         UNION ALL SELECT 'viewed', v.player_id, v.file FROM review.viewed_files v JOIN review.merge_requests m ON m.id = v.merge_request_id \
+         UNION ALL SELECT 'viewed', v.user_id, v.file FROM review.viewed_files v JOIN review.merge_requests m ON m.id = v.merge_request_id \
           WHERE m.repository = $1",
     )
     .bind(repo)
@@ -768,10 +768,10 @@ pub(super) async fn check_purge(pool: &PgPool, p: &mut Proof, (s, t): (&FriendPl
     .await
     .context("read the purge fixture's rows")?;
     handles.sort();
-    let tomb = cursor_at_or_past(pool, "review.player-deleted.v1", deleted).await;
+    let tomb = cursor_at_or_past(pool, "review.user-deleted.v1", deleted).await;
     let sweep = cursor_at_or_past(pool, "review.purge-on-scheduler.v1", fire).await;
     let canonical = |id: &str| id.to_lowercase();
-    let (sid, tid) = (canonical(&s.player_id), canonical(&t.player_id));
+    let (sid, tid) = (canonical(&s.user_id), canonical(&t.user_id));
     let mut want = vec![
         ("comment".to_string(), sid.clone(), String::new()),
         ("comment".to_string(), tid.clone(), t.handle.clone()),

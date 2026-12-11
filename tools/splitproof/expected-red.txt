@@ -28,7 +28,7 @@ SH2m | panel_refused=[] && menu=200 && menu_refused=[] && post=303 | expects Fir
 
 # split
 AD3a | code=404 | reads the retired /admin/characters page; re-pointed once the admin panel port is complete (owner 2026-11-21)
-ADX1 | code=404 | reads the retired /admin/players row-menu extensions; re-pointed once the admin panel port is complete (owner 2026-11-21)
+ADX1 | code=404 | reads the retired /admin/users row-menu extensions; re-pointed once the admin panel port is complete (owner 2026-11-21)
 ADX2 | code=404 | reads the retired /admin/characters?owner= page; re-pointed once the admin panel port is complete (owner 2026-11-21)
 ADX3 | frag_code=404 | reads the retired admin modal fragment; re-pointed once the admin panel port is complete (owner 2026-11-21)
 ADX3b | full_code=404 | reads the retired admin modal page; re-pointed once the admin panel port is complete (owner 2026-11-21)

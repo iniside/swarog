@@ -35,7 +35,7 @@ pub enum Frame {
         topic: String,
         payload: Vec<u8>,
     },
-    /// The answer to the `invoke` with the same `id`: the player-plane `{status, err,
+    /// The answer to the `invoke` with the same `id`: the client-plane `{status, err,
     /// value?}` envelope.
     Result { id: i64, response: serde_json::Value },
     /// The typed close, carrying the code a client dispatches on.
@@ -52,7 +52,7 @@ impl Frame {
         }
     }
 
-    /// The `player_id`/`online` pair of a `push.presence` payload.
+    /// The `user_id`/`online` pair of a `push.presence` payload.
     pub fn presence(&self) -> Option<(String, bool)> {
         let Frame::Message { topic, payload, .. } = self else {
             return None;
@@ -62,7 +62,7 @@ impl Frame {
         }
         let value: serde_json::Value = serde_json::from_slice(payload).ok()?;
         Some((
-            value.get("player_id")?.as_str()?.to_string(),
+            value.get("user_id")?.as_str()?.to_string(),
             value.get("online")?.as_bool()?,
         ))
     }
@@ -215,15 +215,15 @@ impl PushClient {
             .await
     }
 
-    /// The first `push.presence` transition for `player` within `budget`.
+    /// The first `push.presence` transition for `user` within `budget`.
     pub async fn await_presence(
         &mut self,
-        player: &str,
+        user: &str,
         online: bool,
         budget: Duration,
     ) -> bool {
         self.await_frame(budget, |frame| {
-            frame.presence().as_ref().is_some_and(|(id, up)| id == player && *up == online)
+            frame.presence().as_ref().is_some_and(|(id, up)| id == user && *up == online)
         })
         .await
         .is_some()

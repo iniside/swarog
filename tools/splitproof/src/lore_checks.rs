@@ -26,7 +26,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use crate::authz_checks::call;
-use crate::{friends_player, pass_nonce, Ctx, Proof};
+use crate::{friends_user, pass_nonce, Ctx, Proof};
 
 const KIND: &str = "lore";
 const OWNER: &str = "lore";
@@ -94,7 +94,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, base: &str, front: &str
         return Ok(());
     };
     let nonce = pass_nonce("");
-    let a = friends_player(ctx, front, &format!("lo-a-{nonce}@test.local"), &format!("LoA{nonce}")).await?;
+    let a = friends_user(ctx, front, &format!("lo-a-{nonce}@test.local"), &format!("LoA{nonce}")).await?;
     let ca = edge::DevCA::load(
         ctx.ca_cert.to_str().context("CA cert path not UTF-8")?,
         ctx.ca_key.to_str().context("CA key path not UTF-8")?,
@@ -102,7 +102,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, base: &str, front: &str
     .map_err(|e| anyhow!("load dev CA: {e}"))?;
     let client = edge::Client::dial(addr, &ca).await.map_err(|e| anyhow!("dial authz-svc edge: {e}"))?;
     let resource = format!("splitproof-lo-{nonce}");
-    let result = edge_ops(pool, p, &client, &a.player_id, &resource).await;
+    let result = edge_ops(pool, p, &client, &a.user_id, &resource).await;
     client.close();
     let _ = sqlx::query("DELETE FROM authz.grants WHERE kind = $1 AND resource = $2")
         .bind(KIND)
@@ -121,10 +121,10 @@ fn lists(value: &Value) -> Option<(Vec<String>, Vec<String>)> {
     Some((list("global")?, list("resource")?))
 }
 
-async fn edge_ops(pool: &PgPool, p: &mut Proof, client: &edge::Client, player: &str, resource: &str) -> Result<()> {
-    let principal = Principal { kind: PrincipalKind::User, id: player.to_string() };
+async fn edge_ops(pool: &PgPool, p: &mut Proof, client: &edge::Client, user: &str, resource: &str) -> Result<()> {
+    let principal = Principal { kind: PrincipalKind::User, id: user.to_string() };
 
-    // ---- [LO2e] authz-svc knows kind lore; a fresh player holds nothing on the resource ---
+    // ---- [LO2e] authz-svc knows kind lore; a fresh user holds nothing on the resource ---
     // An undeclared kind is NotFound UNKNOWN_KIND; the empty lists are the baseline [LO3e]'s
     // ten are measured against.
     let before = call(client, "authz.actions", json!({"principal": principal, "kind": KIND, "resource": resource})).await?;
@@ -141,7 +141,7 @@ async fn edge_ops(pool: &PgPool, p: &mut Proof, client: &edge::Client, player: &
     )
     .bind(KIND)
     .bind(resource)
-    .bind(player)
+    .bind(user)
     .fetch_optional(pool)
     .await?;
     let after = call(client, "authz.actions", json!({"principal": principal, "kind": KIND, "resource": resource})).await?;

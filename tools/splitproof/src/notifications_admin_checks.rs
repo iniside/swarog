@@ -18,7 +18,7 @@ const NAMES: [&str; 3] = [
 const SENT: &str = "Notification sent";
 
 /// The notifications provider's operator send and Inbox tab, drawn and posted through the
-/// portal that `admin` holds a session on, over one fresh guest B (a real player with an empty
+/// portal that `admin` holds a session on, over one fresh guest B (a real user with an empty
 /// inbox: a guest gets no starter grant and no welcome row, so the sends here are its only
 /// rows). In the split the portal is admin-svc: the send form, the invoke that writes the row,
 /// the Inbox timeline and the tab count are all served by notifications-svc and reach
@@ -70,7 +70,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
         async move {
             sqlx::query_as::<_, (i64, i64)>(
                 "SELECT count(*), count(*) FILTER (WHERE kind = 'operator.mail' AND title = $2 AND body = $3 \
-                 AND read_at IS NULL) FROM notifications.messages WHERE player_id = $1::uuid",
+                 AND read_at IS NULL) FROM notifications.messages WHERE user_id = $1::uuid",
             )
             .bind(&b)
             .bind(&title)
@@ -83,7 +83,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     if rows(body.clone()).await? != (0, 0) {
         bail!("fixture: guest {b} does not start with an empty inbox");
     }
-    let entity = format!("player%3A{b}");
+    let entity = format!("user%3A{b}");
     let panel_url = format!("/admin/_panel/notifications/inbox?entity={entity}");
     let count_url = format!("/admin/_panel/notifications/inbox.count?entity={entity}");
 
@@ -91,7 +91,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     // body answers the 303 PRG with "Notification sent", writes exactly one unread
     // operator.mail row, and the Inbox tab (slotted on the page) draws exactly that entry: the
     // bold title, "operator.mail · unread", meta "1 · 1 unread", tab count 1.
-    let (page_code, page) = get(admin, &format!("{front}/admin/e/player/{b}?tab=inbox")).await?;
+    let (page_code, page) = get(admin, &format!("{front}/admin/e/user/{b}?tab=inbox")).await?;
     let page_hx = attr_values(&page, "hx-get");
     let notify_url = action_url(&page_hx, "notify", &b);
     let slots = page_hx.contains(&panel_url) && page_hx.contains(&count_url);
@@ -169,11 +169,11 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
         na2_detail,
     );
 
-    // [NA3] the user menu's "Send notification" (notifications/send, the players row action) and
+    // [NA3] the user menu's "Send notification" (notifications/send, the users row action) and
     // the Inbox panel tool (notifications/inbox.send) open the same form as Notify, each bound
     // to B over its own instance: title, labels, field names and submit label equal, the
     // instance id shown as the request id, each posting to its own action.
-    let (menu_code, menu) = get(admin, &format!("{front}/admin/_menu/player/{b}")).await?;
+    let (menu_code, menu) = get(admin, &format!("{front}/admin/_menu/user/{b}")).await?;
     let send_url = action_url(&attr_values(&menu, "hx-get"), "send", &b);
     let tool_url = action_url(&attr_values(&panel, "hx-get"), "inbox.send", &b);
     let mut opened = vec![("notify", Some(shape(&notify)))];
@@ -242,7 +242,7 @@ fn shape(o: &Opened) -> Shape {
     }
 }
 
-/// The `hx-get` among `hx` that opens `notifications/{id}` bound to player `b`.
+/// The `hx-get` among `hx` that opens `notifications/{id}` bound to user `b`.
 fn action_url(hx: &[String], id: &str, b: &str) -> Option<String> {
     let want = format!("/admin/_action/notifications/{id}?");
     hx.iter().find(|u| u.starts_with(&want) && u.contains(b)).cloned()

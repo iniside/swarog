@@ -82,8 +82,8 @@ pub(super) async fn get(admin: &reqwest::Client, url: &str) -> Result<(u16, Stri
     Ok((r.status().as_u16(), r.text().await.unwrap_or_default()))
 }
 
-/// The characters provider's four player-entity contributions (Characters tab, its count, the
-/// "N characters" summary fact, the players list's Characters column) drawn by the portal that
+/// The characters provider's four user-entity contributions (Characters tab, its count, the
+/// "N characters" summary fact, the users list's Characters column) drawn by the portal that
 /// `admin` holds a session on. In the split that portal is admin-svc, which reaches characters
 /// only through its `characters` peer, so every panel here crosses the internal edge; a missing
 /// or broken peer turns the slots to `error` and fails CH1-CH4.
@@ -105,14 +105,14 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let (one, two) = (format!("ChZed-{nonce}"), format!("ChAda-{nonce}"));
     let one_id = create_character(ctx, front, &token, &one).await.context("create ChZed")?;
     let two_id = create_character(ctx, front, &token, &two).await.context("create ChAda")?;
-    let owned = count_of(pool, "SELECT count(*) FROM characters.characters WHERE player_id = $1::uuid", &pid).await;
+    let owned = count_of(pool, "SELECT count(*) FROM characters.characters WHERE user_id = $1::uuid", &pid).await;
     if owned != 2 {
-        bail!("fixture: player {pid} owns {owned} characters, expected 2");
+        bail!("fixture: user {pid} owns {owned} characters, expected 2");
     }
 
     // [CH1] the entity page draws the Characters tab, selected, and points its slots at characters.
-    let entity = format!("entity=player%3A{pid}");
-    let (page_code, page) = get(admin, &format!("{front}/admin/e/player/{pid}?tab=characters")).await?;
+    let entity = format!("entity=user%3A{pid}");
+    let (page_code, page) = get(admin, &format!("{front}/admin/e/user/{pid}?tab=characters")).await?;
     let tabs: Vec<_> = elements(&page, "button").into_iter().filter(|(open, _)| attr(open, "class") == "tab on").collect();
     let tab_href = tabs.first().map(|(open, _)| attr(open, "data-href")).unwrap_or_default();
     let tab_label = tabs.first().map(|(_, inner)| text(inner)).unwrap_or_default();
@@ -121,7 +121,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let slot = |c: &str| hx.iter().find(|u| **u == want(c)).cloned();
     let (list_url, fact_url, count_url) = (slot("characters"), slot("fact.count"), slot("tab.count"));
     p.check(&format!("[CH1{tag}] entity page selects the Characters tab and slots the three characters panels"),
-        page_code == 200 && tabs.len() == 1 && tab_href == format!("/admin/e/player/{pid}?tab=characters")
+        page_code == 200 && tabs.len() == 1 && tab_href == format!("/admin/e/user/{pid}?tab=characters")
             && tab_label == "Characters" && list_url.is_some() && fact_url.is_some() && count_url.is_some(),
         format!("status={page_code} tabs_on={} href={tab_href:?} label={tab_label:?} characters={} fact={} count={}",
             tabs.len(), list_url.is_some(), fact_url.is_some(), count_url.is_some()));
@@ -166,20 +166,20 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
             && count_code == 200 && attr(&count, "data-state") == "ok" && count.contains(r#"<span class="count">2</span>"#),
         format!("fact={fact_code} {:?} count={count_code} {:?}", cut(&fact), cut(&count)));
 
-    // [CH4] the players list (accounts) draws the Characters column from the characters provider.
-    let (players_code, players) = get(admin, &format!("{front}/admin/_panel/accounts/players?q={pid}")).await?;
-    let (headers, rows) = table(&players);
+    // [CH4] the users list (accounts) draws the Characters column from the characters provider.
+    let (users_code, users) = get(admin, &format!("{front}/admin/_panel/accounts/users?q={pid}")).await?;
+    let (headers, rows) = table(&users);
     let col = headers.iter().position(|h| h == "Characters");
     let row = rows.first();
     let cell = match (row, col) {
         (Some((_, cells)), Some(i)) => cells.get(i).map(|c| text(c)),
         _ => None,
     };
-    p.check(&format!("[CH4{tag}] players list row for the player shows 2 in the Characters column"),
-        players_code == 200 && attr(&players, "data-state") == "ok" && rows.len() == 1
-            && row.is_some_and(|(href, cells)| *href == format!("/admin/e/player/{pid}") && cells.len() == headers.len())
+    p.check(&format!("[CH4{tag}] users list row for the user shows 2 in the Characters column"),
+        users_code == 200 && attr(&users, "data-state") == "ok" && rows.len() == 1
+            && row.is_some_and(|(href, cells)| *href == format!("/admin/e/user/{pid}") && cells.len() == headers.len())
             && cell.as_deref() == Some("2"),
-        format!("status={players_code} state={:?} headers={headers:?} rows={} col={col:?} cell={cell:?} body={}",
-            attr(&players, "data-state"), rows.len(), cut(&players)));
+        format!("status={users_code} state={:?} headers={headers:?} rows={} col={col:?} cell={cell:?} body={}",
+            attr(&users, "data-state"), rows.len(), cut(&users)));
     Ok(())
 }

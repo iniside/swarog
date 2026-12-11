@@ -5,7 +5,7 @@
 //!
 //! The pass creates its three clients through the portal's Create client action (`cp.invoke` into
 //! accounts): a public one (P), a confidential one (C, its secret read off the one-shot reveal) and a
-//! public one with a Lore audience (L), all registering `REDIRECT_URI`. The player registers over
+//! public one with a Lore audience (L), all registering `REDIRECT_URI`. The user registers over
 //! the op path, signs in on the hosted form as a browser does (sent there by `/authorize`, brought
 //! back by `return_to`), and every later `/authorize` carries that `swarog_session` by hand.
 //!
@@ -14,7 +14,7 @@
 //! - [OC2] signed out, `/authorize` with PKCE sends the browser to the hosted form, the sign-in
 //!   returns it to the same request, which answers 303 to `REDIRECT_URI` with a code and the state;
 //!   `/token` exchanges the code for a Bearer JWT, a refresh token and an id_token, and the access
-//!   token is accepted by `/accounts/me` as the player.
+//!   token is accepted by `/accounts/me` as the user.
 //! - [OC3] `/authorize` naming a redirect URI P does not register is a 400 page with no `Location`
 //!   and mints no code (once-wrong: the `redirect_uris` guard of the client lookup).
 //! - [OC4] a code exchanged with another `redirect_uri` than its `/authorize` named is `invalid_grant`
@@ -156,12 +156,12 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let p_auth = Auth::Public(p_id);
     let c_auth = Auth::Basic(c_id, &secret);
 
-    // The player, registered over the op path; the browser signs in with the same password.
+    // The user, registered over the op path; the browser signs in with the same password.
     let email = format!("oc-{nonce}@test.local");
     let password = format!("pw-{nonce}");
     let register = serde_json::json!({ "email": email, "password": password, "displayName": "OcA", "clientId": accountsapi::DEV_GAME_CLIENT_ID });
     let (reg_code, reg) = post_json(ctx, &format!("{front}/accounts/register"), register).await?;
-    let pid = s(&reg, "player_id");
+    let pid = s(&reg, "user_id");
     if !(200..300).contains(&reg_code) || pid.is_empty() {
         bail!("fixture: /accounts/register -> {reg_code} {reg}");
     }
@@ -202,7 +202,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
             && !s(&tok, "id_token").is_empty()
             && !p_sid.is_empty()
             && me_code == 200
-            && s(&me, "player_id") == pid,
+            && s(&me, "user_id") == pid,
         format!(
             "authorize={} loc={:?} sign_in={} loc_is_return_to={} session={} back={} code={} state_ok={} token={tok_code} error={:?} \
              refresh={} id_token={} me={me_code} me_pid={:?}",
@@ -217,7 +217,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
             s(&tok, "error"),
             !p_refresh.is_empty(),
             !s(&tok, "id_token").is_empty(),
-            s(&me, "player_id")
+            s(&me, "user_id")
         ),
     );
     if session.is_empty() || p_access.is_empty() || p_refresh.is_empty() {
@@ -290,7 +290,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
             && p_refresh2 != p_refresh
             && sid7 == p_sid
             && me7 == 200
-            && s(&me7_body, "player_id") == pid,
+            && s(&me7_body, "user_id") == pid,
         format!("code={c7} error={:?} new_refresh={} same_family={} me={me7}", s(&t7, "error"), !p_refresh2.is_empty() && p_refresh2 != p_refresh, sid7 == p_sid),
     );
 
@@ -371,7 +371,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
             && lore_me == 401
             && control_me == 200,
         format!(
-            "token={c10} error={:?} typ={:?} aud={:?} sub_is_player={} lore_me={lore_me} control_me={control_me}",
+            "token={c10} error={:?} typ={:?} aud={:?} sub_is_user={} lore_me={lore_me} control_me={control_me}",
             s(&t10, "error"),
             s(&l_header, "typ"),
             s(&l_claims, "aud"),

@@ -1,5 +1,5 @@
 //! `[LX1]`-`[LX4]`: the Lore token exchange (lore-token-exchange step 7), RFC 8693 at accounts'
-//! `/token`: a player's login access token traded for a token of one Lore repository.
+//! `/token`: a user's login access token traded for a token of one Lore repository.
 //!
 //! The at-risk paths are the split's two dials to authz-svc. lore-svc's authz stub carries lore's
 //! `declare_resource_server`, built from the fleet's `LORE_AUDIENCE` and `LORE_RESOURCE_TEMPLATE`
@@ -13,7 +13,7 @@
 //!   The split boots on a wiped database and [`forget_declaration`] deletes that row before the
 //!   monolith boots, so the row exists only if that boot's lore declared it.
 //! - [LX2] a public client created through the portal with `authorization_code` and the exchange
-//!   grant gets a login access token by the code flow; the player is granted lore's creator role on a
+//!   grant gets a login access token by the code flow; the user is granted lore's creator role on a
 //!   fresh 32-hex repository (split: `authz.grantCreator` over authz-svc's internal edge, as [LO3e]
 //!   does; monolith: SQL, since it hosts no internal edge). The exchange answers 200 with the
 //!   access-token URN as `issued_token_type` and no refresh token, and the minted token has `aud`
@@ -21,7 +21,7 @@
 //!   `urc-<hex>` with exactly the eight actions, and an `exp` after its `iat` and not past the
 //!   subject's. The creator role holds the whole catalog, so `create-repo` absent is authz's
 //!   intersection with the server's actions.
-//! - [LX3] the same exchange for another fresh repository, on which the player holds nothing ->
+//! - [LX3] the same exchange for another fresh repository, on which the user holds nothing ->
 //!   400 `access_denied` and no token.
 //! - [LX4] (split) accounts-svc passed its `/readyz` boot gate before authz-svc was spawned (the
 //!   harness spawns the fleet in order, one gate at a time) and is ready now. A `stub:authz` check is
@@ -29,7 +29,7 @@
 //!   contributed one would have kept accounts-svc out of the fleet. The boot order is asserted, so a
 //!   reordered fleet fails here instead of proving nothing.
 //! - [LX0] / [LX0m] report only a fault no check records: a transport error, a failed database
-//!   read or write, or a fixture the exchange needs (the client, the player, the login token, the
+//!   read or write, or a fixture the exchange needs (the client, the user, the login token, the
 //!   grant) missing.
 //!
 //! Break runs (each a full splitproof run, then reverted; 2026-11-29, step 7; the green run had
@@ -119,10 +119,10 @@ pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &
     }
 }
 
-/// The exchange's subject: the client it was issued to, its player, the token and its claims.
+/// The exchange's subject: the client it was issued to, its user, the token and its claims.
 struct Subject {
     client_id: String,
-    player: String,
+    user: String,
     token: String,
     claims: Value,
 }
@@ -164,7 +164,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
         accounts_ready_before_authz(ctx, p).await?;
     }
 
-    // The client, the player and its login access token: fixtures of [LX2]/[LX3].
+    // The client, the user and its login access token: fixtures of [LX2]/[LX3].
     let nonce = pass_nonce(tag);
     let fields = [
         ("grant_types", AUTHORIZATION_CODE),
@@ -181,16 +181,16 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let password = format!("pw-{nonce}");
     let register = json!({ "email": email, "password": password, "displayName": "LxA", "clientId": accountsapi::DEV_GAME_CLIENT_ID });
     let (reg_code, reg) = post_json(ctx, &format!("{front}/accounts/register"), register).await?;
-    let player = s(&reg, "player_id");
-    if !(200..300).contains(&reg_code) || player.is_empty() {
+    let user = s(&reg, "user_id");
+    if !(200..300).contains(&reg_code) || user.is_empty() {
         bail!("fixture: /accounts/register -> {reg_code} {reg}");
     }
     let token = login_access_token(ctx, front, &client_id, &email, &password, &nonce, SIGN_IN_CLIENT).await?;
     let claims = jwt_parts(&token).1;
-    let subject = Subject { client_id, player, token, claims };
+    let subject = Subject { client_id, user, token, claims };
 
     let (granted, ungranted) = (repository(&nonce, "granted"), repository(&nonce, "ungranted"));
-    grant_creator(ctx, pool, topology, &subject.player, &granted).await?;
+    grant_creator(ctx, pool, topology, &subject.user, &granted).await?;
     let result = exchanges(ctx, p, front, &subject, &granted, &ungranted, tag).await;
     let cleanup = sqlx::query("DELETE FROM authz.grants WHERE kind = $1 AND resource = $2")
         .bind(KIND)
@@ -202,7 +202,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     result.and(cleanup)
 }
 
-/// `[LX2]` and `[LX3]`: the exchange for the repository the player holds the creator role on, then
+/// `[LX2]` and `[LX3]`: the exchange for the repository the user holds the creator role on, then
 /// for one it holds nothing on.
 async fn exchanges(ctx: &Ctx, p: &mut Proof, front: &str, subject: &Subject, granted: &str, ungranted: &str,
     tag: &str) -> Result<()> {
@@ -214,28 +214,28 @@ async fn exchanges(ctx: &Ctx, p: &mut Proof, front: &str, subject: &Subject, gra
     let lifetime = matches!((iat, exp, subject_exp), (Some(iat), Some(exp), Some(cap)) if iat < exp && exp <= cap);
     let sid = s(&claims, "sid");
     p.check(
-        &format!("[LX2{tag}] the exchange for a repository the player holds lore's creator role on -> 200, a Bearer at+jwt with aud {PROOF_LORE_AUDIENCE}, the subject's sub, sid and client_id, resources [urc-<id>: the eight actions, no {CREATE_REPO}], exp after iat and not past the subject's, no refresh token"),
+        &format!("[LX2{tag}] the exchange for a repository the user holds lore's creator role on -> 200, a Bearer at+jwt with aud {PROOF_LORE_AUDIENCE}, the subject's sub, sid and client_id, resources [urc-<id>: the eight actions, no {CREATE_REPO}], exp after iat and not past the subject's, no refresh token"),
         code == 200
             && s(&body, "token_type") == "Bearer"
             && s(&body, "issued_token_type") == TOKEN_TYPE_ACCESS
             && s(&body, "refresh_token").is_empty()
             && s(&header, "typ") == "at+jwt"
             && s(&claims, "aud") == PROOF_LORE_AUDIENCE
-            && s(&claims, "sub") == subject.player
+            && s(&claims, "sub") == subject.user
             && !sid.is_empty()
             && sid == s(&subject.claims, "sid")
             && s(&claims, "client_id") == subject.client_id
             && resources == want
             && lifetime,
         format!(
-            "token={code} error={:?} issued_token_type={:?} refresh={} typ={:?} aud={:?} sub_is_player={} sid_is_subjects={} \
+            "token={code} error={:?} issued_token_type={:?} refresh={} typ={:?} aud={:?} sub_is_user={} sid_is_subjects={} \
              client_is_subjects={} resources={resources} iat={iat:?} exp={exp:?} subject_exp={subject_exp:?} repository={granted}",
             s(&body, "error"),
             s(&body, "issued_token_type"),
             !s(&body, "refresh_token").is_empty(),
             s(&header, "typ"),
             s(&claims, "aud"),
-            s(&claims, "sub") == subject.player,
+            s(&claims, "sub") == subject.user,
             !sid.is_empty() && sid == s(&subject.claims, "sid"),
             s(&claims, "client_id") == subject.client_id,
         ),
@@ -243,7 +243,7 @@ async fn exchanges(ctx: &Ctx, p: &mut Proof, front: &str, subject: &Subject, gra
 
     let (code, body) = exchange(ctx, front, subject, ungranted).await?;
     p.check(
-        &format!("[LX3{tag}] the exchange for a repository the player holds nothing on -> 400 access_denied and no token"),
+        &format!("[LX3{tag}] the exchange for a repository the user holds nothing on -> 400 access_denied and no token"),
         code == 400 && s(&body, "error") == "access_denied" && s(&body, "access_token").is_empty(),
         format!("token={code} error={:?} token_minted={} repository={ungranted}", s(&body, "error"), !s(&body, "access_token").is_empty()),
     );
@@ -262,9 +262,9 @@ async fn exchange(ctx: &Ctx, front: &str, subject: &Subject, repository: &str) -
     post_form(ctx, &format!("{front}{TOKEN}"), &Auth::Public(&subject.client_id), &form).await
 }
 
-/// Grants `player` lore's creator role on `repository`: over authz-svc's internal edge in the
+/// Grants `user` lore's creator role on `repository`: over authz-svc's internal edge in the
 /// split, by SQL in the monolith.
-async fn grant_creator(ctx: &Ctx, pool: &PgPool, topology: &Topology, player: &str, repository: &str) -> Result<()> {
+async fn grant_creator(ctx: &Ctx, pool: &PgPool, topology: &Topology, user: &str, repository: &str) -> Result<()> {
     let Topology::Split { authz_edge } = topology else {
         sqlx::query(
             "INSERT INTO authz.grants (kind, resource, principal_kind, principal_id, role) \
@@ -272,7 +272,7 @@ async fn grant_creator(ctx: &Ctx, pool: &PgPool, topology: &Topology, player: &s
         )
         .bind(KIND)
         .bind(repository)
-        .bind(player)
+        .bind(user)
         .bind(CREATOR_ROLE)
         .execute(pool)
         .await
@@ -285,7 +285,7 @@ async fn grant_creator(ctx: &Ctx, pool: &PgPool, topology: &Topology, player: &s
     )
     .map_err(|e| anyhow!("load dev CA: {e}"))?;
     let client = edge::Client::dial(*authz_edge, &ca).await.map_err(|e| anyhow!("dial authz-svc edge: {e}"))?;
-    let principal = Principal { kind: PrincipalKind::User, id: player.to_string() };
+    let principal = Principal { kind: PrincipalKind::User, id: user.to_string() };
     let answer = call(&client, "authz.grantCreator", json!({"kind": KIND, "resource": repository, "principal": principal})).await;
     client.close();
     let answer = answer?;

@@ -38,7 +38,7 @@
 //!   BL3 red too, but only because no `swarog_session` was minted to present (`cookie_present=false`):
 //!   it has no once-wrong line of its own (2026-11-25, step 7).
 //! - the accounts `TRUSTED_PROXY_CIDRS` dropped from the proof fleet (`tools/processctl/src/fleet.rs`)
-//!   and `kill_player_families_tx`'s browser-session delete replaced by `0`
+//!   and `kill_user_families_tx`'s browser-session delete replaced by `0`
 //!   (`modules/accounts/src/store.rs`): BR1, BR2 and BL6 red as new (every burst one client, the
 //!   second client's requests 429; the cookie minted before the reset still 200 with its row kept),
 //!   BL1-BL5 and BL7 green (2026-11-26, step 7).
@@ -63,8 +63,8 @@ use crate::apikeys_admin_checks::{fetch, patient, secret_of};
 use crate::characters_admin_checks::{attr_values, cut, text};
 use crate::{accounts_me, extract_form_fields, pass_nonce, post_json, Ctx, Proof};
 
-/// The accounts players page, where Create account is a page-head action.
-const PLAYERS: &str = "/admin/p/accounts/players";
+/// The accounts users page, where Create account is a page-head action.
+const USERS: &str = "/admin/p/accounts/users";
 const LOGIN: &str = "/accounts/oidc/login";
 const LANDING: &str = "/accounts/oidc/";
 const LOGOUT: &str = "/accounts/oidc/logout";
@@ -137,11 +137,11 @@ async fn sign_in_checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, ad
     let email = format!("bl-{nonce}@test.local");
     let opener = page_head_opener(admin, front).await?;
     let password = reveal(admin, front, &opener, "create-account", &[("email", email.as_str()), ("display_name", "BlA")]).await?;
-    let pid: String = sqlx::query_scalar("SELECT player_id::text FROM accounts.identities WHERE provider = 'password' AND subject = $1")
+    let pid: String = sqlx::query_scalar("SELECT user_id::text FROM accounts.identities WHERE provider = 'password' AND subject = $1")
         .bind(&email)
         .fetch_optional(pool)
         .await
-        .context("read the created account's player")?
+        .context("read the created account's user")?
         .with_context(|| format!("fixture: create-account answered a password but no password identity holds {email}"))?;
     // The handle the landing page must show, read the way a game client reads it: the revealed
     // password over the JSON login op, then `/accounts/me`.
@@ -201,11 +201,11 @@ async fn sign_in_checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, ad
         format!("code={bearer} cookie_present={}", !session.is_empty()),
     );
 
-    // [BL4] the landing page with that cookie shows the player's handle.
+    // [BL4] the landing page with that cookie shows the user's handle.
     let landing = browse(|| ctx.http_noredirect.get(format!("{front}{LANDING}")).header(COOKIE, format!("{SESSION}={session}"))).await?;
     let logout_csrf = field(&landing.body, "csrf");
     p.check(
-        &format!("[BL4{tag}] GET {LANDING} with {SESSION} -> 200 showing the player's handle"),
+        &format!("[BL4{tag}] GET {LANDING} with {SESSION} -> 200 showing the user's handle"),
         !session.is_empty() && landing.status == 200 && text(&landing.body).contains(&handle),
         format!("code={} loc={:?} handle={handle} body={}", landing.status, landing.location, cut(&text(&landing.body))),
     );
@@ -245,7 +245,7 @@ async fn sign_in_checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, ad
     let held = browse(|| ctx.http_noredirect.get(format!("{front}{LANDING}")).header(COOKIE, format!("{SESSION}={before_reset}"))).await?;
     let new_password = match reset_opener(admin, front, &pid).await? {
         Some(url) => reveal(admin, front, &url, "reset-password", &[]).await?,
-        None => bail!("fixture: the menu of player {pid} offers no Reset password"),
+        None => bail!("fixture: the menu of user {pid} offers no Reset password"),
     };
     let after_reset = browse(|| ctx.http_noredirect.get(format!("{front}{LANDING}")).header(COOKIE, format!("{SESSION}={before_reset}"))).await?;
     let rows_reset = browser_sessions(pool, &pid).await?;
@@ -673,18 +673,18 @@ fn field(html: &str, name: &str) -> String {
     extract_form_fields(html).into_iter().find(|(k, _)| k == name).map(|(_, v)| v).unwrap_or_default()
 }
 
-/// The players page's Create account opener.
+/// The users page's Create account opener.
 async fn page_head_opener(admin: &reqwest::Client, front: &str) -> Result<String> {
-    let (code, page) = fetch(admin, &format!("{front}{PLAYERS}")).await?;
+    let (code, page) = fetch(admin, &format!("{front}{USERS}")).await?;
     let opener = attr_values(&page, "hx-get").into_iter().find(|u| u.starts_with("/admin/_action/accounts/create-account"));
-    opener.with_context(|| format!("fixture: {PLAYERS} -> {code} draws no Create account opener: {}", cut(&text(&page))))
+    opener.with_context(|| format!("fixture: {USERS} -> {code} draws no Create account opener: {}", cut(&text(&page))))
 }
 
-/// The Reset password item of the player's row menu, none when the menu does not offer it.
+/// The Reset password item of the user's row menu, none when the menu does not offer it.
 async fn reset_opener(admin: &reqwest::Client, front: &str, pid: &str) -> Result<Option<String>> {
-    let (code, menu) = fetch(admin, &format!("{front}/admin/_menu/player/{pid}")).await?;
+    let (code, menu) = fetch(admin, &format!("{front}/admin/_menu/user/{pid}")).await?;
     if code != 200 {
-        bail!("fixture: menu of player {pid}: status {code}: {}", cut(&menu));
+        bail!("fixture: menu of user {pid}: status {code}: {}", cut(&menu));
     }
     Ok(attr_values(&menu, "hx-get").into_iter().find(|u| u.starts_with("/admin/_action/accounts/reset-password?")))
 }
@@ -697,7 +697,7 @@ async fn reveal(admin: &reqwest::Client, front: &str, url: &str, action: &str, f
     if code != 200 || csrf.is_empty() || form_id.is_empty() {
         bail!("fixture: open {url}: status {code} csrf={} form={}: {}", !csrf.is_empty(), !form_id.is_empty(), cut(&text(&modal)));
     }
-    let mut form = vec![("_csrf", csrf.as_str()), ("_form", form_id.as_str()), ("_return", PLAYERS)];
+    let mut form = vec![("_csrf", csrf.as_str()), ("_form", form_id.as_str()), ("_return", USERS)];
     form.extend_from_slice(fields);
     let r = patient(|| admin.post(format!("{front}/admin/_action/accounts/{action}")).form(&form)).await?;
     let status = r.status().as_u16();
@@ -712,11 +712,11 @@ async fn reveal(admin: &reqwest::Client, front: &str, url: &str, action: &str, f
         .with_context(|| format!("fixture: the {action} reveal shows no password: {}", cut(&text(&revealed))))
 }
 
-/// The player's browser sessions, expired ones included.
+/// The user's browser sessions, expired ones included.
 async fn browser_sessions(pool: &PgPool, pid: &str) -> Result<i64> {
-    sqlx::query_scalar("SELECT count(*) FROM accounts.browser_sessions WHERE player_id::text = $1")
+    sqlx::query_scalar("SELECT count(*) FROM accounts.browser_sessions WHERE user_id::text = $1")
         .bind(pid)
         .fetch_one(pool)
         .await
-        .context("count the player's browser sessions")
+        .context("count the user's browser sessions")
 }

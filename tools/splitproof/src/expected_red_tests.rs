@@ -120,9 +120,9 @@ fn sort_refuses_an_id_whose_twin_passed() {
     // so the refusal must come from the names recorded for passing checks.
     let expected = list(&[("WL7", "credited=false", "starter grant off")]);
     let failed = failures(&[("[WL7] a new registration receives the starter grant", "credited=false")]);
-    let seen = names(&["[WL7] register a player for the starter grant", "[WL7] a new registration receives the starter grant"]);
+    let seen = names(&["[WL7] register a user for the starter grant", "[WL7] a new registration receives the starter grant"]);
     let err = super::sort(&expected, &seen, &failed).unwrap_err().to_string();
-    assert!(err.contains("WL7") && err.contains("register a player") && err.contains("receives the starter grant"), "{err}");
+    assert!(err.contains("WL7") && err.contains("register a user") && err.contains("receives the starter grant"), "{err}");
     // Without the passing twin the same failure is expected: the refusal is the twin's doing.
     let alone = names(&["[WL7] a new registration receives the starter grant"]);
     assert_eq!(super::sort(&expected, &alone, &failed).unwrap().expected.len(), 1);

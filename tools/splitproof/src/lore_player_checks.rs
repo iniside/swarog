@@ -1,4 +1,4 @@
-//! `[LP1]`-`[LP6]` (tag `m` in the monolith): lore's player ops (`loreapi::Player`,
+//! `[LP1]`-`[LP6]` (tag `m` in the monolith): lore's user ops (`loreapi::User`,
 //! lore-my-repositories step 11).
 //!
 //! The at-risk path is the split's crossing: gateway-svc learns lore's `#[http]` routes from
@@ -12,7 +12,7 @@
 //!
 //! Fixtures, by SQL: lore's anonymous client `PROOF_LORE_PUBLIC_CLIENT_ID` (the `Proof` fleet's
 //! `LORE_PUBLIC_CLIENT_ID` in both topologies), seeded so authz's client check accepts it; a
-//! granted repository R on which player A holds lore's creator role; a granted repository Q on
+//! granted repository R on which user A holds lore's creator role; a granted repository Q on
 //! which A holds the creator role too; and on each a decoy grant of `public-viewer` to a client
 //! the fleet does not configure as the anonymous one. B holds nothing on R; C is the member A
 //! adds. The fleet runs lore with the bridge (the fake loreserver).
@@ -33,7 +33,7 @@
 //! - [LP6] R made public again; `lore.publicList` (`auth = "none"`) with the API key and NO
 //!   bearer -> 200 listing R under its name with no actions and no `last_push_by`, and not Q,
 //!   which only the decoy client and A can read: the list reads the configured client's grants,
-//!   not any client's `public-viewer`, nor a player's. Limit 0 -> 400 [`ZERO_LIMIT`], which
+//!   not any client's `public-viewer`, nor a user's. Limit 0 -> 400 [`ZERO_LIMIT`], which
 //!   only lore's handler answers; no API key -> 401.
 //! - [LP0] / [LP0m] report a fault no check records: a refused fixture write or a failed call.
 //!
@@ -52,12 +52,12 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use crate::lore_bridge_checks::{hex, id};
-use crate::{friends_player, pass_nonce, Ctx, Proof};
+use crate::{friends_user, pass_nonce, Ctx, Proof};
 
 /// The authz kind of a Lore repository.
 const KIND: &str = "lore";
 /// The name prefix of the pass's repositories, which the next run deletes when one is left over.
-const NAME_PREFIX: &str = "splitproof-lore-player-";
+const NAME_PREFIX: &str = "splitproof-lore-user-";
 /// lore's role for the anonymous client.
 const PUBLIC_ROLE: &str = "public-viewer";
 /// A client holding `public-viewer` on R and Q that no fleet configures as lore's anonymous
@@ -79,12 +79,12 @@ pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &
         Err(e) => Err(e),
     };
     if let Err(e) = outcome.and(cleanup) {
-        p.check(&format!("[LP0{tag}] the lore player-op pass ran to completion"), false, format!("{e:#}"));
+        p.check(&format!("[LP0{tag}] the lore user-op pass ran to completion"), false, format!("{e:#}"));
     }
 }
 
-/// Deletes the repository's grants and row, and `player`'s create intents; nothing is emitted.
-async fn cleanup(pool: &PgPool, repository: &[u8], player: Option<&str>) -> Result<()> {
+/// Deletes the repository's grants and row, and `user`'s create intents; nothing is emitted.
+async fn cleanup(pool: &PgPool, repository: &[u8], user: Option<&str>) -> Result<()> {
     sqlx::query("DELETE FROM authz.grants WHERE kind = $1 AND resource = $2")
         .bind(KIND)
         .bind(hex(repository))
@@ -96,9 +96,9 @@ async fn cleanup(pool: &PgPool, repository: &[u8], player: Option<&str>) -> Resu
         .execute(pool)
         .await
         .context("delete the pass's repository")?;
-    if let Some(player) = player {
-        sqlx::query("DELETE FROM lore.repository_intents WHERE player_id = $1")
-            .bind(player)
+    if let Some(user) = user {
+        sqlx::query("DELETE FROM lore.repository_intents WHERE user_id = $1")
+            .bind(user)
             .execute(pool)
             .await
             .context("clean up the create intents")?;
@@ -215,16 +215,16 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, nonce: &st
         cleanup(pool, leftover, None).await?;
     }
     seed_public_client(pool).await?;
-    let a = friends_player(ctx, front, &format!("lp-a-{nonce}@test.local"), &format!("LpA{nonce}")).await?;
-    *creator = Some(a.player_id.clone());
-    let b = friends_player(ctx, front, &format!("lp-b-{nonce}@test.local"), &format!("LpB{nonce}")).await?;
-    let c = friends_player(ctx, front, &format!("lp-c-{nonce}@test.local"), &format!("LpC{nonce}")).await?;
+    let a = friends_user(ctx, front, &format!("lp-a-{nonce}@test.local"), &format!("LpA{nonce}")).await?;
+    *creator = Some(a.user_id.clone());
+    let b = friends_user(ctx, front, &format!("lp-b-{nonce}@test.local"), &format!("LpB{nonce}")).await?;
+    let c = friends_user(ctx, front, &format!("lp-c-{nonce}@test.local"), &format!("LpC{nonce}")).await?;
     let repo = hex(repository);
     let name = format!("{NAME_PREFIX}{nonce}");
     let q_repo = hex(private);
 
     // ---- fixtures: R and Q registered and granted, A their creator, the decoy client grants ----
-    let grants = [("user", a.player_id.as_str(), CREATOR_ROLE), ("client", DECOY_CLIENT, PUBLIC_ROLE)];
+    let grants = [("user", a.user_id.as_str(), CREATOR_ROLE), ("client", DECOY_CLIENT, PUBLIC_ROLE)];
     fixture(pool, repository, &name, &grants).await?;
     fixture(pool, private, &format!("{NAME_PREFIX}private-{nonce}"), &grants).await?;
     let list = json!({"cursor": "", "limit": 100});
@@ -254,7 +254,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, nonce: &st
         &format!("[LP2{tag}] lore.members on R through {front}: A -> 200, A the one member under {CREATOR_ROLE} with viewer grantable; B -> 404 {UNKNOWN_REPOSITORY:?} (I7)"),
         am_code == 200
             && members.len() == 1
-            && members[0].get("player").and_then(Value::as_str) == Some(a.player_id.as_str())
+            && members[0].get("user").and_then(Value::as_str) == Some(a.user_id.as_str())
             && members[0].get("handle").and_then(Value::as_str) == Some(a.handle.as_str())
             && members[0].get("role").and_then(Value::as_str) == Some(CREATOR_ROLE)
             && grantable.contains(&"viewer")
@@ -271,7 +271,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, nonce: &st
     )
     .bind(KIND)
     .bind(&repo)
-    .bind(&c.player_id)
+    .bind(&c.user_id)
     .fetch_optional(pool)
     .await
     .context("read C's grant on R")?;
@@ -280,7 +280,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, nonce: &st
     p.check(
         &format!("[LP3{tag}] lore.addMember on R through {front}: A adds C by handle as viewer -> 201 naming C, the authz grant row viewer, and C's lore.list shows R with read and without owner"),
         add_code == 201
-            && added.get("player").and_then(Value::as_str) == Some(c.player_id.as_str())
+            && added.get("user").and_then(Value::as_str) == Some(c.user_id.as_str())
             && added.get("role").and_then(Value::as_str) == Some("viewer")
             && grant.as_deref() == Some("viewer")
             && c_code == 200
@@ -309,8 +309,8 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, nonce: &st
     // ---- [LP5] create: A holds no global create-repo -------------------------------------------
     let (create_code, create) = post(ctx, front, true, Some(&a.token), "/lore/repositories",
         json!({"name": format!("{NAME_PREFIX}new-{nonce}"), "description": "", "public": false})).await?;
-    let intents: i64 = sqlx::query_scalar("SELECT count(*) FROM lore.repository_intents WHERE player_id = $1")
-        .bind(&a.player_id)
+    let intents: i64 = sqlx::query_scalar("SELECT count(*) FROM lore.repository_intents WHERE user_id = $1")
+        .bind(&a.user_id)
         .fetch_one(pool)
         .await
         .context("count A's intents")?;

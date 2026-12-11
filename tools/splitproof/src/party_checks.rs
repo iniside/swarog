@@ -1,5 +1,5 @@
 //! `[PY1]`-`[PY7]` (party ops invoked over `/push`) and `[DL14]` (the party purge of a
-//! deleted player), run once per topology. In the split every op is dispatched Remote from
+//! deleted user), run once per topology. In the split every op is dispatched Remote from
 //! gateway-svc to party-svc, whose `party.state`/`party.invite` pushes cross back over the
 //! backplane to the socket on gateway-svc; in the monolith all of it is Local.
 //!
@@ -18,8 +18,8 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use crate::pushws::{Frame, PushClient};
-use crate::{count_of, cursor_at_or_past, friends_call, friends_player, pass_nonce, wallet_form,
-    Ctx, FriendPlayer, Proof};
+use crate::{count_of, cursor_at_or_past, friends_call, friends_user, pass_nonce, wallet_form,
+    Ctx, FriendUser, Proof};
 
 const INVOKE_BUDGET: Duration = Duration::from_secs(15);
 /// `[PY5]`: the 10 s proof lease plus the 5 s sweep interval, with headroom for one slow pass.
@@ -81,7 +81,7 @@ fn int(v: &Value, pointer: &str) -> i64 {
     v.pointer(pointer).and_then(Value::as_i64).unwrap_or(-1)
 }
 
-/// The sorted `player_id`s of a `PartyView`'s members.
+/// The sorted `user_id`s of a `PartyView`'s members.
 fn roster(view: &Value, pointer: &str) -> Vec<String> {
     let mut ids: Vec<String> = view
         .pointer(pointer)
@@ -89,7 +89,7 @@ fn roster(view: &Value, pointer: &str) -> Vec<String> {
         .map(|members| {
             members
                 .iter()
-                .filter_map(|m| m.get("player_id").and_then(Value::as_str).map(str::to_string))
+                .filter_map(|m| m.get("user_id").and_then(Value::as_str).map(str::to_string))
                 .collect()
         })
         .unwrap_or_default();
@@ -116,7 +116,7 @@ async fn lease_ahead(pool: &PgPool, lease_until: &str) -> f64 {
         .unwrap_or(-1.0)
 }
 
-/// Both players heartbeat; `a` must hold a lease at least [`MIN_LEASE_AHEAD_SECS`] ahead and
+/// Both users heartbeat; `a` must hold a lease at least [`MIN_LEASE_AHEAD_SECS`] ahead and
 /// `b` likewise when `b_member`, else an EMPTY `lease_until` (it is in no party yet). Also
 /// answers `b`'s `lease_until` as returned.
 async fn heartbeat_gate(pool: &PgPool, a: &mut Sock, b: &mut Sock, b_member: bool) -> Result<(bool, String, String)> {
@@ -137,8 +137,8 @@ async fn heartbeat_gate(pool: &PgPool, a: &mut Sock, b: &mut Sock, b_member: boo
 pub(super) async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
     let ws = format!("ws://{}", front.trim_start_matches("http://"));
     let nonce = pass_nonce(tag);
-    let a = friends_player(ctx, front, &format!("py-a-{nonce}@test.local"), &format!("PyA{nonce}")).await?;
-    let b = friends_player(ctx, front, &format!("py-b-{nonce}@test.local"), &format!("PyB{nonce}")).await?;
+    let a = friends_user(ctx, front, &format!("py-a-{nonce}@test.local"), &format!("PyA{nonce}")).await?;
+    let b = friends_user(ctx, front, &format!("py-b-{nonce}@test.local"), &format!("PyB{nonce}")).await?;
     let mut sa = Sock::open(&ws, &a.token).await?;
     let mut sb = Sock::open(&ws, &b.token).await?;
 
@@ -151,8 +151,8 @@ pub(super) async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str,
     let py1_rows = count_of(pool, "SELECT count(*) FROM party.parties WHERE id::text = $1", &party_id).await;
     p.check(&format!("[PY1{tag}] party.create over /push -> leader-only party, same revision pushed, gateway hub label `party`"),
         status(&created) == "Ok" && !party_id.is_empty() && rev1 > 0
-            && text(&created, "/value/leader_id") == a.player_id
-            && roster(&created, "/value/members") == sorted(&[&a.player_id])
+            && text(&created, "/value/leader_id") == a.user_id
+            && roster(&created, "/value/members") == sorted(&[&a.user_id])
             && text(&created, "/value/members/0/ready") == NOT_READY
             && py1_push.as_ref().is_some_and(|(hub, v)| hub == "party" && v["party_id"] == party_id.as_str())
             && py1_rows == 1,
@@ -182,7 +182,7 @@ pub(super) async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str,
     let (gate3, gate3_detail, _) = heartbeat_gate(pool, &mut sa, &mut sb, false).await?;
     let accepted = sb.call(METHOD_ACCEPT, json!({ "invite_id": invite_id })).await?;
     let rev3 = int(&accepted, "/value/revision");
-    let both = sorted(&[&a.player_id, &b.player_id]);
+    let both = sorted(&[&a.user_id, &b.user_id]);
     let two = |v: &Value| roster(v, "/members") == both;
     let py3_a = sa.await_state(Duration::from_secs(10), two).await;
     let py3_b = sb.await_state(Duration::from_secs(10), two).await;
@@ -198,7 +198,7 @@ pub(super) async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str,
     // [PY4] a member kicking the leader is the leader-only NotFound, and changes nothing: the
     // leader is still a member and the party's revision is still the accept's.
     let (gate4, gate4_detail, b_lease) = heartbeat_gate(pool, &mut sa, &mut sb, true).await?;
-    let kicked = sb.call(METHOD_KICK, json!({ "player_id": a.player_id })).await?;
+    let kicked = sb.call(METHOD_KICK, json!({ "user_id": a.user_id })).await?;
     let py4_members = count_of(pool, "SELECT count(*) FROM party.members WHERE party_id::text = $1", &party_id).await;
     let py4_rev = count_of(pool, "SELECT revision FROM party.parties WHERE id::text = $1", &party_id).await;
     p.check(&format!("[PY4{tag}] non-leader party.kick of the leader over /push -> NotFound `party not found`, nothing stamped"),
@@ -216,17 +216,17 @@ pub(super) async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str,
     // database clock, so B absent while that clock is still before its lease FAILS — only
     // the lease sweep may remove it, and only once the lease has passed.
     let lease_unchanged = sqlx::query_scalar::<_, bool>(
-        "SELECT lease_until = $2::timestamptz FROM party.members WHERE player_id::text = $1")
-        .bind(&b.player_id).bind(&b_lease).fetch_optional(pool).await.ok().flatten() == Some(true);
+        "SELECT lease_until = $2::timestamptz FROM party.members WHERE user_id::text = $1")
+        .bind(&b.user_id).bind(&b_lease).fetch_optional(pool).await.ok().flatten() == Some(true);
     let mut early_removal = false;
     let mut absent_after_expiry = false;
     let silent_since = Instant::now();
     let deadline = silent_since + LEASE_EXPIRY_DEADLINE;
-    let only_a = sorted(&[&a.player_id]);
+    let only_a = sorted(&[&a.user_id]);
     let mut py5_a = None;
     let mut heartbeats_ok = true;
     loop {
-        let (present, before_expiry) = b_sample(pool, &b.player_id, &b_lease).await;
+        let (present, before_expiry) = b_sample(pool, &b.user_id, &b_lease).await;
         if !present {
             early_removal |= before_expiry;
             absent_after_expiry |= !before_expiry;
@@ -249,12 +249,12 @@ pub(super) async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str,
     let py5_b = sb
         .await_state(Duration::from_secs(10), |v| v["party_id"] == "" && int(v, "/revision") == rev5)
         .await;
-    let b_rows = count_of(pool, "SELECT count(*) FROM party.members WHERE player_id::text = $1", &b.player_id).await;
-    let b_rev = count_of(pool, "SELECT revision FROM party.player_revisions WHERE player_id::text = $1", &b.player_id).await;
+    let b_rows = count_of(pool, "SELECT count(*) FROM party.members WHERE user_id::text = $1", &b.user_id).await;
+    let b_rev = count_of(pool, "SELECT revision FROM party.user_revisions WHERE user_id::text = $1", &b.user_id).await;
     p.check(&format!("[PY5{tag}] a silent member is swept within lease+sweep and never before its lease expires -> leader's socket gets the 1-member snapshot, the swept socket the no-party view, same revision"),
         heartbeats_ok && lease_unchanged && !early_removal && absent_after_expiry && rev5 > rev3
             && pushed_hub(&py5_a).as_deref() == Some("party")
-            && py5_a.as_ref().is_some_and(|(_, v)| v["leader_id"] == a.player_id.as_str())
+            && py5_a.as_ref().is_some_and(|(_, v)| v["leader_id"] == a.user_id.as_str())
             && pushed_hub(&py5_b).as_deref() == Some("party")
             && py5_b.as_ref().is_some_and(|(_, v)| v["members"] == json!([]) && v["leader_id"] == "")
             && b_rows == 0 && b_rev == rev5,
@@ -266,7 +266,7 @@ pub(super) async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str,
     let rev6 = int(&left, "/value/revision");
     let py6_rows = count_of(pool, "SELECT count(*) FROM party.parties WHERE id::text = $1", &party_id).await;
     let py6_members = count_of(pool, "SELECT count(*) FROM party.members WHERE party_id::text = $1", &party_id).await;
-    let a_rev = count_of(pool, "SELECT revision FROM party.player_revisions WHERE player_id::text = $1", &a.player_id).await;
+    let a_rev = count_of(pool, "SELECT revision FROM party.user_revisions WHERE user_id::text = $1", &a.user_id).await;
     let py6_push = sa
         .await_state(Duration::from_secs(10), |v| v["party_id"] == "" && int(v, "/revision") == rev6)
         .await;
@@ -283,16 +283,16 @@ pub(super) async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str,
     // gateway hub label. The socket is opened only once every wallet.changed for A that
     // registration caused has been consumed by notifications (the nudge leaves inside that
     // delivery, before its checkpoint), so the only nudge it can see is this grant's.
-    let quiesced = nudges_quiesced(pool, &a.player_id).await;
+    let quiesced = nudges_quiesced(pool, &a.user_id).await;
     let mut s7 = Sock::open(&ws, &a.token).await?;
     let credits_before = count_of(pool,
-        "SELECT count(*) FROM notifications.messages WHERE player_id::text = $1 AND kind = 'wallet.credit'",
-        &a.player_id).await;
+        "SELECT count(*) FROM notifications.messages WHERE user_id::text = $1 AND kind = 'wallet.credit'",
+        &a.user_id).await;
     let (csrf, idem, _) = wallet_form(admin, front).await?;
     let grant = admin
         .post(format!("{front}/admin/wallet"))
         .form(&[("_csrf", csrf.as_str()), ("_idem_grant", idem.as_str()), ("_action", "grant"),
-            ("player_id", a.player_id.as_str()), ("currency", "gold"), ("amount", "7"),
+            ("user_id", a.user_id.as_str()), ("currency", "gold"), ("amount", "7"),
             ("reason", "splitproof party shared socket")])
         .send()
         .await?
@@ -325,8 +325,8 @@ pub(super) async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str,
     let mut credits_after = credits_before;
     while credits_after <= credits_before && Instant::now() < credit_deadline {
         credits_after = count_of(pool,
-            "SELECT count(*) FROM notifications.messages WHERE player_id::text = $1 AND kind = 'wallet.credit'",
-            &a.player_id).await;
+            "SELECT count(*) FROM notifications.messages WHERE user_id::text = $1 AND kind = 'wallet.credit'",
+            &a.user_id).await;
         if credits_after <= credits_before {
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
@@ -342,11 +342,11 @@ pub(super) async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str,
 }
 
 /// `(B is a member, the database clock is still before lease)` from ONE statement.
-async fn b_sample(pool: &PgPool, player_id: &str, lease: &str) -> (bool, bool) {
+async fn b_sample(pool: &PgPool, user_id: &str, lease: &str) -> (bool, bool) {
     sqlx::query_as::<_, (bool, bool)>(
-        "SELECT EXISTS (SELECT 1 FROM party.members WHERE player_id::text = $1), \
+        "SELECT EXISTS (SELECT 1 FROM party.members WHERE user_id::text = $1), \
                 clock_timestamp() < $2::timestamptz")
-        .bind(player_id).bind(lease).fetch_one(pool).await.unwrap_or((true, false))
+        .bind(user_id).bind(lease).fetch_one(pool).await.unwrap_or((true, false))
 }
 
 /// Polls `subscription` to at or past `event_id`, against a deadline.
@@ -361,28 +361,28 @@ async fn poll_cursor(pool: &PgPool, subscription: &str, event_id: &str) -> bool 
     false
 }
 
-/// True once wallet has consumed `player`'s `player.registered` (so any starter grant it
-/// causes is already appended) and notifications has consumed `player`'s latest
+/// True once wallet has consumed `user`'s `user.registered` (so any starter grant it
+/// causes is already appended) and notifications has consumed `user`'s latest
 /// `wallet.changed`, if there is one.
-async fn nudges_quiesced(pool: &PgPool, player: &str) -> bool {
+async fn nudges_quiesced(pool: &PgPool, user: &str) -> bool {
     let registered: Option<String> = sqlx::query_scalar(
-        "SELECT event_id FROM asyncevents.events WHERE topic = 'player.registered' AND payload->>'player_id' = $1")
-        .bind(player).fetch_optional(pool).await.ok().flatten();
+        "SELECT event_id FROM asyncevents.events WHERE topic = 'user.registered' AND payload->>'user_id' = $1")
+        .bind(user).fetch_optional(pool).await.ok().flatten();
     let Some(registered) = registered else { return false };
-    if !poll_cursor(pool, "wallet.player-registered.v1", &registered).await {
+    if !poll_cursor(pool, "wallet.user-registered.v1", &registered).await {
         return false;
     }
     let latest: Option<String> = sqlx::query_scalar(
-        "SELECT event_id FROM asyncevents.events WHERE topic = 'wallet.changed' AND payload->>'player_id' = $1 \
+        "SELECT event_id FROM asyncevents.events WHERE topic = 'wallet.changed' AND payload->>'user_id' = $1 \
           ORDER BY generation DESC, producer_xid DESC, tie_breaker DESC LIMIT 1")
-        .bind(player).fetch_optional(pool).await.ok().flatten();
+        .bind(user).fetch_optional(pool).await.ok().flatten();
     match latest {
         Some(event_id) => poll_cursor(pool, "notifications.wallet-changed.v1", &event_id).await,
         None => true,
     }
 }
 
-async fn http(ctx: &Ctx, front: &str, who: &FriendPlayer, path: &str, body: Value) -> Result<(u16, Value)> {
+async fn http(ctx: &Ctx, front: &str, who: &FriendUser, path: &str, body: Value) -> Result<(u16, Value)> {
     friends_call(ctx, front, &who.token, Method::POST, path, Some(body)).await
 }
 
@@ -395,18 +395,18 @@ pub(super) async fn deletion_assertion(ctx: &Ctx, pool: &PgPool, p: &mut Proof, 
     Ok(())
 }
 
-/// `[DL14]`: party keeps no `purged_players` tombstone, so its consumer is proven by what only
-/// `party.player-deleted.v1` can do. Two invites involving C — C's to E, and E's to C — are
+/// `[DL14]`: party keeps no `purged_users` tombstone, so its consumer is proven by what only
+/// `party.user-deleted.v1` can do. Two invites involving C — C's to E, and E's to C — are
 /// deleted while still UNEXPIRED: the invite sweep deletes only `expires_at < now()`, and the
 /// one dissolution path that drops live invites is ruled out by both inviting parties still
 /// existing (D and E heartbeat throughout). The membership half alone would not discriminate,
-/// since the 10 s lease sweep also removes C; C's missing `player_revisions` row does, since a
+/// since the 10 s lease sweep also removes C; C's missing `user_revisions` row does, since a
 /// sweep removal upserts it and only the purge deletes it.
 async fn deletion_check(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, tag: &str) -> Result<()> {
     let nonce = pass_nonce(tag);
-    let c = friends_player(ctx, front, &format!("pd-c-{nonce}@test.local"), &format!("PdC{nonce}")).await?;
-    let d = friends_player(ctx, front, &format!("pd-d-{nonce}@test.local"), &format!("PdD{nonce}")).await?;
-    let e = friends_player(ctx, front, &format!("pd-e-{nonce}@test.local"), &format!("PdE{nonce}")).await?;
+    let c = friends_user(ctx, front, &format!("pd-c-{nonce}@test.local"), &format!("PdC{nonce}")).await?;
+    let d = friends_user(ctx, front, &format!("pd-d-{nonce}@test.local"), &format!("PdD{nonce}")).await?;
+    let e = friends_user(ctx, front, &format!("pd-e-{nonce}@test.local"), &format!("PdE{nonce}")).await?;
 
     let (c_create, c_party) = http(ctx, front, &c, "/party/create", json!({})).await?;
     let party_c = text(&c_party, "/party_id").to_string();
@@ -423,7 +423,7 @@ async fn deletion_check(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, ta
         bail!("party purge fixture rejected: create={c_create} invite_d={d_invite} accept={d_accept} \
             invite_e={e_invite} create_e={e_create} invite_c={c_invite}");
     }
-    let c_revision_before = count_of(pool, "SELECT count(*) FROM party.player_revisions WHERE player_id::text = $1", &c.player_id).await;
+    let c_revision_before = count_of(pool, "SELECT count(*) FROM party.user_revisions WHERE user_id::text = $1", &c.user_id).await;
     // The least TTL left on either invite, read before the delete: their disappearance must
     // be observed inside it.
     let ttl_left: f64 = sqlx::query_scalar(
@@ -439,8 +439,8 @@ async fn deletion_check(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, ta
     let (delete_code, _) = friends_call(ctx, front, &c.token, Method::POST, "/accounts/delete",
         Some(json!({ "ticket": ticket }))).await?;
     let deleted_event: String = sqlx::query_scalar(
-        "SELECT event_id FROM asyncevents.events WHERE topic = 'player.deleted' AND payload->>'player_id' = $1")
-        .bind(&c.player_id).fetch_optional(pool).await.ok().flatten().unwrap_or_default();
+        "SELECT event_id FROM asyncevents.events WHERE topic = 'user.deleted' AND payload->>'user_id' = $1")
+        .bind(&c.user_id).fetch_optional(pool).await.ok().flatten().unwrap_or_default();
 
     let deadline = Instant::now() + Duration::from_secs(40);
     let mut purged = None;
@@ -452,9 +452,9 @@ async fn deletion_check(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, ta
         }
         let (invites, members, revisions): (i64, i64, i64) = sqlx::query_as(
             "SELECT (SELECT count(*) FROM party.invites WHERE id::text IN ($1, $2)), \
-                    (SELECT count(*) FROM party.members WHERE player_id::text = $3), \
-                    (SELECT count(*) FROM party.player_revisions WHERE player_id::text = $3)")
-            .bind(&inv_ce).bind(&inv_ec).bind(&c.player_id).fetch_one(pool).await.unwrap_or((-1, -1, -1));
+                    (SELECT count(*) FROM party.members WHERE user_id::text = $3), \
+                    (SELECT count(*) FROM party.user_revisions WHERE user_id::text = $3)")
+            .bind(&inv_ce).bind(&inv_ec).bind(&c.user_id).fetch_one(pool).await.unwrap_or((-1, -1, -1));
         if invites == 0 && members == 0 && revisions == 0 {
             purged = Some(ttl_clock.elapsed());
         } else {
@@ -465,16 +465,16 @@ async fn deletion_check(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, ta
         .bind(&party_c).fetch_optional(pool).await.ok().flatten();
     let c_roster = count_of(pool, "SELECT count(*) FROM party.members WHERE party_id::text = $1", &party_c).await;
     let e_alive = count_of(pool, "SELECT count(*) FROM party.parties WHERE id::text = $1", &party_e).await;
-    let cursor = cursor_at_or_past(pool, "party.player-deleted.v1", &deleted_event).await;
+    let cursor = cursor_at_or_past(pool, "party.user-deleted.v1", &deleted_event).await;
     let inside_ttl = purged.is_some_and(|t| t.as_secs_f64() < ttl_left);
-    p.check(&format!("[DL14{tag}] party: both UNEXPIRED invites involving the deleted player gone, its member row and revision row gone, the other member leads, cursor advanced"),
+    p.check(&format!("[DL14{tag}] party: both UNEXPIRED invites involving the deleted user gone, its member row and revision row gone, the other member leads, cursor advanced"),
         begin_code == 200 && delete_code == 200 && !deleted_event.is_empty()
             && invites_before == 2 && c_revision_before == 1 && ttl_left > 60.0 && inside_ttl
-            && keepalive_ok && leader.as_deref() == Some(d.player_id.as_str()) && c_roster == 1
+            && keepalive_ok && leader.as_deref() == Some(d.user_id.as_str()) && c_roster == 1
             && e_alive == 1 && cursor == 1,
         format!("begin={begin_code} delete={delete_code} event={deleted_event} invites_before={invites_before} \
             c_rev_before={c_revision_before} ttl_left={ttl_left:.1}s purged_after={purged:?} keepalive={keepalive_ok} \
-            leader={leader:?} d={} c_roster={c_roster} e_party={e_alive} cursor={cursor}", d.player_id));
+            leader={leader:?} d={} c_roster={c_roster} e_party={e_alive} cursor={cursor}", d.user_id));
 
     for who in [&d, &e] {
         http(ctx, front, who, "/party/leave", json!({})).await?;

@@ -1,9 +1,9 @@
-//! [TK1]-[TK4]: player access tokens are ES256 JWTs a gateway checks on its own, against the
+//! [TK1]-[TK4]: user access tokens are ES256 JWTs a gateway checks on its own, against the
 //! `accounts.token_state` snapshot it pulls every `accountsapi::TOKEN_STATE_PULL_INTERVAL`, run
 //! through gateway-svc in the split and through the monolith's own front. A token of the dev
 //! client verifies ([TK1]); a login naming a client accounts does not hold is 401 ([TK2]); a client
 //! the operator creates through the portal mints tokens that verify ([TK3]); deleting it through
-//! the portal refuses its tokens within [`REFUSAL_BOUND`] while the same player's dev-client
+//! the portal refuses its tokens within [`REFUSAL_BOUND`] while the same user's dev-client
 //! token stays live ([TK4]). The portal Revoke of one family is refused within the same bound in
 //! [AR2] (`accounts_admin_checks`), and the other revocation writers in [A9], [DL2] and [PH13].
 //!
@@ -93,33 +93,33 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let field = |v: &serde_json::Value, k: &str| v.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
 
     // [TK1] register and log in through the dev client: the login's bearer is a JWT that
-    // /accounts/me accepts as the registered player.
+    // /accounts/me accepts as the registered user.
     let register = serde_json::json!({ "email": email, "password": "pw", "displayName": "TkA", "clientId": accountsapi::DEV_GAME_CLIENT_ID });
     let (reg_code, reg) = post_json(ctx, &format!("{front}/accounts/register"), register).await?;
-    let pid = field(&reg, "player_id");
+    let pid = field(&reg, "user_id");
     let (dev_code, dev) = post_json(ctx, &login_url, login(accountsapi::DEV_GAME_CLIENT_ID)).await?;
     let dev_token = field(&dev, "token");
     let (dev_me_code, dev_me) = accounts_me(ctx, front, &dev_token).await?;
     p.check(
-        &format!("[TK1{tag}] a login through the dev client mints a JWT bearer that /accounts/me accepts as its player"),
+        &format!("[TK1{tag}] a login through the dev client mints a JWT bearer that /accounts/me accepts as its user"),
         (200..300).contains(&reg_code)
             && !pid.is_empty()
             && dev_code == 200
             && dev_token.split('.').count() == 3
             && dev_me_code == 200
-            && field(&dev_me, "player_id") == pid,
-        format!("register={reg_code} pid={pid} login={dev_code} me={dev_me_code} me_pid={:?}", field(&dev_me, "player_id")),
+            && field(&dev_me, "user_id") == pid,
+        format!("register={reg_code} pid={pid} login={dev_code} me={dev_me_code} me_pid={:?}", field(&dev_me, "user_id")),
     );
     if pid.is_empty() || dev_me_code != 200 {
-        bail!("fixture: no live dev-client player for the TK pass (register {reg_code}, me {dev_me_code})");
+        bail!("fixture: no live dev-client user for the TK pass (register {reg_code}, me {dev_me_code})");
     }
 
     // [TK2] the same credentials naming a client accounts does not hold are exactly 401, and
     // mint no family; [TK1]'s login with them is the control.
     let unknown = format!("c_unknown{nonce}");
-    let families_before = player_families(pool, &pid).await?;
+    let families_before = user_families(pool, &pid).await?;
     let (unknown_code, _) = post_json(ctx, &login_url, login(&unknown)).await?;
-    let families_after = player_families(pool, &pid).await?;
+    let families_after = user_families(pool, &pid).await?;
     p.check(
         &format!("[TK2{tag}] a login with an unknown clientId -> exactly 401 and no family minted"),
         unknown_code == 401 && families_after == families_before,
@@ -151,7 +151,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let (own_code, own) = post_json(ctx, &login_url, login(&client_id)).await?;
     let own_token = field(&own, "token");
     let own_family: Option<String> = sqlx::query_scalar(
-        "SELECT id::text FROM accounts.token_families WHERE player_id::text = $1 AND client_id = $2",
+        "SELECT id::text FROM accounts.token_families WHERE user_id::text = $1 AND client_id = $2",
     )
     .bind(&pid)
     .bind(&client_id)
@@ -168,10 +168,10 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
             && own_code == 200
             && own_family.is_some()
             && own_me_code == 200
-            && field(&own_me, "player_id") == pid,
+            && field(&own_me, "user_id") == pid,
         format!(
             "post={created:?} client={client_id} held={held:?} login={own_code} family={own_family:?} me={own_me_code} me_pid={:?}",
-            field(&own_me, "player_id")
+            field(&own_me, "user_id")
         ),
     );
     if held.as_deref() != Some(client_id.as_str()) || own_me_code != 200 {
@@ -179,8 +179,8 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     }
 
     // [TK4] Delete client through the portal: its row and families go, one client revocation is
-    // written, and its bearer is refused within REFUSAL_BOUND; the same player's dev-client
-    // bearer still answers 200, so the refusal is the client's revocation, not the player's.
+    // written, and its bearer is refused within REFUSAL_BOUND; the same user's dev-client
+    // bearer still answers 200, so the refusal is the client's revocation, not the user's.
     let (menu_code, menu) = fetch(admin, &format!("{front}/admin/_menu/oidc_client/{client_id}")).await?;
     let Some(delete_url) = attr_values(&menu, "hx-get")
         .into_iter()
@@ -213,8 +213,8 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
 }
 
 /// The number of token families `pid` holds.
-async fn player_families(pool: &PgPool, pid: &str) -> Result<i64> {
-    count(pool, "SELECT count(*) FROM accounts.token_families WHERE player_id::text = $1", pid).await
+async fn user_families(pool: &PgPool, pid: &str) -> Result<i64> {
+    count(pool, "SELECT count(*) FROM accounts.token_families WHERE user_id::text = $1", pid).await
 }
 
 async fn count(pool: &PgPool, sql: &'static str, a: &str) -> Result<i64> {
